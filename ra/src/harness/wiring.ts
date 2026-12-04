@@ -23,6 +23,7 @@
 // guessed limits.
 
 import {
+  genericProfile,
   listHarnessProfiles,
   resolveHarnessDetailed,
   validateProfile,
@@ -67,6 +68,29 @@ export function resolveRunHarness(
     );
   }
   return { profile, source };
+}
+
+/**
+ * Resolve a FORCED profile by id (bench constant-scaffold runs, P4.10):
+ * the named registry profile, or "generic" for the untuned baseline.
+ * Throws HarnessWiringError on an unknown id or invalid profile — a bench
+ * cell must never silently run under a different harness than it claims.
+ */
+export function resolveForcedHarness(
+  profileId: string,
+  profiles: HarnessProfile[] = listHarnessProfiles(),
+): ResolvedHarness {
+  const profile = profileId === "generic" ? genericProfile() : profiles.find((p) => p.id === profileId);
+  if (!profile) {
+    throw new HarnessWiringError(
+      `unknown harness profile '${profileId}' (not in the registry; run \`ra harness list\`)`,
+    );
+  }
+  const errors = validateProfile(profile);
+  if (errors.length) {
+    throw new HarnessWiringError(`harness profile '${profile.id}' is invalid: ${errors.join("; ")}`);
+  }
+  return { profile, source: "exact" };
 }
 
 /** Compact, display-ready summary of the profile in force. */

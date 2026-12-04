@@ -202,6 +202,9 @@ Usage:
   ra benchmark init|smoke|run <name|all> [--cwd DIR]
   ra bench external <suite> --model <id> [--limit N] [--budget USD] [--cwd DIR] [--local-dir DIR]
                              External suites: humanevalplus | mbppplus | polyglot-py
+  ra bench list|controls|plan|summary [--json]
+  ra bench run --suite tb|pro --model <id> [--profile <id>] [--generic] [--runs K] [--live] [--budget USD]
+                             Constant-scaffold harness bench (P4.10; recorded lanes unless --live)
   ra --remote <URL>          Connect TUI to a running daemon (or set RA_REMOTE env)
 
 Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
@@ -401,6 +404,124 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     process.exit(0);
   }
   if (sub === "smoke") { const { benchmarkSmoke } = await import("./benchmark/runner.ts"); process.exit(await benchmarkSmoke()); }
+  // P4.10 constant-scaffold bench: list | controls | run --suite | plan | summary.
+  if (sub === "list" || sub === "controls" || sub === "plan" || sub === "summary" || (sub === "run" && args.includes("--suite"))) {
+    const asJson = args.includes("--json");
+    const benchCwd = arg("--cwd") ? resolve(arg("--cwd")!) : process.cwd();
+    const tasks = await import("./bench/tasks.ts");
+    try {
+      if (sub === "list") {
+        const suiteFlag = arg("--suite");
+        if (suiteFlag && suiteFlag !== "tb" && suiteFlag !== "pro") { console.error("ra bench list: --suite must be tb or pro"); process.exit(EXIT.USAGE); }
+        const suites = suiteFlag ? { [suiteFlag]: tasks.loadSuite(suiteFlag as "tb" | "pro", tasks.defaultTasksRoot(benchCwd)) } : tasks.loadAllSuites(tasks.defaultTasksRoot(benchCwd));
+        const flat = Object.values(suites).flat();
+        if (args.includes("--controls")) {
+          const controls = await tasks.runControls(flat);
+          const ok = controls.every((c) => c.ok);
+          console.log(asJson ? JSON.stringify({ controls, ok }, null, 2) : controls.map((c) => `${c.ok ? "OK  " : "FAIL"} ${c.suite}/${c.taskId} — ${c.detail}`).join("\n") + `\ncontrols: ${controls.filter((c) => c.ok).length}/${controls.length} ok`);
+          process.exit(ok ? EXIT.OK : EXIT.RUNTIME);
+        }
+        console.log(asJson
+          ? JSON.stringify(flat.map((t) => t.meta), null, 2)
+          : flat.map((t) => `${t.meta.suite}/${t.meta.id.padEnd(24)} ${t.meta.difficulty.padEnd(7)} ${t.meta.title}`).join("\n"));
+        process.exit(EXIT.OK);
+      }
+      if (sub === "controls") {
+        const suites = tasks.loadAllSuites(tasks.defaultTasksRoot(benchCwd));
+        const controls = await tasks.runControls([...suites.tb, ...suites.pro]);
+        const ok = controls.every((c) => c.ok);
+        console.log(asJson ? JSON.stringify({ controls, ok }, null, 2) : controls.map((c) => `${c.ok ? "OK  " : "FAIL"} ${c.suite}/${c.taskId} — ${c.detail}`).join("\n") + `\ncontrols: ${controls.filter((c) => c.ok).length}/${controls.length} ok`);
+        process.exit(ok ? EXIT.OK : EXIT.RUNTIME);
+      }
+      if (sub === "plan") {
+        const { buildLivePlan } = await import("./bench/run.ts");
+        const runsFlag = arg("--runs");
+        if (runsFlag != null && !/^\d+$/.test(runsFlag)) { console.error("ra bench plan: --runs needs a positive integer"); process.exit(EXIT.USAGE); }
+        const profilesFlag = arg("--profiles");
+        const plan = buildLivePlan({ cwd: benchCwd, runs: runsFlag ? Number(runsFlag) : undefined, profileIds: profilesFlag ? profilesFlag.split(",").map((s) => s.trim()).filter(Boolean) : undefined });
+        if (asJson) {
+          console.log(JSON.stringify(plan, null, 2));
+        } else {
+          console.log(`Live bench plan (scaffold ${plan.scaffoldVersion}) — ${plan.cells.length} cells, est. ${plan.totalEstTokens.toLocaleString()} tokens total`);
+          for (const c of plan.cells) console.log(`${c.suite} ${c.profileId.padEnd(22)} ${c.tasks} tasks × ${c.runs} runs · est ${c.estTokens.toLocaleString()} tok · ${c.command}`);
+          console.log("\n" + plan.instructions.map((i) => `- ${i}`).join("\n"));
+        }
+        process.exit(EXIT.OK);
+      }
+      if (sub === "summary") {
+        const { existsSync, readFileSync } = await import("node:fs");
+        const latestPath = join(benchCwd, "benchmarks", "runs", "bench-summary-latest.json");
+        if (!existsSync(latestPath)) {
+          console.error("ra bench summary: no bench summary yet — run `ra bench run --suite tb --model <id>` first");
+          process.exit(EXIT.RUNTIME);
+        }
+        const summary = JSON.parse(readFileSync(latestPath, "utf-8"));
+        const { loadEvalStatusStore, defaultStatusPath } = await import("./bench/status.ts");
+        const store = loadEvalStatusStore(defaultStatusPath(benchCwd));
+        if (asJson) {
+          console.log(JSON.stringify({ summary, tuned: store.tuned }, null, 2));
+        } else {
+          console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"} · scaffold ${summary.scaffoldVersion} · ${summary.date}`);
+          for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+          for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
+          const tunedIds = Object.keys(store.tuned);
+          console.log(`tuned profiles: ${tunedIds.length ? tunedIds.join(", ") : "(none yet)"}`);
+        }
+        process.exit(EXIT.OK);
+      }
+      // sub === "run" with --suite
+      const suite = arg("--suite");
+      if (suite !== "tb" && suite !== "pro") { console.error("ra bench run: --suite must be tb or pro"); process.exit(EXIT.USAGE); }
+      const model = arg("--model");
+      if (!model) { console.error("ra bench run: --model is required (pin one model so results are attributable)"); process.exit(EXIT.USAGE); }
+      const runsFlag = arg("--runs");
+      if (runsFlag != null && !/^\d+$/.test(runsFlag)) { console.error("ra bench run: --runs needs a positive integer"); process.exit(EXIT.USAGE); }
+      const budgetFlag = arg("--budget");
+      if (budgetFlag != null && !/^\d+(\.\d+)?$/.test(budgetFlag)) { console.error("ra bench run: --budget needs a USD amount"); process.exit(EXIT.USAGE); }
+      const profileIds: string[] = [];
+      for (let i = 0; i < args.length; i++) if (args[i] === "--profile" && args[i + 1]) profileIds.push(args[i + 1]!);
+      if (args.includes("--generic")) profileIds.push("generic");
+      if (!profileIds.length) {
+        const { resolveRunHarness } = await import("./harness/wiring.ts");
+        profileIds.push(resolveRunHarness(model).profile.id);
+      }
+      const port = Number(arg("--port")) || 8080;
+      const emitTree = async (event: Record<string, unknown>) => {
+        try {
+          await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+        } catch {
+          /* no daemon listening: the bench still runs */
+        }
+      };
+      const { runBench } = await import("./bench/run.ts");
+      const { summary, rows } = await runBench({
+        suite: suite as "tb" | "pro",
+        model,
+        profileIds,
+        runs: runsFlag ? Number(runsFlag) : 1,
+        live: args.includes("--live"),
+        endpoint: arg("--endpoint"),
+        budgetUsd: budgetFlag ? Number(budgetFlag) : undefined,
+        taskIds: arg("--tasks")?.split(",").map((s) => s.trim()).filter(Boolean),
+        emitTree,
+        keepScratch: args.includes("--keep-scratch"),
+        cwd: benchCwd,
+      });
+      if (asJson) {
+        console.log(JSON.stringify(summary, null, 2));
+      } else {
+        console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"} · scaffold ${summary.scaffoldVersion}`);
+        for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+        for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
+        console.log(`rows: benchmarks/runs/${summary.runId}.jsonl · summary: benchmarks/runs/${summary.runId}-summary.json`);
+      }
+      if (summary.budgetExceeded) process.exit(EXIT.BUDGET);
+      process.exit(rows.every((r) => r.pass) ? EXIT.OK : EXIT.RUNTIME);
+    } catch (e) {
+      console.error(`ra bench: ${String(e instanceof Error ? e.message : e)}`);
+      process.exit(classifyError(e));
+    }
+  }
   if (sub === "run") { const { benchmarkRun } = await import("./benchmark/runner.ts"); process.exit(await benchmarkRun(args[2] ?? "smoke")); }
   if (sub === "external") {
     // ra bench external <suite> --model <m> [--limit N] [--cwd DIR] [--budget USD]
@@ -444,7 +565,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       process.exit(classifyError(e));
     }
   }
-  console.error("Usage: ra benchmark init|smoke|run <name>|external <suite> --model <model>");
+  console.error("Usage: ra benchmark init|smoke|run <name>|external <suite> --model <model>|list|controls|plan|summary|run --suite tb|pro --model <model>");
   process.exit(EXIT.USAGE);
 }
 

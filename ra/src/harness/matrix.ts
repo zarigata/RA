@@ -834,6 +834,19 @@ export function resolveHarness(modelId: string): HarnessProfile {
   return resolveHarnessDetailed(modelId).profile;
 }
 
+/**
+ * The generic baseline profile: untuned mid-cloud tier defaults. This is
+ * the constant-scaffold control in P4.10 bench comparisons — a tuned
+ * profile must beat THIS on the same tasks/scaffold to count as paying.
+ * It is not a registry profile and can never become "tuned".
+ */
+export function genericProfile(): HarnessProfile {
+  return profile("generic", "Generic (mid-cloud defaults)", "generic", "mid-cloud", [], {
+    evalStatus: "provisional",
+    notes: "Constant-scaffold baseline for bench A/B (P4.10). Not a tuned profile.",
+  });
+}
+
 export function listHarnessProfiles(): HarnessProfile[] {
   return [...HARNESS_PROFILES];
 }

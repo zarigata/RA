@@ -15,6 +15,11 @@ import {
   runControl,
   runControls,
 } from "../src/bench/tasks.ts";
+import { genericProfile } from "../src/harness/matrix.ts";
+import { resolveForcedHarness } from "../src/harness/wiring.ts";
+import { BENCH_MAX_STEPS, BENCH_TOOLS, buildScaffold, passAtKForTask, recordedLane, runBench, scoreRows, type BenchRow } from "../src/bench/run.ts";
+import { applyTransition, effectiveEvalStatus, evaluateTransition, type EvalStatusStore, type TransitionInput } from "../src/bench/status.ts";
+import { AgentTreeStore, benchRunTasks, buildBoardState, renderBoard } from "../src/server/web.ts";
 
 const TASKS_ROOT = join(import.meta.dir, "..", "..", "benchmarks", "tasks");
 
@@ -98,5 +103,239 @@ describe("bench task sets (P4.10)", () => {
     expect(r.solutionPasses).toBe(true);
     expect(r.fixtureFails).toBe(true);
     expect(r.ok).toBe(true);
+  }, 60_000);
+});
+
+describe("constant scaffold (P4.10)", () => {
+  test("profile swap changes only the profile-derived hint block", () => {
+    const task = loadSuite("tb", TASKS_ROOT).find((t) => t.meta.id === "tb-csv-transform")!;
+    const a = buildScaffold(task, resolveForcedHarness("qwen3-coder-480b").profile); // diff edits
+    const b = buildScaffold(task, resolveForcedHarness("qwen2.5-coder-7b").profile); // whole-file edits
+    const g = buildScaffold(task, genericProfile());
+    // Same scaffold identity: version, tools, loop limits, user prompt.
+    expect(a.version).toBe(b.version);
+    expect(a.tools).toEqual([...BENCH_TOOLS]);
+    expect(b.tools).toEqual([...BENCH_TOOLS]);
+    expect(a.maxSteps).toBe(BENCH_MAX_STEPS);
+    expect(b.maxSteps).toBe(BENCH_MAX_STEPS);
+    expect(a.user).toBe(b.user);
+    expect(a.user).toBe(g.user);
+    // System prompt identical once the profile hint block is removed.
+    expect(a.system.replace(a.profileHint, "")).toBe(b.system.replace(b.profileHint, ""));
+    expect(a.system.replace(a.profileHint, "")).toBe(g.system.replace(g.profileHint, ""));
+    // And the hint block really is profile-derived (edit formats differ).
+    expect(a.profileHint).not.toBe(b.profileHint);
+  });
+
+  test("forced resolution: generic is the untuned baseline, unknown ids throw", () => {
+    const g = resolveForcedHarness("generic");
+    expect(g.profile.id).toBe("generic");
+    expect(g.profile.tier).toBe("mid-cloud");
+    expect(g.profile.evalStatus).toBe("provisional");
+    expect(() => resolveForcedHarness("no-such-profile")).toThrow(/unknown harness profile/);
+  });
+});
+
+describe("scoring math (P4.10)", () => {
+  test("pass@k unbiased estimator", () => {
+    expect(passAtKForTask(3, 0, 3)).toBe(0);
+    expect(passAtKForTask(3, 3, 3)).toBe(1);
+    expect(passAtKForTask(3, 1, 3)).toBe(1); // any pass in 3 → pass@3 = 1
+    expect(passAtKForTask(4, 1, 2)).toBeCloseTo(0.5); // 1 − C(3,2)/C(4,2) = 1 − 3/6
+    expect(passAtKForTask(4, 2, 2)).toBeCloseTo(5 / 6); // 1 − C(2,2)/C(4,2)
+    expect(passAtKForTask(0, 0, 1)).toBe(0);
+  });
+
+  test("scoreRows: pass@1 is mean c/n, medians over rows", () => {
+    const mk = (taskId: string, pass: boolean, tokens: number, wallMs: number): BenchRow => ({
+      ts: "2026-12-04T00:00:00Z", runId: "bench-test", suite: "tb", taskId, model: "m",
+      profileId: "p1", scaffoldVersion: "v", live: false, runIndex: 1, pass,
+      tokensIn: tokens, tokensOut: 0, tokensEstimated: true, wallMs, costUsd: 0.5,
+    });
+    const rows = [mk("t1", true, 100, 10), mk("t1", false, 300, 30), mk("t2", true, 200, 20), mk("t2", true, 400, 40)];
+    const [s] = scoreRows(rows);
+    expect(s!.passAt1).toBeCloseTo(0.75); // (1/2 + 2/2) / 2
+    expect(s!.passAtK).toBeCloseTo(1); // both tasks pass within k=2
+    expect(s!.medianTokens).toBe(250);
+    expect(s!.medianWallMs).toBe(25);
+    expect(s!.totalCostUsd).toBe(2);
+    expect(s!.perTask.t1).toEqual({ n: 2, c: 1 });
+  });
+});
+
+describe("tuned-labelling transitions (P4.10)", () => {
+  const base: TransitionInput = {
+    profileId: "qwen3-coder-30b", suite: "tb", live: true, model: "qwen3-coder-30b",
+    endpoint: "ia.feverdream.cloud", scaffoldVersion: "ra-bench-scaffold-v1",
+    suiteTaskIds: ["t1", "t2"], coveredTaskIds: ["t1", "t2"], passAt1: 0.9, runsPerTask: 3, date: "2026-12-05",
+  };
+
+  test("live full-suite summary tunes with provenance", () => {
+    const store: EvalStatusStore = { version: 1, tuned: {} };
+    const d = applyTransition(store, base);
+    expect(d.tuned).toBe(true);
+    expect(store.tuned["qwen3-coder-30b"]?.status).toBe("live-eval");
+    expect(store.tuned["qwen3-coder-30b"]?.endpoint).toBe("ia.feverdream.cloud");
+    const profile = resolveForcedHarness("qwen3-coder-30b").profile;
+    expect(effectiveEvalStatus(profile, store)).toBe("live-eval");
+    expect(effectiveEvalStatus(profile, { version: 1, tuned: {} })).toBe("smoke-passed");
+  });
+
+  test("partial suite does not tune", () => {
+    const d = evaluateTransition({ ...base, coveredTaskIds: ["t1"] });
+    expect(d.tuned).toBe(false);
+    expect(d.reason).toMatch(/partial suite/);
+  });
+
+  test("recorded-lane runs do not tune", () => {
+    const d = evaluateTransition({ ...base, live: false });
+    expect(d.tuned).toBe(false);
+    expect(d.reason).toMatch(/recorded-lane/);
+  });
+
+  test("generic baseline never tunes", () => {
+    const d = evaluateTransition({ ...base, profileId: "generic" });
+    expect(d.tuned).toBe(false);
+    expect(d.reason).toMatch(/generic/);
+  });
+
+  test("missing scaffold version does not tune (no bare numbers)", () => {
+    const d = evaluateTransition({ ...base, scaffoldVersion: "" });
+    expect(d.tuned).toBe(false);
+    expect(d.reason).toMatch(/scaffold/);
+  });
+});
+
+describe("recorded bench run end-to-end (P4.10)", () => {
+  test("recorded run: rows, scores, controls recorded, no tuning from recorded lanes", async () => {
+    const statusPath = join(mkdtempSync(join(tmpdir(), "ra-bench-status-")), "eval-status.json");
+    const { summary, rows } = await runBench({
+      suite: "tb",
+      model: "recorded/qwen3-coder-30b",
+      profileIds: ["qwen3-coder-30b", "generic"],
+      runs: 2,
+      taskIds: ["tb-dedupe", "tb-log-count"],
+      lane: recordedLane({ skipTasks: ["tb-log-count"] }),
+      writeArtifacts: false,
+      statusPath,
+      cwd: join(TASKS_ROOT, "..", ".."),
+    });
+    expect(rows.length).toBe(8); // 2 profiles × 2 tasks × 2 runs
+    expect(summary.controls.every((c) => c.ok)).toBe(true);
+    const dedupe = rows.filter((r) => r.taskId === "tb-dedupe");
+    expect(dedupe.every((r) => r.pass)).toBe(true);
+    const logCount = rows.filter((r) => r.taskId === "tb-log-count");
+    expect(logCount.every((r) => !r.pass)).toBe(true); // skipped replay → verify fails, recorded honestly
+    expect(rows.every((r) => r.tokensEstimated && !r.live)).toBe(true);
+    for (const s of summary.scores) {
+      expect(s.passAt1).toBeCloseTo(0.5);
+      expect(s.passAtK).toBeCloseTo(0.5);
+    }
+    // Recorded + partial: nobody tunes.
+    expect(summary.transitions.every((t) => !t.tuned)).toBe(true);
+    expect(existsSync(statusPath)).toBe(false); // writeArtifacts false → store untouched
+  }, 120_000);
+
+  test("budget denial stops the run and flags the summary", async () => {
+    const { summary, rows } = await runBench({
+      suite: "tb",
+      model: "recorded/qwen3-coder-30b",
+      profileIds: ["qwen3-coder-30b"],
+      runs: 1,
+      taskIds: ["tb-dedupe", "tb-log-count", "tb-env-merge"],
+      budgetUsd: 0,
+      writeArtifacts: false,
+      cwd: join(TASKS_ROOT, "..", ".."),
+    });
+    expect(summary.budgetExceeded).toBe(true);
+    expect(rows.length).toBe(0);
+  }, 60_000);
+
+  test("unknown profile id fails before any cell runs", async () => {
+    await expect(
+      runBench({ suite: "tb", model: "m", profileIds: ["nope-9000"], writeArtifacts: false, cwd: join(TASKS_ROOT, "..", "..") }),
+    ).rejects.toThrow(/unknown harness profile/);
+  }, 60_000);
+});
+
+describe("Board bench surface (P4.10)", () => {
+  test("harness rows show bench scores + earned live-eval status; bench runs merge as tasks", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ra-bench-board-"));
+    try {
+      mkdirSync(join(cwd, "benchmarks", "runs"), { recursive: true });
+      writeFileSync(join(cwd, "benchmarks", "runs", "bench-summary-latest.json"), JSON.stringify({
+        runId: "bench-test", suite: "tb", model: "qwen3-coder-30b", live: true,
+        scaffoldVersion: "ra-bench-scaffold-v1", date: "2026-12-05",
+        scores: [{ profileId: "qwen3-coder-30b", passAt1: 0.75, passAtK: 0.9, runsPerTask: 3 }],
+      }));
+      writeFileSync(join(cwd, "benchmarks", "eval-status.json"), JSON.stringify({
+        version: 1,
+        tuned: { "qwen3-coder-30b": { profileId: "qwen3-coder-30b", status: "live-eval", suite: "tb", date: "2026-12-05", model: "qwen3-coder-30b", endpoint: "ia.feverdream.cloud", scaffoldVersion: "ra-bench-scaffold-v1", passAt1: 0.75, runsPerTask: 3, tasksCovered: 12 } },
+      }));
+      const state = buildBoardState(new AgentTreeStore(), Date.now(), cwd);
+      const row = state.harnessRows.find((r) => r.id === "qwen3-coder-30b")!;
+      expect(row.evalStatus).toBe("live-eval");
+      expect(row.bench?.passAt1).toBe(0.75);
+      expect(row.bench?.live).toBe(true);
+      expect(state.bench?.tuned).toEqual(["qwen3-coder-30b"]);
+      const other = state.harnessRows.find((r) => r.id === "claude-opus-5.5")!;
+      expect(other.bench).toBeNull();
+      expect(other.evalStatus).toBe("smoke-passed");
+      const html = renderBoard(state);
+      expect(html).toContain("Bench pass@1");
+      expect(html).toContain("75%");
+      expect(html).toContain("tuned: qwen3-coder-30b");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("benchRunTasks reads run records; unreadable records are skipped", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-bench-runs-"));
+    try {
+      writeFileSync(join(dir, "bench-1.json"), JSON.stringify({
+        id: "bench-1", suite: "tb", model: "m", live: false, startedAt: "2026-12-04T00:00:00Z",
+        tasks: [{ pass: true, wallMs: 100 }, { pass: false, wallMs: 50 }],
+        totals: { tokensIn: 10, tokensOut: 5, costUsd: 0, passed: 1, total: 2 },
+      }));
+      writeFileSync(join(dir, "broken.json"), "{nope");
+      const rows = benchRunTasks(dir);
+      expect(rows.length).toBe(1);
+      expect(rows[0]!.title).toContain("bench tb");
+      expect(rows[0]!.tests).toBe("fail");
+      expect(rows[0]!.nodes).toBe(3);
+      expect(rows[0]!.reuse).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("bench CLI surface (P4.10)", () => {
+  const cli = join(import.meta.dir, "..", "src", "cli.ts");
+  const repoRoot = join(TASKS_ROOT, "..", "..");
+
+  test("ra bench list --json lists 20 tasks", async () => {
+    const proc = Bun.spawn(["bun", cli, "bench", "list", "--json"], { cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    const parsed = JSON.parse(out) as { id: string }[];
+    expect(parsed.length).toBe(20);
+  }, 60_000);
+
+  test("ra bench run without --model is a usage error (exit 2)", async () => {
+    const proc = Bun.spawn(["bun", cli, "bench", "run", "--suite", "tb"], { cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
+    await new Response(proc.stderr).text();
+    expect(await proc.exited).toBe(2);
+  }, 60_000);
+
+  test("ra bench plan --json emits cells with commands", async () => {
+    const proc = Bun.spawn(["bun", cli, "bench", "plan", "--json", "--profiles", "qwen3-coder-30b"], { cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    const plan = JSON.parse(out) as { cells: { command: string; profileId: string }[]; instructions: string[] };
+    expect(plan.cells.length).toBe(4); // 2 suites × (profile + generic)
+    expect(plan.cells.every((c) => c.command.startsWith("ra bench run --suite"))).toBe(true);
+    expect(plan.instructions.join(" ")).toContain("feverdream");
   }, 60_000);
 });

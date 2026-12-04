@@ -1,0 +1,618 @@
+// Constant-scaffold bench runner (P4.10).
+//
+// Epoch-style isolation: ONE fixed scaffold — same role, same tool set,
+// same loop limits, same prompt template — with ONLY the harness profile
+// varying (tuned profile vs generic baseline vs alternate profile). Score
+// deltas then attribute to the harness, not the scaffold (the META_LOG
+// constant-scaffold thesis, applied to RA itself).
+//
+// Lanes:
+// - recorded: deterministic stand-in that replays the task's reference
+//   solution (the pilot's recorded-lane honesty contract). Tokens are
+//   chars/4 over the real scaffold prompt + solution output; latency is
+//   the stated 120ms + out/20 model. Proves machinery, never quality.
+// - live: the real runner (runTaskAgent) with the model pinned, router
+//   disabled, scaffold tool set enforced via capabilities, and the bench
+//   profile forced through P4.4 wiring (harnessProfileId). Tokens/cost
+//   come from the usage ledger delta.
+//
+// Every run: fresh fixture copy in a temp worktree → lane → verify.ts →
+// one JSONL row. Verify controls run first: a task whose verifier fails
+// its own controls aborts the bench (broken tasks never score).
+
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
+import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
+import { loadEnv } from "../../../anubis/src/env.ts";
+import { buildToolHint, runTaskAgent } from "../agent.ts";
+import { genericProfile, type HarnessProfile } from "../harness/matrix.ts";
+import { resolveForcedHarness } from "../harness/wiring.ts";
+import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
+import { applyTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
+import {
+  cleanupWorktree,
+  copyTree,
+  defaultTasksRoot,
+  loadSuite,
+  materialize,
+  runControls,
+  runVerify,
+  type BenchSuite,
+  type BenchTask,
+  type ControlResult,
+} from "./tasks.ts";
+
+export const SCAFFOLD_VERSION = "ra-bench-scaffold-v1";
+export const BENCH_MAX_STEPS = 24;
+/** The scaffold tool set: local file/shell/test verbs only — no network, no delegation. */
+export const BENCH_TOOLS = ["write", "edit", "multiedit", "read", "outline", "diagnose", "glob", "grep", "bash", "test", "done"] as const;
+
+export class BenchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BenchError";
+  }
+}
+
+// ---------------------------------------------------------------- scaffold
+
+export interface Scaffold {
+  version: string;
+  system: string;
+  user: string;
+  tools: readonly string[];
+  maxSteps: number;
+  /** The only profile-derived part: tool-hint sections + hint lines. */
+  profileHint: string;
+}
+
+const SCAFFOLD_HEAD = [
+  "You are RA's bench agent. Solve the task in the working directory.",
+  "Work only inside the working directory. Do not use the network.",
+  "When the task is complete, reply DONE with a one-line summary.",
+].join("\n");
+
+/**
+ * Build the scaffold prompt for a task under a profile. Head, tool set,
+ * loop limits, and user template are IDENTICAL for every profile; only
+ * the tool-hint block (edit-format section + profile hint lines, exactly
+ * what the live runner injects) varies. Tests pin this constancy.
+ */
+export function buildScaffold(task: BenchTask, profile: HarnessProfile): Scaffold {
+  const profileHint = buildToolHint([...BENCH_TOOLS], [], profile);
+  const user = [
+    `Task ${task.meta.id} (${task.meta.suite}, ${task.meta.difficulty}):`,
+    "",
+    task.instruction.trim(),
+    "",
+    `Files you are expected to produce or change: ${task.meta.expectedFiles.join(", ")}.`,
+  ].join("\n");
+  return {
+    version: SCAFFOLD_VERSION,
+    system: SCAFFOLD_HEAD + profileHint,
+    user,
+    tools: BENCH_TOOLS,
+    maxSteps: BENCH_MAX_STEPS,
+    profileHint,
+  };
+}
+
+// ------------------------------------------------------------------- lanes
+
+export interface LaneInput {
+  task: BenchTask;
+  worktree: string;
+  scaffold: Scaffold;
+  profile: HarnessProfile;
+  model: string;
+}
+
+export interface LaneResult {
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  wallMs: number;
+  /** True when tokens are chars/4 estimates (recorded lane), false for ledger-measured. */
+  tokensEstimated: boolean;
+}
+
+export type BenchLane = (input: LaneInput) => Promise<LaneResult>;
+
+function treeBytes(dir: string): number {
+  let total = 0;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) total += treeBytes(p);
+    else if (e.isFile()) total += statSync(p).size;
+  }
+  return total;
+}
+
+/**
+ * Recorded lane: replays the reference solution into the worktree (real
+ * file work from the template, like the Legion pilot's recorded lanes).
+ * `skipTasks` exists for tests that need a failing cell.
+ */
+export function recordedLane(opts: { skipTasks?: string[] } = {}): BenchLane {
+  return async ({ task, worktree, scaffold, model }) => {
+    const t0 = Date.now();
+    const promptChars = scaffold.system.length + scaffold.user.length;
+    let outChars = 0;
+    if (!opts.skipTasks?.includes(task.meta.id)) {
+      // Replace worktree contents with the reference solved state.
+      for (const e of readdirSync(worktree)) rmSync(join(worktree, e), { recursive: true, force: true });
+      copyTree(join(task.dir, "solution"), worktree);
+      outChars = treeBytes(join(task.dir, "solution"));
+    }
+    const tokensIn = Math.ceil(promptChars / 4);
+    const tokensOut = Math.ceil(outChars / 4);
+    await new Promise((r) => setTimeout(r, 120 + Math.ceil(tokensOut / 20)));
+    return {
+      tokensIn,
+      tokensOut,
+      costUsd: estimateCost(model, tokensIn, tokensOut),
+      wallMs: Date.now() - t0,
+      tokensEstimated: true,
+    };
+  };
+}
+
+/** Live lane: the real runner, model pinned, scaffold enforced, profile forced. */
+export function liveLane(config: RaConfig, env: Record<string, string>): BenchLane {
+  return async ({ task, worktree, scaffold, profile, model }) => {
+    const t0 = Date.now();
+    const cfg: RaConfig = {
+      ...config,
+      agent: { ...config.agent, ptah: { model } },
+      capability_router: { ...config.capability_router, enabled: false },
+    } as RaConfig;
+    (cfg as RaConfig & { tier_models?: Record<string, string> }).tier_models = { meta: model, light: model, heavy: model, code: model };
+    const before = loadUsage();
+    await runTaskAgent(
+      "ptah",
+      scaffold.user,
+      cfg,
+      {
+        cwd: worktree,
+        capabilities: { tools: new Set(BENCH_TOOLS), readOnly: false, bashLayers: [{ rules: [], fallback: "allow" as const }] },
+      } as Parameters<typeof runTaskAgent>[3],
+      env,
+      { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id },
+    );
+    const after = loadUsage();
+    let tokensIn = 0;
+    let tokensOut = 0;
+    let costUsd = 0;
+    for (const [m, u] of Object.entries(after)) {
+      const prev = before[m];
+      const inD = u.inputTokens - (prev?.inputTokens ?? 0);
+      const outD = u.outputTokens - (prev?.outputTokens ?? 0);
+      if (inD > 0 || outD > 0) {
+        tokensIn += inD;
+        tokensOut += outD;
+        costUsd += estimateCost(m, inD, outD);
+      }
+    }
+    return { tokensIn, tokensOut, costUsd, wallMs: Date.now() - t0, tokensEstimated: false };
+  };
+}
+
+// ----------------------------------------------------------------- scoring
+
+export interface BenchRow {
+  ts: string;
+  runId: string;
+  suite: BenchSuite;
+  taskId: string;
+  model: string;
+  profileId: string;
+  scaffoldVersion: string;
+  live: boolean;
+  runIndex: number;
+  pass: boolean;
+  tokensIn: number;
+  tokensOut: number;
+  tokensEstimated: boolean;
+  wallMs: number;
+  costUsd: number;
+  verifyError?: string;
+}
+
+export interface ProfileScore {
+  profileId: string;
+  tasks: number;
+  runsPerTask: number;
+  /** Unbiased pass@1: mean over tasks of c/n. */
+  passAt1: number;
+  /** Unbiased pass@k with k = runsPerTask: mean over tasks of 1 − C(n−c,k)/C(n,k). */
+  passAtK: number;
+  medianTokens: number;
+  medianWallMs: number;
+  totalCostUsd: number;
+  perTask: Record<string, { n: number; c: number }>;
+}
+
+function comb(n: number, k: number): number {
+  if (k < 0 || k > n) return 0;
+  let r = 1;
+  for (let i = 0; i < k; i++) r = (r * (n - i)) / (i + 1);
+  return r;
+}
+
+/** Unbiased pass@k estimator for one task (n runs, c passes). */
+export function passAtKForTask(n: number, c: number, k: number): number {
+  if (n === 0) return 0;
+  if (n - c < k) return 1;
+  return 1 - comb(n - c, k) / comb(n, k);
+}
+
+function median(xs: number[]): number {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+}
+
+export function scoreRows(rows: BenchRow[]): ProfileScore[] {
+  const byProfile = new Map<string, BenchRow[]>();
+  for (const r of rows) {
+    const list = byProfile.get(r.profileId) ?? [];
+    list.push(r);
+    byProfile.set(r.profileId, list);
+  }
+  return [...byProfile.entries()].map(([profileId, rs]) => {
+    const perTask: Record<string, { n: number; c: number }> = {};
+    for (const r of rs) {
+      const t = (perTask[r.taskId] ??= { n: 0, c: 0 });
+      t.n++;
+      if (r.pass) t.c++;
+    }
+    const taskIds = Object.keys(perTask);
+    const runsPerTask = taskIds.length ? Math.max(...taskIds.map((id) => perTask[id]!.n)) : 0;
+    const passAt1 = taskIds.length ? taskIds.reduce((s, id) => s + perTask[id]!.c / perTask[id]!.n, 0) / taskIds.length : 0;
+    const passAtK = taskIds.length
+      ? taskIds.reduce((s, id) => s + passAtKForTask(perTask[id]!.n, perTask[id]!.c, runsPerTask), 0) / taskIds.length
+      : 0;
+    return {
+      profileId,
+      tasks: taskIds.length,
+      runsPerTask,
+      passAt1,
+      passAtK,
+      medianTokens: median(rs.map((r) => r.tokensIn + r.tokensOut)),
+      medianWallMs: median(rs.map((r) => r.wallMs)),
+      totalCostUsd: rs.reduce((s, r) => s + r.costUsd, 0),
+      perTask,
+    };
+  });
+}
+
+// -------------------------------------------------------------------- runs
+
+export interface BenchRunOptions {
+  suite: BenchSuite;
+  model: string;
+  /** Profile ids to compare; "generic" = the untuned baseline. */
+  profileIds: string[];
+  runs?: number;
+  live?: boolean;
+  /** Endpoint label for provenance (host only). */
+  endpoint?: string;
+  budgetUsd?: number;
+  tasksRoot?: string;
+  /** Limit to these task ids (partial suite — can never tune). */
+  taskIds?: string[];
+  /** Lane override (tests). Defaults to live/recorded by `live`. */
+  lane?: BenchLane;
+  emitTree?: TreeEmitter;
+  keepScratch?: boolean;
+  /** Write JSONL/summary/store artifacts (default true). */
+  writeArtifacts?: boolean;
+  cwd?: string;
+  statusPath?: string;
+  now?: () => Date;
+}
+
+export interface BenchSummary {
+  runId: string;
+  suite: BenchSuite;
+  model: string;
+  live: boolean;
+  endpoint: string;
+  scaffoldVersion: string;
+  date: string;
+  controls: ControlResult[];
+  scores: ProfileScore[];
+  transitions: { profileId: string; tuned: boolean; reason: string }[];
+  budgetExceeded: boolean;
+  rows: number;
+}
+
+export function benchRunId(now: Date): string {
+  return "bench-" + now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+}
+
+function benchRunsDir(): string {
+  return join(homedir(), ".ra", "bench", "runs");
+}
+
+export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchSummary; rows: BenchRow[] }> {
+  const cwd = opts.cwd ?? process.cwd();
+  const now = (opts.now ?? (() => new Date()))();
+  const runId = benchRunId(now);
+  const runs = opts.runs ?? 1;
+  if (!(runs >= 1)) throw new BenchError(`--runs must be >= 1 (got ${opts.runs})`);
+  const allTasks = loadSuite(opts.suite, opts.tasksRoot ?? defaultTasksRoot(cwd));
+  const tasks = opts.taskIds?.length ? allTasks.filter((t) => opts.taskIds!.includes(t.meta.id)) : allTasks;
+  if (!tasks.length) throw new BenchError(`no tasks selected for suite '${opts.suite}'`);
+  const profiles = opts.profileIds.map((id) => resolveForcedHarness(id).profile);
+  if (!profiles.length) throw new BenchError("at least one profile is required (--profile <id> or --generic)");
+
+  // Controls first: a task whose verifier fails its own controls is a
+  // task defect — abort before scoring anything.
+  const controls = await runControls(tasks);
+  const badControls = controls.filter((c) => !c.ok);
+  if (badControls.length) {
+    throw new BenchError(
+      `verify controls failed for ${badControls.length} task(s): ${badControls.map((c) => `${c.taskId} (${c.detail})`).join("; ")} — fix the task, not the score`,
+    );
+  }
+
+  const lane = opts.lane ?? (opts.live ? liveLane(loadRaConfig(), loadEnv()) : recordedLane());
+  const rows: BenchRow[] = [];
+  let spent = 0;
+  let budgetExceeded = false;
+
+  const rootEvent: LegionTreeEvent = {
+    id: runId,
+    role: "bench",
+    task: `bench ${opts.suite} · ${opts.model} · ${profiles.map((p) => p.id).join(" vs ")}`,
+    status: "running",
+    kind: "llm",
+    model: opts.model,
+  };
+  await opts.emitTree?.(rootEvent);
+
+  outer: for (const profile of profiles) {
+    for (const task of tasks) {
+      for (let runIndex = 1; runIndex <= runs; runIndex++) {
+        if (opts.budgetUsd !== undefined && spent >= opts.budgetUsd) {
+          budgetExceeded = true;
+          break outer;
+        }
+        const scaffold = buildScaffold(task, profile);
+        const worktree = materialize(task, "fixture");
+        const nodeId = `${runId}-${profile.id}-${task.meta.id}-${runIndex}`;
+        await opts.emitTree?.({
+          id: nodeId,
+          parentId: runId,
+          role: "bench-task",
+          task: `${task.meta.id} · ${profile.id} · run ${runIndex}`,
+          status: "running",
+          kind: "llm",
+          model: opts.model,
+        });
+        try {
+          const laneResult = await lane({ task, worktree, scaffold, profile, model: opts.model });
+          const verify = await runVerify(task, worktree);
+          spent += laneResult.costUsd;
+          const row: BenchRow = {
+            ts: new Date().toISOString(),
+            runId,
+            suite: opts.suite,
+            taskId: task.meta.id,
+            model: opts.model,
+            profileId: profile.id,
+            scaffoldVersion: SCAFFOLD_VERSION,
+            live: !!opts.live,
+            runIndex,
+            pass: verify.pass,
+            tokensIn: laneResult.tokensIn,
+            tokensOut: laneResult.tokensOut,
+            tokensEstimated: laneResult.tokensEstimated,
+            wallMs: laneResult.wallMs,
+            costUsd: laneResult.costUsd,
+            ...(verify.error ? { verifyError: verify.error } : {}),
+          };
+          rows.push(row);
+          await opts.emitTree?.({
+            id: nodeId,
+            parentId: runId,
+            role: "bench-task",
+            task: `${task.meta.id} · ${profile.id} · run ${runIndex}`,
+            status: verify.pass ? "done" : "error",
+            kind: "llm",
+            model: opts.model,
+            tokensIn: row.tokensIn,
+            tokensOut: row.tokensOut,
+            costUsd: row.costUsd,
+            testStatus: verify.pass ? "pass" : "fail",
+            result: verify.pass ? "verify PASS" : `verify FAIL (${verify.checks.filter((c) => !c.pass).map((c) => c.name).join(", ") || verify.error || "no checks"})`,
+          });
+        } finally {
+          if (!opts.keepScratch) cleanupWorktree(worktree);
+        }
+      }
+    }
+  }
+
+  const scores = scoreRows(rows);
+  const store: EvalStatusStore = loadEvalStatusStore(opts.statusPath);
+  const transitions = scores.map((score) => {
+    const covered = Object.keys(score.perTask);
+    const decision: TransitionDecision = applyTransition(store, {
+      profileId: score.profileId,
+      suite: opts.suite,
+      live: !!opts.live,
+      model: opts.model,
+      endpoint: opts.endpoint ?? (opts.live ? "configured" : "recorded"),
+      scaffoldVersion: SCAFFOLD_VERSION,
+      suiteTaskIds: allTasks.map((t) => t.meta.id),
+      coveredTaskIds: covered,
+      passAt1: score.passAt1,
+      runsPerTask: score.runsPerTask,
+      date: now.toISOString().slice(0, 10),
+    });
+    return { profileId: score.profileId, tuned: decision.tuned, reason: decision.reason };
+  });
+
+  const summary: BenchSummary = {
+    runId,
+    suite: opts.suite,
+    model: opts.model,
+    live: !!opts.live,
+    endpoint: opts.endpoint ?? (opts.live ? "configured" : "recorded"),
+    scaffoldVersion: SCAFFOLD_VERSION,
+    date: now.toISOString().slice(0, 10),
+    controls,
+    scores,
+    transitions,
+    budgetExceeded,
+    rows: rows.length,
+  };
+
+  if (opts.writeArtifacts !== false) {
+    const runsDir = join(cwd, "benchmarks", "runs");
+    mkdirSync(runsDir, { recursive: true });
+    writeFileSync(join(runsDir, `${runId}.jsonl`), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    writeFileSync(join(runsDir, `${runId}-summary.json`), JSON.stringify(summary, null, 2) + "\n");
+    writeFileSync(join(runsDir, "bench-summary-latest.json"), JSON.stringify(summary, null, 2) + "\n");
+    saveEvalStatusStore(store, opts.statusPath);
+    // Board run record (merged into past tasks like workflow runs).
+    const boardDir = benchRunsDir();
+    mkdirSync(boardDir, { recursive: true });
+    writeFileSync(
+      join(boardDir, `${runId}.json`),
+      JSON.stringify(
+        {
+          id: runId,
+          suite: opts.suite,
+          model: opts.model,
+          live: !!opts.live,
+          scaffoldVersion: SCAFFOLD_VERSION,
+          startedAt: now.toISOString(),
+          tasks: rows.map((r) => ({ id: `${r.taskId}-${r.runIndex}`, taskId: r.taskId, profileId: r.profileId, pass: r.pass, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: r.costUsd, wallMs: r.wallMs })),
+          totals: {
+            tokensIn: rows.reduce((s, r) => s + r.tokensIn, 0),
+            tokensOut: rows.reduce((s, r) => s + r.tokensOut, 0),
+            costUsd: rows.reduce((s, r) => s + r.costUsd, 0),
+            passed: rows.filter((r) => r.pass).length,
+            total: rows.length,
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  }
+
+  await opts.emitTree?.({ ...rootEvent, status: budgetExceeded ? "error" : "done", testStatus: rows.every((r) => r.pass) ? "pass" : "fail" });
+  return { summary, rows };
+}
+
+// -------------------------------------------------------------------- plan
+
+export interface PlanCell {
+  suite: BenchSuite;
+  profileId: string;
+  model: string;
+  runs: number;
+  tasks: number;
+  estTokens: number;
+  estWallMs: number;
+  estimateBasis: string;
+  command: string;
+}
+
+export interface LivePlan {
+  scaffoldVersion: string;
+  cells: PlanCell[];
+  totalEstTokens: number;
+  instructions: string[];
+}
+
+/** Profiles in the feverdream live wave (RESULTS.md order: local, cheap, frontier). */
+export const LIVE_WAVE_PROFILES = [
+  "qwen3-coder-30b", "qwen3.8-27b", "devstral-24b", "gpt-oss-20b", "qwen2.5-coder-7b",
+  "llama3.1-8b", "deepseek-r1-14b", "gemma4-e4b", "qwen3-8b",
+  "deepseek-v4.1-flash", "glm-5.3-flash", "minimax-m3.1-flash", "gpt-6-luna", "qwen3.8-flash",
+  "claude-opus-5.5", "claude-fable-5.2", "gpt-6.2-astra", "gemini-4-carbon", "gemini-4-argon",
+  "muse-spark-1.1", "grok-4.7", "copilot-fusion",
+];
+
+/**
+ * The exact live matrix for the feverdream wave. Token/time estimates come
+ * from the latest recorded summary when present (labelled), else from
+ * scaffold prompt sizes. When the token lands, each cell is one command.
+ */
+export function buildLivePlan(opts: {
+  cwd?: string;
+  tasksRoot?: string;
+  profileIds?: string[];
+  runs?: number;
+  modelFor?: (profileId: string) => string;
+}): LivePlan {
+  const cwd = opts.cwd ?? process.cwd();
+  const runs = opts.runs ?? 3;
+  const profileIds = opts.profileIds ?? LIVE_WAVE_PROFILES;
+  const modelFor = opts.modelFor ?? ((id: string) => id);
+  let recorded: BenchSummary | null = null;
+  const latestPath = join(cwd, "benchmarks", "runs", "bench-summary-latest.json");
+  if (existsSync(latestPath)) {
+    try {
+      recorded = JSON.parse(readFileSync(latestPath, "utf-8")) as BenchSummary;
+    } catch {
+      recorded = null;
+    }
+  }
+  const cells: PlanCell[] = [];
+  for (const suite of ["tb", "pro"] as BenchSuite[]) {
+    const tasks = loadSuite(suite, opts.tasksRoot ?? defaultTasksRoot(cwd));
+    for (const profileId of [...profileIds, "generic"]) {
+      const profile = profileId === "generic" ? genericProfile() : resolveForcedHarness(profileId).profile;
+      const rec = recorded?.scores.find((s) => s.profileId === profileId);
+      let estTokens: number;
+      let estWallMs: number;
+      let basis: string;
+      if (rec && recorded!.suite === suite) {
+        estTokens = Math.round(rec.medianTokens * tasks.length * runs);
+        estWallMs = Math.round(rec.medianWallMs * tasks.length * runs);
+        basis = `recorded ${recorded!.runId} medians (live will differ; tokens are chars/4 estimates)`;
+      } else {
+        const promptTokens = tasks.reduce((s, t) => {
+          const sc = buildScaffold(t, profile);
+          return s + Math.ceil((sc.system.length + sc.user.length) / 4);
+        }, 0);
+        estTokens = promptTokens * runs * 4; // prompt re-sent across loop steps; labelled rough
+        estWallMs = 0;
+        basis = "scaffold prompt sizes ×4 loop factor (no recorded summary for this cell yet)";
+      }
+      const model = modelFor(profileId);
+      cells.push({
+        suite,
+        profileId,
+        model,
+        runs,
+        tasks: tasks.length,
+        estTokens,
+        estWallMs,
+        estimateBasis: basis,
+        command: `ra bench run --suite ${suite} --model ${model} ${profileId === "generic" ? "--generic" : `--profile ${profileId}`} --runs ${runs} --live`,
+      });
+    }
+  }
+  return {
+    scaffoldVersion: SCAFFOLD_VERSION,
+    cells,
+    totalEstTokens: cells.reduce((s, c) => s + c.estTokens, 0),
+    instructions: [
+      "Endpoint: https://ia.feverdream.cloud/v1 (OpenAI-compatible). Configure it as an RA provider block with the bearer token referenced via {env:...} templating — the token itself comes from the Secure Vault, never from chat or files.",
+      "Map each served model id to its profile first: `ra harness resolve <model-id>` (exact/alias/inferred). A profile tunes only from a live full-suite run under its own id; inferred profiles stay provisional until a registry profile exists.",
+      "Run order: local set first (free), then cheap hosted, then frontier. The generic leg runs once per suite as the constant-scaffold control every tuned profile must beat.",
+      "Each cell writes JSONL + summary under benchmarks/runs/ and applies tuned transitions with provenance (suite, date, endpoint, scaffold version). Publish the table in benchmarks/RESULTS.md — never bare numbers.",
+      "Budget guard: add --budget <usd> per cell; the runner stops before exceeding it and exits 5.",
+    ],
+  };
+}

@@ -25,6 +25,7 @@ import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
 import type { WorkflowRunRecord } from "../workflows/types.ts";
+import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalStatusStore } from "../bench/status.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 
@@ -268,12 +269,25 @@ export interface HarnessRow {
   model: string;
   family: string;
   tier: string;
+  /** Effective status: earned live-eval (bench store) beats the shipped label. */
   evalStatus: string;
   contextBudget: number;
   editFormat: string;
   repair: string;
   smokePassed: number;
   smokeChecks: number;
+  /** Latest bench score for this profile (P4.10), or null when never benched. */
+  bench: { suite: string; passAt1: number; passAtK: number; runsPerTask: number; live: boolean; date: string } | null;
+}
+
+export interface BenchBoardInfo {
+  runId: string;
+  suite: string;
+  model: string;
+  live: boolean;
+  scaffoldVersion: string;
+  date: string;
+  tuned: string[];
 }
 
 export interface BoardState extends WebState {
@@ -285,6 +299,8 @@ export interface BoardState extends WebState {
   providers: { configured: string[]; rows: ProviderRow[] };
   harnessRows: HarnessRow[];
   smoke: { passed: number; checks: number; ok: boolean };
+  /** Latest P4.10 bench summary (null until the first bench run lands). */
+  bench: BenchBoardInfo | null;
 }
 
 export function buildWebState(store: AgentTreeStore, startedAt: number): WebState {
@@ -532,6 +548,72 @@ export function workflowRunTasks(records: WorkflowRunRecord[] = listWorkflowRuns
   });
 }
 
+interface BenchSummaryShape {
+  runId: string;
+  suite: string;
+  model: string;
+  live: boolean;
+  scaffoldVersion: string;
+  date: string;
+  scores: Array<{ profileId: string; passAt1: number; passAtK: number; runsPerTask: number }>;
+}
+
+/** Latest bench summary + tuned store from the repo's benchmarks/ (P4.10). */
+export function readBenchBoard(cwd: string): { summary: BenchSummaryShape | null; store: EvalStatusStore } {
+  let summary: BenchSummaryShape | null = null;
+  try {
+    const p = join(cwd, "benchmarks", "runs", "bench-summary-latest.json");
+    if (existsSync(p)) summary = JSON.parse(readFileSync(p, "utf-8")) as BenchSummaryShape;
+  } catch {
+    summary = null;
+  }
+  let store: EvalStatusStore = { version: 1, tuned: {} };
+  try {
+    store = loadEvalStatusStore(defaultStatusPath(cwd));
+  } catch {
+    store = { version: 1, tuned: {} };
+  }
+  return { summary, store };
+}
+
+interface BenchRunRecordShape {
+  id: string;
+  suite: string;
+  model: string;
+  live: boolean;
+  startedAt: string;
+  tasks: Array<{ pass: boolean; wallMs: number }>;
+  totals: { tokensIn: number; tokensOut: number; costUsd: number; passed: number; total: number };
+}
+
+/** Bench run records (~/.ra/bench/runs) as past-task rows (P4.10). */
+export function benchRunTasks(dir = join(homedir(), ".ra", "bench", "runs")): TaskRow[] {
+  if (!existsSync(dir)) return [];
+  const rows: TaskRow[] = [];
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".json")).sort()) {
+    try {
+      const r = JSON.parse(readFileSync(join(dir, f), "utf-8")) as BenchRunRecordShape;
+      const startedAt = Date.parse(r.startedAt) || 0;
+      rows.push({
+        id: r.id,
+        title: `bench ${r.suite} · ${r.model}${r.live ? "" : " (recorded)"}`,
+        status: r.totals.passed === r.totals.total ? "done" : "error",
+        startedAt,
+        durationMs: r.tasks.reduce((s, t) => s + t.wallMs, 0),
+        nodes: r.tasks.length + 1,
+        tokensIn: r.totals.tokensIn,
+        tokensOut: r.totals.tokensOut,
+        costUsd: r.totals.costUsd,
+        reuse: 0, // bench lanes are LLM/recorded — no tool workers, honestly 0
+        tests: r.totals.total && r.totals.passed === r.totals.total ? "pass" : "fail",
+      });
+    } catch {
+      /* unreadable record: skip, never break the Board */
+    }
+  }
+  return rows;
+}
+
 export function buildBoardState(store: AgentTreeStore, startedAt: number, cwd = process.cwd()): BoardState {
   const base = buildWebState(store, startedAt);
   const profiles = listHarnessProfiles();
@@ -544,31 +626,50 @@ export function buildBoardState(store: AgentTreeStore, startedAt: number, cwd = 
   } catch {
     checkpoints = [];
   }
+  const benchBoard = readBenchBoard(cwd);
+  const benchByProfile = new Map((benchBoard.summary?.scores ?? []).map((s) => [s.profileId, s]));
   return {
     ...base,
     band: buildBand(base.tree),
     tasks: (() => {
       const live = buildTasks(base.tree);
       const liveIds = new Set(live.map((t) => t.id));
-      return [...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id))];
+      return [...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id))];
     })(),
     moa,
     swarm: readSwarms(cwd),
     checkpoints,
     providers: readProviders(moa),
-    harnessRows: profiles.map((p) => ({
-      id: p.id,
-      model: p.model,
-      family: p.family,
-      tier: p.tier,
-      evalStatus: p.evalStatus,
-      contextBudget: p.contextBudget,
-      editFormat: p.editFormat,
-      repair: p.toolCall.repair,
-      smokePassed: smokeById.get(p.id)?.passed ?? 0,
-      smokeChecks: smokeById.get(p.id)?.checks ?? 0,
-    })),
+    harnessRows: profiles.map((p) => {
+      const bench = benchByProfile.get(p.id);
+      return {
+        id: p.id,
+        model: p.model,
+        family: p.family,
+        tier: p.tier,
+        evalStatus: effectiveEvalStatus(p, benchBoard.store),
+        contextBudget: p.contextBudget,
+        editFormat: p.editFormat,
+        repair: p.toolCall.repair,
+        smokePassed: smokeById.get(p.id)?.passed ?? 0,
+        smokeChecks: smokeById.get(p.id)?.checks ?? 0,
+        bench: bench && benchBoard.summary
+          ? { suite: benchBoard.summary.suite, passAt1: bench.passAt1, passAtK: bench.passAtK, runsPerTask: bench.runsPerTask, live: benchBoard.summary.live, date: benchBoard.summary.date }
+          : null,
+      };
+    }),
     smoke: { passed: smoke.totals.passed, checks: smoke.totals.checks, ok: smoke.ok },
+    bench: benchBoard.summary
+      ? {
+          runId: benchBoard.summary.runId,
+          suite: benchBoard.summary.suite,
+          model: benchBoard.summary.model,
+          live: benchBoard.summary.live,
+          scaffoldVersion: benchBoard.summary.scaffoldVersion,
+          date: benchBoard.summary.date,
+          tuned: Object.keys(benchBoard.store.tuned),
+        }
+      : null,
   };
 }
 
@@ -768,15 +869,20 @@ function renderProviders(p: BoardState["providers"]): string {
 <p class="note">Latency = mean MoA card duration per model; — means no timed cards yet. Costs from the usage ledger (~/.ra/usage.json).</p>`;
 }
 
-function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"]): string {
+function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench: BenchBoardInfo | null): string {
   const body = rows
-    .map(
-      (r) =>
-        `<tr><td class="mono">${escapeHtml(r.id)}</td><td class="mono">${escapeHtml(r.model)}</td><td>${escapeHtml(r.tier)}</td><td class="num">${fmtTokens(r.contextBudget)}</td><td>${escapeHtml(r.editFormat)}</td><td>${escapeHtml(r.repair)}</td><td>${escapeHtml(r.evalStatus)}</td><td class="num">${r.smokePassed}/${r.smokeChecks}</td></tr>`,
-    )
+    .map((r) => {
+      const benchCell = r.bench
+        ? `${(r.bench.passAt1 * 100).toFixed(0)}% <span class="dim">${escapeHtml(r.bench.suite)}${r.bench.live ? "" : " recorded"}</span>`
+        : '<span class="dim">—</span>';
+      return `<tr><td class="mono">${escapeHtml(r.id)}</td><td class="mono">${escapeHtml(r.model)}</td><td>${escapeHtml(r.tier)}</td><td class="num">${fmtTokens(r.contextBudget)}</td><td>${escapeHtml(r.editFormat)}</td><td>${escapeHtml(r.repair)}</td><td>${escapeHtml(r.evalStatus)}</td><td class="num">${r.smokePassed}/${r.smokeChecks}</td><td class="num">${benchCell}</td></tr>`;
+    })
     .join("");
-  return `<p id="harness-summary">${rows.length} harness profiles · smoke gate ${smoke.passed}/${smoke.checks} checks ${smoke.ok ? "passing" : "FAILING"} · live evals pending (P4.3)</p>
-<table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th></tr></thead><tbody>${body}</tbody></table>`;
+  const benchLine = bench
+    ? `bench ${escapeHtml(bench.runId)}: ${escapeHtml(bench.suite)} · ${escapeHtml(bench.model)} · ${bench.live ? "live" : "recorded lanes (machinery proof, not quality)"} · scaffold ${escapeHtml(bench.scaffoldVersion)} · tuned: ${bench.tuned.length ? escapeHtml(bench.tuned.join(", ")) : "none yet"}`
+    : "no bench run yet (P4.10: `ra bench run --suite tb --model <id>`)";
+  return `<p id="harness-summary">${rows.length} harness profiles · smoke gate ${smoke.passed}/${smoke.checks} checks ${smoke.ok ? "passing" : "FAILING"} · ${benchLine}</p>
+<table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th><th class="num">Bench pass@1</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
 const BOARD_CSS = `
@@ -1031,7 +1137,7 @@ export function renderBoard(state: BoardState): string {
 <section id="swarm-section"><h2><span class="kicker">Swarm</span>Worktrees</h2>${renderSwarm(state.swarm)}</section>
 <section id="diff-section"><h2><span class="kicker">Checkpoints</span>Diff viewer</h2>${renderCheckpoints(state.checkpoints)}<div id="diff-out"></div></section>
 <section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers)}</section>
-<section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke)}</section>
+<section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke, state.bench)}</section>
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
 </main>
 <footer>RA Board (P4.6 v2) · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · tree events <code>POST /api/tree/event</code> · sessions metadata-only; transcripts stay behind <code>GET /session?cwd=</code></footer>
@@ -1052,6 +1158,7 @@ export function renderDashboard(state: WebState): string {
     providers: { configured: [], rows: [] },
     harnessRows: [],
     smoke: { passed: 0, checks: 0, ok: true },
+    bench: null,
   };
   return renderBoard(board);
 }

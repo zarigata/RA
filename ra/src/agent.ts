@@ -35,6 +35,7 @@ import {
   harnessHintLines,
   newRepairRunState,
   repairForRun,
+  resolveForcedHarness,
   resolveRunHarness,
   selfReviewDue,
   transientRetriesFor,
@@ -919,6 +920,12 @@ async function compactConversation(plan: CompactionPlan, config: RaConfig): Prom
 export interface RunTaskAgentOptions {
   maxSteps?: number;
   /**
+   * P4.10 bench: force this harness profile id (or "generic") for the whole
+   * run, including across provider fallbacks. Constant-scaffold comparisons
+   * vary ONLY the profile, so a fallback must not silently swap harnesses.
+   */
+  harnessProfileId?: string;
+  /**
    * Wave 3c (F4): step-limit exhaustion degrades to the last model output
    * with `status: "partial"` instead of throwing. Advisory callers (pipeline
    * planner/review stages) set this — a wandering weak model on a tiny step
@@ -961,7 +968,7 @@ async function runAdaptive(
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId });
   }
   if (result.status === "resumable") {
     // Context exhausted even after continuations: escalate once to a model
@@ -976,7 +983,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -991,7 +998,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1086,7 +1093,11 @@ async function executeTaskAgent(
   // P4.4: resolve the harness profile for the selected model once per run
   // and enforce it (context budget/pressure, repair, edit format, retry,
   // self-review). Throws on a corrupted profile — never silently defaults.
-  let harness: ResolvedHarness = resolveRunHarness(configured);
+  // P4.10: a forced profile (bench constant-scaffold runs) wins over
+  // per-model resolution and sticks across fallbacks below.
+  let harness: ResolvedHarness = opts.harnessProfileId
+    ? resolveForcedHarness(opts.harnessProfileId)
+    : resolveRunHarness(configured);
   const repairState: RepairRunState = newRepairRunState();
   let temperature = meta.temperature ?? harness.profile.temperature;
   ctx = { ...ctx, capabilities: resolveCapabilities(config, agentPerms ?? {}, meta.tools, bashPatterns, ctx.capabilities), sandbox: config.sandbox };
@@ -1349,7 +1360,9 @@ async function executeTaskAgent(
             // P4.4: the fallback model runs under ITS OWN harness profile —
             // re-resolve budget/pressure/repair/edit/retry, reset the repair
             // streak, and record the profile id on the fallback event.
-            harness = resolveRunHarness(candidate);
+            // P4.10 exception: a forced bench profile sticks (the profile is
+            // the variable under test; swapping it would confound the cell).
+            if (!opts.harnessProfileId) harness = resolveRunHarness(candidate);
             repairState.attempts = 0;
             temperature = meta.temperature ?? harness.profile.temperature;
             const r = await withRetry(chat, transientRetriesFor(harness.profile));

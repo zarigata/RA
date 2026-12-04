@@ -281,6 +281,15 @@ export function validateWorkflow(def: WorkflowDef, opts: ValidateOptions = {}): 
     }
   }
 
+  // P5.4 packInventory workflows derive their steps from the bound
+  // pack's inventory spec at run time; discovery validates the envelope
+  // only, the runner validates the expanded definition strictly.
+  if (def.packInventory) {
+    if (def.requiresPack) errors.push("workflow.packInventory: conflicts with requiresPack — the pack is chosen per run (--pack), not pinned");
+    if (Array.isArray(def.steps) && def.steps.length) errors.push("workflow.packInventory: steps are derived from the pack inventory spec — declare steps: [] (declared steps would be ignored)");
+    return { errors };
+  }
+
   if (!Array.isArray(def.steps) || !def.steps.length) errors.push("workflow.steps: must declare at least one step");
   const ids = new Set<string>();
   for (const id of allStepIds(def)) {

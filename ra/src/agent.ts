@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { AGENTS_DIR, ANUBIS_HOME } from "./paths.ts";
 import { runImportedHooksFor } from "./plugins/hook-shim.ts";
 import { pickOllamaEndpoint, pickModel, pickClientForModel, resolveModelFallbacks, isAuthError, isUserCancel, isContextOverflowError } from "../../anubis/src/ollama.ts";
-import { recordChatUsage } from "../../anubis/src/cost.ts";
+import { recordChatUsage, estimateCost, estimateTokensFromChars } from "../../anubis/src/cost.ts";
+import type { AgentRunEvent } from "./run-events.ts";
 import { contextPolicy, modelMaxContext, modelMaxContextLive, usableContext, modelKind, ContextLedger, type ContextInfo, type ContextPressure } from "../../anubis/src/context-limits.ts";
 import { resolveRoleModel } from "../../anubis/src/router.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
@@ -101,6 +102,10 @@ export interface TaskResult {
   context?: ContextStats;
   /** Context-pressure escalations to a bigger-window model (reason recorded). */
   escalations?: Array<{ from: string; to: string; reason: string }>;
+  /** Token/cost totals across every chat in the run (P5.4 NDJSON step.done). Provider usage when reported, chars/4 otherwise. */
+  tokensIn?: number;
+  tokensOut?: number;
+  costUsd?: number;
 }
 
 export interface FallbackEvent {
@@ -932,6 +937,12 @@ export interface RunTaskAgentOptions {
    * budget then downgrades the stage, never aborts the whole run.
    */
   softStepLimit?: boolean;
+  /**
+   * P5.4: streaming run events (step.tool / step.edit) for
+   * `ra run --format ndjson`. The pipeline runner stamps runId/stage
+   * and forwards to the NDJSON sink; absent = no events (default).
+   */
+  onEvent?: (event: AgentRunEvent) => void;
 }
 
 export async function runTaskAgent(
@@ -959,16 +970,20 @@ async function runAdaptive(
 ): Promise<TaskResult> {
   const policy = contextPolicy(config);
   const adaptive = policy.adaptive && process.env.RA_NO_ADAPTIVE !== "1";
-  if (!adaptive) return executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task });
+  // P5.4: token/cost totals accumulate across continuations so the
+  // NDJSON step.done for the stage reports the whole stage's spend.
+  const usageTotals = { tokensIn: 0, tokensOut: 0, costUsd: 0 };
+  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd });
+  if (!adaptive) return attachUsage(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, usageTotals }));
   const stats: ContextStats = { windowTokens: 0, usedTokens: 0, source: "", resumes: 0, compactions: 0, escalations: 0 };
-  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats });
-  const attachStats = (r: TaskResult): TaskResult => ({ ...r, context: { ...stats } });
+  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals });
+  const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
   let resumes = 0;
   while (result.status === "resumable" && resumes < policy.resumeLimit) {
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, onEvent: runOpts.onEvent, usageTotals });
   }
   if (result.status === "resumable") {
     // Context exhausted even after continuations: escalate once to a model
@@ -983,7 +998,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, onEvent: runOpts.onEvent, usageTotals });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -998,7 +1013,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number } } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1408,9 +1423,32 @@ async function executeTaskAgent(
     }
     const inChars = messages.reduce((n, m) => n + m.content.length, 0);
     recordChatUsage(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd, harness.profile.id);
+    // P5.4: accumulate the same accounting recordChatUsage persists, so
+    // NDJSON step.done reports this stage's real spend.
+    if (opts.usageTotals) {
+      const tin = res.usage?.prompt_tokens ?? estimateTokensFromChars(inChars);
+      const tout = res.usage?.completion_tokens ?? estimateTokensFromChars(last.length);
+      opts.usageTotals.tokensIn += tin;
+      opts.usageTotals.tokensOut += tout;
+      opts.usageTotals.costUsd += estimateCost(res.model, tin, tout);
+    }
     messages.push({ role: "assistant", content: last });
 
+    const filesBefore = ctx.filesWritten?.length ?? 0;
     const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel } });
+    // P5.4 NDJSON events: one step.tool per executed tool call, plus a
+    // step.edit when the call mutated files. DONE is stage completion
+    // (the runner's step.done), not a tool event.
+    if (opts.onEvent) {
+      const verb = last.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
+      if (verb && verb !== "done") {
+        opts.onEvent({ type: "step.tool", step: i, tool: verb, status: tool.note.startsWith("Error:") ? "error" : "done" });
+        const edited = (ctx.filesWritten ?? []).slice(filesBefore);
+        if ((verb === "write" || verb === "edit" || verb === "multiedit") && edited.length) {
+          opts.onEvent({ type: "step.edit", step: i, tool: verb, files: edited });
+        }
+      }
+    }
     if (tool.note.startsWith("Error:")) toolErrors++;
     if ((tool.done || !tool.note) && needsEdit && ctx.mutations!.count === initialWrites) {
       if (completionRepairs++ >= 1 || i === steps - 1) throw new Error(`Agent ${role} ended without applying the requested edits. Last response: ${last.slice(0, 1200)}`);

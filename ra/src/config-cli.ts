@@ -6,6 +6,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeJsonAtomic } from "../../anubis/src/cost.ts";
 import {
   configCandidates,
   loadRaConfig,
@@ -408,13 +409,117 @@ export function formatConfigValidate(insp: ConfigInspection): string {
   return lines.join("\n");
 }
 
+export interface ConfigEditResult {
+  code: number;
+  file: string | null;
+  key: string;
+  /** Masked value written (secrets never echo); undefined on unset/refusal. */
+  value?: unknown;
+  unset?: boolean;
+  warnings: ConfigIssue[];
+  error?: string;
+}
+
+const KEY_SEGMENT = /^[A-Za-z0-9_-]+$/;
+
+/** Parse a CLI scalar: JSON when it parses to a scalar, else the raw string. */
+function parseScalar(raw: string): { ok: true; value: string | number | boolean | null } | { ok: false } {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || ["string", "number", "boolean"].includes(typeof parsed)) {
+      return { ok: true, value: parsed as string | number | boolean | null };
+    }
+    return { ok: false }; // object/array — config edit sets scalars only
+  } catch {
+    return { ok: true, value: raw };
+  }
+}
+
+/**
+ * `ra config edit <key> <value>` / `--unset` (P5.4): set one scalar key
+ * in the resolved config file. The candidate document is schema-validated
+ * BEFORE anything is written — a validation error exits 3 with the file
+ * byte-identical. Writes are atomic (tmp + rename). Secret-pattern keys
+ * refuse literal values: they must use an {env:VAR} template, and the
+ * error names that rule. Exit codes: 2 usage (bad key syntax, non-scalar
+ * value, unset of an absent key) · 3 config (missing/invalid file,
+ * schema refusal, secret refusal).
+ */
+export function editConfigValue(opts: { root: string; cwd: string; key: string; value?: string; unset?: boolean; env?: Record<string, string | undefined> }): ConfigEditResult {
+  const env = opts.env ?? (process.env as Record<string, string | undefined>);
+  const selected = configCandidates(opts.root, env).find((c) => c.selected)!;
+  const fail = (code: number, error: string): ConfigEditResult => ({ code, file: selected.exists ? selected.path : null, key: opts.key, warnings: [], error });
+
+  const segments = opts.key.split(".");
+  if (!segments.length || segments.some((s) => !KEY_SEGMENT.test(s))) {
+    return fail(EXIT.USAGE, `ra config edit: invalid key '${opts.key}' (dotted segments of letters/digits/_/-)`);
+  }
+  if (!selected.exists) {
+    return fail(EXIT.CONFIG, `ra config edit: no config file at ${selected.path} — run \`ra setup\` or create ra.json first`);
+  }
+  let raw: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(readFileSync(selected.path, "utf-8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return fail(EXIT.CONFIG, `ra config edit: ${selected.path} is not a JSON object — fix it before editing`);
+    }
+    raw = parsed as Record<string, unknown>;
+  } catch (e) {
+    return fail(EXIT.CONFIG, `ra config edit: ${selected.path} is invalid JSON (${e instanceof Error ? e.message : String(e)}) — fix it before editing`);
+  }
+
+  const candidate = JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
+  let value: string | number | boolean | null | undefined;
+  if (opts.unset) {
+    let node: Record<string, unknown> = candidate;
+    for (const seg of segments.slice(0, -1)) {
+      const next = node[seg];
+      if (!next || typeof next !== "object" || Array.isArray(next)) return fail(EXIT.USAGE, `ra config edit: key '${opts.key}' is not present in ${selected.path}`);
+      node = next as Record<string, unknown>;
+    }
+    const last = segments.at(-1)!;
+    if (!(last in node)) return fail(EXIT.USAGE, `ra config edit: key '${opts.key}' is not present in ${selected.path}`);
+    delete node[last];
+  } else {
+    if (opts.value === undefined) return fail(EXIT.USAGE, `ra config edit: missing value. Usage: ra config edit <key> <value> | ra config edit <key> --unset`);
+    const parsed = parseScalar(opts.value);
+    if (!parsed.ok) return fail(EXIT.USAGE, `ra config edit: value for '${opts.key}' must be a scalar (string/number/boolean/null) — objects and arrays are edited in the file directly`);
+    value = parsed.value;
+    const last = segments.at(-1)!;
+    if (SECRET_KEY.test(last) && !(typeof value === "string" && ENV_TEMPLATE.test(value))) {
+      return fail(EXIT.CONFIG, `ra config edit: refusing to write a literal secret to '${opts.key}' — secret keys must use an {env:VAR} template (e.g. {env:MY_API_KEY}); the literal value was not written`);
+    }
+    let node: Record<string, unknown> = candidate;
+    for (const seg of segments.slice(0, -1)) {
+      const next = node[seg];
+      if (!next || typeof next !== "object" || Array.isArray(next)) node[seg] = {};
+      node = node[seg] as Record<string, unknown>;
+    }
+    node[last] = value;
+  }
+
+  const issues = validateConfigData(candidate, selected.path);
+  const errors = issues.filter((i) => i.severity === "error");
+  if (errors.length) {
+    return { code: EXIT.CONFIG, file: selected.path, key: opts.key, warnings: [], error: `ra config edit: ${errors[0]!.message} (expected: ${errors[0]!.expected}) — file untouched` };
+  }
+  writeJsonAtomic(selected.path, candidate);
+  return {
+    code: EXIT.OK,
+    file: selected.path,
+    key: opts.key,
+    ...(opts.unset ? { unset: true } : { value: maskSecrets(value, segments.at(-1)!) }),
+    warnings: issues.filter((i) => i.severity === "warning"),
+  };
+}
+
 export interface ConfigCommandResult {
   code: number;
   text: string;
   data: unknown;
 }
 
-/** `ra config show|path|validate [--json] [--cwd DIR] [--model ID] [--small-model ID]` */
+/** `ra config show|path|validate|edit [--json] [--cwd DIR] [--model ID] [--small-model ID]` */
 export function runConfigCommand(argv: string[], opts: { root: string; cwd: string }): ConfigCommandResult {
   const asJson = argv.includes("--json");
   const sub = argv.find((a) => !a.startsWith("--")) ?? "show";
@@ -423,6 +528,31 @@ export function runConfigCommand(argv: string[], opts: { root: string; cwd: stri
     return i >= 0 ? argv[i + 1] : undefined;
   };
   const cwd = flag("--cwd") ?? opts.cwd;
+
+  if (sub === "edit") {
+    // Positional args after "edit", skipping flags and their values.
+    const positional: string[] = [];
+    for (let i = argv.indexOf("edit") + 1; i < argv.length; i++) {
+      const a = argv[i]!;
+      if (a === "--cwd" || a === "--model" || a === "--small-model") { i++; continue; }
+      if (a.startsWith("--")) continue;
+      positional.push(a);
+    }
+    const [key, value] = positional;
+    if (!key) {
+      return { code: EXIT.USAGE, text: "ra config edit: missing key. Usage: ra config edit <key> <value> | ra config edit <key> --unset", data: { ok: false, error: "missing key" } };
+    }
+    const unset = argv.includes("--unset");
+    if (!unset && value === undefined) {
+      return { code: EXIT.USAGE, text: "ra config edit: missing value. Usage: ra config edit <key> <value> | ra config edit <key> --unset", data: { ok: false, error: "missing value" } };
+    }
+    const result = editConfigValue({ root: opts.root, cwd, key, value, unset });
+    const data = { ok: result.code === EXIT.OK, file: result.file, key: result.key, ...(result.unset ? { unset: true } : { value: result.value }), warnings: result.warnings, ...(result.error ? { error: result.error } : {}) };
+    const text = result.error
+      ? result.error
+      : `ra config edit: ${result.key} ${result.unset ? "unset" : `= ${formatValue(result.value)}`} (${result.file})${result.warnings.length ? `\nwarnings: ${result.warnings.map((w) => w.message).join("; ")}` : ""}`;
+    return { code: result.code, text, data };
+  }
   const insp = inspectConfig({ root: opts.root, cwd, flagModel: flag("--model"), flagSmallModel: flag("--small-model") });
   const errors = insp.issues.filter((i) => i.severity === "error");
   const warnings = insp.issues.filter((i) => i.severity === "warning");
@@ -449,7 +579,7 @@ export function runConfigCommand(argv: string[], opts: { root: string; cwd: stri
   }
   return {
     code: EXIT.USAGE,
-    text: `ra config: unknown subcommand '${sub}'. Usage: ra config show|path|validate [--json] [--cwd DIR]`,
+    text: `ra config: unknown subcommand '${sub}'. Usage: ra config show|path|validate|edit [--json] [--cwd DIR]`,
     data: { ok: false, error: `unknown subcommand '${sub}'` },
   };
 }

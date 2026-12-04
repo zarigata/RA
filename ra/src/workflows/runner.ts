@@ -170,6 +170,15 @@ interface CompiledWave {
 }
 
 export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): Promise<WorkflowRunRecord> {
+  // P5.4: packInventory workflows derive their steps from the bound
+  // pack's inventory spec; expansion re-validates strictly below.
+  if (def.packInventory) {
+    if (!opts.pack) {
+      throw new WorkflowConfigError(`workflow '${def.name}' derives its steps from a pack inventory spec — run with --pack <pack>`);
+    }
+    const { expandPackInventory } = await import("./pack-inventory.ts");
+    def = expandPackInventory(def, opts.pack);
+  }
   if (def.requiresPack && !opts.pack) {
     throw new WorkflowConfigError(`workflow '${def.name}' requires pack '${def.requiresPack}' (run with --pack ${def.requiresPack})`);
   }

@@ -17,13 +17,56 @@ export function doctorExitCode(checks: DoctorCheck[]): number {
   return EXIT.RUNTIME;
 }
 
+/** Doctor check categories (P5.4). Stable strings — automation may filter on them. */
+export const DOCTOR_CATEGORIES = ["runtime", "config", "providers", "harness", "packs", "hooks"] as const;
+export type DoctorCategory = (typeof DOCTOR_CATEGORIES)[number];
+
 export interface DoctorCheck {
   /** Stable check id (safe for automation/support tickets; never renumber). */
   id: string;
+  /** P5.4 grouping for --summary/--category; derived from the id prefix. */
+  category: DoctorCategory;
   name: string;
   status: "pass" | "fail" | "info";
   detail?: string;
   fix?: string;
+}
+
+/** Category for a check id — one mapping so ids and categories never drift. */
+export function categoryForCheck(id: string): DoctorCategory {
+  if (id.startsWith("config.")) return "config";
+  if (/^(network|models|auth|context)\./.test(id)) return "providers";
+  if (id.startsWith("harness.")) return "harness";
+  if (id.startsWith("packs.")) return "packs";
+  if (id.startsWith("hooks.")) return "hooks";
+  return "runtime"; // runtime.*, install.*, state.*
+}
+
+export interface DoctorSummary {
+  pass: number;
+  fail: number;
+  info: number;
+  byCategory: Record<DoctorCategory, { pass: number; fail: number; info: number }>;
+  /** Failing checks, worst first (config > provider > runtime, then id). */
+  failures: DoctorCheck[];
+}
+
+export function summarizeDoctor(checks: DoctorCheck[]): DoctorSummary {
+  const byCategory = Object.fromEntries(
+    DOCTOR_CATEGORIES.map((c) => [c, { pass: 0, fail: 0, info: 0 }]),
+  ) as DoctorSummary["byCategory"];
+  for (const c of checks) byCategory[c.category][c.status]++;
+  const rank = (c: DoctorCheck) => (c.id.startsWith("config.") ? 0 : /^(network|models|auth)\./.test(c.id) ? 1 : 2);
+  const failures = checks
+    .filter((c) => c.status === "fail")
+    .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+  return {
+    pass: checks.filter((c) => c.status === "pass").length,
+    fail: failures.length,
+    info: checks.filter((c) => c.status === "info").length,
+    byCategory,
+    failures,
+  };
 }
 
 export interface DoctorReport {
@@ -35,7 +78,15 @@ export interface DoctorReport {
   lines: string[];
 }
 
-function printReport(report: DoctorReport, json: boolean, fix?: Record<string, unknown>): void {
+export interface DoctorOptions {
+  summary?: boolean;
+  category?: DoctorCategory;
+}
+
+function printReport(report: DoctorReport, json: boolean, fix?: Record<string, unknown>, opts: DoctorOptions = {}): void {
+  // --category filters the DISPLAYED checks only; the exit code always
+  // reflects the full report (P4.5 contract unchanged).
+  const checks = opts.category ? report.checks.filter((c) => c.category === opts.category) : report.checks;
   if (json) {
     // Checks carry names/status/fixes only — never key material — so this
     // JSON is safe to paste into an issue (P4.5).
@@ -43,21 +94,47 @@ function printReport(report: DoctorReport, json: boolean, fix?: Record<string, u
       ok: report.ok,
       version: report.version,
       exitCode: report.exitCode,
-      checks: report.checks,
+      ...(opts.category ? { category: opts.category } : {}),
+      summary: summarizeDoctor(checks),
+      checks,
       ...(fix ? { fix } : {}),
     }, null, 2));
+  } else if (opts.summary || opts.category) {
+    console.log(formatDoctorSummary(report, checks, opts.category));
   } else {
     console.log(report.lines.join("\n"));
   }
 }
 
-export async function runDoctor(fix = false, json = false): Promise<number> {
+/** --summary text: counts by severity, failures worst-first, grouped by category. */
+export function formatDoctorSummary(report: DoctorReport, checks: DoctorCheck[], category?: DoctorCategory): string {
+  const s = summarizeDoctor(checks);
+  const lines: string[] = [`RA doctor v${report.version} — summary${category ? ` (category: ${category})` : ""}`];
+  lines.push(`pass ${s.pass} · fail ${s.fail} · info ${s.info} · exit ${report.exitCode}`);
+  if (s.failures.length) {
+    lines.push("", "Failures (worst first):");
+    for (const f of s.failures) lines.push(`  ✗ [${f.category}] ${f.id} — ${f.name}${f.fix ? `\n    → ${f.fix}` : ""}`);
+  }
+  lines.push("", "By category:");
+  for (const cat of DOCTOR_CATEGORIES) {
+    const c = s.byCategory[cat];
+    if (category && cat !== category) continue;
+    lines.push(`  ${cat}: pass ${c.pass} · fail ${c.fail} · info ${c.info}`);
+    for (const chk of checks.filter((x) => x.category === cat)) {
+      const mark = chk.status === "pass" ? "✓" : chk.status === "fail" ? "✗" : "○";
+      lines.push(`    ${mark} ${chk.id} — ${chk.name}${chk.detail ? ` (${chk.detail})` : ""}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export async function runDoctor(fix = false, json = false, opts: DoctorOptions = {}): Promise<number> {
   const before = await doctorReport();
   if (!fix || before.ok) {
-    printReport(before, json);
+    printReport(before, json, undefined, opts);
     return before.exitCode;
   }
-  if (!json) printReport(before, false);
+  if (!json) printReport(before, false, undefined, opts);
   // --fix: repair a stale model config, then re-run once and print before/after.
   const ascii = process.env.RA_ASCII === "1" || process.env.RA_ASCII === "true" || process.env.TERM === "dumb";
   const mark = (ok: boolean) => (ascii ? (ok ? "+" : "x") : ok ? "✓" : "✗");
@@ -68,7 +145,7 @@ export async function runDoctor(fix = false, json = false): Promise<number> {
     const { found } = await scanLocalTargets(process.env as Record<string, string>);
     if (found.length === 0) {
       say(`${mark(false)} no local model server found — fix would set nothing. Start Ollama / LM Studio, then re-run.`);
-      if (json) printReport(before, true, { attempted: true, action: "none", reason: "no local model server found" });
+      if (json) printReport(before, true, { attempted: true, action: "none", reason: "no local model server found" }, opts);
       return EXIT.PROVIDER;
     }
     const { loadRaConfig } = await import("../../anubis/src/config.ts");
@@ -83,19 +160,19 @@ export async function runDoctor(fix = false, json = false): Promise<number> {
     });
     if (cfg?.small_model && pick.small === cfg.small_model) {
       say(`${mark(true)} lane already working (${cfg.small_model}) — nothing to fix`);
-      if (json) printReport(before, true, { attempted: true, action: "none", reason: "lane already working" });
+      if (json) printReport(before, true, { attempted: true, action: "none", reason: "lane already working" }, opts);
       return before.exitCode;
     }
     const { configPath } = saveSetupChoice({ root: ANUBIS_HOME, found, small: pick.small, big: pick.big });
     say(`${mark(true)} wrote ${pick.small ?? "(none)"} → ${configPath}`);
     const after = await doctorReport();
     say(`\nRA doctor (after fix) — exit ${after.exitCode}`);
-    if (json) printReport(after, true, { attempted: true, action: "wrote-config", configPath });
-    else printReport(after, false);
+    if (json) printReport(after, true, { attempted: true, action: "wrote-config", configPath }, opts);
+    else printReport(after, false, undefined, opts);
     return after.exitCode;
   } catch (e) {
     console.error(`RA doctor --fix failed: ${String(e)}`);
-    if (json) printReport(before, true, { attempted: true, action: "failed", reason: String(e) });
+    if (json) printReport(before, true, { attempted: true, action: "failed", reason: String(e) }, opts);
     return classifyError(e);
   }
 }
@@ -129,7 +206,7 @@ export async function doctorReport(): Promise<DoctorReport> {
       : line,
   );
   const check = (id: string, name: string, pass: boolean, fix: string) => {
-    checks.push({ id, name, status: pass ? "pass" : "fail", ...(pass ? {} : { fix }) });
+    checks.push({ id, category: categoryForCheck(id), name, status: pass ? "pass" : "fail", ...(pass ? {} : { fix }) });
     say(`${pass ? marks.pass : marks.fail} ${name}`);
     if (!pass) {
       say(`  → ${fix}`);
@@ -137,7 +214,7 @@ export async function doctorReport(): Promise<DoctorReport> {
     }
   };
   const info = (id: string, name: string, detail?: string) => {
-    checks.push({ id, name, status: "info", ...(detail ? { detail } : {}) });
+    checks.push({ id, category: categoryForCheck(id), name, status: "info", ...(detail ? { detail } : {}) });
   };
 
   check("runtime.bun", "bun installed", !!Bun.version, "curl -fsSL https://bun.sh/install | bash");
@@ -259,6 +336,61 @@ export async function doctorReport(): Promise<DoctorReport> {
     }
   } catch {
     /* ignore */
+  }
+
+  // Harness (P5.4): the matrix loads, the offline smoke gate passes, and
+  // every configured model resolves to a profile (exact/alias/inferred).
+  try {
+    const { HARNESS_PROFILES } = await import("./harness/matrix.ts");
+    const { runHarnessSmoke } = await import("./harness/smoke.ts");
+    const smoke = runHarnessSmoke();
+    check(
+      "harness.smoke",
+      `harness smoke (${smoke.totals.passed}/${smoke.totals.checks} checks, ${HARNESS_PROFILES.length} profiles)`,
+      smoke.ok,
+      "run `ra harness smoke` for the failing profiles",
+    );
+    const { resolveRunHarness } = await import("./harness/wiring.ts");
+    const models = [config?.model, config?.small_model].filter((m): m is string => !!m);
+    const resolved = models.map((m) => `${m} → ${resolveRunHarness(m).profile.id} (${resolveRunHarness(m).source})`);
+    info("harness.resolve", "configured models resolve", resolved.length ? resolved.join("; ") : "no models configured");
+  } catch (e) {
+    check("harness.smoke", "harness smoke", false, `harness matrix failed to load: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`);
+  }
+
+  // Packs (P5.4): every pack in packs/ validates; a broken pack is a
+  // config-class failure (fix the file, then re-run).
+  try {
+    const { loadPacks } = await import("./packs/pack.ts");
+    const loaded = loadPacks();
+    const total = loaded.packs.length + loaded.failures.length;
+    if (!total) {
+      info("packs.valid", "project packs", "no packs found");
+    } else {
+      check(
+        "packs.valid",
+        `project packs (${loaded.packs.length}/${total} valid)`,
+        loaded.failures.length === 0,
+        loaded.failures.length ? `${loaded.failures[0]!.file}: ${loaded.failures[0]!.errors[0]} — run \`ra pack validate\`` : "",
+      );
+    }
+  } catch (e) {
+    check("packs.valid", "project packs", false, `pack load failed: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`);
+  }
+
+  // Hooks (P5.4): ra.json hook definitions validate (same validator as
+  // `ra hooks validate` and the runtime, so doctor cannot disagree).
+  try {
+    const { validateHooksConfig } = await import("./hooks/config.ts");
+    const { hooks, errors } = validateHooksConfig(config?.hooks);
+    check(
+      "hooks.valid",
+      `lifecycle hooks (${hooks.length} configured)`,
+      errors.length === 0,
+      errors.length ? `${errors[0]} — run \`ra hooks validate\`` : "",
+    );
+  } catch (e) {
+    check("hooks.valid", "lifecycle hooks", false, `hook validation failed: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`);
   }
 
   return { ok, version: RA_VERSION, exitCode: doctorExitCode(checks), checks, lines };

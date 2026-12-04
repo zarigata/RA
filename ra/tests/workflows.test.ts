@@ -410,7 +410,10 @@ describe("discovery + shipped workflows", () => {
     expect(failures).toEqual([]);
     expect(workflows.map((w) => w.def.name).sort()).toEqual(["matrix-refresh", "pack-inventory", "review-change"]);
     const inventory = workflows.find((w) => w.def.name === "pack-inventory")!;
-    expect(inventory.def.requiresPack).toBe("mmorpg");
+    // P5.4: steps derive from the bound pack's inventory spec (any pack).
+    expect(inventory.def.packInventory).toBe(true);
+    expect(inventory.def.requiresPack).toBeUndefined();
+    expect(inventory.def.steps).toEqual([]);
   });
 
   test("runWorkflow refuses a pack-bound workflow without its pack", async () => {

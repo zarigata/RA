@@ -98,7 +98,7 @@ export function parseEvidenceBlocks(prompt: string): Map<string, string> {
 
 /** Count path-like lines in a glob summary (evidence may truncate; the
  *  structured inventory uses artifacts, scouts restate what they see). */
-function countPaths(text: string): number {
+export function countPaths(text: string): number {
   const paths = new Set<string>();
   for (const line of text.split("\n")) {
     const t = line.trim();
@@ -109,19 +109,19 @@ function countPaths(text: string): number {
 
 /** Counter tools print a bare number; anything else (git log, HEAD sha)
  *  is evidence, not a count. */
-function bareCount(text: string): number | null {
+export function bareCount(text: string): number | null {
   const t = text.trim();
   return /^\d+$/.test(t) ? Number(t) : null;
 }
 
-function itemCountFromBlock(item: PackInventoryItem, block: string | undefined): number | null {
+export function itemCountFromBlock(item: PackInventoryItem, block: string | undefined): number | null {
   if (block == null) return null;
   if (item.kind === "tool") return bareCount(block);
   if (item.kind === "glob") return countPaths(block);
   return null;
 }
 
-function itemLine(item: PackInventoryItem, block: string | undefined): string {
+export function itemLine(item: PackInventoryItem, block: string | undefined): string {
   if (item.kind === "read") return `${item.label}: evidence captured (${block ? block.split("\n").length : 0} lines)`;
   const n = itemCountFromBlock(item, block);
   if (n != null) return `${item.label}: ${n}${item.countLabel ? ` ${item.countLabel}` : ""}`;
@@ -129,7 +129,7 @@ function itemLine(item: PackInventoryItem, block: string | undefined): string {
   return `${item.label}: ${head}`;
 }
 
-function groupsOf(pack: ProjectPack): string[] {
+export function groupsOf(pack: ProjectPack): string[] {
   return [...new Set((pack.inventory?.items ?? []).map((i) => i.group))];
 }
 

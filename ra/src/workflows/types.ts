@@ -166,6 +166,14 @@ export interface WorkflowDef {
    * re-validates strictly against the bound pack.
    */
   requiresPack?: string;
+  /**
+   * P5.4: derive steps from the bound pack's inventory spec at run time
+   * (any pack with an `inventory` block). The definition declares no
+   * steps of its own — expansion builds tool steps per inventory item,
+   * one scout per group, a cross-check, a gate, and a report. Mutually
+   * exclusive with requiresPack (the pack is chosen per run).
+   */
+  packInventory?: boolean;
   /** Local tool workers this workflow declares (merged over project/pack tools). */
   tools?: Record<string, WorkflowToolDef>;
   steps: WorkflowStep[];

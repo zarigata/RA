@@ -33,6 +33,10 @@ export interface RunResult {
   task: string;
   stages: string[];
   outputs: Array<{ stage: string; model: string; content: string; fallbacks?: Array<{ from: string; to: string; reason: string; ms: number }> }>;
+  /** P5.4: summed stage spend (provider usage or chars/4; see run-events). */
+  tokensIn?: number;
+  tokensOut?: number;
+  costUsd?: number;
   summary: string;
   filesWritten: string[];
 }
@@ -124,7 +128,12 @@ export function ensureTaskArtifacts(workDir: string, task: string, filesWritten:
 
 export async function runFullDevTask(
   task: string,
-  opts: { root?: string; stages?: string[]; quiet?: boolean; cwd?: string } = {},
+  opts: {
+    root?: string; stages?: string[]; quiet?: boolean; cwd?: string;
+    /** P5.4 NDJSON streaming: run.start / step.tool / step.edit / step.done (run.end is the CLI's, it owns the exit code). */
+    onEvent?: (event: import("../../ra/src/run-events.ts").RunEvent) => void;
+    runId?: string;
+  } = {},
 ): Promise<RunResult> {
   const root = opts.root ?? join(import.meta.dir, "..");
   const workDir = opts.cwd ?? process.cwd();
@@ -150,6 +159,13 @@ export async function runFullDevTask(
   const filesWritten: string[] = [];
   const hostsUsed: string[] = [];
   const timings: StageTiming[] = [];
+  // P5.4 NDJSON: run.start opens the stream; step.done closes each stage.
+  const runId = opts.runId ?? `run-${Date.now().toString(36)}`;
+  const emit = opts.onEvent;
+  let runTokensIn = 0;
+  let runTokensOut = 0;
+  let runCostUsd = 0;
+  emit?.({ type: "run.start", runId, at: new Date().toISOString(), task, cwd: workDir, stages: plan.stages });
 
   for (const stage of plan.stages) {
     const assignment = resolveRoleModel(stage, config);
@@ -160,12 +176,23 @@ export async function runFullDevTask(
     const prior = outputs.map((o) => `[${o.stage}]: ${o.content.slice(-6000)}`).join("\n");
     const prompt = `User goal: ${task}\n\nYour assignment (${stage}): ${ROLE_PROMPTS[stage] ?? "Complete your assigned role."}${prior ? `\n\nPrior work (verify against actual files):\n${prior}` : ""}`;
     let stageFallbacks: RunResult["outputs"][number]["fallbacks"];
+    let stageStatus: "done" | "degraded" | "failed" = "done";
+    let stageTokensIn = 0;
+    let stageTokensOut = 0;
+    let stageCostUsd = 0;
     const advisory = ADVISORY_STAGES.has(stage);
     try {
       mkdirSync(workDir, { recursive: true });
       // F4 (Wave 3c): advisory stages degrade on step-limit, never abort.
       const result = await runTaskAgent(stage, prompt, config, { cwd: workDir, filesWritten }, env,
-        { softStepLimit: advisory });
+        {
+          softStepLimit: advisory,
+          onEvent: emit ? (e) => emit({ ...e, runId, at: new Date().toISOString(), stage }) : undefined,
+        });
+      stageTokensIn = result.tokensIn ?? 0;
+      stageTokensOut = result.tokensOut ?? 0;
+      stageCostUsd = result.costUsd ?? 0;
+      if (result.status === "partial") stageStatus = "degraded";
       content = result.output;
       // A degraded advisory stage always carries some signal for the next
       // stage — a wandering planner that never DONE'd still leaves its last
@@ -193,7 +220,13 @@ export async function runFullDevTask(
         content = `[RA: ${stage} stage degraded (${String(e instanceof Error ? e.message : e).slice(0, 160)}) — continuing without it.]`;
         usedModel = assignment.model;
         usedHost = "skipped";
+        stageStatus = "degraded";
       } else {
+        stageStatus = "failed";
+        emit?.({
+          type: "step.done", runId, at: new Date().toISOString(), stage, model: usedModel, host: usedHost,
+          status: "failed", ms: Date.now() - stageT0, tokensIn: stageTokensIn, tokensOut: stageTokensOut, costUsd: stageCostUsd,
+        });
         const error = `Stage ${stage} failed: ${String(e)}`;
         const failed = saveLastRun({ task, stages: plan.stages, models: outputs.map(o => o.model), filesWritten,
           hosts: hostsUsed, ms: Date.now() - t0, intent: detectIntent(task), cwd: workDir, timings,
@@ -204,6 +237,13 @@ export async function runFullDevTask(
     }
 
     const stageMs = Date.now() - stageT0;
+    runTokensIn += stageTokensIn;
+    runTokensOut += stageTokensOut;
+    runCostUsd += stageCostUsd;
+    emit?.({
+      type: "step.done", runId, at: new Date().toISOString(), stage, model: usedModel, host: usedHost,
+      status: stageStatus, ms: stageMs, tokensIn: stageTokensIn, tokensOut: stageTokensOut, costUsd: stageCostUsd,
+    });
     timings.push({ stage, model: usedModel, host: usedHost, ms: stageMs });
     outputs.push({ stage, model: usedModel, content, ...(stageFallbacks?.length ? { fallbacks: stageFallbacks } : {}) });
     if (!hostsUsed.includes(usedHost)) hostsUsed.push(usedHost);
@@ -253,7 +293,7 @@ export async function runFullDevTask(
     console.log("again: ra again --quick --verify");
   }
 
-  return { task, stages: plan.stages, outputs, summary, filesWritten };
+  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd };
   });
 }
 

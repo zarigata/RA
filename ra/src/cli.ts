@@ -146,7 +146,7 @@ Usage:
   ra home                    Show anubis + ~/.ra paths
   ra palette                 List TUI slash commands
   ra --task "..." [--quick] [--verify] [--json]  Full pipeline with RA TUI (--quick = 2 stages)
-  ra run "..." [--quick] [--verify] [--json] [--cwd DIR]  Headless full-dev (no TUI, for CI/scripting)
+  ra run "..." [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]  Headless full-dev (no TUI, for CI/scripting)
   ra agents [--json]         List the agent library (76 visible, grouped by category)
   ra agents new <name> [--user]  Scaffold a custom agent (.ra/agents or ~/.ra/agents)
   ra moa "task" [--roles A,B] [--concurrency N] [--layers N] [--models a,b] [--budget USD] [--team NAME] [--timeout <seconds>] [--json]  Layered mixture: cross-model proposals + critics + synthesis
@@ -170,7 +170,7 @@ Usage:
   ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
   ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
   ra workflow list|show|validate|new|run|runs [--json]  Saved workflow scripts (P4.9): plan-in-code multi-agent runs
-  ra config show|path|validate [--json]  Inspect resolved config: per-key sources, secrets masked, named validation errors
+  ra config show|path|validate|edit [--json]  Inspect + edit resolved config: per-key sources, secrets masked, validated scalar edits
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
@@ -196,7 +196,7 @@ Usage:
   ra sandbox status|exec     Inspect or use the command sandbox
   ra plugins                 Detect plugin stores (Claude Code/OpenCode/Cursor/Cline/Roo) + import
   ra completions bash|zsh|fish  Print a shell completion script
-  ra doctor [--fix] [--json] Health check (--fix repairs a stale model config)
+  ra doctor [--fix] [--json] [--summary] [--category <name>] Health check (--fix repairs a stale model config)
   ra selfcheck               Splash + ping + lanes + models (no LLM)
   ra warm [--model ID]       Load the small model on the LAN box (warm start)
   ra benchmark init|smoke|run <name|all> [--cwd DIR]
@@ -365,8 +365,16 @@ if (args[0] === "setup") {
 }
 
 if (args[0] === "doctor") {
-  const { runDoctor } = await import("./doctor.ts");
-  process.exit(await runDoctor(args.includes("--fix"), args.includes("--json")));
+  const { runDoctor, DOCTOR_CATEGORIES } = await import("./doctor.ts");
+  const category = arg("--category") ?? args.find((a) => a.startsWith("--category="))?.slice("--category=".length);
+  if (category !== undefined && !(DOCTOR_CATEGORIES as readonly string[]).includes(category)) {
+    console.error(`ra doctor: unknown --category '${category}'. Usage: --category ${DOCTOR_CATEGORIES.join("|")}`);
+    process.exit(EXIT.USAGE);
+  }
+  process.exit(await runDoctor(args.includes("--fix"), args.includes("--json"), {
+    summary: args.includes("--summary"),
+    ...(category ? { category: category as (typeof DOCTOR_CATEGORIES)[number] } : {}),
+  }));
 }
 
 if (args[0] === "completions") {
@@ -1124,8 +1132,18 @@ if (args[0] === "workflow") {
       const name = positional(0);
       if (!name) throw new UsageError("Usage: ra workflow show <name> [--json]");
       const { def, file } = await wf.findWorkflow(name);
-      const plan = wf.buildPlan(def, wf.resolveInputs(def, {}));
-      console.log(asJson ? JSON.stringify({ file, workflow: def, plan }, null, 2) : `${wf.renderPlan(def, plan)}\nfile: ${file}`);
+      // P5.4: packInventory plans are derived — expand against the
+      // --pack flag or the workflow's pack input default.
+      let planDef = def;
+      if (def.packInventory) {
+        const inputs = wf.resolveInputs(def, {});
+        const packName = flagValue("--pack") ?? (typeof inputs.pack === "string" ? inputs.pack : undefined);
+        if (!packName) throw new UsageError(`ra workflow show ${name}: pack-inventory workflow needs --pack <pack> to derive its plan`);
+        const { findPack } = await import("./packs/pack.ts");
+        planDef = wf.expandPackInventory(def, findPack(packName));
+      }
+      const plan = wf.buildPlan(planDef, wf.resolveInputs(def, {}));
+      console.log(asJson ? JSON.stringify({ file, workflow: planDef, plan }, null, 2) : `${wf.renderPlan(planDef, plan)}\nfile: ${file}`);
       process.exit(EXIT.OK);
     }
     if (sub === "validate") {
@@ -1183,10 +1201,19 @@ if (args[0] === "workflow") {
         pack = findPack(def.requiresPack);
       }
       const inputs = wf.resolveInputs(def, rawInputs);
+      // P5.4: packInventory workflows bind any pack — --pack wins, else
+      // the workflow's `pack` input (default in the definition).
+      if (!pack && def.packInventory) {
+        const packInput = typeof inputs.pack === "string" && inputs.pack ? inputs.pack : undefined;
+        if (!packInput) throw new UsageError(`ra workflow run ${name}: pack-inventory workflow needs --pack <pack>`);
+        const { findPack } = await import("./packs/pack.ts");
+        pack = findPack(packInput);
+      }
       const runCwd = flagValue("--cwd") ?? process.cwd();
       if (args.includes("--dry-run")) {
-        const plan = wf.buildPlan(def, inputs);
-        console.log(asJson ? JSON.stringify({ dryRun: true, workflow: def.name, inputs, plan }, null, 2) : `dry-run — nothing executed\n${wf.renderPlan(def, plan)}`);
+        const planDef = def.packInventory && pack ? wf.expandPackInventory(def, pack) : def;
+        const plan = wf.buildPlan(planDef, inputs);
+        console.log(asJson ? JSON.stringify({ dryRun: true, workflow: def.name, inputs, plan }, null, 2) : `dry-run — nothing executed\n${wf.renderPlan(planDef, plan)}`);
         process.exit(EXIT.OK);
       }
       const port = Number(flagValue("--port")) || 8080;
@@ -1626,13 +1653,39 @@ if (args[0] === "again") {
 if (args[0] === "run") {
   const runTask = args[1];
   if (!runTask || runTask.startsWith("--")) {
-    console.error(`${APP_NAME} run: missing task. Usage: ra run "task" [--quick] [--verify] [--json] [--cwd DIR]`);
+    console.error(`${APP_NAME} run: missing task. Usage: ra run "task" [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]`);
     process.exit(EXIT.USAGE);
   }
   const runQuick = args.includes("--quick");
   const runVerify = args.includes("--verify");
-  const runJson = args.includes("--json");
+  // P5.4: --format ndjson streams run events (run-events.ts); --format
+  // json is the legacy final-object --json; human is the default.
+  const formatArg = arg("--format") ?? args.find((a) => a.startsWith("--format="))?.slice("--format=".length);
+  if (formatArg !== undefined && !["ndjson", "json", "human"].includes(formatArg)) {
+    console.error(`${APP_NAME} run: unknown --format '${formatArg}'. Usage: --format ndjson|json|human`);
+    process.exit(EXIT.USAGE);
+  }
+  if (formatArg === "ndjson" && args.includes("--json")) {
+    console.error(`${APP_NAME} run: --json and --format ndjson conflict (pick one output contract)`);
+    process.exit(EXIT.USAGE);
+  }
+  const runNdjson = formatArg === "ndjson";
+  const runJson = args.includes("--json") || formatArg === "json";
   const runCwd = arg("--cwd") ?? process.cwd();
+  const runT0 = Date.now();
+  const { createRunEventSink, newRunId } = await import("./run-events.ts");
+  const runId = newRunId();
+  const sink = runNdjson ? createRunEventSink((line) => process.stdout.write(`${line}\n`)) : null;
+  const endRun = (exit: number, filesWritten: string[], error?: string) => {
+    if (!sink) return;
+    const totals = sink.totals();
+    sink.emit({
+      type: "run.end", runId, at: new Date().toISOString(),
+      status: exit === 0 ? "completed" : "failed", exit, ms: Date.now() - runT0,
+      tokensIn: totals.tokensIn, tokensOut: totals.tokensOut, costUsd: totals.costUsd,
+      filesWritten, ...(error ? { error } : {}),
+    });
+  };
   try {
     const { runFullDevTask } = await import("../../anubis/src/runner.ts");
     const result = await runFullDevTask(runTask, {
@@ -1640,21 +1693,26 @@ if (args[0] === "run") {
       stages: runQuick ? ["thoth", "ptah"] : undefined,
       cwd: runCwd,
       quiet: true,
+      ...(sink ? { onEvent: sink.emit, runId } : {}),
     });
-    if (!result.summary) process.exit(1);
+    if (!result.summary) {
+      endRun(1, result.filesWritten, "run produced no summary");
+      process.exit(1);
+    }
     const { loadLastRun, saveLastRun, formatResultLine, formatLaneLine, formatIntentLine, formatPreferLine } = await import("../../anubis/src/last-run.ts");
     let last = loadLastRun();
     let exitCode = 0;
     if (runVerify) {
       const { verifyLastRun } = await import("../../anubis/src/verify.ts");
       const verification = await verifyLastRun(last);
-      (runJson ? console.error : console.log)(verification.lines.join("\n"));
+      (runJson || runNdjson ? console.error : console.log)(verification.lines.join("\n"));
       exitCode = verification.ok ? 0 : 1;
       if (last) {
         last = saveLastRun({ ...last, verification, ...(!verification.ok ? { status: "failed" as const, error: "Artifact verification failed" } : {}) });
       }
     }
-    if (runJson) console.log(JSON.stringify(last, null, 2));
+    if (runNdjson) endRun(exitCode, result.filesWritten, exitCode !== 0 ? "Artifact verification failed" : undefined);
+    else if (runJson) console.log(JSON.stringify(last, null, 2));
     else if (last) {
       console.log(formatResultLine(last));
       console.log(formatLaneLine(last));
@@ -1663,8 +1721,16 @@ if (args[0] === "run") {
     }
     process.exit(exitCode);
   } catch (e) {
+    const code = classifyError(e);
+    let failedFiles: string[] = [];
+    try {
+      const { loadLastRun } = await import("../../anubis/src/last-run.ts");
+      const failed = loadLastRun();
+      if (failed?.status === "failed" && failed.task === runTask) failedFiles = failed.filesWritten;
+    } catch { /* last-run is best-effort on the failure path */ }
+    endRun(code, failedFiles, String(e instanceof Error ? e.message : e).slice(0, 300));
     console.error(String(e));
-    process.exit(classifyError(e));
+    process.exit(code);
   }
 }
 

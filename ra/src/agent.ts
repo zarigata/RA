@@ -1461,6 +1461,8 @@ export async function aggregateMoa(task: string, results: MoAResult[], config: R
     results.map((r) => ({ role: r.role, model: r.model, output: r.output })),
   );
   scope.node && (scope.node.model = model);
+  // P4.4: synthesis sampling/retries come from the model's harness profile.
+  const synthHarness = resolveRunHarness(model);
   const res = await withRetry(() => client.nativeChatStream(model, [
     {
       role: "system",
@@ -1468,11 +1470,11 @@ export async function aggregateMoa(task: string, results: MoAResult[], config: R
         "You are the RA Mixture-of-Agents aggregator. Merge the role outputs into one coherent, correct answer to the task. Resolve conflicts by preferring the most defensible output. Be concise; do not mention the aggregation process.",
     },
     { role: "user", content: prompt },
-  ], { signal: reserveCall() }));
+  ], { temperature: synthHarness.profile.temperature, signal: reserveCall() }), transientRetriesFor(synthHarness.profile));
   recordChatUsage(res.model, client.kind === "cloud", res.usage, {
     in: prompt.length,
     out: res.content.length,
-  });
+  }, undefined, synthHarness.profile.id);
   const disagreements = surfaceDisagreements(results);
   const notes = disagreements.length
     ? `\n\nDisagreements:\n${disagreements.map((d) => `- ${d}`).join("\n")}`

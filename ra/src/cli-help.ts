@@ -109,7 +109,7 @@ export const COMMAND_HELP: CommandHelp[] = [
       { flag: "--json", description: "Machine-readable result" },
     ],
   },
-  { name: "status", summary: "Snapshot: profile, models, last run, usage", usage: "ra status [--cwd DIR] [--json]", flags: [{ flag: "--cwd DIR", description: "Project directory" }, { flag: "--json", description: "Machine-readable snapshot" }] },
+  { name: "status", summary: "Snapshot: profile, models, resolved harness, last run, usage", usage: "ra status [--cwd DIR] [--json]", flags: [{ flag: "--cwd DIR", description: "Project directory" }, { flag: "--json", description: "Machine-readable snapshot (includes resolved harness profile per model)" }] },
   { name: "sessions", summary: "List persisted sessions; kill or switch", usage: "ra sessions [--kill ID | --switch ID] [--json]", flags: [{ flag: "--kill ID", description: "Delete a session" }, { flag: "--switch ID", description: "Switch the active session" }, { flag: "--json", description: "Metadata only (never transcript bodies)" }] },
   { name: "cost", summary: "Usage / cost report", usage: "ra cost [--session] [--json]", flags: [{ flag: "--session", description: "Per-session breakdown" }, { flag: "--json", description: "Machine-readable report" }] },
   { name: "catalog", summary: "Fetch the models.dev provider catalog", usage: "ra catalog [--json]", flags: [{ flag: "--json", description: "Print the built provider config as JSON" }] },

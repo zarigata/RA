@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listHarnessProfiles, resolveHarness, type HarnessProfile } from "../src/harness/matrix.ts";
 import { execToolBlock } from "../src/agent.ts";
+import { runLayeredMoa } from "../src/moa/layers.ts";
+import type { RaConfig } from "../../anubis/src/config.ts";
 import { runWithFallback } from "../../anubis/src/ollama.ts";
 import {
   HarnessWiringError,
@@ -357,5 +359,39 @@ describe("P4.4 runner enforcement through execToolBlock", () => {
     expect(winner.ok).toBe(true);
     expect(winner.profileId).toBe(resolveRunHarness(winner.configured).profile.id);
     expect(winner.profileId).not.toBe(attempts[0]!.profileId);
+  });
+
+  test("MoA assigns critics + synthesis by role fit; proposers dispatch in builder-fit order", async () => {
+    const models = ["gpt-5.6-sol", "claude-opus-5.5", "qwen3-coder:30b"];
+    const config = {
+      model: "claude-opus-5.5",
+      small_model: "qwen3-coder:30b",
+      agent: {},
+      moa: { roles: ["thoth", "ptah", "maat", "sekhmet"], parallel: true, layers: 2 },
+    } as RaConfig;
+    const calls: Array<{ role: string; model: string }> = [];
+    let synthModel: string | undefined;
+    await runLayeredMoa("design the module", config, { cwd: process.cwd() }, {
+      models,
+      layers: 2,
+      critics: ["maat"],
+      concurrency: 1,
+      runAgent: async (role, _task, cfg) => {
+        const model = cfg.agent?.[role]?.model ?? "tier";
+        calls.push({ role, model });
+        return { role, model, output: `proposal from ${role} on ${model}: edit src/app.ts` };
+      },
+      synthesize: async (_task, _results, cfg) => {
+        synthModel = cfg.agent?.general?.model;
+        return "synthesis";
+      },
+    });
+    const proposers = calls.filter((c) => c.role === "general").map((c) => c.model);
+    expect(proposers).toEqual(orderModelsByRoleFit(models, "builder"));
+    const criticCalls = calls.filter((c) => c.role === "maat");
+    expect(criticCalls.length).toBe(1);
+    expect(criticCalls[0]!.model).toBe(pickModelByRoleFit(models, "critic"));
+    expect(criticCalls[0]!.model).toBe("claude-opus-5.5"); // strongest critic in the set
+    expect(synthModel).toBe(pickModelByRoleFit(models, "planner"));
   });
 });

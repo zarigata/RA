@@ -129,7 +129,7 @@ Usage:
   ra team list|status NAME|mail NAME  Persistent team boards (~/.ra/teams)
   ra swarm help              Isolated worktree teams; explicit apply
   ra roles                   Show role assignments
-  ra status [--json]         Snapshot: profile, last run, usage
+  ra status [--json]         Snapshot: profile, resolved harness, last run, usage
   ra last [--json]           Show last full-dev run
   ra history [--json]        Recent full-dev runs
   ra sessions [--kill ID | --switch ID] [--json]  List persisted sessions (kill or switch)
@@ -431,6 +431,11 @@ if (args[0] === "status") {
   setPriceOverrides(priceOverridesFromConfig(cfg));
   const cwd = arg("--cwd") ?? process.cwd();
   const last = loadLastRun();
+  // P4.4: show the harness profile actually in force for the configured
+  // models, resolved through the same wiring layer the runner uses.
+  const { resolveRunHarness, profileSummary } = await import("./harness/wiring.ts");
+  const harnessFor = (m: string | null | undefined) => (m ? profileSummary(resolveRunHarness(m)) : null);
+  const harness = { model: harnessFor(cfg.model), small: harnessFor(cfg.small_model) };
   if (args.includes("--json")) {
     console.log(JSON.stringify({
       ok: true,
@@ -439,6 +444,7 @@ if (args[0] === "status") {
       profile: cfg.profile ?? "default",
       model: cfg.model ?? null,
       small: cfg.small_model ?? null,
+      harness,
       last: last ? {
         status: last.status ?? null,
         task: last.task,
@@ -451,15 +457,23 @@ if (args[0] === "status") {
     }, null, 2));
     process.exit(0);
   }
+  const harnessLine = (label: string, h: ReturnType<typeof harnessFor>) =>
+    h ? `Harness (${label}): ${h.profileId} (${h.tier}, ${h.evalStatus}, ${h.source} match · edits ${h.editFormat} · repair ${h.repair} · budget ${h.contextBudget.toLocaleString()})` : null;
   console.log(
-    formatRaStatus({
-      cwd,
-      profile: cfg.profile,
-      model: cfg.model,
-      small: cfg.small_model,
-      last,
-      usage: formatReport(buildReport(loadUsage())),
-    }),
+    [
+      formatRaStatus({
+        cwd,
+        profile: cfg.profile,
+        model: cfg.model,
+        small: cfg.small_model,
+        last,
+        usage: formatReport(buildReport(loadUsage())),
+      }),
+      harnessLine("model", harness.model),
+      harnessLine("small", harness.small),
+    ]
+      .filter(Boolean)
+      .join("\n"),
   );
   process.exit(0);
 }
@@ -552,7 +566,7 @@ if (args[0] === "eval") {
 }
 
 if (args[0] === "harness") {
-  const { listHarnessProfiles, resolveHarness, formatProfile, formatProfileList } = await import("./harness/matrix.ts");
+  const { listHarnessProfiles, resolveHarnessDetailed, formatProfile, formatProfileList } = await import("./harness/matrix.ts");
   const asJson = args.includes("--json");
   const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
   const target = args[2] && !args[2].startsWith("--") ? args[2] : undefined;
@@ -566,11 +580,11 @@ if (args[0] === "harness") {
       console.error(`ra harness ${sub}: usage: ra harness ${sub} <model> [--json]`);
       process.exit(1);
     }
-    const profile = resolveHarness(target);
+    const { profile, source } = resolveHarnessDetailed(target);
     if (asJson) {
-      console.log(JSON.stringify(sub === "resolve" ? { model: target, profile } : profile, null, 2));
+      console.log(JSON.stringify(sub === "resolve" ? { model: target, profile, source } : profile, null, 2));
     } else {
-      if (sub === "resolve") console.log(`${target} → ${profile.id} (${profile.tier})`);
+      if (sub === "resolve") console.log(`${target} → ${profile.id} (${profile.tier}, ${source} match)`);
       console.log(formatProfile(profile));
     }
     process.exit(0);

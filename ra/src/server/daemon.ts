@@ -11,7 +11,8 @@ import { AgentTreeStore, buildBoardState, buildWebState, renderBoard, type TreeE
 import { isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
-import { listHarnessProfiles, resolveHarness } from "../harness/matrix.ts";
+import { listHarnessProfiles } from "../harness/matrix.ts";
+import { resolveRunHarness } from "../harness/wiring.ts";
 
 export interface DaemonOptions {
   port?: number;
@@ -205,7 +206,10 @@ export function startDaemon(opts: DaemonOptions = {}) {
       // GET /api/harness[?model=] — matrix summary, or one resolved profile.
       if (req.method === "GET" && path === "/api/harness") {
         const model = url.searchParams.get("model");
-        if (model) return json({ model, profile: resolveHarness(model) }, 200, cookieHeaders);
+        if (model) {
+          const resolved = resolveRunHarness(model);
+          return json({ model, profile: resolved.profile, source: resolved.source }, 200, cookieHeaders);
+        }
         return json(
           {
             profiles: listHarnessProfiles().map((p) => ({

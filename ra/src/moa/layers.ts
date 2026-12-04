@@ -14,6 +14,7 @@ import { candidateModels } from "../../../anubis/src/capability.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { TeamBoard } from "../teams/board.ts";
+import { orderModelsByRoleFit, pickModelByRoleFit } from "../harness/wiring.ts";
 
 /** Rough token estimate (~4 chars/token) — same heuristic as cost.ts. */
 const estTokens = (text: string): number => Math.ceil(text.length / 4);
@@ -150,12 +151,10 @@ export function estimateMoaCost(plan: LayerPlan, task: string): number {
   }
   if (plan.layers >= 2) {
     const layer1Out = 1500 * plan.models.length;
-    // Critics are priced at the priciest proposer — a safe upper bound.
-    const priciest = plan.models.reduce(
-      (a, b) => (estimateCost(b, 1, 1) > estimateCost(a, 1, 1) ? b : a),
-      plan.models[0] ?? "cloud",
-    );
-    for (const _critic of plan.critics) total += estimateCost(priciest, taskTokens + layer1Out, 1000);
+    // P4.4: critics run on the highest critic-fit model — price that model
+    // (falls back to the priciest proposer only for an empty model list).
+    const criticModel = pickModelByRoleFit(plan.models, "critic") ?? "cloud";
+    for (const _critic of plan.critics) total += estimateCost(criticModel, taskTokens + layer1Out, 1000);
   }
   return Number(total.toFixed(4));
 }
@@ -280,9 +279,12 @@ export async function runLayeredMoa(
     };
 
     // ---- layer 1: cross-model proposers ----
-    options.onProgress?.(`MOA layer 1 · proposers on ${plan.models.length} models: ${plan.models.join(", ")}`);
-    board?.logMission(`layer 1 fan-out: ${plan.models.join(", ")}`);
-    const settled = await settledPool(plan.models, concurrency, async model => {
+    // P4.4: proposers are ordered by builder role-fit (all models still run
+    // — diversity is the point of the mixture; fit decides dispatch order).
+    const proposerModels = orderModelsByRoleFit(plan.models, "builder");
+    options.onProgress?.(`MOA layer 1 · proposers on ${proposerModels.length} models (builder-fit order): ${proposerModels.join(", ")}`);
+    board?.logMission(`layer 1 fan-out: ${proposerModels.join(", ")}`);
+    const settled = await settledPool(proposerModels, concurrency, async model => {
       board?.addCard(plan.role, `propose on ${model}`, model, 1);
       board?.postMail("coordinator", plan.role, `Propose an answer for: ${task.slice(0, 200)} (running on ${model})`);
       return track(1, `${plan.role}@${model.split("/").pop()}`, model, () =>
@@ -297,12 +299,15 @@ export async function runLayeredMoa(
         .map((r) => `## ${r.role} (${r.model})\n${r.output.slice(0, 3000)}`)
         .join("\n\n")
         .slice(0, 12_000);
-      options.onProgress?.(`MOA layer 2 · critics: ${plan.critics.join(", ")}`);
-      board?.logMission(`layer 2 critics: ${plan.critics.join(", ")}`);
+      // P4.4: critics run on the highest critic-fit model from the plan
+      // (previously an unpinned tier default), forced per critic role.
+      const criticModel = pickModelByRoleFit(plan.models, "critic") ?? plan.models[0]!;
+      options.onProgress?.(`MOA layer 2 · critics: ${plan.critics.join(", ")} on ${criticModel} (critic-fit)`);
+      board?.logMission(`layer 2 critics: ${plan.critics.join(", ")} on ${criticModel}`);
       const criticSettled = await settledPool(plan.critics, concurrency, async critic => {
-        board?.addCard(critic, `critique all layer-1 proposals`, "tier", 2);
-        return track(2, `critic:${critic}`, "tier", () =>
-          run(critic, `Several agents independently proposed answers. Critique them: find flaws, risks, and the strongest elements. Then say which proposal (or combination) should win and why.\n\nGoal: ${task}\n\nProposals:\n${digest}`, config, ctx, env));
+        board?.addCard(critic, `critique all layer-1 proposals`, criticModel, 2);
+        return track(2, `critic:${critic}`, criticModel, () =>
+          run(critic, `Several agents independently proposed answers. Critique them: find flaws, risks, and the strongest elements. Then say which proposal (or combination) should win and why.\n\nGoal: ${task}\n\nProposals:\n${digest}`, forceModel(config, critic, criticModel), ctx, env));
       });
       results.push(...criticSettled.filter((s): s is PromiseFulfilledResult<ProposalResult> => s.status === "fulfilled").map((s) => s.value));
     }
@@ -314,8 +319,12 @@ export async function runLayeredMoa(
       options.onProgress?.("synthesis: started");
       board?.logMission("synthesis");
       const synth = options.synthesize ?? ((t, rs, cfg) => aggregateMoa(t, rs.map((r) => ({ role: `${r.role} (layer ${r.layer})`, model: r.model, output: r.output })), cfg));
+      // P4.4: synthesis runs on the highest planner-fit model (aggregateMoa
+      // resolves the assistant/general model — force it via agent.general).
+      const synthModel = pickModelByRoleFit(plan.models, "planner");
+      const synthConfig = synthModel ? forceModel(config, "general", synthModel) : config;
       try {
-        synthesis = await synth(task, successful, config);
+        synthesis = await synth(task, successful, synthConfig);
       } catch (e) { error = redact(String(e)).text; }
     }
     const agreement = agreementMatrix(successful.map((r) => ({ source: `${r.role}`, output: r.output })));

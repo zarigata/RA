@@ -17,7 +17,8 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { listHarnessProfiles, resolveHarness, type HarnessProfile } from "../harness/matrix.ts";
+import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
+import { profileSummary, resolveRunHarness } from "../harness/wiring.ts";
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { listSessions, type Session } from "./session.ts";
 import { listCheckpoints } from "./checkpoint.ts";
@@ -165,7 +166,16 @@ export interface WebState {
     created: number;
     messages: number;
     model: string | null;
-    harness: { profileId: string; tier: string; evalStatus: string } | null;
+    harness: {
+      profileId: string;
+      tier: string;
+      evalStatus: string;
+      /** How the profile matched (exact/alias/inferred) — P4.4 resolved-in-force display. */
+      source: string;
+      editFormat: string;
+      repair: string;
+      contextBudget: number;
+    } | null;
   }>;
   tree: TreeNode[];
   harness: {
@@ -270,16 +280,16 @@ export function buildWebState(store: AgentTreeStore, startedAt: number): WebStat
     generatedAt: new Date().toISOString(),
     health: { pid: process.pid, uptimeMs: Date.now() - startedAt },
     sessions: sessions.map((s) => {
-      const profile = s.modelOverride ? resolveHarness(s.modelOverride) : null;
+      // P4.4: the Board shows the RESOLVED profile in force, through the
+      // same validated resolver the runner uses — never a re-derivation.
+      const resolved = s.modelOverride ? resolveRunHarness(s.modelOverride) : null;
       return {
         id: s.id,
         cwd: s.cwd,
         created: s.created,
         messages: s.messages.length,
         model: s.modelOverride ?? null,
-        harness: profile
-          ? { profileId: profile.id, tier: profile.tier, evalStatus: profile.evalStatus }
-          : null,
+        harness: resolved ? profileSummary(resolved) : null,
       };
     }),
     tree: store.tree(),
@@ -341,7 +351,7 @@ export function buildBand(tree: TreeNode[], now = Date.now()): BandState {
     activeTask: active ? active.task : null,
     activeElapsedMs: active ? Math.max(0, now - active.startedAt) : 0,
     activeModel: active?.model ?? null,
-    activeHarness: active?.model ? resolveHarness(active.model).id : null,
+    activeHarness: active?.model ? resolveRunHarness(active.model).profile.id : null,
     testStatus: tests,
     testDetail: testNode
       ? `${testNode.role}: ${testNode.task}`
@@ -544,14 +554,15 @@ function hasRunning(n: TreeNode): boolean {
 }
 
 function nodeDetail(n: TreeNode): string {
-  const harness = n.model ? resolveHarness(n.model) : null;
+  const resolved = n.model ? resolveRunHarness(n.model) : null;
+  const harness = resolved?.profile ?? null;
   const spent = n.tokensIn + n.tokensOut;
   const rows: Array<[string, string]> = [
     ["role", n.role],
     ["kind", n.kind === "tool" ? "tool worker (zero tokens)" : n.kind],
     ["status", n.status],
     ["model", n.model ?? "—"],
-    ["harness", harness ? `${harness.id} (${harness.tier}, ${harness.evalStatus})` : "—"],
+    ["harness", harness ? `${harness.id} (${harness.tier}, ${harness.evalStatus}, ${resolved!.source} match · edits ${harness.editFormat} · repair ${harness.toolCall.repair})` : "—"],
     ["tokens", `${fmtTokens(n.tokensIn)} in · ${fmtTokens(n.tokensOut)} out`],
     ["budget", n.budgetTokens ? `${fmtTokens(spent)} / ${fmtTokens(n.budgetTokens)}` : "—"],
     ["cost", fmtUsd(n.costUsd)],
@@ -594,7 +605,7 @@ function renderSessions(state: WebState): string {
         `<tr><td class="mono">${escapeHtml(s.id)}</td><td class="num">${s.messages}</td>` +
         `<td>${escapeHtml(new Date(s.created || 0).toISOString().slice(0, 19).replace("T", " "))}</td>` +
         `<td class="mono">${escapeHtml(s.cwd)}</td>` +
-        `<td>${s.harness ? `${escapeHtml(s.harness.profileId)} <span class="tier">${escapeHtml(s.harness.tier)}</span>` : '<span class="dim">default lane</span>'}</td></tr>`,
+        `<td>${s.harness ? `${escapeHtml(s.harness.profileId)} <span class="tier">${escapeHtml(s.harness.tier)} · ${escapeHtml(s.harness.source)} · edits ${escapeHtml(s.harness.editFormat)} · repair ${escapeHtml(s.harness.repair)}</span>` : '<span class="dim">default lane</span>'}</td></tr>`,
     )
     .join("");
   return `<table><thead><tr><th>Session</th><th class="num">Msgs</th><th>Created</th><th>cwd</th><th>Harness profile</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -885,7 +896,7 @@ function renderSessionsInto(container, sessions) {
     tr.appendChild(el('td', 'num', String(s.messages)));
     tr.appendChild(el('td', null, new Date(s.created || 0).toISOString().slice(0, 19).replace('T', ' ')));
     tr.appendChild(el('td', 'mono', s.cwd));
-    tr.appendChild(el('td', null, s.harness ? s.harness.profileId + ' (' + s.harness.tier + ')' : 'default lane'));
+    tr.appendChild(el('td', null, s.harness ? s.harness.profileId + ' (' + s.harness.tier + ' · ' + s.harness.source + ' · edits ' + s.harness.editFormat + ' · repair ' + s.harness.repair + ')' : 'default lane'));
     tbody.appendChild(tr);
   }
   table.appendChild(tbody); container.appendChild(table);

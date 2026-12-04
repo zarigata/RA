@@ -312,6 +312,48 @@ set `OLLAMA_LAN_URL=http://<lan-host>:11434` in `anubis/.env`, or run
 the eval commands on a host with Ollama. No live results are claimed
 until then.
 
+## Fleet pack proof (P4.7) — 2026-12-04
+
+Task: inventory the MMORPG test surface through the `mmorpg` pack
+(`ra pack proof mmorpg`) — suite files, assertion totals, battery
+composition — read-only. Single-agent recorded baseline vs Legion,
+same task, same tools. Full artifact:
+`benchmarks/fleet-pack-proof-2026-12-04.md` (+ JSON companion).
+
+Inventory found: **46 Python suites, 1,314 `check()` call sites**
+(script-style suites — no `def test_` functions), **3 Go test files,
+29 `func Test`**, **31 GDScript files** in the client. Battery:
+`python3 server/run_battery.py --skip-soak` (write-class).
+
+| | Baseline (single agent) | Legion |
+|---|---|---|
+| Subagents | 6 | 14 |
+| Tool workers | 4 | 9 |
+| LLM calls | 2 | 5 |
+| Tokens total | 6,405 | 1,560 (−76%) |
+| Wall clock (recorded lanes) | 326ms | 546ms |
+| Cache hits | 0 | 1 |
+
+Honesty labels: LLM lanes recorded (tokens = chars/4 over real
+prompts; latency model 120ms base + output/20). The baseline's token
+cost is dominated by its fat context packet (battery runner + test
+campaign doc, ~24k chars) — the single-agent "read everything"
+pattern the Legion's scoped packets + compressed returns replace.
+Baseline won recorded wall-clock (fewer waves); live wall-clock
+remains unproven. Tool workers fully real and read-class only:
+write-class refused by name and excluded from the Legion bridge
+before the run; no write-flagged tasks (no worktrees). Fleet tree
+untouched, snapshot-proven: HEAD `39faee0` and 492 porcelain lines
+identical before/after (`git --no-optional-locks`).
+
+Proven: pack load/validation, read-only enforcement, Legion
+scheduling + cache over a foreign tree, compressed-return assembly
+into a real artifact. Not proven: live-model quality/wall-clock, any
+write path, suite pass/fail state. Director provided a live endpoint
+2026-12-04 — the live re-run (fleet pilot, P4.3 evals, Ponytail A/B)
+runs as its own wave; pack lead prefs are matrix role tiers
+(provider-agnostic), so live models bind without pack changes.
+
 ## Live results (to fill as runs land)
 
 | Profile | Tasks | Pass | Median latency | Cost | A/B delta vs generic | Date |

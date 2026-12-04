@@ -13,7 +13,7 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [x] P4.11 Legion runtime: lead + ≤128 subagents, zero-token tool workers, token laws, scope claims; self-hosting pilot proof landed slice 2 (Wave 1, 2026-12-04; live-lane pilot parked on endpoint)
 - [x] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced) — 2026-12-04, wiring ≠ tuned (live evals still pending endpoint)
 - [ ] P4.5 CLI remainder: config UX, startup-speed budget, non-TTY matrix, exit-code contract doc
-- [ ] P4.7 Project runtime packs (GDScript/Luau/Go/TS) + tree-claim coordination; pilot on ONE fleet project, then roll out
+- [ ] P4.7 Project runtime packs + tree-claim coordination (packs + offline fleet proof landed 2026-12-04; live fleet pilot gated on live numbers + director pick — see P4.7)
 - [ ] P4.8 Blocking hooks: deterministic lifecycle hooks with block semantics + wider event surface (Claude Code parity)
 - [ ] P4.9 Saved workflow scripts: plan-in-code multi-agent runs on top of swarm/MoA
 - [ ] P4.10 Benchmark programme: Terminal-Bench-style + Pro-style multi-file task sets, constant-scaffold harness comparisons
@@ -147,9 +147,12 @@ Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA wr
 - [ ] TUI/remote client posts live tree events to the daemon (slice 1 ships the API + seeded tree)
 
 ### P4.7 — Mini agentic runtime for the fleet
-- [ ] Project packs: GDScript (Godot), Luau (Roblox), Go, TypeScript — skills, test/battery conventions, RA.md/AGENTS.md templates
-- [ ] Tree-claim coordination compatible with Muse crews (claim record, commit-time recheck, disjoint scopes), battery-gate discipline (scoped while iterating, full battery before close-out)
-- [ ] Pilot on ONE project (PROVISIONAL pick: a bounded Fuse Racers task in a worktree), prove end-to-end, then roll out to Zaryville/MMORPG/Erathia/SaaS
+- [x] Pack format + loader/validator + `ra pack list|show|validate|proof` (`ra/src/packs/pack.ts`, `docs/PACKS.md`): read/write tool classes (test execution always write-class), arg-pattern allowlists, root confinement, loud named validation errors; lead lane prefs are provider-agnostic matrix role tiers
+- [x] Fleet packs from inspected layouts: mmorpg (Go + GDScript + Python suites, 9 tools), zaryville (GDScript, 85 suites), fuse-racers (GDScript, 65 suites) — local tool workers, scoped + battery suites, claim/battery conventions per pack
+- [x] Tree-claim coordination compatible with Muse crews (pack claims block: record dir outside the fleet tree, disjoint-parallel scope rule, commit-time recheck) + battery-gate discipline encoded per pack (scoped while iterating, full battery before close-out, quiet-box notes)
+- [x] Offline fleet proof: Legion read-only test-suite inventory on MMORPG vs single-agent recorded baseline — Legion 1,560 tokens (−76%) vs 6,405, 14 subagents incl. 9 tool workers, fleet tree snapshot-identical before/after (`benchmarks/fleet-pack-proof-2026-12-04.md`; recorded LLM lanes, baseline won recorded wall-clock)
+- [ ] Live fleet pilot on ONE project — gated on live self-hosting numbers (director endpoint provided 2026-12-04; live wave runs pilot re-run + P4.3 evals + Ponytail A/B) + director's project pick; then roll out to the remaining fleet projects
+- [ ] Luau (Roblox/Erathia) + TypeScript/SaaS packs; RA.md/AGENTS.md pack templates; proof-task generalisation beyond the mmorpg inventory
 
 ### P4.8 — Blocking hooks parity
 - [ ] Audit RA hook events vs Claude Code's lifecycle surface; add missing events

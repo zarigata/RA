@@ -101,5 +101,13 @@ verify.
 
 ![Legion pilot on the Board](assets/ra-board-legion-pilot-2026-12-04.png)
 
+![Fleet pack proof on the Board](assets/ra-board-pack-proof-2026-12-04.png)
+
+P4.7 fleet pack proof (2026-12-04): the `pack-mmorpg-proof-legion`
+tree expanded — 9 zero-token tool workers (pack tools `count-py-tests`,
+`git-head` beside global glob/read/git) plus scout/verify/docs nodes.
+The proof runs read-only against the fleet tree; see
+`benchmarks/fleet-pack-proof-2026-12-04.md`.
+
 Slice 1 (Wave 0) capture kept for the record:
 [ra-web-ui-slice1-2026-12-04.png](assets/ra-web-ui-slice1-2026-12-04.png).

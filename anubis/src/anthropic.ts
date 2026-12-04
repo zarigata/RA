@@ -16,6 +16,7 @@ import {
 } from "./ollama.ts";
 import {
   ProviderError,
+  RA_USER_AGENT,
   providerEmptyError,
   providerErrorFromStatus,
   providerTimeoutError,
@@ -169,6 +170,7 @@ export function buildAnthropicRequest(
       "x-api-key": apiKey,
       "anthropic-version": ANTHROPIC_API_VERSION,
       "Content-Type": "application/json",
+      "User-Agent": RA_USER_AGENT,
     },
     body: {
       model,
@@ -353,6 +355,7 @@ export class AnthropicClient extends OllamaClient {
       "x-api-key": this.acfg.apiKey,
       "anthropic-version": ANTHROPIC_API_VERSION,
       "Content-Type": "application/json",
+      "User-Agent": RA_USER_AGENT,
     };
   }
 

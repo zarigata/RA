@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ProviderError,
+  RA_USER_AGENT,
   classifyProviderError,
   isProviderError,
   providerAuthError,
@@ -16,6 +17,16 @@ import {
 } from "../src/provider-error.ts";
 import { isAuthError, OllamaClient, runWithFallback } from "../src/ollama.ts";
 import { isQuotaError } from "../src/quota.ts";
+
+describe("provider user-agent (Cloudflare wiring)", () => {
+  test("RA_USER_AGENT is browser-shaped, not a bare library UA", () => {
+    // Captain-verified 2026-12-04: the feverdream gateway sits behind
+    // Cloudflare, which 403/1010s bare library user-agents.
+    expect(RA_USER_AGENT).toContain("Mozilla/5.0");
+    expect(RA_USER_AGENT).toContain("AppleWebKit");
+    expect(RA_USER_AGENT).not.toMatch(/^(Bun|node|undici|python)/i);
+  });
+});
 
 describe("ProviderError kinds", () => {
   test("status mapping: 401/403 auth, 429 rate-limit, 5xx server, other 4xx bad-request", () => {

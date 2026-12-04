@@ -8,11 +8,17 @@
 // candidate list; below threshold records a no-change note. Each
 // path ends in a step-summary gate on its docs step.
 //
-// Live seam: real runs fetch OpenRouter usage, BenchLeader and the
-// Ollama library through the scout's webfetch tool and pass the
-// result as the `snapshot` input (the previous day's snapshot rides
-// in `previous`). Recorded runs need no network — the snapshot
-// arrives via input and the handlers below compare deterministically.
+// Live seam (proven vs a fixture HTTP server, P6 2026-12-04): pass
+// source URLs in the `sources` input and the zero-token
+// `snapshot-fetch` tool worker GETs each ranking page (JSON array or
+// HTML table), normalises rows to {model, rank, source}, and feeds
+// them to the same normalize → scout → branch path the input
+// snapshot uses. Live sources (OpenRouter usage, BenchLeader, the
+// Ollama library) differ only by URL config. A fetch failure (HTTP
+// error, timeout) fails the run by name — no partial META_LOG draft
+// is ever produced from a half-fetched snapshot. With `sources`
+// empty, the caller-supplied `snapshot` input is used as before
+// (recorded runs need no network).
 //
 // Gate shape note: the runner skips a step whose dependency was
 // skipped, so one gate depending on both docs steps could never
@@ -61,7 +67,17 @@ export default defineWorkflow({
     snapshot: {
       type: "json",
       default: [],
-      description: "Today's ranking snapshot: [{model, rank, source}]. Live runs fetch OpenRouter/BenchLeader/Ollama via the scout's webfetch tool and pass the snapshot here.",
+      description: "Today's ranking snapshot: [{model, rank, source}]. Used when `sources` is empty (recorded runs / caller-fetched snapshots).",
+    },
+    sources: {
+      type: "json",
+      default: [],
+      description: "Ranking page URLs to fetch live (JSON array or HTML table per page). Non-empty overrides `snapshot`; a fetch failure fails the run by name.",
+    },
+    fetchTimeoutMs: {
+      type: "number",
+      default: 15_000,
+      description: "Per-source fetch deadline for the snapshot-fetch tool worker.",
     },
     previous: {
       type: "json",
@@ -81,13 +97,23 @@ export default defineWorkflow({
   },
   budgetTokens: 150_000,
   tools: {
+    "snapshot-fetch": {
+      command: [
+        "bun",
+        "-e",
+        'const UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 RA/1.0";const fail=m=>{console.error("snapshot-fetch: "+m);process.exit(1)};let urls;try{urls=JSON.parse(process.argv[1]??"[]")}catch{fail("sources: invalid JSON")}if(!Array.isArray(urls))fail("sources: must be a JSON array of URLs");const timeoutMs=Number(process.argv[2]??15000);const strip=s=>s.replace(/<[^>]*>/g," ").replace(/&amp;/g,"&").replace(/\\s+/g," ").trim();const rows=[];for(const url of urls){let res;try{res=await fetch(String(url),{headers:{"User-Agent":UA},signal:AbortSignal.timeout(timeoutMs)})}catch(e){const name=e&&e.name?String(e.name):"";if(name==="TimeoutError"||name==="AbortError")fail(String(url)+" -> timeout after "+timeoutMs+"ms");fail(String(url)+" -> "+(e&&e.message?String(e.message):String(e)))}if(!res.ok)fail(String(url)+" -> HTTP "+res.status);const body=await res.text();const host=(()=>{try{return new URL(String(url)).host}catch{return "unknown"}})();const trimmed=body.trim();if(trimmed.startsWith("[")||trimmed.startsWith("{")){let data;try{data=JSON.parse(trimmed)}catch{fail(String(url)+" -> invalid JSON")}const list=Array.isArray(data)?data:Array.isArray(data.data)?data.data:null;if(!list)fail(String(url)+" -> JSON without a rows array");for(const r of list){const model=r&&(typeof r.model==="string"?r.model:typeof r.name==="string"?r.name:null);const rank=r&&typeof r.rank==="number"?r.rank:null;if(model&&rank!=null)rows.push({model:model,rank:rank,source:r&&typeof r.source==="string"?r.source:host})}}else{const trs=body.match(/<tr[\\s>][\\s\\S]*?<\\/tr>/gi)??[];for(const tr of trs){const cells=[...tr.matchAll(/<t[dh][^>]*>([\\s\\S]*?)<\\/t[dh]>/gi)].map(m=>strip(m[1]));const rankCell=cells.find(c=>/^\\d+$/.test(c));const modelCell=cells.find(c=>/[A-Za-z]/.test(c)&&!/^\\d+$/.test(c));if(rankCell&&modelCell)rows.push({model:modelCell,rank:Number(rankCell),source:host})}}}rows.sort((a,b)=>a.rank-b.rank);console.log(JSON.stringify(rows));',
+      ],
+      description: "Fetch ranking pages (JSON array or HTML table) and normalise to [{model, rank, source}] rows; any fetch failure exits nonzero with a named snapshot-fetch error",
+      timeoutMs: 120_000,
+      outputCapLines: 5,
+    },
     "snapshot-normalize": {
       command: [
         "bun",
         "-e",
-        'const raw=process.argv[1]??"[]";let rows;try{rows=JSON.parse(raw)}catch{console.error("snapshot: invalid JSON");process.exit(1)}if(!Array.isArray(rows)){console.error("snapshot: must be a JSON array");process.exit(1)}const clean=rows.filter(r=>r&&typeof r.model==="string"&&typeof r.rank==="number").map(r=>({model:r.model,rank:r.rank,source:typeof r.source==="string"?r.source:"unknown"})).sort((a,b)=>a.rank-b.rank);console.log(JSON.stringify(clean));',
+        'const parse=t=>{try{const v=JSON.parse(t??"[]");return Array.isArray(v)?v:null}catch{return null}};const fetched=parse(process.argv[1]);const supplied=parse(process.argv[2]);const rows=fetched&&fetched.length?fetched:supplied;if(!rows){console.error("snapshot: invalid JSON");process.exit(1)}const clean=rows.filter(r=>r&&typeof r.model==="string"&&typeof r.rank==="number").map(r=>({model:r.model,rank:r.rank,source:typeof r.source==="string"?r.source:"unknown"})).sort((a,b)=>a.rank-b.rank);console.log(JSON.stringify(clean));',
       ],
-      description: "Validate + rank-sort the caller-supplied snapshot (live seam: fetch OpenRouter/BenchLeader/Ollama first, pass as input)",
+      description: "Validate + rank-sort the snapshot: fetched rows when sources were fetched, else the caller-supplied snapshot input",
       timeoutMs: 30_000,
       outputCapLines: 5,
     },
@@ -95,10 +121,38 @@ export default defineWorkflow({
   steps: [
     {
       kind: "tool",
+      id: "fetch-sources",
+      title: "fetch ranking sources (live seam; empty sources = no fetch)",
+      tool: "snapshot-fetch",
+      args: { argv: ["{input.sources}", "{input.fetchTimeoutMs}"] },
+    },
+    {
+      // A failed fetch (nonzero tool exit → testStatus fail) must fail
+      // the run by name: route to a gate that cannot pass, so the run
+      // ends failed with the snapshot-fetch error as its result and
+      // no META_LOG draft is produced from a half-fetched snapshot.
+      kind: "branch",
+      id: "fetch-route",
+      title: "route on fetch outcome",
+      on: "fetch-sources",
+      when: { field: "testStatus", equals: "pass" },
+      then: "read-sources",
+      else: "fetch-failed",
+    },
+    {
+      kind: "gate",
+      id: "fetch-failed",
+      title: "fetch failure stops the run (named snapshot-fetch error is the result)",
+      check: { kind: "step-summary", step: "fetch-sources", includes: "snapshot-fetch-ok" },
+      inputs: ["fetch-sources"],
+    },
+    {
+      kind: "tool",
       id: "read-sources",
-      title: "read ranking sources (snapshot input)",
+      title: "read ranking sources (fetched rows or snapshot input)",
       tool: "snapshot-normalize",
-      args: { argv: ["{input.snapshot}"] },
+      args: { argv: ["{fetch-sources.summary}", "{input.snapshot}"] },
+      inputs: ["fetch-sources"],
     },
     {
       kind: "agent",
@@ -106,7 +160,7 @@ export default defineWorkflow({
       title: "measure rank movement vs previous snapshot",
       role: "scout",
       prompt:
-        "You are the meta-watch scout for the daily model-ranking watch. Compare today's snapshot with the previous snapshot and report the largest rank movement. Do not invent rankings — use only the snapshots below.\n\nDATE:{input.date}\nTHRESHOLD:{input.threshold}\nSNAPSHOT:{read-sources.summary}\nPREVIOUS:{input.previous}\n\nSnapshot shape: JSON array of model/rank/source rows. Movement for a model present in both snapshots is |rank - previous rank|. Report the maximum movement on the first line exactly as \"delta=<n> verdict=above threshold=<t>\" when delta >= THRESHOLD, else \"delta=<n> verdict=below threshold=<t>\". Then one line per shared model: \"move | <model> | <old>-><new> | delta=<n>\". Then \"top-mover: <model>\", \"entrants: <comma list or none>\" (in SNAPSHOT only) and \"dropouts: <comma list or none>\" (in PREVIOUS only). Live runs fetch OpenRouter usage, BenchLeader and the Ollama library via webfetch and pass the result as the snapshot input; recorded runs compare the supplied snapshots deterministically.",
+        "You are the meta-watch scout for the daily model-ranking watch. Compare today's snapshot with the previous snapshot and report the largest rank movement. Do not invent rankings — use only the snapshots below.\n\nDATE:{input.date}\nTHRESHOLD:{input.threshold}\nSNAPSHOT:{read-sources.summary}\nPREVIOUS:{input.previous}\n\nSnapshot shape: JSON array of model/rank/source rows. Movement for a model present in both snapshots is |rank - previous rank|. Report the maximum movement on the first line exactly as \"delta=<n> verdict=above threshold=<t>\" when delta >= THRESHOLD, else \"delta=<n> verdict=below threshold=<t>\". Then one line per shared model: \"move | <model> | <old>-><new> | delta=<n>\". Then \"top-mover: <model>\", \"entrants: <comma list or none>\" (in SNAPSHOT only) and \"dropouts: <comma list or none>\" (in PREVIOUS only). Live runs fetch the ranking pages through the snapshot-fetch tool step (sources input); recorded runs compare the supplied snapshots deterministically.",
       inputs: ["read-sources"],
       budgetTokens: 20_000,
     },

@@ -14,7 +14,7 @@
 
 import { join } from "node:path";
 import { writeJsonAtomic } from "../../anubis/src/cost.ts";
-import { providerErrorFromStatus, rateLimitHints, wrapTransportError } from "../../anubis/src/provider-error.ts";
+import { providerErrorFromStatus, RA_USER_AGENT, rateLimitHints, wrapTransportError } from "../../anubis/src/provider-error.ts";
 import { resolveRunHarness, type HarnessResolutionSource } from "./harness/wiring.ts";
 import { laneForModel, LANES, type Lane } from "./lanes.ts";
 import { RA_ROOT } from "./paths.ts";
@@ -115,7 +115,9 @@ export async function probeProvider(
   let res: Response;
   try {
     res = await fetchFn(`${baseURL}/models`, {
-      headers: key.value ? { Authorization: `Bearer ${key.value}` } : {},
+      // Browser-like UA: the feverdream gateway sits behind Cloudflare,
+      // which 403/1010s bare library user-agents (captain-verified).
+      headers: { "User-Agent": RA_USER_AGENT, ...(key.value ? { Authorization: `Bearer ${key.value}` } : {}) },
     });
   } catch (e) {
     const wrapped = wrapTransportError(e, `provider probe ${name}`, name);

@@ -1,5 +1,7 @@
 /** Quick latency probe for Ollama endpoints */
 
+import { RA_USER_AGENT } from "./provider-error.ts";
+
 export interface PingResult {
   name: string;
   url: string;
@@ -63,7 +65,7 @@ export async function pingCloud(baseURL: string, apiKey: string, timeoutMs = 500
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const res = await fetch(`${base}/models`, {
-      headers: { Authorization: `Bearer ${apiKey}` },
+      headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": RA_USER_AGENT },
       signal: ctrl.signal,
     });
     clearTimeout(timer);

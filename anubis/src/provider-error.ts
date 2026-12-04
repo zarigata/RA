@@ -13,6 +13,16 @@
 //   server       5xx / empty or malformed provider response — retryable
 //   bad-request  other 4xx (incl. context overflow) — not retryable as-is
 
+/**
+ * Browser-like User-Agent sent on every provider HTTP call.
+ * Captain-verified 2026-12-04: the feverdream gateway sits behind
+ * Cloudflare, which answers bare library user-agents with 403/1010
+ * before the request ever reaches the gateway — a browser-shaped UA
+ * is a P5.1 wiring requirement, not cosmetics (docs/PROVIDERS.md).
+ */
+export const RA_USER_AGENT =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 RA/1.0";
+
 export type ProviderErrorKind =
   | "auth"
   | "rate-limit"

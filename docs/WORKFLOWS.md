@@ -181,16 +181,26 @@ workflow → steps → subagents while a run executes.
   smoke + matrix-test gates → docs summary. Re-runnable per refresh:
   swap the candidates input.
 - **`meta-watch`** — the daily meta watch (P5.3): a zero-token
-  `snapshot-normalize` tool validates + rank-sorts the ranking
-  snapshot input → scout computes max rank movement vs the previous
+  `snapshot-fetch` tool worker GETs the ranking pages named in the
+  `sources` input (JSON array or HTML table, browser-like UA,
+  per-source deadline) and normalises rows to
+  `{model, rank, source}` → `snapshot-normalize` validates +
+  rank-sorts (fetched rows, or the `snapshot` input when `sources`
+  is empty) → scout computes max rank movement vs the previous
   snapshot → branch on `verdict=above` drafts a dated META_LOG entry
   + matrix-refresh candidates, else records "no ranking change above
-  threshold" → per-path gates pin the dated entry. Recorded-proven
-  both routes (881 tok above / 636 tok below, 2026-12-04); live
-  runs fetch OpenRouter/BenchLeader/Ollama via the scout's webfetch
-  and pass the snapshot as input (seam documented in the workflow
-  header). Landing the drafted entry in `docs/META_LOG.md` stays a
-  same-day operator step.
+  threshold" → per-path gates pin the dated entry. A fetch failure
+  (HTTP error, timeout) routes to a gate that cannot pass: the run
+  ends **failed** with the named `snapshot-fetch:` error in the
+  record and no draft is produced. The live seam is **proven
+  against a fixture HTTP server** (P6, 2026-12-04,
+  `ra/tests/meta-watch-fetch.test.ts`): JSON above route 1,039 tok,
+  JSON below route 627 tok, HTML table normalised identically,
+  404 → failed at 0 tok, 300 ms deadline → named timeout failure.
+  Live sources (OpenRouter/BenchLeader/Ollama) differ only by URL
+  config. Recorded input runs remain proven (881 tok above /
+  636 tok below, 2026-12-04). Landing the drafted entry in
+  `docs/META_LOG.md` stays a same-day operator step.
 - **`profile-iterate`** — one P5.2 tuned-profile iteration:
   `summary-read` tool loads a bench summary + its failed rows →
   scout analyses failure classes (tool-call-malformed,

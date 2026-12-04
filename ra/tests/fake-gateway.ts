@@ -12,7 +12,7 @@ export interface FakeGateway {
   /** Base URL incl. /v1, ready for a provider block. */
   baseURL: string;
   port: number;
-  calls: Array<{ path: string; model?: string }>;
+  calls: Array<{ path: string; model?: string; userAgent?: string }>;
   /** Next chat call for this model answers 429 with retry-after + reset. */
   rateLimitNext(model: string, retryAfterMs: number): void;
   stop(): void;
@@ -45,7 +45,7 @@ export function startFakeGateway(opts: {
         "x-ratelimit-reset": String(resetEpochS),
       };
       if (url.pathname === "/v1/models") {
-        calls.push({ path: url.pathname });
+        calls.push({ path: url.pathname, userAgent: req.headers.get("user-agent") ?? undefined });
         return Response.json({ data: models.map((id) => ({ id, object: "model" })) }, { headers: rlHeaders });
       }
       if (url.pathname === "/v1/chat/completions") {

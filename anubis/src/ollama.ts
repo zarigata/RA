@@ -2,6 +2,7 @@ import { collectToolCalls, collectedToolText, type StreamToolCall } from "./tool
 import { recordLatency } from "./latency.ts";
 import {
   ProviderError,
+  RA_USER_AGENT,
   providerAuthError,
   providerEmptyError,
   providerErrorFromStatus,
@@ -237,7 +238,7 @@ export class OllamaClient {
     try {
       res = await fetch(`${this.cfg.baseURL}/models`, {
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { Authorization: `Bearer ${this.cfg.apiKey}` },
+        headers: { Authorization: `Bearer ${this.cfg.apiKey}`, "User-Agent": RA_USER_AGENT },
       });
     } catch (e) {
       throw wrapTransportError(e, "listModels");
@@ -271,7 +272,7 @@ export class OllamaClient {
         return null;
       }
       const res = await fetch(`${this.cfg.baseURL}/models`, {
-        headers: { Authorization: `Bearer ${this.cfg.apiKey}` },
+        headers: { Authorization: `Bearer ${this.cfg.apiKey}`, "User-Agent": RA_USER_AGENT },
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) return null;
@@ -297,6 +298,7 @@ export class OllamaClient {
         headers: {
           Authorization: `Bearer ${this.cfg.apiKey}`,
           "Content-Type": "application/json",
+          "User-Agent": RA_USER_AGENT,
         },
         signal: ctrl.signal,
         body: JSON.stringify({
@@ -476,6 +478,7 @@ export class OllamaClient {
         headers: {
           Authorization: `Bearer ${this.cfg.apiKey}`,
           "Content-Type": "application/json",
+          "User-Agent": RA_USER_AGENT,
         },
         signal: ctrl.signal,
         body: JSON.stringify({

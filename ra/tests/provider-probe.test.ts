@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { probeProvider, ProbeError, formatProbeResult } from "../src/provider-probe.ts";
 import { LaneLedger, DEFAULT_LANE_WINDOWS } from "../src/usage-lanes.ts";
 import { startFakeGateway, FAKE_TOKEN } from "./fake-gateway.ts";
+import { RA_USER_AGENT } from "../../anubis/src/provider-error.ts";
 
 const T0 = Date.parse("2026-12-04T12:00:00Z");
 
@@ -44,6 +45,9 @@ describe("probe mapping", () => {
       expect(JSON.stringify(map)).not.toContain(FAKE_TOKEN);
       expect(formatProbeResult(r)).not.toContain(FAKE_TOKEN);
       expect(formatProbeResult(r)).toContain("leverage:");
+      // Cloudflare wiring (captain-verified 403/1010 on bare UAs):
+      // the probe must present the browser-like RA user-agent.
+      expect(gw.calls.find((c) => c.path === "/v1/models")?.userAgent).toBe(RA_USER_AGENT);
     } finally {
       gw.stop();
     }

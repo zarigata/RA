@@ -9,8 +9,25 @@ RA's AI endpoint is the feverdream gateway:
 `https://ia.feverdream.cloud/v1` (OpenAI-compatible). The bearer
 token lives in the Secure Vault (`custom.feverdream`) and reaches RA
 only via `{env:VAR}` config templating — never in files or chat.
-Until the token is entered, RA runs on fake providers and recorded
-lanes, labelled as such.
+Until a working token is entered, RA runs on fake providers and
+recorded lanes, labelled as such.
+
+**Cloudflare wiring requirement (captain-verified 2026-12-04):**
+the gateway sits behind Cloudflare, which answers bare library
+user-agents with 403/1010 before the request reaches the gateway.
+Every RA provider HTTP call therefore sends the browser-like
+`RA_USER_AGENT` (`anubis/src/provider-error.ts`): the OpenAI-compat
+client (list/chat/stream), the Anthropic client, `pingCloud`, and
+`ra provider probe` — pinned by `ra/tests/provider-probe.test.ts`
+(the fake gateway records the UA) and
+`anubis/tests/provider-error.test.ts`. A 403/1010 on token day
+means this header regressed, not that the token is wrong. Token
+state at P6 scoping: vault connection live, stored value rejected
+by the gateway (401 with credential attached); reconnect issued by
+the captain — no live wave fires until the captain's re-probe of
+`/v1/models` succeeds. The connector helper
+(`~/workspace/custom-connectors/custom.feverdream/bin/feverdream.py`,
+models/chat/usage) is the captain-side probe path.
 
 ## Lanes
 

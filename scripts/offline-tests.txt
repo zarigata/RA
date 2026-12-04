@@ -125,3 +125,4 @@ ra/tests/usage-lanes.test.ts
 ra/tests/router-lanes.test.ts
 ra/tests/provider-probe.test.ts
 ra/tests/adoption-meta-watch.test.ts
+ra/tests/meta-watch-fetch.test.ts

@@ -26,8 +26,8 @@ describe("web UI state API", () => {
     expect(body.ok).toBe(true);
     expect(Array.isArray(body.sessions)).toBe(true);
     expect(Array.isArray(body.tree)).toBe(true);
-    expect(body.harness.profiles).toBe(25);
-    expect(body.harness.smokePassed).toBe(25);
+    expect(body.harness.profiles).toBe(50);
+    expect(body.harness.smokePassed).toBe(50);
     expect(body.health.pid).toBeGreaterThan(0);
     for (const s of body.sessions) {
       expect("messages" in s && typeof s.messages).toBe("number");
@@ -37,7 +37,7 @@ describe("web UI state API", () => {
 
   test("/api/harness lists profiles and resolves a model", async () => {
     const list = await (await fetch(`${base}/api/harness`)).json();
-    expect(list.profiles.length).toBe(25);
+    expect(list.profiles.length).toBe(50);
     const one = await (await fetch(`${base}/api/harness?model=${encodeURIComponent("ollama-lan/qwen3.8:latest")}`)).json();
     expect(one.profile.id).toBe("qwen3.8-27b");
     expect(one.profile.tier).toBe("local-large");

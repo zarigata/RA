@@ -19,9 +19,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-25 v1: exactly 25 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(25);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(25);
+  test("top-50 (P4.3 slice 1): exactly 50 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(50);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(50);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -61,7 +61,30 @@ describe("harness resolution", () => {
     expect(resolveHarness("gemini-3.5-flash").id).toBe("gemini-4-neon");
   });
 
-  test("all 25 carry smoke-passed; inferred profiles stay provisional", () => {
+  test("P4.3 slice 1 resolution: new longest-match pins win over family catch-alls", () => {
+    expect(resolveHarness("gpt-6-luna").id).toBe("gpt-6-luna");
+    expect(resolveHarness("gpt-5.6-luna").id).toBe("gpt-5.6-luna");
+    expect(resolveHarness("glm-5.3").id).toBe("glm-5.3");
+    expect(resolveHarness("glm-5.3-flash").id).toBe("glm-5.3-flash");
+    expect(resolveHarness("glm-5.4").id).toBe("glm-5.4");
+    expect(resolveHarness("hy4").id).toBe("hy4");
+    expect(resolveHarness("hy4-flash").id).toBe("hy4-flash");
+    expect(resolveHarness("muse-spark-1.3").id).toBe("muse-spark-1.3");
+    expect(resolveHarness("muse-spark-1.1").id).toBe("muse-spark-1.1");
+    expect(resolveHarness("grok-build-0.1").id).toBe("grok-build-0.1");
+    expect(resolveHarness("grok-4.7").id).toBe("grok-4.7");
+    expect(resolveHarness("codestral-2508").id).toBe("codestral-2508");
+    expect(resolveHarness("deepseek-v3.2").id).toBe("deepseek-v3.2");
+    expect(resolveHarness("ollama/llama3.1:8b").id).toBe("llama3.1-8b");
+    expect(resolveHarness("ollama/deepseek-r1:14b").id).toBe("deepseek-r1-14b");
+    expect(resolveHarness("ollama/gemma4:e4b").id).toBe("gemma4-e4b");
+    expect(resolveHarness("ollama/qwen3:8b").id).toBe("qwen3-8b");
+    expect(resolveHarness("ollama/qwen2.5-coder:7b").id).toBe("qwen2.5-coder-7b");
+    expect(resolveHarness("qwen3.8-flash").id).toBe("qwen3.8-flash");
+    expect(resolveHarness("nemotron-3-ultra-550b").id).toBe("nemotron-3-ultra");
+  });
+
+  test("all 50 carry smoke-passed; inferred profiles stay provisional", () => {
     for (const p of HARNESS_PROFILES) expect(p.evalStatus).toBe("smoke-passed");
     expect(resolveHarness("ollama/some-new-model:7b").evalStatus).toBe("provisional");
   });
@@ -122,9 +145,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 25 profiles pass the offline gate", () => {
+  test("all 50 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(25);
+    expect(report.totals.profiles).toBe(50);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -141,12 +164,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 25 profiles; --json is parseable", () => {
+  test("list prints 50 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("25 profiles");
+    expect(text.stdout).toContain("50 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(25);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(50);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 1", () => {

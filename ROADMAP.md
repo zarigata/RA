@@ -5,12 +5,14 @@
 
 ## Up Next (queue)
 
-P4 queue, worked top-down (see P4 below). Wave 0 = P4.1–P4.2, P4.5 top-3, P4.6 slice 1.
+P4 queue, worked top-down (see P4 below). Wave 0 = P4.1–P4.2, P4.5 top-3, P4.6 slice 1 (landed + pushed 2026-12-04).
+Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", built in that order.
 
-- [ ] P4.3 Harness matrix 25 → 100 + live evals (local/Ollama + free tiers first; paid keys parked for director's word)
+- [ ] P4.3 Harness matrix 25 → 100 + live evals (slice 1 landed: profiles 26–50; live evals blocked on a reachable model endpoint — see P4.3)
+- [ ] P4.6 Web UI v2 — the Board: `ra web`, loopback + token auth, SSE live push, Band/Board/Tree/MoA/swarm/diff/providers/harness views (Wave 1, first)
+- [ ] P4.11 Legion runtime: lead + ≤128 subagents, zero-token tool workers, token laws, scope claims; self-hosting pilot proof (Wave 1, second)
 - [ ] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced)
 - [ ] P4.5 CLI remainder: config UX, startup-speed budget, non-TTY matrix, exit-code contract doc
-- [ ] P4.6 Web UI slice 2: MoA proposal/critic/synthesis view, swarm status, checkpoint/diff viewer, provider health + cost/latency, harness browser
 - [ ] P4.7 Project runtime packs (GDScript/Luau/Go/TS) + tree-claim coordination; pilot on ONE fleet project, then roll out
 - [ ] P4.8 Blocking hooks: deterministic lifecycle hooks with block semantics + wider event surface (Claude Code parity)
 - [ ] P4.9 Saved workflow scripts: plan-in-code multi-agent runs on top of swarm/MoA
@@ -108,11 +110,11 @@ P4 queue, worked top-down (see P4 below). Wave 0 = P4.1–P4.2, P4.5 top-3, P4.6
 - [x] Registry `ra/src/harness/matrix.ts`: context budget + pressure thresholds, prompt style, tool-call format + repair, edit format, temperature/reasoning, retry + self-review strictness, role fit, cost/latency tier
 - [x] Top-25 profiles implemented; `ra harness list|show|resolve|smoke [--json]` CLI
 - [x] Eval gate v1: offline harness smoke (tool-call repair corpus + edit-format corpus + schema/budget checks per profile), results in `benchmarks/RESULTS.md`; live-model evals are P4.3
-- [ ] Expand 25 → 100 ranked by real usage (OpenRouter rankings, models.dev, Ollama pulls, benchmark presence)
+- [ ] Expand 25 → 100 ranked by real usage (OpenRouter rankings, models.dev, Ollama pulls, benchmark presence) — 50/100 landed 2026-12-04 (P4.3 slice 1, smoke-gated)
 
 ### P4.3 — Live harness evals
-- [ ] `ra eval` per profile on benchmarks/ tasks, local/Ollama models first; record pass/latency/cost in `benchmarks/RESULTS.md`
-- [ ] Paid-API eval set prepared + parked with exact ask (model, tasks, est. cost) until director approves spend
+- [ ] `ra eval` per profile on benchmarks/ tasks, local/Ollama models first; record pass/latency/cost in `benchmarks/RESULTS.md` (plan + blocker recorded 2026-12-04: no model endpoint reachable from the dev VM; unblock = `OLLAMA_LAN_URL` in `anubis/.env` or run where Ollama lives)
+- [x] Paid-API eval set prepared + parked with exact ask (model, tasks, est. cost) until director approves spend (`benchmarks/RESULTS.md`, P4.3 slice 1)
 - [ ] A profile counts as "tuned" only with a recorded eval result; untested profiles stay labelled provisional
 
 ### P4.4 — Harness auto-selection in the runtime
@@ -126,9 +128,17 @@ P4 queue, worked top-down (see P4 below). Wave 0 = P4.1–P4.2, P4.5 top-3, P4.6
 - [x] `--json` coverage: `ra status`, `ra doctor`, `ra sessions` join the structured-output set (stable schemas, tests pinned)
 - [ ] Config UX pass (ra.json discoverability, `ra config` inspect/edit), startup-speed budget + regression test, non-TTY behaviour matrix, exit-code contract doc
 
-### P4.6 — Web interface (architecture: `docs/WEB_UI.md`)
-- [x] Slice 1: daemon-served page — live session list, live agent/subagent tree (event API + polling), harness profile per session model, health; HTML-escaped (fixes unescaped dashboard interpolation)
-- [ ] Slice 2: MoA proposal/critic/synthesis view, swarm worktree status, checkpoint/diff viewer, provider health + cost/latency dashboards, harness matrix browser with eval scores
+### P4.6 — Web UI v2 "the Board" (architecture: `docs/WEB_UI.md`; Wave 1)
+Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA writes its own. Stack (PROVISIONAL): zero-dependency Bun + server-rendered HTML + SSE + small vanilla TS modules. No framework.
+- [x] Slice 1 (Wave 0): daemon-served page — live session list, live agent/subagent tree (event API + polling), harness profile per session model, health; HTML-escaped (fixes unescaped dashboard interpolation)
+- [ ] `ra web`: starts the daemon if needed and opens the browser (`--no-open`, `--port`); loopback bind by default
+- [ ] Token auth: non-loopback binds require a token (header/cookie/query, constant-time compare); closes the slice-1 auth gap. Tests pin: no token → 401, token → 200, loopback default
+- [ ] SSE live push (`/api/events`) replaces 2s polling; server-rendered first paint kept (JS-off truthful)
+- [ ] BAND: persistent telemetry strip — live task cost, tokens in/out, elapsed, model+harness in use, test status (real daemon data only)
+- [ ] BOARD: past tasks — per-task cost/tokens/time/reuse/tests, filterable; reuse metric defined on screen from real data
+- [ ] TREE: readable at 128 nodes (collapse finished branches, status colours, click → node detail: role/model/harness/budget/result); 128-node fixture + screenshot proof
+- [ ] Views: MoA proposals/critics/synthesis · swarm worktrees · checkpoint/diff viewer · provider health + cost/latency · harness matrix browser with eval scores
+- [ ] Anti-slop craft law: hand-crafted CSS, ink/stone/brass restraint, dense dev-tool layout, no AI-template look; screenshots at 1280×720 + narrow viewport; director's eyeball is the gate
 - [ ] TUI/remote client posts live tree events to the daemon (slice 1 ships the API + seeded tree)
 
 ### P4.7 — Mini agentic runtime for the fleet
@@ -148,4 +158,14 @@ P4 queue, worked top-down (see P4 below). Wave 0 = P4.1–P4.2, P4.5 top-3, P4.6
 - [ ] Terminal-Bench-style terminal task set + SWE-bench-Pro-style multi-file set under `benchmarks/`
 - [ ] Constant-scaffold comparisons: same tasks, profile on/off, to prove each harness tuning pays
 - [ ] Results recorded in `benchmarks/RESULTS.md` with scaffold + settings named (never bare numbers)
+
+### P4.11 — Legion runtime (Wave 1)
+Many agents, one project, token-efficient. One lead per project; the Board (P4.6) shows the Legion working.
+- [ ] Lead agent + scheduler: hard cap 128 subagents (configurable), effective concurrency bounded by provider rate limits + local resources with backpressure queue and priorities
+- [ ] LLM subagents: role + model + harness profile from the matrix (scout/explore/build/critic/verify/docs)
+- [ ] TOOL WORKERS: deterministic zero-token executors (grep/glob, test runners, linters, builds, git ops, file transforms); GLOBAL registry (fs, shell, git, webfetch, MCP) + LOCAL project-scoped tools from project config (schema + validation)
+- [ ] Token laws in code: tool-first routing · scoped context packets · compressed returns (summary + artifact refs) · per-subagent + project token budgets enforced by the lead · cheap lanes for volume, frontier for leverage · result cache keyed + invalidated on file change
+- [ ] Coordination: scope claims (disjoint parallel, overlapping serialise), worktree isolation for writers, live tree events on every spawn/finish, checkpoint + handoff under context pressure
+- [ ] Ponytail reuse ladder in the builder harness (map callers/tests/config before writing; end with what was skipped/not checked) + optional reuse-first layer A/B-tested on `benchmarks/` (lines/tokens/cost/time/pass rate); default-on only if the numbers earn it
+- [ ] PROOF: self-hosting pilot — lead runs a real P4.3 slice with ≥8 subagents incl. tool workers vs single-agent baseline, both numbers in `benchmarks/RESULTS.md`; fleet-project pilot after the numbers land
 

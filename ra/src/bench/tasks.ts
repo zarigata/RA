@@ -17,6 +17,7 @@
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { RA_ROOT } from "../paths.ts";
 
 export type BenchSuite = "tb" | "pro";
 export const BENCH_SUITES: BenchSuite[] = ["tb", "pro"];
@@ -45,9 +46,14 @@ export class BenchTaskError extends Error {
   }
 }
 
-/** Repo-relative default root for the task sets. */
-export function defaultTasksRoot(cwd = process.cwd()): string {
-  return join(cwd, "benchmarks", "tasks");
+/**
+ * Default root for the task sets: anchored at the RA repo root
+ * (module location via paths.ts), never process.cwd() — `ra bench`
+ * must work from any directory. The parameter is an explicit repo
+ * root override (tests, --cwd), not the shell's cwd.
+ */
+export function defaultTasksRoot(root = RA_ROOT): string {
+  return join(root, "benchmarks", "tasks");
 }
 
 function loadTask(dir: string, suite: BenchSuite): BenchTask {

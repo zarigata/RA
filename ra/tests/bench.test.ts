@@ -323,6 +323,23 @@ describe("bench CLI surface (P4.10)", () => {
     expect(parsed.length).toBe(20);
   }, 60_000);
 
+  test("ra bench controls works from a nested cwd (paths anchor at repo root, not process.cwd())", async () => {
+    const nested = join(repoRoot, "ra", "src", "bench");
+    const proc = Bun.spawn(["bun", cli, "bench", "controls", "--json"], { cwd: nested, stdout: "pipe", stderr: "pipe" });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    const parsed = JSON.parse(out) as { ok: boolean; controls: unknown[] };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.controls.length).toBe(20);
+  }, 120_000);
+
+  test("ra bench list works from outside the repo entirely", async () => {
+    const proc = Bun.spawn(["bun", cli, "bench", "list", "--json"], { cwd: tmpdir(), stdout: "pipe", stderr: "pipe" });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    expect((JSON.parse(out) as unknown[]).length).toBe(20);
+  }, 60_000);
+
   test("ra bench run without --model is a usage error (exit 2)", async () => {
     const proc = Bun.spawn(["bun", cli, "bench", "run", "--suite", "tb"], { cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
     await new Response(proc.stderr).text();

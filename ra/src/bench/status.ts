@@ -13,6 +13,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { RA_ROOT } from "../paths.ts";
 import type { EvalStatus, HarnessProfile } from "../harness/matrix.ts";
 import type { BenchSuite } from "./tasks.ts";
 
@@ -37,8 +38,9 @@ export interface EvalStatusStore {
   tuned: Record<string, TunedRecord>;
 }
 
-export function defaultStatusPath(cwd = process.cwd()): string {
-  return join(cwd, "benchmarks", "eval-status.json");
+/** Anchored at the RA repo root, never process.cwd() (see tasks.ts). */
+export function defaultStatusPath(root = RA_ROOT): string {
+  return join(root, "benchmarks", "eval-status.json");
 }
 
 export function loadEvalStatusStore(path = defaultStatusPath()): EvalStatusStore {

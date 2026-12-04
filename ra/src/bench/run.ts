@@ -27,6 +27,7 @@ import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
 import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
+import { RA_ROOT } from "../paths.ts";
 import { genericProfile, type HarnessProfile } from "../harness/matrix.ts";
 import { resolveForcedHarness } from "../harness/wiring.ts";
 import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
@@ -339,7 +340,9 @@ function benchRunsDir(): string {
 }
 
 export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchSummary; rows: BenchRow[] }> {
-  const cwd = opts.cwd ?? process.cwd();
+  // opts.cwd is an explicit repo-root override; the default anchors at
+  // the RA repo root so bench paths never depend on the shell's cwd.
+  const cwd = opts.cwd ?? RA_ROOT;
   const now = (opts.now ?? (() => new Date()))();
   const runId = benchRunId(now);
   const runs = opts.runs ?? 1;
@@ -554,7 +557,7 @@ export function buildLivePlan(opts: {
   runs?: number;
   modelFor?: (profileId: string) => string;
 }): LivePlan {
-  const cwd = opts.cwd ?? process.cwd();
+  const cwd = opts.cwd ?? RA_ROOT;
   const runs = opts.runs ?? 3;
   const profileIds = opts.profileIds ?? LIVE_WAVE_PROFILES;
   const modelFor = opts.modelFor ?? ((id: string) => id);

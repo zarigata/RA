@@ -26,6 +26,7 @@ import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
 import type { WorkflowRunRecord } from "../workflows/types.ts";
 import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalStatusStore } from "../bench/status.ts";
+import { RA_ROOT } from "../paths.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 
@@ -558,18 +559,22 @@ interface BenchSummaryShape {
   scores: Array<{ profileId: string; passAt1: number; passAtK: number; runsPerTask: number }>;
 }
 
-/** Latest bench summary + tuned store from the repo's benchmarks/ (P4.10). */
+/** Latest bench summary + tuned store from the repo's benchmarks/ (P4.10).
+ *  Bench artifacts are RA-repo data: when the daemon's project cwd has
+ *  no benchmarks/runs, anchor at the RA repo root (never silently
+ *  empty just because the daemon was started from a subdir). */
 export function readBenchBoard(cwd: string): { summary: BenchSummaryShape | null; store: EvalStatusStore } {
+  const root = existsSync(join(cwd, "benchmarks", "runs")) ? cwd : RA_ROOT;
   let summary: BenchSummaryShape | null = null;
   try {
-    const p = join(cwd, "benchmarks", "runs", "bench-summary-latest.json");
+    const p = join(root, "benchmarks", "runs", "bench-summary-latest.json");
     if (existsSync(p)) summary = JSON.parse(readFileSync(p, "utf-8")) as BenchSummaryShape;
   } catch {
     summary = null;
   }
   let store: EvalStatusStore = { version: 1, tuned: {} };
   try {
-    store = loadEvalStatusStore(defaultStatusPath(cwd));
+    store = loadEvalStatusStore(defaultStatusPath(root));
   } catch {
     store = { version: 1, tuned: {} };
   }

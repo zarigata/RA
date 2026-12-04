@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { resolve, join } from "node:path";
-import { ANUBIS_HOME } from "./paths.ts";
+import { ANUBIS_HOME, RA_ROOT } from "./paths.ts";
 import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, ConfigError } from "../../anubis/src/config.ts";
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
@@ -407,7 +407,9 @@ if (args[0] === "benchmark" || args[0] === "bench") {
   // P4.10 constant-scaffold bench: list | controls | run --suite | plan | summary.
   if (sub === "list" || sub === "controls" || sub === "plan" || sub === "summary" || (sub === "run" && args.includes("--suite"))) {
     const asJson = args.includes("--json");
-    const benchCwd = arg("--cwd") ? resolve(arg("--cwd")!) : process.cwd();
+    // Bench paths anchor at the RA repo root; --cwd is an explicit
+    // repo-root override, never the shell's cwd by default.
+    const benchCwd = arg("--cwd") ? resolve(arg("--cwd")!) : RA_ROOT;
     const tasks = await import("./bench/tasks.ts");
     try {
       if (sub === "list") {
@@ -914,8 +916,8 @@ if (args[0] === "pack") {
       console.log(`Fleet pack proof: ${pack.name} test-suite inventory (read-only; recorded LLM lanes)…`);
       const result = await runFleetProof(pack, { emitTree });
       const date = new Date().toISOString().slice(0, 10);
-      const jsonPath = join(process.cwd(), "benchmarks", `fleet-pack-proof-${date}.json`);
-      const mdPath = join(process.cwd(), "benchmarks", `fleet-pack-proof-${date}.md`);
+      const jsonPath = join(RA_ROOT, "benchmarks", `fleet-pack-proof-${date}.json`);
+      const mdPath = join(RA_ROOT, "benchmarks", `fleet-pack-proof-${date}.md`);
       writeFileSync(jsonPath, JSON.stringify(result, null, 2));
       writeFileSync(mdPath, renderProofReport(result, date));
       const b = result.baseline.totals;

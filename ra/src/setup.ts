@@ -5,6 +5,7 @@ import { scanLocalTargets, scanLanTargets, deriveSubnet, pickDefaults, saveSetup
 import { loadRaConfig } from "../../anubis/src/config.ts";
 import { loadEnv } from "../../anubis/src/env.ts";
 import { ANUBIS_HOME } from "./paths.ts";
+import { EXIT } from "./exit-codes.ts";
 
 export interface SetupFlags {
   rescan?: boolean;
@@ -48,7 +49,8 @@ export async function runSetup(flags: SetupFlags, deps: SetupDeps = {}): Promise
       if (!ok) log(`${mark(false)} no small model reachable — run ra setup`);
     }
     const result = setupResult({ ok, small: cfg?.small_model, big: cfg?.model, found, reason: ok ? undefined : "no small model reachable" });
-    return { result, code: ok ? 0 : 1 };
+    // No reachable provider is a provider failure (exit 4), not runtime.
+    return { result, code: ok ? EXIT.OK : EXIT.PROVIDER };
   }
 
   if (flags.json) {
@@ -64,7 +66,7 @@ export async function runSetup(flags: SetupFlags, deps: SetupDeps = {}): Promise
     if (all.length === 0) {
       const result = setupResult({ ok: false, found: all, reason: reason ?? "no local server found — run interactive `ra setup` to configure cloud/manual" });
       log(JSON.stringify(result, null, 2));
-      return { result, code: 1 };
+      return { result, code: EXIT.PROVIDER };
     }
     const pick = pickDefaults(all, {
       small_model: flags.rescan ? undefined : cfg?.small_model,
@@ -104,7 +106,7 @@ export async function runSetup(flags: SetupFlags, deps: SetupDeps = {}): Promise
   if (all.length === 0) {
     log(`${mark(false)} No local server found — run interactive \`ra setup\` in a terminal for the cloud / manual URL path.`);
     const result = setupResult({ ok: false, found: [], reason: "no local server found" });
-    return { result, code: 1 };
+    return { result, code: EXIT.PROVIDER };
   }
   const pick = pickDefaults(all, {
     small_model: flags.rescan ? undefined : cfg?.small_model,

@@ -77,12 +77,81 @@ export function ensureRaDirs(): void {
   }
 }
 
-export function loadRaConfig(root = RA_HOME): RaConfig {
-  const raPath = process.env.RA_CONFIG ?? join(root, "ra.json");
+/**
+ * Config-class failure (P4.5 exit-code contract: exit 3). The message
+ * always names the file, the key when one is at fault, and the expected
+ * shape — a config error the user cannot act on is a bug.
+ */
+export class ConfigError extends Error {
+  readonly code = "RA_CONFIG_ERROR";
+  readonly exitCode = 3;
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
+export interface ConfigCandidate {
+  path: string;
+  /** Why this path is considered, in search order. */
+  kind: "env RA_CONFIG" | "ra.json" | "anubis.json (legacy)";
+  exists: boolean;
+  /** True for the file loadRaConfig would read. */
+  selected: boolean;
+}
+
+/**
+ * The config search order, shared by loadRaConfig and `ra config path`
+ * so the inspector can never drift from the loader: $RA_CONFIG wins,
+ * then <root>/ra.json, then the legacy <root>/anubis.json (only when
+ * ra.json is absent and RA_CONFIG is unset).
+ */
+export function configCandidates(
+  root = RA_HOME,
+  env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
+): ConfigCandidate[] {
+  const raPath = join(root, "ra.json");
   const legacyPath = join(root, "anubis.json");
-  const path = (process.env.RA_CONFIG || existsSync(raPath)) ? raPath : legacyPath;
-  if (!existsSync(path)) throw new Error(`RA configuration not found: ${path}`);
-  const cfg = JSON.parse(readFileSync(path, "utf-8")) as RaConfig;
+  if (env.RA_CONFIG) {
+    return [{ path: env.RA_CONFIG, kind: "env RA_CONFIG", exists: existsSync(env.RA_CONFIG), selected: true }];
+  }
+  const raExists = existsSync(raPath);
+  return [
+    { path: raPath, kind: "ra.json", exists: raExists, selected: raExists },
+    { path: legacyPath, kind: "anubis.json (legacy)", exists: existsSync(legacyPath), selected: !raExists },
+  ];
+}
+
+/** The file loadRaConfig reads for this root/env (may not exist). */
+export function resolveConfigPath(
+  root = RA_HOME,
+  env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
+): string {
+  return configCandidates(root, env).find((c) => c.selected)!.path;
+}
+
+export function loadRaConfig(root = RA_HOME): RaConfig {
+  const path = resolveConfigPath(root);
+  if (!existsSync(path)) {
+    const searched = configCandidates(root).map((c) => c.path).join(", ");
+    throw new ConfigError(
+      `RA configuration not found: ${path} (searched: ${searched}; expected a JSON object — run \`ra setup\` or create ra.json; inspect with \`ra config path\`)`,
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf-8"));
+  } catch (e) {
+    throw new ConfigError(
+      `RA configuration invalid: ${path}: ${e instanceof Error ? e.message : String(e)} (expected valid JSON; run \`ra config validate\` for named errors)`,
+    );
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new ConfigError(
+      `RA configuration invalid: ${path}: top-level value must be a JSON object (expected { "model": "...", "small_model": "...", ... })`,
+    );
+  }
+  const cfg = parsed as RaConfig;
 
   if (cfg.profile && cfg.profiles?.[cfg.profile]) {
     const p = cfg.profiles[cfg.profile];
@@ -108,7 +177,7 @@ export function saveRaConfig(cfg: RaConfig, root = RA_HOME): string {
   for (const [name, def] of Object.entries(providers ?? {})) {
     const key = def?.options?.apiKey;
     if (key && !/^\{env:[A-Z0-9_]+\}$/.test(key)) {
-      throw new Error(`refusing to save: provider "${name}" has a plaintext apiKey — use a {env:VAR} template`);
+      throw new ConfigError(`refusing to save: provider "${name}" has a plaintext apiKey — use a {env:VAR} template`);
     }
   }
 

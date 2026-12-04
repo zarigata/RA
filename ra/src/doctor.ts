@@ -2,6 +2,20 @@ import { existsSync } from "node:fs";
 import { loadEnv } from "../../anubis/src/env.ts";
 import { OllamaClient, pickOllamaEndpoint } from "../../anubis/src/ollama.ts";
 import { ANUBIS_HOME } from "./paths.ts";
+import { EXIT, classifyError } from "./exit-codes.ts";
+
+/**
+ * Doctor exit code = worst check severity (P4.5 contract): a config
+ * failure (3) outranks a provider/auth failure (4), which outranks a
+ * plain runtime failure (1) — fix in that order.
+ */
+export function doctorExitCode(checks: DoctorCheck[]): number {
+  const failed = checks.filter((c) => c.status === "fail");
+  if (!failed.length) return EXIT.OK;
+  if (failed.some((c) => c.id.startsWith("config."))) return EXIT.CONFIG;
+  if (failed.some((c) => /^(network|models|auth)\./.test(c.id))) return EXIT.PROVIDER;
+  return EXIT.RUNTIME;
+}
 
 export interface DoctorCheck {
   /** Stable check id (safe for automation/support tickets; never renumber). */
@@ -55,7 +69,7 @@ export async function runDoctor(fix = false, json = false): Promise<number> {
     if (found.length === 0) {
       say(`${mark(false)} no local model server found — fix would set nothing. Start Ollama / LM Studio, then re-run.`);
       if (json) printReport(before, true, { attempted: true, action: "none", reason: "no local model server found" });
-      return 1;
+      return EXIT.PROVIDER;
     }
     const { loadRaConfig } = await import("../../anubis/src/config.ts");
     let cfg: import("../../anubis/src/config.ts").RaConfig | null = null;
@@ -82,7 +96,7 @@ export async function runDoctor(fix = false, json = false): Promise<number> {
   } catch (e) {
     console.error(`RA doctor --fix failed: ${String(e)}`);
     if (json) printReport(before, true, { attempted: true, action: "failed", reason: String(e) });
-    return 1;
+    return classifyError(e);
   }
 }
 
@@ -133,6 +147,24 @@ export async function doctorReport(): Promise<DoctorReport> {
   loadEnv(ANUBIS_HOME);
   let config: import("../../anubis/src/config.ts").RaConfig | null = null;
   try { config = (await import("../../anubis/src/config.ts")).loadRaConfig(ANUBIS_HOME); } catch { config = null; }
+
+  // Config validity (P4.5): schema errors are named by `ra config
+  // validate`; doctor surfaces the first one as the fix line.
+  try {
+    const { inspectConfig } = await import("./config-cli.ts");
+    const insp = inspectConfig({ root: ANUBIS_HOME, cwd: process.cwd() });
+    const errors = insp.issues.filter((i) => i.severity === "error");
+    const warnings = insp.issues.filter((i) => i.severity === "warning");
+    check(
+      "config.valid",
+      "config valid",
+      errors.length === 0,
+      errors.length ? `${errors[0]!.file} ${errors[0]!.message} — run \`ra config validate\`` : "",
+    );
+    if (warnings.length) info("config.warnings", "config warnings", warnings.map((w) => w.message).join("; "));
+  } catch {
+    check("config.valid", "config valid", false, "run `ra config validate`");
+  }
   const { profileNotableRegex } = await import("../../anubis/src/ping.ts");
   const notable = profileNotableRegex(config ?? undefined);
 
@@ -229,5 +261,5 @@ export async function doctorReport(): Promise<DoctorReport> {
     /* ignore */
   }
 
-  return { ok, version: RA_VERSION, exitCode: ok ? 0 : 1, checks, lines };
+  return { ok, version: RA_VERSION, exitCode: doctorExitCode(checks), checks, lines };
 }

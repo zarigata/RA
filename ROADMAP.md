@@ -110,12 +110,13 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [x] Registry `ra/src/harness/matrix.ts`: context budget + pressure thresholds, prompt style, tool-call format + repair, edit format, temperature/reasoning, retry + self-review strictness, role fit, cost/latency tier
 - [x] Top-25 profiles implemented; `ra harness list|show|resolve|smoke [--json]` CLI
 - [x] Eval gate v1: offline harness smoke (tool-call repair corpus + edit-format corpus + schema/budget checks per profile), results in `benchmarks/RESULTS.md`; live-model evals are P4.3
-- [ ] Expand 25 → 100 ranked by real usage (OpenRouter rankings, models.dev, Ollama pulls, benchmark presence) — 50/100 landed 2026-12-04 (P4.3 slice 1, smoke-gated)
+- [x] Expand 25 → 50 ranked by real usage (P4.3 slice 1, 2026-12-04; smoke 1090/1090)
+- [ ] Expand 50 → 100 ranked by real usage (slice 2 candidates in `docs/HARNESS_MATRIX.md`; Legion pilot runs 50 → 75)
 
 ### P4.3 — Live harness evals
 - [ ] `ra eval` per profile on benchmarks/ tasks, local/Ollama models first; record pass/latency/cost in `benchmarks/RESULTS.md` (plan + blocker recorded 2026-12-04: no model endpoint reachable from the dev VM; unblock = `OLLAMA_LAN_URL` in `anubis/.env` or run where Ollama lives)
 - [x] Paid-API eval set prepared + parked with exact ask (model, tasks, est. cost) until director approves spend (`benchmarks/RESULTS.md`, P4.3 slice 1)
-- [ ] A profile counts as "tuned" only with a recorded eval result; untested profiles stay labelled provisional
+- [x] A profile counts as "tuned" only with a recorded eval result; untested profiles stay labelled provisional (enforced + test-pinned: all 50 profiles `smoke-passed`, none tuned, inferred stay provisional — `ra/tests/harness-matrix.test.ts`)
 
 ### P4.4 — Harness auto-selection in the runtime
 - [ ] Router/runner resolve the harness profile per model automatically (context budget, repair strategy, edit format, retry/self-review)

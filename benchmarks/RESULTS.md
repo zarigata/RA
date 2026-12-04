@@ -130,3 +130,83 @@ bun ra/src/cli.ts harness smoke          # human table, exit 1 on failure
 bun ra/src/cli.ts harness smoke --json   # machine report
 bun ra/src/cli.ts harness resolve ollama-lan/qwen3.8:latest
 ```
+
+---
+
+# RA Harness Matrix — P4.3 Slice 1 (profiles 26–50 + live-eval plan)
+
+Date: 2026-12-04 · Crew: P4.3 slice 1 (single-agent baseline; Legion pilot
+compares against these numbers) · Ranking: [docs/HARNESS_MATRIX.md](../docs/HARNESS_MATRIX.md)
+
+## Smoke gate, expanded matrix
+
+**1090/1090 checks passed, 0 failed — all 50 profiles PASS** (exit 0).
+Per profile: 18/18 (strict ×8), 21/21 (lenient ×17), 24/24 (aggressive
+×20), 23/23 (local-small aggressive ×3), 20/20 (local-small lenient ×2:
+llama3.1-8b, gemma4-e4b — family-lenient repair runs fewer applicable
+cases). New profiles 26–50 are `smoke-passed`, **not tuned**: no live
+model was called in this slice.
+
+Reproduce: `bun ra/src/cli.ts harness smoke [--json]`
+
+## Live-eval plan (P4.3)
+
+Harness: `ra eval` runs the 21 `EVAL_TASKS` in `ra/src/eval.ts` per model
+and records pass/latency/cost; external suites via
+`ra bench external <humanevalplus|mbppplus|polyglot-py> --model <id>
+--limit N --budget USD`. Each profile also gets a constant-scaffold A/B
+(profile on vs generic mid-cloud, same tasks) so a tuning must *pay* to
+count (P4.10). A profile becomes `live-eval` ("tuned") only with its
+row recorded in the results table below.
+
+**Order of runs:**
+
+1. **Local/Ollama profiles ($0)** — `qwen3-coder-30b`, `qwen3.8-27b`,
+   `devstral-24b`, `gpt-oss-20b`, `qwen2.5-coder-7b`, `llama3.1-8b`,
+   `deepseek-r1-14b`, `gemma4-e4b`, `qwen3-8b`:
+   `bun ra/src/cli.ts eval --model ollama-lan/<tag>` per profile.
+2. **Cheap hosted profiles (~$0.40 total at list prices)** —
+   `deepseek-v4.1-flash`, `glm-5.3-flash`, `minimax-m3.1-flash`,
+   `gpt-6-luna`, `qwen3.8-flash` via OpenRouter.
+3. **Paid frontier set (parked, see ask below)** — `claude-opus-5.5`,
+   `claude-fable-5.2`, `gpt-6.2-astra`, `gemini-4-carbon`,
+   `gemini-4-argon`, `muse-spark-1.1`, `grok-4.7`, `copilot-fusion`.
+
+Cost basis for estimates: 21 tasks × ~25k input / ~8k output tokens per
+task ≈ 525k in / 168k out per profile-run (RA eval tasks are small;
+Aider Polyglot's published run costs — GPT-5 $29.08/225 exercises,
+DeepSeek V3.2 $1.30/225 — bracket the same order of magnitude).
+
+## Parked paid-API ask (director's word required)
+
+| Profile | List price (in/out per 1M) | Est. cost, 21 tasks |
+| --- | --- | --- |
+| claude-opus-5.5 | $4 / $20 | ~$5.50 |
+| claude-fable-5.2 | ~$16 blended | ~$11 |
+| gpt-6.2-astra | $10 in (out TBD at run time) | ~$10.50 |
+| gemini-4-carbon | $3 / $15 | ~$4.10 |
+| gemini-4-argon | TBD (price scheduled to double 2026-12-01) | cap $6 |
+| muse-spark-1.1 | TBD from models.dev at run time | cap $6 |
+| grok-4.7 | $2 / $6 | ~$2.10 |
+| copilot-fusion | subscription-gated | TBD |
+
+**Ask: approve a ≤$50 cap** for the 8-profile frontier set (21 tasks
+each, A/B included at 2× → ≤$100 worst case; A/B second leg runs only
+where the first leg shows a profile effect worth proving). Nothing runs
+until the director approves; the local + cheap sets above need no spend
+approval beyond an Ollama endpoint (local) and ~$0.40 (cheap hosted).
+
+## Blocker (live runs, 2026-12-04)
+
+No Ollama is reachable from the build VM: `http://localhost:11434`
+refused and `OLLAMA_LAN_URL` is unset in `anubis/.env` (verified
+2026-12-04). `./test.sh` stops at the same wall (`ra doctor`). **Unblock:**
+set `OLLAMA_LAN_URL=http://<lan-host>:11434` in `anubis/.env`, or run
+the eval commands on a host with Ollama. No live results are claimed
+until then.
+
+## Live results (to fill as runs land)
+
+| Profile | Tasks | Pass | Median latency | Cost | A/B delta vs generic | Date |
+| --- | --- | --- | --- | --- | --- | --- |
+| _(none yet — blocked above)_ | | | | | | |

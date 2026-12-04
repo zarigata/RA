@@ -1,4 +1,4 @@
-# RA — Harness Matrix (P4.2)
+# RA — Harness Matrix (P4.2/P4.3)
 
 > The harness is where scores move. Terminal-Bench scores harness+model
 > pairs; the same model swings 10+ points by agent loop, and Epoch's
@@ -64,6 +64,55 @@ local 30B profile, not the hosted 480B; `deepseek-v4-pro` beats
 `deepseek-v4`. Unknown models get an inferred profile labelled as such —
 usable immediately, tuned never (until profile + eval land).
 
+## Ranking — profiles 26–50 (P4.3 slice 1, 2026-12-04)
+
+Ranked by real usage first (OpenRouter token share, Ollama pulls), then
+benchmark presence (SWE-bench / Terminal-Bench / Aider Polyglot) and
+models.dev catalog presence. Sources checked live 2026-12-04:
+[OpenRouter top-50 (Tidelines archive)](https://tidelines.ai/openrouter-rankings),
+[BenchLeader usage](https://www.benchleader.com/usage),
+[Ollama pulls ranking](https://www.logeshwaran.org/2026/11/ollama-models-list-ranked.html),
+[Morph Ollama guide](https://www.morphllm.com/best-ollama-models),
+[Aider Polyglot (BenchLeader)](https://www.benchleader.com/benchmarks/aider_polyglot),
+[coding-LLM comparison](https://nhimg.org/coding-llms-compared).
+
+| # | Profile | Evidence | Tier |
+| --- | --- | --- | --- |
+| 26 | `gpt-6-luna` | OpenRouter #6, 3.21% of tokens, 33.4T/30d at $0.10/$0.50 | mid-cloud |
+| 27 | `gpt-5.6-luna` | OpenRouter #8, 1.86%, fastest top-10 riser (+1.48pp/7d) | mid-cloud |
+| 28 | `nemotron-3-ultra` | OpenRouter #9, 1.78%, 16.3T/30d; NVIDIA 550B-A55B open MoE | mid-cloud |
+| 29 | `minimax-m3.1-flash` | OpenRouter #10, 1.75%; Pro V2 96.6% | code-specialized |
+| 30 | `glm-5.3` | OpenRouter #13, 1.38%; 1M ctx full model above the Flash lane | mid-cloud |
+| 31 | `muse-spark-1.3` | OpenRouter #15, 1.25%; Spark 1.1 holds Pro #1 (61.5%) | frontier-cloud |
+| 32 | `gpt-6.2-sol` | OpenRouter #21, 1.11%, +0.90pp/30d | mid-cloud |
+| 33 | `mimo-v2.6-flash` | OpenRouter #23, 0.85%; Nov-2026 Ollama local arrival | mid-cloud |
+| 34 | `gpt-6.1-sol` | OpenRouter #24, 0.71%; provider-positioned coding model | mid-cloud |
+| 35 | `gemini-3.8-flash` | OpenRouter #25, 0.70%; 1M-class Flash scout lane | mid-cloud |
+| 36 | `gpt-6.1-terra` | OpenRouter #27, 0.64%; Terra value lane | mid-cloud |
+| 37 | `glm-5.4` | OpenRouter #29, 0.60%, rising | mid-cloud |
+| 38 | `qwen3.8-flash` | OpenRouter #33, 0.37%; hosted sibling of local 27B | mid-cloud |
+| 39 | `hy4` | OpenRouter #35 daily, #5 over 30d (38.9T) | mid-cloud |
+| 40 | `mimo-v2.6-pro` | OpenRouter #39, 0.29% | mid-cloud |
+| 41 | `grok-4.7` | Aider Polyglot 79.6% (Grok 4), SWE-bench Verified 71.4%; xAI frontier, 500K ctx | frontier-cloud |
+| 42 | `grok-build-0.1` | xAI dedicated coding model, 256K (early access) | code-specialized |
+| 43 | `codestral-2508` | Mistral dedicated code model, 256K, FIM; models.dev catalog | code-specialized |
+| 44 | `deepseek-v3.2` | Top open model on Aider Polyglot (74.2%); Verified 72.6% | code-specialized |
+| 45 | `copilot-fusion` | Terminal-Bench 4.1 #1 (71.2%, GitHub Copilot hosted mix) | frontier-cloud |
+| 46 | `gemini-4-argon` | SWE-Bench Pro V2 99.2%; efficient frontier reasoning | frontier-cloud |
+| 47 | `llama3.1-8b` | Ollama #1 by pulls (121.4M) | local-small |
+| 48 | `deepseek-r1-14b` | deepseek-r1 family 95.5M pulls; R1 0528 Aider 71.4% | local-small |
+| 49 | `gemma4-e4b` | gemma4 family 29.9M pulls; small-end vision+audio leader | local-small |
+| 50 | `qwen3-8b` | qwen3 family 44.9M pulls; default free 8GB pick (tools+thinking) | local-small |
+
+Queued for 51–100 (next slice): ERNIE-5.5-Flash (OpenRouter #20, free
+preview — thin coding record), Nemotron 3.5 Super VL (#18, vision-first),
+Muse Ember (#28), Inkling 2 Small (#30), GLM-4.7-Flash (local-large),
+GPT-5.4-mini, Kimi K2.5, DeepSeek V4 Flash 0731/0423 snapshots (currently
+covered by the V4.1 Flash aliases), Llama 3.3 70B, Qwen3 32B, Phi-4.
+Excluded as non-coding lanes: Jev 1.13/1.14 and Pplx Decider (classification/
+decision traffic), nomic-embed-text (embedding) — RA profiles serve coding
+lanes; usage alone does not earn a harness profile.
+
 ## Eval gate
 
 **v1 (shipped, offline):** `ra harness smoke` runs, per profile: schema
@@ -79,7 +128,10 @@ Results: `benchmarks/RESULTS.md`.
 Ollama and free tiers first; paid-API evals prepared with the exact ask
 (model, tasks, estimated cost) and parked until the director approves
 spend. Constant-scaffold comparisons (profile on/off, same tasks) prove
-each tuning pays (P4.10).
+each tuning pays (P4.10). Slice 1 (2026-12-04): matrix expanded 25 → 50,
+smoke gate 1090/1090; live-eval plan + parked paid ask in
+`benchmarks/RESULTS.md` (live runs blocked on Ollama reachability from
+the build VM — see RESULTS for the exact unblock).
 
 ## CLI
 
@@ -92,10 +144,11 @@ ra harness smoke [--json]             # offline eval gate (exit 1 on failure)
 
 ## Roadmap
 
-- P4.3: live evals + matrix expansion 25 → 100 (ranked by OpenRouter
-  usage, models.dev, Ollama pulls, benchmark presence; next candidates:
-  llama3.1:8b, deepseek-r1:14b, gemma4 family, gpt-5.4-mini, grok-class,
-  codestral, nemotron-3.5).
+- P4.3: live evals + matrix expansion 25 → 100. Slice 1 done 2026-12-04
+  (25 → 50, ranking table above; live-eval plan in RESULTS.md, runs blocked
+  on Ollama reachability). Slice 2: 50 → 75 from the queued candidates
+  (ERNIE-5.5-Flash, Nemotron 3.5 Super VL, Muse Ember, GLM-4.7-Flash,
+  GPT-5.4-mini, Kimi K2.5, Llama 3.3 70B, Qwen3 32B, Phi-4).
 - P4.4: runner/router/MoA consume profiles automatically (budget,
   repair, edit format, retry/self-review, role fit; fallback chains
   carry the fallback model's profile).

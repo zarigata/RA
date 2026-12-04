@@ -4,7 +4,7 @@ import { ANUBIS_HOME } from "./paths.ts";
 import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, ConfigError } from "../../anubis/src/config.ts";
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
-import { EXIT, classifyError } from "./exit-codes.ts";
+import { EXIT, UsageError, classifyError } from "./exit-codes.ts";
 import { installNonTtyGuard } from "./cli-output.ts";
 
 // Startup-speed budget (P4.5): heavy modules (TUI, runner, benchmark,
@@ -169,6 +169,7 @@ Usage:
   ra legion pilot|tools [--json]  Legion runtime (P4.11): self-hosting pilot + tool registry
   ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
   ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
+  ra workflow list|show|validate|new|run|runs [--json]  Saved workflow scripts (P4.9): plan-in-code multi-agent runs
   ra config show|path|validate [--json]  Inspect resolved config: per-key sources, secrets masked, named validation errors
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
@@ -923,6 +924,139 @@ if (args[0] === "hooks") {
   }
   console.error(`ra hooks: unknown subcommand '${sub}'. Usage: ra hooks list|validate|test <event> [--tool NAME] [--pack NAME] [--json]`);
   process.exit(EXIT.USAGE);
+}
+
+if (args[0] === "workflow") {
+  // Saved workflow scripts (P4.9): plan-in-code multi-agent runs on
+  // the Legion scheduler. Exit codes: 0 ok · 1 gate/runtime failure ·
+  // 2 usage (unknown workflow/input) · 3 invalid definition ·
+  // 5 budget/policy denial (docs/EXIT_CODES.md).
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
+  const wf = await import("./workflows/index.ts");
+  const flagValue = (flag: string): string | undefined => {
+    const i = args.indexOf(flag);
+    return i >= 0 ? args[i + 1] : undefined;
+  };
+  const positional = (idx: number): string | undefined => {
+    const rest = args.slice(2).filter((a) => !a.startsWith("--"));
+    return rest[idx];
+  };
+  try {
+    if (sub === "list") {
+      const { workflows, failures } = await wf.loadWorkflows();
+      const rows = workflows.map((w) => ({
+        name: w.def.name,
+        description: w.def.description,
+        steps: w.def.steps.length,
+        budgetTokens: w.def.budgetTokens,
+        inputs: Object.keys(w.def.inputs ?? {}),
+        file: w.file,
+      }));
+      console.log(
+        asJson
+          ? JSON.stringify({ workflows: rows, failures }, null, 2)
+          : rows.map((r) => `${r.name}  ${r.description}  (${r.steps} steps · budget ${r.budgetTokens} tok${r.inputs.length ? ` · inputs ${r.inputs.join(", ")}` : ""})`).join("\n") +
+              (failures.length ? `\ninvalid: ${failures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}` : ""),
+      );
+      process.exit(failures.length ? EXIT.CONFIG : EXIT.OK);
+    }
+    if (sub === "show") {
+      const name = positional(0);
+      if (!name) throw new UsageError("Usage: ra workflow show <name> [--json]");
+      const { def, file } = await wf.findWorkflow(name);
+      const plan = wf.buildPlan(def, wf.resolveInputs(def, {}));
+      console.log(asJson ? JSON.stringify({ file, workflow: def, plan }, null, 2) : `${wf.renderPlan(def, plan)}\nfile: ${file}`);
+      process.exit(EXIT.OK);
+    }
+    if (sub === "validate") {
+      const name = positional(0);
+      const { workflows, failures } = await wf.loadWorkflows();
+      const relevant = name ? failures.filter((f) => f.file.endsWith(`/${name}.ts`)) : failures;
+      const ok = relevant.length === 0 && (!name || workflows.some((w) => w.def.name === name));
+      console.log(
+        asJson
+          ? JSON.stringify({ ok, valid: workflows.map((w) => w.def.name), failures: relevant }, null, 2)
+          : ok
+            ? `workflow validate: ${name ?? workflows.map((w) => w.def.name).join(", ")} valid`
+            : `workflow validate FAILED:\n${relevant.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}${name && !workflows.some((w) => w.def.name === name) ? `\nno valid workflow named '${name}'` : ""}`,
+      );
+      process.exit(ok ? EXIT.OK : EXIT.CONFIG);
+    }
+    if (sub === "new") {
+      const name = positional(0);
+      if (!name) throw new UsageError("Usage: ra workflow new <name>");
+      const file = wf.scaffoldWorkflow(name);
+      console.log(asJson ? JSON.stringify({ name, file }, null, 2) : `workflow '${name}' scaffolded at ${file} — edit it, then \`ra workflow validate ${name}\``);
+      process.exit(EXIT.OK);
+    }
+    if (sub === "runs") {
+      const runs = wf.listWorkflowRuns();
+      console.log(
+        asJson
+          ? JSON.stringify({ runs }, null, 2)
+          : runs.map((r) => `${r.id}  ${r.workflow}  ${r.status}  ${r.totals.tokensIn + r.totals.tokensOut} tok · $${r.totals.costUsd.toFixed(4)} · ${r.totals.wallMs}ms · ${r.startedAt}`).join("\n") || "no workflow runs recorded yet",
+      );
+      process.exit(EXIT.OK);
+    }
+    if (sub === "run") {
+      const name = positional(0);
+      if (!name) throw new UsageError("Usage: ra workflow run <name> [--input k=v]... [--pack <pack>] [--dry-run] [--live] [--cwd DIR] [--port N] [--json]");
+      const rawInputs: Record<string, string> = {};
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--input") {
+          const pair = args[++i] ?? "";
+          const eq = pair.indexOf("=");
+          if (eq <= 0) throw new UsageError(`--input needs k=v (got '${pair}')`);
+          rawInputs[pair.slice(0, eq)] = pair.slice(eq + 1);
+        }
+      }
+      const packName = flagValue("--pack");
+      let pack;
+      if (packName) {
+        const { findPack } = await import("./packs/pack.ts");
+        pack = findPack(packName);
+      }
+      const packTools = pack ? Object.keys((await import("./packs/pack.ts")).packToLegionConfig(pack).tools ?? {}) : [];
+      const { def } = await wf.findWorkflow(name, process.cwd(), { knownTools: packTools });
+      const inputs = wf.resolveInputs(def, rawInputs);
+      const runCwd = flagValue("--cwd") ?? process.cwd();
+      if (args.includes("--dry-run")) {
+        const plan = wf.buildPlan(def, inputs);
+        console.log(asJson ? JSON.stringify({ dryRun: true, workflow: def.name, inputs, plan }, null, 2) : `dry-run — nothing executed\n${wf.renderPlan(def, plan)}`);
+        process.exit(EXIT.OK);
+      }
+      const port = Number(flagValue("--port")) || 8080;
+      const emitTree = async (event: Record<string, unknown>) => {
+        try {
+          await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+        } catch {
+          /* no daemon listening: the workflow still runs */
+        }
+      };
+      const mode = args.includes("--live") ? "live" : "recorded";
+      if (!asJson) console.log(`workflow ${def.name}: running (${mode} lanes${pack ? `, pack ${pack.name}` : ""})…`);
+      const record = await wf.runWorkflow(def, {
+        cwd: runCwd,
+        inputs,
+        mode,
+        pack,
+        emitTree,
+        onProgress: asJson ? undefined : (m) => console.log(`  ${m}`),
+      });
+      console.log(
+        asJson
+          ? JSON.stringify(record, null, 2)
+          : `workflow ${record.workflow}: ${record.status} · ${record.totals.done}/${record.totals.steps} steps done · ${record.totals.skipped} skipped · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms\nrecord: ${record.id} (ra workflow runs)${record.result ? `\nresult: ${record.result.slice(0, 400)}` : ""}`,
+      );
+      process.exit(record.status === "completed" ? EXIT.OK : EXIT.RUNTIME);
+    }
+    console.error(`ra workflow: unknown subcommand '${sub}'. Usage: ra workflow list|show <name>|validate [<name>]|new <name>|run <name>|runs [--json]`);
+    process.exit(EXIT.USAGE);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(classifyError(e));
+  }
 }
 
 if (args[0] === "ide") {

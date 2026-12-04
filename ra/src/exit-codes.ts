@@ -77,6 +77,7 @@ const USAGE_PATTERNS = [
   /missing task/i,
   /unexpected .* argument/i,
   /unknown pack '/i,
+  /unknown workflow '/i,
   /unknown team preset/i,
 ];
 
@@ -128,6 +129,9 @@ export function classifyError(err: unknown): ExitCode {
   // HarnessWiringError: the shipped profile data is invalid — that is
   // config-class (fix the data), not a task runtime failure.
   if (name === "HarnessWiringError") return EXIT.CONFIG;
+  // WorkflowConfigError (P4.9): the workflow definition is invalid —
+  // fix the script, then re-run.
+  if (name === "WorkflowConfigError") return EXIT.CONFIG;
   if (USAGE_PATTERNS.some((p) => p.test(msg))) return EXIT.USAGE;
   if (CONFIG_PATTERNS.some((p) => p.test(msg))) return EXIT.CONFIG;
   if (BUDGET_PATTERNS.some((p) => p.test(msg))) return EXIT.BUDGET;

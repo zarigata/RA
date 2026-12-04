@@ -1,0 +1,756 @@
+// Workflow runner (P4.9): executes a validated definition on the
+// Legion scheduler. Agent/tool steps compile to LegionTasks (lanes,
+// backpressure, reserve-before-spawn budgets, scope claims, worktree
+// isolation, result cache, hook seams all reused); MoA steps run the
+// layered mixture; gates and branches are deterministic runner
+// control flow. Every step posts Board tree events
+// (workflow → steps → subagents) and the run record checkpoints
+// after every wave.
+//
+// Budget contract: the runner pre-checks each wave against the
+// workflow budget and the lead enforces per-task caps underneath.
+// A budget or policy denial saves the record, then throws
+// BudgetError (exit 5). A failed gate with onFail "stop" ends the
+// run as failed (exit 1); routing recovers and annotates.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { estimateCost } from "../../../anubis/src/cost.ts";
+import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
+import { BudgetError } from "../exit-codes.ts";
+import { HookRuntime } from "../hooks/runtime.ts";
+import { validateHooksConfig } from "../hooks/config.ts";
+import { summarize } from "../hooks/runtime.ts";
+import { LegionLead } from "../legion/lead.ts";
+import { compressReturn } from "../legion/context.ts";
+import type { LegionTask, LlmRunner, TreeEmitter } from "../legion/types.ts";
+import { runLayeredMoa, type LayeredMoaResult } from "../moa/layers.ts";
+import { packRoot, packToLegionConfig, type ProjectPack } from "../packs/pack.ts";
+import { ANUBIS_HOME } from "../paths.ts";
+import { defaultRunsDir, saveRunRecord } from "./runs.ts";
+import {
+  WorkflowConfigError,
+  type AgentStep,
+  type BranchStep,
+  type ChildStep,
+  type GateStep,
+  type MoaStep,
+  type ParallelStep,
+  type StepOutput,
+  type ToolStep,
+  type WorkflowDef,
+  type WorkflowRunRecord,
+  type WorkflowStep,
+} from "./types.ts";
+import { ancestorsOf, dependencyGraph, validateWorkflow } from "./validate.ts";
+
+export interface WorkflowRunOptions {
+  cwd: string;
+  /** Resolved inputs (resolveInputs output). */
+  inputs: Record<string, unknown>;
+  mode?: "recorded" | "live";
+  pack?: ProjectPack;
+  emitTree?: TreeEmitter;
+  /** Test seam / live override for the LLM lane. */
+  runLlm?: LlmRunner;
+  hooks?: HookRuntime;
+  runsDir?: string;
+  /** MoA team-board root override (tests). */
+  boardRoot?: string;
+  onProgress?: (message: string) => void;
+}
+
+const SUMMARY_CAP = 4000;
+
+function renderTemplate(
+  text: string,
+  ctx: { inputs: Record<string, unknown>; outputs: Map<string, StepOutput>; cwd: string; item?: unknown; index?: number },
+): string {
+  return text.replace(/\{(input\.[a-zA-Z][a-zA-Z0-9_]*|[a-z][a-z0-9-]*\.(?:summary|artifacts|status)|item(?:\.[a-zA-Z][a-zA-Z0-9_]*)?|index|cwd)\}/g, (_m, ref: string) => {
+    if (ref === "cwd") return ctx.cwd;
+    if (ref === "index") return String(ctx.index ?? 0);
+    if (ref === "item") return typeof ctx.item === "string" ? ctx.item : JSON.stringify(ctx.item ?? null);
+    if (ref.startsWith("item.")) {
+      const v = (ctx.item as Record<string, unknown> | undefined)?.[ref.slice(5)];
+      return typeof v === "string" ? v : JSON.stringify(v ?? null);
+    }
+    if (ref.startsWith("input.")) {
+      const v = ctx.inputs[ref.slice(6)];
+      return typeof v === "string" ? v : JSON.stringify(v ?? null);
+    }
+    const [stepId, field] = ref.split(".") as [string, string];
+    const out = ctx.outputs.get(stepId);
+    if (!out) return "";
+    if (field === "summary") return out.summary.slice(0, SUMMARY_CAP);
+    if (field === "artifacts") return out.artifacts.join("\n");
+    return out.status;
+  });
+}
+
+function renderValue(
+  value: unknown,
+  ctx: { inputs: Record<string, unknown>; outputs: Map<string, StepOutput>; cwd: string; item?: unknown; index?: number },
+): unknown {
+  if (typeof value === "string") return renderTemplate(value, ctx);
+  if (Array.isArray(value)) return value.map((v) => renderValue(v, ctx));
+  if (value && typeof value === "object") {
+    const ref = (value as Record<string, unknown>).ref;
+    if (typeof ref === "string") {
+      if (ref.startsWith("input.")) return ctx.inputs[ref.slice(6)];
+      const [stepId, field] = ref.split(".") as [string, string | undefined];
+      const out = ctx.outputs.get(stepId);
+      if (!out) return field === "artifacts" ? [] : "";
+      return field === "artifacts" ? out.artifacts : field === "status" ? out.status : out.summary;
+    }
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, renderValue(v, ctx)]));
+  }
+  return value;
+}
+
+/** Recorded LLM lane for workflows: handlers keyed by step id, honest chars/4. */
+function recordedWorkflowLane(def: WorkflowDef, runId: string): LlmRunner {
+  return async ({ task, model, prompt, cwd }) => {
+    const stepId = task.id.startsWith(`${runId}-`) ? task.id.slice(runId.length + 1).replace(/-sub$/, "") : task.id;
+    const handlers = def.recordedHandlers ?? {};
+    const handler = handlers[stepId] ?? Object.entries(handlers).find(([key]) => !key.startsWith("moa:") && stepId.startsWith(key))?.[1];
+    const text = handler
+      ? await handler(prompt, cwd)
+      : `Recorded lane completed "${task.title}" from a ${prompt.length}-char scoped packet.`;
+    const tokensIn = Math.ceil(prompt.length / 4);
+    const tokensOut = Math.ceil(text.length / 4);
+    await new Promise((r) => setTimeout(r, 120 + Math.ceil(tokensOut / 20)));
+    return { text, tokensIn, tokensOut, costUsd: estimateCost(model, tokensIn, tokensOut) };
+  };
+}
+
+/** Live LLM lane: Legion tasks through the real agent runner. */
+function liveWorkflowLane(config: RaConfig): LlmRunner {
+  const roleMap: Record<string, string> = { scout: "scout", builder: "general", critic: "general", verify: "general", docs: "general", planner: "general" };
+  return async ({ task, model, prompt, cwd }) => {
+    const { runTaskAgent } = await import("../agent.ts");
+    const { loadEnv } = await import("../../../anubis/src/env.ts");
+    const role = roleMap[task.role] ?? "general";
+    const cfg: RaConfig = { ...config, agent: { ...config.agent, [role]: { ...config.agent?.[role], model } } };
+    const result = await runTaskAgent(role, prompt, cfg, { cwd }, loadEnv(ANUBIS_HOME));
+    const tokensIn = Math.ceil(prompt.length / 4);
+    const tokensOut = Math.ceil(result.output.length / 4);
+    return { text: result.output, tokensIn, tokensOut, costUsd: estimateCost(model, tokensIn, tokensOut) };
+  };
+}
+
+function loadConfigSafe(): RaConfig | undefined {
+  try {
+    return loadRaConfig(ANUBIS_HOME);
+  } catch {
+    return undefined;
+  }
+}
+
+function buildHooks(opts: WorkflowRunOptions, sessionId: string, emitTree: TreeEmitter): HookRuntime {
+  if (opts.hooks) return opts.hooks;
+  let configHooks: ReturnType<typeof validateHooksConfig>["hooks"] = [];
+  try {
+    configHooks = validateHooksConfig(loadRaConfig(ANUBIS_HOME).hooks).hooks;
+  } catch { /* no readable ra.json: pack hooks only */ }
+  return new HookRuntime([...configHooks, ...(opts.pack?.hooks ?? [])], {
+    sessionId,
+    projectRoot: opts.pack ? packRoot(opts.pack) : opts.cwd,
+    emitTree: (e) => emitTree(e),
+  });
+}
+
+interface CompiledWave {
+  tasks: LegionTask[];
+  /** taskId → step output slot (stepId or childId). */
+  taskStep: Map<string, string>;
+  /** taskId → Board node id to parent under. */
+  taskNode: Map<string, string>;
+  moa: Array<{ step: MoaStep; nodeId: string; item?: unknown; index?: number; parentStepId?: string }>;
+  budgets: number;
+}
+
+export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): Promise<WorkflowRunRecord> {
+  const packTools = opts.pack ? Object.keys(packToLegionConfig(opts.pack).tools ?? {}) : [];
+  const { errors } = validateWorkflow(def, { knownTools: packTools });
+  if (errors.length) throw new WorkflowConfigError(`workflow '${def.name}' is invalid: ${errors.join("; ")}`);
+
+  const mode = opts.mode ?? "recorded";
+  const runId = `wf-${Date.now().toString(36)}-${def.name}`;
+  const startedAt = new Date().toISOString();
+  const t0 = Date.now();
+  const outputs = new Map<string, StepOutput>();
+  const skipped = new Set<string>();
+  const routedFrom = new Map<string, string>(); // gateId → routeTo target
+  const annotations: string[] = [];
+  let spent = 0;
+  let denied = false;
+  let gateStopped = false;
+
+  const graph = dependencyGraph(def);
+  const byId = new Map(def.steps.map((s) => [s.id, s]));
+  const stepNodeId = (stepId: string) => `${runId}-${stepId}`;
+
+  const record: WorkflowRunRecord = {
+    id: runId,
+    workflow: def.name,
+    description: def.description,
+    mode,
+    ...(opts.pack ? { pack: opts.pack.name } : {}),
+    cwd: opts.cwd,
+    inputs: opts.inputs,
+    status: "running",
+    startedAt,
+    budgetTokens: def.budgetTokens,
+    steps: [],
+    totals: { steps: def.steps.length, done: 0, skipped: 0, toolSteps: 0, llmCalls: 0, tokensIn: 0, tokensOut: 0, costUsd: 0, wallMs: 0, denied: 0 },
+    annotations,
+  };
+  const checkpoint = () => {
+    record.steps = def.steps.map((s) => outputs.get(s.id)).filter((o): o is StepOutput => !!o);
+    record.totals.wallMs = Date.now() - t0;
+    saveRunRecord(record, opts.runsDir ?? defaultRunsDir());
+  };
+
+  // Board tree: workflow root → step nodes → subagent nodes. The
+  // lead's own root is swallowed; its task nodes re-parent under
+  // their step node; hook annotations re-parent likewise.
+  let leadId = "";
+  const taskNodeMap = new Map<string, string>();
+  const emit = async (event: Parameters<TreeEmitter>[0]) => {
+    try {
+      await opts.emitTree?.(event);
+    } catch { /* Board is observability only */ }
+  };
+  const wrappedEmit: TreeEmitter = async (event) => {
+    if (event.id === leadId) return;
+    const parent = event.parentId ? (taskNodeMap.get(event.parentId) ?? (event.parentId === leadId ? runId : event.parentId)) : event.parentId;
+    await emit({ ...event, parentId: parent ?? runId });
+  };
+
+  const hooks = buildHooks(opts, runId, wrappedEmit);
+  const config = loadConfigSafe();
+  const legionBase = opts.pack
+    ? packToLegionConfig(opts.pack)
+    : ((config as unknown as Record<string, unknown> | undefined)?.legion as Record<string, unknown> | undefined) ?? {};
+  const workflowTools: Record<string, { command: string[]; description?: string; timeoutMs?: number; outputCapLines?: number }> = {};
+  for (const [name, tool] of Object.entries(def.tools ?? {})) {
+    workflowTools[name] = { ...tool, command: tool.command.map((c) => c.replaceAll("{cwd}", opts.cwd)) };
+  }
+  const lead = new LegionLead({
+    project: `workflow-${def.name}`,
+    cwd: opts.pack ? packRoot(opts.pack) : opts.cwd,
+    config: {
+      ...legionBase,
+      tools: { ...((legionBase.tools as Record<string, unknown>) ?? {}), ...workflowTools },
+      projectBudgetTokens: def.budgetTokens,
+      maxSubagents: 128,
+    },
+    runLlm: opts.runLlm ?? (mode === "live" && config ? liveWorkflowLane(config) : recordedWorkflowLane(def, runId)),
+    emitTree: wrappedEmit,
+    hooks,
+  });
+  leadId = `legion-workflow-${def.name}-lead`;
+
+  const emitStep = async (step: WorkflowStep | ChildStep, nodeId: string, parentId: string, status: "running" | "done" | "error", out?: StepOutput) => {
+    await emit({
+      id: nodeId,
+      parentId,
+      role: step.kind === "tool" ? `tool:${step.tool}` : step.kind === "agent" ? step.role : step.kind,
+      task: step.title ?? step.id,
+      status,
+      kind: step.kind === "tool" || step.kind === "gate" ? "tool" : "llm",
+      tokensIn: out?.tokensIn,
+      tokensOut: out?.tokensOut,
+      costUsd: out?.costUsd,
+      budgetTokens: "budgetTokens" in step ? step.budgetTokens : undefined,
+      result: out ? compressReturn(out.summary, 280) : undefined,
+      testStatus: out?.testStatus,
+    });
+  };
+
+  await emit({
+    id: runId,
+    role: "workflow",
+    task: `${def.name} — ${def.description}`,
+    status: "running",
+    kind: "llm",
+    budgetTokens: def.budgetTokens,
+  });
+  checkpoint();
+
+  const finishDenied = async (reason: string): Promise<never> => {
+    record.status = "denied";
+    record.endedAt = new Date().toISOString();
+    annotations.push(reason);
+    checkpoint();
+    await emit({ id: runId, role: "workflow", task: `${def.name} — ${def.description}`, status: "error", kind: "llm", budgetTokens: def.budgetTokens, result: reason.slice(0, 280) });
+    throw new BudgetError(reason);
+  };
+
+  if (hooks.hasHooks("SessionStart")) {
+    const started = await hooks.fire("SessionStart", { agent: { role: "workflow" }, nodeId: runId });
+    if (started.blocked) await finishDenied(`workflow denied by hook '${started.blockedBy}': ${started.reason ?? "denied"}`);
+  }
+
+  const depSatisfied = (stepId: string, dep: string): boolean => {
+    if (skipped.has(dep)) return false;
+    const out = outputs.get(dep);
+    if (!out) return false;
+    if (out.status === "done") return true;
+    const target = routedFrom.get(dep);
+    if (target && (stepId === target || ancestorsOf(graph, stepId).has(target))) return true;
+    return false;
+  };
+  const depFailed = (dep: string): boolean => {
+    if (skipped.has(dep)) return true;
+    const out = outputs.get(dep);
+    return !!out && out.status !== "done" && !routedFrom.has(dep);
+  };
+
+  const compileChild = (
+    child: ChildStep,
+    wave: CompiledWave,
+    parentStepId: string | undefined,
+    item: unknown,
+    index: number,
+    siblingIds: Set<string>,
+  ): void => {
+    const ctx = { inputs: opts.inputs, outputs, cwd: opts.cwd, item, index };
+    const instanceId = item !== undefined ? `${child.id}-${index}` : child.id;
+    const nodeId = stepNodeId(instanceId);
+    if (child.kind === "moa") {
+      wave.moa.push({ step: child, nodeId, item, index, parentStepId });
+      wave.budgets += child.budgetTokens;
+      return;
+    }
+    if (child.kind === "gate") return; // gates inside parallel run after the wave's tasks
+    const taskId = `${runId}-${instanceId}-sub`;
+    taskNodeMap.set(taskId, nodeId);
+    wave.taskStep.set(taskId, instanceId);
+    wave.taskNode.set(taskId, nodeId);
+    const after = [...(child.inputs ?? [])].filter((d) => siblingIds.has(d)).map((d) => `${runId}-${d}-sub`);
+    if (child.kind === "agent") {
+      wave.tasks.push({
+        id: taskId,
+        title: child.title ?? child.id,
+        role: child.role,
+        prompt: renderTemplate(child.prompt, ctx),
+        packetFiles: (child.packetFiles ?? []).map((f) => renderTemplate(f, ctx)),
+        scopes: (child.scopes ?? []).map((s) => renderTemplate(s, ctx)),
+        budgetTokens: child.budgetTokens,
+        model: child.model,
+        write: child.write,
+        priority: child.priority,
+        after,
+      });
+      wave.budgets += child.budgetTokens;
+    } else {
+      wave.tasks.push({
+        id: taskId,
+        title: child.title ?? child.id,
+        role: "scout",
+        tool: { name: child.tool, args: renderValue(child.args ?? {}, ctx) as Record<string, unknown>, deps: child.deps },
+        scopes: (child.scopes ?? []).map((s) => renderTemplate(s, ctx)),
+        write: child.write,
+        priority: child.priority,
+        after,
+      });
+    }
+  };
+
+  const runMoaStep = async (step: MoaStep, nodeId: string, item: unknown, index: number): Promise<StepOutput> => {
+    const t = Date.now();
+    const ctx = { inputs: opts.inputs, outputs, cwd: opts.cwd, item, index };
+    const prompt = renderTemplate(step.prompt, ctx);
+    await emitStep(step, nodeId, runId, "running");
+    const moaConfig: RaConfig = config ?? ({ model: "recorded-a", small_model: "recorded-b" } as RaConfig);
+    const recorded = mode === "recorded";
+    const handler = def.recordedHandlers?.[`moa:${step.id}`];
+    const synthHandler = def.recordedHandlers?.[`moa:${step.id}:synthesis`];
+    let result: LayeredMoaResult;
+    try {
+      result = await runLayeredMoa(prompt, moaConfig, { cwd: opts.cwd }, {
+        models: step.models ?? (recorded ? ["recorded-a", "recorded-b"] : undefined),
+        critics: step.critics,
+        role: step.role,
+        layers: step.layers,
+        budgetUsd: step.budgetUsd,
+        boardName: `workflow-${def.name}-${step.id}`,
+        boardRoot: opts.boardRoot,
+        ...(recorded
+          ? {
+              runAgent: async (role: string, task: string, cfg: RaConfig) => {
+                const model = cfg.agent?.[role]?.model ?? "recorded";
+                const output = handler
+                  ? await handler(task, opts.cwd)
+                  : task.includes("Critique them")
+                    ? `Recorded critique (${role} on ${model}): proposals agree on the files in scope; the strongest elements are the concrete file references; risks: unverified claims need the gate step.`
+                    : `Recorded proposal (${role} on ${model}): reviewed the change in the prompt; key files: ${[...new Set(task.match(/(?:[\w.-]+\/)*[\w.-]+\.(?:ts|py|go|md|json)\b/g) ?? [])].slice(0, 6).join(", ") || "none named"}. Assessment: scoped, testable, no unrelated edits.`;
+                return { role, model, output, status: "done" as const };
+              },
+              synthesize: async (task: string, results) =>
+                synthHandler
+                  ? synthHandler(task, opts.cwd)
+                  : `Synthesis (recorded): ${results.length} proposal(s) considered; consensus on the scoped change with gate verification. ${results[0]?.output.slice(0, 240) ?? ""}`,
+            }
+          : {}),
+      });
+    } catch (e) {
+      const out: StepOutput = { stepId: step.id, kind: "moa", status: "error", summary: e instanceof Error ? e.message : String(e), artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: Date.now() - t };
+      await emitStep(step, nodeId, runId, "error", out);
+      return out;
+    }
+    for (const [i, r] of result.results.entries()) {
+      await emit({
+        id: `${nodeId}-moa-${i}`,
+        parentId: nodeId,
+        role: `moa:${r.role}`,
+        task: `layer ${r.layer} ${r.role}`,
+        status: r.status === "completed" ? "done" : "error",
+        kind: "llm",
+        model: r.model,
+        tokensIn: r.estTokensIn,
+        tokensOut: r.estTokensOut,
+        costUsd: r.estCostUsd,
+        result: compressReturn(r.output || r.error || "", 280),
+      });
+    }
+    const tokensIn = result.results.reduce((s, r) => s + r.estTokensIn, 0);
+    const tokensOut = result.results.reduce((s, r) => s + r.estTokensOut, 0);
+    const out: StepOutput = {
+      stepId: step.id,
+      kind: "moa",
+      status: result.status === "failed" ? "error" : "done",
+      summary: compressReturn(result.synthesis || result.error || "MoA produced no synthesis"),
+      artifacts: result.boardPath ? [`board:${result.boardPath}`] : [],
+      tokensIn,
+      tokensOut,
+      costUsd: result.actualCostUsd,
+      ms: Date.now() - t,
+    };
+    await emitStep(step, nodeId, runId, out.status === "done" ? "done" : "error", out);
+    return out;
+  };
+
+  const runGate = async (step: GateStep): Promise<StepOutput> => {
+    const t = Date.now();
+    const nodeId = stepNodeId(step.id);
+    await emitStep(step, nodeId, runId, "running");
+    const ctx = { inputs: opts.inputs, outputs, cwd: opts.cwd };
+    let pass = false;
+    let detail = "";
+    try {
+      const check = step.check;
+      if (check.kind === "command" || check.kind === "test") {
+        const argv = check.kind === "command"
+          ? check.argv.map((a) => renderTemplate(a, ctx))
+          : ["bun", "test", ...((renderValue(check.files ?? [], ctx) as string[]) ?? [])];
+        const cwd = check.cwd ? join(opts.cwd, check.cwd) : opts.cwd;
+        const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe" });
+        const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+        const code = await proc.exited;
+        pass = code === 0;
+        const tail = `${out}${err}`.trim().split("\n").slice(-6).join("\n");
+        detail = `${argv.join(" ")} → exit ${code}${tail ? `\n${tail}` : ""}`;
+      } else if (check.kind === "file-exists") {
+        pass = existsSync(join(opts.cwd, renderTemplate(check.path, ctx)));
+        detail = `${check.path} ${pass ? "exists" : "missing"}`;
+      } else if (check.kind === "file-contains") {
+        const path = join(opts.cwd, renderTemplate(check.path, ctx));
+        const text = existsSync(path) ? readFileSync(path, "utf-8") : "";
+        pass = new RegExp(check.pattern).test(text);
+        detail = `${check.path} ${pass ? "matches" : "does not match"} /${check.pattern}/`;
+      } else if (check.kind === "step-summary") {
+        pass = (outputs.get(check.step)?.summary ?? "").includes(check.includes);
+        detail = `step '${check.step}' summary ${pass ? "contains" : "lacks"} '${check.includes}'`;
+      } else if (check.kind === "step-status") {
+        pass = outputs.get(check.step)?.status === check.status;
+        detail = `step '${check.step}' status is ${outputs.get(check.step)?.status ?? "missing"} (wanted ${check.status})`;
+      }
+    } catch (e) {
+      pass = false;
+      detail = e instanceof Error ? e.message : String(e);
+    }
+    const out: StepOutput = {
+      stepId: step.id,
+      kind: "gate",
+      status: pass ? "done" : "error",
+      summary: `gate ${pass ? "PASS" : "FAIL"}: ${detail}`,
+      artifacts: [],
+      tokensIn: 0,
+      tokensOut: 0,
+      costUsd: 0,
+      ms: Date.now() - t,
+      testStatus: pass ? "pass" : "fail",
+    };
+    await emitStep(step, nodeId, runId, pass ? "done" : "error", out);
+    if (!pass) {
+      if (step.onFail && typeof step.onFail === "object") {
+        routedFrom.set(step.id, step.onFail.routeTo);
+        annotations.push(`gate '${step.id}' failed; routed to '${step.onFail.routeTo}'`);
+      } else {
+        gateStopped = true;
+      }
+    }
+    return out;
+  };
+
+  const runBranch = async (step: BranchStep): Promise<StepOutput> => {
+    const nodeId = stepNodeId(step.id);
+    const source = outputs.get(step.on);
+    let take = false;
+    if (source) {
+      if (step.when.field === "status") take = source.status === step.when.equals;
+      else if (step.when.field === "summaryIncludes") take = source.summary.includes(step.when.includes);
+      else take = (source.testStatus ?? "unknown") === step.when.equals;
+    }
+    const chosen = take ? step.then : step.else;
+    const rejected = take ? step.else : step.then;
+    if (rejected) skipped.add(rejected);
+    const out: StepOutput = {
+      stepId: step.id,
+      kind: "branch",
+      status: "done",
+      summary: `branch on '${step.on}': ${take ? "condition true" : "condition false"} → ${chosen ?? "(no else; then skipped)"}`,
+      artifacts: [],
+      tokensIn: 0,
+      tokensOut: 0,
+      costUsd: 0,
+      ms: 0,
+    };
+    await emitStep(step, nodeId, runId, "done", out);
+    return out;
+  };
+
+  const pending = new Set(def.steps.map((s) => s.id));
+  while (pending.size && !gateStopped) {
+    // Skip cascade: a step whose dependency failed (or was skipped)
+    // without a routing rescue is skipped, transitively.
+    let cascaded = true;
+    while (cascaded) {
+      cascaded = false;
+      for (const id of [...pending]) {
+        const deps = graph.get(id) ?? new Set<string>();
+        if ([...deps].some((d) => depFailed(d) && !depSatisfied(id, d))) {
+          pending.delete(id);
+          skipped.add(id);
+          outputs.set(id, { stepId: id, kind: byId.get(id)!.kind, status: "skipped", summary: "skipped: a dependency did not complete", artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0 });
+          cascaded = true;
+        }
+      }
+    }
+    const ready = def.steps.filter((s) => pending.has(s.id) && [...(graph.get(s.id) ?? [])].every((d) => depSatisfied(s.id, d)));
+    if (!ready.length) break;
+    ready.forEach((s) => pending.delete(s.id));
+
+    const wave: CompiledWave = { tasks: [], taskStep: new Map(), taskNode: new Map(), moa: [], budgets: 0 };
+    const waveSteps: WorkflowStep[] = [];
+    const parallelChildren = new Map<string, StepOutput[]>();
+    const parallelGates: Array<{ gate: GateStep; parentId: string }> = [];
+
+    for (const step of ready) {
+      if (step.kind === "agent" || step.kind === "tool") {
+        waveSteps.push(step);
+        compileChild(step, wave, undefined, undefined, 0, new Set());
+      } else if (step.kind === "moa") {
+        waveSteps.push(step);
+        wave.moa.push({ step, nodeId: stepNodeId(step.id) });
+        wave.budgets += step.budgetTokens;
+      } else if (step.kind === "parallel") {
+        waveSteps.push(step);
+        const children: StepOutput[] = [];
+        parallelChildren.set(step.id, children);
+        if (step.steps) {
+          const siblingIds = new Set(step.steps.map((c) => c.id));
+          for (const child of step.steps) {
+            if (child.kind === "gate") parallelGates.push({ gate: child, parentId: step.id });
+            else compileChild(child, wave, step.id, undefined, 0, siblingIds);
+          }
+        } else if (step.forEach) {
+          const fe = step.forEach;
+          const source = fe.over.startsWith("input.")
+            ? opts.inputs[fe.over.slice(6)]
+            : outputs.get(fe.over.split(".")[0]!)?.artifacts;
+          const items = Array.isArray(source) ? source : [];
+          const chunk = fe.chunk ?? 1;
+          const groups: unknown[][] = [];
+          for (let i = 0; i < items.length; i += chunk) groups.push(items.slice(i, i + chunk));
+          if (groups.length > (fe.maxItems ?? 32)) {
+            outputs.set(step.id, { stepId: step.id, kind: "parallel", status: "error", summary: `forEach over ${fe.over}: ${items.length} items exceed maxItems ${fe.maxItems ?? 32}`, artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0 });
+            continue;
+          }
+          groups.forEach((group, gi) => {
+            const item = chunk === 1 ? group[0] : group;
+            if (fe.step.kind === "gate") parallelGates.push({ gate: fe.step, parentId: step.id });
+            else compileChild(fe.step, wave, step.id, item, gi, new Set());
+          });
+        }
+      }
+    }
+
+    // Budget pre-check: the wave must fit before anything spawns.
+    if (spent + wave.budgets > def.budgetTokens) {
+      for (const step of waveSteps) {
+        outputs.set(step.id, { stepId: step.id, kind: step.kind, status: "denied", summary: `workflow budget denied: wave needs ${wave.budgets} tokens, ${def.budgetTokens - spent} remaining of ${def.budgetTokens}`, artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0 });
+      }
+      denied = true;
+      checkpoint();
+      break;
+    }
+
+    for (const step of waveSteps) {
+      if (step.kind === "parallel") await emitStep(step, stepNodeId(step.id), runId, "running");
+      else if (step.kind !== "moa") await emitStep(step, stepNodeId(step.id), runId, "running");
+    }
+    opts.onProgress?.(`wave: ${ready.map((s) => s.id).join(", ")}`);
+
+    const [leadReport, moaOutputs] = await Promise.all([
+      wave.tasks.length ? lead.run(wave.tasks) : Promise.resolve(undefined),
+      Promise.all(wave.moa.map((m) => runMoaStep(m.step, m.nodeId, m.item, m.index ?? 0))),
+    ]);
+
+    if (leadReport) {
+      for (const result of leadReport.results) {
+        const slot = wave.taskStep.get(result.taskId)!;
+        const step = byId.get(slot) ?? def.steps.flatMap((s) => (s.kind === "parallel" ? [...(s.steps ?? []), ...(s.forEach ? [s.forEach.step] : [])] : [])).find((c) => slot.startsWith(c.id));
+        const out: StepOutput = {
+          stepId: slot,
+          kind: step?.kind ?? "agent",
+          status: result.status === "done" ? "done" : result.status === "denied" ? "denied" : "error",
+          summary: result.summary,
+          artifacts: result.artifacts,
+          tokensIn: result.tokensIn,
+          tokensOut: result.tokensOut,
+          costUsd: result.costUsd,
+          ms: result.ms,
+          testStatus: result.testStatus,
+        };
+        outputs.set(slot, out);
+        spent += out.tokensIn + out.tokensOut;
+        if (out.status === "denied") denied = true;
+        const nodeId = wave.taskNode.get(result.taskId)!;
+        const parentStep = def.steps.find((s) => s.kind === "parallel" && [...(s.steps ?? []).map((c) => c.id), ...(s.forEach ? [s.forEach.step.id] : [])].some((cid) => slot === cid || slot.startsWith(`${cid}-`)));
+        if (parentStep) {
+          parallelChildren.get(parentStep.id)?.push(out);
+          await emit({
+            id: nodeId,
+            parentId: stepNodeId(parentStep.id),
+            role: out.kind === "tool" ? `tool:${(step as ToolStep | undefined)?.tool ?? slot}` : out.kind === "agent" ? ((step as AgentStep | undefined)?.role ?? "builder") : out.kind,
+            task: step?.title ?? slot,
+            status: out.status === "done" ? "done" : "error",
+            kind: out.kind === "tool" ? "tool" : "llm",
+            tokensIn: out.tokensIn,
+            tokensOut: out.tokensOut,
+            costUsd: out.costUsd,
+            result: compressReturn(out.summary, 280),
+            testStatus: out.testStatus,
+          });
+        } else if (step) {
+          await emitStep(step as WorkflowStep, nodeId, runId, out.status === "done" ? "done" : "error", out);
+        }
+      }
+    }
+    for (const out of moaOutputs) {
+      outputs.set(out.stepId, out);
+      spent += out.tokensIn + out.tokensOut;
+    }
+
+    // Parallel gates run after the wave's tasks (they check results).
+    for (const { gate, parentId } of parallelGates) {
+      const out = await runGate(gate);
+      outputs.set(gate.id, out);
+      parallelChildren.get(parentId)?.push(out);
+    }
+
+    // Fold parallel children into their parent step output.
+    for (const step of waveSteps) {
+      if (step.kind !== "parallel") continue;
+      if (outputs.has(step.id)) continue; // forEach overflow already recorded
+      const children = parallelChildren.get(step.id) ?? [];
+      const failed = children.some((c) => c.status === "error");
+      const deniedChild = children.some((c) => c.status === "denied");
+      const out: StepOutput = {
+        stepId: step.id,
+        kind: "parallel",
+        status: deniedChild ? "denied" : failed ? "error" : "done",
+        summary: children.map((c) => `[${c.stepId}] ${c.summary}`).join("\n").slice(0, SUMMARY_CAP) || "parallel fan-out produced no children",
+        artifacts: children.flatMap((c) => c.artifacts),
+        tokensIn: children.reduce((s, c) => s + c.tokensIn, 0),
+        tokensOut: children.reduce((s, c) => s + c.tokensOut, 0),
+        costUsd: children.reduce((s, c) => s + c.costUsd, 0),
+        ms: children.reduce((s, c) => Math.max(s, c.ms), 0),
+        children,
+      };
+      outputs.set(step.id, out);
+      // forEach refs name the template child id; alias it to the
+      // aggregated fan-out output so {childId.summary} resolves.
+      if (step.forEach) outputs.set(step.forEach.step.id, { ...out, stepId: step.forEach.step.id });
+      await emitStep(step, stepNodeId(step.id), runId, out.status === "done" ? "done" : "error", out);
+    }
+
+    // Gates and branches in this ready set run after lead/moa work.
+    for (const step of ready) {
+      if (step.kind === "gate") outputs.set(step.id, await runGate(step));
+      else if (step.kind === "branch") outputs.set(step.id, await runBranch(step));
+    }
+    checkpoint();
+    if (denied) break;
+  }
+
+  for (const id of pending) {
+    skipped.add(id);
+    outputs.set(id, { stepId: id, kind: byId.get(id)!.kind, status: "skipped", summary: gateStopped ? "skipped: gate stopped the run" : "skipped: run ended before this step", artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0 });
+  }
+
+  const all = def.steps.map((s) => outputs.get(s.id)).filter((o): o is StepOutput => !!o);
+  record.totals = {
+    steps: def.steps.length,
+    done: all.filter((o) => o.status === "done").length,
+    skipped: all.filter((o) => o.status === "skipped").length,
+    toolSteps: all.filter((o) => o.kind === "tool").length + all.flatMap((o) => o.children ?? []).filter((c) => c.kind === "tool").length,
+    llmCalls: all.filter((o) => o.kind === "agent" || o.kind === "moa").length + all.flatMap((o) => o.children ?? []).filter((c) => c.kind === "agent" || c.kind === "moa").length,
+    tokensIn: all.reduce((s, o) => s + o.tokensIn, 0),
+    tokensOut: all.reduce((s, o) => s + o.tokensOut, 0),
+    costUsd: all.reduce((s, o) => s + o.costUsd, 0),
+    wallMs: Date.now() - t0,
+    denied: all.filter((o) => o.status === "denied").length,
+  };
+  const lastDone = [...def.steps].reverse().map((s) => outputs.get(s.id)).find((o) => o?.status === "done");
+  record.result = lastDone?.summary;
+  const hasError = all.some((o) => o.status === "error" && !routedFrom.has(o.stepId));
+  record.status = denied ? "denied" : hasError || gateStopped ? "failed" : "completed";
+  record.endedAt = new Date().toISOString();
+
+  if (hooks.hasHooks("TaskComplete")) {
+    await hooks.fire("TaskComplete", {
+      agent: { role: "workflow" },
+      result: { status: record.status, summary: summarize(record.result ?? "") },
+      budget: { tokensUsed: spent, tokensRemaining: def.budgetTokens - spent },
+      nodeId: runId,
+    });
+  }
+  if (hooks.hasHooks("Stop")) {
+    const stop = await hooks.fireStop({ agent: { role: "workflow" }, result: { status: record.status, summary: summarize(record.result ?? "") }, nodeId: runId });
+    annotations.push(...stop.annotations);
+    if (stop.blocked) {
+      record.status = "denied";
+      checkpoint();
+      await finishDenied(`workflow completion denied by Stop hook '${stop.blockedBy}': ${stop.reason ?? "denied"}`);
+    }
+  }
+  checkpoint();
+  await emit({
+    id: runId,
+    role: "workflow",
+    task: `${def.name} — ${def.description}`,
+    status: record.status === "completed" ? "done" : "error",
+    kind: "llm",
+    tokensIn: record.totals.tokensIn,
+    tokensOut: record.totals.tokensOut,
+    costUsd: record.totals.costUsd,
+    budgetTokens: def.budgetTokens,
+    result: `${record.totals.done}/${record.totals.steps} steps done · ${record.totals.skipped} skipped · ${record.totals.tokensIn + record.totals.tokensOut} tokens (${mode} lanes)`,
+  });
+  if (denied) throw new BudgetError(`workflow '${def.name}' denied: budget or policy denial (record ${runId})`);
+  return record;
+}

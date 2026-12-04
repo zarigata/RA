@@ -23,6 +23,8 @@ import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { listSessions, type Session } from "./session.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
+import { listWorkflowRuns } from "../workflows/runs.ts";
+import type { WorkflowRunRecord } from "../workflows/types.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 
@@ -500,6 +502,36 @@ function cachedSmoke(profiles: HarnessProfile[]): SmokeReport {
   return smokeCache.report;
 }
 
+/**
+ * Workflow run records as past-task rows (P4.9). Live tree roots win
+ * on id clash (a running workflow already shows via its tree); the
+ * records keep finished runs visible across daemon restarts.
+ */
+export function workflowRunTasks(records: WorkflowRunRecord[] = listWorkflowRuns()): TaskRow[] {
+  return records.map((r) => {
+    const startedAt = Date.parse(r.startedAt) || 0;
+    const endedAt = r.endedAt ? Date.parse(r.endedAt) : startedAt + r.totals.wallMs;
+    const testStatus: TestStatus = r.steps.some((s) => s.testStatus === "fail")
+      ? "fail"
+      : r.steps.some((s) => s.testStatus === "pass")
+        ? "pass"
+        : "unknown";
+    return {
+      id: r.id,
+      title: `workflow ${r.workflow}`,
+      status: r.status === "completed" ? "done" : r.status === "running" ? "running" : "error",
+      startedAt,
+      durationMs: Math.max(0, endedAt - startedAt),
+      nodes: r.steps.length + r.steps.flatMap((s) => s.children ?? []).length + 1,
+      tokensIn: r.totals.tokensIn,
+      tokensOut: r.totals.tokensOut,
+      costUsd: r.totals.costUsd,
+      reuse: r.totals.steps ? Math.min(1, r.totals.toolSteps / Math.max(1, r.totals.toolSteps + r.totals.llmCalls)) : 0,
+      tests: testStatus,
+    };
+  });
+}
+
 export function buildBoardState(store: AgentTreeStore, startedAt: number, cwd = process.cwd()): BoardState {
   const base = buildWebState(store, startedAt);
   const profiles = listHarnessProfiles();
@@ -515,7 +547,11 @@ export function buildBoardState(store: AgentTreeStore, startedAt: number, cwd = 
   return {
     ...base,
     band: buildBand(base.tree),
-    tasks: buildTasks(base.tree),
+    tasks: (() => {
+      const live = buildTasks(base.tree);
+      const liveIds = new Set(live.map((t) => t.id));
+      return [...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id))];
+    })(),
     moa,
     swarm: readSwarms(cwd),
     checkpoints,

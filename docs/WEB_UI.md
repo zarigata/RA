@@ -26,6 +26,8 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ├── POST /api/tree/event    upsert one tree node (Legion spawn/finish feed)
 ├── GET  /api/diff?file=    checkpoint → current line diff
 ├── GET  /api/harness       matrix summary · ?model= → resolved profile
+├── GET  /api/workflow-runs workflow run summaries (compare picker)
+├── GET  /api/workflow-compare?a=&b=  per-step run diff (P5.5)
 ├── GET  /health · /sessions · /session?cwd= · POST /session · DELETE /session
 └── AgentTreeStore          in-memory node store, nested on read
 ```
@@ -45,12 +47,21 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ## Views
 
 - **Band** — live task cost, tokens in/out, active-task elapsed,
-  model + harness in use, test status, agent counts. Cost sums priced
-  models only; models with usage but no price on file are counted and
-  labelled unpriced, never shown as $0.
-- **Board** — past tasks (tree roots): cost, tokens, time, tests,
-  node count, and *reuse* — the share of the task's nodes executed by
-  zero-token tool workers, defined on screen. Filter by text/status.
+  model + harness in use, test status, agent counts, per-lane usage
+  windows with reset countdowns. Cost sums priced models only;
+  models with usage but no price on file are counted and labelled
+  unpriced, never shown as $0. At ≤560px the Band becomes a
+  two-column grid with the lane strip stacked full-width: short
+  labels, wrapping values (full text in the title), no truncation
+  (P5.5, screenshot below).
+- **Board** — past tasks (tree roots + workflow/bench run records):
+  cost, tokens, time, tests, node count, and *reuse* — the share of
+  the task's nodes executed by zero-token tool workers, defined on
+  screen. Filter by text/status. **Run comparison** (P5.5): pick two
+  workflow runs to diff them per step (Δ tokens/time/cost, outcome
+  changes highlighted, steps present in only one run named);
+  server-rendered via `?compare=<a>,<b>`, live via
+  `/api/workflow-compare`. Diff math in `ra/src/server/run-compare.ts`.
 - **Tree** — the live agent/subagent tree. Finished branches render
   collapsed (`<details>`), running branches open; click a node for
   role/kind/model/harness/budget/result. Proven at 128 nodes
@@ -64,8 +75,13 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 - **Providers** — configured providers, per-model usage tokens/cost
   from the ledger (`~/.ra/usage.json`), mean MoA card latency.
 - **Harness** — all matrix profiles with tier, budget, edit format,
-  repair strategy, eval status, and per-profile smoke results.
-  Live-eval scores join this table when P4.3 runs land.
+  repair strategy, eval status, per-profile smoke results, latest
+  bench pass@1, and a **trend** column (P5.5): hand-computed SVG
+  sparklines of pass@1 + median tokens across every summary in
+  `benchmarks/runs/` — live lanes brass, recorded lanes greyed and
+  labelled ("no live runs yet" until the feverdream wave lands).
+  The panel always renders from the live matrix; a freshness test
+  pins rendered count == matrix count.
 
 ## Auth
 
@@ -120,3 +136,21 @@ See `docs/WORKFLOWS.md`.
 
 Slice 1 (Wave 0) capture kept for the record:
 [ra-web-ui-slice1-2026-12-04.png](assets/ra-web-ui-slice1-2026-12-04.png).
+
+## Screenshots (2026-12-04, P5.5 round 2)
+
+Workflow run comparison (real records: mmorpg vs zaryville
+`pack-inventory` runs, server-rendered via `?compare=`):
+
+![Workflow run comparison](assets/ra-board-compare-p55-2026-12-04.png)
+
+Bench trends on the harness browser (100 profiles; recorded lanes
+greyed, honest "no live runs yet" note in the summary line):
+
+![Bench trends](assets/ra-board-trends-p55-2026-12-04.png)
+
+Narrow Band at 420×800 after the P5.5 fix — short labels, wrapping
+values, lane strips full-width with legible reset countdowns; the
+capture rig asserts zero truncated stat values:
+
+![Narrow Band](assets/ra-board-narrow-p55-2026-12-04.png)

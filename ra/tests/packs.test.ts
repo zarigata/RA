@@ -5,11 +5,12 @@
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildProofTasks, parseEvidenceBlocks, renderProofReport, runFleetProof, snapshotFleetTree } from "../src/packs/proof.ts";
 import { DEFAULT_LEGION_CONFIG, runToolWorker, type LegionConfig } from "../src/legion/tool-workers.ts";
+import { buildPackFromLayout, detectLayout, initPack } from "../src/packs/init.ts";
 import {
   findPack,
   loadPacks,
@@ -51,10 +52,10 @@ function validPackRaw(): Record<string, unknown> {
 }
 
 describe("shipped packs", () => {
-  test("all three fleet packs load and validate", () => {
+  test("all shipped packs load and validate", () => {
     const { packs, failures } = loadPacks(join(REPO, "packs"));
     expect(failures).toEqual([]);
-    expect(packs.map((p) => p.name).sort()).toEqual(["fuse-racers", "mmorpg", "zaryville"]);
+    expect(packs.map((p) => p.name).sort()).toEqual(["erathia", "fuse-racers", "mmorpg", "ts-saas-template", "zaryville"]);
     for (const p of packs) {
       expect(p.tools.some((t) => t.class === "read")).toBe(true);
       expect(p.suites.scoped.length).toBeGreaterThan(0);
@@ -207,12 +208,41 @@ describe("CLI surface", () => {
   const CLI = join(REPO, "ra", "src", "cli.ts");
   const run = (...argv: string[]) => spawnSync(process.execPath, [CLI, ...argv], { encoding: "utf-8", timeout: 60_000, cwd: REPO });
 
-  test("ra pack list --json reports the three fleet packs", () => {
+  test("ra pack list --json reports the fleet packs + template", () => {
     const r = run("pack", "list", "--json");
     expect(r.status).toBe(0);
-    const out = JSON.parse(r.stdout) as { packs: { name: string }[]; failures: unknown[] };
-    expect(out.packs.map((p) => p.name).sort()).toEqual(["fuse-racers", "mmorpg", "zaryville"]);
+    const out = JSON.parse(r.stdout) as { packs: { name: string; template: boolean; inventoryItems: number }[]; failures: unknown[] };
+    expect(out.packs.map((p) => p.name).sort()).toEqual(["erathia", "fuse-racers", "mmorpg", "ts-saas-template", "zaryville"]);
+    expect(out.packs.find((p) => p.name === "ts-saas-template")?.template).toBe(true);
+    expect(out.packs.every((p) => p.inventoryItems > 0)).toBe(true);
     expect(out.failures).toEqual([]);
+  });
+
+  test("ra pack init scaffolds a detected TS pack + RA.md and refuses overwrite", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-init-ts-"));
+    const packsDir = mkdtempSync(join(tmpdir(), "ra-init-packs-"));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "saas", scripts: { test: "bun test", typecheck: "tsc --noEmit" }, devDependencies: { typescript: "^5", eslint: "^9" } }));
+    writeFileSync(join(dir, "bun.lockb"), "");
+    writeFileSync(join(dir, "tsconfig.json"), "{}");
+    writeFileSync(join(dir, "eslint.config.js"), "export default [];\n");
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(join(dir, "src", "app.test.ts"), "import { test } from 'bun:test';\n");
+    const r = run("pack", "init", dir, "--packs-dir", packsDir, "--json");
+    expect(r.status).toBe(0);
+    const out = JSON.parse(r.stdout) as { name: string; languages: string[]; scopedSuites: string[] };
+    expect(out.languages).toContain("typescript");
+    expect(out.scopedSuites).toContain("typecheck");
+    expect(out.scopedSuites).toContain("ts-test");
+    const packRaw = JSON.parse(readFileSync(join(packsDir, `${out.name}.json`), "utf-8")) as ProjectPack;
+    expect(validatePack(packRaw).errors).toEqual([]);
+    expect(packRaw.tools.some((t) => t.name === "eslint")).toBe(true);
+    const raMd = readFileSync(join(dir, "RA.md"), "utf-8");
+    expect(raMd).toContain("Test commands");
+    expect(raMd).toContain("Claim + coordination rules");
+    // Second init refuses to overwrite either file.
+    const again = run("pack", "init", dir, "--packs-dir", packsDir);
+    expect(again.status).not.toBe(0);
+    expect(again.stderr).toContain("already exists");
   });
 
   test("ra pack validate exits 0; show exposes resolved root + battery", () => {
@@ -229,6 +259,56 @@ describe("CLI surface", () => {
     const r = run("pack", "show", "nope");
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("unknown pack 'nope'");
+  });
+});
+
+describe("pack init detectors", () => {
+  test("godot layout: game dir + tests detected, battery loops suites", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-init-godot-"));
+    mkdirSync(join(dir, "godot", "game", "tests"), { recursive: true });
+    writeFileSync(join(dir, "godot", "game", "project.godot"), "[application]\n");
+    writeFileSync(join(dir, "godot", "game", "tests", "test_a.gd"), "extends SceneTree\n");
+    const layout = detectLayout(dir);
+    expect(layout.godot?.gameDir).toBe("godot/game");
+    expect(layout.godot?.testsDir).toBe("godot/game/tests");
+    const pack = buildPackFromLayout("demo-godot", dir, layout);
+    expect(pack.suites.scoped.map((s) => s.name)).toContain("godot-suite");
+    expect(pack.inventory?.items.some((i) => i.id === "check-sites")).toBe(true);
+  });
+
+  test("luau/rojo layout: rojo validation + luau suites detected", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-init-luau-"));
+    mkdirSync(join(dir, "src", "shared"), { recursive: true });
+    mkdirSync(join(dir, "tests"), { recursive: true });
+    writeFileSync(join(dir, "default.project.json"), JSON.stringify({ name: "x", tree: { $path: "src" } }));
+    writeFileSync(join(dir, "src", "shared", "Logic.luau"), "return {}\n");
+    writeFileSync(join(dir, "tests", "run_tests.luau"), "print('ok')\n");
+    const layout = detectLayout(dir);
+    expect(layout.luau?.rojoProject).toBe("default.project.json");
+    const pack = buildPackFromLayout("demo-luau", dir, layout);
+    expect(pack.tools.some((t) => t.name === "rojo-validate")).toBe(true);
+    expect(pack.suites.scoped.map((s) => s.name)).toContain("luau-tests");
+  });
+
+  test("go + python layouts combine into one pack", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-init-go-"));
+    mkdirSync(join(dir, "server"), { recursive: true });
+    writeFileSync(join(dir, "server", "go.mod"), "module x\n");
+    writeFileSync(join(dir, "server", "test_a.py"), "def test_a():\n    pass\n");
+    const layout = detectLayout(dir);
+    expect(layout.go?.moduleDir).toBe("server");
+    expect(layout.python).toBeDefined();
+    const pack = buildPackFromLayout("demo-go", dir, layout);
+    expect(pack.languages).toContain("go");
+    expect(pack.languages).toContain("python");
+    expect(pack.suites.scoped.map((s) => s.name)).toEqual(expect.arrayContaining(["go-test", "py-test"]));
+  });
+
+  test("initPack refuses an existing RA.md even when the pack file is new", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-init-refuse-"));
+    const packsDir = mkdtempSync(join(tmpdir(), "ra-init-refuse-packs-"));
+    writeFileSync(join(dir, "RA.md"), "# mine\n");
+    expect(() => initPack({ dir, packsDir })).toThrow(/refusing to overwrite the project brief/);
   });
 });
 

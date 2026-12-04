@@ -852,14 +852,46 @@ if (args[0] === "pack") {
       readTools: p.tools.filter((t) => t.class === "read").length,
       scopedSuites: p.suites.scoped.length,
       battery: p.suites.battery.name,
+      inventoryItems: p.inventory?.items.length ?? 0,
+      template: p.template === true,
     }));
     console.log(
       asJson
         ? JSON.stringify({ packs: rows, failures }, null, 2)
-        : rows.map((r) => `${r.name}  ${r.root}  [${r.languages.join(", ")}]  tools ${r.tools} (${r.readTools} read) · scoped suites ${r.scopedSuites} · battery ${r.battery}`).join("\n") +
+        : rows.map((r) => `${r.name}${r.template ? " (template)" : ""}  ${r.root}  [${r.languages.join(", ")}]  tools ${r.tools} (${r.readTools} read) · scoped suites ${r.scopedSuites} · battery ${r.battery} · inventory ${r.inventoryItems}`).join("\n") +
             (failures.length ? `\ninvalid: ${failures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}` : ""),
     );
     process.exit(failures.length ? EXIT.CONFIG : EXIT.OK);
+  }
+  if (sub === "init") {
+    const dir = args[2] && !args[2].startsWith("--") ? args[2] : undefined;
+    if (!dir) {
+      console.error("Usage: ra pack init <dir> [--name NAME] [--packs-dir DIR] [--json]");
+      process.exit(EXIT.USAGE);
+    }
+    try {
+      const { initPack } = await import("./packs/init.ts");
+      const result = initPack({ dir, name: arg("--name"), packsDir: arg("--packs-dir") });
+      const summary = {
+        name: result.pack.name,
+        packPath: result.packPath,
+        raMdPath: result.raMdPath,
+        languages: result.layout.languages,
+        tools: result.pack.tools.length,
+        scopedSuites: result.pack.suites.scoped.map((s) => s.name),
+        inventoryItems: result.pack.inventory?.items.length ?? 0,
+        notes: result.layout.notes,
+      };
+      console.log(
+        asJson
+          ? JSON.stringify(summary, null, 2)
+          : `pack init: ${summary.name} scaffolded\npack: ${summary.packPath}\nbrief: ${summary.raMdPath}\nlanguages: ${summary.languages.join(", ") || "unrecognised"} · tools ${summary.tools} · scoped suites ${summary.scopedSuites.join(", ")} · inventory items ${summary.inventoryItems}${summary.notes.length ? `\nnotes:\n${summary.notes.map((n) => `- ${n}`).join("\n")}` : ""}`,
+      );
+      process.exit(EXIT.OK);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(classifyError(e));
+    }
   }
   if (sub === "show") {
     const name = args[2];
@@ -945,7 +977,7 @@ if (args[0] === "pack") {
       process.exit(classifyError(e));
     }
   }
-  console.error(`ra pack: unknown subcommand '${sub}'. Usage: ra pack list|show <name>|validate [<name>]|proof [<name>] [--json] [--port N]`);
+  console.error(`ra pack: unknown subcommand '${sub}'. Usage: ra pack list|show <name>|validate [<name>]|proof [<name>]|init <dir> [--json] [--port N]`);
   process.exit(EXIT.USAGE);
 }
 

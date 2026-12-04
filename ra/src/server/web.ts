@@ -29,6 +29,7 @@ import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalS
 import { RA_ROOT } from "../paths.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
+import { LaneLedger, laneLedgerPath, laneWindowsFromConfig, fmtResetIn, type LaneState } from "../usage-lanes.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
 /** "hook" nodes annotate lifecycle-hook firings (P4.8): role `hook:<name>`, task = event, result = decision. */
@@ -219,6 +220,47 @@ export interface BandState {
   testDetail: string;
   runningNodes: number;
   totalNodes: number;
+  /** P5.1-prep: per-lane usage windows from the lane ledger. */
+  lanes: LaneBandState[];
+}
+
+/** One lane's window, Band-shaped (capTokens null = uncapped). */
+export interface LaneBandState {
+  lane: string;
+  usedTokens: number;
+  capTokens: number | null;
+  fraction: number;
+  requests: number;
+  resetInMs: number;
+  resetAt: string;
+  provisional: boolean;
+  capped: boolean;
+  capSource: string;
+}
+
+export function laneBandStates(states: LaneState[]): LaneBandState[] {
+  return states.map((s) => ({
+    lane: s.lane,
+    usedTokens: s.usedTokens,
+    capTokens: s.tokenCap > 0 ? s.tokenCap : null,
+    fraction: s.fraction,
+    requests: s.requests,
+    resetInMs: s.resetInMs,
+    resetAt: s.resetAt,
+    provisional: s.provisional,
+    capped: s.capped,
+    capSource: s.capSource,
+  }));
+}
+
+function loadLaneBandStates(now: number): LaneBandState[] {
+  try {
+    const ledger = new LaneLedger(laneLedgerPath(), laneWindowsFromConfig(loadRaConfig(join(RA_ROOT, "anubis"))));
+    const states = ledger.states(now);
+    return laneBandStates([states.leverage, states.volume, states.local]);
+  } catch {
+    return []; // a bad lanes config must never take the Band down
+  }
 }
 
 export interface TaskRow {
@@ -370,7 +412,7 @@ function priceKnown(model: string): boolean {
   return p.in > 0 || p.out > 0;
 }
 
-export function buildBand(tree: TreeNode[], now = Date.now()): BandState {
+export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: LaneBandState[]): BandState {
   const all = flatten(tree);
   const reports = buildReport(loadUsage());
   const active = tree.find((n) => n.status === "running") ?? null;
@@ -395,6 +437,7 @@ export function buildBand(tree: TreeNode[], now = Date.now()): BandState {
         : "from verify node",
     runningNodes: all.filter((n) => n.status === "running").length,
     totalNodes: all.length,
+    lanes: lanesOverride ?? loadLaneBandStates(now),
   };
 }
 
@@ -795,7 +838,16 @@ function renderBand(band: BandState): string {
     stat("active task", band.activeTask ?? "idle", band.activeTask ? fmtMs(band.activeElapsedMs) : "") +
     stat("model · harness", band.activeModel ?? "—", band.activeHarness ?? "") +
     stat("tests", band.testStatus.toUpperCase(), band.testDetail) +
-    stat("agents", `${band.runningNodes} running`, `${band.totalNodes} nodes total`)
+    stat("agents", `${band.runningNodes} running`, `${band.totalNodes} nodes total`) +
+    band.lanes.map((l) => {
+      const pct = Math.round(l.fraction * 100);
+      const hot = l.fraction >= 0.8;
+      const cap = l.capTokens != null ? fmtTokens(l.capTokens) : "uncapped";
+      const value = `${l.capped ? "CAPPED · " : ""}${pct}% · ${fmtTokens(l.usedTokens)}/${cap}`;
+      const sub = `resets in ${fmtResetIn(l.resetInMs)} · ${l.requests} req${l.provisional ? " · provisional cap" : ""}`;
+      const bar = `<span class="lane-bar${hot ? " hot" : ""}"><i style="width:${Math.min(100, pct)}%"></i></span>`;
+      return `<div class="stat stat-lane"><span class="stat-label">lane · ${escapeHtml(l.lane)}</span><span class="stat-value">${escapeHtml(value)}</span><span class="stat-sub">${escapeHtml(sub)}</span>${bar}</div>`;
+    }).join("")
   );
 }
 
@@ -908,6 +960,10 @@ header .sub{color:var(--dim);font-size:.82rem}
 .stat-label{font-size:.66rem;text-transform:uppercase;letter-spacing:.09em;color:var(--dim)}
 .stat-value{font-family:ui-monospace,monospace;font-size:1rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
 .stat-sub{font-size:.72rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
+.lane-bar{height:4px;background:var(--panel2);border:1px solid var(--line);margin-top:.35rem;min-width:7rem}
+.lane-bar>i{display:block;height:100%;background:var(--brass)}
+.lane-bar.hot>i{background:var(--err)}
+.stat-lane .stat-value{font-size:.9rem}
 nav{display:flex;gap:1rem;padding:.5rem 1.4rem;border-bottom:1px solid var(--line);font-size:.82rem;flex-wrap:wrap}
 nav a{color:var(--dim);text-decoration:none}nav a:hover{color:var(--brass2)}
 main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max-width:1440px;margin:0 auto}
@@ -990,6 +1046,20 @@ function renderBand(band) {
     d.appendChild(el('span', 'stat-label', label));
     d.appendChild(el('span', 'stat-value', value));
     if (sub) d.appendChild(el('span', 'stat-sub', sub));
+    host.appendChild(d);
+  }
+  for (const l of band.lanes || []) {
+    const pct = Math.round(l.fraction * 100);
+    const d = el('div', 'stat stat-lane');
+    d.appendChild(el('span', 'stat-label', 'lane · ' + l.lane));
+    d.appendChild(el('span', 'stat-value', (l.capped ? 'CAPPED · ' : '') + pct + '% · ' + fmtTokens(l.usedTokens) + '/' + (l.capTokens != null ? fmtTokens(l.capTokens) : 'uncapped')));
+    const mins = Math.round(l.resetInMs / 60000);
+    const resetIn = l.resetInMs <= 0 ? 'now' : mins < 60 ? mins + 'm' : Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm';
+    d.appendChild(el('span', 'stat-sub', 'resets in ' + resetIn + ' · ' + l.requests + ' req' + (l.provisional ? ' · provisional cap' : '')));
+    const bar = el('span', 'lane-bar' + (l.fraction >= 0.8 ? ' hot' : ''));
+    const fill = el('i'); fill.style.width = Math.min(100, pct) + '%';
+    bar.appendChild(fill);
+    d.appendChild(bar);
     host.appendChild(d);
   }
 }

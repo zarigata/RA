@@ -197,17 +197,31 @@ Many agents, one project, token-efficient. One lead per project; the Board (P4.6
 
 ### P5.1 — Live wave execution — **GATED: feverdream token in Secure Vault**
 Gate: the director's bearer token for `https://ia.feverdream.cloud/v1` entered
-via Secure Vault (never chat, never files). Until it lands, every item here
-stays open and recorded-lane numbers are never re-labelled live.
-- [ ] Connector + provider wiring: feverdream provider block in ra.json (`{env:VAR}` template only), `ra doctor` provider check green against the live endpoint, `ra setup --check` recognises the lane
-- [ ] Model→profile mapping: enumerate the endpoint's served models (`/v1/models`), map each to a matrix profile (exact/alias/inferred labelled), record the mapping table in `docs/HARNESS_MATRIX.md`; unmapped served models get profiles or a named exclusion
+via Secure Vault (never chat, never files). Until it lands, the live items
+below stay open and recorded-lane numbers are never re-labelled live. The
+prep items (router, Band strip, probe scaffolding) are built and pinned
+against a fake gateway (2026-12-04) so token landing is probe-and-fire.
+
+**Fire sequence (token lands → live numbers):** 1) director enters the
+token via Secure Vault, `FEVERDREAM_TOKEN` exported for RA · 2)
+`ra provider probe feverdream` — served models mapped to profiles + lanes,
+gateway caps folded into the ledger, `benchmarks/feverdream-model-map.json`
+written · 3) map reviewed (inferred mappings get profiles or named
+exclusions; mapping table into `docs/HARNESS_MATRIX.md`) · 4)
+`ra bench plan` cells paced per lane (`paceWave` over the plan's own
+estimates) · 5) `ra bench run --live` waves (pacing on by default;
+`--no-pace` opts out) → summaries → first `live-eval`/`tuned` transitions
+through the P4.10 gate · 6) Legion live re-run vs the recorded pair ·
+7) Ponytail A/B verdict · 8) live hook-reaction proof.
+- [ ] Connector + provider wiring: feverdream provider block in ra.json (`{env:VAR}` template only), `ra doctor` provider check green against the live endpoint, `ra setup --check` recognises the lane — scaffolding DONE 2026-12-04 (provider block + `ra provider probe` with clean missing-token exit 4, fake-gateway pinned); live doctor/setup checks ride the token
+- [ ] Model→profile mapping: enumerate the endpoint's served models (`/v1/models`), map each to a matrix profile (exact/alias/inferred labelled), record the mapping table in `docs/HARNESS_MATRIX.md`; unmapped served models get profiles or a named exclusion — probe built + mapping pinned on the fake gateway (exact/alias/inferred, leverage-first); the live enumeration runs on token landing
 - [ ] 88-cell bench (`ra bench plan`): profile + generic legs × tb/pro × 3 runs on served models; summaries in `benchmarks/runs/`; first profiles move `smoke-passed` → `live-eval` only through the P4.10 tuned-labelling gate; RESULTS.md live table filled with pass@1/pass@3, median tokens/time, cost
 - [ ] Live Legion pilot re-run (`ra legion pilot` live lanes): tokens/cost/wall-clock vs the recorded baseline pair (4,475 vs 6,880 tok); live wall-clock verdict stated either way
 - [ ] Ponytail A/B verdict (`bun benchmarks/ponytail-ab.ts` live): lines/tokens/cost/time/pass-rate, layer on vs off; default-on beyond Legion builders only if the numbers earn it; verdict recorded in RESULTS.md
 - [ ] Live hook-reaction proof: a live run where a blocking PreToolUse/Stop hook fires and the model visibly adapts (audit log + transcript evidence); fail-closed behaviour under a live model confirmed
 - [ ] Workflow live re-runs: matrix-refresh, pack-inventory, review-change on live lanes; run records + token deltas vs recorded runs in RESULTS.md
-- [ ] Usage-aware router: per-lane window tracking (leverage vs volume) fed by provider usage + typed rate-limit hints; spawn-time pacing (wait-for-reset or downgrade-to-volume) pinned by tests with a fake gateway clock; a run never fails mid-flight from a window cap
-- [ ] Board Band lane strip: per-lane usage vs window + time-to-reset rendered from the router's ledger (data addition on the approved Band; no Board rework)
+- [x] Usage-aware router: per-lane window tracking (leverage vs volume) fed by provider usage + typed rate-limit hints; spawn-time pacing (wait-for-reset or downgrade-to-volume) pinned by tests with a fake gateway clock; a run never fails mid-flight from a window cap (2026-12-04 prep: `~/.ra/usage-lanes.json` ledger — windowed tokens+requests per lane, provisional caps from ra.json `lanes` until gateway headers override, resets from `retry-after`/`x-ratelimit-reset` hints else window arithmetic; `routeWork` decision matrix — leverage-class (planner/synthesis/architect + frontier bench cells) never downgrades and queues to reset, volume-class never routes to leverage (named denial, exit 5), ≥80% degrades to the freest lane, at-cap queues with wait-until-reset; Legion spawn routing + bench wave pacing (`paceWave` over `ra bench plan` estimates, refusal carries the exact reset) wired and pinned by `ra/tests/usage-lanes.test.ts` + `ra/tests/router-lanes.test.ts` incl. fake-gateway end-to-end; `ra usage` shows used/cap/remaining/reset-in. Live pacing proof rides P5.1 execution)
+- [x] Board Band lane strip: per-lane usage vs window + time-to-reset rendered from the router's ledger (data addition on the approved Band; no Board rework) (2026-12-04: `BandState.lanes` from the ledger, server + client render with brass usage bars (hot-red ≥80%), SSE telemetry re-renders; `ra/tests/board.test.ts` pins the data shape; seeded proof capture `docs/assets/ra-board-lanes-p51prep-2026-12-04.png` — leverage 62% / volume 83% / local 12% with reset countdowns, labelled seeded)
 
 ### P5.2 — Tuned-profile iteration loop
 - [ ] Bench-delta report: per profile, profile-vs-generic pass@1/token/time deltas from P5.1 summaries rendered as one table (`ra bench summary` or Board); a profile whose delta is ≤0 on both suites is flagged for rework, not silently kept

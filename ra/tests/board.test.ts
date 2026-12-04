@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { startDaemon } from "../src/server/daemon.ts";
 import { isLoopbackHost, resolveAuth, tokenMatches } from "../src/server/auth.ts";
-import { AgentTreeStore, buildBand, buildBoardState, buildTasks, renderBoard } from "../src/server/web.ts";
+import { AgentTreeStore, buildBand, buildBoardState, buildTasks, laneBandStates, renderBoard } from "../src/server/web.ts";
+import { LaneLedger, DEFAULT_LANE_WINDOWS } from "../src/usage-lanes.ts";
 import { snapshotFile } from "../src/server/checkpoint.ts";
 import { listHarnessProfiles } from "../src/harness/matrix.ts";
 
@@ -150,6 +151,33 @@ describe("band + board derivation", () => {
     expect(root!.children[0]!.harness).toBeUndefined(); // tool workers have no model
     const html = renderBoard(buildBoardState(store, Date.now(), diffCwd));
     expect(html).toContain("qwen3-coder-30b (local-large, alias match · edits search-replace · repair aggressive)");
+  });
+
+  test("band carries the lane strip from the ledger (P5.1-prep)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-band-lanes-"));
+    const T0 = Date.parse("2026-12-04T12:00:00Z");
+    const ledger = new LaneLedger(join(dir, "usage-lanes.json"), structuredClone(DEFAULT_LANE_WINDOWS), () => T0);
+    ledger.record("feverdream/claude-opus-5", { tokensIn: 1_240_000, tokensOut: 0, estimated: false }, T0); // 62% of 2M
+    ledger.record("feverdream/minimax-m2.5", { tokensIn: 4_150_000, tokensOut: 0, estimated: false }, T0); // 83% of 5M
+    const states = ledger.states(T0);
+    const lanes = laneBandStates([states.leverage, states.volume, states.local]);
+    const band = buildBand(seededStore().tree(), T0, lanes);
+    expect(band.lanes.map((l) => l.lane)).toEqual(["leverage", "volume", "local"]);
+    const lev = band.lanes[0]!;
+    expect(lev.fraction).toBeCloseTo(0.62);
+    expect(lev.capTokens).toBe(2_000_000);
+    expect(lev.capped).toBe(false);
+    expect(lev.resetInMs).toBe(5 * 3_600_000);
+    expect(band.lanes[2]!.capTokens).toBeNull(); // local uncapped
+    const state = buildBoardState(seededStore(), T0, diffCwd);
+    state.band = band;
+    const html = renderBoard(state);
+    expect(html).toContain("lane · leverage");
+    expect(html).toContain("62%");
+    expect(html).toContain("83%");
+    expect(html).toContain("lane-bar hot"); // volume ≥80% renders hot
+    expect(html).toContain("resets in 5h");
+    expect(html).toContain("provisional cap");
   });
 
   test("task rows sum tokens/cost and compute tool-worker reuse", () => {

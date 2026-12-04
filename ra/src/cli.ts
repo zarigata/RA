@@ -190,6 +190,7 @@ Inspect:
   ra providers               Capability router: profiles + quota health (ra.77)
   ra models                  Probe the configured models on LAN + cloud BIG
   ra cost [--session] [--json]  Usage / cost report (per-session with --session)
+  ra usage [--lane leverage|volume|local] [--json]  Per-lane usage windows: used/cap/remaining/reset-in (P5.1 router ledger)
   ra sandbox status|exec     Inspect or use the command sandbox
   ra doctor [--fix] [--json] [--summary] [--category <name>] [--no-color] Health check (--fix repairs a stale model config)
   ra selfcheck               Splash + ping + lanes + models (no LLM)
@@ -197,6 +198,7 @@ Inspect:
 Configure:
   ra lang [code]             Show or set the UI/agent language (en, pt-BR, ja, de, pl); locks ~/.ra/locale.json
   ra config show|path|validate|edit [--json]  Inspect + edit resolved config: per-key sources, secrets masked, validated scalar edits
+  ra provider probe <name> [--json] [--no-write]  Probe a provider's /models → profile + lane map (P5.1 wiring)
   ra init                    Mark cwd as RA project
   ra setup [--rescan] [--no-lan] [--json]  First-run model setup: find local AI servers (Ollama / LM Studio / llama.cpp), pick small + big
   ra setup --check           Non-interactive localhost check; exit 0 if a small model is reachable

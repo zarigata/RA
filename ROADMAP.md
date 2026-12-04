@@ -14,7 +14,7 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [x] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced) — 2026-12-04, wiring ≠ tuned (live evals still pending endpoint)
 - [x] P4.5 CLI remainder: config UX, startup-speed budget, non-TTY matrix, exit-code contract doc (2026-12-04; residuals: NDJSON run events, doctor categories, config edit, command grouping — see P4.5)
 - [ ] P4.7 Project runtime packs + tree-claim coordination (packs + offline fleet proof landed 2026-12-04; live fleet pilot gated on live numbers + director pick — see P4.7)
-- [ ] P4.8 Blocking hooks: deterministic lifecycle hooks with block semantics + wider event surface (Claude Code parity)
+- [x] P4.8 Blocking hooks: deterministic lifecycle hooks with block semantics + wider event surface (Claude Code parity) — landed 2026-12-04 (see P4.8)
 - [ ] P4.9 Saved workflow scripts: plan-in-code multi-agent runs on top of swarm/MoA
 - [ ] P4.10 Benchmark programme: Terminal-Bench-style + Pro-style multi-file task sets, constant-scaffold harness comparisons
 
@@ -159,8 +159,9 @@ Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA wr
 - [ ] Luau (Roblox/Erathia) + TypeScript/SaaS packs; RA.md/AGENTS.md pack templates; proof-task generalisation beyond the mmorpg inventory
 
 ### P4.8 — Blocking hooks parity
-- [ ] Audit RA hook events vs Claude Code's lifecycle surface; add missing events
-- [ ] Deterministic block semantics (hook exit/decision blocks tool/session actions), hook timeouts + audit log
+- [x] Audit RA hook events vs Claude Code's lifecycle surface; add missing events — native surface: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreEdit, Stop, SubagentStart, SubagentStop, PreCompact, TaskComplete (docs/HOOKS.md); imported plugin hooks keep their opt-in runtime alongside
+- [x] Deterministic block semantics (hook exit/decision blocks tool/session actions), hook timeouts + audit log — exit 2 / JSON block; blocking hooks fail closed, observers fail open; timeouts 5s default/60s max; JSONL audit (`~/.ra/hooks-audit.jsonl`) + Board hook nodes; PreToolUse modify-input with grammar validation; Stop loop guard (3/task); wired into runner, Legion (tool workers + LLM subagents), MoA, pack runs; `ra hooks list|validate|test`; 3 tested examples in docs/examples/hooks/
+  - Residuals: live-model reaction to blocks unproven until the live wave; modify validation is grammar-level; runner SubagentStart payload lacks the child's resolved model (Legion/MoA carry it); TUI has no hook panel (Board is the surface)
 
 ### P4.9 — Saved workflow scripts
 - [ ] Workflow = script holding the plan (fan-out, verify, synthesize) over swarm/MoA primitives; saved, named, re-runnable

@@ -709,3 +709,65 @@ describe("ra hooks CLI (P4.8)", () => {
     expect(generateCompletions("zsh")).toContain("hooks:");
   });
 });
+
+describe("shipped example hooks (docs/examples/hooks)", () => {
+  const example = (name: string) => ["bun", join(import.meta.dir, "..", "..", "docs", "examples", "hooks", name)];
+
+  test("protect-env blocks .env edits, allows source edits", async () => {
+    const dir = tmpProject();
+    const rt = new HookRuntime(
+      [def({ name: "protect-env", event: "PreEdit", matcher: "write|edit|multiedit", command: example("protect-env.ts") })],
+      { sessionId: "ex", projectRoot: dir, auditPath: null },
+    );
+    const blocked = await rt.fire("PreEdit", { tool: { name: "write", inputSummary: "WRITE .env" }, edit: { path: ".env", verb: "write" } });
+    expect(blocked.blocked).toBe(true);
+    expect(blocked.reason).toContain("blocked by policy");
+    const blockedNested = await rt.fire("PreEdit", { tool: { name: "edit", inputSummary: "EDIT config/.env.local" }, edit: { path: "config/.env.local", verb: "edit" } });
+    expect(blockedNested.blocked).toBe(true);
+    const ok = await rt.fire("PreEdit", { tool: { name: "write", inputSummary: "WRITE src/app.ts" }, edit: { path: "src/app.ts", verb: "write" } });
+    expect(ok.blocked).toBe(false);
+  });
+
+  test("post-edit-tests annotates the scoped verdict", async () => {
+    const dir = tmpProject();
+    writeFileSync(join(dir, "x.ts"), "export const x = 1;\n");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(dir, "tests"));
+    writeFileSync(join(dir, "tests", "x.test.ts"), `import { expect, test } from "bun:test";\ntest("x", () => { expect(1).toBe(1); });\n`);
+    const rt = new HookRuntime(
+      [def({ name: "post-edit-tests", event: "PostToolUse", matcher: "write|edit|multiedit", command: example("post-edit-tests.ts"), blocking: false, timeoutMs: 30_000 })],
+      { sessionId: "ex", projectRoot: dir, auditPath: null },
+    );
+    const out = await rt.fire("PostToolUse", {
+      tool: { name: "edit", inputSummary: "EDIT x.ts" },
+      edit: { path: "x.ts", verb: "edit" },
+      result: { status: "done", summary: "Edited x.ts" },
+    });
+    expect(out.annotations.join(" ")).toContain("scoped tests PASS");
+    const missing = await rt.fire("PostToolUse", {
+      tool: { name: "edit", inputSummary: "EDIT y.ts" },
+      edit: { path: "y.ts", verb: "edit" },
+      result: { status: "done", summary: "Edited y.ts" },
+    });
+    expect(missing.annotations.join(" ")).toContain("no scoped test found");
+  });
+
+  test("tool-logger appends metadata-only JSONL", async () => {
+    const dir = tmpProject();
+    const rt = new HookRuntime(
+      [def({ name: "tool-logger", event: "PostToolUse", command: example("tool-logger.ts"), blocking: false })],
+      { sessionId: "ex-session", projectRoot: dir, auditPath: null },
+    );
+    await rt.fire("PostToolUse", {
+      tool: { name: "bash", inputSummary: "BASH echo hi" },
+      agent: { role: "ptah", model: "m1" },
+      result: { status: "done", summary: "hi" },
+    });
+    const lines = readFileSync(join(dir, ".ra", "tool-use.jsonl"), "utf-8").trim().split("\n");
+    const entry = JSON.parse(lines[0]!);
+    expect(entry.tool).toBe("bash");
+    expect(entry.sessionId).toBe("ex-session");
+    expect(entry.status).toBe("done");
+    expect(JSON.stringify(entry)).not.toContain("echo hi");
+  });
+});

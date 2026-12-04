@@ -421,6 +421,27 @@ write path, suite pass/fail state. Director provided a live endpoint
 runs as its own wave; pack lead prefs are matrix role tiers
 (provider-agnostic), so live models bind without pack changes.
 
+## Lifecycle hooks (P4.8) — 2026-12-04
+
+Native blocking hooks landed (`ra/src/hooks/`, docs/HOOKS.md):
+10-event surface (SessionStart → TaskComplete), argv commands,
+typed redacted payloads, exit-2/JSON block semantics, blocking
+hooks fail closed / observers fail open, PreToolUse modify-input
+with grammar validation, Stop loop guard (3 refusals/task), JSONL
+audit + Board hook annotation nodes. Wired into the runner tool
+path (PreToolUse/PreEdit/PostToolUse/Stop/PreCompact/lifecycle),
+Legion tool workers + LLM subagents (SubagentStart/Stop with
+role+profile payloads), MoA proposer/critic/synthesis gates, and
+pack runs (ra.json hooks first, then pack hooks). `ra hooks
+list|validate|test` honors the exit-code contract (blocked test
+firing = 5). Three shipped examples (protect-env, post-edit-tests,
+tool-logger) are test-covered. Board proof:
+docs/assets/ra-board-hooks-p48-2026-12-04.png (recorded-lane Legion
+run: builder spawn denied, grep denied, glob annotated — hook nodes
+with ALLOW/BLOCK/ANNOTATE badges). What blocks where is pinned by
+tests/hooks.test.ts; live-model reaction to hook blocks remains
+unproven until the live wave on a reachable endpoint.
+
 ## Live results (to fill as runs land)
 
 | Profile | Tasks | Pass | Median latency | Cost | A/B delta vs generic | Date |

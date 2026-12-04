@@ -558,28 +558,41 @@ export function buildLivePlan(opts: {
   const runs = opts.runs ?? 3;
   const profileIds = opts.profileIds ?? LIVE_WAVE_PROFILES;
   const modelFor = opts.modelFor ?? ((id: string) => id);
-  let recorded: BenchSummary | null = null;
-  const latestPath = join(cwd, "benchmarks", "runs", "bench-summary-latest.json");
-  if (existsSync(latestPath)) {
-    try {
-      recorded = JSON.parse(readFileSync(latestPath, "utf-8")) as BenchSummary;
-    } catch {
-      recorded = null;
+  // Latest recorded summary per suite (estimates are per-suite).
+  const recordedBySuite = new Map<BenchSuite, BenchSummary>();
+  const runsDir = join(cwd, "benchmarks", "runs");
+  if (existsSync(runsDir)) {
+    for (const f of readdirSync(runsDir).filter((x) => x.endsWith("-summary.json")).sort()) {
+      try {
+        const s = JSON.parse(readFileSync(join(runsDir, f), "utf-8")) as BenchSummary;
+        recordedBySuite.set(s.suite, s); // sorted filenames: later wins
+      } catch {
+        /* unreadable summary: skip */
+      }
     }
   }
   const cells: PlanCell[] = [];
   for (const suite of ["tb", "pro"] as BenchSuite[]) {
     const tasks = loadSuite(suite, opts.tasksRoot ?? defaultTasksRoot(cwd));
-    for (const profileId of [...profileIds, "generic"]) {
-      const profile = profileId === "generic" ? genericProfile() : resolveForcedHarness(profileId).profile;
-      const rec = recorded?.scores.find((s) => s.profileId === profileId);
+    const recorded = recordedBySuite.get(suite) ?? null;
+    // A/B design: each model gets a profile leg AND a generic leg on the
+    // SAME model — the generic control is meaningless on a different model.
+    const legs: { profileId: string; model: string }[] = [];
+    for (const profileId of profileIds) {
+      const model = modelFor(profileId);
+      legs.push({ profileId, model });
+      legs.push({ profileId: "generic", model });
+    }
+    for (const leg of legs) {
+      const profile = leg.profileId === "generic" ? genericProfile() : resolveForcedHarness(leg.profileId).profile;
+      const rec = recorded?.scores.find((s) => s.profileId === leg.profileId);
       let estTokens: number;
       let estWallMs: number;
       let basis: string;
-      if (rec && recorded!.suite === suite) {
+      if (rec && recorded) {
         estTokens = Math.round(rec.medianTokens * tasks.length * runs);
         estWallMs = Math.round(rec.medianWallMs * tasks.length * runs);
-        basis = `recorded ${recorded!.runId} medians (live will differ; tokens are chars/4 estimates)`;
+        basis = `recorded ${recorded.runId} medians (live will differ; tokens are chars/4 estimates)`;
       } else {
         const promptTokens = tasks.reduce((s, t) => {
           const sc = buildScaffold(t, profile);
@@ -589,17 +602,16 @@ export function buildLivePlan(opts: {
         estWallMs = 0;
         basis = "scaffold prompt sizes ×4 loop factor (no recorded summary for this cell yet)";
       }
-      const model = modelFor(profileId);
       cells.push({
         suite,
-        profileId,
-        model,
+        profileId: leg.profileId,
+        model: leg.model,
         runs,
         tasks: tasks.length,
         estTokens,
         estWallMs,
         estimateBasis: basis,
-        command: `ra bench run --suite ${suite} --model ${model} ${profileId === "generic" ? "--generic" : `--profile ${profileId}`} --runs ${runs} --live`,
+        command: `ra bench run --suite ${suite} --model ${leg.model} ${leg.profileId === "generic" ? "--generic" : `--profile ${leg.profileId}`} --runs ${runs} --live`,
       });
     }
   }

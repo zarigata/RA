@@ -1,0 +1,308 @@
+{
+  "runId": "bench-2026-12-04T21-21-38",
+  "suite": "tb",
+  "model": "qwen3-coder-30b",
+  "live": false,
+  "endpoint": "recorded",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-04",
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "qwen3-coder-30b",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 1,
+      "passAtK": 1,
+      "medianTokens": 434.5,
+      "medianWallMs": 123,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 3
+        }
+      }
+    },
+    {
+      "profileId": "qwen3-coder-480b",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 1,
+      "passAtK": 1,
+      "medianTokens": 397.5,
+      "medianWallMs": 123,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 3
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 1,
+      "passAtK": 1,
+      "medianTokens": 434.5,
+      "medianWallMs": 123,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 3
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "qwen3-coder-30b",
+      "tuned": false,
+      "reason": "recorded-lane runs do not tune (live endpoint required)"
+    },
+    {
+      "profileId": "qwen3-coder-480b",
+      "tuned": false,
+      "reason": "recorded-lane runs do not tune (live endpoint required)"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 108
+}

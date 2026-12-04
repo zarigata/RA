@@ -344,6 +344,12 @@ where the first leg shows a profile effect worth proving). Nothing runs
 until the director approves; the local + cheap sets above need no spend
 approval beyond an Ollama endpoint (local) and ~$0.40 (cheap hosted).
 
+**Update 2026-12-04 (P4.10):** the director provided a live endpoint
+(`https://ia.feverdream.cloud/v1`, token via Secure Vault), which
+supersedes this ask for every model it serves — the P4.10 live wave
+(`ra bench plan`, 88 cells) runs there first. This ≤$50 ask now covers
+only frontier models the endpoint does not serve.
+
 ## Harness wiring (P4.4) — 2026-12-04
 
 Profiles now drive the runtime, through one shared layer
@@ -485,6 +491,87 @@ exclusivity, scope-claim serialisation, MoA-as-step, run-record
 persistence + Board merge. Not proven: live-lane quality or
 wall-clock (recorded lanes throughout; the live wave on the
 feverdream endpoint re-runs these three).
+
+## Benchmark programme (P4.10) — machinery landed 2026-12-04
+
+Task sets under `benchmarks/tasks/`: **tb** — 12 Terminal-Bench-style
+terminal tasks (log counting/forensics, config repair, CSV transform,
+batch rename, script/build fixes, env merge, dedupe, JSON extract,
+symlink repair, checksum manifest); **pro** — 8 SWE-bench-Pro-style
+multi-file tasks (TS cart pricing, duration feature, retry helper,
+validation refactor; Python ledger, inventory CSV export, INI parser,
+priority queue). Each task: `meta.json` + `task.md` + `fixture/` +
+`solution/` (reference solved state, never shown to the agent) +
+`verify.ts` (deterministic, prints one JSON line, exit 0/1; Pro
+verifiers hash-pin their test files so test tampering fails).
+
+**Verify controls: 20/20.** Every verifier passes on its `solution/`
+and fails on its untouched `fixture/` (`ra bench controls`; also pinned
+in `ra/tests/bench.test.ts`). The runner re-runs controls before every
+bench and aborts on any failure — broken tasks never score. One real
+defect found en route: Bun's `cpSync` rewrites relative symlink targets
+to absolute source paths, which would have silently repaired the
+symlink task's fixture; `copyTree` now copies links verbatim.
+
+**Constant scaffold `ra-bench-scaffold-v1`:** role `ptah`, tool set
+write/edit/multiedit/read/outline/diagnose/glob/grep/bash/test/done
+(no network, no delegation), max 24 steps, one user-prompt template,
+model pinned with the capability router disabled. ONLY the harness
+profile varies (tool-hint edit section + profile hint lines + P4.4
+enforcement: budget/pressure/repair/edit-format/retry/self-review).
+Scaffold constancy is test-pinned (prompt identical modulo the hint
+block). A forced profile sticks across provider fallbacks
+(`harnessProfileId`), so a failover cannot confound a cell.
+
+**Scoring:** per profile — pass@1 (mean c/n), unbiased pass@k
+(1 − C(n−c,k)/C(n,k), k = runs), median tokens/wall per task-run,
+total cost. Rows land as JSONL in `benchmarks/runs/`; summaries carry
+controls, scores, and tuned-transition decisions with reasons.
+
+**Tuned labelling, enforced in code** (`ra/src/bench/status.ts`): a
+profile becomes `live-eval` only from a LIVE summary covering a FULL
+suite under a named scaffold version, with provenance (suite, date,
+model, endpoint, scaffold, pass@1) written to
+`benchmarks/eval-status.json`. Partial suites, recorded-lane runs, and
+generic-baseline runs are refused with named reasons (all pinned by
+tests, including synthetic live-flagged summaries).
+
+### Offline proof (recorded lanes, 2026-12-04)
+
+Recorded lanes replay reference solutions — they prove machinery, never
+model quality. Tokens are chars/4 over the real scaffold prompts;
+latency model 120ms + out/20 (the pilot contract). Model label
+`qwen3-coder-30b`, 3 runs/task, profiles `qwen3-coder-30b`
+(search-replace), `qwen3-coder-480b` (diff), `generic`:
+
+| Suite | Run | qwen3-coder-30b | qwen3-coder-480b | generic |
+| --- | --- | --- | --- | --- |
+| tb (12 tasks) | bench-2026-12-04T21-21-38 | pass@1/@3 100% · median 434.5 tok | 100% · 397.5 tok | 100% · 434.5 tok |
+| pro (8 tasks) | bench-2026-12-04T21-21-56 | pass@1/@3 100% · median 875.5 tok | 100% · 839.5 tok | 100% · 875.5 tok |
+
+Reading honestly: 100% is the replay doing its job (scoring math,
+fixture isolation, verify plumbing, JSONL/summary writing, Board
+merge all exercised end-to-end). The token medians differ only by
+profile hint-block size (diff-format hints are shorter) — that delta
+is real prompt accounting, not a quality signal. Transitions all
+refused correctly: recorded lanes and generic never tune; the store
+stays empty. **Not proven:** any live model's pass rate, live
+wall-clock, live cost, or whether a tuned profile beats generic —
+that is exactly the feverdream live wave.
+
+### Live wave (feverdream)
+
+`ra bench plan` prints the exact matrix: 22 profiles (local 9, cheap
+hosted 5, frontier 8) × 2 suites × (profile leg + generic leg on the
+same model) × 3 runs = **88 cells, est. ~2.86M tokens** from recorded
+medians (live will differ). The director-provided endpoint
+`https://ia.feverdream.cloud/v1` supersedes the ≤$50 paid ask below
+for every model it serves; the ask remains only for models the
+endpoint does not serve. When the Secure Vault token lands, each cell
+is one command (`ra bench run --suite tb --model <id> --profile <id>
+--runs 3 --live`, plus its `--generic` leg). Board proof:
+`docs/assets/ra-board-bench-p410-2026-12-04.png` (harness browser with
+bench scores + recorded-lane labelling).
 
 ## Live results (to fill as runs land)
 

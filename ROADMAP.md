@@ -16,7 +16,7 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [ ] P4.7 Project runtime packs + tree-claim coordination (packs + offline fleet proof landed 2026-12-04; live fleet pilot gated on live numbers + director pick — see P4.7)
 - [x] P4.8 Blocking hooks: deterministic lifecycle hooks with block semantics + wider event surface (Claude Code parity) — landed 2026-12-04 (see P4.8)
 - [x] P4.9 Saved workflow scripts: plan-in-code multi-agent runs on top of swarm/MoA (done 2026-12-04: typed TS definitions, Legion-scheduled runner, 3 shipped workflows exercised recorded; live-lane re-run rides the feverdream live wave)
-- [ ] P4.10 Benchmark programme: Terminal-Bench-style + Pro-style multi-file task sets, constant-scaffold harness comparisons
+- [x] P4.10 Benchmark programme: Terminal-Bench-style + Pro-style multi-file task sets, constant-scaffold harness comparisons (machinery landed 2026-12-04; live scores gated on the feverdream token — see P4.10)
 
 ---
 
@@ -167,10 +167,12 @@ Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA wr
 - [x] Workflow = script holding the plan (fan-out, verify, synthesize) over swarm/MoA primitives; saved, named, re-runnable (done 2026-12-04: `ra/src/workflows/` — typed TS modules in `workflows/` or `~/.ra/workflows/`; agent/tool/moa/parallel/gate/branch steps with typed refs; runner on the Legion scheduler with hook seams; `ra workflow list|show|validate|new|run|runs` with dry-run plans and contract exit codes; 3 shipped workflows — matrix-refresh, pack-inventory, review-change — exercised recorded end-to-end, numbers in `benchmarks/RESULTS.md`; docs/WORKFLOWS.md. Residuals: live-lane runs unproven until the feverdream live wave; MoA-step token counts are the MoA layer's chars/4 estimates; forEach over step artifacts budgets at maxItems)
 - [x] One result back to the parent context (isolation), per-step budget + checkpoint (done: run record `~/.ra/workflows/runs/<id>.json` checkpointed after every wave, final step summary is the single result; per-step budgets validated against the workflow budget and enforced by wave pre-check + lead caps, denial exits 5; Board shows workflow → steps → subagents live and merges run records into past tasks)
 
-### P4.10 — Benchmark programme
-- [ ] Terminal-Bench-style terminal task set + SWE-bench-Pro-style multi-file set under `benchmarks/`
-- [ ] Constant-scaffold comparisons: same tasks, profile on/off, to prove each harness tuning pays
-- [ ] Results recorded in `benchmarks/RESULTS.md` with scaffold + settings named (never bare numbers)
+### P4.10 — Benchmark programme (machinery landed 2026-12-04)
+- [x] Terminal-Bench-style terminal task set (12) + SWE-bench-Pro-style multi-file set (8) under `benchmarks/tasks/` — meta + instruction + fixture + reference solution + deterministic verifier per task; verify controls 20/20 (solution passes, fixture fails), re-run before every bench
+- [x] Constant-scaffold comparisons: `ra bench run --suite tb|pro --model <id> [--profile <id>] [--generic] [--runs K] [--live]` — scaffold `ra-bench-scaffold-v1` (fixed role/tools/loop limits/prompt; only the profile varies, forced through P4.4 wiring incl. across fallbacks); pass@1/pass@k + median tokens/time per profile; JSONL + summaries in `benchmarks/runs/`; Board shows bench runs + per-profile scores
+- [x] Tuned-labelling enforcement: `live-eval` only from a live full-suite summary with scaffold provenance (`benchmarks/eval-status.json`); partial/recorded/generic runs refused with named reasons (test-pinned)
+- [x] Offline proof: recorded-lane TB + Pro runs (2 profiles + generic, 3 runs) — machinery numbers in `benchmarks/RESULTS.md`, no quality claims; `ra bench plan` prints the feverdream live matrix (88 cells, ~2.86M est. tokens)
+- [ ] Live scores: run the feverdream wave when the Secure Vault token lands (profiles move smoke-passed → tuned only on live numbers); grow task sets from real failure logs
 
 ### P4.11 — Legion runtime (Wave 1)
 Many agents, one project, token-efficient. One lead per project; the Board (P4.6) shows the Legion working.

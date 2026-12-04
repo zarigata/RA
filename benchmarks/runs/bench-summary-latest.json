@@ -1,0 +1,228 @@
+{
+  "runId": "bench-2026-12-04T21-21-56",
+  "suite": "pro",
+  "model": "qwen3-coder-30b",
+  "live": false,
+  "endpoint": "recorded",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-04",
+  "controls": [
+    {
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-parser",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-queue",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "qwen3-coder-30b",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 1,
+      "passAtK": 1,
+      "medianTokens": 875.5,
+      "medianWallMs": 144,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-parser": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-queue": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 3
+        }
+      }
+    },
+    {
+      "profileId": "qwen3-coder-480b",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 1,
+      "passAtK": 1,
+      "medianTokens": 839.5,
+      "medianWallMs": 143.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-parser": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-queue": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 3
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 1,
+      "passAtK": 1,
+      "medianTokens": 875.5,
+      "medianWallMs": 143.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-parser": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-queue": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 3
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "qwen3-coder-30b",
+      "tuned": false,
+      "reason": "recorded-lane runs do not tune (live endpoint required)"
+    },
+    {
+      "profileId": "qwen3-coder-480b",
+      "tuned": false,
+      "reason": "recorded-lane runs do not tune (live endpoint required)"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 72
+}

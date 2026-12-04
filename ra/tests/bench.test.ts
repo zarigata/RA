@@ -333,9 +333,13 @@ describe("bench CLI surface (P4.10)", () => {
     const proc = Bun.spawn(["bun", cli, "bench", "plan", "--json", "--profiles", "qwen3-coder-30b"], { cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
     const out = await new Response(proc.stdout).text();
     expect(await proc.exited).toBe(0);
-    const plan = JSON.parse(out) as { cells: { command: string; profileId: string }[]; instructions: string[] };
-    expect(plan.cells.length).toBe(4); // 2 suites × (profile + generic)
+    const plan = JSON.parse(out) as { cells: { command: string; profileId: string; model: string }[]; instructions: string[] };
+    expect(plan.cells.length).toBe(4); // 2 suites × (profile leg + generic leg)
     expect(plan.cells.every((c) => c.command.startsWith("ra bench run --suite"))).toBe(true);
+    // The generic control runs the SAME model as its profile leg.
+    const genericCells = plan.cells.filter((c) => c.profileId === "generic");
+    expect(genericCells.length).toBe(2);
+    expect(genericCells.every((c) => c.model === "qwen3-coder-30b" && c.command.includes("--generic"))).toBe(true);
     expect(plan.instructions.join(" ")).toContain("feverdream");
   }, 60_000);
 });

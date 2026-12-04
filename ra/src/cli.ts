@@ -603,8 +603,11 @@ if (args[0] === "daemon") {
   console.log(`RA daemon listening on http://${lanHost}:${port} (bind ${host}, pid ${process.pid})`);
   console.log("  Internal: http://127.0.0.1:8080");
   console.log("  External: map 7788 → 8080 at the reverse-proxy layer (nginx/cloudflared/SSH -L)");
-  console.log("  GET  /            web dashboard");
+  console.log("  GET  /            web UI (sessions + agent tree + harness)");
   console.log("  GET  /health");
+  console.log("  GET  /api/state   web UI state (sessions, tree, harness)");
+  console.log("  POST /api/tree/event  upsert an agent-tree node");
+  console.log("  GET  /api/harness[?model=]  harness matrix / resolved profile");
   console.log("  GET  /sessions");
   console.log("  GET  /session?cwd=...");
   console.log("  POST /session  { cwd, role, content }");

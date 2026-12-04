@@ -3,6 +3,8 @@
 // and multiple clients can share state.
 
 import { loadSession, saveSession, appendMessage, listSessions, deleteSession, type Session } from "./session.ts";
+import { AgentTreeStore, buildWebState, renderDashboard, type TreeEvent } from "./web.ts";
+import { listHarnessProfiles, resolveHarness } from "../harness/matrix.ts";
 
 export interface DaemonOptions {
   port?: number;
@@ -35,6 +37,9 @@ export function startDaemon(opts: DaemonOptions = {}) {
   const port = opts.port ?? (Number.isFinite(envPort) && envPort > 0 ? envPort : DEFAULT_PORT);
   const host = opts.host ?? process.env.RA_DAEMON_HOST ?? DEFAULT_HOST;
 
+  const startedAt = Date.now();
+  const treeStore = new AgentTreeStore();
+
   const server = Bun.serve({
     port,
     hostname: host,
@@ -47,25 +52,61 @@ export function startDaemon(opts: DaemonOptions = {}) {
         return json({ ok: true, pid: process.pid });
       }
 
-      // GET / — minimal web dashboard reading from the daemon API.
+      // GET / — web UI slice 1 (P4.6): server-rendered sessions + live
+      // agent tree + harness summary; polls /api/state. All interpolated
+      // values are HTML-escaped in web.ts (the old dashboard was not).
       if (req.method === "GET" && (path === "/" || path === "/dashboard")) {
-        const sessions = listSessions();
-        const rows = sessions
-          .map(
-            (s) =>
-              `<tr><td>${s.id}</td><td>${s.messages.length}</td><td>${new Date(s.created ?? 0).toISOString()}</td><td>${s.cwd}</td></tr>`,
-          )
-          .join("");
-        const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>RA Dashboard</title>
-<style>body{font-family:system-ui,sans-serif;margin:2rem;background:#0f1115;color:#e6e6e6}
-table{border-collapse:collapse;width:100%}th,td{border:1px solid #333;padding:.5rem;text-align:left}
-th{background:#1a1d24}</style></head>
-<body><h1>RA Dashboard</h1><p>${sessions.length} session(s)</p>
-<table><thead><tr><th>Session</th><th>Messages</th><th>Created</th><th>cwd</th></tr></thead>
-<tbody>${rows || '<tr><td colspan="4">(no sessions)</td></tr>'}</tbody></table>
-</body></html>`;
-        return new Response(html, { headers: { "Content-Type": "text/html" } });
+        return new Response(renderDashboard(buildWebState(treeStore, startedAt)), {
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      }
+
+      // GET /api/state — everything the web UI renders (metadata only).
+      if (req.method === "GET" && path === "/api/state") {
+        return json(buildWebState(treeStore, startedAt));
+      }
+
+      // GET /api/tree — nested agent/subagent tree.
+      if (req.method === "GET" && path === "/api/tree") {
+        treeStore.seedFromSessions(listSessions());
+        return json({ tree: treeStore.tree() });
+      }
+
+      // POST /api/tree/event { id?, sessionId?, parentId?, role, task,
+      // status?, model? } — upsert one agent-tree node (live subagent feed).
+      if (req.method === "POST" && path === "/api/tree/event") {
+        const body = await readBody(req);
+        const role = typeof body.role === "string" ? body.role.trim() : "";
+        const task = typeof body.task === "string" ? body.task.trim() : "";
+        if (!role || !task) return json({ ok: false, error: "role and task are required strings" }, 400);
+        const event: TreeEvent = {
+          role,
+          task,
+          ...(typeof body.id === "string" ? { id: body.id } : {}),
+          ...(typeof body.sessionId === "string" ? { sessionId: body.sessionId } : {}),
+          ...(typeof body.parentId === "string" ? { parentId: body.parentId } : {}),
+          ...(typeof body.model === "string" ? { model: body.model } : {}),
+          ...(typeof body.status === "string" ? { status: body.status as TreeEvent["status"] } : {}),
+        };
+        return json({ ok: true, node: treeStore.upsert(event) });
+      }
+
+      // GET /api/harness[?model=] — matrix summary, or one resolved profile.
+      if (req.method === "GET" && path === "/api/harness") {
+        const model = url.searchParams.get("model");
+        if (model) return json({ model, profile: resolveHarness(model) });
+        return json({
+          profiles: listHarnessProfiles().map((p) => ({
+            id: p.id,
+            model: p.model,
+            family: p.family,
+            tier: p.tier,
+            evalStatus: p.evalStatus,
+            contextBudget: p.contextBudget,
+            editFormat: p.editFormat,
+            repair: p.toolCall.repair,
+          })),
+        });
       }
 
       // GET /sessions — metadata only. Full transcripts (potentially huge,

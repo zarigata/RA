@@ -7,6 +7,7 @@ ra/tests/bare-fence.test.ts
 ra/tests/bench-external.test.ts
 ra/tests/benchmark-artifacts.test.ts
 ra/tests/checkpoint.test.ts
+ra/tests/cli-help.test.ts
 ra/tests/context-watermark.test.ts
 ra/tests/crlf-frontmatter.test.ts
 ra/tests/custom-commands.test.ts
@@ -18,6 +19,7 @@ ra/tests/edge-concurrency.test.ts
 ra/tests/eval.test.ts
 ra/tests/explorer.test.ts
 ra/tests/fallback.test.ts
+ra/tests/harness-matrix.test.ts
 ra/tests/help-drift.test.ts
 ra/tests/hook-matrix.test.ts
 ra/tests/i18n-interp.test.ts
@@ -56,6 +58,7 @@ ra/tests/tree.test.ts
 ra/tests/tui-history.test.ts
 ra/tests/tui-upgrade.test.ts
 ra/tests/tui.test.ts
+ra/tests/web-ui.test.ts
 tests/aggregator.test.ts
 tests/anthropic-client.test.ts
 tests/backtest.test.ts

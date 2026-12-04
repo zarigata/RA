@@ -13,6 +13,8 @@ import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
 import { listHarnessProfiles } from "../harness/matrix.ts";
 import { resolveRunHarness } from "../harness/wiring.ts";
+import { listWorkflowRuns } from "../workflows/runs.ts";
+import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError } from "./run-compare.ts";
 
 export interface DaemonOptions {
   port?: number;
@@ -117,8 +119,11 @@ export function startDaemon(opts: DaemonOptions = {}) {
           : {};
 
       // GET / — the Board (P4.6 v2): server-rendered first paint, SSE after.
+      // ?compare=<runA>,<runB> server-renders a workflow run comparison (P5.5).
       if (req.method === "GET" && (path === "/" || path === "/dashboard")) {
-        return new Response(renderBoard(buildBoardState(treeStore, startedAt, cwd)), {
+        const cmp = (url.searchParams.get("compare") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+        const pair = cmp.length === 2 ? ([cmp[0]!, cmp[1]!] as const) : null;
+        return new Response(renderBoard(buildBoardState(treeStore, startedAt, cwd, pair)), {
           headers: { "Content-Type": "text/html; charset=utf-8", ...cookieHeaders },
         });
       }
@@ -166,6 +171,27 @@ export function startDaemon(opts: DaemonOptions = {}) {
         const abs = join(dir, file);
         const after = existsSync(abs) ? readFileSync(abs, "utf-8") : "";
         return json({ ok: true, file, diff: diffLines(before, after) }, 200, cookieHeaders);
+      }
+
+      // GET /api/workflow-runs — workflow run summaries (P5.5 compare picker).
+      if (req.method === "GET" && path === "/api/workflow-runs") {
+        return json({ runs: listWorkflowRuns().map(summarizeWorkflowRun) }, 200, cookieHeaders);
+      }
+
+      // GET /api/workflow-compare?a=<id>&b=<id> — per-step run diff (P5.5).
+      if (req.method === "GET" && path === "/api/workflow-compare") {
+        const aId = url.searchParams.get("a") ?? "";
+        const bId = url.searchParams.get("b") ?? "";
+        if (!aId || !bId) return json({ ok: false, error: "a and b run ids are required" }, 400);
+        const records = listWorkflowRuns();
+        const ra = records.find((r) => r.id === aId);
+        const rb = records.find((r) => r.id === bId);
+        if (!ra || !rb) return json({ ok: false, error: `unknown workflow run: ${!ra ? aId : bId}` }, 404);
+        try {
+          return json({ ok: true, compare: compareWorkflowRuns(ra, rb) }, 200, cookieHeaders);
+        } catch (e) {
+          return json({ ok: false, error: e instanceof WorkflowCompareError ? e.message : "comparison failed" }, 400);
+        }
       }
 
       // GET /api/tree — nested agent/subagent tree.

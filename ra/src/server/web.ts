@@ -25,6 +25,7 @@ import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
 import type { WorkflowRunRecord } from "../workflows/types.ts";
+import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError, type WorkflowRunDiff, type WorkflowRunSummary } from "./run-compare.ts";
 import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalStatusStore } from "../bench/status.ts";
 import { RA_ROOT } from "../paths.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
@@ -276,6 +277,8 @@ export interface TaskRow {
   /** Share of subtree nodes executed by zero-token tool workers (0..1). */
   reuse: number;
   tests: TestStatus;
+  /** Workflow name when this row is a workflow run record (P5.5 compare). */
+  workflow?: string;
 }
 
 export interface MoaBoardView {
@@ -321,6 +324,19 @@ export interface HarnessRow {
   smokeChecks: number;
   /** Latest bench score for this profile (P4.10), or null when never benched. */
   bench: { suite: string; passAt1: number; passAtK: number; runsPerTask: number; live: boolean; date: string } | null;
+  /** Bench trend across summaries, oldest first (P5.5); empty = never benched. */
+  trend: BenchTrendPoint[];
+}
+
+/** One bench summary's score for one profile — a trend point (P5.5). */
+export interface BenchTrendPoint {
+  runId: string;
+  date: string;
+  suite: string;
+  /** Live lanes render brass; recorded lanes render greyed + labelled. */
+  live: boolean;
+  passAt1: number;
+  medianTokens: number;
 }
 
 export interface BenchBoardInfo {
@@ -344,6 +360,12 @@ export interface BoardState extends WebState {
   smoke: { passed: number; checks: number; ok: boolean };
   /** Latest P4.10 bench summary (null until the first bench run lands). */
   bench: BenchBoardInfo | null;
+  /** Workflow run records available for comparison (P5.5), newest first. */
+  workflowRuns: WorkflowRunSummary[];
+  /** Resolved comparison when ?compare=a,b (or the client) asked for one. */
+  compare: WorkflowRunDiff | null;
+  /** Why the requested comparison could not resolve (shown, never silent). */
+  compareError: string | null;
 }
 
 export function buildWebState(store: AgentTreeStore, startedAt: number): WebState {
@@ -592,6 +614,7 @@ export function workflowRunTasks(records: WorkflowRunRecord[] = listWorkflowRuns
       costUsd: r.totals.costUsd,
       reuse: r.totals.steps ? Math.min(1, r.totals.toolSteps / Math.max(1, r.totals.toolSteps + r.totals.llmCalls)) : 0,
       tests: testStatus,
+      workflow: r.workflow,
     };
   });
 }
@@ -603,15 +626,19 @@ interface BenchSummaryShape {
   live: boolean;
   scaffoldVersion: string;
   date: string;
-  scores: Array<{ profileId: string; passAt1: number; passAtK: number; runsPerTask: number }>;
+  scores: Array<{ profileId: string; passAt1: number; passAtK: number; runsPerTask: number; medianTokens?: number }>;
 }
 
-/** Latest bench summary + tuned store from the repo's benchmarks/ (P4.10).
- *  Bench artifacts are RA-repo data: when the daemon's project cwd has
+/** Bench artifacts are RA-repo data: when the daemon's project cwd has
  *  no benchmarks/runs, anchor at the RA repo root (never silently
  *  empty just because the daemon was started from a subdir). */
+function benchRoot(cwd: string): string {
+  return existsSync(join(cwd, "benchmarks", "runs")) ? cwd : RA_ROOT;
+}
+
+/** Latest bench summary + tuned store from the repo's benchmarks/ (P4.10). */
 export function readBenchBoard(cwd: string): { summary: BenchSummaryShape | null; store: EvalStatusStore } {
-  const root = existsSync(join(cwd, "benchmarks", "runs")) ? cwd : RA_ROOT;
+  const root = benchRoot(cwd);
   let summary: BenchSummaryShape | null = null;
   try {
     const p = join(root, "benchmarks", "runs", "bench-summary-latest.json");
@@ -626,6 +653,50 @@ export function readBenchBoard(cwd: string): { summary: BenchSummaryShape | null
     store = { version: 1, tuned: {} };
   }
   return { summary, store };
+}
+
+const TREND_POINTS_MAX = 12;
+
+/**
+ * Per-profile bench trend across every summary in benchmarks/runs/
+ * (P5.5). Points sort by (date, runId); the `bench-summary-latest`
+ * alias is skipped so a run never counts twice. Corrupt summaries
+ * are skipped, never fatal — the Board must not die on one bad file.
+ */
+export function readBenchTrends(cwd: string): Map<string, BenchTrendPoint[]> {
+  const dir = join(benchRoot(cwd), "benchmarks", "runs");
+  const byProfile = new Map<string, BenchTrendPoint[]>();
+  if (!existsSync(dir)) return byProfile;
+  const files = readdirSync(dir)
+    .filter((f) => /^bench-.*-summary\.json$/.test(f) && f !== "bench-summary-latest.json")
+    .sort();
+  for (const f of files) {
+    let s: BenchSummaryShape;
+    try {
+      s = JSON.parse(readFileSync(join(dir, f), "utf-8")) as BenchSummaryShape;
+    } catch {
+      continue;
+    }
+    if (!s || typeof s.runId !== "string" || !Array.isArray(s.scores)) continue;
+    for (const score of s.scores) {
+      if (!score || typeof score.profileId !== "string" || typeof score.passAt1 !== "number") continue;
+      const list = byProfile.get(score.profileId) ?? [];
+      list.push({
+        runId: s.runId,
+        date: typeof s.date === "string" ? s.date : "",
+        suite: typeof s.suite === "string" ? s.suite : "",
+        live: s.live === true,
+        passAt1: score.passAt1,
+        medianTokens: typeof score.medianTokens === "number" ? score.medianTokens : 0,
+      });
+      byProfile.set(score.profileId, list);
+    }
+  }
+  for (const [id, list] of byProfile) {
+    list.sort((a, b) => a.date.localeCompare(b.date) || a.runId.localeCompare(b.runId));
+    byProfile.set(id, list.slice(-TREND_POINTS_MAX));
+  }
+  return byProfile;
 }
 
 interface BenchRunRecordShape {
@@ -666,7 +737,12 @@ export function benchRunTasks(dir = join(homedir(), ".ra", "bench", "runs")): Ta
   return rows;
 }
 
-export function buildBoardState(store: AgentTreeStore, startedAt: number, cwd = process.cwd()): BoardState {
+export function buildBoardState(
+  store: AgentTreeStore,
+  startedAt: number,
+  cwd = process.cwd(),
+  comparePair?: readonly [string, string] | null,
+): BoardState {
   const base = buildWebState(store, startedAt);
   const profiles = listHarnessProfiles();
   const smoke = cachedSmoke(profiles);
@@ -680,6 +756,24 @@ export function buildBoardState(store: AgentTreeStore, startedAt: number, cwd = 
   }
   const benchBoard = readBenchBoard(cwd);
   const benchByProfile = new Map((benchBoard.summary?.scores ?? []).map((s) => [s.profileId, s]));
+  const trends = readBenchTrends(cwd);
+  const runRecords = listWorkflowRuns();
+  let compare: WorkflowRunDiff | null = null;
+  let compareError: string | null = null;
+  if (comparePair) {
+    const [aId, bId] = comparePair;
+    const ra = runRecords.find((r) => r.id === aId);
+    const rb = runRecords.find((r) => r.id === bId);
+    if (!ra || !rb) {
+      compareError = `unknown workflow run: ${!ra ? aId : bId}`;
+    } else {
+      try {
+        compare = compareWorkflowRuns(ra, rb);
+      } catch (e) {
+        compareError = e instanceof WorkflowCompareError ? e.message : "comparison failed";
+      }
+    }
+  }
   return {
     ...base,
     band: buildBand(base.tree),
@@ -708,8 +802,12 @@ export function buildBoardState(store: AgentTreeStore, startedAt: number, cwd = 
         bench: bench && benchBoard.summary
           ? { suite: benchBoard.summary.suite, passAt1: bench.passAt1, passAtK: bench.passAtK, runsPerTask: bench.runsPerTask, live: benchBoard.summary.live, date: benchBoard.summary.date }
           : null,
+        trend: trends.get(p.id) ?? [],
       };
     }),
+    workflowRuns: runRecords.map(summarizeWorkflowRun),
+    compare,
+    compareError,
     smoke: { passed: smoke.totals.passed, checks: smoke.totals.checks, ok: smoke.ok },
     bench: benchBoard.summary
       ? {
@@ -830,15 +928,19 @@ function renderSessions(state: WebState): string {
 }
 
 function renderBand(band: BandState): string {
-  const stat = (label: string, value: string, sub = "") =>
-    `<div class="stat"><span class="stat-label">${escapeHtml(label)}</span><span class="stat-value">${escapeHtml(value)}</span>${sub ? `<span class="stat-sub">${escapeHtml(sub)}</span>` : ""}</div>`;
+  // P5.5: every stat carries a full label (wide) + short label
+  // (narrow) and a title with the untruncated value — at 420px the
+  // Band wraps instead of ellipsising (CSS media query below).
+  const stat = (label: string, short: string, value: string, sub = "") =>
+    `<div class="stat"><span class="stat-label"><span class="lbl-full">${escapeHtml(label)}</span><span class="lbl-short">${escapeHtml(short)}</span></span>` +
+    `<span class="stat-value" title="${escapeHtml(sub ? `${value} — ${sub}` : value)}">${escapeHtml(value)}</span>${sub ? `<span class="stat-sub">${escapeHtml(sub)}</span>` : ""}</div>`;
   return (
-    stat("task cost", fmtUsd(band.costUsd), band.unpricedModels ? `priced models only · ${band.unpricedModels} unpriced` : "all recorded usage") +
-    stat("tokens", `${fmtTokens(band.tokensIn)} in · ${fmtTokens(band.tokensOut)} out`) +
-    stat("active task", band.activeTask ?? "idle", band.activeTask ? fmtMs(band.activeElapsedMs) : "") +
-    stat("model · harness", band.activeModel ?? "—", band.activeHarness ?? "") +
-    stat("tests", band.testStatus.toUpperCase(), band.testDetail) +
-    stat("agents", `${band.runningNodes} running`, `${band.totalNodes} nodes total`) +
+    stat("task cost", "cost", fmtUsd(band.costUsd), band.unpricedModels ? `priced models only · ${band.unpricedModels} unpriced` : "all recorded usage") +
+    stat("tokens", "tokens", `${fmtTokens(band.tokensIn)} in · ${fmtTokens(band.tokensOut)} out`) +
+    stat("active task", "task", band.activeTask ?? "idle", band.activeTask ? fmtMs(band.activeElapsedMs) : "") +
+    stat("model · harness", "model", band.activeModel ?? "—", band.activeHarness ?? "") +
+    stat("tests", "tests", band.testStatus.toUpperCase(), band.testDetail) +
+    stat("agents", "agents", `${band.runningNodes} running`, `${band.totalNodes} nodes total`) +
     band.lanes.map((l) => {
       const pct = Math.round(l.fraction * 100);
       const hot = l.fraction >= 0.8;
@@ -846,7 +948,7 @@ function renderBand(band: BandState): string {
       const value = `${l.capped ? "CAPPED · " : ""}${pct}% · ${fmtTokens(l.usedTokens)}/${cap}`;
       const sub = `resets in ${fmtResetIn(l.resetInMs)} · ${l.requests} req${l.provisional ? " · provisional cap" : ""}`;
       const bar = `<span class="lane-bar${hot ? " hot" : ""}"><i style="width:${Math.min(100, pct)}%"></i></span>`;
-      return `<div class="stat stat-lane"><span class="stat-label">lane · ${escapeHtml(l.lane)}</span><span class="stat-value">${escapeHtml(value)}</span><span class="stat-sub">${escapeHtml(sub)}</span>${bar}</div>`;
+      return `<div class="stat stat-lane"><span class="stat-label"><span class="lbl-full">lane · ${escapeHtml(l.lane)}</span><span class="lbl-short">${escapeHtml(l.lane)}</span></span><span class="stat-value" title="${escapeHtml(`${value} — ${sub}`)}">${escapeHtml(value)}</span><span class="stat-sub">${escapeHtml(sub)}</span>${bar}</div>`;
     }).join("")
   );
 }
@@ -867,6 +969,56 @@ function renderTasks(tasks: TaskRow[]): string {
 <p class="note">*Reuse = share of the task's nodes executed by zero-token tool workers (deterministic work that never touched a model).</p>`;
 }
 
+function fmtDelta(n: number, fmt: (v: number) => string): string {
+  if (n === 0) return "±0";
+  return `${n > 0 ? "+" : "−"}${fmt(Math.abs(n))}`;
+}
+
+function runOptionLabel(r: WorkflowRunSummary): string {
+  return `${r.workflow} · ${r.startedAt.slice(0, 16).replace("T", " ")} · ${r.status} · ${fmtTokens(r.tokens)} tok`;
+}
+
+/** Two-run picker for the workflow comparison (P5.5). */
+export function renderCompareControls(state: BoardState): string {
+  const runs = state.workflowRuns;
+  if (runs.length < 2) return "";
+  const sel = state.compare;
+  const options = (selectedId?: string) =>
+    runs
+      .map((r) => `<option value="${escapeHtml(r.id)}"${r.id === selectedId ? " selected" : ""}>${escapeHtml(runOptionLabel(r))}</option>`)
+      .join("");
+  return `<div class="controls compare-controls"><span class="compare-label">Compare workflow runs</span>` +
+    `<select id="compare-a" aria-label="First run">${options(sel?.a.id)}</select>` +
+    `<select id="compare-b" aria-label="Second run">${options(sel?.b.id)}</select>` +
+    `<button type="button" id="compare-btn">Compare</button></div>`;
+}
+
+/** Server-rendered workflow run comparison (P5.5). */
+export function renderCompare(state: BoardState): string {
+  if (state.compareError) return `<p class="empty">Comparison unavailable: ${escapeHtml(state.compareError)}</p>`;
+  const d = state.compare;
+  if (!d) return "";
+  const head = (r: WorkflowRunSummary) =>
+    `${escapeHtml(r.id)} · ${escapeHtml(r.startedAt.slice(0, 16).replace("T", " "))} · ${escapeHtml(r.status)} · ${escapeHtml(r.mode)}${r.pack ? ` · pack ${escapeHtml(r.pack)}` : ""}`;
+  const rows = d.steps
+    .map((s) => {
+      const outcome = s.outcomeChanged ? ` <span class="pill pill-error">${escapeHtml(s.statusA)} → ${escapeHtml(s.statusB)}</span>` : ` <span class="dim">${escapeHtml(s.statusB)}</span>`;
+      return `<tr${s.outcomeChanged ? ' class="row-changed"' : ""}><td class="mono">${escapeHtml(s.key)}</td><td>${escapeHtml(s.kind)}</td>` +
+        `<td>${outcome}</td><td class="num">${fmtDelta(s.tokensDelta, fmtTokens)}</td>` +
+        `<td class="num">${fmtDelta(s.msDelta, fmtMs)}</td><td class="num">${fmtDelta(s.costDelta, fmtUsd)}</td></tr>`;
+    })
+    .join("");
+  const only = [
+    d.onlyA.length ? `only in A: ${d.onlyA.map(escapeHtml).join(", ")}` : "",
+    d.onlyB.length ? `only in B: ${d.onlyB.map(escapeHtml).join(", ")}` : "",
+  ].filter(Boolean).join(" · ");
+  return `<div class="board-card compare-card"><h3>${escapeHtml(d.workflow)} — run comparison</h3>
+<p class="note">A: ${head(d.a)}<br>B: ${head(d.b)}</p>
+<p class="compare-totals">Δ tokens <strong>${fmtDelta(d.totals.tokensDelta, fmtTokens)}</strong> · Δ cost <strong>${fmtDelta(d.totals.costDelta, fmtUsd)}</strong> · Δ time <strong>${fmtDelta(d.totals.wallMsDelta, fmtMs)}</strong> (B − A)</p>
+<table><thead><tr><th>Step</th><th>Kind</th><th>Outcome</th><th class="num">Δ tokens</th><th class="num">Δ time</th><th class="num">Δ cost</th></tr></thead><tbody>${rows}</tbody></table>
+${only ? `<p class="note">${only}</p>` : ""}</div>`;
+}
+
 function renderMoa(boards: MoaBoardView[]): string {
   if (!boards.length) return `<p class="empty">No team boards yet. Run a MoA team to populate this view.</p>`;
   return boards
@@ -876,7 +1028,7 @@ function renderMoa(boards: MoaBoardView[]): string {
           ? `<table><thead><tr><th>Agent</th><th>Model</th><th>Status</th><th class="num">ms</th><th class="num">Tokens</th><th>Lane</th><th>Note</th></tr></thead><tbody>${list
               .map(
                 (c) =>
-                  `<tr><td>${escapeHtml(c.agent)}</td><td class="mono">${escapeHtml(c.model ?? "—")}</td><td>${escapeHtml(c.status)}</td><td class="num">${c.ms ?? "—"}</td><td class="num">${c.tokensIn == null ? "—" : `${c.tokensEstimated ? "~" : ""}${fmtTokens(c.tokensIn + (c.tokensOut ?? 0))}${c.tokensEstimated ? " est" : ""}`}</td><td>${escapeHtml(c.lane ?? "—")}</td><td>${escapeHtml(c.note ?? "")}</td></tr>`,
+                  `<tr><td class="agent-cell">${escapeHtml(c.agent)}</td><td class="mono model-cell" title="${escapeHtml(c.model ?? "")}">${escapeHtml(c.model ?? "—")}</td><td>${escapeHtml(c.status)}</td><td class="num">${c.ms ?? "—"}</td><td class="num">${c.tokensIn == null ? "—" : `${c.tokensEstimated ? "~" : ""}${fmtTokens(c.tokensIn + (c.tokensOut ?? 0))}${c.tokensEstimated ? " est" : ""}`}</td><td>${escapeHtml(c.lane ?? "—")}</td><td>${escapeHtml(c.note ?? "")}</td></tr>`,
               )
               .join("")}</tbody></table>`
           : `<p class="empty">none</p>`;
@@ -930,20 +1082,75 @@ function renderProviders(p: BoardState["providers"]): string {
 <p class="note">Latency = mean MoA card duration per model; — means no timed cards yet. Costs from the usage ledger (~/.ra/usage.json).</p>`;
 }
 
+/**
+ * Hand-computed sparkline path (P5.5): points laid out left→right,
+ * consecutive same-lane points form one polyline segment — live in
+ * brass, recorded in stone grey. No chart library, no JS needed.
+ */
+export function sparklineSvg(points: BenchTrendPoint[], pick: (p: BenchTrendPoint) => number, domain: [number, number], height = 16): string {
+  const w = 64;
+  const h = height;
+  const pad = 2;
+  const [lo, hi] = domain;
+  const span = hi - lo || 1;
+  const x = (i: number) => (points.length === 1 ? w / 2 : pad + (i * (w - pad * 2)) / (points.length - 1));
+  const y = (v: number) => h - pad - ((Math.min(hi, Math.max(lo, v)) - lo) / span) * (h - pad * 2);
+  const segments: string[] = [];
+  // Group consecutive same-lane points; a lane change starts a new
+  // group seeded with the boundary point so the line stays
+  // continuous while the colour marks the switch. Dots are drawn
+  // once per point, coloured by the point's own lane.
+  const groups: Array<{ live: boolean; idx: number[] }> = [];
+  points.forEach((p, i) => {
+    const g = groups[groups.length - 1];
+    if (!g || g.live !== p.live) groups.push({ live: p.live, idx: i > 0 ? [i - 1, i] : [i] });
+    else g.idx.push(i);
+  });
+  for (const g of groups) {
+    if (g.idx.length < 2) continue;
+    const d = g.idx.map((i) => `${x(i).toFixed(1)},${y(pick(points[i]!)).toFixed(1)}`).join(" ");
+    segments.push(`<polyline class="${g.live ? "spark-live" : "spark-rec"}" points="${d}"/>`);
+  }
+  points.forEach((p, i) => {
+    segments.push(`<circle class="${p.live ? "spark-live" : "spark-rec"}-dot" cx="${x(i).toFixed(1)}" cy="${y(pick(p)).toFixed(1)}" r="1.6"/>`);
+  });
+  const title = points
+    .map((p) => `${p.date} ${p.suite} pass@1 ${(p.passAt1 * 100).toFixed(0)}% · median ${fmtTokens(p.medianTokens)} tok${p.live ? "" : " (recorded)"}`)
+    .join("\n");
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img"><title>${escapeHtml(title)}</title>${segments.join("")}</svg>`;
+}
+
+function trendCell(trend: BenchTrendPoint[]): string {
+  if (!trend.length) return '<span class="dim">no bench runs</span>';
+  const toks = trend.map((p) => p.medianTokens);
+  const lo = Math.min(...toks);
+  const hi = Math.max(...toks);
+  const pad = (hi - lo) * 0.15 || Math.max(1, hi * 0.1);
+  const last = trend[trend.length - 1]!;
+  return `<span class="trend-cell">${sparklineSvg(trend, (p) => p.passAt1, [0, 1], 16)}${sparklineSvg(trend, (p) => p.medianTokens, [lo - pad, hi + pad], 11)}<span class="trend-last">${(last.passAt1 * 100).toFixed(0)}% · ${fmtTokens(last.medianTokens)} tok</span></span>`;
+}
+
 function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench: BenchBoardInfo | null): string {
+  const anyLive = rows.some((r) => r.trend.some((p) => p.live));
+  const anyTrend = rows.some((r) => r.trend.length);
   const body = rows
     .map((r) => {
       const benchCell = r.bench
         ? `${(r.bench.passAt1 * 100).toFixed(0)}% <span class="dim">${escapeHtml(r.bench.suite)}${r.bench.live ? "" : " recorded"}</span>`
         : '<span class="dim">—</span>';
-      return `<tr><td class="mono">${escapeHtml(r.id)}</td><td class="mono">${escapeHtml(r.model)}</td><td>${escapeHtml(r.tier)}</td><td class="num">${fmtTokens(r.contextBudget)}</td><td>${escapeHtml(r.editFormat)}</td><td>${escapeHtml(r.repair)}</td><td>${escapeHtml(r.evalStatus)}</td><td class="num">${r.smokePassed}/${r.smokeChecks}</td><td class="num">${benchCell}</td></tr>`;
+      return `<tr><td class="mono">${escapeHtml(r.id)}</td><td class="mono">${escapeHtml(r.model)}</td><td>${escapeHtml(r.tier)}</td><td class="num">${fmtTokens(r.contextBudget)}</td><td>${escapeHtml(r.editFormat)}</td><td>${escapeHtml(r.repair)}</td><td>${escapeHtml(r.evalStatus)}</td><td class="num">${r.smokePassed}/${r.smokeChecks}</td><td class="num">${benchCell}</td><td>${trendCell(r.trend)}</td></tr>`;
     })
     .join("");
   const benchLine = bench
     ? `bench ${escapeHtml(bench.runId)}: ${escapeHtml(bench.suite)} · ${escapeHtml(bench.model)} · ${bench.live ? "live" : "recorded lanes (machinery proof, not quality)"} · scaffold ${escapeHtml(bench.scaffoldVersion)} · tuned: ${bench.tuned.length ? escapeHtml(bench.tuned.join(", ")) : "none yet"}`
     : "no bench run yet (P4.10: `ra bench run --suite tb --model <id>`)";
-  return `<p id="harness-summary">${rows.length} harness profiles · smoke gate ${smoke.passed}/${smoke.checks} checks ${smoke.ok ? "passing" : "FAILING"} · ${benchLine}</p>
-<table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th><th class="num">Bench pass@1</th></tr></thead><tbody>${body}</tbody></table>`;
+  const trendNote = !anyTrend
+    ? "trend: no bench runs yet"
+    : anyLive
+      ? "trend: pass@1 (top) + median tokens (below) per profile — brass = live, grey = recorded"
+      : "trend: no live runs yet — recorded runs shown greyed";
+  return `<p id="harness-summary">${rows.length} harness profiles · smoke gate ${smoke.passed}/${smoke.checks} checks ${smoke.ok ? "passing" : "FAILING"} · ${benchLine} · ${trendNote}</p>
+<table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th><th class="num">Bench pass@1</th><th>Trend</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
 const BOARD_CSS = `
@@ -958,6 +1165,7 @@ header .sub{color:var(--dim);font-size:.82rem}
 #band{display:flex;flex-wrap:wrap;gap:0;border-bottom:2px solid var(--brass);background:var(--panel)}
 .stat{display:flex;flex-direction:column;padding:.55rem 1.1rem;border-right:1px solid var(--line);min-width:9rem}
 .stat-label{font-size:.66rem;text-transform:uppercase;letter-spacing:.09em;color:var(--dim)}
+.lbl-short{display:none}
 .stat-value{font-family:ui-monospace,monospace;font-size:1rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
 .stat-sub{font-size:.72rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
 .lane-bar{height:4px;background:var(--panel2);border:1px solid var(--line);margin-top:.35rem;min-width:7rem}
@@ -977,6 +1185,34 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
   th,td{white-space:nowrap}
   td.mono{white-space:nowrap;word-break:normal}
 }
+@media(max-width:560px){
+  /* P5.5 narrow Band: two-column grid, lane strip stacked full-width,
+     values wrap instead of truncating; short labels take over. */
+  #band{display:grid;grid-template-columns:1fr 1fr}
+  .stat{border-bottom:1px solid var(--line);min-width:0;padding:.5rem .7rem}
+  .stat-lane{grid-column:1/-1}
+  .lbl-full{display:none}
+  .lbl-short{display:inline}
+  .stat-value,.stat-sub{white-space:normal;overflow:visible;text-overflow:clip;max-width:none;word-break:break-word}
+  .stat-value{font-size:.92rem}
+  .lane-bar{min-width:0;width:100%}
+  .compare-controls select{max-width:100%}
+}
+.agent-cell{white-space:nowrap}
+.model-cell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:11.5rem;word-break:normal}
+.trend-cell{display:inline-flex;flex-direction:column;gap:1px;vertical-align:middle}
+.trend-cell .trend-last{font-family:ui-monospace,monospace;font-size:.72rem;color:var(--dim)}
+svg.spark{display:block}
+.spark-live{fill:none;stroke:var(--brass2);stroke-width:1.4}
+.spark-rec{fill:none;stroke:var(--saved);stroke-width:1.4}
+.spark-live-dot{fill:var(--brass2)}
+.spark-rec-dot{fill:var(--saved)}
+.compare-controls{align-items:center}
+.compare-label{font-size:.78rem;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.compare-controls button{background:var(--panel2);border:1px solid var(--brass);color:var(--brass2);padding:.35rem .8rem;font:inherit;font-size:.82rem;border-radius:2px;cursor:pointer}
+.compare-controls button:hover{background:var(--brass);color:#14171c}
+.compare-totals{font-family:ui-monospace,monospace;font-size:.85rem}
+tr.row-changed td{background:rgba(192,80,63,.08)}
 section{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:.9rem 1rem;min-width:0;overflow-x:auto}
 section.wide{grid-column:1/-1}
 section h2{font-family:Georgia,"Times New Roman",serif;font-size:1rem;font-weight:600;margin:0 0 .6rem;color:var(--text);border-bottom:1px solid var(--line);padding-bottom:.4rem}
@@ -1034,28 +1270,40 @@ function findNode(nodes, id) { for (const n of nodes) { if (n.id === id) return 
 function renderBand(band) {
   const host = document.getElementById('band'); host.textContent = '';
   const stats = [
-    ['task cost', fmtUsd(band.costUsd), band.unpricedModels ? 'priced models only · ' + band.unpricedModels + ' unpriced' : 'all recorded usage'],
-    ['tokens', fmtTokens(band.tokensIn) + ' in · ' + fmtTokens(band.tokensOut) + ' out', ''],
-    ['active task', band.activeTask || 'idle', band.activeTask ? fmtMs(band.activeElapsedMs) : ''],
-    ['model · harness', band.activeModel || '—', band.activeHarness || ''],
-    ['tests', band.testStatus.toUpperCase(), band.testDetail],
-    ['agents', band.runningNodes + ' running', band.totalNodes + ' nodes total'],
+    ['task cost', 'cost', fmtUsd(band.costUsd), band.unpricedModels ? 'priced models only · ' + band.unpricedModels + ' unpriced' : 'all recorded usage'],
+    ['tokens', 'tokens', fmtTokens(band.tokensIn) + ' in · ' + fmtTokens(band.tokensOut) + ' out', ''],
+    ['active task', 'task', band.activeTask || 'idle', band.activeTask ? fmtMs(band.activeElapsedMs) : ''],
+    ['model · harness', 'model', band.activeModel || '—', band.activeHarness || ''],
+    ['tests', 'tests', band.testStatus.toUpperCase(), band.testDetail],
+    ['agents', 'agents', band.runningNodes + ' running', band.totalNodes + ' nodes total'],
   ];
-  for (const [label, value, sub] of stats) {
+  const statLabel = (full, short) => {
+    const s = el('span', 'stat-label');
+    s.appendChild(el('span', 'lbl-full', full));
+    s.appendChild(el('span', 'lbl-short', short));
+    return s;
+  };
+  for (const [label, short, value, sub] of stats) {
     const d = el('div', 'stat');
-    d.appendChild(el('span', 'stat-label', label));
-    d.appendChild(el('span', 'stat-value', value));
+    d.appendChild(statLabel(label, short));
+    const v = el('span', 'stat-value', value);
+    v.title = sub ? value + ' — ' + sub : value;
+    d.appendChild(v);
     if (sub) d.appendChild(el('span', 'stat-sub', sub));
     host.appendChild(d);
   }
   for (const l of band.lanes || []) {
     const pct = Math.round(l.fraction * 100);
     const d = el('div', 'stat stat-lane');
-    d.appendChild(el('span', 'stat-label', 'lane · ' + l.lane));
-    d.appendChild(el('span', 'stat-value', (l.capped ? 'CAPPED · ' : '') + pct + '% · ' + fmtTokens(l.usedTokens) + '/' + (l.capTokens != null ? fmtTokens(l.capTokens) : 'uncapped')));
+    d.appendChild(statLabel('lane · ' + l.lane, l.lane));
+    const laneValue = (l.capped ? 'CAPPED · ' : '') + pct + '% · ' + fmtTokens(l.usedTokens) + '/' + (l.capTokens != null ? fmtTokens(l.capTokens) : 'uncapped');
+    const lv = el('span', 'stat-value', laneValue);
+    d.appendChild(lv);
     const mins = Math.round(l.resetInMs / 60000);
     const resetIn = l.resetInMs <= 0 ? 'now' : mins < 60 ? mins + 'm' : Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm';
-    d.appendChild(el('span', 'stat-sub', 'resets in ' + resetIn + ' · ' + l.requests + ' req' + (l.provisional ? ' · provisional cap' : '')));
+    const laneSub = 'resets in ' + resetIn + ' · ' + l.requests + ' req' + (l.provisional ? ' · provisional cap' : '');
+    lv.title = laneValue + ' — ' + laneSub;
+    d.appendChild(el('span', 'stat-sub', laneSub));
     const bar = el('span', 'lane-bar' + (l.fraction >= 0.8 ? ' hot' : ''));
     const fill = el('i'); fill.style.width = Math.min(100, pct) + '%';
     bar.appendChild(fill);
@@ -1189,6 +1437,56 @@ for (const btn of document.querySelectorAll('.diff-btn')) btn.addEventListener('
     out.appendChild(pre);
   } catch { out.textContent = 'diff unavailable'; }
 });
+function fmtDelta(n, fmt) { if (n === 0) return '±0'; return (n > 0 ? '+' : '−') + fmt(Math.abs(n)); }
+function renderCompareInto(container, d) {
+  container.textContent = '';
+  const card = el('div', 'board-card compare-card');
+  card.appendChild(el('h3', null, d.workflow + ' — run comparison'));
+  const head = (r) => r.id + ' · ' + r.startedAt.slice(0, 16).replace('T', ' ') + ' · ' + r.status + ' · ' + r.mode + (r.pack ? ' · pack ' + r.pack : '');
+  const note = el('p', 'note');
+  note.appendChild(document.createTextNode('A: ' + head(d.a)));
+  note.appendChild(el('br'));
+  note.appendChild(document.createTextNode('B: ' + head(d.b)));
+  card.appendChild(note);
+  card.appendChild(el('p', 'compare-totals', 'Δ tokens ' + fmtDelta(d.totals.tokensDelta, fmtTokens) + ' · Δ cost ' + fmtDelta(d.totals.costDelta, fmtUsd) + ' · Δ time ' + fmtDelta(d.totals.wallMsDelta, fmtMs) + ' (B − A)'));
+  const table = el('table');
+  const thead = el('thead'); const htr = el('tr');
+  for (const h of ['Step', 'Kind', 'Outcome', 'Δ tokens', 'Δ time', 'Δ cost']) htr.appendChild(el('th', null, h));
+  thead.appendChild(htr); table.appendChild(thead);
+  const tbody = el('tbody');
+  for (const s of d.steps) {
+    const tr = el('tr', s.outcomeChanged ? 'row-changed' : '');
+    tr.appendChild(el('td', 'mono', s.key));
+    tr.appendChild(el('td', null, s.kind));
+    const oc = el('td');
+    oc.appendChild(el('span', s.outcomeChanged ? 'pill pill-error' : 'dim', s.outcomeChanged ? s.statusA + ' → ' + s.statusB : s.statusB));
+    tr.appendChild(oc);
+    tr.appendChild(el('td', 'num', fmtDelta(s.tokensDelta, fmtTokens)));
+    tr.appendChild(el('td', 'num', fmtDelta(s.msDelta, fmtMs)));
+    tr.appendChild(el('td', 'num', fmtDelta(s.costDelta, fmtUsd)));
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody); card.appendChild(table);
+  const only = [];
+  if (d.onlyA.length) only.push('only in A: ' + d.onlyA.join(', '));
+  if (d.onlyB.length) only.push('only in B: ' + d.onlyB.join(', '));
+  if (only.length) card.appendChild(el('p', 'note', only.join(' · ')));
+  container.appendChild(card);
+}
+const compareBtn = document.getElementById('compare-btn');
+if (compareBtn) compareBtn.addEventListener('click', async () => {
+  const out = document.getElementById('compare-out');
+  const a = document.getElementById('compare-a').value;
+  const b = document.getElementById('compare-b').value;
+  out.textContent = 'comparing…';
+  try {
+    const r = await fetch('/api/workflow-compare?a=' + encodeURIComponent(a) + '&b=' + encodeURIComponent(b));
+    const body = await r.json();
+    if (!r.ok) { out.textContent = ''; out.appendChild(el('p', 'empty', 'Comparison unavailable: ' + (body.error || 'failed'))); return; }
+    renderCompareInto(out, body.compare);
+    history.replaceState(null, '', '?compare=' + encodeURIComponent(a) + ',' + encodeURIComponent(b));
+  } catch { out.textContent = 'comparison unavailable'; }
+});
 render(state);
 const source = new EventSource('/api/events');
 source.addEventListener('state', (e) => { try { render(JSON.parse(e.data)); } catch {} });
@@ -1209,7 +1507,8 @@ export function renderBoard(state: BoardState): string {
 <section class="wide" id="board-section"><h2><span class="kicker">Board</span>Past tasks</h2>
 <div class="controls"><input id="board-filter" type="search" placeholder="Filter tasks…" aria-label="Filter tasks">
 <select id="board-status" aria-label="Filter by status"><option value="">all statuses</option><option>running</option><option>done</option><option>error</option><option>cancelled</option><option>saved</option></select></div>
-<div id="board">${renderTasks(state.tasks)}</div></section>
+<div id="board">${renderTasks(state.tasks)}</div>
+${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</div></section>
 <section id="tree-section"><h2><span class="kicker">Legion</span>Agent tree (live)</h2><div id="tree">${renderTreeNodes(state.tree)}</div></section>
 <section id="node-panel"><h2><span class="kicker">Node</span>Detail</h2><div id="node-panel-body"><p class="empty">Select a node in the tree. Finished branches stay collapsed; running branches stay open.</p></div></section>
 <section id="moa-section"><h2><span class="kicker">MoA</span>Proposals · critics · synthesis</h2>${renderMoa(state.moa)}</section>
@@ -1238,6 +1537,9 @@ export function renderDashboard(state: WebState): string {
     harnessRows: [],
     smoke: { passed: 0, checks: 0, ok: true },
     bench: null,
+    workflowRuns: [],
+    compare: null,
+    compareError: null,
   };
   return renderBoard(board);
 }

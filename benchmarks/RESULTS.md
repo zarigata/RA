@@ -80,3 +80,53 @@ source /tmp/ra-e2e/env-codder-sonnet.sh && export RA_LOCAL_ONLY=1
 bun ra/src/cli.ts bench external humanevalplus --model codder/claude-sonnet-5-5 --limit 20 --budget 2 --cwd benchmarks
 bun ra/src/cli.ts bench external polyglot-py   --model codder/claude-sonnet-5-5 --limit 10 --budget 1.2 --cwd benchmarks
 ```
+
+---
+
+# RA Harness Matrix — Smoke Gate (P4.2, Wave 0)
+
+Date: 2026-12-04 · CLI: `bun ra/src/cli.ts harness smoke` · Design:
+[docs/HARNESS_MATRIX.md](../docs/HARNESS_MATRIX.md)
+
+## Methodology
+
+- **Gate**: offline, deterministic, zero spend. Per profile (25): schema
+  validation, context-budget floor (≥8192), role-fit sanity, pressure
+  thresholds firing at the profile's own low/critical watermarks, a
+  13-case tool-call repair corpus (clean/fenced/XML/RA-text at strict;
+  trailing commas + prose extraction at lenient; single-quotes +
+  truncated JSON + lowercase verbs at aggressive; garbage/unknown-tool/
+  empty must be rejected at every level), and an edit corpus (own-format
+  apply + reject cases + cross-format corruption guard).
+- **Applicability**: a repair case above a profile's repair rank is an
+  expected miss (strict profiles legitimately reject aggressive-only
+  garbage), so strict profiles run 18 checks, lenient 21, aggressive 24,
+  local-small 23.
+- **Negative control**: a deliberately corrupted profile (budget 10)
+  fails the gate — pinned in `ra/tests/harness-matrix.test.ts`.
+
+## Results
+
+**545/545 checks passed, 0 failed — all 25 profiles PASS** (exit 0).
+Per profile: 18/18 (OpenAI strict ×3), 21/21 (lenient ×12), 24/24
+(aggressive ×9), 23/23 (local-small ×1).
+
+## Honest caveats
+
+1. This proves the **harness machinery** per profile (repair, edits,
+   budgets, thresholds) — it says nothing about any live model's coding
+   quality. Profiles are `smoke-passed`, not `live-eval`; "tuned"
+   requires P4.3 live evals with recorded pass/latency/cost.
+2. Corpora are small (13 tool cases, 8 edit cases) and authored by the
+   same crew that wrote the repair code — P4.10 grows them from real
+   failure logs and external task sets.
+3. No live model was called; no API spend. Paid-API evals are parked
+   for the director's word (P4.3).
+
+## Reproduce
+
+```bash
+bun ra/src/cli.ts harness smoke          # human table, exit 1 on failure
+bun ra/src/cli.ts harness smoke --json   # machine report
+bun ra/src/cli.ts harness resolve ollama-lan/qwen3.8:latest
+```

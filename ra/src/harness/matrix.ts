@@ -1,0 +1,468 @@
+// Harness matrix — RA's per-model harness registry (P4.2).
+//
+// Frontier models have converged on raw coding ability; the harness around a
+// model is what moves benchmark scores (Terminal-Bench scores harness+model
+// pairs). This registry is RA's answer: for every top model, a tuned profile
+// — context budget + pressure thresholds, prompt style, tool-call format +
+// repair strategy, edit format, temperature/reasoning, retry + self-review
+// strictness, role fit, cost/latency tier — resolved automatically per model.
+//
+// Maintainability: tier defaults + family defaults + per-model overrides.
+// A profile counts as "tuned" only with a recorded eval result (P4.3); until
+// then it is labelled provisional. The offline smoke gate (smoke.ts) proves
+// the harness machinery per profile without spending on live model calls.
+
+export type HarnessTier =
+  | "frontier-cloud"
+  | "mid-cloud"
+  | "code-specialized"
+  | "local-large"
+  | "local-small";
+
+export type PromptStyle = "xml-sections" | "markdown" | "compact" | "minimal";
+export type ToolCallFormat = "native" | "xml-invoke" | "json-fence" | "ra-text";
+export type RepairStrategy = "strict" | "lenient" | "aggressive";
+export type EditFormat = "search-replace" | "diff" | "whole-file";
+export type ReasoningLevel = "none" | "low" | "medium" | "high" | "max";
+export type SelfReview = "none" | "on-failure" | "always";
+export type CostTier = "free-local" | "low" | "mid" | "high" | "frontier";
+export type LatencyTier = "fast" | "balanced" | "slow";
+export type EvalStatus = "provisional" | "smoke-passed" | "live-eval";
+
+export interface RoleFit {
+  planner: number; // 0..5
+  builder: number;
+  critic: number;
+  scout: number;
+}
+
+export interface HarnessProfile {
+  /** Canonical profile id, e.g. "claude-opus-5.5". */
+  id: string;
+  /** Display name. */
+  model: string;
+  family: string;
+  tier: HarnessTier;
+  /** Substrings matched against the bare model id (longest match wins). */
+  aliases: string[];
+  /** Nominal context window in tokens (marketing number, for reference). */
+  contextWindow: number;
+  /** Tokens RA plans against (usable window after reserves/caps). */
+  contextBudget: number;
+  /** Fractions of contextBudget: wrap-up mode / checkpoint-and-continue. */
+  pressure: { low: number; critical: number };
+  promptStyle: PromptStyle;
+  toolCall: { format: ToolCallFormat; repair: RepairStrategy; maxRepairAttempts: number };
+  editFormat: EditFormat;
+  temperature: number;
+  reasoning: ReasoningLevel;
+  retry: { maxAttempts: number; selfReview: SelfReview };
+  roles: RoleFit;
+  costTier: CostTier;
+  latencyTier: LatencyTier;
+  evalStatus: EvalStatus;
+  notes: string;
+}
+
+type ProfilePatch = Partial<Omit<HarnessProfile, "id" | "model" | "family" | "tier" | "aliases">>;
+
+const TIER_DEFAULTS: Record<HarnessTier, ProfilePatch> = {
+  "frontier-cloud": {
+    contextWindow: 1_000_000,
+    contextBudget: 400_000,
+    pressure: { low: 0.75, critical: 0.92 },
+    promptStyle: "xml-sections",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+    editFormat: "search-replace",
+    temperature: 0.2,
+    reasoning: "high",
+    retry: { maxAttempts: 3, selfReview: "on-failure" },
+    roles: { planner: 5, builder: 5, critic: 5, scout: 4 },
+    costTier: "frontier",
+    latencyTier: "balanced",
+    evalStatus: "smoke-passed",
+    notes: "",
+  },
+  "mid-cloud": {
+    contextWindow: 256_000,
+    contextBudget: 160_000,
+    pressure: { low: 0.72, critical: 0.9 },
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+    editFormat: "search-replace",
+    temperature: 0.2,
+    reasoning: "medium",
+    retry: { maxAttempts: 3, selfReview: "on-failure" },
+    roles: { planner: 4, builder: 4, critic: 3, scout: 4 },
+    costTier: "mid",
+    latencyTier: "fast",
+    evalStatus: "smoke-passed",
+    notes: "",
+  },
+  "code-specialized": {
+    contextWindow: 256_000,
+    contextBudget: 160_000,
+    pressure: { low: 0.7, critical: 0.9 },
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+    editFormat: "diff",
+    temperature: 0.1,
+    reasoning: "medium",
+    retry: { maxAttempts: 3, selfReview: "always" },
+    roles: { planner: 3, builder: 5, critic: 3, scout: 3 },
+    costTier: "low",
+    latencyTier: "fast",
+    evalStatus: "smoke-passed",
+    notes: "",
+  },
+  "local-large": {
+    contextWindow: 256_000,
+    contextBudget: 96_000,
+    pressure: { low: 0.65, critical: 0.88 },
+    promptStyle: "compact",
+    toolCall: { format: "json-fence", repair: "aggressive", maxRepairAttempts: 3 },
+    editFormat: "search-replace",
+    temperature: 0.15,
+    reasoning: "medium",
+    retry: { maxAttempts: 4, selfReview: "always" },
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    costTier: "free-local",
+    latencyTier: "balanced",
+    evalStatus: "smoke-passed",
+    notes: "Budget assumes a 32k–128k num_ctx server cap; usable window is clamped again at runtime by context-limits.",
+  },
+  "local-small": {
+    contextWindow: 128_000,
+    contextBudget: 24_000,
+    pressure: { low: 0.6, critical: 0.85 },
+    promptStyle: "minimal",
+    toolCall: { format: "ra-text", repair: "aggressive", maxRepairAttempts: 3 },
+    editFormat: "whole-file",
+    temperature: 0.1,
+    reasoning: "low",
+    retry: { maxAttempts: 4, selfReview: "always" },
+    roles: { planner: 2, builder: 3, critic: 1, scout: 2 },
+    costTier: "free-local",
+    latencyTier: "fast",
+    evalStatus: "smoke-passed",
+    notes: "Whole-file edits: small models mangle diffs; one file per step, verify after every write.",
+  },
+};
+
+const FAMILY_DEFAULTS: Record<string, ProfilePatch> = {
+  anthropic: {
+    promptStyle: "xml-sections",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  openai: {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "strict", maxRepairAttempts: 2 },
+  },
+  google: {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  deepseek: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  "zhipu-glm": {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  "moonshot-kimi": {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  minimax: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  qwen: {
+    promptStyle: "compact",
+    toolCall: { format: "json-fence", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  meta: {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  mistral: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  generic: {},
+};
+
+function profile(
+  id: string,
+  model: string,
+  family: string,
+  tier: HarnessTier,
+  aliases: string[],
+  patch: ProfilePatch = {},
+): HarnessProfile {
+  const merged: ProfilePatch = {
+    ...TIER_DEFAULTS[tier],
+    ...FAMILY_DEFAULTS[family],
+    ...patch,
+  };
+  return {
+    id,
+    model,
+    family,
+    tier,
+    aliases,
+    contextWindow: merged.contextWindow!,
+    contextBudget: merged.contextBudget!,
+    pressure: merged.pressure!,
+    promptStyle: merged.promptStyle!,
+    toolCall: merged.toolCall!,
+    editFormat: merged.editFormat!,
+    temperature: merged.temperature!,
+    reasoning: merged.reasoning!,
+    retry: merged.retry!,
+    roles: merged.roles!,
+    costTier: merged.costTier!,
+    latencyTier: merged.latencyTier!,
+    evalStatus: merged.evalStatus!,
+    notes: merged.notes ?? "",
+  };
+}
+
+/** Top-25 by real usage + benchmark presence (docs/META_LOG.md 2026-12-04). */
+export const HARNESS_PROFILES: HarnessProfile[] = [
+  profile("claude-opus-5.5", "Claude Opus 5.5", "anthropic", "frontier-cloud", ["claude-opus-5.5", "opus-5.5"], {
+    reasoning: "max",
+    notes: "TB 4.1 #2 (65.8%, Claude Code). Leads Implementation spend on OpenRouter. Default planner/critic.",
+  }),
+  profile("claude-opus-5", "Claude Opus 5", "anthropic", "frontier-cloud", ["claude-opus-5", "opus-5"], {
+    reasoning: "max",
+    notes: "SWE-Bench Pro V2 #1 (99.4% scale score, Claude Code xhigh).",
+  }),
+  profile("claude-opus-4.8", "Claude Opus 4.8", "anthropic", "frontier-cloud", ["claude-opus-4.8", "opus-4.8", "claude-opus-4.7", "opus-4.7", "claude-opus-4.5", "opus-4.5"], {
+    contextWindow: 200_000,
+    contextBudget: 160_000,
+    notes: "Opus 4.5 holds official SWE-bench Verified 79.2%; 4.7 leads Epoch constant-scaffold 83.5%; 4.8 maker-reported 88.6%.",
+  }),
+  profile("claude-fable-5.2", "Claude Fable 5.2", "anthropic", "frontier-cloud", ["claude-fable-5", "fable-5"], {
+    reasoning: "max",
+    costTier: "frontier",
+    notes: "TB 4.1 #3 (65.8%). Premium tier — reserve for critic/synthesis roles.",
+  }),
+  profile("claude-sonnet-5.5", "Claude Sonnet 5.5", "anthropic", "mid-cloud", ["claude-sonnet-5.5", "sonnet-5.5", "claude-sonnet-5", "sonnet-5", "claude-sonnet-4", "sonnet-4"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 5, critic: 4, scout: 4 },
+    notes: "Workhorse builder: near-frontier coding at mid cost. RA's Wave-5 external bench ran Sonnet 5.5 at 20/20 + 9/9.",
+  }),
+  profile("claude-haiku-5.5", "Claude Haiku 5.5", "anthropic", "mid-cloud", ["claude-haiku", "haiku"], {
+    costTier: "low",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 5 },
+    notes: "Scout/summarizer lane: fast, cheap, high-volume reads.",
+  }),
+  profile("gpt-6.2-astra", "GPT-6.2 Astra", "openai", "frontier-cloud", ["gpt-6.2", "gpt-6", "gpt-5.6"], {
+    reasoning: "max",
+    notes: "TB 4.1 #6 (62.1%, Codex). Strong terminal-task builder.",
+  }),
+  profile("gpt-5.5", "GPT-5.5", "openai", "frontier-cloud", ["gpt-5.5", "gpt-5.4"], {
+    reasoning: "high",
+    notes: "Epoch Verified #2 (80.6% xhigh); SWE-Bench Pro #2 (59.1%). Codex TB 2.0 top named CLI agent (82.2%).",
+  }),
+  profile("gpt-5.6-sol", "GPT-5.6 Sol", "openai", "mid-cloud", ["gpt-5.6-sol", "gpt-5"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "Value OpenAI lane; strict tool-call repair (native calls are reliable).",
+  }),
+  profile("gemini-4-carbon", "Gemini 4 Carbon", "google", "frontier-cloud", ["gemini-4-carbon", "gemini-4"], {
+    reasoning: "high",
+    notes: "TB 4.1 #4 (64.5%, Antigravity CLI). 1M-class window: scout over whole repos.",
+  }),
+  profile("gemini-4-neon", "Gemini 4 Neon", "google", "mid-cloud", ["gemini-4-neon", "gemini-3.5", "gemini-3-flash"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
+    notes: "Price weapon ($3/$15 vs Opus 5.5 $4/$20). Gemini 3.5 Flash: Epoch Verified #3 (79.3%).",
+  }),
+  profile("gemini-3-pro", "Gemini 3 Pro", "google", "frontier-cloud", ["gemini-3-pro", "gemini-3.1-pro"], {
+    contextWindow: 1_000_000,
+    contextBudget: 400_000,
+    notes: "Official Verified #2 (77.4%). Long-context planner/scout.",
+  }),
+  profile("muse-spark-1.1", "Muse Spark 1.1", "meta", "frontier-cloud", ["muse-spark"], {
+    reasoning: "high",
+    notes: "SWE-Bench Pro #1 (61.5%, mini-SWE-agent). Multi-file long-horizon strength.",
+  }),
+  profile("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek", "mid-cloud", ["deepseek-v4.1-flash", "deepseek-v4", "deepseek"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "Usage king: 43.0% of OpenRouter tokens (week of 23 Nov 2026). Volume builder; aggressive repair pays off.",
+  }),
+  profile("deepseek-v4-pro", "DeepSeek V4 Pro", "deepseek", "mid-cloud", ["deepseek-v4-pro"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "Vals Verified 96.4% (maker-board). Critic-capable DeepSeek lane.",
+  }),
+  profile("glm-5.3-flash", "GLM 5.3 Flash", "zhipu-glm", "mid-cloud", ["glm-5.3", "glm-5", "glm-4"], {
+    costTier: "low",
+    notes: "GLM 5.2: Epoch Verified 78.7% (max). RA's current cloud BIG default family (glm-5.2 in ra.json).",
+  }),
+  profile("kimi-k3.1-pro", "Kimi K3.1 Pro", "moonshot-kimi", "mid-cloud", ["kimi-k3", "kimi-k2", "kimi"], {
+    contextWindow: 256_000,
+    roles: { planner: 4, builder: 4, critic: 3, scout: 4 },
+    notes: "TB 4.1 #11 (59.7%, Claude Code harness). Kimi K3: Pro V2 97.7%.",
+  }),
+  profile("minimax-m2.5", "MiniMax M2.5 / M3", "minimax", "code-specialized", ["minimax-m3", "minimax-m2", "minimax"], {
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "M2.5 (high): official Verified 75.8% — open-weight leader class. M3.1 Flash: Pro V2 96.6%.",
+  }),
+  profile("qwen3-coder-480b", "Qwen3 Coder 480B (hosted)", "qwen", "code-specialized", ["qwen3-coder-480b", "qwen3-coder:480b"], {
+    contextWindow: 256_000,
+    notes: "SWE-Bench Pro 38.7%. Hosted code specialist; diff edits + always self-review.",
+  }),
+  profile("hy4-flash", "Hy4 flash", "generic", "mid-cloud", ["hy4"], {
+    costTier: "low",
+    notes: "#2 by OpenRouter token share (6.2%). Thin public benchmark record — profile is conservative until P4.3 evals land.",
+  }),
+  profile("qwen3-coder-30b", "Qwen3 Coder 30B (local)", "qwen", "local-large", ["qwen3-coder:30b", "qwen3-coder-30b", "qwen3-coder"], {
+    editFormat: "search-replace",
+    roles: { planner: 3, builder: 5, critic: 2, scout: 3 },
+    notes: "Best local coder per GB (30B MoE, 3.3B active, 256K nominal). RA LAN small-lane default class.",
+  }),
+  profile("qwen3.8-27b", "Qwen3.8 27B (local)", "qwen", "local-large", ["qwen3.8", "qwen3.6", "qwen3.5"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "24GB-class local pick (262K, vision). RA's configured small model family (qwen3.8:latest).",
+  }),
+  profile("devstral-24b", "Devstral 24B (local)", "mistral", "local-large", ["devstral"], {
+    editFormat: "search-replace",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "Only local coder with a hard agentic number: 46.8% SWE-Bench Verified at 14GB.",
+  }),
+  profile("gpt-oss-20b", "gpt-oss 20B (local)", "openai", "local-large", ["gpt-oss"], {
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+    promptStyle: "compact",
+    notes: "16GB-RAM local lane (MXFP4, 128K). Harmony-format quirks → aggressive repair.",
+  }),
+  profile("qwen2.5-coder-7b", "Qwen2.5 Coder 7B (local small)", "qwen", "local-small", ["qwen2.5-coder", "qwen2.5", "llama3.1:8b", "llama3.2", "deepseek-r1:14b", "deepseek-r1:8b", "gemma4:e4b", "gemma4:e2b"], {
+    notes: "Most-pulled coding family on Ollama (24.3M). Small-lane representative: whole-file edits, minimal prompts, verify everything.",
+  }),
+];
+
+/** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */
+export function bareModelId(modelId: string): string {
+  const slash = modelId.lastIndexOf("/");
+  return (slash >= 0 ? modelId.slice(slash + 1) : modelId).toLowerCase();
+}
+
+const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
+  { family: "anthropic", needles: ["claude", "opus", "sonnet", "haiku", "fable"] },
+  { family: "openai", needles: ["gpt", "o3", "o4", "codex"] },
+  { family: "google", needles: ["gemini", "gemma"] },
+  { family: "deepseek", needles: ["deepseek"] },
+  { family: "zhipu-glm", needles: ["glm"] },
+  { family: "moonshot-kimi", needles: ["kimi"] },
+  { family: "minimax", needles: ["minimax"] },
+  { family: "qwen", needles: ["qwen"] },
+  { family: "meta", needles: ["llama", "muse"] },
+  { family: "mistral", needles: ["mistral", "devstral", "codestral"] },
+];
+
+function inferTier(bare: string): HarnessTier {
+  const local = /ollama|lmstudio|llamacpp|:|gguf|q4|q8/.test(bare) || /\b\d+b\b/.test(bare);
+  if (local) {
+    const size = bare.match(/(\d+(?:\.\d+)?)b\b/);
+    const params = size ? Number(size[1]) : 0;
+    return params > 0 && params <= 14 ? "local-small" : "local-large";
+  }
+  if (/coder|code|devstral|codestral/.test(bare)) return "code-specialized";
+  if (/opus|fable|astra|pro|max|ultra/.test(bare)) return "frontier-cloud";
+  return "mid-cloud";
+}
+
+/**
+ * Resolve the harness profile for a model id (provider-prefixed or bare).
+ * Order: exact id → longest alias substring → family+tier inference → generic.
+ */
+export function resolveHarness(modelId: string): HarnessProfile {
+  const bare = bareModelId(modelId);
+  const exact = HARNESS_PROFILES.find((p) => p.id === bare);
+  if (exact) return exact;
+
+  let best: HarnessProfile | null = null;
+  let bestLen = 0;
+  for (const p of HARNESS_PROFILES) {
+    for (const alias of p.aliases) {
+      if (bare.includes(alias) && alias.length > bestLen) {
+        best = p;
+        bestLen = alias.length;
+      }
+    }
+  }
+  if (best) return best;
+
+  const family = FAMILY_HINTS.find((f) => f.needles.some((n) => bare.includes(n)))?.family ?? "generic";
+  const tier = inferTier(bare);
+  return profile(bare || "unknown", modelId, family, tier, [bare], {
+    evalStatus: "provisional",
+    notes: "Inferred profile (family + tier defaults). Add a tuned profile + eval before relying on it.",
+  });
+}
+
+export function listHarnessProfiles(): HarnessProfile[] {
+  return [...HARNESS_PROFILES];
+}
+
+/** Schema/budget sanity. Returns error strings (empty = valid). */
+export function validateProfile(p: HarnessProfile): string[] {
+  const errors: string[] = [];
+  if (!p.id) errors.push("id is empty");
+  if (p.contextBudget <= 0) errors.push("contextBudget must be positive");
+  if (p.contextBudget > p.contextWindow) errors.push("contextBudget exceeds contextWindow");
+  if (!(p.pressure.low > 0 && p.pressure.low < p.pressure.critical && p.pressure.critical <= 1)) {
+    errors.push("pressure must satisfy 0 < low < critical <= 1");
+  }
+  if (p.temperature < 0 || p.temperature > 2) errors.push("temperature out of range 0..2");
+  for (const role of ["planner", "builder", "critic", "scout"] as const) {
+    if (p.roles[role] < 0 || p.roles[role] > 5) errors.push(`roles.${role} out of range 0..5`);
+  }
+  if (p.toolCall.maxRepairAttempts < 0 || p.toolCall.maxRepairAttempts > 5) {
+    errors.push("maxRepairAttempts out of range 0..5");
+  }
+  if (p.retry.maxAttempts < 1) errors.push("retry.maxAttempts must be >= 1");
+  return errors;
+}
+
+export type PressureState = "ok" | "low" | "critical";
+
+/** Context-pressure state for `usedTokens` under this profile's budget. */
+export function pressureState(p: HarnessProfile, usedTokens: number): PressureState {
+  const frac = p.contextBudget > 0 ? usedTokens / p.contextBudget : 1;
+  if (frac >= p.pressure.critical) return "critical";
+  if (frac >= p.pressure.low) return "low";
+  return "ok";
+}
+
+/** Best role for a profile (highest fit; ties → builder > planner > critic > scout). */
+export function bestRole(p: HarnessProfile): keyof RoleFit {
+  const order: Array<keyof RoleFit> = ["builder", "planner", "critic", "scout"];
+  return order.reduce((best, role) => (p.roles[role] > p.roles[best] ? role : best), "builder" as keyof RoleFit);
+}
+
+export function formatProfile(p: HarnessProfile): string {
+  return [
+    `${p.model} (${p.id})`,
+    `  family ${p.family} · tier ${p.tier} · eval ${p.evalStatus}`,
+    `  context window ${p.contextWindow.toLocaleString()} · budget ${p.contextBudget.toLocaleString()} · pressure low ${p.pressure.low} / critical ${p.pressure.critical}`,
+    `  prompt ${p.promptStyle} · tools ${p.toolCall.format} (repair ${p.toolCall.repair} ×${p.toolCall.maxRepairAttempts}) · edits ${p.editFormat}`,
+    `  temperature ${p.temperature} · reasoning ${p.reasoning} · retry ×${p.retry.maxAttempts} · self-review ${p.retry.selfReview}`,
+    `  roles planner ${p.roles.planner} builder ${p.roles.builder} critic ${p.roles.critic} scout ${p.roles.scout} (best: ${bestRole(p)})`,
+    `  cost ${p.costTier} · latency ${p.latencyTier}`,
+    ...(p.notes ? [`  notes: ${p.notes}`] : []),
+  ].join("\n");
+}
+
+export function formatProfileList(profiles: HarnessProfile[]): string {
+  const lines = [`RA harness matrix — ${profiles.length} profiles (top-25 v1; P4.3 expands to 100)`];
+  for (const p of profiles) {
+    lines.push(
+      `  ${p.id.padEnd(22)} ${p.tier.padEnd(17)} budget ${String(p.contextBudget).padStart(7)}  edits ${p.editFormat.padEnd(14)} repair ${p.toolCall.repair.padEnd(10)} eval ${p.evalStatus}`,
+    );
+  }
+  return lines.join("\n");
+}

@@ -125,6 +125,7 @@ Usage:
   ra daemon [--port N]       Start the background session daemon
   ra ide                     Serve the IDE JSON-RPC bridge over stdio
   ra eval [--model id]        Run the eval harness (all configured models, or one)
+  ra harness list|show <model>|resolve <model>|smoke [--json]  Per-model harness profiles (P4 matrix)
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
@@ -475,6 +476,40 @@ if (args[0] === "eval") {
   const mIdx = args.indexOf("--model");
   console.log(await runEvalCli(mIdx >= 0 ? args[mIdx + 1] : undefined));
   process.exit(0);
+}
+
+if (args[0] === "harness") {
+  const { listHarnessProfiles, resolveHarness, formatProfile, formatProfileList } = await import("./harness/matrix.ts");
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
+  const target = args[2] && !args[2].startsWith("--") ? args[2] : undefined;
+  if (sub === "list") {
+    const profiles = listHarnessProfiles();
+    console.log(asJson ? JSON.stringify({ profiles }, null, 2) : formatProfileList(profiles));
+    process.exit(0);
+  }
+  if (sub === "show" || sub === "resolve") {
+    if (!target) {
+      console.error(`ra harness ${sub}: usage: ra harness ${sub} <model> [--json]`);
+      process.exit(1);
+    }
+    const profile = resolveHarness(target);
+    if (asJson) {
+      console.log(JSON.stringify(sub === "resolve" ? { model: target, profile } : profile, null, 2));
+    } else {
+      if (sub === "resolve") console.log(`${target} → ${profile.id} (${profile.tier})`);
+      console.log(formatProfile(profile));
+    }
+    process.exit(0);
+  }
+  if (sub === "smoke") {
+    const { runHarnessSmoke, formatSmokeReport } = await import("./harness/smoke.ts");
+    const report = runHarnessSmoke();
+    console.log(asJson ? JSON.stringify(report, null, 2) : formatSmokeReport(report));
+    process.exit(report.ok ? 0 : 1);
+  }
+  console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|smoke [--json]`);
+  process.exit(1);
 }
 
 if (args[0] === "ide") {

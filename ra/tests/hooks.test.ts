@@ -656,3 +656,56 @@ describe("MoA hook integration (P4.8)", () => {
     expect(result.status).toBe("partial");
   });
 });
+
+describe("ra hooks CLI (P4.8)", () => {
+  function cliFixture(hooksJson: string) {
+    const dir = tmpProject();
+    const script = join(dir, "guard.ts");
+    writeFileSync(script, `const input = JSON.parse(await new Response(Bun.stdin.stream()).text()); if (input.tool?.name === "bash") { console.error("bash blocked by cli hook"); process.exit(2); }`);
+    const cfgPath = join(dir, "ra.json");
+    writeFileSync(cfgPath, hooksJson.replaceAll("__SCRIPT__", script));
+    const run = (argv: string[]) => {
+      const proc = Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli.ts"), ...argv], {
+        cwd: dir,
+        env: { ...process.env, RA_CONFIG: cfgPath },
+      });
+      return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
+    };
+    return { dir, run };
+  }
+
+  test("list/validate/test honor the exit-code contract", () => {
+    const { run } = cliFixture(
+      JSON.stringify({ model: "m", small_model: "s", hooks: [{ name: "cli-guard", event: "PreToolUse", matcher: "bash", command: ["bun", "__SCRIPT__"] }] }),
+    );
+    const list = run(["hooks", "list"]);
+    expect(list.code).toBe(0);
+    expect(list.out).toContain("cli-guard");
+    expect(run(["hooks", "validate"]).code).toBe(0);
+    const blocked = run(["hooks", "test", "PreToolUse", "--tool", "bash"]);
+    expect(blocked.code).toBe(5);
+    expect(blocked.out).toContain("BLOCKED by cli-guard");
+    const allowed = run(["hooks", "test", "PreToolUse", "--tool", "read"]);
+    expect(allowed.code).toBe(0);
+    expect(run(["hooks", "test", "Bogus"]).code).toBe(2);
+    const asJson = run(["hooks", "list", "--json"]);
+    expect(JSON.parse(asJson.out).hooks[0].name).toBe("cli-guard");
+  });
+
+  test("invalid hook config exits 3 with named errors", () => {
+    const { run } = cliFixture(
+      JSON.stringify({ model: "m", small_model: "s", hooks: [{ name: "bad", event: "PostToolUse", blocking: true, command: ["bun", "__SCRIPT__"] }] }),
+    );
+    const v = run(["hooks", "validate"]);
+    expect(v.code).toBe(3);
+    expect(v.out).toContain("hooks[0].blocking");
+  });
+
+  test("help registry + completions carry the hooks command", async () => {
+    const { commandHelp } = await import("../src/cli-help.ts");
+    const { generateCompletions } = await import("../src/completions.ts");
+    expect(commandHelp("hooks")?.usage).toContain("ra hooks list|validate|test");
+    expect(generateCompletions("bash")).toContain("hooks");
+    expect(generateCompletions("zsh")).toContain("hooks:");
+  });
+});

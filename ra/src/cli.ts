@@ -168,6 +168,7 @@ Usage:
   ra harness list|show <model>|resolve <model>|smoke [--json]  Per-model harness profiles (P4 matrix)
   ra legion pilot|tools [--json]  Legion runtime (P4.11): self-hosting pilot + tool registry
   ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
+  ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
   ra config show|path|validate [--json]  Inspect resolved config: per-key sources, secrets masked, named validation errors
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
@@ -817,6 +818,110 @@ if (args[0] === "pack") {
     }
   }
   console.error(`ra pack: unknown subcommand '${sub}'. Usage: ra pack list|show <name>|validate [<name>]|proof [<name>] [--json] [--port N]`);
+  process.exit(EXIT.USAGE);
+}
+
+if (args[0] === "hooks") {
+  // Lifecycle hooks (P4.8): inspect, validate, and dry-fire ra.json +
+  // pack hooks. Exit codes: 0 ok/allowed · 2 usage · 3 invalid config ·
+  // 5 a blocking hook denied the test firing (docs/EXIT_CODES.md).
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
+  const packIdx = args.indexOf("--pack");
+  const packName = packIdx >= 0 ? args[packIdx + 1] : undefined;
+  const cwdIdx = args.indexOf("--cwd");
+  const hookCwd = cwdIdx >= 0 ? args[cwdIdx + 1]! : process.cwd();
+  const { validateHooksConfig } = await import("./hooks/config.ts");
+  const { HOOK_EVENTS } = await import("./hooks/types.ts");
+  let configHooksRaw: unknown;
+  let configPath = "";
+  try {
+    const cfg = loadRaConfig(ANUBIS_HOME);
+    configHooksRaw = (cfg as { hooks?: unknown }).hooks;
+    configPath = ANUBIS_HOME;
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(classifyError(e));
+  }
+  const fromConfig = validateHooksConfig(configHooksRaw);
+  let packHooks: ReturnType<typeof validateHooksConfig>["hooks"] = [];
+  let packErrors: string[] = [];
+  if (packName) {
+    try {
+      const { findPack } = await import("./packs/pack.ts");
+      packHooks = findPack(packName).hooks ?? [];
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(classifyError(e));
+    }
+  }
+  const allHooks = [...fromConfig.hooks, ...packHooks];
+  const allErrors = [...fromConfig.errors, ...packErrors];
+  void configPath;
+
+  if (sub === "list") {
+    const rows = allHooks.map((h) => ({
+      name: h.name,
+      event: h.event,
+      matcher: h.matcher ?? "*",
+      blocking: h.blocking,
+      timeoutMs: h.timeoutMs,
+      command: h.command.join(" "),
+      source: h.source,
+    }));
+    console.log(
+      asJson
+        ? JSON.stringify({ hooks: rows, errors: allErrors }, null, 2)
+        : rows.length
+          ? rows.map((r) => `${r.name}  ${r.event}  [${r.matcher}]  ${r.blocking ? "blocking" : "observer"}  ${r.timeoutMs}ms  ${r.command}  (${r.source})`).join("\n")
+          : "no hooks declared (add a `hooks` array to ra.json — see docs/HOOKS.md)",
+    );
+    if (allErrors.length && !asJson) console.error(`invalid: ${allErrors.join("; ")}`);
+    process.exit(allErrors.length ? EXIT.CONFIG : EXIT.OK);
+  }
+  if (sub === "validate") {
+    const ok = allErrors.length === 0;
+    console.log(
+      asJson
+        ? JSON.stringify({ ok, hooks: allHooks.map((h) => h.name), errors: allErrors }, null, 2)
+        : ok
+          ? `hooks validate: ${allHooks.length} hook(s) valid${packName ? ` (incl. pack ${packName})` : ""}`
+          : `hooks validate FAILED:\n${allErrors.join("\n")}`,
+    );
+    process.exit(ok ? EXIT.OK : EXIT.CONFIG);
+  }
+  if (sub === "test") {
+    const event = args[2];
+    if (!event || !(HOOK_EVENTS as readonly string[]).includes(event)) {
+      console.error(`Usage: ra hooks test <event> [--tool NAME] [--pack NAME] [--json]\nEvents: ${HOOK_EVENTS.join(", ")}`);
+      process.exit(EXIT.USAGE);
+    }
+    if (allErrors.length) {
+      console.error(`hooks config invalid: ${allErrors.join("; ")}`);
+      process.exit(EXIT.CONFIG);
+    }
+    const toolIdx = args.indexOf("--tool");
+    const toolName = toolIdx >= 0 ? args[toolIdx + 1]! : "bash";
+    const { HookRuntime, newHookSessionId } = await import("./hooks/runtime.ts");
+    const rt = new HookRuntime(allHooks, { sessionId: newHookSessionId(), projectRoot: hookCwd });
+    const outcome = await rt.fire(event as (typeof HOOK_EVENTS)[number], {
+      tool: { name: toolName, inputSummary: `ra hooks test ${event}`, input: `${toolName.toUpperCase()} ra-hooks-test` },
+      edit: event === "PreEdit" ? { path: "ra-hooks-test.txt", verb: toolName } : undefined,
+      prompt: event === "UserPromptSubmit" ? { summary: "ra hooks test prompt" } : undefined,
+      agent: { role: "hooks-test" },
+      subagent: event.startsWith("Subagent") ? { role: "scout", kind: "llm", taskId: "hooks-test" } : undefined,
+    });
+    console.log(
+      asJson
+        ? JSON.stringify({ event, tool: toolName, blocked: outcome.blocked, blockedBy: outcome.blockedBy, reason: outcome.reason, annotations: outcome.annotations, firings: outcome.firings }, null, 2)
+        : outcome.firings.length
+          ? outcome.firings.map((f) => `${f.hook} (${f.source}): ${f.action}${f.reason ? ` — ${f.reason}` : ""}${f.annotation ? ` — ${f.annotation}` : ""} [${f.ms}ms]`).join("\n") +
+            `\ndecision: ${outcome.blocked ? `BLOCKED by ${outcome.blockedBy}` : "allowed"}`
+          : `no hooks match ${event}${toolName ? ` for tool '${toolName}'` : ""} — allowed`,
+    );
+    process.exit(outcome.blocked ? EXIT.BUDGET : EXIT.OK);
+  }
+  console.error(`ra hooks: unknown subcommand '${sub}'. Usage: ra hooks list|validate|test <event> [--tool NAME] [--pack NAME] [--json]`);
   process.exit(EXIT.USAGE);
 }
 

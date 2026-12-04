@@ -64,6 +64,14 @@ read transcripts.
 - Token auth + loopback-default bind option; SSE push instead of 2s
   polling if the tree gets busy.
 
+## Screenshot (slice 1, 2026-12-04)
+
+![RA web UI slice 1](assets/ra-web-ui-slice1-2026-12-04.png)
+
+Captured from the live daemon on this machine (44 persisted test
+sessions listed — honest clutter from the test suites; the live tree
+shows the Wave 0 crew nodes posted via `POST /api/tree/event`).
+
 ## Run it
 
 ```bash

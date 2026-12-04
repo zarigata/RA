@@ -109,5 +109,14 @@ tree expanded — 9 zero-token tool workers (pack tools `count-py-tests`,
 The proof runs read-only against the fleet tree; see
 `benchmarks/fleet-pack-proof-2026-12-04.md`.
 
+![Workflow run on the Board](assets/ra-board-workflow-p49-2026-12-04.png)
+
+P4.9 saved workflows (2026-12-04): a `pack-inventory` workflow run
+in the live tree — workflow root → step nodes (tool workers,
+parallel scouts) → subagent nodes with their resolved models.
+Finished workflow runs also merge into the past-tasks Board from
+`~/.ra/workflows/runs/` records, so they survive daemon restarts.
+See `docs/WORKFLOWS.md`.
+
 Slice 1 (Wave 0) capture kept for the record:
 [ra-web-ui-slice1-2026-12-04.png](assets/ra-web-ui-slice1-2026-12-04.png).

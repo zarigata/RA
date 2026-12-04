@@ -442,6 +442,50 @@ with ALLOW/BLOCK/ANNOTATE badges). What blocks where is pinned by
 tests/hooks.test.ts; live-model reaction to hook blocks remains
 unproven until the live wave on a reachable endpoint.
 
+## Saved workflows (P4.9) — 2026-12-04
+
+Three shipped workflows exercised end-to-end in recorded-lane mode
+(tokens = chars/4 over real prompts; latency model 120 ms base +
+output/20; tool workers, gates, and file work fully real). Full
+records: `benchmarks/workflow-runs-2026-12-04.json`; per-run records
+in `~/.ra/workflows/runs/`. Board proof:
+`docs/assets/ra-board-workflow-p49-2026-12-04.png` (workflow →
+steps → subagents, live tree).
+
+| Workflow | Tokens | Wall (recorded) | Hand-run equivalent |
+|---|---|---|---|
+| `pack-inventory --pack mmorpg` | **1,382** | 1,051 ms | `ra pack proof mmorpg` Legion: 1,560 tok → **workflow −11%** |
+| `matrix-refresh` (3 candidates, worktree copy) | 1,426 | 808 ms | Legion pilot slice 2: 4,475 tok / 25 profiles |
+| `review-change` (HEAD~1..HEAD) | 4,410 | 1,401 ms | no recorded ad-hoc equivalent |
+
+- **pack-inventory** reproduced the proof's inventory exactly (46
+  Python suites / 1,314 check() calls / 3 Go test files / 29 go
+  tests / 31 GDScript) at 11% fewer tokens: scout prompts carry
+  only their labelled evidence sections, where the hand-run proof's
+  compressed returns carried broader dep summaries. Same 5 LLM
+  calls, same read-class tool set.
+- **matrix-refresh** inserted 3/3 candidates into a worktree copy
+  (100 → 103 profiles; smoke + matrix-test gates PASS; shipped
+  matrix untouched). Draft cost 399 tok/profile vs the pilot's
+  179/profile run-average: the workflow fans out one builder per
+  candidate (full candidate JSON per prompt), the pilot chunked 5
+  candidates per builder prompt. Finer fan-out buys per-candidate
+  scope claims and parallelism at prompt-overhead cost; `chunk: 5`
+  in the forEach matches pilot economics. Honest trade-off, not a
+  regression in the machinery.
+- **review-change**: MoA step 4,192 of 4,410 tokens (2 proposers +
+  2 critics + synthesis, estimated chars/4 by the MoA layer);
+  scoped-test gate PASS → branch routed to verdict, failure-note
+  skipped. No hand-run MoA baseline exists yet — absolute numbers
+  only.
+
+Proven: validation (named errors), wave scheduling on the Legion
+lead, budget pre-check + denial (exit 5), gate stop/route, branch
+exclusivity, scope-claim serialisation, MoA-as-step, run-record
+persistence + Board merge. Not proven: live-lane quality or
+wall-clock (recorded lanes throughout; the live wave on the
+feverdream endpoint re-runs these three).
+
 ## Live results (to fill as runs land)
 
 | Profile | Tasks | Pass | Median latency | Cost | A/B delta vs generic | Date |

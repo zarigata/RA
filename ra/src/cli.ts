@@ -143,6 +143,7 @@ Usage:
   ra eval [--model id]        Run the eval harness (all configured models, or one)
   ra harness list|show <model>|resolve <model>|smoke [--json]  Per-model harness profiles (P4 matrix)
   ra legion pilot|tools [--json]  Legion runtime (P4.11): self-hosting pilot + tool registry
+  ra pack list|show|validate [--json]  Project runtime packs (P4.7): fleet tool/suite declarations
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
@@ -660,6 +661,69 @@ if (args[0] === "legion") {
     process.exit(legion.inserted.length ? 0 : 1);
   }
   console.error(`ra legion: unknown subcommand '${sub}'. Usage: ra legion pilot|tools [--json]`);
+  process.exit(1);
+}
+
+if (args[0] === "pack") {
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
+  const { loadPacks, findPack, packRoot, packToLegionConfig } = await import("./packs/pack.ts");
+  if (sub === "list") {
+    const { packs, failures } = loadPacks();
+    const rows = packs.map((p) => ({
+      name: p.name,
+      root: packRoot(p),
+      languages: p.languages,
+      tools: p.tools.length,
+      readTools: p.tools.filter((t) => t.class === "read").length,
+      scopedSuites: p.suites.scoped.length,
+      battery: p.suites.battery.name,
+    }));
+    console.log(
+      asJson
+        ? JSON.stringify({ packs: rows, failures }, null, 2)
+        : rows.map((r) => `${r.name}  ${r.root}  [${r.languages.join(", ")}]  tools ${r.tools} (${r.readTools} read) · scoped suites ${r.scopedSuites} · battery ${r.battery}`).join("\n") +
+            (failures.length ? `\ninvalid: ${failures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}` : ""),
+    );
+    process.exit(failures.length ? 1 : 0);
+  }
+  if (sub === "show") {
+    const name = args[2];
+    if (!name) {
+      console.error("Usage: ra pack show <name> [--json]");
+      process.exit(1);
+    }
+    try {
+      const pack = findPack(name);
+      const bridge = packToLegionConfig(pack, { readOnly: true });
+      const out = { ...pack, resolvedRoot: packRoot(pack), readOnlyLegionTools: Object.keys(bridge.tools ?? {}) };
+      console.log(
+        asJson
+          ? JSON.stringify(out, null, 2)
+          : `${pack.name} v${pack.version} — ${pack.description}\nroot: ${out.resolvedRoot}\ntools: ${pack.tools.map((t) => `${t.name}(${t.class})`).join(", ")}\nscoped suites: ${pack.suites.scoped.map((s) => s.name).join(", ")}\nbattery: ${pack.suites.battery.name}\nread-only legion tools: ${out.readOnlyLegionTools.join(", ") || "none"}`,
+      );
+      process.exit(0);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(1);
+    }
+  }
+  if (sub === "validate") {
+    const name = args[2] && !args[2].startsWith("--") ? args[2] : undefined;
+    const { packs, failures } = loadPacks();
+    const selected = name ? packs.filter((p) => p.name === name) : packs;
+    const relevantFailures = name ? failures.filter((f) => f.file === `${name}.json`) : failures;
+    const ok = relevantFailures.length === 0 && (!name || selected.length === 1);
+    console.log(
+      asJson
+        ? JSON.stringify({ ok, valid: selected.map((p) => p.name), failures: relevantFailures }, null, 2)
+        : ok
+          ? `pack validate: ${selected.map((p) => p.name).join(", ")} valid`
+          : `pack validate FAILED:\n${relevantFailures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}${name && !selected.length ? `\nno valid pack named '${name}'` : ""}`,
+    );
+    process.exit(ok ? 0 : 1);
+  }
+  console.error(`ra pack: unknown subcommand '${sub}'. Usage: ra pack list|show <name>|validate [<name>] [--json]`);
   process.exit(1);
 }
 

@@ -31,6 +31,7 @@ ra/tests/legion.test.ts
 ra/tests/mcp.test.ts
 ra/tests/moa-args.test.ts
 ra/tests/moa-layers.test.ts
+ra/tests/packs.test.ts
 ra/tests/parity-conformance.test.ts
 ra/tests/parity-waveb.test.ts
 ra/tests/parity-wavee.test.ts

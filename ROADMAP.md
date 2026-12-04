@@ -12,7 +12,7 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [x] P4.6 Web UI v2 — the Board: `ra web`, loopback + token auth, SSE live push, Band/Board/Tree/MoA/swarm/diff/providers/harness views (Wave 1, landed 2026-12-04)
 - [x] P4.11 Legion runtime: lead + ≤128 subagents, zero-token tool workers, token laws, scope claims; self-hosting pilot proof landed slice 2 (Wave 1, 2026-12-04; live-lane pilot parked on endpoint)
 - [x] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced) — 2026-12-04, wiring ≠ tuned (live evals still pending endpoint)
-- [ ] P4.5 CLI remainder: config UX, startup-speed budget, non-TTY matrix, exit-code contract doc
+- [x] P4.5 CLI remainder: config UX, startup-speed budget, non-TTY matrix, exit-code contract doc (2026-12-04; residuals: NDJSON run events, doctor categories, config edit, command grouping — see P4.5)
 - [ ] P4.7 Project runtime packs + tree-claim coordination (packs + offline fleet proof landed 2026-12-04; live fleet pilot gated on live numbers + director pick — see P4.7)
 - [ ] P4.8 Blocking hooks: deterministic lifecycle hooks with block semantics + wider event surface (Claude Code parity)
 - [ ] P4.9 Saved workflow scripts: plan-in-code multi-agent runs on top of swarm/MoA
@@ -131,7 +131,11 @@ One shared wiring layer (`ra/src/harness/wiring.ts`): `resolveRunHarness` resolv
 - [x] Per-command help: `ra help <cmd>` + `ra <cmd> --help`; unknown command suggests nearest match (did-you-mean)
 - [x] Shell completions: `ra completions bash|zsh|fish` generated from the command taxonomy
 - [x] `--json` coverage: `ra status`, `ra doctor`, `ra sessions` join the structured-output set (stable schemas, tests pinned)
-- [ ] Config UX pass (ra.json discoverability, `ra config` inspect/edit), startup-speed budget + regression test, non-TTY behaviour matrix, exit-code contract doc
+- [x] Config UX pass: `ra config show|path|validate` — resolved config with per-key provenance (default/file/profile/project/env/flag), secrets masked by key pattern ({env:VAR} templates visible), search order shared with the loader (`configCandidates`), schema validation naming file + key + expected shape (unknown keys warn, plaintext apiKey errors); config failures throw `ConfigError` (exit 3) everywhere, incl. the legion config parse that used to swallow bad JSON
+- [x] Startup-speed budget + regression test: median-of-10 cold spawns, budgets help 150ms / status+harness 200ms, hard fail at 3× (`ra/scripts/startup-perf.ts`); lazy-loading TUI/runner/benchmark/doctor cut medians ~30% (--help 66→43ms, status 66→50ms, harness 68→45ms, 2026-12-04)
+- [x] Non-TTY behaviour matrix: piped stdout/stderr carries no ANSI (guard strips at CLI start; NO_COLOR/TERM=dumb honoured), --json parseable, progress on stderr, exit codes unchanged — pinned across help/status/harness/pack/doctor/config/sessions/splash/completions
+- [x] Exit-code contract doc (`docs/EXIT_CODES.md`): 0 ok · 1 runtime · 2 usage · 3 config · 4 provider/auth · 5 budget/denial · 130 SIGINT; `classifyError` maps every dispatch path; doctor exits by worst severity (config 3 > provider 4 > runtime 1) + `config.valid` check; MoA partial 2→1; setup no-provider → 4
+- Residuals (honest): NDJSON event stream for `ra run --format json` still queued; doctor categories + `--summary` + `--no-color` still queued; `ra config edit` not built (inspect only); command grouping pass still queued; provider classification is message-pattern based for legacy client errors (typed provider errors would be stronger)
 
 ### P4.6 — Web UI v2 "the Board" (architecture: `docs/WEB_UI.md`; Wave 1)
 Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA writes its own. Stack (CONFIRMED by director, 2026-12-04): zero-dependency Bun + server-rendered HTML + SSE + small vanilla TS modules. No framework.

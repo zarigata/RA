@@ -226,7 +226,59 @@ ra harness list [--json]              # all profiles
 ra harness show <model> [--json]      # one profile (resolves model ids)
 ra harness resolve <model> [--json]   # model id → profile it will run under
 ra harness smoke [--json]             # offline eval gate (exit 1 on failure)
+ra harness gate <profile> [--suite tb|pro] [--tolerance N] [--dry-run] [--json]
+ra harness iterate <profile> [--from <runId>] [--json]
+ra harness apply-proposal <id> [--allow-synthetic]
+ra harness revert-proposal <id>
+ra harness deltas [--json]            # profile-vs-generic bench deltas
 ```
+
+## Refresh cadence + iteration loop (P5.2)
+
+The matrix is refreshed on the **meta-watch cadence**: whenever the
+daily meta-watch (`workflows/meta-watch.ts`) reports ranking
+movement at or above threshold, or monthly, whichever comes first.
+An above-threshold run emits two candidate lists in its drafted
+META_LOG entry: matrix-refresh candidates (new/changed models →
+`workflows/matrix-refresh.ts`) and profile-iterate candidates
+(movers with a dedicated profile → `ra harness iterate <id>`).
+Every refresh re-runs the smoke gate and records the evidence tier
+per pick in the ranking tables above; the last refresh date is the
+newest dated META_LOG entry with candidates.
+
+The iteration loop turns bench evidence into profile edits without
+reviewer memory in the loop:
+
+1. `ra harness gate <profile>` judges the latest **live** bench
+   summary against its previous live summary (same suite, scaffold
+   version, and runs-per-task — anything else is a named refusal,
+   exit 3; recorded-lane summaries never gate). A pass@1 drop
+   beyond tolerance (`--tolerance`, else `harness.gate_tolerance`
+   in ra.json, else 0) fails with exit 1 and names the tasks that
+   flipped pass→fail; >20% median-token growth at equal pass@1 is
+   a warning. Verdicts persist to `benchmarks/gate-state.json`
+   (the Board's Gate column reads it); `--dry-run` judges only.
+2. `ra harness iterate <profile> --from <runId>` classifies the
+   summary's failed rows (tool-call-malformed, edit-format-reject,
+   context-overflow, timeout, wrong-answer) and drafts a
+   field-level edit proposal under `benchmarks/proposals/` —
+   repair ladder, edit format, budget/pressure, retry/reasoning,
+   temperature/self-review — with the exact bench + gate commands
+   that validate it. Proposals never auto-apply and never change
+   `evalStatus` (only live bench tunes).
+3. `ra harness apply-proposal <id>` smoke-gates the candidate
+   inside the full matrix, refuses stale proposals (profile
+   changed since drafting) and synthetic-sourced ones (without
+   `--allow-synthetic`, for scratch matrices), rewrites the
+   profile's `profile(...)` call, and appends provenance to the
+   Profile changelog below. `ra harness revert-proposal <id>`
+   restores the prior call byte-identical.
+4. `ra harness deltas` renders profile-vs-generic pass@1/token/
+   time deltas from the latest paired summaries; a profile at ≤0
+   on both suites is flagged REWORK.
+5. `workflows/profile-iterate.ts` runs steps 1–2 as one saved
+   workflow (summary-read → scout → builder proposal → gate-dry →
+   smoke gate → report) and applies nothing.
 
 ## Roadmap
 

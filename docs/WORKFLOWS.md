@@ -191,6 +191,21 @@ workflow → steps → subagents while a run executes.
   and pass the snapshot as input (seam documented in the workflow
   header). Landing the drafted entry in `docs/META_LOG.md` stays a
   same-day operator step.
+- **`profile-iterate`** — one P5.2 tuned-profile iteration:
+  `summary-read` tool loads a bench summary + its failed rows →
+  scout analyses failure classes (tool-call-malformed,
+  edit-format-reject, context-overflow, timeout, wrong-answer) →
+  builder drafts an edit proposal via the deterministic generator
+  (`ra harness iterate`, `ra/src/harness/iterate.ts`) into
+  `benchmarks/proposals/` → `gate-dry` judges the profile's live
+  pair without writing state → smoke gate → report with the exact
+  live validation commands. **Never applies** — `apply-proposal`
+  is an operator act after the regression gate passes on live
+  numbers. Recorded-proven on synthetic live-flagged summaries
+  (2026-12-04): planted pass@1 drop caught by gate-dry, proposal
+  edits map classes to fields, shipped matrix pinned unchanged.
+  Run: `ra workflow run profile-iterate --input profile=<id>
+  --input runId=<bench-run> --input date=<YYYY-MM-DD>`.
 - **`pack-inventory`** — the P4.7 proof pattern, generalised in
   P5.4: the definition declares `packInventory: true` and no steps;
   at run time the steps are **derived from the bound pack's

@@ -640,6 +640,66 @@ recorded optimisation candidate, not a correctness gap. Run records:
 validated atomic edits are test-pinned (`ra/tests/doctor-categories.test.ts`,
 `ra/tests/config-edit.test.ts`); no benchmark numbers claimed.
 
+## Iteration loop (P5.2) — machinery + synthetic proof (2026-12-04)
+
+The tuned-profile iteration loop is built and proven offline; the
+first live iteration fires when P5.1 numbers land. All numbers
+below are from **synthetic live-flagged fixtures** (test data with
+known failure mixes) — machinery proof, never quality claims. No
+profile was retuned on synthetic data: apply proofs ran against
+temp matrix copies and reverted, with the shipped matrix hash
+pinned unchanged.
+
+**Regression gate** (`ra harness gate`, `ra/src/harness/iterate.ts`):
+latest live summary vs previous live summary, same suite/scaffold/
+runs or a named refusal (exit 3). Decision matrix, test-pinned
+(`ra/tests/harness-iterate.test.ts`, 24 tests): pass@1 drop → FAIL
+exit 1 with flipped tasks named (`dedupe` in the fixture); equal
+pass@1 → PASS, +40% median tokens → token warning without failure;
+tolerance 0.2 absorbs a 16.7% drop that tolerance 0 refuses;
+recorded-only pair → REFUSED exit 3; scaffold v1→v2 and
+runs 3→1 mismatches → named refusals. On the real repo today the
+gate refuses honestly: `qwen3-coder-30b` has only recorded-lane
+summaries (exit 3, verified by hand).
+
+**Proposal mapping** (failure class → governing fields, asserted
+field-by-field): tool-call-malformed → repair strict→lenient +
+maxRepairAttempts 2→3; edit-format-reject → editFormat
+diff→search-replace; context-overflow → contextBudget ×0.8 +
+pressure.low −0.05 / critical −0.03; timeout → retry.maxAttempts
+3→4 + reasoning high→medium; wrong-answer → temperature 0.20→0.15
++ selfReview none→on-failure. Exhausted ladders produce notes, not
+fake edits. Apply: candidate smoke-gated inside the full matrix
+(2197/2197 required), stale-hash and synthetic proposals refused,
+smoke-failing candidate (budget 1000) refused exit 1 with no
+write; revert restores the prior `profile(...)` call
+byte-identical (temp-copy proof). `renderProfileCall` round-trips
+through a real module import (profile hash identical, 100
+profiles).
+
+**Workflow proof** (`workflows/profile-iterate.ts`, recorded):
+synthetic pair bench-synth-a (100%) → bench-synth-b (33.3%):
+scout classified 4 failures (wrong-answer×2, edit-format-reject,
+tool-call-malformed); builder drafted `prop-qwen3-coder-30b-…-1`
+with 3 edits (temperature, editFormat, maxRepairAttempts);
+gate-dry returned **fail** naming the flipped task; smoke gate
+green; report states nothing was applied. Meta-watch's
+above-threshold route now also emits profile-iterate candidates
+(Claude Opus 4.5 → `ra harness iterate claude-opus-4.8`, alias
+match via slug resolution).
+
+**Live sequence (on P5.1 numbers):** `ra bench run --suite tb
+--model <id> --profile <id> --generic --runs 3 --live` →
+`ra harness gate <id>` → `ra harness iterate <id> --from <runId>`
+→ apply only after a post-edit bench passes the gate. Until then
+every profile stays `smoke-passed` and the gate refuses recorded
+data by design.
+
+Board Gate column (seeded demo state, labelled — verdicts from a
+hand-seeded `gate-state.json`, restored after capture):
+
+![Board harness gate column, seeded demo state](../docs/assets/ra-board-gate-p52-2026-12-04.png)
+
 ## Live results (to fill as runs land)
 
 | Profile | Tasks | Pass | Median latency | Cost | A/B delta vs generic | Date |

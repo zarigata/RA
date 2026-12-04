@@ -22,6 +22,7 @@ import { HookRuntime } from "../hooks/runtime.ts";
 import { validateHooksConfig } from "../hooks/config.ts";
 import { summarize } from "../hooks/runtime.ts";
 import { LegionLead } from "../legion/lead.ts";
+import { runToolWorker } from "../legion/tool-workers.ts";
 import { compressReturn } from "../legion/context.ts";
 import type { LegionTask, LlmRunner, TreeEmitter } from "../legion/types.ts";
 import { runLayeredMoa, type LayeredMoaResult } from "../moa/layers.ts";
@@ -254,15 +255,17 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
   for (const [name, tool] of Object.entries(def.tools ?? {})) {
     workflowTools[name] = { ...tool, command: tool.command.map((c) => c.replaceAll("{cwd}", opts.cwd)) };
   }
+  const legionConfig = {
+    ...legionBase,
+    tools: { ...((legionBase.tools as Record<string, unknown>) ?? {}), ...workflowTools },
+    projectBudgetTokens: def.budgetTokens,
+    maxSubagents: 128,
+  };
+  const leadCwd = opts.pack ? packRoot(opts.pack) : opts.cwd;
   const lead = new LegionLead({
     project: `workflow-${def.name}`,
-    cwd: opts.pack ? packRoot(opts.pack) : opts.cwd,
-    config: {
-      ...legionBase,
-      tools: { ...((legionBase.tools as Record<string, unknown>) ?? {}), ...workflowTools },
-      projectBudgetTokens: def.budgetTokens,
-      maxSubagents: 128,
-    },
+    cwd: leadCwd,
+    config: legionConfig,
     runLlm: opts.runLlm ?? (mode === "live" && config ? liveWorkflowLane(config) : recordedWorkflowLane(def, runId)),
     emitTree: wrappedEmit,
     hooks,
@@ -330,6 +333,25 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
     if (skipped.has(dep)) return true;
     const out = outputs.get(dep);
     return !!out && out.status !== "done" && !routedFrom.has(dep);
+  };
+
+  // P5.6 forEach artifact budgeting: resolve the item list before the
+  // wave compiles so the budget pre-check reserves the ACTUAL per-item
+  // cost. Array sources are known directly; a string input is a glob
+  // pattern counted by the zero-token glob tool worker (pre-pass).
+  // Anything else is unknown: the wave reserves the maxItems cap and
+  // the run record carries the named warning.
+  const resolveForEachItems = async (step: ParallelStep): Promise<{ items: unknown[]; known: boolean }> => {
+    const fe = step.forEach!;
+    const source = fe.over.startsWith("input.")
+      ? opts.inputs[fe.over.slice(6)]
+      : outputs.get(fe.over.split(".")[0]!)?.artifacts;
+    if (Array.isArray(source)) return { items: source, known: true };
+    if (typeof source === "string" && source.trim()) {
+      const outcome = await runToolWorker("glob", { pattern: source }, leadCwd, legionConfig as never);
+      return { items: outcome.artifacts, known: true };
+    }
+    return { items: [], known: false };
   };
 
   const compileChild = (
@@ -589,6 +611,10 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
     const waveSteps: WorkflowStep[] = [];
     const parallelChildren = new Map<string, StepOutput[]>();
     const parallelGates: Array<{ gate: GateStep; parentId: string }> = [];
+    const forEachItems = new Map<string, { items: unknown[]; known: boolean }>();
+    for (const step of ready) {
+      if (step.kind === "parallel" && step.forEach) forEachItems.set(step.id, await resolveForEachItems(step));
+    }
 
     for (const step of ready) {
       if (step.kind === "agent" || step.kind === "tool") {
@@ -610,17 +636,26 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
           }
         } else if (step.forEach) {
           const fe = step.forEach;
-          const source = fe.over.startsWith("input.")
-            ? opts.inputs[fe.over.slice(6)]
-            : outputs.get(fe.over.split(".")[0]!)?.artifacts;
-          const items = Array.isArray(source) ? source : [];
+          const resolved = forEachItems.get(step.id) ?? { items: [], known: false };
+          const items = resolved.items;
           const chunk = fe.chunk ?? 1;
-          const groups: unknown[][] = [];
-          for (let i = 0; i < items.length; i += chunk) groups.push(items.slice(i, i + chunk));
-          if (groups.length > (fe.maxItems ?? 32)) {
-            outputs.set(step.id, { stepId: step.id, kind: "parallel", status: "error", summary: `forEach over ${fe.over}: ${items.length} items exceed maxItems ${fe.maxItems ?? 32}`, artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0 });
+          const maxItems = fe.maxItems ?? 32;
+          if (!resolved.known) {
+            // Count unknown at plan time: reserve the maxItems cap in
+            // the wave budget (denial stays exit 5) and name the
+            // warning in the run record. No instances can compile.
+            const perItem = fe.step.kind === "gate" || fe.step.kind === "tool" ? 0 : fe.step.budgetTokens;
+            wave.budgets += perItem * Math.ceil(maxItems / chunk);
+            annotations.push(`forEach-count-unknown:${step.id} (source ${fe.over} unresolved; budgeted at maxItems ${maxItems})`);
+            outputs.set(step.id, { stepId: step.id, kind: "parallel", status: "error", summary: `forEach over ${fe.over}: item count unknown at plan time — budgeted at maxItems ${maxItems}, no instances ran (warning forEach-count-unknown:${step.id})`, artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0 });
             continue;
           }
+          if (items.length > maxItems) {
+            outputs.set(step.id, { stepId: step.id, kind: "parallel", status: "error", summary: `forEach over ${fe.over}: ${items.length} items exceed maxItems ${maxItems}`, artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0 });
+            continue;
+          }
+          const groups: unknown[][] = [];
+          for (let i = 0; i < items.length; i += chunk) groups.push(items.slice(i, i + chunk));
           groups.forEach((group, gi) => {
             const item = chunk === 1 ? group[0] : group;
             if (fe.step.kind === "gate") parallelGates.push({ gate: fe.step, parentId: step.id });

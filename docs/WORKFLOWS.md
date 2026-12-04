@@ -85,13 +85,18 @@ fan-out return) and per instance (`<childId>-<index>`).
 
 ### Budgets and scopes
 
-Every agent/MoA step declares `budgetTokens`; the sum (parallel
-children counted per instance, `forEach` at `maxItems`) must fit the
-workflow `budgetTokens` — validation refuses overflow before
-anything runs. At run time the runner pre-checks each wave against
-the remaining budget and the Legion lead enforces per-task caps
-underneath. A denial saves the run record, then exits **5**
-(budget/denial, `docs/EXIT_CODES.md`).
+Every agent/MoA step declares `budgetTokens`. Validation refuses a
+workflow whose minimum viable sum (parallel children per instance,
+`forEach` at one instance) exceeds the workflow `budgetTokens`.
+At run time the runner pre-checks each wave against the remaining
+budget and the Legion lead enforces per-task caps underneath.
+`forEach` waves budget the **actual item count** (P5.6): array
+sources directly, a glob-pattern string input via the zero-token
+glob pre-pass, `<stepId>.artifacts` from the artifact list. An
+unresolvable source reserves the `maxItems` cap, runs no instances,
+and warns `forEach-count-unknown:<step>` in the run record. A
+denial saves the run record, then exits **5** (budget/denial,
+`docs/EXIT_CODES.md`).
 
 Write steps (`write: true` on agent/tool steps) must declare
 `scopes` (paths) and run in an isolated git worktree. Scope claims

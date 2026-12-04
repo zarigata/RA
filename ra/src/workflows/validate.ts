@@ -174,6 +174,21 @@ function parallelBudget(step: ParallelStep): number {
   return Math.max(sum, step.budgetTokens ?? 0);
 }
 
+// P5.6: the HARD budget-overflow checks use the minimum viable sum —
+// a forEach step must afford at least one instance statically; the
+// actual count is budgeted at wave time (exact count or the maxItems
+// reserve + warning), where denial stays exit 5. parallelBudget above
+// remains the reserve figure for plans/display.
+function stepBudgetMin(step: WorkflowStep | ChildStep): number {
+  if (step.kind === "parallel") {
+    let sum = 0;
+    for (const child of step.steps ?? []) sum += stepBudgetMin(child);
+    if (step.forEach) sum += stepBudgetMin(step.forEach.step);
+    return Math.max(sum, step.budgetTokens ?? 0);
+  }
+  return step.budgetTokens ?? 0;
+}
+
 function rosterEstimate(step: WorkflowStep | ChildStep): number {
   switch (step.kind) {
     case "agent": case "tool": return 1;
@@ -320,7 +335,7 @@ export function validateWorkflow(def: WorkflowDef, opts: ValidateOptions = {}): 
           if (fe.maxItems != null && (!Number.isInteger(fe.maxItems) || fe.maxItems <= 0 || fe.maxItems > 128)) errors.push(`${at}.forEach.maxItems: must be a positive integer ≤ 128`);
           validateChild(fe.step, `${at}.forEach.step`, { ...ctx, inForEach: true }, errors);
         }
-        const childSum = parallelBudget(step);
+        const childSum = stepBudgetMin(step);
         if (step.budgetTokens != null && step.budgetTokens < childSum) {
           errors.push(`${at}: budget-overflow — parallel budgetTokens ${step.budgetTokens} is below its children sum ${childSum}`);
         }
@@ -353,7 +368,7 @@ export function validateWorkflow(def: WorkflowDef, opts: ValidateOptions = {}): 
     }
   }
 
-  const totalBudget = (def.steps ?? []).reduce((s, step) => s + stepBudget(step), 0);
+  const totalBudget = (def.steps ?? []).reduce((s, step) => s + stepBudgetMin(step), 0);
   if (Number.isInteger(def.budgetTokens) && totalBudget > def.budgetTokens) {
     errors.push(`workflow.budgetTokens: budget-overflow — step budgets sum to ${totalBudget}, above the workflow budget ${def.budgetTokens}`);
   }

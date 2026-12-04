@@ -7,6 +7,8 @@ import { snapshotFile } from "../server/checkpoint.ts";
 import { outlineSymbols, formatOutline } from "../symbols.ts";
 import { diagnoseFile, formatDiagnostics } from "../diagnostics.ts";
 import { isLocalUrl } from "../airgap.ts";
+import { applyProfileEdit } from "../harness/wiring.ts";
+import type { HarnessProfile } from "../harness/matrix.ts";
 
 export interface ToolContext {
   cwd: string;
@@ -110,6 +112,30 @@ export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr:
 export interface EditOp {
   old: string;
   new: string;
+}
+
+/**
+ * Apply an edit payload in a harness profile's edit format (P4.4 — the
+ * diff path; search-replace keeps toolEdit/toolMultiEdit). Same safety
+ * envelope as toolEdit: permission + path checks, snapshot, redaction,
+ * mutation accounting.
+ */
+export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, profile: HarnessProfile): string {
+  const abs = safePath(ctx.cwd, path);
+  assertTool(ctx.capabilities, "edit");
+  assertFileAccess(abs, true, ctx.cwd);
+  if (!existsSync(abs)) return `Error: file not found: ${path}`;
+  if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
+  const content = readFileSync(abs, "utf-8");
+  const applied = applyProfileEdit(content, editText, profile);
+  if (!applied.ok || applied.content === undefined) {
+    return `Error: ${profile.editFormat} edit rejected for ${path}: ${applied.error ?? "could not apply"}`;
+  }
+  snapshotFile(ctx.cwd, path);
+  writeFileSync(abs, redact(applied.content).text, "utf-8");
+  if (ctx.mutations) ctx.mutations.count++;
+  if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
+  return `Edited ${relative(ctx.cwd, abs)}`;
 }
 
 /**

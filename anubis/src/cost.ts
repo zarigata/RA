@@ -130,6 +130,8 @@ export interface UsageEntry {
   model: string;
   inputTokens: number;
   outputTokens: number;
+  /** Harness profile in force for this model's usage (P4.4, last writer wins). */
+  profile?: string;
 }
 
 export interface CostReport {
@@ -137,6 +139,7 @@ export interface CostReport {
   inputTokens: number;
   outputTokens: number;
   cost: number;
+  profile?: string;
 }
 
 export function buildReport(usage: Record<string, UsageEntry>): CostReport[] {
@@ -145,6 +148,7 @@ export function buildReport(usage: Record<string, UsageEntry>): CostReport[] {
     inputTokens: u.inputTokens,
     outputTokens: u.outputTokens,
     cost: estimateCost(model, u.inputTokens, u.outputTokens),
+    ...(u.profile ? { profile: u.profile } : {}),
   }));
 }
 
@@ -268,10 +272,12 @@ export function addUsage(
   inputTokens: number,
   outputTokens: number,
   usage = loadUsage(),
+  profile?: string,
 ): Record<string, UsageEntry> {
   const cur = usage[model] ?? { model, inputTokens: 0, outputTokens: 0 };
   cur.inputTokens += Math.max(0, inputTokens | 0);
   cur.outputTokens += Math.max(0, outputTokens | 0);
+  if (profile) cur.profile = profile;
   usage[model] = cur;
   saveUsage(usage);
   return usage;
@@ -288,6 +294,8 @@ export function recordChatUsage(
   usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null,
   approxChars?: { in: number; out: number },
   session?: string,
+  /** Harness profile id in force for this attempt (P4.4 cost/latency logging). */
+  profileId?: string,
 ): void {
   const tagged = tagModel(model, cloud);
   let inn = usage?.prompt_tokens ?? 0;
@@ -296,7 +304,7 @@ export function recordChatUsage(
     inn = estimateTokensFromChars(approxChars.in);
     out = estimateTokensFromChars(approxChars.out);
   }
-  if (inn || out) addUsage(tagged, inn, out);
+  if (inn || out) addUsage(tagged, inn, out, loadUsage(), profileId);
   if (session) recordSessionUsage(session, tagged, inn, out);
 }
 

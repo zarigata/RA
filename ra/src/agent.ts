@@ -29,6 +29,20 @@ import { isQuotaError, markExhausted } from "../../anubis/src/quota.ts";
 import { hostTag } from "../../anubis/src/tui.ts";
 import { languageDirective } from "./i18n.ts";
 import { buildHandoff, saveHandoff, buildContinuationTask, resumeStepBudget, lowContextNotice, pickContextEscalation, todoState, type ContextStats, type HandoffReason } from "./resume.ts";
+import {
+  editFormatError,
+  effectiveWindowTokens,
+  harnessHintLines,
+  newRepairRunState,
+  repairForRun,
+  resolveRunHarness,
+  selfReviewDue,
+  transientRetriesFor,
+  watermarksFor,
+  type RepairRunState,
+  type ResolvedHarness,
+} from "./harness/wiring.ts";
+import type { HarnessProfile } from "./harness/matrix.ts";
 
 /** Host tag for a local base URL: last IPv4 octet, hostname, or "local". */
 function hostTagOf(baseURL: string): string {
@@ -63,6 +77,8 @@ export interface TaskResult {
   host?: string;
   /** Populated when the primary model failed on a provider error and an explicit fallback candidate completed the work. */
   fallbacks?: FallbackEvent[];
+  /** Harness profile in force at completion (P4.4) — the fallback model's after a failover. */
+  harness?: string;
   /**
    * Adaptive low-context runs (ra.78): "done" (default) | "resumable" (handoff
    * ready — runTaskAgent continues it) | "partial" (context exhausted, no
@@ -84,6 +100,8 @@ export interface FallbackEvent {
   to: string;
   reason: string;
   ms: number;
+  /** Harness profile re-resolved for the fallback model (P4.4) — never the primary's. */
+  profile?: string;
 }
 
 /**
@@ -96,6 +114,7 @@ export interface FallbackEvent {
 export function buildToolHint(
   allowed?: string[],
   mcpTools?: Array<McpTool & { server: string }>,
+  profile?: HarnessProfile,
 ): string {
   const want = (verb: string) => !allowed || allowed.includes(verb.toLowerCase());
   const sections: string[] = [];
@@ -106,14 +125,25 @@ file contents
 \`\`\``);
   }
   if (want("EDIT")) {
-    sections.push(`EDIT path/to/file
+    if (profile?.editFormat === "diff") {
+      sections.push(`EDIT path/to/file
+@@ -1,3 +1,3 @@
+ context
+-old text
++new text
+ context`);
+    } else if (profile?.editFormat === "whole-file") {
+      sections.push(`EDIT is not available under this harness — rewrite the whole file with WRITE.`);
+    } else {
+      sections.push(`EDIT path/to/file
 <<<<<<< OLD
 exact old text
 =======
 exact new text
 >>>>>>> NEW`);
+    }
   }
-  if (want("MULTIEDIT")) {
+  if (want("MULTIEDIT") && profile?.editFormat !== "diff" && profile?.editFormat !== "whole-file") {
     sections.push(`Or: MULTIEDIT path/to/file
 <<<<<<< OLD
 old text 1
@@ -149,6 +179,7 @@ Agents: ${taskCatalogHint()}`);
   if (want("DONE")) sections.push("Or: DONE — when finished, with a short summary.");
   const footer = [
     ...(want("WRITE") || want("EDIT") ? ["Use WRITE for new files and EDIT for changes, so edits are tracked and undoable. Do not create or edit files with BASH."] : []),
+    ...(profile ? harnessHintLines(profile) : []),
     "Return exactly one tool call, then stop and wait for the real result. Never simulate tool results or claim a file was written before the tool confirms it.",
     "Always produce real content.",
   ].join(" ");
@@ -345,6 +376,12 @@ export function splitToolBlocks(content: string): string[] {
   return blocks;
 }
 
+/** Harness context threaded into tool execution (P4.4): profile + repair streak. */
+export interface HarnessToolContext {
+  profile: HarnessProfile;
+  repairState: RepairRunState;
+}
+
 export async function execToolBlock(
   ctx: ToolContext,
   content: string,
@@ -353,8 +390,9 @@ export async function execToolBlock(
   spawn?: (role: string, task: string) => Promise<string>,
   bashPatterns?: BashPatternRule[],
   mcpCall?: (name: string, args: Record<string, unknown>) => Promise<string>,
+  harness?: HarnessToolContext,
 ): Promise<{ done: boolean; note: string }> {
-  const result = await execToolBlockInner(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall);
+  const result = await execToolBlockInner(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall, harness);
   // Imported PostToolUse handlers fire after every tool execution (Wave B).
   // Non-blocking by design — the tool already ran; decision output is ignored.
   const verb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST)\b/i)?.[1]?.toLowerCase();
@@ -370,9 +408,25 @@ async function execToolBlockInner(
   spawn?: (role: string, task: string) => Promise<string>,
   bashPatterns?: BashPatternRule[],
   mcpCall?: (name: string, args: Record<string, unknown>) => Promise<string>,
+  harness?: HarnessToolContext,
 ): Promise<{ done: boolean; note: string }> {
   ctx.signal?.throwIfAborted();
   checkRun();
+  // P4.4: repair the reply under the resolved profile's strategy before
+  // grammar dispatch. A failed repair of an attempted tool call is an
+  // error the model must hear about (naming the strategy); plain prose
+  // passes through untouched.
+  if (harness) {
+    const repaired = repairForRun(content, harness.profile, harness.repairState);
+    if (repaired.ok && repaired.text) {
+      content = repaired.text;
+    } else if (repaired.attempted) {
+      return {
+        done: false,
+        note: `Error: tool call rejected by harness ${harness.profile.id} (${harness.profile.toolCall.repair} repair): ${repaired.error ?? "unparseable tool call"}. Emit exactly one clean tool call using the grammar from the system prompt.`,
+      };
+    }
+  }
   content = normalizeToolText(content);
   // Imported-hook runtime (Wave A): emit tool.execute.before for every
   // well-formed tool call. No-op (one manifest stat, cached) when no hooks
@@ -389,7 +443,7 @@ async function execToolBlockInner(
   if (blocks.length > 1) {
     const notes: string[] = [];
     for (const block of blocks) {
-      const r = await execToolBlock(ctx, block, config, agentPerms, spawn, bashPatterns, mcpCall);
+      const r = await execToolBlock(ctx, block, config, agentPerms, spawn, bashPatterns, mcpCall, harness);
       if (r.done) return { done: true, note: r.note };
       if (r.note.startsWith("Error:") || r.note.startsWith("RA permission denied")) return r;
       if (r.note) notes.push(r.note);
@@ -420,6 +474,19 @@ async function execToolBlockInner(
     if (d) return { done: false, note: d };
     return { done: false, note: tools.toolWrite(ctx, write[1].trim().replace(/^["\']|["\']$/g, ""), write[3].replace(/\n$/, "")) };
   }
+  // P4.4 edit-format enforcement: the profile's format is the only one
+  // accepted. Diff profiles apply via toolApplyEdit; whole-file profiles
+  // are sent back to WRITE; search-replace profiles reject diff payloads.
+  const editVerb = content.match(/^EDIT\s+(\S+)\s*\n([\s\S]*)/im);
+  if (editVerb && harness) {
+    const fmtErr = editFormatError(harness.profile, "EDIT", editVerb[2]);
+    if (fmtErr) return { done: false, note: fmtErr };
+    if (harness.profile.editFormat === "diff") {
+      const d = denied("edit");
+      if (d) return { done: false, note: d };
+      return { done: false, note: tools.toolApplyEdit(ctx, editVerb[1], editVerb[2], harness.profile) };
+    }
+  }
   const edit = content.match(
     /^EDIT\s+(\S+)\s*\n<<<<<<<\s*OLD\n([\s\S]*?)\n=======\n([\s\S]*?)\n>>>>>>>\s*NEW/im,
   );
@@ -430,6 +497,10 @@ async function execToolBlockInner(
   }
   const multiedit = content.match(/^MULTIEDIT\s+(\S+)\s*\n([\s\S]*)/im);
   if (multiedit) {
+    if (harness) {
+      const fmtErr = editFormatError(harness.profile, "MULTIEDIT", multiedit[2]);
+      if (fmtErr) return { done: false, note: fmtErr };
+    }
     const d = denied("edit", "multiedit");
     if (d) return { done: false, note: d };
     const ops: tools.EditOp[] = [];
@@ -891,12 +962,17 @@ async function executeTaskAgent(
   const agentPerms = permDetail?.tools ?? null;
   const bashPatterns = permDetail?.bashPatterns ?? [];
   const steps = Math.min(meta.steps ?? maxSteps, maxSteps);
-  const temperature = meta.temperature;
+  // P4.4: resolve the harness profile for the selected model once per run
+  // and enforce it (context budget/pressure, repair, edit format, retry,
+  // self-review). Throws on a corrupted profile — never silently defaults.
+  let harness: ResolvedHarness = resolveRunHarness(configured);
+  const repairState: RepairRunState = newRepairRunState();
+  let temperature = meta.temperature ?? harness.profile.temperature;
   ctx = { ...ctx, capabilities: resolveCapabilities(config, agentPerms ?? {}, meta.tools, bashPatterns, ctx.capabilities), sandbox: config.sandbox };
   needsEdit = needsEdit && (ctx.capabilities!.tools.has("write") || ctx.capabilities!.tools.has("edit"));
   const mcpRt = ctx.capabilities!.tools.has("mcp") ? await getMcpRuntime(config, ctx) : { tools: [], call: async () => "Error: MCP is not permitted" };
   const allowed = [...ctx.capabilities!.tools];
-  const hint = buildToolHint(allowed, mcpRt.tools);
+  const hint = buildToolHint(allowed, mcpRt.tools, harness.profile);
   const accessMode = ctx.capabilities!.readOnly ? "\nThis operation is read-only, including all delegated agents. Inspect and propose; do not modify files." : "";
   const system = `${loadAgentPrompt(role, ctx.cwd)}${accessMode}${languageDirective()}${loadProjectMemory(ctx.cwd)}\nProject files (top level):\n${tools.listDir(ctx, ".").slice(0, 4000)}\n${hint}`;
 
@@ -914,9 +990,13 @@ async function executeTaskAgent(
     try {
       const max = await modelMaxContextLive(activeClient, m, config);
       const usable: ContextInfo = usableContext(max, m, activeClient.kind, policy);
-      ledger = new ContextLedger(m, usable.windowTokens, policy);
+      // P4.4: the profile in force for THIS model caps the ledger window
+      // and supplies pressure watermarks (explicit config watermarks win).
+      const profile = resolveRunHarness(m).profile;
+      const window = effectiveWindowTokens(profile, usable.windowTokens);
+      ledger = new ContextLedger(m, window, watermarksFor(profile, config));
       if (opts.stats) {
-        opts.stats.windowTokens = usable.windowTokens;
+        opts.stats.windowTokens = window;
         opts.stats.source = usable.source;
       }
     } catch {
@@ -936,6 +1016,8 @@ async function executeTaskAgent(
   ];
 
   let last = "";
+  let toolErrors = 0; // P4.4 self-review input
+  let reviewsDone = 0; // P4.4: at most one self-review turn per run
   let compacted = false; // legacy single-shot compaction latch (non-adaptive)
   let lastCompactStep = -10; // adaptive: minimum 3 steps between compactions
   let lowWarned = false;
@@ -953,8 +1035,11 @@ async function executeTaskAgent(
     ...capabilityChain,
   ])];
   const fallbackEvents: FallbackEvent[] = [];
-  const withFallbacks = (r: TaskResult): TaskResult =>
-    fallbackEvents.length > 0 ? { ...r, fallbacks: [...fallbackEvents] } : r;
+  const withFallbacks = (r: TaskResult): TaskResult => ({
+    ...r,
+    harness: harness.profile.id,
+    ...(fallbackEvents.length > 0 ? { fallbacks: [...fallbackEvents] } : {}),
+  });
   const spawn = async (subRole: string, subTask: string): Promise<string> => {
     if (spawnDisabled) return "Subagent spawn skipped: context is low — finish the current sub-step yourself with direct tools.";
     const result = await runTaskAgent(subRole, subTask, config, ctx, env, 4);
@@ -1006,7 +1091,7 @@ async function executeTaskAgent(
         usedTokens: ledger.usedTokens(messages),
         pressure,
       };
-      const thresholdChars = Math.max(8_000, Math.floor(ledger.budgetTokens * policy.lowWatermark * 4));
+      const thresholdChars = Math.max(8_000, Math.floor(ledger.budgetTokens * watermarksFor(harness.profile, config).lowWatermark * 4));
       const plan = planCompaction(messages, thresholdChars);
       if (plan && i - lastCompactStep >= 3) {
         lastCompactStep = i;
@@ -1074,7 +1159,7 @@ async function executeTaskAgent(
     // exhausted (cooldown) and keep failing over — never silently abort work.
     const chatWithFallback = async () => {
       try {
-        return await withRetry(chat);
+        return await withRetry(chat, transientRetriesFor(harness.profile));
       } catch (e) {
         // Context overflow is not an outage and the fallback chain can't fix
         // an unsendable prompt — checkpoint + resume instead (ra.78).
@@ -1098,8 +1183,14 @@ async function executeTaskAgent(
             const picked = await pickClientForModel(candidate, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
             usedModel = picked.model;
             activeClient = picked.client;
-            const r = await withRetry(chat);
-            fallbackEvents.push({ from: primary, to: candidate, reason, ms: Date.now() - t0 });
+            // P4.4: the fallback model runs under ITS OWN harness profile —
+            // re-resolve budget/pressure/repair/edit/retry, reset the repair
+            // streak, and record the profile id on the fallback event.
+            harness = resolveRunHarness(candidate);
+            repairState.attempts = 0;
+            temperature = meta.temperature ?? harness.profile.temperature;
+            const r = await withRetry(chat, transientRetriesFor(harness.profile));
+            fallbackEvents.push({ from: primary, to: candidate, reason, ms: Date.now() - t0, profile: harness.profile.id });
             renderer?.(`\n\x1b[2m[RA fallback: ${primary} unavailable (${reason}) — using ${candidate}]\x1b[0m\n`);
             return r;
           } catch (candErr) {
@@ -1140,16 +1231,34 @@ async function executeTaskAgent(
       if (opts.stats) opts.stats.usedTokens = ledger.usedTokens([...messages, { role: "assistant", content: last }]);
     }
     const inChars = messages.reduce((n, m) => n + m.content.length, 0);
-    recordChatUsage(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd);
+    recordChatUsage(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd, harness.profile.id);
     messages.push({ role: "assistant", content: last });
 
-    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call);
+    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState });
+    if (tool.note.startsWith("Error:")) toolErrors++;
     if ((tool.done || !tool.note) && needsEdit && ctx.mutations!.count === initialWrites) {
       if (completionRepairs++ >= 1 || i === steps - 1) throw new Error(`Agent ${role} ended without applying the requested edits. Last response: ${last.slice(0, 1200)}`);
       messages.push({ role: "user", content: "No file edits were performed. Complete the requested change using WRITE or EDIT now; a description or simulated tool call is not completion." });
       continue;
     }
     if (tool.done) {
+      // P4.4 self-review: profiles with selfReview always/on-failure get
+      // one review turn before DONE is accepted (when steps remain).
+      if (
+        i < effectiveSteps - 1 &&
+        selfReviewDue(harness.profile, {
+          mutations: ctx.mutations!.count - initialWrites,
+          toolErrors,
+          reviewsDone,
+        })
+      ) {
+        reviewsDone++;
+        messages.push({
+          role: "user",
+          content: `Self-review (harness ${harness.profile.id}, self-review ${harness.profile.retry.selfReview}): before finishing, re-read the files you changed, run the relevant checks with tools, and fix any defect you find. Then return DONE again with your summary.`,
+        });
+        continue;
+      }
       emitGlobalHook("agent.turn.end", { role, model: res.model });
       rootOutput = tool.note || last;
       return withFallbacks({ role, model: res.model, output: rootOutput });
@@ -1254,7 +1363,10 @@ async function runAssistantTurn(
       // edit-verb routing or RA_LANE=coding. Ceiling is deliberate — a
       // general assistant turn should never need 16 steps.
       const capabilities = assistantCapabilities(config, ctx.capabilities);
-      const hint = buildToolHint(ASSISTANT_TOOLS, []);
+      // P4.4: the assistant lane's small model also runs under its profile.
+      const aHarness = resolveRunHarness(model);
+      const aRepairState = newRepairRunState();
+      const hint = buildToolHint(ASSISTANT_TOOLS, [], aHarness.profile);
       const system = `${assistantSystemPrompt(ctx.cwd)}\n${hint}`;
       const aCtx: ToolContext = { ...ctx, capabilities };
       const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
@@ -1267,9 +1379,10 @@ async function runAssistantTurn(
       // answer. Cap at 3 model calls — an assistant turn is bounded by design.
       for (let i = 0; i < 3; i++) {
         const res = await withRetry(() => client.nativeChatStream(model, messages, {
+          temperature: aHarness.profile.temperature,
           signal: reserveCall(),
           onToken: scopedRenderer(),
-        }));
+        }), transientRetriesFor(aHarness.profile));
         if (!res.content.trim()) throw new Error(`Empty response from ${model}`);
         // Extended-thinking channel (Anthropic parity): same one-line marker
         // as the coding loop; thinking stays out of the visible answer.
@@ -1277,10 +1390,10 @@ async function runAssistantTurn(
         recordChatUsage(res.model, client.kind === "cloud", res.usage, {
           in: messages.reduce((n, m) => n + m.content.length, 0),
           out: res.content.length,
-        }, ctx.cwd);
+        }, ctx.cwd, aHarness.profile.id);
         messages.push({ role: "assistant", content: res.content });
         last = res.content;
-        const tool = await execToolBlock(aCtx, res.content, config, null, undefined, [], undefined);
+        const tool = await execToolBlock(aCtx, res.content, config, null, undefined, [], undefined, { profile: aHarness.profile, repairState: aRepairState });
         if (tool.done) {
           const out = tool.note || last;
           emitGlobalHook("agent.turn.end", { role: "general", model: res.model, lane: "assistant" });

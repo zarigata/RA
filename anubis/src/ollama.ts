@@ -784,18 +784,23 @@ export interface FallbackAttempt {
   ms: number;
   ok: boolean;
   error?: string;
+  /** Harness profile id resolved for THIS attempt's model (P4.4). */
+  profileId?: string;
 }
 
 /**
  * Run a chat request through the fallback chain, recording per-attempt
  * latency and host. Returns the first successful result plus the attempt log.
- * Throws if every candidate fails.
+ * Throws if every candidate fails. `profileFor` (P4.4) resolves the harness
+ * profile id per candidate so latency logs carry the profile in force —
+ * the fallback model's own profile, never the primary's.
  */
 export async function runWithFallback(
   configured: string,
   env: Record<string, string | undefined>,
   run: (client: OllamaClient, model: string) => Promise<ChatResult>,
   pick: (candidate: string, env: Record<string, string | undefined>) => Promise<{ client: OllamaClient; model: string }> = pickClientForModel,
+  profileFor?: (candidate: string) => string | undefined,
 ): Promise<{ result: ChatResult; attempts: FallbackAttempt[] }> {
   const attempts: FallbackAttempt[] = [];
   let lastErr: Error | null = null;
@@ -810,6 +815,7 @@ export async function runWithFallback(
         host: hostTag(client.baseURL, client.kind),
         ms: Date.now() - t0,
         ok: true,
+        ...(profileFor ? { profileId: profileFor(candidate) } : {}),
       });
       recordLatency(attempts[attempts.length - 1].host, attempts[attempts.length - 1].ms, true);
       return { result, attempts };
@@ -822,6 +828,7 @@ export async function runWithFallback(
         ms: Date.now() - t0,
         ok: false,
         error: lastErr.message,
+        ...(profileFor ? { profileId: profileFor(candidate) } : {}),
       });
     }
   }

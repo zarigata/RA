@@ -6,7 +6,12 @@
 // and the negative control (corrupted profile fails loudly).
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { listHarnessProfiles, resolveHarness, type HarnessProfile } from "../src/harness/matrix.ts";
+import { execToolBlock } from "../src/agent.ts";
+import { runWithFallback } from "../../anubis/src/ollama.ts";
 import {
   HarnessWiringError,
   applyProfileEdit,
@@ -258,5 +263,99 @@ describe("P4.4 role-fit ordering (MoA + Legion share the scorer)", () => {
     const coder30 = resolveRunHarness("qwen3-coder:30b").profile;
     expect(scoreProfileForRole(opus, "critic")).toBeGreaterThan(scoreProfileForRole(coder30, "critic"));
     expect(scoreProfileForRole(coder30, "scout")).toBeGreaterThan(scoreProfileForRole(opus, "scout"));
+  });
+});
+
+describe("P4.4 runner enforcement through execToolBlock", () => {
+  const trailingComma = '{"name":"READ","args":{"path":"a.txt",}}';
+  const cleanJson = '{"name":"READ","args":{"path":"a.txt"}}';
+  const srEdit = "EDIT a.txt\n<<<<<<< OLD\nold line\n=======\nnew line\n>>>>>>> NEW";
+  const diffEdit = "EDIT a.txt\n@@ -1,3 +1,3 @@\n ctx\n-old line\n+new line\n ctx";
+
+  function fixture() {
+    const dir = mkdtempSync(join(tmpdir(), "ra-p44-"));
+    writeFileSync(join(dir, "a.txt"), "ctx\nold line\nctx\n");
+    const ctx = { cwd: dir, mutations: { count: 0 }, filesWritten: [] as string[] };
+    return { dir, ctx };
+  }
+  const h = (p: HarnessProfile) => ({ profile: p, repairState: newRepairRunState() });
+
+  test("strict profile rejects a trailing-comma call; lenient repairs and runs it", async () => {
+    const { dir, ctx } = fixture();
+    try {
+      const bad = await execToolBlock(ctx, trailingComma, undefined, null, undefined, [], undefined, h(strict));
+      expect(bad.done).toBe(false);
+      expect(bad.note).toContain("strict repair");
+      const good = await execToolBlock(ctx, trailingComma, undefined, null, undefined, [], undefined, h(lenient));
+      expect(good.note).toContain("old line");
+      const clean = await execToolBlock(ctx, cleanJson, undefined, null, undefined, [], undefined, h(strict));
+      expect(clean.note).toContain("old line");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("diff profile applies unified diffs and rejects search-replace", async () => {
+    const { dir, ctx } = fixture();
+    try {
+      const rejected = await execToolBlock(ctx, srEdit, undefined, null, undefined, [], undefined, h(aggressive));
+      expect(rejected.note).toContain("unified diff");
+      expect(readFileSync(join(dir, "a.txt"), "utf-8")).toContain("old line");
+      const applied = await execToolBlock(ctx, diffEdit, undefined, null, undefined, [], undefined, h(aggressive));
+      expect(applied.note).toContain("Edited a.txt");
+      expect(readFileSync(join(dir, "a.txt"), "utf-8")).toContain("new line");
+      expect(ctx.mutations.count).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("search-replace profile rejects diff payloads; whole-file profile demands WRITE", async () => {
+    const { dir, ctx } = fixture();
+    try {
+      const diffRejected = await execToolBlock(ctx, diffEdit, undefined, null, undefined, [], undefined, h(lenient));
+      expect(diffRejected.note).toContain("search-replace");
+      const wfRejected = await execToolBlock(ctx, srEdit, undefined, null, undefined, [], undefined, h(wholeFile));
+      expect(wfRejected.note).toContain("WRITE");
+      const srApplied = await execToolBlock(ctx, srEdit, undefined, null, undefined, [], undefined, h(lenient));
+      expect(srApplied.note).toContain("Edited a.txt");
+      expect(readFileSync(join(dir, "a.txt"), "utf-8")).toContain("new line");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("without a harness context, legacy behaviour is unchanged", async () => {
+    const { dir, ctx } = fixture();
+    try {
+      const r = await execToolBlock(ctx, srEdit, undefined, null, undefined, [], undefined);
+      expect(r.note).toContain("Edited a.txt");
+      const prose = await execToolBlock(ctx, "I have reviewed the file; it looks correct.", undefined, null, undefined, [], undefined, h(lenient));
+      expect(prose.done).toBe(false);
+      expect(prose.note).toBe("");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("runWithFallback records each attempt's own profile id", async () => {
+    const fakeClient = { baseURL: "http://localhost:11434", kind: "local" } as never;
+    const { attempts } = await runWithFallback(
+      "claude-opus-5.5",
+      {},
+      async (_c, model) => {
+        if (model.includes("opus")) throw new Error("provider down");
+        return { model, content: "ok", usage: null } as never;
+      },
+      async (candidate) => ({ client: fakeClient, model: candidate }),
+      (candidate) => resolveRunHarness(candidate).profile.id,
+    );
+    expect(attempts.length).toBeGreaterThanOrEqual(2);
+    expect(attempts[0]!.ok).toBe(false);
+    expect(attempts[0]!.profileId).toBe("claude-opus-5.5");
+    const winner = attempts[attempts.length - 1]!;
+    expect(winner.ok).toBe(true);
+    expect(winner.profileId).toBe(resolveRunHarness(winner.configured).profile.id);
+    expect(winner.profileId).not.toBe(attempts[0]!.profileId);
   });
 });

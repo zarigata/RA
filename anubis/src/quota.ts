@@ -4,6 +4,8 @@
 // the capability router fails over to the next-best provider for the job.
 // State persists in ~/.ra/quota.json (RA_QUOTA_PATH overrides, for tests).
 
+import { providerKindOf } from "./provider-error.ts";
+
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -35,6 +37,10 @@ function save(store: Store): void {
  * never fail over; quota errors must.
  */
 export function isQuotaError(e: unknown): boolean {
+  // Typed errors win (P5.6): only rate-limit is quota; a typed auth
+  // error whose body mentions "quota" must not fail over.
+  const kind = providerKindOf(e);
+  if (kind) return kind === "rate-limit";
   const msg = e instanceof Error ? e.message : String(e);
   if (/\b429\b/.test(msg)) return true;
   return /quota|rate[ _-]?limit|too many requests|insufficient(?:\s+\w+)?\s*(?:credits?|balance|funds)?|billing|exceeded your|payment required|capacity/i.test(msg);

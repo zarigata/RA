@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { AGENTS_DIR, ANUBIS_HOME } from "./paths.ts";
 import { runImportedHooksFor } from "./plugins/hook-shim.ts";
-import { pickOllamaEndpoint, pickModel, pickClientForModel, resolveModelFallbacks, isAuthError, isUserCancel, isContextOverflowError } from "../../anubis/src/ollama.ts";
+import { pickOllamaEndpoint, pickModel, pickClientForModel, resolveModelFallbacks, isAuthError, isUserCancel, isContextOverflowError, providerKindOf } from "../../anubis/src/ollama.ts";
 import { recordChatUsage, estimateCost, estimateTokensFromChars } from "../../anubis/src/cost.ts";
 import type { AgentRunEvent } from "./run-events.ts";
 import { contextPolicy, modelMaxContext, modelMaxContextLive, usableContext, modelKind, ContextLedger, type ContextInfo, type ContextPressure } from "../../anubis/src/context-limits.ts";
@@ -840,6 +840,10 @@ export function abortActiveTurn(): boolean {
 
 /** Transient failures worth one automatic retry (timeouts, resets, 5xx). */
 export function isTransientError(e: unknown): boolean {
+  // Typed provider errors carry their own retryable verdict (P5.6) —
+  // a typed 401 is never retried even if its body mentions "timeout".
+  const kind = providerKindOf(e);
+  if (kind) return kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server";
   const msg = e instanceof Error ? e.message : String(e);
   return (
     /timeout|empty response/i.test(msg) ||

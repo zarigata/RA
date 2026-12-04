@@ -1,5 +1,17 @@
 import { collectToolCalls, collectedToolText, type StreamToolCall } from "./tool-call.ts";
 import { recordLatency } from "./latency.ts";
+import {
+  ProviderError,
+  providerAuthError,
+  providerEmptyError,
+  providerErrorFromStatus,
+  providerKindOf,
+  providerTimeoutError,
+  wrapTransportError,
+} from "./provider-error.ts";
+
+export { ProviderError, providerKindOf };
+export type { ProviderErrorKind } from "./provider-error.ts";
 // src/ollama.ts — Ollama client (cloud OpenAI-compat + LAN/local native)
 
 export interface OllamaConfig {
@@ -119,7 +131,7 @@ export function parseSSEFrame(
   } catch {
     return null;
   }
-  if (j.error) throw new Error(`Provider stream error: ${typeof j.error === "string" ? j.error : JSON.stringify(j.error)}`);
+  if (j.error) throw new ProviderError("server", `Provider stream error: ${typeof j.error === "string" ? j.error : JSON.stringify(j.error)}`);
   return {
     token: j.choices?.[0]?.delta?.content ?? "",
     toolCalls: j.choices?.[0]?.delta?.tool_calls,
@@ -171,7 +183,7 @@ export class OllamaClient {
   static fromEnv(env: Record<string, string | undefined>): OllamaClient {
     const apiKey = env.OLLAMA_API_KEY;
     const baseURL = env.OLLAMA_BASE_URL ?? "https://ollama.com/v1";
-    if (!apiKey) throw new Error("OLLAMA_API_KEY not set");
+    if (!apiKey) throw providerAuthError("OLLAMA_API_KEY not set", "ollama-cloud");
     return new OllamaClient({ baseURL, apiKey, kind: "cloud" });
   }
 
@@ -209,18 +221,28 @@ export class OllamaClient {
 
   async listNativeModels(): Promise<string[]> {
     const base = this.cfg.baseURL.replace(/\/v1$/, "");
-    const res = await fetch(`${base}/api/tags`);
-    if (!res.ok) throw new Error(`listNativeModels ${res.status}`);
+    let res: Response;
+    try {
+      res = await fetch(`${base}/api/tags`);
+    } catch (e) {
+      throw wrapTransportError(e, "listNativeModels");
+    }
+    if (!res.ok) throw providerErrorFromStatus("listNativeModels", res.status, "");
     const data = (await res.json()) as { models?: Array<{ name: string }> };
     return (data.models ?? []).map((m) => m.name);
   }
 
   async listModels(timeoutMs = 5000): Promise<string[]> {
-    const res = await fetch(`${this.cfg.baseURL}/models`, {
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { Authorization: `Bearer ${this.cfg.apiKey}` },
-    });
-    if (!res.ok) throw new Error(`listModels ${res.status}: ${await res.text()}`);
+    let res: Response;
+    try {
+      res = await fetch(`${this.cfg.baseURL}/models`, {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { Authorization: `Bearer ${this.cfg.apiKey}` },
+      });
+    } catch (e) {
+      throw wrapTransportError(e, "listModels");
+    }
+    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text());
     const data = (await res.json()) as { data?: Array<{ id: string }> };
     return (data.data ?? []).map((m) => m.id);
   }
@@ -284,7 +306,7 @@ export class OllamaClient {
           ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
         }),
       });
-      if (!res.ok) throw new Error(`chat ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw providerErrorFromStatus("chat", res.status, await res.text());
       const data = (await res.json()) as {
         choices: Array<{ message: { content: string; tool_calls?: StreamToolCall[] } }>;
         model: string;
@@ -300,9 +322,9 @@ export class OllamaClient {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes("abort") || (e as { name?: string })?.name === "TimeoutError") {
-        throw new Error(`chat timeout after ${timeoutMs}ms model=${model}`);
+        throw providerTimeoutError("chat", timeoutMs, model);
       }
-      throw e;
+      throw wrapTransportError(e, "chat");
     } finally {
       clearTimeout(timer);
     }
@@ -332,7 +354,7 @@ export class OllamaClient {
           ...nativeOptions(opts),
         }),
       });
-      if (!res.ok) throw new Error(`nativeChat ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw providerErrorFromStatus("nativeChat", res.status, await res.text());
       const data = (await res.json()) as {
         message?: { content: string };
         model: string;
@@ -351,9 +373,9 @@ export class OllamaClient {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
-        throw new Error(`nativeChat timeout after ${timeoutMs}ms model=${model}`);
+        throw providerTimeoutError("nativeChat", timeoutMs, model);
       }
-      throw e;
+      throw wrapTransportError(e, "nativeChat");
     } finally {
       clearTimeout(timer);
     }
@@ -391,7 +413,7 @@ export class OllamaClient {
           ...nativeOptions(opts),
         }),
       });
-      if (!res.ok) throw new Error(`nativeChatStream ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw providerErrorFromStatus("nativeChatStream", res.status, await res.text());
       const reader = res.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -428,9 +450,9 @@ export class OllamaClient {
       if (opts.signal?.aborted) throw new Error(opts.signal.reason ? String(opts.signal.reason) : `model call aborted after ${timeoutMs}ms timeout (model=${model})`);
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
-        throw new Error(`nativeChatStream timeout after ${timeoutMs}ms model=${model}`);
+        throw providerTimeoutError("nativeChatStream", timeoutMs, model);
       }
-      throw e;
+      throw wrapTransportError(e, "nativeChatStream");
     } finally {
       clearTimeout(timer);
     }
@@ -464,7 +486,7 @@ export class OllamaClient {
           ...(opts.maxTokens != null ? { max_tokens: opts.maxTokens } : {}),
         }),
       });
-      if (!res.ok) throw new Error(`chatStream ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw providerErrorFromStatus("chatStream", res.status, await res.text());
       const reader = res.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -501,16 +523,16 @@ export class OllamaClient {
         if (part?.usage) usage = part.usage;
       }
       const output = collectedToolText(calls) || content;
-      if (!output.trim()) throw new Error(`Empty response from ${model}; type=${res.headers.get("content-type")}; pending=${buf.length}; frames=${[...frameShapes].join(";")}`);
+      if (!output.trim()) throw providerEmptyError(`Empty response from ${model}; type=${res.headers.get("content-type")}; pending=${buf.length}; frames=${[...frameShapes].join(";")}`);
       return { content: output, model: usedModel, usage };
     } catch (e) {
       // A bare local-timeout abort carries no reason; user/run cancellations carry one.
       if (opts.signal?.aborted) throw new Error(opts.signal.reason ? String(opts.signal.reason) : `model call aborted after ${timeoutMs}ms timeout (model=${model})`);
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
-        throw new Error(`chatStream timeout after ${timeoutMs}ms model=${model}`);
+        throw providerTimeoutError("chatStream", timeoutMs, model);
       }
-      throw e;
+      throw wrapTransportError(e, "chatStream");
     } finally {
       clearTimeout(timer);
     }
@@ -559,7 +581,7 @@ export async function pickOllamaEndpoint(
     const client = OllamaClient.fromLocal(url);
     if (await client.probe(2000)) return client;
   }
-  throw new Error("No reachable small Ollama (tried OLLAMA_LAN_URL and localhost)");
+  throw new ProviderError("unreachable", "No reachable small Ollama (tried OLLAMA_LAN_URL and localhost)");
 }
 
 /**
@@ -643,7 +665,7 @@ export async function pickClientForModel(
     const { resolveAnthropicClient } = await import("./anthropic.ts");
     const client = resolveAnthropicClient(configured, providers, env);
     if (client) return { client, model: bare };
-    throw new Error("claude/* model selected but no usable key: set ANTHROPIC_API_KEY (or provider.claude.options.apiKey)");
+    throw providerAuthError("claude/* model selected but no usable key: set ANTHROPIC_API_KEY (or provider.claude.options.apiKey)", "anthropic");
   }
 
   const custom = resolveProviderClient(configured, providers, env);
@@ -684,7 +706,7 @@ export async function pickClientForModel(
     const model = pickModel(configured, openai.availableModels);
     return { client: openai, model };
   }
-  throw new Error("No reachable small Ollama at OLLAMA_LAN_URL (or localhost fallback)");
+  throw new ProviderError("unreachable", "No reachable small Ollama at OLLAMA_LAN_URL (or localhost fallback)");
 }
 
 export function pickModel(
@@ -757,6 +779,11 @@ export function resolveModelFallbacks(configured: string, fallbacks?: ModelFallb
 
 /** Provider auth failures must fail loudly — an explicit cloud selection never falls back on a bad key. */
 export function isAuthError(e: unknown): boolean {
+  // Typed errors win outright (P5.6): a 401 whose body mentions "quota"
+  // is still auth; a typed rate-limit is never auth. Message patterns
+  // remain only for untyped legacy errors.
+  const kind = providerKindOf(e);
+  if (kind) return kind === "auth";
   const msg = e instanceof Error ? e.message : String(e);
   return /\b40[13]\b|unauthorized|forbidden|invalid api key|authentication/i.test(msg);
 }
@@ -786,6 +813,8 @@ export interface FallbackAttempt {
   error?: string;
   /** Harness profile id resolved for THIS attempt's model (P4.4). */
   profileId?: string;
+  /** Typed provider-error kind for failed attempts (P5.6). */
+  errorKind?: import("./provider-error.ts").ProviderErrorKind;
 }
 
 /**
@@ -828,6 +857,7 @@ export async function runWithFallback(
         ms: Date.now() - t0,
         ok: false,
         error: lastErr.message,
+        ...(providerKindOf(lastErr) ? { errorKind: providerKindOf(lastErr) } : {}),
         ...(profileFor ? { profileId: profileFor(candidate) } : {}),
       });
     }
@@ -866,7 +896,7 @@ export async function warmOllama(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model, prompt: "", keep_alive: ka ?? 1_800_000 }),
   });
-  if (!res.ok) throw new Error(`warm ${res.status}: ${await res.text()}`);
+  if (!res.ok) throw providerErrorFromStatus("warm", res.status, await res.text());
   await res.json();
   return { model, ms: Date.now() - t0, loaded: true };
 }

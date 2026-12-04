@@ -112,3 +112,5 @@ tests/tui.test.ts
 tests/ui.test.ts
 tests/verify.test.ts
 tests/which.test.ts
+ra/tests/provider-errors.test.ts
+tests/provider-error.test.ts

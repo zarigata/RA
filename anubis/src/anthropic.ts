@@ -14,6 +14,13 @@ import {
   type ProviderDef,
   type StreamChatOptions,
 } from "./ollama.ts";
+import {
+  ProviderError,
+  providerEmptyError,
+  providerErrorFromStatus,
+  providerTimeoutError,
+  wrapTransportError,
+} from "./provider-error.ts";
 
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 export const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
@@ -273,7 +280,7 @@ export function parseAnthropicEvent(data: string): AnthropicStreamPart | null {
   }
   if (j.error) {
     const msg = typeof j.error === "string" ? j.error : (j.error.message ?? JSON.stringify(j.error));
-    throw new Error(`Provider stream error: ${msg}`);
+    throw new ProviderError("server", `Provider stream error: ${msg}`, { provider: "anthropic" });
   }
   switch (j.type) {
     case "content_block_delta":
@@ -351,11 +358,16 @@ export class AnthropicClient extends OllamaClient {
 
   /** Anthropic's /v1/models answers the OpenAI {data:[{id}]} shape. */
   async listModels(timeoutMs = 5000): Promise<string[]> {
-    const res = await fetch(`${this.baseURL}/models`, {
-      headers: this.headers(),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) throw new Error(`listModels ${res.status}: ${await res.text()}`);
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseURL}/models`, {
+        headers: this.headers(),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e) {
+      throw wrapTransportError(e, "listModels", "anthropic");
+    }
+    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text(), "anthropic");
     const data = (await res.json()) as { data?: Array<{ id: string }> };
     return (data.data ?? []).map((m) => m.id);
   }
@@ -386,9 +398,9 @@ export class AnthropicClient extends OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify(req.body),
       });
-      if (!res.ok) throw new Error(`anthropic chat ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw providerErrorFromStatus("anthropic chat", res.status, await res.text(), "anthropic");
       const data = (await res.json()) as AnthropicMessagesResponse;
-      if (data.error) throw new Error(`anthropic chat: ${data.error.message ?? data.error.type}`);
+      if (data.error) throw new ProviderError("server", `anthropic chat: ${data.error.message ?? data.error.type}`, { provider: "anthropic" });
       return mapAnthropicResponse(data, model);
     } catch (e) {
       throw this.wrapError(e, "chat", timeoutMs, model);
@@ -433,7 +445,7 @@ export class AnthropicClient extends OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify(req.body),
       });
-      if (!res.ok) throw new Error(`anthropic chatStream ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw providerErrorFromStatus("anthropic chatStream", res.status, await res.text(), "anthropic");
       const reader = res.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -482,7 +494,7 @@ export class AnthropicClient extends OllamaClient {
       }
       for (const line of buf.split(/\r?\n/)) apply(line); // tail without trailing blank line
       if (!content.trim()) {
-        throw new Error(`Empty response from ${model} (anthropic); type=${res.headers.get("content-type")}`);
+        throw providerEmptyError(`Empty response from ${model} (anthropic); type=${res.headers.get("content-type")}`, "anthropic");
       }
       // Preserve thinking blocks for the tool-result follow-up turn: store
       // the raw blocks (in stream order) keyed by the answer they accompany.
@@ -523,9 +535,10 @@ export class AnthropicClient extends OllamaClient {
   private wrapError(e: unknown, what: string, timeoutMs: number, model: string): Error {
     const msg = e instanceof Error ? e.message : String(e);
     if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
-      return new Error(`anthropic ${what} timeout after ${timeoutMs}ms model=${model}`);
+      return providerTimeoutError(`anthropic ${what}`, timeoutMs, model, "anthropic");
     }
-    return e instanceof Error ? e : new Error(msg);
+    const wrapped = wrapTransportError(e, `anthropic ${what}`, "anthropic");
+    return wrapped instanceof Error ? wrapped : new Error(msg);
   }
 }
 

@@ -115,9 +115,11 @@ const BUDGET_PATTERNS = [
 
 /**
  * Map an arbitrary thrown value onto the exit-code contract. Typed errors
- * win (ConfigError, HarnessWiringError, UsageError, BudgetError); message
- * patterns cover the legacy `throw new Error("Usage: …")` sites and
- * provider client failures. Anything unrecognised is a runtime failure.
+ * win (ConfigError, HarnessWiringError, UsageError, BudgetError,
+ * ProviderError); message patterns cover the legacy
+ * `throw new Error("Usage: …")` sites and untyped provider failures
+ * (demoted fallback, P5.6 — typed provider errors never reach them).
+ * Anything unrecognised is a runtime failure.
  */
 export function classifyError(err: unknown): ExitCode {
   const name = nameOf(err);
@@ -132,6 +134,9 @@ export function classifyError(err: unknown): ExitCode {
   // WorkflowConfigError (P4.9): the workflow definition is invalid —
   // fix the script, then re-run.
   if (name === "WorkflowConfigError") return EXIT.CONFIG;
+  // ProviderError (P5.6): the client layer classified the failure by
+  // status/transport kind — provider class regardless of message text.
+  if (name === "ProviderError") return EXIT.PROVIDER;
   if (USAGE_PATTERNS.some((p) => p.test(msg))) return EXIT.USAGE;
   if (CONFIG_PATTERNS.some((p) => p.test(msg))) return EXIT.CONFIG;
   if (BUDGET_PATTERNS.some((p) => p.test(msg))) return EXIT.BUDGET;

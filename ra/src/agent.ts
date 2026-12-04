@@ -43,6 +43,13 @@ import {
   type ResolvedHarness,
 } from "./harness/wiring.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
+import {
+  buildHookRuntime,
+  daemonHookTreeEmitter,
+  newHookSessionId,
+  summarize,
+  type HookRuntime,
+} from "./hooks/index.ts";
 
 /** Host tag for a local base URL: last IPv4 octet, hostname, or "local". */
 function hostTagOf(baseURL: string): string {
@@ -380,6 +387,27 @@ export function splitToolBlocks(content: string): string[] {
 export interface HarnessToolContext {
   profile: HarnessProfile;
   repairState: RepairRunState;
+  /** Native lifecycle hooks (P4.8): PreToolUse/PreEdit/PostToolUse gates. */
+  hooks?: HookRuntime;
+  /** Agent identity for hook payloads (role + model in force). */
+  hookAgent?: { role: string; model: string };
+  /** Internal: hook notes (modifications) collected for the wrapper to append. */
+  hookNotes?: string[];
+}
+
+const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST)\b/i;
+
+/**
+ * Validate a PreToolUse hook's updatedInput against the tool grammar:
+ * same verb as the original call, exactly one tool block, non-empty.
+ * A hook may rewrite arguments, never smuggle a different tool.
+ */
+export function validateUpdatedInput(originalVerb: string, updated: string): string | null {
+  const verb = updated.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
+  if (!verb) return "updatedInput is not a tool call";
+  if (verb !== originalVerb.toLowerCase()) return `updatedInput changes the tool (${originalVerb} → ${verb})`;
+  if (splitToolBlocks(updated).length !== 1) return "updatedInput must contain exactly one tool call";
+  return null;
 }
 
 export async function execToolBlock(
@@ -392,11 +420,26 @@ export async function execToolBlock(
   mcpCall?: (name: string, args: Record<string, unknown>) => Promise<string>,
   harness?: HarnessToolContext,
 ): Promise<{ done: boolean; note: string }> {
-  const result = await execToolBlockInner(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall, harness);
+  const hookNotes: string[] = [];
+  const result = await execToolBlockInner(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall, harness ? { ...harness, hookNotes } : harness);
   // Imported PostToolUse handlers fire after every tool execution (Wave B).
   // Non-blocking by design — the tool already ran; decision output is ignored.
-  const verb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST)\b/i)?.[1]?.toLowerCase();
+  const verb = content.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
   if (verb) void runImportedHooksFor("tool.execute.after", { tool_name: verb, tool_input: { command: content }, tool_response: result.note, cwd: ctx.cwd }, ctx.cwd);
+  // Native PostToolUse (P4.8): observe + annotate. Fires only when a tool
+  // actually executed — a PreToolUse/PreEdit block means nothing ran, so
+  // there is nothing to observe. Annotations ride the tool result so the
+  // model sees them; they cannot undo the tool.
+  if (verb && harness?.hooks && !result.done && !result.note.startsWith("Error: hook '")) {
+    const post = await harness.hooks.fire("PostToolUse", {
+      tool: { name: verb, inputSummary: summarize(content) },
+      agent: harness.hookAgent ? { role: harness.hookAgent.role, model: harness.hookAgent.model, harnessProfile: harness.profile.id } : undefined,
+      result: { status: result.note.startsWith("Error:") ? "error" : "done", summary: summarize(result.note) },
+      nodeId: currentScope()?.node?.id,
+    });
+    hookNotes.push(...post.annotations);
+  }
+  if (hookNotes.length && result.note) return { ...result, note: `${result.note}\n${hookNotes.join("\n")}` };
   return result;
 }
 
@@ -450,6 +493,27 @@ async function execToolBlockInner(
     }
     return { done: false, note: notes.join("\n---\n") };
   }
+  // Native PreToolUse gate (P4.8): fires on the repaired, normalized,
+  // single-block call. A block returns a tool error the model can react
+  // to (never a crash); updatedInput is validated against the grammar
+  // (same verb, one block) and the modification is logged into the
+  // result note. Batched replies recurse above, so each block gates
+  // individually.
+  if (verbMatch && harness?.hooks?.hasHooks("PreToolUse", verbMatch[1]!.toLowerCase())) {
+    const verb = verbMatch[1]!.toLowerCase();
+    const pre = await harness.hooks.fire("PreToolUse", {
+      tool: { name: verb, inputSummary: summarize(content), input: content },
+      agent: harness.hookAgent ? { role: harness.hookAgent.role, model: harness.hookAgent.model, harnessProfile: harness.profile.id } : undefined,
+      nodeId: currentScope()?.node?.id,
+    });
+    if (pre.blocked) return { done: false, note: `Error: hook '${pre.blockedBy}' blocked ${verb}: ${pre.reason ?? "denied"}` };
+    if (pre.updatedInput !== undefined) {
+      const invalid = validateUpdatedInput(verb, pre.updatedInput);
+      if (invalid) return { done: false, note: `Error: hook '${pre.updatedBy}' returned invalid updatedInput: ${invalid}` };
+      content = normalizeToolText(pre.updatedInput);
+      harness.hookNotes?.push(`[hook:${pre.updatedBy} modified tool input]`);
+    }
+  }
   if (/^UNSUPPORTED_TOOL|<tool_calls>/i.test(content.trim())) return { done: false, note: "Error: unsupported tool call. Use the exact tool grammar from the system prompt." };
   const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST)\b/i)?.[1]?.toLowerCase();
   if (requestedVerb) {
@@ -468,11 +532,28 @@ async function execToolBlockInner(
     return null;
   };
 
+  // Native PreEdit gate (P4.8): fires after RA's own permission checks,
+  // immediately before a write applies. A block leaves the file
+  // untouched and returns a tool error the model can react to.
+  const preEdit = async (verb: string, path: string): Promise<string | null> => {
+    if (!harness?.hooks?.hasHooks("PreEdit", verb)) return null;
+    const out = await harness.hooks.fire("PreEdit", {
+      tool: { name: verb, inputSummary: summarize(content) },
+      edit: { path, verb },
+      agent: harness.hookAgent ? { role: harness.hookAgent.role, model: harness.hookAgent.model, harnessProfile: harness.profile.id } : undefined,
+      nodeId: currentScope()?.node?.id,
+    });
+    return out.blocked ? `Error: hook '${out.blockedBy}' blocked ${verb} ${path}: ${out.reason ?? "denied"}` : null;
+  };
+
   const write = content.match(/^WRITE[ \t]+([^\n]+)\n(`{3,})[^\n]*\n([\s\S]*)^\2[ \t]*$/im);
   if (write) {
     const d = denied("write");
     if (d) return { done: false, note: d };
-    return { done: false, note: tools.toolWrite(ctx, write[1].trim().replace(/^["\']|["\']$/g, ""), write[3].replace(/\n$/, "")) };
+    const writePath = write[1].trim().replace(/^["\']|["\']$/g, "");
+    const pe = await preEdit("write", writePath);
+    if (pe) return { done: false, note: pe };
+    return { done: false, note: tools.toolWrite(ctx, writePath, write[3].replace(/\n$/, "")) };
   }
   // P4.4 edit-format enforcement: the profile's format is the only one
   // accepted. Diff profiles apply via toolApplyEdit; whole-file profiles
@@ -484,6 +565,8 @@ async function execToolBlockInner(
     if (harness.profile.editFormat === "diff") {
       const d = denied("edit");
       if (d) return { done: false, note: d };
+      const pe = await preEdit("edit", editVerb[1]);
+      if (pe) return { done: false, note: pe };
       return { done: false, note: tools.toolApplyEdit(ctx, editVerb[1], editVerb[2], harness.profile) };
     }
   }
@@ -493,6 +576,8 @@ async function execToolBlockInner(
   if (edit) {
     const d = denied("edit");
     if (d) return { done: false, note: d };
+    const pe = await preEdit("edit", edit[1]);
+    if (pe) return { done: false, note: pe };
     return { done: false, note: tools.toolEdit(ctx, edit[1], edit[2], edit[3]) };
   }
   const multiedit = content.match(/^MULTIEDIT\s+(\S+)\s*\n([\s\S]*)/im);
@@ -510,6 +595,8 @@ async function execToolBlockInner(
       ops.push({ old: m[1], new: m[2] });
     }
     if (!ops.length) return { done: false, note: "Error: MULTIEDIT had no edit blocks" };
+    const pe = await preEdit("multiedit", multiedit[1]);
+    if (pe) return { done: false, note: pe };
     return { done: false, note: tools.toolMultiEdit(ctx, multiedit[1], ops) };
   }
   const read = content.match(/^READ\s+(\S+)/im);
@@ -632,6 +719,8 @@ async function execToolBlockInner(
   if (fence) {
     const d = denied("write");
     if (d) return { done: false, note: d };
+    const pe = await preEdit("write", fence[1]);
+    if (pe) return { done: false, note: pe };
     return { done: false, note: tools.toolWrite(ctx, fence[1], fence[2].trim()) };
   }
   // ponytail: bare-fence recovery — models that answer with a raw fenced file
@@ -646,12 +735,20 @@ async function execToolBlockInner(
     const innerWrite = inner.match(/^WRITE[ \t]+(\S+)\n([\s\S]*)$/i);
     if (fenceAll && innerWrite && innerWrite[2].trim()) {
       const d = denied("write");
-      if (!d) return { done: false, note: tools.toolWrite(ctx, innerWrite[1]!, innerWrite[2]) + `\nRA: wrote ${innerWrite[1]} (WRITE was nested inside the fence)` };
+      if (!d) {
+        const pe = await preEdit("write", innerWrite[1]!);
+        if (pe) return { done: false, note: pe };
+        return { done: false, note: tools.toolWrite(ctx, innerWrite[1]!, innerWrite[2]) + `\nRA: wrote ${innerWrite[1]} (WRITE was nested inside the fence)` };
+      }
     }
     const name = content.match(/\b([\w.-]+\.(?:py|js|ts|tsx|jsx|sh|md|json|html|css|go|rs|java|c|cpp|rb|toml|yaml|yml))\b/);
     if (fenceAll && name && inner.trim() && !innerWrite) {
       const d = denied("write");
-      if (!d) return { done: false, note: tools.toolWrite(ctx, name[1]!, inner) + `\nRA: wrote ${name[1]} from an unlabeled fence — use WRITE <path> for tracked edits.` };
+      if (!d) {
+        const pe = await preEdit("write", name[1]!);
+        if (pe) return { done: false, note: pe };
+        return { done: false, note: tools.toolWrite(ctx, name[1]!, inner) + `\nRA: wrote ${name[1]} from an unlabeled fence — use WRITE <path> for tracked edits.` };
+      }
     }
   }
   if (requestedVerb) return { done: false, note: `Error: malformed ${requestedVerb.toUpperCase()} call. Follow the exact tool format, including fences or edit markers.` };
@@ -957,6 +1054,30 @@ async function executeTaskAgent(
   if (promptGuard.blocked) {
     return { role, model: configured, output: `Error: imported hook blocked the prompt: ${promptGuard.reason ?? "denied"}` };
   }
+  // Native lifecycle hooks (P4.8): one runtime per run. Invalid hook
+  // config throws ConfigError (exit 3) here, before any model call.
+  const hooks = buildHookRuntime(config, {
+    sessionId: currentScope()?.node?.id ?? newHookSessionId(),
+    projectRoot: ctx.cwd,
+    emitTree: daemonHookTreeEmitter(),
+  });
+  const hookAgentBase = { role, model: configured, harnessProfile: resolveRunHarness(configured).profile.id };
+  if (hooks.hasHooks("SessionStart")) {
+    const started = await hooks.fire("SessionStart", { agent: hookAgentBase, nodeId: currentScope()?.node?.id });
+    if (started.blocked) {
+      return { role, model: configured, output: `Error: hook '${started.blockedBy}' blocked session start: ${started.reason ?? "denied"}` };
+    }
+  }
+  if (hooks.hasHooks("UserPromptSubmit")) {
+    const submitted = await hooks.fire("UserPromptSubmit", {
+      prompt: { summary: summarize(task) },
+      agent: hookAgentBase,
+      nodeId: currentScope()?.node?.id,
+    });
+    if (submitted.blocked) {
+      return { role, model: configured, output: `Error: hook '${submitted.blockedBy}' blocked the prompt: ${submitted.reason ?? "denied"}` };
+    }
+  }
   const { client, model } = await pickClientForModel(configured, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
   const permDetail = loadAgentPermissionDetail(role, ctx.cwd);
   const agentPerms = permDetail?.tools ?? null;
@@ -1006,6 +1127,14 @@ async function executeTaskAgent(
   if (adaptive) await refreshLedger(configured);
   const result = await runAgentLoop();
   if (currentScope()?.node) currentScope()!.node!.model = result.model;
+  // Native TaskComplete (P4.8): observe-only; the task already ended.
+  if (hooks.hasHooks("TaskComplete")) {
+    await hooks.fire("TaskComplete", {
+      agent: { role, model: result.model, harnessProfile: result.harness },
+      result: { status: result.status ?? "done", summary: summarize(result.output) },
+      nodeId: currentScope()?.node?.id,
+    });
+  }
   return { ...result, host: activeClient.kind === "cloud" ? "cloud" : hostTagOf(activeClient.baseURL) };
 
   async function runAgentLoop(): Promise<TaskResult> {
@@ -1042,7 +1171,24 @@ async function executeTaskAgent(
   });
   const spawn = async (subRole: string, subTask: string): Promise<string> => {
     if (spawnDisabled) return "Subagent spawn skipped: context is low — finish the current sub-step yourself with direct tools.";
+    // Native SubagentStart/Stop (P4.8): a blocking start hook refuses
+    // the spawn and the parent model hears why.
+    if (hooks.hasHooks("SubagentStart")) {
+      const start = await hooks.fire("SubagentStart", {
+        subagent: { role: subRole, kind: "llm", taskId: subRole },
+        agent: { role, model: usedModel, harnessProfile: harness.profile.id },
+        nodeId: currentScope()?.node?.id,
+      });
+      if (start.blocked) return `Subagent spawn blocked by hook '${start.blockedBy}': ${start.reason ?? "denied"}`;
+    }
     const result = await runTaskAgent(subRole, subTask, config, ctx, env, 4);
+    if (hooks.hasHooks("SubagentStop")) {
+      await hooks.fire("SubagentStop", {
+        subagent: { role: subRole, kind: "llm", model: result.model, harnessProfile: result.harness, taskId: subRole },
+        result: { status: result.status ?? "done", summary: summarize(result.output) },
+        nodeId: currentScope()?.node?.id,
+      });
+    }
     return result.output;
   };
   // Checkpoint: end this run cleanly carrying a handoff packet (objective,
@@ -1095,7 +1241,16 @@ async function executeTaskAgent(
       const plan = planCompaction(messages, thresholdChars);
       if (plan && i - lastCompactStep >= 3) {
         lastCompactStep = i;
-        try {
+        // Native PreCompact (P4.8): a blocking hook skips this compaction
+        // round (the min-gap latch above prevents a refire spin).
+        const preCompact = hooks.hasHooks("PreCompact")
+          ? await hooks.fire("PreCompact", {
+              agent: { role, model: usedModel, harnessProfile: harness.profile.id },
+              budget: { tokensUsed: ledger.usedTokens(messages), tokensRemaining: ledger.remaining(messages), contextPressure: pressure },
+              nodeId: currentScope()?.node?.id,
+            })
+          : null;
+        if (!preCompact?.blocked) try {
           const summary = await compactConversation(plan, config);
           messages.splice(0, messages.length,
             plan.keep[0],
@@ -1123,7 +1278,15 @@ async function executeTaskAgent(
       const plan = planCompaction(messages);
       if (plan) {
         compacted = true;
-        try {
+        // Native PreCompact (P4.8): blocking skips the legacy single-shot
+        // compaction entirely (latch above is already set).
+        const preCompact = hooks.hasHooks("PreCompact")
+          ? await hooks.fire("PreCompact", {
+              agent: { role, model: usedModel, harnessProfile: harness.profile.id },
+              nodeId: currentScope()?.node?.id,
+            })
+          : null;
+        if (!preCompact?.blocked) try {
           const summary = await compactConversation(plan, config);
           messages.splice(0, messages.length,
             plan.keep[0],
@@ -1234,7 +1397,7 @@ async function executeTaskAgent(
     recordChatUsage(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd, harness.profile.id);
     messages.push({ role: "assistant", content: last });
 
-    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState });
+    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel } });
     if (tool.note.startsWith("Error:")) toolErrors++;
     if ((tool.done || !tool.note) && needsEdit && ctx.mutations!.count === initialWrites) {
       if (completionRepairs++ >= 1 || i === steps - 1) throw new Error(`Agent ${role} ended without applying the requested edits. Last response: ${last.slice(0, 1200)}`);
@@ -1258,6 +1421,35 @@ async function executeTaskAgent(
           content: `Self-review (harness ${harness.profile.id}, self-review ${harness.profile.retry.selfReview}): before finishing, re-read the files you changed, run the relevant checks with tools, and fix any defect you find. Then return DONE again with your summary.`,
         });
         continue;
+      }
+      // Native Stop gate (P4.8): a blocking Stop hook refuses completion
+      // and the agent continues with the reason; the runtime loop guard
+      // caps refusals at 3 per task. On the final step there is no room
+      // to continue, so the block is annotated instead of honored.
+      if (hooks.hasHooks("Stop")) {
+        const stop = await hooks.fireStop({
+          agent: { role, model: res.model, harnessProfile: harness.profile.id },
+          result: { status: "done", summary: summarize(tool.note || last) },
+          budget: ledger ? { tokensUsed: ledger.usedTokens(messages), tokensRemaining: ledger.remaining(messages), contextPressure: ledger.pressure(messages) } : undefined,
+          nodeId: currentScope()?.node?.id,
+        });
+        if (stop.blocked && i < effectiveSteps - 1) {
+          messages.push({
+            role: "user",
+            content: `A Stop hook ('${stop.blockedBy}') blocked completion: ${stop.reason ?? "denied"}. Address it with tools, then return DONE again with your summary.`,
+          });
+          continue;
+        }
+        if (stop.blocked) {
+          emitGlobalHook("agent.turn.end", { role, model: res.model });
+          rootOutput = `${tool.note || last}\n[RA: Stop hook '${stop.blockedBy}' blocked completion (${stop.reason ?? "denied"}) but no steps remain — completing]`;
+          return withFallbacks({ role, model: res.model, output: rootOutput });
+        }
+        if (stop.guardExhausted) {
+          emitGlobalHook("agent.turn.end", { role, model: res.model });
+          rootOutput = `${tool.note || last}\n${stop.annotations.join("\n")}`;
+          return withFallbacks({ role, model: res.model, output: rootOutput });
+        }
       }
       emitGlobalHook("agent.turn.end", { role, model: res.model });
       rootOutput = tool.note || last;
@@ -1356,6 +1548,24 @@ async function runAssistantTurn(
         emitGlobalHook("agent.turn.end", { role: "general", lane: "assistant", blocked: "imported hook" });
         return `Error: imported hook blocked the prompt: ${promptGuard.reason ?? "denied"}`;
       }
+      // Native lifecycle hooks (P4.8) in the assistant lane: same gates
+      // as task turns (prompt, tool, stop), one runtime per turn.
+      const hooks = buildHookRuntime(config, {
+        sessionId: scope.node?.id ?? newHookSessionId(),
+        projectRoot: ctx.cwd,
+        emitTree: daemonHookTreeEmitter(),
+      });
+      if (hooks.hasHooks("UserPromptSubmit")) {
+        const submitted = await hooks.fire("UserPromptSubmit", {
+          prompt: { summary: summarize(userText) },
+          agent: { role: "general" },
+          nodeId: scope.node?.id,
+        });
+        if (submitted.blocked) {
+          emitGlobalHook("agent.turn.end", { role: "general", lane: "assistant", blocked: "hook" });
+          return `Error: hook '${submitted.blockedBy}' blocked the prompt: ${submitted.reason ?? "denied"}`;
+        }
+      }
       const { client, model } = await pickClientForModel(resolveAssistantModel(config), env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
       if (scope.node) scope.node.model = model;
       // ponytail: short asks are single-shot (1 model call + up to 2 tool
@@ -1393,10 +1603,30 @@ async function runAssistantTurn(
         }, ctx.cwd, aHarness.profile.id);
         messages.push({ role: "assistant", content: res.content });
         last = res.content;
-        const tool = await execToolBlock(aCtx, res.content, config, null, undefined, [], undefined, { profile: aHarness.profile, repairState: aRepairState });
+        const tool = await execToolBlock(aCtx, res.content, config, null, undefined, [], undefined, { profile: aHarness.profile, repairState: aRepairState, hooks, hookAgent: { role: "general", model: res.model } });
         if (tool.done) {
+          // Native Stop gate (P4.8): block → continue with the reason
+          // (loop guard caps refusals; the 3-call lane cap bounds it too).
+          if (hooks.hasHooks("Stop")) {
+            const stop = await hooks.fireStop({
+              agent: { role: "general", model: res.model, harnessProfile: aHarness.profile.id },
+              result: { status: "done", summary: summarize(tool.note || last) },
+              nodeId: scope.node?.id,
+            });
+            if (stop.blocked && i < 2) {
+              messages.push({ role: "user", content: `A Stop hook ('${stop.blockedBy}') blocked completion: ${stop.reason ?? "denied"}. Address it, then return DONE again.` });
+              continue;
+            }
+          }
           const out = tool.note || last;
           emitGlobalHook("agent.turn.end", { role: "general", model: res.model, lane: "assistant" });
+          if (hooks.hasHooks("TaskComplete")) {
+            await hooks.fire("TaskComplete", {
+              agent: { role: "general", model: res.model, harnessProfile: aHarness.profile.id },
+              result: { status: "done", summary: summarize(out) },
+              nodeId: scope.node?.id,
+            });
+          }
           return `## general (${res.model})\n${out}`;
         }
         if (tool.note) {

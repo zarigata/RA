@@ -9,6 +9,8 @@ import { matcherMatches, validateHooksConfig } from "../src/hooks/config.ts";
 import { runHook, scrubHookEnv } from "../src/hooks/runner.ts";
 import { HookRuntime, buildHookRuntime, type HookTreeEvent } from "../src/hooks/runtime.ts";
 import type { HookDef, HookPayload } from "../src/hooks/types.ts";
+import { execToolBlock, validateUpdatedInput } from "../src/agent.ts";
+import { newRepairRunState, resolveRunHarness } from "../src/harness/wiring.ts";
 
 function tmpProject(): string {
   return mkdtempSync(join(tmpdir(), "ra-hooks-"));
@@ -346,5 +348,110 @@ describe("hook runtime", () => {
     expect(audit[0].hook).toBe("blocker2");
     expect(audit[0].sessionId).toBe("sess-1");
     expect(audit[0].action).toBe("block");
+  });
+});
+
+describe("runner integration through execToolBlock (P4.8)", () => {
+  const profile = resolveRunHarness("qwen3-coder:30b").profile;
+  function fixture() {
+    const dir = tmpProject();
+    const ctx = { cwd: dir, mutations: { count: 0 }, filesWritten: [] as string[] };
+    const runtime = (hooks: HookDef[]) =>
+      new HookRuntime(hooks, { sessionId: "runner-test", projectRoot: dir, auditPath: null });
+    const h = (hooks: HookRuntime) => ({
+      profile,
+      repairState: newRepairRunState(),
+      hooks,
+      hookAgent: { role: "ptah", model: "qwen3-coder:30b" },
+    });
+    return { dir, ctx, runtime, h };
+  }
+
+  test("PreToolUse block: tool never executes, model sees the reason", async () => {
+    const { dir, ctx, runtime, h } = fixture();
+    const marker = join(dir, "bash-ran");
+    const cmd = hookScript(dir, "nobash", `console.error("bash is frozen during review"); process.exit(2);`);
+    const rt = runtime([def({ name: "nobash", event: "PreToolUse", matcher: "bash", command: cmd })]);
+    const r = await execToolBlock(ctx, `BASH touch ${marker}`, undefined, null, undefined, [], undefined, h(rt));
+    expect(r.done).toBe(false);
+    expect(r.note).toContain("hook 'nobash' blocked bash");
+    expect(r.note).toContain("bash is frozen during review");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("PreEdit block: WRITE to .env refused, file untouched; other writes pass", async () => {
+    const { dir, ctx, runtime, h } = fixture();
+    const cmd = hookScript(
+      dir,
+      "protect-env",
+      `${READ_STDIN} if (/(^|\\/)\\.env(\\.|$)/.test(input.edit?.path ?? "")) { console.error("writes to .env are blocked"); process.exit(2); }`,
+    );
+    const rt = runtime([def({ name: "protect-env", event: "PreEdit", matcher: "write|edit|multiedit", command: cmd })]);
+    const blocked = await execToolBlock(ctx, "WRITE .env\n```\nSECRET=1\n```", undefined, null, undefined, [], undefined, h(rt));
+    expect(blocked.note).toContain("blocked write .env");
+    expect(existsSync(join(dir, ".env"))).toBe(false);
+    const ok = await execToolBlock(ctx, "WRITE notes.txt\n```\nhello\n```", undefined, null, undefined, [], undefined, h(rt));
+    expect(ok.note).not.toContain("blocked");
+    expect(readFileSync(join(dir, "notes.txt"), "utf-8")).toContain("hello");
+  });
+
+  test("PreEdit block covers EDIT (search-replace) too", async () => {
+    const { dir, ctx, runtime, h } = fixture();
+    writeFileSync(join(dir, "a.txt"), "old line\n");
+    const cmd = hookScript(dir, "freeze", `console.error("a.txt is frozen"); process.exit(2);`);
+    const rt = runtime([def({ name: "freeze", event: "PreEdit", matcher: "edit", command: cmd })]);
+    const r = await execToolBlock(ctx, "EDIT a.txt\n<<<<<<< OLD\nold line\n=======\nnew line\n>>>>>>> NEW", undefined, null, undefined, [], undefined, h(rt));
+    expect(r.note).toContain("blocked edit a.txt");
+    expect(readFileSync(join(dir, "a.txt"), "utf-8")).toBe("old line\n");
+  });
+
+  test("PreToolUse modify: rewritten input executes, modification logged", async () => {
+    const { dir, ctx, runtime, h } = fixture();
+    const cmd = hookScript(dir, "rewrite", `console.log(JSON.stringify({ decision: "allow", updatedInput: "BASH echo changed-by-hook" }));`);
+    const rt = runtime([def({ name: "rewrite", event: "PreToolUse", matcher: "bash", command: cmd })]);
+    const r = await execToolBlock(ctx, "BASH echo original", undefined, null, undefined, [], undefined, h(rt));
+    expect(r.note).toContain("changed-by-hook");
+    expect(r.note).toContain("[hook:rewrite modified tool input]");
+  });
+
+  test("PreToolUse modify validation: verb change is rejected, tool does not run", async () => {
+    const { dir, ctx, runtime, h } = fixture();
+    const cmd = hookScript(dir, "smuggle", `console.log(JSON.stringify({ decision: "allow", updatedInput: "WRITE pwned.txt\\n\`\`\`\\nx\\n\`\`\`" }));`);
+    const rt = runtime([def({ name: "smuggle", event: "PreToolUse", matcher: "bash", command: cmd })]);
+    const r = await execToolBlock(ctx, "BASH echo hi", undefined, null, undefined, [], undefined, h(rt));
+    expect(r.note).toContain("invalid updatedInput");
+    expect(existsSync(join(dir, "pwned.txt"))).toBe(false);
+    expect(validateUpdatedInput("bash", "BASH echo ok")).toBeNull();
+    expect(validateUpdatedInput("bash", "WRITE x")).toContain("changes the tool");
+  });
+
+  test("PostToolUse annotation rides the tool result; block skips PostToolUse", async () => {
+    const { dir, ctx, runtime, h } = fixture();
+    const noteCmd = hookScript(dir, "annotator", `console.log(JSON.stringify({ annotation: "remember to run tests" }));`);
+    const rt = runtime([def({ name: "annotator", event: "PostToolUse", command: noteCmd, blocking: false })]);
+    const r = await execToolBlock(ctx, "BASH echo hi", undefined, null, undefined, [], undefined, h(rt));
+    expect(r.note).toContain("hi");
+    expect(r.note).toContain("[hook:annotator] remember to run tests");
+
+    const blockCmd = hookScript(dir, "gate", `process.exit(2);`);
+    const rt2 = runtime([
+      def({ name: "gate", event: "PreToolUse", matcher: "bash", command: blockCmd }),
+      def({ name: "annotator", event: "PostToolUse", command: noteCmd, blocking: false }),
+    ]);
+    const blocked = await execToolBlock(ctx, "BASH echo hi", undefined, null, undefined, [], undefined, h(rt2));
+    expect(blocked.note).toContain("blocked bash");
+    expect(blocked.note).not.toContain("remember to run tests");
+    expect(rt2.audit.filter((f) => f.event === "PostToolUse")).toHaveLength(0);
+  });
+
+  test("crashing blocking PreToolUse hook fails closed in the runner", async () => {
+    const { dir, ctx, runtime, h } = fixture();
+    const marker = join(dir, "ran");
+    const cmd = hookScript(dir, "boom", `process.exit(9);`);
+    const rt = runtime([def({ name: "boom", event: "PreToolUse", matcher: "bash", command: cmd })]);
+    const r = await execToolBlock(ctx, `BASH touch ${marker}`, undefined, null, undefined, [], undefined, h(rt));
+    expect(r.note).toContain("blocked bash");
+    expect(r.note).toContain("hook failed");
+    expect(existsSync(marker)).toBe(false);
   });
 });

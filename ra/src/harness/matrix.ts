@@ -214,6 +214,18 @@ const FAMILY_DEFAULTS: Record<string, ProfilePatch> = {
     promptStyle: "markdown",
     toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
   },
+  stepfun: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  ornith: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  poolside: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
   generic: {},
 };
 
@@ -253,8 +265,9 @@ function profile(
   };
 }
 
-/** Top-75 by real usage + benchmark presence (docs/META_LOG.md 2026-12-04;
- *  profiles 26–50 ranked in docs/HARNESS_MATRIX.md P4.3 slice 1, 51–75 slice 2). */
+/** Top-100 by real usage + benchmark presence (docs/META_LOG.md 2026-12-04;
+ *  profiles 26–50 ranked in docs/HARNESS_MATRIX.md P4.3 slice 1, 51–75
+ *  slice 2, 76–100 slice 3). */
 export const HARNESS_PROFILES: HarnessProfile[] = [
   profile("claude-opus-5.5", "Claude Opus 5.5", "anthropic", "frontier-cloud", ["claude-opus-5.5", "opus-5.5"], {
     reasoning: "max",
@@ -475,7 +488,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     reasoning: "high",
     notes: "SWE-Bench Pro V2 99.2% (reference split). Efficient frontier reasoning; coding/agentic positioning.",
   }),
-  profile("llama3.1-8b", "Llama 3.1 8B (local)", "meta", "local-small", ["llama3.1:8b", "llama3.1", "llama3.2:3b", "llama3.2"], {
+  profile("llama3.1-8b", "Llama 3.1 8B (local)", "meta", "local-small", ["llama3.1:8b", "llama3.1"], {
     contextWindow: 128_000,
     notes: "Most-pulled model on Ollama (121.4M). General small lane — weaker coder than qwen2.5-coder; scout/summarize first, builder second.",
   }),
@@ -615,6 +628,122 @@ profile("gemini-4-hydrogen", "Gemini 4 Hydrogen", "google", "mid-cloud", ["gemin
     contextBudget: 320_000,
     roles: { planner: 4, builder: 5, critic: 4, scout: 4 },
     notes: "P4.3 slice 2 (2026-12-04): OpenRouter #45, 0.26%; prior Sonnet generation still routed at scale. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", "deepseek", "mid-cloud", ["deepseek-v4.1-flash-1017", "v4.1-flash-1017"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: OpenRouter #1, 36.94% daily share (Tidelines 2026-12-03), BenchLeader weekly 43.0%; Oct-17 checkpoint lane distinct from base V4.1 Flash. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-flash", "DeepSeek V4 Flash", "deepseek", "mid-cloud", ["deepseek-v4-flash"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: BenchLeader weekly #19 (0.99%), 30d #16 (1.3%); Aider Polyglot 70.2%; base V4 Flash lane (0731/0423 snapshots profiled in slice 2). Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-flash-0420", "DeepSeek V4 Flash 0420", "deepseek", "mid-cloud", ["deepseek-v4-flash-0420", "v4-flash-0420"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: BenchLeader 30d #20, 0.93% (8.62T tokens); dated snapshot lane still routed at scale. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("step-5", "Step 5", "stepfun", "mid-cloud", ["step-5", "stepfun/step-5"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: StepFun GA 2026-11-30 replacing Preview (Nov OpenRouter #7, 6.27T in week of Nov 9; Preview FrontierCode-AA 25.1%, coding index 53.3). Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gpt-6-astra", "GPT-6 Astra", "openai", "frontier-cloud", ["gpt-6-astra"], {
+    reasoning: "max",
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Terminal-Bench 4.1 (AA) #15, 60.1% at xhigh; base Astra under the profiled 6.2. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("llama3.2-3b", "Llama 3.2 3B (local)", "meta", "local-small", ["llama3.2:3b", "llama3.2-3b", "llama3.2"], {
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #4 by pulls (88.5M, 2026-11-27), tools-capable 3B edge lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen2.5-32b", "Qwen2.5 32B (local)", "qwen", "local-large", ["qwen2.5:32b", "qwen2.5-32b"], {
+    contextWindow: 128_000,
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #5 by pulls (47.3M); general 32B lane above the profiled qwen2.5-coder-7b. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemma3-27b", "Gemma 3 27B (local)", "google", "local-large", ["gemma3:27b", "gemma3-27b"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 2, critic: 2, scout: 5 },
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #7 by pulls (42.2M); Aider Polyglot only 4.9% — usage-driven vision/scout lane, weak coding bench, labelled as such. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("mistral-7b", "Mistral 7B (local)", "mistral", "local-small", ["mistral:7b", "mistral-7b"], {
+    contextWindow: 32_000,
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #9 by pulls (34.3M), tools-capable; 32k window. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen3.5-27b", "Qwen3.5 27B (local)", "qwen", "local-large", ["qwen3.5:27b", "qwen3.5-27b"], {
+    contextWindow: 256_000,
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #11 by pulls (27.6M, updated within the month); BenchLM Ollama score 41.3. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("gpt-5", "GPT-5", "openai", "frontier-cloud", ["gpt-5"], {
+    roles: { planner: 5, builder: 5, critic: 4, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot #1, 88.0% (run 2025-08-23, board read 2026-12-04); prior OpenAI flagship still benchmark-defining. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("o3-pro", "o3-pro", "openai", "frontier-cloud", ["o3-pro"], {
+    reasoning: "max",
+    latencyTier: "slow",
+    roles: { planner: 5, builder: 4, critic: 5, scout: 2 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot #3, 84.9%; reasoning-heavy critic/planner lane, slow and expensive per run. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemini-2.5-pro", "Gemini 2.5 Pro", "google", "frontier-cloud", ["gemini-2.5-pro"], {
+    roles: { planner: 5, builder: 5, critic: 4, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 83.1% (Preview 06-05, thinking); prior Gemini flagship. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("o4-mini", "o4-mini", "openai", "mid-cloud", ["o4-mini"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 72.0%; small reasoning lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-r1-671b", "DeepSeek R1 671B (hosted)", "deepseek", "mid-cloud", ["deepseek-r1:671b", "deepseek-r1-671b"], {
+    contextWindow: 160_000,
+    contextBudget: 120_000,
+    reasoning: "high",
+    roles: { planner: 4, builder: 3, critic: 4, scout: 2 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 71.4% full R1; the 14B distill was profiled in slice 1, the full reasoning model was not. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("qwen3-235b-a22b", "Qwen3 235B-A22B (hosted)", "qwen", "mid-cloud", ["qwen3-235b-a22b", "qwen3:235b"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 59.6%; hosted open-weight MoE lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("kimi-k2", "Kimi K2", "moonshot-kimi", "mid-cloud", ["kimi-k2-0711"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 59.1% (K2 0711); K2 base under the profiled K2.5/K3 line. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gpt-oss-120b", "GPT-OSS 120B (local)", "openai", "local-large", ["gpt-oss:120b", "gpt-oss-120b"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 41.8%; 120B open-weight local lane above the profiled 20B. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("ornith-1.5-397b", "Ornith 1.5 397B (hosted)", "ornith", "mid-cloud", ["ornith-1.5:397b", "ornith-1.5-397b"], {
+    contextWindow: 256_000,
+    roles: { planner: 4, builder: 5, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama board #1, score 63.2 (Dec 2026); hosted lane — 242GB local footprint is impractical for most hosts. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen3.8-flash-next", "Qwen3.8 Flash Next (hosted)", "qwen", "mid-cloud", ["qwen3.8-flash-next"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 60.3; 125B-A6B flash lane above the profiled qwen3.8-flash. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["inkling-2-mini:26b-a5b", "inkling-2-mini"], {
+    contextWindow: 1_000_000,
+    roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 55.4; Thinking Machines 26B-A5B local sibling of the profiled Inkling 2 Small. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen4-35b-a3b", "Qwen4 35B-A3B (local)", "qwen", "local-large", ["qwen4:35b-a3b", "qwen4-35b-a3b"], {
+    contextWindow: 1_000_000,
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 52.3; next-gen Qwen local MoE lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen3.6-27b", "Qwen3.6 27B (local)", "qwen", "local-large", ["qwen3.6:27b", "qwen3.6-27b"], {
+    contextWindow: 256_000,
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 43.2; Qwen 3.6 local lane between the profiled 3.5/3.8 lines. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("laguna-s-2.1", "Laguna S 2.1", "poolside", "code-specialized", ["laguna-s-2.1"], {
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 42.7; Poolside coding-specialist lab lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("mistral-medium-3.5", "Mistral Medium 3.5 128B (hosted)", "mistral", "mid-cloud", ["mistral-medium-3.5:128b", "mistral-medium-3.5"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 42.3; Mistral 128B mid lane above the profiled Small 24B. Smoke-passed only — not tuned until live evals land.",
   }),
 ];
 

@@ -344,11 +344,12 @@ describe("pilot dry shape", () => {
     const matrix = readFileSync(pjoin(root, "ra/src/harness/matrix.ts"), "utf-8");
     const before = (matrix.match(/profile\("/g) ?? []).length;
     const { source, inserted } = applyCandidatesToMatrix(matrix, CANDIDATES_51_75);
-    // Before the pilot lands: 50 → 75. After it lands: idempotent no-op.
-    expect(before + inserted.length).toBe(75);
-    expect((source.match(/profile\("/g) ?? []).length).toBe(75);
+    // Before the pilot lands: 50 → 75. After it lands: idempotent no-op
+    // (slice 3 took the registry to 100, so the no-op total is 100).
+    expect(before + inserted.length).toBe(100);
+    expect((source.match(/profile\("/g) ?? []).length).toBe(100);
     const testSrc = readFileSync(pjoin(root, "ra/tests/harness-matrix.test.ts"), "utf-8");
-    expect(updateCountPins(testSrc, 75)).toContain("toBe(75)");
+    expect(updateCountPins(testSrc, 100)).toContain("toBe(100)");
     // Every candidate id resolves to itself once applied (exact-id rule).
     for (const c of CANDIDATES_51_75) expect(source).toContain(`profile("${c.id}"`);
   });

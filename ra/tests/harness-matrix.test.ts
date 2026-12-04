@@ -19,9 +19,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-75 (P4.3 slices 1–2): exactly 75 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(75);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(75);
+  test("top-100 (P4.3 slices 1–3): exactly 100 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(100);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(100);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -52,7 +52,7 @@ describe("harness resolution", () => {
     expect(resolveHarness("qwen3-coder:30b").id).toBe("qwen3-coder-30b");
     expect(resolveHarness("qwen3-coder-480b").id).toBe("qwen3-coder-480b");
     expect(resolveHarness("deepseek-v4-pro").id).toBe("deepseek-v4-pro");
-    expect(resolveHarness("deepseek-v4.1-flash-1017").id).toBe("deepseek-v4.1-flash");
+    expect(resolveHarness("deepseek-v4.1-flash-1017").id).toBe("deepseek-v4.1-flash-1017"); // slice 3: the 1017 checkpoint has its own profile now
   });
 
   test("RA's configured lanes resolve to their families", () => {
@@ -84,7 +84,30 @@ describe("harness resolution", () => {
     expect(resolveHarness("nemotron-3-ultra-550b").id).toBe("nemotron-3-ultra");
   });
 
-  test("all 75 carry smoke-passed; inferred profiles stay provisional", () => {
+  test("P4.3 slice 3 resolution: checkpoint/snapshot lanes and new families win their pins", () => {
+    expect(resolveHarness("deepseek-v4.1-flash-1017").id).toBe("deepseek-v4.1-flash-1017");
+    expect(resolveHarness("deepseek-v4.1-flash").id).toBe("deepseek-v4.1-flash");
+    expect(resolveHarness("deepseek-v4-flash").id).toBe("deepseek-v4-flash");
+    expect(resolveHarness("deepseek-v4-flash-0420").id).toBe("deepseek-v4-flash-0420");
+    expect(resolveHarness("deepseek-v4-flash-0731").id).toBe("deepseek-v4-flash-0731");
+    expect(resolveHarness("stepfun/step-5").id).toBe("step-5");
+    expect(resolveHarness("gpt-5").id).toBe("gpt-5");
+    expect(resolveHarness("gpt-5.5").id).toBe("gpt-5.5");
+    expect(resolveHarness("o3-pro").id).toBe("o3-pro");
+    expect(resolveHarness("kimi-k2").id).toBe("kimi-k2");
+    expect(resolveHarness("kimi-k2.5").id).toBe("kimi-k2.5");
+    expect(resolveHarness("qwen3.8-flash-next").id).toBe("qwen3.8-flash-next");
+    expect(resolveHarness("qwen3.8-flash").id).toBe("qwen3.8-flash");
+    expect(resolveHarness("ollama/llama3.2:3b").id).toBe("llama3.2-3b");
+    expect(resolveHarness("ollama/mistral:7b").id).toBe("mistral-7b");
+    expect(resolveHarness("ollama/gpt-oss:120b").id).toBe("gpt-oss-120b");
+    expect(resolveHarness("ollama/gpt-oss:20b").id).toBe("gpt-oss-20b");
+    expect(resolveHarness("laguna-s-2.1").family).toBe("poolside");
+    expect(resolveHarness("ornith-1.5-397b").family).toBe("ornith");
+    expect(resolveHarness("step-5").family).toBe("stepfun");
+  });
+
+  test("all 100 carry smoke-passed; inferred profiles stay provisional", () => {
     for (const p of HARNESS_PROFILES) expect(p.evalStatus).toBe("smoke-passed");
     expect(resolveHarness("ollama/some-new-model:7b").evalStatus).toBe("provisional");
   });
@@ -145,9 +168,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 75 profiles pass the offline gate", () => {
+  test("all 100 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(75);
+    expect(report.totals.profiles).toBe(100);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -164,12 +187,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 75 profiles; --json is parseable", () => {
+  test("list prints 100 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("75 profiles");
+    expect(text.stdout).toContain("100 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(75);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(100);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 1", () => {

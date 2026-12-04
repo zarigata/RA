@@ -180,6 +180,17 @@ workflow → steps → subagents while a run executes.
   (`forEach` over `input.candidates`) → apply tool inserts drafts →
   smoke + matrix-test gates → docs summary. Re-runnable per refresh:
   swap the candidates input.
+- **`meta-watch`** — the daily meta watch (P5.3): a zero-token
+  `snapshot-normalize` tool validates + rank-sorts the ranking
+  snapshot input → scout computes max rank movement vs the previous
+  snapshot → branch on `verdict=above` drafts a dated META_LOG entry
+  + matrix-refresh candidates, else records "no ranking change above
+  threshold" → per-path gates pin the dated entry. Recorded-proven
+  both routes (881 tok above / 636 tok below, 2026-12-04); live
+  runs fetch OpenRouter/BenchLeader/Ollama via the scout's webfetch
+  and pass the snapshot as input (seam documented in the workflow
+  header). Landing the drafted entry in `docs/META_LOG.md` stays a
+  same-day operator step.
 - **`pack-inventory`** — the P4.7 proof pattern, generalised in
   P5.4: the definition declares `packInventory: true` and no steps;
   at run time the steps are **derived from the bound pack's

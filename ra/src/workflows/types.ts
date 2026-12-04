@@ -160,6 +160,12 @@ export interface WorkflowDef {
   inputs?: Record<string, WorkflowInputField>;
   /** Total token budget; step budgets must sum within it. */
   budgetTokens: number;
+  /**
+   * Pack this workflow runs against (its tools resolve from the pack
+   * bridge). Discovery defers pack-tool validation; the runner
+   * re-validates strictly against the bound pack.
+   */
+  requiresPack?: string;
   /** Local tool workers this workflow declares (merged over project/pack tools). */
   tools?: Record<string, WorkflowToolDef>;
   steps: WorkflowStep[];

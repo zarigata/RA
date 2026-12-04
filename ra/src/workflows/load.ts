@@ -128,9 +128,12 @@ export function resolveInputs(def: WorkflowDef, raw: Record<string, string>): Re
 
 /** The `ra workflow new` scaffold — passes validation as written. */
 export function workflowTemplate(name: string): string {
+  // Absolute import so the scaffold loads from any workflows dir;
+  // in the RA repo the relative "../ra/src/workflows/index.ts" also works.
+  const indexPath = join(import.meta.dir, "index.ts");
   return `// ${name} — a saved RA workflow (P4.9). Plan in code: fan out,
 // verify, synthesize. Docs: docs/WORKFLOWS.md.
-import { defineWorkflow } from "../ra/src/workflows/index.ts";
+import { defineWorkflow } from "${indexPath}";
 
 export default defineWorkflow({
   name: "${name}",

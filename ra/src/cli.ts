@@ -1019,6 +1019,10 @@ if (args[0] === "workflow") {
       }
       const packTools = pack ? Object.keys((await import("./packs/pack.ts")).packToLegionConfig(pack).tools ?? {}) : [];
       const { def } = await wf.findWorkflow(name, process.cwd(), { knownTools: packTools });
+      if (!pack && def.requiresPack) {
+        const { findPack } = await import("./packs/pack.ts");
+        pack = findPack(def.requiresPack);
+      }
       const inputs = wf.resolveInputs(def, rawInputs);
       const runCwd = flagValue("--cwd") ?? process.cwd();
       if (args.includes("--dry-run")) {

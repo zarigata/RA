@@ -170,8 +170,14 @@ interface CompiledWave {
 }
 
 export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): Promise<WorkflowRunRecord> {
+  if (def.requiresPack && !opts.pack) {
+    throw new WorkflowConfigError(`workflow '${def.name}' requires pack '${def.requiresPack}' (run with --pack ${def.requiresPack})`);
+  }
+  if (def.requiresPack && opts.pack && opts.pack.name !== def.requiresPack) {
+    throw new WorkflowConfigError(`workflow '${def.name}' requires pack '${def.requiresPack}' (got '${opts.pack.name}')`);
+  }
   const packTools = opts.pack ? Object.keys(packToLegionConfig(opts.pack).tools ?? {}) : [];
-  const { errors } = validateWorkflow(def, { knownTools: packTools });
+  const { errors } = validateWorkflow(def, { knownTools: packTools, strictTools: true });
   if (errors.length) throw new WorkflowConfigError(`workflow '${def.name}' is invalid: ${errors.join("; ")}`);
 
   const mode = opts.mode ?? "recorded";
@@ -223,8 +229,11 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
   };
   const wrappedEmit: TreeEmitter = async (event) => {
     if (event.id === leadId) return;
-    const parent = event.parentId ? (taskNodeMap.get(event.parentId) ?? (event.parentId === leadId ? runId : event.parentId)) : event.parentId;
-    await emit({ ...event, parentId: parent ?? runId });
+    // Lead task nodes carry parentId=leadId; their step node is keyed
+    // by the task's own id. Hook annotations carry the task id as
+    // parentId. Both resolve through taskNodeMap.
+    const parent = taskNodeMap.get(event.id) ?? (event.parentId ? (taskNodeMap.get(event.parentId) ?? (event.parentId === leadId ? runId : event.parentId)) : runId);
+    await emit({ ...event, parentId: parent });
   };
 
   const hooks = buildHooks(opts, runId, wrappedEmit);
@@ -293,12 +302,19 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
   }
 
   const depSatisfied = (stepId: string, dep: string): boolean => {
-    if (skipped.has(dep)) return false;
     const out = outputs.get(dep);
     if (!out) return false;
     if (out.status === "done") return true;
-    const target = routedFrom.get(dep);
-    if (target && (stepId === target || ancestorsOf(graph, stepId).has(target))) return true;
+    // Gate routing rescue: a routed gate satisfies its target (and
+    // everything downstream of the target). The rescue also passes
+    // through intermediaries the routing itself skipped — e.g. a
+    // branch on the failed gate: the branch never ran, but the
+    // routed target must not die in the skip cascade.
+    for (const [gateId, target] of routedFrom) {
+      const rescued = stepId === target || ancestorsOf(graph, stepId).has(target);
+      if (!rescued) continue;
+      if (dep === gateId || ancestorsOf(graph, dep).has(gateId)) return true;
+    }
     return false;
   };
   const depFailed = (dep: string): boolean => {
@@ -506,7 +522,24 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
     }
     const chosen = take ? step.then : step.else;
     const rejected = take ? step.else : step.then;
-    if (rejected) skipped.add(rejected);
+    if (rejected) {
+      // The rejected target leaves the pending set immediately —
+      // its deps are satisfied (this branch completed), so the skip
+      // cascade alone would let it run.
+      skipped.add(rejected);
+      pending.delete(rejected);
+      outputs.set(rejected, {
+        stepId: rejected,
+        kind: byId.get(rejected)?.kind ?? "agent",
+        status: "skipped",
+        summary: `skipped: branch '${step.id}' routed to '${chosen ?? "nothing"}'`,
+        artifacts: [],
+        tokensIn: 0,
+        tokensOut: 0,
+        costUsd: 0,
+        ms: 0,
+      });
+    }
     const out: StepOutput = {
       stepId: step.id,
       kind: "branch",
@@ -599,8 +632,16 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
     }
 
     for (const step of waveSteps) {
-      if (step.kind === "parallel") await emitStep(step, stepNodeId(step.id), runId, "running");
-      else if (step.kind !== "moa") await emitStep(step, stepNodeId(step.id), runId, "running");
+      if (step.kind === "parallel") {
+        await emitStep(step, stepNodeId(step.id), runId, "running");
+        // Child step nodes first, so subagent nodes parent under them.
+        for (const [taskId, nodeId] of wave.taskNode) {
+          if (!taskId.startsWith(runId)) continue;
+          const slot = wave.taskStep.get(taskId);
+          const child = [...(step.steps ?? []), ...(step.forEach ? [step.forEach.step] : [])].find((c) => slot === c.id || slot?.startsWith(`${c.id}-`));
+          if (child) await emitStep(child, nodeId, stepNodeId(step.id), "running");
+        }
+      } else if (step.kind !== "moa") await emitStep(step, stepNodeId(step.id), runId, "running");
     }
     opts.onProgress?.(`wave: ${ready.map((s) => s.id).join(", ")}`);
 

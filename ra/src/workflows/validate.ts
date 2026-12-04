@@ -191,12 +191,18 @@ function rosterEstimate(step: WorkflowStep | ChildStep): number {
 export interface ValidateOptions {
   /** Extra known tool names (pack tools when --pack is given). */
   knownTools?: string[];
+  /**
+   * Strict tool checking: no requiresPack deferral. The runner sets
+   * this (it knows the bound pack); discovery leaves it off so a
+   * pack-bound workflow lists cleanly before a pack is chosen.
+   */
+  strictTools?: boolean;
 }
 
 function validateChild(
   child: ChildStep,
   path: string,
-  ctx: { ids: Set<string>; inputNames: Set<string>; tools: Set<string>; inForEach: boolean },
+  ctx: { ids: Set<string>; inputNames: Set<string>; tools: Set<string>; inForEach: boolean; deferTools?: boolean },
   errors: string[],
 ): void {
   const at = `${path} (id '${child.id}')`;
@@ -212,7 +218,7 @@ function validateChild(
     if (child.write && !child.scopes?.length) errors.push(`${at}: undeclared-scope — write steps must declare scopes`);
   }
   if (child.kind === "tool") {
-    if (!ctx.tools.has(child.tool)) errors.push(`${at}: unknown-tool '${child.tool}' (known: ${[...ctx.tools].join(", ")})`);
+    if (!ctx.tools.has(child.tool) && !ctx.deferTools) errors.push(`${at}: unknown-tool '${child.tool}' (known: ${[...ctx.tools].join(", ")})`);
     if (child.write && !child.scopes?.length) errors.push(`${at}: undeclared-scope — write steps must declare scopes`);
     if (child.budgetTokens != null && (!Number.isInteger(child.budgetTokens) || child.budgetTokens < 0)) errors.push(`${at}: budgetTokens must be a non-negative integer`);
   }
@@ -281,7 +287,7 @@ export function validateWorkflow(def: WorkflowDef, opts: ValidateOptions = {}): 
     if (ids.has(id)) errors.push(`workflow.steps: duplicate-step-id '${id}'`);
     ids.add(id);
   }
-  const ctx = { ids, inputNames, tools, inForEach: false };
+  const ctx = { ids, inputNames, tools, inForEach: false, deferTools: !!def.requiresPack && !opts.strictTools };
 
   (def.steps ?? []).forEach((step, i) => {
     const at = `workflow.steps[${i}] (id '${step.id}')`;

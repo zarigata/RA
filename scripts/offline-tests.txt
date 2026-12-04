@@ -68,6 +68,7 @@ ra/tests/tui-history.test.ts
 ra/tests/tui-upgrade.test.ts
 ra/tests/tui.test.ts
 ra/tests/web-ui.test.ts
+ra/tests/workflows.test.ts
 tests/aggregator.test.ts
 tests/anthropic-client.test.ts
 tests/backtest.test.ts

@@ -142,6 +142,7 @@ Usage:
   ra ide                     Serve the IDE JSON-RPC bridge over stdio
   ra eval [--model id]        Run the eval harness (all configured models, or one)
   ra harness list|show <model>|resolve <model>|smoke [--json]  Per-model harness profiles (P4 matrix)
+  ra legion pilot|tools [--json]  Legion runtime (P4.11): self-hosting pilot + tool registry
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
@@ -581,6 +582,70 @@ if (args[0] === "harness") {
     process.exit(report.ok ? 0 : 1);
   }
   console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|smoke [--json]`);
+  process.exit(1);
+}
+
+if (args[0] === "legion") {
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "tools";
+  if (sub === "tools") {
+    const { globalToolNames, validateLegionConfig } = await import("./legion/tool-workers.ts");
+    const { existsSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    // Project legion config lives in ra.json / .ra/config.json when present.
+    let legionRaw: unknown = {};
+    for (const rel of ["ra.json", join(".ra", "config.json")]) {
+      const p = join(process.cwd(), rel);
+      if (!existsSync(p)) continue;
+      try {
+        legionRaw = (JSON.parse(readFileSync(p, "utf-8")) as Record<string, unknown>).legion ?? {};
+      } catch {
+        legionRaw = {};
+      }
+      break;
+    }
+    const { config, errors } = validateLegionConfig(legionRaw);
+    const out = {
+      global: globalToolNames(),
+      local: Object.entries(config.tools).map(([name, d]) => ({ name, command: d.command, description: d.description ?? "" })),
+      shellAllowlist: config.shellAllowlist,
+      maxSubagents: config.maxSubagents,
+      llmConcurrency: config.llmConcurrency,
+      toolConcurrency: config.toolConcurrency,
+      projectBudgetTokens: config.projectBudgetTokens,
+      errors,
+    };
+    console.log(asJson ? JSON.stringify(out, null, 2) : `Legion tools — global: ${out.global.join(", ")} · local: ${out.local.map((t) => t.name).join(", ") || "none"} · cap ${out.maxSubagents} · llm lanes ${out.llmConcurrency} · tool lanes ${out.toolConcurrency}${errors.length ? ` · config errors: ${errors.join("; ")}` : ""}`);
+    process.exit(errors.length ? 1 : 0);
+  }
+  if (sub === "pilot") {
+    const { runPilot, revertPilotFiles } = await import("./legion/pilot.ts");
+    const { writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const cwd = process.cwd();
+    const emitTree = async (event: Record<string, unknown>) => {
+      try {
+        await fetch("http://127.0.0.1:8080/api/tree/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+      } catch {
+        /* no daemon listening: the pilot still runs */
+      }
+    };
+    console.log("Legion pilot: single-agent baseline on P4.3 slice 2 (50 → 75)…");
+    const baseline = await runPilot("baseline", { cwd, emitTree });
+    await revertPilotFiles(cwd);
+    console.log("Legion pilot: Legion run on the same task…");
+    const legion = await runPilot("legion", { cwd, emitTree });
+    const summary = {
+      task: "P4.3 slice 2: harness matrix 50 → 75",
+      llmLanes: "recorded (no model endpoint reachable from this VM; tokens = chars/4 over real prompts; latency model stated in RESULTS.md)",
+      baseline: { totals: baseline.report.totals, inserted: baseline.inserted.length, smoke: baseline.smokeLine },
+      legion: { totals: legion.report.totals, inserted: legion.inserted.length, smoke: legion.smokeLine },
+    };
+    writeFileSync(join(cwd, "benchmarks", "legion-pilot-2026-12-04.json"), JSON.stringify({ summary, baseline: baseline.report, legion: legion.report }, null, 2));
+    console.log(asJson ? JSON.stringify(summary, null, 2) : `baseline: ${baseline.report.totals.wallMs}ms · ${baseline.report.totals.tokensIn}+${baseline.report.totals.tokensOut} tok · $${baseline.report.totals.costUsd.toFixed(4)} · inserted ${baseline.inserted.length}\nlegion:   ${legion.report.totals.wallMs}ms · ${legion.report.totals.tokensIn}+${legion.report.totals.tokensOut} tok · $${legion.report.totals.costUsd.toFixed(4)} · inserted ${legion.inserted.length} · cache hits ${legion.report.totals.cacheHits}\nfull report: benchmarks/legion-pilot-2026-12-04.json`);
+    process.exit(legion.inserted.length ? 0 : 1);
+  }
+  console.error(`ra legion: unknown subcommand '${sub}'. Usage: ra legion pilot|tools [--json]`);
   process.exit(1);
 }
 

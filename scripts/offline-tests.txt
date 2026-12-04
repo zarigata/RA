@@ -26,6 +26,7 @@ ra/tests/hook-matrix.test.ts
 ra/tests/i18n-interp.test.ts
 ra/tests/i18n.test.ts
 ra/tests/ide.test.ts
+ra/tests/legion.test.ts
 ra/tests/mcp.test.ts
 ra/tests/moa-args.test.ts
 ra/tests/moa-layers.test.ts

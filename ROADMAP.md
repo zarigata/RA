@@ -5,18 +5,16 @@
 
 ## Up Next (queue)
 
-P4 queue, worked top-down (see P4 below). Wave 0 = P4.1–P4.2, P4.5 top-3, P4.6 slice 1 (landed + pushed 2026-12-04).
-Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", built in that order.
+P5 queue, worked top-down (see P5 below). P4 is the completed record underneath:
+every P4 item landed except the live-eval halves, which P5.1 executes when the
+feverdream Secure Vault token lands.
 
-- [ ] P4.3 Harness matrix 25 → 100 + live evals (slices 1–3 landed: profiles 26–100, top-100 complete; live evals wait on the feverdream endpoint token — see P4.3)
-- [x] P4.6 Web UI v2 — the Board: `ra web`, loopback + token auth, SSE live push, Band/Board/Tree/MoA/swarm/diff/providers/harness views (Wave 1, landed 2026-12-04)
-- [x] P4.11 Legion runtime: lead + ≤128 subagents, zero-token tool workers, token laws, scope claims; self-hosting pilot proof landed slice 2 (Wave 1, 2026-12-04; live-lane pilot parked on endpoint)
-- [x] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced) — 2026-12-04, wiring ≠ tuned (live evals still pending endpoint)
-- [x] P4.5 CLI remainder: config UX, startup-speed budget, non-TTY matrix, exit-code contract doc (2026-12-04; residuals: NDJSON run events, doctor categories, config edit, command grouping — see P4.5)
-- [ ] P4.7 Project runtime packs + tree-claim coordination (packs + offline fleet proof landed 2026-12-04; live fleet pilot gated on live numbers + director pick — see P4.7)
-- [x] P4.8 Blocking hooks: deterministic lifecycle hooks with block semantics + wider event surface (Claude Code parity) — landed 2026-12-04 (see P4.8)
-- [x] P4.9 Saved workflow scripts: plan-in-code multi-agent runs on top of swarm/MoA (done 2026-12-04: typed TS definitions, Legion-scheduled runner, 3 shipped workflows exercised recorded; live-lane re-run rides the feverdream live wave)
-- [x] P4.10 Benchmark programme: Terminal-Bench-style + Pro-style multi-file task sets, constant-scaffold harness comparisons (machinery landed 2026-12-04; live scores gated on the feverdream token — see P4.10)
+- [ ] P5.1 Live wave execution — **GATED: feverdream token in Secure Vault** (connector + provider wiring, model→profile mapping, 88-cell bench → first tuned profiles, live Legion pilot re-run, Ponytail A/B verdict, live hook-reaction proof, workflow live re-runs)
+- [ ] P5.2 Tuned-profile iteration loop (bench deltas feed profile edits; regression gate refuses pass@1 drops; matrix refresh cadence tied to META_LOG) — first iteration gated on P5.1 numbers
+- [ ] P5.3 Fleet deployment (live fleet pilot on director's pick — gated on P5.1 live numbers + director pick; pack-inventory workflow generalised from inventory spec; RA.md adoption via fleet crews' own claims; daily meta-watch becomes a workflow)
+- [x] P5.4 CLI/TUI round 3 — offline slice landed 2026-12-04: NDJSON run events (`ra run --format ndjson`), doctor categories + `--summary` + `--category`, `ra config edit`, pack-inventory workflow generalised (see P5.4; TUI hook panel + command grouping remain)
+- [ ] P5.5 Board round 2 (bench score trends, workflow run comparison, narrow-viewport Band truncation fix, seeded-shot harness panel freshness)
+- [ ] P5.6 Hardening (typed provider errors, fallback prompt-hint refresh, MoA token accounting from provider usage, forEach artifact budgeting)
 
 ---
 
@@ -135,7 +133,7 @@ One shared wiring layer (`ra/src/harness/wiring.ts`): `resolveRunHarness` resolv
 - [x] Startup-speed budget + regression test: median-of-10 cold spawns, budgets help 150ms / status+harness 200ms, hard fail at 3× (`ra/scripts/startup-perf.ts`); lazy-loading TUI/runner/benchmark/doctor cut medians ~30% (--help 66→43ms, status 66→50ms, harness 68→45ms, 2026-12-04)
 - [x] Non-TTY behaviour matrix: piped stdout/stderr carries no ANSI (guard strips at CLI start; NO_COLOR/TERM=dumb honoured), --json parseable, progress on stderr, exit codes unchanged — pinned across help/status/harness/pack/doctor/config/sessions/splash/completions
 - [x] Exit-code contract doc (`docs/EXIT_CODES.md`): 0 ok · 1 runtime · 2 usage · 3 config · 4 provider/auth · 5 budget/denial · 130 SIGINT; `classifyError` maps every dispatch path; doctor exits by worst severity (config 3 > provider 4 > runtime 1) + `config.valid` check; MoA partial 2→1; setup no-provider → 4
-- Residuals (honest): NDJSON event stream for `ra run --format json` still queued; doctor categories + `--summary` + `--no-color` still queued; `ra config edit` not built (inspect only); command grouping pass still queued; provider classification is message-pattern based for legacy client errors (typed provider errors would be stronger)
+- Residuals (honest): NDJSON run events, doctor categories/`--summary`, and `ra config edit` moved to P5.4 and landed there 2026-12-04; command grouping pass + doctor `--no-color` still queued (P5.4 remainder); provider classification is message-pattern based for legacy client errors (typed provider errors → P5.6)
 
 ### P4.6 — Web UI v2 "the Board" (architecture: `docs/WEB_UI.md`; Wave 1)
 Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA writes its own. Stack (CONFIRMED by director, 2026-12-04): zero-dependency Bun + server-rendered HTML + SSE + small vanilla TS modules. No framework.
@@ -183,4 +181,60 @@ Many agents, one project, token-efficient. One lead per project; the Board (P4.6
 - [x] Coordination: scope claims (disjoint parallel, overlapping serialise), worktree isolation for writers, live tree events on every spawn/finish, checkpoint + handoff under budget pressure
 - [x] Ponytail reuse ladder in the builder harness (own text; map callers/tests/config before writing; end with what was skipped/not checked) + A/B harness on `benchmarks/` (lines/tokens/cost/time/pass rate; dry-run verified, live run parked on endpoint — default-on only inside Legion builders until live numbers land)
 - [x] PROOF: self-hosting pilot — lead ran P4.3 slice 2 (50 → 75) with 12 subagents incl. 6 tool workers vs single-agent baseline; both numbers in `benchmarks/RESULTS.md` (Legion −35% tokens; recorded LLM lanes — live-lane pilot parked on a reachable endpoint); fleet-project pilot after live numbers land
+
+---
+
+## P5 — Live-proven and fleet-deployed (scoped 2026-12-04)
+
+> P4 built the machinery and proved it on recorded lanes. P5 converts every
+> recorded-lane proof into live numbers and puts RA to work on the fleet.
+> Standing rules carry over from P4: tests green before every commit; small
+> commits by explicit path; no paid-API spend without the director's word
+> (the feverdream endpoint is director-provided; the ≤$50 ask in
+> `benchmarks/RESULTS.md` covers only models it does not serve); screenshots
+> on every visual report; every item below is falsifiable — a checkbox ticks
+> only with its named evidence in the repo.
+
+### P5.1 — Live wave execution — **GATED: feverdream token in Secure Vault**
+Gate: the director's bearer token for `https://ia.feverdream.cloud/v1` entered
+via Secure Vault (never chat, never files). Until it lands, every item here
+stays open and recorded-lane numbers are never re-labelled live.
+- [ ] Connector + provider wiring: feverdream provider block in ra.json (`{env:VAR}` template only), `ra doctor` provider check green against the live endpoint, `ra setup --check` recognises the lane
+- [ ] Model→profile mapping: enumerate the endpoint's served models (`/v1/models`), map each to a matrix profile (exact/alias/inferred labelled), record the mapping table in `docs/HARNESS_MATRIX.md`; unmapped served models get profiles or a named exclusion
+- [ ] 88-cell bench (`ra bench plan`): profile + generic legs × tb/pro × 3 runs on served models; summaries in `benchmarks/runs/`; first profiles move `smoke-passed` → `live-eval` only through the P4.10 tuned-labelling gate; RESULTS.md live table filled with pass@1/pass@3, median tokens/time, cost
+- [ ] Live Legion pilot re-run (`ra legion pilot` live lanes): tokens/cost/wall-clock vs the recorded baseline pair (4,475 vs 6,880 tok); live wall-clock verdict stated either way
+- [ ] Ponytail A/B verdict (`bun benchmarks/ponytail-ab.ts` live): lines/tokens/cost/time/pass-rate, layer on vs off; default-on beyond Legion builders only if the numbers earn it; verdict recorded in RESULTS.md
+- [ ] Live hook-reaction proof: a live run where a blocking PreToolUse/Stop hook fires and the model visibly adapts (audit log + transcript evidence); fail-closed behaviour under a live model confirmed
+- [ ] Workflow live re-runs: matrix-refresh, pack-inventory, review-change on live lanes; run records + token deltas vs recorded runs in RESULTS.md
+
+### P5.2 — Tuned-profile iteration loop
+- [ ] Bench-delta report: per profile, profile-vs-generic pass@1/token/time deltas from P5.1 summaries rendered as one table (`ra bench summary` or Board); a profile whose delta is ≤0 on both suites is flagged for rework, not silently kept
+- [ ] Profile edit loop: at least one full iteration — edit a flagged profile from its failure logs, re-run its cells, record before/after; the edit lands only with the new numbers in RESULTS.md
+- [ ] Regression gate: a profile edit that drops pass@1 on its suite (same scaffold version, same runs) is refused by tooling, not by reviewer memory — negative control test pins the refusal
+- [ ] Matrix refresh cadence: META_LOG entries that name a new top-100 entrant or a ranking shift produce a matrix-refresh workflow run (candidates input) within the same daily cycle; cadence + last-refresh date recorded in `docs/HARNESS_MATRIX.md`
+
+### P5.3 — Fleet deployment
+- [ ] Live fleet pilot on ONE project — **GATED: P5.1 live numbers + director's project pick**; Legion lead runs a real scoped task in that tree under its pack (claims + worktrees honoured), tokens/cost/time vs single-agent baseline published; rollout to remaining fleet projects only after the pilot verdict
+- [x] pack-inventory workflow generalised: steps derived from the bound pack's inventory spec (any pack), proven recorded on zaryville with counts matching the P4.7 proof (85 suites / 7,776 check() sites / 478 gd files), run record saved (2026-12-04, P5.4 slice)
+- [ ] RA.md adoption in fleet repos: RA proposes the scaffolded RA.md (P4.7 `ra pack init` templates) per fleet project; each fleet crew lands it under its own claim — RA never writes into a fleet tree directly; adoption state tracked per pack in `docs/PACKS.md`
+- [ ] Daily meta-watch becomes a workflow: the P4.1 daily run (meta watch → META_LOG → queue conversion → one upgrade step) expressed as a saved workflow with a run record per day; the cron invokes the workflow, and a failed step surfaces as a failed run record, not a silent skip
+
+### P5.4 — CLI/TUI round 3
+- [x] NDJSON run events: `ra run --format ndjson` streams one JSON object per line (`run.start`, `step.tool`, `step.edit`, `step.done`, `run.end` with tokens/cost/exit); schema in `ra/src/run-events.ts` + `docs/CLI_AUDIT.md`; spawn-tested (parseable lines, non-TTY clean, exit codes per contract); human format unchanged by default (2026-12-04)
+- [x] Doctor round 2: checks grouped by category (runtime/config/providers/harness/packs/hooks), `ra doctor --summary` (counts by severity, failures worst-first), `--category <name>` filter; JSON gains `category` per check + summary block (stable IDs unchanged); exit behaviour per contract unchanged (2026-12-04)
+- [x] `ra config edit <key> <value>`: sets a scalar key in the resolved project config file with schema validation BEFORE write (invalid → exit 3, file untouched), atomic write, `--unset` support, secrets refused (secret-pattern keys must use `{env:VAR}` — error names the rule); refusal + atomicity test-pinned (2026-12-04)
+- [ ] TUI hook panel: live hook firings (allow/block/annotate) visible in the TUI, not only the Board + audit log
+- [ ] Command grouping pass: flat 50+ commands grouped in help/completions taxonomy (aliases kept, drift tests green); doctor `--no-color` rides along
+
+### P5.5 — Board round 2
+- [ ] Bench score trends: per-profile pass@1/token trend across bench runs over time (from `benchmarks/runs/` summaries), recorded vs live lanes visually distinct
+- [ ] Workflow run comparison: two run records side by side (per-step tokens/time/status deltas), reachable from past tasks
+- [ ] Narrow-viewport Band truncation fix: Band labels stop truncating at 420px (known residual from Wave 1 screenshots); before/after captures at 420×800
+- [ ] Seeded-shot harness panel freshness: Board proof captures regenerate from current matrix state (the Wave 1 seeded shots show the pre-slice-2 50-profile panel); a freshness check (profile count in shot == matrix count) pinned in the capture rig notes
+
+### P5.6 — Hardening
+- [ ] Typed provider errors: provider failures classified by typed error (status/kind from the client layer), replacing message-pattern classification for legacy client errors; exit-code mapping unchanged, pinned by tests
+- [ ] Fallback prompt-hint refresh: on failover, the tool hint re-renders for the fallback model's profile (P4.4 residual: hint currently reflects the primary); test pins the refreshed hint reaching the fallback attempt
+- [ ] MoA token accounting from provider usage: MoA step tokens come from provider-reported usage when available (chars/4 only as labelled fallback), run records mark the source
+- [ ] forEach artifact budgeting: `forEach` over step artifacts budgets from the actual artifact count at wave time (P4.9 residual: budgets at maxItems), denial still exits 5 with the record saved
 

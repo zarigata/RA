@@ -69,6 +69,12 @@ export interface RaConfig extends RouterConfig {
    * context-starved — shorter runs, checkpoint handoffs, auto-resume.
    */
   context?: ContextPolicyConfig;
+  /**
+   * Lifecycle hooks (P4.8): deterministic gates around agent actions.
+   * Raw here; validated by ra/src/hooks/config.ts (named errors, exit 3)
+   * at `ra config validate` / `ra hooks validate` / runtime build.
+   */
+  hooks?: unknown;
 }
 
 export function ensureRaDirs(): void {

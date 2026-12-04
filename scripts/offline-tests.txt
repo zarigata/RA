@@ -26,6 +26,7 @@ ra/tests/harness-matrix.test.ts
 ra/tests/harness-wiring.test.ts
 ra/tests/help-drift.test.ts
 ra/tests/hook-matrix.test.ts
+ra/tests/hooks.test.ts
 ra/tests/i18n-interp.test.ts
 ra/tests/i18n.test.ts
 ra/tests/ide.test.ts

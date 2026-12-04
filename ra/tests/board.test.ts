@@ -135,6 +135,23 @@ describe("band + board derivation", () => {
     expect(band.totalNodes).toBe(4);
   });
 
+  test("tree nodes carry the resolved harness stamp (P4.4 client panel truth)", () => {
+    const store = new AgentTreeStore();
+    store.upsert({ id: "n1", role: "ptah", task: "build", status: "running", model: "ollama/qwen3-coder:30b" });
+    store.upsert({ id: "n2", parentId: "n1", role: "tool:grep", task: "grep", status: "done", kind: "tool" });
+    const [root] = store.tree();
+    expect(root!.harness).toEqual({
+      profileId: "qwen3-coder-30b",
+      tier: "local-large",
+      source: "alias",
+      editFormat: "search-replace",
+      repair: "aggressive",
+    });
+    expect(root!.children[0]!.harness).toBeUndefined(); // tool workers have no model
+    const html = renderBoard(buildBoardState(store, Date.now(), diffCwd));
+    expect(html).toContain("qwen3-coder-30b (local-large, alias match · edits search-replace · repair aggressive)");
+  });
+
   test("task rows sum tokens/cost and compute tool-worker reuse", () => {
     const [row] = buildTasks(seededStore().tree());
     expect(row!.tokensIn).toBe(1000);

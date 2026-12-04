@@ -11,7 +11,7 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [ ] P4.3 Harness matrix 25 → 100 + live evals (slices 1–2 landed: profiles 26–75; live evals blocked on a reachable model endpoint — see P4.3)
 - [x] P4.6 Web UI v2 — the Board: `ra web`, loopback + token auth, SSE live push, Band/Board/Tree/MoA/swarm/diff/providers/harness views (Wave 1, landed 2026-12-04)
 - [x] P4.11 Legion runtime: lead + ≤128 subagents, zero-token tool workers, token laws, scope claims; self-hosting pilot proof landed slice 2 (Wave 1, 2026-12-04; live-lane pilot parked on endpoint)
-- [ ] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced)
+- [x] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced) — 2026-12-04, wiring ≠ tuned (live evals still pending endpoint)
 - [ ] P4.5 CLI remainder: config UX, startup-speed budget, non-TTY matrix, exit-code contract doc
 - [ ] P4.7 Project runtime packs (GDScript/Luau/Go/TS) + tree-claim coordination; pilot on ONE fleet project, then roll out
 - [ ] P4.8 Blocking hooks: deterministic lifecycle hooks with block semantics + wider event surface (Claude Code parity)
@@ -119,10 +119,13 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [x] Paid-API eval set prepared + parked with exact ask (model, tasks, est. cost) until director approves spend (`benchmarks/RESULTS.md`, P4.3 slice 1)
 - [x] A profile counts as "tuned" only with a recorded eval result; untested profiles stay labelled provisional (enforced + test-pinned: all 50 profiles `smoke-passed`, none tuned, inferred stay provisional — `ra/tests/harness-matrix.test.ts`)
 
-### P4.4 — Harness auto-selection in the runtime
-- [ ] Router/runner resolve the harness profile per model automatically (context budget, repair strategy, edit format, retry/self-review)
-- [ ] MoA role fit: planner/builder/critic/scout assignment reads profile role scores
-- [ ] Provider Mosaic fallback chains carry the profile of the fallback model, not the primary's
+### P4.4 — Harness auto-selection in the runtime (2026-12-04)
+One shared wiring layer (`ra/src/harness/wiring.ts`): `resolveRunHarness` resolves + validates a model's profile (exact/alias/inferred source reported; corrupted profile throws `HarnessWiringError`, never silently defaults). Runner, Provider Mosaic fallback, MoA, Legion, `ra status`, and the Board all resolve through it — no parallel re-derivations.
+- [x] Router/runner resolve the harness profile per model automatically (context budget, repair strategy, edit format, retry/self-review) — `executeTaskAgent` enforces: profile temperature (agent frontmatter wins), tool hint advertises the profile's edit/tool-call format, ContextLedger window capped by `contextBudget` + pressure watermarks from the profile (explicit ra.json watermarks win), repair in `execToolBlock` under the profile strategy with the `maxRepairAttempts` streak budget, EDIT/MULTIEDIT cross-format payloads rejected (diff profiles apply via `toolApplyEdit`; whole-file profiles are sent to WRITE), transient retries from `retry.maxAttempts`, DONE honours `selfReview` (one review turn). Assistant lane + MoA synthesis wired the same way.
+- [x] MoA role fit: planner/builder/critic/scout assignment reads profile role scores — layer-1 proposers dispatch in builder-fit order (all models still run), layer-2 critics forced onto the highest critic-fit model, synthesis on the highest planner-fit model; Legion's `pickModelForRole` delegates to the same scorer (`scoreProfileForRole`).
+- [x] Provider Mosaic fallback chains carry the profile of the fallback model, not the primary's — fallback re-resolves the candidate's profile (budget/pressure/repair/edit/retry/temperature), resets the repair streak, stamps `FallbackEvent.profile` + `TaskResult.harness`; cost logging records the profile id per attempt (`UsageEntry`/`CostReport`, `runWithFallback` attempts via `profileFor`).
+- [x] Surface: `ra status [--json]` reports the resolved harness per configured model; Board session harness/node detail/band show the resolved profile + match source via the same resolver; `ra harness resolve` prints the match source.
+- Residuals (honest): system-prompt tool hint reflects the PRIMARY profile (enforcement switches per fallback attempt; the prompt is already sent); profiles remain `smoke-passed`, none `tuned` — wiring is proven offline (29 wiring tests), live quality still waits on the eval endpoint (P4.3). Prompt-style framing (xml-sections/markdown/compact) is hint-level only, grammar unchanged.
 
 ### P4.5 — Superb CLI (audit: `docs/CLI_AUDIT.md`)
 - [x] Per-command help: `ra help <cmd>` + `ra <cmd> --help`; unknown command suggests nearest match (did-you-mean)
@@ -131,7 +134,7 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [ ] Config UX pass (ra.json discoverability, `ra config` inspect/edit), startup-speed budget + regression test, non-TTY behaviour matrix, exit-code contract doc
 
 ### P4.6 — Web UI v2 "the Board" (architecture: `docs/WEB_UI.md`; Wave 1)
-Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA writes its own. Stack (PROVISIONAL): zero-dependency Bun + server-rendered HTML + SSE + small vanilla TS modules. No framework.
+Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA writes its own. Stack (CONFIRMED by director, 2026-12-04): zero-dependency Bun + server-rendered HTML + SSE + small vanilla TS modules. No framework.
 - [x] Slice 1 (Wave 0): daemon-served page — live session list, live agent/subagent tree (event API + polling), harness profile per session model, health; HTML-escaped (fixes unescaped dashboard interpolation)
 - [x] `ra web`: starts the daemon if needed and opens the browser (`--no-open`, `--port`); loopback bind by default
 - [x] Token auth: non-loopback binds require a token (header/cookie/query, constant-time compare); closes the slice-1 auth gap. Tests pin: no token → 401, token → 200, loopback default

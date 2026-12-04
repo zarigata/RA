@@ -277,6 +277,32 @@ where the first leg shows a profile effect worth proving). Nothing runs
 until the director approves; the local + cheap sets above need no spend
 approval beyond an Ollama endpoint (local) and ~$0.40 (cheap hosted).
 
+## Harness wiring (P4.4) — 2026-12-04
+
+Profiles now drive the runtime, through one shared layer
+(`ra/src/harness/wiring.ts`); every consumer resolves the same way
+(exact → longest alias → labelled inference), and an invalid profile
+fails the run loudly instead of defaulting.
+
+| Enforced | Where |
+| --- | --- |
+| Context budget caps the ledger window; profile pressure sets watermarks (explicit ra.json watermarks win) | `agent.ts` refreshLedger + `wiring.effectiveWindowTokens/watermarksFor` |
+| Repair strategy + `maxRepairAttempts` streak budget on every tool reply | `agent.ts` execToolBlock + `wiring.repairForRun` |
+| Edit format: cross-format EDIT/MULTIEDIT rejected; diffs applied; whole-file → WRITE | `agent.ts` + `tools.toolApplyEdit` + `wiring.editFormatError` |
+| Temperature, transient retries, one self-review turn before DONE | `agent.ts` run loop + `wiring.transientRetriesFor/selfReviewDue` |
+| Fallback re-resolves the fallback model's profile; profile id on fallback events + cost/latency logs | `agent.ts` chatWithFallback, `anubis/cost.ts`, `anubis/ollama.ts` runWithFallback |
+| MoA: builder-fit proposer order, critic-fit critics, planner-fit synthesis; Legion shares the scorer | `moa/layers.ts`, `legion/lead.ts`, `wiring.scoreProfileForRole` |
+| Resolved profile in force on `ra status`, Board sessions/nodes/band, `/api/harness`, `ra harness resolve` | `cli.ts`, `server/web.ts`, `server/daemon.ts` |
+
+Proof: `ra/tests/harness-wiring.test.ts` (29 tests: resolution sources
++ longest-match pins, fallback re-resolution, strict-vs-lenient repair
+through execToolBlock, edit-format application/rejection, ledger
+budget/pressure, role-fit ordering + live MoA assignment, corrupted
+profile negative control). **Wiring ≠ tuned:** all 75 profiles remain
+`smoke-passed`; whether the enforced settings beat the generic profile
+on real tasks is exactly what the P4.3 live evals will measure once an
+endpoint is reachable (blocker below).
+
 ## Blocker (live runs, 2026-12-04)
 
 No Ollama is reachable from the build VM: `http://localhost:11434`

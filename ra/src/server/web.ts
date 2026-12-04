@@ -39,6 +39,12 @@ export interface TreeNode {
   status: TreeStatus;
   kind: NodeKind;
   model?: string;
+  /**
+   * Resolved harness profile in force for this node's model (P4.4) —
+   * stamped server-side from the shared resolver so the client node
+   * panel shows the same truth as the server-rendered detail.
+   */
+  harness?: { profileId: string; tier: string; source: string; editFormat: string; repair: string };
   tokensIn: number;
   tokensOut: number;
   costUsd: number;
@@ -130,7 +136,16 @@ export class AgentTreeStore {
 
   tree(): TreeNode[] {
     const byId = new Map<string, TreeNode>();
-    for (const n of this.nodes.values()) byId.set(n.id, { ...n, children: [] });
+    for (const n of this.nodes.values()) {
+      const copy: TreeNode = { ...n, children: [] };
+      // P4.4: stamp the resolved harness for the node's model (shared
+      // resolver — the client panel must not re-derive it).
+      if (copy.model) {
+        const s = profileSummary(resolveRunHarness(copy.model));
+        copy.harness = { profileId: s.profileId, tier: s.tier, source: s.source, editFormat: s.editFormat, repair: s.repair };
+      }
+      byId.set(n.id, copy);
+    }
     const roots: TreeNode[] = [];
     for (const node of byId.values()) {
       const parent = node.parentId ? byId.get(node.parentId) : undefined;
@@ -554,15 +569,22 @@ function hasRunning(n: TreeNode): boolean {
 }
 
 function nodeDetail(n: TreeNode): string {
-  const resolved = n.model ? resolveRunHarness(n.model) : null;
-  const harness = resolved?.profile ?? null;
+  // Prefer the harness stamped onto the node by tree() (same resolver);
+  // resolve here only for nodes built outside the store (tests).
+  const stamped = n.harness;
+  const resolved = !stamped && n.model ? resolveRunHarness(n.model) : null;
+  const harness = stamped
+    ? { id: stamped.profileId, tier: stamped.tier, evalStatus: "", editFormat: stamped.editFormat, repair: stamped.repair, source: stamped.source }
+    : resolved
+      ? { id: resolved.profile.id, tier: resolved.profile.tier, evalStatus: resolved.profile.evalStatus, editFormat: resolved.profile.editFormat, repair: resolved.profile.toolCall.repair, source: resolved.source }
+      : null;
   const spent = n.tokensIn + n.tokensOut;
   const rows: Array<[string, string]> = [
     ["role", n.role],
     ["kind", n.kind === "tool" ? "tool worker (zero tokens)" : n.kind],
     ["status", n.status],
     ["model", n.model ?? "—"],
-    ["harness", harness ? `${harness.id} (${harness.tier}, ${harness.evalStatus}, ${resolved!.source} match · edits ${harness.editFormat} · repair ${harness.toolCall.repair})` : "—"],
+    ["harness", harness ? `${harness.id} (${harness.tier}${harness.evalStatus ? `, ${harness.evalStatus}` : ""}, ${harness.source} match · edits ${harness.editFormat} · repair ${harness.repair})` : "—"],
     ["tokens", `${fmtTokens(n.tokensIn)} in · ${fmtTokens(n.tokensOut)} out`],
     ["budget", n.budgetTokens ? `${fmtTokens(spent)} / ${fmtTokens(n.budgetTokens)}` : "—"],
     ["cost", fmtUsd(n.costUsd)],
@@ -845,7 +867,7 @@ function showNode(id) {
   if (!n) { panel.appendChild(el('p', 'empty', 'Node not found.')); return; }
   panel.appendChild(el('h3', null, n.role + ' — ' + n.task));
   const dl = el('dl', 'detail');
-  const rows = [['kind', n.kind], ['status', n.status], ['model', n.model || '—'], ['tokens', fmtTokens(n.tokensIn) + ' in · ' + fmtTokens(n.tokensOut) + ' out'], ['budget', n.budgetTokens ? fmtTokens(n.tokensIn + n.tokensOut) + ' / ' + fmtTokens(n.budgetTokens) : '—'], ['cost', fmtUsd(n.costUsd)], ['tests', n.testStatus || '—'], ['result', n.result || '—']];
+  const rows = [['kind', n.kind], ['status', n.status], ['model', n.model || '—'], ['harness', n.harness ? n.harness.profileId + ' (' + n.harness.tier + ', ' + n.harness.source + ' match · edits ' + n.harness.editFormat + ' · repair ' + n.harness.repair + ')' : '—'], ['tokens', fmtTokens(n.tokensIn) + ' in · ' + fmtTokens(n.tokensOut) + ' out'], ['budget', n.budgetTokens ? fmtTokens(n.tokensIn + n.tokensOut) + ' / ' + fmtTokens(n.budgetTokens) : '—'], ['cost', fmtUsd(n.costUsd)], ['tests', n.testStatus || '—'], ['result', n.result || '—']];
   for (const [k, v] of rows) { const d = el('div'); d.appendChild(el('dt', null, k)); d.appendChild(el('dd', null, String(v))); dl.appendChild(d); }
   panel.appendChild(dl);
 }

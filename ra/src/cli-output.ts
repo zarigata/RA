@@ -29,21 +29,42 @@ function stripArgs(args: unknown[]): unknown[] {
   return args.map((a) => (typeof a === "string" ? stripAnsi(a) : a));
 }
 
-let installed = false;
+let logWrapped = false;
+let errorWrapped = false;
+
+function wrapLog(): void {
+  if (logWrapped) return;
+  logWrapped = true;
+  const origLog = console.log.bind(console);
+  console.log = (...args: unknown[]) => origLog(...stripArgs(args));
+}
+
+function wrapError(): void {
+  if (errorWrapped) return;
+  errorWrapped = true;
+  const origError = console.error.bind(console);
+  console.error = (...args: unknown[]) => origError(...stripArgs(args));
+}
 
 /**
  * Wrap console.log/console.error once, at CLI start, so every command
  * inherits the non-TTY contract without per-command plumbing.
  */
 export function installNonTtyGuard(): void {
-  if (installed) return;
-  installed = true;
-  if (shouldStripAnsi(process.stdout)) {
-    const origLog = console.log.bind(console);
-    console.log = (...args: unknown[]) => origLog(...stripArgs(args));
-  }
-  if (shouldStripAnsi(process.stderr)) {
-    const origError = console.error.bind(console);
-    console.error = (...args: unknown[]) => origError(...stripArgs(args));
-  }
+  if (shouldStripAnsi(process.stdout)) wrapLog();
+  if (shouldStripAnsi(process.stderr)) wrapError();
+}
+
+/**
+ * Explicit --no-color (P5.4): strip ANSI on BOTH streams even on a
+ * TTY, beyond the NO_COLOR env / non-TTY rules. Idempotent.
+ */
+export function forceNoColor(): void {
+  wrapLog();
+  wrapError();
+}
+
+/** Test seam: has the no-colour wrap been applied to both streams? */
+export function noColorForced(): boolean {
+  return logWrapped && errorWrapped;
 }

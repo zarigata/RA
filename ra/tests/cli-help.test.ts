@@ -6,7 +6,8 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { COMMAND_HELP, COMMAND_NAMES, didYouMean, formatCommandHelp } from "../src/cli-help.ts";
+import { COMMAND_GROUPS, COMMAND_HELP, COMMAND_NAMES, commandsByGroup, didYouMean, formatCommandHelp } from "../src/cli-help.ts";
+import { forceNoColor, noColorForced, stripAnsi } from "../src/cli-output.ts";
 import { generateCompletions } from "../src/completions.ts";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
@@ -147,5 +148,61 @@ describe("--json coverage", () => {
     expect(ids).toContain("config.ra-json");
     for (const c of body.checks) expect(["pass", "fail", "info"]).toContain(c.status);
     expect(r.out).not.toMatch(/sk-[a-z0-9]/i);
+  });
+});
+
+describe("command grouping (P5.4)", () => {
+  test("every command carries a valid group; groups cover the registry exactly", () => {
+    for (const c of COMMAND_HELP) expect(COMMAND_GROUPS).toContain(c.group);
+    const grouped = commandsByGroup();
+    expect(grouped.map((g) => g.group)).toEqual(["Run", "Inspect", "Configure", "Extend", "Bench"]);
+    expect(grouped.flatMap((g) => g.commands.map((c) => c.name)).sort()).toEqual([...COMMAND_NAMES].sort());
+    for (const g of grouped) expect(g.commands.length).toBeGreaterThan(0);
+  });
+
+  test("anchor assignments: run/moa in Run, doctor in Inspect, config in Configure, pack in Extend, bench in Bench", () => {
+    const groupOf = (n: string) => COMMAND_HELP.find((c) => c.name === n)?.group;
+    expect(groupOf("run")).toBe("Run");
+    expect(groupOf("moa")).toBe("Run");
+    expect(groupOf("doctor")).toBe("Inspect");
+    expect(groupOf("config")).toBe("Configure");
+    expect(groupOf("pack")).toBe("Extend");
+    expect(groupOf("bench")).toBe("Bench");
+  });
+
+  test("global help renders the groups in order, commands under their group", () => {
+    const help = run("help").out;
+    const idx = ["\nRun:\n", "\nInspect:\n", "\nConfigure:\n", "\nExtend:\n", "\nBench:\n"].map((h) => help.indexOf(h));
+    expect(idx.every((i) => i >= 0)).toBe(true);
+    expect([...idx].sort((a, b) => a - b)).toEqual(idx);
+    const runSection = help.slice(idx[0], idx[1]);
+    expect(runSection).toContain("ra run ");
+    expect(runSection).not.toContain("ra doctor ");
+    const benchSection = help.slice(idx[4]);
+    expect(benchSection).toContain("ra bench ");
+  });
+
+  test("per-command help names its group", () => {
+    expect(formatCommandHelp(COMMAND_HELP.find((c) => c.name === "doctor")!)).toContain("Group: Inspect");
+    expect(run("help", "bench").out).toContain("Group: Bench");
+  });
+});
+
+describe("doctor --no-color (P5.4)", () => {
+  test("forceNoColor wraps both streams; stripping removes escapes", () => {
+    forceNoColor();
+    expect(noColorForced()).toBe(true);
+    expect(stripAnsi("\x1b[31mred\x1b[0m")).toBe("red");
+  });
+
+  test("ra doctor --no-color is accepted, exits per contract, emits no ESC bytes", () => {
+    const r = run("doctor", "--no-color", "--summary");
+    expect([0, 1, 3, 4]).toContain(r.code); // worst-severity contract, never usage/config-crash
+    expect(r.out).not.toContain("\x1b[");
+    expect(r.out.length).toBeGreaterThan(0);
+  });
+
+  test("doctor help documents --no-color", () => {
+    expect(run("help", "doctor").out).toContain("--no-color");
   });
 });

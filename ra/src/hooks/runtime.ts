@@ -37,6 +37,8 @@ export interface HookRuntimeOptions {
   /** Project root: hook cwd confinement + relative command anchor. */
   projectRoot: string;
   emitTree?: HookTreeEmitter;
+  /** Per-runtime firing observer (TUI hook panel, P5.4). Observability only. */
+  onFiring?: (firing: HookFiring) => void;
   /** JSONL audit file; default ~/.ra/hooks-audit.jsonl. `null` disables the file (tests). */
   auditPath?: string | null;
   env?: Record<string, string | undefined>;
@@ -45,6 +47,17 @@ export interface HookRuntimeOptions {
 let sessionSeq = 0;
 export function newHookSessionId(): string {
   return `ra-${Date.now().toString(36)}-${(++sessionSeq).toString(36)}`;
+}
+
+/**
+ * Process-wide firing observer (P5.4 TUI hook panel): runtimes are
+ * built deep inside agent/MoA/Legion code, so the TUI registers here
+ * once and receives every firing from every runtime in the process —
+ * the same records the Board nodes and audit JSONL carry.
+ */
+let firingListener: ((firing: HookFiring) => void) | undefined;
+export function setHookFiringListener(fn: ((firing: HookFiring) => void) | undefined): void {
+  firingListener = fn;
 }
 
 const SUMMARY_CAP = 200;
@@ -74,6 +87,12 @@ export class HookRuntime {
 
   private record(firing: HookFiring, parentNodeId?: string): void {
     this.audit.push(firing);
+    try {
+      this.opts.onFiring?.(firing);
+    } catch { /* observers never break a run */ }
+    try {
+      firingListener?.(firing);
+    } catch { /* observers never break a run */ }
     const auditPath = this.opts.auditPath === undefined ? join(homedir(), ".ra", "hooks-audit.jsonl") : this.opts.auditPath;
     if (auditPath) {
       try {

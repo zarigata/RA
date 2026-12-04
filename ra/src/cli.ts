@@ -5,7 +5,7 @@ import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, Co
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError } from "./exit-codes.ts";
-import { installNonTtyGuard } from "./cli-output.ts";
+import { forceNoColor, installNonTtyGuard } from "./cli-output.ts";
 
 // Startup-speed budget (P4.5): heavy modules (TUI, runner, benchmark,
 // doctor) load lazily at their dispatch sites so --help / status /
@@ -142,46 +142,47 @@ Usage:
   ra help                    This help
   ra version                 Print RA version
   ra splash                  Print RA TUI splash (branding check)
-  ra lang [code]             Show or set the UI/agent language (en, pt-BR, ja, de, pl); locks ~/.ra/locale.json
-  ra home                    Show anubis + ~/.ra paths
-  ra palette                 List TUI slash commands
   ra --task "..." [--quick] [--verify] [--json]  Full pipeline with RA TUI (--quick = 2 stages)
+  ra --remote <URL>          Connect TUI to a running daemon (or set RA_REMOTE env)
+
+Run:
   ra run "..." [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]  Headless full-dev (no TUI, for CI/scripting)
-  ra agents [--json]         List the agent library (76 visible, grouped by category)
-  ra agents new <name> [--user]  Scaffold a custom agent (.ra/agents or ~/.ra/agents)
   ra moa "task" [--roles A,B] [--concurrency N] [--layers N] [--models a,b] [--budget USD] [--team NAME] [--timeout <seconds>] [--json]  Layered mixture: cross-model proposals + critics + synthesis
   ra team list|status NAME|mail NAME  Persistent team boards (~/.ra/teams)
   ra swarm help              Isolated worktree teams; explicit apply
+  ra undo [--cwd DIR]        Restore the most recent edit checkpoint
+  ra daemon [--port N]       Start the background session daemon
+  ra web [--port N] [--no-open]  Open the Board web UI (starts daemon if needed)
+  ra ide                     Serve the IDE JSON-RPC bridge over stdio
+  ra legion pilot|tools [--json]  Legion runtime (P4.11): self-hosting pilot + tool registry
+  ra workflow list|show|validate|new|run|runs [--json]  Saved workflow scripts (P4.9): plan-in-code multi-agent runs
+  ra again [--quick] [--verify]  Re-run last full-dev task (same cwd)
+  ra verify                  Re-check last full-dev artifacts (no LLM)
+  ra demo                    One-shot RA TUI full-dev (hello.py) + verify
+
+Inspect:
+  ra home                    Show anubis + ~/.ra paths
+  ra palette                 List TUI slash commands
+  ra agents [--json]         List the agent library (76 visible, grouped by category)
+  ra agents new <name> [--user]  Scaffold a custom agent (.ra/agents or ~/.ra/agents)
   ra roles                   Show role assignments
   ra status [--json]         Snapshot: profile, resolved harness, last run, usage
   ra last [--json]           Show last full-dev run
   ra history [--json]        Recent full-dev runs
   ra sessions [--kill ID | --switch ID] [--json]  List persisted sessions (kill or switch)
   ra export [--cwd DIR] [--out FILE]  Export sanitized session transcript
-  ra undo [--cwd DIR]        Restore the most recent edit checkpoint
   ra checkpoints [--cwd DIR] List pending edit checkpoints
   ra diff <file> [--cwd DIR] Show checkpoint → current diff
-  ra daemon [--port N]       Start the background session daemon
-  ra web [--port N] [--no-open]  Open the Board web UI (starts daemon if needed)
-  ra ide                     Serve the IDE JSON-RPC bridge over stdio
-  ra eval [--model id]        Run the eval harness (all configured models, or one)
   ra harness list|show <model>|resolve <model>|smoke [--json]  Per-model harness profiles (P4 matrix)
-  ra legion pilot|tools [--json]  Legion runtime (P4.11): self-hosting pilot + tool registry
-  ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
-  ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
-  ra workflow list|show|validate|new|run|runs [--json]  Saved workflow scripts (P4.9): plan-in-code multi-agent runs
-  ra config show|path|validate|edit [--json]  Inspect + edit resolved config: per-key sources, secrets masked, validated scalar edits
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
   ra intent                  One-line RA intent (code|debug|plan|…)
   ra prefer                  One-line RA prefer (small@LAN → big@cloud)
   ra files                   List files from last full-dev
-  ra again [--quick] [--verify]  Re-run last full-dev task (same cwd)
   ra summary                 Last full-dev snapshot (status+result+timings)
   ra timings                 Per-stage host/model timings
   ra show                    Print last written file
-  ra verify                  Re-check last full-dev artifacts (no LLM)
   ra env                     Show Ollama endpoints (keys masked)
   ra ping                    Latency check LAN / localhost / cloud
   ra which                   Which small host is active (@LAN or @local)
@@ -189,23 +190,32 @@ Usage:
   ra providers               Capability router: profiles + quota health (ra.77)
   ra models                  Probe the configured models on LAN + cloud BIG
   ra cost [--session] [--json]  Usage / cost report (per-session with --session)
+  ra sandbox status|exec     Inspect or use the command sandbox
+  ra doctor [--fix] [--json] [--summary] [--category <name>] [--no-color] Health check (--fix repairs a stale model config)
+  ra selfcheck               Splash + ping + lanes + models (no LLM)
+
+Configure:
+  ra lang [code]             Show or set the UI/agent language (en, pt-BR, ja, de, pl); locks ~/.ra/locale.json
+  ra config show|path|validate|edit [--json]  Inspect + edit resolved config: per-key sources, secrets masked, validated scalar edits
   ra init                    Mark cwd as RA project
   ra setup [--rescan] [--no-lan] [--json]  First-run model setup: find local AI servers (Ollama / LM Studio / llama.cpp), pick small + big
   ra setup --check           Non-interactive localhost check; exit 0 if a small model is reachable
-  ra demo                    One-shot RA TUI full-dev (hello.py) + verify
-  ra sandbox status|exec     Inspect or use the command sandbox
-  ra plugins                 Detect plugin stores (Claude Code/OpenCode/Cursor/Cline/Roo) + import
   ra completions bash|zsh|fish  Print a shell completion script
-  ra doctor [--fix] [--json] [--summary] [--category <name>] Health check (--fix repairs a stale model config)
-  ra selfcheck               Splash + ping + lanes + models (no LLM)
   ra warm [--model ID]       Load the small model on the LAN box (warm start)
+
+Extend:
+  ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
+  ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
+  ra plugins                 Detect plugin stores (Claude Code/OpenCode/Cursor/Cline/Roo) + import
+
+Bench:
+  ra eval [--model id]        Run the eval harness (all configured models, or one)
   ra benchmark init|smoke|run <name|all> [--cwd DIR]
   ra bench external <suite> --model <id> [--limit N] [--budget USD] [--cwd DIR] [--local-dir DIR]
                              External suites: humanevalplus | mbppplus | polyglot-py
   ra bench list|controls|plan|summary [--json]
   ra bench run --suite tb|pro --model <id> [--profile <id>] [--generic] [--runs K] [--live] [--budget USD]
                              Constant-scaffold harness bench (P4.10; recorded lanes unless --live)
-  ra --remote <URL>          Connect TUI to a running daemon (or set RA_REMOTE env)
 
 Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
 BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run ./install)"; } })()})
@@ -365,6 +375,7 @@ if (args[0] === "setup") {
 }
 
 if (args[0] === "doctor") {
+  if (args.includes("--no-color")) forceNoColor();
   const { runDoctor, DOCTOR_CATEGORIES } = await import("./doctor.ts");
   const category = arg("--category") ?? args.find((a) => a.startsWith("--category="))?.slice("--category=".length);
   if (category !== undefined && !(DOCTOR_CATEGORIES as readonly string[]).includes(category)) {

@@ -117,3 +117,4 @@ tests/provider-error.test.ts
 ra/tests/fallback-hint.test.ts
 ra/tests/moa-usage.test.ts
 ra/tests/workflows-foreach.test.ts
+ra/tests/tui-hooks.test.ts

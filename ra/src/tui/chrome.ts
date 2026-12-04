@@ -165,6 +165,54 @@ export function buildInputLabel(opts: {
   return ` ${opts.glyphs.brand} ${opts.app} ${opts.glyphs.prompt} ${t("/ search · ? shortcuts")} `;
 }
 
+/** Structural subset of hooks/types HookFiring the strip renders. */
+export interface HookStripEntry {
+  hook: string;
+  event: string;
+  action: string;
+  reason?: string;
+  annotation?: string;
+}
+
+const HOOK_KIND: Record<string, StatusKind> = {
+  allow: "ok",
+  block: "error",
+  "failed-closed": "error",
+  "failed-open": "warn",
+  annotate: "info",
+  modify: "info",
+};
+
+/**
+ * Hook panel strip (P5.4): the most recent hook firings as status
+ * lines — name, event, decision, reason — blocks and fail-closed
+ * firings in the error kind so they read at a glance. Pure; the app
+ * maps kinds to palette styles. Empty input renders no lines.
+ */
+export function buildHookStrip(
+  firings: readonly HookStripEntry[],
+  opts: { width: number; ascii?: boolean; max?: number },
+): Array<{ text: string; kind: StatusKind }> {
+  if (!firings.length) return [];
+  const max = opts.max ?? 3;
+  const recent = firings.slice(-max);
+  const lines = recent.map((f) => {
+    const kind = HOOK_KIND[f.action] ?? "info";
+    const { glyph } = statusPrefix(kind, opts.ascii);
+    const detail = f.reason ?? f.annotation;
+    const text = `${glyph} hook ${f.hook} · ${f.event} · ${f.action.toUpperCase()}${detail ? ` — ${detail}` : ""}`;
+    return { text: truncateVisible(text, Math.max(0, opts.width - 2)), kind };
+  });
+  if (firings.length > max) {
+    const blocked = firings.filter((f) => f.action === "block" || f.action === "failed-closed").length;
+    lines.unshift({
+      text: truncateVisible(`hooks: ${firings.length} firings${blocked ? ` · ${blocked} blocked` : ""} (latest ${max})`, Math.max(0, opts.width - 2)),
+      kind: blocked ? "warn" : "info",
+    });
+  }
+  return lines;
+}
+
 export function footerHints(busy: boolean): Array<[string, string]> {
   return [
     ["/", t("search")],

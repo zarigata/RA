@@ -33,7 +33,9 @@ import { decodeKeys, type Key } from "./keys.ts";
 import { MOUSE_ENTER, MOUSE_EXIT, ALT_ENTER, ALT_EXIT, PASTE_ENTER, PASTE_EXIT, SYNC_BEGIN, SYNC_END, CURSOR_HIDE, CURSOR_SHOW, fg as hexFg, bg as hexBg } from "./mouse.ts";
 import { renderSplashFrame, parseOscColorReply, luminance, OSC_TITLE, OSC_QUERY_BG } from "./splash.ts";
 import { renderMenuOverlay, renderShortcutsOverlay, renderOnboardingOverlay, renderSetupOverlay, type MenuEntry, type SetupPhase } from "./overlays.ts";
-import { buildHeader, buildStatusLine, buildInputLabel, footerHints, getTuiGlyphs, useAsciiGlyphs, spinnerFrame, workspaceLabel, contextPctFromLive } from "./chrome.ts";
+import { buildHeader, buildStatusLine, buildInputLabel, buildHookStrip, footerHints, getTuiGlyphs, useAsciiGlyphs, spinnerFrame, workspaceLabel, contextPctFromLive } from "./chrome.ts";
+import { setHookFiringListener } from "../hooks/runtime.ts";
+import type { HookFiring } from "../hooks/types.ts";
 import { visibleCatalog } from "../agents/catalog.ts";
 import { buildTree, toggleDir, renderExplorer, parseWebResults, flattenTree, type TreeNode, type RightPane } from "./explorer.ts";
 import { resolveLane } from "../lane.ts";
@@ -139,6 +141,14 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     user: (s: string) => `\x1b[1m${hexFg(palette.accent)}${s}\x1b[0m`,
     err: (s: string) => `${hexFg(palette.error)}${s}\x1b[0m`,
   };
+
+  // ---------- hook panel (P5.4): live firings in the status area ----------
+  const hookFirings: HookFiring[] = [];
+  setHookFiringListener((f) => {
+    hookFirings.push(f);
+    if (hookFirings.length > 50) hookFirings.splice(0, hookFirings.length - 50);
+    scheduleRender();
+  });
 
   // ---------- lane / setup state (S3, §4.2) ----------
   /** Lane summary like "small@local → big@cloud"; null when no small lane. */
@@ -565,11 +575,16 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       out.push(sty.accent(`╰${"─".repeat(Math.max(0, W - 2))}╯`));
     } else {
       const vLines = renderViewportLines(W);
-      const maxVisible = Math.max(4, H - 6);
+      const maxVisible = Math.max(4, H - 6 - buildHookStrip(hookFirings, { width: W, ascii: currentAscii() }).length);
       const from = Math.max(0, vLines.length - maxVisible - scrollOffset);
       const visible = vLines.slice(from, from + maxVisible);
       for (let i = 0; i < maxVisible; i++) out.push(fit(W, visible[i] ?? ""));
       scrollOffset = Math.min(scrollOffset, Math.max(0, vLines.length - maxVisible));
+    }
+
+    for (const line of buildHookStrip(hookFirings, { width: W, ascii: currentAscii() })) {
+      const paint = line.kind === "error" ? sty.err : line.kind === "warn" ? sty.warn : line.kind === "ok" ? sty.ok : sty.accent;
+      out.push(paint(fit(W, ` ${line.text}`)));
     }
 
     const label = buildInputLabel({ app: APP_NAME, busy, status: statusText, spinner: SPINNER[spinnerFrame % SPINNER.length], glyphs });

@@ -195,12 +195,12 @@ describe("ra harness CLI", () => {
     expect(JSON.parse(json.stdout).profiles.length).toBe(100);
   });
 
-  test("resolve maps a model id to its profile; missing arg exits 1", () => {
+  test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {
     const ok = run("resolve", "ollama-lan/qwen3.8:latest");
     expect(ok.status).toBe(0);
     expect(ok.stdout).toContain("qwen3.8-27b");
-    expect(run("resolve").status).toBe(1);
-    expect(run("bogus").status).toBe(1);
+    expect(run("resolve").status).toBe(2);
+    expect(run("bogus").status).toBe(2);
   });
 
   test("smoke exits 0 and reports PASS", () => {

@@ -65,16 +65,16 @@ describe("per-command help", () => {
     expect(r.out).toContain("smoke");
   });
 
-  test("bare --help stays global; unknown topic exits 1 with a suggestion", () => {
+  test("bare --help stays global; unknown topic exits 2 (usage) with a suggestion", () => {
     expect(run("--help").out).toContain("Usage:");
     const bad = run("help", "rn");
-    expect(bad.code).toBe(1);
+    expect(bad.code).toBe(2);
     expect(bad.err).toContain("Did you mean 'ra run'");
   });
 
   test("unknown command suggests the nearest match", () => {
     const r = run("sessons");
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(2);
     expect(r.err).toContain("Did you mean 'ra sessions'");
     expect(didYouMean("zzzzzz")).toBeUndefined();
     expect(didYouMean("doctr")).toBe("doctor");
@@ -101,7 +101,7 @@ describe("shell completions", () => {
     expect(run("completions", "bash").code).toBe(0);
     expect(run("completions", "zsh").out).toContain("#compdef ra");
     const bad = run("completions", "tcsh");
-    expect(bad.code).toBe(1);
+    expect(bad.code).toBe(2);
     expect(bad.err).toContain("bash|zsh|fish");
     expect(generateCompletions("tcsh")).toBeNull();
   });

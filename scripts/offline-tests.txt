@@ -9,6 +9,7 @@ ra/tests/benchmark-artifacts.test.ts
 ra/tests/board.test.ts
 ra/tests/checkpoint.test.ts
 ra/tests/cli-help.test.ts
+ra/tests/config-cli.test.ts
 ra/tests/context-watermark.test.ts
 ra/tests/crlf-frontmatter.test.ts
 ra/tests/custom-commands.test.ts
@@ -18,6 +19,7 @@ ra/tests/diff.test.ts
 ra/tests/edge-boot.test.ts
 ra/tests/edge-concurrency.test.ts
 ra/tests/eval.test.ts
+ra/tests/exit-codes.test.ts
 ra/tests/explorer.test.ts
 ra/tests/fallback.test.ts
 ra/tests/harness-matrix.test.ts
@@ -31,6 +33,7 @@ ra/tests/legion.test.ts
 ra/tests/mcp.test.ts
 ra/tests/moa-args.test.ts
 ra/tests/moa-layers.test.ts
+ra/tests/non-tty.test.ts
 ra/tests/packs.test.ts
 ra/tests/parity-conformance.test.ts
 ra/tests/parity-waveb.test.ts
@@ -52,6 +55,7 @@ ra/tests/runtime.test.ts
 ra/tests/search.test.ts
 ra/tests/selfheal.test.ts
 ra/tests/session.test.ts
+ra/tests/startup-perf.test.ts
 ra/tests/setup.test.ts
 ra/tests/skill-strict.test.ts
 ra/tests/subagents.test.ts

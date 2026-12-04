@@ -39,12 +39,12 @@ describe("runSetup --json", () => {
     expect(parsed.found).toHaveLength(1);
   });
 
-  test("nothing found → ok:false, exit 1, no config write", async () => {
+  test("nothing found → ok:false, exit 4 (provider), no config write", async () => {
     const { result, code } = await runSetup(
       { json: true, noLan: true },
       { env: noLanEnv, root, scanFn: nothingUp },
     );
-    expect(code).toBe(1);
+    expect(code).toBe(4);
     expect(result.ok).toBe(false);
     expect(result.found).toEqual([]);
   });
@@ -78,13 +78,13 @@ describe("runSetup --check", () => {
     expect(printed.join("\n")).not.toMatch(/[^\x00-\x7F]/); // ASCII marks only
   });
 
-  test("exit 1 when nothing is reachable", async () => {
+  test("exit 4 (provider) when nothing is reachable", async () => {
     const printed: string[] = [];
     const { code } = await runSetup(
       { check: true },
       { env: noLanEnv, root, scanFn: nothingUp, log: (l) => printed.push(l) },
     );
-    expect(code).toBe(1);
+    expect(code).toBe(4);
     expect(printed.join("\n")).toContain("no small model");
   });
 });

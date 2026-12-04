@@ -222,9 +222,9 @@ describe("CLI surface", () => {
     expect(out.readOnlyLegionTools).toContain("suite-list-py");
   });
 
-  test("ra pack show on an unknown pack exits 1 with a named error", () => {
+  test("ra pack show on an unknown pack exits 2 (usage) with a named error", () => {
     const r = run("pack", "show", "nope");
-    expect(r.status).toBe(1);
+    expect(r.status).toBe(2);
     expect(r.stderr).toContain("unknown pack 'nope'");
   });
 });

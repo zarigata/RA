@@ -313,6 +313,29 @@ describe("reuse ladder + pilot machinery", () => {
   });
 });
 
+describe("ponytail A/B harness", () => {
+  test("variants differ only by the ladder; summary math is exact", async () => {
+    const { buildAbTasks, summarizeAb, dryRunReport } = await import("../../benchmarks/ponytail-ab.ts");
+    const { EVAL_TASKS } = await import("../src/eval.ts");
+    const variants = buildAbTasks(EVAL_TASKS.slice(0, 2));
+    expect(variants.length).toBe(4);
+    const on = variants.find((v) => v.variant === "on")!;
+    const off = variants.find((v) => v.variant === "off" && v.task.name === on.task.name)!;
+    expect(on.prompt).toContain("Reuse ladder");
+    expect(off.prompt).not.toContain("Reuse ladder");
+    expect(on.prompt.startsWith(off.prompt)).toBe(true);
+    const summary = summarizeAb([
+      { task: "a", variant: "off", passed: true, latencyMs: 100, lines: 40, tokensIn: 1000, tokensOut: 500, costUsd: 0.01 },
+      { task: "a", variant: "on", passed: true, latencyMs: 80, lines: 22, tokensIn: 1184, tokensOut: 300, costUsd: 0.008 },
+    ]);
+    expect(summary[0]!.totalLines).toBe(40);
+    expect(summary[1]!.totalLines).toBe(22);
+    expect(summary[1]!.passRate).toBe(1);
+    const dry = dryRunReport(EVAL_TASKS.slice(0, 1));
+    expect(dry[0]!.deltaTokensEst).toBeGreaterThan(100);
+  });
+});
+
 describe("pilot dry shape", () => {
   test("slice-2 candidates apply cleanly to the real matrix source (in memory)", async () => {
     const { readFileSync } = await import("node:fs");

@@ -6,6 +6,7 @@ ra/tests/assistant-lane.test.ts
 ra/tests/bare-fence.test.ts
 ra/tests/bench-external.test.ts
 ra/tests/benchmark-artifacts.test.ts
+ra/tests/board.test.ts
 ra/tests/checkpoint.test.ts
 ra/tests/cli-help.test.ts
 ra/tests/context-watermark.test.ts

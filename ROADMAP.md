@@ -132,14 +132,14 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 ### P4.6 — Web UI v2 "the Board" (architecture: `docs/WEB_UI.md`; Wave 1)
 Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA writes its own. Stack (PROVISIONAL): zero-dependency Bun + server-rendered HTML + SSE + small vanilla TS modules. No framework.
 - [x] Slice 1 (Wave 0): daemon-served page — live session list, live agent/subagent tree (event API + polling), harness profile per session model, health; HTML-escaped (fixes unescaped dashboard interpolation)
-- [ ] `ra web`: starts the daemon if needed and opens the browser (`--no-open`, `--port`); loopback bind by default
-- [ ] Token auth: non-loopback binds require a token (header/cookie/query, constant-time compare); closes the slice-1 auth gap. Tests pin: no token → 401, token → 200, loopback default
-- [ ] SSE live push (`/api/events`) replaces 2s polling; server-rendered first paint kept (JS-off truthful)
-- [ ] BAND: persistent telemetry strip — live task cost, tokens in/out, elapsed, model+harness in use, test status (real daemon data only)
-- [ ] BOARD: past tasks — per-task cost/tokens/time/reuse/tests, filterable; reuse metric defined on screen from real data
-- [ ] TREE: readable at 128 nodes (collapse finished branches, status colours, click → node detail: role/model/harness/budget/result); 128-node fixture + screenshot proof
-- [ ] Views: MoA proposals/critics/synthesis · swarm worktrees · checkpoint/diff viewer · provider health + cost/latency · harness matrix browser with eval scores
-- [ ] Anti-slop craft law: hand-crafted CSS, ink/stone/brass restraint, dense dev-tool layout, no AI-template look; screenshots at 1280×720 + narrow viewport; director's eyeball is the gate
+- [x] `ra web`: starts the daemon if needed and opens the browser (`--no-open`, `--port`); loopback bind by default
+- [x] Token auth: non-loopback binds require a token (header/cookie/query, constant-time compare); closes the slice-1 auth gap. Tests pin: no token → 401, token → 200, loopback default
+- [x] SSE live push (`/api/events`) replaces 2s polling; server-rendered first paint kept (JS-off truthful)
+- [x] BAND: persistent telemetry strip — live task cost, tokens in/out, elapsed, model+harness in use, test status (real daemon data only; unpriced models labelled, never $0)
+- [x] BOARD: past tasks — per-task cost/tokens/time/reuse/tests, filterable; reuse = zero-token tool-worker share, defined on screen
+- [x] TREE: readable at 128 nodes (collapse finished branches, status colours, click → node detail: role/model/harness/budget/result); 128-node fixture test + screenshots
+- [x] Views: MoA proposals/critics/synthesis · swarm worktrees · checkpoint/diff viewer · provider health + cost/latency · harness matrix browser with smoke scores (live-eval scores join when P4.3 runs land)
+- [x] Anti-slop craft law: hand-crafted CSS, ink/stone/brass restraint, dense dev-tool layout, no AI-template look; screenshots at 1280×720 + narrow viewport in `docs/WEB_UI.md`; director's eyeball is the gate
 - [ ] TUI/remote client posts live tree events to the daemon (slice 1 ships the API + seeded tree)
 
 ### P4.7 — Mini agentic runtime for the fleet

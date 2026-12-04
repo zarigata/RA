@@ -138,6 +138,7 @@ Usage:
   ra checkpoints [--cwd DIR] List pending edit checkpoints
   ra diff <file> [--cwd DIR] Show checkpoint → current diff
   ra daemon [--port N]       Start the background session daemon
+  ra web [--port N] [--no-open]  Open the Board web UI (starts daemon if needed)
   ra ide                     Serve the IDE JSON-RPC bridge over stdio
   ra eval [--model id]        Run the eval harness (all configured models, or one)
   ra harness list|show <model>|resolve <model>|smoke [--json]  Per-model harness profiles (P4 matrix)
@@ -589,29 +590,78 @@ if (args[0] === "ide") {
   process.exit(0);
 }
 
-if (args[0] === "daemon") {
+if (args[0] === "web") {
+  // The Board (P4.6 v2): open the web UI, starting the daemon if needed.
   const { startDaemon } = await import("./server/daemon.ts");
-  // Internal bind. External port (e.g. 7788) is mapped at the proxy/tunnel layer.
+  const { tokenFilePath } = await import("./server/auth.ts");
   const envPort = process.env.RA_DAEMON_PORT ? Number(process.env.RA_DAEMON_PORT) : NaN;
   const port =
     Number(arg("--port")) ||
     (Number.isFinite(envPort) && envPort > 0 ? envPort : 8080);
-  const host = arg("--host") ?? process.env.RA_DAEMON_HOST ?? "0.0.0.0";
-  const server = startDaemon({ port, host });
-  // Print both the loopback URL (TUI clients) and the LAN URL (browser/dashboard).
-  const lanHost = host === "0.0.0.0" ? "127.0.0.1" : host;
+  const host = arg("--host") ?? process.env.RA_DAEMON_HOST ?? "127.0.0.1";
+  const noOpen = args.includes("--no-open");
+  const openBrowser = (url: string) => {
+    if (noOpen) return;
+    const cmd =
+      process.platform === "darwin" ? ["open", url] :
+      process.platform === "win32" ? ["cmd", "/c", "start", "", url] :
+      ["xdg-open", url];
+    try {
+      Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
+    } catch {
+      console.log(`RA web: could not open a browser — visit ${url}`);
+    }
+  };
+  const probeHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  let alreadyUp = false;
+  try {
+    const r = await fetch(`http://${probeHost}:${port}/health`, { signal: AbortSignal.timeout(600) });
+    alreadyUp = r.ok;
+  } catch {
+    alreadyUp = false;
+  }
+  if (alreadyUp) {
+    const url = `http://${probeHost}:${port}/`;
+    console.log(`RA Board already running at ${url}`);
+    openBrowser(url);
+    process.exit(0);
+  }
+  const server = startDaemon({ port, host, token: arg("--token") });
+  const auth = (server as { raAuth?: { enforced: boolean; token: string | null; generated: boolean } }).raAuth;
+  const url = `http://${probeHost}:${port}/` + (auth?.enforced && auth.token ? `?token=${encodeURIComponent(auth.token)}` : "");
+  console.log(`RA Board at ${url} (bind ${host}, pid ${process.pid})`);
+  if (auth?.enforced) {
+    console.log(`  auth: web token required (stored in ${tokenFilePath()})`);
+  } else {
+    console.log("  auth: loopback only, no token needed");
+  }
+  openBrowser(url);
+  await new Promise(() => {});
+  server.stop(true);
+}
+
+if (args[0] === "daemon") {
+  const { startDaemon } = await import("./server/daemon.ts");
+  const { tokenFilePath } = await import("./server/auth.ts");
+  const envPort = process.env.RA_DAEMON_PORT ? Number(process.env.RA_DAEMON_PORT) : NaN;
+  const port =
+    Number(arg("--port")) ||
+    (Number.isFinite(envPort) && envPort > 0 ? envPort : 8080);
+  const host = arg("--host") ?? process.env.RA_DAEMON_HOST ?? "127.0.0.1";
+  const server = startDaemon({ port, host, token: arg("--token") });
+  const auth = (server as { raAuth?: { enforced: boolean; generated: boolean } }).raAuth;
+  const lanHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
   console.log(`RA daemon listening on http://${lanHost}:${port} (bind ${host}, pid ${process.pid})`);
-  console.log("  Internal: http://127.0.0.1:8080");
-  console.log("  External: map 7788 → 8080 at the reverse-proxy layer (nginx/cloudflared/SSH -L)");
-  console.log("  GET  /            web UI (sessions + agent tree + harness)");
-  console.log("  GET  /health");
-  console.log("  GET  /api/state   web UI state (sessions, tree, harness)");
+  console.log(auth?.enforced
+    ? `  auth: web token required (stored in ${tokenFilePath()})`
+    : "  auth: loopback bind, no token required");
+  console.log("  GET  /            the Board (band · tasks · legion tree · harness)");
+  console.log("  GET  /api/events  SSE live push (state + telemetry)");
+  console.log("  GET  /api/board   full Board state");
+  console.log("  GET  /api/state   slice-1 state contract");
   console.log("  POST /api/tree/event  upsert an agent-tree node");
   console.log("  GET  /api/harness[?model=]  harness matrix / resolved profile");
-  console.log("  GET  /sessions");
-  console.log("  GET  /session?cwd=...");
-  console.log("  POST /session  { cwd, role, content }");
-  console.log("  DELETE /session?id=...");
+  console.log("  GET  /health · /sessions · /session?cwd=... · POST /session · DELETE /session?id=...");
   // Keep the process alive until interrupted.
   await new Promise(() => {});
   server.stop(true);

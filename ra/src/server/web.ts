@@ -1,17 +1,33 @@
-// Web UI slice 1 (P4.6): daemon-served control plane — live sessions,
-// live agent/subagent tree, harness profile per session model. Bun-served,
-// zero dependencies. The page is server-rendered from current state (first
-// paint needs no JS), then polls /api/state and re-renders with DOM APIs
-// (textContent only — session data is never injected as HTML).
+// The Board (P4.6 v2, Wave 1): RA's control plane — Band telemetry,
+// past-task Board, live agent tree, MoA, swarm, checkpoints, providers,
+// harness browser. Bun-served, zero dependencies.
 //
-// Tree events arrive via POST /api/tree/event (the TUI/remote client will
-// post live subagent events in slice 2; slice 1 ships the API, the store,
-// session seeding, and the live view). Architecture: docs/WEB_UI.md.
+// Rendering contract: the page is server-rendered from current state
+// (first paint needs no JS, screenshots are truthful), then SSE push
+// (/api/events) keeps it live. Client updates use DOM APIs with
+// textContent only — session data is never injected as HTML. Every
+// server-interpolated value goes through escapeHtml, and the embedded
+// JSON escapes `<` so hostile strings cannot break out of the script
+// block (pinned by test since slice 1).
+//
+// Craft law (director): hand-written CSS, ink/stone/brass, dense
+// dev-tool layout, real numbers only. No gradients, no glass, no
+// template cards. Architecture: docs/WEB_UI.md.
 
-import { listHarnessProfiles, resolveHarness } from "../harness/matrix.ts";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { listHarnessProfiles, resolveHarness, type HarnessProfile } from "../harness/matrix.ts";
+import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { listSessions, type Session } from "./session.ts";
+import { listCheckpoints } from "./checkpoint.ts";
+import { listSwarms } from "../swarm.ts";
+import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
+import { loadRaConfig } from "../../../anubis/src/config.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
+export type NodeKind = "llm" | "tool" | "session";
+export type TestStatus = "pass" | "fail" | "unknown";
 
 export interface TreeNode {
   id: string;
@@ -20,7 +36,14 @@ export interface TreeNode {
   role: string;
   task: string;
   status: TreeStatus;
+  kind: NodeKind;
   model?: string;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  budgetTokens?: number;
+  result?: string;
+  testStatus?: TestStatus;
   startedAt: number;
   endedAt?: number;
   children: TreeNode[];
@@ -33,10 +56,23 @@ export interface TreeEvent {
   role: string;
   task: string;
   status?: TreeStatus;
+  kind?: NodeKind;
   model?: string;
+  tokensIn?: number;
+  tokensOut?: number;
+  costUsd?: number;
+  budgetTokens?: number;
+  result?: string;
+  testStatus?: TestStatus;
 }
 
 const STATUSES = new Set<TreeStatus>(["running", "done", "error", "cancelled", "saved"]);
+const KINDS = new Set<NodeKind>(["llm", "tool", "session"]);
+const TEST_STATUSES = new Set<TestStatus>(["pass", "fail", "unknown"]);
+
+function nonNeg(n: number | undefined, fallback: number): number {
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : fallback;
+}
 
 /** In-memory agent tree: flat node store, nested on read. */
 export class AgentTreeStore {
@@ -54,7 +90,15 @@ export class AgentTreeStore {
       role: event.role,
       task: event.task,
       status,
+      kind: event.kind && KINDS.has(event.kind) ? event.kind : existing?.kind ?? "llm",
       model: event.model ?? existing?.model,
+      tokensIn: nonNeg(event.tokensIn, existing?.tokensIn ?? 0),
+      tokensOut: nonNeg(event.tokensOut, existing?.tokensOut ?? 0),
+      costUsd: nonNeg(event.costUsd, existing?.costUsd ?? 0),
+      budgetTokens: event.budgetTokens ?? existing?.budgetTokens,
+      result: event.result ?? existing?.result,
+      testStatus:
+        event.testStatus && TEST_STATUSES.has(event.testStatus) ? event.testStatus : existing?.testStatus,
       startedAt: existing?.startedAt ?? Date.now(),
       endedAt: status === "running" ? undefined : existing?.endedAt ?? Date.now(),
     };
@@ -72,7 +116,11 @@ export class AgentTreeStore {
         role: "session",
         task: s.cwd,
         status: "saved",
+        kind: "session",
         model: s.modelOverride,
+        tokensIn: 0,
+        tokensOut: 0,
+        costUsd: 0,
         startedAt: s.created ?? 0,
         endedAt: s.created ?? 0,
       });
@@ -105,6 +153,8 @@ export class AgentTreeStore {
   }
 }
 
+// ---------------------------------------------------------------- state
+
 export interface WebState {
   ok: true;
   generatedAt: string;
@@ -123,6 +173,90 @@ export interface WebState {
     tiers: Record<string, number>;
     smokePassed: number;
   };
+}
+
+export interface BandState {
+  costUsd: number;
+  /** Models with recorded usage but no price on file (cost shown excludes them). */
+  unpricedModels: number;
+  tokensIn: number;
+  tokensOut: number;
+  activeTask: string | null;
+  activeElapsedMs: number;
+  activeModel: string | null;
+  activeHarness: string | null;
+  testStatus: TestStatus;
+  testDetail: string;
+  runningNodes: number;
+  totalNodes: number;
+}
+
+export interface TaskRow {
+  id: string;
+  title: string;
+  status: TreeStatus;
+  startedAt: number;
+  durationMs: number;
+  nodes: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  /** Share of subtree nodes executed by zero-token tool workers (0..1). */
+  reuse: number;
+  tests: TestStatus;
+}
+
+export interface MoaBoardView {
+  name: string;
+  mission: string;
+  status: string;
+  proposals: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string }>;
+  critics: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string }>;
+  updatedAt: string;
+}
+
+export interface SwarmView {
+  id: string;
+  status: string;
+  tasks: number;
+  ready: number;
+  failed: number;
+  worktrees: string[];
+}
+
+export interface ProviderRow {
+  model: string;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  /** False when no price is on file — cost displays as "unpriced", never $0. */
+  priced: boolean;
+  /** Mean card latency for this model across team boards; null = no data. */
+  avgMs: number | null;
+}
+
+export interface HarnessRow {
+  id: string;
+  model: string;
+  family: string;
+  tier: string;
+  evalStatus: string;
+  contextBudget: number;
+  editFormat: string;
+  repair: string;
+  smokePassed: number;
+  smokeChecks: number;
+}
+
+export interface BoardState extends WebState {
+  band: BandState;
+  tasks: TaskRow[];
+  moa: MoaBoardView[];
+  swarm: SwarmView[];
+  checkpoints: Array<{ id: string; ts: number; files: string[] }>;
+  providers: { configured: string[]; rows: ProviderRow[] };
+  harnessRows: HarnessRow[];
+  smoke: { passed: number; checks: number; ok: boolean };
 }
 
 export function buildWebState(store: AgentTreeStore, startedAt: number): WebState {
@@ -157,6 +291,221 @@ export function buildWebState(store: AgentTreeStore, startedAt: number): WebStat
   };
 }
 
+function flatten(nodes: TreeNode[], out: TreeNode[] = []): TreeNode[] {
+  for (const n of nodes) {
+    out.push(n);
+    flatten(n.children, out);
+  }
+  return out;
+}
+
+function subtreeTestStatus(nodes: TreeNode[]): TestStatus {
+  let latest: { at: number; status: TestStatus } | null = null;
+  for (const n of flatten(nodes)) {
+    const status: TestStatus | null =
+      n.testStatus && n.testStatus !== "unknown"
+        ? n.testStatus
+        : n.role === "verify" || n.role === "test"
+          ? n.status === "done"
+            ? "pass"
+            : n.status === "error"
+              ? "fail"
+              : null
+          : null;
+    if (!status) continue;
+    const at = n.endedAt ?? n.startedAt;
+    if (!latest || at >= latest.at) latest = { at, status };
+  }
+  return latest?.status ?? "unknown";
+}
+
+function priceKnown(model: string): boolean {
+  if (isFree(model) || isSubscriptionCovered(model)) return true;
+  const p = priceFor(model);
+  return p.in > 0 || p.out > 0;
+}
+
+export function buildBand(tree: TreeNode[], now = Date.now()): BandState {
+  const all = flatten(tree);
+  const reports = buildReport(loadUsage());
+  const active = tree.find((n) => n.status === "running") ?? null;
+  const tests = subtreeTestStatus(tree);
+  const testNode = [...all]
+    .filter((n) => n.testStatus && n.testStatus !== "unknown")
+    .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))[0];
+  return {
+    costUsd: reports.reduce((s, r) => s + r.cost, 0),
+    unpricedModels: reports.filter((r) => !priceKnown(r.model)).length,
+    tokensIn: reports.reduce((s, r) => s + r.inputTokens, 0),
+    tokensOut: reports.reduce((s, r) => s + r.outputTokens, 0),
+    activeTask: active ? active.task : null,
+    activeElapsedMs: active ? Math.max(0, now - active.startedAt) : 0,
+    activeModel: active?.model ?? null,
+    activeHarness: active?.model ? resolveHarness(active.model).id : null,
+    testStatus: tests,
+    testDetail: testNode
+      ? `${testNode.role}: ${testNode.task}`
+      : tests === "unknown"
+        ? "no test result recorded yet"
+        : "from verify node",
+    runningNodes: all.filter((n) => n.status === "running").length,
+    totalNodes: all.length,
+  };
+}
+
+export function buildTasks(tree: TreeNode[], now = Date.now()): TaskRow[] {
+  return tree.map((root) => {
+    const nodes = flatten([root]);
+    const toolNodes = nodes.filter((n) => n.kind === "tool").length;
+    const end = root.endedAt ?? now;
+    return {
+      id: root.id,
+      title: root.task,
+      status: root.status,
+      startedAt: root.startedAt,
+      durationMs: Math.max(0, end - root.startedAt),
+      nodes: nodes.length,
+      tokensIn: nodes.reduce((s, n) => s + n.tokensIn, 0),
+      tokensOut: nodes.reduce((s, n) => s + n.tokensOut, 0),
+      costUsd: nodes.reduce((s, n) => s + n.costUsd, 0),
+      reuse: nodes.length ? toolNodes / nodes.length : 0,
+      tests: subtreeTestStatus([root]),
+    };
+  });
+}
+
+function readMoaBoards(): MoaBoardView[] {
+  const root = join(homedir(), ".ra", "teams");
+  if (!existsSync(root)) return [];
+  const out: MoaBoardView[] = [];
+  try {
+    for (const name of readdirSync(root)) {
+      const p = join(root, name, "board.json");
+      if (!existsSync(p)) continue;
+      try {
+        const data = JSON.parse(readFileSync(p, "utf-8")) as {
+          mission?: string;
+          status?: string;
+          updatedAt?: string;
+          cards?: Array<{ agent: string; model?: string; layer?: number; status: string; ms?: number; note?: string }>;
+        };
+        const cards = Array.isArray(data.cards) ? data.cards : [];
+        const pick = (c: (typeof cards)[number]) => ({
+          agent: c.agent,
+          model: c.model,
+          status: c.status,
+          ms: c.ms,
+          note: c.note,
+        });
+        out.push({
+          name,
+          mission: data.mission ?? "",
+          status: data.status ?? "unknown",
+          proposals: cards.filter((c) => (c.layer ?? 1) <= 1).map(pick),
+          critics: cards.filter((c) => (c.layer ?? 1) >= 2).map(pick),
+          updatedAt: data.updatedAt ?? "",
+        });
+      } catch {
+        /* skip corrupt board */
+      }
+    }
+  } catch {
+    return [];
+  }
+  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function readSwarms(cwd: string): SwarmView[] {
+  try {
+    return listSwarms(cwd).map((m) => ({
+      id: m.id,
+      status: m.status,
+      tasks: m.tasks.length,
+      ready: m.results.filter((r) => r.status === "ready").length,
+      failed: m.results.filter((r) => r.status === "failed").length,
+      worktrees: m.results.map((r) => r.worktree).filter((w): w is string => !!w),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function readProviders(moa: MoaBoardView[]): BoardState["providers"] {
+  let configured: string[] = [];
+  try {
+    const cfg = loadRaConfig();
+    configured = Object.keys((cfg.provider as Record<string, unknown> | undefined) ?? {});
+  } catch {
+    configured = [];
+  }
+  const latency = new Map<string, number[]>();
+  for (const board of moa) {
+    for (const c of [...board.proposals, ...board.critics]) {
+      if (c.model && typeof c.ms === "number") {
+        const list = latency.get(c.model) ?? [];
+        list.push(c.ms);
+        latency.set(c.model, list);
+      }
+    }
+  }
+  const rows = buildReport(loadUsage()).map((r) => {
+    const ms = latency.get(r.model);
+    return {
+      model: r.model,
+      tokensIn: r.inputTokens,
+      tokensOut: r.outputTokens,
+      costUsd: r.cost,
+      priced: priceKnown(r.model),
+      avgMs: ms?.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null,
+    };
+  });
+  return { configured, rows };
+}
+
+let smokeCache: { profileCount: number; report: SmokeReport } | null = null;
+function cachedSmoke(profiles: HarnessProfile[]): SmokeReport {
+  if (!smokeCache || smokeCache.profileCount !== profiles.length) {
+    smokeCache = { profileCount: profiles.length, report: runHarnessSmoke(profiles) };
+  }
+  return smokeCache.report;
+}
+
+export function buildBoardState(store: AgentTreeStore, startedAt: number, cwd = process.cwd()): BoardState {
+  const base = buildWebState(store, startedAt);
+  const profiles = listHarnessProfiles();
+  const smoke = cachedSmoke(profiles);
+  const smokeById = new Map(smoke.profiles.map((p) => [p.id, p]));
+  const moa = readMoaBoards();
+  let checkpoints: BoardState["checkpoints"] = [];
+  try {
+    checkpoints = listCheckpoints(cwd).map((c) => ({ id: c.id, ts: c.ts, files: c.files }));
+  } catch {
+    checkpoints = [];
+  }
+  return {
+    ...base,
+    band: buildBand(base.tree),
+    tasks: buildTasks(base.tree),
+    moa,
+    swarm: readSwarms(cwd),
+    checkpoints,
+    providers: readProviders(moa),
+    harnessRows: profiles.map((p) => ({
+      id: p.id,
+      model: p.model,
+      family: p.family,
+      tier: p.tier,
+      evalStatus: p.evalStatus,
+      contextBudget: p.contextBudget,
+      editFormat: p.editFormat,
+      repair: p.toolCall.repair,
+      smokePassed: smokeById.get(p.id)?.passed ?? 0,
+      smokeChecks: smokeById.get(p.id)?.checks ?? 0,
+    })),
+    smoke: { passed: smoke.totals.passed, checks: smoke.totals.checks, ok: smoke.ok },
+  };
+}
+
 export function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
@@ -166,23 +515,73 @@ export function escapeHtml(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
+// ---------------------------------------------------------------- render
+
+function fmtMs(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const s = ms / 1000;
+  if (s < 60) return `${s.toFixed(1)}s`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${Math.round(s - m * 60)}s`;
+}
+
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
+function fmtUsd(n: number): string {
+  return `$${n.toFixed(n >= 1 ? 2 : 4)}`;
+}
+
 function statusDot(status: TreeStatus): string {
   return `<span class="dot dot-${status}" title="${status}"></span>`;
 }
 
-function renderTree(nodes: TreeNode[]): string {
+function hasRunning(n: TreeNode): boolean {
+  return n.status === "running" || n.children.some(hasRunning);
+}
+
+function nodeDetail(n: TreeNode): string {
+  const harness = n.model ? resolveHarness(n.model) : null;
+  const spent = n.tokensIn + n.tokensOut;
+  const rows: Array<[string, string]> = [
+    ["role", n.role],
+    ["kind", n.kind === "tool" ? "tool worker (zero tokens)" : n.kind],
+    ["status", n.status],
+    ["model", n.model ?? "—"],
+    ["harness", harness ? `${harness.id} (${harness.tier}, ${harness.evalStatus})` : "—"],
+    ["tokens", `${fmtTokens(n.tokensIn)} in · ${fmtTokens(n.tokensOut)} out`],
+    ["budget", n.budgetTokens ? `${fmtTokens(spent)} / ${fmtTokens(n.budgetTokens)}` : "—"],
+    ["cost", fmtUsd(n.costUsd)],
+    ["tests", n.testStatus ?? "—"],
+    ["started", new Date(n.startedAt).toISOString().slice(0, 19).replace("T", " ")],
+    ["result", n.result ?? "—"],
+  ];
+  return `<dl class="detail">${rows
+    .map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`)
+    .join("")}</dl>`;
+}
+
+function renderTreeNodes(nodes: TreeNode[]): string {
   if (!nodes.length) return `<p class="empty">No agent activity yet. POST /api/tree/event or start a session.</p>`;
   const render = (list: TreeNode[]): string =>
     `<ul class="tree">${list
-      .map(
-        (n) =>
-          `<li>${statusDot(n.status)}<span class="role">${escapeHtml(n.role)}</span> ` +
-          `<span class="task">${escapeHtml(n.task)}</span>` +
+      .map((n) => {
+        const open = hasRunning(n) ? " open" : "";
+        const kids = n.children.length
+          ? `<details class="branch"${open}><summary>${n.children.length} subagent${n.children.length === 1 ? "" : "s"}</summary>${render(n.children)}</details>`
+          : "";
+        return (
+          `<li data-node-id="${escapeHtml(n.id)}">${statusDot(n.status)}` +
+          `<button type="button" class="node-btn" data-node="${escapeHtml(n.id)}">` +
+          `<span class="role">${escapeHtml(n.role)}</span> <span class="task">${escapeHtml(n.task)}</span></button>` +
           (n.model ? ` <span class="model">${escapeHtml(n.model)}</span>` : "") +
           ` <span class="status">${escapeHtml(n.status)}</span>` +
-          (n.children.length ? render(n.children) : "") +
-          `</li>`,
-      )
+          `<details class="node-detail-wrap"><summary>detail</summary>${nodeDetail(n)}</details>${kids}</li>`
+        );
+      })
       .join("")}</ul>`;
   return render(nodes);
 }
@@ -192,37 +591,285 @@ function renderSessions(state: WebState): string {
   const rows = state.sessions
     .map(
       (s) =>
-        `<tr><td class="mono">${escapeHtml(s.id)}</td><td>${s.messages}</td>` +
+        `<tr><td class="mono">${escapeHtml(s.id)}</td><td class="num">${s.messages}</td>` +
         `<td>${escapeHtml(new Date(s.created || 0).toISOString().slice(0, 19).replace("T", " "))}</td>` +
         `<td class="mono">${escapeHtml(s.cwd)}</td>` +
         `<td>${s.harness ? `${escapeHtml(s.harness.profileId)} <span class="tier">${escapeHtml(s.harness.tier)}</span>` : '<span class="dim">default lane</span>'}</td></tr>`,
     )
     .join("");
-  return `<table><thead><tr><th>Session</th><th>Msgs</th><th>Created</th><th>cwd</th><th>Harness profile</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table><thead><tr><th>Session</th><th class="num">Msgs</th><th>Created</th><th>cwd</th><th>Harness profile</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
+
+function renderBand(band: BandState): string {
+  const stat = (label: string, value: string, sub = "") =>
+    `<div class="stat"><span class="stat-label">${escapeHtml(label)}</span><span class="stat-value">${escapeHtml(value)}</span>${sub ? `<span class="stat-sub">${escapeHtml(sub)}</span>` : ""}</div>`;
+  return (
+    stat("task cost", fmtUsd(band.costUsd), band.unpricedModels ? `priced models only · ${band.unpricedModels} unpriced` : "all recorded usage") +
+    stat("tokens", `${fmtTokens(band.tokensIn)} in · ${fmtTokens(band.tokensOut)} out`) +
+    stat("active task", band.activeTask ?? "idle", band.activeTask ? fmtMs(band.activeElapsedMs) : "") +
+    stat("model · harness", band.activeModel ?? "—", band.activeHarness ?? "") +
+    stat("tests", band.testStatus.toUpperCase(), band.testDetail) +
+    stat("agents", `${band.runningNodes} running`, `${band.totalNodes} nodes total`)
+  );
+}
+
+function renderTasks(tasks: TaskRow[]): string {
+  if (!tasks.length) return `<p class="empty">No tasks recorded yet.</p>`;
+  const rows = tasks
+    .map(
+      (t) =>
+        `<tr data-status="${escapeHtml(t.status)}" data-title="${escapeHtml(t.title.toLowerCase())}">` +
+        `<td>${escapeHtml(t.title)}</td><td><span class="pill pill-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></td>` +
+        `<td class="num">${fmtUsd(t.costUsd)}</td><td class="num">${fmtTokens(t.tokensIn + t.tokensOut)}</td>` +
+        `<td class="num">${fmtMs(t.durationMs)}</td><td class="num">${Math.round(t.reuse * 100)}%</td>` +
+        `<td>${escapeHtml(t.tests)}</td><td class="num">${t.nodes}</td></tr>`,
+    )
+    .join("");
+  return `<table id="board-table"><thead><tr><th>Task</th><th>Status</th><th class="num">Cost</th><th class="num">Tokens</th><th class="num">Time</th><th class="num">Reuse*</th><th>Tests</th><th class="num">Nodes</th></tr></thead><tbody>${rows}</tbody></table>
+<p class="note">*Reuse = share of the task's nodes executed by zero-token tool workers (deterministic work that never touched a model).</p>`;
+}
+
+function renderMoa(boards: MoaBoardView[]): string {
+  if (!boards.length) return `<p class="empty">No team boards yet. Run a MoA team to populate this view.</p>`;
+  return boards
+    .map((b) => {
+      const cards = (list: MoaBoardView["proposals"]) =>
+        list.length
+          ? `<table><thead><tr><th>Agent</th><th>Model</th><th>Status</th><th class="num">ms</th><th>Note</th></tr></thead><tbody>${list
+              .map(
+                (c) =>
+                  `<tr><td>${escapeHtml(c.agent)}</td><td class="mono">${escapeHtml(c.model ?? "—")}</td><td>${escapeHtml(c.status)}</td><td class="num">${c.ms ?? "—"}</td><td>${escapeHtml(c.note ?? "")}</td></tr>`,
+              )
+              .join("")}</tbody></table>`
+          : `<p class="empty">none</p>`;
+      return `<div class="board-card"><h3>${escapeHtml(b.name)} <span class="pill pill-${escapeHtml(b.status)}">${escapeHtml(b.status)}</span></h3>
+<p class="mission">${escapeHtml(b.mission)}</p>
+<h4>Proposals (layer 1)</h4>${cards(b.proposals)}
+<h4>Critics (layer 2)</h4>${cards(b.critics)}
+<p class="note">Synthesis is recorded on the board mission log; updated ${escapeHtml(b.updatedAt)}</p></div>`;
+    })
+    .join("");
+}
+
+function renderSwarm(swarms: SwarmView[]): string {
+  if (!swarms.length) return `<p class="empty">No swarms in this repository yet.</p>`;
+  const rows = swarms
+    .map(
+      (s) =>
+        `<tr><td class="mono">${escapeHtml(s.id)}</td><td>${escapeHtml(s.status)}</td><td class="num">${s.tasks}</td><td class="num">${s.ready}</td><td class="num">${s.failed}</td><td class="mono">${escapeHtml(s.worktrees.join(", ") || "—")}</td></tr>`,
+    )
+    .join("");
+  return `<table><thead><tr><th>Swarm</th><th>Status</th><th class="num">Tasks</th><th class="num">Ready</th><th class="num">Failed</th><th>Worktrees</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderCheckpoints(cps: BoardState["checkpoints"]): string {
+  if (!cps.length) return `<p class="empty">No checkpoints for this project yet.</p>`;
+  return cps
+    .map(
+      (c) =>
+        `<div class="board-card"><h3 class="mono">${escapeHtml(c.id)}</h3><p class="note">${escapeHtml(new Date(c.ts).toISOString().slice(0, 19).replace("T", " "))} · ${c.files.length} file(s)</p><ul class="files">${c.files
+          .map(
+            (f) =>
+              `<li><button type="button" class="diff-btn mono" data-file="${escapeHtml(f)}">${escapeHtml(f)}</button></li>`,
+          )
+          .join("")}</ul></div>`,
+    )
+    .join("");
+}
+
+function renderProviders(p: BoardState["providers"]): string {
+  const configured = p.configured.length
+    ? `<p class="note">Configured providers: ${p.configured.map(escapeHtml).join(", ")}</p>`
+    : `<p class="note">No custom providers configured (built-in lanes only).</p>`;
+  if (!p.rows.length) return configured + `<p class="empty">No usage recorded yet.</p>`;
+  const rows = p.rows
+    .map(
+      (r) =>
+        `<tr><td class="mono">${escapeHtml(r.model)}</td><td class="num">${fmtTokens(r.tokensIn)}</td><td class="num">${fmtTokens(r.tokensOut)}</td><td class="num">${r.priced ? fmtUsd(r.costUsd) : "unpriced"}</td><td class="num">${r.avgMs == null ? "—" : fmtMs(r.avgMs)}</td></tr>`,
+    )
+    .join("");
+  return `${configured}<table><thead><tr><th>Model</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">Cost</th><th class="num">Avg latency</th></tr></thead><tbody>${rows}</tbody></table>
+<p class="note">Latency = mean MoA card duration per model; — means no timed cards yet. Costs from the usage ledger (~/.ra/usage.json).</p>`;
+}
+
+function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"]): string {
+  const body = rows
+    .map(
+      (r) =>
+        `<tr><td class="mono">${escapeHtml(r.id)}</td><td class="mono">${escapeHtml(r.model)}</td><td>${escapeHtml(r.tier)}</td><td class="num">${fmtTokens(r.contextBudget)}</td><td>${escapeHtml(r.editFormat)}</td><td>${escapeHtml(r.repair)}</td><td>${escapeHtml(r.evalStatus)}</td><td class="num">${r.smokePassed}/${r.smokeChecks}</td></tr>`,
+    )
+    .join("");
+  return `<p id="harness-summary">${rows.length} harness profiles · smoke gate ${smoke.passed}/${smoke.checks} checks ${smoke.ok ? "passing" : "FAILING"} · live evals pending (P4.3)</p>
+<table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th></tr></thead><tbody>${body}</tbody></table>`;
+}
+
+const BOARD_CSS = `
+:root{--bg:#0e1013;--panel:#14171c;--panel2:#191d24;--line:#262b33;--text:#e6e0d0;--dim:#98917f;--brass:#b08d2f;--brass2:#cfa64a;--ok:#4f9d69;--err:#c0503f;--run:#cfa64a;--saved:#6d7a8c}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--text);font-size:14px;line-height:1.45}
+header{display:flex;align-items:baseline;gap:1rem;padding:.9rem 1.4rem;border-bottom:1px solid var(--line)}
+header h1{font-family:Georgia,"Times New Roman",serif;font-size:1.3rem;font-weight:600;margin:0;letter-spacing:.02em}
+header h1 .eye{color:var(--brass2)}
+header .sub{color:var(--dim);font-size:.82rem}
+#health{margin-left:auto;color:var(--dim);font-size:.78rem;font-family:ui-monospace,monospace}
+#band{display:flex;flex-wrap:wrap;gap:0;border-bottom:2px solid var(--brass);background:var(--panel)}
+.stat{display:flex;flex-direction:column;padding:.55rem 1.1rem;border-right:1px solid var(--line);min-width:9rem}
+.stat-label{font-size:.66rem;text-transform:uppercase;letter-spacing:.09em;color:var(--dim)}
+.stat-value{font-family:ui-monospace,monospace;font-size:1rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
+.stat-sub{font-size:.72rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
+nav{display:flex;gap:1rem;padding:.5rem 1.4rem;border-bottom:1px solid var(--line);font-size:.82rem;flex-wrap:wrap}
+nav a{color:var(--dim);text-decoration:none}nav a:hover{color:var(--brass2)}
+main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max-width:1440px;margin:0 auto}
+@media(max-width:900px){
+  main{grid-template-columns:1fr;padding:.8rem}
+  header{flex-wrap:wrap;padding:.8rem}
+  header h1{font-size:1.1rem;white-space:nowrap}
+  #health{margin-left:0}
+  .stat{flex:1 1 42%;min-width:0;padding:.5rem .7rem}
+  .stat-value,.stat-sub{max-width:none}
+  th,td{white-space:nowrap}
+  td.mono{white-space:nowrap;word-break:normal}
+}
+section{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:.9rem 1rem;min-width:0;overflow-x:auto}
+section.wide{grid-column:1/-1}
+section h2{font-family:Georgia,"Times New Roman",serif;font-size:1rem;font-weight:600;margin:0 0 .6rem;color:var(--text);border-bottom:1px solid var(--line);padding-bottom:.4rem}
+section h2 .kicker{color:var(--brass2);font-size:.72rem;text-transform:uppercase;letter-spacing:.1em;font-family:system-ui,sans-serif;margin-right:.5rem}
+h3{font-size:.9rem;margin:.4rem 0}h4{font-size:.78rem;text-transform:uppercase;letter-spacing:.07em;color:var(--dim);margin:.7rem 0 .3rem}
+table{border-collapse:collapse;width:100%;font-size:.82rem}
+th,td{border-bottom:1px solid var(--line);padding:.35rem .45rem;text-align:left;vertical-align:top}
+th{color:var(--dim);font-weight:600;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em}
+td.num,th.num{text-align:right;font-family:ui-monospace,monospace}
+.mono{font-family:ui-monospace,SFMono-Regular,monospace;font-size:.76rem;word-break:break-all}
+.tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}
+.pill{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.05rem .4rem;border-radius:2px;color:var(--dim)}
+.pill-running{color:var(--run);border-color:var(--run)}.pill-done,.pill-completed,.pill-ready,.pill-applied{color:var(--ok);border-color:var(--ok)}
+.pill-error,.pill-failed,.pill-cancelled,.pill-conflict{color:var(--err);border-color:var(--err)}
+ul.tree{list-style:none;margin:.15rem 0;padding-left:1rem;border-left:1px solid var(--line)}
+ul.tree>li{margin:.25rem 0;font-size:.85rem}
+.role{font-weight:700;color:var(--brass2)}.model{color:var(--dim);font-family:ui-monospace,monospace;font-size:.76rem}
+.status{color:var(--dim);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em}
+.dot{display:inline-block;width:.5rem;height:.5rem;border-radius:50%;margin-right:.4rem;background:var(--saved);vertical-align:middle}
+.dot-running{background:var(--run)}.dot-done{background:var(--ok)}.dot-error,.dot-cancelled{background:var(--err)}.dot-saved{background:var(--saved)}
+.node-btn{background:none;border:none;color:inherit;font:inherit;cursor:pointer;padding:0;text-align:left}
+.node-btn:hover .task{color:var(--brass2)}
+details.branch>summary,details.node-detail-wrap>summary{cursor:pointer;color:var(--dim);font-size:.76rem}
+dl.detail{display:grid;grid-template-columns:1fr 1fr;gap:.2rem .8rem;margin:.4rem 0 .4rem 1rem;font-size:.8rem}
+dl.detail dt{color:var(--dim);font-size:.7rem;text-transform:uppercase;letter-spacing:.05em}
+dl.detail dd{margin:0;font-family:ui-monospace,monospace;font-size:.78rem;word-break:break-word}
+#node-panel{border-left:3px solid var(--brass)}
+.controls{display:flex;gap:.6rem;margin-bottom:.6rem;flex-wrap:wrap}
+.controls input,.controls select{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:.35rem .5rem;font:inherit;font-size:.82rem;border-radius:2px}
+.board-card{border:1px solid var(--line);border-radius:3px;padding:.6rem .8rem;margin-bottom:.6rem;background:var(--panel2)}
+.mission{color:var(--dim);font-size:.84rem}
+ul.files{list-style:none;padding:0;margin:.3rem 0}
+.diff-btn{background:none;border:none;color:var(--brass2);cursor:pointer;font:inherit;padding:.1rem 0}
+.diff-btn:hover{text-decoration:underline}
+pre.diff{background:#0a0c0f;border:1px solid var(--line);padding:.7rem;overflow:auto;font-size:.76rem;max-height:22rem}
+.diff-add{color:var(--ok)}.diff-remove{color:var(--err)}
+footer{padding:.8rem 1.4rem;color:var(--dim);font-size:.78rem;border-top:1px solid var(--line)}
+code{font-family:ui-monospace,monospace;color:var(--brass2)}
+`;
 
 const CLIENT_JS = `
 const stateEl = document.getElementById('ra-state');
 let state = JSON.parse(stateEl.textContent);
+const openBranches = new Set();
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+function fmtMs(ms) { if (ms < 1000) return Math.round(ms) + 'ms'; const s = ms / 1000; if (s < 60) return s.toFixed(1) + 's'; const m = Math.floor(s / 60); return m + 'm ' + Math.round(s - m * 60) + 's'; }
+function fmtTokens(n) { if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M'; if (n >= 1000) return (n / 1000).toFixed(1) + 'k'; return String(n); }
+function fmtUsd(n) { return '$' + n.toFixed(n >= 1 ? 2 : 4); }
+function findNode(nodes, id) { for (const n of nodes) { if (n.id === id) return n; const f = findNode(n.children || [], id); if (f) return f; } return null; }
+function renderBand(band) {
+  const host = document.getElementById('band'); host.textContent = '';
+  const stats = [
+    ['task cost', fmtUsd(band.costUsd), band.unpricedModels ? 'priced models only · ' + band.unpricedModels + ' unpriced' : 'all recorded usage'],
+    ['tokens', fmtTokens(band.tokensIn) + ' in · ' + fmtTokens(band.tokensOut) + ' out', ''],
+    ['active task', band.activeTask || 'idle', band.activeTask ? fmtMs(band.activeElapsedMs) : ''],
+    ['model · harness', band.activeModel || '—', band.activeHarness || ''],
+    ['tests', band.testStatus.toUpperCase(), band.testDetail],
+    ['agents', band.runningNodes + ' running', band.totalNodes + ' nodes total'],
+  ];
+  for (const [label, value, sub] of stats) {
+    const d = el('div', 'stat');
+    d.appendChild(el('span', 'stat-label', label));
+    d.appendChild(el('span', 'stat-value', value));
+    if (sub) d.appendChild(el('span', 'stat-sub', sub));
+    host.appendChild(d);
+  }
+}
 function renderTreeInto(container, nodes) {
   container.textContent = '';
   if (!nodes.length) { container.appendChild(el('p', 'empty', 'No agent activity yet.')); return; }
   const build = (list) => {
     const ul = el('ul', 'tree');
     for (const n of list) {
-      const li = el('li');
+      const li = el('li'); li.dataset.nodeId = n.id;
       const dot = el('span', 'dot dot-' + n.status); dot.title = n.status; li.appendChild(dot);
-      li.appendChild(el('span', 'role', n.role));
-      li.appendChild(el('span', 'task', ' ' + n.task));
+      const btn = el('button', 'node-btn'); btn.type = 'button'; btn.dataset.node = n.id;
+      btn.appendChild(el('span', 'role', n.role));
+      btn.appendChild(el('span', 'task', ' ' + n.task));
+      btn.addEventListener('click', () => showNode(n.id));
+      li.appendChild(btn);
       if (n.model) li.appendChild(el('span', 'model', ' ' + n.model));
       li.appendChild(el('span', 'status', ' ' + n.status));
-      if (n.children && n.children.length) li.appendChild(build(n.children));
+      if (n.children && n.children.length) {
+        const det = el('details', 'branch');
+        const running = JSON.stringify(n).includes('"status":"running"');
+        if (running || openBranches.has(n.id)) det.open = true;
+        det.addEventListener('toggle', () => { if (det.open) openBranches.add(n.id); else openBranches.delete(n.id); });
+        det.appendChild(el('summary', null, n.children.length + ' subagent' + (n.children.length === 1 ? '' : 's')));
+        det.appendChild(build(n.children));
+        li.appendChild(det);
+      }
       ul.appendChild(li);
     }
     return ul;
   };
   container.appendChild(build(nodes));
+}
+function showNode(id) {
+  const n = findNode(state.tree, id);
+  const panel = document.getElementById('node-panel-body');
+  panel.textContent = '';
+  if (!n) { panel.appendChild(el('p', 'empty', 'Node not found.')); return; }
+  panel.appendChild(el('h3', null, n.role + ' — ' + n.task));
+  const dl = el('dl', 'detail');
+  const rows = [['kind', n.kind], ['status', n.status], ['model', n.model || '—'], ['tokens', fmtTokens(n.tokensIn) + ' in · ' + fmtTokens(n.tokensOut) + ' out'], ['budget', n.budgetTokens ? fmtTokens(n.tokensIn + n.tokensOut) + ' / ' + fmtTokens(n.budgetTokens) : '—'], ['cost', fmtUsd(n.costUsd)], ['tests', n.testStatus || '—'], ['result', n.result || '—']];
+  for (const [k, v] of rows) { const d = el('div'); d.appendChild(el('dt', null, k)); d.appendChild(el('dd', null, String(v))); dl.appendChild(d); }
+  panel.appendChild(dl);
+}
+function applyBoardFilter() {
+  const q = (document.getElementById('board-filter').value || '').toLowerCase();
+  const st = document.getElementById('board-status').value;
+  for (const tr of document.querySelectorAll('#board-table tbody tr')) {
+    const okQ = !q || (tr.dataset.title || '').includes(q);
+    const okS = !st || tr.dataset.status === st;
+    tr.style.display = okQ && okS ? '' : 'none';
+  }
+}
+function renderTasksInto(container, tasks) {
+  container.textContent = '';
+  if (!tasks.length) { container.appendChild(el('p', 'empty', 'No tasks recorded yet.')); return; }
+  const table = el('table'); table.id = 'board-table';
+  const thead = el('thead'); const htr = el('tr');
+  for (const h of ['Task', 'Status', 'Cost', 'Tokens', 'Time', 'Reuse*', 'Tests', 'Nodes']) htr.appendChild(el('th', null, h));
+  thead.appendChild(htr); table.appendChild(thead);
+  const tbody = el('tbody');
+  for (const t of tasks) {
+    const tr = el('tr'); tr.dataset.status = t.status; tr.dataset.title = t.title.toLowerCase();
+    tr.appendChild(el('td', null, t.title));
+    const pillTd = el('td'); pillTd.appendChild(el('span', 'pill pill-' + t.status, t.status)); tr.appendChild(pillTd);
+    tr.appendChild(el('td', 'num', fmtUsd(t.costUsd)));
+    tr.appendChild(el('td', 'num', fmtTokens(t.tokensIn + t.tokensOut)));
+    tr.appendChild(el('td', 'num', fmtMs(t.durationMs)));
+    tr.appendChild(el('td', 'num', Math.round(t.reuse * 100) + '%'));
+    tr.appendChild(el('td', null, t.tests));
+    tr.appendChild(el('td', 'num', String(t.nodes)));
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody); container.appendChild(table);
+  container.appendChild(el('p', 'note', '*Reuse = share of the task nodes executed by zero-token tool workers.'));
+  applyBoardFilter();
 }
 function renderSessionsInto(container, sessions) {
   container.textContent = '';
@@ -235,7 +882,7 @@ function renderSessionsInto(container, sessions) {
   for (const s of sessions) {
     const tr = el('tr');
     tr.appendChild(el('td', 'mono', s.id));
-    tr.appendChild(el('td', null, String(s.messages)));
+    tr.appendChild(el('td', 'num', String(s.messages)));
     tr.appendChild(el('td', null, new Date(s.created || 0).toISOString().slice(0, 19).replace('T', ' ')));
     tr.appendChild(el('td', 'mono', s.cwd));
     tr.appendChild(el('td', null, s.harness ? s.harness.profileId + ' (' + s.harness.tier + ')' : 'default lane'));
@@ -244,60 +891,81 @@ function renderSessionsInto(container, sessions) {
   table.appendChild(tbody); container.appendChild(table);
 }
 function render(s) {
+  state = s;
   document.getElementById('health').textContent = 'daemon pid ' + s.health.pid + ' · up ' + Math.round(s.health.uptimeMs / 1000) + 's · ' + s.generatedAt;
   document.getElementById('session-count').textContent = s.sessions.length + ' session(s)';
-  renderSessionsInto(document.getElementById('sessions'), s.sessions);
+  renderBand(s.band);
+  renderTasksInto(document.getElementById('board'), s.tasks);
   renderTreeInto(document.getElementById('tree'), s.tree);
-  document.getElementById('harness-summary').textContent =
-    s.harness.profiles + ' harness profiles · ' + s.harness.smokePassed + ' smoke-passed · tiers: ' +
-    Object.entries(s.harness.tiers).map(([k, v]) => k + ' ' + v).join(' · ');
+  renderSessionsInto(document.getElementById('sessions'), s.sessions);
 }
+document.getElementById('board-filter').addEventListener('input', applyBoardFilter);
+document.getElementById('board-status').addEventListener('change', applyBoardFilter);
+for (const btn of document.querySelectorAll('.node-btn')) btn.addEventListener('click', () => showNode(btn.dataset.node));
+for (const btn of document.querySelectorAll('.diff-btn')) btn.addEventListener('click', async () => {
+  const out = document.getElementById('diff-out');
+  out.textContent = 'loading…';
+  try {
+    const r = await fetch('/api/diff?file=' + encodeURIComponent(btn.dataset.file));
+    const body = await r.json();
+    out.textContent = '';
+    if (!r.ok) { out.appendChild(el('p', 'empty', body.error || 'no diff')); return; }
+    const pre = el('pre', 'diff');
+    for (const line of body.diff) {
+      const span = el('span', line.type === 'add' ? 'diff-add' : line.type === 'remove' ? 'diff-remove' : '', (line.type === 'add' ? '+ ' : line.type === 'remove' ? '- ' : '  ') + line.text + '\\n');
+      pre.appendChild(span);
+    }
+    out.appendChild(pre);
+  } catch { out.textContent = 'diff unavailable'; }
+});
 render(state);
-setInterval(async () => {
-  try { const r = await fetch('/api/state'); if (r.ok) render(await r.json()); } catch {}
-}, 2000);
+const source = new EventSource('/api/events');
+source.addEventListener('state', (e) => { try { render(JSON.parse(e.data)); } catch {} });
+source.addEventListener('telemetry', (e) => { try { const t = JSON.parse(e.data); renderBand(t.band); document.getElementById('health').textContent = 'daemon pid ' + t.health.pid + ' · up ' + Math.round(t.health.uptimeMs / 1000) + 's · live'; } catch {} });
 `;
 
-export function renderDashboard(state: WebState): string {
+export function renderBoard(state: BoardState): string {
   const embedded = JSON.stringify(state).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RA Dashboard — Relic Agent</title>
-<style>
-:root{--bg:#0d0f12;--panel:#14181e;--panel2:#1a1f27;--line:#2a3038;--text:#e8e2d4;--dim:#9a958a;--gold:#c9a227;--gold2:#e6c34a;--ok:#57c785;--err:#e05d4f;--run:#e6c34a;--saved:#7d8aa0}
-*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--text)}
-header{display:flex;align-items:baseline;gap:1rem;padding:1.1rem 1.5rem;border-bottom:2px solid var(--gold);background:linear-gradient(180deg,#171b21,#0d0f12)}
-header h1{font-size:1.35rem;margin:0;letter-spacing:.04em}header h1 .eye{color:var(--gold2)}
-header .sub{color:var(--dim);font-size:.85rem}#health{margin-left:auto;color:var(--dim);font-size:.8rem;font-family:ui-monospace,monospace}
-main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.5rem;max-width:1400px;margin:0 auto}
-@media(max-width:900px){main{grid-template-columns:1fr}}
-section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1rem 1.1rem}
-section h2{font-size:.95rem;margin:0 0 .7rem;color:var(--gold2);letter-spacing:.06em;text-transform:uppercase}
-section.wide{grid-column:1/-1}
-table{border-collapse:collapse;width:100%;font-size:.85rem}th,td{border-bottom:1px solid var(--line);padding:.45rem .5rem;text-align:left;vertical-align:top}
-th{color:var(--dim);font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em}
-.mono{font-family:ui-monospace,SFMono-Regular,monospace;font-size:.78rem;word-break:break-all}
-.tier,.dim{color:var(--dim)}.empty{color:var(--dim)}
-ul.tree{list-style:none;margin:.2rem 0;padding-left:1.1rem;border-left:1px solid var(--line)}
-ul.tree>li{margin:.3rem 0;font-size:.88rem}
-.role{font-weight:700;color:var(--gold2)}.model{color:var(--dim);font-family:ui-monospace,monospace;font-size:.78rem}
-.status{color:var(--dim);font-size:.78rem;text-transform:uppercase;letter-spacing:.05em}
-.dot{display:inline-block;width:.55rem;height:.55rem;border-radius:50%;margin-right:.45rem;background:var(--saved)}
-.dot-running{background:var(--run)}.dot-done{background:var(--ok)}.dot-error{background:var(--err)}.dot-cancelled{background:var(--err)}.dot-saved{background:var(--saved)}
-#harness-summary{font-size:.9rem;line-height:1.5}
-footer{padding:.8rem 1.5rem;color:var(--dim);font-size:.8rem;border-top:1px solid var(--line)}
-code{font-family:ui-monospace,monospace;color:var(--gold2)}
-</style></head>
+<title>RA Board — Relic Agent</title>
+<style>${BOARD_CSS}</style></head>
 <body>
-<header><h1><span class="eye">𓂀</span> RA Dashboard</h1><span class="sub">Relic Agent — sessions · agent tree · harness</span><span id="health">daemon pid ${state.health.pid}</span></header>
+<header><h1><span class="eye">𓂀</span> RA Board</h1><span class="sub">Relic Agent — the Board: band · tasks · legion tree · harness</span><span id="health">daemon pid ${state.health.pid}</span></header>
+<div id="band">${renderBand(state.band)}</div>
+<nav><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#harness-section">Harness</a><a href="#sessions-section">Sessions</a></nav>
 <main>
-<section class="wide"><h2>Sessions — <span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
-<section><h2>Agent tree (live)</h2><div id="tree">${renderTree(state.tree)}</div></section>
-<section><h2>Harness matrix</h2><p id="harness-summary">${state.harness.profiles} harness profiles · ${state.harness.smokePassed} smoke-passed</p>
-<p class="dim">Per-model tuned profiles (P4.2). A session with a model override shows the profile it runs under. Full matrix: <code>ra harness list</code> · API: <code>GET /api/harness</code></p></section>
+<section class="wide" id="board-section"><h2><span class="kicker">Board</span>Past tasks</h2>
+<div class="controls"><input id="board-filter" type="search" placeholder="Filter tasks…" aria-label="Filter tasks">
+<select id="board-status" aria-label="Filter by status"><option value="">all statuses</option><option>running</option><option>done</option><option>error</option><option>cancelled</option><option>saved</option></select></div>
+<div id="board">${renderTasks(state.tasks)}</div></section>
+<section id="tree-section"><h2><span class="kicker">Legion</span>Agent tree (live)</h2><div id="tree">${renderTreeNodes(state.tree)}</div></section>
+<section id="node-panel"><h2><span class="kicker">Node</span>Detail</h2><div id="node-panel-body"><p class="empty">Select a node in the tree. Finished branches stay collapsed; running branches stay open.</p></div></section>
+<section id="moa-section"><h2><span class="kicker">MoA</span>Proposals · critics · synthesis</h2>${renderMoa(state.moa)}</section>
+<section id="swarm-section"><h2><span class="kicker">Swarm</span>Worktrees</h2>${renderSwarm(state.swarm)}</section>
+<section id="diff-section"><h2><span class="kicker">Checkpoints</span>Diff viewer</h2>${renderCheckpoints(state.checkpoints)}<div id="diff-out"></div></section>
+<section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers)}</section>
+<section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke)}</section>
+<section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
 </main>
-<footer>RA daemon web UI slice 1 (P4.6) · polls <code>/api/state</code> every 2s · tree events: <code>POST /api/tree/event</code> · sessions are metadata-only here; transcripts stay behind <code>GET /session?cwd=</code></footer>
+<footer>RA Board (P4.6 v2) · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · tree events <code>POST /api/tree/event</code> · sessions metadata-only; transcripts stay behind <code>GET /session?cwd=</code></footer>
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
 </body></html>`;
+}
+
+/** Slice-1 name kept for compatibility; renders the Board. */
+export function renderDashboard(state: WebState): string {
+  const board: BoardState = {
+    ...state,
+    band: buildBand(state.tree),
+    tasks: buildTasks(state.tree),
+    moa: [],
+    swarm: [],
+    checkpoints: [],
+    providers: { configured: [], rows: [] },
+    harnessRows: [],
+    smoke: { passed: 0, checks: 0, ok: true },
+  };
+  return renderBoard(board);
 }

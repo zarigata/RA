@@ -90,13 +90,14 @@ describe("live agent tree", () => {
 });
 
 describe("rendered page + escaping", () => {
-  test("GET / serves the dashboard with panels and polling", async () => {
+  test("GET / serves the Board with panels and SSE", async () => {
     const res = await fetch(`${base}/`);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("RA Dashboard");
+    expect(html).toContain("RA Board");
     expect(html).toContain("Agent tree (live)");
     expect(html).toContain("Harness matrix");
+    expect(html).toContain("/api/events");
     expect(html).toContain("/api/state");
     expect(html).toContain("web-test-root"); // live tree is server-rendered
   });

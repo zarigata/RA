@@ -1,82 +1,98 @@
-# RA — Web Interface (P4.6)
+# RA — The Board (P4.6 v2)
 
-> A well-crafted local web UI on top of the daemon (`ra daemon`):
-> sessions, the live agent tree, and the harness matrix — Bun-served,
-> zero heavy dependencies, RA's Egyptian identity, professional and fast.
+> RA's control plane: Band telemetry, past-task Board, live Legion tree,
+> MoA, swarm, checkpoints, providers, harness browser. Bun-served,
+> zero dependencies, server-rendered first paint, SSE live push.
+> Reference for the shape: Ponytail v5.3's band + board
+> (DietrichGebert/ponytail, MIT) — RA writes its own.
 
-## Architecture (slice 1, shipped Wave 0)
+## Run it
+
+```bash
+ra web                    # starts the daemon if needed, opens the browser
+ra web --port 8791 --no-open
+ra daemon --host 0.0.0.0  # non-loopback: web token required (see Auth)
+```
+
+## Architecture
 
 ```
 ra daemon (Bun.serve, ra/src/server/daemon.ts)
-├── GET  /                  server-rendered page (ra/src/server/web.ts)
-├── GET  /api/state         { sessions[], tree[], harness{}, health{} }
+├── GET  /                  the Board, server-rendered (ra/src/server/web.ts)
+├── GET  /api/events        SSE: state + telemetry push (no polling)
+├── GET  /api/board         full Board state JSON
+├── GET  /api/state         slice-1 state contract (kept for API clients)
 ├── GET  /api/tree          nested agent/subagent tree
-├── POST /api/tree/event    upsert one tree node (live subagent feed)
+├── POST /api/tree/event    upsert one tree node (Legion spawn/finish feed)
+├── GET  /api/diff?file=    checkpoint → current line diff
 ├── GET  /api/harness       matrix summary · ?model= → resolved profile
 ├── GET  /health · /sessions · /session?cwd= · POST /session · DELETE /session
 └── AgentTreeStore          in-memory node store, nested on read
 ```
 
-- **Server-rendered first paint, live after.** `GET /` renders sessions,
-  tree, and harness summary into HTML on the server (works with JS off,
-  screenshots are truthful), embeds the same state as JSON, then polls
-  `/api/state` every 2s and re-renders panels with DOM APIs
-  (`textContent` only — session data is never injected as HTML).
+- **Server-rendered first paint, live after.** `GET /` renders Band,
+  Board, tree, and every view into HTML on the server (works with JS
+  off, screenshots are truthful), embeds the same state as JSON, then
+  subscribes to `/api/events`. Tree/session mutations broadcast a fresh
+  `state` event; a 5s `telemetry` tick keeps the Band clock honest.
+  Client updates use DOM APIs with `textContent` only.
 - **Escaping.** Every server-interpolated value goes through
-  `escapeHtml`; the embedded JSON escapes `<` as `\u003c` so a hostile
-  cwd/task string cannot break out of the script block. (The pre-P4.6
-  dashboard interpolated session fields unescaped; that hole is closed
-  and pinned by test.)
+  `escapeHtml`; embedded JSON escapes `<` as `\u003c`. Pinned by test
+  since slice 1.
 - **Privacy contract unchanged.** Session lists are metadata-only
-  (id/cwd/created/message-count/model) in the page, `/api/state`, and
-  `/sessions`. Transcripts stay behind `GET /session?cwd=`.
-- **Tree model.** Flat node store (`id, sessionId, parentId, role,
-  task, status, model, startedAt, endedAt`), nested on read, sorted by
-  start time. Statuses: `running | done | error | cancelled | saved`.
-  On read, one `saved` root is seeded per persisted session, so the
-  tree shows real history instead of an empty stage. Live runs post
-  events as subagents spawn/finish (`POST /api/tree/event` with a
-  stable `id` per node; re-posting updates status in place).
-- **Harness panel.** Matrix summary (profile count, smoke-passed count,
-  tier mix) plus, per session with a model override, the resolved
-  harness profile it runs under — the web face of P4.2.
+  everywhere. Transcripts stay behind `GET /session?cwd=`.
 
-## Security posture
+## Views
 
-The daemon binds `0.0.0.0:8080` by default (external port mapped at a
-reverse-proxy layer, per the existing deployment note) and has **no
-auth yet**. Slice 1 keeps the pre-existing exposure shape — it does not
-widen it (no new write surface beyond tree events, which carry no
-transcript data) — but token auth for non-loopback binds is queued
-before any wider exposure (P4.6 slice 2). Tree-event writes are
-validated (role/task required, status enum) and size-bounded by the
-store's in-memory nature; a hostile LAN peer can add tree noise, not
-read transcripts.
+- **Band** — live task cost, tokens in/out, active-task elapsed,
+  model + harness in use, test status, agent counts. Cost sums priced
+  models only; models with usage but no price on file are counted and
+  labelled unpriced, never shown as $0.
+- **Board** — past tasks (tree roots): cost, tokens, time, tests,
+  node count, and *reuse* — the share of the task's nodes executed by
+  zero-token tool workers, defined on screen. Filter by text/status.
+- **Tree** — the live agent/subagent tree. Finished branches render
+  collapsed (`<details>`), running branches open; click a node for
+  role/kind/model/harness/budget/result. Proven at 128 nodes
+  (seeded fixture test + screenshot below).
+- **MoA** — team boards from `~/.ra/teams/`: layer-1 proposals,
+  layer-2 critics, mission status.
+- **Swarm** — swarm manifests for the daemon's project: status,
+  task/result counts, worktrees.
+- **Checkpoints** — checkpoint list for the project; click a file
+  for its checkpoint → current diff (`/api/diff`).
+- **Providers** — configured providers, per-model usage tokens/cost
+  from the ledger (`~/.ra/usage.json`), mean MoA card latency.
+- **Harness** — all matrix profiles with tier, budget, edit format,
+  repair strategy, eval status, and per-profile smoke results.
+  Live-eval scores join this table when P4.3 runs land.
 
-## Slice 2 (queued)
+## Auth
 
-- TUI/remote client posts live tree events during runs (spawn/complete/
-  error), so the tree moves without manual API calls.
-- MoA proposal/critic/synthesis view; swarm worktree status;
-  checkpoint/diff viewer; provider health + cost/latency dashboards;
-  harness matrix browser (per-profile detail + eval scores from
-  `benchmarks/RESULTS.md`).
-- Token auth + loopback-default bind option; SSE push instead of 2s
-  polling if the tree gets busy.
+Loopback (`127.0.0.1`) is the default bind and needs no token. Any
+non-loopback bind requires the web token: `RA_WEB_TOKEN` env,
+`--token`, or `~/.ra/web-token` (generated 0600 on first
+non-loopback start). Clients present it as `Authorization: Bearer`,
+`x-ra-token`, the `ra_token` cookie, or `?token=` (sets the cookie).
+Comparison is constant-time. `/health` stays public (pid only).
+This closes the slice-1 auth gap: the daemon no longer defaults to
+`0.0.0.0`.
 
-## Screenshot (slice 1, 2026-12-04)
+## Craft law
 
-![RA web UI slice 1](assets/ra-web-ui-slice1-2026-12-04.png)
+Hand-written CSS, ink/stone/brass, one accent, dense dev-tool
+layout, real numbers only. No gradients, no glass, no template
+cards, no emoji icons. The director's eyeball is the gate.
 
-Captured from the live daemon on this machine (44 persisted test
-sessions listed — honest clutter from the test suites; the live tree
-shows the Wave 0 crew nodes posted via `POST /api/tree/event`).
+## Screenshots (2026-12-04, seeded demo data)
 
-## Run it
+128-node Legion fixture + demo sessions/usage/team board, captured
+from the live daemon with headless Chrome; node detail and checkpoint
+diff exercised by click.
 
-```bash
-ra daemon --port 8080
-# open http://127.0.0.1:8080/
-curl -s localhost:8080/api/state | head
-curl -s -X POST localhost:8080/api/tree/event -d '{"role":"ptah","task":"build the thing","status":"running"}'
-```
+![Board 1280×720](assets/ra-board-1280x720-2026-12-04.png)
+
+![Board narrow viewport](assets/ra-board-narrow-2026-12-04.png)
+
+Slice 1 (Wave 0) capture kept for the record:
+[ra-web-ui-slice1-2026-12-04.png](assets/ra-web-ui-slice1-2026-12-04.png).

@@ -427,6 +427,39 @@ write path, suite pass/fail state. Director provided a live endpoint
 runs as its own wave; pack lead prefs are matrix role tiers
 (provider-agnostic), so live models bind without pack changes.
 
+## Generalised pack proof (P4.7 remainder) — 2026-12-04
+
+`ra pack proof` is now spec-driven: each pack declares an
+`inventory` (glob / counter-tool / read items in groups), executed
+by tool workers through the Legion bridge — arg-taking (`git-log
+{count}`) and subdir-cwd tools included, allowlists intact, raw
+argv refused for bridged tools. Counts come from tool artifacts,
+never LLM prose. Snapshots record HEAD + porcelain sha256. Full
+artifacts: `benchmarks/fleet-pack-proof-<pack>-2026-12-04.md`.
+
+| Pack | Inventory | Baseline tok | Legion tok | Δ | Tree |
+|---|---|---|---|---|---|
+| mmorpg (re-run) | 46 py suites · 1,314 check() · 3 go files · 29 func Test · 31 gd | 4,482 | 2,080 | **−54%** | untouched |
+| zaryville | 85 gd suites · 7,776 check() sites · 478 gd files | 1,652 | 1,491 | **−10%** | untouched |
+| fuse-racers | 65 gd suites · 4,589 check() sites · 409 gd files | 1,542 | 1,434 | **−7%** | untouched |
+| erathia | 21 luau files · 16 shared modules · 3 test files · 2,173 assertion sites | 1,382 | 1,557 | **+13%** | untouched |
+
+Honest read: the token law (scoped packets + compressed returns vs
+one agent carrying all evidence twice — draft + verify) wins where
+evidence is large or split across groups (mmorpg −54%). On
+erathia's small tree (21 Luau files) scout/cross-check overhead
+exceeds the saving and the baseline wins by 13% — a Legion is not
+free on tiny inventories, and the numbers say so. Baseline verify
+re-reads raw evidence (no compressed-return layer); Legion
+cross-check reads scout summaries — that asymmetry is the measured
+mechanism. Recorded lanes throughout; live fleet pilot stays gated
+on live numbers + director pick.
+
+Also landed: bench cwd defect fixed (paths anchor at the RA repo
+root, `ra bench controls` 20/20 from any cwd); erathia +
+ts-saas-template packs; `ra pack init` scaffolds pack + RA.md from
+detected layout (Godot/Go/TS/Luau/Python), refusing overwrites.
+
 ## Lifecycle hooks (P4.8) — 2026-12-04
 
 Native blocking hooks landed (`ra/src/hooks/`, docs/HOOKS.md):

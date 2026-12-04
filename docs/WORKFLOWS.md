@@ -178,7 +178,10 @@ workflow → steps → subagents while a run executes.
 - **`pack-inventory`** — the P4.7 proof pattern (`requiresPack:
   mmorpg`): read-class tool workers inventory the test surface →
   three parallel scouts → cross-check → `step-summary` gate →
-  report. Run with `--pack mmorpg`.
+  report. Run with `--pack mmorpg`. The CLI proof (`ra pack proof
+  <pack>`) is now spec-driven for every pack (P4.7 remainder); this
+  workflow remains the mmorpg-shaped example — generalising the
+  workflow's steps from the pack inventory spec is a follow-up.
 - **`review-change`** — MoA review over a git diff: diff tool
   workers → MoA step → scoped-test gate (routes to a failure note
   on failure) → branch on the gate's test status → verdict.

@@ -30,6 +30,17 @@ never code paths into fleet trees.
     "scoped": [ /* PackTool + optional "pattern" glob for inventory */ ],
     "battery": { "name": "battery", "command": ["…"], "class": "write" }
   },
+  "inventory": {               // read-only proof spec (below)
+    "items": [
+      { "id": "gd-suites", "label": "GDScript suites", "group": "suites",
+        "kind": "glob", "pattern": "godot/game/tests/test_*.gd", "countLabel": "suites" },
+      { "id": "check-sites", "label": "check() sites", "group": "suites",
+        "kind": "tool", "tool": "count-check-sites", "countLabel": "check() call sites" },
+      { "id": "git-log", "label": "Recent commits", "group": "tree",
+        "kind": "tool", "tool": "git-log", "args": { "count": "5" } }
+    ]
+  },
+  "template": false,           // true = unbound placeholder root; proof refuses
   "claims": { "recordDir": "…", "scopeRule": "…" },
   "conventions": { "scopedWhileIterating": true, "fullBatteryBeforeClose": true, "notes": [] }
 }
@@ -47,6 +58,13 @@ do not use it.
   (suites spawn processes and write logs).
 - Read-only mode refuses write-class tools by name **and** excludes
   them from the Legion bridge config, so a lead cannot even name one.
+- The Legion bridge carries **every** pack tool — arg-taking and
+  subdir-cwd included — through one substitution path
+  (`substituteTemplate`): declared args only, patterns enforced,
+  raw argv appending refused for bridged tools, cwd escape-checked
+  against the pack root at run time.
+- Inventory `tool` items must reference read-class tools (the proof
+  is read-only); their arg values are pattern-checked at validation.
 - Commands are argv templates. `{arg}` placeholders must be declared
   with a regex the substituted value must match — flag smuggling and
   path escapes are rejected before anything spawns.
@@ -57,27 +75,68 @@ do not use it.
 
 ## CLI
 
-- `ra pack list [--json]` — packs, tool/suite counts, invalid packs
+- `ra pack list [--json]` — packs, tool/suite/inventory counts, invalid packs
 - `ra pack show <name> [--json]` — full pack + resolved root + read-only Legion tools
 - `ra pack validate [<name>]` — schema gate (exit 1 on any failure)
-- `ra pack proof [<name>] [--port N]` — offline fleet proof (below)
+- `ra pack proof [<name>] [--port N]` — generalised inventory proof (below)
+- `ra pack init <dir> [--name NAME] [--packs-dir DIR]` — scaffold a pack + RA.md from the detected layout (below)
 
 ## Shipped packs (2026-12-04, from inspected layouts)
 
 | Pack | Root | Tools (read/total) | Scoped suites | Battery |
 |---|---|---|---|---|
 | mmorpg | `~/workspace/projects/mmorpg` | 7/9 | py-suite, go-test | `python3 server/run_battery.py --skip-soak` |
-| zaryville | `~/workspace/projects/zaryville` | 4/5 | godot-suite (85 suites) | headless loop over `tests/test_*.gd`, TESTS: lines |
-| fuse-racers | `~/workspace/projects/fuse-racers` | 4/5 | godot-suite (65 suites), battery-filter | `bash tests/run_battery.sh` |
+| zaryville | `~/workspace/projects/zaryville` | 6/7 | godot-suite (85 suites) | headless loop over `tests/test_*.gd`, TESTS: lines |
+| fuse-racers | `~/workspace/projects/fuse-racers` | 6/7 | godot-suite (65 suites), battery-filter | `bash tests/run_battery.sh` |
+| erathia | `~/workspace/projects/heroes-clone` | 6/6 | luau-tests, rf-tests | luau run_tests + rf tests |
+| ts-saas-template | placeholder (template) | 3/4 | ts-test, typecheck | `bunx tsc --noEmit && bun test` |
 
-## Offline fleet proof
+## Generalised inventory proof
 
-`ra pack proof mmorpg` runs a read-only test-suite inventory through
-the pack: Legion (14 subagents, 9 tool workers) vs a single-agent
-recorded baseline. Result 2026-12-04: Legion **1,560 tokens (−76%)**
-vs baseline 6,405; inventory 46 Python suites / 1,314 `check()` call
-sites, 3 Go test files / 29 tests, 31 GDScript files; fleet tree
-snapshot-identical before/after. Full report:
-`benchmarks/fleet-pack-proof-2026-12-04.md`. LLM lanes are recorded
-(no endpoint wired in this wave); the live fleet pilot stays gated
-on live self-hosting numbers + the director's project pick.
+`ra pack proof <pack>` executes the pack's `inventory` spec
+read-only through the Legion: one tool task per item (glob → file
+list + count, tool → counter output, read → evidence head), one
+scout per group, a cross-check over the scouts' compressed returns,
+and a docs report — vs a single-agent baseline whose verify step
+re-reads the raw evidence (no compressed-return layer; that
+asymmetry is the measured token law). Counts in the report come
+from tool-worker artifacts, never LLM prose. The fleet tree is
+snapshotted before/after (HEAD + porcelain sha256,
+`git --no-optional-locks`); template packs and packs without an
+inventory spec are refused by name.
+
+Results 2026-12-04 (recorded lanes; full artifacts
+`benchmarks/fleet-pack-proof-<pack>-2026-12-04.md`):
+
+| Pack | Inventory | Baseline | Legion | Δ |
+|---|---|---|---|---|
+| mmorpg | 46 py suites · 1,314 check() · 3 go files · 29 func Test · 31 gd | 4,482 | 2,080 | −54% |
+| zaryville | 85 gd suites · 7,776 check() sites · 478 gd files | 1,652 | 1,491 | −10% |
+| fuse-racers | 65 gd suites · 4,589 check() sites · 409 gd files | 1,542 | 1,434 | −7% |
+| erathia | 21 luau files · 16 shared modules · 3 test files · 2,173 assertion sites | 1,382 | 1,557 | +13% |
+
+Erathia's small tree honestly shows the Legion overhead exceeding
+the saving — scoped packets win when evidence is large or split.
+All four fleet trees snapshot-identical before/after. The live
+fleet pilot stays gated on live self-hosting numbers + the
+director's project pick. Board proof:
+`docs/assets/ra-board-pack-proof-zaryville-2026-12-04.png` (baseline
+lead 8 subagents + Legion lead 12 subagents expanded: glob/counter
+tool workers, per-group scouts, cross-check, docs).
+
+## Scaffolding: `ra pack init` + RA.md
+
+`ra pack init <dir>` detects the layout — Godot (`project.godot` +
+tests dir), Go (`go.mod`), TypeScript (package.json: runner from
+lockfile, test/typecheck scripts, eslint + typescript deps),
+Luau/Rojo (`*.luau` + `default.project.json`), Python (`test_*.py`)
+— and writes `packs/<name>.json` plus an `RA.md` project brief in
+the tree (test commands, claim rules, visual-proof law, detected
+notes). Commands are derived from what exists, never assumed:
+eslint is only declared when a config/dep is present, typecheck
+only with TypeScript, the Godot battery only with a tests dir.
+Init refuses to overwrite an existing pack file or RA.md. RA.md is
+the Legion lead's brief; where a tree also carries AGENTS.md, that
+stays the human/crew brief — keep the two consistent. The
+`ts-saas-template` pack is the hand-bound alternative for the
+director's SaaS: bind its root, or run init on the real tree.

@@ -515,9 +515,15 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         }
       };
       const { runBench } = await import("./bench/run.ts");
+      // P5.1-prep: live waves pace against lane windows (refuse +
+      // exact reset time, exit 5) unless --no-pace opts out.
+      const pacing = args.includes("--live") && !args.includes("--no-pace")
+        ? { ledger: (await import("./usage-lanes.ts")).sharedLaneLedger(loadRaConfig(ANUBIS_HOME)) }
+        : undefined;
       const { summary, rows } = await runBench({
         suite: suite as "tb" | "pro",
         model,
+        pacing,
         profileIds,
         runs: runsFlag ? Number(runsFlag) : 1,
         live: args.includes("--live"),
@@ -1605,6 +1611,35 @@ if (args[0] === "usage") {
     process.exit(EXIT.OK);
   } catch (e) {
     if (e instanceof LaneConfigError) { console.error(`ra usage: ${e.message}`); process.exit(EXIT.CONFIG); }
+    throw e;
+  }
+}
+
+if (args[0] === "provider") {
+  // Provider wiring (P5.1-prep): probe enumerates served models,
+  // maps them to matrix profiles + lanes, folds gateway limits into
+  // the lane ledger, and writes benchmarks/feverdream-model-map.json.
+  if (args[1] !== "probe") {
+    console.error("Usage: ra provider probe <name> [--json] [--no-write]");
+    process.exit(EXIT.USAGE);
+  }
+  const name = args[2];
+  if (!name || name.startsWith("--")) {
+    console.error("ra provider probe: provider name required (e.g. ra provider probe feverdream)");
+    process.exit(EXIT.USAGE);
+  }
+  const { probeProvider, formatProbeResult, ProbeError } = await import("./provider-probe.ts");
+  const { sharedLaneLedger } = await import("./usage-lanes.ts");
+  const cfg = loadRaConfig(ANUBIS_HOME);
+  try {
+    const result = await probeProvider(name, cfg, process.env as Record<string, string | undefined>, {
+      writeMap: !args.includes("--no-write"),
+      ledger: sharedLaneLedger(cfg),
+    });
+    console.log(args.includes("--json") ? JSON.stringify(result, null, 2) : formatProbeResult(result));
+    process.exit(EXIT.OK);
+  } catch (e) {
+    if (e instanceof ProbeError) { console.error(`ra provider probe: ${e.message}`); process.exit(e.exitCode); }
     throw e;
   }
 }

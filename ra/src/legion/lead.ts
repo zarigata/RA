@@ -16,7 +16,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost } from "../../../anubis/src/cost.ts";
 import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
-import { pickProfileForRole, resolveRunHarness } from "../harness/wiring.ts";
+import { orderModelsByRoleFit, pickProfileForRole, resolveRunHarness } from "../harness/wiring.ts";
+import { classForRole } from "../lanes.ts";
+import { routeWork } from "../router-lanes.ts";
+import type { LaneLedger } from "../usage-lanes.ts";
 import { BudgetLedger } from "./budgets.ts";
 import { ToolCache } from "./cache.ts";
 import { ScopeClaims } from "./claims.ts";
@@ -50,6 +53,24 @@ export interface LegionLeadOptions {
    * (built by the caller: ra.json hooks first, then pack hooks).
    */
   hooks?: HookRuntime;
+  /**
+   * Usage-aware routing (P5.1-prep): when present, every LLM spawn is
+   * routed against lane windows BEFORE the project-budget reserve —
+   * leverage-class work queues for the leverage reset, volume-class
+   * degrades to the freest lane and never touches leverage. Spawn
+   * usage settles into the ledger. Absent = pre-P5.1 behaviour
+   * (recorded pilots stay ledger-free unless they opt in).
+   */
+  laneRouter?: {
+    ledger: LaneLedger;
+    /** Candidate model ids (default: matrix profiles ranked by role fit). */
+    candidates?: string[];
+    /** Clock + sleep seams for queue-until-reset (tests inject fakes). */
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+    /** Record settled tokens as estimates (recorded-lane runs). */
+    estimatedTokens?: boolean;
+  };
 }
 
 export class LegionLead {
@@ -363,16 +384,56 @@ export class LegionLead {
   }
 
   private async runLlmTask(task: LegionTask, prior: Map<string, SubagentResult>, t0: number): Promise<SubagentResult> {
-    const profile = task.model ? resolveRunHarness(task.model).profile : pickModelForRole(task.role);
-    const model = task.model ?? profile.id;
     const packet = buildContextPacket(this.opts.cwd, task.packetFiles ?? []);
     const depSummaries = (task.after ?? [])
       .map((d) => prior.get(d))
       .filter(Boolean)
       .map((r) => `[${r!.taskId}] ${r!.summary}`)
       .join("\n");
-    const cap = task.budgetTokens ?? Math.min(profile.contextBudget, 80_000);
     const estimate = packet.estTokens + 800;
+
+    // Usage-aware routing (P5.1-prep): lane windows decide BEFORE the
+    // project-budget reserve. A pinned task.model is the only
+    // candidate (router may queue/deny it, never silently switch);
+    // otherwise candidates are matrix profiles ranked by role fit.
+    let routedModel: string | undefined;
+    let routeNote = "";
+    if (this.opts.laneRouter) {
+      const lr = this.opts.laneRouter;
+      const now = lr.now ?? (() => Date.now());
+      const candidates = task.model
+        ? [task.model]
+        : lr.candidates ?? orderModelsByRoleFit(listHarnessProfiles().map((p) => p.id), task.role);
+      const workClass = task.workClass ?? classForRole(task.role);
+      let decision = routeWork({ workClass, candidates, ledger: lr.ledger, estTokens: estimate, now: now() });
+      if (decision.action === "queue") {
+        // Wait-until-reset: sleep to the reset, then re-route once.
+        // The window rolls inside the ledger; a still-queued spawn
+        // after its reset is denied by name, never spun on.
+        await (lr.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(decision.waitMs);
+        decision = routeWork({ workClass, candidates, ledger: lr.ledger, estTokens: estimate, now: now() });
+        if (decision.action === "queue") {
+          return {
+            taskId: task.id, status: "denied",
+            summary: `spawn denied: lane window still spent after reset wait (${decision.reason})`,
+            artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: Date.now() - t0, cacheHit: false,
+          };
+        }
+      }
+      if (decision.action === "deny") {
+        return {
+          taskId: task.id, status: "denied",
+          summary: `spawn denied by lane router: ${decision.reason}`,
+          artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: Date.now() - t0, cacheHit: false,
+        };
+      }
+      routedModel = decision.model;
+      if (decision.degraded) routeNote = ` [lane router: ${decision.reason}]`;
+    }
+
+    const profile = routedModel ? resolveRunHarness(routedModel).profile : task.model ? resolveRunHarness(task.model).profile : pickModelForRole(task.role);
+    const model = routedModel ?? task.model ?? profile.id;
+    const cap = task.budgetTokens ?? Math.min(profile.contextBudget, 80_000);
     if (!this.budgets.reserve(task.id, estimate, cap)) {
       return {
         taskId: task.id,
@@ -417,10 +478,15 @@ export class LegionLead {
       });
       const spent = outcome.tokensIn + outcome.tokensOut;
       this.budgets.settle(task.id, spent);
+      // P5.1-prep: settled usage lands in the lane window it routed to.
+      this.opts.laneRouter?.ledger.record(model, {
+        tokensIn: outcome.tokensIn, tokensOut: outcome.tokensOut,
+        estimated: this.opts.laneRouter.estimatedTokens ?? false,
+      }, this.opts.laneRouter.now?.() ?? Date.now());
       return {
         taskId: task.id,
         status: "done",
-        summary: compressReturn(outcome.text),
+        summary: compressReturn(outcome.text) + routeNote,
         artifacts: outcome.branch ? [`worktree:${outcome.branch}`] : [],
         tokensIn: outcome.tokensIn,
         tokensOut: outcome.tokensOut,

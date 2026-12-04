@@ -307,7 +307,9 @@ export class LaneLedger {
     this.rollover(lane, now);
     const w = this.file.lanes[lane];
     let reset = hints.resetAt ? Date.parse(hints.resetAt) : NaN;
-    if (!Number.isFinite(reset) && hints.retryAfterMs != null) reset = now + hints.retryAfterMs;
+    // A reset already in the past (stale header) loses to a fresh
+    // retry-after duration — the duration is relative to this 429.
+    if ((!Number.isFinite(reset) || reset <= now) && hints.retryAfterMs != null) reset = now + hints.retryAfterMs;
     if (Number.isFinite(reset) && reset > now) {
       w.providerResetAt = Math.max(w.providerResetAt ?? 0, reset);
       w.exhausted = true;
@@ -375,11 +377,11 @@ export function recordLaneFromChat(
  * ProviderError carries retryAfterMs/resetAt (P5.6); the lane is
  * exhausted until that reset. Non-rate-limit errors record nothing.
  */
-export function recordLaneHintFromError(err: unknown, model: string, ledger: LaneLedger = sharedLaneLedger()): void {
+export function recordLaneHintFromError(err: unknown, model: string, ledger: LaneLedger = sharedLaneLedger(), now?: number): void {
   const e = err as { name?: string; kind?: string; retryAfterMs?: number; resetAt?: string };
   if (e?.name !== "ProviderError" || e.kind !== "rate-limit") return;
   if (e.retryAfterMs == null && !e.resetAt) return;
-  ledger.recordHint(model, { retryAfterMs: e.retryAfterMs, resetAt: e.resetAt });
+  ledger.recordHint(model, { retryAfterMs: e.retryAfterMs, resetAt: e.resetAt }, now);
 }
 
 /** Human duration for reset countdowns (Band + CLI share the shape). */

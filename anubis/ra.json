@@ -36,6 +36,19 @@
     }
   },
   "provider": {
+    "feverdream": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Feverdream gateway (leverage: Opus 5 \u00b7 volume: free models)",
+      "options": {
+        "baseURL": "https://ia.feverdream.cloud/v1",
+        "apiKey": "{env:FEVERDREAM_TOKEN}"
+      },
+      "models": {
+        "opus-5": {
+          "name": "Opus 5 (leverage lane)"
+        }
+      }
+    },
     "ollama-cloud": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Ollama Cloud (BIG)",

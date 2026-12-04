@@ -119,3 +119,5 @@ ra/tests/moa-usage.test.ts
 ra/tests/workflows-foreach.test.ts
 ra/tests/tui-hooks.test.ts
 ra/tests/usage-lanes.test.ts
+ra/tests/router-lanes.test.ts
+ra/tests/provider-probe.test.ts

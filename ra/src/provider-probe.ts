@@ -1,0 +1,210 @@
+// provider-probe.ts — `ra provider probe` (P5.1-prep).
+//
+// The probe-and-fire seam for the feverdream token landing: resolve
+// a configured provider block, GET {baseURL}/models with the key the
+// config references ({env:VAR} templating — the token value never
+// touches files, chat, or this module's outputs), map every served
+// model id to a matrix profile (exact/alias/inferred via the P4.4
+// wiring resolver), assign lanes (director policy), fold gateway
+// rate-limit headers into the lane ledger, and write the mapping to
+// benchmarks/feverdream-model-map.json. Until the token lands the
+// probe fails cleanly by name (exit 4) — that failure is pinned by
+// tests so token day is: enter token → probe → bench cells paced →
+// tuned. Fire sequence: docs/PROVIDERS.md.
+
+import { join } from "node:path";
+import { writeJsonAtomic } from "../../anubis/src/cost.ts";
+import { providerErrorFromStatus, rateLimitHints, wrapTransportError } from "../../anubis/src/provider-error.ts";
+import { resolveRunHarness, type HarnessResolutionSource } from "./harness/wiring.ts";
+import { laneForModel, LANES, type Lane } from "./lanes.ts";
+import { RA_ROOT } from "./paths.ts";
+import type { LaneLedger } from "./usage-lanes.ts";
+
+/** Probe failure with its contract exit code (3 config, 4 provider). */
+export class ProbeError extends Error {
+  readonly exitCode: 3 | 4;
+  constructor(message: string, exitCode: 3 | 4) {
+    super(message);
+    this.name = "ProbeError";
+    this.exitCode = exitCode;
+  }
+}
+
+export interface ProbeModel {
+  id: string;
+  profileId: string;
+  profileModel: string;
+  source: HarnessResolutionSource;
+  lane: Lane;
+  tier: string;
+}
+
+export interface ProbeResult {
+  provider: string;
+  /** Host only — never the key, never the full URL with credentials. */
+  host: string;
+  models: ProbeModel[];
+  laneCounts: Record<Lane, number>;
+  rateLimit: {
+    retryAfterMs?: number;
+    resetAt?: string;
+    tokenCap?: number;
+    requestCap?: number;
+    remainingTokens?: number;
+  };
+  mapPath?: string;
+}
+
+interface ProviderBlock {
+  options?: { baseURL?: string; apiKey?: string };
+}
+
+/** Expand {env:VAR} placeholders; returns the missing var name instead. */
+function expandEnv(raw: string, env: Record<string, string | undefined>): { value: string } | { missing: string } {
+  const missing = [...raw.matchAll(/\{env:([A-Z0-9_]+)\}/g)].find((m) => !env[m[1]!]);
+  if (missing) return { missing: missing[1]! };
+  return { value: raw.replace(/\{env:([A-Z0-9_]+)\}/g, (_, k) => env[k]!) };
+}
+
+function headerNum(headers: Headers, name: string): number | undefined {
+  const raw = headers.get(name);
+  if (raw == null) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
+export interface ProbeOptions {
+  fetchFn?: typeof fetch;
+  /** Write benchmarks/feverdream-model-map.json (default true). */
+  writeMap?: boolean;
+  mapPath?: string;
+  /** Fold gateway caps/reset into this ledger when provided. */
+  ledger?: LaneLedger;
+  now?: () => number;
+}
+
+export async function probeProvider(
+  name: string,
+  config: { provider?: Record<string, unknown> },
+  env: Record<string, string | undefined>,
+  opts: ProbeOptions = {},
+): Promise<ProbeResult> {
+  const def = config.provider?.[name] as ProviderBlock | undefined;
+  if (!def?.options?.baseURL) {
+    throw new ProbeError(
+      `provider '${name}' is not configured (no provider.${name}.options.baseURL in ra.json) — add the block first (docs/PROVIDERS.md)`,
+      3,
+    );
+  }
+  const base = expandEnv(def.options.baseURL, env);
+  if ("missing" in base) {
+    throw new ProbeError(`provider '${name}': baseURL references {env:${base.missing}} which is not set`, 4);
+  }
+  const keyRaw = def.options.apiKey ?? "";
+  const key = expandEnv(keyRaw, env);
+  if ("missing" in key) {
+    throw new ProbeError(
+      `provider '${name}': apiKey references {env:${key.missing}} which is not set — enter the gateway token via Secure Vault, then export ${key.missing} for RA`,
+      4,
+    );
+  }
+  const baseURL = base.value.replace(/\/$/, "");
+  const host = (() => { try { return new URL(baseURL).host; } catch { return baseURL; } })();
+  const fetchFn = opts.fetchFn ?? fetch;
+
+  let res: Response;
+  try {
+    res = await fetchFn(`${baseURL}/models`, {
+      headers: key.value ? { Authorization: `Bearer ${key.value}` } : {},
+    });
+  } catch (e) {
+    const wrapped = wrapTransportError(e, `provider probe ${name}`, name);
+    throw new ProbeError(`provider '${name}' unreachable at ${host}: ${wrapped instanceof Error ? wrapped.message : String(wrapped)}`, 4);
+  }
+  if (!res.ok) {
+    const body = (await res.text().catch(() => "")).slice(0, 200);
+    const err = providerErrorFromStatus(`provider probe ${name}`, res.status, body, name, res.headers);
+    throw new ProbeError(err.message, 4);
+  }
+  let payload: unknown;
+  try {
+    payload = await res.json();
+  } catch {
+    throw new ProbeError(`provider '${name}' returned non-JSON from /models`, 4);
+  }
+  const data = (payload as { data?: Array<{ id?: unknown }> })?.data;
+  if (!Array.isArray(data)) {
+    throw new ProbeError(`provider '${name}' /models response has no data[] model list`, 4);
+  }
+
+  const hints = rateLimitHints(res.headers);
+  const rateLimit: ProbeResult["rateLimit"] = {
+    ...(hints.retryAfterMs != null ? { retryAfterMs: hints.retryAfterMs } : {}),
+    ...(hints.resetAt ? { resetAt: hints.resetAt } : {}),
+    ...(headerNum(res.headers, "x-ratelimit-limit-tokens") != null ? { tokenCap: headerNum(res.headers, "x-ratelimit-limit-tokens") } : {}),
+    ...(headerNum(res.headers, "x-ratelimit-limit-requests") != null ? { requestCap: headerNum(res.headers, "x-ratelimit-limit-requests") } : {}),
+    ...(headerNum(res.headers, "x-ratelimit-remaining-tokens") != null ? { remainingTokens: headerNum(res.headers, "x-ratelimit-remaining-tokens") } : {}),
+  };
+
+  const laneOrder: Record<Lane, number> = { leverage: 0, volume: 1, local: 2 };
+  const models: ProbeModel[] = data
+    .map((m) => String(m?.id ?? ""))
+    .filter(Boolean)
+    .map((id) => {
+      const { profile, source } = resolveRunHarness(id);
+      return { id, profileId: profile.id, profileModel: profile.model, source, lane: laneForModel(id), tier: profile.tier };
+    })
+    // Lane map order: leverage first (Opus 5 at the top), then volume, then local.
+    .sort((a, b) => laneOrder[a.lane] - laneOrder[b.lane] || a.id.localeCompare(b.id));
+
+  const laneCounts: Record<Lane, number> = { leverage: 0, volume: 0, local: 0 };
+  for (const m of models) laneCounts[m.lane]++;
+
+  // Gateway-reported limits override provisional lane caps for the
+  // gateway lanes (leverage + volume); local windows are RA's own.
+  if (opts.ledger && (rateLimit.tokenCap != null || rateLimit.requestCap != null)) {
+    for (const lane of ["leverage", "volume"] as Lane[]) {
+      opts.ledger.recordGatewayCaps(lane, { tokenCap: rateLimit.tokenCap, requestCap: rateLimit.requestCap }, opts.now?.() ?? Date.now());
+    }
+  }
+  if (opts.ledger && (rateLimit.resetAt || rateLimit.retryAfterMs != null)) {
+    for (const lane of ["leverage", "volume"] as Lane[]) {
+      opts.ledger.recordHint(lane, { retryAfterMs: rateLimit.retryAfterMs, resetAt: rateLimit.resetAt }, opts.now?.() ?? Date.now());
+    }
+  }
+
+  let mapPath: string | undefined;
+  if (opts.writeMap ?? true) {
+    mapPath = opts.mapPath ?? join(RA_ROOT, "benchmarks", "feverdream-model-map.json");
+    writeJsonAtomic(mapPath, {
+      generatedAt: new Date(opts.now?.() ?? Date.now()).toISOString(),
+      provider: name,
+      host,
+      note: "Served model → matrix profile mapping from `ra provider probe`. source: exact = registry id, alias = alias match, inferred = family+tier inference (provisional until a registry profile exists).",
+      models,
+      laneCounts,
+      rateLimit,
+    });
+  }
+
+  return { provider: name, host, models, laneCounts, rateLimit, ...(mapPath ? { mapPath } : {}) };
+}
+
+/** Render the lane map for the terminal (leverage first). */
+export function formatProbeResult(r: ProbeResult): string {
+  const lines = [
+    `provider ${r.provider} @ ${r.host} — ${r.models.length} served models (leverage ${r.laneCounts.leverage} · volume ${r.laneCounts.volume} · local ${r.laneCounts.local})`,
+  ];
+  for (const lane of LANES) {
+    const inLane = r.models.filter((m) => m.lane === lane);
+    if (!inLane.length) continue;
+    lines.push(`  ${lane}:`);
+    for (const m of inLane) lines.push(`    ${m.id.padEnd(36)} → ${m.profileId} (${m.source}, ${m.tier})`);
+  }
+  const rl = r.rateLimit;
+  if (rl.tokenCap != null || rl.requestCap != null || rl.resetAt) {
+    lines.push(`  gateway limits: ${rl.tokenCap != null ? `${rl.tokenCap.toLocaleString()} tok` : ""}${rl.requestCap != null ? ` · ${rl.requestCap} req` : ""}${rl.resetAt ? ` · resets ${rl.resetAt}` : ""} (folded into lane ledger)`);
+  }
+  if (r.mapPath) lines.push(`  map: ${r.mapPath}`);
+  return lines.join("\n");
+}

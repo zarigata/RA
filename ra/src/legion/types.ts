@@ -30,6 +30,12 @@ export interface LegionTask {
   budgetTokens?: number;
   /** Model id override; otherwise resolved from the matrix by role fit. */
   model?: string;
+  /**
+   * Work class for the usage-aware router (P5.1-prep): leverage-class
+   * work may spend the Opus 5 lane; volume-class never does. Absent →
+   * derived from the role (planner = leverage, else volume).
+   */
+  workClass?: "leverage" | "volume";
   /** Writer tasks run in an isolated git worktree. */
   write?: boolean;
   /** Prompt body for LLM tasks (packet files are appended by the lead). */

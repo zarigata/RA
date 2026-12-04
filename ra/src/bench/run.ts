@@ -307,6 +307,15 @@ export interface BenchRunOptions {
   taskIds?: string[];
   /** Lane override (tests). Defaults to live/recorded by `live`. */
   lane?: BenchLane;
+  /**
+   * Usage-aware wave pacing (P5.1-prep, live runs only): the wave's
+   * estimated tokens (buildLivePlan cells) are paced against lane
+   * windows before anything starts. A wave that would blow the
+   * window is refused with the exact reset time (LanePacingError,
+   * exit 5); a near reset waits inline once. Recorded runs never
+   * pace (they consume no window).
+   */
+  pacing?: { ledger: import("../usage-lanes.ts").LaneLedger; now?: () => number; sleep?: (ms: number) => Promise<void> };
   emitTree?: TreeEmitter;
   keepScratch?: boolean;
   /** Write JSONL/summary/store artifacts (default true). */
@@ -352,6 +361,34 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   if (!tasks.length) throw new BenchError(`no tasks selected for suite '${opts.suite}'`);
   const profiles = opts.profileIds.map((id) => resolveForcedHarness(id).profile);
   if (!profiles.length) throw new BenchError("at least one profile is required (--profile <id> or --generic)");
+
+  // Wave pacing (P5.1-prep): refuse to start a live wave that would
+  // blow its lane window — schedule after the reset instead. The
+  // estimate is the live plan's own cell math, so `ra bench plan`
+  // and the pacing decision can never disagree.
+  if (opts.live && opts.pacing) {
+    const { paceWave, LanePacingError } = await import("../router-lanes.ts");
+    const { laneForModel } = await import("../lanes.ts");
+    const now = opts.pacing.now ?? (() => Date.now());
+    const plan = buildLivePlan({ cwd, profileIds: opts.profileIds, runs, modelFor: () => opts.model });
+    const cells = plan.cells
+      .filter((c) => c.suite === opts.suite)
+      .map((c) => ({ lane: laneForModel(c.model), estTokens: c.estTokens, label: c.profileId }));
+    let decision = paceWave(cells, opts.pacing.ledger, now());
+    if (decision.action === "wait") {
+      await (opts.pacing.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(decision.waitMs);
+      decision = paceWave(cells, opts.pacing.ledger, now());
+    }
+    if (decision.action === "schedule-after-reset") {
+      throw new LanePacingError(`bench wave paced: ${decision.reason} (re-run after ${decision.resetAt}, or pass --no-pace)`, decision.resetAt);
+    }
+    if (decision.action === "refuse") {
+      throw new LanePacingError(`bench wave refused: ${decision.reason}`);
+    }
+    if (decision.action === "wait") {
+      throw new LanePacingError(`bench wave paced: window still spent after reset wait (${decision.reason})`, decision.waitUntil);
+    }
+  }
 
   // Controls first: a task whose verifier fails its own controls is a
   // task defect — abort before scoring anything.

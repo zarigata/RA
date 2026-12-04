@@ -253,8 +253,8 @@ function profile(
   };
 }
 
-/** Top-50 by real usage + benchmark presence (docs/META_LOG.md 2026-12-04;
- *  profiles 26–50 ranked in docs/HARNESS_MATRIX.md, P4.3 slice 1). */
+/** Top-75 by real usage + benchmark presence (docs/META_LOG.md 2026-12-04;
+ *  profiles 26–50 ranked in docs/HARNESS_MATRIX.md P4.3 slice 1, 51–75 slice 2). */
 export const HARNESS_PROFILES: HarnessProfile[] = [
   profile("claude-opus-5.5", "Claude Opus 5.5", "anthropic", "frontier-cloud", ["claude-opus-5.5", "opus-5.5"], {
     reasoning: "max",
@@ -655,18 +655,31 @@ function inferTier(bare: string): HarnessTier {
   return "mid-cloud";
 }
 
+export type HarnessResolutionSource = "exact" | "alias" | "inferred";
+
+export interface HarnessResolution {
+  profile: HarnessProfile;
+  source: HarnessResolutionSource;
+}
+
 /**
- * Resolve the harness profile for a model id (provider-prefixed or bare).
- * Order: exact id → longest alias substring → family+tier inference → generic.
+ * Resolve the harness profile for a model id (provider-prefixed or bare),
+ * reporting how the match was made. Order: exact id → longest alias
+ * substring → family+tier inference (labelled "Inferred", provisional).
+ * The `profiles` parameter exists so wiring tests can pin behaviour against
+ * a small registry (and corrupt one for the negative control).
  */
-export function resolveHarness(modelId: string): HarnessProfile {
+export function resolveHarnessDetailed(
+  modelId: string,
+  profiles: HarnessProfile[] = HARNESS_PROFILES,
+): HarnessResolution {
   const bare = bareModelId(modelId);
-  const exact = HARNESS_PROFILES.find((p) => p.id === bare);
-  if (exact) return exact;
+  const exact = profiles.find((p) => p.id === bare);
+  if (exact) return { profile: exact, source: "exact" };
 
   let best: HarnessProfile | null = null;
   let bestLen = 0;
-  for (const p of HARNESS_PROFILES) {
+  for (const p of profiles) {
     for (const alias of p.aliases) {
       if (bare.includes(alias) && alias.length > bestLen) {
         best = p;
@@ -674,14 +687,22 @@ export function resolveHarness(modelId: string): HarnessProfile {
       }
     }
   }
-  if (best) return best;
+  if (best) return { profile: best, source: "alias" };
 
   const family = FAMILY_HINTS.find((f) => f.needles.some((n) => bare.includes(n)))?.family ?? "generic";
   const tier = inferTier(bare);
-  return profile(bare || "unknown", modelId, family, tier, [bare], {
-    evalStatus: "provisional",
-    notes: "Inferred profile (family + tier defaults). Add a tuned profile + eval before relying on it.",
-  });
+  return {
+    profile: profile(bare || "unknown", modelId, family, tier, [bare], {
+      evalStatus: "provisional",
+      notes: "Inferred profile (family + tier defaults). Add a tuned profile + eval before relying on it.",
+    }),
+    source: "inferred",
+  };
+}
+
+/** Resolve the harness profile for a model id (provider-prefixed or bare). */
+export function resolveHarness(modelId: string): HarnessProfile {
+  return resolveHarnessDetailed(modelId).profile;
 }
 
 export function listHarnessProfiles(): HarnessProfile[] {
@@ -738,7 +759,7 @@ export function formatProfile(p: HarnessProfile): string {
 }
 
 export function formatProfileList(profiles: HarnessProfile[]): string {
-  const lines = [`RA harness matrix — ${profiles.length} profiles (P4.3 slice 1: top-50; expanding to 100)`];
+  const lines = [`RA harness matrix — ${profiles.length} profiles (P4.3 slices 1–2: top-75; expanding to 100)`];
   for (const p of profiles) {
     lines.push(
       `  ${p.id.padEnd(22)} ${p.tier.padEnd(17)} budget ${String(p.contextBudget).padStart(7)}  edits ${p.editFormat.padEnd(14)} repair ${p.toolCall.repair.padEnd(10)} eval ${p.evalStatus}`,

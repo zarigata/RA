@@ -21,6 +21,7 @@ ra/tests/eval.test.ts
 ra/tests/explorer.test.ts
 ra/tests/fallback.test.ts
 ra/tests/harness-matrix.test.ts
+ra/tests/harness-wiring.test.ts
 ra/tests/help-drift.test.ts
 ra/tests/hook-matrix.test.ts
 ra/tests/i18n-interp.test.ts

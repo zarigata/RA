@@ -15,7 +15,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost } from "../../../anubis/src/cost.ts";
-import { listHarnessProfiles, resolveHarness, type HarnessProfile } from "../harness/matrix.ts";
+import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
+import { pickProfileForRole, resolveRunHarness } from "../harness/wiring.ts";
 import { BudgetLedger } from "./budgets.ts";
 import { ToolCache } from "./cache.ts";
 import { ScopeClaims } from "./claims.ts";
@@ -25,30 +26,12 @@ import { Scheduler } from "./scheduler.ts";
 import { runToolWorker, validateLegionConfig, type LegionConfig } from "./tool-workers.ts";
 import type { LegionRunReport, LegionTask, LlmRunner, SubagentResult, SubagentRole, TreeEmitter } from "./types.ts";
 
-const COST_RANK: Record<string, number> = { "free-local": 0, low: 1, mid: 2, high: 3, frontier: 4 };
-const ROLE_KEY: Record<SubagentRole, "planner" | "builder" | "critic" | "scout"> = {
-  planner: "planner",
-  builder: "builder",
-  critic: "critic",
-  verify: "critic",
-  scout: "scout",
-  docs: "scout",
-};
-
-/** Matrix role-fit lane choice: fit dominates, cost breaks ties toward cheap. */
+/**
+ * Matrix role-fit lane choice — delegates to the shared P4.4 wiring scorer
+ * (harness/wiring.ts) so Legion, MoA, and the runner score identically.
+ */
 export function pickModelForRole(role: SubagentRole, profiles: HarnessProfile[] = listHarnessProfiles()): HarnessProfile {
-  const key = ROLE_KEY[role];
-  const costWeight = role === "scout" || role === "docs" ? 3 : 1;
-  let best = profiles[0]!;
-  let bestScore = -Infinity;
-  for (const p of profiles) {
-    const score = p.roles[key] * 10 - (COST_RANK[p.costTier] ?? 2) * costWeight;
-    if (score > bestScore) {
-      best = p;
-      bestScore = score;
-    }
-  }
-  return best;
+  return pickProfileForRole(role, profiles);
 }
 
 export interface LegionLeadOptions {
@@ -298,7 +281,7 @@ export class LegionLead {
   }
 
   private async runLlmTask(task: LegionTask, prior: Map<string, SubagentResult>, t0: number): Promise<SubagentResult> {
-    const profile = task.model ? resolveHarness(task.model) : pickModelForRole(task.role);
+    const profile = task.model ? resolveRunHarness(task.model).profile : pickModelForRole(task.role);
     const model = task.model ?? profile.id;
     const packet = buildContextPacket(this.opts.cwd, task.packetFiles ?? []);
     const depSummaries = (task.after ?? [])

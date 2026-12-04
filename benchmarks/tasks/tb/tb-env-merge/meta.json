@@ -1,0 +1,10 @@
+{
+  "id": "tb-env-merge",
+  "suite": "tb",
+  "title": "Merge env files with precedence",
+  "difficulty": "medium",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "merged.env"
+  ]
+}

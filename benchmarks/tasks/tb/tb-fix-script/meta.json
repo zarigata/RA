@@ -1,0 +1,11 @@
+{
+  "id": "tb-fix-script",
+  "suite": "tb",
+  "title": "Fix a broken shell script",
+  "difficulty": "easy",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "run.sh",
+    "output.txt"
+  ]
+}

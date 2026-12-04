@@ -1,0 +1,10 @@
+{
+  "id": "tb-log-count",
+  "suite": "tb",
+  "title": "Count errors per service",
+  "difficulty": "easy",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "summary.txt"
+  ]
+}

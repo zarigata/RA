@@ -1,0 +1,36 @@
+{
+  "users": [
+    {
+      "id": 3,
+      "name": "Cy",
+      "active": true,
+      "contact": {
+        "email": "cy@example.com"
+      }
+    },
+    {
+      "id": 1,
+      "name": "Ana",
+      "active": true,
+      "contact": {
+        "email": "ana@example.com"
+      }
+    },
+    {
+      "id": 2,
+      "name": "Bo",
+      "active": false,
+      "contact": {
+        "email": "bo@example.com"
+      }
+    },
+    {
+      "id": 4,
+      "name": "Di",
+      "active": true,
+      "contact": {
+        "email": "di@example.com"
+      }
+    }
+  ]
+}

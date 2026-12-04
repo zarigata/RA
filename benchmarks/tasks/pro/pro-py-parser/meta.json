@@ -1,0 +1,11 @@
+{
+  "id": "pro-py-parser",
+  "suite": "pro",
+  "title": "Fix the INI parser edge cases",
+  "difficulty": "hard",
+  "timeoutMs": 180000,
+  "expectedFiles": [
+    "parser.py",
+    "loader.py"
+  ]
+}

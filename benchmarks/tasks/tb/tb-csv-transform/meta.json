@@ -1,0 +1,10 @@
+{
+  "id": "tb-csv-transform",
+  "suite": "tb",
+  "title": "Aggregate paid orders by region",
+  "difficulty": "medium",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "regional_totals.csv"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "tb-symlink-repair",
+  "suite": "tb",
+  "title": "Repair broken symlinks after a move",
+  "difficulty": "medium",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "readme.link",
+    "logo.link"
+  ]
+}

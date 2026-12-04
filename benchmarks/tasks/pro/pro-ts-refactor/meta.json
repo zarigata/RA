@@ -1,0 +1,11 @@
+{
+  "id": "pro-ts-refactor",
+  "suite": "pro",
+  "title": "Dedupe validation into a shared module",
+  "difficulty": "medium",
+  "timeoutMs": 180000,
+  "expectedFiles": [
+    "src/validate.ts",
+    "src/forms.ts"
+  ]
+}

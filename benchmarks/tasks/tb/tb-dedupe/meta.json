@@ -1,0 +1,10 @@
+{
+  "id": "tb-dedupe",
+  "suite": "tb",
+  "title": "Dedupe lines preserving order",
+  "difficulty": "easy",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "data.clean.txt"
+  ]
+}

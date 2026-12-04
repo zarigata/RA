@@ -1,0 +1,10 @@
+{
+  "id": "tb-log-forensics",
+  "suite": "tb",
+  "title": "Find the noisiest failing IP",
+  "difficulty": "medium",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "answer.txt"
+  ]
+}

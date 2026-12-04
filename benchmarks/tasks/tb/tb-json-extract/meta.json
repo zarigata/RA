@@ -1,0 +1,10 @@
+{
+  "id": "tb-json-extract",
+  "suite": "tb",
+  "title": "Extract active user emails to JSONL",
+  "difficulty": "medium",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "users.jsonl"
+  ]
+}

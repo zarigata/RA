@@ -1,0 +1,11 @@
+{
+  "id": "pro-ts-duration",
+  "suite": "pro",
+  "title": "Implement formatDuration and wire the report",
+  "difficulty": "medium",
+  "timeoutMs": 180000,
+  "expectedFiles": [
+    "src/duration.ts",
+    "src/report.ts"
+  ]
+}

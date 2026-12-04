@@ -1,0 +1,10 @@
+{
+  "id": "tb-config-repair",
+  "suite": "tb",
+  "title": "Repair a broken JSON config",
+  "difficulty": "easy",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "config.json"
+  ]
+}

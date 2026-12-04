@@ -1,0 +1,11 @@
+{
+  "id": "tb-build-fix",
+  "suite": "tb",
+  "title": "Fix a failing build script",
+  "difficulty": "medium",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "build.sh",
+    "dist/app.txt"
+  ]
+}

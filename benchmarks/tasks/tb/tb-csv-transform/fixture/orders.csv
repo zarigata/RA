@@ -1,0 +1,9 @@
+region,amount,status
+north,10.50,paid
+south,7.25,paid
+north,2.50,pending
+east,4.00,paid
+south,1.75,paid
+north,9.00,paid
+east,6.50,refunded
+west,3.20,paid

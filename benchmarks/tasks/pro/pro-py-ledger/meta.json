@@ -1,0 +1,11 @@
+{
+  "id": "pro-py-ledger",
+  "suite": "pro",
+  "title": "Fix ledger transfer bugs",
+  "difficulty": "medium",
+  "timeoutMs": 180000,
+  "expectedFiles": [
+    "ledger.py",
+    "accounts.py"
+  ]
+}

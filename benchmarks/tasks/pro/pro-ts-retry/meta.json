@@ -1,0 +1,11 @@
+{
+  "id": "pro-ts-retry",
+  "suite": "pro",
+  "title": "Fix the retry helper",
+  "difficulty": "hard",
+  "timeoutMs": 180000,
+  "expectedFiles": [
+    "src/retry.ts",
+    "src/client.ts"
+  ]
+}

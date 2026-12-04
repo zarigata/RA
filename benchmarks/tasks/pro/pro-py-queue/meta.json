@@ -1,0 +1,11 @@
+{
+  "id": "pro-py-queue",
+  "suite": "pro",
+  "title": "Fix the priority queue",
+  "difficulty": "easy",
+  "timeoutMs": 180000,
+  "expectedFiles": [
+    "queue.py",
+    "worker.py"
+  ]
+}

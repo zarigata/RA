@@ -1,0 +1,10 @@
+{
+  "id": "tb-checksum-manifest",
+  "suite": "tb",
+  "title": "Write a sha256 manifest",
+  "difficulty": "medium",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "data/SHA256SUMS"
+  ]
+}

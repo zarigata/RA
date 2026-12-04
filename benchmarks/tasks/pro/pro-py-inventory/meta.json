@@ -1,0 +1,11 @@
+{
+  "id": "pro-py-inventory",
+  "suite": "pro",
+  "title": "Add CSV export to the inventory app",
+  "difficulty": "medium",
+  "timeoutMs": 180000,
+  "expectedFiles": [
+    "export.py",
+    "cli.py"
+  ]
+}

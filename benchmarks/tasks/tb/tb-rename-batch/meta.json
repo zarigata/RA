@@ -1,0 +1,13 @@
+{
+  "id": "tb-rename-batch",
+  "suite": "tb",
+  "title": "Batch-rename photos and write a manifest",
+  "difficulty": "easy",
+  "timeoutMs": 60000,
+  "expectedFiles": [
+    "photo-001.jpg",
+    "photo-002.jpg",
+    "photo-003.jpg",
+    "manifest.txt"
+  ]
+}

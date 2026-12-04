@@ -1,0 +1,11 @@
+{
+  "id": "pro-ts-cart",
+  "suite": "pro",
+  "title": "Fix cart pricing bugs",
+  "difficulty": "medium",
+  "timeoutMs": 180000,
+  "expectedFiles": [
+    "src/cart.ts",
+    "src/pricing.ts"
+  ]
+}

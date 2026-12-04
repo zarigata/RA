@@ -5,13 +5,25 @@
 
 ## Up Next (queue)
 
-P5 queue, worked top-down (see P5 below). P4 is the completed record underneath:
-every P4 item landed except the live-eval halves, which P5.1 executes when the
-feverdream Secure Vault token lands.
+P6 queue, worked top-down (see P6 below). P5's gated items carry
+forward explicitly — they are P6's entry gates, not dropped work.
+P4/P5 records sit underneath.
 
-- [ ] P5.1 Live wave execution — **GATED: feverdream token in Secure Vault** (connector + provider wiring, model→profile mapping, 88-cell bench → first tuned profiles, live Legion pilot re-run, Ponytail A/B verdict, live hook-reaction proof, workflow live re-runs)
-- [ ] P5.2 Tuned-profile iteration loop — machinery landed 2026-12-04 (gate + proposals + apply/revert + deltas + profile-iterate workflow + meta-watch candidates; ra 1216/0); first live iteration gated on P5.1 numbers
-- [ ] P5.3 Fleet deployment (live fleet pilot on director's pick — gated on P5.1 live numbers + director pick; pack-inventory workflow generalised ✓; RA.md adoption bundles ready 2026-12-04, landing awaits fleet crews; meta-watch workflow landed recorded-proven, cron invocation gated on live seam)
+**Carried-forward P5 gates (exact state, 2026-12-04 evening):**
+
+- [ ] P5.1 Live wave execution — **GATED: working feverdream token**. Vault connection `custom.feverdream` is live but the stored value is rejected by the gateway (401 with credential attached, captain-verified); reconnect entry issued in the main chat. On reconnect the captain re-probes `/v1/models` and sends the served model list; only then does the fire sequence below run. Wiring requirement landed (`be79ed4`): every provider HTTP call sends the browser-like `RA_USER_AGENT` — the gateway is behind Cloudflare and 403/1010s bare library UAs.
+- [ ] P5.2 First live iteration — machinery landed 2026-12-04 (gate + proposals + apply/revert + deltas + profile-iterate workflow + meta-watch candidates); gated on P5.1 numbers.
+- [ ] P5.3 RA.md landings — bundles ready for all four fleet projects; each landing awaits its fleet crew's LANDING.md run under its own claim. Meta-watch live seam **proven vs fixture server** 2026-12-04 (`be79ed4`); daily-cron invocation gated on live source URLs being configured + first live fetch.
+- [ ] P5.3 Live fleet pilot — gated on P5.1 numbers + director's pick; design ready for one-read approval in `docs/adoption/PILOT.md` (recommended: mmorpg).
+
+**P6 — Live-proven, fleet-deployed, self-improving (scoped 2026-12-04):**
+
+- [ ] P6.1 Live iteration cadence — weekly delta-triggered bench refresh, gate-enforced (entry: P5.1 + P5.2 first iteration)
+- [ ] P6.2 Fleet deployment — RA.md landings + live pilot + rollout order (entry: director pick in `docs/adoption/PILOT.md`)
+- [ ] P6.3 Provider expansion — second gateway / Ollama LAN onboarding + cross-gateway failover (entry: one live gateway proven)
+- [ ] P6.4 TUI/Board round 4 — scoped candidates only, no build without a P5-residual or director call
+- [ ] P6.5 Self-improvement loop — scheduled meta-watch + profile-iterate; human gate = apply-proposal only (entry: P6.1 cadence running)
+
 - [x] P5.4 CLI/TUI round 3 — COMPLETE 2026-12-04: NDJSON run events, doctor categories + `--summary`/`--category`/`--no-color`, `ra config edit`, TUI hook panel, command grouping (Run/Inspect/Configure/Extend/Bench)
 - [x] P5.5 Board round 2 — POLISH, not gates (director approved Board craft 2026-12-04): bench score trends, workflow run comparison, narrow-viewport Band truncation fix, seeded-shot harness panel freshness — landed 2026-12-04 (ra 1179/0 at batch 1; screenshots in docs/WEB_UI.md)
 - [x] P5.6 Hardening — COMPLETE 2026-12-04: typed provider errors (+ rate-limit pacing hints), fallback prompt-hint refresh, MoA provider-usage accounting with per-lane attribution, forEach artifact budgeting
@@ -195,12 +207,24 @@ Many agents, one project, token-efficient. One lead per project; the Board (P4.6
 > on every visual report; every item below is falsifiable — a checkbox ticks
 > only with its named evidence in the repo.
 
-### P5.1 — Live wave execution — **GATED: feverdream token in Secure Vault**
-Gate: the director's bearer token for `https://ia.feverdream.cloud/v1` entered
-via Secure Vault (never chat, never files). Until it lands, the live items
-below stay open and recorded-lane numbers are never re-labelled live. The
-prep items (router, Band strip, probe scaffolding) are built and pinned
-against a fake gateway (2026-12-04) so token landing is probe-and-fire.
+### P5.1 — Live wave execution — **GATED: working feverdream token**
+Gate: a bearer token for `https://ia.feverdream.cloud/v1` that the gateway
+accepts, entered via Secure Vault (never chat, never files). State
+2026-12-04 evening (captain-verified): the vault connection
+`custom.feverdream` is live, but the stored value is rejected (401
+"Invalid gateway token" with credential attached); a reconnect entry was
+issued in the main chat. On reconnect the captain re-probes `/v1/models`
+(via `~/workspace/custom-connectors/custom.feverdream/bin/feverdream.py`)
+and sends the served model list — the fire sequence runs only after that
+probe succeeds. No live wave fires on an unverified token. Until then the
+live items below stay open and recorded-lane numbers are never
+re-labelled live. The prep items (router, Band strip, probe scaffolding)
+are built and pinned against a fake gateway (2026-12-04) so a working
+token is probe-and-fire. Wiring requirement landed (`be79ed4`): the
+gateway sits behind Cloudflare and 403/1010s bare library user-agents —
+every provider HTTP call sends the browser-like `RA_USER_AGENT`
+(`docs/PROVIDERS.md`); a 403/1010 on token day means that header
+regressed, not that the token is wrong.
 
 **Fire sequence (token lands → live numbers):** 1) director enters the
 token via Secure Vault, `FEVERDREAM_TOKEN` exported for RA · 2)
@@ -236,7 +260,7 @@ through the P4.10 gate · 6) Legion live re-run vs the recorded pair ·
 - [x] RA.md adoption bundles ready (2026-12-04): `docs/adoption/<project>/` for mmorpg, zaryville, fuse-racers, erathia — RA.md rendered from the shipped pack (battery + scoped commands + claim rules, spot-checked read-only against each fleet tree), byte-identical `pack.json`, LANDING.md checklist addressed to each fleet crew (claim → copy → `ra pack validate` → `ra pack proof` → commit by explicit path); all four validate with zero errors, pinned by `ra/tests/adoption-meta-watch.test.ts`; adoption state tracked per pack in `docs/PACKS.md`
 - [ ] RA.md adoption landed in fleet repos: each fleet crew runs its LANDING.md checklist under its own claim and reports proof numbers — RA never writes into a fleet tree directly; PACKS.md state flips per pack as landings report back
 - [x] Daily meta-watch as a saved workflow (2026-12-04): `workflows/meta-watch.ts` — zero-token snapshot-normalize tool → scout delta vs previous snapshot → branch drafts a dated META_LOG entry + matrix-refresh candidates (above threshold) or records no-change (below) → per-path gates; recorded-proven both routes (881 tok above / 636 tok below, run records persisted); live seam: scout webfetch passes the snapshot as input
-- [ ] Daily cron invokes meta-watch: `ra-daily-evolution` runs the workflow with a live-fetched snapshot; a failed step surfaces as a failed run record, not a silent skip (gated on the live webfetch seam being exercised once with a real endpoint)
+- [ ] Daily cron invokes meta-watch: `ra-daily-evolution` runs the workflow with live `sources` URLs; a failed fetch surfaces as a failed run record, not a silent skip. The fetch seam is proven vs a fixture HTTP server (P6, `be79ed4`: JSON above 1,039 tok / below 627 tok, HTML table normalised, 404 + timeout fail by name at 0 tok); cron invocation is gated on the live source URLs (OpenRouter/BenchLeader/Ollama) being configured and one live fetch succeeding
 
 ### P5.4 — CLI/TUI round 3
 - [x] NDJSON run events: `ra run --format ndjson` streams one JSON object per line (`run.start`, `step.tool`, `step.edit`, `step.done`, `run.end` with tokens/cost/exit); schema in `ra/src/run-events.ts` + `docs/CLI_AUDIT.md`; spawn-tested (parseable lines, non-TTY clean, exit codes per contract); human format unchanged by default (2026-12-04)
@@ -259,3 +283,65 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
 - [x] MoA token accounting from provider usage: MoA step tokens come from provider-reported usage when available (chars/4 only as labelled fallback), run records mark the source (2026-12-04: `TaskResult.tokensEstimated` provenance threaded from per-chat usage; MoA cards carry tokensIn/Out + estimated flag + feverdream lane; result totals split measured/estimated and per-lane; Board MoA view shows Tokens (`~… est` when estimated) + Lane columns — proof `docs/assets/ra-board-p56-2026-12-04.png`, seeded board, logic-step proof; fixed en route: MoA board cards never completed (addCard/completeCard id mismatch). Residual: cost figures remain price-table derivations from the token counts, labelled as estimates where the tokens are)
 - [x] forEach artifact budgeting: `forEach` over step artifacts budgets from the actual artifact count at wave time (P4.9 residual: budgets at maxItems), denial still exits 5 with the record saved (2026-12-04: wave-time resolution — array sources directly, glob-pattern string inputs via the zero-token glob pre-pass, `<step>.artifacts` from the artifact list; unresolvable sources reserve the maxItems cap, run no instances, and warn `forEach-count-unknown:<step>` in the run record; overflow caps on items, not chunks; static validation now checks the minimum viable sum so exact-count workflows are authorable; `ra/tests/workflows-foreach.test.ts`)
 
+
+---
+
+## P6 — Live-proven, fleet-deployed, self-improving (scoped 2026-12-04)
+
+> P5 built every offline half of the live programme: the router
+> paces by lane windows, the probe maps served models, the gate
+> refuses regressions, adoption bundles wait for fleet crews, and
+> the meta-watch fetch seam is fixture-proven. P6 runs the live
+> programme on a cadence and puts RA to work on the fleet. Every
+> item names its entry gate, its proof standard (numbers, not
+> vibes), its owner, and what it must never do. Standing rules
+> carry over: tests green before every commit; small commits by
+> explicit path; no paid-API spend without the director's word
+> (feverdream lanes per `docs/PROVIDERS.md`); screenshots on every
+> visual report; recorded/fixture numbers are never re-labelled
+> live; RA never writes into a fleet tree directly.
+
+### P6.1 — Live iteration cadence
+- Entry gate: P5.1 live numbers landed + P5.2 first live iteration recorded (before/after in `benchmarks/RESULTS.md`).
+- Owner: RA crew (daily cron proposes, crew executes).
+- [ ] Weekly bench refresh on **changed profiles only**: meta-watch above-threshold movers + profiles whose models moved (P5.2 cadence) get their cells re-run (`ra bench run --live`, paced); unchanged profiles are not re-benched. A refresh with zero movers is a recorded no-op, not a silent skip.
+- [ ] Every refresh is gate-enforced: `ra harness gate <id>` must pass before any edit lands; a gate FAIL publishes the flipped tasks and blocks the edit (the proposal returns for rework, the profile does not move).
+- [ ] RESULTS.md before/after per iteration: pass@1/pass@3, median tokens/time, cost, lane spend — the trend sparklines (P5.5) gain live points; recorded points stay grey and labelled.
+- [ ] Cost ceiling per refresh, set in lane windows before spawn: the wave estimate (`ra bench plan`) must fit the remaining windows or the refresh schedules after reset (`paceWave`); a refresh never starts a wave it cannot finish inside the windows.
+- Proof standard: two consecutive weekly refreshes recorded with gate verdicts + before/after tables; at least one profile's pass@1 or median tokens measurably improved by an applied proposal, or an honest "no improvement found" with the failure-class evidence.
+- Must never: tune on recorded lanes; apply a proposal without a post-edit live gate PASS; spend leverage lane on volume refresh cells.
+
+### P6.2 — Fleet deployment
+- Entry gate: director's pick recorded (project + task class + spend ceiling) from `docs/adoption/PILOT.md`; P5.1 numbers landed; the picked project's RA.md landed by its fleet crew.
+- Owner: director (pick) → fleet crews (landings) → RA crew (pilot measurement).
+- [ ] RA.md landings: each fleet crew runs its `docs/adoption/<project>/LANDING.md` under its own claim; `docs/PACKS.md` adoption state flips per pack with proof numbers reported back. RA writes nothing into fleet trees.
+- [ ] Live pilot on the picked project (recommended mmorpg — recorded −54%, richest pack): same task, crew baseline vs RA Legion, success = tokens ≤ baseline **and** test parity **and** no out-of-scope writes; wall-clock reported either way; abort criteria in PILOT.md are binding.
+- [ ] Rollout order mmorpg → zaryville → fuse-racers → erathia, each repeating the protocol at smaller scale; erathia (+13% recorded boundary) rolls out only if live numbers move its boundary — no project inherits another's verdict.
+- Proof standard: pilot numbers published in RESULTS.md (tokens/wall/cost/test parity, per-lane, live-labelled) + the picked project's battery verdict identical to baseline's.
+- Must never: write into a fleet tree without that crew's claim; widen pilot scope mid-run; publish a rollout claim from recorded deltas alone.
+
+### P6.3 — Provider expansion
+- Entry gate: one live gateway proven end-to-end (P5.1 probe + bench cells on feverdream).
+- Owner: RA crew; any new paid gateway needs the director's word first.
+- [ ] Second-gateway onboarding path, generalised from the feverdream seam: provider block (`{env:VAR}` only) → `ra provider probe` → model→profile map review → lane assignment → caps folded from gateway headers. Browser-like `RA_USER_AGENT` on every call (Cloudflare lesson, `be79ed4`); a gateway that 403/1010s gets the UA check before the token is blamed.
+- [ ] Ollama LAN onboarding: `OLLAMA_LAN_URL` set → local lane discovery (`discoverLocalOpenAI` + native `/api/tags`) → local models mapped to profiles → local lane becomes the volume overflow target the router already prefers near caps.
+- [ ] Cross-gateway failover with per-gateway lane accounting: ledger keys usage by (gateway, lane); fallback re-resolves the fallback model's own profile (P4.4) **and** its gateway's window state; a capped gateway queues or fails over by the same decision matrix — never mid-flight failure.
+- Proof standard: a second endpoint (gateway or LAN Ollama) probed, mapped, and bench-celled live; a scripted cap-exhaustion on gateway A fails over to B with ledger entries proving per-gateway accounting.
+- Must never: store a token outside Secure Vault / `{env:VAR}`; treat a 401 as a UA problem or a 403/1010 as a token problem (typed errors keep them distinct); spend on a paid gateway the director has not approved.
+
+### P6.4 — TUI/Board round 4 (candidates, scoped not built)
+- Entry gate: a P5 residual with live evidence, or a director call. Nothing here builds on speculation.
+- Owner: RA crew, Board craft rules unchanged (extend, never rework).
+- [ ] MoA cost price-table freshness: cost figures are price-table derivations (P5.6 residual) — refresh cadence + staleness label when the table ages past a threshold; proof = Board shows table date + stale state pinned by test.
+- [ ] Trend live-data density: sparklines with ≥5 live points get min/max annotations; proof = seeded 5-point live trend renders annotations, recorded points stay grey.
+- [ ] Narrow tree view: 128-node tree at 420px (Band fixed in P5.5; tree unproven narrow) — proof = 420×800 capture with 0 clipped node labels, rig-asserted like the Band fix.
+- Must never: rework the approved Board design; add a framework or runtime dependency.
+
+### P6.5 — Self-improvement loop
+- Entry gate: P6.1 cadence running (two recorded refreshes) + daily cron invoking meta-watch with live sources.
+- Owner: RA itself (cron → workflows); the human gate is singular and explicit.
+- [ ] Scheduled loop: daily cron runs `meta-watch` (live sources) → above-threshold movers emit matrix-refresh + profile-iterate candidates (P5.2 cadence) → `profile-iterate` drafts proposals → gate-dry + smoke → proposals queue for review. Every step leaves a run record; a failed step is a failed record, never a silent skip.
+- [ ] **Human gate = apply-proposal only.** The loop may fetch, measure, draft, and gate-check unattended; it may never apply a profile edit, land a META_LOG entry, or spend beyond the pre-set lane ceilings without the operator act. `apply-proposal` remains the single human decision point, and it still requires the post-edit live gate PASS.
+- [ ] Loop health surface: Board shows last loop run, candidates queued, gate verdicts pending — data addition on the approved Board.
+- Proof standard: one full unattended cycle (fetch → candidates → proposal → gate-dry) with run records for every step, ending in a queued proposal awaiting apply; zero unattended applies (pinned by test: the loop's apply path is unreachable without the operator command).
+- Must never: auto-apply; auto-land META_LOG entries; widen its own spend ceilings; treat fixture/recorded evidence as live.

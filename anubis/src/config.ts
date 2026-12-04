@@ -44,6 +44,12 @@ export interface RaConfig extends RouterConfig {
   /** Session cost ceiling in USD; on breach RA downshifts cloud work to the local lane. */
   budget?: { session_usd?: number };
   /**
+   * Harness iteration loop (P5.2): `gate_tolerance` is the pass@1 drop
+   * (0..1) `ra harness gate` allows before failing. Default 0 — any
+   * drop refuses. The CLI --tolerance flag overrides this.
+   */
+  harness?: { gate_tolerance?: number };
+  /**
    * Feverdream lane windows (P5.1-prep): per-lane usage caps the
    * usage-aware router paces by. Caps of 0 = uncapped. Defaults are
    * provisional until gateway rate-limit headers confirm them

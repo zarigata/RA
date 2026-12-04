@@ -29,6 +29,7 @@ import { loadEnv } from "../../../anubis/src/env.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
 import { RA_ROOT } from "../paths.ts";
 import { genericProfile, type HarnessProfile } from "../harness/matrix.ts";
+import { classifyFailure, type FailureClass } from "../harness/failures.ts";
 import { resolveForcedHarness } from "../harness/wiring.ts";
 import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
 import { applyTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
@@ -219,6 +220,10 @@ export interface BenchRow {
   wallMs: number;
   costUsd: number;
   verifyError?: string;
+  /** P5.2: failure class for failed rows (harness/failures.ts). Absent on passes. */
+  failureClass?: FailureClass;
+  /** Failed verifier check names (failed rows only) — classification evidence. */
+  failedChecks?: string[];
 }
 
 export interface ProfileScore {
@@ -438,6 +443,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
           const laneResult = await lane({ task, worktree, scaffold, profile, model: opts.model });
           const verify = await runVerify(task, worktree);
           spent += laneResult.costUsd;
+          const failedChecks = verify.checks.filter((c) => !c.pass).map((c) => c.name);
           const row: BenchRow = {
             ts: new Date().toISOString(),
             runId,
@@ -455,6 +461,17 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             wallMs: laneResult.wallMs,
             costUsd: laneResult.costUsd,
             ...(verify.error ? { verifyError: verify.error } : {}),
+            ...(verify.pass
+              ? {}
+              : {
+                  failureClass: classifyFailure({
+                    verifyError: verify.error,
+                    failedChecks,
+                    wallMs: laneResult.wallMs,
+                    timeoutMs: task.meta.timeoutMs,
+                  }),
+                  failedChecks,
+                }),
           };
           rows.push(row);
           await opts.emitTree?.({

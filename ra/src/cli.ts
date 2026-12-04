@@ -173,7 +173,7 @@ Inspect:
   ra export [--cwd DIR] [--out FILE]  Export sanitized session transcript
   ra checkpoints [--cwd DIR] List pending edit checkpoints
   ra diff <file> [--cwd DIR] Show checkpoint → current diff
-  ra harness list|show <model>|resolve <model>|smoke [--json]  Per-model harness profiles (P4 matrix)
+  ra harness list|show <model>|resolve <model>|smoke|gate|iterate|deltas [--json]  Per-model harness profiles (P4 matrix + P5.2 loop)
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
@@ -795,7 +795,84 @@ if (args[0] === "harness") {
     console.log(asJson ? JSON.stringify(report, null, 2) : formatSmokeReport(report));
     process.exit(report.ok ? 0 : 1);
   }
-  console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|smoke [--json]`);
+  // P5.2 iteration loop: gate | iterate | apply-proposal | revert-proposal | deltas.
+  if (sub === "gate" || sub === "iterate" || sub === "apply-proposal" || sub === "revert-proposal" || sub === "deltas") {
+    const it = await import("./harness/iterate.ts");
+    const root = arg("--cwd") ? resolve(arg("--cwd")!) : RA_ROOT;
+    const runsDir = it.defaultRunsDir(root);
+    try {
+      if (sub === "deltas") {
+        const { summaries } = it.loadBenchSummaries(runsDir);
+        const rows = it.deltaReport(summaries);
+        console.log(asJson ? JSON.stringify({ deltas: rows }, null, 2) : it.formatDeltaReport(rows));
+        process.exit(EXIT.OK);
+      }
+      if (!target) {
+        console.error(`ra harness ${sub}: usage: ra harness ${sub} <${sub === "apply-proposal" || sub === "revert-proposal" ? "proposal-id" : "profile"}> [--json]`);
+        process.exit(EXIT.USAGE);
+      }
+      if (sub === "gate") {
+        const suiteFlag = arg("--suite");
+        if (suiteFlag && suiteFlag !== "tb" && suiteFlag !== "pro") { console.error("ra harness gate: --suite must be tb or pro"); process.exit(EXIT.USAGE); }
+        let tolerance = 0;
+        const tolFlag = arg("--tolerance");
+        if (tolFlag != null) {
+          tolerance = Number(tolFlag);
+          if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 1) { console.error("ra harness gate: --tolerance needs a number in 0..1"); process.exit(EXIT.USAGE); }
+        } else {
+          try { tolerance = loadRaConfig().harness?.gate_tolerance ?? 0; } catch { tolerance = 0; }
+        }
+        const { summaries } = it.loadBenchSummaries(runsDir);
+        const verdict = it.evaluateGate(target, summaries, { suite: suiteFlag as "tb" | "pro" | undefined, tolerance });
+        if (!args.includes("--dry-run")) {
+          const statePath = it.defaultGateStatePath(root);
+          it.saveGateState(it.recordGateVerdict(it.loadGateState(statePath), verdict, new Date().toISOString().slice(0, 10)), statePath);
+        }
+        console.log(asJson ? JSON.stringify(verdict, null, 2) : it.formatGateVerdict(verdict));
+        process.exit(verdict.exitCode);
+      }
+      if (sub === "iterate") {
+        const { summaries } = it.loadBenchSummaries(runsDir);
+        const fromFlag = arg("--from");
+        let summary = fromFlag ? summaries.find((s) => s.runId === fromFlag) : undefined;
+        if (fromFlag && !summary) { console.error(`ra harness iterate: summary '${fromFlag}' not found in ${runsDir}`); process.exit(EXIT.USAGE); }
+        if (!summary) {
+          const live = summaries.filter((s) => s.live && s.scores.some((x) => x.profileId === target));
+          summary = live[live.length - 1] ?? summaries.filter((s) => s.scores.some((x) => x.profileId === target)).at(-1);
+        }
+        if (!summary) { console.error(`ra harness iterate: no bench summary contains profile '${target}' — run \`ra bench run --profile ${target} --live\` first`); process.exit(EXIT.USAGE); }
+        const profile = listHarnessProfiles().find((p) => p.id === target);
+        if (!profile) { console.error(`ra harness iterate: unknown profile '${target}' (see \`ra harness list\`)`); process.exit(EXIT.USAGE); }
+        const rows = it.loadSummaryRows(runsDir, summary.runId);
+        const proposal = it.buildProposal(profile, summary, rows, { proposalsDir: it.defaultProposalsDir(root) });
+        console.log(asJson ? JSON.stringify(proposal, null, 2) : it.formatProposal(proposal));
+        process.exit(EXIT.OK);
+      }
+      if (sub === "apply-proposal") {
+        const proposal = it.applyProposal(target, {
+          proposalsDir: it.defaultProposalsDir(root),
+          matrixPath: it.defaultMatrixPath(root),
+          changelogPath: join(root, "docs", "HARNESS_MATRIX.md"),
+          allowSynthetic: args.includes("--allow-synthetic"),
+        });
+        console.log(asJson ? JSON.stringify(proposal, null, 2) : `applied ${proposal.id} (${proposal.profileId}): ${proposal.edits.map((e) => `${e.field} ${JSON.stringify(e.from)}→${JSON.stringify(e.to)}`).join(", ") || "no field edits"}\nvalidate: ${proposal.benchCommand}\nthen:     ${proposal.gateCommand}`);
+        process.exit(EXIT.OK);
+      }
+      if (sub === "revert-proposal") {
+        const proposal = it.revertProposal(target, {
+          proposalsDir: it.defaultProposalsDir(root),
+          matrixPath: it.defaultMatrixPath(root),
+          changelogPath: join(root, "docs", "HARNESS_MATRIX.md"),
+        });
+        console.log(asJson ? JSON.stringify(proposal, null, 2) : `reverted ${proposal.id} (${proposal.profileId}): prior profile restored byte-identical`);
+        process.exit(EXIT.OK);
+      }
+    } catch (e) {
+      if (e instanceof it.IterateError) { console.error(`ra harness ${sub}: ${e.message}`); process.exit(e.exitCode); }
+      throw e;
+    }
+  }
+  console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas [--json]`);
   process.exit(EXIT.USAGE);
 }
 

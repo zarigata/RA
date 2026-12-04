@@ -900,6 +900,111 @@ export function formatProfile(p: HarnessProfile): string {
   ].join("\n");
 }
 
+// ------------------------------------------------- iteration-loop support
+//
+// P5.2: applying a profile proposal rewrites one `profile(...)` call
+// in this file. These helpers keep that surgery honest: the patch is
+// recomputed as the diff against merged tier+family defaults (the
+// same merge profile() performs), rendering is deterministic, and
+// the call locator is string-aware (notes contain parentheses).
+
+/** The defaults profile() merges under a patch for (family, tier). */
+export function mergedProfileDefaults(family: string, tier: HarnessTier): ProfilePatch {
+  return { ...TIER_DEFAULTS[tier], ...FAMILY_DEFAULTS[family] };
+}
+
+const PATCH_KEYS = [
+  "contextWindow",
+  "contextBudget",
+  "pressure",
+  "promptStyle",
+  "toolCall",
+  "editFormat",
+  "temperature",
+  "reasoning",
+  "retry",
+  "roles",
+  "costTier",
+  "latencyTier",
+  "evalStatus",
+  "notes",
+] as const;
+
+/** Fields of `p` that differ from its merged defaults — its patch. */
+export function profilePatchDiff(p: HarnessProfile): ProfilePatch {
+  const defaults = mergedProfileDefaults(p.family, p.tier) as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  for (const key of PATCH_KEYS) {
+    const value = (p as unknown as Record<string, unknown>)[key];
+    if (JSON.stringify(value) !== JSON.stringify(defaults[key])) patch[key] = value;
+  }
+  return patch as ProfilePatch;
+}
+
+function renderLiteral(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return `[${value.map(renderLiteral).join(", ")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    return `{ ${entries.map(([k, v]) => `${k}: ${renderLiteral(v)}`).join(", ")} }`;
+  }
+  throw new Error(`renderLiteral: unsupported value ${String(value)}`);
+}
+
+/**
+ * Render one profile as a `profile(...)` call in this file's style.
+ * Deterministic: same profile → same text (apply/revert rely on it
+ * only for the NEW text; revert restores stored original bytes).
+ */
+export function renderProfileCall(p: HarnessProfile): string {
+  const head = `profile(${JSON.stringify(p.id)}, ${JSON.stringify(p.model)}, ${JSON.stringify(p.family)}, ${JSON.stringify(p.tier)}, ${renderLiteral(p.aliases)}`;
+  const patch = profilePatchDiff(p) as Record<string, unknown>;
+  const keys = PATCH_KEYS.filter((k) => k in patch);
+  if (!keys.length) return `${head})`;
+  const lines = keys.map((k) => `    ${k}: ${renderLiteral(patch[k])},`);
+  return `${head}, {\n${lines.join("\n")}\n  })`;
+}
+
+export interface ProfileCallSpan {
+  /** Index of the `profile(` call start. */
+  start: number;
+  /** Index one past the call's closing paren. */
+  end: number;
+  /** The exact call text (no leading indent, no trailing comma). */
+  text: string;
+}
+
+/**
+ * Locate the `profile("<id>", ...)` call in matrix source text.
+ * String-aware balanced-paren scan: parentheses inside string
+ * literals (notes) do not move the depth counter.
+ */
+export function locateProfileCall(source: string, profileId: string): ProfileCallSpan | null {
+  const needle = `profile(${JSON.stringify(profileId)},`;
+  const start = source.indexOf(needle);
+  if (start < 0) return null;
+  let depth = 0;
+  let i = start + "profile".length;
+  for (; i < source.length; i++) {
+    const ch = source[i]!;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i++;
+      for (; i < source.length; i++) {
+        if (source[i] === "\\") i++;
+        else if (source[i] === ch) break;
+      }
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return { start, end: i + 1, text: source.slice(start, i + 1) };
+    }
+  }
+  return null;
+}
+
 export function formatProfileList(profiles: HarnessProfile[]): string {
   const lines = [`RA harness matrix — ${profiles.length} profiles (P4.3 slices 1–2: top-75; expanding to 100)`];
   for (const p of profiles) {

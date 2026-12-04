@@ -1,11 +1,20 @@
 # RA — Roadmap
 
-> Persistent backlog. Priorities: **P0** broken build/tests > **P1** opencode parity gap > **P2** RA-PLUS differentiators > **P3** polish/perf/DX.
+> Persistent backlog. Priorities: **P0** broken build/tests > **P1** opencode parity gap > **P2** RA-PLUS differentiators > **P3** polish/perf/DX > **P4** Meta Harness Programme.
 > Read-then-update. Never invent work outside this file — add it here first.
 
 ## Up Next (queue)
 
-(empty — all P0/P1/P2/P3 items complete)
+P4 queue, worked top-down (see P4 below). Wave 0 = P4.1–P4.2, P4.5 top-3, P4.6 slice 1.
+
+- [ ] P4.3 Harness matrix 25 → 100 + live evals (local/Ollama + free tiers first; paid keys parked for director's word)
+- [ ] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced)
+- [ ] P4.5 CLI remainder: config UX, startup-speed budget, non-TTY matrix, exit-code contract doc
+- [ ] P4.6 Web UI slice 2: MoA proposal/critic/synthesis view, swarm status, checkpoint/diff viewer, provider health + cost/latency, harness browser
+- [ ] P4.7 Project runtime packs (GDScript/Luau/Go/TS) + tree-claim coordination; pilot on ONE fleet project, then roll out
+- [ ] P4.8 Blocking hooks: deterministic lifecycle hooks with block semantics + wider event surface (Claude Code parity)
+- [ ] P4.9 Saved workflow scripts: plan-in-code multi-agent runs on top of swarm/MoA
+- [ ] P4.10 Benchmark programme: Terminal-Bench-style + Pro-style multi-file task sets, constant-scaffold harness comparisons
 
 ---
 
@@ -75,4 +84,68 @@
 - [x] Diff viewer in TUI (added `diff.ts` + `ra diff <file>` showing checkpoint → current)
 - [x] @-mention file picker (added in Cycle 19)
 - [x] LM Studio auto-discovery (added in Cycle 20)
+
+## P4 — Meta Harness Programme (director order 2026-12-04)
+
+> Frontier models have converged on raw coding ability; the **harness** is where
+> scores move (Terminal-Bench scores harness+model pairs; same model ±10 pts by
+> loop). RA becomes the best coding tool by (1) tracking the daily meta,
+> (2) shipping a tuned harness per top model, (3) a superb CLI, (4) a web
+> control plane, (5) a mini agentic runtime for the director's fleet.
+> Standing rules: tests green before every commit; small commits by explicit
+> path; never spend on paid model APIs for evals without the director's word
+> (local/Ollama + free tiers first, paid asks parked with the exact ask);
+> screenshots on every visual report; silence never stalls — PROVISIONAL
+> defaults recorded here and in docs/.
+
+### P4.1 — Daily meta watch
+- [x] `docs/META_LOG.md` created; 2026-12-04 snapshot live-verified (seed: Opus 4.5 79.2% official + Opus 4.7 83.5% Epoch CONFIRMED; "Codex leads Terminal-Bench" CORRECTED — TB 4.1: Copilot Fusion 71.2%, Claude Code #2/#3, Codex #6)
+- [x] Daily scheduled run in the RA evolution chat: meta watch + one upgrade step + short bullet report
+- [ ] Each day: log findings, convert actionable items into this queue, implement the highest-leverage item
+
+### P4.2 — Top-100 LLM harness matrix (v1: top 25)
+- [x] Design doc `docs/HARNESS_MATRIX.md` (tiers: frontier cloud / mid cloud / code-specialized / local large / local small; family defaults + per-model overrides)
+- [x] Registry `ra/src/harness/matrix.ts`: context budget + pressure thresholds, prompt style, tool-call format + repair, edit format, temperature/reasoning, retry + self-review strictness, role fit, cost/latency tier
+- [x] Top-25 profiles implemented; `ra harness list|show|resolve|smoke [--json]` CLI
+- [x] Eval gate v1: offline harness smoke (tool-call repair corpus + edit-format corpus + schema/budget checks per profile), results in `benchmarks/RESULTS.md`; live-model evals are P4.3
+- [ ] Expand 25 → 100 ranked by real usage (OpenRouter rankings, models.dev, Ollama pulls, benchmark presence)
+
+### P4.3 — Live harness evals
+- [ ] `ra eval` per profile on benchmarks/ tasks, local/Ollama models first; record pass/latency/cost in `benchmarks/RESULTS.md`
+- [ ] Paid-API eval set prepared + parked with exact ask (model, tasks, est. cost) until director approves spend
+- [ ] A profile counts as "tuned" only with a recorded eval result; untested profiles stay labelled provisional
+
+### P4.4 — Harness auto-selection in the runtime
+- [ ] Router/runner resolve the harness profile per model automatically (context budget, repair strategy, edit format, retry/self-review)
+- [ ] MoA role fit: planner/builder/critic/scout assignment reads profile role scores
+- [ ] Provider Mosaic fallback chains carry the profile of the fallback model, not the primary's
+
+### P4.5 — Superb CLI (audit: `docs/CLI_AUDIT.md`)
+- [x] Per-command help: `ra help <cmd>` + `ra <cmd> --help`; unknown command suggests nearest match (did-you-mean)
+- [x] Shell completions: `ra completions bash|zsh|fish` generated from the command taxonomy
+- [x] `--json` coverage: `ra status`, `ra doctor`, `ra sessions` join the structured-output set (stable schemas, tests pinned)
+- [ ] Config UX pass (ra.json discoverability, `ra config` inspect/edit), startup-speed budget + regression test, non-TTY behaviour matrix, exit-code contract doc
+
+### P4.6 — Web interface (architecture: `docs/WEB_UI.md`)
+- [x] Slice 1: daemon-served page — live session list, live agent/subagent tree (event API + polling), harness profile per session model, health; HTML-escaped (fixes unescaped dashboard interpolation)
+- [ ] Slice 2: MoA proposal/critic/synthesis view, swarm worktree status, checkpoint/diff viewer, provider health + cost/latency dashboards, harness matrix browser with eval scores
+- [ ] TUI/remote client posts live tree events to the daemon (slice 1 ships the API + seeded tree)
+
+### P4.7 — Mini agentic runtime for the fleet
+- [ ] Project packs: GDScript (Godot), Luau (Roblox), Go, TypeScript — skills, test/battery conventions, RA.md/AGENTS.md templates
+- [ ] Tree-claim coordination compatible with Muse crews (claim record, commit-time recheck, disjoint scopes), battery-gate discipline (scoped while iterating, full battery before close-out)
+- [ ] Pilot on ONE project (PROVISIONAL pick: a bounded Fuse Racers task in a worktree), prove end-to-end, then roll out to Zaryville/MMORPG/Erathia/SaaS
+
+### P4.8 — Blocking hooks parity
+- [ ] Audit RA hook events vs Claude Code's lifecycle surface; add missing events
+- [ ] Deterministic block semantics (hook exit/decision blocks tool/session actions), hook timeouts + audit log
+
+### P4.9 — Saved workflow scripts
+- [ ] Workflow = script holding the plan (fan-out, verify, synthesize) over swarm/MoA primitives; saved, named, re-runnable
+- [ ] One result back to the parent context (isolation), per-step budget + checkpoint
+
+### P4.10 — Benchmark programme
+- [ ] Terminal-Bench-style terminal task set + SWE-bench-Pro-style multi-file set under `benchmarks/`
+- [ ] Constant-scaffold comparisons: same tasks, profile on/off, to prove each harness tuning pays
+- [ ] Results recorded in `benchmarks/RESULTS.md` with scaffold + settings named (never bare numbers)
 

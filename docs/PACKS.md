@@ -140,3 +140,26 @@ the Legion lead's brief; where a tree also carries AGENTS.md, that
 stays the human/crew brief — keep the two consistent. The
 `ts-saas-template` pack is the hand-bound alternative for the
 director's SaaS: bind its root, or run init on the real tree.
+
+## Adoption state (P5.3 prep, 2026-12-04)
+
+Each fleet pack has an adoption bundle in `docs/adoption/<pack>/`:
+`RA.md` (rendered from the shipped pack via `renderRaMd` over a
+pack-derived layout, spot-checked read-only against the fleet
+tree), `pack.json` (byte-identical copy of `packs/<pack>.json`),
+and `LANDING.md` (the fleet crew's claim-first landing checklist).
+RA never writes into a fleet tree directly — the owning crew
+claims its tree, copies `RA.md` to the repo root, runs
+`ra pack validate` + `ra pack proof`, commits by explicit path,
+and reports numbers back. Bundle/pack drift is pinned by
+`ra/tests/adoption-meta-watch.test.ts` (byte-identity + validation
++ brief contents).
+
+| Pack | Bundle | State |
+|---|---|---|
+| mmorpg | `docs/adoption/mmorpg/` | bundle ready, awaiting fleet crew |
+| zaryville | `docs/adoption/zaryville/` | bundle ready, awaiting fleet crew |
+| fuse-racers | `docs/adoption/fuse-racers/` | bundle ready, awaiting fleet crew |
+| erathia | `docs/adoption/erathia/` | bundle ready, awaiting fleet crew |
+| ts-saas-template | — | template (unbound root; no bundle until bound or `ra pack init` runs on the real tree) |
+

@@ -122,3 +122,4 @@ ra/tests/tui-hooks.test.ts
 ra/tests/usage-lanes.test.ts
 ra/tests/router-lanes.test.ts
 ra/tests/provider-probe.test.ts
+ra/tests/adoption-meta-watch.test.ts

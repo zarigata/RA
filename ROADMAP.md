@@ -8,9 +8,9 @@
 P4 queue, worked top-down (see P4 below). Wave 0 = P4.1–P4.2, P4.5 top-3, P4.6 slice 1 (landed + pushed 2026-12-04).
 Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", built in that order.
 
-- [ ] P4.3 Harness matrix 25 → 100 + live evals (slice 1 landed: profiles 26–50; live evals blocked on a reachable model endpoint — see P4.3)
-- [ ] P4.6 Web UI v2 — the Board: `ra web`, loopback + token auth, SSE live push, Band/Board/Tree/MoA/swarm/diff/providers/harness views (Wave 1, first)
-- [ ] P4.11 Legion runtime: lead + ≤128 subagents, zero-token tool workers, token laws, scope claims; self-hosting pilot proof (Wave 1, second)
+- [ ] P4.3 Harness matrix 25 → 100 + live evals (slices 1–2 landed: profiles 26–75; live evals blocked on a reachable model endpoint — see P4.3)
+- [x] P4.6 Web UI v2 — the Board: `ra web`, loopback + token auth, SSE live push, Band/Board/Tree/MoA/swarm/diff/providers/harness views (Wave 1, landed 2026-12-04)
+- [x] P4.11 Legion runtime: lead + ≤128 subagents, zero-token tool workers, token laws, scope claims; self-hosting pilot proof landed slice 2 (Wave 1, 2026-12-04; live-lane pilot parked on endpoint)
 - [ ] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced)
 - [ ] P4.5 CLI remainder: config UX, startup-speed budget, non-TTY matrix, exit-code contract doc
 - [ ] P4.7 Project runtime packs (GDScript/Luau/Go/TS) + tree-claim coordination; pilot on ONE fleet project, then roll out
@@ -111,7 +111,8 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [x] Top-25 profiles implemented; `ra harness list|show|resolve|smoke [--json]` CLI
 - [x] Eval gate v1: offline harness smoke (tool-call repair corpus + edit-format corpus + schema/budget checks per profile), results in `benchmarks/RESULTS.md`; live-model evals are P4.3
 - [x] Expand 25 → 50 ranked by real usage (P4.3 slice 1, 2026-12-04; smoke 1090/1090)
-- [ ] Expand 50 → 100 ranked by real usage (slice 2 candidates in `docs/HARNESS_MATRIX.md`; Legion pilot runs 50 → 75)
+- [x] Expand 50 → 75 ranked by real usage (P4.3 slice 2, 2026-12-04, landed by the Legion pilot; smoke 1641/1641)
+- [ ] Expand 75 → 100 ranked by real usage (slice 3 at the next ranking refresh; candidates in `docs/HARNESS_MATRIX.md`)
 
 ### P4.3 — Live harness evals
 - [ ] `ra eval` per profile on benchmarks/ tasks, local/Ollama models first; record pass/latency/cost in `benchmarks/RESULTS.md` (plan + blocker recorded 2026-12-04: no model endpoint reachable from the dev VM; unblock = `OLLAMA_LAN_URL` in `anubis/.env` or run where Ollama lives)
@@ -162,11 +163,11 @@ Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA wr
 
 ### P4.11 — Legion runtime (Wave 1)
 Many agents, one project, token-efficient. One lead per project; the Board (P4.6) shows the Legion working.
-- [ ] Lead agent + scheduler: hard cap 128 subagents (configurable), effective concurrency bounded by provider rate limits + local resources with backpressure queue and priorities
-- [ ] LLM subagents: role + model + harness profile from the matrix (scout/explore/build/critic/verify/docs)
-- [ ] TOOL WORKERS: deterministic zero-token executors (grep/glob, test runners, linters, builds, git ops, file transforms); GLOBAL registry (fs, shell, git, webfetch, MCP) + LOCAL project-scoped tools from project config (schema + validation)
-- [ ] Token laws in code: tool-first routing · scoped context packets · compressed returns (summary + artifact refs) · per-subagent + project token budgets enforced by the lead · cheap lanes for volume, frontier for leverage · result cache keyed + invalidated on file change
-- [ ] Coordination: scope claims (disjoint parallel, overlapping serialise), worktree isolation for writers, live tree events on every spawn/finish, checkpoint + handoff under context pressure
-- [ ] Ponytail reuse ladder in the builder harness (map callers/tests/config before writing; end with what was skipped/not checked) + optional reuse-first layer A/B-tested on `benchmarks/` (lines/tokens/cost/time/pass rate); default-on only if the numbers earn it
-- [ ] PROOF: self-hosting pilot — lead runs a real P4.3 slice with ≥8 subagents incl. tool workers vs single-agent baseline, both numbers in `benchmarks/RESULTS.md`; fleet-project pilot after the numbers land
+- [x] Lead agent + scheduler: hard cap 128 subagents (configurable), effective concurrency bounded by provider rate limits + local resources with backpressure queue and priorities (`ra/src/legion/lead.ts`, `scheduler.ts`)
+- [x] LLM subagents: role + model + harness profile from the matrix (scout/builder/critic/verify/docs/planner; role-fit lane choice, cheap lanes for volume roles)
+- [x] TOOL WORKERS: deterministic zero-token executors (grep/glob/read, test runner, git ops, allowlisted shell); GLOBAL registry + LOCAL project-scoped tools from project config (schema + validation, `ra legion tools`). webfetch/MCP workers not yet built — add when a project needs them
+- [x] Token laws in code: tool-first routing · scoped context packets · compressed returns (summary + artifact refs) · per-subagent + project token budgets enforced by the lead (reserve-before-spawn, denial tested) · cheap lanes for volume, frontier for leverage · result cache keyed + invalidated on file change
+- [x] Coordination: scope claims (disjoint parallel, overlapping serialise), worktree isolation for writers, live tree events on every spawn/finish, checkpoint + handoff under budget pressure
+- [x] Ponytail reuse ladder in the builder harness (own text; map callers/tests/config before writing; end with what was skipped/not checked) + A/B harness on `benchmarks/` (lines/tokens/cost/time/pass rate; dry-run verified, live run parked on endpoint — default-on only inside Legion builders until live numbers land)
+- [x] PROOF: self-hosting pilot — lead ran P4.3 slice 2 (50 → 75) with 12 subagents incl. 6 tool workers vs single-agent baseline; both numbers in `benchmarks/RESULTS.md` (Legion −35% tokens; recorded LLM lanes — live-lane pilot parked on a reachable endpoint); fleet-project pilot after live numbers land
 

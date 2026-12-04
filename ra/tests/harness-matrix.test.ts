@@ -19,9 +19,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-50 (P4.3 slice 1): exactly 50 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(50);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(50);
+  test("top-75 (P4.3 slices 1–2): exactly 75 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(75);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(75);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -45,7 +45,7 @@ describe("harness resolution", () => {
   test("exact id and provider-prefixed ids resolve", () => {
     expect(resolveHarness("claude-opus-5.5").id).toBe("claude-opus-5.5");
     expect(resolveHarness("codder/claude-sonnet-5-5").id).toBe("claude-sonnet-5.5");
-    expect(resolveHarness("ollama-cloud/glm-5.2").id).toBe("glm-5.3-flash");
+    expect(resolveHarness("ollama-cloud/glm-5.2").id).toBe("glm-5.2"); // slice 2: glm-5.2 has its own profile now
   });
 
   test("longest alias wins: local 30B beats hosted 480B; v4-pro beats v4", () => {
@@ -84,7 +84,7 @@ describe("harness resolution", () => {
     expect(resolveHarness("nemotron-3-ultra-550b").id).toBe("nemotron-3-ultra");
   });
 
-  test("all 50 carry smoke-passed; inferred profiles stay provisional", () => {
+  test("all 75 carry smoke-passed; inferred profiles stay provisional", () => {
     for (const p of HARNESS_PROFILES) expect(p.evalStatus).toBe("smoke-passed");
     expect(resolveHarness("ollama/some-new-model:7b").evalStatus).toBe("provisional");
   });
@@ -145,9 +145,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 50 profiles pass the offline gate", () => {
+  test("all 75 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(50);
+    expect(report.totals.profiles).toBe(75);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -164,12 +164,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 50 profiles; --json is parseable", () => {
+  test("list prints 75 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("50 profiles");
+    expect(text.stdout).toContain("75 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(50);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(75);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 1", () => {

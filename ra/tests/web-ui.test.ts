@@ -5,6 +5,9 @@
 import { describe, expect, test, beforeAll, afterAll } from "bun:test";
 import { startDaemon } from "../src/server/daemon.ts";
 import { AgentTreeStore, buildWebState, escapeHtml, renderDashboard } from "../src/server/web.ts";
+import { listHarnessProfiles } from "../src/harness/matrix.ts";
+
+const PROFILE_COUNT = listHarnessProfiles().length;
 
 const PORT = 4319;
 const base = `http://127.0.0.1:${PORT}`;
@@ -26,8 +29,8 @@ describe("web UI state API", () => {
     expect(body.ok).toBe(true);
     expect(Array.isArray(body.sessions)).toBe(true);
     expect(Array.isArray(body.tree)).toBe(true);
-    expect(body.harness.profiles).toBe(50);
-    expect(body.harness.smokePassed).toBe(50);
+    expect(body.harness.profiles).toBe(PROFILE_COUNT);
+    expect(body.harness.smokePassed).toBe(PROFILE_COUNT);
     expect(body.health.pid).toBeGreaterThan(0);
     for (const s of body.sessions) {
       expect("messages" in s && typeof s.messages).toBe("number");
@@ -37,7 +40,7 @@ describe("web UI state API", () => {
 
   test("/api/harness lists profiles and resolves a model", async () => {
     const list = await (await fetch(`${base}/api/harness`)).json();
-    expect(list.profiles.length).toBe(50);
+    expect(list.profiles.length).toBe(PROFILE_COUNT);
     const one = await (await fetch(`${base}/api/harness?model=${encodeURIComponent("ollama-lan/qwen3.8:latest")}`)).json();
     expect(one.profile.id).toBe("qwen3.8-27b");
     expect(one.profile.tier).toBe("local-large");

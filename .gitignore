@@ -55,3 +55,4 @@ Thumbs.db
 # Embedded dependency caches
 anubis/.anubis/node_modules/
 .opencode/node_modules/
+.ra-legion/

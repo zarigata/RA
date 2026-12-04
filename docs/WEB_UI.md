@@ -94,5 +94,12 @@ diff exercised by click.
 
 ![Board narrow viewport](assets/ra-board-narrow-2026-12-04.png)
 
+The Legion pilot on the live Board (real run, 2026-12-04): baseline
+and Legion leads with their subagent trees; the Legion's 12
+subagents expanded — tool workers, drafters, smoke/test workers,
+verify.
+
+![Legion pilot on the Board](assets/ra-board-legion-pilot-2026-12-04.png)
+
 Slice 1 (Wave 0) capture kept for the record:
 [ra-web-ui-slice1-2026-12-04.png](assets/ra-web-ui-slice1-2026-12-04.png).

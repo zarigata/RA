@@ -495,6 +495,127 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     roles: { planner: 3, builder: 3, critic: 2, scout: 3 },
     notes: "qwen3 family: 44.9M Ollama pulls; qwen3:8b is the default free 8GB pick (tools + thinking). RA's qwen3:4b small-lane class lives here.",
   }),
+profile("ernie-5.5-flash", "ERNIE 5.5 Flash", "baidu", "mid-cloud", ["ernie-5.5-flash", "ernie"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #20, 1.13% (free preview; thin coding record — scout-leaning). Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("nemotron-3.5-super-vl", "Nemotron 3.5 Super VL", "nvidia", "mid-cloud", ["nemotron-3.5-super-vl", "nemotron-3.5"], {
+    roles: { planner: 3, builder: 3, critic: 3, scout: 5 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #18, 1.16%; vision-first lane (screenshot QA scout). Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("muse-ember", "Muse Ember", "meta", "mid-cloud", ["muse-ember"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #28, 0.62%, +0.36pp/30d; small Muse sibling of Spark. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("inkling-2-small", "Inkling 2 Small", "generic", "mid-cloud", ["inkling-2-small", "inkling"], {
+    costTier: "low",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #30, 0.47% (Thinking Machines); thin coding record — provisional. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("glm-4.7-flash", "GLM 4.7 Flash (local)", "zhipu-glm", "local-large", ["glm-4.7-flash", "glm-4.7"], {
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; local GLM lane below the 5.x cloud line. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("gpt-5.4-mini", "GPT-5.4 Mini", "openai", "mid-cloud", ["gpt-5.4-mini"], {
+    costTier: "low",
+    toolCall: { format: "native", repair: "strict", maxRepairAttempts: 1 },
+    roles: { planner: 3, builder: 4, critic: 3, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; OpenAI value lane, native calls reliable. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("kimi-k2.5", "Kimi K2.5", "moonshot-kimi", "mid-cloud", ["kimi-k2.5", "kimi-k2"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; K2 line under the K3.1 Pro flagship. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("llama-3.3-70b", "Llama 3.3 70B (local)", "meta", "local-large", ["llama3.3:70b", "llama-3.3-70b", "llama3.3"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 3, critic: 2, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; 70B local workhorse class. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen3-32b", "Qwen3 32B (local)", "qwen", "local-large", ["qwen3:32b", "qwen3-32b"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; mid-size Qwen local builder. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("phi-4", "Phi-4 (local)", "generic", "local-small", ["phi-4", "phi4"], {
+    contextWindow: 16_000,
+    contextBudget: 12_000,
+    roles: { planner: 2, builder: 3, critic: 1, scout: 2 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; small Microsoft lane, reasoning-leaning; 16k window caps the budget. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("ergo-1.0", "Amazon Ergo 1.0", "generic", "mid-cloud", ["ergo-1.0", "amazon-ergo"], {
+    roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #16, 1.25%, new entrant (865B tokens/30d); coding record thin — provisional. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-flash-0731", "DeepSeek V4 Flash 0731", "deepseek", "mid-cloud", ["deepseek-v4-flash-0731", "v4-flash-0731"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #22, 1.00%; dated snapshot lane distinct from V4.1 Flash. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-flash-0423", "DeepSeek V4 Flash 0423", "deepseek", "mid-cloud", ["deepseek-v4-flash-0423", "v4-flash-0423"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #26, 0.66%; earlier snapshot still routed at scale. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("glm-5.2", "GLM 5.2", "zhipu-glm", "mid-cloud", ["glm-5.2"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #32, 0.38%; Epoch Verified 78.7% (max); RA's cloud BIG default family member. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813", "deepseek", "mid-cloud", ["deepseek-v4-pro-0813", "v4-pro-0813"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #36, 0.32%; dated Pro snapshot lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("kimi-k3", "Kimi K3", "moonshot-kimi", "mid-cloud", ["kimi-k3"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #37, 0.30%; K3 base under K3.1 Pro. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("mistral-small-24b", "Mistral Small 24B (local)", "mistral", "local-large", ["mistral-small:24b", "mistral-small-24b", "mistral-small"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 3, critic: 2, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Ollama local staple (24B class); Qwen3.8-27B already profiled in slice 1, so the refresh takes the next local lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemini-3-flash-preview", "Gemini 3 Flash Preview", "google", "mid-cloud", ["gemini-3-flash-preview"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 5 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #41, 0.27%; preview Flash scout lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("solar-mini-4.5", "Solar Mini 4.5", "generic", "mid-cloud", ["solar-mini-4.5", "solar-mini"], {
+    costTier: "low",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #42, 0.27% (Upstage); thin coding record — provisional. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gpt-6-luna-pro", "GPT-6 Luna Pro", "openai", "mid-cloud", ["gpt-6-luna-pro"], {
+    toolCall: { format: "native", repair: "strict", maxRepairAttempts: 1 },
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #43, 0.27%; Pro tier above the Luna value lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("gemini-4-hydrogen", "Gemini 4 Hydrogen", "google", "mid-cloud", ["gemini-4-hydrogen"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #44, 0.26%; Gemini 4 mid lane between Neon and Carbon. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "google", "mid-cloud", ["gemini-3.1-flash-lite", "gemini-flash-lite"], {
+    costTier: "low",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 5 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #47, 0.25%; cheapest Gemini scout lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemma4-31b", "Gemma 4 31B (local)", "google", "local-large", ["gemma4:31b", "gemma4-31b"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #48, 0.23% hosted; 31B local sibling of the e4b scout. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("minimax-m3", "MiniMax M3", "minimax", "code-specialized", ["minimax-m3"], {
+    roles: { planner: 3, builder: 5, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #49, 0.22%; base M3 under the M3.1 Flash lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("claude-sonnet-5", "Claude Sonnet 5", "anthropic", "mid-cloud", ["claude-sonnet-5"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 5, critic: 4, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #45, 0.26%; prior Sonnet generation still routed at scale. Smoke-passed only — not tuned until live evals land.",
+  }),
 ];
 
 /** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */

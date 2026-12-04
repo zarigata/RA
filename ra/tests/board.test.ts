@@ -11,6 +11,7 @@ import { startDaemon } from "../src/server/daemon.ts";
 import { isLoopbackHost, resolveAuth, tokenMatches } from "../src/server/auth.ts";
 import { AgentTreeStore, buildBand, buildBoardState, buildTasks, renderBoard } from "../src/server/web.ts";
 import { snapshotFile } from "../src/server/checkpoint.ts";
+import { listHarnessProfiles } from "../src/harness/matrix.ts";
 
 const TOKEN = "board-test-token-0123456789";
 const AUTH_PORT = 4321;
@@ -151,7 +152,7 @@ describe("band + board derivation", () => {
     expect(Array.isArray(state.moa)).toBe(true);
     expect(Array.isArray(state.swarm)).toBe(true);
     expect(state.checkpoints.some((c) => c.files.includes("a.txt"))).toBe(true);
-    expect(state.harnessRows.length).toBe(50);
+    expect(state.harnessRows.length).toBe(listHarnessProfiles().length);
     expect(state.smoke.checks).toBeGreaterThan(0);
     expect(state.smoke.passed).toBe(state.smoke.checks);
   });

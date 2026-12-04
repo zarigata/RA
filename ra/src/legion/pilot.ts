@@ -40,7 +40,7 @@ export const CANDIDATES_51_75: CandidateProfile[] = [
   { id: "kimi-k2.5", model: "Kimi K2.5", family: "moonshot-kimi", tier: "mid-cloud", aliases: ["kimi-k2.5", "kimi-k2"], patch: { roles: { planner: 4, builder: 4, critic: 3, scout: 3 } }, evidence: "Queued slice-2 candidate; K2 line under the K3.1 Pro flagship" },
   { id: "llama-3.3-70b", model: "Llama 3.3 70B (local)", family: "meta", tier: "local-large", aliases: ["llama3.3:70b", "llama-3.3-70b", "llama3.3"], patch: { contextWindow: 128_000, roles: { planner: 3, builder: 3, critic: 2, scout: 3 } }, evidence: "Queued slice-2 candidate; 70B local workhorse class" },
   { id: "qwen3-32b", model: "Qwen3 32B (local)", family: "qwen", tier: "local-large", aliases: ["qwen3:32b", "qwen3-32b"], patch: { contextWindow: 128_000, roles: { planner: 3, builder: 4, critic: 2, scout: 3 } }, evidence: "Queued slice-2 candidate; mid-size Qwen local builder" },
-  { id: "phi-4", model: "Phi-4 (local)", family: "generic", tier: "local-small", aliases: ["phi-4", "phi4"], patch: { contextWindow: 16_000, roles: { planner: 2, builder: 3, critic: 1, scout: 2 } }, evidence: "Queued slice-2 candidate; small Microsoft lane, reasoning-leaning" },
+  { id: "phi-4", model: "Phi-4 (local)", family: "generic", tier: "local-small", aliases: ["phi-4", "phi4"], patch: { contextWindow: 16_000, contextBudget: 12_000, roles: { planner: 2, builder: 3, critic: 1, scout: 2 } }, evidence: "Queued slice-2 candidate; small Microsoft lane, reasoning-leaning; 16k window caps the budget" },
   { id: "ergo-1.0", model: "Amazon Ergo 1.0", family: "generic", tier: "mid-cloud", aliases: ["ergo-1.0", "amazon-ergo"], patch: { roles: { planner: 3, builder: 3, critic: 2, scout: 4 } }, evidence: "OpenRouter #16, 1.25%, new entrant (865B tokens/30d); coding record thin — provisional" },
   { id: "deepseek-v4-flash-0731", model: "DeepSeek V4 Flash 0731", family: "deepseek", tier: "mid-cloud", aliases: ["deepseek-v4-flash-0731", "v4-flash-0731"], patch: { costTier: "low", roles: { planner: 3, builder: 4, critic: 2, scout: 4 } }, evidence: "OpenRouter #22, 1.00%; dated snapshot lane distinct from V4.1 Flash" },
   { id: "deepseek-v4-flash-0423", model: "DeepSeek V4 Flash 0423", family: "deepseek", tier: "mid-cloud", aliases: ["deepseek-v4-flash-0423", "v4-flash-0423"], patch: { costTier: "low", roles: { planner: 3, builder: 4, critic: 2, scout: 4 } }, evidence: "OpenRouter #26, 0.66%; earlier snapshot still routed at scale" },
@@ -92,12 +92,22 @@ export function applyCandidatesToMatrix(source: string, candidates: CandidatePro
   return { source: source.replace(marker, `  }),\n${entries.join("\n")}\n];\n\n/** Bare model id`), inserted };
 }
 
-/** Update the harness test's profile-count pins after an expansion. */
+/** Update the harness test's profile-count pins after an expansion,
+ *  plus slice-2's resolution pin (glm-5.2 now resolves to its own
+ *  profile instead of the glm-5.3-flash family catch-all). */
 export function updateCountPins(testSource: string, total: number): string {
   return testSource
     .replace(/expect\(HARNESS_PROFILES\.length\)\.toBe\(\d+\)/, `expect(HARNESS_PROFILES.length).toBe(${total})`)
     .replace(/expect\(new Set\(HARNESS_PROFILES\.map\(\(p\) => p\.id\)\)\.size\)\.toBe\(\d+\)/, `expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(${total})`)
-    .replace(/test\("all \d+ carry smoke-passed/, `test("all ${total} carry smoke-passed`);
+    .replace(/test\("all \d+ carry smoke-passed/, `test("all ${total} carry smoke-passed`)
+    .replace(/expect\(report\.totals\.profiles\)\.toBe\(\d+\)/, `expect(report.totals.profiles).toBe(${total})`)
+    .replace(/profiles\.length\)\.toBe\(\d+\)/g, `profiles.length).toBe(${total})`)
+    .replace(/top-\d+ \(P4\.3 slice 1\): exactly \d+ profiles/, `top-${total} (P4.3 slices 1–2): exactly ${total} profiles`)
+    .replace(/\b\d+ profiles\b/g, `${total} profiles`)
+    .replace(
+      /expect\(resolveHarness\("ollama-cloud\/glm-5\.2"\)\.id\)\.toBe\("glm-5\.3-flash"\);/,
+      'expect(resolveHarness("ollama-cloud/glm-5.2").id).toBe("glm-5.2"); // slice 2: glm-5.2 has its own profile now',
+    );
 }
 
 export interface PilotPaths {
@@ -181,7 +191,7 @@ export async function runPilot(
     project: `pilot-${mode}`,
     cwd: opts.cwd,
     config: pilotConfig(paths, mode),
-    runLlm: recordedLlmLane({ handlers: { "draft-": draftHandler(paths, groups) } }),
+    runLlm: recordedLlmLane({ handlers: { [`${mode}-draft-`]: draftHandler(paths, groups) } }),
     emitTree: opts.emitTree,
     reuseLadder: true,
   });
@@ -278,10 +288,16 @@ export async function runPilot(
           },
         ];
 
+  // Namespace task ids per mode so baseline and Legion trees coexist
+  // on the Board instead of overwriting each other's nodes.
+  for (const t of tasks) {
+    t.id = `${mode}-${t.id}`;
+    t.after = (t.after ?? []).map((d) => `${mode}-${d}`);
+  }
   const report = await lead.run(tasks);
-  const apply = report.results.find((r) => r.taskId === "apply");
+  const apply = report.results.find((r) => r.taskId === `${mode}-apply`);
   const inserted = apply ? (apply.summary.match(/inserted:([^\n]*)/)?.[1]?.split(",").filter(Boolean) ?? []) : [];
-  const smoke = report.results.find((r) => r.taskId === "smoke");
+  const smoke = report.results.find((r) => r.taskId === `${mode}-smoke`);
   return { mode, report, inserted, smokeLine: smoke?.summary.split("\n")[0] ?? "" };
 }
 

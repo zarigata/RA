@@ -140,14 +140,95 @@ compares against these numbers) · Ranking: [docs/HARNESS_MATRIX.md](../docs/HAR
 
 ## Smoke gate, expanded matrix
 
-**1090/1090 checks passed, 0 failed — all 50 profiles PASS** (exit 0).
-Per profile: 18/18 (strict ×8), 21/21 (lenient ×17), 24/24 (aggressive
-×20), 23/23 (local-small aggressive ×3), 20/20 (local-small lenient ×2:
-llama3.1-8b, gemma4-e4b — family-lenient repair runs fewer applicable
-cases). New profiles 26–50 are `smoke-passed`, **not tuned**: no live
-model was called in this slice.
+Slice 2 (2026-12-04, Legion pilot): **1641/1641 checks passed, 0
+failed — all 75 profiles PASS** (exit 0). Profiles 51–75 are
+`smoke-passed`, **not tuned**: no live model was called.
+
+Slice 1 record: 1090/1090 checks across 50 profiles. Per profile:
+18/18 (strict ×8), 21/21 (lenient ×17), 24/24 (aggressive ×20),
+23/23 (local-small aggressive ×3), 20/20 (local-small lenient ×2).
 
 Reproduce: `bun ra/src/cli.ts harness smoke [--json]`
+
+## Legion self-hosting pilot (P4.11 Phase D) — 2026-12-04
+
+Task: P4.3 slice 2 — expand the harness matrix 50 → 75 (25 profiles:
+queued candidates + ranking refresh), insert into `matrix.ts`, pass
+the smoke gate and the harness test suite. Run twice on the same
+task: single-agent baseline, then the Legion. Full machine-readable
+report: `benchmarks/legion-pilot-2026-12-04.json`
+(`ra legion pilot` reproduces it).
+
+**LLM lanes were recorded, not live.** No model endpoint is reachable
+from the build VM (verified 2026-12-04: localhost refused, no
+`OLLAMA_LAN_URL`). Recorded lanes do the real file work from
+templates; token counts are chars/4 over the actual prompts each
+lane received; latency model = 120ms + output-tokens/20 per call.
+Tool workers, the smoke gate (1641/1641), and the test suite are
+fully real in both runs. Cost reads $0.00 because the recorded lanes
+ran on free-local/unpriced profiles — token counts are the honest
+currency here.
+
+| | Baseline (single agent) | Legion |
+| --- | --- | --- |
+| Subagents | 5 (1 LLM call, 4 tool workers) | 12 (6 LLM calls, 6 tool workers) |
+| Tokens in | 6,736 | 4,134 |
+| Tokens out | 144 | 341 |
+| Tokens total | 6,880 | 4,475 (−35%) |
+| Wall clock | 751ms | 1,044ms |
+| Cache hits | 0 | 1 (repeat grep served free) |
+| Profiles inserted | 25 | 25 |
+| Smoke gate | PASS (1641/1641) | PASS (1641/1641) |
+| Harness tests | PASS | PASS |
+
+Reading the numbers honestly:
+
+- **Tokens: Legion wins (−35%).** The baseline's single drafting
+  call carried the whole matrix + ranking doc in one packet
+  (6,736 in). Legion drafters each carried only their group's brief
+  plus compressed scout returns. Scoped packets + compressed
+  returns are the mechanism; the cache probe saved one grep.
+- **Wall clock: baseline wins on this recorded run.** The Legion
+  did strictly more work (extra ranking scout, cache probe,
+  verify-summary) and its 5 drafters ran in 2 waves under the
+  3-lane LLM cap. With live models the draft calls dominate and
+  parallelism pays; the recorded latency model (120ms/call) is too
+  small to show it. Live wall-clock remains unproven.
+- **Verification caught real defects.** The pilot's own smoke/test
+  workers failed the first runs: Phi-4's 16k window vs the 24k
+  local-small budget (fixed: budget 12k), stale count pins, and a
+  resolution expectation that slice 2 legitimately changed
+  (glm-5.2). All fixed in the pilot machinery, then both runs went
+  green end-to-end.
+- **Proven:** scheduling with lane caps + backpressure, budget
+  reserve/deny, scope claims, tool-first routing, cache
+  hit/invalidation, compressed returns, tree events on the Board
+  (screenshot in `docs/WEB_UI.md`), and a real 25-profile landing
+  with gates green. **Not proven:** live-model drafting quality,
+  live wall-clock, live cost. Unblock: a reachable Ollama endpoint
+  (or the parked paid ask below), then re-run `ra legion pilot`
+  with live lanes.
+
+Slice-1 reference (captain-recorded): single-agent ~4.5 min
+wall-clock for 25 profiles including live ranking research and 2
+commits. The pilot task above excludes the research step (candidate
+evidence was pre-gathered in `docs/HARNESS_MATRIX.md`), so the
+same-task baseline in the table is the honest comparison.
+
+## Ponytail reuse-ladder A/B (P4.11) — harness built, live run parked
+
+`benchmarks/ponytail-ab.ts` runs the eval task set with RA's
+reuse-first builder layer on vs off (lines, tokens, cost, time,
+pass rate). Dry-run verified 2026-12-04: the ladder adds ~184
+prompt tokens per task. The live run is parked on the same
+endpoint blocker as the pilot: unblock is a reachable Ollama
+endpoint or the paid ask below, then
+`bun benchmarks/ponytail-ab.ts`. Until live numbers exist, the
+ladder ships as an optional builder layer (default-on inside
+Legion builder subagents only, where scoped packets bound its
+cost); it does not claim Ponytail's published −53% code / −26%
+cost — those are Ponytail's numbers on Ponytail's bench, credited
+in `ra/src/legion/reuse-ladder.ts`.
 
 ## Live-eval plan (P4.3)
 

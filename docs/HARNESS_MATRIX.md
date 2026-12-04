@@ -104,14 +104,47 @@ models.dev catalog presence. Sources checked live 2026-12-04:
 | 49 | `gemma4-e4b` | gemma4 family 29.9M pulls; small-end vision+audio leader | local-small |
 | 50 | `qwen3-8b` | qwen3 family 44.9M pulls; default free 8GB pick (tools+thinking) | local-small |
 
-Queued for 51–100 (next slice): ERNIE-5.5-Flash (OpenRouter #20, free
-preview — thin coding record), Nemotron 3.5 Super VL (#18, vision-first),
-Muse Ember (#28), Inkling 2 Small (#30), GLM-4.7-Flash (local-large),
-GPT-5.4-mini, Kimi K2.5, DeepSeek V4 Flash 0731/0423 snapshots (currently
-covered by the V4.1 Flash aliases), Llama 3.3 70B, Qwen3 32B, Phi-4.
-Excluded as non-coding lanes: Jev 1.13/1.14 and Pplx Decider (classification/
-decision traffic), nomic-embed-text (embedding) — RA profiles serve coding
-lanes; usage alone does not earn a harness profile.
+## Ranking — profiles 51–75 (P4.3 slice 2, 2026-12-04)
+
+Landed by the Legion self-hosting pilot (`ra legion pilot`, P4.11):
+the queued candidates below plus a ranking refresh against the
+OpenRouter top-50 (Tidelines archive, as of 2026-12-03). Smoke gate
+after insertion: **1641/1641 checks across 75 profiles**. All 75 are
+`smoke-passed`; none is tuned until live evals land.
+
+| # | Profile | Evidence | Tier |
+| --- | --- | --- | --- |
+| 51 | `ernie-5.5-flash` | OpenRouter #20, 1.13% (free preview; thin coding record) | mid-cloud |
+| 52 | `nemotron-3.5-super-vl` | OpenRouter #18, 1.16%; vision-first | mid-cloud |
+| 53 | `muse-ember` | OpenRouter #28, 0.62%, +0.36pp/30d | mid-cloud |
+| 54 | `inkling-2-small` | OpenRouter #30, 0.47% (Thinking Machines) | mid-cloud |
+| 55 | `glm-4.7-flash` | Queued candidate; local GLM lane | local-large |
+| 56 | `gpt-5.4-mini` | Queued candidate; OpenAI value lane | mid-cloud |
+| 57 | `kimi-k2.5` | Queued candidate; K2 line | mid-cloud |
+| 58 | `llama-3.3-70b` | Queued candidate; 70B local class | local-large |
+| 59 | `qwen3-32b` | Queued candidate; mid-size Qwen local | local-large |
+| 60 | `phi-4` | Queued candidate; 16k window caps budget at 12k | local-small |
+| 61 | `ergo-1.0` | OpenRouter #16, 1.25%, new entrant (Amazon) | mid-cloud |
+| 62 | `deepseek-v4-flash-0731` | OpenRouter #22, 1.00%; dated snapshot lane | mid-cloud |
+| 63 | `deepseek-v4-flash-0423` | OpenRouter #26, 0.66%; earlier snapshot | mid-cloud |
+| 64 | `glm-5.2` | OpenRouter #32, 0.38%; Epoch Verified 78.7% (max) | mid-cloud |
+| 65 | `deepseek-v4-pro-0813` | OpenRouter #36, 0.32%; dated Pro snapshot | mid-cloud |
+| 66 | `kimi-k3` | OpenRouter #37, 0.30%; K3 base | mid-cloud |
+| 67 | `mistral-small-24b` | Ollama local staple, 24B class (Qwen3.8-27B already in slice 1) | local-large |
+| 68 | `gemini-3-flash-preview` | OpenRouter #41, 0.27% | mid-cloud |
+| 69 | `solar-mini-4.5` | OpenRouter #42, 0.27% (Upstage) | mid-cloud |
+| 70 | `gpt-6-luna-pro` | OpenRouter #43, 0.27% | mid-cloud |
+| 71 | `gemini-4-hydrogen` | OpenRouter #44, 0.26% | mid-cloud |
+| 72 | `gemini-3.1-flash-lite` | OpenRouter #47, 0.25%; cheapest Gemini scout | mid-cloud |
+| 73 | `gemma4-31b` | OpenRouter #48, 0.23% hosted; 31B local sibling | local-large |
+| 74 | `minimax-m3` | OpenRouter #49, 0.22%; base M3 | code-specialized |
+| 75 | `claude-sonnet-5` | OpenRouter #45, 0.26%; prior Sonnet generation | mid-cloud |
+
+Queued for 76–100: D1 Ultra (lab unverified — held), next Ollama-pull
+lanes and OpenRouter risers at the next refresh. Excluded as
+non-coding lanes: Jev 1.13/1.14 and Pplx Decider (classification/
+decision traffic), nomic-embed-text (embedding) — RA profiles serve
+coding lanes; usage alone does not earn a harness profile.
 
 ## Eval gate
 
@@ -145,10 +178,9 @@ ra harness smoke [--json]             # offline eval gate (exit 1 on failure)
 ## Roadmap
 
 - P4.3: live evals + matrix expansion 25 → 100. Slice 1 done 2026-12-04
-  (25 → 50, ranking table above; live-eval plan in RESULTS.md, runs blocked
-  on Ollama reachability). Slice 2: 50 → 75 from the queued candidates
-  (ERNIE-5.5-Flash, Nemotron 3.5 Super VL, Muse Ember, GLM-4.7-Flash,
-  GPT-5.4-mini, Kimi K2.5, Llama 3.3 70B, Qwen3 32B, Phi-4).
+  (25 → 50). Slice 2 done 2026-12-04 (50 → 75, landed by the Legion
+  pilot; smoke 1641/1641). Live-eval plan in RESULTS.md, runs blocked
+  on Ollama reachability. Slice 3: 75 → 100 at the next ranking refresh.
 - P4.4: runner/router/MoA consume profiles automatically (budget,
   repair, edit format, retry/self-review, role fit; fallback chains
   carry the fallback model's profile).

@@ -1,0 +1,270 @@
+{
+  "summary": {
+    "task": "P4.3 slice 2: harness matrix 50 → 75",
+    "llmLanes": "recorded (no model endpoint reachable from this VM; tokens = chars/4 over real prompts; latency model stated in RESULTS.md)",
+    "baseline": {
+      "totals": {
+        "subagents": 5,
+        "toolWorkers": 4,
+        "llmCalls": 1,
+        "cacheHits": 0,
+        "tokensIn": 6736,
+        "tokensOut": 144,
+        "costUsd": 0,
+        "wallMs": 751,
+        "denied": 0
+      },
+      "inserted": 25,
+      "smoke": "…"
+    },
+    "legion": {
+      "totals": {
+        "subagents": 12,
+        "toolWorkers": 6,
+        "llmCalls": 6,
+        "cacheHits": 1,
+        "tokensIn": 4134,
+        "tokensOut": 341,
+        "costUsd": 0,
+        "wallMs": 1044,
+        "denied": 0
+      },
+      "inserted": 25,
+      "smoke": "…"
+    }
+  },
+  "baseline": {
+    "project": "pilot-baseline",
+    "results": [
+      {
+        "taskId": "baseline-scout-ids",
+        "status": "done",
+        "summary": "ra/src/harness/matrix.ts:259: profile(\"claude-opus-5.5\", \"Claude Opus 5.5\", \"anthropic\", \"frontier-cloud\", [\"claude-opus-5.5\", \"opus-5.5\"], {\nra/src/harness/matrix.ts:263: profile(\"claude-opus-5\", \"Claude Opus 5\", \"anthropic\", \"frontier-cloud\", [\"claude-opus-5\", \"opus-5\"], {\nra/src/harness/matrix.ts:267: profile(\"claude-opus-4.8\", \"Claude Opus 4.8\", \"anthropic\", \"frontier-cloud\", [\"claude-opus-4.8\", \"opus-4.8\", \"claude-opus-4.7\", \"opus-4.7\", \"claude-opus-4.5\", \"\nra/src/harness/matrix.ts:272: profile(\"claude-fable-5.2\", \"Claude Fable 5.2\", \"anthropic\", \"frontier-cloud\", [\"claude-fable-5\", \"fable-5\"], {\nra/src/harness/matrix.ts:277: profile(\"claude-sonnet-5.5\", \"Claude Sonnet 5.5\", \"anthropic\", \"mid-cloud\", [\"claude-sonnet-5.5\", \"sonnet-5.5\", \"claude-sonnet-5\", \"sonnet-5\", \"claude-sonnet-4\"\nra/src/harness/matrix.ts:283: profile(\"c\n[…5567 chars compressed…]\nb\", \"deepseek-r1\"], {\nra/src/harness/matrix.ts:488: profile(\"gemma4-e4b\", \"Gemma 4 E4B (local)\", \"google\", \"local-small\", [\"gemma4:e4b\", \"gemma4:e2b\", \"gemma4:12b\", \"gemma4\"], {\nra/src/harness/matrix.ts:493: profile(\"qwen3-8b\", \"Qwen3 8B (local)\", \"qwen\", \"local-small\", [\"qwen3:8b\", \"qwen3:4b\", \"qwen3:14b\", \"qwen3\"], {",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 5,
+        "cacheHit": false
+      },
+      {
+        "taskId": "baseline-draft-0",
+        "status": "done",
+        "summary": "Drafted 25 profile entries (ernie-5.5-flash, nemotron-3.5-super-vl, muse-ember, inkling-2-small, glm-4.7-flash, gpt-5.4-mini, kimi-k2.5, llama-3.3-70b, qwen3-32b, phi-4, ergo-1.0, deepseek-v4-flash-0731, deepseek-v4-flash-0423, glm-5.2, deepseek-v4-pro-0813, kimi-k3, mistral-small-24b, gemini-3-flash-preview, solar-mini-4.5, gpt-6-luna-pro, gemini-4-hydrogen, gemini-3.1-flash-lite, gemma4-31b, minimax-m3, claude-sonnet-5) to /home/hatch/workspace/projects/ra/.ra-legion/pilot-drafts/group-0.ts. Skipped: live-eval tuning (no endpoint). Not checked: live model behaviour.",
+        "artifacts": [],
+        "tokensIn": 6736,
+        "tokensOut": 144,
+        "costUsd": 0,
+        "ms": 135,
+        "cacheHit": false,
+        "model": "qwen3-coder-30b"
+      },
+      {
+        "taskId": "baseline-apply",
+        "status": "done",
+        "summary": "inserted:ernie-5.5-flash,nemotron-3.5-super-vl,muse-ember,inkling-2-small,glm-4.7-flash,gpt-5.4-mini,kimi-k2.5,llama-3.3-70b,qwen3-32b,phi-4,ergo-1.0,deepseek-v4-flash-0731,deepseek-v4-flash-0423,glm-5.2,deepseek-v4-pro-0813,kimi-k3,mistral-small-24b,gemini-3-flash-preview,solar-mini-4.5,gpt-6-luna-pro,gemini-4-hydrogen,gemini-3.1-flash-lite,gemma4-31b,minimax-m3,claude-sonnet-5\ntotal profiles: 75",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 23,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "baseline-smoke",
+        "status": "done",
+        "summary": "…\n      \"failed\": 0,\n      \"failures\": []\n    }\n  ],\n  \"totals\": {\n    \"profiles\": 75,\n    \"checks\": 1641,\n    \"passed\": 1641,\n    \"failed\": 0\n  },\n  \"ok\": true\n}",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 71,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "baseline-tests",
+        "status": "done",
+        "summary": "…\n(pass) edit machinery > search-replace applies unique blocks, rejects ambiguous/missing [0.30ms]\n(pass) edit machinery > diff verifies context; whole-file rejects diff payloads [0.40ms]\n(pass) smoke gate > all 75 profiles pass the offline gate [8.00ms]\n(pass) smoke gate > a corrupted profile fails the gate (negative control) [0.20ms]\n(pass) ra harness CLI > list prints 75 profiles; --json is parseable [137.10ms]\n(pass) ra harness CLI > resolve maps a model id to its profile; missing arg exits 1 [181.66ms]\n(pass) ra harness CLI > smoke exits 0 and reports PASS [157.94ms]\n\n 19 pass\n 0 fail\n 815 expect() calls\nRan 19 tests across 1 file. [505.00ms]",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 580,
+        "cacheHit": false,
+        "testStatus": "pass"
+      }
+    ],
+    "totals": {
+      "subagents": 5,
+      "toolWorkers": 4,
+      "llmCalls": 1,
+      "cacheHits": 0,
+      "tokensIn": 6736,
+      "tokensOut": 144,
+      "costUsd": 0,
+      "wallMs": 751,
+      "denied": 0
+    }
+  },
+  "legion": {
+    "project": "pilot-legion",
+    "results": [
+      {
+        "taskId": "legion-scout-ids",
+        "status": "done",
+        "summary": "ra/src/harness/matrix.ts:259: profile(\"claude-opus-5.5\", \"Claude Opus 5.5\", \"anthropic\", \"frontier-cloud\", [\"claude-opus-5.5\", \"opus-5.5\"], {\nra/src/harness/matrix.ts:263: profile(\"claude-opus-5\", \"Claude Opus 5\", \"anthropic\", \"frontier-cloud\", [\"claude-opus-5\", \"opus-5\"], {\nra/src/harness/matrix.ts:267: profile(\"claude-opus-4.8\", \"Claude Opus 4.8\", \"anthropic\", \"frontier-cloud\", [\"claude-opus-4.8\", \"opus-4.8\", \"claude-opus-4.7\", \"opus-4.7\", \"claude-opus-4.5\", \"\nra/src/harness/matrix.ts:272: profile(\"claude-fable-5.2\", \"Claude Fable 5.2\", \"anthropic\", \"frontier-cloud\", [\"claude-fable-5\", \"fable-5\"], {\nra/src/harness/matrix.ts:277: profile(\"claude-sonnet-5.5\", \"Claude Sonnet 5.5\", \"anthropic\", \"mid-cloud\", [\"claude-sonnet-5.5\", \"sonnet-5.5\", \"claude-sonnet-5\", \"sonnet-5\", \"claude-sonnet-4\"\nra/src/harness/matrix.ts:283: profile(\"c\n[…5567 chars compressed…]\nb\", \"deepseek-r1\"], {\nra/src/harness/matrix.ts:488: profile(\"gemma4-e4b\", \"Gemma 4 E4B (local)\", \"google\", \"local-small\", [\"gemma4:e4b\", \"gemma4:e2b\", \"gemma4:12b\", \"gemma4\"], {\nra/src/harness/matrix.ts:493: profile(\"qwen3-8b\", \"Qwen3 8B (local)\", \"qwen\", \"local-small\", [\"qwen3:8b\", \"qwen3:4b\", \"qwen3:14b\", \"qwen3\"], {",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 2,
+        "cacheHit": false
+      },
+      {
+        "taskId": "legion-scout-ids-verify",
+        "status": "done",
+        "summary": "ra/src/harness/matrix.ts:259: profile(\"claude-opus-5.5\", \"Claude Opus 5.5\", \"anthropic\", \"frontier-cloud\", [\"claude-opus-5.5\", \"opus-5.5\"], {\nra/src/harness/matrix.ts:263: profile(\"claude-opus-5\", \"Claude Opus 5\", \"anthropic\", \"frontier-cloud\", [\"claude-opus-5\", \"opus-5\"], {\nra/src/harness/matrix.ts:267: profile(\"claude-opus-4.8\", \"Claude Opus 4.8\", \"anthropic\", \"frontier-cloud\", [\"claude-opus-4.8\", \"opus-4.8\", \"claude-opus-4.7\", \"opus-4.7\", \"claude-opus-4.5\", \"\nra/src/harness/matrix.ts:272: profile(\"claude-fable-5.2\", \"Claude Fable 5.2\", \"anthropic\", \"frontier-cloud\", [\"claude-fable-5\", \"fable-5\"], {\nra/src/harness/matrix.ts:277: profile(\"claude-sonnet-5.5\", \"Claude Sonnet 5.5\", \"anthropic\", \"mid-cloud\", [\"claude-sonnet-5.5\", \"sonnet-5.5\", \"claude-sonnet-5\", \"sonnet-5\", \"claude-sonnet-4\"\nra/src/harness/matrix.ts:283: profile(\"claude-haiku-5.5\", \"Claude Haiku 5.5\", \"anthropic\", \"mid-cloud\", [\"claude-haiku\", \"haiku\"], {\nra/src/harness/matrix.ts:288: profile(\"gpt-6.2-astra\", \"GPT-6.2 Astra\", \"openai\", \"frontier-cloud\", [\"gpt-6.2\", \"gpt-6\", \"gpt-5.6\"], {\nra/src/harness/matrix.ts:292: profile(\"gpt-5.5\", \"GPT-5.5\", \"openai\", \"frontier-cloud\", [\"gpt-5.5\", \"gpt-5.4\"], {\nra/src/harness/matrix.ts:296: profile(\"gpt-5.6-sol\", \"GPT-5.6 Sol\", \"openai\", \"mid-cloud\", [\"gpt-5.6-sol\", \"gpt-5\"], {\nra/src/harness/matrix.ts:300: profile(\"gemini-4-carbon\", \"Gemini 4 Carbon\", \"google\", \"frontier-cloud\", [\"gemini-4-carbon\", \"gemini-4\"], {\nra/src/harness/matrix.ts:304: profile(\"gemini-4-neon\", \"Gemini 4 Neon\", \"google\", \"mid-cloud\", [\"gemini-4-neon\", \"gemini-3.5\", \"gemini-3-flash\"], {\nra/src/harness/matrix.ts:309: profile(\"gemini-3-pro\", \"Gemini 3 Pro\", \"google\", \"frontier-cloud\", [\"gemini-3-pro\", \"gemini-3.1-pro\"], {\nra/src/harness/matrix.ts:314: profile(\"muse-spark-1.1\", \"Muse Spark 1.1\", \"meta\", \"frontier-cloud\", [\"muse-spark\"], {\nra/src/harness/matrix.ts:318: profile(\"deepseek-v4.1-flash\", \"DeepSeek V4.1 Flash\", \"deepseek\", \"mid-cloud\", [\"deepseek-v4.1-flash\", \"deepseek-v4\", \"deepseek\"], {\nra/src/harness/matrix.ts:323: profile(\"deepseek-v4-pro\", \"DeepSeek V4 Pro\", \"deepseek\", \"mid-cloud\", [\"deepseek-v4-pro\"], {\nra/src/harness/matrix.ts:327: profile(\"glm-5.3-flash\", \"GLM 5.3 Flash\", \"zhipu-glm\", \"mid-cloud\", [\"glm-5.3-flash\", \"glm-5\", \"glm-4\"], {\nra/src/harness/matrix.ts:331: profile(\"kimi-k3.1-pro\", \"Kimi K3.1 Pro\", \"moonshot-kimi\", \"mid-cloud\", [\"kimi-k3\", \"kimi-k2\", \"kimi\"], {\nra/src/harness/matrix.ts:336: profile(\"minimax-m2.5\", \"MiniMax M2.5 / M3\", \"minimax\", \"code-specialized\", [\"minimax-m3\", \"minimax-m2\", \"minimax\"], {\nra/src/harness/matrix.ts:340: profile(\"qwen3-coder-480b\", \"Qwen3 Coder 480B (hosted)\", \"qwen\", \"code-specialized\", [\"qwen3-coder-480b\", \"qwen3-coder:480b\"], {\nra/src/harness/matrix.ts:344: profile(\"hy4-flash\", \"Hy4 flash\", \"tencent\", \"mid-cloud\", [\"hy4-flash\"], {\nra/src/harness/matrix.ts:348: profile(\"qwen3-coder-30b\", \"Qwen3 Coder 30B (local)\", \"qwen\", \"local-large\", [\"qwen3-coder:30b\", \"qwen3-coder-30b\", \"qwen3-coder\"], {\nra/src/harness/matrix.ts:353: profile(\"qwen3.8-27b\", \"Qwen3.8 27B (local)\", \"qwen\", \"local-large\", [\"qwen3.8\", \"qwen3.6\", \"qwen3.5\"], {\nra/src/harness/matrix.ts:357: profile(\"devstral-24b\", \"Devstral 24B (local)\", \"mistral\", \"local-large\", [\"devstral\"], {\nra/src/harness/matrix.ts:362: profile(\"gpt-oss-20b\", \"gpt-oss 20B (local)\", \"openai\", \"local-large\", [\"gpt-oss\"], {\nra/src/harness/matrix.ts:367: profile(\"qwen2.5-coder-7b\", \"Qwen2.5 Coder 7B (local small)\", \"qwen\", \"local-small\", [\"qwen2.5-coder:14b\", \"qwen2.5-coder\", \"qwen2.5\"], {\nra/src/harness/matrix.ts:371: profile(\"gpt-6-luna\", \"GPT-6 Luna\", \"openai\", \"mid-cloud\", [\"gpt-6-luna\"], {\nra/src/harness/matrix.ts:378: profile(\"gpt-5.6-luna\", \"GPT-5.6 Luna\", \"openai\", \"mid-cloud\", [\"gpt-5.6-luna\"], {\nra/src/harness/matrix.ts:383: profile(\"nemotron-3-ultra\", \"Nemotron 3 Ultra 550B\", \"nvidia\", \"mid-cloud\", [\"nemotron-3-ultra\", \"nemotron-3\", \"nemotron\"], {\nra/src/harness/matrix.ts:387: profile(\"minimax-m3.1-flash\", \"MiniMax M3.1 Flash\", \"minimax\", \"code-specialized\", [\"minimax-m3.1\"], {\nra/src/harness/matrix.ts:393: profile(\"glm-5.3\", \"GLM 5.3\", \"zhipu-glm\", \"mid-cloud\", [\"glm-5.3\"], {\nra/src/harness/matrix.ts:399: profile(\"muse-spark-1.3\", \"Muse Spark 1.3\", \"meta\", \"frontier-cloud\", [\"muse-spark-1.3\"], {\nra/src/harness/matrix.ts:403: profile(\"gpt-6.2-sol\", \"GPT-6.2 Sol\", \"openai\", \"mid-cloud\", [\"gpt-6.2-sol\"], {\nra/src/harness/matrix.ts:407: profile(\"mimo-v2.6-flash\", \"MiMo-V2.6 Flash\", \"xiaomi\", \"mid-cloud\", [\"mimo-v2.6-flash\", \"mimo\"], {\nra/src/harness/matrix.ts:412: profile(\"gpt-6.1-sol\", \"GPT-6.1 Sol\", \"openai\", \"mid-cloud\", [\"gpt-6.1-sol\"], {\nra/src/harness/matrix.ts:418: profile(\"gemini-3.8-flash\", \"Gemini 3.8 Flash\", \"google\", \"mid-cloud\", [\"gemini-3.8-flash\", \"gemini-3.8\", \"gemini-3.7-flash\"], {\nra/src/harness/matrix.ts:425: profile(\"gpt-6.1-terra\", \"GPT-6.1 Terra\", \"openai\", \"mid-cloud\", [\"gpt-6.1-terra\", \"gpt-5.6-terra\"], {\nra/src/harness/matrix.ts:430: profile(\"glm-5.4\", \"GLM 5.4\", \"zhipu-glm\", \"mid-cloud\", [\"glm-5.4\"], {\nra/src/harness/matrix.ts:436: profile(\"qwen3.8-flash\", \"Qwen3.8 Flash (hosted)\", \"qwen\", \"mid-cloud\", [\"qwen3.8-flash\"], {\nra/src/harness/matrix.ts:441: profile(\"hy4\", \"Hy4\", \"tencent\", \"mid-cloud\", [\"hy4\"], {\nra/src/harness/matrix.ts:447: profile(\"mimo-v2.6-pro\", \"MiMo-V2.6 Pro\", \"xiaomi\", \"mid-cloud\", [\"mimo-v2.6-pro\"], {\nra/src/harness/matrix.ts:451: profile(\"grok-4.7\", \"Grok 4.7\", \"xai\", \"frontier-cloud\", [\"grok-4.7\", \"grok-4\", \"grok\"], {\nra/src/harness/matrix.ts:457: profile(\"grok-build-0.1\", \"Grok Build 0.1\", \"xai\", \"code-specialized\", [\"grok-build\"], {\nra/src/harness/matrix.ts:462: profile(\"codestral-2508\", \"Codestral 25.08\", \"mistral\", \"code-specialized\", [\"codestral\"], {\nra/src/harness/matrix.ts:466: profile(\"deepseek-v3.2\", \"DeepSeek V3.2\", \"deepseek\", \"code-specialized\", [\"deepseek-v3.2\", \"deepseek-v3\"], {\nra/src/harness/matrix.ts:470: profile(\"copilot-fusion\", \"Copilot Fusion (hosted mix)\", \"generic\", \"frontier-cloud\", [\"copilot-fusion\"], {\nra/src/harness/matrix.ts:474: profile(\"gemini-4-argon\", \"Gemini 4 Argon\", \"google\", \"frontier-cloud\", [\"gemini-4-argon\"], {\nra/src/harness/matrix.ts:478: profile(\"llama3.1-8b\", \"Llama 3.1 8B (local)\", \"meta\", \"local-small\", [\"llama3.1:8b\", \"llama3.1\", \"llama3.2:3b\", \"llama3.2\"], {\nra/src/harness/matrix.ts:482: profile(\"deepseek-r1-14b\", \"DeepSeek-R1 14B (local)\", \"deepseek\", \"local-small\", [\"deepseek-r1:14b\", \"deepseek-r1:8b\", \"deepseek-r1:32b\", \"deepseek-r1\"], {\nra/src/harness/matrix.ts:488: profile(\"gemma4-e4b\", \"Gemma 4 E4B (local)\", \"google\", \"local-small\", [\"gemma4:e4b\", \"gemma4:e2b\", \"gemma4:12b\", \"gemma4\"], {\nra/src/harness/matrix.ts:493: profile(\"qwen3-8b\", \"Qwen3 8B (local)\", \"qwen\", \"local-small\", [\"qwen3:8b\", \"qwen3:4b\", \"qwen3:14b\", \"qwen3\"], {",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 0,
+        "cacheHit": true
+      },
+      {
+        "taskId": "legion-scout-ranking",
+        "status": "done",
+        "summary": "# RA — Harness Matrix (P4.2/P4.3)\n\n> The harness is where scores move. Terminal-Bench scores harness+model\n> pairs; the same model swings 10+ points by agent loop, and Epoch's\n> constant-scaffold board understates models tuned for a different loop.\n> RA's answer: a tuned harness profile per top model, resolved\n> automatically, eval-gated before it counts as tuned.\n> Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.\n\n## Design\n\n**Tiers** (maintainability: 100 profiles stay manageable as tier defaults +\nfamily defaults + per-model overrides):\n\n| Tier | Who | Shape |\n| --- | --- | --- |\n| `frontier-cloud` | Opus/Fable/GPT-6/Gemini 4/Muse Spark class | 1M-class windows, high/max reasoning, XML-section prompts, native tools |\n| `mid-cloud` | Sonnet/Haiku/Flash/DeepSeek/GLM/Kimi value lanes | fast, mid cost, Markdown prompts, native to\n[…2420 chars compressed…]\nLTS.md` (P4.3). Smoke-passed means the harness\n  machinery works for that profile offline; it says nothing about the\n  live model's coding quality, and the docs must never blur the two.\n\n**Resolution** (`resolveHarness`): exact profile id → longest alias\nsubstring match on the bare model id (provider prefix stripped) →",
+        "artifacts": [
+          "docs/HARNESS_MATRIX.md"
+        ],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 1,
+        "cacheHit": false
+      },
+      {
+        "taskId": "legion-draft-0",
+        "status": "done",
+        "summary": "Drafted 5 profile entries (ernie-5.5-flash, nemotron-3.5-super-vl, muse-ember, inkling-2-small, glm-4.7-flash) to /home/hatch/workspace/projects/ra/.ra-legion/pilot-drafts/group-0.ts. Skipped: live-eval tuning (no endpoint). Not checked: live model behaviour.",
+        "artifacts": [],
+        "tokensIn": 735,
+        "tokensOut": 65,
+        "costUsd": 0,
+        "ms": 126,
+        "cacheHit": false,
+        "model": "qwen3-coder-30b"
+      },
+      {
+        "taskId": "legion-draft-1",
+        "status": "done",
+        "summary": "Drafted 5 profile entries (gpt-5.4-mini, kimi-k2.5, llama-3.3-70b, qwen3-32b, phi-4) to /home/hatch/workspace/projects/ra/.ra-legion/pilot-drafts/group-1.ts. Skipped: live-eval tuning (no endpoint). Not checked: live model behaviour.",
+        "artifacts": [],
+        "tokensIn": 724,
+        "tokensOut": 59,
+        "costUsd": 0,
+        "ms": 126,
+        "cacheHit": false,
+        "model": "qwen3-coder-30b"
+      },
+      {
+        "taskId": "legion-draft-2",
+        "status": "done",
+        "summary": "Drafted 5 profile entries (ergo-1.0, deepseek-v4-flash-0731, deepseek-v4-flash-0423, glm-5.2, deepseek-v4-pro-0813) to /home/hatch/workspace/projects/ra/.ra-legion/pilot-drafts/group-2.ts. Skipped: live-eval tuning (no endpoint). Not checked: live model behaviour.",
+        "artifacts": [],
+        "tokensIn": 741,
+        "tokensOut": 66,
+        "costUsd": 0,
+        "ms": 126,
+        "cacheHit": false,
+        "model": "qwen3-coder-30b"
+      },
+      {
+        "taskId": "legion-draft-3",
+        "status": "done",
+        "summary": "Drafted 5 profile entries (kimi-k3, mistral-small-24b, gemini-3-flash-preview, solar-mini-4.5, gpt-6-luna-pro) to /home/hatch/workspace/projects/ra/.ra-legion/pilot-drafts/group-3.ts. Skipped: live-eval tuning (no endpoint). Not checked: live model behaviour.",
+        "artifacts": [],
+        "tokensIn": 735,
+        "tokensOut": 65,
+        "costUsd": 0,
+        "ms": 252,
+        "cacheHit": false,
+        "model": "qwen3-coder-30b"
+      },
+      {
+        "taskId": "legion-draft-4",
+        "status": "done",
+        "summary": "Drafted 5 profile entries (gemini-4-hydrogen, gemini-3.1-flash-lite, gemma4-31b, minimax-m3, claude-sonnet-5) to /home/hatch/workspace/projects/ra/.ra-legion/pilot-drafts/group-4.ts. Skipped: live-eval tuning (no endpoint). Not checked: live model behaviour.",
+        "artifacts": [],
+        "tokensIn": 728,
+        "tokensOut": 65,
+        "costUsd": 0,
+        "ms": 252,
+        "cacheHit": false,
+        "model": "qwen3-coder-30b"
+      },
+      {
+        "taskId": "legion-apply",
+        "status": "done",
+        "summary": "inserted:ernie-5.5-flash,nemotron-3.5-super-vl,muse-ember,inkling-2-small,glm-4.7-flash,gpt-5.4-mini,kimi-k2.5,llama-3.3-70b,qwen3-32b,phi-4,ergo-1.0,deepseek-v4-flash-0731,deepseek-v4-flash-0423,glm-5.2,deepseek-v4-pro-0813,kimi-k3,mistral-small-24b,gemini-3-flash-preview,solar-mini-4.5,gpt-6-luna-pro,gemini-4-hydrogen,gemini-3.1-flash-lite,gemma4-31b,minimax-m3,claude-sonnet-5\ntotal profiles: 75",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 26,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "legion-smoke",
+        "status": "done",
+        "summary": "…\n      \"failed\": 0,\n      \"failures\": []\n    }\n  ],\n  \"totals\": {\n    \"profiles\": 75,\n    \"checks\": 1641,\n    \"passed\": 1641,\n    \"failed\": 0\n  },\n  \"ok\": true\n}",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 144,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "legion-tests",
+        "status": "done",
+        "summary": "…\n(pass) edit machinery > search-replace applies unique blocks, rejects ambiguous/missing [0.29ms]\n(pass) edit machinery > diff verifies context; whole-file rejects diff payloads [0.41ms]\n(pass) smoke gate > all 75 profiles pass the offline gate [12.97ms]\n(pass) smoke gate > a corrupted profile fails the gate (negative control) [0.24ms]\n(pass) ra harness CLI > list prints 75 profiles; --json is parseable [217.31ms]\n(pass) ra harness CLI > resolve maps a model id to its profile; missing arg exits 1 [207.93ms]\n(pass) ra harness CLI > smoke exits 0 and reports PASS [167.00ms]\n\n 19 pass\n 0 fail\n 815 expect() calls\nRan 19 tests across 1 file. [630.00ms]",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 635,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "legion-verify-summary",
+        "status": "done",
+        "summary": "Recorded lane completed \"summarise slice-2 outcome\" from a 1883-char scoped packet.",
+        "artifacts": [],
+        "tokensIn": 471,
+        "tokensOut": 21,
+        "costUsd": 0,
+        "ms": 123,
+        "cacheHit": false,
+        "model": "claude-opus-5.5"
+      }
+    ],
+    "totals": {
+      "subagents": 12,
+      "toolWorkers": 6,
+      "llmCalls": 6,
+      "cacheHits": 1,
+      "tokensIn": 4134,
+      "tokensOut": 341,
+      "costUsd": 0,
+      "wallMs": 1044,
+      "denied": 0
+    }
+  }
+}

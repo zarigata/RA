@@ -27,6 +27,7 @@ import { listWorkflowRuns } from "../workflows/runs.ts";
 import type { WorkflowRunRecord } from "../workflows/types.ts";
 import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError, type WorkflowRunDiff, type WorkflowRunSummary } from "./run-compare.ts";
 import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalStatusStore } from "../bench/status.ts";
+import { defaultGateStatePath, loadGateState, type GateStateEntry } from "../harness/iterate.ts";
 import { RA_ROOT } from "../paths.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
@@ -326,6 +327,8 @@ export interface HarnessRow {
   bench: { suite: string; passAt1: number; passAtK: number; runsPerTask: number; live: boolean; date: string } | null;
   /** Bench trend across summaries, oldest first (P5.5); empty = never benched. */
   trend: BenchTrendPoint[];
+  /** Last regression-gate verdict (P5.2); null = gate never run for this profile. */
+  gate: GateStateEntry | null;
 }
 
 /** One bench summary's score for one profile — a trend point (P5.5). */
@@ -757,6 +760,12 @@ export function buildBoardState(
   const benchBoard = readBenchBoard(cwd);
   const benchByProfile = new Map((benchBoard.summary?.scores ?? []).map((s) => [s.profileId, s]));
   const trends = readBenchTrends(cwd);
+  let gateState: ReturnType<typeof loadGateState> = { version: 1, profiles: {} };
+  try {
+    gateState = loadGateState(defaultGateStatePath(benchRoot(cwd)));
+  } catch {
+    gateState = { version: 1, profiles: {} };
+  }
   const runRecords = listWorkflowRuns();
   let compare: WorkflowRunDiff | null = null;
   let compareError: string | null = null;
@@ -803,6 +812,7 @@ export function buildBoardState(
           ? { suite: benchBoard.summary.suite, passAt1: bench.passAt1, passAtK: bench.passAtK, runsPerTask: bench.runsPerTask, live: benchBoard.summary.live, date: benchBoard.summary.date }
           : null,
         trend: trends.get(p.id) ?? [],
+        gate: gateState.profiles[p.id] ?? null,
       };
     }),
     workflowRuns: runRecords.map(summarizeWorkflowRun),
@@ -1130,6 +1140,15 @@ function trendCell(trend: BenchTrendPoint[]): string {
   return `<span class="trend-cell">${sparklineSvg(trend, (p) => p.passAt1, [0, 1], 16)}${sparklineSvg(trend, (p) => p.medianTokens, [lo - pad, hi + pad], 11)}<span class="trend-last">${(last.passAt1 * 100).toFixed(0)}% · ${fmtTokens(last.medianTokens)} tok</span></span>`;
 }
 
+function gateCell(gate: GateStateEntry | null): string {
+  if (!gate) return '<span class="dim">not gated</span>';
+  const delta =
+    gate.deltaPassAt1 === null ? "" : ` Δ${gate.deltaPassAt1 >= 0 ? "+" : ""}${(gate.deltaPassAt1 * 100).toFixed(1)}%`;
+  const warn = gate.tokenWarning ? ' <span class="gate-warn" title="median tokens up >20% at equal pass@1">tok↑</span>' : "";
+  const label = gate.verdict === "pass" ? "PASS" : gate.verdict === "fail" ? "FAIL" : "REFUSED";
+  return `<span class="gate gate-${gate.verdict}" title="${escapeHtml(gate.reason)}">${label}${delta}</span> <span class="dim">${escapeHtml(gate.date)}</span>${warn}`;
+}
+
 function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench: BenchBoardInfo | null): string {
   const anyLive = rows.some((r) => r.trend.some((p) => p.live));
   const anyTrend = rows.some((r) => r.trend.length);
@@ -1138,7 +1157,7 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
       const benchCell = r.bench
         ? `${(r.bench.passAt1 * 100).toFixed(0)}% <span class="dim">${escapeHtml(r.bench.suite)}${r.bench.live ? "" : " recorded"}</span>`
         : '<span class="dim">—</span>';
-      return `<tr><td class="mono">${escapeHtml(r.id)}</td><td class="mono">${escapeHtml(r.model)}</td><td>${escapeHtml(r.tier)}</td><td class="num">${fmtTokens(r.contextBudget)}</td><td>${escapeHtml(r.editFormat)}</td><td>${escapeHtml(r.repair)}</td><td>${escapeHtml(r.evalStatus)}</td><td class="num">${r.smokePassed}/${r.smokeChecks}</td><td class="num">${benchCell}</td><td>${trendCell(r.trend)}</td></tr>`;
+      return `<tr><td class="mono">${escapeHtml(r.id)}</td><td class="mono">${escapeHtml(r.model)}</td><td>${escapeHtml(r.tier)}</td><td class="num">${fmtTokens(r.contextBudget)}</td><td>${escapeHtml(r.editFormat)}</td><td>${escapeHtml(r.repair)}</td><td>${escapeHtml(r.evalStatus)}</td><td class="num">${r.smokePassed}/${r.smokeChecks}</td><td class="num">${benchCell}</td><td>${trendCell(r.trend)}</td><td>${gateCell(r.gate)}</td></tr>`;
     })
     .join("");
   const benchLine = bench
@@ -1150,7 +1169,7 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
       ? "trend: pass@1 (top) + median tokens (below) per profile — brass = live, grey = recorded"
       : "trend: no live runs yet — recorded runs shown greyed";
   return `<p id="harness-summary">${rows.length} harness profiles · smoke gate ${smoke.passed}/${smoke.checks} checks ${smoke.ok ? "passing" : "FAILING"} · ${benchLine} · ${trendNote}</p>
-<table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th><th class="num">Bench pass@1</th><th>Trend</th></tr></thead><tbody>${body}</tbody></table>`;
+<table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th><th class="num">Bench pass@1</th><th>Trend</th><th>Gate</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
 const BOARD_CSS = `
@@ -1202,6 +1221,11 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
 .model-cell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:11.5rem;word-break:normal}
 .trend-cell{display:inline-flex;flex-direction:column;gap:1px;vertical-align:middle}
 .trend-cell .trend-last{font-family:ui-monospace,monospace;font-size:.72rem;color:var(--dim)}
+.gate{font-family:ui-monospace,monospace;font-size:.72rem;padding:.05rem .35rem;border:1px solid var(--line);border-radius:3px;white-space:nowrap}
+.gate-pass{color:var(--ok);border-color:var(--ok)}
+.gate-fail{color:var(--err);border-color:var(--err)}
+.gate-refused{color:var(--dim)}
+.gate-warn{color:var(--brass2);font-size:.72rem}
 svg.spark{display:block}
 .spark-live{fill:none;stroke:var(--brass2);stroke-width:1.4}
 .spark-rec{fill:none;stroke:var(--saved);stroke-width:1.4}

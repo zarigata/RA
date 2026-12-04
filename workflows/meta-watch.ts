@@ -28,6 +28,7 @@
 // the META_LOG contract.
 
 import { defineWorkflow } from "../ra/src/workflows/index.ts";
+import { resolveHarnessDetailed } from "../ra/src/harness/matrix.ts";
 
 interface SnapshotRow {
   model: string;
@@ -124,7 +125,7 @@ export default defineWorkflow({
       title: "draft META_LOG entry + matrix-refresh candidates",
       role: "docs",
       prompt:
-        "Draft today's META_LOG entry and the matrix-refresh candidate list. The scout found ranking movement at or above threshold. Follow docs/META_LOG.md format: dated entry, sources linked, claims marked CONFIRMED / CORRECTED / EXTENDED, actionable items become ROADMAP items the same day. Do not invent benchmark numbers — use placeholders where human verification against sources is owed.\n\nDATE:{input.date}\nSCOUT:{scout.summary}\nSNAPSHOT:{read-sources.summary}\n\nDraft: header \"## <date> — meta-watch: ranking movement above threshold\"; the scout evidence (delta, top mover, per-model moves with sources from SNAPSHOT); CONFIRMED lines for each model that moved at or above threshold; CORRECTED and EXTENDED placeholder lines; then \"### Matrix-refresh candidates\" naming those models (they feed workflows/matrix-refresh.ts). Return the entry text only.",
+        "Draft today's META_LOG entry, the matrix-refresh candidate list, and the profile-iterate candidate list. The scout found ranking movement at or above threshold. Follow docs/META_LOG.md format: dated entry, sources linked, claims marked CONFIRMED / CORRECTED / EXTENDED, actionable items become ROADMAP items the same day. Do not invent benchmark numbers — use placeholders where human verification against sources is owed.\n\nDATE:{input.date}\nSCOUT:{scout.summary}\nSNAPSHOT:{read-sources.summary}\n\nDraft: header \"## <date> — meta-watch: ranking movement above threshold\"; the scout evidence (delta, top mover, per-model moves with sources from SNAPSHOT); CONFIRMED lines for each model that moved at or above threshold; CORRECTED and EXTENDED placeholder lines; then \"### Matrix-refresh candidates\" naming those models (they feed workflows/matrix-refresh.ts); then \"### Profile-iterate candidates\": for each mover at or above threshold that resolves to a dedicated harness profile (resolve with `ra harness resolve <model>`; generic/inferred-generic resolutions are matrix-refresh candidates only), one line \"- <model> (profile <id>): ra harness iterate <id> --from <latest live summary> — ranking moved <from>-><to>\" (P5.2 refresh cadence: a ranking move re-opens the profile's tuning evidence). Return the entry text only.",
       inputs: ["scout", "read-sources"],
       budgetTokens: 30_000,
     },
@@ -194,6 +195,20 @@ export default defineWorkflow({
       const confirmed = candidates.length
         ? candidates.map((m) => `- CONFIRMED: ${m.model} moved ${m.from}->${m.to} (delta=${m.delta}, source: ${sourceOf.get(m.model) ?? "snapshot"}) in today's snapshot.`)
         : ["- CONFIRMED: (placeholder — scout reported movement at or above threshold; name the mover after source verification)"];
+      // P5.2 cadence: a mover with a dedicated harness profile also
+      // re-opens its tuning evidence — emit an iterate candidate.
+      // Snapshot rows carry display names ("Claude Opus 4.5"); the
+      // resolver matches model ids, so try the slugified form too.
+      // Only exact/alias matches count — an inferred profile is not
+      // in the matrix and cannot be iterated.
+      const iterateCandidates = candidates.flatMap((m) => {
+        const slug = m.model.toLowerCase().replace(/[^a-z0-9.]+/g, "-");
+        const direct = resolveHarnessDetailed(m.model);
+        const { profile, source } =
+          direct.source === "exact" || direct.source === "alias" ? direct : resolveHarnessDetailed(slug);
+        if (source !== "exact" && source !== "alias") return [];
+        return [`- ${m.model} (profile ${profile.id}, ${source} match): ra harness iterate ${profile.id} --from <latest live summary> — ranking moved ${m.from}->${m.to}`];
+      });
       return [
         `## ${date} — meta-watch: ranking movement above threshold`,
         "",
@@ -206,6 +221,9 @@ export default defineWorkflow({
         "",
         "### Matrix-refresh candidates",
         ...(candidates.length ? candidates.map((m) => `- ${m.model}`) : ["- (placeholder — movers at or above threshold)"]),
+        "",
+        "### Profile-iterate candidates",
+        ...(iterateCandidates.length ? iterateCandidates : ["- none (movers resolve to the generic profile — matrix-refresh candidates only)"]),
         "",
         "Feed candidates to workflows/matrix-refresh.ts; actionable items become ROADMAP items the same day.",
       ].join("\n");

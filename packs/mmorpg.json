@@ -13,6 +13,75 @@
     "scopedWhileIterating": true
   },
   "description": "Low-poly mystical-fantasy + steampunk MMORPG: Go server (server/) + Godot 4.7.2 client (godot/). Python integration suites in server/test_*.py drive a freshly built server binary; Go unit tests in server/*_test.go.",
+  "inventory": {
+    "items": [
+      {
+        "countLabel": "suites",
+        "group": "python",
+        "id": "py-suites",
+        "kind": "glob",
+        "label": "Python suites",
+        "pattern": "server/test_*.py"
+      },
+      {
+        "countLabel": "check() call sites",
+        "group": "python",
+        "id": "py-checks",
+        "kind": "tool",
+        "label": "Python check() sites",
+        "tool": "count-py-tests"
+      },
+      {
+        "countLabel": "test files",
+        "group": "go",
+        "id": "go-files",
+        "kind": "glob",
+        "label": "Go test files",
+        "pattern": "server/*_test.go"
+      },
+      {
+        "countLabel": "func Test",
+        "group": "go",
+        "id": "go-tests",
+        "kind": "tool",
+        "label": "Go test functions",
+        "tool": "count-go-tests"
+      },
+      {
+        "countLabel": "gdscript files",
+        "group": "client",
+        "id": "gd-scripts",
+        "kind": "tool",
+        "label": "GDScript files",
+        "tool": "count-gd-scripts"
+      },
+      {
+        "file": "server/run_battery.py",
+        "group": "battery",
+        "id": "battery-read",
+        "kind": "read",
+        "label": "Battery runner",
+        "maxLines": 80
+      },
+      {
+        "group": "tree",
+        "id": "git-head",
+        "kind": "tool",
+        "label": "Tree HEAD",
+        "tool": "git-head"
+      },
+      {
+        "args": {
+          "count": "5"
+        },
+        "group": "tree",
+        "id": "git-log",
+        "kind": "tool",
+        "label": "Recent commits",
+        "tool": "git-log"
+      }
+    ]
+  },
   "languages": [
     "go",
     "gdscript",

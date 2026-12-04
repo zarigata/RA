@@ -913,29 +913,33 @@ if (args[0] === "pack") {
           /* no daemon listening: the proof still runs */
         }
       };
-      console.log(`Fleet pack proof: ${pack.name} test-suite inventory (read-only; recorded LLM lanes)…`);
+      console.log(`Fleet pack proof: ${pack.name} test-surface inventory (read-only; recorded LLM lanes)…`);
       const result = await runFleetProof(pack, { emitTree });
       const date = new Date().toISOString().slice(0, 10);
-      const jsonPath = join(RA_ROOT, "benchmarks", `fleet-pack-proof-${date}.json`);
-      const mdPath = join(RA_ROOT, "benchmarks", `fleet-pack-proof-${date}.md`);
+      const jsonPath = join(RA_ROOT, "benchmarks", `fleet-pack-proof-${pack.name}-${date}.json`);
+      const mdPath = join(RA_ROOT, "benchmarks", `fleet-pack-proof-${pack.name}-${date}.md`);
       writeFileSync(jsonPath, JSON.stringify(result, null, 2));
-      writeFileSync(mdPath, renderProofReport(result, date));
+      writeFileSync(mdPath, renderProofReport(result, date, pack.suites.battery.command.join(" ")));
       const b = result.baseline.totals;
       const l = result.legion.totals;
       const summary = {
         pack: result.pack,
         treeUntouched: result.treeUntouched,
-        inventory: { pySuites: result.inventory.pySuites.length, goSuites: result.inventory.goSuites.length, pyChecks: result.inventory.pyChecks, goTests: result.inventory.goTests, gdScripts: result.inventory.gdScripts },
+        inventory: result.inventory.items.map((i) => ({ id: i.id, label: i.label, group: i.group, kind: i.kind, count: i.count })),
         baseline: { tokens: b.tokensIn + b.tokensOut, wallMs: b.wallMs, subagents: b.subagents },
         legion: { tokens: l.tokensIn + l.tokensOut, wallMs: l.wallMs, subagents: l.subagents, cacheHits: l.cacheHits },
         report: mdPath,
       };
+      const inventoryLine = result.inventory.items
+        .filter((i) => i.count != null)
+        .map((i) => `${i.label} ${i.count!.toLocaleString("en-US")}`)
+        .join(" · ");
       console.log(
         asJson
           ? JSON.stringify(summary, null, 2)
-          : `baseline: ${b.wallMs}ms · ${b.tokensIn + b.tokensOut} tok · ${b.subagents} subagents\nlegion:   ${l.wallMs}ms · ${l.tokensIn + l.tokensOut} tok · ${l.subagents} subagents · cache hits ${l.cacheHits}\ninventory: ${summary.inventory.pySuites} py suites (${summary.inventory.pyChecks} check() calls) · ${summary.inventory.goSuites} go files (${summary.inventory.goTests} tests) · ${summary.inventory.gdScripts} gdscript\nfleet tree untouched: ${result.treeUntouched ? "yes" : "NO — drift recorded in report"}\nreport: ${mdPath}`,
+          : `baseline: ${b.wallMs}ms · ${b.tokensIn + b.tokensOut} tok · ${b.subagents} subagents\nlegion:   ${l.wallMs}ms · ${l.tokensIn + l.tokensOut} tok · ${l.subagents} subagents · cache hits ${l.cacheHits}\ninventory: ${inventoryLine}\nfleet tree untouched: ${result.treeUntouched ? "yes" : "NO — drift recorded in report"}\nreport: ${mdPath}`,
       );
-      process.exit(result.inventory.pySuites.length ? 0 : 1);
+      process.exit(result.inventory.items.some((i) => (i.count ?? 0) > 0) ? 0 : 1);
     } catch (e) {
       console.error(e instanceof Error ? e.message : String(e));
       process.exit(classifyError(e));

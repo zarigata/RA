@@ -13,6 +13,59 @@
     "scopedWhileIterating": true
   },
   "description": "Godot 4.7.2 kart racer (Crash Tag Team Racing-inspired mechanics, original world). Game in godot/; GDScript suites in godot/tests/test_*.gd (65 suites) driven by godot/tests/run_battery.sh.",
+  "inventory": {
+    "items": [
+      {
+        "countLabel": "suites",
+        "group": "suites",
+        "id": "gd-suites",
+        "kind": "glob",
+        "label": "GDScript suites",
+        "pattern": "godot/tests/test_*.gd"
+      },
+      {
+        "countLabel": "suite files",
+        "group": "suites",
+        "id": "suite-count",
+        "kind": "tool",
+        "label": "Suite count",
+        "tool": "suite-count"
+      },
+      {
+        "countLabel": "check() call sites",
+        "group": "suites",
+        "id": "check-sites",
+        "kind": "tool",
+        "label": "check() sites",
+        "tool": "count-check-sites"
+      },
+      {
+        "countLabel": "gdscript files",
+        "group": "client",
+        "id": "gd-scripts",
+        "kind": "tool",
+        "label": "GDScript files",
+        "tool": "count-gd-scripts"
+      },
+      {
+        "group": "tree",
+        "id": "git-head",
+        "kind": "tool",
+        "label": "Tree HEAD",
+        "tool": "git-head"
+      },
+      {
+        "args": {
+          "count": "5"
+        },
+        "group": "tree",
+        "id": "git-log",
+        "kind": "tool",
+        "label": "Recent commits",
+        "tool": "git-log"
+      }
+    ]
+  },
   "languages": [
     "gdscript"
   ],
@@ -169,6 +222,28 @@
       ],
       "description": "GDScript suite file count",
       "name": "suite-count",
+      "outputCapLines": 5
+    },
+    {
+      "class": "read",
+      "command": [
+        "bash",
+        "-lc",
+        "grep -r 'check(' godot/tests --include='test_*.gd' | grep -v 'func check(' | grep -v 'func _check(' | wc -l"
+      ],
+      "description": "check() assertion call sites across godot/tests/test_*.gd (definitions excluded)",
+      "name": "count-check-sites",
+      "outputCapLines": 5
+    },
+    {
+      "class": "read",
+      "command": [
+        "bash",
+        "-lc",
+        "find godot -name '*.gd' | wc -l"
+      ],
+      "description": "GDScript files under godot/",
+      "name": "count-gd-scripts",
       "outputCapLines": 5
     }
   ],

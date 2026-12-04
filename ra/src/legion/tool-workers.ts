@@ -13,13 +13,65 @@ export interface ToolOutcome {
   testStatus?: "pass" | "fail" | "unknown";
 }
 
+export interface LocalToolArgSpec {
+  /** Regex (anchored at substitution) the value must match. */
+  pattern: string;
+  description?: string;
+}
+
 export interface LocalToolDef {
-  /** argv, executed without a shell. First element is the binary. */
+  /**
+   * argv template, executed without a shell. First element is the
+   * binary. "{arg}" placeholders substitute declared args (P4.7
+   * bridge generalisation — pack tools keep their allowlists).
+   */
   command: string[];
   description?: string;
   timeoutMs?: number;
   /** Output tail cap in lines (default 12). Packs raise it for inventories. */
   outputCapLines?: number;
+  /** Working directory relative to the project root (must not escape it). */
+  cwd?: string;
+  /** Declared template args; undeclared/missing/pattern-failing values are rejected. */
+  args?: Record<string, LocalToolArgSpec>;
+  /**
+   * Whether callers may append raw argv (args.argv). Config-declared
+   * tools default to true (legacy); pack-bridged tools set false so
+   * the template + patterns are the whole contract.
+   */
+  allowArgv?: boolean;
+}
+
+const TEMPLATE_PLACEHOLDER_RE = /\{([a-zA-Z][a-zA-Z0-9_]*)\}/g;
+
+/**
+ * Substitute declared args into an argv template, enforcing patterns.
+ * The single substitution path for pack tools (direct + bridged):
+ * undeclared placeholders, missing values, undeclared caller args,
+ * and pattern failures all throw before anything spawns.
+ */
+export function substituteTemplate(
+  command: string[],
+  specs: Record<string, LocalToolArgSpec> | undefined,
+  values: Record<string, string>,
+  label: string,
+): string[] {
+  const declared = specs ?? {};
+  for (const key of Object.keys(values)) {
+    if (!declared[key]) throw new Error(`${label}: arg '${key}' is not declared`);
+  }
+  return command.map((part) =>
+    part.replace(TEMPLATE_PLACEHOLDER_RE, (_m, argName: string) => {
+      const spec = declared[argName];
+      const value = values[argName];
+      if (!spec) throw new Error(`${label}: placeholder {${argName}} is not declared`);
+      if (value == null) throw new Error(`${label}: missing arg '${argName}'`);
+      if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) {
+        throw new Error(`${label}: arg '${argName}' value '${value}' rejected by pattern ${spec.pattern}`);
+      }
+      return value;
+    }),
+  );
 }
 
 export interface LegionConfig {
@@ -57,10 +109,36 @@ export function validateLegionConfig(raw: unknown): { config: LegionConfig; erro
           errors.push(`legion.tools.${name}.command must be a non-empty string array`);
           continue;
         }
+        const toolArgs: Record<string, LocalToolArgSpec> = {};
+        if (d.args != null && typeof d.args === "object" && !Array.isArray(d.args)) {
+          for (const [argName, argRaw] of Object.entries(d.args as Record<string, unknown>)) {
+            const a = argRaw as Record<string, unknown>;
+            if (typeof a?.pattern !== "string" || !a.pattern) {
+              errors.push(`legion.tools.${name}.args.${argName}.pattern must be a non-empty regex string`);
+              continue;
+            }
+            try {
+              new RegExp(a.pattern);
+            } catch {
+              errors.push(`legion.tools.${name}.args.${argName}.pattern '${a.pattern}' is not a valid regex`);
+              continue;
+            }
+            toolArgs[argName] = { pattern: a.pattern, description: typeof a.description === "string" ? a.description : undefined };
+          }
+        } else if (d.args != null) {
+          errors.push(`legion.tools.${name}.args must be an object`);
+        }
+        if (d.cwd != null && (typeof d.cwd !== "string" || d.cwd.split("/").includes(".."))) {
+          errors.push(`legion.tools.${name}.cwd must be a relative path inside the project root`);
+        }
         config.tools[name] = {
           command: d.command as string[],
           description: typeof d.description === "string" ? d.description : undefined,
           timeoutMs: typeof d.timeoutMs === "number" ? d.timeoutMs : undefined,
+          outputCapLines: typeof d.outputCapLines === "number" ? d.outputCapLines : undefined,
+          cwd: typeof d.cwd === "string" ? d.cwd : undefined,
+          args: Object.keys(toolArgs).length ? toolArgs : undefined,
+          allowArgv: typeof d.allowArgv === "boolean" ? d.allowArgv : undefined,
         };
       }
     }
@@ -138,8 +216,27 @@ export async function runToolWorker(
 ): Promise<ToolOutcome> {
   const local = config.tools[name];
   if (local) {
-    const extra = Array.isArray(args.argv) ? (args.argv as string[]) : [];
-    const { out, code } = await runArgv([...local.command, ...extra], cwd, local.timeoutMs ?? 120_000);
+    // Pack-bridged tools (allowArgv:false) accept ONLY declared template
+    // args — raw argv appending would bypass their allowlists.
+    if (local.allowArgv === false && args.argv !== undefined) {
+      throw new Error(`tool '${name}': raw argv is not accepted (declared template args only)`);
+    }
+    const values: Record<string, string> = {};
+    for (const [k, v] of Object.entries(args)) {
+      if (k === "argv") continue;
+      values[k] = String(v);
+    }
+    const argv = substituteTemplate(local.command, local.args, values, `tool '${name}'`);
+    const extra = local.allowArgv === false ? [] : Array.isArray(args.argv) ? (args.argv as string[]) : [];
+    let toolCwd = cwd;
+    if (local.cwd && local.cwd !== ".") {
+      const resolved = join(cwd, local.cwd);
+      if (!resolved.startsWith(cwd.endsWith("/") ? cwd : cwd + "/") && resolved !== cwd) {
+        throw new Error(`tool '${name}': cwd '${local.cwd}' escapes the project root`);
+      }
+      toolCwd = resolved;
+    }
+    const { out, code } = await runArgv([...argv, ...extra], toolCwd, local.timeoutMs ?? 120_000);
     return { summary: tail(out, local.outputCapLines ?? 12), artifacts: [], testStatus: code === 0 ? "pass" : "fail" };
   }
   switch (name) {

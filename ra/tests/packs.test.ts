@@ -8,7 +8,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildProofTasks, parseInventory, renderProofReport, runFleetProof, snapshotFleetTree } from "../src/packs/proof.ts";
+import { buildProofTasks, parseEvidenceBlocks, renderProofReport, runFleetProof, snapshotFleetTree } from "../src/packs/proof.ts";
+import { DEFAULT_LEGION_CONFIG, runToolWorker, type LegionConfig } from "../src/legion/tool-workers.ts";
 import {
   findPack,
   loadPacks,
@@ -178,15 +179,17 @@ describe("runPackTool + read-only enforcement", () => {
 });
 
 describe("Legion bridge + read-only task gate", () => {
-  test("read-only bridge excludes write, arg-taking, and subdir tools", () => {
+  test("bridge carries arg-taking and subdir tools; read-only still excludes write-class", () => {
     const mmorpg = findPack("mmorpg", join(REPO, "packs"));
     const ro = packToLegionConfig(mmorpg, { readOnly: true });
-    expect(Object.keys(ro.tools ?? {}).sort()).toEqual(["count-gd-scripts", "count-go-tests", "count-py-tests", "git-head", "suite-list-go", "suite-list-py"]);
+    expect(Object.keys(ro.tools ?? {}).sort()).toEqual(["count-gd-scripts", "count-go-tests", "count-py-tests", "git-head", "git-log", "suite-list-go", "suite-list-py"]);
     expect(ro.tools?.["suite-list-py"]?.outputCapLines).toBe(120);
+    expect(ro.tools?.["git-log"]?.args?.count?.pattern).toBe("[0-9]{1,3}");
+    expect(ro.tools?.["git-log"]?.allowArgv).toBe(false);
     const full = packToLegionConfig(mmorpg);
-    // go-vet/go-build: go-vet has a subdir cwd (bridge-excluded), go-build is arg-free at root.
+    // go-vet's subdir cwd now bridges too (cwd carried, escape-checked at run).
     expect(Object.keys(full.tools ?? {})).toContain("go-build");
-    expect(Object.keys(full.tools ?? {})).not.toContain("go-vet");
+    expect(full.tools?.["go-vet"]?.cwd).toBe("server");
     expect(full.maxSubagents).toBe(64);
   });
 
@@ -229,36 +232,97 @@ describe("CLI surface", () => {
   });
 });
 
-describe("fleet proof (P4.7)", () => {
-  test("proof task lists pass the read-only gate and carry no write tasks", () => {
-    const mmorpg = findPack("mmorpg", join(REPO, "packs"));
-    for (const mode of ["legion", "baseline"] as const) {
-      const tasks = buildProofTasks(mode);
-      expect(tasks.some((t) => t.write)).toBe(false);
-      const names = tasks.filter((t) => t.tool).map((t) => t.tool!.name);
-      expect(readOnlyTaskErrors(mmorpg, names)).toEqual([]);
+describe("fleet proof (P4.7, generalised)", () => {
+  test("proof task lists are built from the pack inventory spec and pass the read-only gate", () => {
+    for (const name of ["mmorpg", "zaryville", "fuse-racers"]) {
+      const pack = findPack(name, join(REPO, "packs"));
+      expect(pack.inventory?.items.length).toBeGreaterThan(0);
+      for (const mode of ["legion", "baseline"] as const) {
+        const tasks = buildProofTasks(pack, mode);
+        expect(tasks.some((t) => t.write)).toBe(false);
+        const names = tasks.filter((t) => t.tool).map((t) => t.tool!.name);
+        expect(readOnlyTaskErrors(pack, names)).toEqual([]);
+        // Every inventory item becomes exactly one tool task.
+        const itemTasks = tasks.filter((t) => t.tool && t.id.includes("-t-") && !t.id.endsWith("-again"));
+        expect(itemTasks.length).toBe(pack.inventory!.items.length);
+      }
+      expect(buildProofTasks(pack, "legion").length).toBeGreaterThan(buildProofTasks(pack, "baseline").length);
+      // Arg-taking pack tools ride the bridge now (git-log {count}).
+      const bridge = packToLegionConfig(pack, { readOnly: true });
+      expect(bridge.tools?.["git-log"]?.args?.count?.pattern).toBe("[0-9]{1,3}");
+      expect(bridge.tools?.["git-log"]?.allowArgv).toBe(false);
+      expect(bridge.tools?.["godot-import"]).toBeUndefined(); // write-class excluded (zaryville/fuse); mmorpg has none
     }
-    expect(buildProofTasks("legion").length).toBeGreaterThan(buildProofTasks("baseline").length);
   });
 
-  test("parseInventory reads raw tool shapes and scout restatements", () => {
-    const raw = "[proof-t-glob-py] server/test_a.py\nserver/test_b.py\n[proof-t-count-py] 42\n[proof-t-count-go] 7\nserver/x_test.go\n[proof-t-count-gd] 99";
-    expect(parseInventory(raw)).toEqual({ pySuites: 2, pyChecks: 42, goSuites: 1, goTests: 7, gdScripts: 99 });
-    const restated = "Python: 46 suites, 300 check() calls. Go: 3 test files, 12 go test functions. Client: 500 gdscript files.";
-    expect(parseInventory(restated)).toEqual({ pySuites: 46, pyChecks: 300, goSuites: 3, goTests: 12, gdScripts: 500 });
+  test("parseEvidenceBlocks splits lead evidence into per-task blocks", () => {
+    const prompt = "intro\n[proof-t-py-suites] server/test_a.py\nserver/test_b.py\n[proof-t-py-checks] 42\n[proof-s-python] python: Python suites: 2 suites";
+    const blocks = parseEvidenceBlocks(prompt);
+    expect(blocks.get("proof-t-py-checks")).toBe("42");
+    expect(blocks.get("proof-t-py-suites")).toContain("server/test_b.py");
+    expect(blocks.get("proof-s-python")).toContain("Python suites: 2");
   });
 
-  test("end-to-end proof on a fixture tree: inventory exact, tree untouched, Legion cheaper", async () => {
+  test("inventory validation: write-class tool items and bad args fail by name", () => {
+    const mmorpg = findPack("mmorpg", join(REPO, "packs"));
+    const raw = JSON.parse(JSON.stringify(mmorpg)) as Record<string, unknown>;
+    const badTool = validatePack({ ...raw, inventory: { items: [{ id: "x", label: "X", group: "g", kind: "tool", tool: "go-build" }] } });
+    expect(badTool.errors.join(" ")).toContain("write-class");
+    const badArg = validatePack({ ...raw, inventory: { items: [{ id: "x", label: "X", group: "g", kind: "tool", tool: "git-log", args: { count: "5; rm -rf" } }] } });
+    expect(badArg.errors.join(" ")).toContain("rejected by pattern");
+    const badGlob = validatePack({ ...raw, inventory: { items: [{ id: "x", label: "X", group: "g", kind: "glob", pattern: "../*.py" }] } });
+    expect(badGlob.errors.join(" ")).toContain("'..' segment");
+    const dup = validatePack({ ...raw, inventory: { items: [
+      { id: "x", label: "X", group: "g", kind: "glob", pattern: "*.py" },
+      { id: "x", label: "Y", group: "g", kind: "glob", pattern: "*.go" },
+    ] } });
+    expect(dup.errors.join(" ")).toContain("duplicate inventory id");
+  });
+
+  test("bridge executes arg-taking and subdir-cwd pack tools with allowlists intact", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-bridge-"));
+    mkdirSync(join(dir, "sub"), { recursive: true });
+    writeFileSync(join(dir, "sub", "a.txt"), "hello\n");
+    writeFileSync(join(dir, "sub", "b.txt"), "world\n");
+    await Bun.spawn(["git", "init", "-q"], { cwd: dir }).exited;
+    await Bun.spawn(["git", "add", "-A"], { cwd: dir }).exited;
+    await Bun.spawn(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], { cwd: dir }).exited;
+    const { pack: fixturePack, errors } = validatePack({
+      name: "fixture", version: 1, description: "bridge fixture", root: dir, languages: ["text"],
+      lead: {}, claims: { recordDir: "/tmp", scopeRule: "x" },
+      conventions: { scopedWhileIterating: true, fullBatteryBeforeClose: true, notes: [] },
+      tools: [
+        { name: "git-log", class: "read", command: ["git", "log", "--oneline", "-{count}"], args: { count: { pattern: "[0-9]{1,3}" } } },
+        { name: "sub-count", class: "read", command: ["bash", "-lc", "ls *.txt | wc -l"], cwd: "sub" },
+      ],
+      suites: { scoped: [{ name: "s", class: "write", command: ["true"] }], battery: { name: "battery", class: "write", command: ["true"] } },
+    });
+    expect(errors).toEqual([]);
+    const config = { ...DEFAULT_LEGION_CONFIG, ...packToLegionConfig(fixturePack!, { readOnly: true }) } as LegionConfig;
+    const log = await runToolWorker("git-log", { count: "1" }, dir, config);
+    expect(log.summary).toContain("init");
+    await expect(runToolWorker("git-log", { count: "1;rm" }, dir, config)).rejects.toThrow(/rejected by pattern/);
+    await expect(runToolWorker("git-log", { count: "1", argv: ["--all"] }, dir, config)).rejects.toThrow(/raw argv is not accepted/);
+    await expect(runToolWorker("git-log", {}, dir, config)).rejects.toThrow(/missing arg/);
+    const sub = await runToolWorker("sub-count", {}, dir, config);
+    expect(sub.summary.trim()).toBe("2");
+  });
+
+  test("end-to-end generalised proof on a fixture tree: inventory exact, tree untouched, Legion cheaper", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ra-proof-"));
     mkdirSync(join(dir, "server"), { recursive: true });
     mkdirSync(join(dir, "godot"), { recursive: true });
-    writeFileSync(join(dir, "server", "test_a.py"), "def check(name, ok):\n    pass\n\ncheck('one', True)\ncheck('two', True)\n");
-    writeFileSync(join(dir, "server", "test_b.py"), "check('three', True)\n");
-    writeFileSync(join(dir, "server", "x_test.go"), "package x\n\nfunc TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}\n");
-    writeFileSync(join(dir, "server", "run_battery.py"), "# battery: go build/test + python suites\n# usage: run_battery.py [--skip-soak]\n");
-    writeFileSync(join(dir, "TEST_CAMPAIGN.md"), "# campaign\n".repeat(200));
-    writeFileSync(join(dir, "godot", "a.gd"), "extends Node\n");
-    writeFileSync(join(dir, "godot", "b.gd"), "extends Node\n");
+    // Representative scale: glob evidence must be large enough that
+    // scoped packets (Legion) vs one-agent-carries-everything
+    // (baseline) is the measured effect, not prompt overhead noise.
+    for (let i = 0; i < 24; i++) {
+      writeFileSync(join(dir, "server", `test_s${String(i).padStart(2, "0")}.py`), "def check(name, ok):\n    pass\n\ncheck('one', True)\ncheck('two', True)\n");
+    }
+    for (let i = 0; i < 8; i++) {
+      writeFileSync(join(dir, "server", `m${i}_test.go`), "package x\n\nfunc TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}\n");
+    }
+    writeFileSync(join(dir, "server", "run_battery.py"), "# battery: go build/test + python suites\n# usage: run_battery.py [--skip-soak]\n" + "# detail line\n".repeat(400));
+    for (let i = 0; i < 30; i++) writeFileSync(join(dir, "godot", `s${i}.gd`), "extends Node\n");
     await Bun.spawn(["git", "init", "-q"], { cwd: dir }).exited;
     await Bun.spawn(["git", "add", "-A"], { cwd: dir }).exited;
     await Bun.spawn(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], { cwd: dir }).exited;
@@ -266,27 +330,37 @@ describe("fleet proof (P4.7)", () => {
     const mmorpg = findPack("mmorpg", join(REPO, "packs"));
     const fixture: ProjectPack = { ...mmorpg, root: dir };
     const result = await runFleetProof(fixture);
-    expect(result.inventory.pySuites.sort()).toEqual(["server/test_a.py", "server/test_b.py"]);
-    expect(result.inventory.goSuites).toEqual(["server/x_test.go"]);
-    expect(result.inventory.pyChecks).toBe(3);
-    expect(result.inventory.goTests).toBe(2);
-    expect(result.inventory.gdScripts).toBe(2);
+    const byId = new Map(result.inventory.items.map((i) => [i.id, i]));
+    expect(byId.get("py-suites")?.count).toBe(24);
+    expect(byId.get("py-suites")?.files).toContain("server/test_s00.py");
+    expect(byId.get("py-checks")?.count).toBe(48);
+    expect(byId.get("go-files")?.count).toBe(8);
+    expect(byId.get("go-tests")?.count).toBe(16);
+    expect(byId.get("gd-scripts")?.count).toBe(30);
+    expect(byId.get("git-log")?.count).toBeNull(); // arg-taking bridge tool ran; log output is evidence, not a counter
+    expect(byId.get("git-log")?.detail).toContain("init");
+    expect(byId.get("git-head")?.detail).toMatch(/^[0-9a-f]{40}$/);
     expect(result.treeUntouched).toBe(true);
     expect(result.before.head).toBe(result.after.head);
+    expect(result.before.porcelainHash).toBe(result.after.porcelainHash);
     expect(result.legion.totals.cacheHits).toBeGreaterThanOrEqual(1);
     expect(result.legion.totals.denied).toBe(0);
     const bTok = result.baseline.totals.tokensIn + result.baseline.totals.tokensOut;
     const lTok = result.legion.totals.tokensIn + result.legion.totals.tokensOut;
     expect(lTok).toBeLessThan(bTok);
-    const md = renderProofReport(result, "2026-12-04");
+    expect(result.narrative).toContain("Python suites: 24");
+    const md = renderProofReport(result, "2026-12-04", "python3 server/run_battery.py --skip-soak");
     expect(md).toContain("Fleet-tree untouched evidence");
     expect(md).toContain("Identical: **yes**");
+    expect(md).toContain("Porcelain before: 0 lines · sha256");
     const snap = await snapshotFleetTree(dir);
     expect(snap.porcelainLines).toBe(0);
   });
 
-  test("proof refuses non-mmorpg packs by name (v1 scope, stated)", async () => {
-    const zaryville = findPack("zaryville", join(REPO, "packs"));
-    await expect(runFleetProof(zaryville)).rejects.toThrow(/covers the mmorpg pack only/);
+  test("proof refuses template packs and packs without an inventory spec, by name", async () => {
+    const mmorpg = findPack("mmorpg", join(REPO, "packs"));
+    await expect(runFleetProof({ ...mmorpg, template: true })).rejects.toThrow(/is a template/);
+    const { inventory: _inv, ...noInv } = mmorpg;
+    await expect(runFleetProof(noInv as ProjectPack)).rejects.toThrow(/declares no inventory spec/);
   });
 });

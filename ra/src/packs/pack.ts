@@ -21,7 +21,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import type { HarnessTier } from "../harness/matrix.ts";
-import type { LegionConfig, LocalToolDef } from "../legion/tool-workers.ts";
+import { substituteTemplate, type LegionConfig, type LocalToolDef } from "../legion/tool-workers.ts";
 import type { SubagentRole } from "../legion/types.ts";
 import { validateHooksConfig } from "../hooks/config.ts";
 import type { HookDef } from "../hooks/types.ts";
@@ -53,6 +53,32 @@ export interface PackSuite extends PackTool {
   pattern?: string;
 }
 
+/**
+ * One inventory item for the generalised pack proof (P4.7 remainder):
+ * a read-only measurement the Legion executes through tool workers.
+ * `glob` lists files (count = matches), `tool` runs a read-class pack
+ * counter tool (count = its bare-number output), `read` captures a
+ * file head as evidence (no count). Items sharing a `group` get one
+ * scout subagent in the proof.
+ */
+export interface PackInventoryItem {
+  id: string;
+  label: string;
+  group: string;
+  kind: "glob" | "tool" | "read";
+  /** glob: pattern relative to root. */
+  pattern?: string;
+  /** tool: read-class pack tool name. */
+  tool?: string;
+  /** tool: template arg values (validated against the tool's patterns). */
+  args?: Record<string, string>;
+  /** read: file relative to root. */
+  file?: string;
+  maxLines?: number;
+  /** What the count means, e.g. "check() call sites" (report wording). */
+  countLabel?: string;
+}
+
 export interface ProjectPack {
   name: string;
   version: number;
@@ -72,6 +98,13 @@ export interface ProjectPack {
   };
   tools: PackTool[];
   suites: { scoped: PackSuite[]; battery: PackSuite };
+  /** Read-only inventory spec for `ra pack proof` (generalised P4.7). */
+  inventory?: { items: PackInventoryItem[] };
+  /**
+   * Template pack: schema-valid but not bound to a real tree yet
+   * (root is a placeholder). Proof refuses templates by name.
+   */
+  template?: boolean;
   /**
    * Pack-declared lifecycle hooks (P4.8): fire inside pack Legion runs
    * after ra.json hooks. Validated by the shared hooks validator;
@@ -271,6 +304,78 @@ export function validatePack(raw: unknown): { pack?: ProjectPack; errors: string
   const notes = Array.isArray(convRaw.notes) ? (convRaw.notes as unknown[]) : [];
   if (!notes.every((n) => typeof n === "string")) errors.push("pack.conventions.notes: must be a string array");
 
+  let inventory: ProjectPack["inventory"];
+  if (p.inventory !== undefined) {
+    const invRaw = (p.inventory ?? {}) as Record<string, unknown>;
+    const itemsRaw = Array.isArray(invRaw.items) ? (invRaw.items as unknown[]) : [];
+    if (!itemsRaw.length) errors.push("pack.inventory.items: must declare at least one inventory item");
+    const items: PackInventoryItem[] = [];
+    const seenIds = new Set<string>();
+    itemsRaw.forEach((raw, i) => {
+      const path = `pack.inventory.items[${i}]`;
+      if (raw == null || typeof raw !== "object") {
+        errors.push(`${path}: must be an object`);
+        return;
+      }
+      const it = raw as Record<string, unknown>;
+      const id = typeof it.id === "string" ? it.id : "";
+      if (!NAME_RE.test(id)) errors.push(`${path}.id: '${id}' must match ${NAME_RE}`);
+      if (seenIds.has(id)) errors.push(`${path}.id: duplicate inventory id '${id}'`);
+      seenIds.add(id);
+      if (typeof it.label !== "string" || !it.label) errors.push(`${path}.label: must be a non-empty string`);
+      if (typeof it.group !== "string" || !NAME_RE.test(it.group)) errors.push(`${path}.group: must match ${NAME_RE}`);
+      const kind = it.kind;
+      if (kind !== "glob" && kind !== "tool" && kind !== "read") {
+        errors.push(`${path}.kind: must be "glob", "tool" or "read"`);
+        return;
+      }
+      const item: PackInventoryItem = {
+        id,
+        label: typeof it.label === "string" ? it.label : "",
+        group: typeof it.group === "string" ? it.group : "",
+        kind,
+        countLabel: typeof it.countLabel === "string" ? it.countLabel : undefined,
+      };
+      if (kind === "glob") {
+        if (typeof it.pattern !== "string" || !it.pattern) errors.push(`${path}.pattern: glob items must declare a pattern`);
+        else if (it.pattern.split("/").includes("..")) errors.push(`${path}.pattern: must not contain a '..' segment`);
+        else item.pattern = it.pattern;
+      }
+      if (kind === "tool") {
+        const toolName = typeof it.tool === "string" ? it.tool : "";
+        const tool = tools.find((t) => t.name === toolName);
+        if (!tool) errors.push(`${path}.tool: '${toolName}' is not a declared pack tool`);
+        else if (tool.class !== "read") errors.push(`${path}.tool: '${toolName}' is write-class — inventory items run read-only, so the tool must be read-class`);
+        else {
+          item.tool = toolName;
+          const argsRaw = (it.args ?? {}) as Record<string, unknown>;
+          if (typeof argsRaw !== "object" || Array.isArray(argsRaw) || !Object.values(argsRaw).every((v) => typeof v === "string")) {
+            errors.push(`${path}.args: must be a string-valued object`);
+          } else {
+            item.args = argsRaw as Record<string, string>;
+            try {
+              substituteArgs(tool, item.args);
+            } catch (e) {
+              errors.push(`${path}.args: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+        }
+      }
+      if (kind === "read") {
+        if (typeof it.file !== "string" || !it.file) errors.push(`${path}.file: read items must declare a file`);
+        else if (it.file.split("/").includes("..")) errors.push(`${path}.file: must not contain a '..' segment`);
+        else item.file = it.file;
+        if (it.maxLines != null) {
+          if (typeof it.maxLines !== "number" || it.maxLines <= 0 || it.maxLines > 500) errors.push(`${path}.maxLines: must be a positive number ≤ 500`);
+          else item.maxLines = it.maxLines;
+        }
+      }
+      items.push(item);
+    });
+    inventory = { items };
+  }
+  if (p.template !== undefined && typeof p.template !== "boolean") errors.push("pack.template: must be a boolean");
+
   if (errors.length) return { errors };
   return {
     errors,
@@ -283,6 +388,8 @@ export function validatePack(raw: unknown): { pack?: ProjectPack; errors: string
       lead,
       tools,
       suites: { scoped, battery: battery! },
+      ...(inventory ? { inventory } : {}),
+      ...(p.template === true ? { template: true } : {}),
       ...(hooks ? { hooks } : {}),
       claims: { recordDir: claimsRaw.recordDir as string, scopeRule: claimsRaw.scopeRule as string },
       conventions: {
@@ -334,24 +441,11 @@ export function packRoot(pack: ProjectPack): string {
   return resolve(expandHome(pack.root));
 }
 
-/** Substitute declared args into a command template, enforcing patterns. */
+/** Substitute declared args into a command template, enforcing patterns.
+ *  Delegates to the shared Legion substitution path so direct and
+ *  bridged execution enforce identical allowlists. */
 export function substituteArgs(tool: PackTool, args: Record<string, string>): string[] {
-  const declared = tool.args ?? {};
-  for (const key of Object.keys(args)) {
-    if (!declared[key]) throw new Error(`pack tool '${tool.name}': arg '${key}' is not declared`);
-  }
-  return tool.command.map((part) =>
-    part.replace(PLACEHOLDER_RE, (_m, argName: string) => {
-      const spec = declared[argName];
-      const value = args[argName];
-      if (!spec) throw new Error(`pack tool '${tool.name}': placeholder {${argName}} is not declared`);
-      if (value == null) throw new Error(`pack tool '${tool.name}': missing arg '${argName}'`);
-      if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) {
-        throw new Error(`pack tool '${tool.name}': arg '${argName}' value '${value}' rejected by pattern ${spec.pattern}`);
-      }
-      return value;
-    }),
-  );
+  return substituteTemplate(tool.command, tool.args, args, `pack tool '${tool.name}'`);
 }
 
 export interface PackToolOutcome {
@@ -394,24 +488,28 @@ export async function runPackTool(
 }
 
 /**
- * Bridge a pack into a Legion config. Arg-free pack tools become
- * Legion local tools; arg-taking tools stay on runPackTool (their
- * substitution rules cannot be expressed as appended argv). In
- * read-only mode write-class tools are excluded entirely, so the
- * lead cannot even name them.
+ * Bridge a pack into a Legion config. Every pack tool becomes a
+ * Legion local tool carrying its template args + subdir cwd through
+ * the shared substitution path (allowArgv:false — the template and
+ * its patterns are the whole contract, raw argv cannot smuggle
+ * flags). In read-only mode write-class tools are excluded entirely,
+ * so the lead cannot even name them.
  */
 export function packToLegionConfig(pack: ProjectPack, opts: { readOnly?: boolean } = {}): Partial<LegionConfig> & Record<string, unknown> {
   const tools: Record<string, LocalToolDef> = {};
   for (const tool of pack.tools) {
     if (opts.readOnly && tool.class !== "read") continue;
-    if (placeholders(tool.command).length) continue;
     const command = [...tool.command];
     command[0] = expandHome(command[0]!);
-    // Legion local tools run at the project root; a pack tool with a
-    // subdir cwd is expressed by prefixing `cd` semantics via argv[0]
-    // only when cwd is the root — subdir tools go through runPackTool.
-    if (tool.cwd && tool.cwd !== ".") continue;
-    tools[tool.name] = { command, description: tool.description, timeoutMs: tool.timeoutMs, outputCapLines: tool.outputCapLines };
+    tools[tool.name] = {
+      command,
+      description: tool.description,
+      timeoutMs: tool.timeoutMs,
+      outputCapLines: tool.outputCapLines,
+      cwd: tool.cwd,
+      args: tool.args,
+      allowArgv: false,
+    };
   }
   return {
     tools,

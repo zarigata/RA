@@ -154,3 +154,14 @@ values, lane strips full-width with legible reset countdowns; the
 capture rig asserts zero truncated stat values:
 
 ![Narrow Band](assets/ra-board-narrow-p55-2026-12-04.png)
+
+## Screenshots (2026-12-04, P6 scoping)
+
+Harness browser at P6 entry, rendered from the live stores (real
+`~/.ra` usage ledger + workflow runs, repo bench summaries): 100
+profiles, smoke gate 2197/2197, latest bench recorded-lane
+(qwen3-coder-30b), trend honestly "no live runs yet — recorded
+runs shown greyed", Gate column "not gated" — the exact state P6.1
+converts to live points once a working feverdream token lands:
+
+![P6 entry state](assets/ra-board-p6-2026-12-04.png)

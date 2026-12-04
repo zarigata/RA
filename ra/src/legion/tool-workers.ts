@@ -18,6 +18,8 @@ export interface LocalToolDef {
   command: string[];
   description?: string;
   timeoutMs?: number;
+  /** Output tail cap in lines (default 12). Packs raise it for inventories. */
+  outputCapLines?: number;
 }
 
 export interface LegionConfig {
@@ -138,7 +140,7 @@ export async function runToolWorker(
   if (local) {
     const extra = Array.isArray(args.argv) ? (args.argv as string[]) : [];
     const { out, code } = await runArgv([...local.command, ...extra], cwd, local.timeoutMs ?? 120_000);
-    return { summary: tail(out), artifacts: [], testStatus: code === 0 ? "pass" : "fail" };
+    return { summary: tail(out, local.outputCapLines ?? 12), artifacts: [], testStatus: code === 0 ? "pass" : "fail" };
   }
   switch (name) {
     case "grep": {

@@ -143,7 +143,7 @@ Usage:
   ra eval [--model id]        Run the eval harness (all configured models, or one)
   ra harness list|show <model>|resolve <model>|smoke [--json]  Per-model harness profiles (P4 matrix)
   ra legion pilot|tools [--json]  Legion runtime (P4.11): self-hosting pilot + tool registry
-  ra pack list|show|validate [--json]  Project runtime packs (P4.7): fleet tool/suite declarations
+  ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
@@ -723,7 +723,51 @@ if (args[0] === "pack") {
     );
     process.exit(ok ? 0 : 1);
   }
-  console.error(`ra pack: unknown subcommand '${sub}'. Usage: ra pack list|show <name>|validate [<name>] [--json]`);
+  if (sub === "proof") {
+    const name = args[2] && !args[2].startsWith("--") ? args[2] : "mmorpg";
+    const portIdx = args.indexOf("--port");
+    const port = portIdx >= 0 ? Number(args[portIdx + 1]) : 8080;
+    try {
+      const pack = findPack(name);
+      const { runFleetProof, renderProofReport } = await import("./packs/proof.ts");
+      const { writeFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      const emitTree = async (event: Record<string, unknown>) => {
+        try {
+          await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+        } catch {
+          /* no daemon listening: the proof still runs */
+        }
+      };
+      console.log(`Fleet pack proof: ${pack.name} test-suite inventory (read-only; recorded LLM lanes)…`);
+      const result = await runFleetProof(pack, { emitTree });
+      const date = new Date().toISOString().slice(0, 10);
+      const jsonPath = join(process.cwd(), "benchmarks", `fleet-pack-proof-${date}.json`);
+      const mdPath = join(process.cwd(), "benchmarks", `fleet-pack-proof-${date}.md`);
+      writeFileSync(jsonPath, JSON.stringify(result, null, 2));
+      writeFileSync(mdPath, renderProofReport(result, date));
+      const b = result.baseline.totals;
+      const l = result.legion.totals;
+      const summary = {
+        pack: result.pack,
+        treeUntouched: result.treeUntouched,
+        inventory: { pySuites: result.inventory.pySuites.length, goSuites: result.inventory.goSuites.length, pyChecks: result.inventory.pyChecks, goTests: result.inventory.goTests, gdScripts: result.inventory.gdScripts },
+        baseline: { tokens: b.tokensIn + b.tokensOut, wallMs: b.wallMs, subagents: b.subagents },
+        legion: { tokens: l.tokensIn + l.tokensOut, wallMs: l.wallMs, subagents: l.subagents, cacheHits: l.cacheHits },
+        report: mdPath,
+      };
+      console.log(
+        asJson
+          ? JSON.stringify(summary, null, 2)
+          : `baseline: ${b.wallMs}ms · ${b.tokensIn + b.tokensOut} tok · ${b.subagents} subagents\nlegion:   ${l.wallMs}ms · ${l.tokensIn + l.tokensOut} tok · ${l.subagents} subagents · cache hits ${l.cacheHits}\ninventory: ${summary.inventory.pySuites} py suites (${summary.inventory.pyChecks} check() calls) · ${summary.inventory.goSuites} go files (${summary.inventory.goTests} tests) · ${summary.inventory.gdScripts} gdscript\nfleet tree untouched: ${result.treeUntouched ? "yes" : "NO — drift recorded in report"}\nreport: ${mdPath}`,
+      );
+      process.exit(result.inventory.pySuites.length ? 0 : 1);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(1);
+    }
+  }
+  console.error(`ra pack: unknown subcommand '${sub}'. Usage: ra pack list|show <name>|validate [<name>]|proof [<name>] [--json] [--port N]`);
   process.exit(1);
 }
 

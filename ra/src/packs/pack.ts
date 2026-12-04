@@ -395,7 +395,7 @@ export function packToLegionConfig(pack: ProjectPack, opts: { readOnly?: boolean
     // subdir cwd is expressed by prefixing `cd` semantics via argv[0]
     // only when cwd is the root — subdir tools go through runPackTool.
     if (tool.cwd && tool.cwd !== ".") continue;
-    tools[tool.name] = { command, description: tool.description, timeoutMs: tool.timeoutMs };
+    tools[tool.name] = { command, description: tool.description, timeoutMs: tool.timeoutMs, outputCapLines: tool.outputCapLines };
   }
   return {
     tools,

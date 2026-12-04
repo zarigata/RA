@@ -606,6 +606,40 @@ is one command (`ra bench run --suite tb --model <id> --profile <id>
 `docs/assets/ra-board-bench-p410-2026-12-04.png` (harness browser with
 bench scores + recorded-lane labelling).
 
+## P5.4 offline slice — CLI round 3 + generalised pack-inventory (2026-12-04)
+
+**NDJSON run events** (`ra run --format ndjson`, schema in
+`ra/src/run-events.ts`): spawn-tested against a scripted fake Ollama
+— success stream `run.start → step.done(thoth) → step.tool(write) →
+step.edit(hello.txt) → step.done(ptah) → run.end(exit 0)` with
+provider-usage tokens (2,400 in / 300 out on the sample run);
+provider-failure stream ends `step.done(failed) → run.end(exit =
+process exit, status failed)`. Human default output unchanged
+(`RA RESULT …` pinned by test).
+
+**pack-inventory workflow generalised** (steps derived from the
+pack inventory spec; recorded lanes, tool workers real):
+
+| Pack | Workflow tokens | Counts | Pack-proof Legion tokens (P4.7) |
+|---|---|---|---|
+| zaryville | **2,444** (495 ms recorded) | 85 suites · 7,776 check() sites · 478 gd — **matches P4.7 proof exactly** | 1,491 |
+| mmorpg | **2,729** (658 ms recorded) | 46 py suites · 1,314 check() · 3 go files · 29 func Test · 31 gd — matches P4.9 | 2,080 (re-run) |
+
+Honest read: the generalised workflow costs more tokens than the
+hand-tuned P4.9 mmorpg original (1,382) and the pack proof — derived
+scout packets carry full artifact lists (needed for exact glob
+counts; summaries are compressed head+tail) plus per-item evidence
+sections, where the hand-written prompts carried only the sections
+each scout needed. The trade buys one workflow for every pack with
+counts proven identical; narrowing derived packets per group is a
+recorded optimisation candidate, not a correctness gap. Run records:
+`wf-mx9ilv1l-pack-inventory` (zaryville), `wf-mx9ilysx-pack-inventory`
+(mmorpg) under `~/.ra/workflows/runs/`.
+
+**Doctor round 2 + config edit**: category/summary/filter and
+validated atomic edits are test-pinned (`ra/tests/doctor-categories.test.ts`,
+`ra/tests/config-edit.test.ts`); no benchmark numbers claimed.
+
 ## Live results (to fill as runs land)
 
 | Profile | Tasks | Pass | Median latency | Cost | A/B delta vs generic | Date |

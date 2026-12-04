@@ -175,13 +175,20 @@ workflow → steps → subagents while a run executes.
   (`forEach` over `input.candidates`) → apply tool inserts drafts →
   smoke + matrix-test gates → docs summary. Re-runnable per refresh:
   swap the candidates input.
-- **`pack-inventory`** — the P4.7 proof pattern (`requiresPack:
-  mmorpg`): read-class tool workers inventory the test surface →
-  three parallel scouts → cross-check → `step-summary` gate →
-  report. Run with `--pack mmorpg`. The CLI proof (`ra pack proof
-  <pack>`) is now spec-driven for every pack (P4.7 remainder); this
-  workflow remains the mmorpg-shaped example — generalising the
-  workflow's steps from the pack inventory spec is a follow-up.
+- **`pack-inventory`** — the P4.7 proof pattern, generalised in
+  P5.4: the definition declares `packInventory: true` and no steps;
+  at run time the steps are **derived from the bound pack's
+  inventory spec** (`ra/src/workflows/pack-inventory.ts`) — one
+  read-class tool step per inventory item, one scout per inventory
+  group (carrying its labelled evidence + full artifact lists, so
+  glob counts come from artifacts exactly as `ra pack proof` counts
+  them), a cross-check, a `step-summary` gate, and a report. Run
+  with any pack: `ra workflow run pack-inventory --pack zaryville`
+  (`--pack` wins; the `pack` input default binds mmorpg). Template
+  packs and packs without an inventory spec are refused by name.
+  Proven recorded on zaryville: 85 suites / 7,776 check() sites /
+  478 gd files — identical to the P4.7 pack proof (numbers in
+  `benchmarks/RESULTS.md`).
 - **`review-change`** — MoA review over a git diff: diff tool
   workers → MoA step → scoped-test gate (routes to a failure note
   on failure) → branch on the gate's test status → verdict.

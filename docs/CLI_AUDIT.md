@@ -92,10 +92,42 @@ Sources: [OpenCode CLI commands](https://opencode.ai/docs/cli/commands) ·
 Current-state Board proof (logic-step screenshot, daemon idle):
 `docs/assets/ra-board-p45-2026-12-04.png`.
 
+## Round 3 fixes (P5.4 offline slice, 2026-12-04)
+
+1. **NDJSON run events** (`ra/src/run-events.ts`): `ra run --format
+   ndjson` streams one JSON object per line on stdout — `run.start`
+   (task/cwd/stages), `step.tool` (stage, agent-loop step, tool,
+   done|error), `step.edit` (files mutated), `step.done` (stage,
+   model, host, done|degraded|failed, ms, tokensIn/Out, costUsd),
+   `run.end` (status, exit, ms, token/cost totals, filesWritten,
+   error?). Every event carries `runId` + ISO `at`. `run.end.exit`
+   always equals the process exit code; human lines go to stderr in
+   NDJSON mode; the human default and `--json` final-object contracts
+   are unchanged. Unknown formats and `--json` + `--format ndjson`
+   are usage errors (exit 2). Spawn-tested end-to-end against a
+   scripted fake Ollama (success + provider-failure paths).
+2. **Doctor round 2** (`ra/src/doctor.ts`): every check carries a
+   `category` (runtime/config/providers/harness/packs/hooks, derived
+   from the stable check id so they cannot drift). New checks:
+   `harness.smoke` (offline gate over the matrix), `harness.resolve`
+   (configured models → profiles), `packs.valid`, `hooks.valid`.
+   `--summary` prints counts by severity with failures worst-first
+   (config > provider > runtime) grouped by category; `--category
+   <name>` filters displayed checks (text + JSON) while the exit
+   code still reflects the full report. JSON gains `category` per
+   check and a `summary` block; stable IDs unchanged.
+3. **`ra config edit <key> <value>` / `--unset`**: sets one scalar key
+   in the resolved config file. The candidate document is
+   schema-validated BEFORE any write — invalid edits exit 3 with the
+   file byte-identical; writes are atomic (tmp + rename).
+   Secret-pattern keys refuse literal values (exit 3, error names
+   the `{env:VAR}` rule, the literal is never echoed). Bad key
+   syntax, non-scalar values, and unsetting an absent key exit 2.
+   Unknown top-level keys warn but write (forward-compat).
+
+Current-state Board proof: `docs/assets/ra-board-p54-2026-12-04.png`.
+
 ## Queued (residuals)
 
-- NDJSON event stream for `ra run --format json` (step/tool/text events
-  + session id, OpenCode-style) alongside today's final-object `--json`.
-- Doctor categories + `--summary` + `--no-color`.
-- `ra config edit` (inspect landed; editing still via file/`ra setup`);
-  command grouping pass.
+- Doctor `--no-color` (non-TTY stripping already covers pipes).
+- Command grouping pass (P5.4 remainder); TUI hook panel (P5.4).

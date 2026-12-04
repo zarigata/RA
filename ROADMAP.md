@@ -8,7 +8,7 @@
 P4 queue, worked top-down (see P4 below). Wave 0 = P4.1–P4.2, P4.5 top-3, P4.6 slice 1 (landed + pushed 2026-12-04).
 Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", built in that order.
 
-- [ ] P4.3 Harness matrix 25 → 100 + live evals (slices 1–2 landed: profiles 26–75; live evals blocked on a reachable model endpoint — see P4.3)
+- [ ] P4.3 Harness matrix 25 → 100 + live evals (slices 1–3 landed: profiles 26–100, top-100 complete; live evals wait on the feverdream endpoint token — see P4.3)
 - [x] P4.6 Web UI v2 — the Board: `ra web`, loopback + token auth, SSE live push, Band/Board/Tree/MoA/swarm/diff/providers/harness views (Wave 1, landed 2026-12-04)
 - [x] P4.11 Legion runtime: lead + ≤128 subagents, zero-token tool workers, token laws, scope claims; self-hosting pilot proof landed slice 2 (Wave 1, 2026-12-04; live-lane pilot parked on endpoint)
 - [x] P4.4 Wire harness profiles into runner/router/MoA (auto-pick per model, role fit, repair + edit format enforced) — 2026-12-04, wiring ≠ tuned (live evals still pending endpoint)
@@ -112,12 +112,12 @@ Wave 1 (director order 2026-12-04) = P4.6 "the Board" + P4.11 "Legion runtime", 
 - [x] Eval gate v1: offline harness smoke (tool-call repair corpus + edit-format corpus + schema/budget checks per profile), results in `benchmarks/RESULTS.md`; live-model evals are P4.3
 - [x] Expand 25 → 50 ranked by real usage (P4.3 slice 1, 2026-12-04; smoke 1090/1090)
 - [x] Expand 50 → 75 ranked by real usage (P4.3 slice 2, 2026-12-04, landed by the Legion pilot; smoke 1641/1641)
-- [ ] Expand 75 → 100 ranked by real usage (slice 3 at the next ranking refresh; candidates in `docs/HARNESS_MATRIX.md`)
+- [x] Expand 75 → 100 ranked by real usage (P4.3 slice 3, 2026-12-04, Legion recorded run; smoke 2197/2197 — top-100 matrix complete; evidence tiers + exclusions in `docs/HARNESS_MATRIX.md`)
 
 ### P4.3 — Live harness evals
-- [ ] `ra eval` per profile on benchmarks/ tasks, local/Ollama models first; record pass/latency/cost in `benchmarks/RESULTS.md` (plan + blocker recorded 2026-12-04: no model endpoint reachable from the dev VM; unblock = `OLLAMA_LAN_URL` in `anubis/.env` or run where Ollama lives)
+- [ ] `ra eval` per profile on benchmarks/ tasks, local/Ollama models first; record pass/latency/cost in `benchmarks/RESULTS.md` (plan recorded 2026-12-04; unblock path is now the director-provided feverdream endpoint `https://ia.feverdream.cloud/v1` — live wave runs evals → tuned, live Legion re-run, Ponytail A/B once the Secure Vault token lands; `OLLAMA_LAN_URL` remains the local alternative)
 - [x] Paid-API eval set prepared + parked with exact ask (model, tasks, est. cost) until director approves spend (`benchmarks/RESULTS.md`, P4.3 slice 1)
-- [x] A profile counts as "tuned" only with a recorded eval result; untested profiles stay labelled provisional (enforced + test-pinned: all 50 profiles `smoke-passed`, none tuned, inferred stay provisional — `ra/tests/harness-matrix.test.ts`)
+- [x] A profile counts as "tuned" only with a recorded eval result; untested profiles stay labelled provisional (enforced + test-pinned: all 100 profiles `smoke-passed`, none tuned, inferred stay provisional — `ra/tests/harness-matrix.test.ts`)
 
 ### P4.4 — Harness auto-selection in the runtime (2026-12-04)
 One shared wiring layer (`ra/src/harness/wiring.ts`): `resolveRunHarness` resolves + validates a model's profile (exact/alias/inferred source reported; corrupted profile throws `HarnessWiringError`, never silently defaults). Runner, Provider Mosaic fallback, MoA, Legion, `ra status`, and the Board all resolve through it — no parallel re-derivations.

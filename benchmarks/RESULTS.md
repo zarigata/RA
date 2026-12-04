@@ -140,9 +140,14 @@ compares against these numbers) · Ranking: [docs/HARNESS_MATRIX.md](../docs/HAR
 
 ## Smoke gate, expanded matrix
 
-Slice 2 (2026-12-04, Legion pilot): **1641/1641 checks passed, 0
-failed — all 75 profiles PASS** (exit 0). Profiles 51–75 are
-`smoke-passed`, **not tuned**: no live model was called.
+Slice 3 (2026-12-04, Legion recorded run): **2197/2197 checks
+passed, 0 failed — all 100 profiles PASS** (exit 0; the pilot runs
+themselves gated at 2191/2191 before the post-pilot family-default
+additions below raised two profiles to aggressive repair, +6
+checks). Profiles 76–100 are `smoke-passed`, **not tuned**: no
+live model was called.
+
+Slice 2 record: 1641/1641 checks across 75 profiles.
 
 Slice 1 record: 1090/1090 checks across 50 profiles. Per profile:
 18/18 (strict ×8), 21/21 (lenient ×17), 24/24 (aggressive ×20),
@@ -214,6 +219,68 @@ wall-clock for 25 profiles including live ranking research and 2
 commits. The pilot task above excludes the research step (candidate
 evidence was pre-gathered in `docs/HARNESS_MATRIX.md`), so the
 same-task baseline in the table is the honest comparison.
+
+## Legion pilot — slice 3 (75 → 100) — 2026-12-04
+
+Same machinery, same honesty contract (`bun
+benchmarks/legion-pilot-slice3.ts`; candidates in
+`benchmarks/slice3-candidates.ts`; full report
+`benchmarks/legion-pilot-slice3-2026-12-04.json`). Ranking refresh
+checked live 2026-12-04 (sources in `docs/HARNESS_MATRIX.md`); the
+task both runs executed is the insertion + gates, as in slice 2.
+**LLM lanes recorded, not live** — no live endpoint token yet; the
+director-provided feverdream endpoint (`https://ia.feverdream.cloud/v1`,
+token via Secure Vault) is the unblock path for the live wave,
+which re-runs this pilot live plus the P4.3 evals and the Ponytail
+A/B. Token counts are chars/4 over real prompts; latency model
+120ms + output-tokens/20 per call; cost $0.00 on unpriced recorded
+lanes.
+
+| | Baseline (single agent) | Legion |
+| --- | --- | --- |
+| Subagents | 5 (1 LLM call, 4 tool workers) | 12 (6 LLM calls, 6 tool workers) |
+| Tokens in | 7,484 | 4,352 |
+| Tokens out | 136 | 334 |
+| Tokens total | 7,620 | 4,686 (−39%) |
+| Wall clock | 772ms | 1,022ms |
+| Cache hits | 0 | 1 (repeat grep served free) |
+| Profiles inserted | 25 | 25 |
+| Smoke gate | PASS (2191/2191) | PASS (2191/2191) |
+| Harness tests (in-pilot) | 18 pass / 1 fail | 18 pass / 1 fail |
+
+Reading the numbers honestly:
+
+- **Tokens: Legion wins again (−39%, vs −35% on slice 2).** Same
+  mechanism: the baseline's single drafting call carried the whole
+  matrix + ranking doc (7,484 in); Legion drafters carried only
+  their group's brief. Two slices, same direction — scoped packets
+  + compressed returns hold up as the matrix grows.
+- **Wall clock: baseline wins on the recorded run, again.** The
+  Legion does strictly more work (ranking scout, cache probe,
+  verify-summary) across 2 drafter waves under the 3-lane cap; the
+  recorded 120ms/call latency model is too small for parallelism
+  to pay. Live wall-clock remains unproven until the feverdream
+  live wave.
+- **The 1 in-pilot test failure was real and instructive:** the
+  harness suite's pin expected `deepseek-v4.1-flash-1017` to
+  resolve to the base V4.1 Flash profile; slice 3 gives the 1017
+  checkpoint its own profile, so the pin legitimately changes
+  (same pattern as glm-5.2 in slice 2). The pilot's smoke gate
+  passed both runs; the pin — plus the `llama3.2` catch-all
+  aliases slice 1 had parked on `llama3.1-8b`, now owned by the
+  new `llama3.2-3b` profile — was fixed after the pilot, and the
+  suite went green: harness 20/20, full ra suite 932/0, anubis
+  374 pass / 5 skip / 0 fail. The same post-pilot pass added
+  `stepfun`/`ornith`/`poolside` family defaults (compact +
+  aggressive repair), moving step-5 and ornith-1.5-397b from
+  lenient (21 checks) to aggressive (24) and the final gate to
+  2197/2197.
+- **Proven (recorded lanes):** the slice-2 machinery generalises
+  to a second task instance with no runtime changes — budgets,
+  claims, cache, tool-first routing, tree events, and a real
+  25-profile landing at 100 profiles with the smoke gate green.
+  **Not proven:** live drafting quality, live wall-clock, live
+  cost — all three wait on the feverdream token.
 
 ## Ponytail reuse-ladder A/B (P4.11) — harness built, live run parked
 

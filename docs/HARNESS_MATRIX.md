@@ -140,11 +140,64 @@ after insertion: **1641/1641 checks across 75 profiles**. All 75 are
 | 74 | `minimax-m3` | OpenRouter #49, 0.22%; base M3 | code-specialized |
 | 75 | `claude-sonnet-5` | OpenRouter #45, 0.26%; prior Sonnet generation | mid-cloud |
 
-Queued for 76–100: D1 Ultra (lab unverified — held), next Ollama-pull
-lanes and OpenRouter risers at the next refresh. Excluded as
-non-coding lanes: Jev 1.13/1.14 and Pplx Decider (classification/
-decision traffic), nomic-embed-text (embedding) — RA profiles serve
-coding lanes; usage alone does not earn a harness profile.
+## Ranking — profiles 76–100 (P4.3 slice 3, 2026-12-04)
+
+Landed by the Legion pilot machinery (`bun
+benchmarks/legion-pilot-slice3.ts`, recorded lanes; numbers in
+`benchmarks/RESULTS.md`). Ranking refresh checked live 2026-12-04:
+[Tidelines OpenRouter top-50](https://tidelines.ai/openrouter-rankings)
+(as of 2026-12-03), [BenchLeader usage](https://www.benchleader.com/usage)
+(data as of 4 Dec 2026), [Ollama pulls](https://www.logeshwaran.org/2026/11/ollama-models-list-ranked.html)
+(library read 2026-11-27), [Aider Polyglot](https://www.benchleader.com/benchmarks/aider_polyglot)
+(read 4 Dec 2026), [Terminal-Bench 4.1 AA](https://www.benchleader.com/benchmarks/aa_terminalbench_41),
+[BenchLM Ollama board](https://benchlm.ai/best/ollama-models). The
+OpenRouter top-50 was already fully covered by slices 1–2 except
+the lanes below, so the tail is filled by evidence tier — usage,
+then Ollama pulls, then benchmark presence — labelled per pick.
+Smoke gate after insertion: **2197/2197 checks across 100
+profiles**. All 100 are `smoke-passed`; none is tuned until live
+evals land. Board proof: `docs/assets/ra-board-harness-100-2026-12-04.png`
+(1280×720, harness view showing 100 profiles at 2197/2197).
+
+| # | Profile | Evidence | Tier |
+| --- | --- | --- | --- |
+| 76 | `deepseek-v4.1-flash-1017` | usage: OpenRouter #1, 36.94% daily share; BenchLeader weekly 43.0%; Oct-17 checkpoint lane | mid-cloud |
+| 77 | `deepseek-v4-flash` | usage: BenchLeader weekly #19 (0.99%), 30d #16 (1.3%); Aider 70.2% | mid-cloud |
+| 78 | `deepseek-v4-flash-0420` | usage: BenchLeader 30d #20, 0.93% (8.62T) | mid-cloud |
+| 79 | `step-5` | usage: StepFun GA 2026-11-30 (Preview was Nov OR #7, 6.27T/wk; FrontierCode-AA 25.1%) | mid-cloud |
+| 80 | `gpt-6-astra` | benchmark: Terminal-Bench 4.1 AA #15, 60.1% (xhigh) | frontier-cloud |
+| 81 | `llama3.2-3b` | pulls: Ollama #4 (88.5M), tools | local-small |
+| 82 | `qwen2.5-32b` | pulls: Ollama #5 (47.3M) | local-large |
+| 83 | `gemma3-27b` | pulls: Ollama #7 (42.2M); Aider 4.9% — vision/scout lane, weak coding bench | local-large |
+| 84 | `mistral-7b` | pulls: Ollama #9 (34.3M), tools, 32k window | local-small |
+| 85 | `qwen3.5-27b` | pulls: Ollama #11 (27.6M); BenchLM 41.3 | local-large |
+| 86 | `gpt-5` | benchmark: Aider Polyglot #1, 88.0% | frontier-cloud |
+| 87 | `o3-pro` | benchmark: Aider Polyglot #3, 84.9% | frontier-cloud |
+| 88 | `gemini-2.5-pro` | benchmark: Aider Polyglot 83.1% (thinking) | frontier-cloud |
+| 89 | `o4-mini` | benchmark: Aider Polyglot 72.0% | mid-cloud |
+| 90 | `deepseek-r1-671b` | benchmark: Aider Polyglot 71.4% (full R1) | mid-cloud |
+| 91 | `qwen3-235b-a22b` | benchmark: Aider Polyglot 59.6% | mid-cloud |
+| 92 | `kimi-k2` | benchmark: Aider Polyglot 59.1% (0711) | mid-cloud |
+| 93 | `gpt-oss-120b` | benchmark: Aider Polyglot 41.8% | local-large |
+| 94 | `ornith-1.5-397b` | benchmark: BenchLM Ollama #1, 63.2 (hosted lane) | mid-cloud |
+| 95 | `qwen3.8-flash-next` | benchmark: BenchLM 60.3 | mid-cloud |
+| 96 | `inkling-2-mini` | benchmark: BenchLM 55.4; 26B-A5B local | local-large |
+| 97 | `qwen4-35b-a3b` | benchmark: BenchLM 52.3 | local-large |
+| 98 | `qwen3.6-27b` | benchmark: BenchLM 43.2 | local-large |
+| 99 | `laguna-s-2.1` | benchmark: BenchLM 42.7; Poolside coding lab | code-specialized |
+| 100 | `mistral-medium-3.5` | benchmark: BenchLM 42.3; 128B | mid-cloud |
+
+New families this slice: `stepfun`, `ornith`, `poolside` (compact
+prompts, aggressive repair — the open-weight family shape).
+Excluded as non-coding lanes: D1 Ultra — the queued hold is now
+resolved (lab verified: Liquid AI), but it is a decision/
+classification endpoint, the same class as Jev 1.13/1.14 and Pplx
+Decider; nomic-embed-text (embedding). Step 5 Preview was
+delisted 2026-12-03 and is superseded by Step 5 GA. Legacy pull
+lanes (gemma2, llama3) and superseded flagships (Claude Opus 4)
+were held: pulls alone do not earn a profile over a current
+generation. RA profiles serve coding lanes; usage alone does not
+earn a harness profile.
 
 ## Eval gate
 
@@ -179,8 +232,11 @@ ra harness smoke [--json]             # offline eval gate (exit 1 on failure)
 
 - P4.3: live evals + matrix expansion 25 → 100. Slice 1 done 2026-12-04
   (25 → 50). Slice 2 done 2026-12-04 (50 → 75, landed by the Legion
-  pilot; smoke 1641/1641). Live-eval plan in RESULTS.md, runs blocked
-  on Ollama reachability. Slice 3: 75 → 100 at the next ranking refresh.
+  pilot; smoke 1641/1641). Slice 3 done 2026-12-04 (75 → 100, Legion
+  recorded run; smoke 2197/2197) — the top-100 matrix is complete.
+  Live-eval plan in RESULTS.md; runs wait on the feverdream endpoint
+  token (director-provided live wave), then profiles move
+  smoke-passed → tuned.
 - P4.4: runner/router/MoA consume profiles automatically (budget,
   repair, edit format, retry/self-review, role fit; fallback chains
   carry the fallback model's profile).

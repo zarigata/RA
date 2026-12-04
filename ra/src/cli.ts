@@ -95,6 +95,21 @@ if (args[0] === "plugins") {
   process.exit(result.code);
 }
 
+// Per-command help (P4.5): `ra help <cmd>` and `ra <cmd> --help` print the
+// command's own topic from the cli-help registry; bare --help stays global.
+if ((args[0] === "help" && args[1] && !args[1].startsWith("-")) ||
+    ((args.includes("--help") || args.includes("-h")) && args[0] && !args[0].startsWith("-") && args[0] !== "help")) {
+  const { commandHelp, formatCommandHelp, unknownCommandMessage } = await import("./cli-help.ts");
+  const topic = args[0] === "help" ? args[1]! : args[0]!;
+  const help = commandHelp(topic);
+  if (!help) {
+    console.error(unknownCommandMessage(topic));
+    process.exit(1);
+  }
+  console.log(formatCommandHelp(help));
+  process.exit(0);
+}
+
 if (args.includes("--help") || args.includes("-h") || args[0] === "help") {
   console.log(`${APP_NAME} — Relic Agent Terminal Coding Agent
 
@@ -114,10 +129,10 @@ Usage:
   ra team list|status NAME|mail NAME  Persistent team boards (~/.ra/teams)
   ra swarm help              Isolated worktree teams; explicit apply
   ra roles                   Show role assignments
-  ra status                  Snapshot: profile, last run, usage
+  ra status [--json]         Snapshot: profile, last run, usage
   ra last [--json]           Show last full-dev run
   ra history [--json]        Recent full-dev runs
-  ra sessions [--kill ID | --switch ID]  List persisted sessions (kill or switch)
+  ra sessions [--kill ID | --switch ID] [--json]  List persisted sessions (kill or switch)
   ra export [--cwd DIR] [--out FILE]  Export sanitized session transcript
   ra undo [--cwd DIR]        Restore the most recent edit checkpoint
   ra checkpoints [--cwd DIR] List pending edit checkpoints
@@ -143,14 +158,15 @@ Usage:
   ra lanes                   Small@LAN vs BIG@cloud routing map
   ra providers               Capability router: profiles + quota health (ra.77)
   ra models                  Probe the configured models on LAN + cloud BIG
-  ra cost [--session]        Usage / cost report (per-session with --session)
+  ra cost [--session] [--json]  Usage / cost report (per-session with --session)
   ra init                    Mark cwd as RA project
   ra setup [--rescan] [--no-lan] [--json]  First-run model setup: find local AI servers (Ollama / LM Studio / llama.cpp), pick small + big
   ra setup --check           Non-interactive localhost check; exit 0 if a small model is reachable
   ra demo                    One-shot RA TUI full-dev (hello.py) + verify
   ra sandbox status|exec     Inspect or use the command sandbox
   ra plugins                 Detect plugin stores (Claude Code/OpenCode/Cursor/Cline/Roo) + import
-  ra doctor [--fix]          Health check (--fix repairs a stale model config)
+  ra completions bash|zsh|fish  Print a shell completion script
+  ra doctor [--fix] [--json] Health check (--fix repairs a stale model config)
   ra selfcheck               Splash + ping + lanes + models (no LLM)
   ra warm [--model ID]       Load the small model on the LAN box (warm start)
   ra benchmark init|smoke|run <name|all> [--cwd DIR]
@@ -297,7 +313,18 @@ if (args[0] === "setup") {
 }
 
 if (args[0] === "doctor") {
-  process.exit(await runDoctor(args.includes("--fix")));
+  process.exit(await runDoctor(args.includes("--fix"), args.includes("--json")));
+}
+
+if (args[0] === "completions") {
+  const { generateCompletions, COMPLETION_SHELLS } = await import("./completions.ts");
+  const script = generateCompletions(args[1] ?? "");
+  if (!script) {
+    console.error(`ra completions: usage: ra completions ${COMPLETION_SHELLS.join("|")}`);
+    process.exit(1);
+  }
+  console.log(script);
+  process.exit(0);
 }
 
 if (args[0] === "selfcheck") {
@@ -400,13 +427,35 @@ if (args[0] === "status") {
   const { formatReport, buildReport, loadUsage, setPriceOverrides, priceOverridesFromConfig } = await import("../../anubis/src/cost.ts");
   const cfg = loadRaConfig(ANUBIS_HOME);
   setPriceOverrides(priceOverridesFromConfig(cfg));
+  const cwd = arg("--cwd") ?? process.cwd();
+  const last = loadLastRun();
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({
+      ok: true,
+      command: "status",
+      cwd,
+      profile: cfg.profile ?? "default",
+      model: cfg.model ?? null,
+      small: cfg.small_model ?? null,
+      last: last ? {
+        status: last.status ?? null,
+        task: last.task,
+        cwd: last.cwd ?? null,
+        intent: last.intent ?? null,
+        filesWritten: last.filesWritten,
+        at: last.at,
+      } : null,
+      usage: buildReport(loadUsage()),
+    }, null, 2));
+    process.exit(0);
+  }
   console.log(
     formatRaStatus({
-      cwd: arg("--cwd") ?? process.cwd(),
+      cwd,
       profile: cfg.profile,
       model: cfg.model,
       small: cfg.small_model,
-      last: loadLastRun(),
+      last,
       usage: formatReport(buildReport(loadUsage())),
     }),
   );
@@ -432,24 +481,46 @@ if (args[0] === "last") {
 
 if (args[0] === "sessions") {
   const { listSessions, formatSessions, deleteSession, switchSession, findSession } = await import("./server/session.ts");
+  const asJson = args.includes("--json");
   const killId = arg("--kill");
   if (killId) {
     const ok = deleteSession(killId);
-    console.log(ok ? `RA session killed: ${killId}` : `RA session not found: ${killId}`);
+    console.log(asJson
+      ? JSON.stringify({ ok, action: "kill", id: killId }, null, 2)
+      : ok ? `RA session killed: ${killId}` : `RA session not found: ${killId}`);
     process.exit(ok ? 0 : 1);
   }
   const switchId = arg("--switch");
   if (switchId) {
     const session = switchSession(switchId);
     if (session) {
-      console.log(`RA session switched: ${switchId}`);
-      console.log(`  cwd: ${session.cwd}`);
-      console.log(`  messages: ${session.messages.length}`);
+      if (asJson) {
+        console.log(JSON.stringify({ ok: true, action: "switch", id: switchId, cwd: session.cwd, messages: session.messages.length }, null, 2));
+      } else {
+        console.log(`RA session switched: ${switchId}`);
+        console.log(`  cwd: ${session.cwd}`);
+        console.log(`  messages: ${session.messages.length}`);
+      }
       process.exit(0);
     } else {
-      console.log(`RA session not found: ${switchId}`);
+      console.log(asJson ? JSON.stringify({ ok: false, action: "switch", id: switchId }, null, 2) : `RA session not found: ${switchId}`);
       process.exit(1);
     }
+  }
+  if (asJson) {
+    // Metadata only — same privacy contract as daemon /sessions: counts,
+    // never transcript bodies.
+    console.log(JSON.stringify({
+      sessions: listSessions().map((s) => ({
+        id: s.id,
+        cwd: s.cwd,
+        created: s.created,
+        messages: s.messages.length,
+        model: s.modelOverride ?? null,
+        status: "saved",
+      })),
+    }, null, 2));
+    process.exit(0);
   }
   console.log(formatSessions(listSessions()));
   process.exit(0);
@@ -754,6 +825,12 @@ if (args[0] === "cost") {
   const { loadLastRun, formatLaneLine, formatIntentLine, formatPreferLine } = await import("../../anubis/src/last-run.ts");
   setPriceOverrides(priceOverridesFromConfig(loadRaConfig(ANUBIS_HOME)));
   const last = loadLastRun();
+  if (args.includes("--json")) {
+    console.log(JSON.stringify(args.includes("--session")
+      ? { command: "cost", session: sessionUsage() }
+      : { command: "cost", models: buildReport(loadUsage()) }, null, 2));
+    process.exit(0);
+  }
   if (args.includes("--session")) {
     console.log(`RA cost (per session)\n${formatSessionUsage(sessionUsage())}`);
     process.exit(0);
@@ -934,7 +1011,8 @@ const remoteUrl = args.includes("--remote") ? arg("--remote") : process.env.RA_R
 if (args.length > 0) {
   const first = args[0]!;
   if (!first.startsWith("-")) {
-    console.error(`${APP_NAME}: unknown command '${first}'. Try: ra help`);
+    const { unknownCommandMessage } = await import("./cli-help.ts");
+    console.error(unknownCommandMessage(first));
     process.exit(1);
   }
 }

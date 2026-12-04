@@ -3,18 +3,58 @@ import { loadEnv } from "../../anubis/src/env.ts";
 import { OllamaClient, pickOllamaEndpoint } from "../../anubis/src/ollama.ts";
 import { ANUBIS_HOME } from "./paths.ts";
 
-export async function runDoctor(fix = false): Promise<number> {
-  const before = await doctorChecks();
-  if (!fix || before === 0) return before;
+export interface DoctorCheck {
+  /** Stable check id (safe for automation/support tickets; never renumber). */
+  id: string;
+  name: string;
+  status: "pass" | "fail" | "info";
+  detail?: string;
+  fix?: string;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  version: string;
+  exitCode: number;
+  checks: DoctorCheck[];
+  /** Human-readable lines (the classic text report). */
+  lines: string[];
+}
+
+function printReport(report: DoctorReport, json: boolean, fix?: Record<string, unknown>): void {
+  if (json) {
+    // Checks carry names/status/fixes only — never key material — so this
+    // JSON is safe to paste into an issue (P4.5).
+    console.log(JSON.stringify({
+      ok: report.ok,
+      version: report.version,
+      exitCode: report.exitCode,
+      checks: report.checks,
+      ...(fix ? { fix } : {}),
+    }, null, 2));
+  } else {
+    console.log(report.lines.join("\n"));
+  }
+}
+
+export async function runDoctor(fix = false, json = false): Promise<number> {
+  const before = await doctorReport();
+  if (!fix || before.ok) {
+    printReport(before, json);
+    return before.exitCode;
+  }
+  if (!json) printReport(before, false);
   // --fix: repair a stale model config, then re-run once and print before/after.
   const ascii = process.env.RA_ASCII === "1" || process.env.RA_ASCII === "true" || process.env.TERM === "dumb";
   const mark = (ok: boolean) => (ascii ? (ok ? "+" : "x") : ok ? "✓" : "✗");
-  console.log("\nRA doctor --fix — probing local servers…");
+  const say = (line: string) => { if (!json) console.log(line); };
+  say("\nRA doctor --fix — probing local servers…");
   try {
     const { scanLocalTargets, pickDefaults, saveSetupChoice } = await import("../../anubis/src/setup.ts");
     const { found } = await scanLocalTargets(process.env as Record<string, string>);
     if (found.length === 0) {
-      console.log(`${mark(false)} no local model server found — fix would set nothing. Start Ollama / LM Studio, then re-run.`);
+      say(`${mark(false)} no local model server found — fix would set nothing. Start Ollama / LM Studio, then re-run.`);
+      if (json) printReport(before, true, { attempted: true, action: "none", reason: "no local model server found" });
       return 1;
     }
     const { loadRaConfig } = await import("../../anubis/src/config.ts");
@@ -28,16 +68,20 @@ export async function runDoctor(fix = false): Promise<number> {
       currentBigOk: await beforeOk("big", cfg),
     });
     if (cfg?.small_model && pick.small === cfg.small_model) {
-      console.log(`${mark(true)} lane already working (${cfg.small_model}) — nothing to fix`);
-      return before;
+      say(`${mark(true)} lane already working (${cfg.small_model}) — nothing to fix`);
+      if (json) printReport(before, true, { attempted: true, action: "none", reason: "lane already working" });
+      return before.exitCode;
     }
     const { configPath } = saveSetupChoice({ root: ANUBIS_HOME, found, small: pick.small, big: pick.big });
-    console.log(`${mark(true)} wrote ${pick.small ?? "(none)"} → ${configPath}`);
-    const after = await doctorChecks();
-    console.log(`\nRA doctor (after fix) — exit ${after}`);
-    return after;
+    say(`${mark(true)} wrote ${pick.small ?? "(none)"} → ${configPath}`);
+    const after = await doctorReport();
+    say(`\nRA doctor (after fix) — exit ${after.exitCode}`);
+    if (json) printReport(after, true, { attempted: true, action: "wrote-config", configPath });
+    else printReport(after, false);
+    return after.exitCode;
   } catch (e) {
     console.error(`RA doctor --fix failed: ${String(e)}`);
+    if (json) printReport(before, true, { attempted: true, action: "failed", reason: String(e) });
     return 1;
   }
 }
@@ -51,30 +95,40 @@ async function beforeOk(which: "small" | "big", cfg: { small_model?: string; mod
   return (await pingUrl(which, providerUrlForLane(process.env as Record<string, string>, lane), 3000)).ok;
 }
 
-async function doctorChecks(): Promise<number> {
+/**
+ * Structured doctor report (P4.5). Checks carry names/status/fixes only —
+ * never key material or env values — so `--json` output is safe to paste
+ * into an issue. The text report is rendered from the same data.
+ */
+export async function doctorReport(): Promise<DoctorReport> {
   const { RA_VERSION } = await import("../../anubis/src/version.ts");
-  console.log(`RA doctor v${RA_VERSION}`);
+  const checks: DoctorCheck[] = [];
+  const lines: string[] = [`RA doctor v${RA_VERSION}`];
   let ok = true;
   const { statusPrefix } = await import("./tui/chrome.ts");
   const ascii = process.env.RA_ASCII === "1" || process.env.RA_ASCII === "true" || process.env.TERM === "dumb";
   const marks = { pass: statusPrefix("ok", ascii).glyph, fail: statusPrefix("error", ascii).glyph, idle: statusPrefix("info", ascii).glyph };
   /** ASCII mode: keep the whole doctor output plain-ASCII (§4.3 mapping). */
-  const say = (line: string) => console.log(
+  const say = (line: string) => lines.push(
     ascii
       ? line.replace(/✓/g, marks.pass).replace(/✗/g, marks.fail).replace(/○/g, marks.idle).replace(/→/g, "->").replace(/⚠/g, "!").replace(/·/g, "-").replace(/≤/g, "<=").replace(/—/g, "--")
       : line,
   );
-  const check = (name: string, pass: boolean, fix: string) => {
+  const check = (id: string, name: string, pass: boolean, fix: string) => {
+    checks.push({ id, name, status: pass ? "pass" : "fail", ...(pass ? {} : { fix }) });
     say(`${pass ? marks.pass : marks.fail} ${name}`);
     if (!pass) {
       say(`  → ${fix}`);
       ok = false;
     }
   };
+  const info = (id: string, name: string, detail?: string) => {
+    checks.push({ id, name, status: "info", ...(detail ? { detail } : {}) });
+  };
 
-  check("bun installed", !!Bun.version, "curl -fsSL https://bun.sh/install | bash");
-  check("RA home", existsSync(ANUBIS_HOME), "re-run ./install");
-  check("ra.json", existsSync(`${ANUBIS_HOME}/ra.json`), "missing config");
+  check("runtime.bun", "bun installed", !!Bun.version, "curl -fsSL https://bun.sh/install | bash");
+  check("install.ra-home", "RA home", existsSync(ANUBIS_HOME), "re-run ./install");
+  check("config.ra-json", "ra.json", existsSync(`${ANUBIS_HOME}/ra.json`), "missing config");
 
   loadEnv(ANUBIS_HOME);
   let config: import("../../anubis/src/config.ts").RaConfig | null = null;
@@ -89,9 +143,9 @@ async function doctorChecks(): Promise<number> {
     const lan = pings.find((p) => p.name !== "local" && p.name !== "cloud");
     const local = pings.find((p) => p.name === "local");
     // Small is reachable if EITHER the LAN box or localhost is up (fallback chain).
-    check("Ollama small reachable", !!(lan?.ok || local?.ok), "start ollama on your LAN server (OLLAMA_LAN_URL) or localhost");
+    check("network.ollama-small", "Ollama small reachable", !!(lan?.ok || local?.ok), "start ollama on your LAN server (OLLAMA_LAN_URL) or localhost");
   } catch {
-    check("Ollama ping", false, "network / ollama down");
+    check("network.ollama-ping", "Ollama ping", false, "network / ollama down");
   }
 
   try {
@@ -100,6 +154,7 @@ async function doctorChecks(): Promise<number> {
     const host = hostTag(small.baseURL, small.kind);
     const hasSmall = small.availableModels.some((m) => notable.test(m));
     check(
+      "models.small",
       `Small Ollama (@${host}, ${small.availableModels.length} models${hasSmall ? ", profile model present" : ""})`,
       small.availableModels.length > 0,
       "start ollama on your LAN server (see OLLAMA_LAN_URL in anubis/.env) or localhost",
@@ -113,13 +168,14 @@ async function doctorChecks(): Promise<number> {
       const { contextPolicy, formatContext, modelMaxContextLive, usableContext } = await import("../../anubis/src/context-limits.ts");
       const policy = contextPolicy(config ?? {});
       say(`○ adaptive context ${policy.adaptive ? "ON" : "OFF"} · low/critical ${Math.round(policy.lowWatermark * 100)}%/${Math.round(policy.criticalWatermark * 100)}% · continuations ≤${policy.resumeLimit}`);
+      info("context.policy", "adaptive context", `${policy.adaptive ? "ON" : "OFF"} low/critical ${Math.round(policy.lowWatermark * 100)}%/${Math.round(policy.criticalWatermark * 100)}% continuations ≤${policy.resumeLimit}`);
       for (const m of small.availableModels.slice(0, 5)) {
         const max = await modelMaxContextLive(small, m, config ?? {});
         say(`    ${m} — ${formatContext(usableContext(max, m, small.kind, policy), max)}`);
       }
     } catch { /* registry display is best-effort */ }
   } catch {
-    check("Small Ollama LAN / localhost", false, "set OLLAMA_LAN_URL in anubis/.env (e.g. http://your-lan-server:11434)");
+    check("models.small", "Small Ollama LAN / localhost", false, "set OLLAMA_LAN_URL in anubis/.env (e.g. http://your-lan-server:11434)");
   }
 
   // Optional localhost fallback probe (only if LAN is different)
@@ -143,15 +199,19 @@ async function doctorChecks(): Promise<number> {
     try {
       const cloud = OllamaClient.fromEnv(process.env as Record<string, string>);
       const models = await cloud.listModels();
-      check(`Ollama Cloud BIG (${models.length} models)`, models.length > 0, "check OLLAMA_API_KEY");
+      check("models.cloud-big", `Ollama Cloud BIG (${models.length} models)`, models.length > 0, "check OLLAMA_API_KEY");
     } catch (e) {
-      check("Ollama Cloud BIG", false, String(e));
+      check("models.cloud-big", "Ollama Cloud BIG", false, String(e));
     }
   } else {
     say("○ OLLAMA_API_KEY not set (needed for BIG / cloud models)");
+    info("auth.ollama-api-key", "OLLAMA_API_KEY", "not set (needed for BIG / cloud models)");
   }
 
-  if (!process.env.ZAI_API_KEY) say("○ ZAI_API_KEY not set (optional)");
+  if (!process.env.ZAI_API_KEY) {
+    say("○ ZAI_API_KEY not set (optional)");
+    info("auth.zai-api-key", "ZAI_API_KEY", "not set (optional)");
+  }
 
   try {
     const { loadLastRun, formatLaneLine, formatIntentLine } = await import("../../anubis/src/last-run.ts");
@@ -160,10 +220,14 @@ async function doctorChecks(): Promise<number> {
       say(formatLaneLine(last));
       say(formatIntentLine(last));
       say("again: ra again --quick --verify");
-    } else say("○ no RA lane yet (run ra demo or /quick)");
+      info("state.last-lane", "last run lane", formatLaneLine(last));
+    } else {
+      say("○ no RA lane yet (run ra demo or /quick)");
+      info("state.last-lane", "last run lane", "none yet");
+    }
   } catch {
     /* ignore */
   }
 
-  return ok ? 0 : 1;
+  return { ok, version: RA_VERSION, exitCode: ok ? 0 : 1, checks, lines };
 }

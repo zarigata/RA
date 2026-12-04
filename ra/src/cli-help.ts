@@ -1,0 +1,206 @@
+// Per-command help registry (P4.5): one source of truth for `ra help <cmd>`,
+// `ra <cmd> --help`, unknown-command suggestions, and shell completions.
+// Drift-tested against cli.ts dispatch (tests/cli-help.test.ts) the same way
+// the global help is guarded by tests/help-drift.test.ts.
+
+export interface CommandFlag {
+  flag: string;
+  description: string;
+}
+
+export interface CommandHelp {
+  name: string;
+  summary: string;
+  usage: string;
+  flags?: CommandFlag[];
+  examples?: string[];
+  notes?: string;
+}
+
+export const COMMAND_HELP: CommandHelp[] = [
+  { name: "help", summary: "Show global help, or help for one command", usage: "ra help [command]", examples: ["ra help run", "ra help harness"] },
+  { name: "version", summary: "Print RA version", usage: "ra version" },
+  { name: "splash", summary: "Print the RA TUI splash (branding check)", usage: "ra splash" },
+  {
+    name: "run",
+    summary: "Headless full-dev run (no TUI, for CI/scripting)",
+    usage: 'ra run "task" [--quick] [--verify] [--json] [--cwd DIR]',
+    flags: [
+      { flag: "--quick", description: "2-stage pipeline (thoth → ptah)" },
+      { flag: "--verify", description: "Re-check written artifacts after the run (exit 1 on failure)" },
+      { flag: "--json", description: "Print the last-run record as JSON on stdout (human lines go to stderr)" },
+      { flag: "--cwd DIR", description: "Working directory for the task" },
+    ],
+    examples: ['ra run "fix the failing test" --verify', 'ra run "add a README" --json --cwd ./proj'],
+    notes: "Exit codes: 0 success · 1 failure or usage error. Interactive mode needs a TTY; this is the non-TTY path.",
+  },
+  {
+    name: "task",
+    summary: "Long-form alias of --task (full pipeline with TUI)",
+    usage: 'ra task "task" [--quick] [--verify] [--json] [--cwd DIR]',
+    flags: [
+      { flag: "--quick", description: "2-stage pipeline (thoth → ptah)" },
+      { flag: "--verify", description: "Re-check written artifacts after the run" },
+      { flag: "--json", description: "Print the last-run record as JSON" },
+      { flag: "--cwd DIR", description: "Working directory for the task" },
+    ],
+  },
+  {
+    name: "agents",
+    summary: "List the agent library (76 specialists), or scaffold a custom agent",
+    usage: "ra agents [--json] | ra agents new <name> [--user]",
+    flags: [
+      { flag: "--json", description: "Machine-readable catalog" },
+      { flag: "--user", description: "Scaffold into ~/.ra/agents instead of .ra/agents" },
+      { flag: "--cwd DIR", description: "Project directory" },
+    ],
+    examples: ["ra agents", "ra agents new gdscript-reviewer"],
+  },
+  {
+    name: "moa",
+    summary: "Layered Mixture-of-Agents: cross-model proposals + critics + synthesis",
+    usage: 'ra moa "task" [--roles A,B] [--concurrency N] [--layers N] [--models a,b] [--budget USD] [--team NAME] [--timeout S] [--json]',
+    flags: [
+      { flag: "--roles A,B", description: "Run a named-role team instead of layered MoA" },
+      { flag: "--layers N", description: "MoA layers (proposal → critique → synthesis rounds)" },
+      { flag: "--models a,b", description: "Pin the model set for proposals" },
+      { flag: "--budget USD", description: "Spend cap for the run" },
+      { flag: "--timeout S", description: "Per-agent timeout in seconds (default 180)" },
+      { flag: "--json", description: "Machine-readable result" },
+    ],
+    notes: "Exit codes: 0 completed · 2 partial · 130 cancelled · 1 failed.",
+  },
+  { name: "team", summary: "Persistent team boards (~/.ra/teams)", usage: "ra team list | ra team status NAME | ra team mail NAME [--json]", flags: [{ flag: "--json", description: "Machine-readable board/mail" }] },
+  { name: "swarm", summary: "Isolated git-worktree teams with explicit apply", usage: "ra swarm help", notes: "Run `ra swarm help` for the swarm subcommands (start/status/apply/…). Worktrees never merge without an explicit apply." },
+  { name: "sandbox", summary: "Inspect or use the command sandbox", usage: "ra sandbox status|exec [--json]", flags: [{ flag: "--json", description: "Machine-readable result" }] },
+  {
+    name: "harness",
+    summary: "Per-model harness profiles (P4 matrix): list, show, resolve, smoke gate",
+    usage: "ra harness list|show <model>|resolve <model>|smoke [--json]",
+    flags: [{ flag: "--json", description: "Machine-readable profiles/report" }],
+    examples: ["ra harness resolve ollama-lan/qwen3.8:latest", "ra harness smoke"],
+    notes: "smoke exits 1 when any profile fails the offline gate. Design: docs/HARNESS_MATRIX.md.",
+  },
+  {
+    name: "eval",
+    summary: "Run the eval harness against configured models",
+    usage: "ra eval [--model id]",
+    flags: [{ flag: "--model id", description: "Eval one model instead of all configured" }],
+  },
+  {
+    name: "doctor",
+    summary: "Health check: runtime, config, model lanes, context registry",
+    usage: "ra doctor [--fix] [--json]",
+    flags: [
+      { flag: "--fix", description: "Repair a stale model config (probes local servers, never breaks a working lane)" },
+      { flag: "--json", description: "Structured report with stable check IDs (redacted; safe to share)" },
+    ],
+    notes: "Exit codes: 0 healthy · 1 a check failed.",
+  },
+  { name: "selfcheck", summary: "Splash + ping + lanes + models (no LLM)", usage: "ra selfcheck" },
+  {
+    name: "setup",
+    summary: "First-run model setup: find local AI servers, pick small + big",
+    usage: "ra setup [--rescan] [--no-lan] [--json] | ra setup --check",
+    flags: [
+      { flag: "--rescan", description: "Re-probe local servers" },
+      { flag: "--no-lan", description: "Skip LAN discovery" },
+      { flag: "--check", description: "Non-interactive localhost check; exit 0 if a small model is reachable" },
+      { flag: "--json", description: "Machine-readable result" },
+    ],
+  },
+  { name: "status", summary: "Snapshot: profile, models, last run, usage", usage: "ra status [--cwd DIR] [--json]", flags: [{ flag: "--cwd DIR", description: "Project directory" }, { flag: "--json", description: "Machine-readable snapshot" }] },
+  { name: "sessions", summary: "List persisted sessions; kill or switch", usage: "ra sessions [--kill ID | --switch ID] [--json]", flags: [{ flag: "--kill ID", description: "Delete a session" }, { flag: "--switch ID", description: "Switch the active session" }, { flag: "--json", description: "Metadata only (never transcript bodies)" }] },
+  { name: "cost", summary: "Usage / cost report", usage: "ra cost [--session] [--json]", flags: [{ flag: "--session", description: "Per-session breakdown" }, { flag: "--json", description: "Machine-readable report" }] },
+  { name: "catalog", summary: "Fetch the models.dev provider catalog", usage: "ra catalog [--json]", flags: [{ flag: "--json", description: "Print the built provider config as JSON" }] },
+  { name: "daemon", summary: "Start the background session daemon (HTTP + web UI)", usage: "ra daemon [--port N] [--host H]", flags: [{ flag: "--port N", description: "Port (default 8080, or RA_DAEMON_PORT)" }, { flag: "--host H", description: "Bind host (default 0.0.0.0)" }], notes: "Serves the web UI at GET / plus /health, /sessions, /api/state. See docs/WEB_UI.md." },
+  { name: "ide", summary: "Serve the IDE JSON-RPC bridge over stdio", usage: "ra ide" },
+  { name: "benchmark", summary: "Benchmark scenarios: init, smoke, run, external suites", usage: "ra benchmark init|smoke|run <name|all> [--cwd DIR]", flags: [{ flag: "--cwd DIR", description: "Benchmark root directory" }] },
+  { name: "bench", summary: "External benchmarks (HumanEval+, MBPP+, Aider polyglot)", usage: "ra bench external <humanevalplus|mbppplus|polyglot-py> --model <id> [--limit N] [--budget USD] [--cwd DIR]", flags: [{ flag: "--model id", description: "Pin one model so results are attributable (required)" }, { flag: "--limit N", description: "Task limit" }, { flag: "--budget USD", description: "Spend cap" }, { flag: "--cwd DIR", description: "Benchmark root directory" }] },
+  { name: "undo", summary: "Restore the most recent edit checkpoint", usage: "ra undo [--cwd DIR]", flags: [{ flag: "--cwd DIR", description: "Project directory" }] },
+  { name: "checkpoints", summary: "List pending edit checkpoints", usage: "ra checkpoints [--cwd DIR]", flags: [{ flag: "--cwd DIR", description: "Project directory" }] },
+  { name: "diff", summary: "Show checkpoint → current diff for a file", usage: "ra diff <file> [--cwd DIR]", flags: [{ flag: "--cwd DIR", description: "Project directory" }] },
+  { name: "export", summary: "Export a sanitized session transcript", usage: "ra export [--cwd DIR] [--out FILE]", flags: [{ flag: "--cwd DIR", description: "Project directory" }, { flag: "--out FILE", description: "Write to FILE instead of stdout" }], notes: "Secrets are redacted (vibeguard) before export." },
+  { name: "plugins", summary: "Detect plugin stores (Claude Code/OpenCode/Cursor/Cline/Roo) and import", usage: "ra plugins [--json]", flags: [{ flag: "--json", description: "Machine-readable store list/result" }] },
+  { name: "completions", summary: "Print a shell completion script (bash, zsh, fish)", usage: "ra completions bash|zsh|fish", examples: ["ra completions zsh > ~/.zsh/completions/_ra", "ra completions bash > ~/.local/share/bash-completion/completions/ra"] },
+  { name: "lang", summary: "Show or set the UI/agent language (locks ~/.ra/locale.json)", usage: "ra lang [code]" },
+  { name: "home", summary: "Show anubis + ~/.ra paths", usage: "ra home" },
+  { name: "palette", summary: "List TUI slash commands", usage: "ra palette" },
+  { name: "roles", summary: "Show role assignments", usage: "ra roles" },
+  { name: "last", summary: "Show the last full-dev run", usage: "ra last [--json]", flags: [{ flag: "--json", description: "Machine-readable run record" }] },
+  { name: "history", summary: "Recent full-dev runs", usage: "ra history [--json]", flags: [{ flag: "--json", description: "Machine-readable history" }] },
+  { name: "result", summary: "One-line RA RESULT (bash greppable)", usage: "ra result" },
+  { name: "lane", summary: "One-line RA lane (thoth@LAN → ptah@cloud)", usage: "ra lane" },
+  { name: "intent", summary: "One-line RA intent (code|debug|plan|…)", usage: "ra intent" },
+  { name: "prefer", summary: "One-line RA prefer (small@LAN → big@cloud)", usage: "ra prefer" },
+  { name: "files", summary: "List files from the last full-dev run", usage: "ra files" },
+  { name: "again", summary: "Re-run the last full-dev task (same cwd)", usage: "ra again [--quick] [--verify] [--cwd DIR]", flags: [{ flag: "--quick", description: "2-stage pipeline" }, { flag: "--verify", description: "Re-check artifacts after the run" }, { flag: "--cwd DIR", description: "Override the recorded cwd" }] },
+  { name: "summary", summary: "Last full-dev snapshot (status+result+timings)", usage: "ra summary" },
+  { name: "timings", summary: "Per-stage host/model timings", usage: "ra timings" },
+  { name: "show", summary: "Print the last written file", usage: "ra show" },
+  { name: "verify", summary: "Re-check last full-dev artifacts (no LLM)", usage: "ra verify" },
+  { name: "env", summary: "Show Ollama endpoints (keys masked)", usage: "ra env" },
+  { name: "ping", summary: "Latency check LAN / localhost / cloud", usage: "ra ping" },
+  { name: "which", summary: "Which small host is active (@LAN or @local)", usage: "ra which" },
+  { name: "lanes", summary: "Small@LAN vs BIG@cloud routing map", usage: "ra lanes" },
+  { name: "providers", summary: "Capability router: profiles + quota health", usage: "ra providers" },
+  { name: "models", summary: "Probe the configured models on LAN + cloud BIG", usage: "ra models" },
+  { name: "init", summary: "Mark cwd as an RA project (.ra/project.json)", usage: "ra init" },
+  { name: "demo", summary: "One-shot TUI full-dev demo (hello.py) + verify", usage: "ra demo" },
+  { name: "warm", summary: "Load the small model on the LAN box (warm start)", usage: "ra warm [--model ID]", flags: [{ flag: "--model ID", description: "Model to warm (default: configured small model)" }] },
+];
+
+export const COMMAND_NAMES: string[] = COMMAND_HELP.map((c) => c.name);
+
+export function commandHelp(name: string): CommandHelp | undefined {
+  return COMMAND_HELP.find((c) => c.name === name);
+}
+
+export function formatCommandHelp(c: CommandHelp): string {
+  const lines = [`ra ${c.name} — ${c.summary}`, "", `Usage: ${c.usage}`];
+  if (c.flags?.length) {
+    lines.push("", "Flags:");
+    for (const f of c.flags) lines.push(`  ${f.flag.padEnd(18)} ${f.description}`);
+  }
+  if (c.examples?.length) {
+    lines.push("", "Examples:");
+    for (const e of c.examples) lines.push(`  ${e}`);
+  }
+  if (c.notes) lines.push("", c.notes);
+  lines.push("", "Global help: ra help");
+  return lines.join("\n");
+}
+
+function levenshtein(a: string, b: string): number {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 0; j <= b.length; j++) dp[0]![j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i]![j] = Math.min(
+        dp[i - 1]![j]! + 1,
+        dp[i]![j - 1]! + 1,
+        dp[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+  }
+  return dp[a.length]![b.length]!;
+}
+
+/** Nearest command name for a typo (edit distance ≤2, or a shared prefix). */
+export function didYouMean(input: string, candidates: string[] = COMMAND_NAMES): string | undefined {
+  const needle = input.toLowerCase();
+  let best: string | undefined;
+  let bestScore = Infinity;
+  for (const c of candidates) {
+    const d = levenshtein(needle, c);
+    const prefix = c.startsWith(needle) || needle.startsWith(c);
+    const score = prefix ? Math.min(d, 2) : d;
+    if (score < bestScore) { bestScore = score; best = c; }
+  }
+  return bestScore <= 2 ? best : undefined;
+}
+
+export function unknownCommandMessage(input: string): string {
+  const suggestion = didYouMean(input);
+  return `RA: unknown command '${input}'.${suggestion ? ` Did you mean 'ra ${suggestion}'?` : ""} Try: ra help`;
+}

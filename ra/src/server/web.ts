@@ -27,7 +27,8 @@ import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from 
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
-export type NodeKind = "llm" | "tool" | "session";
+/** "hook" nodes annotate lifecycle-hook firings (P4.8): role `hook:<name>`, task = event, result = decision. */
+export type NodeKind = "llm" | "tool" | "session" | "hook";
 export type TestStatus = "pass" | "fail" | "unknown";
 
 export interface TreeNode {
@@ -74,7 +75,7 @@ export interface TreeEvent {
 }
 
 const STATUSES = new Set<TreeStatus>(["running", "done", "error", "cancelled", "saved"]);
-const KINDS = new Set<NodeKind>(["llm", "tool", "session"]);
+const KINDS = new Set<NodeKind>(["llm", "tool", "session", "hook"]);
 const TEST_STATUSES = new Set<TestStatus>(["pass", "fail", "unknown"]);
 
 function nonNeg(n: number | undefined, fallback: number): number {
@@ -382,6 +383,10 @@ export function buildTasks(tree: TreeNode[], now = Date.now()): TaskRow[] {
   return tree.map((root) => {
     const nodes = flatten([root]);
     const toolNodes = nodes.filter((n) => n.kind === "tool").length;
+    // Reuse = share of work executed by zero-token tool workers. Hook
+    // annotation nodes (P4.8) are neither work nor workers — excluding
+    // them keeps the metric comparable with pre-hook runs.
+    const workNodes = nodes.filter((n) => n.kind !== "hook").length;
     const end = root.endedAt ?? now;
     return {
       id: root.id,
@@ -393,7 +398,7 @@ export function buildTasks(tree: TreeNode[], now = Date.now()): TaskRow[] {
       tokensIn: nodes.reduce((s, n) => s + n.tokensIn, 0),
       tokensOut: nodes.reduce((s, n) => s + n.tokensOut, 0),
       costUsd: nodes.reduce((s, n) => s + n.costUsd, 0),
-      reuse: nodes.length ? toolNodes / nodes.length : 0,
+      reuse: workNodes ? toolNodes / workNodes : 0,
       tests: subtreeTestStatus([root]),
     };
   });
@@ -581,7 +586,7 @@ function nodeDetail(n: TreeNode): string {
   const spent = n.tokensIn + n.tokensOut;
   const rows: Array<[string, string]> = [
     ["role", n.role],
-    ["kind", n.kind === "tool" ? "tool worker (zero tokens)" : n.kind],
+    ["kind", n.kind === "tool" ? "tool worker (zero tokens)" : n.kind === "hook" ? "lifecycle hook" : n.kind],
     ["status", n.status],
     ["model", n.model ?? "—"],
     ["harness", harness ? `${harness.id} (${harness.tier}${harness.evalStatus ? `, ${harness.evalStatus}` : ""}, ${harness.source} match · edits ${harness.editFormat} · repair ${harness.repair})` : "—"],
@@ -606,12 +611,14 @@ function renderTreeNodes(nodes: TreeNode[]): string {
         const kids = n.children.length
           ? `<details class="branch"${open}><summary>${n.children.length} subagent${n.children.length === 1 ? "" : "s"}</summary>${render(n.children)}</details>`
           : "";
+        const hookDecision = n.kind === "hook" ? (n.result ?? "").split(/[:\s]/)[0] ?? "" : "";
         return (
-          `<li data-node-id="${escapeHtml(n.id)}">${statusDot(n.status)}` +
+          `<li data-node-id="${escapeHtml(n.id)}"${n.kind === "hook" ? ' class="node-hook"' : ""}>${statusDot(n.status)}` +
           `<button type="button" class="node-btn" data-node="${escapeHtml(n.id)}">` +
           `<span class="role">${escapeHtml(n.role)}</span> <span class="task">${escapeHtml(n.task)}</span></button>` +
           (n.model ? ` <span class="model">${escapeHtml(n.model)}</span>` : "") +
           ` <span class="status">${escapeHtml(n.status)}</span>` +
+          (hookDecision ? ` <span class="hook-decision hook-decision-${escapeHtml(hookDecision)}">${escapeHtml(hookDecision)}</span>` : "") +
           `<details class="node-detail-wrap"><summary>detail</summary>${nodeDetail(n)}</details>${kids}</li>`
         );
       })
@@ -785,6 +792,11 @@ ul.tree>li{margin:.25rem 0;font-size:.85rem}
 .dot-running{background:var(--run)}.dot-done{background:var(--ok)}.dot-error,.dot-cancelled{background:var(--err)}.dot-saved{background:var(--saved)}
 .node-btn{background:none;border:none;color:inherit;font:inherit;cursor:pointer;padding:0;text-align:left}
 .node-btn:hover .task{color:var(--brass2)}
+li.node-hook{border-left:2px solid var(--brass);padding-left:.45rem;margin-left:-.45rem}
+li.node-hook .role{color:var(--brass)}
+.hook-decision{font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.02rem .35rem;border-radius:2px;color:var(--dim)}
+.hook-decision-block,.hook-decision-failed-closed{color:var(--err);border-color:var(--err)}
+.hook-decision-allow,.hook-decision-annotate,.hook-decision-modify{color:var(--ok);border-color:var(--ok)}
 details.branch>summary,details.node-detail-wrap>summary{cursor:pointer;color:var(--dim);font-size:.76rem}
 dl.detail{display:grid;grid-template-columns:1fr 1fr;gap:.2rem .8rem;margin:.4rem 0 .4rem 1rem;font-size:.8rem}
 dl.detail dt{color:var(--dim);font-size:.7rem;text-transform:uppercase;letter-spacing:.05em}
@@ -845,6 +857,11 @@ function renderTreeInto(container, nodes) {
       li.appendChild(btn);
       if (n.model) li.appendChild(el('span', 'model', ' ' + n.model));
       li.appendChild(el('span', 'status', ' ' + n.status));
+      if (n.kind === 'hook') {
+        li.className = 'node-hook';
+        const decision = (n.result || '').split(/[:\s]/)[0] || '';
+        if (decision) li.appendChild(el('span', 'hook-decision hook-decision-' + decision, decision));
+      }
       if (n.children && n.children.length) {
         const det = el('details', 'branch');
         const running = JSON.stringify(n).includes('"status":"running"');

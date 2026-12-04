@@ -17,6 +17,10 @@ import type { HarnessTier } from "../harness/matrix.ts";
 import { LegionLead } from "./lead.ts";
 import { recordedLlmLane } from "./recorded.ts";
 import type { LegionRunReport, LegionTask, TreeEmitter } from "./types.ts";
+import { loadRaConfig } from "../../../anubis/src/config.ts";
+import { ANUBIS_HOME } from "../paths.ts";
+import { HookRuntime } from "../hooks/runtime.ts";
+import { validateHooksConfig } from "../hooks/config.ts";
 
 export interface CandidateProfile {
   id: string;
@@ -187,6 +191,15 @@ export async function runPilot(
     groups.push(candidates);
   }
 
+  // Native hooks (P4.8): ra.json hooks gate the pilot like any run.
+  let pilotHooks: HookRuntime | undefined;
+  try {
+    pilotHooks = new HookRuntime(validateHooksConfig(loadRaConfig(ANUBIS_HOME).hooks).hooks, {
+      sessionId: `legion-pilot-${mode}`,
+      projectRoot: opts.cwd,
+      emitTree: opts.emitTree ? (e) => opts.emitTree!(e) : undefined,
+    });
+  } catch { /* no readable ra.json on this VM: pilot runs hookless */ }
   const lead = new LegionLead({
     project: `pilot-${mode}`,
     cwd: opts.cwd,
@@ -194,6 +207,7 @@ export async function runPilot(
     runLlm: recordedLlmLane({ handlers: { [`${mode}-draft-`]: draftHandler(paths, groups) } }),
     emitTree: opts.emitTree,
     reuseLadder: true,
+    hooks: pilotHooks,
   });
 
   const scoutIds: LegionTask = {

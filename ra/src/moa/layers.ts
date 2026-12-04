@@ -14,7 +14,8 @@ import { candidateModels } from "../../../anubis/src/capability.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { TeamBoard } from "../teams/board.ts";
-import { orderModelsByRoleFit, pickModelByRoleFit } from "../harness/wiring.ts";
+import { orderModelsByRoleFit, pickModelByRoleFit, resolveRunHarness } from "../harness/wiring.ts";
+import { buildHookRuntime, daemonHookTreeEmitter, newHookSessionId, summarize } from "../hooks/index.ts";
 
 /** Rough token estimate (~4 chars/token) — same heuristic as cost.ts. */
 const estTokens = (text: string): number => Math.ceil(text.length / 4);
@@ -255,12 +256,40 @@ export async function runLayeredMoa(
       board.begin(task, `layered mixture · ${plan.models.length} models × ${plan.layers} layers · est $${estCostUsd.toFixed(4)}`);
     }
     const results: ProposalResult[] = [];
+    // Native lifecycle hooks (P4.8): every MoA agent (proposer, critic,
+    // synthesis) is a subagent — SubagentStart gates it, SubagentStop
+    // observes it. The agents themselves run through runTaskAgent, so
+    // their tool calls already pass the runner gates.
+    const hooks = buildHookRuntime(config, {
+      sessionId: currentScope()?.node?.id ?? newHookSessionId(),
+      projectRoot: ctx.cwd,
+      emitTree: daemonHookTreeEmitter(),
+    });
     const track = async (
       layer: number, source: string, model: string, work: () => Promise<TaskResult>,
     ): Promise<ProposalResult> => {
       const t0 = Date.now();
+      if (hooks.hasHooks("SubagentStart")) {
+        const start = await hooks.fire("SubagentStart", {
+          subagent: { role: source, kind: "llm", model, harnessProfile: resolveRunHarness(model).profile.id, taskId: source },
+          nodeId: currentScope()?.node?.id,
+        });
+        if (start.blocked) {
+          const err = `hook '${start.blockedBy}' blocked subagent start: ${start.reason ?? "denied"}`;
+          board?.failCard(source, err);
+          options.onProgress?.(`${source}: blocked [${model}]`);
+          return { layer, role: source, model, output: "", status: "failed", ms: Date.now() - t0, estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
+        }
+      }
       try {
         const r = await work();
+        if (hooks.hasHooks("SubagentStop")) {
+          await hooks.fire("SubagentStop", {
+            subagent: { role: source, kind: "llm", model, harnessProfile: r.harness, taskId: source },
+            result: { status: "completed", summary: summarize(r.output) },
+            nodeId: currentScope()?.node?.id,
+          });
+        }
         const card: ProposalResult = {
           layer, role: source, model, output: r.output,
           status: "completed", ms: Date.now() - t0,
@@ -323,9 +352,28 @@ export async function runLayeredMoa(
       // resolves the assistant/general model — force it via agent.general).
       const synthModel = pickModelByRoleFit(plan.models, "planner");
       const synthConfig = synthModel ? forceModel(config, "general", synthModel) : config;
-      try {
-        synthesis = await synth(task, successful, synthConfig);
-      } catch (e) { error = redact(String(e)).text; }
+      // Native SubagentStart/Stop (P4.8) around synthesis: a blocking
+      // start hook skips synthesis (partial result, reason recorded).
+      const synthStart = hooks.hasHooks("SubagentStart")
+        ? await hooks.fire("SubagentStart", {
+            subagent: { role: "synthesis", kind: "llm", model: synthModel, harnessProfile: synthModel ? resolveRunHarness(synthModel).profile.id : undefined, taskId: "synthesis" },
+            nodeId: currentScope()?.node?.id,
+          })
+        : null;
+      if (synthStart?.blocked) {
+        error = `hook '${synthStart.blockedBy}' blocked synthesis: ${synthStart.reason ?? "denied"}`;
+      } else {
+        try {
+          synthesis = await synth(task, successful, synthConfig);
+        } catch (e) { error = redact(String(e)).text; }
+        if (hooks.hasHooks("SubagentStop")) {
+          await hooks.fire("SubagentStop", {
+            subagent: { role: "synthesis", kind: "llm", model: synthModel, taskId: "synthesis" },
+            result: { status: error ? "error" : "completed", summary: summarize(synthesis || error || "") },
+            nodeId: currentScope()?.node?.id,
+          });
+        }
+      }
     }
     const agreement = agreementMatrix(successful.map((r) => ({ source: `${r.role}`, output: r.output })));
     const actualCostUsd = Number(results.reduce((s, r) => s + r.estCostUsd, 0).toFixed(4));

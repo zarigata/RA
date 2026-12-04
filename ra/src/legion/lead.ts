@@ -25,6 +25,7 @@ import { applyReuseLadder } from "./reuse-ladder.ts";
 import { Scheduler } from "./scheduler.ts";
 import { runToolWorker, validateLegionConfig, type LegionConfig } from "./tool-workers.ts";
 import type { LegionRunReport, LegionTask, LlmRunner, SubagentResult, SubagentRole, TreeEmitter } from "./types.ts";
+import { summarize, type HookRuntime } from "../hooks/index.ts";
 
 /**
  * Matrix role-fit lane choice — delegates to the shared P4.4 wiring scorer
@@ -43,6 +44,12 @@ export interface LegionLeadOptions {
   reuseLadder?: boolean;
   /** Where handoffs land (default ~/.ra/legion). */
   handoffDir?: string;
+  /**
+   * Native lifecycle hooks (P4.8): SubagentStart/Stop per subagent,
+   * PreToolUse/PostToolUse around tool workers. Pack hooks ride here
+   * (built by the caller: ra.json hooks first, then pack hooks).
+   */
+  hooks?: HookRuntime;
 }
 
 export class LegionLead {
@@ -191,9 +198,27 @@ export class LegionLead {
     return { project: this.opts.project, results: all, totals, handoffPath };
   }
 
+  /** Hook payload identity for one subagent (role + profile in force). */
+  private subagentIdentity(task: LegionTask): { role: string; kind: "llm" | "tool"; model?: string; harnessProfile?: string; taskId: string } {
+    if (task.tool) return { role: task.role, kind: "tool", taskId: task.id };
+    const profile = task.model ? resolveRunHarness(task.model).profile : pickModelForRole(task.role);
+    return { role: task.role, kind: "llm", model: task.model ?? profile.id, harnessProfile: profile.id, taskId: task.id };
+  }
+
   private async runTask(task: LegionTask, prior: Map<string, SubagentResult>): Promise<SubagentResult> {
     const t0 = Date.now();
     const finish = async (r: SubagentResult): Promise<SubagentResult> => {
+      // Native SubagentStop (P4.8): observe-only; annotations join the
+      // compressed return the lead (and dependents) will read.
+      if (this.opts.hooks?.hasHooks("SubagentStop")) {
+        const stop = await this.opts.hooks.fire("SubagentStop", {
+          subagent: this.subagentIdentity(task),
+          result: { status: r.status, summary: summarize(r.summary) },
+          budget: { tokensUsed: this.budgets.totalSpent(), tokensRemaining: this.budgets.remaining() },
+          nodeId: task.id,
+        });
+        if (stop.annotations.length) r = { ...r, summary: `${r.summary}\n${stop.annotations.join("\n")}` };
+      }
       await this.emit({
         id: task.id,
         parentId: this.leadId,
@@ -213,6 +238,28 @@ export class LegionLead {
     };
 
     try {
+      // Native SubagentStart (P4.8): a blocking hook denies the spawn
+      // before any budget is reserved or claim taken.
+      if (this.opts.hooks?.hasHooks("SubagentStart")) {
+        const start = await this.opts.hooks.fire("SubagentStart", {
+          subagent: this.subagentIdentity(task),
+          budget: { tokensUsed: this.budgets.totalSpent(), tokensRemaining: this.budgets.remaining() },
+          nodeId: task.id,
+        });
+        if (start.blocked) {
+          return await finish({
+            taskId: task.id,
+            status: "denied",
+            summary: `spawn denied by hook '${start.blockedBy}': ${start.reason ?? "denied"}`,
+            artifacts: [],
+            tokensIn: 0,
+            tokensOut: 0,
+            costUsd: 0,
+            ms: Date.now() - t0,
+            cacheHit: false,
+          });
+        }
+      }
       if (task.tool) return await finish(await this.runToolTask(task, t0));
       return await finish(await this.runLlmTask(task, prior, t0));
     } catch (e) {
@@ -248,6 +295,30 @@ export class LegionLead {
         testStatus: cached.testStatus,
       };
     }
+    // Native PreToolUse (P4.8) around tool workers: fires after the
+    // cache check (a cache hit executes nothing) and before the scope
+    // claim, so a blocked worker holds no claim and runs no tool.
+    if (this.opts.hooks?.hasHooks("PreToolUse", tool.name)) {
+      const pre = await this.opts.hooks.fire("PreToolUse", {
+        tool: { name: tool.name, inputSummary: summarize(JSON.stringify(tool.args)) },
+        subagent: this.subagentIdentity(task),
+        budget: { tokensUsed: this.budgets.totalSpent(), tokensRemaining: this.budgets.remaining() },
+        nodeId: task.id,
+      });
+      if (pre.blocked) {
+        return {
+          taskId: task.id,
+          status: "denied",
+          summary: `tool '${tool.name}' denied by hook '${pre.blockedBy}': ${pre.reason ?? "denied"}`,
+          artifacts: [],
+          tokensIn: 0,
+          tokensOut: 0,
+          costUsd: 0,
+          ms: Date.now() - t0,
+          cacheHit: false,
+        };
+      }
+    }
     const release = await this.claims.acquire(task.id, task.scopes ?? []);
     try {
       const outcome = await this.scheduler.submit("tool", task.priority ?? 0, async () => {
@@ -263,10 +334,21 @@ export class LegionLead {
         return runToolWorker(tool.name, tool.args, cwd, this.config);
       });
       this.cache.set(this.opts.cwd, tool.name, tool.args, deps, outcome);
+      // Native PostToolUse (P4.8): observe + annotate the return.
+      let summary = outcome.summary;
+      if (this.opts.hooks?.hasHooks("PostToolUse", tool.name)) {
+        const post = await this.opts.hooks.fire("PostToolUse", {
+          tool: { name: tool.name, inputSummary: summarize(JSON.stringify(tool.args)) },
+          subagent: this.subagentIdentity(task),
+          result: { status: "done", summary: summarize(outcome.summary) },
+          nodeId: task.id,
+        });
+        if (post.annotations.length) summary = `${summary}\n${post.annotations.join("\n")}`;
+      }
       return {
         taskId: task.id,
         status: "done",
-        summary: compressReturn(outcome.summary),
+        summary: compressReturn(summary),
         artifacts: outcome.artifacts,
         tokensIn: 0,
         tokensOut: 0,

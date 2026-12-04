@@ -455,3 +455,204 @@ describe("runner integration through execToolBlock (P4.8)", () => {
     expect(existsSync(marker)).toBe(false);
   });
 });
+
+import { LegionLead } from "../src/legion/lead.ts";
+import { validatePack } from "../src/packs/pack.ts";
+import { AgentTreeStore, buildBoardState, renderBoard } from "../src/server/web.ts";
+
+describe("Legion hook integration (P4.8)", () => {
+  const okLlm = async () => ({ text: "done", tokensIn: 10, tokensOut: 5, costUsd: 0 });
+
+  test("SubagentStart block denies the spawn; payload carries role + profile", async () => {
+    const dir = tmpProject();
+    const seenFile = join(dir, "start-payload-scout.json");
+    const cmd = hookScript(
+      dir,
+      "gate-start",
+      `${READ_STDIN} await Bun.write(${JSON.stringify(dir)} + "/start-payload-" + input.subagent.role + ".json", JSON.stringify(input)); if (input.subagent?.role === "builder") { console.error("builders frozen"); process.exit(2); }`,
+    );
+    const rt = new HookRuntime([def({ name: "gate-start", event: "SubagentStart", command: cmd })], {
+      sessionId: "legion-test",
+      projectRoot: dir,
+      auditPath: null,
+    });
+    const lead = new LegionLead({ project: "hooktest", cwd: dir, runLlm: okLlm, hooks: rt });
+    const report = await lead.run([
+      { id: "b1", title: "build thing", role: "builder", prompt: "build" },
+      { id: "s1", title: "scout thing", role: "scout", prompt: "scout" },
+    ]);
+    const b1 = report.results.find((r) => r.taskId === "b1")!;
+    const s1 = report.results.find((r) => r.taskId === "s1")!;
+    expect(b1.status).toBe("denied");
+    expect(b1.summary).toContain("spawn denied by hook 'gate-start'");
+    expect(s1.status).toBe("done");
+    const seen = JSON.parse(readFileSync(seenFile, "utf-8"));
+    expect(seen.subagent.role).toBe("scout");
+    expect(seen.subagent.kind).toBe("llm");
+    expect(typeof seen.subagent.harnessProfile).toBe("string");
+    expect(seen.budget.tokensRemaining).toBeGreaterThan(0);
+  });
+
+  test("PreToolUse block denies a tool worker; PostToolUse annotates its return", async () => {
+    const dir = tmpProject();
+    writeFileSync(join(dir, "a.ts"), "export const needle = 1;\n");
+    const blockCmd = hookScript(dir, "nogrep", `console.error("grep is off-limits"); process.exit(2);`);
+    const noteCmd = hookScript(dir, "noter", `console.log(JSON.stringify({ annotation: "inventory noted" }));`);
+    const rt = new HookRuntime(
+      [
+        def({ name: "nogrep", event: "PreToolUse", matcher: "grep", command: blockCmd }),
+        def({ name: "noter", event: "PostToolUse", matcher: "glob", command: noteCmd, blocking: false }),
+      ],
+      { sessionId: "legion-test", projectRoot: dir, auditPath: null },
+    );
+    const lead = new LegionLead({ project: "hooktest", cwd: dir, runLlm: okLlm, hooks: rt });
+    const report = await lead.run([
+      { id: "g1", title: "grep needle", role: "scout", tool: { name: "grep", args: { pattern: "needle" } } },
+      { id: "g2", title: "glob ts", role: "scout", tool: { name: "glob", args: { pattern: "*.ts" } } },
+    ]);
+    const g1 = report.results.find((r) => r.taskId === "g1")!;
+    const g2 = report.results.find((r) => r.taskId === "g2")!;
+    expect(g1.status).toBe("denied");
+    expect(g1.summary).toContain("denied by hook 'nogrep'");
+    expect(g2.status).toBe("done");
+    expect(g2.summary).toContain("[hook:noter] inventory noted");
+  });
+
+  test("SubagentStop annotations join the compressed return", async () => {
+    const dir = tmpProject();
+    const cmd = hookScript(dir, "stop-note", `console.log(JSON.stringify({ annotation: "reviewed by policy" }));`);
+    const rt = new HookRuntime([def({ name: "stop-note", event: "SubagentStop", command: cmd, blocking: false })], {
+      sessionId: "legion-test",
+      projectRoot: dir,
+      auditPath: null,
+    });
+    const lead = new LegionLead({ project: "hooktest", cwd: dir, runLlm: okLlm, hooks: rt });
+    const report = await lead.run([{ id: "s1", title: "scout", role: "scout", prompt: "scout" }]);
+    expect(report.results[0]!.summary).toContain("[hook:stop-note] reviewed by policy");
+  });
+});
+
+describe("pack hooks (P4.8)", () => {
+  const basePack = {
+    name: "demo",
+    version: 1,
+    description: "demo pack",
+    root: "/tmp/demo",
+    languages: ["ts"],
+    lead: {},
+    tools: [{ name: "ls", command: ["ls"], class: "read" }],
+    suites: {
+      scoped: [{ name: "unit", command: ["bun", "test"], class: "write" }],
+      battery: { name: "all", command: ["bun", "test"], class: "write" },
+    },
+    claims: { recordDir: "/tmp/claims", scopeRule: "claim first" },
+    conventions: { scopedWhileIterating: true, fullBatteryBeforeClose: true, notes: [] },
+  };
+
+  test("valid pack hooks load with pack source provenance", () => {
+    const { pack, errors } = validatePack({
+      ...basePack,
+      hooks: [{ name: "guard", event: "PreToolUse", matcher: "shell", command: ["bun", "hooks/guard.ts"] }],
+    });
+    expect(errors).toEqual([]);
+    expect(pack!.hooks).toHaveLength(1);
+    expect(pack!.hooks![0]!.source).toBe("pack:demo");
+  });
+
+  test("invalid pack hooks produce named pack.hooks errors", () => {
+    const { errors } = validatePack({
+      ...basePack,
+      hooks: [{ name: "guard", event: "PostToolUse", blocking: true, command: ["bun", "g.ts"] }],
+    });
+    expect(errors.join("\n")).toContain("pack.hooks[0].blocking");
+  });
+});
+
+describe("Board hook nodes (P4.8)", () => {
+  test("store keeps kind hook; rendered Board shows the decision badge", () => {
+    const store = new AgentTreeStore();
+    store.upsert({ id: "lead-1", role: "lead", task: "demo legion", status: "running", kind: "llm" });
+    store.upsert({
+      id: "hook-1",
+      parentId: "lead-1",
+      role: "hook:protect-env",
+      task: "PreEdit",
+      status: "error",
+      kind: "hook",
+      result: "block: writes to .env are blocked",
+    });
+    const tree = store.tree();
+    const hookNode = tree[0]!.children.find((n) => n.id === "hook-1")!;
+    expect(hookNode.kind).toBe("hook");
+    const html = renderBoard(buildBoardState(store, Date.now(), tmpProject()));
+    expect(html).toContain("hook:protect-env");
+    expect(html).toContain("hook-decision-block");
+    expect(html).toContain("lifecycle hook");
+  });
+
+  test("hook nodes do not inflate the reuse metric (tool-worker share)", () => {
+    const store = new AgentTreeStore();
+    store.upsert({ id: "lead-1", role: "lead", task: "demo", status: "done", kind: "llm" });
+    store.upsert({ id: "t1", parentId: "lead-1", role: "tool:grep", task: "grep", status: "done", kind: "tool" });
+    store.upsert({ id: "h1", parentId: "lead-1", role: "hook:x", task: "PreToolUse", status: "done", kind: "hook", result: "allow" });
+    const state = buildBoardState(store, Date.now(), tmpProject());
+    const task = state.tasks.find((t) => t.title === "demo")!;
+    // 1 tool node of 2 non-hook nodes (lead + tool) = 50%, not 1/3.
+    expect(task.reuse).toBeCloseTo(0.5, 5);
+  });
+});
+
+import { runLayeredMoa } from "../src/moa/layers.ts";
+import type { RaConfig } from "../../anubis/src/config.ts";
+
+describe("MoA hook integration (P4.8)", () => {
+  test("SubagentStart block fails the proposer card; synthesis still runs on survivors", async () => {
+    const dir = tmpProject();
+    const cmd = hookScript(
+      dir,
+      "moa-gate",
+      `${READ_STDIN} if (input.subagent?.model === "m2") { console.error("m2 is benched"); process.exit(2); }`,
+    );
+    const config = {
+      hooks: [{ name: "moa-gate", event: "SubagentStart", command: cmd }],
+    } as unknown as RaConfig;
+    const ran: string[] = [];
+    const result = await runLayeredMoa("plan the thing", config, { cwd: dir }, {
+      models: ["m1", "m2"],
+      layers: 1,
+      synthesize: async () => "synthesis",
+      runAgent: async (role, _task, cfg) => {
+        const model = cfg.agent?.[role]?.model ?? "tier";
+        ran.push(model);
+        return { role, model, output: `out from ${model}` };
+      },
+    });
+    expect(ran).toEqual(["m1"]);
+    const m2 = result.results.find((r) => r.model === "m2")!;
+    expect(m2.status).toBe("failed");
+    expect(m2.error).toContain("blocked subagent start");
+    expect(m2.error).toContain("m2 is benched");
+    expect(result.synthesis).toBe("synthesis");
+  });
+
+  test("SubagentStart block on synthesis yields partial with the hook reason", async () => {
+    const dir = tmpProject();
+    const cmd = hookScript(
+      dir,
+      "synth-gate",
+      `${READ_STDIN} if (input.subagent?.role === "synthesis") { console.error("no synthesis today"); process.exit(2); }`,
+    );
+    const config = {
+      hooks: [{ name: "synth-gate", event: "SubagentStart", command: cmd }],
+    } as unknown as RaConfig;
+    const result = await runLayeredMoa("plan the thing", config, { cwd: dir }, {
+      models: ["m1"],
+      layers: 1,
+      synthesize: async () => "synthesis",
+      runAgent: async (role) => ({ role, model: "m1", output: "ok" }),
+    });
+    expect(result.synthesis).toBe("");
+    expect(result.error).toContain("blocked synthesis");
+    expect(result.status).toBe("partial");
+  });
+});

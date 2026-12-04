@@ -20,6 +20,28 @@ import { LegionLead } from "../legion/lead.ts";
 import { recordedLlmLane } from "../legion/recorded.ts";
 import type { LegionRunReport, LegionTask, TreeEmitter } from "../legion/types.ts";
 import { packRoot, packToLegionConfig, readOnlyTaskErrors, type ProjectPack } from "./pack.ts";
+import { loadRaConfig } from "../../../anubis/src/config.ts";
+import { ANUBIS_HOME } from "../paths.ts";
+import { HookRuntime } from "../hooks/runtime.ts";
+import { validateHooksConfig } from "../hooks/config.ts";
+import type { HookDef } from "../hooks/types.ts";
+
+/**
+ * Hooks for a pack run (P4.8): ra.json hooks first (user policy), then
+ * pack hooks. Config load failure degrades to pack hooks only — the
+ * proof must not die because the dev VM's ra.json is absent.
+ */
+export function packHookRuntime(pack: ProjectPack, emitTree?: TreeEmitter): HookRuntime {
+  let configHooks: HookDef[] = [];
+  try {
+    configHooks = validateHooksConfig(loadRaConfig(ANUBIS_HOME).hooks).hooks;
+  } catch { /* no readable ra.json: pack hooks only */ }
+  return new HookRuntime([...configHooks, ...(pack.hooks ?? [])], {
+    sessionId: `pack-proof-${pack.name}`,
+    projectRoot: packRoot(pack),
+    emitTree: emitTree ? (e) => emitTree(e) : undefined,
+  });
+}
 
 export interface FleetSnapshot {
   head: string;
@@ -197,6 +219,7 @@ export async function runFleetProof(pack: ProjectPack, opts: { emitTree?: TreeEm
       },
       runLlm: recordedLlmLane({ handlers: scoutHandlers() }),
       emitTree: opts.emitTree,
+      hooks: packHookRuntime(pack, opts.emitTree),
     });
     return lead.run(tasks);
   };

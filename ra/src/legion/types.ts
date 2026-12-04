@@ -78,7 +78,7 @@ export interface LegionTreeEvent {
   role: string;
   task: string;
   status: "queued" | "running" | "done" | "error" | "saved";
-  kind?: "llm" | "tool" | "session";
+  kind?: "llm" | "tool" | "session" | "hook";
   model?: string;
   tokensIn?: number;
   tokensOut?: number;

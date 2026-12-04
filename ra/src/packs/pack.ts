@@ -23,6 +23,8 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import type { HarnessTier } from "../harness/matrix.ts";
 import type { LegionConfig, LocalToolDef } from "../legion/tool-workers.ts";
 import type { SubagentRole } from "../legion/types.ts";
+import { validateHooksConfig } from "../hooks/config.ts";
+import type { HookDef } from "../hooks/types.ts";
 
 export type PackToolClass = "read" | "write";
 
@@ -70,6 +72,12 @@ export interface ProjectPack {
   };
   tools: PackTool[];
   suites: { scoped: PackSuite[]; battery: PackSuite };
+  /**
+   * Pack-declared lifecycle hooks (P4.8): fire inside pack Legion runs
+   * after ra.json hooks. Validated by the shared hooks validator;
+   * command paths resolve against the pack root.
+   */
+  hooks?: HookDef[];
   claims: { recordDir: string; scopeRule: string };
   conventions: { scopedWhileIterating: boolean; fullBatteryBeforeClose: boolean; notes: string[] };
 }
@@ -246,6 +254,13 @@ export function validatePack(raw: unknown): { pack?: ProjectPack; errors: string
     if (b) battery = { ...b, pattern: typeof (suitesRaw.battery as Record<string, unknown>).pattern === "string" ? ((suitesRaw.battery as Record<string, unknown>).pattern as string) : undefined };
   }
 
+  let hooks: HookDef[] | undefined;
+  if (p.hooks !== undefined) {
+    const validated = validateHooksConfig(p.hooks, { path: "pack.hooks", source: `pack:${name || "unnamed"}` });
+    errors.push(...validated.errors);
+    hooks = validated.hooks;
+  }
+
   const claimsRaw = (p.claims ?? {}) as Record<string, unknown>;
   if (typeof claimsRaw.recordDir !== "string" || !claimsRaw.recordDir) errors.push("pack.claims.recordDir: must name where claim records live (outside the fleet tree)");
   if (typeof claimsRaw.scopeRule !== "string" || !claimsRaw.scopeRule) errors.push("pack.claims.scopeRule: must state the scope-claim rule");
@@ -268,6 +283,7 @@ export function validatePack(raw: unknown): { pack?: ProjectPack; errors: string
       lead,
       tools,
       suites: { scoped, battery: battery! },
+      ...(hooks ? { hooks } : {}),
       claims: { recordDir: claimsRaw.recordDir as string, scopeRule: claimsRaw.scopeRule as string },
       conventions: {
         scopedWhileIterating: convRaw.scopedWhileIterating as boolean,

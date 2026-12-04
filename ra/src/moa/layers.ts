@@ -48,8 +48,16 @@ export interface ProposalResult extends MoAResult {
   layer: number;
   status: "completed" | "failed" | "cancelled";
   ms: number;
+  /** Token counts for this card's run (P5.6): provider-reported usage
+   *  when the run carried it, chars/4 estimate otherwise. */
+  tokensIn: number;
+  tokensOut: number;
+  /** True when tokensIn/tokensOut are chars/4 estimates, not provider usage. */
+  estimated: boolean;
+  /** Back-compat aliases of tokensIn/tokensOut (pre-P5.6 readers). */
   estTokensIn: number;
   estTokensOut: number;
+  /** Cost derived from the token counts above (price-table estimate). */
   estCostUsd: number;
   error?: string;
 }
@@ -65,6 +73,8 @@ export interface LayeredMoaResult {
   agreement: AgreementReport;
   estimatedCostUsd: number;
   actualCostUsd: number;
+  /** Token totals split by provenance (P5.6): measured = provider usage. */
+  usage: { tokensIn: number; tokensOut: number; estimatedTokensIn: number; estimatedTokensOut: number };
   error?: string;
   stats: ReturnType<typeof runStats>;
   boardPath?: string;
@@ -278,7 +288,7 @@ export async function runLayeredMoa(
           const err = `hook '${start.blockedBy}' blocked subagent start: ${start.reason ?? "denied"}`;
           board?.failCard(source, err);
           options.onProgress?.(`${source}: blocked [${model}]`);
-          return { layer, role: source, model, output: "", status: "failed", ms: Date.now() - t0, estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
+          return { layer, role: source, model, output: "", status: "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
         }
       }
       try {
@@ -290,20 +300,27 @@ export async function runLayeredMoa(
             nodeId: currentScope()?.node?.id,
           });
         }
+        // P5.6: provider-reported usage wins; chars/4 only as the
+        // labelled fallback (run records + Board distinguish the two).
+        const measured = r.tokensIn != null && r.tokensOut != null && !r.tokensEstimated;
+        const tokensIn = r.tokensIn ?? estTokens(task) + 500;
+        const tokensOut = r.tokensOut ?? estTokens(r.output);
+        const estimated = !measured;
         const card: ProposalResult = {
           layer, role: source, model, output: r.output,
           status: "completed", ms: Date.now() - t0,
-          estTokensIn: estTokens(task) + 500, estTokensOut: estTokens(r.output),
-          estCostUsd: isFree(model) ? 0 : Number(estimateCost(model, estTokens(task) + 500, estTokens(r.output)).toFixed(4)),
+          tokensIn, tokensOut, estimated,
+          estTokensIn: tokensIn, estTokensOut: tokensOut,
+          estCostUsd: isFree(model) ? 0 : Number(estimateCost(model, tokensIn, tokensOut).toFixed(4)),
         };
-        board?.completeCard(source, { model, ms: card.ms, note: r.output.slice(0, 300) });
+        board?.completeCard(source, { model, ms: card.ms, note: r.output.slice(0, 300), tokensIn, tokensOut, tokensEstimated: estimated });
         options.onProgress?.(`${source}: completed [${model}] ${(card.ms / 1000).toFixed(1)}s`);
         return card;
       } catch (e) {
         const err = redact(String(e)).text;
         board?.failCard(source, err);
         options.onProgress?.(`${source}: failed — ${err.slice(0, 120)}`);
-        return { layer, role: source, model, output: "", status: runSignal()?.aborted ? "cancelled" : "failed", ms: Date.now() - t0, estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
+        return { layer, role: source, model, output: "", status: runSignal()?.aborted ? "cancelled" : "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
       }
     };
 
@@ -314,7 +331,9 @@ export async function runLayeredMoa(
     options.onProgress?.(`MOA layer 1 · proposers on ${proposerModels.length} models (builder-fit order): ${proposerModels.join(", ")}`);
     board?.logMission(`layer 1 fan-out: ${proposerModels.join(", ")}`);
     const settled = await settledPool(proposerModels, concurrency, async model => {
-      board?.addCard(plan.role, `propose on ${model}`, model, 1);
+      // Card agent id must match track()'s source id, or completeCard
+      // never finds the running card (pre-P5.6 bug: cards stuck running).
+      board?.addCard(`${plan.role}@${model.split("/").pop()}`, `propose on ${model}`, model, 1);
       board?.postMail("coordinator", plan.role, `Propose an answer for: ${task.slice(0, 200)} (running on ${model})`);
       return track(1, `${plan.role}@${model.split("/").pop()}`, model, () =>
         run(plan.role, `Provide an independent proposal for this goal. This is read-only; do not implement it.\n\nGoal: ${task}`, forceModel(config, plan.role, model), ctx, env));
@@ -334,7 +353,7 @@ export async function runLayeredMoa(
       options.onProgress?.(`MOA layer 2 · critics: ${plan.critics.join(", ")} on ${criticModel} (critic-fit)`);
       board?.logMission(`layer 2 critics: ${plan.critics.join(", ")} on ${criticModel}`);
       const criticSettled = await settledPool(plan.critics, concurrency, async critic => {
-        board?.addCard(critic, `critique all layer-1 proposals`, criticModel, 2);
+        board?.addCard(`critic:${critic}`, `critique all layer-1 proposals`, criticModel, 2);
         return track(2, `critic:${critic}`, criticModel, () =>
           run(critic, `Several agents independently proposed answers. Critique them: find flaws, risks, and the strongest elements. Then say which proposal (or combination) should win and why.\n\nGoal: ${task}\n\nProposals:\n${digest}`, forceModel(config, critic, criticModel), ctx, env));
       });
@@ -377,6 +396,12 @@ export async function runLayeredMoa(
     }
     const agreement = agreementMatrix(successful.map((r) => ({ source: `${r.role}`, output: r.output })));
     const actualCostUsd = Number(results.reduce((s, r) => s + r.estCostUsd, 0).toFixed(4));
+    const usage = {
+      tokensIn: results.filter((r) => !r.estimated).reduce((s, r) => s + r.tokensIn, 0),
+      tokensOut: results.filter((r) => !r.estimated).reduce((s, r) => s + r.tokensOut, 0),
+      estimatedTokensIn: results.filter((r) => r.estimated).reduce((s, r) => s + r.tokensIn, 0),
+      estimatedTokensOut: results.filter((r) => r.estimated).reduce((s, r) => s + r.tokensOut, 0),
+    };
     const status = runSignal()?.aborted ? "cancelled" : !successful.length ? "failed" : error ? "partial" : "completed";
     const scope = currentScope();
     if (scope?.node && status !== "completed") scope.run.tree?.finishNode(scope.node, status === "cancelled" ? "cancelled" : "error", status);
@@ -384,17 +409,18 @@ export async function runLayeredMoa(
       board.finish(status, `consensus ${(agreement.consensus * 100).toFixed(0)}% · actual $${actualCostUsd.toFixed(4)}`);
       if (synthesis) board.postMail("coordinator", "synthesis", synthesis.slice(0, 2000));
     }
-    return { status, task, models: plan.models, critics: plan.critics, layers: plan.layers, results, synthesis, agreement, estimatedCostUsd: estCostUsd, actualCostUsd, error, stats: runStats(), boardPath: board?.dir };
+    return { status, task, models: plan.models, critics: plan.critics, layers: plan.layers, results, synthesis, agreement, estimatedCostUsd: estCostUsd, actualCostUsd, usage, error, stats: runStats(), boardPath: board?.dir };
   });
 }
 
 export function formatLayered(result: LayeredMoaResult): string {
   const cards = result.results.map((r) =>
-    `  ${r.status === "completed" ? "✓" : "✗"} L${r.layer} ${r.role} [${r.model}] ${(r.ms / 1000).toFixed(1)}s${r.estCostUsd ? ` · ~$${r.estCostUsd.toFixed(4)}` : " · free"}${r.error ? `: ${r.error.slice(0, 140)}` : ""}`);
+    `  ${r.status === "completed" ? "✓" : "✗"} L${r.layer} ${r.role} [${r.model}] ${(r.ms / 1000).toFixed(1)}s · ${r.estimated ? "~" : ""}${r.tokensIn + r.tokensOut} tok${r.estimated ? " (estimated)" : ""}${r.estCostUsd ? ` · ~$${r.estCostUsd.toFixed(4)}` : " · free"}${r.error ? `: ${r.error.slice(0, 140)}` : ""}`);
   return [
     `MOA ${result.status} · ${result.layers} layers · ${result.results.length} runs · ${result.stats.calls} model calls`,
     `  models: ${result.models.join(", ")}${result.critics.length && result.layers >= 2 ? ` · critics: ${result.critics.join(", ")}` : ""}`,
     `  est $${result.estimatedCostUsd.toFixed(4)} · actual ~$${result.actualCostUsd.toFixed(4)} · consensus ${(result.agreement.consensus * 100).toFixed(0)}%`,
+    `  tokens: ${result.usage.tokensIn + result.usage.tokensOut} measured · ${result.usage.estimatedTokensIn + result.usage.estimatedTokensOut} estimated`,
     ...cards,
     ...result.agreement.notes.length ? ["Disagreements:", ...result.agreement.notes.map((n) => `- ${n}`)] : [],
     result.synthesis || "No synthesis available. Successful proposals are retained below.",

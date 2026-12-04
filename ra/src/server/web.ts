@@ -240,8 +240,8 @@ export interface MoaBoardView {
   name: string;
   mission: string;
   status: string;
-  proposals: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string }>;
-  critics: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string }>;
+  proposals: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean }>;
+  critics: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean }>;
   updatedAt: string;
 }
 
@@ -436,7 +436,7 @@ function readMoaBoards(): MoaBoardView[] {
           mission?: string;
           status?: string;
           updatedAt?: string;
-          cards?: Array<{ agent: string; model?: string; layer?: number; status: string; ms?: number; note?: string }>;
+          cards?: Array<{ agent: string; model?: string; layer?: number; status: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean }>;
         };
         const cards = Array.isArray(data.cards) ? data.cards : [];
         const pick = (c: (typeof cards)[number]) => ({
@@ -445,6 +445,9 @@ function readMoaBoards(): MoaBoardView[] {
           status: c.status,
           ms: c.ms,
           note: c.note,
+          tokensIn: c.tokensIn,
+          tokensOut: c.tokensOut,
+          tokensEstimated: c.tokensEstimated,
         });
         out.push({
           name,
@@ -817,10 +820,10 @@ function renderMoa(boards: MoaBoardView[]): string {
     .map((b) => {
       const cards = (list: MoaBoardView["proposals"]) =>
         list.length
-          ? `<table><thead><tr><th>Agent</th><th>Model</th><th>Status</th><th class="num">ms</th><th>Note</th></tr></thead><tbody>${list
+          ? `<table><thead><tr><th>Agent</th><th>Model</th><th>Status</th><th class="num">ms</th><th class="num">Tokens</th><th>Note</th></tr></thead><tbody>${list
               .map(
                 (c) =>
-                  `<tr><td>${escapeHtml(c.agent)}</td><td class="mono">${escapeHtml(c.model ?? "—")}</td><td>${escapeHtml(c.status)}</td><td class="num">${c.ms ?? "—"}</td><td>${escapeHtml(c.note ?? "")}</td></tr>`,
+                  `<tr><td>${escapeHtml(c.agent)}</td><td class="mono">${escapeHtml(c.model ?? "—")}</td><td>${escapeHtml(c.status)}</td><td class="num">${c.ms ?? "—"}</td><td class="num">${c.tokensIn == null ? "—" : `${c.tokensEstimated ? "~" : ""}${fmtTokens(c.tokensIn + (c.tokensOut ?? 0))}${c.tokensEstimated ? " est" : ""}`}</td><td>${escapeHtml(c.note ?? "")}</td></tr>`,
               )
               .join("")}</tbody></table>`
           : `<p class="empty">none</p>`;
@@ -828,7 +831,7 @@ function renderMoa(boards: MoaBoardView[]): string {
 <p class="mission">${escapeHtml(b.mission)}</p>
 <h4>Proposals (layer 1)</h4>${cards(b.proposals)}
 <h4>Critics (layer 2)</h4>${cards(b.critics)}
-<p class="note">Synthesis is recorded on the board mission log; updated ${escapeHtml(b.updatedAt)}</p></div>`;
+<p class="note">Synthesis is recorded on the board mission log; updated ${escapeHtml(b.updatedAt)}. Tokens without ~ are provider-reported usage; ~… est are chars/4 estimates.</p></div>`;
     })
     .join("");
 }

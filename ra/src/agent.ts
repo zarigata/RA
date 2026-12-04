@@ -106,6 +106,9 @@ export interface TaskResult {
   tokensIn?: number;
   tokensOut?: number;
   costUsd?: number;
+  /** True when any chat in the run lacked provider usage, so the token
+   *  totals above include chars/4 estimates (P5.6 MoA accounting). */
+  tokensEstimated?: boolean;
 }
 
 export interface FallbackEvent {
@@ -115,6 +118,8 @@ export interface FallbackEvent {
   ms: number;
   /** Harness profile re-resolved for the fallback model (P4.4) — never the primary's. */
   profile?: string;
+  /** True when the in-band hint refresh note was injected for this failover (P5.6). */
+  hintRefreshed?: boolean;
 }
 
 /**
@@ -202,6 +207,21 @@ ${sections.join("\n\n")}
 
 ${footer}
 `;
+}
+
+/**
+ * In-band system note injected when a fallback attempt switches harness
+ * profile (P5.6). The original system prompt already went out with the
+ * primary profile's tool/edit hint; this note supersedes that hint for
+ * the fallback model so prompt guidance and P4.4 enforcement agree.
+ */
+export function fallbackHintNote(fromProfileId: string, toProfile: HarnessProfile, candidate: string): string {
+  return [
+    `[RA harness update: the previous model became unavailable; this turn now runs on ${candidate} under harness profile ${toProfile.id} (was ${fromProfileId}).`,
+    `The tool/edit-format guidance below supersedes the earlier hint for the rest of this run:`,
+    ...harnessHintLines(toProfile),
+    `]`,
+  ].join("\n");
 }
 
 /** Default hint with every built-in tool (no MCP, no restrictions). */
@@ -976,8 +996,8 @@ async function runAdaptive(
   const adaptive = policy.adaptive && process.env.RA_NO_ADAPTIVE !== "1";
   // P5.4: token/cost totals accumulate across continuations so the
   // NDJSON step.done for the stage reports the whole stage's spend.
-  const usageTotals = { tokensIn: 0, tokensOut: 0, costUsd: 0 };
-  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd });
+  const usageTotals = { tokensIn: 0, tokensOut: 0, costUsd: 0, estimated: false };
+  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated });
   if (!adaptive) return attachUsage(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, usageTotals }));
   const stats: ContextStats = { windowTokens: 0, usedTokens: 0, source: "", resumes: 0, compactions: 0, escalations: 0 };
   let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals });
@@ -1017,7 +1037,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number } } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean } } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1168,6 +1188,9 @@ async function executeTaskAgent(
   return { ...result, host: activeClient.kind === "cloud" ? "cloud" : hostTagOf(activeClient.baseURL) };
 
   async function runAgentLoop(): Promise<TaskResult> {
+  // P5.6: profile whose hint the system prompt currently carries. A
+  // fallback that re-resolves a different profile refreshes it in-band.
+  let hintProfileId = harness.profile.id;
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
     { role: "system", content: system },
     ...(currentScope()?.depth === 0 ? ctx.history ?? [] : []),
@@ -1384,8 +1407,17 @@ async function executeTaskAgent(
             if (!opts.harnessProfileId) harness = resolveRunHarness(candidate);
             repairState.attempts = 0;
             temperature = meta.temperature ?? harness.profile.temperature;
+            // P5.6: the system prompt went out with the primary profile's
+            // hint; when the fallback profile differs, correct it in-band
+            // before the retry so guidance matches enforcement.
+            let hintRefreshed = false;
+            if (harness.profile.id !== hintProfileId) {
+              messages.push({ role: "system", content: fallbackHintNote(hintProfileId, harness.profile, candidate) });
+              hintProfileId = harness.profile.id;
+              hintRefreshed = true;
+            }
             const r = await withRetry(chat, transientRetriesFor(harness.profile));
-            fallbackEvents.push({ from: primary, to: candidate, reason, ms: Date.now() - t0, profile: harness.profile.id });
+            fallbackEvents.push({ from: primary, to: candidate, reason, ms: Date.now() - t0, profile: harness.profile.id, ...(hintRefreshed ? { hintRefreshed } : {}) });
             renderer?.(`\n\x1b[2m[RA fallback: ${primary} unavailable (${reason}) — using ${candidate}]\x1b[0m\n`);
             return r;
           } catch (candErr) {
@@ -1430,6 +1462,7 @@ async function executeTaskAgent(
     // P5.4: accumulate the same accounting recordChatUsage persists, so
     // NDJSON step.done reports this stage's real spend.
     if (opts.usageTotals) {
+      if (!res.usage) opts.usageTotals.estimated = true;
       const tin = res.usage?.prompt_tokens ?? estimateTokensFromChars(inChars);
       const tout = res.usage?.completion_tokens ?? estimateTokensFromChars(last.length);
       opts.usageTotals.tokensIn += tin;

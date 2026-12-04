@@ -114,3 +114,5 @@ tests/verify.test.ts
 tests/which.test.ts
 ra/tests/provider-errors.test.ts
 tests/provider-error.test.ts
+ra/tests/fallback-hint.test.ts
+ra/tests/moa-usage.test.ts

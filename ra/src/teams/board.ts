@@ -18,6 +18,11 @@ export interface BoardCard {
   status: CardStatus;
   ms?: number;
   note?: string;
+  /** Provider-reported tokens for the card's run (P5.6). */
+  tokensIn?: number;
+  tokensOut?: number;
+  /** True when the token counts are chars/4 estimates, not provider usage. */
+  tokensEstimated?: boolean;
   updatedAt: string;
 }
 
@@ -88,13 +93,16 @@ export class TeamBoard {
     return card;
   }
 
-  completeCard(agent: string, result: { model?: string; ms?: number; note?: string }): void {
+  completeCard(agent: string, result: { model?: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean }): void {
     const card = this.latest(agent);
     if (!card) return;
     card.status = "completed";
     card.model = result.model ?? card.model;
     card.ms = result.ms ?? card.ms;
     card.note = result.note ?? card.note;
+    card.tokensIn = result.tokensIn ?? card.tokensIn;
+    card.tokensOut = result.tokensOut ?? card.tokensOut;
+    card.tokensEstimated = result.tokensEstimated ?? card.tokensEstimated;
     card.updatedAt = now();
     this.flush();
   }

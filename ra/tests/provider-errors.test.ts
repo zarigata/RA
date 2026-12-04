@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { EXIT, classifyError } from "../src/exit-codes.ts";
 import { isTransientError, withRetry } from "../src/agent.ts";
+import { ProviderError } from "../../anubis/src/provider-error.ts";
 import { ProviderError, providerErrorFromStatus } from "../../anubis/src/provider-error.ts";
 
 describe("classifyError × ProviderError (P5.6)", () => {
@@ -56,5 +57,17 @@ describe("isTransientError × ProviderError (P5.6)", () => {
       throw providerErrorFromStatus("chat", 401, "timeout");
     }, 3, 1)).rejects.toThrow("chat 401");
     expect(authCalls).toBe(1);
+  });
+  test("withRetry honours the rate-limit retry-after hint (never retries sooner)", async () => {
+    let calls = 0;
+    const t0 = Date.now();
+    const ok = await withRetry(async () => {
+      calls++;
+      if (calls === 1) throw new ProviderError("rate-limit", "chat 429: slow", { status: 429, retryAfterMs: 120 });
+      return "ok";
+    }, 1, 5);
+    expect(ok).toBe("ok");
+    expect(calls).toBe(2);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(110);
   });
 });

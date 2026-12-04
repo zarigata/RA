@@ -240,8 +240,8 @@ export interface MoaBoardView {
   name: string;
   mission: string;
   status: string;
-  proposals: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean }>;
-  critics: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean }>;
+  proposals: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean; lane?: string }>;
+  critics: Array<{ agent: string; model?: string; status: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean; lane?: string }>;
   updatedAt: string;
 }
 
@@ -436,7 +436,7 @@ function readMoaBoards(): MoaBoardView[] {
           mission?: string;
           status?: string;
           updatedAt?: string;
-          cards?: Array<{ agent: string; model?: string; layer?: number; status: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean }>;
+          cards?: Array<{ agent: string; model?: string; layer?: number; status: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean; lane?: string }>;
         };
         const cards = Array.isArray(data.cards) ? data.cards : [];
         const pick = (c: (typeof cards)[number]) => ({
@@ -448,6 +448,7 @@ function readMoaBoards(): MoaBoardView[] {
           tokensIn: c.tokensIn,
           tokensOut: c.tokensOut,
           tokensEstimated: c.tokensEstimated,
+          lane: c.lane,
         });
         out.push({
           name,
@@ -820,10 +821,10 @@ function renderMoa(boards: MoaBoardView[]): string {
     .map((b) => {
       const cards = (list: MoaBoardView["proposals"]) =>
         list.length
-          ? `<table><thead><tr><th>Agent</th><th>Model</th><th>Status</th><th class="num">ms</th><th class="num">Tokens</th><th>Note</th></tr></thead><tbody>${list
+          ? `<table><thead><tr><th>Agent</th><th>Model</th><th>Status</th><th class="num">ms</th><th class="num">Tokens</th><th>Lane</th><th>Note</th></tr></thead><tbody>${list
               .map(
                 (c) =>
-                  `<tr><td>${escapeHtml(c.agent)}</td><td class="mono">${escapeHtml(c.model ?? "—")}</td><td>${escapeHtml(c.status)}</td><td class="num">${c.ms ?? "—"}</td><td class="num">${c.tokensIn == null ? "—" : `${c.tokensEstimated ? "~" : ""}${fmtTokens(c.tokensIn + (c.tokensOut ?? 0))}${c.tokensEstimated ? " est" : ""}`}</td><td>${escapeHtml(c.note ?? "")}</td></tr>`,
+                  `<tr><td>${escapeHtml(c.agent)}</td><td class="mono">${escapeHtml(c.model ?? "—")}</td><td>${escapeHtml(c.status)}</td><td class="num">${c.ms ?? "—"}</td><td class="num">${c.tokensIn == null ? "—" : `${c.tokensEstimated ? "~" : ""}${fmtTokens(c.tokensIn + (c.tokensOut ?? 0))}${c.tokensEstimated ? " est" : ""}`}</td><td>${escapeHtml(c.lane ?? "—")}</td><td>${escapeHtml(c.note ?? "")}</td></tr>`,
               )
               .join("")}</tbody></table>`
           : `<p class="empty">none</p>`;

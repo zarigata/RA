@@ -23,6 +23,8 @@ export interface BoardCard {
   tokensOut?: number;
   /** True when the token counts are chars/4 estimates, not provider usage. */
   tokensEstimated?: boolean;
+  /** Feverdream lane the card ran on (leverage | volume). */
+  lane?: string;
   updatedAt: string;
 }
 
@@ -93,7 +95,7 @@ export class TeamBoard {
     return card;
   }
 
-  completeCard(agent: string, result: { model?: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean }): void {
+  completeCard(agent: string, result: { model?: string; ms?: number; note?: string; tokensIn?: number; tokensOut?: number; tokensEstimated?: boolean; lane?: string }): void {
     const card = this.latest(agent);
     if (!card) return;
     card.status = "completed";
@@ -103,6 +105,7 @@ export class TeamBoard {
     card.tokensIn = result.tokensIn ?? card.tokensIn;
     card.tokensOut = result.tokensOut ?? card.tokensOut;
     card.tokensEstimated = result.tokensEstimated ?? card.tokensEstimated;
+    card.lane = result.lane ?? card.lane;
     card.updatedAt = now();
     this.flush();
   }

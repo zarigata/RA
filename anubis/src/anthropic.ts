@@ -367,7 +367,7 @@ export class AnthropicClient extends OllamaClient {
     } catch (e) {
       throw wrapTransportError(e, "listModels", "anthropic");
     }
-    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text(), "anthropic");
+    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text(), "anthropic", res.headers);
     const data = (await res.json()) as { data?: Array<{ id: string }> };
     return (data.data ?? []).map((m) => m.id);
   }
@@ -398,7 +398,7 @@ export class AnthropicClient extends OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify(req.body),
       });
-      if (!res.ok) throw providerErrorFromStatus("anthropic chat", res.status, await res.text(), "anthropic");
+      if (!res.ok) throw providerErrorFromStatus("anthropic chat", res.status, await res.text(), "anthropic", res.headers);
       const data = (await res.json()) as AnthropicMessagesResponse;
       if (data.error) throw new ProviderError("server", `anthropic chat: ${data.error.message ?? data.error.type}`, { provider: "anthropic" });
       return mapAnthropicResponse(data, model);
@@ -445,7 +445,7 @@ export class AnthropicClient extends OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify(req.body),
       });
-      if (!res.ok) throw providerErrorFromStatus("anthropic chatStream", res.status, await res.text(), "anthropic");
+      if (!res.ok) throw providerErrorFromStatus("anthropic chatStream", res.status, await res.text(), "anthropic", res.headers);
       const reader = res.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";

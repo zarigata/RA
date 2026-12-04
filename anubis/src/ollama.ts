@@ -227,7 +227,7 @@ export class OllamaClient {
     } catch (e) {
       throw wrapTransportError(e, "listNativeModels");
     }
-    if (!res.ok) throw providerErrorFromStatus("listNativeModels", res.status, "");
+    if (!res.ok) throw providerErrorFromStatus("listNativeModels", res.status, "", undefined, res.headers);
     const data = (await res.json()) as { models?: Array<{ name: string }> };
     return (data.models ?? []).map((m) => m.name);
   }
@@ -242,7 +242,7 @@ export class OllamaClient {
     } catch (e) {
       throw wrapTransportError(e, "listModels");
     }
-    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text());
+    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text(), undefined, res.headers);
     const data = (await res.json()) as { data?: Array<{ id: string }> };
     return (data.data ?? []).map((m) => m.id);
   }
@@ -306,7 +306,7 @@ export class OllamaClient {
           ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
         }),
       });
-      if (!res.ok) throw providerErrorFromStatus("chat", res.status, await res.text());
+      if (!res.ok) throw providerErrorFromStatus("chat", res.status, await res.text(), undefined, res.headers);
       const data = (await res.json()) as {
         choices: Array<{ message: { content: string; tool_calls?: StreamToolCall[] } }>;
         model: string;
@@ -354,7 +354,7 @@ export class OllamaClient {
           ...nativeOptions(opts),
         }),
       });
-      if (!res.ok) throw providerErrorFromStatus("nativeChat", res.status, await res.text());
+      if (!res.ok) throw providerErrorFromStatus("nativeChat", res.status, await res.text(), undefined, res.headers);
       const data = (await res.json()) as {
         message?: { content: string };
         model: string;
@@ -413,7 +413,7 @@ export class OllamaClient {
           ...nativeOptions(opts),
         }),
       });
-      if (!res.ok) throw providerErrorFromStatus("nativeChatStream", res.status, await res.text());
+      if (!res.ok) throw providerErrorFromStatus("nativeChatStream", res.status, await res.text(), undefined, res.headers);
       const reader = res.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -486,7 +486,7 @@ export class OllamaClient {
           ...(opts.maxTokens != null ? { max_tokens: opts.maxTokens } : {}),
         }),
       });
-      if (!res.ok) throw providerErrorFromStatus("chatStream", res.status, await res.text());
+      if (!res.ok) throw providerErrorFromStatus("chatStream", res.status, await res.text(), undefined, res.headers);
       const reader = res.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -896,7 +896,7 @@ export async function warmOllama(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model, prompt: "", keep_alive: ka ?? 1_800_000 }),
   });
-  if (!res.ok) throw providerErrorFromStatus("warm", res.status, await res.text());
+  if (!res.ok) throw providerErrorFromStatus("warm", res.status, await res.text(), undefined, res.headers);
   await res.json();
   return { model, ms: Date.now() - t0, loaded: true };
 }

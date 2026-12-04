@@ -5,6 +5,7 @@
 // Cost-guarded: an estimate above the budget aborts before any tokens burn.
 
 import { runTaskAgent, aggregateMoa, getActiveSubagentTracker, type TaskResult, type MoAResult } from "../agent.ts";
+import { attributeUsage, emptyLaneUsage, laneForModel, type Lane, type LaneUsage } from "../lanes.ts";
 import { withAgentRun, settledPool, currentScope, runSignal, runStats } from "../execution.ts";
 import { estimateCost, isFree } from "../../../anubis/src/cost.ts";
 import type { RaConfig } from "../../../anubis/src/config.ts";
@@ -54,6 +55,8 @@ export interface ProposalResult extends MoAResult {
   tokensOut: number;
   /** True when tokensIn/tokensOut are chars/4 estimates, not provider usage. */
   estimated: boolean;
+  /** Feverdream lane this card ran on (P5.6 lane policy). */
+  lane: Lane;
   /** Back-compat aliases of tokensIn/tokensOut (pre-P5.6 readers). */
   estTokensIn: number;
   estTokensOut: number;
@@ -74,7 +77,7 @@ export interface LayeredMoaResult {
   estimatedCostUsd: number;
   actualCostUsd: number;
   /** Token totals split by provenance (P5.6): measured = provider usage. */
-  usage: { tokensIn: number; tokensOut: number; estimatedTokensIn: number; estimatedTokensOut: number };
+  usage: { tokensIn: number; tokensOut: number; estimatedTokensIn: number; estimatedTokensOut: number; byLane: Record<Lane, LaneUsage> };
   error?: string;
   stats: ReturnType<typeof runStats>;
   boardPath?: string;
@@ -288,7 +291,7 @@ export async function runLayeredMoa(
           const err = `hook '${start.blockedBy}' blocked subagent start: ${start.reason ?? "denied"}`;
           board?.failCard(source, err);
           options.onProgress?.(`${source}: blocked [${model}]`);
-          return { layer, role: source, model, output: "", status: "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
+          return { layer, role: source, model, output: "", status: "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, lane: laneForModel(model), estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
         }
       }
       try {
@@ -309,18 +312,18 @@ export async function runLayeredMoa(
         const card: ProposalResult = {
           layer, role: source, model, output: r.output,
           status: "completed", ms: Date.now() - t0,
-          tokensIn, tokensOut, estimated,
+          tokensIn, tokensOut, estimated, lane: laneForModel(model),
           estTokensIn: tokensIn, estTokensOut: tokensOut,
           estCostUsd: isFree(model) ? 0 : Number(estimateCost(model, tokensIn, tokensOut).toFixed(4)),
         };
-        board?.completeCard(source, { model, ms: card.ms, note: r.output.slice(0, 300), tokensIn, tokensOut, tokensEstimated: estimated });
+        board?.completeCard(source, { model, ms: card.ms, note: r.output.slice(0, 300), tokensIn, tokensOut, tokensEstimated: estimated, lane: card.lane });
         options.onProgress?.(`${source}: completed [${model}] ${(card.ms / 1000).toFixed(1)}s`);
         return card;
       } catch (e) {
         const err = redact(String(e)).text;
         board?.failCard(source, err);
         options.onProgress?.(`${source}: failed — ${err.slice(0, 120)}`);
-        return { layer, role: source, model, output: "", status: runSignal()?.aborted ? "cancelled" : "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
+        return { layer, role: source, model, output: "", status: runSignal()?.aborted ? "cancelled" : "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, lane: laneForModel(model), estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
       }
     };
 
@@ -396,11 +399,14 @@ export async function runLayeredMoa(
     }
     const agreement = agreementMatrix(successful.map((r) => ({ source: `${r.role}`, output: r.output })));
     const actualCostUsd = Number(results.reduce((s, r) => s + r.estCostUsd, 0).toFixed(4));
+    const byLane: Record<Lane, LaneUsage> = { leverage: emptyLaneUsage(), volume: emptyLaneUsage() };
+    for (const r of results) attributeUsage(byLane, r.model, r.tokensIn, r.tokensOut, r.estimated);
     const usage = {
       tokensIn: results.filter((r) => !r.estimated).reduce((s, r) => s + r.tokensIn, 0),
       tokensOut: results.filter((r) => !r.estimated).reduce((s, r) => s + r.tokensOut, 0),
       estimatedTokensIn: results.filter((r) => r.estimated).reduce((s, r) => s + r.tokensIn, 0),
       estimatedTokensOut: results.filter((r) => r.estimated).reduce((s, r) => s + r.tokensOut, 0),
+      byLane,
     };
     const status = runSignal()?.aborted ? "cancelled" : !successful.length ? "failed" : error ? "partial" : "completed";
     const scope = currentScope();
@@ -421,6 +427,7 @@ export function formatLayered(result: LayeredMoaResult): string {
     `  models: ${result.models.join(", ")}${result.critics.length && result.layers >= 2 ? ` · critics: ${result.critics.join(", ")}` : ""}`,
     `  est $${result.estimatedCostUsd.toFixed(4)} · actual ~$${result.actualCostUsd.toFixed(4)} · consensus ${(result.agreement.consensus * 100).toFixed(0)}%`,
     `  tokens: ${result.usage.tokensIn + result.usage.tokensOut} measured · ${result.usage.estimatedTokensIn + result.usage.estimatedTokensOut} estimated`,
+    `  lanes: leverage ${result.usage.byLane.leverage.tokensIn + result.usage.byLane.leverage.tokensOut + result.usage.byLane.leverage.estimatedTokensIn + result.usage.byLane.leverage.estimatedTokensOut} tok · volume ${result.usage.byLane.volume.tokensIn + result.usage.byLane.volume.tokensOut + result.usage.byLane.volume.estimatedTokensIn + result.usage.byLane.volume.estimatedTokensOut} tok`,
     ...cards,
     ...result.agreement.notes.length ? ["Disagreements:", ...result.agreement.notes.map((n) => `- ${n}`)] : [],
     result.synthesis || "No synthesis available. Successful proposals are retained below.",

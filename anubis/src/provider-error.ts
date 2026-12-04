@@ -27,19 +27,78 @@ export class ProviderError extends Error {
   readonly retryable: boolean;
   /** Provider lane that failed ("ollama-cloud", "anthropic", …) when known. */
   readonly provider?: string;
+  /** Rate-limit hint: wait this long before retrying (feverdream lane
+   *  policy — the usage-aware router paces by this). */
+  readonly retryAfterMs?: number;
+  /** Rate-limit hint: ISO timestamp when the usage window resets. */
+  readonly resetAt?: string;
 
   constructor(
     kind: ProviderErrorKind,
     message: string,
-    opts: { status?: number; provider?: string; cause?: unknown } = {},
+    opts: { status?: number; provider?: string; cause?: unknown; retryAfterMs?: number; resetAt?: string } = {},
   ) {
     super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined);
     this.name = "ProviderError";
     this.kind = kind;
     this.status = opts.status;
     this.provider = opts.provider;
+    this.retryAfterMs = opts.retryAfterMs;
+    this.resetAt = opts.resetAt;
     this.retryable = kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server";
   }
+}
+
+/** Header bag accepted by the hint parsers (fetch Headers or a record). */
+export type HeaderBag = { get(name: string): string | null } | Record<string, string | undefined>;
+
+function headerValue(headers: HeaderBag | undefined, name: string): string | undefined {
+  if (!headers) return undefined;
+  if (typeof (headers as { get?: unknown }).get === "function") {
+    return (headers as { get(n: string): string | null }).get(name) ?? undefined;
+  }
+  const rec = headers as Record<string, string | undefined>;
+  return rec[name] ?? rec[name.toLowerCase()] ?? rec[name.toUpperCase()];
+}
+
+/** Parse rate-limit pacing hints from response headers: `retry-after`
+ *  (seconds or HTTP-date), `retry-after-ms`, and `x-ratelimit-reset`
+ *  (epoch seconds/ms or ISO). Unknown/absent headers yield {}. */
+export function rateLimitHints(headers?: HeaderBag): { retryAfterMs?: number; resetAt?: string } {
+  const hints: { retryAfterMs?: number; resetAt?: string } = {};
+  const retryAfter = headerValue(headers, "retry-after");
+  if (retryAfter) {
+    const secs = Number(retryAfter);
+    if (Number.isFinite(secs) && secs >= 0) hints.retryAfterMs = Math.round(secs * 1000);
+    else {
+      const when = Date.parse(retryAfter);
+      if (Number.isFinite(when)) {
+        hints.resetAt = new Date(when).toISOString();
+        hints.retryAfterMs = Math.max(0, when - Date.now());
+      }
+    }
+  }
+  const retryAfterMs = headerValue(headers, "retry-after-ms");
+  if (retryAfterMs && hints.retryAfterMs == null) {
+    const ms = Number(retryAfterMs);
+    if (Number.isFinite(ms) && ms >= 0) hints.retryAfterMs = Math.round(ms);
+  }
+  const reset = headerValue(headers, "x-ratelimit-reset") ?? headerValue(headers, "x-ratelimit-reset-requests");
+  if (reset && !hints.resetAt) {
+    const n = Number(reset);
+    if (Number.isFinite(n) && n > 0) {
+      const epochMs = n > 1e12 ? n : n * 1000;
+      hints.resetAt = new Date(epochMs).toISOString();
+      hints.retryAfterMs ??= Math.max(0, epochMs - Date.now());
+    } else {
+      const when = Date.parse(reset);
+      if (Number.isFinite(when)) {
+        hints.resetAt = new Date(when).toISOString();
+        hints.retryAfterMs ??= Math.max(0, when - Date.now());
+      }
+    }
+  }
+  return hints;
 }
 
 /** Duck-typed check (robust across module copies / serialised errors). */
@@ -68,8 +127,11 @@ export function providerErrorFromStatus(
   status: number,
   bodyText: string,
   provider?: string,
+  headers?: HeaderBag,
 ): ProviderError {
-  return new ProviderError(KIND_BY_STATUS(status), `${context} ${status}: ${bodyText}`, { status, provider });
+  const kind = KIND_BY_STATUS(status);
+  const hints = kind === "rate-limit" ? rateLimitHints(headers) : {};
+  return new ProviderError(kind, `${context} ${status}: ${bodyText}`, { status, provider, ...hints });
 }
 
 /** Missing credential — auth class, fails loudly, never falls back. */

@@ -40,12 +40,18 @@ describe("MoA usage accounting (P5.6)", () => {
     expect(card.tokensOut).toBe(567);
     expect(card.estimated).toBe(false);
     expect(card.estTokensIn).toBe(1234); // back-compat alias stays in sync
-    expect(result.usage).toEqual({ tokensIn: 1234, tokensOut: 567, estimatedTokensIn: 0, estimatedTokensOut: 0 });
+    expect(result.usage.tokensIn).toBe(1234);
+    expect(result.usage.tokensOut).toBe(567);
+    expect(result.usage.estimatedTokensIn).toBe(0);
+    expect(result.usage.byLane.volume).toEqual({ tokensIn: 1234, tokensOut: 567, estimatedTokensIn: 0, estimatedTokensOut: 0 });
+    expect(result.usage.byLane.leverage.tokensIn).toBe(0);
+    expect(card.lane).toBe("volume");
 
     // Board card carries the measured split for the web MoA view.
     const board = JSON.parse(readFileSync(join(boardDir, "usage-measured", "board.json"), "utf-8"));
     expect(board.cards[0].tokensIn).toBe(1234);
     expect(board.cards[0].tokensEstimated).toBe(false);
+    expect(board.cards[0].lane).toBe("volume");
 
     const text = formatLayered(result);
     expect(text).toContain("1801 tok");
@@ -113,5 +119,34 @@ describe("MoA usage accounting (P5.6)", () => {
     expect(result.results[0]!.estimated).toBe(true);
     expect(result.results[0]!.tokensIn).toBe(900); // best available counts still recorded
     expect(result.usage.estimatedTokensIn).toBe(900);
+  });
+});
+
+describe("lane attribution (feverdream policy)", () => {
+  test("opus-5 models attribute to leverage; free/local to volume", async () => {
+    const { laneForModel } = await import("../src/lanes.ts");
+    expect(laneForModel("feverdream/claude-opus-5")).toBe("leverage");
+    expect(laneForModel("opus5")).toBe("leverage");
+    expect(laneForModel("feverdream/minimax-m2.5")).toBe("volume");
+    expect(laneForModel("ollama-lan/qwen3.8:latest")).toBe("volume");
+
+    const laneConfig: RaConfig = { ...config, model: "feverdream/claude-opus-5", small_model: "feverdream/minimax-m2.5" };
+    const result = await runLayeredMoa("lane task", laneConfig, { cwd: process.cwd() }, {
+      models: ["feverdream/claude-opus-5", "feverdream/minimax-m2.5"],
+      layers: 1,
+      boardName: "usage-lanes",
+      boardRoot: boardDir,
+      synthesize: fakeSynth,
+      runAgent: async (role, _task, cfg): Promise<TaskResult> => {
+        const model = cfg.agent?.[role]?.model ?? "feverdream/minimax-m2.5";
+        return { role, model, output: `proposal from ${model}`, tokensIn: 1000, tokensOut: 100, tokensEstimated: false };
+      },
+    });
+    expect(result.usage.byLane.leverage).toEqual({ tokensIn: 1000, tokensOut: 100, estimatedTokensIn: 0, estimatedTokensOut: 0 });
+    expect(result.usage.byLane.volume).toEqual({ tokensIn: 1000, tokensOut: 100, estimatedTokensIn: 0, estimatedTokensOut: 0 });
+    expect(result.results.find((r) => r.model.includes("opus"))!.lane).toBe("leverage");
+    const board = JSON.parse(readFileSync(join(boardDir, "usage-lanes", "board.json"), "utf-8"));
+    expect(board.cards.some((c: { lane?: string }) => c.lane === "leverage")).toBe(true);
+    expect(formatLayered(result)).toContain("lanes: leverage 1100 tok · volume 1100 tok");
   });
 });

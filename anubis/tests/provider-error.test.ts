@@ -121,4 +121,34 @@ describe("client throw sites are typed", () => {
     expect(attempts[1]!.ok).toBe(true);
     expect(attempts[1]!.errorKind).toBeUndefined();
   });
+
+  test("rate-limit hints parse from headers (retry-after seconds, HTTP-date, reset epoch)", () => {
+    const secs = providerErrorFromStatus("chat", 429, "slow", "gw", new Headers({ "retry-after": "30" }));
+    expect(secs.kind).toBe("rate-limit");
+    expect(secs.retryAfterMs).toBe(30_000);
+
+    const future = new Date(Date.now() + 90_000);
+    const dated = providerErrorFromStatus("chat", 429, "slow", "gw", new Headers({ "retry-after": future.toUTCString() }));
+    expect(dated.resetAt).toBe(future.toISOString().replace(/\.\d{3}Z$/, ".000Z"));
+    expect(dated.retryAfterMs!).toBeGreaterThan(80_000);
+    expect(dated.retryAfterMs!).toBeLessThanOrEqual(90_000);
+
+    const resetEpoch = Math.floor((Date.now() + 3_600_000) / 1000);
+    const reset = providerErrorFromStatus("chat", 429, "slow", "gw", { "x-ratelimit-reset": String(resetEpoch) });
+    expect(reset.resetAt).toBe(new Date(resetEpoch * 1000).toISOString());
+    expect(reset.retryAfterMs!).toBeGreaterThan(3_500_000);
+
+    const ms = providerErrorFromStatus("chat", 429, "slow", "gw", { "retry-after-ms": "2500" });
+    expect(ms.retryAfterMs).toBe(2500);
+
+    // Non-rate-limit errors carry no pacing hints even with headers present.
+    const auth = providerErrorFromStatus("chat", 401, "no", "gw", new Headers({ "retry-after": "30" }));
+    expect(auth.retryAfterMs).toBeUndefined();
+    expect(auth.resetAt).toBeUndefined();
+
+    // No headers at all: hints absent, kind still typed.
+    const bare = providerErrorFromStatus("chat", 429, "slow");
+    expect(bare.kind).toBe("rate-limit");
+    expect(bare.retryAfterMs).toBeUndefined();
+  });
 });

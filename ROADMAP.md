@@ -206,6 +206,8 @@ stays open and recorded-lane numbers are never re-labelled live.
 - [ ] Ponytail A/B verdict (`bun benchmarks/ponytail-ab.ts` live): lines/tokens/cost/time/pass-rate, layer on vs off; default-on beyond Legion builders only if the numbers earn it; verdict recorded in RESULTS.md
 - [ ] Live hook-reaction proof: a live run where a blocking PreToolUse/Stop hook fires and the model visibly adapts (audit log + transcript evidence); fail-closed behaviour under a live model confirmed
 - [ ] Workflow live re-runs: matrix-refresh, pack-inventory, review-change on live lanes; run records + token deltas vs recorded runs in RESULTS.md
+- [ ] Usage-aware router: per-lane window tracking (leverage vs volume) fed by provider usage + typed rate-limit hints; spawn-time pacing (wait-for-reset or downgrade-to-volume) pinned by tests with a fake gateway clock; a run never fails mid-flight from a window cap
+- [ ] Board Band lane strip: per-lane usage vs window + time-to-reset rendered from the router's ledger (data addition on the approved Band; no Board rework)
 
 ### P5.2 — Tuned-profile iteration loop
 - [ ] Bench-delta report: per profile, profile-vs-generic pass@1/token/time deltas from P5.1 summaries rendered as one table (`ra bench summary` or Board); a profile whose delta is ≤0 on both suites is flagged for rework, not silently kept

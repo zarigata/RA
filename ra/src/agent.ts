@@ -880,7 +880,12 @@ export async function withRetry<T>(fn: () => Promise<T>, retries = 1, delayMs = 
     return await fn();
   } catch (e) {
     if (retries > 0 && isTransientError(e)) {
-      await new Promise((r) => setTimeout(r, delayMs));
+      // Rate-limit pacing hint (P5.6 lane policy): never retry sooner
+      // than the provider's retry-after; capped so a far reset fails
+      // over to the next lane instead of stalling the run.
+      const hint = providerKindOf(e) === "rate-limit" ? (e as { retryAfterMs?: number }).retryAfterMs : undefined;
+      const wait = hint != null ? Math.min(Math.max(delayMs, hint), 120_000) : delayMs;
+      await new Promise((r) => setTimeout(r, wait));
       return withRetry(fn, retries - 1, delayMs * 2);
     }
     throw e;

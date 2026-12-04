@@ -13,7 +13,7 @@ feverdream Secure Vault token lands.
 - [ ] P5.2 Tuned-profile iteration loop (bench deltas feed profile edits; regression gate refuses pass@1 drops; matrix refresh cadence tied to META_LOG) — first iteration gated on P5.1 numbers
 - [ ] P5.3 Fleet deployment (live fleet pilot on director's pick — gated on P5.1 live numbers + director pick; pack-inventory workflow generalised from inventory spec; RA.md adoption via fleet crews' own claims; daily meta-watch becomes a workflow)
 - [x] P5.4 CLI/TUI round 3 — offline slice landed 2026-12-04: NDJSON run events (`ra run --format ndjson`), doctor categories + `--summary` + `--category`, `ra config edit`, pack-inventory workflow generalised (see P5.4; TUI hook panel + command grouping remain)
-- [ ] P5.5 Board round 2 (bench score trends, workflow run comparison, narrow-viewport Band truncation fix, seeded-shot harness panel freshness)
+- [ ] P5.5 Board round 2 — POLISH, not gates (director approved Board craft 2026-12-04): bench score trends, workflow run comparison, narrow-viewport Band truncation fix, seeded-shot harness panel freshness
 - [ ] P5.6 Hardening (typed provider errors, fallback prompt-hint refresh, MoA token accounting from provider usage, forEach artifact budgeting)
 
 ---
@@ -145,7 +145,7 @@ Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA wr
 - [x] BOARD: past tasks — per-task cost/tokens/time/reuse/tests, filterable; reuse = zero-token tool-worker share, defined on screen
 - [x] TREE: readable at 128 nodes (collapse finished branches, status colours, click → node detail: role/model/harness/budget/result); 128-node fixture test + screenshots
 - [x] Views: MoA proposals/critics/synthesis · swarm worktrees · checkpoint/diff viewer · provider health + cost/latency · harness matrix browser with smoke scores (live-eval scores join when P4.3 runs land)
-- [x] Anti-slop craft law: hand-crafted CSS, ink/stone/brass restraint, dense dev-tool layout, no AI-template look; screenshots at 1280×720 + narrow viewport in `docs/WEB_UI.md`; director's eyeball is the gate
+- [x] Anti-slop craft law: hand-crafted CSS, ink/stone/brass restraint, dense dev-tool layout, no AI-template look; screenshots at 1280×720 + narrow viewport in `docs/WEB_UI.md`; director's eyeball gate CLOSED — "Board craft approved" (director verdict, 2026-12-04); remaining Board items are P5.5 polish, not gates, and no Board rework is authorised
 - [ ] TUI/remote client posts live tree events to the daemon (slice 1 ships the API + seeded tree)
 
 ### P4.7 — Mini agentic runtime for the fleet
@@ -226,7 +226,8 @@ stays open and recorded-lane numbers are never re-labelled live.
 - [ ] TUI hook panel: live hook firings (allow/block/annotate) visible in the TUI, not only the Board + audit log
 - [ ] Command grouping pass: flat 50+ commands grouped in help/completions taxonomy (aliases kept, drift tests green); doctor `--no-color` rides along
 
-### P5.5 — Board round 2
+### P5.5 — Board round 2 (polish, not gates)
+Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is accepted as-is and the eyeball gate is closed (see P4.6). Everything in this section is polish on an approved surface; none of it gates P5.1–P5.4 or authorises Board rework.
 - [ ] Bench score trends: per-profile pass@1/token trend across bench runs over time (from `benchmarks/runs/` summaries), recorded vs live lanes visually distinct
 - [ ] Workflow run comparison: two run records side by side (per-step tokens/time/status deltas), reachable from past tasks
 - [ ] Narrow-viewport Band truncation fix: Band labels stop truncating at 420px (known residual from Wave 1 screenshots); before/after captures at 420×800

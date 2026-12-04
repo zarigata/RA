@@ -1571,6 +1571,44 @@ if (args[0] === "cost") {
   process.exit(0);
 }
 
+if (args[0] === "usage") {
+  // Per-lane usage windows (P5.1-prep): the ledger the usage-aware
+  // router paces by. Caps are provisional until gateway headers
+  // confirm them (docs/PROVIDERS.md).
+  const { LaneLedger, laneLedgerPath, laneWindowsFromConfig, LaneConfigError, fmtResetIn } = await import("./usage-lanes.ts");
+  const { LANES } = await import("./lanes.ts");
+  const laneFlag = arg("--lane");
+  if (laneFlag && !(LANES as readonly string[]).includes(laneFlag)) {
+    console.error(`ra usage: --lane must be one of ${LANES.join(", ")} (got ${laneFlag})`);
+    process.exit(EXIT.USAGE);
+  }
+  try {
+    const cfg = loadRaConfig(ANUBIS_HOME);
+    const windows = laneWindowsFromConfig(cfg);
+    const configured = new Set(LANES.filter((l) => cfg.lanes?.[l]));
+    const ledger = new LaneLedger(laneLedgerPath(), windows, () => Date.now(), configured);
+    const lanes = laneFlag ? [laneFlag as (typeof LANES)[number]] : [...LANES];
+    const states = lanes.map((l) => ledger.state(l));
+    if (args.includes("--json")) {
+      console.log(JSON.stringify({ command: "usage", ledger: laneLedgerPath(), lanes: states.map((s) => ({ ...s, remainingTokens: Number.isFinite(s.remainingTokens) ? s.remainingTokens : null })) }, null, 2));
+      process.exit(EXIT.OK);
+    }
+    console.log("RA usage — per-lane windows (caps provisional until gateway headers confirm)");
+    for (const s of states) {
+      const cap = s.tokenCap > 0 ? s.tokenCap.toLocaleString() : "uncapped";
+      const pct = s.tokenCap > 0 ? `${Math.round(s.fraction * 100)}%` : "—";
+      const remaining = Number.isFinite(s.remainingTokens) ? s.remainingTokens.toLocaleString() : "∞";
+      console.log(
+        `  ${s.lane.padEnd(9)} ${s.usedTokens.toLocaleString()} / ${cap} tok (${pct}) · ${remaining} left · ${s.requests} req${s.requestCap ? `/${s.requestCap}` : ""} · resets in ${fmtResetIn(s.resetInMs)} (${s.resetSource}, caps: ${s.capSource}${s.provisional ? ", provisional" : ""})${s.capped ? " · CAPPED" : ""}${s.estimatedTokens ? ` · ${s.estimatedTokens.toLocaleString()} estimated` : ""}`,
+      );
+    }
+    process.exit(EXIT.OK);
+  } catch (e) {
+    if (e instanceof LaneConfigError) { console.error(`ra usage: ${e.message}`); process.exit(EXIT.CONFIG); }
+    throw e;
+  }
+}
+
 if (args[0] === "init") {
   const { writeFileSync, existsSync, mkdirSync } = await import("node:fs");
   const { join } = await import("node:path");

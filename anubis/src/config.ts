@@ -43,6 +43,20 @@ export interface RaConfig extends RouterConfig {
   };
   /** Session cost ceiling in USD; on breach RA downshifts cloud work to the local lane. */
   budget?: { session_usd?: number };
+  /**
+   * Feverdream lane windows (P5.1-prep): per-lane usage caps the
+   * usage-aware router paces by. Caps of 0 = uncapped. Defaults are
+   * provisional until gateway rate-limit headers confirm them
+   * (docs/PROVIDERS.md); `confirmed: true` marks operator-vouched caps.
+   */
+  lanes?: Partial<Record<"leverage" | "volume" | "local", {
+    window_ms?: number;
+    token_cap?: number;
+    request_cap?: number;
+    degrade_at?: number;
+    queue_reset_threshold_ms?: number;
+    confirmed?: boolean;
+  }>>;
   agent_limits?: { max_calls?: number; max_agents?: number; max_depth?: number; timeout_ms?: number };
   sandbox?: { mode?: "workspace-write" | "read-only" | "off"; network?: "deny" | "allow"; allow_unsandboxed?: boolean };
   pipeline?: { stages: string[] };

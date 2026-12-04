@@ -123,12 +123,15 @@ describe("MoA usage accounting (P5.6)", () => {
 });
 
 describe("lane attribution (feverdream policy)", () => {
-  test("opus-5 models attribute to leverage; free/local to volume", async () => {
+  test("opus-5 models attribute to leverage; free gateway to volume; local servers to local", async () => {
     const { laneForModel } = await import("../src/lanes.ts");
     expect(laneForModel("feverdream/claude-opus-5")).toBe("leverage");
     expect(laneForModel("opus5")).toBe("leverage");
     expect(laneForModel("feverdream/minimax-m2.5")).toBe("volume");
-    expect(laneForModel("ollama-lan/qwen3.8:latest")).toBe("volume");
+    // P5.1-prep: local servers are their own accounting lane (own
+    // hardware, uncapped by default); Ollama Cloud is hosted → volume.
+    expect(laneForModel("ollama-lan/qwen3.8:latest")).toBe("local");
+    expect(laneForModel("ollama-cloud/glm-5.2")).toBe("volume");
 
     const laneConfig: RaConfig = { ...config, model: "feverdream/claude-opus-5", small_model: "feverdream/minimax-m2.5" };
     const result = await runLayeredMoa("lane task", laneConfig, { cwd: process.cwd() }, {

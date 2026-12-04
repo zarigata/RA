@@ -6,6 +6,7 @@ import { AGENTS_DIR, ANUBIS_HOME } from "./paths.ts";
 import { runImportedHooksFor } from "./plugins/hook-shim.ts";
 import { pickOllamaEndpoint, pickModel, pickClientForModel, resolveModelFallbacks, isAuthError, isUserCancel, isContextOverflowError, providerKindOf } from "../../anubis/src/ollama.ts";
 import { recordChatUsage, estimateCost, estimateTokensFromChars } from "../../anubis/src/cost.ts";
+import { recordLaneFromChat, recordLaneHintFromError } from "./usage-lanes.ts";
 import type { AgentRunEvent } from "./run-events.ts";
 import { contextPolicy, modelMaxContext, modelMaxContextLive, usableContext, modelKind, ContextLedger, type ContextInfo, type ContextPressure } from "../../anubis/src/context-limits.ts";
 import { resolveRoleModel } from "../../anubis/src/router.ts";
@@ -948,6 +949,7 @@ async function compactConversation(plan: CompactionPlan, config: RaConfig): Prom
     { role: "user", content: `Summarize this agent conversation so work can continue with full fidelity:\n\n${transcript}` },
   ], { signal: reserveCall(), contextTokens: smallUsable }));
   recordChatUsage(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordLaneFromChat(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
   return res.content;
 }
 
@@ -1390,7 +1392,11 @@ async function executeTaskAgent(
         // provider from it, which is what pickForJob checks. usedModel here is
         // the bare wire id (e.g. "claude-sonnet-5-5") and would mark a key the
         // router never consults — a rate-limited provider would be re-picked.
-        if (quotaHit) markExhausted(configured, String(e instanceof Error ? e.message : e).slice(0, 120));
+        if (quotaHit) {
+          markExhausted(configured, String(e instanceof Error ? e.message : e).slice(0, 120));
+          // P5.1-prep: the provider's reset hint paces the lane ledger.
+          recordLaneHintFromError(e, configured);
+        }
         const chain = fallbackModels;
         if (chain.length === 0 || isAuthError(e) || isUserCancel(e)) throw e;
         const primary = usedModel;
@@ -1428,7 +1434,10 @@ async function executeTaskAgent(
           } catch (candErr) {
             lastErr = candErr;
             if (isAuthError(candErr) || isUserCancel(candErr)) break;
-            if (isQuotaError(candErr)) markExhausted(candidate, String(candErr instanceof Error ? candErr.message : candErr).slice(0, 120));
+            if (isQuotaError(candErr)) {
+              markExhausted(candidate, String(candErr instanceof Error ? candErr.message : candErr).slice(0, 120));
+              recordLaneHintFromError(candErr, candidate);
+            }
           }
         }
         throw new Error(`Model ${primary} failed (${reason}); fallbacks [${chain.join(", ")}] did not recover. Last error: ${String(lastErr instanceof Error ? lastErr.message : lastErr).slice(0, 200)}`);
@@ -1464,6 +1473,7 @@ async function executeTaskAgent(
     }
     const inChars = messages.reduce((n, m) => n + m.content.length, 0);
     recordChatUsage(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd, harness.profile.id);
+    recordLaneFromChat(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length });
     // P5.4: accumulate the same accounting recordChatUsage persists, so
     // NDJSON step.done reports this stage's real spend.
     if (opts.usageTotals) {
@@ -1694,6 +1704,10 @@ async function runAssistantTurn(
           in: messages.reduce((n, m) => n + m.content.length, 0),
           out: res.content.length,
         }, ctx.cwd, aHarness.profile.id);
+        recordLaneFromChat(res.model, client.kind === "cloud", res.usage, {
+          in: messages.reduce((n, m) => n + m.content.length, 0),
+          out: res.content.length,
+        });
         messages.push({ role: "assistant", content: res.content });
         last = res.content;
         const tool = await execToolBlock(aCtx, res.content, config, null, undefined, [], undefined, { profile: aHarness.profile, repairState: aRepairState, hooks, hookAgent: { role: "general", model: res.model } });
@@ -1798,6 +1812,10 @@ export async function aggregateMoa(task: string, results: MoAResult[], config: R
     in: prompt.length,
     out: res.content.length,
   }, undefined, synthHarness.profile.id);
+  recordLaneFromChat(res.model, client.kind === "cloud", res.usage, {
+    in: prompt.length,
+    out: res.content.length,
+  });
   const disagreements = surfaceDisagreements(results);
   const notes = disagreements.length
     ? `\n\nDisagreements:\n${disagreements.map((d) => `- ${d}`).join("\n")}`

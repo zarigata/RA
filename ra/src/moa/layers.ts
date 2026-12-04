@@ -399,7 +399,7 @@ export async function runLayeredMoa(
     }
     const agreement = agreementMatrix(successful.map((r) => ({ source: `${r.role}`, output: r.output })));
     const actualCostUsd = Number(results.reduce((s, r) => s + r.estCostUsd, 0).toFixed(4));
-    const byLane: Record<Lane, LaneUsage> = { leverage: emptyLaneUsage(), volume: emptyLaneUsage() };
+    const byLane: Record<Lane, LaneUsage> = { leverage: emptyLaneUsage(), volume: emptyLaneUsage(), local: emptyLaneUsage() };
     for (const r of results) attributeUsage(byLane, r.model, r.tokensIn, r.tokensOut, r.estimated);
     const usage = {
       tokensIn: results.filter((r) => !r.estimated).reduce((s, r) => s + r.tokensIn, 0),
@@ -427,7 +427,7 @@ export function formatLayered(result: LayeredMoaResult): string {
     `  models: ${result.models.join(", ")}${result.critics.length && result.layers >= 2 ? ` · critics: ${result.critics.join(", ")}` : ""}`,
     `  est $${result.estimatedCostUsd.toFixed(4)} · actual ~$${result.actualCostUsd.toFixed(4)} · consensus ${(result.agreement.consensus * 100).toFixed(0)}%`,
     `  tokens: ${result.usage.tokensIn + result.usage.tokensOut} measured · ${result.usage.estimatedTokensIn + result.usage.estimatedTokensOut} estimated`,
-    `  lanes: leverage ${result.usage.byLane.leverage.tokensIn + result.usage.byLane.leverage.tokensOut + result.usage.byLane.leverage.estimatedTokensIn + result.usage.byLane.leverage.estimatedTokensOut} tok · volume ${result.usage.byLane.volume.tokensIn + result.usage.byLane.volume.tokensOut + result.usage.byLane.volume.estimatedTokensIn + result.usage.byLane.volume.estimatedTokensOut} tok`,
+    `  lanes: leverage ${result.usage.byLane.leverage.tokensIn + result.usage.byLane.leverage.tokensOut + result.usage.byLane.leverage.estimatedTokensIn + result.usage.byLane.leverage.estimatedTokensOut} tok · volume ${result.usage.byLane.volume.tokensIn + result.usage.byLane.volume.tokensOut + result.usage.byLane.volume.estimatedTokensIn + result.usage.byLane.volume.estimatedTokensOut} tok · local ${result.usage.byLane.local.tokensIn + result.usage.byLane.local.tokensOut + result.usage.byLane.local.estimatedTokensIn + result.usage.byLane.local.estimatedTokensOut} tok`,
     ...cards,
     ...result.agreement.notes.length ? ["Disagreements:", ...result.agreement.notes.map((n) => `- ${n}`)] : [],
     result.synthesis || "No synthesis available. Successful proposals are retained below.",

@@ -61,6 +61,59 @@ describe("adoption bundles", () => {
   });
 });
 
+describe("pilot prep (P6.2)", () => {
+  const pilotMd = readFileSync(join(REPO, "docs", "adoption", "PILOT.md"), "utf-8");
+  const runbook = readFileSync(join(REPO, "docs", "adoption", "PILOT_RUNBOOK.md"), "utf-8");
+  const handoff = readFileSync(join(REPO, "docs", "adoption", "mmorpg", "LANDING_HANDOFF.md"), "utf-8");
+  const roadmap = readFileSync(join(REPO, "ROADMAP.md"), "utf-8");
+
+  test("director pick is recorded verbatim in PILOT.md and ROADMAP P6.2", () => {
+    expect(pilotMd).toContain("Pilot MMORPG first (recommended)");
+    expect(pilotMd).toContain("2026-12-04 22:38 -03");
+    expect(roadmap).toContain("Director pick recorded 2026-12-04 22:38 -03");
+    expect(roadmap).toContain("docs/adoption/PILOT_RUNBOOK.md");
+  });
+
+  test("candidate shortlist carries scope fences and the verified-dead strike", () => {
+    expect(pilotMd).toContain("PRIMARY");
+    expect(pilotMd).toContain("stepNPCs");
+    expect(pilotMd).toContain("server/npc_leash_test.go");
+    expect(pilotMd).toContain("FALLBACK");
+    expect(pilotMd).toContain("test_regions3.py");
+    expect(pilotMd).toContain("run_battery.py:78"); // pack7 candidate verified dead
+    expect(pilotMd).toContain("25% of one leverage window");
+    expect(pilotMd).toContain("PROVISIONAL");
+  });
+
+  test("runbook references real CLI surfaces and the binding bars", () => {
+    for (const cmd of [
+      "workflow new pilot-fix",
+      "workflow validate pilot-fix",
+      "workflow run pilot-fix --pack mmorpg --dry-run",
+      "workflow run pilot-fix --pack mmorpg --live",
+      "usage --json",
+      "cost --session --json",
+      "run_battery.py --skip-soak",
+    ]) {
+      expect(runbook).toContain(cmd);
+    }
+    expect(runbook).toContain("pilot-record.json");
+    expect(runbook).toMatch(/never jumps\s+the battery queue/);
+    expect(runbook).toContain("Abort criteria");
+    // The workflow the runbook authors does not exist yet — the runbook
+    // must not pretend otherwise (authoring is execution step 2a).
+    expect(existsSync(join(REPO, "workflows", "pilot-fix.ts"))).toBe(false);
+  });
+
+  test("landing handoff carries the claim/battery discipline and asks", () => {
+    expect(handoff).toMatch(/RA\s+writes nothing into the mmorpg tree/);
+    expect(handoff).toContain("pack validate mmorpg");
+    expect(handoff).toContain("pack proof mmorpg");
+    expect(handoff).toContain("Not during the P6 verdict");
+    expect(handoff).toContain("pilot-record.json");
+  });
+});
+
 describe("meta-watch workflow", () => {
   test("validator accepts the definition and discovery finds it", async () => {
     expect(validateWorkflow(metaWatch).errors).toEqual([]);

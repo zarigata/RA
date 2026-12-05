@@ -12,6 +12,7 @@ ra/tests/board-p55.test.ts
 ra/tests/board.test.ts
 ra/tests/checkpoint.test.ts
 ra/tests/cli-help.test.ts
+ra/tests/cli-smoke.test.ts
 ra/tests/config-cli.test.ts
 ra/tests/config-edit.test.ts
 ra/tests/context-watermark.test.ts

@@ -10,13 +10,20 @@ import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "nod
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { UsageError } from "../exit-codes.ts";
+import { RA_ROOT } from "../paths.ts";
 import { validateWorkflow, type ValidateOptions } from "./validate.ts";
 import { WorkflowConfigError, type WorkflowDef } from "./types.ts";
 
-/** Directories searched for workflow modules, in priority order. */
+/**
+ * Directories searched for workflow modules, in priority order:
+ * the project's own workflows/, then RA's shipped workflows/
+ * (anchored at the repo root — `ra workflow list` from ra/ must
+ * still find the shipped set; cli-smoke caught this), then
+ * ~/.ra/workflows. RA_WORKFLOWS_DIR overrides all (tests/demos).
+ */
 export function workflowDirs(cwd = process.cwd()): string[] {
   if (process.env.RA_WORKFLOWS_DIR) return [process.env.RA_WORKFLOWS_DIR];
-  return [join(cwd, "workflows"), join(homedir(), ".ra", "workflows")];
+  return [...new Set([join(cwd, "workflows"), join(RA_ROOT, "workflows"), join(homedir(), ".ra", "workflows")])];
 }
 
 export interface LoadedWorkflow {

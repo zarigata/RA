@@ -1394,6 +1394,9 @@ if (args[0] === "workflow") {
         inputs,
         mode,
         pack,
+        // Explicit --cwd with a pack = run pack tools/writes there
+        // (fleet pilot worktree), not in the pack's bound main tree.
+        ...(pack && flagValue("--cwd") ? { packRootOverride: runCwd } : {}),
         emitTree,
         onProgress: asJson ? undefined : (m) => console.log(`  ${m}`),
       });

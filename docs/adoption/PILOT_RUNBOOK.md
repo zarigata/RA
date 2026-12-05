@@ -53,30 +53,37 @@ outside its queue slot, and never during another crew's slot.
 
 ## 2. Legion leg (RA crew)
 
-### 2a. Author the pilot workflow (recorded proof first)
+### 2a. Author the pilot workflow — DONE 2026-12-05 (live-readiness)
+
+`workflows/pilot-fix.ts` is authored and recorded-proven
+(`ra/tests/pilot-fix-workflow.test.ts`): scout (git status tool +
+agent reads the fence) → pre-fix pin test (pack `go-test`,
+write-class suite tool) → builder (volume lane, scope-claimed to
+the fence, edits in place inside this leg's dedicated worktree)
+→ fence gate (`git diff` vs the fence; violation stops the run
+by name) → post-fix test → branch on the test outcome → critic
+reviews the diff against the fence → planner synthesis verdict
+(leverage lane only there). Recorded proof on a synthetic
+mini-repo: pin red pre-fix → builder fix inside fence → fence
+gate pass → pin green → verdict; a fence-violation fixture is
+caught and stops the run. Per-step budgets sum to 760k of the
+3M workflow budget (the ≤25% leverage + ≤50% volume ceiling).
+
+Pack tools execute in the pilot worktree, not the mmorpg main
+tree: `--cwd` with `--pack` binds the pack root to the worktree
+(`packRootOverride`, live-readiness).
 
 ```
 cd ~/workspace/projects/ra/ra
-bun run src/cli.ts workflow new pilot-fix
-```
-
-Shape (plan-in-code, P4.9): scout (tool workers locate the
-fence + read the defect site) → builder (volume lane, scope =
-the task fence, worktree-isolated) → critic (critic-fit profile
-reviews the diff against the task bar) → gate (scoped suites via
-pack write-class tools; pin test must fail pre-fix, pass
-post-fix) → report. Per-step budgets sum inside the ceiling;
-leverage lane only for the final synthesis step.
-
-```
 bun run src/cli.ts workflow validate pilot-fix
-bun run src/cli.ts workflow run pilot-fix --pack mmorpg --dry-run --json
-bun run src/cli.ts workflow run pilot-fix --pack mmorpg --cwd ~/workspace/builds/mmorpg-pilot-legion --input task=pilot-task.md
+bun run src/cli.ts workflow run pilot-fix --pack mmorpg --dry-run --json --input task="$(cat pilot-task.md)" --input 'fence=["server/main.go","server/npc_leash_test.go"]' --input fixFile=server/main.go
+bun run src/cli.ts workflow run pilot-fix --pack mmorpg --cwd ~/workspace/builds/mmorpg-pilot-legion --input task="$(cat pilot-task.md)" --input 'fence=["server/main.go","server/npc_leash_test.go"]' --input fixFile=server/main.go
 ```
 
 The recorded-lane run must complete with the plan inside the
 ceiling before any live spend. A dry-run plan that exceeds the
-ceiling is re-cut, never run.
+ceiling is re-cut, never run. (The fence above is candidate 1's;
+the frozen task file is authoritative.)
 
 ### 2b. Live run (usage-paced)
 

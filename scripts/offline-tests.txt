@@ -42,6 +42,7 @@ ra/tests/moa-args.test.ts
 ra/tests/moa-layers.test.ts
 ra/tests/non-tty.test.ts
 ra/tests/pack-inventory-workflow.test.ts
+ra/tests/pilot-fix-workflow.test.ts
 ra/tests/profile-iterate-workflow.test.ts
 ra/tests/packs.test.ts
 ra/tests/parity-conformance.test.ts

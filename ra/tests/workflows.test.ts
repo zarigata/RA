@@ -404,11 +404,11 @@ describe("discovery + shipped workflows", () => {
     }
   });
 
-  test("the five shipped workflows load and validate", async () => {
+  test("the six shipped workflows load and validate", async () => {
     const repoRoot = join(import.meta.dir, "..", "..");
     const { workflows, failures } = await loadWorkflows(repoRoot);
     expect(failures).toEqual([]);
-    expect(workflows.map((w) => w.def.name).sort()).toEqual(["matrix-refresh", "meta-watch", "pack-inventory", "profile-iterate", "review-change"]);
+    expect(workflows.map((w) => w.def.name).sort()).toEqual(["matrix-refresh", "meta-watch", "pack-inventory", "pilot-fix", "profile-iterate", "review-change"]);
     const inventory = workflows.find((w) => w.def.name === "pack-inventory")!;
     // P5.4: steps derive from the bound pack's inventory spec (any pack).
     expect(inventory.def.packInventory).toBe(true);

@@ -51,6 +51,14 @@ export interface WorkflowRunOptions {
   inputs: Record<string, unknown>;
   mode?: "recorded" | "live";
   pack?: ProjectPack;
+  /**
+   * Run the pack's tools/writes against this root instead of the
+   * pack's bound root (live-readiness): the fleet pilot runs its
+   * Legion leg inside a dedicated worktree, so pack tools must
+   * execute there, not in the fleet main tree. CLI passes it only
+   * when --cwd was explicit.
+   */
+  packRootOverride?: string;
   emitTree?: TreeEmitter;
   /** Test seam / live override for the LLM lane. */
   runLlm?: LlmRunner;
@@ -261,7 +269,7 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
     projectBudgetTokens: def.budgetTokens,
     maxSubagents: 128,
   };
-  const leadCwd = opts.pack ? packRoot(opts.pack) : opts.cwd;
+  const leadCwd = opts.packRootOverride ?? (opts.pack ? packRoot(opts.pack) : opts.cwd);
   const lead = new LegionLead({
     project: `workflow-${def.name}`,
     cwd: leadCwd,
@@ -396,7 +404,7 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
         id: taskId,
         title: child.title ?? child.id,
         role: "scout",
-        tool: { name: child.tool, args: renderValue(child.args ?? {}, ctx) as Record<string, unknown>, deps: child.deps },
+        tool: { name: child.tool, args: renderValue(child.args ?? {}, ctx) as Record<string, unknown>, deps: (child.deps ?? []).map((d) => renderTemplate(d, ctx)) },
         scopes: (child.scopes ?? []).map((s) => renderTemplate(s, ctx)),
         write: child.write,
         priority: child.priority,

@@ -192,6 +192,11 @@ describe("Legion bridge + read-only task gate", () => {
     expect(Object.keys(full.tools ?? {})).toContain("go-build");
     expect(full.tools?.["go-vet"]?.cwd).toBe("server");
     expect(full.maxSubagents).toBe(64);
+    // Suites bridge as write-class tools (live-readiness); read-only excludes them.
+    expect(Object.keys(full.tools ?? {})).toContain("go-test");
+    expect(full.tools?.["go-test"]?.cwd).toBe("server");
+    expect(Object.keys(full.tools ?? {})).toContain("battery");
+    expect(Object.keys(ro.tools ?? {})).not.toContain("go-test");
   });
 
   test("readOnlyTaskErrors flags write tools and unknowns, passes safe ones", () => {

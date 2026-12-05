@@ -511,6 +511,24 @@ export function packToLegionConfig(pack: ProjectPack, opts: { readOnly?: boolean
       allowArgv: false,
     };
   }
+  // Suites bridge as tools too (live-readiness): scoped suites + the
+  // battery are test executions, always write-class, so read-only
+  // bridges exclude them. A pack tool with the same name wins.
+  for (const suite of [...pack.suites.scoped, pack.suites.battery]) {
+    if (opts.readOnly) continue;
+    if (tools[suite.name]) continue;
+    const command = [...suite.command];
+    command[0] = expandHome(command[0]!);
+    tools[suite.name] = {
+      command,
+      description: suite.description,
+      timeoutMs: suite.timeoutMs,
+      outputCapLines: suite.outputCapLines,
+      cwd: suite.cwd,
+      args: suite.args,
+      allowArgv: false,
+    };
+  }
   return {
     tools,
     shellAllowlist: [],

@@ -233,6 +233,25 @@ workflow → steps → subagents while a run executes.
 - **`review-change`** — MoA review over a git diff: diff tool
   workers → MoA step → scoped-test gate (routes to a failure note
   on failure) → branch on the gate's test status → verdict.
+- **`pilot-fix`** — the MMORPG fleet pilot's Legion leg (P6.2,
+  `docs/adoption/PILOT_RUNBOOK.md` step 2a): scout reads the
+  scope fence → pre-fix pin test via the pack's `go-test` suite
+  tool (pack suites bridge as write-class tools) → builder
+  (volume lane, scope-claimed to the fence, edits in place inside
+  the pilot worktree) → **fence gate** (`git diff` vs the fence;
+  a violation stops the run by name) → post-fix test → branch on
+  the test outcome → critic reviews the diff against the fence →
+  planner synthesis verdict (the only leverage-class step).
+  Recorded-proven on a synthetic mini-repo (2026-12-05,
+  `ra/tests/pilot-fix-workflow.test.ts`): pin red pre-fix → fix
+  inside fence → gate pass → pin green; a fence-violation fixture
+  is caught. Recorded builder applies the declared edit spec
+  (`fixFile`/`fixFrom`/`fixTo`); live, the model builds from the
+  task + scout summary. `--cwd` with `--pack` binds pack tools to
+  that root (`packRootOverride`) so the pilot leg never writes in
+  the fleet main tree. Run: `ra workflow run pilot-fix --pack
+  mmorpg --cwd <pilot-worktree> --input task=… --input
+  'fence=[…]' --input fixFile=…`.
 
 Exit codes: 0 ok · 1 gate/runtime failure · 2 usage (unknown
 workflow/input) · 3 invalid definition · 5 budget/policy denial.

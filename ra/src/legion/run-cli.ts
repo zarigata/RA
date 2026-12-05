@@ -138,7 +138,7 @@ function liveLegionLane(config: RaConfig): LlmRunner {
     const { loadEnv } = await import("../../../anubis/src/env.ts");
     const role = roleMap[task.role] ?? "general";
     const cfg: RaConfig = { ...config, agent: { ...config.agent, [role]: { ...config.agent?.[role], model } } };
-    const result = await runTaskAgent(role, prompt, cfg, { cwd }, loadEnv(ANUBIS_HOME));
+    const result = await runTaskAgent(role, prompt, cfg, { cwd }, loadEnv(ANUBIS_HOME), { toolRole: task.role });
     const tokensIn = Math.ceil(prompt.length / 4);
     const tokensOut = Math.ceil(result.output.length / 4);
     const { estimateCost } = await import("../../../anubis/src/cost.ts");

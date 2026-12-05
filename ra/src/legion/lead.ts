@@ -18,6 +18,7 @@ import { estimateCost } from "../../../anubis/src/cost.ts";
 import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
 import { orderModelsByRoleFit, pickProfileForRole, resolveRunHarness } from "../harness/wiring.ts";
 import { classForRole } from "../lanes.ts";
+import { toolSubsetForRole } from "../tool-subsets.ts";
 import { routeWork } from "../router-lanes.ts";
 import type { LaneLedger } from "../usage-lanes.ts";
 import { BudgetLedger } from "./budgets.ts";
@@ -494,6 +495,7 @@ export class LegionLead {
         ms: Date.now() - t0,
         cacheHit: false,
         model,
+        toolSubset: toolSubsetForRole(task.role).label,
       };
     } catch (e) {
       this.budgets.settle(task.id, 0);

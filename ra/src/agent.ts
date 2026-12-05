@@ -60,6 +60,7 @@ import {
   type CompactionPlanV2,
 } from "./compaction.ts";
 import { shapeToolOutput, ToolOutputStore } from "./tool-output.ts";
+import { subsetAllows, subsetRefusal, toolSubsetForRole, type ToolSubset } from "./tool-subsets.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
 import {
   buildHookRuntime,
@@ -108,6 +109,8 @@ export interface TaskResult {
    *  (profile reasoning × role floor), how it was applied to the
    *  provider, and whether the provider could honour it. */
   effort?: { level: string; applied: string; supported: boolean };
+  /** P6.4 task-fit tool subset in force for this run. */
+  toolSubset?: { role: string; verbs: string[] | "full"; label: string };
   /**
    * Adaptive low-context runs (ra.78): "done" (default) | "resumable" (handoff
    * ready — runTaskAgent continues it) | "partial" (context exhausted, no
@@ -153,8 +156,12 @@ export function buildToolHint(
   allowed?: string[],
   mcpTools?: Array<McpTool & { server: string }>,
   profile?: HarnessProfile,
+  subset?: ToolSubset,
 ): string {
-  const want = (verb: string) => !allowed || allowed.includes(verb.toLowerCase());
+  // P6.4: the hint only advertises verbs the role's task-fit subset
+  // allows (intersected with the agent frontmatter whitelist).
+  const want = (verb: string) =>
+    (!allowed || allowed.includes(verb.toLowerCase())) && (!subset || subsetAllows(subset, verb));
   const sections: string[] = [];
   if (want("WRITE")) {
     sections.push(`WRITE path/to/file
@@ -434,6 +441,8 @@ export function splitToolBlocks(content: string): string[] {
 export interface HarnessToolContext {
   profile: HarnessProfile;
   repairState: RepairRunState;
+  /** P6.4 task-fit tool subset for this run's role. */
+  toolSubset?: ToolSubset;
   /** Native lifecycle hooks (P4.8): PreToolUse/PreEdit/PostToolUse gates. */
   hooks?: HookRuntime;
   /** Agent identity for hook payloads (role + model in force). */
@@ -530,6 +539,11 @@ async function execToolBlockInner(
   // well-formed tool call. No-op (one manifest stat, cached) when no hooks
   // are enabled, so emissions without listeners stay cheap.
   const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i);
+  // P6.4 task-fit subsetting: refuse out-of-subset verbs by name
+  // before any hook or dispatch sees them.
+  if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!)) {
+    return { done: false, note: subsetRefusal(harness.toolSubset, verbMatch[1]!) };
+  }
   if (verbMatch) {
     const guard = await runImportedHooksFor("tool.execute.before", { tool: verbMatch[1]!.toLowerCase(), tool_input: { command: content }, cwd: ctx.cwd }, ctx.cwd);
     if (guard.blocked) return { done: false, note: `Error: imported hook blocked: ${guard.reason ?? "denied"}` };
@@ -1050,6 +1064,8 @@ export interface RunTaskAgentOptions {
    * vary ONLY the profile, so a fallback must not silently swap harnesses.
    */
   harnessProfileId?: string;
+  /** P6.4: task-fit subset role (Legion subagent role); defaults to the agent role mapping. */
+  toolRole?: string;
   /**
    * Wave 3c (F4): step-limit exhaustion degrades to the last model output
    * with `status: "partial"` instead of throwing. Advisory callers (pipeline
@@ -1105,7 +1121,7 @@ async function runAdaptive(
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, onEvent: runOpts.onEvent, usageTotals });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals });
   }
   if (result.status === "resumable") {
     // Context exhausted even after continuations: escalate once to a model
@@ -1120,7 +1136,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, onEvent: runOpts.onEvent, usageTotals });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1135,7 +1151,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean } } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean } } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1236,12 +1252,15 @@ async function executeTaskAgent(
     ? resolveForcedHarness(opts.harnessProfileId)
     : resolveRunHarness(configured);
   const repairState: RepairRunState = newRepairRunState();
+  // P6.4 task-fit subset: Legion passes its subagent role via
+  // opts.toolRole; standalone runs map the agent role.
+  const toolSubset = toolSubsetForRole(opts.toolRole ?? role);
   let temperature = meta.temperature ?? harness.profile.temperature;
   ctx = { ...ctx, capabilities: resolveCapabilities(config, agentPerms ?? {}, meta.tools, bashPatterns, ctx.capabilities), sandbox: config.sandbox };
   needsEdit = needsEdit && (ctx.capabilities!.tools.has("write") || ctx.capabilities!.tools.has("edit"));
   const mcpRt = ctx.capabilities!.tools.has("mcp") ? await getMcpRuntime(config, ctx) : { tools: [], call: async () => "Error: MCP is not permitted" };
   const allowed = [...ctx.capabilities!.tools];
-  const hint = buildToolHint(allowed, mcpRt.tools, harness.profile);
+  const hint = buildToolHint(allowed, mcpRt.tools, harness.profile, toolSubset);
   const accessMode = ctx.capabilities!.readOnly ? "\nThis operation is read-only, including all delegated agents. Inspect and propose; do not modify files." : "";
   const system = `${loadAgentPrompt(role, ctx.cwd)}${accessMode}${languageDirective()}${loadProjectMemory(ctx.cwd)}\nProject files (top level):\n${tools.listDir(ctx, ".").slice(0, 4000)}\n${hint}`;
 
@@ -1383,6 +1402,7 @@ async function executeTaskAgent(
       ...r,
       harness: harness.profile.id,
       effort: { level: eff.level, applied: params.label, supported: params.supported },
+      toolSubset: { role: toolSubset.role, verbs: toolSubset.verbs ? [...toolSubset.verbs].sort() : "full", label: toolSubset.label },
       ...(fallbackEvents.length > 0 ? { fallbacks: [...fallbackEvents] } : {}),
     };
   };
@@ -1636,7 +1656,7 @@ async function executeTaskAgent(
     messages.push({ role: "assistant", content: last });
 
     const filesBefore = ctx.filesWritten?.length ?? 0;
-    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel } });
+    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel }, toolSubset });
     // P5.4 NDJSON events: one step.tool per executed tool call, plus a
     // step.edit when the call mutated files. DONE is stage completion
     // (the runner's step.done), not a tool event.

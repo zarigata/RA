@@ -58,6 +58,8 @@ export interface SubagentResult {
   model?: string;
   /** Set on verify-role tasks when the worker reported a test outcome. */
   testStatus?: "pass" | "fail" | "unknown";
+  /** P6.4 task-fit tool subset the subagent ran under. */
+  toolSubset?: string;
 }
 
 export interface LegionRunReport {

@@ -87,6 +87,8 @@ export interface HookPayload {
   subagent?: { role: string; kind?: "llm" | "tool"; model?: string; harnessProfile?: string; taskId?: string };
   budget?: { tokensUsed?: number; tokensRemaining?: number; contextPressure?: string };
   result?: { status?: string; summary?: string };
+  /** PreCompact (P6.4): the fold about to happen and what will be re-injected after it. */
+  compact?: { summarizeCount: number; reinject: string[]; thresholdTokens: number };
 }
 
 export type HookDecisionAction = "allow" | "block" | "annotate" | "modify" | "failed-open" | "failed-closed";

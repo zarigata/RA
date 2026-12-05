@@ -32,6 +32,7 @@ import { hostTag } from "../../anubis/src/tui.ts";
 import { languageDirective } from "./i18n.ts";
 import { buildHandoff, saveHandoff, buildContinuationTask, resumeStepBudget, lowContextNotice, pickContextEscalation, todoState, type ContextStats, type HandoffReason } from "./resume.ts";
 import {
+  compactionThresholdTokens,
   editFormatError,
   effectiveWindowTokens,
   harnessHintLines,
@@ -45,6 +46,15 @@ import {
   type RepairRunState,
   type ResolvedHarness,
 } from "./harness/wiring.ts";
+import {
+  assembleStructuredSummary,
+  buildReinjectionSet,
+  COMPACTION_NARRATIVE_PROMPT,
+  planCompactionV2,
+  renderReinjection,
+  type CompactionEvent,
+  type CompactionPlanV2,
+} from "./compaction.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
 import {
   buildHookRuntime,
@@ -953,6 +963,54 @@ async function compactConversation(plan: CompactionPlan, config: RaConfig): Prom
   return res.content;
 }
 
+/**
+ * P6.4 compaction survival contract: the small lane writes only the
+ * narrative sections (Intent/Decisions/Pending); files, errors, and
+ * verbatim rules are computed deterministically from the span.
+ */
+async function compactConversationV2(
+  plan: CompactionPlanV2,
+  config: RaConfig,
+  filesWritten: string[],
+): Promise<{ text: string; schemaOk: boolean; verbatimRules: number }> {
+  const env = loadEnv(ANUBIS_HOME);
+  const { client, model } = await pickClientForModel(config.small_model ?? config.model, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+  const policy = contextPolicy(config);
+  const smallId = config.small_model ?? config.model;
+  const smallUsable = usableContext(modelMaxContext(smallId, config), smallId, modelKind(smallId, config), policy).windowTokens;
+  const cap = Math.min(40_000, Math.floor(smallUsable * 0.6 * 4));
+  const transcript = plan.summarize.map((m) => `${m.role}: ${m.content}`).join("\n\n").slice(0, cap);
+  const res = await withRetry(() => client.nativeChatStream(model, [
+    { role: "system", content: COMPACTION_NARRATIVE_PROMPT },
+    { role: "user", content: `Conversation span to summarize:\n\n${transcript}` },
+  ], { signal: reserveCall(), contextTokens: smallUsable }));
+  recordChatUsage(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordLaneFromChat(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  const assembled = assembleStructuredSummary(plan, res.content, filesWritten);
+  return { text: assembled.text, schemaOk: assembled.schemaOk, verbatimRules: assembled.summary.verbatimRules.length };
+}
+
+let compactionSeq = 0;
+
+/** Best-effort Board tree node for a compaction (observability only). */
+function emitCompactionTreeEvent(event: CompactionEvent, parentNodeId?: string): void {
+  const port = Number(process.env.RA_DAEMON_PORT ?? 8080);
+  const body = {
+    id: `compact-${Date.now().toString(36)}-${++compactionSeq}`,
+    parentId: parentNodeId,
+    role: "compaction",
+    task: `compacted ${event.summarized} messages · kept ${event.keptVerbatim} verbatim`,
+    status: "done",
+    kind: "compaction",
+    result: `re-injected: ${event.reinjected.join(", ") || "none"} · rules carried: ${event.verbatimRules} · schema ${event.schemaOk ? "ok" : "missed (raw under Intent)"} · threshold ${event.thresholdTokens} tok`.slice(0, 500),
+  };
+  void fetch(`http://127.0.0.1:${port}/api/tree/event`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => { /* no daemon: the run record still carries the event */ });
+}
+
 export interface RunTaskAgentOptions {
   maxSteps?: number;
   /**
@@ -1005,10 +1063,12 @@ async function runAdaptive(
   // NDJSON step.done for the stage reports the whole stage's spend.
   const usageTotals = { tokensIn: 0, tokensOut: 0, costUsd: 0, estimated: false };
   const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated });
-  if (!adaptive) return attachUsage(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, usageTotals }));
   const stats: ContextStats = { windowTokens: 0, usedTokens: 0, source: "", resumes: 0, compactions: 0, escalations: 0 };
-  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals });
   const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
+  // P6.4: stats ride both paths — legacy compaction events must land
+  // in the run record too, never vanish with the non-adaptive branch.
+  if (!adaptive) return attachStats(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals }));
+  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals });
   let resumes = 0;
   while (result.status === "resumable" && resumes < policy.resumeLimit) {
     resumes++;
@@ -1209,6 +1269,67 @@ async function executeTaskAgent(
   let reviewsDone = 0; // P4.4: at most one self-review turn per run
   let compacted = false; // legacy single-shot compaction latch (non-adaptive)
   let lastCompactStep = -10; // adaptive: minimum 3 steps between compactions
+
+  /**
+   * P6.4 compaction survival contract, shared by both compaction
+   * sites: plan (verbatim tail) → re-injection set from disk →
+   * PreCompact hook (payload carries the set; block skips) →
+   * structured summary → splice [head, summary, re-injection,
+   * verbatim tail] → event record (stats + Board node). Best-effort:
+   * a failed fold leaves messages untouched.
+   */
+  const performCompaction = async (
+    plan: CompactionPlanV2,
+    step: number,
+    thresholdTokens: number,
+    budget: { tokensUsed?: number; tokensRemaining?: number; contextPressure?: string } | undefined,
+    renderer: ((text: string) => void) | undefined,
+    trigger: string,
+  ): Promise<void> => {
+    const reinjection = buildReinjectionSet({
+      cwd: ctx.cwd,
+      editedFiles: ctx.filesWritten ?? [],
+      maxFiles: harness.profile.compaction.reinjectFiles,
+    });
+    const preCompact = hooks.hasHooks("PreCompact")
+      ? await hooks.fire("PreCompact", {
+          agent: { role, model: usedModel, harnessProfile: harness.profile.id },
+          budget,
+          compact: {
+            summarizeCount: plan.summarize.length,
+            reinject: reinjection.map((i) => i.name),
+            thresholdTokens,
+          },
+          nodeId: currentScope()?.node?.id,
+        })
+      : null;
+    if (preCompact?.blocked) return;
+    try {
+      const { text, schemaOk, verbatimRules } = await compactConversationV2(plan, config, ctx.filesWritten ?? []);
+      messages.splice(0, messages.length,
+        ...plan.head,
+        { role: "user", content: `[Earlier conversation compacted — structured summary (P6.4 survival contract)]\n${text}` },
+        ...(reinjection.length ? [{ role: "user" as const, content: renderReinjection(reinjection) }] : []),
+        ...plan.verbatimTail);
+      const event: CompactionEvent = {
+        at: new Date().toISOString(),
+        step,
+        summarized: plan.summarize.length,
+        keptVerbatim: plan.verbatimTail.length,
+        reinjected: reinjection.map((i) => i.name),
+        thresholdTokens,
+        schemaOk,
+        verbatimRules,
+      };
+      if (opts.stats) {
+        opts.stats.compactions++;
+        (opts.stats.compactionEvents ??= []).push(event);
+      }
+      emitCompactionTreeEvent(event, currentScope()?.node?.id);
+      renderer?.(`\n\x1b[2m[RA compaction: ${plan.summarize.length} messages folded · ${plan.verbatimTail.length} kept verbatim · re-injected ${reinjection.length} item(s) · ${verbatimRules} rule(s) carried]\x1b[0m\n`);
+      void runImportedHooksFor("context.compact", { trigger, summarize: plan.summarize.length, cwd: ctx.cwd }, ctx.cwd);
+    } catch { /* compaction is best-effort */ }
+  };
   let lowWarned = false;
   let spawnDisabled = false;
   let effectiveSteps = steps;
@@ -1297,30 +1418,20 @@ async function executeTaskAgent(
         usedTokens: ledger.usedTokens(messages),
         pressure,
       };
-      const thresholdChars = Math.max(8_000, Math.floor(ledger.budgetTokens * watermarksFor(harness.profile, config).lowWatermark * 4));
-      const plan = planCompaction(messages, thresholdChars);
+      // P6.4: per-profile threshold (window fraction vs budget
+      // watermark, whichever fires first) + verbatim tail.
+      const thresholdTokens = compactionThresholdTokens(harness.profile, ledger.budgetTokens, ledger.windowTokens);
+      const plan = planCompactionV2(messages, {
+        thresholdChars: Math.max(8_000, thresholdTokens * 4),
+        verbatimTail: harness.profile.compaction.verbatimTail,
+      });
       if (plan && i - lastCompactStep >= 3) {
         lastCompactStep = i;
-        // Native PreCompact (P4.8): a blocking hook skips this compaction
-        // round (the min-gap latch above prevents a refire spin).
-        const preCompact = hooks.hasHooks("PreCompact")
-          ? await hooks.fire("PreCompact", {
-              agent: { role, model: usedModel, harnessProfile: harness.profile.id },
-              budget: { tokensUsed: ledger.usedTokens(messages), tokensRemaining: ledger.remaining(messages), contextPressure: pressure },
-              nodeId: currentScope()?.node?.id,
-            })
-          : null;
-        if (!preCompact?.blocked) try {
-          const summary = await compactConversation(plan, config);
-          messages.splice(0, messages.length,
-            plan.keep[0],
-            { role: "user", content: `[Earlier conversation compacted by the compaction agent]\n${summary}` },
-            ...plan.keep.slice(1));
-          if (opts.stats) opts.stats.compactions++;
-          renderer?.(`\n\x1b[2m[RA compaction: ${plan.summarize.length} messages folded into a summary]\x1b[0m\n`);
-          // Imported PreCompact handlers (Wave B) — non-blocking observation.
-          void runImportedHooksFor("context.compact", { trigger: "auto", summarize: plan.summarize.length, cwd: ctx.cwd }, ctx.cwd);
-        } catch { /* compaction is best-effort */ }
+        await performCompaction(plan, i, thresholdTokens, {
+          tokensUsed: ledger.usedTokens(messages),
+          tokensRemaining: ledger.remaining(messages),
+          contextPressure: pressure,
+        }, renderer, "auto");
       }
       const after = ledger.pressure(messages);
       if (after === "critical") return checkpoint("low-context");
@@ -1335,27 +1446,13 @@ async function executeTaskAgent(
         renderer?.(`\n\x1b[2m[RA context low: ~${remaining} tokens left — wrapping up for a continuation run]\x1b[0m\n`);
       }
     } else if (!compacted) {
-      const plan = planCompaction(messages);
+      const plan = planCompactionV2(messages, {
+        thresholdChars: COMPACTION_THRESHOLD_CHARS,
+        verbatimTail: harness.profile.compaction.verbatimTail,
+      });
       if (plan) {
         compacted = true;
-        // Native PreCompact (P4.8): blocking skips the legacy single-shot
-        // compaction entirely (latch above is already set).
-        const preCompact = hooks.hasHooks("PreCompact")
-          ? await hooks.fire("PreCompact", {
-              agent: { role, model: usedModel, harnessProfile: harness.profile.id },
-              nodeId: currentScope()?.node?.id,
-            })
-          : null;
-        if (!preCompact?.blocked) try {
-          const summary = await compactConversation(plan, config);
-          messages.splice(0, messages.length,
-            plan.keep[0],
-            { role: "user", content: `[Earlier conversation compacted by the compaction agent]\n${summary}` },
-            ...plan.keep.slice(1));
-          renderer?.(`\n\x1b[2m[RA compaction: ${plan.summarize.length} messages folded into a summary]\x1b[0m\n`);
-          // Imported PreCompact handlers (Wave B) — non-blocking observation.
-          void runImportedHooksFor("context.compact", { trigger: "manual-threshold", summarize: plan.summarize.length, cwd: ctx.cwd }, ctx.cwd);
-        } catch { /* compaction is best-effort */ }
+        await performCompaction(plan, i, Math.floor(COMPACTION_THRESHOLD_CHARS / 4), undefined, renderer, "manual-threshold");
       }
     }
     const keepAlive = env.OLLAMA_KEEP_ALIVE ?? "30m";

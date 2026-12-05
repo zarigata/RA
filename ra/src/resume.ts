@@ -27,6 +27,8 @@ export interface ContextStats {
   resumes: number;
   /** Mid-run compactions performed. */
   compactions: number;
+  /** P6.4: one record per compaction (survival-contract evidence). */
+  compactionEvents?: import("./compaction.ts").CompactionEvent[];
   /** Context-pressure escalations to a bigger-window model. */
   escalations: number;
 }

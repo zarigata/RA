@@ -35,7 +35,7 @@ import { LaneLedger, laneLedgerPath, laneWindowsFromConfig, fmtResetIn, type Lan
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
 /** "hook" nodes annotate lifecycle-hook firings (P4.8): role `hook:<name>`, task = event, result = decision. */
-export type NodeKind = "llm" | "tool" | "session" | "hook";
+export type NodeKind = "llm" | "tool" | "session" | "hook" | "compaction";
 export type TestStatus = "pass" | "fail" | "unknown";
 
 export interface TreeNode {
@@ -82,7 +82,7 @@ export interface TreeEvent {
 }
 
 const STATUSES = new Set<TreeStatus>(["running", "done", "error", "cancelled", "saved"]);
-const KINDS = new Set<NodeKind>(["llm", "tool", "session", "hook"]);
+const KINDS = new Set<NodeKind>(["llm", "tool", "session", "hook", "compaction"]);
 const TEST_STATUSES = new Set<TestStatus>(["pass", "fail", "unknown"]);
 
 function nonNeg(n: number | undefined, fallback: number): number {
@@ -925,7 +925,7 @@ function nodeDetail(n: TreeNode): string {
   const spent = n.tokensIn + n.tokensOut;
   const rows: Array<[string, string]> = [
     ["role", n.role],
-    ["kind", n.kind === "tool" ? "tool worker (zero tokens)" : n.kind === "hook" ? "lifecycle hook" : n.kind],
+    ["kind", n.kind === "tool" ? "tool worker (zero tokens)" : n.kind === "hook" ? "lifecycle hook" : n.kind === "compaction" ? "compaction (survival contract)" : n.kind],
     ["status", n.status],
     ["model", n.model ?? "—"],
     ["harness", harness ? `${harness.id} (${harness.tier}${harness.evalStatus ? `, ${harness.evalStatus}` : ""}, ${harness.source} match · edits ${harness.editFormat} · repair ${harness.repair})` : "—"],
@@ -952,7 +952,7 @@ function renderTreeNodes(nodes: TreeNode[]): string {
           : "";
         const hookDecision = n.kind === "hook" ? (n.result ?? "").split(/[:\s]/)[0] ?? "" : "";
         return (
-          `<li data-node-id="${escapeHtml(n.id)}"${n.kind === "hook" ? ' class="node-hook"' : ""}>${statusDot(n.status)}` +
+          `<li data-node-id="${escapeHtml(n.id)}"${n.kind === "hook" ? ' class="node-hook"' : n.kind === "compaction" ? ' class="node-compaction"' : ""}>${statusDot(n.status)}` +
           `<button type="button" class="node-btn" data-node="${escapeHtml(n.id)}">` +
           `<span class="role">${escapeHtml(n.role)}</span> <span class="task">${escapeHtml(n.task)}</span></button>` +
           (n.model ? ` <span class="model">${escapeHtml(n.model)}</span>` : "") +

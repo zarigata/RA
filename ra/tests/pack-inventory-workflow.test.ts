@@ -88,10 +88,14 @@ describe("pack-inventory recorded run (zaryville)", () => {
     expect(record.status).toBe("completed");
     expect(record.pack).toBe("zaryville");
     const result = record.result ?? "";
-    // P4.7 proof numbers (benchmarks/RESULTS.md, generalised pack proof)
-    expect(result).toContain("85 suites");
-    expect(result).toContain("7776 check() call sites");
-    expect(result).toContain("478 gdscript files");
+    // P4.7 proof numbers (benchmarks/RESULTS.md, generalised pack proof).
+    // Floors, not exact pins: the inventory runs against the LIVE fleet tree,
+    // which grows under its own crews (7776 -> 7777 check() sites at zaryville
+    // 9515788 broke the exact pin). Undercounting still fails; growth passes.
+    const count = (re: RegExp): number => Number(result.match(re)?.[1] ?? -1);
+    expect(count(/(\d+) suites/)).toBeGreaterThanOrEqual(85);
+    expect(count(/(\d+) check\(\) call sites/)).toBeGreaterThanOrEqual(7776);
+    expect(count(/(\d+) gdscript files/)).toBeGreaterThanOrEqual(478);
     const crossCheck = record.steps.find((s) => s.stepId === "cross-check");
     expect(crossCheck?.summary).toContain("PASS");
     // run record persisted and listable

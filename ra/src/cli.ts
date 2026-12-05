@@ -500,6 +500,8 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         } else {
           console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"} · scaffold ${summary.scaffoldVersion} · ${summary.date}`);
           for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+          const { formatParetoReport, paretoFromScores } = await import("./bench/pareto.ts");
+          console.log(formatParetoReport(summary.pareto ?? paretoFromScores(summary.scores, summary.model)));
           for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
           const tunedIds = Object.keys(store.tuned);
           console.log(`tuned profiles: ${tunedIds.length ? tunedIds.join(", ") : "(none yet)"}`);

@@ -343,6 +343,8 @@ export interface BenchSummary {
   transitions: { profileId: string; tuned: boolean; reason: string }[];
   budgetExceeded: boolean;
   rows: number;
+  /** P6.4 correctness-vs-cost frontier for this run's legs. */
+  pareto?: import("./pareto.ts").ParetoReport & { costAxis: "usd" | "tokens" };
 }
 
 export function benchRunId(now: Date): string {
@@ -515,6 +517,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     return { profileId: score.profileId, tuned: decision.tuned, reason: decision.reason };
   });
 
+  const { paretoReport } = await import("./pareto.ts");
   const summary: BenchSummary = {
     runId,
     suite: opts.suite,
@@ -528,6 +531,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     transitions,
     budgetExceeded,
     rows: rows.length,
+    pareto: paretoReport(rows),
   };
 
   if (opts.writeArtifacts !== false) {

@@ -1,5 +1,18 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
+## Reporting format (P6.4)
+
+Every bench summary now reports the **correctness-vs-cost Pareto
+frontier**, not just a leaderboard: per model×profile leg — pass@1,
+median tokens, median cost/task — with Pareto-optimal legs marked
+★ and the **cheapest good-enough** leg (within 5 points of the best
+pass@1) called out by name. The video lesson (Warp 81% @ $5.50,
+pi 76% @ $4.30, Claude Code 75% @ $4.70 on the same model) is that
+"best harness" is a frontier choice, not a rank. `ra bench summary`
+prints the frontier; the Board marks ★ on Pareto-optimal trend
+legs; each summary JSON carries the `pareto` block. When no leg is
+priced, the cost axis is median tokens and is named as such.
+
 Date: 2026-11-10 · CLI: `bun ra/src/cli.ts` at commit `5cf2d24` (+ adapter commits
 below) · Harness: `ra bench external` (see [EXTERNAL-BENCH.md](EXTERNAL-BENCH.md))
 

@@ -314,9 +314,9 @@ function profile(
  *  profiles 26–50 ranked in docs/HARNESS_MATRIX.md P4.3 slice 1, 51–75
  *  slice 2, 76–100 slice 3). */
 export const HARNESS_PROFILES: HarnessProfile[] = [
-  profile("claude-opus-5.5", "Claude Opus 5.5", "anthropic", "frontier-cloud", ["claude-opus-5.5", "opus-5.5"], {
+  profile("claude-opus-5.5", "Claude Opus 5.5", "anthropic", "frontier-cloud", ["claude-opus-5.5", "opus-5.5", "codder-claude-opus-5-5", "claude-opus-5-5"], {
     reasoning: "max",
-    notes: "TB 4.1 #2 (65.8%, Claude Code). Leads Implementation spend on OpenRouter. Default planner/critic.",
+    notes: "TB 4.1 #2 (65.8%, Claude Code). Leads Implementation spend on OpenRouter. Default planner/critic. Feverdream serves it as codder-claude-opus-5-5 (owned_by codder, 156k ctx — gateway-claimed identity, suspicion labelled; leverage lane).",
   }),
   profile("claude-opus-5", "Claude Opus 5", "anthropic", "frontier-cloud", ["claude-opus-5", "opus-5"], {
     reasoning: "max",
@@ -332,11 +332,11 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     costTier: "frontier",
     notes: "TB 4.1 #3 (65.8%). Premium tier — reserve for critic/synthesis roles.",
   }),
-  profile("claude-sonnet-5.5", "Claude Sonnet 5.5", "anthropic", "mid-cloud", ["claude-sonnet-5.5", "sonnet-5.5", "claude-sonnet-5", "sonnet-5", "claude-sonnet-4", "sonnet-4"], {
+  profile("claude-sonnet-5.5", "Claude Sonnet 5.5", "anthropic", "mid-cloud", ["claude-sonnet-5.5", "sonnet-5.5", "claude-sonnet-5", "sonnet-5", "claude-sonnet-4", "sonnet-4", "codder-claude-sonnet-5-5", "claude-sonnet-5-5"], {
     contextWindow: 1_000_000,
     contextBudget: 320_000,
     roles: { planner: 4, builder: 5, critic: 4, scout: 4 },
-    notes: "Workhorse builder: near-frontier coding at mid cost. RA's Wave-5 external bench ran Sonnet 5.5 at 20/20 + 9/9.",
+    notes: "Workhorse builder: near-frontier coding at mid cost. RA's Wave-5 external bench ran Sonnet 5.5 at 20/20 + 9/9. Feverdream serves it as codder-claude-sonnet-5-5 (owned_by codder, 156k ctx — gateway-claimed identity, suspicion labelled; leverage lane).",
   }),
   profile("claude-haiku-5.5", "Claude Haiku 5.5", "anthropic", "mid-cloud", ["claude-haiku", "haiku"], {
     costTier: "low",
@@ -382,9 +382,9 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
     notes: "Vals Verified 96.4% (maker-board). Critic-capable DeepSeek lane.",
   }),
-  profile("glm-5.3-flash", "GLM 5.3 Flash", "zhipu-glm", "mid-cloud", ["glm-5.3-flash", "glm-5", "glm-4"], {
+  profile("glm-5.3-flash", "GLM 5.3 Flash", "zhipu-glm", "mid-cloud", ["glm-5.3-flash", "glm-5", "glm-4", "glm-coding-plan-flash"], {
     costTier: "low",
-    notes: "GLM 5.2: Epoch Verified 78.7% (max). RA's current cloud BIG default family (glm-5.2 in ra.json).",
+    notes: "GLM 5.2: Epoch Verified 78.7% (max). RA's current cloud BIG default family (glm-5.2 in ra.json). Feverdream served id: glm-coding-plan-flash (volume lane, coder-first wave lead).",
   }),
   profile("kimi-k3.1-pro", "Kimi K3.1 Pro", "moonshot-kimi", "mid-cloud", ["kimi-k3", "kimi-k2", "kimi"], {
     contextWindow: 256_000,
@@ -408,9 +408,9 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     roles: { planner: 3, builder: 5, critic: 2, scout: 3 },
     notes: "Best local coder per GB (30B MoE, 3.3B active, 256K nominal). RA LAN small-lane default class.",
   }),
-  profile("qwen3.8-27b", "Qwen3.8 27B (local)", "qwen", "local-large", ["qwen3.8", "qwen3.6", "qwen3.5"], {
+  profile("qwen3.8-27b", "Qwen3.8 27B (local)", "qwen", "local-large", ["qwen3.8", "qwen3.6", "qwen3.5", "qwen38-super", "tsdata-qwen3.8"], {
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
-    notes: "24GB-class local pick (262K, vision). RA's configured small model family (qwen3.8:latest).",
+    notes: "24GB-class local pick (262K, vision). RA's configured small model family (qwen3.8:latest). Feverdream served ids (inferred mapping): qwen38-super, tsdata-qwen3.8 (route BROKEN 2026-12-05: gateway 'model qwen3.8 does not exist'), tsdata-qwen3.8-27b-uncensored.",
   }),
   profile("devstral-24b", "Devstral 24B (local)", "mistral", "local-large", ["devstral"], {
     editFormat: "search-replace",
@@ -448,11 +448,11 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     costTier: "low",
     notes: "OpenRouter #10 (1.75%, 18.5T/30d) at $0.075/$0.30. Pro V2 96.6%. Flash coding lane: diff edits, always self-review.",
   }),
-  profile("glm-5.3", "GLM 5.3", "zhipu-glm", "mid-cloud", ["glm-5.3"], {
+  profile("glm-5.3", "GLM 5.3", "zhipu-glm", "mid-cloud", ["glm-5.3", "glm-coding-plan"], {
     contextWindow: 1_000_000,
     contextBudget: 320_000,
     roles: { planner: 4, builder: 4, critic: 4, scout: 3 },
-    notes: "OpenRouter #13 (1.38%). Full GLM 5.3 (1M ctx) — critic-capable sibling of the Flash volume lane.",
+    notes: "OpenRouter #13 (1.38%). Full GLM 5.3 (1M ctx) — critic-capable sibling of the Flash volume lane. Feverdream served id: glm-coding-plan (volume lane).",
   }),
   profile("muse-spark-1.3", "Muse Spark 1.3", "meta", "frontier-cloud", ["muse-spark-1.3"], {
     reasoning: "high",
@@ -774,10 +774,14 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
     notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 55.4; Thinking Machines 26B-A5B local sibling of the profiled Inkling 2 Small. Smoke-passed only — not tuned until live evals land.",
   }),
-  profile("qwen4-35b-a3b", "Qwen4 35B-A3B (local)", "qwen", "local-large", ["qwen4:35b-a3b", "qwen4-35b-a3b"], {
+  profile("qwen4-35b-a3b", "Qwen4 35B-A3B (local)", "qwen", "local-large", ["qwen4:35b-a3b", "qwen4-35b-a3b", "tsdata-qwen4", "qwen4"], {
     contextWindow: 1_000_000,
     roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
-    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 52.3; next-gen Qwen local MoE lane. Smoke-passed only — not tuned until live evals land.",
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 52.3; next-gen Qwen local MoE lane. Smoke-passed only — not tuned until live evals land. Feverdream served ids (inferred mapping, 131k ctx): qwen4, tsdata-qwen4, tsdata-qwen4-uncensored (volume lane).",
+  }),
+  profile("bonsai-code-27b", "Bonsai Code 27B (gateway local)", "generic", "code-specialized", ["bonsai-code-27b", "tsdata-bonsai-code-27b"], {
+    roles: { planner: 2, builder: 4, critic: 2, scout: 3 },
+    notes: "P6.1 (2026-12-05): feverdream-served tsdata-bonsai-code-27b (director's local amdserver). No public ranking evidence on file — code-specialized defaults are INFERRED, generic leg is the control; slow/cold local pacing applies. Smoke-passed only — not tuned until live evals land.",
   }),
   profile("qwen3.6-27b", "Qwen3.6 27B (local)", "qwen", "local-large", ["qwen3.6:27b", "qwen3.6-27b"], {
     contextWindow: 256_000,

@@ -20,8 +20,11 @@ export type Lane = "leverage" | "volume" | "local";
 
 export const LANES: readonly Lane[] = ["leverage", "volume", "local"];
 
-/** Models pinned to the leverage lane by id pattern (Opus 5 family). */
-const LEVERAGE_PATTERN = /opus[-_. ]?5/i;
+/** Models pinned to the leverage lane by id pattern (Opus 5 family).
+ * P6.1: feverdream's codder-claude-* lane (gateway-claimed Claude
+ * Opus/Sonnet 5.5) is leverage too — scarce gateway capacity, never
+ * volume. Identity stays labelled suspected/assumed (provider-probe). */
+const LEVERAGE_PATTERN = /opus[-_. ]?5|codder-claude/i;
 
 /** Local-server model ids (own hardware). Ollama *Cloud* is a hosted
  *  subscription lane, not local — it stays volume. */

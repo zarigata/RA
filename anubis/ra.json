@@ -38,14 +38,74 @@
   "provider": {
     "feverdream": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "Feverdream gateway (leverage: Opus 5 \u00b7 volume: free models)",
+      "name": "Feverdream gateway (leverage: codder-claude Opus/Sonnet 5.5 \u00b7 volume: GLM/Qwen/Bonsai-Code)",
       "options": {
         "baseURL": "https://ia.feverdream.cloud/v1",
         "apiKey": "{env:FEVERDREAM_TOKEN}"
       },
       "models": {
-        "opus-5": {
-          "name": "Opus 5 (leverage lane)"
+        "glm-coding-plan-flash": {
+          "name": "GLM 5.3 Flash (volume, coder-first lead)"
+        },
+        "glm-coding-plan": {
+          "name": "GLM 5.3 (volume)"
+        },
+        "codder-claude-opus-5-5": {
+          "name": "Claude Opus 5.5 \u2014 gateway-claimed (leverage; identity suspected, assumed claude-opus-5.5)"
+        },
+        "codder-claude-sonnet-5-5": {
+          "name": "Claude Sonnet 5.5 \u2014 gateway-claimed (leverage; identity suspected, assumed claude-sonnet-5.5)"
+        },
+        "qwen4": {
+          "name": "Qwen4 (volume, inferred qwen4-35b-a3b)"
+        },
+        "tsdata-qwen4": {
+          "name": "Qwen4 tsdata (volume, inferred)"
+        },
+        "tsdata-qwen4-uncensored": {
+          "name": "Qwen4 uncensored (volume, inferred)"
+        },
+        "qwen38-super": {
+          "name": "Qwen3.8 super (volume, inferred qwen3.8-27b)"
+        },
+        "tsdata-qwen3.8-27b-uncensored": {
+          "name": "Qwen3.8 27B uncensored (volume, inferred)"
+        },
+        "tsdata-bonsai-code-27b": {
+          "name": "Bonsai Code 27B (volume, inferred profile; slow/cold local)"
+        },
+        "bonsai": {
+          "name": "Bonsai (volume, generic profile)"
+        },
+        "inkling": {
+          "name": "Inkling (volume, generic profile)"
+        },
+        "tsdata-inkling-2-mini": {
+          "name": "Inkling 2 Mini (volume)"
+        },
+        "nemotron-bolt": {
+          "name": "Nemotron Bolt (volume, inferred nemotron family)"
+        },
+        "loop9b": {
+          "name": "Loop 9B (volume, generic profile)"
+        },
+        "qwen-local": {
+          "name": "Qwen local (volume, inferred qwen family)"
+        },
+        "qwen-agent": {
+          "name": "Qwen agent (volume, inferred qwen family)"
+        },
+        "qwen-fast": {
+          "name": "Qwen fast (volume, inferred qwen family)"
+        },
+        "qwen-deep": {
+          "name": "Qwen deep (volume, inferred qwen family)"
+        }
+      },
+      "identity": {
+        "assume": {
+          "codder-claude-opus-5-5": "claude-opus-5.5",
+          "codder-claude-sonnet-5-5": "claude-sonnet-5.5"
         }
       }
     },

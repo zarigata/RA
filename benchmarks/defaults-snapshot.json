@@ -1,6 +1,6 @@
 {
-  "takenAt": "2026-12-05T15:34:26.914Z",
-  "rationale": "P6.4 coverage fill: 8 profiles added (108 total)",
+  "takenAt": "2026-12-05T19:41:46.781Z",
+  "rationale": "P6.1 live-fire: bonsai-code-27b profile + feverdream served-id aliases",
   "profiles": {
     "claude-opus-5.5": {
       "temperature": 0.2,
@@ -2426,6 +2426,31 @@
         "maxRepairAttempts": 3
       },
       "editFormat": "search-replace"
+    },
+    "bonsai-code-27b": {
+      "temperature": 0.1,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.7,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 160000,
+      "retry": {},
+      "toolCall": {
+        "format": "native",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "diff"
     },
     "qwen3.6-27b": {
       "temperature": 0.15,

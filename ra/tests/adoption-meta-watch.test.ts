@@ -167,7 +167,9 @@ describe("meta-watch workflow", () => {
       const readSources = record.steps.find((s) => s.stepId === "read-sources")!;
       expect(readSources.status).toBe("done");
       expect(readSources.tokensIn + readSources.tokensOut).toBe(0); // zero-token tool step
-      expect(readSources.summary).toContain("Claude Opus 4.5");
+      // Rows travel by snapshot file (summaries compress to ~1200
+      // chars); the summary carries the bounded ok line.
+      expect(readSources.summary).toContain("snapshot-normalize-ok rows=3");
 
       const scout = record.steps.find((s) => s.stepId === "scout")!;
       expect(scout.status).toBe("done");

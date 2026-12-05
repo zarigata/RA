@@ -7,7 +7,7 @@
 // sources (OpenRouter/BenchLeader/Ollama) differ only by URL config.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listWorkflowRuns, resolveInputs, runWorkflow, validateWorkflow } from "../src/workflows/index.ts";
@@ -97,13 +97,17 @@ describe("meta-watch live seam (fixture server)", () => {
       const fetchStep = record.steps.find((s) => s.stepId === "fetch-sources")!;
       expect(fetchStep.status).toBe("done");
       expect(fetchStep.tokensIn + fetchStep.tokensOut).toBe(0); // zero-token tool worker
-      expect(fetchStep.summary).toContain("Claude Opus 4.5");
+      // Rows travel by snapshot file (summaries compress to ~1200
+      // chars); the summary carries the bounded ok line only.
+      expect(fetchStep.summary).toContain("snapshot-fetch-ok rows=3");
       // Browser-like UA on the wire (Cloudflare-shaped sources).
       expect(fx.seenUAs.some((ua) => ua.includes("Mozilla/5.0"))).toBe(true);
 
       const readSources = record.steps.find((s) => s.stepId === "read-sources")!;
       expect(readSources.status).toBe("done");
-      expect(readSources.summary).toContain('"rank":3');
+      expect(readSources.summary).toContain("snapshot-normalize-ok rows=3");
+      const snapshotFile = JSON.parse(readFileSync(join(cwd, ".ra", "meta-watch", "snapshot.json"), "utf8")) as unknown[];
+      expect(snapshotFile).toContainEqual({ model: "Claude Opus 4.5", rank: 3, source: expect.stringContaining("127.0.0.1") });
 
       const scout = record.steps.find((s) => s.stepId === "scout")!;
       expect(scout.summary).toContain("delta=5");
@@ -133,8 +137,10 @@ describe("meta-watch live seam (fixture server)", () => {
       expect(record.status).toBe("completed");
       const fetchStep = record.steps.find((s) => s.stepId === "fetch-sources")!;
       expect(fetchStep.status).toBe("done");
-      expect(fetchStep.summary).toContain('"model":"Claude Opus 4.5","rank":3');
-      expect(fetchStep.summary).toContain('"model":"Gemini 3 Pro","rank":2');
+      expect(fetchStep.summary).toContain("snapshot-fetch-ok rows=3");
+      const snapshotFile = JSON.parse(readFileSync(join(cwd, ".ra", "meta-watch", "snapshot.json"), "utf8")) as unknown[];
+      expect(snapshotFile).toContainEqual({ model: "Claude Opus 4.5", rank: 3, source: expect.stringContaining("127.0.0.1") });
+      expect(snapshotFile).toContainEqual({ model: "Gemini 3 Pro", rank: 2, source: expect.stringContaining("127.0.0.1") });
       const scout = record.steps.find((s) => s.stepId === "scout")!;
       expect(scout.summary).toContain("delta=5");
       expect(scout.summary).toContain("verdict=above");

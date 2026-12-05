@@ -17,6 +17,13 @@ decides; the owning fleet crew lands under its own claim.
   (PROVISIONAL until P5.1 gateway caps land) — director
   confirmation still open.
 
+Board state at pilot-prep (live stores, 2026-12-04): 100
+profiles, smoke 2197/2197, Opus 5 profile ready for the
+leverage lane, no live runs yet — the pilot is what turns the
+trend brass.
+
+![Board at pilot-prep](../assets/ra-board-pilotprep-2026-12-04.png)
+
 ## Readiness ranking (recorded-lane pack proofs, 2026-12-04)
 
 Pack proofs ran a read-only test-suite inventory through Legion vs

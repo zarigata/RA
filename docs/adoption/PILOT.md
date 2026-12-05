@@ -1,9 +1,21 @@
 # Fleet pilot — design for the director's pick (P6.2)
 
-Status: **proposal only.** No fleet tree has been written to, and
-none will be until the director picks the project + task class and
-the P5.1 live numbers exist. RA proposes; the director decides;
-the owning fleet crew lands under its own claim.
+Status: **project decided; task + ceiling proposed below.** No
+fleet tree has been written to. RA proposes; the director
+decides; the owning fleet crew lands under its own claim.
+
+## Director decision (recorded 2026-12-04)
+
+- **2026-12-04 22:38 -03 — "Pilot MMORPG first (recommended)"**
+  (director tap on the pilot-pick options). Pilot project =
+  **mmorpg**. Rollout order after a green pilot stays
+  zaryville → fuse-racers → erathia (boundary-gated).
+- Task class: the recommendation below (scoped bug-fix with test
+  pin, candidate 1) is the proposed pick — director confirmation
+  still open.
+- Spend ceiling: proposed below in lane-window terms
+  (PROVISIONAL until P5.1 gateway caps land) — director
+  confirmation still open.
 
 ## Readiness ranking (recorded-lane pack proofs, 2026-12-04)
 
@@ -28,18 +40,114 @@ full battery before close-out, quiet-box rules) is already encoded
 in the pack. If Legion cannot win live on mmorpg, it will not win
 anywhere yet — that makes it the sharpest test.
 
-## Task class shortlist (director picks one)
+## Task class (proposed: scoped bug-fix with test pin)
 
-1. **Scoped bug-fix with test pin** — a real open defect in one
-   subsystem; Legion lead decomposes (scout locates, builder fixes,
-   critic reviews), scoped suite green, full battery before
-   close-out. Closest to everyday crew work.
-2. **Test-suite inventory + drift audit** — the proven pack task,
-   live: inventory counts vs the recorded proof, drift named.
-   Lowest risk, measures live-vs-recorded honesty directly.
-3. **Content/data addition** — e.g. a new quest/NPC data entry with
-   validation suites. Exercises write paths + worktree isolation
-   without touching engine code.
+A real open defect in one subsystem; Legion lead decomposes
+(scout locates, builder fixes, critic reviews), scoped suite
+green, full battery before close-out. Closest to everyday crew
+work, and the sharpest live test of the recorded −54% claim.
+(The two lower-risk classes from the design draft — live
+inventory/drift audit, content/data addition — remain available
+if the director prefers a gentler first run.)
+
+## Candidate tasks (verified read-only against the mmorpg tree, 2026-12-04)
+
+Scouted read-only (grep/read only; no test runs — MMORPG crew #85
+owns the P6 battery verdict under queue ticket 1). Every
+candidate avoids P6 vault-entrance close-out scope. Ranked:
+
+### 1. PRIMARY — NPC leash: dragged automaton camps the player spawn
+
+- **Defect (still real):** the NPC brain chases the nearest
+  living player within 12 m with **no leash** — a player can drag
+  a mob arbitrarily far from its spawn (including onto the player
+  spawn), where it then aggros fresh spawns; return home is only
+  via 1.0 m/s wander re-picks. Evidence: `server/main.go:206`
+  (`npcAggroRange = 12.0`), `server/main.go:3558` (`stepNPCs` —
+  target selection by distance only, no spawn-distance bound),
+  `server/main.go:210` (`npcChaseSpeed = 3.5`),
+  `server/main.go:211` (`npcWanderSpeed = 1.0`),
+  `server/main.go:212` (`npcWanderRadius = 5.0` — wander is
+  spawn-bound, chase is not). The spawn automaton sits ~20 m from
+  player spawn (`server/main.go:1976`), inside drag range.
+- **Scope fence:** `server/main.go` `stepNPCs` + the NPC
+  constants block (~lines 200–215) + one new test file. The task
+  statement names the defect + the bar (a dragged mob must not
+  camp/aggro at player spawn; normal chase/attack/respawn
+  behaviour unchanged), not the mechanism — both legs choose
+  their own fix (leash radius, spawn grace, or both).
+- **Test pin shape:** new Go unit test (`server/npc_leash_test.go`,
+  in-package like `server/island_test.go`): build a minimal world
+  (one zone, one NPC, players at spawn + dragged positions), step
+  the brain, assert no attack on a spawn-standing player after a
+  drag, and assert ordinary chase still engages in range. Parity:
+  `go test ./...` + scoped `server/test_chat_npc.py` + full
+  battery via queue ticket.
+- **Blast radius:** the brain is shared with dungeon NPCs
+  (`server/main.go:383`) — the fence must keep dungeon chases
+  intact (per-zone or radius-aware bound); the pin covers the
+  world-zone case and the battery covers the rest. Player-facing
+  defect, everyday crew shape, fast deterministic pin. **This is
+  the recommended pilot task.**
+
+### 2. FALLBACK — Oasis S4 leg flake hardening (test-only)
+
+- **Defect (still real):** `server/test_regions3.py` S4 Oasis leg
+  reads quest-talk/accept results after a fixed `time.sleep(0.3)`
+  + single drain (`server/test_regions3.py:441` region) — the
+  classic load-flake shape on this shared 1.5-CPU VM; the same
+  file already uses poll-until-condition loops elsewhere (husk
+  poll, 8 s deadline).
+- **Scope fence:** `server/test_regions3.py` only — convert the
+  fixed-sleep reads to deadline polls; no game code touched.
+- **Test pin shape:** the suite itself, run scoped repeatedly
+  under load; parity = same checks, same assertions, no retries
+  that mask real failures (poll reads state, never re-sends).
+- **Blast radius:** minimal. Ranked second because a test-only
+  change measures Legion's editing economy but not its
+  defect-fixing judgement.
+
+### 3. Chunk residency breaks the ≤25 law (defer until P6 verdict lands)
+
+- **Defect (still real):** `docs/ONE_ISLAND.md:213` law: ≤25
+  chunks resident. The builders load at 400 m and unload at
+  480 m on a 160 m grid (`godot/scripts/island_meadows.gd:29`
+  and five sibling builders) — geometry alone puts 29–32 chunk
+  centres inside 480 m, so the hysteresis band holds residency
+  above the law (matches the recorded 23–29 forest-pocket
+  residual).
+- **Scope fence:** the shared `LOAD_R`/`UNLOAD_R` constants in
+  six `godot/scripts/island_*.gd` builders (thornwild's 40 m
+  scatter cells are a separate system) + residency stats in
+  `godot/scripts/main.gd`.
+- **Test pin shape:** headless Godot route run asserting
+  `resident_chunks ≤ 25` across biome borders (IROUTE/CINDERSTAT
+  lines already print it) + capture proof that tighter unload
+  does not pop visibly.
+- **Blast radius:** visual (pop-in risk), proof is heavier, and
+  the fence touches `island_emberscar.gd` — P6's biome. Ranked
+  third; revisit after the P6 verdict.
+
+**Verified dead:** `test_content_pack7.py` missing from the
+battery runner — no longer true; it is listed at
+`server/run_battery.py:78`. Struck from the candidate list.
+
+## Proposed spend ceiling (PROVISIONAL until P5.1 caps land)
+
+In lane-window terms (provisional caps per `docs/PROVIDERS.md`:
+leverage 5h/2M tok/400 req, volume 1h/5M/2000):
+
+- **Legion leg total ≤ 25% of one leverage window (≤500k tok)
+  + ≤ 50% of one volume window (≤2.5M tok)**, leverage spent on
+  synthesis/critic-final only; scouts/builders on volume.
+- The router enforces before spawn (`paceWave` + spawn budgets):
+  a leg that would exceed the ceiling queues to reset or stops
+  with a named denial — a denial ends the leg and is published,
+  never retried around.
+- Baseline leg ceiling: none (fleet crew's normal spend is the
+  comparator), but its tokens are recorded the same way.
+- Re-cut from real gateway caps the moment P5.1 probe folds them
+  into the ledger (`capSource: gateway`).
 
 ## Measurement protocol
 
@@ -85,16 +193,20 @@ pack tool workers for inventories). Each rollout repeats the
 protocol at smaller scale (one task class, parity bar) — no
 project inherits mmorpg's verdict.
 
-## What the director is being asked to decide
+## Decisions: settled and open
 
-1. Project (recommended: mmorpg) and task class (1/2/3 above, or
-   a named real task).
-2. Lane-spend ceiling for the pilot (default: one volume window +
-   leverage for synthesis only, per `docs/PROVIDERS.md`).
-3. Whether the baseline run is a fresh crew run or the last
-   comparable crew task's recorded numbers.
+1. **Project: mmorpg** — decided 2026-12-04 (above).
+2. **Task: candidate 1 (NPC leash)** — proposed; director
+   confirmation open (fallback: candidate 2).
+3. **Ceiling: ≤25% leverage window + ≤50% volume window** —
+   proposed above; director confirmation open.
+4. **Baseline: fresh crew run** on the identical task text (the
+   runbook's default — recorded numbers from a different task
+   would not be a controlled comparator).
 
 Entry gates before anything runs: P5.1 live numbers landed
 (working feverdream token → probe → bench cells), mmorpg RA.md
-landed by the mmorpg crew (`docs/adoption/mmorpg/LANDING.md`),
-and this pick recorded in ROADMAP P6.2.
+landed by the mmorpg crew (`docs/adoption/mmorpg/LANDING.md` +
+`LANDING_HANDOFF.md`), task + ceiling confirmed, and the P6
+battery verdict landed (the pilot never jumps the battery
+queue). Execution sequence: `docs/adoption/PILOT_RUNBOOK.md`.

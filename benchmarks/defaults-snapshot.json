@@ -1,6 +1,6 @@
 {
-  "takenAt": "2026-12-05T19:41:46.781Z",
-  "rationale": "P6.1 live-fire: bonsai-code-27b profile + feverdream served-id aliases",
+  "takenAt": "2026-12-05T19:50:25.561Z",
+  "rationale": "bench bench-2026-12-05T19-50-21",
   "profiles": {
     "claude-opus-5.5": {
       "temperature": 0.2,

@@ -1331,6 +1331,8 @@ ul.tree>li{margin:.25rem 0;font-size:.85rem}
 .node-btn:hover .task{color:var(--brass2)}
 li.node-hook{border-left:2px solid var(--brass);padding-left:.45rem;margin-left:-.45rem}
 li.node-hook .role{color:var(--brass)}
+li.node-compaction{border-left:2px solid var(--saved);padding-left:.45rem;margin-left:-.45rem}
+li.node-compaction .role{color:var(--saved)}
 .hook-decision{font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.02rem .35rem;border-radius:2px;color:var(--dim)}
 .hook-decision-block,.hook-decision-failed-closed{color:var(--err);border-color:var(--err)}
 .hook-decision-allow,.hook-decision-annotate,.hook-decision-modify{color:var(--ok);border-color:var(--ok)}
@@ -1426,6 +1428,7 @@ function renderTreeInto(container, nodes) {
         const decision = (n.result || '').split(/[:\s]/)[0] || '';
         if (decision) li.appendChild(el('span', 'hook-decision hook-decision-' + decision, decision));
       }
+      if (n.kind === 'compaction') li.className = 'node-compaction';
       if (n.children && n.children.length) {
         const det = el('details', 'branch');
         const running = JSON.stringify(n).includes('"status":"running"');
@@ -1448,7 +1451,7 @@ function showNode(id) {
   if (!n) { panel.appendChild(el('p', 'empty', 'Node not found.')); return; }
   panel.appendChild(el('h3', null, n.role + ' — ' + n.task));
   const dl = el('dl', 'detail');
-  const rows = [['kind', n.kind], ['status', n.status], ['model', n.model || '—'], ['harness', n.harness ? n.harness.profileId + ' (' + n.harness.tier + ', ' + n.harness.source + ' match · edits ' + n.harness.editFormat + ' · repair ' + n.harness.repair + ')' : '—'], ['tokens', fmtTokens(n.tokensIn) + ' in · ' + fmtTokens(n.tokensOut) + ' out'], ['budget', n.budgetTokens ? fmtTokens(n.tokensIn + n.tokensOut) + ' / ' + fmtTokens(n.budgetTokens) : '—'], ['cost', fmtUsd(n.costUsd)], ['tests', n.testStatus || '—'], ['result', n.result || '—']];
+  const rows = [['kind', n.kind === 'compaction' ? 'compaction (survival contract)' : n.kind], ['status', n.status], ['model', n.model || '—'], ['harness', n.harness ? n.harness.profileId + ' (' + n.harness.tier + ', ' + n.harness.source + ' match · edits ' + n.harness.editFormat + ' · repair ' + n.harness.repair + ')' : '—'], ['tokens', fmtTokens(n.tokensIn) + ' in · ' + fmtTokens(n.tokensOut) + ' out'], ['budget', n.budgetTokens ? fmtTokens(n.tokensIn + n.tokensOut) + ' / ' + fmtTokens(n.budgetTokens) : '—'], ['cost', fmtUsd(n.costUsd)], ['tests', n.testStatus || '—'], ['result', n.result || '—']];
   for (const [k, v] of rows) { const d = el('div'); d.appendChild(el('dt', null, k)); d.appendChild(el('dd', null, String(v))); dl.appendChild(d); }
   panel.appendChild(dl);
 }

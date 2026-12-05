@@ -1004,8 +1004,8 @@ async function compactConversation(plan: CompactionPlan, config: RaConfig): Prom
     { role: "system", content: loadAgentPrompt("compaction") },
     { role: "user", content: `Summarize this agent conversation so work can continue with full fidelity:\n\n${transcript}` },
   ], { signal: reserveCall(), contextTokens: smallUsable }));
-  recordChatUsage(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
-  recordLaneFromChat(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
   return res.content;
 }
 
@@ -1030,8 +1030,8 @@ async function compactConversationV2(
     { role: "system", content: COMPACTION_NARRATIVE_PROMPT },
     { role: "user", content: `Conversation span to summarize:\n\n${transcript}` },
   ], { signal: reserveCall(), contextTokens: smallUsable }));
-  recordChatUsage(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
-  recordLaneFromChat(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
   const assembled = assembleStructuredSummary(plan, res.content, filesWritten);
   return { text: assembled.text, schemaOk: assembled.schemaOk, verbatimRules: assembled.summary.verbatimRules.length };
 }
@@ -1065,6 +1065,14 @@ export interface RunTaskAgentOptions {
    * vary ONLY the profile, so a fallback must not silently swap harnesses.
    */
   harnessProfileId?: string;
+  /**
+   * P6.1 bench: pin the wire model for the whole run — no fallback
+   * chain, no context-escalation model swap, no budget downshift.
+   * A bench cell measures ONE model under one profile; a mid-cell
+   * model swap would confound the cell, so provider failures fail
+   * the cell honestly instead.
+   */
+  pinModel?: boolean;
   /** P6.4: task-fit subset role (Legion subagent role); defaults to the agent role mapping. */
   toolRole?: string;
   /**
@@ -1122,9 +1130,9 @@ async function runAdaptive(
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals });
   }
-  if (result.status === "resumable") {
+  if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
     // with a larger usable window (reason recorded — the design pack's
     // "required context exceeds the practical local-server budget" trigger),
@@ -1146,13 +1154,21 @@ async function runAdaptive(
       output: `${result.output}\n\n[RA: context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"} — partial result. Handoff saved: ${result.handoffPath ?? "not saved"}]`,
     });
   }
+  if (result.status === "resumable" && runOpts.pinModel) {
+    // Pinned bench run: no escalation swap — partial, honestly.
+    return attachStats({
+      ...result,
+      status: "partial",
+      output: `${result.output}\n\n[RA: context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"} — partial result (model pinned, no escalation). Handoff saved: ${result.handoffPath ?? "not saved"}]`,
+    });
+  }
   return attachStats(result);
 }
 
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean } } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean } } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1199,7 +1215,7 @@ async function executeTaskAgent(
     }
   }
   // Budget guard: past budget.session_usd, cloud work downshifts to the local lane.
-  const budgetDownshift = downshiftForBudget(configured, config, undefined, config.provider as Record<string, { options?: { baseURL?: string } }> | undefined);
+  const budgetDownshift = opts.pinModel ? null : downshiftForBudget(configured, config, undefined, config.provider as Record<string, { options?: { baseURL?: string } }> | undefined);
   if (budgetDownshift) {
     configured = budgetDownshift;
     emitGlobalHook("model.fallback", { from: meta.model ?? "tier", to: budgetDownshift, reason: "session budget breached" });
@@ -1398,11 +1414,13 @@ async function executeTaskAgent(
   // capability chain (next-best models for this job, any provider).
   // fallbackChain itself stays same-kind by contract — escalation and
   // capability candidates are appended here, at the agent layer.
-  const fallbackModels = [...new Set([
-    ...resolveModelFallbacks(configured, config.fallbacks),
-    ...escalationChain(configured, config),
-    ...capabilityChain,
-  ])];
+  const fallbackModels = opts.pinModel
+    ? []
+    : [...new Set([
+        ...resolveModelFallbacks(configured, config.fallbacks, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined),
+        ...escalationChain(configured, config),
+        ...capabilityChain,
+      ])];
   const fallbackEvents: FallbackEvent[] = [];
   const withFallbacks = (r: TaskResult): TaskResult => {
     const eff = effortFor(harness.profile, role === "thoth" ? "planner" : role);
@@ -1542,6 +1560,9 @@ async function executeTaskAgent(
         temperature,
         keepAlive,
         signal,
+        // P6.1: slow/cold gateway-local models need a longer leash
+        // than the 180s client default; bench live sets this.
+        ...(Number(env.RA_CHAT_TIMEOUT_MS) > 0 ? { timeoutMs: Number(env.RA_CHAT_TIMEOUT_MS) } : {}),
         onToken: renderer,
         // Anthropic requires budget_tokens < max_tokens: raise the
         // output cap with the budget or high effort crashes the call.
@@ -1638,7 +1659,11 @@ async function executeTaskAgent(
       const approx = Math.ceil(res.thinking.length / 4);
       renderer?.(`\x1b[2m· thinking (${approx} tokens)\x1b[0m\n`);
     }
-    usedModel = res.model;
+    // P6.1 wire-model pinning: usedModel is the id RA sends and only
+    // ever changes on an explicit fallback pick. The provider-echoed
+    // res.reportedModel (canonical upstream name for an alias request)
+    // is accounting/display only — feeding it back as the next
+    // request's model 400s on alias gateways ("Unknown model").
     last = res.content;
     if (!last.trim()) throw new Error(`Model ${usedModel} returned an empty response`);
     if (adaptive && ledger) {
@@ -1650,8 +1675,9 @@ async function executeTaskAgent(
       if (opts.stats) opts.stats.usedTokens = ledger.usedTokens([...messages, { role: "assistant", content: last }]);
     }
     const inChars = messages.reduce((n, m) => n + m.content.length, 0);
-    recordChatUsage(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd, harness.profile.id);
-    recordLaneFromChat(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length });
+    const accountedModel = res.reportedModel ?? res.model;
+    recordChatUsage(accountedModel, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd, harness.profile.id);
+    recordLaneFromChat(accountedModel, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length });
     // P5.4: accumulate the same accounting recordChatUsage persists, so
     // NDJSON step.done reports this stage's real spend.
     if (opts.usageTotals) {
@@ -1878,11 +1904,11 @@ async function runAssistantTurn(
         // Extended-thinking channel (Anthropic parity): same one-line marker
         // as the coding loop; thinking stays out of the visible answer.
         if (res.thinking) scopedRenderer()?.(`\x1b[2m· thinking (${Math.ceil(res.thinking.length / 4)} tokens)\x1b[0m\n`);
-        recordChatUsage(res.model, client.kind === "cloud", res.usage, {
+        recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, {
           in: messages.reduce((n, m) => n + m.content.length, 0),
           out: res.content.length,
         }, ctx.cwd, aHarness.profile.id);
-        recordLaneFromChat(res.model, client.kind === "cloud", res.usage, {
+        recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, {
           in: messages.reduce((n, m) => n + m.content.length, 0),
           out: res.content.length,
         });
@@ -1986,11 +2012,11 @@ export async function aggregateMoa(task: string, results: MoAResult[], config: R
     },
     { role: "user", content: prompt },
   ], { temperature: synthHarness.profile.temperature, signal: reserveCall() }), transientRetriesFor(synthHarness.profile));
-  recordChatUsage(res.model, client.kind === "cloud", res.usage, {
+  recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, {
     in: prompt.length,
     out: res.content.length,
   }, undefined, synthHarness.profile.id);
-  recordLaneFromChat(res.model, client.kind === "cloud", res.usage, {
+  recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, {
     in: prompt.length,
     out: res.content.length,
   });

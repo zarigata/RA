@@ -119,7 +119,10 @@ describe("pack-inventory recorded run (zaryville)", () => {
     expect(record.status).toBe("completed");
     const result = record.result ?? "";
     expect(result).toContain("46");
-    expect(result).toContain("1314");
+    // Live-tree count: floor, not exact — the mmorpg tree grows
+    // between RA runs (1314 at P4.9, 1327 by 2026-12-05).
+    const sites = Number(/(\d+) check\(\) call sites/.exec(result)?.[1] ?? 0);
+    expect(sites).toBeGreaterThanOrEqual(1314);
     rmSync(runs, { recursive: true, force: true });
   }, 120_000);
 });

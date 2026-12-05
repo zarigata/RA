@@ -167,6 +167,11 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
     const t0 = Date.now();
     const cfg: RaConfig = {
       ...config,
+      // P6.1: every model slot points at the cell's served id —
+      // small-model helpers (compaction summaries) must ride the
+      // same gateway model, never probe Ollama mid-cell.
+      model,
+      small_model: model,
       agent: { ...config.agent, ptah: { model } },
       capability_router: { ...config.capability_router, enabled: false },
     } as RaConfig;
@@ -180,8 +185,10 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
         cwd: worktree,
         capabilities: { tools: new Set(BENCH_TOOLS), readOnly: false, bashLayers: [{ rules: [], fallback: "allow" as const }] },
       } as Parameters<typeof runTaskAgent>[3],
-      env,
-      { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id },
+      // Slow/cold gateway-local models: 10-minute chat leash unless
+      // the captain set one. 429s retry via typed-error backoff.
+      { RA_CHAT_TIMEOUT_MS: "600000", ...env },
+      { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id, pinModel: true },
     );
     const after = loadUsage();
     let tokensIn = 0;

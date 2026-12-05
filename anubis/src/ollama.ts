@@ -36,7 +36,19 @@ export interface ChatUsage {
 
 export interface ChatResult {
   content: string;
+  /**
+   * The wire model id RA sent (the requested served id). This is the
+   * ONLY model value callers may feed back into a later request.
+   */
   model: string;
+  /**
+   * The provider-echoed model id from the response, when it differs
+   * (gateways often echo the canonical upstream name for an alias
+   * request). Display/accounting only — NEVER use it as a request
+   * model: alias gateways reject their own canonical echo with
+   * 400 "Unknown model" (P6.1 live-fire, captain-reproduced).
+   */
+  reportedModel?: string;
   usage: ChatUsage | null;
   /**
    * Interleaved-thinking channel (Anthropic extended thinking): the model's
@@ -327,7 +339,8 @@ export class OllamaClient {
       collectToolCalls(calls, data.choices[0]?.message?.tool_calls ?? []);
       return {
         content: collectedToolText(calls) || data.choices[0]?.message?.content || "",
-        model: data.model,
+        model,
+        ...(data.model && data.model !== model ? { reportedModel: data.model } : {}),
         usage: data.usage ?? null,
       };
     } catch (e) {
@@ -374,7 +387,8 @@ export class OllamaClient {
       };
       return {
         content: data.message?.content ?? "",
-        model: data.model,
+        model,
+        ...(data.model && data.model !== model ? { reportedModel: data.model } : {}),
         usage: {
           prompt_tokens: data.prompt_eval_count ?? 0,
           completion_tokens: data.eval_count ?? 0,
@@ -410,7 +424,9 @@ export class OllamaClient {
     let content = "";
     const calls = new Map<number, { name: string; args: string }>();
     let usage: ChatUsage | null = null;
-    let usedModel = model;
+    // P6.1: the stream's echoed model id is reported-only; the wire
+    // model stays the requested id (alias gateways 400 their own echo).
+    let reportedModel: string | undefined;
     try {
       const res = await fetch(`${base}/api/chat`, {
         method: "POST",
@@ -439,7 +455,7 @@ export class OllamaClient {
           const part = parseOllamaStreamLine(line);
           if (!part) continue;
           if (part.toolCalls) collectToolCalls(calls, part.toolCalls);
-          if (part.model) usedModel = part.model;
+          if (part.model && part.model !== model) reportedModel = part.model;
           if (part.usage) usage = part.usage;
           if (part.token) {
             content += part.token;
@@ -456,7 +472,7 @@ export class OllamaClient {
         if (part?.usage) usage = part.usage;
         if (part?.toolCalls) collectToolCalls(calls, part.toolCalls);
       }
-      return { content: collectedToolText(calls) || content, model: usedModel, usage };
+      return { content: collectedToolText(calls) || content, model, ...(reportedModel ? { reportedModel } : {}), usage };
     } catch (e) {
       // A bare local-timeout abort carries no reason; user/run cancellations carry one.
       if (opts.signal?.aborted) throw new Error(opts.signal.reason ? String(opts.signal.reason) : `model call aborted after ${timeoutMs}ms timeout (model=${model})`);
@@ -481,7 +497,9 @@ export class OllamaClient {
     let content = "";
     const calls = new Map<number, { name: string; args: string }>();
     let usage: ChatUsage | null = null;
-    let usedModel = model;
+    // P6.1: SSE frames echo the provider's canonical model name; keep
+    // it reported-only so the next request still sends the served id.
+    let reportedModel: string | undefined;
     try {
       const res = await fetch(`${this.cfg.baseURL}/chat/completions`, {
         method: "POST",
@@ -520,7 +538,7 @@ export class OllamaClient {
             const part = parseSSEFrame(line.slice(5));
             if (!part) continue;
           if (part.toolCalls) collectToolCalls(calls, part.toolCalls);
-            if (part.model) usedModel = part.model;
+            if (part.model && part.model !== model) reportedModel = part.model;
             if (part.usage) usage = part.usage;
             if (part.token) {
               content += part.token;
@@ -538,7 +556,7 @@ export class OllamaClient {
       }
       const output = collectedToolText(calls) || content;
       if (!output.trim()) throw providerEmptyError(`Empty response from ${model}; type=${res.headers.get("content-type")}; pending=${buf.length}; frames=${[...frameShapes].join(";")}`);
-      return { content: output, model: usedModel, usage };
+      return { content: output, model, ...(reportedModel ? { reportedModel } : {}), usage };
     } catch (e) {
       // A bare local-timeout abort carries no reason; user/run cancellations carry one.
       if (opts.signal?.aborted) throw new Error(opts.signal.reason ? String(opts.signal.reason) : `model call aborted after ${timeoutMs}ms timeout (model=${model})`);
@@ -691,11 +709,12 @@ export async function pickClientForModel(
     } catch {
       /* key may still chat */
     }
-    const model =
-      custom.availableModels.length > 0
-        ? pickModel(bare, custom.availableModels, CLOUD_FALLBACKS)
-        : bare;
-    return { client: custom, model };
+    // P6.1: an explicit provider/model selection is a contract — the
+    // served id goes on the wire verbatim. Probe results are health
+    // only; substituting a "close" served id (pickModel fallbacks)
+    // silently changes the model under test and 400s on alias
+    // gateways whose /models list canonical names.
+    return { client: custom, model: bare };
   }
 
   if (isCloudModel(configured)) {
@@ -750,9 +769,33 @@ export function pickModel(
  * - cloud → other cloud models
  * - small/local → other local models
  */
-export function fallbackChain(configured: string): string[] {
+/**
+ * The custom provider name for a `provider/model` id backed by a
+ * provider block (e.g. feverdream/*), or null for built-in lanes.
+ * P6.1: gateway models are their own kind — they fall back only
+ * within the same provider, never to the Ollama small path (the
+ * captain's "No reachable small Ollama" bench failure).
+ */
+export function customProviderOf(
+  configured: string,
+  providers?: Record<string, ProviderDef>,
+): string | null {
+  const slash = configured.indexOf("/");
+  if (slash <= 0) return null;
+  const provider = configured.slice(0, slash);
+  if (/^ollama/i.test(provider) || provider === "cloud" || isClaudeModel(configured)) return null;
+  return providers?.[provider]?.options?.baseURL ? provider : null;
+}
+
+export function fallbackChain(configured: string, providers?: Record<string, ProviderDef>): string[] {
   const chain = [configured];
-  if (isCloudModel(configured)) {
+  const custom = customProviderOf(configured, providers);
+  if (custom) {
+    // Same-provider candidates from the provider's declared models
+    // block; with none declared the chain is just the primary —
+    // an honest failure beats a silent lane change.
+    for (const id of Object.keys(providers?.[custom]?.models ?? {})) chain.push(`${custom}/${id}`);
+  } else if (isCloudModel(configured)) {
     chain.push(...CLOUD_FALLBACKS.map((m) => `ollama-cloud/${m}`));
   } else {
     chain.push("ollama-lan/qwen3.8:latest", "ollama/gemma:latest");
@@ -773,19 +816,31 @@ export interface ModelFallbacks {
  * same-kind chain applies. Candidates are bare model names, deduplicated,
  * with the primary removed and cross-host-kind entries skipped.
  */
-export function resolveModelFallbacks(configured: string, fallbacks?: ModelFallbacks): string[] {
+export function resolveModelFallbacks(
+  configured: string,
+  fallbacks?: ModelFallbacks,
+  providers?: Record<string, ProviderDef>,
+): string[] {
   const primary = bareModel(configured);
+  const custom = customProviderOf(configured, providers);
   const cloud = isCloudModel(configured);
   const explicit =
     fallbacks?.models?.[configured] ??
     fallbacks?.models?.[primary] ??
     fallbacks?.default ??
-    (cloud ? CLOUD_FALLBACKS.map((m) => `ollama-cloud/${m}`) : ["ollama-lan/qwen3.8:latest", "ollama/gemma:latest"]);
+    (custom
+      ? Object.keys(providers?.[custom]?.models ?? {}).map((id) => `${custom}/${id}`)
+      : cloud
+        ? CLOUD_FALLBACKS.map((m) => `ollama-cloud/${m}`)
+        : ["ollama-lan/qwen3.8:latest", "ollama/gemma:latest"]);
   const out: string[] = [];
   for (const entry of explicit) {
     const bare = bareModel(entry);
     if (bare === primary) continue;
-    if (isCloudModel(entry) !== cloud) continue;
+    if (custom) {
+      // Gateway primaries fall back only within the same provider.
+      if (customProviderOf(entry, providers) !== custom) continue;
+    } else if (isCloudModel(entry) !== cloud) continue;
     // Keep the provider prefix: a bare "deepseek-v4-flash" downstream is
     // misclassified as a small model and lands on localhost gemma.
     if (!out.includes(entry)) out.push(entry);

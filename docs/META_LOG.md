@@ -6,6 +6,107 @@
 
 ---
 
+## 2026-12-05 — Video study: "Warp Beat Claude Code by 6 Points on Claude's Own Model"
+
+Director-ordered study of [The Hype Kevin's video](https://www.youtube.com/watch?v=LknSK2tOdws)
+(3 Dec 2026; full transcript captured read-only, claims cross-checked
+against primary sources below). Verdict up front: **RA's founding
+thesis CONFIRMED with receipts** — benchmarks score harness+model
+pairs, and the harness moves both score and cost. Every actionable
+lesson became a ROADMAP P6.4 item the same day; the lesson → RA
+mechanism map lives in [HARNESS_LESSONS.md](HARNESS_LESSONS.md).
+
+### 1. Same model, three harnesses — CONFIRMED, EXTENDED
+
+- One Opus 5.5, 20 tasks: **Warp 81% ($5.50/task), pi 76%
+  ($4.30), Claude Code 75% ($4.70)**. The harness decides the
+  score *and* the bill; the cheapest harness was not the worst.
+- EXTENDED (Artificial Analysis harness comparisons): the best
+  harness is **model-conditional** — Codex is best for GPT-6 Luna
+  and worst for GLM 5.3 Flash. A single "best harness" ranking is
+  a category error; per-model profiles (RA's matrix) are the
+  correct unit.
+- RA thesis CONFIRMED: the 2026-12-04 entry's "same model ±10 pts
+  by loop" now has a same-model, same-tasks, three-harness receipt
+  with cost attached.
+
+### 2. Compaction is where rules die — EXTENDED
+
+- Claude Code compaction swaps the conversation for a summary,
+  then re-reads CLAUDE.md + the plan + ≤5 recently edited files.
+  Rules that lived only in conversation (the video's pnpm-vs-npm
+  example) can silently drop.
+- pi's variant: newest messages stay verbatim, the rest is
+  summarized — the freshest context is never paraphrased.
+- Claude Code compacts at ~400k on 1M windows (Dec 1): the
+  threshold is a cost/quality tradeoff picked per model, not a
+  constant. Bigger window ≠ fill it.
+- → RA: compaction survival contract (structured summary +
+  re-injection set + verbatim rules block + per-profile
+  threshold), P6.4.
+
+### 3. Context rot — CONFIRMED
+
+- [NoLiMa (arXiv:2502.05167)](https://arxiv.org/abs/2502.05167):
+  GPT-4o retrieval falls from 99/100 at short context to ~70 at
+  32k tokens. Long context degrades retrieval long before the
+  window fills — another reason thresholds sit well under the
+  nominal window, and why subagent compression (40k read → ~200
+  back) is a feature, not a loss.
+
+### 4. Error visibility — EXTENDED
+
+- Claude Code returns ~10k chars head+tail of tool output; the
+  middle is cut and **unrecoverable** — a build error printed in
+  the middle is simply gone. pi keeps the last 2,000 lines.
+- → RA: error-line extraction + labelled truncation + retrievable
+  full output, P6.4. A cut the model cannot see or undo is a
+  harness bug, not a budget.
+
+### 5. April regression — defaults are load-bearing — CONFIRMED
+
+- [Anthropic's April 23 postmortem](https://www.anthropic.com/engineering/april-23-postmortem):
+  the model never changed. Three harness changes did the damage:
+  effort default high→medium; a session-cleanup bug deleting
+  earlier thinking every turn; a verbosity-cap prompt that hurt
+  coding. Silent default changes feel like model nerfs.
+- → RA: defaults discipline (explicit effort per profile+role,
+  defaults-diff gate, thinking-history invariant, prompt lint),
+  P6.4.
+
+### 6. Task-fit tool subsets — EXTENDED
+
+- IBM (VAKRA/CUGA): three harness settings — including handing
+  the model only task-fitting tools — took one open model from
+  28% → 53% on multi-step tasks. Tool surface is a harness dial,
+  not a constant.
+- → RA: per-role tool subsets in Legion + runner, P6.4.
+
+### 7. Own-work testing — EXTENDED
+
+- The video's method: revert a real commit, fresh copies, ×3
+  runs, judge + read the logs (which error lines did each harness
+  see? did rules survive compaction?), check cost. Synthetic
+  tasks alone miss the failure modes that matter.
+- → RA: own-work bench harvest from git history + Pareto
+  (correctness-vs-cost) reporting, P6.4.
+
+### 8. Actions taken today
+
+- ROADMAP P6.4 gains the video-lessons wave (director call =
+  entry gate): compaction survival contract, error-visibility
+  fidelity, defaults discipline, task-fit tool subsetting,
+  Pareto bench reporting, own-work harvest — each with a proof
+  standard, built by the video-lessons crew the same day.
+- [HARNESS_LESSONS.md](HARNESS_LESSONS.md) maps every lesson to
+  its RA mechanism and status.
+- Director additions folded in: family-coverage audit + fill
+  (GLM/Kimi/MiniMax/DeepSeek/Qwen incl. cheap Qwen volume
+  variants) and fake-Claude identity resolution (user-flagged
+  assumed model + labelled suspicion heuristics).
+
+---
+
 ## 2026-12-05 — First live meta-watch fetch + Dec 2–4 harness moves
 
 Verified live against BenchLeader (data as of 5 Dec 2026), Kaggle's

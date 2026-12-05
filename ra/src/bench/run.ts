@@ -604,6 +604,7 @@ export interface LivePlan {
 /** Profiles in the feverdream live wave (RESULTS.md order: local, cheap, frontier). */
 export const LIVE_WAVE_PROFILES = [
   "qwen3-coder-30b", "qwen3.8-27b", "devstral-24b", "gpt-oss-20b", "qwen2.5-coder-7b",
+  "qwen2.5-coder-14b", "qwen3-coder-flash", "deepseek-coder-v2-16b",
   "llama3.1-8b", "deepseek-r1-14b", "gemma4-e4b", "qwen3-8b",
   "deepseek-v4.1-flash", "glm-5.3-flash", "minimax-m3.1-flash", "gpt-6-luna", "qwen3.8-flash",
   "claude-opus-5.5", "claude-fable-5.2", "gpt-6.2-astra", "gemini-4-carbon", "gemini-4-argon",

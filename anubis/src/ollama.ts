@@ -621,6 +621,8 @@ export interface ProviderDef {
   /** `thinking` (Anthropic only): true | number | {budget_tokens} — see anthropic.ts. */
   options?: { baseURL?: string; apiKey?: string; thinking?: unknown };
   models?: Record<string, unknown>;
+  /** P6.4 identity: declared served id → real model id (fake-Claude gateways). */
+  identity?: { assume?: Record<string, string> };
 }
 
 /**

@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { writeJsonAtomic } from "../../anubis/src/cost.ts";
 import { providerErrorFromStatus, RA_USER_AGENT, rateLimitHints, wrapTransportError } from "../../anubis/src/provider-error.ts";
 import { resolveRunHarness, type HarnessResolutionSource } from "./harness/wiring.ts";
+import { assumedModelFor, suspectIdentity, type IdentityConfig } from "./harness/identity.ts";
 import { laneForModel, LANES, type Lane } from "./lanes.ts";
 import { RA_ROOT } from "./paths.ts";
 import type { LaneLedger } from "./usage-lanes.ts";
@@ -37,6 +38,11 @@ export interface ProbeModel {
   source: HarnessResolutionSource;
   lane: Lane;
   tier: string;
+  /** P6.4 identity: user-declared assumption and/or labelled suspicion. */
+  identity?: {
+    assumed?: string;
+    suspected?: string;
+  };
 }
 
 export interface ProbeResult {
@@ -134,7 +140,7 @@ export async function probeProvider(
   } catch {
     throw new ProbeError(`provider '${name}' returned non-JSON from /models`, 4);
   }
-  const data = (payload as { data?: Array<{ id?: unknown }> })?.data;
+  const data = (payload as { data?: Array<{ id?: unknown; owned_by?: unknown; context_length?: unknown; context_window?: unknown; max_context_length?: unknown }> })?.data;
   if (!Array.isArray(data)) {
     throw new ProbeError(`provider '${name}' /models response has no data[] model list`, 4);
   }
@@ -149,12 +155,24 @@ export async function probeProvider(
   };
 
   const laneOrder: Record<Lane, number> = { leverage: 0, volume: 1, local: 2 };
+  const identityCfg = (def as { identity?: IdentityConfig }).identity;
   const models: ProbeModel[] = data
-    .map((m) => String(m?.id ?? ""))
-    .filter(Boolean)
-    .map((id) => {
-      const { profile, source } = resolveRunHarness(id);
-      return { id, profileId: profile.id, profileModel: profile.model, source, lane: laneForModel(id), tier: profile.tier };
+    .filter((m) => String(m?.id ?? ""))
+    .map((m) => {
+      const id = String(m.id);
+      const assumed = assumedModelFor(id, identityCfg);
+      const { profile, source } = resolveRunHarness(id, undefined, assumed ? { assumeModel: assumed } : undefined);
+      const ownedBy = typeof m.owned_by === "string" ? m.owned_by : undefined;
+      const ctxRaw = m.context_length ?? m.context_window ?? m.max_context_length;
+      const suspicion = suspectIdentity(id, {
+        ownedBy,
+        contextWindow: typeof ctxRaw === "number" ? ctxRaw : undefined,
+        providerName: name,
+      });
+      const identity = assumed || suspicion
+        ? { ...(assumed ? { assumed } : {}), ...(suspicion ? { suspected: suspicion.label } : {}) }
+        : undefined;
+      return { id, profileId: profile.id, profileModel: profile.model, source, lane: laneForModel(assumed ?? id), tier: profile.tier, ...(identity ? { identity } : {}) };
     })
     // Lane map order: leverage first (Opus 5 at the top), then volume, then local.
     .sort((a, b) => laneOrder[a.lane] - laneOrder[b.lane] || a.id.localeCompare(b.id));
@@ -201,7 +219,11 @@ export function formatProbeResult(r: ProbeResult): string {
     const inLane = r.models.filter((m) => m.lane === lane);
     if (!inLane.length) continue;
     lines.push(`  ${lane}:`);
-    for (const m of inLane) lines.push(`    ${m.id.padEnd(36)} → ${m.profileId} (${m.source}, ${m.tier})`);
+    for (const m of inLane) {
+      lines.push(`    ${m.id.padEnd(36)} → ${m.profileId} (${m.source}, ${m.tier})`);
+      if (m.identity?.assumed) lines.push(`      identity: declared "${m.id}" assumed to be "${m.identity.assumed}" (user-declared)`);
+      if (m.identity?.suspected) lines.push(`      identity warning: ${m.identity.suspected}`);
+    }
   }
   const rl = r.rateLimit;
   if (rl.tokenCap != null || rl.requestCap != null || rl.resetAt) {

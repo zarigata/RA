@@ -19,9 +19,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 (P4.3 slices 1–3): exactly 100 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(100);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(100);
+  test("top-100 + P6.4 coverage fill: exactly 108 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(108);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(108);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -168,9 +168,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 100 profiles pass the offline gate", () => {
+  test("all 108 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(100);
+    expect(report.totals.profiles).toBe(108);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -187,12 +187,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 100 profiles; --json is parseable", () => {
+  test("list prints 108 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("100 profiles");
+    expect(text.stdout).toContain("108 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(100);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(108);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

@@ -7,9 +7,36 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-05, P6.4 audit)
+
+108 profiles. Director-ordered family audit (GLM, Kimi, MiniMax,
+DeepSeek, Qwen incl. Qwen 4, Qwen 3.8, the Qwen Coder line, and
+cheap/small Qwen volume variants) against the 2026-12-05 usage
+snapshot (`benchmarks/meta-watch/usage/2026-12-05.json`, BenchLeader
+SWE-bench Verified Epoch, 26 rows) + META_LOG 2026-12-05:
+
+| Family | Profiles | Notes |
+| --- | --- | --- |
+| anthropic | 7 | Opus 4.7 #3 CONFIRMED |
+| openai | 16 | |
+| google | 12 | |
+| meta | 6 | |
+| deepseek | 12 | V4.1 Flash #1; +deepseek-coder-v2-16b (P6.4) |
+| zhipu-glm | 6 | GLM 5.3 Flash #4; +glm-4.7 (P6.4) |
+| moonshot-kimi | 5 | Kimi K3.1 Pro #8; +kimi-k2-thinking (P6.4) |
+| minimax | 3 | M3.1 Flash #7; M2.1 skipped — no ranking evidence on file |
+| qwen | 17 | Qwen 4 + 3.8 + Coder line + cheap volume (qwen3.5-9b TB-weak caveat pinned, qwen3-4b, qwen2.5-coder-14b, qwen3-coder-flash) |
+| typesafe | 1 | +jev-1.14 (BenchLeader #17/#18 gap closed) |
+| mistral / tencent / nvidia / xiaomi / xai / baidu / stepfun / ornith / poolside / generic | 5/2/2/2/2/1/1/1/1/6 | |
+
+Cheap/small Qwen variants route to the volume lane by default
+(`ra/src/lanes.ts`); the coder bench subset now covers 7 coder
+profiles (28 cells, est. 867,312 tokens). All 108 profiles are
+`smoke-passed` (27 checks each); "tuned" still requires live bench.
+
 ## Design
 
-**Tiers** (maintainability: 100 profiles stay manageable as tier defaults +
+**Tiers** (maintainability: 108 profiles stay manageable as tier defaults +
 family defaults + per-model overrides):
 
 | Tier | Who | Shape |

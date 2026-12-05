@@ -59,7 +59,20 @@ export interface ResolvedHarness {
 export function resolveRunHarness(
   modelId: string,
   profiles?: HarnessProfile[],
+  opts?: { assumeModel?: string },
 ): ResolvedHarness {
+  // P6.4 identity: a user-declared assumption resolves the real
+  // model's profile (labelled "assumed"); inference never does.
+  if (opts?.assumeModel) {
+    const assumed = resolveHarnessDetailed(opts.assumeModel, profiles);
+    const errors = validateProfile(assumed.profile);
+    if (errors.length) {
+      throw new HarnessWiringError(
+        `harness profile '${assumed.profile.id}' for assumed model '${opts.assumeModel}' is invalid: ${errors.join("; ")}`,
+      );
+    }
+    return { profile: assumed.profile, source: "assumed" };
+  }
   const { profile, source } = resolveHarnessDetailed(modelId, profiles);
   const errors = validateProfile(profile);
   if (errors.length) {

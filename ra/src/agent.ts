@@ -61,6 +61,7 @@ import {
 } from "./compaction.ts";
 import { shapeToolOutput, ToolOutputStore } from "./tool-output.ts";
 import { subsetAllows, subsetRefusal, toolSubsetForRole, type ToolSubset } from "./tool-subsets.ts";
+import { assumedModelFor, type IdentityConfig } from "./harness/identity.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
 import {
   buildHookRuntime,
@@ -1221,7 +1222,15 @@ async function executeTaskAgent(
     projectRoot: ctx.cwd,
     emitTree: daemonHookTreeEmitter(),
   });
-  const hookAgentBase = { role, model: configured, harnessProfile: resolveRunHarness(configured).profile.id };
+  // P6.4 identity: provider identity config (fake-Claude gateways)
+  // resolves the assumed real model's profile, labelled "assumed".
+  const harnessForModel = (m: string) => {
+    const providerName = m.includes("/") ? m.slice(0, m.indexOf("/")) : undefined;
+    const identity = providerName ? (config.provider?.[providerName] as { identity?: IdentityConfig } | undefined)?.identity : undefined;
+    const assumeModel = assumedModelFor(m, identity);
+    return resolveRunHarness(m, undefined, assumeModel ? { assumeModel } : undefined);
+  };
+  const hookAgentBase = { role, model: configured, harnessProfile: harnessForModel(configured).profile.id };
   if (hooks.hasHooks("SessionStart")) {
     const started = await hooks.fire("SessionStart", { agent: hookAgentBase, nodeId: currentScope()?.node?.id });
     if (started.blocked) {
@@ -1250,7 +1259,7 @@ async function executeTaskAgent(
   // per-model resolution and sticks across fallbacks below.
   let harness: ResolvedHarness = opts.harnessProfileId
     ? resolveForcedHarness(opts.harnessProfileId)
-    : resolveRunHarness(configured);
+    : harnessForModel(configured);
   const repairState: RepairRunState = newRepairRunState();
   // P6.4 task-fit subset: Legion passes its subagent role via
   // opts.toolRole; standalone runs map the agent role.
@@ -1584,7 +1593,7 @@ async function executeTaskAgent(
             // streak, and record the profile id on the fallback event.
             // P4.10 exception: a forced bench profile sticks (the profile is
             // the variable under test; swapping it would confound the cell).
-            if (!opts.harnessProfileId) harness = resolveRunHarness(candidate);
+            if (!opts.harnessProfileId) harness = harnessForModel(candidate);
             repairState.attempts = 0;
             temperature = meta.temperature ?? harness.profile.temperature;
             // P5.6: the system prompt went out with the primary profile's

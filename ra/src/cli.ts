@@ -871,14 +871,31 @@ if (args[0] === "harness") {
   }
   if (sub === "show" || sub === "resolve") {
     if (!target) {
-      console.error(`ra harness ${sub}: usage: ra harness ${sub} <model> [--json]`);
+      console.error(`ra harness ${sub}: usage: ra harness ${sub} <model> [--assume-model <real-id>] [--owned-by <x>] [--context-window N] [--json]`);
       process.exit(EXIT.USAGE);
     }
-    const { profile, source } = resolveHarnessDetailed(target);
+    // P6.4 identity: --assume-model resolves the real model's
+    // profile (labelled "assumed"); suspicion heuristics label only.
+    const assumeModel = arg("--assume-model");
+    const ownedBy = arg("--owned-by");
+    const ctxFlag = arg("--context-window");
+    if (ctxFlag != null && !/^\d+$/.test(ctxFlag)) { console.error("ra harness resolve: --context-window needs a token count"); process.exit(EXIT.USAGE); }
+    const { resolveRunHarness } = await import("./harness/wiring.ts");
+    const { suspectIdentity } = await import("./harness/identity.ts");
+    const { profile, source } = resolveRunHarness(target, undefined, assumeModel ? { assumeModel } : undefined);
+    const suspicion = suspectIdentity(target, {
+      ownedBy,
+      contextWindow: ctxFlag ? Number(ctxFlag) : undefined,
+      providerName: target.includes("/") ? target.slice(0, target.indexOf("/")) : undefined,
+    });
     if (asJson) {
-      console.log(JSON.stringify(sub === "resolve" ? { model: target, profile, source } : profile, null, 2));
+      console.log(JSON.stringify(sub === "resolve" ? { model: target, profile, source, ...(assumeModel ? { assumed: assumeModel } : {}), ...(suspicion ? { suspicion } : {}) } : profile, null, 2));
     } else {
-      if (sub === "resolve") console.log(`${target} → ${profile.id} (${profile.tier}, ${source} match)`);
+      if (sub === "resolve") {
+        console.log(`${target} → ${profile.id} (${profile.tier}, ${source} match)`);
+        if (assumeModel) console.log(`identity: declared "${target}" assumed to be "${assumeModel}" (user-declared)`);
+        if (suspicion) console.log(`identity warning: ${suspicion.label}`);
+      }
       console.log(formatProfile(profile));
     }
     process.exit(0);

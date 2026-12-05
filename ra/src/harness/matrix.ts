@@ -259,6 +259,10 @@ const FAMILY_DEFAULTS: Record<string, ProfilePatch> = {
     promptStyle: "compact",
     toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
   },
+  typesafe: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
   generic: {},
 };
 
@@ -418,7 +422,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     promptStyle: "compact",
     notes: "16GB-RAM local lane (MXFP4, 128K). Harmony-format quirks → aggressive repair.",
   }),
-  profile("qwen2.5-coder-7b", "Qwen2.5 Coder 7B (local small)", "qwen", "local-small", ["qwen2.5-coder:14b", "qwen2.5-coder", "qwen2.5"], {
+  profile("qwen2.5-coder-7b", "Qwen2.5 Coder 7B (local small)", "qwen", "local-small", ["qwen2.5-coder:7b", "qwen2.5-coder", "qwen2.5"], {
     notes: "Most-pulled coding family on Ollama (24.3M). Small-lane representative: whole-file edits, minimal prompts, verify everything.",
   }),
   // ---- P4.3 slice 1: profiles 26–50, ranked by real usage (HARNESS_MATRIX.md) ----
@@ -544,7 +548,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
     notes: "gemma4 family: 29.9M Ollama pulls; small-end leader with vision+audio. Scout lane with eyes; whole-file edits.",
   }),
-  profile("qwen3-8b", "Qwen3 8B (local)", "qwen", "local-small", ["qwen3:8b", "qwen3:4b", "qwen3:14b", "qwen3"], {
+  profile("qwen3-8b", "Qwen3 8B (local)", "qwen", "local-small", ["qwen3:8b", "qwen3:14b", "qwen3"], {
     contextWindow: 128_000,
     roles: { planner: 3, builder: 3, critic: 2, scout: 3 },
     notes: "qwen3 family: 44.9M Ollama pulls; qwen3:8b is the default free 8GB pick (tools + thinking). RA's qwen3:4b small-lane class lives here.",
@@ -568,7 +572,7 @@ profile("ernie-5.5-flash", "ERNIE 5.5 Flash", "baidu", "mid-cloud", ["ernie-5.5-
     roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
     notes: "P4.3 slice 2 (2026-12-04): OpenRouter #30, 0.47% (Thinking Machines); thin coding record — provisional. Smoke-passed only — not tuned until live evals land.",
   }),
-  profile("glm-4.7-flash", "GLM 4.7 Flash (local)", "zhipu-glm", "local-large", ["glm-4.7-flash", "glm-4.7"], {
+  profile("glm-4.7-flash", "GLM 4.7 Flash (local)", "zhipu-glm", "local-large", ["glm-4.7-flash"], {
     roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
     notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; local GLM lane below the 5.x cloud line. Smoke-passed only — not tuned until live evals land.",
   }),
@@ -786,6 +790,52 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
     notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 42.3; Mistral 128B mid lane above the profiled Small 24B. Smoke-passed only — not tuned until live evals land.",
   }),
+  // ---- P6.4 coverage fill (2026-12-05, director order): GLM/Kimi/
+  // MiniMax/DeepSeek/Qwen family audit + cheap-Qwen volume lane +
+  // BenchLeader top-20 gaps (usage snapshot 2026-12-05). MiniMax
+  // M2.1 skipped: no ranking evidence on file (m2.5/m3/m3.1-flash
+  // carry the family). Smoke-passed only — not tuned until live
+  // evals land.
+  profile("qwen3.5-9b", "Qwen3.5 9B (local)", "qwen", "local-small", ["qwen3.5:9b", "qwen3.5-9b"], {
+    contextWindow: 128_000,
+    roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
+    notes: "P6.4 coverage (2026-12-05): Qwen3.5 family in Ollama (META_LOG 2026-12-05); 89.4 tok/s on M4 Max but Epoch TB 9.2% — terminal-weak, volume/scout lane only, verify everything.",
+  }),
+  profile("qwen3-4b", "Qwen3 4B (local)", "qwen", "local-small", ["qwen3:4b", "qwen3-4b"], {
+    contextWindow: 128_000,
+    roles: { planner: 2, builder: 3, critic: 1, scout: 3 },
+    notes: "P6.4 coverage (2026-12-05): cheap/small Qwen volume lane (director-approved); RA's qwen3:4b-instruct small-lane class gets its own profile instead of riding qwen3-8b.",
+  }),
+  profile("qwen2.5-coder-14b", "Qwen2.5 Coder 14B (local)", "qwen", "local-large", ["qwen2.5-coder:14b", "qwen2.5-coder-14b"], {
+    editFormat: "search-replace",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "P6.4 coverage (2026-12-05): Qwen Coder line fill between the 7B small lane and Qwen3 Coder 30B; local-small seed list names qwen2.5-coder:14b (META_LOG 2026-12-05).",
+  }),
+  profile("qwen3-coder-flash", "Qwen3 Coder Flash", "qwen", "code-specialized", ["qwen3-coder-flash"], {
+    costTier: "low",
+    editFormat: "search-replace",
+    roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
+    notes: "P6.4 coverage (2026-12-05): hosted cheap coder lane of the Qwen Coder line — volume builder candidate for the coder-first live wave.",
+  }),
+  profile("glm-4.7", "GLM 4.7", "zhipu-glm", "mid-cloud", ["glm-4.7"], {
+    roles: { planner: 3, builder: 4, critic: 3, scout: 3 },
+    notes: "P6.4 coverage (2026-12-05): GLM 4.7 cloud lane under the 5.x line (GLM 5.3 Flash #4 on BenchLeader 2026-12-05); the local flash sibling keeps its own profile.",
+  }),
+  profile("kimi-k2-thinking", "Kimi K2 Thinking", "moonshot-kimi", "mid-cloud", ["kimi-k2-thinking"], {
+    reasoning: "high",
+    roles: { planner: 5, builder: 3, critic: 4, scout: 3 },
+    notes: "P6.4 coverage (2026-12-05): Kimi thinking variant (Kimi K3.1 Pro #8 on BenchLeader 2026-12-05) — planner/critic shape, high reasoning floor.",
+  }),
+  profile("deepseek-coder-v2-16b", "DeepSeek Coder V2 16B (local)", "deepseek", "local-large", ["deepseek-coder-v2:16b", "deepseek-coder-v2"], {
+    editFormat: "search-replace",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "P6.4 coverage (2026-12-05): DeepSeek coder line fill (DeepSeek V4.1 Flash #1 on BenchLeader 2026-12-05); 16B MoE local builder lane.",
+  }),
+  profile("jev-1.14", "Jev 1.14 (Typesafe)", "typesafe", "mid-cloud", ["jev-1.14", "jev-1.13", "jev"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 4 },
+    notes: "P6.4 coverage (2026-12-05): BenchLeader SWE-bench Verified (Epoch) #17/#18 on 2026-12-05 — top-20 gap closed; new Typesafe family, conservative defaults until live evals.",
+  }),
 ];
 
 /** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */
@@ -802,6 +852,7 @@ const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
   { family: "zhipu-glm", needles: ["glm"] },
   { family: "moonshot-kimi", needles: ["kimi"] },
   { family: "minimax", needles: ["minimax"] },
+  { family: "typesafe", needles: ["jev"] },
   { family: "qwen", needles: ["qwen"] },
   { family: "meta", needles: ["llama", "muse"] },
   { family: "mistral", needles: ["mistral", "devstral", "codestral"] },
@@ -825,7 +876,7 @@ function inferTier(bare: string): HarnessTier {
   return "mid-cloud";
 }
 
-export type HarnessResolutionSource = "exact" | "alias" | "inferred";
+export type HarnessResolutionSource = "exact" | "alias" | "inferred" | "assumed";
 
 export interface HarnessResolution {
   profile: HarnessProfile;
@@ -1068,7 +1119,7 @@ export function locateProfileCall(source: string, profileId: string): ProfileCal
 }
 
 export function formatProfileList(profiles: HarnessProfile[]): string {
-  const lines = [`RA harness matrix — ${profiles.length} profiles (P4.3 slices 1–2: top-75; expanding to 100)`];
+  const lines = [`RA harness matrix — ${profiles.length} profiles (P4.3 top-100 + P6.4 coverage fill)`];
   for (const p of profiles) {
     lines.push(
       `  ${p.id.padEnd(22)} ${p.tier.padEnd(17)} budget ${String(p.contextBudget).padStart(7)}  edits ${p.editFormat.padEnd(14)} repair ${p.toolCall.repair.padEnd(10)} eval ${p.evalStatus}`,

@@ -599,6 +599,154 @@ export const LIVE_WAVE_PROFILES = [
   "muse-spark-1.1", "grok-4.7", "copilot-fusion",
 ];
 
+// ------------------------------------------------------------ coder-first
+//
+// Director order 2026-12-05: test with coder models first. The coder
+// subset filters the live wave to coder-family profiles (derived
+// from the matrix — tier or id, never a hardcoded list) plus their
+// generic legs, TB suite first, cheapest cell first: the first cell
+// is the first live smoke, and the wave grows from proven-cheap to
+// full. `ra bench plan --coder` prints the subset; `ra bench run
+// --coder-first` executes it in fire order with pacing.
+
+/** Coder-family: code-specialized tier, or a coder-class id (matrix inference rule). */
+export function isCoderProfile(profile: HarnessProfile): boolean {
+  return profile.tier === "code-specialized" || /coder|code|devstral|codestral/.test(profile.id);
+}
+
+/** Coder-family profile ids from a candidate set (default: the live wave). */
+export function coderProfileIds(ids: string[] = LIVE_WAVE_PROFILES): string[] {
+  return ids.filter((id) => id !== "generic" && isCoderProfile(resolveForcedHarness(id).profile));
+}
+
+/** Fire order: TB suite first, then ascending estimated tokens (cheapest first; profile leg before its generic control on ties). */
+export function orderCellsCoderFirst(cells: PlanCell[]): PlanCell[] {
+  const suiteRank = (s: BenchSuite) => (s === "tb" ? 0 : 1);
+  const genericRank = (c: PlanCell) => (c.profileId === "generic" ? 1 : 0);
+  return [...cells].sort(
+    (a, b) => suiteRank(a.suite) - suiteRank(b.suite) || a.estTokens - b.estTokens || genericRank(a) - genericRank(b) || a.profileId.localeCompare(b.profileId),
+  );
+}
+
+export interface CoderPlan extends LivePlan {
+  coderProfileIds: string[];
+}
+
+/** The coder-first subset of the live plan, cells in fire order. */
+export function buildCoderPlan(opts: {
+  cwd?: string;
+  tasksRoot?: string;
+  runs?: number;
+  modelFor?: (profileId: string) => string;
+} = {}): CoderPlan {
+  const ids = coderProfileIds();
+  const plan = buildLivePlan({ cwd: opts.cwd, tasksRoot: opts.tasksRoot, runs: opts.runs, profileIds: ids, modelFor: opts.modelFor });
+  const cells = orderCellsCoderFirst(plan.cells);
+  return {
+    ...plan,
+    cells,
+    totalEstTokens: cells.reduce((s, c) => s + c.estTokens, 0),
+    coderProfileIds: ids,
+    instructions: [
+      `Coder-first subset (director order 2026-12-05): ${ids.length} coder-family profiles (${ids.join(", ")}) + generic legs, TB suite first, cheapest cell first.`,
+      "First cell = first live smoke: run it alone first (`ra bench run --coder-first --live` starts there); a green smoke proves token + provider + scaffold before the subset spends.",
+      ...plan.instructions,
+    ],
+  };
+}
+
+export interface CoderFirstRunOptions {
+  runs?: number;
+  live?: boolean;
+  budgetUsd?: number;
+  cwd?: string;
+  tasksRoot?: string;
+  pacing?: BenchRunOptions["pacing"];
+  emitTree?: TreeEmitter;
+  lane?: BenchLane;
+  writeArtifacts?: boolean;
+  statusPath?: string;
+  now?: () => Date;
+  onGroup?: (label: string) => void;
+}
+
+/**
+ * Execute the coder subset in fire order: cells grouped by
+ * (suite, model) — profile leg + generic leg together, as one
+ * runBench per group — groups ordered by their cheapest cell, TB
+ * groups before Pro. Pacing and budget carry across groups; a
+ * pacing refusal (LanePacingError, exit 5) or an exhausted budget
+ * stops the wave with completed summaries intact.
+ */
+export async function runCoderFirst(opts: CoderFirstRunOptions = {}): Promise<{
+  plan: CoderPlan;
+  summaries: BenchSummary[];
+  rows: BenchRow[];
+  budgetExceeded: boolean;
+  stoppedReason?: string;
+}> {
+  const plan = buildCoderPlan({ cwd: opts.cwd, tasksRoot: opts.tasksRoot, runs: opts.runs });
+  const groups: Array<{ suite: BenchSuite; model: string; profileIds: string[]; minEst: number }> = [];
+  for (const cell of plan.cells) {
+    let g = groups.find((x) => x.suite === cell.suite && x.model === cell.model);
+    if (!g) {
+      g = { suite: cell.suite, model: cell.model, profileIds: [], minEst: cell.estTokens };
+      groups.push(g);
+    }
+    if (!g.profileIds.includes(cell.profileId)) g.profileIds.push(cell.profileId);
+    g.minEst = Math.min(g.minEst, cell.estTokens);
+  }
+  const suiteRank = (s: BenchSuite) => (s === "tb" ? 0 : 1);
+  groups.sort((a, b) => suiteRank(a.suite) - suiteRank(b.suite) || a.minEst - b.minEst);
+
+  const summaries: BenchSummary[] = [];
+  const rows: BenchRow[] = [];
+  let spent = 0;
+  let budgetExceeded = false;
+  let stoppedReason: string | undefined;
+  for (const g of groups) {
+    if (opts.budgetUsd !== undefined && spent >= opts.budgetUsd) {
+      budgetExceeded = true;
+      stoppedReason = `budget $${opts.budgetUsd} reached after ${summaries.length} group(s)`;
+      break;
+    }
+    opts.onGroup?.(`${g.suite} · ${g.model} · ${g.profileIds.join(" vs ")}`);
+    try {
+      const { summary, rows: groupRows } = await runBench({
+        suite: g.suite,
+        model: g.model,
+        profileIds: g.profileIds,
+        runs: opts.runs,
+        live: opts.live,
+        budgetUsd: opts.budgetUsd !== undefined ? opts.budgetUsd - spent : undefined,
+        pacing: opts.pacing,
+        emitTree: opts.emitTree,
+        lane: opts.lane,
+        writeArtifacts: opts.writeArtifacts,
+        statusPath: opts.statusPath,
+        cwd: opts.cwd,
+        tasksRoot: opts.tasksRoot,
+        now: opts.now,
+      });
+      summaries.push(summary);
+      rows.push(...groupRows);
+      spent += groupRows.reduce((s, r) => s + r.costUsd, 0);
+      if (summary.budgetExceeded) {
+        budgetExceeded = true;
+        stoppedReason = `budget exceeded inside ${g.suite}/${g.model}`;
+        break;
+      }
+    } catch (e) {
+      if (e instanceof Error && e.name === "BudgetError") {
+        stoppedReason = e.message;
+        throw e;
+      }
+      throw e;
+    }
+  }
+  return { plan, summaries, rows, budgetExceeded, ...(stoppedReason ? { stoppedReason } : {}) };
+}
+
 /**
  * The exact live matrix for the feverdream wave. Token/time estimates come
  * from the latest recorded summary when present (labelled), else from

@@ -426,7 +426,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
   }
   if (sub === "smoke") { const { benchmarkSmoke } = await import("./benchmark/runner.ts"); process.exit(await benchmarkSmoke()); }
   // P4.10 constant-scaffold bench: list | controls | run --suite | plan | summary.
-  if (sub === "list" || sub === "controls" || sub === "plan" || sub === "summary" || (sub === "run" && args.includes("--suite"))) {
+  if (sub === "list" || sub === "controls" || sub === "plan" || sub === "summary" || (sub === "run" && (args.includes("--suite") || args.includes("--coder-first")))) {
     const asJson = args.includes("--json");
     // Bench paths anchor at the RA repo root; --cwd is an explicit
     // repo-root override, never the shell's cwd by default.
@@ -457,10 +457,24 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         process.exit(ok ? EXIT.OK : EXIT.RUNTIME);
       }
       if (sub === "plan") {
-        const { buildLivePlan } = await import("./bench/run.ts");
+        const { buildLivePlan, buildCoderPlan } = await import("./bench/run.ts");
         const runsFlag = arg("--runs");
         if (runsFlag != null && !/^\d+$/.test(runsFlag)) { console.error("ra bench plan: --runs needs a positive integer"); process.exit(EXIT.USAGE); }
         const profilesFlag = arg("--profiles");
+        if (args.includes("--coder")) {
+          // Coder-first subset (director order 2026-12-05): coder-family
+          // profiles + generic legs, TB first, cheapest cell first.
+          const plan = buildCoderPlan({ cwd: benchCwd, runs: runsFlag ? Number(runsFlag) : undefined });
+          if (asJson) {
+            console.log(JSON.stringify(plan, null, 2));
+          } else {
+            console.log(`Coder-first bench plan (scaffold ${plan.scaffoldVersion}) — ${plan.cells.length} cells · ${plan.coderProfileIds.length} coder profiles (${plan.coderProfileIds.join(", ")}) + generic legs · est. ${plan.totalEstTokens.toLocaleString()} tokens total`);
+            plan.cells.forEach((c, i) => console.log(`${String(i + 1).padStart(2)}. ${c.suite} ${c.profileId.padEnd(22)} ${c.tasks} tasks × ${c.runs} runs · est ${c.estTokens.toLocaleString()} tok · ${c.command}${i === 0 ? "  ← first live smoke" : ""}`));
+            console.log(`\nrun the subset in fire order: ra bench run --coder-first --live --runs ${plan.cells[0]?.runs ?? 3}`);
+            console.log("\n" + plan.instructions.map((i) => `- ${i}`).join("\n"));
+          }
+          process.exit(EXIT.OK);
+        }
         const plan = buildLivePlan({ cwd: benchCwd, runs: runsFlag ? Number(runsFlag) : undefined, profileIds: profilesFlag ? profilesFlag.split(",").map((s) => s.trim()).filter(Boolean) : undefined });
         if (asJson) {
           console.log(JSON.stringify(plan, null, 2));
@@ -491,6 +505,47 @@ if (args[0] === "benchmark" || args[0] === "bench") {
           console.log(`tuned profiles: ${tunedIds.length ? tunedIds.join(", ") : "(none yet)"}`);
         }
         process.exit(EXIT.OK);
+      }
+      // sub === "run" with --coder-first: the coder subset in fire
+      // order (TB first, cheapest first), paced like any live wave.
+      if (args.includes("--coder-first")) {
+        const runsFlag = arg("--runs");
+        if (runsFlag != null && !/^\d+$/.test(runsFlag)) { console.error("ra bench run: --runs needs a positive integer"); process.exit(EXIT.USAGE); }
+        const budgetFlag = arg("--budget");
+        if (budgetFlag != null && !/^\d+(\.\d+)?$/.test(budgetFlag)) { console.error("ra bench run: --budget needs a USD amount"); process.exit(EXIT.USAGE); }
+        const port = Number(arg("--port")) || 8080;
+        const emitTree = async (event: Record<string, unknown>) => {
+          try {
+            await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+          } catch {
+            /* no daemon listening: the bench still runs */
+          }
+        };
+        const pacing = args.includes("--live") && !args.includes("--no-pace")
+          ? { ledger: (await import("./usage-lanes.ts")).sharedLaneLedger(loadRaConfig(ANUBIS_HOME)) }
+          : undefined;
+        const { runCoderFirst } = await import("./bench/run.ts");
+        const result = await runCoderFirst({
+          runs: runsFlag ? Number(runsFlag) : 3,
+          live: args.includes("--live"),
+          budgetUsd: budgetFlag ? Number(budgetFlag) : undefined,
+          pacing,
+          emitTree,
+          cwd: benchCwd,
+          onGroup: asJson ? undefined : (label) => console.log(`coder-first: ${label}`),
+        });
+        if (asJson) {
+          console.log(JSON.stringify({ plan: { cells: result.plan.cells.length, coderProfileIds: result.plan.coderProfileIds, totalEstTokens: result.plan.totalEstTokens }, summaries: result.summaries, budgetExceeded: result.budgetExceeded, stoppedReason: result.stoppedReason }, null, 2));
+        } else {
+          for (const summary of result.summaries) {
+            console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"}`);
+            for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+            for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
+          }
+          console.log(`coder-first: ${result.summaries.length} group(s) · ${result.rows.length} rows · ${result.rows.filter((r) => r.pass).length} pass${result.stoppedReason ? ` · stopped: ${result.stoppedReason}` : ""}`);
+        }
+        if (result.budgetExceeded) process.exit(EXIT.BUDGET);
+        process.exit(result.rows.length && result.rows.every((r) => r.pass) ? EXIT.OK : EXIT.RUNTIME);
       }
       // sub === "run" with --suite
       const suite = arg("--suite");

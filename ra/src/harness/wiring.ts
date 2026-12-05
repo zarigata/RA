@@ -148,6 +148,99 @@ export function effectiveWindowTokens(profile: HarnessProfile, usableWindowToken
   return Math.max(1, Math.min(usableWindowTokens, cap));
 }
 
+/**
+ * Compaction threshold in tokens (P6.4): fires at whichever comes
+ * first — the budget's low watermark (pressure-driven, the pre-P6.4
+ * behaviour) or the profile's fraction of the nominal window (the
+ * per-model cost/quality tradeoff: Claude Code compacts ~400k on
+ * 1M windows; NoLiMa context rot argues against filling
+ * mega-windows). For RA's frontier profiles the 400k contextBudget
+ * already embodies the 40% decision, so the watermark binds; a
+ * profile with a budget above frac×window compacts at the fraction.
+ * Explicit ra.json watermarks still win for the ledger; this
+ * threshold only decides when the fold fires.
+ */
+export function compactionThresholdTokens(
+  profile: HarnessProfile,
+  budgetTokens: number,
+  windowTokens: number,
+): number {
+  const byFrac = Math.floor(Math.max(windowTokens, 1) * profile.compaction.thresholdFrac);
+  const byWatermark = Math.floor(budgetTokens * clampFrac(profile.pressure.low));
+  return Math.max(2_000, Math.min(budgetTokens, byFrac, byWatermark));
+}
+
+// ---------------------------------------------------------------- effort
+
+/** Roles whose work is leverage-class for effort purposes (mirrors lanes.ts). */
+const LEVERAGE_EFFORT_ROLES = new Set(["planner", "synthesis", "architect", "critic"]);
+
+const EFFORT_RANK: Record<string, number> = { none: 0, low: 1, medium: 2, high: 3, max: 4 };
+const EFFORT_BY_RANK = ["none", "low", "medium", "high", "max"] as const;
+
+export interface EffortDecision {
+  level: "none" | "low" | "medium" | "high" | "max";
+  /** leverage = high floor; volume = profile reasoning (cloud floor medium). */
+  workClass: "leverage" | "volume";
+  /** Human-readable provenance for status/Band/run records. */
+  label: string;
+}
+
+/**
+ * Effort/thinking budget for (profile, role) — explicit, never a
+ * silent default (April lesson: high→medium by default felt like a
+ * model nerf). Leverage roles floor at high; volume roles run the
+ * profile's reasoning level with a medium floor on cloud tiers
+ * (small local models keep their profile level — forcing medium on
+ * a 4B model buys tokens, not quality).
+ */
+export function effortFor(profile: HarnessProfile, role: string): EffortDecision {
+  const base = EFFORT_RANK[profile.reasoning] ?? 2;
+  if (LEVERAGE_EFFORT_ROLES.has(role)) {
+    const rank = Math.max(base, EFFORT_RANK.high!);
+    return { level: EFFORT_BY_RANK[rank]!, workClass: "leverage", label: `${EFFORT_BY_RANK[rank]} (leverage floor; profile ${profile.reasoning})` };
+  }
+  const cloud = profile.tier === "frontier-cloud" || profile.tier === "mid-cloud" || profile.tier === "code-specialized";
+  const rank = cloud ? Math.max(base, EFFORT_RANK.medium!) : base;
+  return { level: EFFORT_BY_RANK[rank]!, workClass: "volume", label: `${EFFORT_BY_RANK[rank]} (volume; profile ${profile.reasoning})` };
+}
+
+export interface ProviderEffortParams {
+  /** Params to merge into the chat request (empty when unsupported). */
+  params: Record<string, unknown>;
+  supported: boolean;
+  /** Honest label: what was sent, or why nothing was. */
+  label: string;
+}
+
+const THINKING_BUDGET: Record<string, number> = { none: 0, low: 2_048, medium: 8_192, high: 16_384, max: 32_768 };
+
+/**
+ * Map an effort decision to provider request params. Anthropic:
+ * thinking budget_tokens. OpenAI-compatible: reasoning_effort
+ * (max clamps to high; none omits). Ollama: `think` boolean —
+ * approximate, labelled as such. Unknown kinds: unsupported,
+ * labelled, never silently dropped.
+ */
+export function providerEffortParams(effort: EffortDecision, providerKind: string): ProviderEffortParams {
+  const kind = providerKind.toLowerCase();
+  if (kind.includes("anthropic") || kind.includes("claude")) {
+    const budget = THINKING_BUDGET[effort.level]!;
+    return budget > 0
+      ? { params: { thinking: { type: "enabled", budget_tokens: budget } }, supported: true, label: `anthropic thinking budget ${budget}` }
+      : { params: {}, supported: true, label: "anthropic thinking off (effort none)" };
+  }
+  if (kind.includes("ollama") || kind.includes("local")) {
+    return { params: { think: effort.level !== "none" }, supported: true, label: `ollama think=${effort.level !== "none"} (boolean approximation of ${effort.level})` };
+  }
+  if (kind.includes("openai") || kind.includes("cloud") || kind.includes("compat")) {
+    if (effort.level === "none") return { params: {}, supported: true, label: "openai-compat reasoning_effort omitted (effort none)" };
+    const mapped = effort.level === "max" ? "high" : effort.level;
+    return { params: { reasoning_effort: mapped }, supported: true, label: `openai-compat reasoning_effort=${mapped}` };
+  }
+  return { params: {}, supported: false, label: `effort ${effort.level} recorded only — provider kind '${providerKind}' has no known effort param` };
+}
+
 // ---------------------------------------------------------------- repair
 
 export interface RepairRunState {

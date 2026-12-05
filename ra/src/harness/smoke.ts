@@ -141,6 +141,25 @@ export function smokeProfile(p: HarnessProfile): ProfileSmoke {
   check("budget-floor", p.contextBudget >= 8192, `budget ${p.contextBudget} below 8192 floor`);
   check("best-role", p.roles[bestRole(p)] >= 3, "no role fits at 3+");
 
+  // Compaction contract sanity (P6.4): the effective threshold
+  // (min of budget×low-watermark and window×frac, mirroring
+  // compactionThresholdTokens) must fire before the critical
+  // watermark, and mega-windows must compact at ≤45% of window —
+  // the Dec-1 Claude Code point; filling a 1M window is context rot.
+  const thresholdTokens = Math.min(
+    p.contextBudget,
+    Math.floor(p.contextWindow * p.compaction.thresholdFrac),
+    Math.floor(p.contextBudget * p.pressure.low),
+  );
+  check("compaction/threshold-before-critical", thresholdTokens <= p.contextBudget * p.pressure.critical,
+    `threshold ${thresholdTokens} after critical watermark`);
+  if (p.contextWindow >= 1_000_000) {
+    check("compaction/mega-window-frac", p.compaction.thresholdFrac <= 0.45,
+      `1M-class window compacts at ${p.compaction.thresholdFrac} (>0.45)`);
+  }
+  check("compaction/verbatim-tail", p.compaction.verbatimTail >= 2, "verbatim tail under 2 messages");
+  check("tool-output/budget", p.toolOutput.headTailChars >= 2000, "tool-output budget under 2000 chars");
+
   // Pressure thresholds fire at the profile's own watermarks.
   const b = p.contextBudget;
   check("pressure-ok", pressureState(p, 0) === "ok");

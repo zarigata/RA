@@ -62,6 +62,26 @@ export interface HarnessProfile {
   latencyTier: LatencyTier;
   evalStatus: EvalStatus;
   notes: string;
+  /**
+   * Compaction survival contract (P6.4 video lessons): when to fold
+   * context and what must survive the fold. `thresholdFrac` is the
+   * fraction of the nominal window at which compaction fires (the
+   * usable budget still caps it) — a per-model cost/quality
+   * tradeoff, not a constant (Claude Code compacts ~400k on 1M
+   * windows; NoLiMa context rot argues for well under the window).
+   * `verbatimTail` newest messages are never paraphrased (pi);
+   * `reinjectFiles` most-recently edited files are re-read from
+   * disk after compaction.
+   */
+  compaction: { thresholdFrac: number; verbatimTail: number; reinjectFiles: number };
+  /**
+   * Tool-output shaping (P6.4 error-visibility fidelity): head+tail
+   * character budget for a tool result before shaping, plus how
+   * many context lines ride along with each preserved error line.
+   * Error lines are always preserved; the full output stays
+   * retrievable session-side (tool-output.ts).
+   */
+  toolOutput: { headTailChars: number; errorContextLines: number };
 }
 
 type ProfilePatch = Partial<Omit<HarnessProfile, "id" | "model" | "family" | "tier" | "aliases">>;
@@ -82,6 +102,11 @@ const TIER_DEFAULTS: Record<HarnessTier, ProfilePatch> = {
     latencyTier: "balanced",
     evalStatus: "smoke-passed",
     notes: "",
+    // 1M-class windows: compact at 40% of window (Claude Code's Dec-1
+    // ~400k/1M point) — context rot (NoLiMa) makes the back half of a
+    // mega-window worth less than the summary that replaces it.
+    compaction: { thresholdFrac: 0.4, verbatimTail: 8, reinjectFiles: 5 },
+    toolOutput: { headTailChars: 12_000, errorContextLines: 2 },
   },
   "mid-cloud": {
     contextWindow: 256_000,
@@ -98,6 +123,8 @@ const TIER_DEFAULTS: Record<HarnessTier, ProfilePatch> = {
     latencyTier: "fast",
     evalStatus: "smoke-passed",
     notes: "",
+    compaction: { thresholdFrac: 0.55, verbatimTail: 6, reinjectFiles: 5 },
+    toolOutput: { headTailChars: 10_000, errorContextLines: 2 },
   },
   "code-specialized": {
     contextWindow: 256_000,
@@ -114,6 +141,8 @@ const TIER_DEFAULTS: Record<HarnessTier, ProfilePatch> = {
     latencyTier: "fast",
     evalStatus: "smoke-passed",
     notes: "",
+    compaction: { thresholdFrac: 0.55, verbatimTail: 6, reinjectFiles: 5 },
+    toolOutput: { headTailChars: 10_000, errorContextLines: 2 },
   },
   "local-large": {
     contextWindow: 256_000,
@@ -130,6 +159,8 @@ const TIER_DEFAULTS: Record<HarnessTier, ProfilePatch> = {
     latencyTier: "balanced",
     evalStatus: "smoke-passed",
     notes: "Budget assumes a 32k–128k num_ctx server cap; usable window is clamped again at runtime by context-limits.",
+    compaction: { thresholdFrac: 0.6, verbatimTail: 6, reinjectFiles: 5 },
+    toolOutput: { headTailChars: 8_000, errorContextLines: 1 },
   },
   "local-small": {
     contextWindow: 128_000,
@@ -146,6 +177,8 @@ const TIER_DEFAULTS: Record<HarnessTier, ProfilePatch> = {
     latencyTier: "fast",
     evalStatus: "smoke-passed",
     notes: "Whole-file edits: small models mangle diffs; one file per step, verify after every write.",
+    compaction: { thresholdFrac: 0.6, verbatimTail: 4, reinjectFiles: 3 },
+    toolOutput: { headTailChars: 6_000, errorContextLines: 1 },
   },
 };
 
@@ -242,6 +275,12 @@ function profile(
     ...FAMILY_DEFAULTS[family],
     ...patch,
   };
+  // Mega-window rule (P6.4): a ≥1M nominal window compacts at ≤40%
+  // of window unless a patch explicitly says otherwise — the Dec-1
+  // Claude Code point. validateProfile enforces the cap.
+  if ((merged.contextWindow ?? 0) >= 1_000_000 && merged.compaction && !patch.compaction) {
+    merged.compaction = { ...merged.compaction, thresholdFrac: Math.min(merged.compaction.thresholdFrac, 0.4) };
+  }
   return {
     id,
     model,
@@ -262,6 +301,8 @@ function profile(
     latencyTier: merged.latencyTier!,
     evalStatus: merged.evalStatus!,
     notes: merged.notes ?? "",
+    compaction: merged.compaction!,
+    toolOutput: merged.toolOutput!,
   };
 }
 
@@ -868,6 +909,24 @@ export function validateProfile(p: HarnessProfile): string[] {
     errors.push("maxRepairAttempts out of range 0..5");
   }
   if (p.retry.maxAttempts < 1) errors.push("retry.maxAttempts must be >= 1");
+  if (!p.compaction || !(p.compaction.thresholdFrac > 0.05 && p.compaction.thresholdFrac <= 1)) {
+    errors.push("compaction.thresholdFrac must be in (0.05, 1]");
+  }
+  if (p.contextWindow >= 1_000_000 && p.compaction && p.compaction.thresholdFrac > 0.45) {
+    errors.push("compaction.thresholdFrac must be <= 0.45 for >=1M windows (mega-window rule)");
+  }
+  if (!p.compaction || p.compaction.verbatimTail < 2 || p.compaction.verbatimTail > 32) {
+    errors.push("compaction.verbatimTail must be in 2..32");
+  }
+  if (!p.compaction || p.compaction.reinjectFiles < 0 || p.compaction.reinjectFiles > 10) {
+    errors.push("compaction.reinjectFiles must be in 0..10");
+  }
+  if (!p.toolOutput || p.toolOutput.headTailChars < 1000 || p.toolOutput.headTailChars > 100_000) {
+    errors.push("toolOutput.headTailChars must be in 1000..100000");
+  }
+  if (!p.toolOutput || p.toolOutput.errorContextLines < 0 || p.toolOutput.errorContextLines > 5) {
+    errors.push("toolOutput.errorContextLines must be in 0..5");
+  }
   return errors;
 }
 
@@ -894,6 +953,7 @@ export function formatProfile(p: HarnessProfile): string {
     `  context window ${p.contextWindow.toLocaleString()} · budget ${p.contextBudget.toLocaleString()} · pressure low ${p.pressure.low} / critical ${p.pressure.critical}`,
     `  prompt ${p.promptStyle} · tools ${p.toolCall.format} (repair ${p.toolCall.repair} ×${p.toolCall.maxRepairAttempts}) · edits ${p.editFormat}`,
     `  temperature ${p.temperature} · reasoning ${p.reasoning} · retry ×${p.retry.maxAttempts} · self-review ${p.retry.selfReview}`,
+    `  compaction @${Math.round(p.compaction.thresholdFrac * 100)}% window · verbatim tail ${p.compaction.verbatimTail} · re-inject ≤${p.compaction.reinjectFiles} files · tool output ${p.toolOutput.headTailChars} chars head+tail`,
     `  roles planner ${p.roles.planner} builder ${p.roles.builder} critic ${p.roles.critic} scout ${p.roles.scout} (best: ${bestRole(p)})`,
     `  cost ${p.costTier} · latency ${p.latencyTier}`,
     ...(p.notes ? [`  notes: ${p.notes}`] : []),
@@ -928,6 +988,8 @@ const PATCH_KEYS = [
   "latencyTier",
   "evalStatus",
   "notes",
+  "compaction",
+  "toolOutput",
 ] as const;
 
 /** Fields of `p` that differ from its merged defaults — its patch. */

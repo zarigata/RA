@@ -740,6 +740,48 @@ export function benchRunTasks(dir = join(homedir(), ".ra", "bench", "runs")): Ta
   return rows;
 }
 
+interface LegionRunRecordShape {
+  id: string;
+  task: string;
+  mode: "recorded" | "live";
+  pack?: string;
+  startedAt: string;
+  endedAt: string;
+  status: "completed" | "failed" | "denied";
+  totals: { subagents: number; toolWorkers: number; llmCalls: number; tokensIn: number; tokensOut: number; costUsd: number; wallMs: number };
+  results: Array<{ testStatus?: string }>;
+}
+
+/** Legion run records (~/.ra/legion/runs) as past-task rows (live-readiness). */
+export function legionRunTasks(dir = join(homedir(), ".ra", "legion", "runs")): TaskRow[] {
+  if (!existsSync(dir)) return [];
+  const rows: TaskRow[] = [];
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".json")).sort()) {
+    try {
+      const r = JSON.parse(readFileSync(join(dir, f), "utf-8")) as LegionRunRecordShape;
+      const startedAt = Date.parse(r.startedAt) || 0;
+      const endedAt = Date.parse(r.endedAt) || startedAt + r.totals.wallMs;
+      const tests: TestStatus = r.results.some((s) => s.testStatus === "fail") ? "fail" : r.results.some((s) => s.testStatus === "pass") ? "pass" : "unknown";
+      rows.push({
+        id: r.id,
+        title: `legion run · ${r.task.slice(0, 60)}${r.mode === "recorded" ? " (recorded)" : ""}${r.pack ? ` · pack ${r.pack}` : ""}`,
+        status: r.status === "completed" ? "done" : "error",
+        startedAt,
+        durationMs: Math.max(0, endedAt - startedAt),
+        nodes: r.totals.subagents + 1,
+        tokensIn: r.totals.tokensIn,
+        tokensOut: r.totals.tokensOut,
+        costUsd: r.totals.costUsd,
+        reuse: r.totals.subagents ? Math.min(1, r.totals.toolWorkers / Math.max(1, r.totals.toolWorkers + r.totals.llmCalls)) : 0,
+        tests,
+      });
+    } catch {
+      /* unreadable record: skip, never break the Board */
+    }
+  }
+  return rows;
+}
+
 export function buildBoardState(
   store: AgentTreeStore,
   startedAt: number,
@@ -789,7 +831,7 @@ export function buildBoardState(
     tasks: (() => {
       const live = buildTasks(base.tree);
       const liveIds = new Set(live.map((t) => t.id));
-      return [...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id))];
+      return [...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id)), ...legionRunTasks().filter((t) => !liveIds.has(t.id))];
     })(),
     moa,
     swarm: readSwarms(cwd),

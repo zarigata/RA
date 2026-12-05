@@ -154,7 +154,7 @@ Run:
   ra daemon [--port N]       Start the background session daemon
   ra web [--port N] [--no-open]  Open the Board web UI (starts daemon if needed)
   ra ide                     Serve the IDE JSON-RPC bridge over stdio
-  ra legion pilot|tools [--json]  Legion runtime (P4.11): self-hosting pilot + tool registry
+  ra legion run "<task>"|pilot|tools [--json]  Legion runtime (P4.11): run a task, self-hosting pilot, tool registry
   ra workflow list|show|validate|new|run|runs [--json]  Saved workflow scripts (P4.9): plan-in-code multi-agent runs
   ra again [--quick] [--verify]  Re-run last full-dev task (same cwd)
   ra verify                  Re-check last full-dev artifacts (no LLM)
@@ -938,7 +938,74 @@ if (args[0] === "legion") {
     console.log(asJson ? JSON.stringify(summary, null, 2) : `baseline: ${baseline.report.totals.wallMs}ms · ${baseline.report.totals.tokensIn}+${baseline.report.totals.tokensOut} tok · $${baseline.report.totals.costUsd.toFixed(4)} · inserted ${baseline.inserted.length}\nlegion:   ${legion.report.totals.wallMs}ms · ${legion.report.totals.tokensIn}+${legion.report.totals.tokensOut} tok · $${legion.report.totals.costUsd.toFixed(4)} · inserted ${legion.inserted.length} · cache hits ${legion.report.totals.cacheHits}\nfull report: benchmarks/legion-pilot-2026-12-04.json`);
     process.exit(legion.inserted.length ? 0 : 1);
   }
-  console.error(`ra legion: unknown subcommand '${sub}'. Usage: ra legion pilot|tools [--json]`);
+  if (sub === "run") {
+    // Live-readiness: run one Legion task from the CLI. Recorded
+    // lanes by default (labelled); --live needs a provider credential
+    // present (exit 4 naming the missing env, before any spawn).
+    const task = args.slice(2).find((a) => !a.startsWith("--"));
+    if (!task) {
+      console.error('Usage: ra legion run "<task>" [--pack <name>] [--cwd DIR] [--live|--recorded] [--budget TOKENS] [--json|--format ndjson] [--port N]');
+      process.exit(EXIT.USAGE);
+    }
+    const flagVal = (flag: string): string | undefined => {
+      const i = args.indexOf(flag);
+      return i >= 0 ? args[i + 1] : undefined;
+    };
+    const format = flagVal("--format");
+    if (format !== undefined && format !== "ndjson") {
+      console.error(`ra legion run: --format must be ndjson (got '${format}')`);
+      process.exit(EXIT.USAGE);
+    }
+    if (format === "ndjson" && asJson) {
+      console.error("ra legion run: --json and --format ndjson conflict — pick one output shape");
+      process.exit(EXIT.USAGE);
+    }
+    const budgetFlag = flagVal("--budget");
+    if (budgetFlag !== undefined && !/^\d+$/.test(budgetFlag)) {
+      console.error("ra legion run: --budget needs a token count (positive integer)");
+      process.exit(EXIT.USAGE);
+    }
+    const mode = args.includes("--live") ? "live" : "recorded";
+    const cwd = flagVal("--cwd") ? resolve(flagVal("--cwd")!) : process.cwd();
+    const port = Number(flagVal("--port")) || 8080;
+    const emitTree = async (event: Record<string, unknown>) => {
+      try {
+        await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+      } catch {
+        /* no daemon listening: the run still records to ~/.ra/legion/runs */
+      }
+    };
+    try {
+      const { runLegionTask } = await import("./legion/run-cli.ts");
+      let pack;
+      const packName = flagVal("--pack");
+      if (packName) {
+        const { findPack } = await import("./packs/pack.ts");
+        pack = findPack(packName);
+      }
+      if (!asJson && format !== "ndjson") console.log(`legion run: ${mode} lanes${pack ? `, pack ${pack.name}` : ""} — "${task}"`);
+      const { record, exit, recordPath } = await runLegionTask({
+        task,
+        cwd,
+        pack,
+        mode,
+        budgetTokens: budgetFlag ? Number(budgetFlag) : undefined,
+        emitTree,
+        onEvent: format === "ndjson" ? (e) => console.log(JSON.stringify(e)) : undefined,
+      });
+      if (asJson) {
+        console.log(JSON.stringify({ ...record, recordPath }, null, 2));
+      } else if (format !== "ndjson") {
+        for (const r of record.results) console.log(`  ${r.taskId.padEnd(12)} ${r.status.padEnd(7)} ${r.tokensIn + r.tokensOut} tok · ${r.summary.slice(0, 120)}`);
+        console.log(`legion run: ${record.status} · ${record.totals.toolWorkers} tool workers · ${record.totals.llmCalls} LLM calls · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms (${mode} lanes)\nrecord: ${recordPath ?? record.id}`);
+      }
+      process.exit(exit);
+    } catch (e) {
+      console.error(`ra legion run: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(classifyError(e));
+    }
+  }
+  console.error(`ra legion: unknown subcommand '${sub}'. Usage: ra legion run "<task>"|pilot|tools [--json]`);
   process.exit(EXIT.USAGE);
 }
 

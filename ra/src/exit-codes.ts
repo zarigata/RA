@@ -137,6 +137,9 @@ export function classifyError(err: unknown): ExitCode {
   // ProviderError (P5.6): the client layer classified the failure by
   // status/transport kind — provider class regardless of message text.
   if (name === "ProviderError") return EXIT.PROVIDER;
+  // LegionProviderError (live-readiness): `ra legion run --live` with
+  // no usable provider credential — provider class, env named.
+  if (name === "LegionProviderError") return EXIT.PROVIDER;
   if (USAGE_PATTERNS.some((p) => p.test(msg))) return EXIT.USAGE;
   if (CONFIG_PATTERNS.some((p) => p.test(msg))) return EXIT.CONFIG;
   if (BUDGET_PATTERNS.some((p) => p.test(msg))) return EXIT.BUDGET;

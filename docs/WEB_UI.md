@@ -134,6 +134,12 @@ Finished workflow runs also merge into the past-tasks Board from
 `~/.ra/workflows/runs/` records, so they survive daemon restarts.
 See `docs/WORKFLOWS.md`.
 
+Meta-watch live runs on the past-tasks Board (2026-12-05, first
+live fetch — both runs DONE/pass; 368 tok/1.9 s is the live
+26-row fetch `wf-mxado3vi-meta-watch`):
+
+![Meta-watch live runs](assets/ra-board-metawatch-2026-12-05.png)
+
 Slice 1 (Wave 0) capture kept for the record:
 [ra-web-ui-slice1-2026-12-04.png](assets/ra-web-ui-slice1-2026-12-04.png).
 

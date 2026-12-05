@@ -18,7 +18,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
-import { profileSummary, resolveRunHarness } from "../harness/wiring.ts";
+import { effortFor, profileSummary, providerEffortParams, providerKindForProfile, resolveRunHarness } from "../harness/wiring.ts";
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { listSessions, type Session } from "./session.ts";
 import { listCheckpoints } from "./checkpoint.ts";
@@ -218,6 +218,8 @@ export interface BandState {
   activeElapsedMs: number;
   activeModel: string | null;
   activeHarness: string | null;
+  /** P6.4 effort surface: active node's reasoning effort + provider mapping. */
+  activeEffort: string | null;
   testStatus: TestStatus;
   testDetail: string;
   runningNodes: number;
@@ -454,6 +456,13 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
     activeElapsedMs: active ? Math.max(0, now - active.startedAt) : 0,
     activeModel: active?.model ?? null,
     activeHarness: active?.model ? resolveRunHarness(active.model).profile.id : null,
+    activeEffort: active?.model
+      ? (() => {
+          const p = resolveRunHarness(active.model).profile;
+          const eff = effortFor(p, active.role === "thoth" ? "planner" : active.role);
+          return `${eff.level} → ${providerEffortParams(eff, providerKindForProfile(p)).label}`;
+        })()
+      : null,
     testStatus: tests,
     testDetail: testNode
       ? `${testNode.role}: ${testNode.task}`
@@ -991,6 +1000,7 @@ function renderBand(band: BandState): string {
     stat("tokens", "tokens", `${fmtTokens(band.tokensIn)} in · ${fmtTokens(band.tokensOut)} out`) +
     stat("active task", "task", band.activeTask ?? "idle", band.activeTask ? fmtMs(band.activeElapsedMs) : "") +
     stat("model · harness", "model", band.activeModel ?? "—", band.activeHarness ?? "") +
+    stat("effort", "effort", band.activeEffort ?? "—", band.activeEffort ? "profile reasoning × role floor" : "no active node") +
     stat("tests", "tests", band.testStatus.toUpperCase(), band.testDetail) +
     stat("agents", "agents", `${band.runningNodes} running`, `${band.totalNodes} nodes total`) +
     band.lanes.map((l) => {
@@ -1340,6 +1350,7 @@ function renderBand(band) {
     ['tokens', 'tokens', fmtTokens(band.tokensIn) + ' in · ' + fmtTokens(band.tokensOut) + ' out', ''],
     ['active task', 'task', band.activeTask || 'idle', band.activeTask ? fmtMs(band.activeElapsedMs) : ''],
     ['model · harness', 'model', band.activeModel || '—', band.activeHarness || ''],
+    ['effort', 'effort', band.activeEffort || '—', band.activeEffort ? 'profile reasoning × role floor' : 'no active node'],
     ['tests', 'tests', band.testStatus.toUpperCase(), band.testDetail],
     ['agents', 'agents', band.runningNodes + ' running', band.totalNodes + ' nodes total'],
   ];

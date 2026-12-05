@@ -1,5 +1,6 @@
 import { withAgentRun, withAgentScope, currentScope, checkRun, runSignal, reserveCall, scopedRenderer, cancelRuns } from "./execution.ts";
 import { normalizeToolText } from "../../anubis/src/tool-call.ts";
+import { AnthropicClient } from "../../anubis/src/anthropic.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { AGENTS_DIR, ANUBIS_HOME } from "./paths.ts";
@@ -35,6 +36,9 @@ import {
   compactionThresholdTokens,
   editFormatError,
   effectiveWindowTokens,
+  effortFor,
+  providerEffortParams,
+  providerKindForProfile,
   harnessHintLines,
   newRepairRunState,
   repairForRun,
@@ -100,6 +104,10 @@ export interface TaskResult {
   fallbacks?: FallbackEvent[];
   /** Harness profile in force at completion (P4.4) — the fallback model's after a failover. */
   harness?: string;
+  /** P6.4 effort surface: the reasoning effort in force for this run
+   *  (profile reasoning × role floor), how it was applied to the
+   *  provider, and whether the provider could honour it. */
+  effort?: { level: string; applied: string; supported: boolean };
   /**
    * Adaptive low-context runs (ra.78): "done" (default) | "resumable" (handoff
    * ready — runTaskAgent continues it) | "partial" (context exhausted, no
@@ -1368,11 +1376,16 @@ async function executeTaskAgent(
     ...capabilityChain,
   ])];
   const fallbackEvents: FallbackEvent[] = [];
-  const withFallbacks = (r: TaskResult): TaskResult => ({
-    ...r,
-    harness: harness.profile.id,
-    ...(fallbackEvents.length > 0 ? { fallbacks: [...fallbackEvents] } : {}),
-  });
+  const withFallbacks = (r: TaskResult): TaskResult => {
+    const eff = effortFor(harness.profile, role === "thoth" ? "planner" : role);
+    const params = providerEffortParams(eff, providerKindForProfile(harness.profile));
+    return {
+      ...r,
+      harness: harness.profile.id,
+      effort: { level: eff.level, applied: params.label, supported: params.supported },
+      ...(fallbackEvents.length > 0 ? { fallbacks: [...fallbackEvents] } : {}),
+    };
+  };
   const spawn = async (subRole: string, subTask: string): Promise<string> => {
     if (spawnDisabled) return "Subagent spawn skipped: context is low — finish the current sub-step yourself with direct tools.";
     // Native SubagentStart/Stop (P4.8): a blocking start hook refuses
@@ -1479,17 +1492,33 @@ async function executeTaskAgent(
       }
     }
     const keepAlive = env.OLLAMA_KEEP_ALIVE ?? "30m";
+    // P6.4 effort surface: effort is explicit per profile+role and
+    // mapped to provider params (Anthropic thinking budget /
+    // OpenAI-compat reasoning_effort / Ollama think). The April
+    // lesson: an effort default nobody can see is a silent nerf.
+    const effortRole = role === "thoth" ? "planner" : role;
+    const effort = effortFor(harness.profile, effortRole);
+    // Wire kind from the live client (a Claude model behind an
+    // OpenAI-compat gateway takes reasoning_effort, not a thinking
+    // budget); profile family is the fallback.
+    const wireKind = activeClient instanceof AnthropicClient ? "anthropic" : activeClient.openaiCompat ? "openai-compat" : providerKindForProfile(harness.profile);
+    const effortParams = providerEffortParams(effort, wireKind);
+    const thinkingBudget = (effortParams.params.thinking as { budget_tokens?: number } | undefined)?.budget_tokens;
     const chat = async () => {
       const signal = reserveCall();
-      // Extended thinking (Anthropic parity) is fully client-internal:
-      // AnthropicClient reads provider.claude.models.<id>.thinking from the
-      // provider def it was constructed with (thinkingBudgetFor) — no
-      // default-on, and non-Anthropic clients ignore thinking entirely.
+      // Anthropic thinking: the profile effort budget rides the
+      // per-call seam; AnthropicClient still honours explicit
+      // provider config (thinkingBudgetFor) when no budget is passed.
       const response = await activeClient.nativeChatStream(usedModel, messages, {
         temperature,
         keepAlive,
         signal,
         onToken: renderer,
+        // Anthropic requires budget_tokens < max_tokens: raise the
+        // output cap with the budget or high effort crashes the call.
+        ...(thinkingBudget != null ? { thinkingBudget, maxTokens: thinkingBudget + 8192 } : {}),
+        ...(typeof effortParams.params.reasoning_effort === "string" ? { reasoningEffort: effortParams.params.reasoning_effort } : {}),
+        ...(typeof effortParams.params.think === "boolean" ? { think: effortParams.params.think } : {}),
         // Reserve the window the registry promised (num_ctx) — without it
         // native Ollama silently truncates to its small server default.
         ...(adaptive && ledger ? { contextTokens: ledger.windowTokens } : {}),
@@ -1924,7 +1953,7 @@ export async function aggregateMoa(task: string, results: MoAResult[], config: R
     {
       role: "system",
       content:
-        "You are the RA Mixture-of-Agents aggregator. Merge the role outputs into one coherent, correct answer to the task. Resolve conflicts by preferring the most defensible output. Be concise; do not mention the aggregation process.",
+        "You are the RA Mixture-of-Agents aggregator. Merge the role outputs into one coherent, correct answer to the task. Resolve conflicts by preferring the most defensible output. Merge without duplication; do not mention the aggregation process.",
     },
     { role: "user", content: prompt },
   ], { temperature: synthHarness.profile.temperature, signal: reserveCall() }), transientRetriesFor(synthHarness.profile));

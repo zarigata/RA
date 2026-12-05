@@ -82,8 +82,8 @@ export const COMMAND_HELP: CommandHelp[] = [
   { name: "sandbox", group: "Inspect", summary: "Inspect or use the command sandbox", usage: "ra sandbox status|exec [--json]", flags: [{ flag: "--json", description: "Machine-readable result" }] },
   {
     name: "harness", group: "Inspect",
-    summary: "Per-model harness profiles (P4 matrix): list, show, resolve, smoke gate, P5.2 iteration loop (gate/iterate/apply/revert/deltas)",
-    usage: "ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas [--json]",
+    summary: "Per-model harness profiles (P4 matrix): list, show, resolve, smoke gate, P5.2 iteration loop (gate/iterate/apply/revert/deltas), P6.4 defaults discipline (defaults-diff/defaults-snapshot)",
+    usage: "ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-diff|defaults-snapshot [--rationale TEXT] [--json]",
     flags: [
       { flag: "--suite tb|pro", description: "gate/iterate: pin the bench suite" },
       { flag: "--tolerance N", description: "gate: allowed pass@1 drop 0..1 (default: ra.json harness.gate_tolerance, else 0)" },

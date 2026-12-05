@@ -102,8 +102,11 @@ export function profileSummary(r: ResolvedHarness): {
   editFormat: string;
   repair: string;
   contextBudget: number;
+  /** P6.4 effort surface: profile reasoning + how it maps to the provider. */
+  effort: { level: ReasoningLevel; applied: string; supported: boolean };
 } {
   const p = r.profile;
+  const params = providerEffortParams({ level: p.reasoning, workClass: "volume", label: p.reasoning }, providerKindForProfile(p));
   return {
     profileId: p.id,
     tier: p.tier,
@@ -112,6 +115,7 @@ export function profileSummary(r: ResolvedHarness): {
     editFormat: p.editFormat,
     repair: p.toolCall.repair,
     contextBudget: p.contextBudget,
+    effort: { level: p.reasoning, applied: params.label, supported: params.supported },
   };
 }
 
@@ -222,6 +226,18 @@ const THINKING_BUDGET: Record<string, number> = { none: 0, low: 2_048, medium: 8
  * approximate, labelled as such. Unknown kinds: unsupported,
  * labelled, never silently dropped.
  */
+/**
+ * Wire kind for effort mapping when no live client is at hand
+ * (status/Band): Anthropic family → anthropic; local tiers →
+ * ollama; everything else rides the OpenAI-compatible wire. The
+ * runner overrides this with the actual client's kind.
+ */
+export function providerKindForProfile(p: HarnessProfile): string {
+  if (p.family === "anthropic") return "anthropic";
+  if (p.tier === "local-large" || p.tier === "local-small") return "ollama";
+  return "openai-compat";
+}
+
 export function providerEffortParams(effort: EffortDecision, providerKind: string): ProviderEffortParams {
   const kind = providerKind.toLowerCase();
   if (kind.includes("anthropic") || kind.includes("claude")) {

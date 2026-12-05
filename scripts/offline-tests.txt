@@ -15,6 +15,7 @@ ra/tests/cli-help.test.ts
 ra/tests/cli-smoke.test.ts
 ra/tests/compaction-contract.test.ts
 ra/tests/tool-output.test.ts
+ra/tests/defaults-discipline.test.ts
 ra/tests/config-cli.test.ts
 ra/tests/config-edit.test.ts
 ra/tests/context-watermark.test.ts

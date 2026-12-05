@@ -536,6 +536,13 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     writeFileSync(join(runsDir, `${runId}.jsonl`), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
     writeFileSync(join(runsDir, `${runId}-summary.json`), JSON.stringify(summary, null, 2) + "\n");
     writeFileSync(join(runsDir, "bench-summary-latest.json"), JSON.stringify(summary, null, 2) + "\n");
+    // P6.4 defaults discipline: a bench run covers the defaults it
+    // measured — snapshot them so defaults-diff only flags changes
+    // made after the last measured state.
+    try {
+      const { writeDefaultsSnapshot } = await import("../harness/defaults.ts");
+      writeDefaultsSnapshot(cwd, `bench ${runId}`);
+    } catch { /* snapshot is best-effort; the bench verdict stands */ }
     saveEvalStatusStore(store, opts.statusPath);
     // Board run record (merged into past tasks like workflow runs).
     const boardDir = benchRunsDir();

@@ -173,7 +173,7 @@ Inspect:
   ra export [--cwd DIR] [--out FILE]  Export sanitized session transcript
   ra checkpoints [--cwd DIR] List pending edit checkpoints
   ra diff <file> [--cwd DIR] Show checkpoint → current diff
-  ra harness list|show <model>|resolve <model>|smoke|gate|iterate|deltas [--json]  Per-model harness profiles (P4 matrix + P5.2 loop)
+  ra harness list|show <model>|resolve <model>|smoke|gate|iterate|deltas|defaults-diff|defaults-snapshot [--json]  Per-model harness profiles (P4 matrix + P5.2 loop + P6.4 defaults)
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
@@ -713,7 +713,7 @@ if (args[0] === "status") {
     process.exit(0);
   }
   const harnessLine = (label: string, h: ReturnType<typeof harnessFor>) =>
-    h ? `Harness (${label}): ${h.profileId} (${h.tier}, ${h.evalStatus}, ${h.source} match · edits ${h.editFormat} · repair ${h.repair} · budget ${h.contextBudget.toLocaleString()})` : null;
+    h ? `Harness (${label}): ${h.profileId} (${h.tier}, ${h.evalStatus}, ${h.source} match · edits ${h.editFormat} · repair ${h.repair} · budget ${h.contextBudget.toLocaleString()} · effort ${h.effort.level} → ${h.effort.applied})` : null;
   console.log(
     [
       formatRaStatus({
@@ -849,6 +849,37 @@ if (args[0] === "harness") {
     const report = runHarnessSmoke();
     console.log(asJson ? JSON.stringify(report, null, 2) : formatSmokeReport(report));
     process.exit(report.ok ? 0 : 1);
+  }
+  // P6.4 defaults discipline: snapshot the load-bearing profile
+  // defaults; diff exits 1 on any change not covered by a bench run
+  // or a recorded rationale (the April-regression guard).
+  if (sub === "defaults-snapshot" || sub === "defaults-diff") {
+    const d = await import("./harness/defaults.ts");
+    const root = arg("--cwd") ? resolve(arg("--cwd")!) : RA_ROOT;
+    if (sub === "defaults-snapshot") {
+      const rationale = arg("--rationale") ?? "manual snapshot";
+      const snap = d.writeDefaultsSnapshot(root, rationale);
+      const n = Object.keys(snap.profiles).length;
+      console.log(asJson ? JSON.stringify({ ok: true, takenAt: snap.takenAt, rationale: snap.rationale, profiles: n }, null, 2) : `defaults snapshot: ${n} profiles @ ${snap.takenAt} (${snap.rationale})`);
+      process.exit(0);
+    }
+    const snap = d.readDefaultsSnapshot(root);
+    if (!snap) {
+      console.error("ra harness defaults-diff: no snapshot yet — run `ra harness defaults-snapshot` (or a bench run) first");
+      process.exit(EXIT.CONFIG);
+    }
+    const { changes, added, removed } = d.diffDefaults(snap);
+    if (asJson) {
+      console.log(JSON.stringify({ ok: changes.length === 0 && removed.length === 0, snapshotAt: snap.takenAt, rationale: snap.rationale, changes, added, removed }, null, 2));
+    } else {
+      console.log(`defaults vs snapshot ${snap.takenAt} (${snap.rationale}):`);
+      if (!changes.length && !removed.length) console.log("  no uncovered default changes");
+      for (const c of changes) console.log(`  CHANGED ${c.profileId} ${c.field}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`);
+      for (const id of removed) console.log(`  REMOVED ${id}`);
+      for (const id of added) console.log(`  added ${id} (coverage, not drift)`);
+      if (changes.length || removed.length) console.log("Cover each change with a bench delta or `ra harness defaults-snapshot --rationale \"...\"`.");
+    }
+    process.exit(changes.length || removed.length ? 1 : 0);
   }
   // P5.2 iteration loop: gate | iterate | apply-proposal | revert-proposal | deltas.
   if (sub === "gate" || sub === "iterate" || sub === "apply-proposal" || sub === "revert-proposal" || sub === "deltas") {

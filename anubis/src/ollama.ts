@@ -71,6 +71,15 @@ export interface StreamChatOptions {
    * is opt-in (it bills output tokens).
    */
   thinkingBudget?: number;
+  /**
+   * P6.4 effort surface: OpenAI-compatible reasoning_effort
+   * ("low"|"medium"|"high"). Sent only when set; providers that do
+   * not support it ignore or reject — RA sets it only for profiles
+   * whose providerKind is openai-compat.
+   */
+  reasoningEffort?: string;
+  /** P6.4: native Ollama `think` toggle for thinking-capable models. */
+  think?: boolean;
 }
 
 /**
@@ -412,6 +421,7 @@ export class OllamaClient {
           messages,
           stream: true,
           ...(ka != null ? { keep_alive: ka } : {}),
+          ...(opts.think != null ? { think: opts.think } : {}),
           ...nativeOptions(opts),
         }),
       });
@@ -487,6 +497,7 @@ export class OllamaClient {
           stream: true,
           ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
           ...(opts.maxTokens != null ? { max_tokens: opts.maxTokens } : {}),
+          ...(opts.reasoningEffort != null ? { reasoning_effort: opts.reasoningEffort } : {}),
         }),
       });
       if (!res.ok) throw providerErrorFromStatus("chatStream", res.status, await res.text(), undefined, res.headers);

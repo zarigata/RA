@@ -96,9 +96,9 @@ check "workflow list"       0 "pilot-fix"         "${RA[@]}" workflow list
 check "workflow validate"   0 "valid"             "${RA[@]}" workflow validate
 
 echo "== bench =="
-check "bench plan (88)"     0 "88 cells"          "${RA[@]}" bench plan
+check "bench plan (100)"    0 "100 cells"          "${RA[@]}" bench plan
 check "bench plan --coder"  0 "first live smoke"  "${RA[@]}" bench plan --coder
-check "bench controls"      0 "20/20"             "${RA[@]}" bench controls
+check "bench controls"      0 "23/23"             "${RA[@]}" bench controls
 
 echo "== provider probe (token-day gate) =="
 if [ -n "${FEVERDREAM_TOKEN:-}" ]; then

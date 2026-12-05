@@ -255,7 +255,7 @@ export function newRepairRunState(): RepairRunState {
 /** Format encodings, not repairs: they never consume the repair budget. */
 const CLEAN_REPAIRS = new Set(["json", "fence", "xml-invoke"]);
 
-const RA_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|DONE)\b/;
+const RA_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|DONE)\b/;
 
 /**
  * Did this reply attempt a tool call (vs plain prose)? Used to decide

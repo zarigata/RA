@@ -18,6 +18,8 @@ export interface ToolContext {
   capabilities?: AgentCapabilities;
   sandbox?: SandboxConfig;
   history?: Array<{ role: "user" | "assistant" | "system"; content: string }>;
+  /** P6.4: session-side full tool outputs for OUTPUT retrieval. */
+  toolOutputs?: import("../tool-output.ts").ToolOutputStore;
 }
 
 export function safePath(cwd: string, p: string): string {

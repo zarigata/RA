@@ -6,6 +6,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { errorPreservingTail } from "../tool-output.ts";
 
 export interface ToolOutcome {
   summary: string;
@@ -199,8 +200,9 @@ async function runArgv(argv: string[], cwd: string, timeoutMs = 120_000): Promis
 }
 
 function tail(text: string, lines = 12): string {
-  const ls = text.split("\n");
-  return ls.length <= lines ? text : `…\n${ls.slice(-lines).join("\n")}`;
+  // P6.4: error lines from before the tail ride along — a failing
+  // suite's first error is usually the informative one.
+  return errorPreservingTail(text, lines);
 }
 
 /** Global registry: name → executor. Local tools merge in per project. */

@@ -55,6 +55,7 @@ import {
   type CompactionEvent,
   type CompactionPlanV2,
 } from "./compaction.ts";
+import { shapeToolOutput, ToolOutputStore } from "./tool-output.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
 import {
   buildHookRuntime,
@@ -186,6 +187,7 @@ new text 2
 >>>>>>> NEW`);
   }
   if (want("READ")) sections.push("Or: READ path/to/file");
+  if (want("OUTPUT")) sections.push("Or: OUTPUT <id> [start-end]   (retrieve exact omitted lines of a shaped tool output; ids appear in [RA tool-output ...] markers)");
   if (want("OUTLINE")) sections.push("Or: OUTLINE path/to/file");
   if (want("DIAGNOSE")) sections.push("Or: DIAGNOSE path/to/file");
   if (want("GLOB")) sections.push("Or: GLOB **/*.py");
@@ -402,7 +404,7 @@ export function loadProjectMemory(cwd: string): string {
  * single verb (the normal case) return [content] unchanged.
  */
 export function splitToolBlocks(content: string): string[] {
-  const verb = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST)\b/m;
+  const verb = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/m;
   const lines = content.split("\n");
   const starts: number[] = [];
   let inFence = false;
@@ -432,7 +434,7 @@ export interface HarnessToolContext {
   hookNotes?: string[];
 }
 
-const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST)\b/i;
+const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i;
 
 /**
  * Validate a PreToolUse hook's updatedInput against the tool grammar:
@@ -458,7 +460,15 @@ export async function execToolBlock(
   harness?: HarnessToolContext,
 ): Promise<{ done: boolean; note: string }> {
   const hookNotes: string[] = [];
-  const result = await execToolBlockInner(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall, harness ? { ...harness, hookNotes } : harness);
+  const inner = await execToolBlockInner(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall, harness ? { ...harness, hookNotes } : harness);
+  // P6.4 error-visibility fidelity: shape oversized tool results
+  // under the profile policy (head+tail + preserved error lines +
+  // labelled, retrievable cut). OUTPUT retrievals are never shaped —
+  // exact lines are the point. Done/DONE notes pass through.
+  const shapedVerb = content.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
+  const result = harness && inner.note && !inner.done && shapedVerb !== "output" && ctx.toolOutputs
+    ? { ...inner, note: shapeToolOutput(inner.note, harness.profile.toolOutput, ctx.toolOutputs).text }
+    : inner;
   // Imported PostToolUse handlers fire after every tool execution (Wave B).
   // Non-blocking by design — the tool already ran; decision output is ignored.
   const verb = content.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
@@ -511,7 +521,7 @@ async function execToolBlockInner(
   // Imported-hook runtime (Wave A): emit tool.execute.before for every
   // well-formed tool call. No-op (one manifest stat, cached) when no hooks
   // are enabled, so emissions without listeners stay cheap.
-  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST)\b/i);
+  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i);
   if (verbMatch) {
     const guard = await runImportedHooksFor("tool.execute.before", { tool: verbMatch[1]!.toLowerCase(), tool_input: { command: content }, cwd: ctx.cwd }, ctx.cwd);
     if (guard.blocked) return { done: false, note: `Error: imported hook blocked: ${guard.reason ?? "denied"}` };
@@ -552,7 +562,7 @@ async function execToolBlockInner(
     }
   }
   if (/^UNSUPPORTED_TOOL|<tool_calls>/i.test(content.trim())) return { done: false, note: "Error: unsupported tool call. Use the exact tool grammar from the system prompt." };
-  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST)\b/i)?.[1]?.toLowerCase();
+  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i)?.[1]?.toLowerCase();
   if (requestedVerb) {
     try { assertTool(ctx.capabilities, requestedVerb); }
     catch (error) { console.error(`RA permission denied: ${String(error)}`); return { done: false, note: `Error: ${String(error)}` }; }
@@ -641,6 +651,19 @@ async function execToolBlockInner(
     const d = denied("read");
     if (d) return { done: false, note: d };
     return { done: false, note: tools.toolRead(ctx, read[1]) };
+  }
+  // P6.4: retrieve exact lines of a shaped tool output by store id.
+  const output = content.match(/^OUTPUT\s+(\S+)(?:\s+(\d+)\s*-\s*(\d+))?/im);
+  if (output) {
+    const store = ctx.toolOutputs;
+    if (!store) return { done: false, note: "Error: no tool-output store in this session (nothing has been shaped yet)" };
+    const id = output[1]!;
+    const total = store.lineCount(id);
+    if (total == null) return { done: false, note: `Error: unknown tool-output id '${id}' (ids look like out-1; they appear in [RA tool-output ...] markers)` };
+    const start = output[2] ? Number(output[2]) : 1;
+    const end = output[3] ? Number(output[3]) : total;
+    const text = store.get(id, start, end);
+    return { done: false, note: `OUTPUT ${id} lines ${start}–${Math.min(end, total)} of ${total}:\n${text}` };
   }
   const outline = content.match(/^OUTLINE\s+(\S+)/im);
   if (outline) {
@@ -1106,7 +1129,7 @@ async function executeTaskAgent(
   env: Record<string, string>, maxSteps: number,
   opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean } } = {},
 ): Promise<TaskResult> {
-  ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, signal: runSignal() };
+  ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
   // Continuation runs inherit edits from earlier runs — the no-edits guard
   // only applies when nothing has been written for this task yet.

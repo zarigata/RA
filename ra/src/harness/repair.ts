@@ -14,8 +14,9 @@ export const REPAIR_RANK: Record<RepairStrategy, number> = {
 };
 
 const RA_VERBS = new Set([
-  "READ", "WRITE", "EDIT", "BASH", "GLOB", "GREP", "WEBFETCH",
-  "TODO", "TASK", "DONE", "OUTLINE", "DIAGNOSE",
+  "READ", "WRITE", "EDIT", "MULTIEDIT", "BASH", "GLOB", "GREP", "WEBFETCH",
+  "WEBSEARCH", "TODO", "TASK", "MCP", "SKILL", "REPOMAP", "TEST", "OUTPUT",
+  "DONE", "OUTLINE", "DIAGNOSE",
 ]);
 
 export interface RepairResult {

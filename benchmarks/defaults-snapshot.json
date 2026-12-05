@@ -1,6 +1,6 @@
 {
-  "takenAt": "2026-12-05T15:21:10.387Z",
-  "rationale": "P6.4 defaults discipline baseline (video lessons)",
+  "takenAt": "2026-12-05T15:34:26.914Z",
+  "rationale": "P6.4 coverage fill: 8 profiles added (108 total)",
   "profiles": {
     "claude-opus-5.5": {
       "temperature": 0.2,
@@ -2478,6 +2478,206 @@
       "editFormat": "diff"
     },
     "mistral-medium-3.5": {
+      "temperature": 0.2,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.72,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 160000,
+      "retry": {},
+      "toolCall": {
+        "format": "native",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "qwen3.5-9b": {
+      "temperature": 0.1,
+      "reasoning": "low",
+      "pressure": {
+        "low": 0.6,
+        "critical": 0.85
+      },
+      "compaction": {
+        "thresholdFrac": 0.6,
+        "verbatimTail": 4,
+        "reinjectFiles": 3
+      },
+      "toolOutput": {
+        "headTailChars": 6000,
+        "errorContextLines": 1
+      },
+      "contextBudget": 24000,
+      "retry": {},
+      "toolCall": {
+        "format": "json-fence",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "whole-file"
+    },
+    "qwen3-4b": {
+      "temperature": 0.1,
+      "reasoning": "low",
+      "pressure": {
+        "low": 0.6,
+        "critical": 0.85
+      },
+      "compaction": {
+        "thresholdFrac": 0.6,
+        "verbatimTail": 4,
+        "reinjectFiles": 3
+      },
+      "toolOutput": {
+        "headTailChars": 6000,
+        "errorContextLines": 1
+      },
+      "contextBudget": 24000,
+      "retry": {},
+      "toolCall": {
+        "format": "json-fence",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "whole-file"
+    },
+    "qwen2.5-coder-14b": {
+      "temperature": 0.15,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.65,
+        "critical": 0.88
+      },
+      "compaction": {
+        "thresholdFrac": 0.6,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 8000,
+        "errorContextLines": 1
+      },
+      "contextBudget": 96000,
+      "retry": {},
+      "toolCall": {
+        "format": "json-fence",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "qwen3-coder-flash": {
+      "temperature": 0.1,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.7,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 160000,
+      "retry": {},
+      "toolCall": {
+        "format": "json-fence",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "glm-4.7": {
+      "temperature": 0.2,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.72,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 160000,
+      "retry": {},
+      "toolCall": {
+        "format": "native",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "kimi-k2-thinking": {
+      "temperature": 0.2,
+      "reasoning": "high",
+      "pressure": {
+        "low": 0.72,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 160000,
+      "retry": {},
+      "toolCall": {
+        "format": "native",
+        "repair": "lenient",
+        "maxRepairAttempts": 2
+      },
+      "editFormat": "search-replace"
+    },
+    "deepseek-coder-v2-16b": {
+      "temperature": 0.15,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.65,
+        "critical": 0.88
+      },
+      "compaction": {
+        "thresholdFrac": 0.6,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 8000,
+        "errorContextLines": 1
+      },
+      "contextBudget": 96000,
+      "retry": {},
+      "toolCall": {
+        "format": "native",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "jev-1.14": {
       "temperature": 0.2,
       "reasoning": "medium",
       "pressure": {

@@ -6,6 +6,168 @@
 
 ---
 
+## 2026-12-05 — First live meta-watch fetch + Dec 2–4 harness moves
+
+Verified live against BenchLeader (data as of 5 Dec 2026), Kaggle's
+SWE-bench board (updated 30 Nov), BenchPlot, OpenRouter, and the
+Dec 2–4 coding-agent release digests. The 2026-12-04 entry's claims
+are marked CONFIRMED / CORRECTED / EXTENDED where they moved. The
+automated seam also ran live for the first time today (see §6).
+
+### 1. Benchmarks — boards stable, evidence richer
+
+- **SWE-bench Verified (Epoch constant scaffold)** — CONFIRMED
+  unchanged: Opus 4.7 (max) 83.5% > GPT-5.5 Pre Release 80.6% >
+  Gemini 3.5 Flash 79.3% > Opus 4.6 / GLM 5.2 78.7% (33 configs).
+  EXTENDED below the top 5: DeepSeek V4 Pro 0424 77.6% (#6),
+  Qwen3.7 Max 77.3% (#7), Kimi K2.6 76.7% (#10).
+  [BenchLeader Epoch](https://www.benchleader.com/benchmarks/swe_bench_verified_epoch)
+- **SWE-bench Verified (bash-only mini-SWE-agent)** — EXTENDED: the
+  same Opus 4.5 that leads any-scaffold at 79.2% scores 76.8% under
+  the minimal bash loop; BenchLeader notes a richer harness can add
+  ~15 points to the same model. One more receipt for the harness
+  thesis: scaffold choice is worth points no model swap buys.
+  [BenchLeader bash-only](https://www.benchleader.com/benchmarks/swe_bench_verified)
+- **Kaggle Verified board (mini-swe-agent 2.4.6, 30 Nov)** —
+  EXTENDED with cost + failure-class data RA should steal: Opus 5.5
+  98.2% for $895 total; GPT-6 Luna 74.8% for $8; Fable 5.2 resolved
+  98.9% of tasks it finished but ranks 9th (87.8%, $5,875) because
+  on 51 tasks the provider content filter blanked every reply and
+  the agent retried until the 2-hour limit. **Blank-reply retry
+  loops are a named harness failure class** — a loop that cannot
+  tell "provider blanked me" from "model said nothing" burns hours.
+  → ROADMAP P6.4 candidate (blank-reply guard).
+  [Kaggle](https://www.kaggle.com/benchmarks/swe-bench/swe-bench-verified/leaderboard)
+- **Terminal-Bench 4.1** — CONFIRMED: Copilot Fusion 71.2% still
+  leads; Opus 5.5 / Fable 5.2 65.8%, Gemini 4 Carbon 64.5%,
+  Sonnet 5.5 63.9% (70 configs, newest result 2 Dec). EXTENDED:
+  publisher variance is wide — on Artificial Analysis's TB 4.0 run
+  Kimi K3.1 Pro leads at 67.2% while sitting #13 (59.7%) on 4.1;
+  and a new TB-Science board exists (GPT-6.2 Astra 78.6%).
+  [BenchLeader TB](https://www.benchleader.com/benchmarks/terminal_bench) ·
+  [BenchPlot TB 4.0](https://benchplot.com/benchmarks/terminal-bench/4-0/)
+- **Maker-reported / self-reported boards** — EXTENDED, treat with
+  care: Qwen3.5-27B 75.0% Verified (Qwen, 4 Dec release — the
+  strongest small-local Verified number yet, see §4); HF official
+  board #1 Ornith-1.5-397B 86 (self-reported); SWE-bench Pro HF #1
+  Inkling-2-Small 97.7. RA already profiles ornith-1.5-397b and
+  inkling-2-small.
+  [llmbenchmark Vals](https://llmbenchmark.ai/benchmarks/vals-swe-bench) ·
+  [HF daily 2026-12-05](https://dev.to/quantid/hugging-face-official-benchmarks-daily-update-2026-12-05-4a11)
+
+### 2. Real usage — ranks stable, shares moving underneath
+
+BenchLeader/OpenRouter, data as of 5 Dec 2026 (255.9T tokens/7d):
+
+- CONFIRMED order, EXTENDED numbers: DeepSeek V4.1 Flash 1017
+  #1 at 41.8% (was 43.0% — share down, tokens +29% WoW as the
+  total grew), Hy4 flash #2 5.4%, V4.1 Flash #3 5.2%, GLM 5.3
+  Flash #4 4.8%, Opus 5.5 #5 3.2% (+29%).
+- CORRECTED context on Hy4: its token count fell −57% WoW — the
+  Dec 4 share was inflated by bring-your-own-key traffic that
+  OpenRouter now caps in counting. Usage ranks that move on
+  accounting rules are exactly why RA measures rank, not share.
+- EXTENDED: Gemini 4 Neon #10 at 1.8%, +158% WoW — the first
+  Google model in the usage top 10 (the Nov 29 spend-lead signal
+  from the Dec 4 entry is now usage-confirmed). Muse Spark 1.3
+  sits #12 (1.3%) — RA profiles it. New tail names in the live
+  snapshot: Jev 1.13 (#17) and Jev 1.14 (#18, Typesafe — no RA
+  profile yet → matrix-refresh candidates), ERNIE 5.5 Flash (#16,
+  profiled), MiMo-V2.6-Flash (#25, profiled).
+- Claude Code was the busiest app on OpenRouter over the past week
+  (13.8T tokens) — CONFIRMED harness-usage lead.
+  [BenchLeader usage](https://www.benchleader.com/usage) ·
+  [OpenRouter programming](https://openrouter.ai/collections/programming)
+
+### 3. Harness landscape — Dec 2–4 releases
+
+- **Claude Code v2.1.335–337** — EXTENDED: `claude mcp add --web`
+  registers remote MCP servers as connectors from the terminal;
+  `/plugin install` from a git address; skills can run in the
+  background; Enterprise Admin Console hooks + status line;
+  tab-completion for slash-command arguments. Plugin-from-git is
+  the steal: distribution friction is a feature.
+- **Codex CLI 0.173–0.174** — EXTENDED: **blocking hooks** landed
+  (0.173) — both frontier harnesses now ship deterministic hook
+  semantics, validating RA's P4.8 bet; cloud chats from the
+  terminal (`codex --cloud`); **signed plugin archives** verified
+  (digest + signature) before extraction. → ROADMAP P6.4 candidate
+  (signed plugin verification).
+- **Devin** — EXTENDED: Security Plugins page with per-rule
+  **shadow mode** for its Autoapprover (verdicts posted without
+  approving); webhook redirect hardening; MCP OAuth state tokens.
+  Shadow-mode approvals are dry-run hook verdicts — a cheap trust
+  ramp. → ROADMAP P6.4 candidate.
+- **Cursor → Grok Build** — CORRECTED name: SpaceXSI renamed
+  Cursor to Grok Build (30 Nov); the Agents Window was rewritten,
+  and the terminal app can **import Claude Code settings and
+  resume Claude Code / Codex sessions**. Cross-harness session
+  portability is now a meta move. → ROADMAP P6.4 candidate
+  (session import). @Cursor tags switch to @Build on 7 Dec.
+- **Claude Projects coordinator** (Team/Enterprise beta 30 Nov,
+  default-on 9 Dec): one conversation coordinates parallel threads
+  — the Legion lead pattern, productised by Anthropic. EXTENDED
+  validation, no action (RA has it).
+  [releases.sh coding agents](https://releases.sh/collections/coding-agents) ·
+  [TierPatch](https://www.tierpatch.com/new/) ·
+  [Grok Build briefing](https://directaisolutions.com/insights/ai-briefing-2026-12-01)
+
+### 4. Local-model scene — Qwen3.5 lands
+
+- EXTENDED: the Qwen3.5 family is in Ollama (0.8b/2b/4b/9b/27b/
+  35b/122b; 435 Ollama models total as of 1 Dec, Qwen ships 66).
+  Qwen3.5-27B's maker-reported 75.0% Verified makes it a serious
+  24 GB-class local candidate alongside qwen3-coder:30b (RA
+  profiles qwen3.5-27b). Qwen3.5-9B measured 89.4 tok/s decode on
+  M4 Max with 8/12 coding tasks under tuned prompts — but its
+  Epoch Terminal-Bench number is 9.2%: strong chat-coder, weak
+  terminal agent. → matrix-refresh candidate `qwen3.5:9b`
+  (local-small) with that caveat pinned.
+- EXTENDED distribution meta: `ollama launch opencode` — Ollama
+  ships first-party launchers for OpenCode/Claude Code/Codex
+  (inline config, picker, `--config`); OpenCode (~230k GitHub
+  stars, most-starred) requires ≥64k context and auto-discovers
+  local Ollama models. Local onboarding UX is a competitive
+  surface; RA's P6.3 Ollama LAN item should mirror the one-command
+  shape.
+  [HackerNoon Ollama census](https://hackernoon.com/qwen-ships-66-of-435-ollama-models-every-local-llm-in-one-list-grouped-by-family) ·
+  [Qwen3.5-9B local support](https://doesitrunlocal.com/models/qwen-qwen3-5-9b/)
+
+### 5. Feverdream gate — unchanged
+
+Read-only probe 2026-12-05: `GET /v1/models` with the stored
+credential attached → **401 Invalid gateway token**. P5.1 stays
+gated on the director's reconnect; the coder-first fire sequence
+remains one command away. No spend attempted.
+
+### 6. Actions taken today
+
+- **Meta-watch went live (P5.3 remainder closed):** live sources
+  configured (`workflows/meta-watch.sources.json` — BenchLeader
+  usage board), daily driver shipped (`scripts/meta-watch-daily.ts`
+  + `ra/src/meta-watch/daily.ts`) persisting dated snapshots under
+  `benchmarks/meta-watch/`. First live fetch: **26 rows, top-5
+  unchanged vs the 2026-12-04 seed (delta=0, below threshold=3)** —
+  the automated verdict is "no ranking change above threshold";
+  the entrants below rank 5 are seed-coverage artifacts (the seed
+  recorded the top 5 only), stated in the seed file.
+- **Seam defect found + fixed by the live run:** step summaries
+  compress to ~1200 chars, truncating the rows JSON (first attempt
+  saved rows=0 silently). Snapshots now travel by file
+  (`snapshotFile` input), movement math is a deterministic
+  `snapshot-scout` tool, and a zero-row live fetch fails by name
+  and saves no snapshot. HTML parsing is table-aware (Model-header
+  tables only) after the live page's apps table polluted a naive
+  parse. Pinned by 9 new tests incl. a 40-row board.
+- **ROADMAP queue additions (same day):** matrix-refresh
+  candidates `jev-1.13`, `jev-1.14` (Typesafe — new family),
+  `qwen3.5:9b` (local-small, TB-weak caveat); P6.4 candidates
+  blank-reply guard, signed plugin verification, shadow-mode hook
+  verdicts, cross-harness session import — each scoped with its
+  evidence above, none built on speculation.
+
+---
+
 ## 2026-12-04 — Wave 0 seed verification + first snapshot
 
 Verified live against BenchLeader, Snorkel/Terminal-Bench, OpenRouter, Anthropic docs,

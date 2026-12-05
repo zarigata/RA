@@ -87,10 +87,9 @@ describe("pilot prep (P6.2)", () => {
 
   test("runbook references real CLI surfaces and the binding bars", () => {
     for (const cmd of [
-      "workflow new pilot-fix",
       "workflow validate pilot-fix",
       "workflow run pilot-fix --pack mmorpg --dry-run",
-      "workflow run pilot-fix --pack mmorpg --live",
+      "workflow run pilot-fix --pack mmorpg --live --cwd",
       "usage --json",
       "cost --session --json",
       "run_battery.py --skip-soak",
@@ -100,9 +99,10 @@ describe("pilot prep (P6.2)", () => {
     expect(runbook).toContain("pilot-record.json");
     expect(runbook).toMatch(/never jumps\s+the battery queue/);
     expect(runbook).toContain("Abort criteria");
-    // The workflow the runbook authors does not exist yet — the runbook
-    // must not pretend otherwise (authoring is execution step 2a).
-    expect(existsSync(join(REPO, "workflows", "pilot-fix.ts"))).toBe(false);
+    // Step 2a landed (live-readiness 2026-12-05): the workflow exists
+    // and the runbook marks it authored + recorded-proven.
+    expect(existsSync(join(REPO, "workflows", "pilot-fix.ts"))).toBe(true);
+    expect(runbook).toContain("2a. Author the pilot workflow — DONE");
   });
 
   test("landing handoff carries the claim/battery discipline and asks", () => {

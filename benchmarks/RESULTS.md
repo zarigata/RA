@@ -700,6 +700,49 @@ hand-seeded `gate-state.json`, restored after capture):
 
 ![Board harness gate column, seeded demo state](../docs/assets/ra-board-gate-p52-2026-12-04.png)
 
+## Live-readiness (2026-12-05 — recorded proofs, token pending)
+
+Director order: "use coder models please to test". Everything below
+is recorded-lane proof (offline, labelled); live execution waits on
+the working feverdream token.
+
+**Coder-first subset** (`ra bench plan --coder`): 16 cells · 4 coder
+profiles (qwen3-coder-30b, devstral-24b, qwen2.5-coder-7b,
+minimax-m3.1-flash — derived from matrix tier/id, not hardcoded) +
+generic legs · est. **461,466 tokens** (runs=3). Fire order: TB
+first, cheapest first, profile leg before its generic control.
+First live smoke (cell 1, est. 15,642 tok):
+`ra bench run --suite tb --model qwen3-coder-30b --profile qwen3-coder-30b --runs 3 --live`.
+Whole subset: `ra bench run --coder-first --live --runs 3` (paced;
+profile+generic legs grouped per model; budget carries across
+groups). Recorded run of the subset: all cells pass (replay),
+TB-before-pro order pinned (`ra/tests/bench-coder.test.ts`).
+
+**`ra legion run` recorded proof** (scratch repo, fix add()):
+completed · 593 tok · 1 tool worker (glob scout) · 3 LLM calls ·
+571 ms. Planner routed claude-opus-5.5 (leverage), builder
+qwen3-coder-30b (volume coder), verify claude-opus-4.8. Run record
+in `~/.ra/legion/runs/`; tree events on the Board (capture below,
+recorded lanes). `--live` today exits 4 naming FEVERDREAM_TOKEN
+before any spawn; budget denial exits 5.
+
+**Pilot-fix workflow recorded proof** (synthetic mini-repo, planted
+`a - b` bug + pin test): pin red pre-fix → builder fix inside fence
+→ fence gate pass → pin green → completed · 1,410 tok · 737 ms ·
+5 LLM calls · 4 tool steps. Fence-violation fixture (fix outside
+fence) caught by the gate, run failed, post-fix test skipped.
+
+**CLI smoke** (`scripts/cli-smoke.sh`): **25/25 checks pass**
+(help/version/doctor shape/config/usage/harness/packs/workflows/
+bench/probe/legion recorded+ndjson+denial+live-gate). It caught one
+real defect: `ra workflow list` from `ra/` found no workflows —
+discovery now anchors at the repo root.
+
+Board tree from the recorded `ra legion run` (recorded lanes,
+builder on qwen3-coder-30b):
+
+![Board legion-run tree, recorded lanes](../docs/assets/ra-board-legionrun-liveready-2026-12-05.png)
+
 ## Live results (to fill as runs land)
 
 | Profile | Tasks | Pass | Median latency | Cost | A/B delta vs generic | Date |

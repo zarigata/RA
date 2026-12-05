@@ -11,7 +11,7 @@ P4/P5 records sit underneath.
 
 **Carried-forward P5 gates (exact state, 2026-12-04 evening):**
 
-- [ ] P5.1 Live wave execution — **GATED: working feverdream token**. Vault connection `custom.feverdream` is live but the stored value is rejected by the gateway (401 with credential attached, captain-verified); reconnect entry issued in the main chat. On reconnect the captain re-probes `/v1/models` and sends the served model list; only then does the fire sequence below run. Wiring requirement landed (`be79ed4`): every provider HTTP call sends the browser-like `RA_USER_AGENT` — the gateway is behind Cloudflare and 403/1010s bare library UAs.
+- [ ] P5.1 Live wave execution — **GATED: working feverdream token**. Vault connection `custom.feverdream` is live but the stored value is rejected by the gateway (401 with credential attached, captain-verified); reconnect entry issued in the main chat. On reconnect the captain re-probes `/v1/models` and sends the served model list; only then does the fire sequence below run. Wiring requirement landed (`be79ed4`): every provider HTTP call sends the browser-like `RA_USER_AGENT` — the gateway is behind Cloudflare and 403/1010s bare library UAs. Live-readiness landed 2026-12-05 (director order "use coder models please to test"): `ra legion run` CLI, coder-first bench subset (`plan --coder` / `run --coder-first`), pilot-fix workflow, cli-smoke gate — the first live test is coder-models-first and one command away (see P5.1 fire sequence).
 - [ ] P5.2 First live iteration — machinery landed 2026-12-04 (gate + proposals + apply/revert + deltas + profile-iterate workflow + meta-watch candidates); gated on P5.1 numbers.
 - [ ] P5.3 RA.md landings — bundles ready for all four fleet projects; each landing awaits its fleet crew's LANDING.md run under its own claim. Meta-watch live seam **proven vs fixture server** 2026-12-04 (`be79ed4`); daily-cron invocation gated on live source URLs being configured + first live fetch.
 - [ ] P5.3 Live fleet pilot — gated on P5.1 numbers + director's pick; design ready for one-read approval in `docs/adoption/PILOT.md` (recommended: mmorpg).
@@ -226,17 +226,27 @@ every provider HTTP call sends the browser-like `RA_USER_AGENT`
 (`docs/PROVIDERS.md`); a 403/1010 on token day means that header
 regressed, not that the token is wrong.
 
-**Fire sequence (token lands → live numbers):** 1) director enters the
-token via Secure Vault, `FEVERDREAM_TOKEN` exported for RA · 2)
-`ra provider probe feverdream` — served models mapped to profiles + lanes,
-gateway caps folded into the ledger, `benchmarks/feverdream-model-map.json`
-written · 3) map reviewed (inferred mappings get profiles or named
-exclusions; mapping table into `docs/HARNESS_MATRIX.md`) · 4)
-`ra bench plan` cells paced per lane (`paceWave` over the plan's own
-estimates) · 5) `ra bench run --live` waves (pacing on by default;
-`--no-pace` opts out) → summaries → first `live-eval`/`tuned` transitions
-through the P4.10 gate · 6) Legion live re-run vs the recorded pair ·
-7) Ponytail A/B verdict · 8) live hook-reaction proof.
+**Fire sequence (token lands → live numbers; coder-first since
+2026-12-05, director order "use coder models please to test"):**
+1) director enters the token via Secure Vault, `FEVERDREAM_TOKEN`
+exported for RA · 2) `ra provider probe feverdream` — served models
+mapped to profiles + lanes, gateway caps folded into the ledger,
+`benchmarks/feverdream-model-map.json` written · 3) map reviewed
+(inferred mappings get profiles or named exclusions; mapping table
+into `docs/HARNESS_MATRIX.md`) · 4) **coder smoke cell**:
+`ra bench run --suite tb --model qwen3-coder-30b --profile
+qwen3-coder-30b --runs 3 --live` (first cell of `ra bench plan
+--coder`; proves token + provider + scaffold at ~15.6k est. tokens)
+· 5) **coder subset**: `ra bench run --coder-first --live --runs 3`
+(16 cells, ~461k est. tokens, paced; profile+generic legs on
+qwen3-coder-30b / devstral-24b / qwen2.5-coder-7b /
+minimax-m3.1-flash) → first `live-eval`/`tuned` transitions through
+the P4.10 gate · 6) `ra legion run "<task>" --live` smoke on a
+scratch repo (live Legion lanes end-to-end) · 7) full 88-cell wave
+paced per lane (`ra bench plan` + `ra bench run --live` waves;
+pacing on by default, `--no-pace` opts out) · 8) Legion live re-run
+vs the recorded pair · 9) Ponytail A/B verdict · 10) live
+hook-reaction proof.
 - [ ] Connector + provider wiring: feverdream provider block in ra.json (`{env:VAR}` template only), `ra doctor` provider check green against the live endpoint, `ra setup --check` recognises the lane — scaffolding DONE 2026-12-04 (provider block + `ra provider probe` with clean missing-token exit 4, fake-gateway pinned); live doctor/setup checks ride the token
 - [ ] Model→profile mapping: enumerate the endpoint's served models (`/v1/models`), map each to a matrix profile (exact/alias/inferred labelled), record the mapping table in `docs/HARNESS_MATRIX.md`; unmapped served models get profiles or a named exclusion — probe built + mapping pinned on the fake gateway (exact/alias/inferred, leverage-first); the live enumeration runs on token landing
 - [ ] 88-cell bench (`ra bench plan`): profile + generic legs × tb/pro × 3 runs on served models; summaries in `benchmarks/runs/`; first profiles move `smoke-passed` → `live-eval` only through the P4.10 tuned-labelling gate; RESULTS.md live table filled with pass@1/pass@3, median tokens/time, cost
@@ -246,6 +256,7 @@ through the P4.10 gate · 6) Legion live re-run vs the recorded pair ·
 - [ ] Workflow live re-runs: matrix-refresh, pack-inventory, review-change on live lanes; run records + token deltas vs recorded runs in RESULTS.md
 - [x] Usage-aware router: per-lane window tracking (leverage vs volume) fed by provider usage + typed rate-limit hints; spawn-time pacing (wait-for-reset or downgrade-to-volume) pinned by tests with a fake gateway clock; a run never fails mid-flight from a window cap (2026-12-04 prep: `~/.ra/usage-lanes.json` ledger — windowed tokens+requests per lane, provisional caps from ra.json `lanes` until gateway headers override, resets from `retry-after`/`x-ratelimit-reset` hints else window arithmetic; `routeWork` decision matrix — leverage-class (planner/synthesis/architect + frontier bench cells) never downgrades and queues to reset, volume-class never routes to leverage (named denial, exit 5), ≥80% degrades to the freest lane, at-cap queues with wait-until-reset; Legion spawn routing + bench wave pacing (`paceWave` over `ra bench plan` estimates, refusal carries the exact reset) wired and pinned by `ra/tests/usage-lanes.test.ts` + `ra/tests/router-lanes.test.ts` incl. fake-gateway end-to-end; `ra usage` shows used/cap/remaining/reset-in. Live pacing proof rides P5.1 execution)
 - [x] Board Band lane strip: per-lane usage vs window + time-to-reset rendered from the router's ledger (data addition on the approved Band; no Board rework) (2026-12-04: `BandState.lanes` from the ledger, server + client render with brass usage bars (hot-red ≥80%), SSE telemetry re-renders; `ra/tests/board.test.ts` pins the data shape; seeded proof capture `docs/assets/ra-board-lanes-p51prep-2026-12-04.png` — leverage 62% / volume 83% / local 12% with reset countdowns, labelled seeded)
+- [x] Live-readiness (2026-12-05, director order "continue to make RA good and test in your VM using CLI… use coder models please to test"): `ra legion run "<task>" [--pack] [--cwd] [--live|--recorded] [--budget] [--json|--format ndjson]` — tool-first scout → planner (leverage) → builder (volume, worktree-isolated) → verify, usage-paced lane routing, scope claims, run records in `~/.ra/legion/runs/` merged into Board past tasks, tree events to the daemon; `--live` fails clean exit 4 naming the missing env (keyless loopback providers must answer a probe) before any spawn; recorded proof 593 tok / 1 tool worker / 3 LLM calls (`ra/tests/legion-run.test.ts`, Board capture `docs/assets/ra-board-legionrun-liveready-2026-12-05.png`, recorded lanes labelled). Coder-first bench subset: `ra bench plan --coder` (16 cells, ~461k est. tokens, TB first, cheapest first; coder family derived from matrix tier/id) + `ra bench run --coder-first` (fire order, paced, budget carries across groups). CLI smoke gate: `scripts/cli-smoke.sh` (25 director-surface checks, spawn-pinned by `ra/tests/cli-smoke.test.ts`; caught + fixed workflow discovery missing the shipped set from `ra/` — discovery now anchors at the repo root). Pilot-fix workflow: P6.2 below.
 
 ### P5.2 — Tuned-profile iteration loop
 - [x] Bench-delta report (2026-12-04): `ra harness deltas [--json]` renders per-profile profile-vs-generic pass@1/token/time deltas from the latest paired summaries; ≤0 on both suites flags REWORK (test-pinned); Board harness view shows bench scores + gate state
@@ -315,6 +326,7 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
 - Entry gate: director's pick recorded (project + task class + spend ceiling) from `docs/adoption/PILOT.md`; P5.1 numbers landed; the picked project's RA.md landed by its fleet crew.
 - Owner: director (pick) → fleet crews (landings) → RA crew (pilot measurement).
 - [x] Director pick recorded 2026-12-04 22:38 -03: "Pilot MMORPG first (recommended)" — pilot project = mmorpg. Candidate tasks verified read-only + ranked in PILOT.md (primary: NPC leash/spawn-camp fix, `server/main.go` `stepNPCs`; fallback: Oasis S4 flake hardening; chunk-residency deferred past P6). Proposed ceiling ≤25% leverage window + ≤50% volume window (PROVISIONAL). Execution runbook: `docs/adoption/PILOT_RUNBOOK.md`; mmorpg landing handoff: `docs/adoption/mmorpg/LANDING_HANDOFF.md`.
+- [x] Pilot workflow authored (runbook step 2a, 2026-12-05): `workflows/pilot-fix.ts` — scout → pre-fix pin test (pack `go-test`; pack suites now bridge as write-class tools) → builder (volume, scope-claimed to the fence) → fence gate (`git diff` vs fence, violation stops the run) → post-fix test → critic → planner synthesis; recorded-proven on a synthetic mini-repo (pin red → fix → gate pass → pin green, 1,410 tok; fence-violation fixture caught). Pack tools bind to the pilot worktree via `packRootOverride` (explicit `--cwd` with `--pack`), never the fleet main tree. Exact live command in the runbook.
 - [ ] RA.md landings: each fleet crew runs its `docs/adoption/<project>/LANDING.md` under its own claim; `docs/PACKS.md` adoption state flips per pack with proof numbers reported back. RA writes nothing into fleet trees.
 - [ ] Live pilot on mmorpg (recorded −54%, richest pack): same task, crew baseline vs RA Legion, success = tokens ≤ baseline **and** test parity **and** no out-of-scope writes; wall-clock reported either way; abort criteria in PILOT.md are binding. Gated on: P5.1 numbers, mmorpg RA.md landing, director task+ceiling confirmation, P6 battery verdict (pilot never jumps the battery queue).
 - [ ] Rollout order mmorpg → zaryville → fuse-racers → erathia, each repeating the protocol at smaller scale; erathia (+13% recorded boundary) rolls out only if live numbers move its boundary — no project inherits another's verdict.

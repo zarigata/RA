@@ -1,0 +1,294 @@
+# RA — Harness Matrix (P4.2/P4.3)
+
+> The harness is where scores move. Terminal-Bench scores harness+model
+> pairs; the same model swings 10+ points by agent loop, and Epoch's
+> constant-scaffold board understates models tuned for a different loop.
+> RA's answer: a tuned harness profile per top model, resolved
+> automatically, eval-gated before it counts as tuned.
+> Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
+
+## Design
+
+**Tiers** (maintainability: 100 profiles stay manageable as tier defaults +
+family defaults + per-model overrides):
+
+| Tier | Who | Shape |
+| --- | --- | --- |
+| `frontier-cloud` | Opus/Fable/GPT-6/Gemini 4/Muse Spark class | 1M-class windows, high/max reasoning, XML-section prompts, native tools |
+| `mid-cloud` | Sonnet/Haiku/Flash/DeepSeek/GLM/Kimi value lanes | fast, mid cost, Markdown prompts, native tools |
+| `code-specialized` | Qwen3 Coder 480B, MiniMax class | diff edits, aggressive repair, always self-review |
+| `local-large` | qwen3-coder:30b, qwen3.8:27b, devstral, gpt-oss:20b | compact prompts, fenced-JSON tools, budget clamped by server num_ctx |
+| `local-small` | qwen2.5-coder:7b class | minimal prompts, RA-text tools, whole-file edits, verify everything |
+
+**Profile fields** (`ra/src/harness/matrix.ts`):
+
+- `contextWindow` / `contextBudget` — nominal vs planned-against tokens.
+  The runtime further clamps local budgets by the serving host's num_ctx
+  ceiling (`anubis/src/context-limits.ts`); the profile budget is the
+  planning ceiling, never the marketing number.
+- `pressure.low` / `pressure.critical` — fractions of the budget where a
+  run switches to wrap-up mode, then checkpoints and continues. Small
+  local models wrap up earlier (0.60/0.85); frontier models run longer
+  (0.75/0.92).
+- `promptStyle` — `xml-sections` (Anthropic), `markdown` (OpenAI/Google),
+  `compact` (open-weight cloud + local large), `minimal` (local small).
+- `toolCall.format` + `repair` + `maxRepairAttempts` — how the model is
+  asked to call tools, and how hard RA works to rescue malformed calls
+  before giving up: `strict` (clean JSON/XML/RA-text only), `lenient`
+  (+ trailing commas, prose extraction), `aggressive` (+ single-quoted
+  JSON, truncated-JSON closing, lowercase RA verbs). Repair machinery:
+  `ra/src/harness/repair.ts`; every repair is named for telemetry.
+- `editFormat` — `search-replace` (RA's `<<<<<<< OLD` blocks), `diff`
+  (unified hunks with context verification), `whole-file` (small models
+  mangle diffs; one file per step). Cross-format payloads are rejected —
+  a diff fed to a whole-file applier is corruption, not an edit.
+- `temperature`, `reasoning` — sampling + effort defaults per role lane.
+- `retry.maxAttempts`, `retry.selfReview` — `none` / `on-failure` /
+  `always`. Weaker models self-review always; frontier models only after
+  a failure (self-review costs a full extra pass).
+- `roles` — planner/builder/critic/scout fit, 0–5. MoA assignment reads
+  these (P4.4): Opus/Fable critic, Sonnet builder, Haiku/Flash scout,
+  DeepSeek Flash volume builder.
+- `costTier`, `latencyTier` — routing hints for Provider Mosaic.
+- `evalStatus` — `provisional` → `smoke-passed` → `live-eval`. A profile
+  is **tuned** only at `live-eval` with a recorded result in
+  `benchmarks/RESULTS.md` (P4.3). Smoke-passed means the harness
+  machinery works for that profile offline; it says nothing about the
+  live model's coding quality, and the docs must never blur the two.
+
+**Resolution** (`resolveHarness`): exact profile id → longest alias
+substring match on the bare model id (provider prefix stripped) →
+family+tier inference (size hints: `:7b` → local-small) → generic
+mid-cloud. Longest-match matters: `qwen3-coder:30b` resolves to the
+local 30B profile, not the hosted 480B; `deepseek-v4-pro` beats
+`deepseek-v4`. Unknown models get an inferred profile labelled as such —
+usable immediately, tuned never (until profile + eval land).
+
+## Ranking — profiles 26–50 (P4.3 slice 1, 2026-12-04)
+
+Ranked by real usage first (OpenRouter token share, Ollama pulls), then
+benchmark presence (SWE-bench / Terminal-Bench / Aider Polyglot) and
+models.dev catalog presence. Sources checked live 2026-12-04:
+[OpenRouter top-50 (Tidelines archive)](https://tidelines.ai/openrouter-rankings),
+[BenchLeader usage](https://www.benchleader.com/usage),
+[Ollama pulls ranking](https://www.logeshwaran.org/2026/11/ollama-models-list-ranked.html),
+[Morph Ollama guide](https://www.morphllm.com/best-ollama-models),
+[Aider Polyglot (BenchLeader)](https://www.benchleader.com/benchmarks/aider_polyglot),
+[coding-LLM comparison](https://nhimg.org/coding-llms-compared).
+
+| # | Profile | Evidence | Tier |
+| --- | --- | --- | --- |
+| 26 | `gpt-6-luna` | OpenRouter #6, 3.21% of tokens, 33.4T/30d at $0.10/$0.50 | mid-cloud |
+| 27 | `gpt-5.6-luna` | OpenRouter #8, 1.86%, fastest top-10 riser (+1.48pp/7d) | mid-cloud |
+| 28 | `nemotron-3-ultra` | OpenRouter #9, 1.78%, 16.3T/30d; NVIDIA 550B-A55B open MoE | mid-cloud |
+| 29 | `minimax-m3.1-flash` | OpenRouter #10, 1.75%; Pro V2 96.6% | code-specialized |
+| 30 | `glm-5.3` | OpenRouter #13, 1.38%; 1M ctx full model above the Flash lane | mid-cloud |
+| 31 | `muse-spark-1.3` | OpenRouter #15, 1.25%; Spark 1.1 holds Pro #1 (61.5%) | frontier-cloud |
+| 32 | `gpt-6.2-sol` | OpenRouter #21, 1.11%, +0.90pp/30d | mid-cloud |
+| 33 | `mimo-v2.6-flash` | OpenRouter #23, 0.85%; Nov-2026 Ollama local arrival | mid-cloud |
+| 34 | `gpt-6.1-sol` | OpenRouter #24, 0.71%; provider-positioned coding model | mid-cloud |
+| 35 | `gemini-3.8-flash` | OpenRouter #25, 0.70%; 1M-class Flash scout lane | mid-cloud |
+| 36 | `gpt-6.1-terra` | OpenRouter #27, 0.64%; Terra value lane | mid-cloud |
+| 37 | `glm-5.4` | OpenRouter #29, 0.60%, rising | mid-cloud |
+| 38 | `qwen3.8-flash` | OpenRouter #33, 0.37%; hosted sibling of local 27B | mid-cloud |
+| 39 | `hy4` | OpenRouter #35 daily, #5 over 30d (38.9T) | mid-cloud |
+| 40 | `mimo-v2.6-pro` | OpenRouter #39, 0.29% | mid-cloud |
+| 41 | `grok-4.7` | Aider Polyglot 79.6% (Grok 4), SWE-bench Verified 71.4%; xAI frontier, 500K ctx | frontier-cloud |
+| 42 | `grok-build-0.1` | xAI dedicated coding model, 256K (early access) | code-specialized |
+| 43 | `codestral-2508` | Mistral dedicated code model, 256K, FIM; models.dev catalog | code-specialized |
+| 44 | `deepseek-v3.2` | Top open model on Aider Polyglot (74.2%); Verified 72.6% | code-specialized |
+| 45 | `copilot-fusion` | Terminal-Bench 4.1 #1 (71.2%, GitHub Copilot hosted mix) | frontier-cloud |
+| 46 | `gemini-4-argon` | SWE-Bench Pro V2 99.2%; efficient frontier reasoning | frontier-cloud |
+| 47 | `llama3.1-8b` | Ollama #1 by pulls (121.4M) | local-small |
+| 48 | `deepseek-r1-14b` | deepseek-r1 family 95.5M pulls; R1 0528 Aider 71.4% | local-small |
+| 49 | `gemma4-e4b` | gemma4 family 29.9M pulls; small-end vision+audio leader | local-small |
+| 50 | `qwen3-8b` | qwen3 family 44.9M pulls; default free 8GB pick (tools+thinking) | local-small |
+
+## Ranking — profiles 51–75 (P4.3 slice 2, 2026-12-04)
+
+Landed by the Legion self-hosting pilot (`ra legion pilot`, P4.11):
+the queued candidates below plus a ranking refresh against the
+OpenRouter top-50 (Tidelines archive, as of 2026-12-03). Smoke gate
+after insertion: **1641/1641 checks across 75 profiles**. All 75 are
+`smoke-passed`; none is tuned until live evals land.
+
+| # | Profile | Evidence | Tier |
+| --- | --- | --- | --- |
+| 51 | `ernie-5.5-flash` | OpenRouter #20, 1.13% (free preview; thin coding record) | mid-cloud |
+| 52 | `nemotron-3.5-super-vl` | OpenRouter #18, 1.16%; vision-first | mid-cloud |
+| 53 | `muse-ember` | OpenRouter #28, 0.62%, +0.36pp/30d | mid-cloud |
+| 54 | `inkling-2-small` | OpenRouter #30, 0.47% (Thinking Machines) | mid-cloud |
+| 55 | `glm-4.7-flash` | Queued candidate; local GLM lane | local-large |
+| 56 | `gpt-5.4-mini` | Queued candidate; OpenAI value lane | mid-cloud |
+| 57 | `kimi-k2.5` | Queued candidate; K2 line | mid-cloud |
+| 58 | `llama-3.3-70b` | Queued candidate; 70B local class | local-large |
+| 59 | `qwen3-32b` | Queued candidate; mid-size Qwen local | local-large |
+| 60 | `phi-4` | Queued candidate; 16k window caps budget at 12k | local-small |
+| 61 | `ergo-1.0` | OpenRouter #16, 1.25%, new entrant (Amazon) | mid-cloud |
+| 62 | `deepseek-v4-flash-0731` | OpenRouter #22, 1.00%; dated snapshot lane | mid-cloud |
+| 63 | `deepseek-v4-flash-0423` | OpenRouter #26, 0.66%; earlier snapshot | mid-cloud |
+| 64 | `glm-5.2` | OpenRouter #32, 0.38%; Epoch Verified 78.7% (max) | mid-cloud |
+| 65 | `deepseek-v4-pro-0813` | OpenRouter #36, 0.32%; dated Pro snapshot | mid-cloud |
+| 66 | `kimi-k3` | OpenRouter #37, 0.30%; K3 base | mid-cloud |
+| 67 | `mistral-small-24b` | Ollama local staple, 24B class (Qwen3.8-27B already in slice 1) | local-large |
+| 68 | `gemini-3-flash-preview` | OpenRouter #41, 0.27% | mid-cloud |
+| 69 | `solar-mini-4.5` | OpenRouter #42, 0.27% (Upstage) | mid-cloud |
+| 70 | `gpt-6-luna-pro` | OpenRouter #43, 0.27% | mid-cloud |
+| 71 | `gemini-4-hydrogen` | OpenRouter #44, 0.26% | mid-cloud |
+| 72 | `gemini-3.1-flash-lite` | OpenRouter #47, 0.25%; cheapest Gemini scout | mid-cloud |
+| 73 | `gemma4-31b` | OpenRouter #48, 0.23% hosted; 31B local sibling | local-large |
+| 74 | `minimax-m3` | OpenRouter #49, 0.22%; base M3 | code-specialized |
+| 75 | `claude-sonnet-5` | OpenRouter #45, 0.26%; prior Sonnet generation | mid-cloud |
+
+## Ranking — profiles 76–100 (P4.3 slice 3, 2026-12-04)
+
+Landed by the Legion pilot machinery (`bun
+benchmarks/legion-pilot-slice3.ts`, recorded lanes; numbers in
+`benchmarks/RESULTS.md`). Ranking refresh checked live 2026-12-04:
+[Tidelines OpenRouter top-50](https://tidelines.ai/openrouter-rankings)
+(as of 2026-12-03), [BenchLeader usage](https://www.benchleader.com/usage)
+(data as of 4 Dec 2026), [Ollama pulls](https://www.logeshwaran.org/2026/11/ollama-models-list-ranked.html)
+(library read 2026-11-27), [Aider Polyglot](https://www.benchleader.com/benchmarks/aider_polyglot)
+(read 4 Dec 2026), [Terminal-Bench 4.1 AA](https://www.benchleader.com/benchmarks/aa_terminalbench_41),
+[BenchLM Ollama board](https://benchlm.ai/best/ollama-models). The
+OpenRouter top-50 was already fully covered by slices 1–2 except
+the lanes below, so the tail is filled by evidence tier — usage,
+then Ollama pulls, then benchmark presence — labelled per pick.
+Smoke gate after insertion: **2197/2197 checks across 100
+profiles**. All 100 are `smoke-passed`; none is tuned until live
+evals land. Board proof: `docs/assets/ra-board-harness-100-2026-12-04.png`
+(1280×720, harness view showing 100 profiles at 2197/2197).
+
+| # | Profile | Evidence | Tier |
+| --- | --- | --- | --- |
+| 76 | `deepseek-v4.1-flash-1017` | usage: OpenRouter #1, 36.94% daily share; BenchLeader weekly 43.0%; Oct-17 checkpoint lane | mid-cloud |
+| 77 | `deepseek-v4-flash` | usage: BenchLeader weekly #19 (0.99%), 30d #16 (1.3%); Aider 70.2% | mid-cloud |
+| 78 | `deepseek-v4-flash-0420` | usage: BenchLeader 30d #20, 0.93% (8.62T) | mid-cloud |
+| 79 | `step-5` | usage: StepFun GA 2026-11-30 (Preview was Nov OR #7, 6.27T/wk; FrontierCode-AA 25.1%) | mid-cloud |
+| 80 | `gpt-6-astra` | benchmark: Terminal-Bench 4.1 AA #15, 60.1% (xhigh) | frontier-cloud |
+| 81 | `llama3.2-3b` | pulls: Ollama #4 (88.5M), tools | local-small |
+| 82 | `qwen2.5-32b` | pulls: Ollama #5 (47.3M) | local-large |
+| 83 | `gemma3-27b` | pulls: Ollama #7 (42.2M); Aider 4.9% — vision/scout lane, weak coding bench | local-large |
+| 84 | `mistral-7b` | pulls: Ollama #9 (34.3M), tools, 32k window | local-small |
+| 85 | `qwen3.5-27b` | pulls: Ollama #11 (27.6M); BenchLM 41.3 | local-large |
+| 86 | `gpt-5` | benchmark: Aider Polyglot #1, 88.0% | frontier-cloud |
+| 87 | `o3-pro` | benchmark: Aider Polyglot #3, 84.9% | frontier-cloud |
+| 88 | `gemini-2.5-pro` | benchmark: Aider Polyglot 83.1% (thinking) | frontier-cloud |
+| 89 | `o4-mini` | benchmark: Aider Polyglot 72.0% | mid-cloud |
+| 90 | `deepseek-r1-671b` | benchmark: Aider Polyglot 71.4% (full R1) | mid-cloud |
+| 91 | `qwen3-235b-a22b` | benchmark: Aider Polyglot 59.6% | mid-cloud |
+| 92 | `kimi-k2` | benchmark: Aider Polyglot 59.1% (0711) | mid-cloud |
+| 93 | `gpt-oss-120b` | benchmark: Aider Polyglot 41.8% | local-large |
+| 94 | `ornith-1.5-397b` | benchmark: BenchLM Ollama #1, 63.2 (hosted lane) | mid-cloud |
+| 95 | `qwen3.8-flash-next` | benchmark: BenchLM 60.3 | mid-cloud |
+| 96 | `inkling-2-mini` | benchmark: BenchLM 55.4; 26B-A5B local | local-large |
+| 97 | `qwen4-35b-a3b` | benchmark: BenchLM 52.3 | local-large |
+| 98 | `qwen3.6-27b` | benchmark: BenchLM 43.2 | local-large |
+| 99 | `laguna-s-2.1` | benchmark: BenchLM 42.7; Poolside coding lab | code-specialized |
+| 100 | `mistral-medium-3.5` | benchmark: BenchLM 42.3; 128B | mid-cloud |
+
+New families this slice: `stepfun`, `ornith`, `poolside` (compact
+prompts, aggressive repair — the open-weight family shape).
+Excluded as non-coding lanes: D1 Ultra — the queued hold is now
+resolved (lab verified: Liquid AI), but it is a decision/
+classification endpoint, the same class as Jev 1.13/1.14 and Pplx
+Decider; nomic-embed-text (embedding). Step 5 Preview was
+delisted 2026-12-03 and is superseded by Step 5 GA. Legacy pull
+lanes (gemma2, llama3) and superseded flagships (Claude Opus 4)
+were held: pulls alone do not earn a profile over a current
+generation. RA profiles serve coding lanes; usage alone does not
+earn a harness profile.
+
+## Eval gate
+
+**v1 (shipped, offline):** `ra harness smoke` runs, per profile: schema
+validation, budget floor, pressure-threshold firing, a tool-call repair
+corpus (13 cases: clean/fenced/XML/RA-text at strict; trailing commas
+and prose extraction at lenient; single-quotes/truncation/lowercase at
+aggressive; garbage must be rejected at every level), and an edit corpus
+(own-format apply + reject cases + cross-format corruption guard).
+A case above a profile's repair rank is an expected miss, not a failure.
+Results: `benchmarks/RESULTS.md`.
+
+**P4.3 (live):** `ra eval` per profile on `benchmarks/` tasks — local/
+Ollama and free tiers first; paid-API evals prepared with the exact ask
+(model, tasks, estimated cost) and parked until the director approves
+spend. Constant-scaffold comparisons (profile on/off, same tasks) prove
+each tuning pays (P4.10). Slice 1 (2026-12-04): matrix expanded 25 → 50,
+smoke gate 1090/1090; live-eval plan + parked paid ask in
+`benchmarks/RESULTS.md` (live runs blocked on Ollama reachability from
+the build VM — see RESULTS for the exact unblock).
+
+## CLI
+
+```bash
+ra harness list [--json]              # all profiles
+ra harness show <model> [--json]      # one profile (resolves model ids)
+ra harness resolve <model> [--json]   # model id → profile it will run under
+ra harness smoke [--json]             # offline eval gate (exit 1 on failure)
+ra harness gate <profile> [--suite tb|pro] [--tolerance N] [--dry-run] [--json]
+ra harness iterate <profile> [--from <runId>] [--json]
+ra harness apply-proposal <id> [--allow-synthetic]
+ra harness revert-proposal <id>
+ra harness deltas [--json]            # profile-vs-generic bench deltas
+```
+
+## Refresh cadence + iteration loop (P5.2)
+
+The matrix is refreshed on the **meta-watch cadence**: whenever the
+daily meta-watch (`workflows/meta-watch.ts`) reports ranking
+movement at or above threshold, or monthly, whichever comes first.
+An above-threshold run emits two candidate lists in its drafted
+META_LOG entry: matrix-refresh candidates (new/changed models →
+`workflows/matrix-refresh.ts`) and profile-iterate candidates
+(movers with a dedicated profile → `ra harness iterate <id>`).
+Every refresh re-runs the smoke gate and records the evidence tier
+per pick in the ranking tables above; the last refresh date is the
+newest dated META_LOG entry with candidates.
+
+The iteration loop turns bench evidence into profile edits without
+reviewer memory in the loop:
+
+1. `ra harness gate <profile>` judges the latest **live** bench
+   summary against its previous live summary (same suite, scaffold
+   version, and runs-per-task — anything else is a named refusal,
+   exit 3; recorded-lane summaries never gate). A pass@1 drop
+   beyond tolerance (`--tolerance`, else `harness.gate_tolerance`
+   in ra.json, else 0) fails with exit 1 and names the tasks that
+   flipped pass→fail; >20% median-token growth at equal pass@1 is
+   a warning. Verdicts persist to `benchmarks/gate-state.json`
+   (the Board's Gate column reads it); `--dry-run` judges only.
+2. `ra harness iterate <profile> --from <runId>` classifies the
+   summary's failed rows (tool-call-malformed, edit-format-reject,
+   context-overflow, timeout, wrong-answer) and drafts a
+   field-level edit proposal under `benchmarks/proposals/` —
+   repair ladder, edit format, budget/pressure, retry/reasoning,
+   temperature/self-review — with the exact bench + gate commands
+   that validate it. Proposals never auto-apply and never change
+   `evalStatus` (only live bench tunes).
+3. `ra harness apply-proposal <id>` smoke-gates the candidate
+   inside the full matrix, refuses stale proposals (profile
+   changed since drafting) and synthetic-sourced ones (without
+   `--allow-synthetic`, for scratch matrices), rewrites the
+   profile's `profile(...)` call, and appends provenance to the
+   Profile changelog below. `ra harness revert-proposal <id>`
+   restores the prior call byte-identical.
+4. `ra harness deltas` renders profile-vs-generic pass@1/token/
+   time deltas from the latest paired summaries; a profile at ≤0
+   on both suites is flagged REWORK.
+5. `workflows/profile-iterate.ts` runs steps 1–2 as one saved
+   workflow (summary-read → scout → builder proposal → gate-dry →
+   smoke gate → report) and applies nothing.
+
+## Roadmap
+
+- P4.3: live evals + matrix expansion 25 → 100. Slice 1 done 2026-12-04
+  (25 → 50). Slice 2 done 2026-12-04 (50 → 75, landed by the Legion
+  pilot; smoke 1641/1641). Slice 3 done 2026-12-04 (75 → 100, Legion
+  recorded run; smoke 2197/2197) — the top-100 matrix is complete.
+  Live-eval plan in RESULTS.md; runs wait on the feverdream endpoint
+  token (director-provided live wave), then profiles move
+  smoke-passed → tuned.
+- P4.4: runner/router/MoA consume profiles automatically (budget,
+  repair, edit format, retry/self-review, role fit; fallback chains
+  carry the fallback model's profile).

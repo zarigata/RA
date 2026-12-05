@@ -1,0 +1,21 @@
+{
+  "id": "ow-cacd0b00",
+  "suite": "ownwork",
+  "title": "feat(p6.4): Pareto bench reporting — frontier, cheapest good-enough, Board stars",
+  "difficulty": "medium",
+  "timeoutMs": 300000,
+  "expectedFiles": [
+    "benchmarks/RESULTS.md",
+    "ra/src/bench/pareto.ts",
+    "ra/src/bench/run.ts",
+    "ra/src/cli.ts",
+    "ra/src/server/web.ts",
+    "scripts/offline-tests.txt"
+  ],
+  "provenance": {
+    "repo": "/home/hatch/workspace/projects/ra",
+    "commit": "cacd0b002f48be846248a1031d0de15c5264e255",
+    "parent": "64976a2909417ec9b28e026621ec4b65d8dbff20",
+    "harvestedAt": "2026-12-05T15:27:28.840Z"
+  }
+}

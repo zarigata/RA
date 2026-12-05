@@ -1,0 +1,58 @@
+# RA — Relic Agent
+
+# Secrets / local environment
+.env
+.env.*
+!.env.example
+
+# RA local state
+.ra/
+.zcode/
+
+# Internal development artifacts — not shipped (kept locally by developers)
+docs/archive/
+ANUBIS-SPEC.md
+EVALUATION.md
+INDEX.md
+PLAN.md
+DECISIONS.md
+BUGS.md
+BLOCKED.md
+STATUS.md
+
+# Dependencies
+**/node_modules/
+
+# Build / test output
+/dist/
+/build/
+/coverage/
+**/coverage/
+*.tsbuildinfo
+*.log
+/tmp/
+
+# Python caches
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Tool / editor caches
+.cache/
+**/.cache/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Embedded dependency caches
+anubis/.anubis/node_modules/
+.opencode/node_modules/
+.ra-legion/

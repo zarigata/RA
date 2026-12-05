@@ -1,0 +1,21 @@
+{
+  "id": "ow-64976a29",
+  "suite": "ownwork",
+  "title": "feat(p6.4): task-fit tool subsets per role with named refusals (IBM lesson)",
+  "difficulty": "medium",
+  "timeoutMs": 300000,
+  "expectedFiles": [
+    "ra/src/agent.ts",
+    "ra/src/legion/lead.ts",
+    "ra/src/legion/run-cli.ts",
+    "ra/src/legion/types.ts",
+    "ra/src/tool-subsets.ts",
+    "scripts/offline-tests.txt"
+  ],
+  "provenance": {
+    "repo": "/home/hatch/workspace/projects/ra",
+    "commit": "64976a2909417ec9b28e026621ec4b65d8dbff20",
+    "parent": "329c28eba8495b08b5cb302ad3647d2efc65bcbd",
+    "harvestedAt": "2026-12-05T15:27:29.469Z"
+  }
+}

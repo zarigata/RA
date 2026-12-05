@@ -315,12 +315,12 @@ describe("bench CLI surface (P4.10)", () => {
   const cli = join(import.meta.dir, "..", "src", "cli.ts");
   const repoRoot = join(TASKS_ROOT, "..", "..");
 
-  test("ra bench list --json lists 20 tasks", async () => {
+  test("ra bench list --json lists 23 tasks (12 tb + 8 pro + 3 ownwork)", async () => {
     const proc = Bun.spawn(["bun", cli, "bench", "list", "--json"], { cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
     const out = await new Response(proc.stdout).text();
     expect(await proc.exited).toBe(0);
     const parsed = JSON.parse(out) as { id: string }[];
-    expect(parsed.length).toBe(20);
+    expect(parsed.length).toBe(23);
   }, 60_000);
 
   test("ra bench controls works from a nested cwd (paths anchor at repo root, not process.cwd())", async () => {
@@ -330,14 +330,14 @@ describe("bench CLI surface (P4.10)", () => {
     expect(await proc.exited).toBe(0);
     const parsed = JSON.parse(out) as { ok: boolean; controls: unknown[] };
     expect(parsed.ok).toBe(true);
-    expect(parsed.controls.length).toBe(20);
+    expect(parsed.controls.length).toBe(23);
   }, 120_000);
 
   test("ra bench list works from outside the repo entirely", async () => {
     const proc = Bun.spawn(["bun", cli, "bench", "list", "--json"], { cwd: tmpdir(), stdout: "pipe", stderr: "pipe" });
     const out = await new Response(proc.stdout).text();
     expect(await proc.exited).toBe(0);
-    expect((JSON.parse(out) as unknown[]).length).toBe(20);
+    expect((JSON.parse(out) as unknown[]).length).toBe(23);
   }, 60_000);
 
   test("ra bench run without --model is a usage error (exit 2)", async () => {

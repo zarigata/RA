@@ -1,0 +1,430 @@
+// Pack proof (P4.7, generalised): RA's Legion lead runs a read-only
+// test-surface inventory against ANY pack declaring an `inventory`
+// spec — glob listings, counter tools, and evidence reads executed
+// by tool workers through the Legion bridge (arg-taking and
+// subdir-cwd pack tools included, allowlists intact) — against a
+// single-agent recorded baseline on the same task.
+//
+// Honesty contract (same as the P4.11 pilot): no model endpoint is
+// reachable from the build VM, so LLM subagents run on the recorded
+// lane (deterministic restatements of the tool evidence, tokens =
+// chars/4 over real prompts, stated latency model). Tool workers are
+// fully real and read-class only: the task list passes
+// readOnlyTaskErrors before the lead starts, no task is write-flagged
+// (so no worktrees), and the fleet tree is snapshotted with
+// `git --no-optional-locks` before/after (HEAD + porcelain hash) as
+// untouched evidence. The structured inventory numbers come from
+// tool-worker artifacts/results, never from LLM prose. Proven: pack
+// loading, read-only enforcement, Legion scheduling over a foreign
+// tree, compressed-return assembly. Not proven: live-model quality,
+// live wall-clock, any write path (the live fleet pilot stays gated
+// on live numbers + the director's project pick).
+
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { LegionLead } from "../legion/lead.ts";
+import { recordedLlmLane } from "../legion/recorded.ts";
+import type { LegionRunReport, LegionTask, TreeEmitter } from "../legion/types.ts";
+import { packRoot, packToLegionConfig, readOnlyTaskErrors, type PackInventoryItem, type ProjectPack } from "./pack.ts";
+import { loadRaConfig } from "../../../anubis/src/config.ts";
+import { ANUBIS_HOME } from "../paths.ts";
+import { HookRuntime } from "../hooks/runtime.ts";
+import { validateHooksConfig } from "../hooks/config.ts";
+import type { HookDef } from "../hooks/types.ts";
+
+/**
+ * Hooks for a pack run (P4.8): ra.json hooks first (user policy), then
+ * pack hooks. Config load failure degrades to pack hooks only — the
+ * proof must not die because the dev VM's ra.json is absent.
+ */
+export function packHookRuntime(pack: ProjectPack, emitTree?: TreeEmitter): HookRuntime {
+  let configHooks: HookDef[] = [];
+  try {
+    configHooks = validateHooksConfig(loadRaConfig(ANUBIS_HOME).hooks).hooks;
+  } catch { /* no readable ra.json: pack hooks only */ }
+  return new HookRuntime([...configHooks, ...(pack.hooks ?? [])], {
+    sessionId: `pack-proof-${pack.name}`,
+    projectRoot: packRoot(pack),
+    emitTree: emitTree ? (e) => emitTree(e) : undefined,
+  });
+}
+
+export interface FleetSnapshot {
+  head: string;
+  porcelain: string;
+  porcelainLines: number;
+  /** sha256 of the porcelain text — drift evidence without dumping paths. */
+  porcelainHash: string;
+}
+
+async function gitRead(root: string, argv: string[]): Promise<string> {
+  const proc = Bun.spawn(["git", "--no-optional-locks", ...argv], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const out = await new Response(proc.stdout).text();
+  await proc.exited;
+  return out.trim();
+}
+
+/** Read-only fleet-tree snapshot (no index refresh, no writes). */
+export async function snapshotFleetTree(root: string): Promise<FleetSnapshot> {
+  const head = await gitRead(root, ["rev-parse", "HEAD"]);
+  const porcelain = await gitRead(root, ["status", "--porcelain"]);
+  return {
+    head,
+    porcelain,
+    porcelainLines: porcelain ? porcelain.split("\n").length : 0,
+    porcelainHash: createHash("sha256").update(porcelain).digest("hex"),
+  };
+}
+
+function firstInt(text: string): number {
+  const m = text.match(/\b(\d{1,7})\b/);
+  return m ? Number(m[1]) : 0;
+}
+
+/**
+ * Parse the lead's evidence format (`[taskId] summary` blocks) out of
+ * an LLM prompt. Summaries are multi-line; a block runs until the
+ * next `[proof-…]` header.
+ */
+export function parseEvidenceBlocks(prompt: string): Map<string, string> {
+  const blocks = new Map<string, string>();
+  const parts = prompt.split(/\n(?=\[proof-[^\]]+\] )/);
+  for (const part of parts) {
+    const m = part.match(/^\[(proof-[^\]]+)\] ([\s\S]*)$/);
+    if (m) blocks.set(m[1]!, m[2]!.trim());
+  }
+  return blocks;
+}
+
+/** Count path-like lines in a glob summary (evidence may truncate; the
+ *  structured inventory uses artifacts, scouts restate what they see). */
+export function countPaths(text: string): number {
+  const paths = new Set<string>();
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (/^[\w./-]+\.\w+$/.test(t) && !t.startsWith("…")) paths.add(t);
+  }
+  return paths.size;
+}
+
+/** Counter tools print a bare number; anything else (git log, HEAD sha)
+ *  is evidence, not a count. */
+export function bareCount(text: string): number | null {
+  const t = text.trim();
+  return /^\d+$/.test(t) ? Number(t) : null;
+}
+
+export function itemCountFromBlock(item: PackInventoryItem, block: string | undefined): number | null {
+  if (block == null) return null;
+  if (item.kind === "tool") return bareCount(block);
+  if (item.kind === "glob") return countPaths(block);
+  return null;
+}
+
+export function itemLine(item: PackInventoryItem, block: string | undefined): string {
+  if (item.kind === "read") return `${item.label}: evidence captured (${block ? block.split("\n").length : 0} lines)`;
+  const n = itemCountFromBlock(item, block);
+  if (n != null) return `${item.label}: ${n}${item.countLabel ? ` ${item.countLabel}` : ""}`;
+  const head = (block ?? "").split("\n")[0]?.slice(0, 60) ?? "no evidence";
+  return `${item.label}: ${head}`;
+}
+
+export function groupsOf(pack: ProjectPack): string[] {
+  return [...new Set((pack.inventory?.items ?? []).map((i) => i.group))];
+}
+
+function toolTaskId(mode: "legion" | "baseline", itemId: string): string {
+  return `proof-${mode === "legion" ? "" : "b-"}t-${itemId}`;
+}
+
+function itemToolTask(mode: "legion" | "baseline", item: PackInventoryItem): LegionTask {
+  const id = toolTaskId(mode, item.id);
+  if (item.kind === "glob") {
+    return { id, title: `${item.label} (glob ${item.pattern})`, role: "scout", tool: { name: "glob", args: { pattern: item.pattern! } } };
+  }
+  if (item.kind === "tool") {
+    return { id, title: `${item.label} (pack tool ${item.tool})`, role: "scout", tool: { name: item.tool!, args: { ...(item.args ?? {}) } } };
+  }
+  return {
+    id,
+    title: `${item.label} (read ${item.file})`,
+    role: "scout",
+    tool: { name: "read", args: { file: item.file!, maxLines: item.maxLines ?? 80 }, deps: [item.file!] },
+  };
+}
+
+export function buildProofTasks(pack: ProjectPack, mode: "legion" | "baseline"): LegionTask[] {
+  const items = pack.inventory?.items ?? [];
+  const tools = items.map((item) => itemToolTask(mode, item));
+  if (mode === "baseline") {
+    const packetFiles = items.filter((i) => i.kind === "read").map((i) => i.file!);
+    return [
+      ...tools,
+      {
+        id: "proof-b-draft",
+        title: `draft full ${pack.name} inventory in one pass (baseline)`,
+        role: "builder",
+        packetFiles,
+        prompt: `Produce the full ${pack.name} test-surface inventory from the tool evidence and context packet: every item count with its label. Inventory only — do not claim any suite result.`,
+        after: tools.map((t) => t.id),
+      },
+      {
+        id: "proof-b-verify",
+        title: "verify inventory against evidence (baseline)",
+        role: "verify",
+        // The baseline has no compressed-return layer: verifying means
+        // re-reading the raw tool evidence alongside the draft. The
+        // Legion cross-check instead reads scout summaries — that
+        // asymmetry is the token law this proof measures.
+        prompt: "Check the draft inventory numbers against the tool evidence. Flag any number you cannot trace.",
+        after: ["proof-b-draft", ...tools.map((t) => t.id)],
+      },
+    ];
+  }
+  const firstGlob = items.find((i) => i.kind === "glob");
+  const legionTools: LegionTask[] = [...tools];
+  if (firstGlob) {
+    legionTools.push({
+      id: `${toolTaskId("legion", firstGlob.id)}-again`,
+      title: `re-run ${firstGlob.label} (cache probe)`,
+      role: "scout",
+      tool: { name: "glob", args: { pattern: firstGlob.pattern! } },
+      after: [toolTaskId("legion", firstGlob.id)],
+    });
+  }
+  const scouts: LegionTask[] = groupsOf(pack).map((group) => ({
+    id: `proof-s-${group}`,
+    title: `summarise ${group} inventory`,
+    role: "scout",
+    prompt: `Summarise the ${group} inventory items from the tool evidence: restate each item's count with its label. Name what was not checked.`,
+    after: items.filter((i) => i.group === group).map((i) => toolTaskId("legion", i.id)),
+  }));
+  return [
+    ...legionTools,
+    ...scouts,
+    {
+      id: "proof-v-cross",
+      title: "cross-check inventory counts",
+      role: "verify",
+      prompt: "Cross-check the scout counts: every group present, every counter traced to a tool block. Restate every number with its source.",
+      after: scouts.map((s) => s.id),
+    },
+    {
+      id: "proof-d-report",
+      title: "compose inventory report",
+      role: "docs",
+      prompt: `Compose the compressed ${pack.name} inventory report from the cross-checked numbers. Name what was not checked (no suite executed).`,
+      after: ["proof-v-cross"],
+    },
+  ];
+}
+
+function proofHandlers(pack: ProjectPack) {
+  const items = pack.inventory?.items ?? [];
+  const handlers: Record<string, (prompt: string) => string> = {};
+  for (const group of groupsOf(pack)) {
+    handlers[`proof-s-${group}`] = (prompt) => {
+      const blocks = parseEvidenceBlocks(prompt);
+      const lines = items
+        .filter((i) => i.group === group)
+        .map((item) => itemLine(item, blocks.get(toolTaskId("legion", item.id))));
+      return `${group}: ${lines.join("; ")}. Skipped: executing any suite (read-only proof). Not checked: suite pass/fail state.`;
+    };
+  }
+  handlers["proof-v-cross"] = (prompt) => {
+    const blocks = parseEvidenceBlocks(prompt);
+    const problems: string[] = [];
+    const restated: string[] = [];
+    for (const group of groupsOf(pack)) {
+      const scout = blocks.get(`proof-s-${group}`);
+      if (!scout) {
+        problems.push(`group '${group}' scout missing`);
+        continue;
+      }
+      restated.push(scout.replace(/^[^:]+: /, "").replace(/\. Skipped:.*$/, ""));
+      for (const item of items.filter((i) => i.group === group && i.kind === "tool" && i.countLabel)) {
+        const m = scout.match(new RegExp(`${item.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: (\\d+)`));
+        if (!m) problems.push(`counter '${item.id}' not restated by scout`);
+        else if (Number(m[1]) <= 0) problems.push(`counter '${item.id}' restated as 0`);
+      }
+    }
+    return `Cross-check ${problems.length ? "FAIL" : "PASS"}: ${restated.join(" | ")}.${problems.length ? ` Problems: ${problems.join("; ")}.` : " Every counter traced to a tool-worker block."} Not checked: live suite results.`;
+  };
+  handlers["proof-d-report"] = (prompt) => {
+    const blocks = parseEvidenceBlocks(prompt);
+    const cross = blocks.get("proof-v-cross") ?? "";
+    const body = cross.replace(/^Cross-check (PASS|FAIL): /, "").replace(/\. Not checked:.*$/, "");
+    return `${pack.name} test surface: ${body}. Full battery: ${pack.suites.battery.command.join(" ")} (write-class; quiet-box gate). Inventory only — no suite was executed in this read-only proof.`;
+  };
+  handlers["proof-b-draft"] = (prompt) => {
+    const blocks = parseEvidenceBlocks(prompt);
+    const lines = items.map((item) => itemLine(item, blocks.get(toolTaskId("baseline", item.id))));
+    return `${pack.name} test surface: ${lines.join("; ")}. Battery: ${pack.suites.battery.command.join(" ")}. Inventory only — no suite executed.`;
+  };
+  handlers["proof-b-verify"] = (prompt) => {
+    const blocks = parseEvidenceBlocks(prompt);
+    const draft = blocks.get("proof-b-draft") ?? "";
+    const traced = items.filter((i) => i.kind !== "read" && draft.includes(`${i.label}:`)).length;
+    return `Verify: draft restates ${traced}/${items.filter((i) => i.kind !== "read").length} counted items from tool evidence. No suite executed (read-only).`;
+  };
+  return handlers;
+}
+
+export interface InventoryItemResult {
+  id: string;
+  label: string;
+  group: string;
+  kind: PackInventoryItem["kind"];
+  /** Exact count from tool artifacts/results; null for read items. */
+  count: number | null;
+  countLabel?: string;
+  /** glob: matched files (worker-capped); tool/read: summary head. */
+  detail: string;
+  files?: string[];
+}
+
+/** Structured inventory from Legion tool results — never from LLM prose. */
+export function extractInventory(pack: ProjectPack, legion: LegionRunReport): InventoryItemResult[] {
+  return (pack.inventory?.items ?? []).map((item) => {
+    const r = legion.results.find((x) => x.taskId === toolTaskId("legion", item.id));
+    if (item.kind === "glob") {
+      const files = r?.artifacts ?? [];
+      return { id: item.id, label: item.label, group: item.group, kind: item.kind, count: files.length, countLabel: item.countLabel, detail: files.slice(0, 3).join(", ") + (files.length > 3 ? `, +${files.length - 3} more` : ""), files };
+    }
+    if (item.kind === "tool") {
+      return { id: item.id, label: item.label, group: item.group, kind: item.kind, count: r ? bareCount(r.summary) : null, countLabel: item.countLabel, detail: (r?.summary ?? "").split("\n")[0]?.slice(0, 120) ?? "" };
+    }
+    return { id: item.id, label: item.label, group: item.group, kind: item.kind, count: null, countLabel: item.countLabel, detail: r ? `${r.summary.split("\n").length} lines captured from ${item.file}` : "missing" };
+  });
+}
+
+export interface FleetProofResult {
+  pack: string;
+  root: string;
+  before: FleetSnapshot;
+  after: FleetSnapshot;
+  treeUntouched: boolean;
+  baseline: LegionRunReport;
+  legion: LegionRunReport;
+  inventory: { items: InventoryItemResult[] };
+  narrative: string;
+}
+
+export async function runFleetProof(pack: ProjectPack, opts: { emitTree?: TreeEmitter } = {}): Promise<FleetProofResult> {
+  if (pack.template) {
+    throw new Error(`pack '${pack.name}' is a template (root '${pack.root}' is a placeholder) — bind a real root before proof`);
+  }
+  if (!pack.inventory?.items.length) {
+    throw new Error(`pack '${pack.name}' declares no inventory spec — add pack.inventory.items (see docs/PACKS.md) before proof`);
+  }
+  const root = packRoot(pack);
+  if (!existsSync(root)) throw new Error(`pack '${pack.name}': root ${root} does not exist on this machine`);
+  const legionTasks = buildProofTasks(pack, "legion");
+  const baselineTasks = buildProofTasks(pack, "baseline");
+  const toolNames = [...legionTasks, ...baselineTasks].filter((t) => t.tool).map((t) => t.tool!.name);
+  const gateErrors = readOnlyTaskErrors(pack, toolNames);
+  if (gateErrors.length) throw new Error(`read-only gate refused the proof task list: ${gateErrors.join("; ")}`);
+  if ([...legionTasks, ...baselineTasks].some((t) => t.write)) throw new Error("read-only proof: write-flagged tasks are forbidden (worktrees write to .git)");
+
+  const before = await snapshotFleetTree(root);
+  const runMode = async (mode: "legion" | "baseline", tasks: LegionTask[]) => {
+    const lead = new LegionLead({
+      project: `pack-${pack.name}-proof-${mode}`,
+      cwd: root,
+      config: {
+        ...packToLegionConfig(pack, { readOnly: true }),
+        llmConcurrency: mode === "legion" ? 3 : 1,
+        toolConcurrency: mode === "legion" ? 8 : 1,
+      },
+      runLlm: recordedLlmLane({ handlers: proofHandlers(pack) }),
+      emitTree: opts.emitTree,
+      hooks: packHookRuntime(pack, opts.emitTree),
+    });
+    return lead.run(tasks);
+  };
+  const baseline = await runMode("baseline", baselineTasks);
+  const legion = await runMode("legion", legionTasks);
+  const after = await snapshotFleetTree(root);
+
+  const docs = legion.results.find((r) => r.taskId === "proof-d-report");
+  return {
+    pack: pack.name,
+    root,
+    before,
+    after,
+    treeUntouched: before.head === after.head && before.porcelainHash === after.porcelainHash,
+    baseline,
+    legion,
+    inventory: { items: extractInventory(pack, legion) },
+    narrative: docs?.summary ?? "",
+  };
+}
+
+/** Render the compressed report artifact (benchmarks/*.md). */
+export function renderProofReport(r: FleetProofResult, date: string, batteryCommand: string): string {
+  const b = r.baseline.totals;
+  const l = r.legion.totals;
+  const pct = (a: number, c: number) => (c ? `${(((a - c) / c) * 100).toFixed(0)}%` : "—");
+  const bTok = b.tokensIn + b.tokensOut;
+  const lTok = l.tokensIn + l.tokensOut;
+  const rows = r.inventory.items
+    .map((i) => `| ${i.label} | ${i.group} | ${i.kind} | ${i.count == null ? "—" : i.count.toLocaleString("en-US")}${i.countLabel ? ` ${i.countLabel}` : ""} | ${i.detail.replace(/\|/g, "\\|")} |`)
+    .join("\n");
+  return `# Fleet pack proof — ${r.pack} test-surface inventory (${date})
+
+Task: inventory the ${r.pack} test surface through the \`${r.pack}\`
+pack's inventory spec, read-only. Single-agent recorded baseline vs
+Legion, same task, same tools.
+
+Honesty labels: LLM lanes recorded (no model endpoint reachable from
+the build VM; tokens = chars/4 over real prompts; latency model =
+120ms base + output/20 per call). Tool workers fully real. No suite
+was executed — test execution is write-class and refused in
+read-only mode. Inventory counts come from tool-worker
+artifacts/results, not from LLM prose.
+
+## Inventory (from Legion tool workers)
+
+${r.narrative}
+
+| Item | Group | Kind | Count | Detail |
+|---|---|---|---|---|
+${rows}
+
+- Battery: \`${batteryCommand}\` (pack \`suites.battery\`, write-class)
+
+## Numbers
+
+| | Baseline (single agent) | Legion |
+|---|---|---|
+| Subagents | ${b.subagents} | ${l.subagents} |
+| Tool workers | ${b.toolWorkers} | ${l.toolWorkers} |
+| LLM calls | ${b.llmCalls} | ${l.llmCalls} |
+| Tokens total | ${bTok.toLocaleString("en-US")} | ${lTok.toLocaleString("en-US")} (${pct(lTok, bTok)}) |
+| Wall clock (recorded lanes) | ${b.wallMs}ms | ${l.wallMs}ms |
+| Cache hits | ${b.cacheHits} | ${l.cacheHits} |
+| Denied | ${b.denied} | ${l.denied} |
+
+## Fleet-tree untouched evidence
+
+- HEAD before: \`${r.before.head}\`
+- HEAD after: \`${r.after.head}\`
+- Porcelain before: ${r.before.porcelainLines} lines · sha256 \`${r.before.porcelainHash.slice(0, 16)}…\`
+- Porcelain after: ${r.after.porcelainLines} lines · sha256 \`${r.after.porcelainHash.slice(0, 16)}…\`
+- Identical: **${r.treeUntouched ? "yes" : "no — see drift note"}**
+${r.treeUntouched ? "" : "- Drift note: the fleet tree changed during the proof window. Every proof tool is read-class (gate-checked before the run; no write-flagged tasks, no worktrees), so drift is attributable to the fleet project's own crews, not to this proof. Porcelain text is in the JSON companion."}
+- Snapshots taken with \`git --no-optional-locks\` (no index refresh).
+
+## Proven / not proven
+
+Proven: pack load + validation, read-only enforcement (write-class
+refused by name and excluded from the Legion bridge), arg-taking and
+subdir-cwd pack tools through the bridge with allowlists intact,
+Legion scheduling + cache over a foreign tree, compressed-return
+assembly into a real inventory artifact.
+
+Not proven: live-model quality or wall-clock, any write path, suite
+pass/fail state. The live fleet Legion pilot stays gated on live
+self-hosting numbers + the director's project pick (ROADMAP P4.7).
+`;
+}

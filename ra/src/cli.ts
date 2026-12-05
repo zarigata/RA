@@ -426,7 +426,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
   }
   if (sub === "smoke") { const { benchmarkSmoke } = await import("./benchmark/runner.ts"); process.exit(await benchmarkSmoke()); }
   // P4.10 constant-scaffold bench: list | controls | run --suite | plan | summary.
-  if (sub === "list" || sub === "controls" || sub === "plan" || sub === "summary" || (sub === "run" && (args.includes("--suite") || args.includes("--coder-first")))) {
+  if (sub === "list" || sub === "controls" || sub === "plan" || sub === "summary" || sub === "harvest" || (sub === "run" && (args.includes("--suite") || args.includes("--coder-first")))) {
     const asJson = args.includes("--json");
     // Bench paths anchor at the RA repo root; --cwd is an explicit
     // repo-root override, never the shell's cwd by default.
@@ -451,13 +451,50 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       }
       if (sub === "controls") {
         const suites = tasks.loadAllSuites(tasks.defaultTasksRoot(benchCwd));
-        const controls = await tasks.runControls([...suites.tb, ...suites.pro]);
+        const controls = await tasks.runControls([...suites.tb, ...suites.pro, ...suites.ownwork]);
         const ok = controls.every((c) => c.ok);
         console.log(asJson ? JSON.stringify({ controls, ok }, null, 2) : controls.map((c) => `${c.ok ? "OK  " : "FAIL"} ${c.suite}/${c.taskId} — ${c.detail}`).join("\n") + `\ncontrols: ${controls.filter((c) => c.ok).length}/${controls.length} ok`);
         process.exit(ok ? EXIT.OK : EXIT.RUNTIME);
       }
+      if (sub === "harvest") {
+        // P6.4 own-work harvest: real commits → bench tasks, controls
+        // re-run; failures dropped with reasons. Reads history only.
+        const repo = arg("--repo");
+        if (!repo) { console.error("ra bench harvest: usage: ra bench harvest --repo <path> [--n N] [--json]"); process.exit(EXIT.USAGE); }
+        const nFlag = arg("--n");
+        if (nFlag != null && !/^\d+$/.test(nFlag)) { console.error("ra bench harvest: --n needs a positive integer"); process.exit(EXIT.USAGE); }
+        const { harvestTasks } = await import("./bench/harvest.ts");
+        const tasksMod = await import("./bench/tasks.ts");
+        const result = await harvestTasks(resolve(repo), { n: nFlag ? Number(nFlag) : 3, tasksRoot: tasksMod.defaultTasksRoot(benchCwd) });
+        if (asJson) {
+          console.log(JSON.stringify(result, null, 2));
+        } else {
+          console.log(`harvest from ${repo}: ${result.considered} candidates considered`);
+          for (const k of result.kept) console.log(`  KEPT ${k.id} ${k.commit.slice(0, 8)} — ${k.subject}`);
+          for (const d of result.dropped) console.log(`  dropped ${d.commit.slice(0, 8)} — ${d.reason}`);
+        }
+        process.exit(result.kept.length ? EXIT.OK : EXIT.RUNTIME);
+      }
       if (sub === "plan") {
         const { buildLivePlan, buildCoderPlan } = await import("./bench/run.ts");
+        if (args.includes("--ownwork")) {
+          const tasksMod = await import("./bench/tasks.ts");
+          const root = tasksMod.defaultTasksRoot(benchCwd);
+          const { existsSync } = await import("node:fs");
+          if (!existsSync(join(root, "ownwork"))) {
+            console.error("ra bench plan --ownwork: no ownwork tasks yet — run `ra bench harvest --repo <path>` first");
+            process.exit(EXIT.RUNTIME);
+          }
+          const own = tasksMod.loadSuite("ownwork", root);
+          if (asJson) {
+            console.log(JSON.stringify({ suite: "ownwork", tasks: own.map((t) => ({ id: t.meta.id, title: t.meta.title, difficulty: t.meta.difficulty, provenance: t.meta.provenance })) }, null, 2));
+          } else {
+            console.log(`Own-work bench plan — ${own.length} harvested tasks (controls green at harvest)`);
+            for (const t of own) console.log(`  ${t.meta.id} [${t.meta.difficulty}] ${t.meta.title} ← ${t.meta.provenance?.commit.slice(0, 8) ?? "?"}`);
+            console.log(`run: ra bench run --suite ownwork --model <id> --profile <id> --live`);
+          }
+          process.exit(EXIT.OK);
+        }
         const runsFlag = arg("--runs");
         if (runsFlag != null && !/^\d+$/.test(runsFlag)) { console.error("ra bench plan: --runs needs a positive integer"); process.exit(EXIT.USAGE); }
         const profilesFlag = arg("--profiles");
@@ -551,7 +588,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       }
       // sub === "run" with --suite
       const suite = arg("--suite");
-      if (suite !== "tb" && suite !== "pro") { console.error("ra bench run: --suite must be tb or pro"); process.exit(EXIT.USAGE); }
+      if (suite !== "tb" && suite !== "pro" && suite !== "ownwork") { console.error("ra bench run: --suite must be tb, pro or ownwork"); process.exit(EXIT.USAGE); }
       const model = arg("--model");
       if (!model) { console.error("ra bench run: --model is required (pin one model so results are attributable)"); process.exit(EXIT.USAGE); }
       const runsFlag = arg("--runs");
@@ -580,7 +617,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         ? { ledger: (await import("./usage-lanes.ts")).sharedLaneLedger(loadRaConfig(ANUBIS_HOME)) }
         : undefined;
       const { summary, rows } = await runBench({
-        suite: suite as "tb" | "pro",
+        suite: suite as "tb" | "pro" | "ownwork",
         model,
         pacing,
         profileIds,

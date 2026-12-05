@@ -1,0 +1,203 @@
+// Benchmark task sets (P4.10): Terminal-Bench-style terminal tasks and
+// SWE-bench-Pro-style multi-file coding tasks under benchmarks/tasks/.
+//
+// Layout per task:
+//   benchmarks/tasks/<suite>/<id>/meta.json   id, suite, difficulty, timeout, expected files
+//   benchmarks/tasks/<suite>/<id>/task.md     the instruction the agent sees
+//   benchmarks/tasks/<suite>/<id>/fixture/    starting state (copied to a temp worktree)
+//   benchmarks/tasks/<suite>/<id>/solution/   reference solved state (never shown to the agent)
+//   benchmarks/tasks/<suite>/<id>/verify.ts   deterministic verifier: `bun verify.ts <dir>`
+//                                              prints one JSON line, exit 0 = pass, 1 = fail
+//
+// Every verify script is proven both ways before a task ships: it passes on
+// solution/ and fails on the untouched fixture/ (the negative control).
+// runControls() executes both directions; the bench runner records the
+// outcome in every summary so a broken task can never silently score.
+
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { RA_ROOT } from "../paths.ts";
+
+export type BenchSuite = "tb" | "pro";
+export const BENCH_SUITES: BenchSuite[] = ["tb", "pro"];
+
+export interface BenchTaskMeta {
+  id: string;
+  suite: BenchSuite;
+  title: string;
+  difficulty: "easy" | "medium" | "hard";
+  timeoutMs: number;
+  expectedFiles: string[];
+}
+
+export interface BenchTask {
+  meta: BenchTaskMeta;
+  /** Absolute path of the task directory. */
+  dir: string;
+  /** The instruction text (task.md). */
+  instruction: string;
+}
+
+export class BenchTaskError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BenchTaskError";
+  }
+}
+
+/**
+ * Default root for the task sets: anchored at the RA repo root
+ * (module location via paths.ts), never process.cwd() — `ra bench`
+ * must work from any directory. The parameter is an explicit repo
+ * root override (tests, --cwd), not the shell's cwd.
+ */
+export function defaultTasksRoot(root = RA_ROOT): string {
+  return join(root, "benchmarks", "tasks");
+}
+
+function loadTask(dir: string, suite: BenchSuite): BenchTask {
+  const metaPath = join(dir, "meta.json");
+  if (!existsSync(metaPath)) throw new BenchTaskError(`bench task ${dir}: meta.json missing`);
+  let meta: BenchTaskMeta;
+  try {
+    meta = JSON.parse(readFileSync(metaPath, "utf-8")) as BenchTaskMeta;
+  } catch (e) {
+    throw new BenchTaskError(`bench task ${dir}: meta.json is not valid JSON (${String(e)})`);
+  }
+  const problems: string[] = [];
+  if (!meta.id) problems.push("meta.id missing");
+  if (meta.suite !== suite) problems.push(`meta.suite '${meta.suite}' != directory suite '${suite}'`);
+  if (!meta.title) problems.push("meta.title missing");
+  if (!["easy", "medium", "hard"].includes(meta.difficulty)) problems.push(`meta.difficulty '${meta.difficulty}' invalid`);
+  if (!(meta.timeoutMs > 0)) problems.push("meta.timeoutMs must be positive");
+  if (!Array.isArray(meta.expectedFiles) || !meta.expectedFiles.length) problems.push("meta.expectedFiles must be a non-empty list");
+  for (const part of ["task.md", "verify.ts", "fixture", "solution"]) {
+    if (!existsSync(join(dir, part))) problems.push(`${part} missing`);
+  }
+  if (problems.length) throw new BenchTaskError(`bench task ${dir}: ${problems.join("; ")}`);
+  return { meta, dir, instruction: readFileSync(join(dir, "task.md"), "utf-8") };
+}
+
+/** Load one suite's tasks, sorted by id. Throws BenchTaskError on any malformed task. */
+export function loadSuite(suite: BenchSuite, tasksRoot = defaultTasksRoot()): BenchTask[] {
+  const suiteDir = join(tasksRoot, suite);
+  if (!existsSync(suiteDir)) throw new BenchTaskError(`bench suite '${suite}' not found at ${suiteDir}`);
+  const ids = readdirSync(suiteDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort();
+  if (!ids.length) throw new BenchTaskError(`bench suite '${suite}' has no tasks`);
+  return ids.map((id) => loadTask(join(suiteDir, id), suite));
+}
+
+export function loadAllSuites(tasksRoot = defaultTasksRoot()): Record<BenchSuite, BenchTask[]> {
+  return { tb: loadSuite("tb", tasksRoot), pro: loadSuite("pro", tasksRoot) };
+}
+
+// ------------------------------------------------------------------ verify
+
+export interface VerifyCheck {
+  name: string;
+  pass: boolean;
+  detail: string;
+}
+
+export interface VerifyResult {
+  pass: boolean;
+  checks: VerifyCheck[];
+  /** Verifier exit code (0 pass, 1 fail, other = verifier error). */
+  exitCode: number;
+  /** Set when the verifier itself could not run/parse — a task defect, not an agent failure. */
+  error?: string;
+}
+
+/** Run a task's verify.ts against a worktree directory. */
+export async function runVerify(task: BenchTask, worktree: string): Promise<VerifyResult> {
+  const proc = Bun.spawn(["bun", join(task.dir, "verify.ts"), resolve(worktree)], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const timer = setTimeout(() => proc.kill(), Math.max(30_000, task.meta.timeoutMs));
+  try {
+    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    const exitCode = await proc.exited;
+    const line = out.trim().split("\n").filter(Boolean).pop() ?? "";
+    try {
+      const parsed = JSON.parse(line) as { pass: boolean; checks: VerifyCheck[] };
+      if (typeof parsed.pass !== "boolean" || !Array.isArray(parsed.checks)) throw new Error("bad shape");
+      return { pass: parsed.pass && exitCode === 0, checks: parsed.checks, exitCode };
+    } catch {
+      return { pass: false, checks: [], exitCode, error: `verifier output unparseable: ${line.slice(0, 200)} ${err.slice(0, 200)}`.trim() };
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Recursive copy preserving symlink targets verbatim. cpSync rewrites
+ * relative link targets to absolute source paths, which would silently
+ * "repair" the symlink task's fixture — the copy must be faithful.
+ */
+export function copyTree(src: string, dst: string): void {
+  mkdirSync(dst, { recursive: true });
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    const s = join(src, entry.name);
+    const d = join(dst, entry.name);
+    if (entry.isSymbolicLink()) symlinkSync(readlinkSync(s), d);
+    else if (entry.isDirectory()) copyTree(s, d);
+    else if (entry.isFile()) {
+      copyFileSync(s, d);
+      chmodSync(d, lstatSync(s).mode); // preserve exec bits (tb-fix-script)
+    }
+  }
+}
+
+/** Copy a task's fixture/ (or solution/) into a fresh temp worktree. */
+export function materialize(task: BenchTask, kind: "fixture" | "solution"): string {
+  const worktree = mkdtempSync(join(tmpdir(), `ra-bench-${task.meta.id}-`));
+  copyTree(join(task.dir, kind), worktree);
+  return worktree;
+}
+
+export function cleanupWorktree(worktree: string): void {
+  rmSync(worktree, { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------- controls
+
+export interface ControlResult {
+  taskId: string;
+  suite: BenchSuite;
+  /** verify(solution/) passed — the reference solution really solves it. */
+  solutionPasses: boolean;
+  /** verify(fixture/) failed — the untouched start really is unsolved. */
+  fixtureFails: boolean;
+  ok: boolean;
+  detail: string;
+}
+
+/** Prove one task's verifier both ways on fresh copies. */
+export async function runControl(task: BenchTask): Promise<ControlResult> {
+  const solDir = materialize(task, "solution");
+  const fixDir = materialize(task, "fixture");
+  try {
+    const sol = await runVerify(task, solDir);
+    const fix = await runVerify(task, fixDir);
+    const ok = sol.pass && !fix.pass && !sol.error && !fix.error;
+    const detail = ok
+      ? "solution passes, fixture fails"
+      : `solution pass=${sol.pass}${sol.error ? ` (${sol.error})` : ""}; fixture pass=${fix.pass}${fix.error ? ` (${fix.error})` : ""}`;
+    return { taskId: task.meta.id, suite: task.meta.suite, solutionPasses: sol.pass, fixtureFails: !fix.pass, ok, detail };
+  } finally {
+    cleanupWorktree(solDir);
+    cleanupWorktree(fixDir);
+  }
+}
+
+export async function runControls(tasks: BenchTask[]): Promise<ControlResult[]> {
+  const out: ControlResult[] = [];
+  for (const t of tasks) out.push(await runControl(t));
+  return out;
+}

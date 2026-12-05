@@ -1,0 +1,438 @@
+{
+  "pack": "erathia",
+  "root": "/home/hatch/workspace/projects/heroes-clone",
+  "before": {
+    "head": "6a6a71421596fa5ec1447348dab7819d6cfab5f1",
+    "porcelain": "?? assets/gen/media-generation-media-generation-icons-guild5-0-1796273645.json\n?? assets/gen/media-generation-media-generation-icons-objects-0-1796273520.json\n?? assets/gen/media-generation-media-generation-icons-skills2-0-1796273519.json\n?? assets/gen/media-generation-media-generation-icons-spells-c-0-1796273519.json\n?? assets/gen/media-generation-media-generation-obstacle-rock-0-1796273638.json\n?? assets/gen/media-generation-media-generation-obstacle-tree-0-1796273653.json\n?? assets/gen/media-generation-media-generation-terrain-road-0-1796273528.json\n?? assets/gen/media-generation-media-generation-uportraits-astral-a-0-1796273979.json\n?? assets/gen/media-generation-media-generation-uportraits-astral-b-0-1796273976.json\n?? assets/gen/media-generation-media-generation-uportraits-crown-a-0-1796273796.json\n?? assets/gen/media-generation-media-generation-uportraits-crown-b-0-1796273797.json\n?? assets/gen/media-generation-media-generation-uportraits-ebon-a-0-1796273968.json\n?? assets/gen/media-generation-media-generation-uportraits-ebon-b-0-1796273973.json\n?? assets/gen/media-generation-media-generation-uportraits-ember-a-0-1796273890.json\n?? assets/gen/media-generation-media-generation-uportraits-ember-b-0-1796273894.json\n?? assets/gen/media-generation-media-generation-uportraits-grave-a-0-1796273796.json\n?? assets/gen/media-generation-media-generation-uportraits-grave-b-0-1796273796.json\n?? assets/gen/media-generation-media-generation-uportraits-thorn-a-0-1796273889.json\n?? assets/gen/media-generation-media-generation-uportraits-thorn-b-0-1796273889.json",
+    "porcelainLines": 19,
+    "porcelainHash": "1213fb59f2e50c68013ba8103a0d68e853bd90532b5a397f221b3a71076924b7"
+  },
+  "after": {
+    "head": "6a6a71421596fa5ec1447348dab7819d6cfab5f1",
+    "porcelain": "?? assets/gen/media-generation-media-generation-icons-guild5-0-1796273645.json\n?? assets/gen/media-generation-media-generation-icons-objects-0-1796273520.json\n?? assets/gen/media-generation-media-generation-icons-skills2-0-1796273519.json\n?? assets/gen/media-generation-media-generation-icons-spells-c-0-1796273519.json\n?? assets/gen/media-generation-media-generation-obstacle-rock-0-1796273638.json\n?? assets/gen/media-generation-media-generation-obstacle-tree-0-1796273653.json\n?? assets/gen/media-generation-media-generation-terrain-road-0-1796273528.json\n?? assets/gen/media-generation-media-generation-uportraits-astral-a-0-1796273979.json\n?? assets/gen/media-generation-media-generation-uportraits-astral-b-0-1796273976.json\n?? assets/gen/media-generation-media-generation-uportraits-crown-a-0-1796273796.json\n?? assets/gen/media-generation-media-generation-uportraits-crown-b-0-1796273797.json\n?? assets/gen/media-generation-media-generation-uportraits-ebon-a-0-1796273968.json\n?? assets/gen/media-generation-media-generation-uportraits-ebon-b-0-1796273973.json\n?? assets/gen/media-generation-media-generation-uportraits-ember-a-0-1796273890.json\n?? assets/gen/media-generation-media-generation-uportraits-ember-b-0-1796273894.json\n?? assets/gen/media-generation-media-generation-uportraits-grave-a-0-1796273796.json\n?? assets/gen/media-generation-media-generation-uportraits-grave-b-0-1796273796.json\n?? assets/gen/media-generation-media-generation-uportraits-thorn-a-0-1796273889.json\n?? assets/gen/media-generation-media-generation-uportraits-thorn-b-0-1796273889.json",
+    "porcelainLines": 19,
+    "porcelainHash": "1213fb59f2e50c68013ba8103a0d68e853bd90532b5a397f221b3a71076924b7"
+  },
+  "treeUntouched": true,
+  "baseline": {
+    "project": "pack-erathia-proof-baseline",
+    "results": [
+      {
+        "taskId": "proof-b-t-luau-files",
+        "status": "done",
+        "summary": "21",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 9,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-b-t-luau-shared",
+        "status": "done",
+        "summary": "16",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 15,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-b-t-test-files",
+        "status": "done",
+        "summary": "tests/rf_stub.luau\ntests/rf_driver.luau\ntests/run_tests.luau",
+        "artifacts": [
+          "tests/rf_stub.luau",
+          "tests/rf_driver.luau",
+          "tests/run_tests.luau"
+        ],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 20,
+        "cacheHit": false
+      },
+      {
+        "taskId": "proof-b-t-check-sites",
+        "status": "done",
+        "summary": "2173",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 36,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-b-t-rojo-validate",
+        "status": "done",
+        "summary": "rojo project: valid JSON, 3 tree paths, 0 missing",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 70,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-b-t-project-read",
+        "status": "done",
+        "summary": "{\"name\":\"Erathia\",\"tree\":{\"$className\":\"DataModel\",\"Players\":{\"$className\":\"Players\",\"$properties\":{\"CharacterAutoLoads\":false}},\"ReplicatedStorage\":{\"$path\":\"src/shared\"},\"ServerScriptService\":{\"$path\":\"src/server\"},\"StarterPlayer\":{\"StarterPlayerScripts\":{\"$path\":\"src/client\"}}}}",
+        "artifacts": [
+          "default.project.json"
+        ],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 71,
+        "cacheHit": false
+      },
+      {
+        "taskId": "proof-b-t-git-head",
+        "status": "done",
+        "summary": "6a6a71421596fa5ec1447348dab7819d6cfab5f1",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 93,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-b-t-git-log",
+        "status": "done",
+        "summary": "6a6a714 Upgrade portraits complete: Astral + Ebon — 84/84 upgrade medallions, 168 total; headless 6530/0\n1d1e274 Upgrade-art batch 2: Thornwild + Emberforge upgrade portraits — 56/84 landed; headless 6502/0\nd74fcf8 Upgrade-art batch 1: Crown + Gravehost upgrade portraits 28/28 — pipeline uportraits mode, PORTRAIT_LANDED 112; headless 6474/0\ndae1a70 Wave-3 art: battlefield obstacle plates (flood-keyed tree/rock) + Mage Guild V icon — Art.OBSTACLES wired, building icons 26; headless 6446/0, parser 21/21\n173a5f3 Wave-2 art: road tile, 10 skill icons, 8 spell icons, 8 object tokens — pipeline wave2 mode, Art.OBJECTS wave-1 kinds wired, contact sheet eyeballed; upload ids pending box pass; headless 6443/0",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 122,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-b-draft",
+        "status": "done",
+        "summary": "erathia test surface: Luau files: 21 luau files; Shared modules: 16 shared modules; Luau test files: 3 test files; Assertion sites: 2173 check()/eq() call sites; Rojo project valid: rojo project: valid JSON, 3 tree paths, 0 missing; Rojo project file: evidence captured (1 lines); Tree HEAD: 6a6a71421596fa5ec1447348dab7819d6cfab5f1; Recent commits: 6a6a714 Upgrade portraits complete: Astral + Ebon — 84/84 up. Battery: bash -lc ~/workspace/tools/luau/luau tests/run_tests.luau && sh tests/run_rf_tests.sh. Inventory only — no suite executed.",
+        "artifacts": [],
+        "tokensIn": 685,
+        "tokensOut": 136,
+        "costUsd": 0,
+        "ms": 130,
+        "cacheHit": false,
+        "model": "qwen3-coder-30b"
+      },
+      {
+        "taskId": "proof-b-verify",
+        "status": "done",
+        "summary": "Verify: draft restates 7/7 counted items from tool evidence. No suite executed (read-only).",
+        "artifacts": [],
+        "tokensIn": 538,
+        "tokensOut": 23,
+        "costUsd": 0,
+        "ms": 124,
+        "cacheHit": false,
+        "model": "claude-opus-5.5"
+      }
+    ],
+    "totals": {
+      "subagents": 10,
+      "toolWorkers": 8,
+      "llmCalls": 2,
+      "cacheHits": 0,
+      "tokensIn": 1223,
+      "tokensOut": 159,
+      "costUsd": 0,
+      "wallMs": 383,
+      "denied": 0
+    }
+  },
+  "legion": {
+    "project": "pack-erathia-proof-legion",
+    "results": [
+      {
+        "taskId": "proof-t-luau-files",
+        "status": "done",
+        "summary": "21",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 12,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-t-luau-shared",
+        "status": "done",
+        "summary": "16",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 12,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-t-test-files",
+        "status": "done",
+        "summary": "tests/rf_stub.luau\ntests/rf_driver.luau\ntests/run_tests.luau",
+        "artifacts": [
+          "tests/rf_stub.luau",
+          "tests/rf_driver.luau",
+          "tests/run_tests.luau"
+        ],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 9,
+        "cacheHit": false
+      },
+      {
+        "taskId": "proof-t-check-sites",
+        "status": "done",
+        "summary": "2173",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 23,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-t-rojo-validate",
+        "status": "done",
+        "summary": "rojo project: valid JSON, 3 tree paths, 0 missing",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 51,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-t-project-read",
+        "status": "done",
+        "summary": "{\"name\":\"Erathia\",\"tree\":{\"$className\":\"DataModel\",\"Players\":{\"$className\":\"Players\",\"$properties\":{\"CharacterAutoLoads\":false}},\"ReplicatedStorage\":{\"$path\":\"src/shared\"},\"ServerScriptService\":{\"$path\":\"src/server\"},\"StarterPlayer\":{\"StarterPlayerScripts\":{\"$path\":\"src/client\"}}}}",
+        "artifacts": [
+          "default.project.json"
+        ],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 10,
+        "cacheHit": false
+      },
+      {
+        "taskId": "proof-t-git-head",
+        "status": "done",
+        "summary": "6a6a71421596fa5ec1447348dab7819d6cfab5f1",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 36,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-t-git-log",
+        "status": "done",
+        "summary": "6a6a714 Upgrade portraits complete: Astral + Ebon — 84/84 upgrade medallions, 168 total; headless 6530/0\n1d1e274 Upgrade-art batch 2: Thornwild + Emberforge upgrade portraits — 56/84 landed; headless 6502/0\nd74fcf8 Upgrade-art batch 1: Crown + Gravehost upgrade portraits 28/28 — pipeline uportraits mode, PORTRAIT_LANDED 112; headless 6474/0\ndae1a70 Wave-3 art: battlefield obstacle plates (flood-keyed tree/rock) + Mage Guild V icon — Art.OBSTACLES wired, building icons 26; headless 6446/0, parser 21/21\n173a5f3 Wave-2 art: road tile, 10 skill icons, 8 spell icons, 8 object tokens — pipeline wave2 mode, Art.OBJECTS wave-1 kinds wired, contact sheet eyeballed; upload ids pending box pass; headless 6443/0",
+        "artifacts": [],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 38,
+        "cacheHit": false,
+        "testStatus": "pass"
+      },
+      {
+        "taskId": "proof-t-test-files-again",
+        "status": "done",
+        "summary": "tests/rf_stub.luau\ntests/rf_driver.luau\ntests/run_tests.luau",
+        "artifacts": [
+          "tests/rf_stub.luau",
+          "tests/rf_driver.luau",
+          "tests/run_tests.luau"
+        ],
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "costUsd": 0,
+        "ms": 0,
+        "cacheHit": true
+      },
+      {
+        "taskId": "proof-s-code",
+        "status": "done",
+        "summary": "code: Luau files: 21 luau files; Shared modules: 16 shared modules. Skipped: executing any suite (read-only proof). Not checked: suite pass/fail state.",
+        "artifacts": [],
+        "tokensIn": 82,
+        "tokensOut": 38,
+        "costUsd": 0,
+        "ms": 124,
+        "cacheHit": false,
+        "model": "gemma3-27b"
+      },
+      {
+        "taskId": "proof-s-tests",
+        "status": "done",
+        "summary": "tests: Luau test files: 3 test files; Assertion sites: 2173 check()/eq() call sites. Skipped: executing any suite (read-only proof). Not checked: suite pass/fail state.",
+        "artifacts": [],
+        "tokensIn": 98,
+        "tokensOut": 42,
+        "costUsd": 0,
+        "ms": 124,
+        "cacheHit": false,
+        "model": "gemma3-27b"
+      },
+      {
+        "taskId": "proof-s-config",
+        "status": "done",
+        "summary": "config: Rojo project valid: rojo project: valid JSON, 3 tree paths, 0 missing; Rojo project file: evidence captured (1 lines). Skipped: executing any suite (read-only proof). Not checked: suite pass/fail state.",
+        "artifacts": [],
+        "tokensIn": 166,
+        "tokensOut": 53,
+        "costUsd": 0,
+        "ms": 124,
+        "cacheHit": false,
+        "model": "gemma3-27b"
+      },
+      {
+        "taskId": "proof-s-tree",
+        "status": "done",
+        "summary": "tree: Tree HEAD: 6a6a71421596fa5ec1447348dab7819d6cfab5f1; Recent commits: 6a6a714 Upgrade portraits complete: Astral + Ebon — 84/84 up. Skipped: executing any suite (read-only proof). Not checked: suite pass/fail state.",
+        "artifacts": [],
+        "tokensIn": 267,
+        "tokensOut": 55,
+        "costUsd": 0,
+        "ms": 247,
+        "cacheHit": false,
+        "model": "gemma3-27b"
+      },
+      {
+        "taskId": "proof-v-cross",
+        "status": "done",
+        "summary": "Cross-check PASS: Luau files: 21 luau files; Shared modules: 16 shared modules | Luau test files: 3 test files; Assertion sites: 2173 check()/eq() call sites | Rojo project valid: rojo project: valid JSON, 3 tree paths, 0 missing; Rojo project file: evidence captured (1 lines) | Tree HEAD: 6a6a71421596fa5ec1447348dab7819d6cfab5f1; Recent commits: 6a6a714 Upgrade portraits complete: Astral + Ebon — 84/84 up. Every counter traced to a tool-worker block. Not checked: live suite results.",
+        "artifacts": [],
+        "tokensIn": 274,
+        "tokensOut": 122,
+        "costUsd": 0,
+        "ms": 128,
+        "cacheHit": false,
+        "model": "claude-opus-5.5"
+      },
+      {
+        "taskId": "proof-d-report",
+        "status": "done",
+        "summary": "erathia test surface: Luau files: 21 luau files; Shared modules: 16 shared modules | Luau test files: 3 test files; Assertion sites: 2173 check()/eq() call sites | Rojo project valid: rojo project: valid JSON, 3 tree paths, 0 missing; Rojo project file: evidence captured (1 lines) | Tree HEAD: 6a6a71421596fa5ec1447348dab7819d6cfab5f1; Recent commits: 6a6a714 Upgrade portraits complete: Astral + Ebon — 84/84 up. Every counter traced to a tool-worker block. Full battery: bash -lc ~/workspace/tools/luau/luau tests/run_tests.luau && sh tests/run_rf_tests.sh (write-class; quiet-box gate). Inventory only — no suite was executed in this read-only proof.",
+        "artifacts": [],
+        "tokensIn": 196,
+        "tokensOut": 164,
+        "costUsd": 0,
+        "ms": 130,
+        "cacheHit": false,
+        "model": "gemma3-27b"
+      }
+    ],
+    "totals": {
+      "subagents": 15,
+      "toolWorkers": 9,
+      "llmCalls": 6,
+      "cacheHits": 1,
+      "tokensIn": 1083,
+      "tokensOut": 474,
+      "costUsd": 0,
+      "wallMs": 560,
+      "denied": 0
+    }
+  },
+  "inventory": {
+    "items": [
+      {
+        "id": "luau-files",
+        "label": "Luau files",
+        "group": "code",
+        "kind": "tool",
+        "count": 21,
+        "countLabel": "luau files",
+        "detail": "21"
+      },
+      {
+        "id": "luau-shared",
+        "label": "Shared modules",
+        "group": "code",
+        "kind": "tool",
+        "count": 16,
+        "countLabel": "shared modules",
+        "detail": "16"
+      },
+      {
+        "id": "test-files",
+        "label": "Luau test files",
+        "group": "tests",
+        "kind": "glob",
+        "count": 3,
+        "countLabel": "test files",
+        "detail": "tests/rf_stub.luau, tests/rf_driver.luau, tests/run_tests.luau",
+        "files": [
+          "tests/rf_stub.luau",
+          "tests/rf_driver.luau",
+          "tests/run_tests.luau"
+        ]
+      },
+      {
+        "id": "check-sites",
+        "label": "Assertion sites",
+        "group": "tests",
+        "kind": "tool",
+        "count": 2173,
+        "countLabel": "check()/eq() call sites",
+        "detail": "2173"
+      },
+      {
+        "id": "rojo-validate",
+        "label": "Rojo project valid",
+        "group": "config",
+        "kind": "tool",
+        "count": null,
+        "detail": "rojo project: valid JSON, 3 tree paths, 0 missing"
+      },
+      {
+        "id": "project-read",
+        "label": "Rojo project file",
+        "group": "config",
+        "kind": "read",
+        "count": null,
+        "detail": "1 lines captured from default.project.json"
+      },
+      {
+        "id": "git-head",
+        "label": "Tree HEAD",
+        "group": "tree",
+        "kind": "tool",
+        "count": null,
+        "detail": "6a6a71421596fa5ec1447348dab7819d6cfab5f1"
+      },
+      {
+        "id": "git-log",
+        "label": "Recent commits",
+        "group": "tree",
+        "kind": "tool",
+        "count": null,
+        "detail": "6a6a714 Upgrade portraits complete: Astral + Ebon — 84/84 upgrade medallions, 168 total; headless 6530/0"
+      }
+    ]
+  },
+  "narrative": "erathia test surface: Luau files: 21 luau files; Shared modules: 16 shared modules | Luau test files: 3 test files; Assertion sites: 2173 check()/eq() call sites | Rojo project valid: rojo project: valid JSON, 3 tree paths, 0 missing; Rojo project file: evidence captured (1 lines) | Tree HEAD: 6a6a71421596fa5ec1447348dab7819d6cfab5f1; Recent commits: 6a6a714 Upgrade portraits complete: Astral + Ebon — 84/84 up. Every counter traced to a tool-worker block. Full battery: bash -lc ~/workspace/tools/luau/luau tests/run_tests.luau && sh tests/run_rf_tests.sh (write-class; quiet-box gate). Inventory only — no suite was executed in this read-only proof."
+}

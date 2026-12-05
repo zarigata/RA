@@ -1,0 +1,22 @@
+{
+  "id": "ow-8303f48a",
+  "suite": "ownwork",
+  "title": "feat(p6.4): error-visibility fidelity — shaped tool output, preserved error lines, OUTPUT ",
+  "difficulty": "medium",
+  "timeoutMs": 300000,
+  "expectedFiles": [
+    "ra/src/agent.ts",
+    "ra/src/harness/repair.ts",
+    "ra/src/harness/wiring.ts",
+    "ra/src/legion/tool-workers.ts",
+    "ra/src/tool-output.ts",
+    "ra/src/tools/index.ts",
+    "scripts/offline-tests.txt"
+  ],
+  "provenance": {
+    "repo": "/home/hatch/workspace/projects/ra",
+    "commit": "8303f48a31f93d291fe4478ed1c9ba42cccdfde7",
+    "parent": "98dfffe7de96e945c0aa14e86d2097a423a8f0aa",
+    "harvestedAt": "2026-12-05T15:27:30.115Z"
+  }
+}

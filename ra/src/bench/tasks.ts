@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 
-export type BenchSuite = "tb" | "pro";
+export type BenchSuite = "tb" | "pro" | "ownwork";
 export const BENCH_SUITES: BenchSuite[] = ["tb", "pro"];
 
 export interface BenchTaskMeta {
@@ -29,6 +29,8 @@ export interface BenchTaskMeta {
   difficulty: "easy" | "medium" | "hard";
   timeoutMs: number;
   expectedFiles: string[];
+  /** P6.4 harvest provenance (ownwork tasks). */
+  provenance?: { repo: string; commit: string; parent: string; harvestedAt: string };
 }
 
 export interface BenchTask {
@@ -92,7 +94,9 @@ export function loadSuite(suite: BenchSuite, tasksRoot = defaultTasksRoot()): Be
 }
 
 export function loadAllSuites(tasksRoot = defaultTasksRoot()): Record<BenchSuite, BenchTask[]> {
-  return { tb: loadSuite("tb", tasksRoot), pro: loadSuite("pro", tasksRoot) };
+  // ownwork is harvest-populated: absent until `ra bench harvest` runs.
+  const ownwork = existsSync(join(tasksRoot, "ownwork")) ? loadSuite("ownwork", tasksRoot) : [];
+  return { tb: loadSuite("tb", tasksRoot), pro: loadSuite("pro", tasksRoot), ownwork };
 }
 
 // ------------------------------------------------------------------ verify

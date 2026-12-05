@@ -1,0 +1,279 @@
+// tui/overlays.ts — floating menu, shortcuts modal, and onboarding wizard
+// renderers (pure: lines in → lines + hitboxes out).
+
+import { visibleWidth, truncateVisible } from "./markdown.ts";
+import { t } from "../i18n.ts";
+
+export interface MenuEntry {
+  label: string;
+  detail?: string;
+  /** PaletteAction-style payload consumed by the app */
+  run?: Record<string, unknown>;
+  /** open a submenu with these entries instead of running */
+  submenu?: MenuEntry[];
+  separator?: boolean;
+}
+
+export interface MenuFrame {
+  lines: Array<{ y: number; text: string }>;
+  /** screen y → item index (separators excluded) */
+  hitbox: Map<number, number>;
+}
+
+const fit = (width: number, s: string) => {
+  const v = visibleWidth(s);
+  return v > width ? truncateVisible(s, width) : s + " ".repeat(width - v);
+};
+
+export interface MenuStyle {
+  accent: (s: string) => string;
+  strong: (s: string) => string;
+  muted: (s: string) => string;
+  bar: (s: string) => string;
+}
+
+/**
+ * Render a floating menu box anchored at (x, y), clamped to the screen.
+ * Returns overlay lines (absolute y) plus the click hitbox.
+ */
+export function renderMenuOverlay(opts: {
+  base: string[];
+  screenW: number;
+  screenH: number;
+  x: number;
+  y: number;
+  title: string;
+  entries: MenuEntry[];
+  selected: number;
+  style: MenuStyle;
+}): MenuFrame {
+  const W = opts.screenW, H = opts.screenH;
+  const inner = opts.entries.map((e) => (e.separator ? "───" : e.label + (e.submenu ? "  ▸" : "")));
+  const maxLabel = Math.max(10, ...inner.map((l) => visibleWidth(l)));
+  const boxW = Math.min(W - 2, maxLabel + 12);
+  const boxH = Math.min(H - 3, opts.entries.length + 3); // borders + title + rows
+  const x0 = Math.max(1, Math.min(opts.x, W - boxW - 1));
+  const y0 = Math.max(2, Math.min(opts.y, H - boxH - 2));
+  const lines: MenuFrame["lines"] = [];
+  const hitbox = new Map<number, number>();
+  lines.push({ y: y0, text: opts.style.accent(`╭${"─".repeat(Math.max(0, boxW - 2))}╮`) });
+  lines.push({ y: y0 + 1, text: opts.style.accent("│") + fit(boxW - 2, opts.style.strong(` ${opts.title} `)) + opts.style.accent("│") });
+  let itemIndex = -1;
+  for (let i = 0; i < opts.entries.length && i < boxH - 3; i++) {
+    const e = opts.entries[i];
+    const yy = y0 + 2 + i;
+    if (e.separator) {
+      lines.push({ y: yy, text: opts.style.accent("│") + opts.style.muted(fit(boxW - 2, ` ${"─".repeat(Math.max(2, boxW - 6))} `)) + opts.style.accent("│") });
+      continue;
+    }
+    itemIndex++;
+    const selected = itemIndex === opts.selected;
+    const marker = selected ? opts.style.accent("▌") : " ";
+    const label = selected ? opts.style.strong(e.label) : e.label;
+    const detail = e.detail ? opts.style.muted(` — ${truncateVisible(e.detail, Math.max(6, boxW - visibleWidth(e.label) - 10))}`) : "";
+    lines.push({ y: yy, text: opts.style.accent("│") + fit(boxW - 2, `${marker}${label}${detail}`) + opts.style.accent("│") });
+    hitbox.set(yy, itemIndex);
+  }
+  lines.push({ y: y0 + boxH - 1, text: opts.style.accent(`╰${"─".repeat(Math.max(0, boxW - 2))}╯`) });
+  // Paint over the base frame (later y wins).
+  const painted = [...opts.base];
+  for (const l of lines) painted[l.y] = l.text;
+  return { lines: painted.map((text, y) => ({ y, text })), hitbox };
+}
+
+const SHORTCUTS: Array<[string, string]> = [
+  ["/", t("search everything — commands, agents, files, models, themes")],
+  ["ctrl+p", t("open the palette")],
+  ["ctrl+e", t("explorer — walk the workspace, agents, sessions, web with the mouse")],
+  ["?", t("this shortcuts panel")],
+  ["tab", t("complete the highlighted palette entry")],
+  ["esc", t("close overlay · cancel the running task")],
+  ["ctrl+c", t("cancel task / clear input")],
+  ["ctrl+d", t("quit RA")],
+  ["ctrl+l", t("clear the screen")],
+  ["ctrl+u", t("clear the input line")],
+  ["↑ ↓ / pgup pgdn", t("scroll history or palette · ↑ in the input recalls previous prompts")],
+  ["right-click", t("context menu at the mouse")],
+  ["click header", t("logo = main menu · model chips = model menu")],
+  ["wheel", t("scroll the conversation")],
+  ["agent:<name> <task>", t("delegate directly to one agent")],
+  ["@file", t("attach a project file to the prompt")],
+  ["!shell", t("run a shell command (standard tools apply)")],
+];
+
+/** Full-screen shortcuts modal ("?"). */
+export function renderShortcutsOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  themeName: string;
+}): string[] {
+  const W = opts.screenW, H = opts.screenH;
+  const out: string[] = [];
+  out.push(opts.style.bar(fit(W, t("  ?  RA shortcuts — click or press any key to close  "))));
+  out.push("");
+  for (const [k, v] of SHORTCUTS) {
+    const key = opts.style.bar(` ${k} `);
+    const rest = opts.style.muted(` ${v}`);
+    out.push(fit(Math.max(10, W - 2), "   " + key + rest));
+  }
+  out.push("");
+  out.push(opts.style.muted(fit(W, t("  theme: {0} — change with /theme or the theme menu", opts.themeName))));
+  while (out.length < H - 1) out.push("");
+  out.push(opts.style.muted(fit(W, t("  press any key to close  "))));
+  return out;
+}
+
+export const SHORTCUT_COUNT = SHORTCUTS.length;
+
+export interface OnboardFrame {
+  lines: string[];
+  themeHit: Map<number, string>;
+  actionHit: Map<number, string>;
+}
+
+/** First-run wizard: 0 = model setup, 1 = pick a look, 2 = pick a first move. */
+export function renderOnboardingOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  step: 0 | 1 | 2;
+  themes: Array<{ id: string; name: string }>;
+  selectedTheme: number;
+  version: string;
+}): OnboardFrame {
+  const W = opts.screenW, H = opts.screenH;
+  const st = opts.style;
+  const lines: string[] = [];
+  const themeHit = new Map<number, string>();
+  const actionHit = new Map<number, string>();
+  const boxW = Math.min(W - 4, 72);
+  const x0 = Math.max(2, Math.floor((W - boxW) / 2));
+  const pad = (s: string) => st.accent("│") + fit(boxW - 2, s) + st.accent("│");
+
+  lines.push("");
+  lines.push(fit(W, " ".repeat(x0) + st.accent(`╭${"─".repeat(boxW - 2)}╮`)));
+  lines.push(fit(W, " ".repeat(x0) + pad(st.strong(t("  Welcome to RA ({0})", opts.version)))));
+  lines.push(fit(W, " ".repeat(x0) + pad(st.muted(t("  the swiss-army terminal agent — for first-timers and pros")))));
+
+  if (opts.step === 1) {
+    lines.push(fit(W, " ".repeat(x0) + pad("")));
+    lines.push(fit(W, " ".repeat(x0) + pad(t("  Step 2/3 — pick a look (↑↓ + enter, or click):"))));
+    opts.themes.slice(0, 8).forEach((tt, i) => {
+      const selected = i === opts.selectedTheme;
+      const marker = selected ? st.accent("▌") : " ";
+      const label = `${marker}${selected ? st.strong(tt.name) : tt.name}${st.muted(`   · ${tt.id}`)}`;
+      lines.push(fit(W, " ".repeat(x0) + pad(`  ${label}`)));
+      themeHit.set(lines.length, tt.id);
+    });
+    lines.push(fit(W, " ".repeat(x0) + pad("")));
+    lines.push(fit(W, " ".repeat(x0) + pad(st.muted(t("  enter confirms · you can change it any time with /theme")))));
+  } else if (opts.step === 2) {
+    lines.push(fit(W, " ".repeat(x0) + pad("")));
+    lines.push(fit(W, " ".repeat(x0) + pad(t("  Step 3/3 — what do you want to do first? (click or ↑↓ + enter)"))));
+    const actions: Array<[string, string, string]> = [
+      [t("Build something"), "/quick ", t("describe an app — RA plans, codes and verifies it")],
+      [t("Get opinions"), "/moa ", t("several agents review a problem and synthesize")],
+      [t("Just chat"), "", t("type anything — RA answers and can use tools")],
+    ];
+    actions.forEach(([label, prefix, detail], i) => {
+      const marker = i === opts.selectedTheme ? st.accent("▌") : " ";
+      lines.push(fit(W, " ".repeat(x0) + pad(`  ${marker}${st.strong(label)}${st.muted(` — ${detail}`)}`)));
+      actionHit.set(lines.length, prefix);
+    });
+    lines.push(fit(W, " ".repeat(x0) + pad("")));
+    lines.push(fit(W, " ".repeat(x0) + pad(st.muted(t("  ? shows every shortcut · / searches everything")))));
+  }
+  lines.push(fit(W, " ".repeat(x0) + st.accent(`╰${"─".repeat(boxW - 2)}╯`)));
+  while (lines.length < H - 1) lines.push("");
+  return { lines, themeHit, actionHit };
+}
+
+export type SetupPhase =
+  | "idle"
+  | "scanning-local"
+  | "ask-lan"
+  | "scanning-lan"
+  | "ask-cloud"
+  | "pick"
+  | "testing"
+  | "saving"
+  | "done"
+  | "skipped";
+
+export interface SetupFrame {
+  lines: string[];
+  /** screen y → "small:<model>" | "big:<model>" | "lan:yes" | "lan:no" | "cloud:<id>" */
+  hit: Map<number, string>;
+}
+
+/**
+ * Step 1/3 of the first-run wizard: the live model-setup panel.
+ * Pure renderer — state in, lines + hitboxes out; no network, no writes.
+ */
+export function renderSetupOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  phase: SetupPhase;
+  /** One line per target/result, already formatted by the caller (live scan log). */
+  scanLines?: string[];
+  found: Array<{ host: string; port: number; name: string; models: string[]; ms: number }>;
+  small?: string;
+  big?: string;
+  selected: number;
+  version: string;
+}): SetupFrame {
+  const W = opts.screenW, H = opts.screenH;
+  const st = opts.style;
+  const lines: string[] = [];
+  const hit = new Map<number, string>();
+  const boxW = Math.min(W - 4, 72);
+  const x0 = Math.max(2, Math.floor((W - boxW) / 2));
+  const pad = (s: string) => st.accent("│") + fit(boxW - 2, s) + st.accent("│");
+
+  lines.push("");
+  lines.push(fit(W, " ".repeat(x0) + st.accent(`╭${"─".repeat(boxW - 2)}╮`)));
+  lines.push(fit(W, " ".repeat(x0) + pad(st.strong(t("  Welcome to RA ({0})", opts.version)))));
+  lines.push(fit(W, " ".repeat(x0) + pad(st.strong(t("  Step 1/3 — find your models")))));
+  lines.push(fit(W, " ".repeat(x0) + pad("")));
+  // live scan log (or the phase line when nothing has printed yet)
+  const scanLines = (opts.scanLines ?? []).slice(-6);
+  if (scanLines.length === 0 && (opts.phase === "scanning-local" || opts.phase === "scanning-lan")) {
+    scanLines.push(st.muted(t("  scanning…")));
+  }
+  for (const s of scanLines) lines.push(fit(W, " ".repeat(x0) + pad(truncateVisible(s, boxW - 6))));
+  if (opts.phase === "ask-lan") {
+    lines.push(fit(W, " ".repeat(x0) + pad("")));
+    lines.push(fit(W, " ".repeat(x0) + pad(t("  Scan my local network for AI servers?"))));
+    lines.push(fit(W, " ".repeat(x0) + pad(`  ${st.accent("▌")}${t("Yes — scan this /24 for Ollama / LM Studio / llama.cpp")}`)));
+    hit.set(lines.length, "lan:yes");
+    lines.push(fit(W, " ".repeat(x0) + pad(t("   No — localhost only"))));
+    hit.set(lines.length, "lan:no");
+  }
+  if (opts.phase === "ask-cloud") {
+    lines.push(fit(W, " ".repeat(x0) + pad("")));
+    lines.push(fit(W, " ".repeat(x0) + pad(st.muted(t("  No local server found. Use a cloud provider?")))));
+    lines.push(fit(W, " ".repeat(x0) + pad(`  ${st.accent("▌")}${t("Skip for now — local-only / later (ra setup)")}`)));
+    hit.set(lines.length, "cloud:skip");
+  }
+  if (opts.phase === "pick" || opts.phase === "testing" || opts.phase === "saving" || opts.phase === "done") {
+    lines.push(fit(W, " ".repeat(x0) + pad("")));
+    lines.push(fit(W, " ".repeat(x0) + pad(st.muted(t("  Pick your lanes — small detects, big fixes:")))));
+    const opts_ = [
+      opts.small ? t("small  {0}", opts.small) : t("small  (none found)"),
+      opts.big ? t("big    {0}", opts.big) : t("big    unset (local-only)"),
+      t("Finish — test + save"),
+    ];
+    for (let i = 0; i < opts_.length; i++) {
+      const marker = i === opts.selected ? st.accent("▌") : " ";
+      lines.push(fit(W, " ".repeat(x0) + pad(`  ${marker}${i === opts.selected ? st.strong(opts_[i]!) : opts_[i]}`)));
+      hit.set(lines.length, i === 0 ? `small:${opts.small ?? ""}` : i === 1 ? `big:${opts.big ?? ""}` : "finish");
+    }
+  }
+  lines.push(fit(W, " ".repeat(x0) + pad("")));
+  lines.push(fit(W, " ".repeat(x0) + pad(st.muted(t("  s skip · esc skip setup · ↑↓ + enter selects")))));
+  lines.push(fit(W, " ".repeat(x0) + st.accent(`╰${"─".repeat(boxW - 2)}╯`)));
+  while (lines.length < H - 1) lines.push("");
+  return { lines, hit };
+}

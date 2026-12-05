@@ -1,0 +1,2107 @@
+#!/usr/bin/env bun
+import { resolve, join } from "node:path";
+import { ANUBIS_HOME, RA_ROOT } from "./paths.ts";
+import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, ConfigError } from "../../anubis/src/config.ts";
+import { loadEnv } from "../../anubis/src/env.ts";
+import { RA_VERSION } from "../../anubis/src/version.ts";
+import { EXIT, UsageError, classifyError } from "./exit-codes.ts";
+import { forceNoColor, installNonTtyGuard } from "./cli-output.ts";
+
+// Startup-speed budget (P4.5): heavy modules (TUI, runner, benchmark,
+// doctor) load lazily at their dispatch sites so --help / status /
+// harness never pay for the interactive graph. APP_NAME mirrors
+// anubis/src/tui.ts (kept literal to avoid importing the TUI graph).
+const APP_NAME = "RA";
+
+// Non-TTY contract: piped stdout/stderr never carries ANSI escapes.
+installNonTtyGuard();
+
+// Exit-code contract: uncaught config/harness/provider/budget failures
+// print one clean line and exit with their contract code instead of a
+// stack trace + 1. Unclassified errors keep the stack (debuggability).
+function fatalHandler(err: unknown): void {
+  const code = classifyError(err);
+  const classified =
+    err instanceof ConfigError ||
+    (err instanceof Error && ["HarnessWiringError", "UsageError", "BudgetError"].includes(err.name)) ||
+    code !== EXIT.RUNTIME;
+  if (classified) {
+    console.error(`RA: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(code);
+  }
+  console.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+  process.exit(EXIT.RUNTIME);
+}
+process.on("unhandledRejection", fatalHandler);
+process.on("uncaughtException", fatalHandler);
+
+process.env.RA_HOME = ANUBIS_HOME;
+process.env.ANUBIS_HOME = ANUBIS_HOME;
+
+const args = process.argv.slice(2);
+
+function arg(flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  return idx >= 0 ? args[idx + 1] : undefined;
+}
+
+if (args.includes("--version") || args.includes("-v") || args[0] === "version") {
+  const { preferLine } = await import("../../anubis/src/tui.ts");
+  console.log(`${APP_NAME} ${RA_VERSION}`);
+  console.log(preferLine());
+  process.exit(0);
+}
+
+if (args[0] === "splash") {
+  const { renderSplash } = await import("../../anubis/src/tui.ts");
+  console.log(renderSplash());
+  process.exit(0);
+}
+
+if (args[0] === "lang") {
+  const { SUPPORTED, loadLockedLocale, lockLocale, setLocale, getLocale } = await import("./i18n.ts");
+  const code = (args[1] ?? "").toLowerCase();
+  if (!code) {
+    const current = loadLockedLocale() ?? "en";
+    console.log(`RA language: ${current}`);
+    console.log(`supported: ${SUPPORTED.map((s) => `${s.code} (${s.name})`).join(" · ")}`);
+    console.log("usage: ra lang <code> — locks the UI + agent reply language (~/.ra/locale.json)");
+    process.exit(0);
+  }
+  const match = SUPPORTED.find((s) => s.code.toLowerCase() === code);
+  if (!match) {
+    console.error(`ra lang: unsupported language '${args[1]}'. Supported: ${SUPPORTED.map((s) => s.code).join(", ")}`);
+    process.exit(EXIT.USAGE);
+  }
+  lockLocale(match.code);
+  setLocale(match.code);
+  console.log(`RA language → ${match.code} (${match.name}), locked. /lang or ra lang to change it later.`);
+  process.exit(0);
+}
+
+if (args[0] === "home") {
+  const { RA_GLOBAL } = await import("../../anubis/src/config.ts");
+  const { formatRaHome } = await import("../../anubis/src/ra-home.ts");
+  const { loadLastRun, formatLaneLine, formatIntentLine } = await import("../../anubis/src/last-run.ts");
+  const last = loadLastRun();
+  console.log(
+    formatRaHome({
+      anubis: ANUBIS_HOME,
+      global: RA_GLOBAL,
+      lastCwd: last?.cwd,
+      lane: last?.timings?.length ? formatLaneLine(last) : null,
+      intent: last?.intent ? formatIntentLine(last) : null,
+      env: process.env as Record<string, string | undefined>,
+    }),
+  );
+  process.exit(0);
+}
+
+if (args[0] === "palette") {
+  const { PALETTE_COMMANDS } = await import("./commands/index.ts");
+  console.log(
+    ["RA palette", ...PALETTE_COMMANDS.map((cmd, i) => `  ${i + 1}. ${cmd}`)].join("\n"),
+  );
+  process.exit(0);
+}
+
+if (args[0] === "plugins") {
+  const { pluginsCommand, listStoresText, detectStores } = await import("./commands/plugins.ts");
+  const asJson = args.includes("--json");
+  const rest = args.slice(1).filter((a) => a !== "--json");
+  if (!rest.length) {
+    const entries = detectStores();
+    console.log(asJson ? JSON.stringify(entries, null, 2) : listStoresText(entries));
+    process.exit(0);
+  }
+  const result = pluginsCommand(rest, { json: asJson });
+  console.log(asJson ? JSON.stringify(result.data, null, 2) : result.text);
+  process.exit(result.code);
+}
+
+// Per-command help (P4.5): `ra help <cmd>` and `ra <cmd> --help` print the
+// command's own topic from the cli-help registry; bare --help stays global.
+if ((args[0] === "help" && args[1] && !args[1].startsWith("-")) ||
+    ((args.includes("--help") || args.includes("-h")) && args[0] && !args[0].startsWith("-") && args[0] !== "help")) {
+  const { commandHelp, formatCommandHelp, unknownCommandMessage } = await import("./cli-help.ts");
+  const topic = args[0] === "help" ? args[1]! : args[0]!;
+  const help = commandHelp(topic);
+  if (!help) {
+    console.error(unknownCommandMessage(topic));
+    process.exit(EXIT.USAGE);
+  }
+  console.log(formatCommandHelp(help));
+  process.exit(0);
+}
+
+if (args.includes("--help") || args.includes("-h") || args[0] === "help") {
+  console.log(`${APP_NAME} — Relic Agent Terminal Coding Agent
+
+Usage:
+  ra                         Interactive TUI
+  ra help                    This help
+  ra version                 Print RA version
+  ra splash                  Print RA TUI splash (branding check)
+  ra --task "..." [--quick] [--verify] [--json]  Full pipeline with RA TUI (--quick = 2 stages)
+  ra --remote <URL>          Connect TUI to a running daemon (or set RA_REMOTE env)
+
+Run:
+  ra run "..." [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]  Headless full-dev (no TUI, for CI/scripting)
+  ra moa "task" [--roles A,B] [--concurrency N] [--layers N] [--models a,b] [--budget USD] [--team NAME] [--timeout <seconds>] [--json]  Layered mixture: cross-model proposals + critics + synthesis
+  ra team list|status NAME|mail NAME  Persistent team boards (~/.ra/teams)
+  ra swarm help              Isolated worktree teams; explicit apply
+  ra undo [--cwd DIR]        Restore the most recent edit checkpoint
+  ra daemon [--port N]       Start the background session daemon
+  ra web [--port N] [--no-open]  Open the Board web UI (starts daemon if needed)
+  ra ide                     Serve the IDE JSON-RPC bridge over stdio
+  ra legion run "<task>"|pilot|tools [--json]  Legion runtime (P4.11): run a task, self-hosting pilot, tool registry
+  ra workflow list|show|validate|new|run|runs [--json]  Saved workflow scripts (P4.9): plan-in-code multi-agent runs
+  ra again [--quick] [--verify]  Re-run last full-dev task (same cwd)
+  ra verify                  Re-check last full-dev artifacts (no LLM)
+  ra demo                    One-shot RA TUI full-dev (hello.py) + verify
+
+Inspect:
+  ra home                    Show anubis + ~/.ra paths
+  ra palette                 List TUI slash commands
+  ra agents [--json]         List the agent library (76 visible, grouped by category)
+  ra agents new <name> [--user]  Scaffold a custom agent (.ra/agents or ~/.ra/agents)
+  ra roles                   Show role assignments
+  ra status [--json]         Snapshot: profile, resolved harness, last run, usage
+  ra last [--json]           Show last full-dev run
+  ra history [--json]        Recent full-dev runs
+  ra sessions [--kill ID | --switch ID] [--json]  List persisted sessions (kill or switch)
+  ra export [--cwd DIR] [--out FILE]  Export sanitized session transcript
+  ra checkpoints [--cwd DIR] List pending edit checkpoints
+  ra diff <file> [--cwd DIR] Show checkpoint → current diff
+  ra harness list|show <model>|resolve <model>|smoke|gate|iterate|deltas|defaults-diff|defaults-snapshot [--json]  Per-model harness profiles (P4 matrix + P5.2 loop + P6.4 defaults)
+  ra catalog [--json]        Fetch models.dev provider catalog
+  ra result                  One-line RA RESULT (bash greppable)
+  ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
+  ra intent                  One-line RA intent (code|debug|plan|…)
+  ra prefer                  One-line RA prefer (small@LAN → big@cloud)
+  ra files                   List files from last full-dev
+  ra summary                 Last full-dev snapshot (status+result+timings)
+  ra timings                 Per-stage host/model timings
+  ra show                    Print last written file
+  ra env                     Show Ollama endpoints (keys masked)
+  ra ping                    Latency check LAN / localhost / cloud
+  ra which                   Which small host is active (@LAN or @local)
+  ra lanes                   Small@LAN vs BIG@cloud routing map
+  ra providers               Capability router: profiles + quota health (ra.77)
+  ra models                  Probe the configured models on LAN + cloud BIG
+  ra cost [--session] [--json]  Usage / cost report (per-session with --session)
+  ra usage [--lane leverage|volume|local] [--json]  Per-lane usage windows: used/cap/remaining/reset-in (P5.1 router ledger)
+  ra sandbox status|exec     Inspect or use the command sandbox
+  ra doctor [--fix] [--json] [--summary] [--category <name>] [--no-color] Health check (--fix repairs a stale model config)
+  ra selfcheck               Splash + ping + lanes + models (no LLM)
+
+Configure:
+  ra lang [code]             Show or set the UI/agent language (en, pt-BR, ja, de, pl); locks ~/.ra/locale.json
+  ra config show|path|validate|edit [--json]  Inspect + edit resolved config: per-key sources, secrets masked, validated scalar edits
+  ra provider probe <name> [--json] [--no-write]  Probe a provider's /models → profile + lane map (P5.1 wiring)
+  ra init                    Mark cwd as RA project
+  ra setup [--rescan] [--no-lan] [--json]  First-run model setup: find local AI servers (Ollama / LM Studio / llama.cpp), pick small + big
+  ra setup --check           Non-interactive localhost check; exit 0 if a small model is reachable
+  ra completions bash|zsh|fish  Print a shell completion script
+  ra warm [--model ID]       Load the small model on the LAN box (warm start)
+
+Extend:
+  ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
+  ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
+  ra plugins                 Detect plugin stores (Claude Code/OpenCode/Cursor/Cline/Roo) + import
+
+Bench:
+  ra eval [--model id]        Run the eval harness (all configured models, or one)
+  ra benchmark init|smoke|run <name|all> [--cwd DIR]
+  ra bench external <suite> --model <id> [--limit N] [--budget USD] [--cwd DIR] [--local-dir DIR]
+                             External suites: humanevalplus | mbppplus | polyglot-py
+  ra bench list|controls|plan|summary [--json]
+  ra bench run --suite tb|pro --model <id> [--profile <id>] [--generic] [--runs K] [--live] [--budget USD]
+                             Constant-scaffold harness bench (P4.10; recorded lanes unless --live)
+
+Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
+BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run ./install)"; } })()})
+
+In TUI:
+  /quick /again /plan /code /pipeline /help /simple on /status /files /show /result /lane /intent /prefer /summary /timings /verify /history /clear
+  /lang [code]               Show or switch the UI/agent language
+  /replay [list|N|keyword]   Session replay + time-travel
+  /connect [URL]             Connect to a daemon
+  /tree                      Show subagent tree
+  Ctrl+P                     Command palette
+  /exit                      Quit`);
+  process.exit(0);
+}
+
+// `ra config` runs before ensureRaDirs so inspection works on a broken
+// or fresh install (missing config is a report, not a crash).
+if (args[0] === "config") {
+  loadEnv(ANUBIS_HOME);
+  const { runConfigCommand } = await import("./config-cli.ts");
+  const result = runConfigCommand(args.slice(1), { root: ANUBIS_HOME, cwd: process.cwd() });
+  if (args.includes("--json")) console.log(JSON.stringify(result.data, null, 2));
+  else if (result.code === EXIT.USAGE) console.error(result.text);
+  else console.log(result.text);
+  process.exit(result.code);
+}
+
+ensureRaDirs();
+loadEnv(ANUBIS_HOME);
+
+if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
+  const ownArgs = args[0] === "sandbox" && args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  const asJson = ownArgs.includes("--json");
+  const cwdFlag = ownArgs.indexOf("--cwd");
+  const cwd = cwdFlag < 0 ? process.cwd() : ownArgs[cwdFlag + 1];
+  const { abortActiveTurn } = await import("./agent.ts");
+  let interrupted = false;
+  process.on("SIGINT", () => { interrupted = true; abortActiveTurn(); });
+  try {
+    if (!cwd || cwd.startsWith("--")) throw new Error("--cwd needs a directory");
+    const config = applyEnvOverrides(applyProjectOverride(loadRaConfig(ANUBIS_HOME), cwd));
+    const { agentCatalog, swarmCommand } = await import("./commands/teams.ts");
+    if (args[0] === "sandbox") {
+      const { sandboxCommand } = await import("./commands/sandbox.ts");
+      const { withAgentRun } = await import("./execution.ts");
+      const filtered = args.slice(1);
+      const cwdIndex = filtered.indexOf("--cwd");
+      const separator = filtered.indexOf("--");
+      if (cwdIndex >= 0 && (separator < 0 || cwdIndex < separator)) filtered.splice(cwdIndex, 2);
+      const result = await withAgentRun({ limits: config.agent_limits }, () => sandboxCommand(filtered, cwd, config));
+      console.log(asJson ? JSON.stringify(result.data, null, 2) : result.text);
+      process.exit(result.code);
+    }
+
+    if (args[0] === "agents") {
+      const { agentCatalog } = await import("./commands/teams.ts");
+      const { scaffoldAgent, formatCatalog } = await import("./agents/catalog.ts");
+      const rest: string[] = [];
+      for (let i = 1; i < args.length; i++) {
+        if (args[i] === "--cwd") { i++; continue; }
+        if (args[i] === "--json") continue;
+        rest.push(args[i]);
+      }
+      if (rest[0] === "new") {
+        const name = rest[1];
+        if (!name || name.startsWith("--")) throw new Error("Usage: ra agents new <name> [--user]");
+        const user = args.includes("--user");
+        const { path } = scaffoldAgent(name, { cwd, user });
+        console.log(user ? `Created user agent: ${path}` : `Created project agent: ${path}`);
+        process.exit(0);
+      }
+      if (rest.length) throw new Error(`Unexpected agents argument: ${rest[0]} (try: ra agents new <name>)`);
+      if (asJson) {
+        console.log(JSON.stringify(agentCatalog(config, cwd), null, 2));
+      } else {
+        console.log(formatCatalog(cwd));
+      }
+      process.exit(0);
+    }
+    if (args[0] === "swarm") {
+      const result = await swarmCommand(args.slice(1), cwd, config, message => console.error(message));
+      console.log(asJson ? JSON.stringify(result.data, null, 2) : result.text);
+      process.exit(result.code);
+    }
+    if (args[0] === "team") {
+      const { TeamBoard, listTeamBoards, formatBoard } = await import("./teams/board.ts");
+      const rest = args.slice(1).filter((a) => a !== "--json");
+      const [action, name] = rest;
+      if (!action || action === "list") {
+        const boards = listTeamBoards();
+        console.log(asJson ? JSON.stringify(boards, null, 2) : boards.length
+          ? ["RA team boards (~/.ra/teams)", ...boards.map((b) => `${b.name} · ${b.status} · ${b.cards} cards · ${b.updatedAt}`)].join("\n")
+          : "No team boards yet.");
+        process.exit(0);
+      }
+      if (action === "status" && name) {
+        const board = new TeamBoard(name);
+        const data = { ...board.board, mail: board.readMail() };
+        console.log(asJson ? JSON.stringify(data, null, 2) : formatBoard(board.board, board.readMail().length));
+        process.exit(0);
+      }
+      if (action === "mail" && name) {
+        const mail = new TeamBoard(name).readMail();
+        console.log(asJson ? JSON.stringify(mail, null, 2) : (mail.length ? mail.map((m) => `${m.ts} ${m.from}→${m.to}: ${m.text.slice(0, 120)}`).join("\n") : "mailbox empty"));
+        process.exit(0);
+      }
+      throw new Error("Usage: ra team list | ra team status NAME | ra team mail NAME");
+    }
+    const { runMoaTeam, formatTeam } = await import("./team.ts");
+    const { runLayeredMoa, formatLayered, parseMoaArgs, withMoaTimeout } = await import("./moa/layers.ts");
+    if (!args[1] || args[1].startsWith("--")) throw new Error('Usage: ra moa "task" [--roles A,B] [--concurrency N] [--layers N] [--models a,b] [--budget USD] [--team NAME] [--timeout <seconds>] [--json]');
+    const moaFlags = parseMoaArgs(args.slice(2));
+    const moaConfig = withMoaTimeout(config, moaFlags.timeout);
+    if (moaFlags.timeout) console.error(`moa timeout: ${moaConfig.agent_limits?.timeout_ms! / 1000}s (default 180s)`);
+    const result = moaFlags.roles
+      ? await runMoaTeam(args[1], moaConfig, { cwd }, {
+        roles: moaFlags.roles.split(","),
+        concurrency: moaFlags.concurrency ? Number(moaFlags.concurrency) : undefined,
+        onProgress: message => console.error(message),
+      })
+      : await runLayeredMoa(args[1], moaConfig, { cwd }, {
+        layers: moaFlags.layers ? Number(moaFlags.layers) : undefined,
+        models: moaFlags.models?.split(",").map((s) => s.trim()).filter(Boolean),
+        budgetUsd: moaFlags.budget ? Number(moaFlags.budget) : undefined,
+        team: moaFlags.team,
+        boardName: moaFlags.team ?? "moa",
+        onProgress: message => console.error(message),
+      });
+    const status = result.status;
+    console.log(asJson ? JSON.stringify(result, null, 2) : "models" in result && "layers" in result ? formatLayered(result) : formatTeam(result));
+    // Exit-code contract: partial is a runtime outcome (1), not usage;
+    // failed classifies its error (budget → 5, provider → 4, config → 3).
+    process.exit(
+      status === "completed" ? EXIT.OK :
+      status === "cancelled" ? EXIT.SIGINT :
+      status === "partial" ? EXIT.RUNTIME :
+      classifyError(new Error(("error" in result && result.error) || "moa failed")),
+    );
+  } catch (error) {
+    if (asJson) console.log(JSON.stringify({ status: interrupted ? "cancelled" : "failed", error: String(error) }));
+    else console.error(String(error));
+    process.exit(interrupted ? EXIT.SIGINT : classifyError(error));
+  }
+}
+
+if (args[0] === "setup") {
+  const { runSetup } = await import("./setup.ts");
+  const flags = {
+    rescan: args.includes("--rescan"),
+    noLan: args.includes("--no-lan"),
+    lan: args.includes("--lan"),
+    json: args.includes("--json"),
+    check: args.includes("--check"),
+  };
+  const { code } = await runSetup(flags);
+  process.exit(code);
+}
+
+if (args[0] === "doctor") {
+  if (args.includes("--no-color")) forceNoColor();
+  const { runDoctor, DOCTOR_CATEGORIES } = await import("./doctor.ts");
+  const category = arg("--category") ?? args.find((a) => a.startsWith("--category="))?.slice("--category=".length);
+  if (category !== undefined && !(DOCTOR_CATEGORIES as readonly string[]).includes(category)) {
+    console.error(`ra doctor: unknown --category '${category}'. Usage: --category ${DOCTOR_CATEGORIES.join("|")}`);
+    process.exit(EXIT.USAGE);
+  }
+  process.exit(await runDoctor(args.includes("--fix"), args.includes("--json"), {
+    summary: args.includes("--summary"),
+    ...(category ? { category: category as (typeof DOCTOR_CATEGORIES)[number] } : {}),
+  }));
+}
+
+if (args[0] === "completions") {
+  const { generateCompletions, COMPLETION_SHELLS } = await import("./completions.ts");
+  const script = generateCompletions(args[1] ?? "");
+  if (!script) {
+    console.error(`ra completions: usage: ra completions ${COMPLETION_SHELLS.join("|")}`);
+    process.exit(EXIT.USAGE);
+  }
+  console.log(script);
+  process.exit(0);
+}
+
+if (args[0] === "selfcheck") {
+  loadEnv(ANUBIS_HOME);
+  const cfg = loadRaConfig(ANUBIS_HOME);
+  const { formatSelfcheck } = await import("../../anubis/src/selfcheck.ts");
+  const { ok, text } = await formatSelfcheck(cfg, process.env as Record<string, string | undefined>);
+  console.log(text);
+  process.exit(ok ? 0 : 1);
+}
+
+if (args[0] === "benchmark" || args[0] === "bench") {
+  const sub = args[1];
+  const cwdFlag = args.indexOf("--cwd");
+  if (cwdFlag >= 0) {
+    const dir = args[cwdFlag + 1];
+    if (!dir || dir.startsWith("--")) { console.error("ra benchmark: --cwd needs a directory"); process.exit(EXIT.USAGE); }
+    const { setBenchmarkRoot } = await import("./benchmark/runner.ts");
+    setBenchmarkRoot(resolve(dir));
+  }
+  if (sub === "init") {
+    const { benchmarkInit } = await import("./benchmark/runner.ts");
+    benchmarkInit();
+    process.exit(0);
+  }
+  if (sub === "smoke") { const { benchmarkSmoke } = await import("./benchmark/runner.ts"); process.exit(await benchmarkSmoke()); }
+  // P4.10 constant-scaffold bench: list | controls | run --suite | plan | summary.
+  if (sub === "list" || sub === "controls" || sub === "plan" || sub === "summary" || (sub === "run" && (args.includes("--suite") || args.includes("--coder-first")))) {
+    const asJson = args.includes("--json");
+    // Bench paths anchor at the RA repo root; --cwd is an explicit
+    // repo-root override, never the shell's cwd by default.
+    const benchCwd = arg("--cwd") ? resolve(arg("--cwd")!) : RA_ROOT;
+    const tasks = await import("./bench/tasks.ts");
+    try {
+      if (sub === "list") {
+        const suiteFlag = arg("--suite");
+        if (suiteFlag && suiteFlag !== "tb" && suiteFlag !== "pro") { console.error("ra bench list: --suite must be tb or pro"); process.exit(EXIT.USAGE); }
+        const suites = suiteFlag ? { [suiteFlag]: tasks.loadSuite(suiteFlag as "tb" | "pro", tasks.defaultTasksRoot(benchCwd)) } : tasks.loadAllSuites(tasks.defaultTasksRoot(benchCwd));
+        const flat = Object.values(suites).flat();
+        if (args.includes("--controls")) {
+          const controls = await tasks.runControls(flat);
+          const ok = controls.every((c) => c.ok);
+          console.log(asJson ? JSON.stringify({ controls, ok }, null, 2) : controls.map((c) => `${c.ok ? "OK  " : "FAIL"} ${c.suite}/${c.taskId} — ${c.detail}`).join("\n") + `\ncontrols: ${controls.filter((c) => c.ok).length}/${controls.length} ok`);
+          process.exit(ok ? EXIT.OK : EXIT.RUNTIME);
+        }
+        console.log(asJson
+          ? JSON.stringify(flat.map((t) => t.meta), null, 2)
+          : flat.map((t) => `${t.meta.suite}/${t.meta.id.padEnd(24)} ${t.meta.difficulty.padEnd(7)} ${t.meta.title}`).join("\n"));
+        process.exit(EXIT.OK);
+      }
+      if (sub === "controls") {
+        const suites = tasks.loadAllSuites(tasks.defaultTasksRoot(benchCwd));
+        const controls = await tasks.runControls([...suites.tb, ...suites.pro]);
+        const ok = controls.every((c) => c.ok);
+        console.log(asJson ? JSON.stringify({ controls, ok }, null, 2) : controls.map((c) => `${c.ok ? "OK  " : "FAIL"} ${c.suite}/${c.taskId} — ${c.detail}`).join("\n") + `\ncontrols: ${controls.filter((c) => c.ok).length}/${controls.length} ok`);
+        process.exit(ok ? EXIT.OK : EXIT.RUNTIME);
+      }
+      if (sub === "plan") {
+        const { buildLivePlan, buildCoderPlan } = await import("./bench/run.ts");
+        const runsFlag = arg("--runs");
+        if (runsFlag != null && !/^\d+$/.test(runsFlag)) { console.error("ra bench plan: --runs needs a positive integer"); process.exit(EXIT.USAGE); }
+        const profilesFlag = arg("--profiles");
+        if (args.includes("--coder")) {
+          // Coder-first subset (director order 2026-12-05): coder-family
+          // profiles + generic legs, TB first, cheapest cell first.
+          const plan = buildCoderPlan({ cwd: benchCwd, runs: runsFlag ? Number(runsFlag) : undefined });
+          if (asJson) {
+            console.log(JSON.stringify(plan, null, 2));
+          } else {
+            console.log(`Coder-first bench plan (scaffold ${plan.scaffoldVersion}) — ${plan.cells.length} cells · ${plan.coderProfileIds.length} coder profiles (${plan.coderProfileIds.join(", ")}) + generic legs · est. ${plan.totalEstTokens.toLocaleString()} tokens total`);
+            plan.cells.forEach((c, i) => console.log(`${String(i + 1).padStart(2)}. ${c.suite} ${c.profileId.padEnd(22)} ${c.tasks} tasks × ${c.runs} runs · est ${c.estTokens.toLocaleString()} tok · ${c.command}${i === 0 ? "  ← first live smoke" : ""}`));
+            console.log(`\nrun the subset in fire order: ra bench run --coder-first --live --runs ${plan.cells[0]?.runs ?? 3}`);
+            console.log("\n" + plan.instructions.map((i) => `- ${i}`).join("\n"));
+          }
+          process.exit(EXIT.OK);
+        }
+        const plan = buildLivePlan({ cwd: benchCwd, runs: runsFlag ? Number(runsFlag) : undefined, profileIds: profilesFlag ? profilesFlag.split(",").map((s) => s.trim()).filter(Boolean) : undefined });
+        if (asJson) {
+          console.log(JSON.stringify(plan, null, 2));
+        } else {
+          console.log(`Live bench plan (scaffold ${plan.scaffoldVersion}) — ${plan.cells.length} cells, est. ${plan.totalEstTokens.toLocaleString()} tokens total`);
+          for (const c of plan.cells) console.log(`${c.suite} ${c.profileId.padEnd(22)} ${c.tasks} tasks × ${c.runs} runs · est ${c.estTokens.toLocaleString()} tok · ${c.command}`);
+          console.log("\n" + plan.instructions.map((i) => `- ${i}`).join("\n"));
+        }
+        process.exit(EXIT.OK);
+      }
+      if (sub === "summary") {
+        const { existsSync, readFileSync } = await import("node:fs");
+        const latestPath = join(benchCwd, "benchmarks", "runs", "bench-summary-latest.json");
+        if (!existsSync(latestPath)) {
+          console.error("ra bench summary: no bench summary yet — run `ra bench run --suite tb --model <id>` first");
+          process.exit(EXIT.RUNTIME);
+        }
+        const summary = JSON.parse(readFileSync(latestPath, "utf-8"));
+        const { loadEvalStatusStore, defaultStatusPath } = await import("./bench/status.ts");
+        const store = loadEvalStatusStore(defaultStatusPath(benchCwd));
+        if (asJson) {
+          console.log(JSON.stringify({ summary, tuned: store.tuned }, null, 2));
+        } else {
+          console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"} · scaffold ${summary.scaffoldVersion} · ${summary.date}`);
+          for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+          for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
+          const tunedIds = Object.keys(store.tuned);
+          console.log(`tuned profiles: ${tunedIds.length ? tunedIds.join(", ") : "(none yet)"}`);
+        }
+        process.exit(EXIT.OK);
+      }
+      // sub === "run" with --coder-first: the coder subset in fire
+      // order (TB first, cheapest first), paced like any live wave.
+      if (args.includes("--coder-first")) {
+        const runsFlag = arg("--runs");
+        if (runsFlag != null && !/^\d+$/.test(runsFlag)) { console.error("ra bench run: --runs needs a positive integer"); process.exit(EXIT.USAGE); }
+        const budgetFlag = arg("--budget");
+        if (budgetFlag != null && !/^\d+(\.\d+)?$/.test(budgetFlag)) { console.error("ra bench run: --budget needs a USD amount"); process.exit(EXIT.USAGE); }
+        const port = Number(arg("--port")) || 8080;
+        const emitTree = async (event: Record<string, unknown>) => {
+          try {
+            await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+          } catch {
+            /* no daemon listening: the bench still runs */
+          }
+        };
+        const pacing = args.includes("--live") && !args.includes("--no-pace")
+          ? { ledger: (await import("./usage-lanes.ts")).sharedLaneLedger(loadRaConfig(ANUBIS_HOME)) }
+          : undefined;
+        const { runCoderFirst } = await import("./bench/run.ts");
+        const result = await runCoderFirst({
+          runs: runsFlag ? Number(runsFlag) : 3,
+          live: args.includes("--live"),
+          budgetUsd: budgetFlag ? Number(budgetFlag) : undefined,
+          pacing,
+          emitTree,
+          cwd: benchCwd,
+          onGroup: asJson ? undefined : (label) => console.log(`coder-first: ${label}`),
+        });
+        if (asJson) {
+          console.log(JSON.stringify({ plan: { cells: result.plan.cells.length, coderProfileIds: result.plan.coderProfileIds, totalEstTokens: result.plan.totalEstTokens }, summaries: result.summaries, budgetExceeded: result.budgetExceeded, stoppedReason: result.stoppedReason }, null, 2));
+        } else {
+          for (const summary of result.summaries) {
+            console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"}`);
+            for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+            for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
+          }
+          console.log(`coder-first: ${result.summaries.length} group(s) · ${result.rows.length} rows · ${result.rows.filter((r) => r.pass).length} pass${result.stoppedReason ? ` · stopped: ${result.stoppedReason}` : ""}`);
+        }
+        if (result.budgetExceeded) process.exit(EXIT.BUDGET);
+        process.exit(result.rows.length && result.rows.every((r) => r.pass) ? EXIT.OK : EXIT.RUNTIME);
+      }
+      // sub === "run" with --suite
+      const suite = arg("--suite");
+      if (suite !== "tb" && suite !== "pro") { console.error("ra bench run: --suite must be tb or pro"); process.exit(EXIT.USAGE); }
+      const model = arg("--model");
+      if (!model) { console.error("ra bench run: --model is required (pin one model so results are attributable)"); process.exit(EXIT.USAGE); }
+      const runsFlag = arg("--runs");
+      if (runsFlag != null && !/^\d+$/.test(runsFlag)) { console.error("ra bench run: --runs needs a positive integer"); process.exit(EXIT.USAGE); }
+      const budgetFlag = arg("--budget");
+      if (budgetFlag != null && !/^\d+(\.\d+)?$/.test(budgetFlag)) { console.error("ra bench run: --budget needs a USD amount"); process.exit(EXIT.USAGE); }
+      const profileIds: string[] = [];
+      for (let i = 0; i < args.length; i++) if (args[i] === "--profile" && args[i + 1]) profileIds.push(args[i + 1]!);
+      if (args.includes("--generic")) profileIds.push("generic");
+      if (!profileIds.length) {
+        const { resolveRunHarness } = await import("./harness/wiring.ts");
+        profileIds.push(resolveRunHarness(model).profile.id);
+      }
+      const port = Number(arg("--port")) || 8080;
+      const emitTree = async (event: Record<string, unknown>) => {
+        try {
+          await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+        } catch {
+          /* no daemon listening: the bench still runs */
+        }
+      };
+      const { runBench } = await import("./bench/run.ts");
+      // P5.1-prep: live waves pace against lane windows (refuse +
+      // exact reset time, exit 5) unless --no-pace opts out.
+      const pacing = args.includes("--live") && !args.includes("--no-pace")
+        ? { ledger: (await import("./usage-lanes.ts")).sharedLaneLedger(loadRaConfig(ANUBIS_HOME)) }
+        : undefined;
+      const { summary, rows } = await runBench({
+        suite: suite as "tb" | "pro",
+        model,
+        pacing,
+        profileIds,
+        runs: runsFlag ? Number(runsFlag) : 1,
+        live: args.includes("--live"),
+        endpoint: arg("--endpoint"),
+        budgetUsd: budgetFlag ? Number(budgetFlag) : undefined,
+        taskIds: arg("--tasks")?.split(",").map((s) => s.trim()).filter(Boolean),
+        emitTree,
+        keepScratch: args.includes("--keep-scratch"),
+        cwd: benchCwd,
+      });
+      if (asJson) {
+        console.log(JSON.stringify(summary, null, 2));
+      } else {
+        console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"} · scaffold ${summary.scaffoldVersion}`);
+        for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+        for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
+        console.log(`rows: benchmarks/runs/${summary.runId}.jsonl · summary: benchmarks/runs/${summary.runId}-summary.json`);
+      }
+      if (summary.budgetExceeded) process.exit(EXIT.BUDGET);
+      process.exit(rows.every((r) => r.pass) ? EXIT.OK : EXIT.RUNTIME);
+    } catch (e) {
+      console.error(`ra bench: ${String(e instanceof Error ? e.message : e)}`);
+      process.exit(classifyError(e));
+    }
+  }
+  if (sub === "run") { const { benchmarkRun } = await import("./benchmark/runner.ts"); process.exit(await benchmarkRun(args[2] ?? "smoke")); }
+  if (sub === "external") {
+    // ra bench external <suite> --model <m> [--limit N] [--cwd DIR] [--budget USD]
+    //                        [--local-dir DIR] [--cache-dir DIR] [--keep-scratch]
+    const suite = args[2];
+    if (!suite || suite.startsWith("--")) {
+      console.error("Usage: ra bench external <humanevalplus|mbppplus|polyglot-py> --model <model> [--limit N] [--cwd DIR]");
+      process.exit(EXIT.USAGE);
+    }
+    const model = arg("--model");
+    if (!model) {
+      console.error("ra bench external: --model is required (pin one model so results are attributable)");
+      process.exit(EXIT.USAGE);
+    }
+    const limit = arg("--limit");
+    if (limit != null && !/^\d+$/.test(limit)) {
+      console.error("ra bench external: --limit needs a positive integer");
+      process.exit(EXIT.USAGE);
+    }
+    const budget = arg("--budget");
+    if (budget != null && !/^\d+(\.\d+)?$/.test(budget)) {
+      console.error("ra bench external: --budget needs a USD amount");
+      process.exit(EXIT.USAGE);
+    }
+    const { runExternalBench } = await import("./benchmark/external/run.ts");
+    const benchCwd = arg("--cwd");
+    try {
+      const report = await runExternalBench({
+        suite,
+        model,
+        limit: limit ? Number(limit) : undefined,
+        cacheDir: benchCwd ? join(resolve(benchCwd), ".cache") : undefined,
+        localDir: arg("--local-dir"),
+        outDir: benchCwd ? join(resolve(benchCwd), "runs") : undefined,
+        keepScratch: args.includes("--keep-scratch"),
+        budgetUsd: budget ? Number(budget) : undefined,
+      });
+      process.exit(report.passAt1 >= 0 ? 0 : 1);
+    } catch (e) {
+      console.error(`ra bench external: ${String(e instanceof Error ? e.message : e)}`);
+      process.exit(classifyError(e));
+    }
+  }
+  console.error("Usage: ra benchmark init|smoke|run <name>|external <suite> --model <model>|list|controls|plan|summary|run --suite tb|pro --model <model>");
+  process.exit(EXIT.USAGE);
+}
+
+if (args.includes("--roles") || args[0] === "roles") {
+  const cfg = loadRaConfig(ANUBIS_HOME);
+  const { preferLine, renderRolesTable } = await import("../../anubis/src/tui.ts");
+  const { formatAssignments, resolveAll } = await import("../../anubis/src/router.ts");
+  console.log(renderRolesTable(formatAssignments(resolveAll(cfg))));
+  console.log(preferLine());
+  process.exit(0);
+}
+
+if (args[0] === "warm") {
+  // Phase 0.2 — load the small model on the LAN box so the next turn is warm.
+  const cfg = loadRaConfig(ANUBIS_HOME);
+  const env = loadEnv(ANUBIS_HOME);
+  const keepAlive = env.OLLAMA_KEEP_ALIVE ?? "30m";
+  const { warmOllama } = await import("../../anubis/src/ollama.ts");
+  try {
+    const r = await warmOllama(env, arg("--model") ?? cfg.small_model, keepAlive);
+    console.log(`RA warm\n✓ ${r.model} loaded in ${(r.ms / 1000).toFixed(1)}s (keep_alive ${keepAlive})`);
+  } catch (e) {
+    console.error(`RA warm failed: ${String(e)}`);
+    process.exit(EXIT.PROVIDER);
+  }
+  process.exit(0);
+}
+
+if (args[0] === "status") {
+  const { loadLastRun } = await import("../../anubis/src/last-run.ts");
+  const { formatRaStatus } = await import("../../anubis/src/ra-status.ts");
+  const { formatReport, buildReport, loadUsage, setPriceOverrides, priceOverridesFromConfig } = await import("../../anubis/src/cost.ts");
+  const cfg = loadRaConfig(ANUBIS_HOME);
+  setPriceOverrides(priceOverridesFromConfig(cfg));
+  const cwd = arg("--cwd") ?? process.cwd();
+  const last = loadLastRun();
+  // P4.4: show the harness profile actually in force for the configured
+  // models, resolved through the same wiring layer the runner uses.
+  const { resolveRunHarness, profileSummary } = await import("./harness/wiring.ts");
+  const harnessFor = (m: string | null | undefined) => (m ? profileSummary(resolveRunHarness(m)) : null);
+  const harness = { model: harnessFor(cfg.model), small: harnessFor(cfg.small_model) };
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({
+      ok: true,
+      command: "status",
+      cwd,
+      profile: cfg.profile ?? "default",
+      model: cfg.model ?? null,
+      small: cfg.small_model ?? null,
+      harness,
+      last: last ? {
+        status: last.status ?? null,
+        task: last.task,
+        cwd: last.cwd ?? null,
+        intent: last.intent ?? null,
+        filesWritten: last.filesWritten,
+        at: last.at,
+      } : null,
+      usage: buildReport(loadUsage()),
+    }, null, 2));
+    process.exit(0);
+  }
+  const harnessLine = (label: string, h: ReturnType<typeof harnessFor>) =>
+    h ? `Harness (${label}): ${h.profileId} (${h.tier}, ${h.evalStatus}, ${h.source} match · edits ${h.editFormat} · repair ${h.repair} · budget ${h.contextBudget.toLocaleString()} · effort ${h.effort.level} → ${h.effort.applied})` : null;
+  console.log(
+    [
+      formatRaStatus({
+        cwd,
+        profile: cfg.profile,
+        model: cfg.model,
+        small: cfg.small_model,
+        last,
+        usage: formatReport(buildReport(loadUsage())),
+      }),
+      harnessLine("model", harness.model),
+      harnessLine("small", harness.small),
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+  process.exit(0);
+}
+
+if (args[0] === "last") {
+  const { loadLastRun, formatLastRun, formatResultLine, formatLaneLine, formatIntentLine, formatPreferLine } = await import("../../anubis/src/last-run.ts");
+  const run = loadLastRun();
+  if (args.includes("--json")) {
+    console.log(JSON.stringify(run, null, 2));
+    process.exit(run ? 0 : 1);
+  }
+  console.log(formatLastRun(run));
+  if (run) {
+    console.log(formatResultLine(run));
+    console.log(formatLaneLine(run));
+    console.log(formatIntentLine(run));
+    console.log(formatPreferLine(run));
+  }
+  process.exit(run ? 0 : 1);
+}
+
+if (args[0] === "sessions") {
+  const { listSessions, formatSessions, deleteSession, switchSession, findSession } = await import("./server/session.ts");
+  const asJson = args.includes("--json");
+  const killId = arg("--kill");
+  if (killId) {
+    const ok = deleteSession(killId);
+    console.log(asJson
+      ? JSON.stringify({ ok, action: "kill", id: killId }, null, 2)
+      : ok ? `RA session killed: ${killId}` : `RA session not found: ${killId}`);
+    process.exit(ok ? 0 : 1);
+  }
+  const switchId = arg("--switch");
+  if (switchId) {
+    const session = switchSession(switchId);
+    if (session) {
+      if (asJson) {
+        console.log(JSON.stringify({ ok: true, action: "switch", id: switchId, cwd: session.cwd, messages: session.messages.length }, null, 2));
+      } else {
+        console.log(`RA session switched: ${switchId}`);
+        console.log(`  cwd: ${session.cwd}`);
+        console.log(`  messages: ${session.messages.length}`);
+      }
+      process.exit(0);
+    } else {
+      console.log(asJson ? JSON.stringify({ ok: false, action: "switch", id: switchId }, null, 2) : `RA session not found: ${switchId}`);
+      process.exit(1);
+    }
+  }
+  if (asJson) {
+    // Metadata only — same privacy contract as daemon /sessions: counts,
+    // never transcript bodies.
+    console.log(JSON.stringify({
+      sessions: listSessions().map((s) => ({
+        id: s.id,
+        cwd: s.cwd,
+        created: s.created,
+        messages: s.messages.length,
+        model: s.modelOverride ?? null,
+        status: "saved",
+      })),
+    }, null, 2));
+    process.exit(0);
+  }
+  console.log(formatSessions(listSessions()));
+  process.exit(0);
+}
+
+if (args[0] === "catalog") {
+  const { fetchCatalog, countUsableProviders, buildProviderConfig } = await import("../../anubis/src/catalog.ts");
+  try {
+    const catalog = await fetchCatalog();
+    const usable = countUsableProviders(catalog);
+    console.log(`RA catalog: ${Object.keys(catalog).length} providers, ${usable} OpenAI-compatible`);
+    if (args.includes("--json")) {
+      console.log(JSON.stringify(buildProviderConfig(catalog), null, 2));
+    }
+    process.exit(0);
+  } catch (e) {
+    console.error(`RA catalog: ${String(e)}`);
+    process.exit(EXIT.PROVIDER);
+  }
+}
+
+if (args[0] === "eval") {
+  const { runEvalCli } = await import("./eval.ts");
+  const mIdx = args.indexOf("--model");
+  console.log(await runEvalCli(mIdx >= 0 ? args[mIdx + 1] : undefined));
+  process.exit(0);
+}
+
+if (args[0] === "harness") {
+  const { listHarnessProfiles, resolveHarnessDetailed, formatProfile, formatProfileList } = await import("./harness/matrix.ts");
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
+  const target = args[2] && !args[2].startsWith("--") ? args[2] : undefined;
+  if (sub === "list") {
+    const profiles = listHarnessProfiles();
+    console.log(asJson ? JSON.stringify({ profiles }, null, 2) : formatProfileList(profiles));
+    process.exit(0);
+  }
+  if (sub === "show" || sub === "resolve") {
+    if (!target) {
+      console.error(`ra harness ${sub}: usage: ra harness ${sub} <model> [--json]`);
+      process.exit(EXIT.USAGE);
+    }
+    const { profile, source } = resolveHarnessDetailed(target);
+    if (asJson) {
+      console.log(JSON.stringify(sub === "resolve" ? { model: target, profile, source } : profile, null, 2));
+    } else {
+      if (sub === "resolve") console.log(`${target} → ${profile.id} (${profile.tier}, ${source} match)`);
+      console.log(formatProfile(profile));
+    }
+    process.exit(0);
+  }
+  if (sub === "smoke") {
+    const { runHarnessSmoke, formatSmokeReport } = await import("./harness/smoke.ts");
+    const report = runHarnessSmoke();
+    console.log(asJson ? JSON.stringify(report, null, 2) : formatSmokeReport(report));
+    process.exit(report.ok ? 0 : 1);
+  }
+  // P6.4 defaults discipline: snapshot the load-bearing profile
+  // defaults; diff exits 1 on any change not covered by a bench run
+  // or a recorded rationale (the April-regression guard).
+  if (sub === "defaults-snapshot" || sub === "defaults-diff") {
+    const d = await import("./harness/defaults.ts");
+    const root = arg("--cwd") ? resolve(arg("--cwd")!) : RA_ROOT;
+    if (sub === "defaults-snapshot") {
+      const rationale = arg("--rationale") ?? "manual snapshot";
+      const snap = d.writeDefaultsSnapshot(root, rationale);
+      const n = Object.keys(snap.profiles).length;
+      console.log(asJson ? JSON.stringify({ ok: true, takenAt: snap.takenAt, rationale: snap.rationale, profiles: n }, null, 2) : `defaults snapshot: ${n} profiles @ ${snap.takenAt} (${snap.rationale})`);
+      process.exit(0);
+    }
+    const snap = d.readDefaultsSnapshot(root);
+    if (!snap) {
+      console.error("ra harness defaults-diff: no snapshot yet — run `ra harness defaults-snapshot` (or a bench run) first");
+      process.exit(EXIT.CONFIG);
+    }
+    const { changes, added, removed } = d.diffDefaults(snap);
+    if (asJson) {
+      console.log(JSON.stringify({ ok: changes.length === 0 && removed.length === 0, snapshotAt: snap.takenAt, rationale: snap.rationale, changes, added, removed }, null, 2));
+    } else {
+      console.log(`defaults vs snapshot ${snap.takenAt} (${snap.rationale}):`);
+      if (!changes.length && !removed.length) console.log("  no uncovered default changes");
+      for (const c of changes) console.log(`  CHANGED ${c.profileId} ${c.field}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`);
+      for (const id of removed) console.log(`  REMOVED ${id}`);
+      for (const id of added) console.log(`  added ${id} (coverage, not drift)`);
+      if (changes.length || removed.length) console.log("Cover each change with a bench delta or `ra harness defaults-snapshot --rationale \"...\"`.");
+    }
+    process.exit(changes.length || removed.length ? 1 : 0);
+  }
+  // P5.2 iteration loop: gate | iterate | apply-proposal | revert-proposal | deltas.
+  if (sub === "gate" || sub === "iterate" || sub === "apply-proposal" || sub === "revert-proposal" || sub === "deltas") {
+    const it = await import("./harness/iterate.ts");
+    const root = arg("--cwd") ? resolve(arg("--cwd")!) : RA_ROOT;
+    const runsDir = it.defaultRunsDir(root);
+    try {
+      if (sub === "deltas") {
+        const { summaries } = it.loadBenchSummaries(runsDir);
+        const rows = it.deltaReport(summaries);
+        console.log(asJson ? JSON.stringify({ deltas: rows }, null, 2) : it.formatDeltaReport(rows));
+        process.exit(EXIT.OK);
+      }
+      if (!target) {
+        console.error(`ra harness ${sub}: usage: ra harness ${sub} <${sub === "apply-proposal" || sub === "revert-proposal" ? "proposal-id" : "profile"}> [--json]`);
+        process.exit(EXIT.USAGE);
+      }
+      if (sub === "gate") {
+        const suiteFlag = arg("--suite");
+        if (suiteFlag && suiteFlag !== "tb" && suiteFlag !== "pro") { console.error("ra harness gate: --suite must be tb or pro"); process.exit(EXIT.USAGE); }
+        let tolerance = 0;
+        const tolFlag = arg("--tolerance");
+        if (tolFlag != null) {
+          tolerance = Number(tolFlag);
+          if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 1) { console.error("ra harness gate: --tolerance needs a number in 0..1"); process.exit(EXIT.USAGE); }
+        } else {
+          try { tolerance = loadRaConfig().harness?.gate_tolerance ?? 0; } catch { tolerance = 0; }
+        }
+        const { summaries } = it.loadBenchSummaries(runsDir);
+        const verdict = it.evaluateGate(target, summaries, { suite: suiteFlag as "tb" | "pro" | undefined, tolerance });
+        if (!args.includes("--dry-run")) {
+          const statePath = it.defaultGateStatePath(root);
+          it.saveGateState(it.recordGateVerdict(it.loadGateState(statePath), verdict, new Date().toISOString().slice(0, 10)), statePath);
+        }
+        console.log(asJson ? JSON.stringify(verdict, null, 2) : it.formatGateVerdict(verdict));
+        process.exit(verdict.exitCode);
+      }
+      if (sub === "iterate") {
+        const { summaries } = it.loadBenchSummaries(runsDir);
+        const fromFlag = arg("--from");
+        let summary = fromFlag ? summaries.find((s) => s.runId === fromFlag) : undefined;
+        if (fromFlag && !summary) { console.error(`ra harness iterate: summary '${fromFlag}' not found in ${runsDir}`); process.exit(EXIT.USAGE); }
+        if (!summary) {
+          const live = summaries.filter((s) => s.live && s.scores.some((x) => x.profileId === target));
+          summary = live[live.length - 1] ?? summaries.filter((s) => s.scores.some((x) => x.profileId === target)).at(-1);
+        }
+        if (!summary) { console.error(`ra harness iterate: no bench summary contains profile '${target}' — run \`ra bench run --profile ${target} --live\` first`); process.exit(EXIT.USAGE); }
+        const profile = listHarnessProfiles().find((p) => p.id === target);
+        if (!profile) { console.error(`ra harness iterate: unknown profile '${target}' (see \`ra harness list\`)`); process.exit(EXIT.USAGE); }
+        const rows = it.loadSummaryRows(runsDir, summary.runId);
+        const proposal = it.buildProposal(profile, summary, rows, { proposalsDir: it.defaultProposalsDir(root) });
+        console.log(asJson ? JSON.stringify(proposal, null, 2) : it.formatProposal(proposal));
+        process.exit(EXIT.OK);
+      }
+      if (sub === "apply-proposal") {
+        const proposal = it.applyProposal(target, {
+          proposalsDir: it.defaultProposalsDir(root),
+          matrixPath: it.defaultMatrixPath(root),
+          changelogPath: join(root, "docs", "HARNESS_MATRIX.md"),
+          allowSynthetic: args.includes("--allow-synthetic"),
+        });
+        console.log(asJson ? JSON.stringify(proposal, null, 2) : `applied ${proposal.id} (${proposal.profileId}): ${proposal.edits.map((e) => `${e.field} ${JSON.stringify(e.from)}→${JSON.stringify(e.to)}`).join(", ") || "no field edits"}\nvalidate: ${proposal.benchCommand}\nthen:     ${proposal.gateCommand}`);
+        process.exit(EXIT.OK);
+      }
+      if (sub === "revert-proposal") {
+        const proposal = it.revertProposal(target, {
+          proposalsDir: it.defaultProposalsDir(root),
+          matrixPath: it.defaultMatrixPath(root),
+          changelogPath: join(root, "docs", "HARNESS_MATRIX.md"),
+        });
+        console.log(asJson ? JSON.stringify(proposal, null, 2) : `reverted ${proposal.id} (${proposal.profileId}): prior profile restored byte-identical`);
+        process.exit(EXIT.OK);
+      }
+    } catch (e) {
+      if (e instanceof it.IterateError) { console.error(`ra harness ${sub}: ${e.message}`); process.exit(e.exitCode); }
+      throw e;
+    }
+  }
+  console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas [--json]`);
+  process.exit(EXIT.USAGE);
+}
+
+if (args[0] === "legion") {
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "tools";
+  if (sub === "tools") {
+    const { globalToolNames, validateLegionConfig } = await import("./legion/tool-workers.ts");
+    const { existsSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    // Project legion config lives in ra.json / .ra/config.json when present.
+    let legionRaw: unknown = {};
+    for (const rel of ["ra.json", join(".ra", "config.json")]) {
+      const p = join(process.cwd(), rel);
+      if (!existsSync(p)) continue;
+      try {
+        legionRaw = (JSON.parse(readFileSync(p, "utf-8")) as Record<string, unknown>).legion ?? {};
+      } catch (e) {
+        // Named config error (P4.5): never silently run with an empty
+        // legion config when the file is broken.
+        throw new ConfigError(`RA configuration invalid: ${p}: ${e instanceof Error ? e.message : String(e)} (expected valid JSON; run \`ra config validate\`)`);
+      }
+      break;
+    }
+    const { config, errors } = validateLegionConfig(legionRaw);
+    const out = {
+      global: globalToolNames(),
+      local: Object.entries(config.tools).map(([name, d]) => ({ name, command: d.command, description: d.description ?? "" })),
+      shellAllowlist: config.shellAllowlist,
+      maxSubagents: config.maxSubagents,
+      llmConcurrency: config.llmConcurrency,
+      toolConcurrency: config.toolConcurrency,
+      projectBudgetTokens: config.projectBudgetTokens,
+      errors,
+    };
+    console.log(asJson ? JSON.stringify(out, null, 2) : `Legion tools — global: ${out.global.join(", ")} · local: ${out.local.map((t) => t.name).join(", ") || "none"} · cap ${out.maxSubagents} · llm lanes ${out.llmConcurrency} · tool lanes ${out.toolConcurrency}${errors.length ? ` · config errors: ${errors.join("; ")}` : ""}`);
+    process.exit(errors.length ? EXIT.CONFIG : EXIT.OK);
+  }
+  if (sub === "pilot") {
+    const { runPilot, revertPilotFiles } = await import("./legion/pilot.ts");
+    const { writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const cwd = process.cwd();
+    const emitTree = async (event: Record<string, unknown>) => {
+      try {
+        await fetch("http://127.0.0.1:8080/api/tree/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+      } catch {
+        /* no daemon listening: the pilot still runs */
+      }
+    };
+    console.log("Legion pilot: single-agent baseline on P4.3 slice 2 (50 → 75)…");
+    const baseline = await runPilot("baseline", { cwd, emitTree });
+    await revertPilotFiles(cwd);
+    console.log("Legion pilot: Legion run on the same task…");
+    const legion = await runPilot("legion", { cwd, emitTree });
+    const summary = {
+      task: "P4.3 slice 2: harness matrix 50 → 75",
+      llmLanes: "recorded (no model endpoint reachable from this VM; tokens = chars/4 over real prompts; latency model stated in RESULTS.md)",
+      baseline: { totals: baseline.report.totals, inserted: baseline.inserted.length, smoke: baseline.smokeLine },
+      legion: { totals: legion.report.totals, inserted: legion.inserted.length, smoke: legion.smokeLine },
+    };
+    writeFileSync(join(cwd, "benchmarks", "legion-pilot-2026-12-04.json"), JSON.stringify({ summary, baseline: baseline.report, legion: legion.report }, null, 2));
+    console.log(asJson ? JSON.stringify(summary, null, 2) : `baseline: ${baseline.report.totals.wallMs}ms · ${baseline.report.totals.tokensIn}+${baseline.report.totals.tokensOut} tok · $${baseline.report.totals.costUsd.toFixed(4)} · inserted ${baseline.inserted.length}\nlegion:   ${legion.report.totals.wallMs}ms · ${legion.report.totals.tokensIn}+${legion.report.totals.tokensOut} tok · $${legion.report.totals.costUsd.toFixed(4)} · inserted ${legion.inserted.length} · cache hits ${legion.report.totals.cacheHits}\nfull report: benchmarks/legion-pilot-2026-12-04.json`);
+    process.exit(legion.inserted.length ? 0 : 1);
+  }
+  if (sub === "run") {
+    // Live-readiness: run one Legion task from the CLI. Recorded
+    // lanes by default (labelled); --live needs a provider credential
+    // present (exit 4 naming the missing env, before any spawn).
+    const task = args.slice(2).find((a) => !a.startsWith("--"));
+    if (!task) {
+      console.error('Usage: ra legion run "<task>" [--pack <name>] [--cwd DIR] [--live|--recorded] [--budget TOKENS] [--json|--format ndjson] [--port N]');
+      process.exit(EXIT.USAGE);
+    }
+    const flagVal = (flag: string): string | undefined => {
+      const i = args.indexOf(flag);
+      return i >= 0 ? args[i + 1] : undefined;
+    };
+    const format = flagVal("--format");
+    if (format !== undefined && format !== "ndjson") {
+      console.error(`ra legion run: --format must be ndjson (got '${format}')`);
+      process.exit(EXIT.USAGE);
+    }
+    if (format === "ndjson" && asJson) {
+      console.error("ra legion run: --json and --format ndjson conflict — pick one output shape");
+      process.exit(EXIT.USAGE);
+    }
+    const budgetFlag = flagVal("--budget");
+    if (budgetFlag !== undefined && !/^\d+$/.test(budgetFlag)) {
+      console.error("ra legion run: --budget needs a token count (positive integer)");
+      process.exit(EXIT.USAGE);
+    }
+    const mode = args.includes("--live") ? "live" : "recorded";
+    const cwd = flagVal("--cwd") ? resolve(flagVal("--cwd")!) : process.cwd();
+    const port = Number(flagVal("--port")) || 8080;
+    const emitTree = async (event: Record<string, unknown>) => {
+      try {
+        await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+      } catch {
+        /* no daemon listening: the run still records to ~/.ra/legion/runs */
+      }
+    };
+    try {
+      const { runLegionTask } = await import("./legion/run-cli.ts");
+      let pack;
+      const packName = flagVal("--pack");
+      if (packName) {
+        const { findPack } = await import("./packs/pack.ts");
+        pack = findPack(packName);
+      }
+      if (!asJson && format !== "ndjson") console.log(`legion run: ${mode} lanes${pack ? `, pack ${pack.name}` : ""} — "${task}"`);
+      const { record, exit, recordPath } = await runLegionTask({
+        task,
+        cwd,
+        pack,
+        mode,
+        budgetTokens: budgetFlag ? Number(budgetFlag) : undefined,
+        emitTree,
+        onEvent: format === "ndjson" ? (e) => console.log(JSON.stringify(e)) : undefined,
+      });
+      if (asJson) {
+        console.log(JSON.stringify({ ...record, recordPath }, null, 2));
+      } else if (format !== "ndjson") {
+        for (const r of record.results) console.log(`  ${r.taskId.padEnd(12)} ${r.status.padEnd(7)} ${r.tokensIn + r.tokensOut} tok · ${r.summary.slice(0, 120)}`);
+        console.log(`legion run: ${record.status} · ${record.totals.toolWorkers} tool workers · ${record.totals.llmCalls} LLM calls · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms (${mode} lanes)\nrecord: ${recordPath ?? record.id}`);
+      }
+      process.exit(exit);
+    } catch (e) {
+      console.error(`ra legion run: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(classifyError(e));
+    }
+  }
+  console.error(`ra legion: unknown subcommand '${sub}'. Usage: ra legion run "<task>"|pilot|tools [--json]`);
+  process.exit(EXIT.USAGE);
+}
+
+if (args[0] === "pack") {
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
+  const { loadPacks, findPack, packRoot, packToLegionConfig } = await import("./packs/pack.ts");
+  if (sub === "list") {
+    const { packs, failures } = loadPacks();
+    const rows = packs.map((p) => ({
+      name: p.name,
+      root: packRoot(p),
+      languages: p.languages,
+      tools: p.tools.length,
+      readTools: p.tools.filter((t) => t.class === "read").length,
+      scopedSuites: p.suites.scoped.length,
+      battery: p.suites.battery.name,
+      inventoryItems: p.inventory?.items.length ?? 0,
+      template: p.template === true,
+    }));
+    console.log(
+      asJson
+        ? JSON.stringify({ packs: rows, failures }, null, 2)
+        : rows.map((r) => `${r.name}${r.template ? " (template)" : ""}  ${r.root}  [${r.languages.join(", ")}]  tools ${r.tools} (${r.readTools} read) · scoped suites ${r.scopedSuites} · battery ${r.battery} · inventory ${r.inventoryItems}`).join("\n") +
+            (failures.length ? `\ninvalid: ${failures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}` : ""),
+    );
+    process.exit(failures.length ? EXIT.CONFIG : EXIT.OK);
+  }
+  if (sub === "init") {
+    const dir = args[2] && !args[2].startsWith("--") ? args[2] : undefined;
+    if (!dir) {
+      console.error("Usage: ra pack init <dir> [--name NAME] [--packs-dir DIR] [--json]");
+      process.exit(EXIT.USAGE);
+    }
+    try {
+      const { initPack } = await import("./packs/init.ts");
+      const result = initPack({ dir, name: arg("--name"), packsDir: arg("--packs-dir") });
+      const summary = {
+        name: result.pack.name,
+        packPath: result.packPath,
+        raMdPath: result.raMdPath,
+        languages: result.layout.languages,
+        tools: result.pack.tools.length,
+        scopedSuites: result.pack.suites.scoped.map((s) => s.name),
+        inventoryItems: result.pack.inventory?.items.length ?? 0,
+        notes: result.layout.notes,
+      };
+      console.log(
+        asJson
+          ? JSON.stringify(summary, null, 2)
+          : `pack init: ${summary.name} scaffolded\npack: ${summary.packPath}\nbrief: ${summary.raMdPath}\nlanguages: ${summary.languages.join(", ") || "unrecognised"} · tools ${summary.tools} · scoped suites ${summary.scopedSuites.join(", ")} · inventory items ${summary.inventoryItems}${summary.notes.length ? `\nnotes:\n${summary.notes.map((n) => `- ${n}`).join("\n")}` : ""}`,
+      );
+      process.exit(EXIT.OK);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(classifyError(e));
+    }
+  }
+  if (sub === "show") {
+    const name = args[2];
+    if (!name) {
+      console.error("Usage: ra pack show <name> [--json]");
+      process.exit(EXIT.USAGE);
+    }
+    try {
+      const pack = findPack(name);
+      const bridge = packToLegionConfig(pack, { readOnly: true });
+      const out = { ...pack, resolvedRoot: packRoot(pack), readOnlyLegionTools: Object.keys(bridge.tools ?? {}) };
+      console.log(
+        asJson
+          ? JSON.stringify(out, null, 2)
+          : `${pack.name} v${pack.version} — ${pack.description}\nroot: ${out.resolvedRoot}\ntools: ${pack.tools.map((t) => `${t.name}(${t.class})`).join(", ")}\nscoped suites: ${pack.suites.scoped.map((s) => s.name).join(", ")}\nbattery: ${pack.suites.battery.name}\nread-only legion tools: ${out.readOnlyLegionTools.join(", ") || "none"}`,
+      );
+      process.exit(0);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(classifyError(e));
+    }
+  }
+  if (sub === "validate") {
+    const name = args[2] && !args[2].startsWith("--") ? args[2] : undefined;
+    const { packs, failures } = loadPacks();
+    const selected = name ? packs.filter((p) => p.name === name) : packs;
+    const relevantFailures = name ? failures.filter((f) => f.file === `${name}.json`) : failures;
+    const ok = relevantFailures.length === 0 && (!name || selected.length === 1);
+    console.log(
+      asJson
+        ? JSON.stringify({ ok, valid: selected.map((p) => p.name), failures: relevantFailures }, null, 2)
+        : ok
+          ? `pack validate: ${selected.map((p) => p.name).join(", ")} valid`
+          : `pack validate FAILED:\n${relevantFailures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}${name && !selected.length ? `\nno valid pack named '${name}'` : ""}`,
+    );
+    process.exit(ok ? EXIT.OK : EXIT.CONFIG);
+  }
+  if (sub === "proof") {
+    const name = args[2] && !args[2].startsWith("--") ? args[2] : "mmorpg";
+    const portIdx = args.indexOf("--port");
+    const port = portIdx >= 0 ? Number(args[portIdx + 1]) : 8080;
+    try {
+      const pack = findPack(name);
+      const { runFleetProof, renderProofReport } = await import("./packs/proof.ts");
+      const { writeFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      const emitTree = async (event: Record<string, unknown>) => {
+        try {
+          await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+        } catch {
+          /* no daemon listening: the proof still runs */
+        }
+      };
+      console.log(`Fleet pack proof: ${pack.name} test-surface inventory (read-only; recorded LLM lanes)…`);
+      const result = await runFleetProof(pack, { emitTree });
+      const date = new Date().toISOString().slice(0, 10);
+      const jsonPath = join(RA_ROOT, "benchmarks", `fleet-pack-proof-${pack.name}-${date}.json`);
+      const mdPath = join(RA_ROOT, "benchmarks", `fleet-pack-proof-${pack.name}-${date}.md`);
+      writeFileSync(jsonPath, JSON.stringify(result, null, 2));
+      writeFileSync(mdPath, renderProofReport(result, date, pack.suites.battery.command.join(" ")));
+      const b = result.baseline.totals;
+      const l = result.legion.totals;
+      const summary = {
+        pack: result.pack,
+        treeUntouched: result.treeUntouched,
+        inventory: result.inventory.items.map((i) => ({ id: i.id, label: i.label, group: i.group, kind: i.kind, count: i.count })),
+        baseline: { tokens: b.tokensIn + b.tokensOut, wallMs: b.wallMs, subagents: b.subagents },
+        legion: { tokens: l.tokensIn + l.tokensOut, wallMs: l.wallMs, subagents: l.subagents, cacheHits: l.cacheHits },
+        report: mdPath,
+      };
+      const inventoryLine = result.inventory.items
+        .filter((i) => i.count != null)
+        .map((i) => `${i.label} ${i.count!.toLocaleString("en-US")}`)
+        .join(" · ");
+      console.log(
+        asJson
+          ? JSON.stringify(summary, null, 2)
+          : `baseline: ${b.wallMs}ms · ${b.tokensIn + b.tokensOut} tok · ${b.subagents} subagents\nlegion:   ${l.wallMs}ms · ${l.tokensIn + l.tokensOut} tok · ${l.subagents} subagents · cache hits ${l.cacheHits}\ninventory: ${inventoryLine}\nfleet tree untouched: ${result.treeUntouched ? "yes" : "NO — drift recorded in report"}\nreport: ${mdPath}`,
+      );
+      process.exit(result.inventory.items.some((i) => (i.count ?? 0) > 0) ? 0 : 1);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(classifyError(e));
+    }
+  }
+  console.error(`ra pack: unknown subcommand '${sub}'. Usage: ra pack list|show <name>|validate [<name>]|proof [<name>]|init <dir> [--json] [--port N]`);
+  process.exit(EXIT.USAGE);
+}
+
+if (args[0] === "hooks") {
+  // Lifecycle hooks (P4.8): inspect, validate, and dry-fire ra.json +
+  // pack hooks. Exit codes: 0 ok/allowed · 2 usage · 3 invalid config ·
+  // 5 a blocking hook denied the test firing (docs/EXIT_CODES.md).
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
+  const packIdx = args.indexOf("--pack");
+  const packName = packIdx >= 0 ? args[packIdx + 1] : undefined;
+  const cwdIdx = args.indexOf("--cwd");
+  const hookCwd = cwdIdx >= 0 ? args[cwdIdx + 1]! : process.cwd();
+  const { validateHooksConfig } = await import("./hooks/config.ts");
+  const { HOOK_EVENTS } = await import("./hooks/types.ts");
+  let configHooksRaw: unknown;
+  let configPath = "";
+  try {
+    const cfg = loadRaConfig(ANUBIS_HOME);
+    configHooksRaw = (cfg as { hooks?: unknown }).hooks;
+    configPath = ANUBIS_HOME;
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(classifyError(e));
+  }
+  const fromConfig = validateHooksConfig(configHooksRaw);
+  let packHooks: ReturnType<typeof validateHooksConfig>["hooks"] = [];
+  let packErrors: string[] = [];
+  if (packName) {
+    try {
+      const { findPack } = await import("./packs/pack.ts");
+      packHooks = findPack(packName).hooks ?? [];
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(classifyError(e));
+    }
+  }
+  const allHooks = [...fromConfig.hooks, ...packHooks];
+  const allErrors = [...fromConfig.errors, ...packErrors];
+  void configPath;
+
+  if (sub === "list") {
+    const rows = allHooks.map((h) => ({
+      name: h.name,
+      event: h.event,
+      matcher: h.matcher ?? "*",
+      blocking: h.blocking,
+      timeoutMs: h.timeoutMs,
+      command: h.command.join(" "),
+      source: h.source,
+    }));
+    console.log(
+      asJson
+        ? JSON.stringify({ hooks: rows, errors: allErrors }, null, 2)
+        : rows.length
+          ? rows.map((r) => `${r.name}  ${r.event}  [${r.matcher}]  ${r.blocking ? "blocking" : "observer"}  ${r.timeoutMs}ms  ${r.command}  (${r.source})`).join("\n")
+          : "no hooks declared (add a `hooks` array to ra.json — see docs/HOOKS.md)",
+    );
+    if (allErrors.length && !asJson) console.error(`invalid: ${allErrors.join("; ")}`);
+    process.exit(allErrors.length ? EXIT.CONFIG : EXIT.OK);
+  }
+  if (sub === "validate") {
+    const ok = allErrors.length === 0;
+    console.log(
+      asJson
+        ? JSON.stringify({ ok, hooks: allHooks.map((h) => h.name), errors: allErrors }, null, 2)
+        : ok
+          ? `hooks validate: ${allHooks.length} hook(s) valid${packName ? ` (incl. pack ${packName})` : ""}`
+          : `hooks validate FAILED:\n${allErrors.join("\n")}`,
+    );
+    process.exit(ok ? EXIT.OK : EXIT.CONFIG);
+  }
+  if (sub === "test") {
+    const event = args[2];
+    if (!event || !(HOOK_EVENTS as readonly string[]).includes(event)) {
+      console.error(`Usage: ra hooks test <event> [--tool NAME] [--pack NAME] [--json]\nEvents: ${HOOK_EVENTS.join(", ")}`);
+      process.exit(EXIT.USAGE);
+    }
+    if (allErrors.length) {
+      console.error(`hooks config invalid: ${allErrors.join("; ")}`);
+      process.exit(EXIT.CONFIG);
+    }
+    const toolIdx = args.indexOf("--tool");
+    const toolName = toolIdx >= 0 ? args[toolIdx + 1]! : "bash";
+    const { HookRuntime, newHookSessionId } = await import("./hooks/runtime.ts");
+    const rt = new HookRuntime(allHooks, { sessionId: newHookSessionId(), projectRoot: hookCwd });
+    const outcome = await rt.fire(event as (typeof HOOK_EVENTS)[number], {
+      tool: { name: toolName, inputSummary: `ra hooks test ${event}`, input: `${toolName.toUpperCase()} ra-hooks-test` },
+      edit: event === "PreEdit" ? { path: "ra-hooks-test.txt", verb: toolName } : undefined,
+      prompt: event === "UserPromptSubmit" ? { summary: "ra hooks test prompt" } : undefined,
+      agent: { role: "hooks-test" },
+      subagent: event.startsWith("Subagent") ? { role: "scout", kind: "llm", taskId: "hooks-test" } : undefined,
+    });
+    console.log(
+      asJson
+        ? JSON.stringify({ event, tool: toolName, blocked: outcome.blocked, blockedBy: outcome.blockedBy, reason: outcome.reason, annotations: outcome.annotations, firings: outcome.firings }, null, 2)
+        : outcome.firings.length
+          ? outcome.firings.map((f) => `${f.hook} (${f.source}): ${f.action}${f.reason ? ` — ${f.reason}` : ""}${f.annotation ? ` — ${f.annotation}` : ""} [${f.ms}ms]`).join("\n") +
+            `\ndecision: ${outcome.blocked ? `BLOCKED by ${outcome.blockedBy}` : "allowed"}`
+          : `no hooks match ${event}${toolName ? ` for tool '${toolName}'` : ""} — allowed`,
+    );
+    process.exit(outcome.blocked ? EXIT.BUDGET : EXIT.OK);
+  }
+  console.error(`ra hooks: unknown subcommand '${sub}'. Usage: ra hooks list|validate|test <event> [--tool NAME] [--pack NAME] [--json]`);
+  process.exit(EXIT.USAGE);
+}
+
+if (args[0] === "workflow") {
+  // Saved workflow scripts (P4.9): plan-in-code multi-agent runs on
+  // the Legion scheduler. Exit codes: 0 ok · 1 gate/runtime failure ·
+  // 2 usage (unknown workflow/input) · 3 invalid definition ·
+  // 5 budget/policy denial (docs/EXIT_CODES.md).
+  const asJson = args.includes("--json");
+  const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
+  const wf = await import("./workflows/index.ts");
+  const flagValue = (flag: string): string | undefined => {
+    const i = args.indexOf(flag);
+    return i >= 0 ? args[i + 1] : undefined;
+  };
+  const positional = (idx: number): string | undefined => {
+    const rest = args.slice(2).filter((a) => !a.startsWith("--"));
+    return rest[idx];
+  };
+  try {
+    if (sub === "list") {
+      const { workflows, failures } = await wf.loadWorkflows();
+      const rows = workflows.map((w) => ({
+        name: w.def.name,
+        description: w.def.description,
+        steps: w.def.steps.length,
+        budgetTokens: w.def.budgetTokens,
+        inputs: Object.keys(w.def.inputs ?? {}),
+        file: w.file,
+      }));
+      console.log(
+        asJson
+          ? JSON.stringify({ workflows: rows, failures }, null, 2)
+          : rows.map((r) => `${r.name}  ${r.description}  (${r.steps} steps · budget ${r.budgetTokens} tok${r.inputs.length ? ` · inputs ${r.inputs.join(", ")}` : ""})`).join("\n") +
+              (failures.length ? `\ninvalid: ${failures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}` : ""),
+      );
+      process.exit(failures.length ? EXIT.CONFIG : EXIT.OK);
+    }
+    if (sub === "show") {
+      const name = positional(0);
+      if (!name) throw new UsageError("Usage: ra workflow show <name> [--json]");
+      const { def, file } = await wf.findWorkflow(name);
+      // P5.4: packInventory plans are derived — expand against the
+      // --pack flag or the workflow's pack input default.
+      let planDef = def;
+      if (def.packInventory) {
+        const inputs = wf.resolveInputs(def, {});
+        const packName = flagValue("--pack") ?? (typeof inputs.pack === "string" ? inputs.pack : undefined);
+        if (!packName) throw new UsageError(`ra workflow show ${name}: pack-inventory workflow needs --pack <pack> to derive its plan`);
+        const { findPack } = await import("./packs/pack.ts");
+        planDef = wf.expandPackInventory(def, findPack(packName));
+      }
+      const plan = wf.buildPlan(planDef, wf.resolveInputs(def, {}));
+      console.log(asJson ? JSON.stringify({ file, workflow: planDef, plan }, null, 2) : `${wf.renderPlan(planDef, plan)}\nfile: ${file}`);
+      process.exit(EXIT.OK);
+    }
+    if (sub === "validate") {
+      const name = positional(0);
+      const { workflows, failures } = await wf.loadWorkflows();
+      const relevant = name ? failures.filter((f) => f.file.endsWith(`/${name}.ts`)) : failures;
+      const ok = relevant.length === 0 && (!name || workflows.some((w) => w.def.name === name));
+      console.log(
+        asJson
+          ? JSON.stringify({ ok, valid: workflows.map((w) => w.def.name), failures: relevant }, null, 2)
+          : ok
+            ? `workflow validate: ${name ?? workflows.map((w) => w.def.name).join(", ")} valid`
+            : `workflow validate FAILED:\n${relevant.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}${name && !workflows.some((w) => w.def.name === name) ? `\nno valid workflow named '${name}'` : ""}`,
+      );
+      process.exit(ok ? EXIT.OK : EXIT.CONFIG);
+    }
+    if (sub === "new") {
+      const name = positional(0);
+      if (!name) throw new UsageError("Usage: ra workflow new <name>");
+      const file = wf.scaffoldWorkflow(name);
+      console.log(asJson ? JSON.stringify({ name, file }, null, 2) : `workflow '${name}' scaffolded at ${file} — edit it, then \`ra workflow validate ${name}\``);
+      process.exit(EXIT.OK);
+    }
+    if (sub === "runs") {
+      const runs = wf.listWorkflowRuns();
+      console.log(
+        asJson
+          ? JSON.stringify({ runs }, null, 2)
+          : runs.map((r) => `${r.id}  ${r.workflow}  ${r.status}  ${r.totals.tokensIn + r.totals.tokensOut} tok · $${r.totals.costUsd.toFixed(4)} · ${r.totals.wallMs}ms · ${r.startedAt}`).join("\n") || "no workflow runs recorded yet",
+      );
+      process.exit(EXIT.OK);
+    }
+    if (sub === "run") {
+      const name = positional(0);
+      if (!name) throw new UsageError("Usage: ra workflow run <name> [--input k=v]... [--pack <pack>] [--dry-run] [--live] [--cwd DIR] [--port N] [--json]");
+      const rawInputs: Record<string, string> = {};
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--input") {
+          const pair = args[++i] ?? "";
+          const eq = pair.indexOf("=");
+          if (eq <= 0) throw new UsageError(`--input needs k=v (got '${pair}')`);
+          rawInputs[pair.slice(0, eq)] = pair.slice(eq + 1);
+        }
+      }
+      const packName = flagValue("--pack");
+      let pack;
+      if (packName) {
+        const { findPack } = await import("./packs/pack.ts");
+        pack = findPack(packName);
+      }
+      const packTools = pack ? Object.keys((await import("./packs/pack.ts")).packToLegionConfig(pack).tools ?? {}) : [];
+      const { def } = await wf.findWorkflow(name, process.cwd(), { knownTools: packTools });
+      if (!pack && def.requiresPack) {
+        const { findPack } = await import("./packs/pack.ts");
+        pack = findPack(def.requiresPack);
+      }
+      const inputs = wf.resolveInputs(def, rawInputs);
+      // P5.4: packInventory workflows bind any pack — --pack wins, else
+      // the workflow's `pack` input (default in the definition).
+      if (!pack && def.packInventory) {
+        const packInput = typeof inputs.pack === "string" && inputs.pack ? inputs.pack : undefined;
+        if (!packInput) throw new UsageError(`ra workflow run ${name}: pack-inventory workflow needs --pack <pack>`);
+        const { findPack } = await import("./packs/pack.ts");
+        pack = findPack(packInput);
+      }
+      const runCwd = flagValue("--cwd") ?? process.cwd();
+      if (args.includes("--dry-run")) {
+        const planDef = def.packInventory && pack ? wf.expandPackInventory(def, pack) : def;
+        const plan = wf.buildPlan(planDef, inputs);
+        console.log(asJson ? JSON.stringify({ dryRun: true, workflow: def.name, inputs, plan }, null, 2) : `dry-run — nothing executed\n${wf.renderPlan(planDef, plan)}`);
+        process.exit(EXIT.OK);
+      }
+      const port = Number(flagValue("--port")) || 8080;
+      const emitTree = async (event: Record<string, unknown>) => {
+        try {
+          await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
+        } catch {
+          /* no daemon listening: the workflow still runs */
+        }
+      };
+      const mode = args.includes("--live") ? "live" : "recorded";
+      if (!asJson) console.log(`workflow ${def.name}: running (${mode} lanes${pack ? `, pack ${pack.name}` : ""})…`);
+      const record = await wf.runWorkflow(def, {
+        cwd: runCwd,
+        inputs,
+        mode,
+        pack,
+        // Explicit --cwd with a pack = run pack tools/writes there
+        // (fleet pilot worktree), not in the pack's bound main tree.
+        ...(pack && flagValue("--cwd") ? { packRootOverride: runCwd } : {}),
+        emitTree,
+        onProgress: asJson ? undefined : (m) => console.log(`  ${m}`),
+      });
+      console.log(
+        asJson
+          ? JSON.stringify(record, null, 2)
+          : `workflow ${record.workflow}: ${record.status} · ${record.totals.done}/${record.totals.steps} steps done · ${record.totals.skipped} skipped · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms\nrecord: ${record.id} (ra workflow runs)${record.result ? `\nresult: ${record.result.slice(0, 400)}` : ""}`,
+      );
+      process.exit(record.status === "completed" ? EXIT.OK : EXIT.RUNTIME);
+    }
+    console.error(`ra workflow: unknown subcommand '${sub}'. Usage: ra workflow list|show <name>|validate [<name>]|new <name>|run <name>|runs [--json]`);
+    process.exit(EXIT.USAGE);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(classifyError(e));
+  }
+}
+
+if (args[0] === "ide") {
+  const { serveRpc, raHandlers } = await import("./ide.ts");
+  await serveRpc(raHandlers());
+  process.exit(0);
+}
+
+if (args[0] === "web") {
+  // The Board (P4.6 v2): open the web UI, starting the daemon if needed.
+  const { startDaemon } = await import("./server/daemon.ts");
+  const { tokenFilePath } = await import("./server/auth.ts");
+  const envPort = process.env.RA_DAEMON_PORT ? Number(process.env.RA_DAEMON_PORT) : NaN;
+  const port =
+    Number(arg("--port")) ||
+    (Number.isFinite(envPort) && envPort > 0 ? envPort : 8080);
+  const host = arg("--host") ?? process.env.RA_DAEMON_HOST ?? "127.0.0.1";
+  const noOpen = args.includes("--no-open");
+  const openBrowser = (url: string) => {
+    if (noOpen) return;
+    const cmd =
+      process.platform === "darwin" ? ["open", url] :
+      process.platform === "win32" ? ["cmd", "/c", "start", "", url] :
+      ["xdg-open", url];
+    try {
+      Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
+    } catch {
+      console.log(`RA web: could not open a browser — visit ${url}`);
+    }
+  };
+  const probeHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  let alreadyUp = false;
+  try {
+    const r = await fetch(`http://${probeHost}:${port}/health`, { signal: AbortSignal.timeout(600) });
+    alreadyUp = r.ok;
+  } catch {
+    alreadyUp = false;
+  }
+  if (alreadyUp) {
+    const url = `http://${probeHost}:${port}/`;
+    console.log(`RA Board already running at ${url}`);
+    openBrowser(url);
+    process.exit(0);
+  }
+  const server = startDaemon({ port, host, token: arg("--token") });
+  const auth = (server as { raAuth?: { enforced: boolean; token: string | null; generated: boolean } }).raAuth;
+  const url = `http://${probeHost}:${port}/` + (auth?.enforced && auth.token ? `?token=${encodeURIComponent(auth.token)}` : "");
+  console.log(`RA Board at ${url} (bind ${host}, pid ${process.pid})`);
+  if (auth?.enforced) {
+    console.log(`  auth: web token required (stored in ${tokenFilePath()})`);
+  } else {
+    console.log("  auth: loopback only, no token needed");
+  }
+  openBrowser(url);
+  await new Promise(() => {});
+  server.stop(true);
+}
+
+if (args[0] === "daemon") {
+  const { startDaemon } = await import("./server/daemon.ts");
+  const { tokenFilePath } = await import("./server/auth.ts");
+  const envPort = process.env.RA_DAEMON_PORT ? Number(process.env.RA_DAEMON_PORT) : NaN;
+  const port =
+    Number(arg("--port")) ||
+    (Number.isFinite(envPort) && envPort > 0 ? envPort : 8080);
+  const host = arg("--host") ?? process.env.RA_DAEMON_HOST ?? "127.0.0.1";
+  const server = startDaemon({ port, host, token: arg("--token") });
+  const auth = (server as { raAuth?: { enforced: boolean; generated: boolean } }).raAuth;
+  const lanHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  console.log(`RA daemon listening on http://${lanHost}:${port} (bind ${host}, pid ${process.pid})`);
+  console.log(auth?.enforced
+    ? `  auth: web token required (stored in ${tokenFilePath()})`
+    : "  auth: loopback bind, no token required");
+  console.log("  GET  /            the Board (band · tasks · legion tree · harness)");
+  console.log("  GET  /api/events  SSE live push (state + telemetry)");
+  console.log("  GET  /api/board   full Board state");
+  console.log("  GET  /api/state   slice-1 state contract");
+  console.log("  POST /api/tree/event  upsert an agent-tree node");
+  console.log("  GET  /api/harness[?model=]  harness matrix / resolved profile");
+  console.log("  GET  /health · /sessions · /session?cwd=... · POST /session · DELETE /session?id=...");
+  // Keep the process alive until interrupted.
+  await new Promise(() => {});
+  server.stop(true);
+}
+
+if (args[0] === "undo") {
+  const { restoreLatest } = await import("./server/checkpoint.ts");
+  const cwd = arg("--cwd") ?? process.cwd();
+  const restored = restoreLatest(cwd);
+  if (!restored.length) {
+    console.log("RA undo: no checkpoint to restore.");
+    process.exit(1);
+  }
+  console.log(`RA undo → restored ${restored.length} file(s):`);
+  for (const f of restored) console.log(`  ${f}`);
+  process.exit(0);
+}
+
+if (args[0] === "diff") {
+  const { checkpointContent } = await import("./server/checkpoint.ts");
+  const { diffLines, formatDiff } = await import("./diff.ts");
+  const { readFileSync, existsSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const cwd = arg("--cwd") ?? process.cwd();
+  const file = args[1];
+  if (!file) {
+    console.error("RA diff: usage: ra diff <file> [--cwd DIR]");
+    process.exit(EXIT.USAGE);
+  }
+  const before = checkpointContent(cwd, file);
+  if (before === null) {
+    console.log("RA diff: no checkpoint for this file.");
+    process.exit(1);
+  }
+  const abs = join(cwd, file);
+  const after = existsSync(abs) ? readFileSync(abs, "utf-8") : "";
+  console.log(`RA diff ${file} (checkpoint → current)`);
+  console.log(formatDiff(diffLines(before, after)));
+  process.exit(0);
+}
+
+if (args[0] === "checkpoints") {
+  const { listCheckpoints } = await import("./server/checkpoint.ts");
+  const cwd = arg("--cwd") ?? process.cwd();
+  const list = listCheckpoints(cwd);
+  if (!list.length) {
+    console.log("RA checkpoints\n(no checkpoints)");
+    process.exit(0);
+  }
+  console.log("RA checkpoints");
+  for (const cp of list) {
+    console.log(`  ${cp.id}  ${cp.files.length} file(s)  ${new Date(cp.ts).toISOString()}`);
+  }
+  process.exit(0);
+}
+
+if (args[0] === "export") {
+  const { loadSession, exportSession } = await import("./server/session.ts");
+  const cwd = arg("--cwd") ?? process.cwd();
+  const session = loadSession(cwd);
+  if (!session.messages.length) {
+    console.error("RA export: no messages in this session.");
+    process.exit(1);
+  }
+  const out = arg("--out");
+  const text = exportSession(session);
+  if (out) {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(out, text, "utf-8");
+    console.log(`RA export → ${out}`);
+  } else {
+    console.log(text);
+  }
+  process.exit(0);
+}
+
+if (args[0] === "history") {
+  const { loadHistory, formatHistory } = await import("../../anubis/src/history.ts");
+  const runs = loadHistory(12);
+  if (args.includes("--json")) {
+    console.log(JSON.stringify(runs, null, 2));
+    process.exit(0);
+  }
+  console.log(`RA history\n${formatHistory(runs)}`);
+  process.exit(0);
+}
+
+if (args[0] === "show") {
+  const { loadLastRun, formatShow } = await import("../../anubis/src/last-run.ts");
+  const out = formatShow(loadLastRun());
+  console.log(out);
+  process.exit(out.startsWith("RA show ") ? 0 : 1);
+}
+
+if (args[0] === "files") {
+  const { loadLastRun, formatRaFiles } = await import("../../anubis/src/last-run.ts");
+  const out = formatRaFiles(loadLastRun());
+  console.log(out);
+  process.exit(out.startsWith("RA files\n") || out.startsWith("RA files:") ? (out.includes("no files") ? 1 : 0) : 1);
+}
+
+if (args[0] === "result") {
+  const { loadLastRun, formatResultLine, formatLaneLine, formatIntentLine, formatPreferLine } = await import("../../anubis/src/last-run.ts");
+  const run = loadLastRun();
+  if (!run) {
+    console.error("No previous RA full-dev run.");
+    process.exit(1);
+  }
+  console.log(formatResultLine(run));
+  console.log(formatLaneLine(run));
+  console.log(formatIntentLine(run));
+  console.log(formatPreferLine(run));
+  console.log("again: ra again --quick --verify");
+  process.exit(0);
+}
+
+if (args[0] === "lane") {
+  const { loadLastRun, formatLaneLine } = await import("../../anubis/src/last-run.ts");
+  const run = loadLastRun();
+  if (!run) {
+    console.error("No previous RA full-dev run.");
+    process.exit(1);
+  }
+  console.log(formatLaneLine(run));
+  process.exit(0);
+}
+
+if (args[0] === "intent") {
+  const { loadLastRun, formatIntentLine } = await import("../../anubis/src/last-run.ts");
+  const out = formatIntentLine(loadLastRun());
+  console.log(out);
+  process.exit(out.startsWith("RA intent ") && !out.includes("no full-dev") ? 0 : 1);
+}
+
+if (args[0] === "prefer") {
+  const { loadLastRun, formatPreferLine } = await import("../../anubis/src/last-run.ts");
+  console.log(formatPreferLine(loadLastRun()));
+  process.exit(0);
+}
+
+if (args[0] === "summary") {
+  const { loadLastRun, formatRaSummary } = await import("../../anubis/src/last-run.ts");
+  const out = formatRaSummary(loadLastRun());
+  console.log(out);
+  process.exit(out.includes("no full-dev") ? 1 : 0);
+}
+
+if (args[0] === "timings") {
+  const { loadLastRun, formatRaTimings } = await import("../../anubis/src/last-run.ts");
+  const out = formatRaTimings(loadLastRun());
+  console.log(out);
+  process.exit(out.includes("no stage") ? 1 : 0);
+}
+
+if (args[0] === "verify") {
+  const { loadLastRun } = await import("../../anubis/src/last-run.ts");
+  const { verifyLastRun } = await import("../../anubis/src/verify.ts");
+  const { ok, lines } = await verifyLastRun(loadLastRun());
+  console.log(lines.join("\n"));
+  process.exit(ok ? 0 : 1);
+}
+
+if (args[0] === "env") {
+  const { formatRaEnv } = await import("../../anubis/src/ra-env.ts");
+  loadEnv(ANUBIS_HOME);
+  console.log(formatRaEnv(process.env as Record<string, string | undefined>));
+  process.exit(0);
+}
+
+if (args[0] === "ping") {
+  const { pingAll, formatPings } = await import("../../anubis/src/ping.ts");
+  loadEnv(ANUBIS_HOME);
+  let pingCfg: import("../../anubis/src/config.ts").RaConfig | undefined;
+  try { pingCfg = loadRaConfig(ANUBIS_HOME); } catch { pingCfg = undefined; }
+  console.log(formatPings(await pingAll(process.env as Record<string, string | undefined>, pingCfg), pingCfg?.small_model));
+  process.exit(0);
+}
+
+if (args[0] === "which") {
+  const { formatRaWhich } = await import("../../anubis/src/which.ts");
+  loadEnv(ANUBIS_HOME);
+  let whichCfg: import("../../anubis/src/config.ts").RaConfig | undefined;
+  try { whichCfg = loadRaConfig(ANUBIS_HOME); } catch { whichCfg = undefined; }
+  console.log(await formatRaWhich(process.env as Record<string, string | undefined>, whichCfg));
+  process.exit(0);
+}
+
+if (args[0] === "lanes") {
+  const { formatLanes } = await import("../../anubis/src/lanes.ts");
+  loadEnv(ANUBIS_HOME);
+  const cfg = loadRaConfig(ANUBIS_HOME);
+  console.log(formatLanes(cfg, process.env as Record<string, string | undefined>));
+  process.exit(0);
+}
+
+if (args[0] === "providers") {
+  const { formatProviders } = await import("../../anubis/src/capability.ts");
+  loadEnv(ANUBIS_HOME);
+  const cfg = loadRaConfig(ANUBIS_HOME);
+  console.log(formatProviders(cfg, process.env as Record<string, string | undefined>));
+  process.exit(0);
+}
+
+if (args[0] === "models") {
+  const { formatRaModels } = await import("../../anubis/src/models-list.ts");
+  loadEnv(ANUBIS_HOME);
+  const cfg = loadRaConfig(ANUBIS_HOME);
+  console.log(await formatRaModels(cfg, process.env as Record<string, string | undefined>));
+  process.exit(0);
+}
+
+if (args[0] === "cost") {
+  const { formatReport, buildReport, loadUsage, sessionUsage, formatSessionUsage, setPriceOverrides, priceOverridesFromConfig } = await import("../../anubis/src/cost.ts");
+  const { loadLastRun, formatLaneLine, formatIntentLine, formatPreferLine } = await import("../../anubis/src/last-run.ts");
+  setPriceOverrides(priceOverridesFromConfig(loadRaConfig(ANUBIS_HOME)));
+  const last = loadLastRun();
+  if (args.includes("--json")) {
+    console.log(JSON.stringify(args.includes("--session")
+      ? { command: "cost", session: sessionUsage() }
+      : { command: "cost", models: buildReport(loadUsage()) }, null, 2));
+    process.exit(0);
+  }
+  if (args.includes("--session")) {
+    console.log(`RA cost (per session)\n${formatSessionUsage(sessionUsage())}`);
+    process.exit(0);
+  }
+  console.log(`RA cost\n${formatReport(buildReport(loadUsage()))}`);
+  console.log(formatPreferLine(last));
+  if (last?.timings?.length) console.log(formatLaneLine(last));
+  if (last?.intent) console.log(formatIntentLine(last));
+  process.exit(0);
+}
+
+if (args[0] === "usage") {
+  // Per-lane usage windows (P5.1-prep): the ledger the usage-aware
+  // router paces by. Caps are provisional until gateway headers
+  // confirm them (docs/PROVIDERS.md).
+  const { LaneLedger, laneLedgerPath, laneWindowsFromConfig, LaneConfigError, fmtResetIn } = await import("./usage-lanes.ts");
+  const { LANES } = await import("./lanes.ts");
+  const laneFlag = arg("--lane");
+  if (laneFlag && !(LANES as readonly string[]).includes(laneFlag)) {
+    console.error(`ra usage: --lane must be one of ${LANES.join(", ")} (got ${laneFlag})`);
+    process.exit(EXIT.USAGE);
+  }
+  try {
+    const cfg = loadRaConfig(ANUBIS_HOME);
+    const windows = laneWindowsFromConfig(cfg);
+    const configured = new Set(LANES.filter((l) => cfg.lanes?.[l]));
+    const ledger = new LaneLedger(laneLedgerPath(), windows, () => Date.now(), configured);
+    const lanes = laneFlag ? [laneFlag as (typeof LANES)[number]] : [...LANES];
+    const states = lanes.map((l) => ledger.state(l));
+    if (args.includes("--json")) {
+      console.log(JSON.stringify({ command: "usage", ledger: laneLedgerPath(), lanes: states.map((s) => ({ ...s, remainingTokens: Number.isFinite(s.remainingTokens) ? s.remainingTokens : null })) }, null, 2));
+      process.exit(EXIT.OK);
+    }
+    console.log("RA usage — per-lane windows (caps provisional until gateway headers confirm)");
+    for (const s of states) {
+      const cap = s.tokenCap > 0 ? s.tokenCap.toLocaleString() : "uncapped";
+      const pct = s.tokenCap > 0 ? `${Math.round(s.fraction * 100)}%` : "—";
+      const remaining = Number.isFinite(s.remainingTokens) ? s.remainingTokens.toLocaleString() : "∞";
+      console.log(
+        `  ${s.lane.padEnd(9)} ${s.usedTokens.toLocaleString()} / ${cap} tok (${pct}) · ${remaining} left · ${s.requests} req${s.requestCap ? `/${s.requestCap}` : ""} · resets in ${fmtResetIn(s.resetInMs)} (${s.resetSource}, caps: ${s.capSource}${s.provisional ? ", provisional" : ""})${s.capped ? " · CAPPED" : ""}${s.estimatedTokens ? ` · ${s.estimatedTokens.toLocaleString()} estimated` : ""}`,
+      );
+    }
+    process.exit(EXIT.OK);
+  } catch (e) {
+    if (e instanceof LaneConfigError) { console.error(`ra usage: ${e.message}`); process.exit(EXIT.CONFIG); }
+    throw e;
+  }
+}
+
+if (args[0] === "provider") {
+  // Provider wiring (P5.1-prep): probe enumerates served models,
+  // maps them to matrix profiles + lanes, folds gateway limits into
+  // the lane ledger, and writes benchmarks/feverdream-model-map.json.
+  if (args[1] !== "probe") {
+    console.error("Usage: ra provider probe <name> [--json] [--no-write]");
+    process.exit(EXIT.USAGE);
+  }
+  const name = args[2];
+  if (!name || name.startsWith("--")) {
+    console.error("ra provider probe: provider name required (e.g. ra provider probe feverdream)");
+    process.exit(EXIT.USAGE);
+  }
+  const { probeProvider, formatProbeResult, ProbeError } = await import("./provider-probe.ts");
+  const { sharedLaneLedger } = await import("./usage-lanes.ts");
+  const cfg = loadRaConfig(ANUBIS_HOME);
+  try {
+    const result = await probeProvider(name, cfg, process.env as Record<string, string | undefined>, {
+      writeMap: !args.includes("--no-write"),
+      ledger: sharedLaneLedger(cfg),
+    });
+    console.log(args.includes("--json") ? JSON.stringify(result, null, 2) : formatProbeResult(result));
+    process.exit(EXIT.OK);
+  } catch (e) {
+    if (e instanceof ProbeError) { console.error(`ra provider probe: ${e.message}`); process.exit(e.exitCode); }
+    throw e;
+  }
+}
+
+if (args[0] === "init") {
+  const { writeFileSync, existsSync, mkdirSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const cwd = arg("--project") ?? process.cwd();
+  const dir = join(cwd, ".ra");
+  mkdirSync(dir, { recursive: true });
+  const marker = join(dir, "project.json");
+  if (!existsSync(marker)) {
+    const { preferLine } = await import("../../anubis/src/tui.ts");
+    const initCfg = loadRaConfig(ANUBIS_HOME);
+    writeFileSync(
+      marker,
+      JSON.stringify(
+        {
+          name: "RA project",
+          small: initCfg.small_model ?? "ollama-lan/qwen3.8:latest",
+          big: initCfg.model ?? "ollama-cloud/glm-5.2",
+          note: `Small models on the LAN Ollama (OLLAMA_LAN_URL); localhost as fallback. ${preferLine()}`,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  }
+  const { preferLine } = await import("../../anubis/src/tui.ts");
+  console.log(`${APP_NAME} init → ${marker}`);
+  console.log(preferLine());
+  console.log(`  ra --task "..." --quick --verify`);
+  console.log(`  ra demo`);
+  console.log(`  ./test.sh`);
+  process.exit(0);
+}
+
+if (args[0] === "demo") {
+  const { mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const cwd = mkdtempSync(join(tmpdir(), "ra-demo-"));
+  console.log(`${APP_NAME} demo → ${cwd}`);
+  const { runFullDevTask } = await import("../../anubis/src/runner.ts");
+  const result = await runFullDevTask("write a hello world function in one file", {
+    root: ANUBIS_HOME,
+    stages: ["thoth", "ptah"],
+    cwd,
+  });
+  if (!result.filesWritten.length) process.exit(1);
+  const { loadLastRun } = await import("../../anubis/src/last-run.ts");
+  const { verifyLastRun } = await import("../../anubis/src/verify.ts");
+  const { ok, lines } = await verifyLastRun(loadLastRun());
+  console.log("RA demo verify");
+  console.log(lines.join("\n"));
+  process.exit(ok ? 0 : 1);
+}
+
+if (args[0] === "again") {
+  const { loadLastRun, formatLaneLine, formatIntentLine } = await import("../../anubis/src/last-run.ts");
+  const last = loadLastRun();
+  if (!last?.task) {
+    console.error("RA again: no last run. Try: ra demo");
+    process.exit(1);
+  }
+  const cwd = arg("--cwd") ?? last.cwd ?? process.cwd();
+  const againQuick = args.includes("--quick");
+  const againVerify = args.includes("--verify");
+  console.log(`RA again → ${cwd}`);
+  console.log(`task: ${last.task.slice(0, 120)}`);
+  if (last.timings?.length) console.log(formatLaneLine(last));
+  console.log(formatIntentLine(last));
+  try {
+    const { runFullDevTask } = await import("../../anubis/src/runner.ts");
+    const result = await runFullDevTask(last.task, {
+      root: ANUBIS_HOME,
+      stages: againQuick ? ["thoth", "ptah"] : undefined,
+      cwd,
+    });
+    if (!result.filesWritten.length && !result.summary) process.exit(1);
+    if (againVerify) {
+      const { verifyLastRun } = await import("../../anubis/src/verify.ts");
+      const { ok, lines } = await verifyLastRun(loadLastRun());
+      console.log("RA again verify");
+      console.log(lines.join("\n"));
+      process.exit(ok ? 0 : 1);
+    }
+    process.exit(0);
+  } catch (e) {
+    console.error(String(e));
+    process.exit(classifyError(e));
+  }
+}
+
+if (args[0] === "run") {
+  const runTask = args[1];
+  if (!runTask || runTask.startsWith("--")) {
+    console.error(`${APP_NAME} run: missing task. Usage: ra run "task" [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]`);
+    process.exit(EXIT.USAGE);
+  }
+  const runQuick = args.includes("--quick");
+  const runVerify = args.includes("--verify");
+  // P5.4: --format ndjson streams run events (run-events.ts); --format
+  // json is the legacy final-object --json; human is the default.
+  const formatArg = arg("--format") ?? args.find((a) => a.startsWith("--format="))?.slice("--format=".length);
+  if (formatArg !== undefined && !["ndjson", "json", "human"].includes(formatArg)) {
+    console.error(`${APP_NAME} run: unknown --format '${formatArg}'. Usage: --format ndjson|json|human`);
+    process.exit(EXIT.USAGE);
+  }
+  if (formatArg === "ndjson" && args.includes("--json")) {
+    console.error(`${APP_NAME} run: --json and --format ndjson conflict (pick one output contract)`);
+    process.exit(EXIT.USAGE);
+  }
+  const runNdjson = formatArg === "ndjson";
+  const runJson = args.includes("--json") || formatArg === "json";
+  const runCwd = arg("--cwd") ?? process.cwd();
+  const runT0 = Date.now();
+  const { createRunEventSink, newRunId } = await import("./run-events.ts");
+  const runId = newRunId();
+  const sink = runNdjson ? createRunEventSink((line) => process.stdout.write(`${line}\n`)) : null;
+  const endRun = (exit: number, filesWritten: string[], error?: string) => {
+    if (!sink) return;
+    const totals = sink.totals();
+    sink.emit({
+      type: "run.end", runId, at: new Date().toISOString(),
+      status: exit === 0 ? "completed" : "failed", exit, ms: Date.now() - runT0,
+      tokensIn: totals.tokensIn, tokensOut: totals.tokensOut, costUsd: totals.costUsd,
+      filesWritten, ...(error ? { error } : {}),
+    });
+  };
+  try {
+    const { runFullDevTask } = await import("../../anubis/src/runner.ts");
+    const result = await runFullDevTask(runTask, {
+      root: ANUBIS_HOME,
+      stages: runQuick ? ["thoth", "ptah"] : undefined,
+      cwd: runCwd,
+      quiet: true,
+      ...(sink ? { onEvent: sink.emit, runId } : {}),
+    });
+    if (!result.summary) {
+      endRun(1, result.filesWritten, "run produced no summary");
+      process.exit(1);
+    }
+    const { loadLastRun, saveLastRun, formatResultLine, formatLaneLine, formatIntentLine, formatPreferLine } = await import("../../anubis/src/last-run.ts");
+    let last = loadLastRun();
+    let exitCode = 0;
+    if (runVerify) {
+      const { verifyLastRun } = await import("../../anubis/src/verify.ts");
+      const verification = await verifyLastRun(last);
+      (runJson || runNdjson ? console.error : console.log)(verification.lines.join("\n"));
+      exitCode = verification.ok ? 0 : 1;
+      if (last) {
+        last = saveLastRun({ ...last, verification, ...(!verification.ok ? { status: "failed" as const, error: "Artifact verification failed" } : {}) });
+      }
+    }
+    if (runNdjson) endRun(exitCode, result.filesWritten, exitCode !== 0 ? "Artifact verification failed" : undefined);
+    else if (runJson) console.log(JSON.stringify(last, null, 2));
+    else if (last) {
+      console.log(formatResultLine(last));
+      console.log(formatLaneLine(last));
+      console.log(formatIntentLine(last));
+      console.log(formatPreferLine(last));
+    }
+    process.exit(exitCode);
+  } catch (e) {
+    const code = classifyError(e);
+    let failedFiles: string[] = [];
+    try {
+      const { loadLastRun } = await import("../../anubis/src/last-run.ts");
+      const failed = loadLastRun();
+      if (failed?.status === "failed" && failed.task === runTask) failedFiles = failed.filesWritten;
+    } catch { /* last-run is best-effort on the failure path */ }
+    endRun(code, failedFiles, String(e instanceof Error ? e.message : e).slice(0, 300));
+    console.error(String(e));
+    process.exit(code);
+  }
+}
+
+const task = arg("--task") ?? (args[0] === "task" ? args[1] : undefined);
+const quick = args.includes("--quick");
+const verify = args.includes("--verify");
+const asJson = args.includes("--json");
+if (task) {
+  try {
+    const stages = quick ? ["thoth", "ptah"] : undefined;
+    const { runFullDevTask } = await import("../../anubis/src/runner.ts");
+    const result = await runFullDevTask(task, {
+      root: ANUBIS_HOME,
+      stages,
+      cwd: arg("--cwd") ?? process.cwd(),
+      quiet: asJson,
+    });
+    if (!result.summary) process.exit(1);
+    if (asJson) {
+      const { loadLastRun } = await import("../../anubis/src/last-run.ts");
+      console.log(JSON.stringify(loadLastRun(), null, 2));
+    }
+    if (verify) {
+      const { loadLastRun } = await import("../../anubis/src/last-run.ts");
+      const { verifyLastRun } = await import("../../anubis/src/verify.ts");
+      const { ok, lines } = await verifyLastRun(loadLastRun());
+      (asJson ? console.error : console.log)(lines.join("\n"));
+      process.exit(ok ? 0 : 1);
+    }
+    process.exit(0);
+  } catch (e) {
+    console.error(String(e));
+    process.exit(classifyError(e));
+  }
+}
+
+const cwd = arg("--project") ?? arg("--cwd") ?? process.cwd();
+const remoteUrl = args.includes("--remote") ? arg("--remote") : process.env.RA_REMOTE ?? null;
+if (args.length > 0) {
+  const first = args[0]!;
+  if (!first.startsWith("-")) {
+    const { unknownCommandMessage } = await import("./cli-help.ts");
+    console.error(unknownCommandMessage(first));
+    process.exit(EXIT.USAGE);
+  }
+}
+// Non-interactive stdin stays a hard error (scenario 17) unless the caller
+// explicitly opts in — the test gate drives the TUI through pipes.
+// Wrong invocation mode is a usage error (exit 2).
+if (!process.stdin.isTTY && process.env.RA_FORCE_TUI !== "1") {
+  console.error("RA: interactive mode needs a terminal. Use ra run \"task\" or ra help.");
+  process.exit(EXIT.USAGE);
+}
+const { startTui } = await import("./tui/app.ts");
+await startTui({ cwd, remoteUrl });

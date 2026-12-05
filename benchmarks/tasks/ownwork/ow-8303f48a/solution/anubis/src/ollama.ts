@@ -1,0 +1,905 @@
+import { collectToolCalls, collectedToolText, type StreamToolCall } from "./tool-call.ts";
+import { recordLatency } from "./latency.ts";
+import {
+  ProviderError,
+  RA_USER_AGENT,
+  providerAuthError,
+  providerEmptyError,
+  providerErrorFromStatus,
+  providerKindOf,
+  providerTimeoutError,
+  wrapTransportError,
+} from "./provider-error.ts";
+
+export { ProviderError, providerKindOf };
+export type { ProviderErrorKind } from "./provider-error.ts";
+// src/ollama.ts — Ollama client (cloud OpenAI-compat + LAN/local native)
+
+export interface OllamaConfig {
+  baseURL: string;
+  apiKey: string;
+  kind: "cloud" | "local";
+  /** Force OpenAI-compatible /chat/completions even for local servers (LM Studio, llama.cpp). */
+  openaiCompat?: boolean;
+}
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface ChatUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+export interface ChatResult {
+  content: string;
+  model: string;
+  usage: ChatUsage | null;
+  /**
+   * Interleaved-thinking channel (Anthropic extended thinking): the model's
+   * reasoning text, kept SEPARATE from `content` (the visible answer). Set
+   * only by clients whose provider supports thinking; never merged into
+   * content.
+   */
+  thinking?: string;
+}
+
+export interface StreamChatOptions {
+  timeoutMs?: number;
+  temperature?: number;
+  /** Ollama keep-alive for the loaded model (e.g. "30m") — native servers only. */
+  keepAlive?: string;
+  /**
+   * Context window to reserve on native Ollama (sent as options.num_ctx).
+   * Without it the server silently uses its small default and truncates the
+   * prompt — the "262k model, 2k reality" trap. From the context registry.
+   */
+  contextTokens?: number;
+  /** Output cap (native: options.num_predict; OpenAI-compat: max_tokens). */
+  maxTokens?: number;
+  /** External abort (Esc-to-interrupt plumbing). */
+  signal?: AbortSignal;
+  /** Called per generated token chunk as it arrives. */
+  onToken?: (token: string) => void;
+  /**
+   * Anthropic extended-thinking budget (tokens; API minimum 1024, must stay
+   * below maxTokens). Config-gated per provider/model in the native Anthropic
+   * client — this is the explicit per-call override seam. No default: thinking
+   * is opt-in (it bills output tokens).
+   */
+  thinkingBudget?: number;
+}
+
+/**
+ * Parse one NDJSON line from a native Ollama /api/chat stream.
+ * Returns null for blank/keepalive lines. Pure — unit-tested.
+ */
+export function parseOllamaStreamLine(
+  line: string,
+): { token: string; done: boolean; model?: string; usage?: ChatUsage; toolCalls?: StreamToolCall[] } | null {
+  const l = line.trim();
+  if (!l) return null;
+  let j: {
+    message?: { content?: string; tool_calls?: StreamToolCall[] };
+    done?: boolean;
+    model?: string;
+    eval_count?: number;
+    prompt_eval_count?: number;
+  };
+  try {
+    j = JSON.parse(l);
+  } catch {
+    return null;
+  }
+  const usage =
+    j.done && (j.eval_count != null || j.prompt_eval_count != null)
+      ? {
+          prompt_tokens: j.prompt_eval_count ?? 0,
+          completion_tokens: j.eval_count ?? 0,
+          total_tokens: (j.prompt_eval_count ?? 0) + (j.eval_count ?? 0),
+        }
+      : undefined;
+  return {
+    token: j.message?.content ?? "",
+    toolCalls: j.message?.tool_calls,
+    done: j.done === true,
+    model: j.model,
+    usage,
+  };
+}
+
+/**
+ * Parse one SSE frame from an OpenAI-compatible /chat/completions stream.
+ * `frame` is the payload after "data: " (may be "[DONE]"). Pure — unit-tested.
+ */
+export function parseSSEFrame(
+  frame: string,
+): { token: string; model?: string; usage?: ChatUsage; done?: boolean; toolCalls?: StreamToolCall[] } | null {
+  const f = frame.trim();
+  if (!f) return null;
+  if (f === "[DONE]") return { token: "", done: true };
+  let j: {
+    error?: string;
+    model?: string;
+    choices?: Array<{ delta?: { content?: string; tool_calls?: StreamToolCall[] } }>;
+    usage?: ChatUsage;
+  };
+  try {
+    j = JSON.parse(f);
+  } catch {
+    return null;
+  }
+  if (j.error) throw new ProviderError("server", `Provider stream error: ${typeof j.error === "string" ? j.error : JSON.stringify(j.error)}`);
+  return {
+    token: j.choices?.[0]?.delta?.content ?? "",
+    toolCalls: j.choices?.[0]?.delta?.tool_calls,
+    model: j.model,
+    usage: j.usage,
+  };
+}
+
+/** Split `keepAlive` like "30m" / "1h" / "600s" into Ollama's milliseconds form. */
+export function keepAliveMs(keepAlive?: string): number | undefined {
+  if (!keepAlive) return undefined;
+  const m = keepAlive.trim().match(/^(\d+)\s*(ms|s|m|h)?$/i);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const unit = (m[2] ?? "s").toLowerCase();
+  return unit === "ms" ? n : unit === "s" ? n * 1000 : unit === "m" ? n * 60_000 : n * 3_600_000;
+}
+
+/**
+ * Build the native /api/chat `options` object: temperature, num_ctx (reserve
+ * the context window the registry promised), num_predict (output cap).
+ */
+export function nativeOptions(opts: { temperature?: number; contextTokens?: number; maxTokens?: number }): { options?: Record<string, number> } {
+  const options: Record<string, number> = {};
+  if (opts.temperature != null) options.temperature = opts.temperature;
+  if (opts.contextTokens != null && opts.contextTokens > 0) options.num_ctx = Math.max(2048, Math.floor(opts.contextTokens));
+  if (opts.maxTokens != null && opts.maxTokens > 0) options.num_predict = Math.floor(opts.maxTokens);
+  return Object.keys(options).length ? { options } : {};
+}
+
+export class OllamaClient {
+  availableModels: string[] = [];
+
+  constructor(private cfg: OllamaConfig) {}
+
+  get kind(): "cloud" | "local" {
+    return this.cfg.kind;
+  }
+
+  get baseURL(): string {
+    return this.cfg.baseURL;
+  }
+
+  /** Wave 2 contract: provider blocks always speak OpenAI-compat chat (never native /api/chat). */
+  get openaiCompat(): boolean {
+    return this.cfg.openaiCompat ?? false;
+  }
+
+  static fromEnv(env: Record<string, string | undefined>): OllamaClient {
+    const apiKey = env.OLLAMA_API_KEY;
+    const baseURL = env.OLLAMA_BASE_URL ?? "https://ollama.com/v1";
+    if (!apiKey) throw providerAuthError("OLLAMA_API_KEY not set", "ollama-cloud");
+    return new OllamaClient({ baseURL, apiKey, kind: "cloud" });
+  }
+
+  /** LAN/local ollama — the preferred "small" box */
+  static fromLocal(baseURL: string): OllamaClient {
+    const url = baseURL.endsWith("/v1") ? baseURL : `${baseURL.replace(/\/$/, "")}/v1`;
+    return new OllamaClient({ baseURL: url, apiKey: "ollama", kind: "local" });
+  }
+
+  /** OpenAI-compatible local server (LM Studio, llama.cpp server) — no key needed. */
+  static fromOpenAI(baseURL: string): OllamaClient {
+    const url = baseURL.endsWith("/v1") ? baseURL : `${baseURL.replace(/\/$/, "")}/v1`;
+    return new OllamaClient({ baseURL: url, apiKey: "local", kind: "local", openaiCompat: true });
+  }
+
+  async probe(timeoutMs = 3000): Promise<boolean> {
+    try {
+      if (this.cfg.kind === "cloud" || this.cfg.openaiCompat) {
+        this.availableModels = await this.listModels(timeoutMs);
+        return this.availableModels.length > 0;
+      }
+      const base = this.cfg.baseURL.replace(/\/v1$/, "");
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      const res = await fetch(`${base}/api/tags`, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) return false;
+      const data = (await res.json()) as { models?: Array<{ name: string }> };
+      this.availableModels = (data.models ?? []).map((m) => m.name);
+      return this.availableModels.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async listNativeModels(): Promise<string[]> {
+    const base = this.cfg.baseURL.replace(/\/v1$/, "");
+    let res: Response;
+    try {
+      res = await fetch(`${base}/api/tags`);
+    } catch (e) {
+      throw wrapTransportError(e, "listNativeModels");
+    }
+    if (!res.ok) throw providerErrorFromStatus("listNativeModels", res.status, "", undefined, res.headers);
+    const data = (await res.json()) as { models?: Array<{ name: string }> };
+    return (data.models ?? []).map((m) => m.name);
+  }
+
+  async listModels(timeoutMs = 5000): Promise<string[]> {
+    let res: Response;
+    try {
+      res = await fetch(`${this.cfg.baseURL}/models`, {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { Authorization: `Bearer ${this.cfg.apiKey}`, "User-Agent": RA_USER_AGENT },
+      });
+    } catch (e) {
+      throw wrapTransportError(e, "listModels");
+    }
+    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text(), undefined, res.headers);
+    const data = (await res.json()) as { data?: Array<{ id: string }> };
+    return (data.data ?? []).map((m) => m.id);
+  }
+
+  /**
+   * Best-effort context window for a served model (ra.78 context registry).
+   * Native Ollama: POST /api/show model_info `*.context_length`. OpenAI-compat:
+   * some servers (LM Studio) annotate /v1/models entries. Returns null when
+   * the host doesn't say — callers fall back to the static table.
+   */
+  async showContext(model: string, timeoutMs = 3000): Promise<number | null> {
+    try {
+      if (this.cfg.kind === "local" && !this.cfg.openaiCompat) {
+        const base = this.cfg.baseURL.replace(/\/v1$/, "");
+        const res = await fetch(`${base}/api/show`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { model_info?: Record<string, unknown> };
+        for (const [k, v] of Object.entries(data.model_info ?? {})) {
+          if (/\.context_length$/.test(k) && typeof v === "number" && v > 0) return Math.floor(v);
+        }
+        return null;
+      }
+      const res = await fetch(`${this.cfg.baseURL}/models`, {
+        headers: { Authorization: `Bearer ${this.cfg.apiKey}`, "User-Agent": RA_USER_AGENT },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { data?: Array<Record<string, unknown>> };
+      const entry = (data.data ?? []).find((m) => m.id === model);
+      for (const key of ["max_context_length", "context_length", "context_window", "max_model_len"]) {
+        const v = entry?.[key];
+        if (typeof v === "number" && v > 0) return Math.floor(v);
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async chat(model: string, messages: ChatMessage[], opts: { maxTokens?: number; timeoutMs?: number; temperature?: number } = {}): Promise<ChatResult> {
+    const timeoutMs = opts.timeoutMs ?? 180_000;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${this.cfg.baseURL}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.cfg.apiKey}`,
+          "Content-Type": "application/json",
+          "User-Agent": RA_USER_AGENT,
+        },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          model,
+          messages,
+          max_tokens: opts.maxTokens,
+          ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
+        }),
+      });
+      if (!res.ok) throw providerErrorFromStatus("chat", res.status, await res.text(), undefined, res.headers);
+      const data = (await res.json()) as {
+        choices: Array<{ message: { content: string; tool_calls?: StreamToolCall[] } }>;
+        model: string;
+        usage?: ChatUsage;
+      };
+      const calls = new Map<number, { name: string; args: string }>();
+      collectToolCalls(calls, data.choices[0]?.message?.tool_calls ?? []);
+      return {
+        content: collectedToolText(calls) || data.choices[0]?.message?.content || "",
+        model: data.model,
+        usage: data.usage ?? null,
+      };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes("abort") || (e as { name?: string })?.name === "TimeoutError") {
+        throw providerTimeoutError("chat", timeoutMs, model);
+      }
+      throw wrapTransportError(e, "chat");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async nativeChat(
+    model: string,
+    messages: ChatMessage[],
+    opts: { timeoutMs?: number; temperature?: number; keepAlive?: string; contextTokens?: number; maxTokens?: number } = {},
+  ): Promise<ChatResult> {
+    if (this.cfg.kind === "cloud" || this.cfg.openaiCompat) return this.chat(model, messages, opts);
+    const base = this.cfg.baseURL.replace(/\/v1$/, "");
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const timeoutMs = opts.timeoutMs ?? 180_000;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${base}/api/chat`, {
+        method: "POST",
+        headers,
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          model,
+          messages,
+          stream: false,
+          ...(opts.keepAlive ? { keep_alive: opts.keepAlive } : {}),
+          ...nativeOptions(opts),
+        }),
+      });
+      if (!res.ok) throw providerErrorFromStatus("nativeChat", res.status, await res.text(), undefined, res.headers);
+      const data = (await res.json()) as {
+        message?: { content: string };
+        model: string;
+        prompt_eval_count?: number;
+        eval_count?: number;
+      };
+      return {
+        content: data.message?.content ?? "",
+        model: data.model,
+        usage: {
+          prompt_tokens: data.prompt_eval_count ?? 0,
+          completion_tokens: data.eval_count ?? 0,
+          total_tokens: (data.prompt_eval_count ?? 0) + (data.eval_count ?? 0),
+        },
+      };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
+        throw providerTimeoutError("nativeChat", timeoutMs, model);
+      }
+      throw wrapTransportError(e, "nativeChat");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Streaming chat — same contract as nativeChat, but tokens are delivered to
+   * `opts.onToken` as they arrive. Native servers use /api/chat NDJSON;
+   * cloud/OpenAI-compat uses /chat/completions SSE. Pure parsers above are
+   * shared with the unit tests.
+   */
+  async nativeChatStream(model: string, messages: ChatMessage[], opts: StreamChatOptions = {}): Promise<ChatResult> {
+    opts.signal?.throwIfAborted();
+    if (this.cfg.kind === "cloud" || this.cfg.openaiCompat) return this.chatStream(model, messages, opts);
+    const base = this.cfg.baseURL.replace(/\/v1$/, "");
+    const timeoutMs = opts.timeoutMs ?? 180_000;
+    const ka = keepAliveMs(opts.keepAlive);
+    const ctrl = new AbortController();
+    if (opts.signal) opts.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let content = "";
+    const calls = new Map<number, { name: string; args: string }>();
+    let usage: ChatUsage | null = null;
+    let usedModel = model;
+    try {
+      const res = await fetch(`${base}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          model,
+          messages,
+          stream: true,
+          ...(ka != null ? { keep_alive: ka } : {}),
+          ...nativeOptions(opts),
+        }),
+      });
+      if (!res.ok) throw providerErrorFromStatus("nativeChatStream", res.status, await res.text(), undefined, res.headers);
+      const reader = res.body!.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          const part = parseOllamaStreamLine(line);
+          if (!part) continue;
+          if (part.toolCalls) collectToolCalls(calls, part.toolCalls);
+          if (part.model) usedModel = part.model;
+          if (part.usage) usage = part.usage;
+          if (part.token) {
+            content += part.token;
+            opts.onToken?.(part.token);
+          }
+        }
+      }
+      if (buf.trim()) {
+        const part = parseOllamaStreamLine(buf);
+        if (part?.token) {
+          content += part.token;
+          opts.onToken?.(part.token);
+        }
+        if (part?.usage) usage = part.usage;
+        if (part?.toolCalls) collectToolCalls(calls, part.toolCalls);
+      }
+      return { content: collectedToolText(calls) || content, model: usedModel, usage };
+    } catch (e) {
+      // A bare local-timeout abort carries no reason; user/run cancellations carry one.
+      if (opts.signal?.aborted) throw new Error(opts.signal.reason ? String(opts.signal.reason) : `model call aborted after ${timeoutMs}ms timeout (model=${model})`);
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
+        throw providerTimeoutError("nativeChatStream", timeoutMs, model);
+      }
+      throw wrapTransportError(e, "nativeChatStream");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** SSE streaming for OpenAI-compatible endpoints (Ollama Cloud, LM Studio). */
+  async chatStream(model: string, messages: ChatMessage[], opts: StreamChatOptions = {}): Promise<ChatResult> {
+    opts.signal?.throwIfAborted();
+    const timeoutMs = opts.timeoutMs ?? 180_000;
+    const ctrl = new AbortController();
+    if (opts.signal) opts.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const frameShapes = new Set<string>();
+    let content = "";
+    const calls = new Map<number, { name: string; args: string }>();
+    let usage: ChatUsage | null = null;
+    let usedModel = model;
+    try {
+      const res = await fetch(`${this.cfg.baseURL}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.cfg.apiKey}`,
+          "Content-Type": "application/json",
+          "User-Agent": RA_USER_AGENT,
+        },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          model,
+          messages,
+          stream: true,
+          ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
+          ...(opts.maxTokens != null ? { max_tokens: opts.maxTokens } : {}),
+        }),
+      });
+      if (!res.ok) throw providerErrorFromStatus("chatStream", res.status, await res.text(), undefined, res.headers);
+      const reader = res.body!.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const frames = buf.split(/\r?\n\r?\n/);
+        buf = frames.pop() ?? "";
+        for (const frame of frames) {
+          for (const line of frame.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            try {
+              const frame = JSON.parse(line.slice(5));
+              frameShapes.add(JSON.stringify({ keys: Object.keys(frame), delta: Object.keys(frame.choices?.[0]?.delta ?? {}), finish: frame.choices?.[0]?.finish_reason }));
+            } catch { /* terminal SSE marker */ }
+            const part = parseSSEFrame(line.slice(5));
+            if (!part) continue;
+          if (part.toolCalls) collectToolCalls(calls, part.toolCalls);
+            if (part.model) usedModel = part.model;
+            if (part.usage) usage = part.usage;
+            if (part.token) {
+              content += part.token;
+              opts.onToken?.(part.token);
+            }
+          }
+        }
+      }
+      for (const line of buf.split(/\r?\n/)) {
+        const payload = line.startsWith("data:") ? line.slice(5) : line;
+        const part = parseSSEFrame(payload);
+        if (part?.toolCalls) collectToolCalls(calls, part.toolCalls);
+        if (part?.token) { content += part.token; opts.onToken?.(part.token); }
+        if (part?.usage) usage = part.usage;
+      }
+      const output = collectedToolText(calls) || content;
+      if (!output.trim()) throw providerEmptyError(`Empty response from ${model}; type=${res.headers.get("content-type")}; pending=${buf.length}; frames=${[...frameShapes].join(";")}`);
+      return { content: output, model: usedModel, usage };
+    } catch (e) {
+      // A bare local-timeout abort carries no reason; user/run cancellations carry one.
+      if (opts.signal?.aborted) throw new Error(opts.signal.reason ? String(opts.signal.reason) : `model call aborted after ${timeoutMs}ms timeout (model=${model})`);
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
+        throw providerTimeoutError("chatStream", timeoutMs, model);
+      }
+      throw wrapTransportError(e, "chatStream");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+const MODEL_FALLBACKS = ["qwen3.8:latest", "gemma4:12b", "gemma:latest", "gemma2:2b"];
+const CLOUD_FALLBACKS = ["glm-5.2", "deepseek-v4-flash:0731", "gpt-oss:120b"];
+
+function bareModel(configured: string): string {
+  // Strip only the provider prefix (first segment): model tags themselves may
+  // contain slashes (e.g. hf.co/owner/repo:Q6_K); splitting on the last slash
+  // would truncate them to a tag fragment and misroute the request.
+  const slash = configured.indexOf("/");
+  return slash >= 0 ? configured.slice(slash + 1) : configured;
+}
+
+function isCloudModel(configured: string): boolean {
+  return configured.startsWith("ollama-cloud/") || configured.startsWith("cloud/") || isClaudeModel(configured);
+}
+
+/** claude/* and anthropic/* ids are cloud models served by the native client. */
+export function isClaudeModel(configured: string): boolean {
+  return /^(claude|anthropic)\//i.test(configured);
+}
+
+/** Small Ollama: the configured LAN box first (OLLAMA_LAN_URL), then localhost.
+ * RA_LOCAL_ONLY=1 drops the hardcoded localhost fallback — for harnesses and
+ * airgapped runs where an unconfigured probe must fail honestly instead of
+ * finding whatever native Ollama happens to run on this Mac. */
+export function smallOllamaUrls(env: Record<string, string | undefined>): string[] {
+  const urls = [
+    env.OLLAMA_LAN_URL ?? "http://localhost:11434",
+    env.OLLAMA_LOCAL_URL ?? "http://localhost:11434",
+    ...(env.RA_LOCAL_ONLY === "1" ? [] : ["http://localhost:11434"]),
+  ];
+  // RA_LOCAL_ONLY=1 (harness/airgap): only explicitly configured local URLs —
+  // unset vars contribute nothing instead of their localhost defaults.
+  if (env.RA_LOCAL_ONLY === "1") return [...new Set([env.OLLAMA_LAN_URL, env.OLLAMA_LOCAL_URL].filter(Boolean) as string[])];
+  return [...new Set(urls)];
+}
+export async function pickOllamaEndpoint(
+  env: Record<string, string | undefined>,
+): Promise<OllamaClient> {
+  for (const url of smallOllamaUrls(env)) {
+    const client = OllamaClient.fromLocal(url);
+    if (await client.probe(2000)) return client;
+  }
+  throw new ProviderError("unreachable", "No reachable small Ollama (tried OLLAMA_LAN_URL and localhost)");
+}
+
+/**
+ * Auto-discover local OpenAI-compatible servers (LM Studio @1234, llama.cpp @8080).
+ * Returns the first reachable client with models, or null.
+ */
+export async function discoverLocalOpenAI(
+  env: Record<string, string | undefined>,
+  urls: string[] = [
+    env.LM_STUDIO_URL ?? "http://localhost:1234",
+    env.LLAMACPP_URL ?? "http://localhost:8080",
+  ],
+): Promise<OllamaClient | null> {
+  for (const url of [...new Set(urls)]) {
+    const client = OllamaClient.fromOpenAI(url);
+    if (await client.probe(1500)) return client;
+  }
+  return null;
+}
+
+export interface ProviderDef {
+  name?: string;
+  /** `thinking` (Anthropic only): true | number | {budget_tokens} — see anthropic.ts. */
+  options?: { baseURL?: string; apiKey?: string; thinking?: unknown };
+  models?: Record<string, unknown>;
+}
+
+/**
+ * Resolve a `provider/model` string to an OpenAI-compatible client using the
+ * `provider` config block. Supports `{env:VAR}` templating for the API key and
+ * baseURL. Returns null if the provider is not configured (caller falls back to Ollama).
+ */
+export function resolveProviderClient(
+  configured: string,
+  providers: Record<string, ProviderDef> | undefined,
+  env: Record<string, string | undefined>,
+): OllamaClient | null {
+  const slash = configured.indexOf("/");
+  if (slash <= 0) return null;
+  const provider = configured.slice(0, slash);
+  // Built-in Ollama providers are handled by the dedicated Ollama path below;
+  // only resolve genuinely custom providers here (e.g. zai, anthropic, google).
+  if (/^ollama/i.test(provider)) return null;
+  const def = providers?.[provider];
+  if (!def?.options?.baseURL) return null;
+  // Expand every {env:VAR} placeholder (key or baseURL, embedded or whole).
+  // A provider with an unset env placeholder is unusable, not misconfigured.
+  const expandEnv = (raw: string): string | null => {
+    const missing = [...raw.matchAll(/\{env:([A-Z0-9_]+)\}/g)].some((m) => !env[m[1]!]);
+    if (missing) return null;
+    return raw.replace(/\{env:([A-Z0-9_]+)\}/g, (_, k) => env[k]!);
+  };
+  const baseURL = expandEnv(def.options.baseURL);
+  if (!baseURL) return null;
+  const apiKey = expandEnv(def.options.apiKey ?? "") ?? "";
+  const kind: "cloud" | "local" = /localhost|127\.0\.0\.1|192\.168\./.test(baseURL) ? "local" : "cloud";
+  // A custom provider block IS an OpenAI-compatible endpoint by construction
+  // (its baseURL is the /v1 surface). Local blocks (LM Studio, llama.cpp, a
+  // LAN shim) must not take the native /api/chat path — that route exists
+  // only on real Ollama servers and 404s everywhere else.
+  return new OllamaClient({ baseURL, apiKey, kind, openaiCompat: true });
+}
+
+/**
+ * Route by provider prefix:
+ * - a configured `provider/*` (from the `provider` config block) → OpenAI-compatible client
+ * - ollama-cloud/* → Ollama Cloud (BIG) with OLLAMA_API_KEY
+ * - everything else → the configured LAN box (OLLAMA_LAN_URL) as small/local
+ */
+export async function pickClientForModel(
+  configured: string,
+  env: Record<string, string | undefined>,
+  providers?: Record<string, ProviderDef>,
+): Promise<{ client: OllamaClient; model: string }> {
+  const bare = bareModel(configured);
+
+  // Native Claude (claude/*): Anthropic is not OpenAI-compatible — the
+  // dedicated AnthropicClient owns the /v1/messages protocol. Dynamic import
+  // keeps the module graph acyclic (anthropic.ts extends OllamaClient).
+  if (isClaudeModel(configured)) {
+    const { resolveAnthropicClient } = await import("./anthropic.ts");
+    const client = resolveAnthropicClient(configured, providers, env);
+    if (client) return { client, model: bare };
+    throw providerAuthError("claude/* model selected but no usable key: set ANTHROPIC_API_KEY (or provider.claude.options.apiKey)", "anthropic");
+  }
+
+  const custom = resolveProviderClient(configured, providers, env);
+  if (custom) {
+    try {
+      await custom.probe(5000);
+    } catch {
+      /* key may still chat */
+    }
+    const model =
+      custom.availableModels.length > 0
+        ? pickModel(bare, custom.availableModels, CLOUD_FALLBACKS)
+        : bare;
+    return { client: custom, model };
+  }
+
+  if (isCloudModel(configured)) {
+    // Explicit cloud selections must not silently change models or providers.
+    return { client: OllamaClient.fromEnv(env), model: bare };
+  }
+
+  // Small / "local" = LAN qwen3.8 (OLLAMA_LAN_URL), then localhost gemma
+  for (const url of smallOllamaUrls(env)) {
+    const client = OllamaClient.fromLocal(url);
+    if (!(await client.probe(2000))) continue;
+    // Prefer the configured family on the LAN box; gemma:* only if configured
+    // or the configured family is missing on this host
+    if (/gemma/i.test(bare) && !client.availableModels.some((m) => /gemma/i.test(m))) {
+      continue; // configured gemma but this host has none — keep probing
+    }
+    const model = pickModel(configured, client.availableModels);
+    if (!client.availableModels.includes(model)) continue; // configured model not on this host — keep probing
+    return { client, model };
+  }
+  // Last resort: local OpenAI-compatible servers (LM Studio, llama.cpp).
+  const openai = await discoverLocalOpenAI(env);
+  if (openai) {
+    const model = pickModel(configured, openai.availableModels);
+    return { client: openai, model };
+  }
+  throw new ProviderError("unreachable", "No reachable small Ollama at OLLAMA_LAN_URL (or localhost fallback)");
+}
+
+export function pickModel(
+  configured: string,
+  available: string[],
+  fallbacks: string[] = MODEL_FALLBACKS,
+): string {
+  const bare = bareModel(configured);
+  if (available.length === 0) return bare;
+  if (available.includes(bare)) return bare;
+  for (const fb of fallbacks) {
+    if (available.includes(fb)) return fb;
+    const match = available.find((m) => m === fb || m.startsWith(fb.split(":")[0]));
+    if (match) return match;
+  }
+  // ponytail: no arbitrary available[0] — return the configured name and let
+  // the caller fail honestly / walk its explicit fallback chain.
+  return bare;
+}
+
+/**
+ * Ordered fallback chain for a configured model. Same host kind only:
+ * a cloud model never silently degrades to a LAN/local model (that switch is
+ * an explicit user configuration decision, not an automatic fallback).
+ * - cloud → other cloud models
+ * - small/local → other local models
+ */
+export function fallbackChain(configured: string): string[] {
+  const chain = [configured];
+  if (isCloudModel(configured)) {
+    chain.push(...CLOUD_FALLBACKS.map((m) => `ollama-cloud/${m}`));
+  } else {
+    chain.push("ollama-lan/qwen3.8:latest", "ollama/gemma:latest");
+  }
+  return [...new Set(chain)];
+}
+
+export interface ModelFallbacks {
+  /** Chain applied when the primary model has no specific entry. */
+  default?: string[];
+  /** Per-model chains; keys match configured model names (prefixed or bare). */
+  models?: Record<string, string[]>;
+}
+
+/**
+ * Candidate fallback models for a configured primary, in explicit order.
+ * User-configured chains (config.fallbacks) win; without one, the built-in
+ * same-kind chain applies. Candidates are bare model names, deduplicated,
+ * with the primary removed and cross-host-kind entries skipped.
+ */
+export function resolveModelFallbacks(configured: string, fallbacks?: ModelFallbacks): string[] {
+  const primary = bareModel(configured);
+  const cloud = isCloudModel(configured);
+  const explicit =
+    fallbacks?.models?.[configured] ??
+    fallbacks?.models?.[primary] ??
+    fallbacks?.default ??
+    (cloud ? CLOUD_FALLBACKS.map((m) => `ollama-cloud/${m}`) : ["ollama-lan/qwen3.8:latest", "ollama/gemma:latest"]);
+  const out: string[] = [];
+  for (const entry of explicit) {
+    const bare = bareModel(entry);
+    if (bare === primary) continue;
+    if (isCloudModel(entry) !== cloud) continue;
+    // Keep the provider prefix: a bare "deepseek-v4-flash" downstream is
+    // misclassified as a small model and lands on localhost gemma.
+    if (!out.includes(entry)) out.push(entry);
+  }
+  return out;
+}
+
+/** Provider auth failures must fail loudly — an explicit cloud selection never falls back on a bad key. */
+export function isAuthError(e: unknown): boolean {
+  // Typed errors win outright (P5.6): a 401 whose body mentions "quota"
+  // is still auth; a typed rate-limit is never auth. Message patterns
+  // remain only for untyped legacy errors.
+  const kind = providerKindOf(e);
+  if (kind) return kind === "auth";
+  const msg = e instanceof Error ? e.message : String(e);
+  return /\b40[13]\b|unauthorized|forbidden|invalid api key|authentication/i.test(msg);
+}
+
+/**
+ * The provider refused the prompt because it exceeds the model's context
+ * window. This is not a provider outage: falling back to same-kind models
+ * rarely helps, so the agent loop checkpoints and resumes instead (ra.78).
+ */
+export function isContextOverflowError(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /context length|context window|context_length_exceeded|too many tokens|maximum context|prompt (?:is )?too long|exceeds (?:the )?context|input (?:is )?too large|requested tokens exceed|tokens > \d+ maximum/i.test(msg);
+}
+
+/** User cancellations (Escape, run cancel) are not provider failures. */
+export function isUserCancel(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /turn cancelled|abort/i.test(msg);
+}
+
+export interface FallbackAttempt {
+  configured: string;
+  model: string;
+  host: string;
+  ms: number;
+  ok: boolean;
+  error?: string;
+  /** Harness profile id resolved for THIS attempt's model (P4.4). */
+  profileId?: string;
+  /** Typed provider-error kind for failed attempts (P5.6). */
+  errorKind?: import("./provider-error.ts").ProviderErrorKind;
+}
+
+/**
+ * Run a chat request through the fallback chain, recording per-attempt
+ * latency and host. Returns the first successful result plus the attempt log.
+ * Throws if every candidate fails. `profileFor` (P4.4) resolves the harness
+ * profile id per candidate so latency logs carry the profile in force —
+ * the fallback model's own profile, never the primary's.
+ */
+export async function runWithFallback(
+  configured: string,
+  env: Record<string, string | undefined>,
+  run: (client: OllamaClient, model: string) => Promise<ChatResult>,
+  pick: (candidate: string, env: Record<string, string | undefined>) => Promise<{ client: OllamaClient; model: string }> = pickClientForModel,
+  profileFor?: (candidate: string) => string | undefined,
+): Promise<{ result: ChatResult; attempts: FallbackAttempt[] }> {
+  const attempts: FallbackAttempt[] = [];
+  let lastErr: Error | null = null;
+  for (const candidate of fallbackChain(configured)) {
+    const t0 = Date.now();
+    try {
+      const { client, model } = await pick(candidate, env);
+      const result = await run(client, model);
+      attempts.push({
+        configured: candidate,
+        model: result.model,
+        host: hostTag(client.baseURL, client.kind),
+        ms: Date.now() - t0,
+        ok: true,
+        ...(profileFor ? { profileId: profileFor(candidate) } : {}),
+      });
+      recordLatency(attempts[attempts.length - 1].host, attempts[attempts.length - 1].ms, true);
+      return { result, attempts };
+    } catch (e) {
+      lastErr = e instanceof Error ? e : new Error(String(e));
+      attempts.push({
+        configured: candidate,
+        model: candidate,
+        host: "down",
+        ms: Date.now() - t0,
+        ok: false,
+        error: lastErr.message,
+        ...(providerKindOf(lastErr) ? { errorKind: providerKindOf(lastErr) } : {}),
+        ...(profileFor ? { profileId: profileFor(candidate) } : {}),
+      });
+    }
+  }
+  throw lastErr ?? new Error(`No fallback succeeded for ${configured}`);
+}
+
+function hostTag(baseURL: string, kind: "cloud" | "local"): string {
+  if (kind === "cloud") return "cloud";
+  const host = baseURL.replace(/^\w+:\/\//, "").split(/[/:?#]/)[0] ?? "";
+  if (/^(localhost|127\.0\.0\.1)$/.test(host)) return "local";
+  const m = host.match(/^\d{1,3}\.\d{1,3}\.\d{1,3}\.(\d{1,3})$/);
+  if (m) return m[1]!;
+  return host || "lan";
+}
+
+/**
+ * Warm up a small model on the LAN box so the first real turn doesn't pay the
+ * cold-load cost (~55s for a 20B model). An empty-prompt generate loads the model
+ * and keeps it resident per keepAlive ("30m" default).
+ */
+export async function warmOllama(
+  env: Record<string, string | undefined>,
+  preferredModel?: string,
+  keepAlive = "30m",
+): Promise<{ model: string; ms: number; loaded: boolean }> {
+  const configured = preferredModel ?? "ollama-lan/qwen3.8:latest";
+  const picked = await pickClientForModel(configured, env);
+  const client = picked.client;
+  const model = picked.model;
+  const base = client.baseURL.replace(/\/v1$/, "");
+  const ka = keepAliveMs(keepAlive);
+  const t0 = Date.now();
+  const res = await fetch(`${base}/api/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model, prompt: "", keep_alive: ka ?? 1_800_000 }),
+  });
+  if (!res.ok) throw providerErrorFromStatus("warm", res.status, await res.text(), undefined, res.headers);
+  await res.json();
+  return { model, ms: Date.now() - t0, loaded: true };
+}

@@ -1,0 +1,396 @@
+// usage-lanes.ts — per-lane usage windows (P5.1-prep).
+//
+// The persistent ledger the usage-aware router paces by: per lane
+// (leverage / volume / local) it tracks windowed token + request
+// usage in ~/.ra/usage-lanes.json. Windows are config (ra.json
+// `lanes`); defaults are PROVISIONAL until the gateway's own
+// rate-limit headers say otherwise — provider hints (retry-after /
+// x-ratelimit-reset via ProviderError, P5.6) override window
+// arithmetic for the reset time, and a 429 marks the lane exhausted
+// until that reset regardless of local arithmetic.
+//
+// Every provider call records here (agent.ts, beside recordChatUsage):
+// measured tokens when the provider reported usage, chars/4 estimates
+// labelled estimated otherwise (P5.6 accounting). The router
+// (router-lanes.ts) reads state() BEFORE spawn; the Board Band
+// renders the same state. Policy: docs/PROVIDERS.md.
+
+import { existsSync, readFileSync, renameSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { writeJsonAtomic, estimateTokensFromChars, tagModel } from "../../anubis/src/cost.ts";
+import { LANES, laneForModel, type Lane } from "./lanes.ts";
+
+/** Named config failure for lane windows (CLI maps it to exit 3). */
+export class LaneConfigError extends Error {
+  readonly exitCode = 3;
+  constructor(message: string) {
+    super(message);
+    this.name = "LaneConfigError";
+  }
+}
+
+/** One lane's window shape. Caps of 0 mean uncapped. */
+export interface LaneWindowConfig {
+  windowMs: number;
+  tokenCap: number;
+  requestCap: number;
+  /** Fraction of cap at which degradation prefers the freest lane. */
+  degradeAt: number;
+  /** Waves that don't fit wait inline only when reset is this close. */
+  queueResetThresholdMs: number;
+  /** True until gateway headers (or a confirmed config) vouch for the caps. */
+  provisional: boolean;
+}
+
+/**
+ * Provisional defaults (director policy, P5.1-prep): the gateway's
+ * real windows are unknown until its headers answer, so these are
+ * sane placeholders — leverage scarce, volume generous, local (own
+ * hardware) uncapped. Gateway-reported limits override them.
+ */
+export const DEFAULT_LANE_WINDOWS: Record<Lane, LaneWindowConfig> = {
+  leverage: { windowMs: 5 * 60 * 60 * 1000, tokenCap: 2_000_000, requestCap: 400, degradeAt: 0.8, queueResetThresholdMs: 15 * 60 * 1000, provisional: true },
+  volume: { windowMs: 60 * 60 * 1000, tokenCap: 5_000_000, requestCap: 2000, degradeAt: 0.8, queueResetThresholdMs: 15 * 60 * 1000, provisional: true },
+  local: { windowMs: 60 * 60 * 1000, tokenCap: 0, requestCap: 0, degradeAt: 0.8, queueResetThresholdMs: 15 * 60 * 1000, provisional: true },
+};
+
+/** ra.json `lanes` block shape (snake_case, like the rest of ra.json). */
+export interface LaneConfigBlock {
+  window_ms?: number;
+  token_cap?: number;
+  request_cap?: number;
+  degrade_at?: number;
+  queue_reset_threshold_ms?: number;
+  confirmed?: boolean;
+}
+
+function positive(name: string, v: unknown, allowZero: boolean): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0 || (!allowZero && n === 0)) {
+    throw new LaneConfigError(`lanes config: ${name} must be a ${allowZero ? "non-negative" : "positive"} number (got ${JSON.stringify(v)})`);
+  }
+  return n;
+}
+
+/** Resolve per-lane windows from ra.json `lanes` over the defaults. */
+export function laneWindowsFromConfig(config: { lanes?: Partial<Record<Lane, LaneConfigBlock>> }): Record<Lane, LaneWindowConfig> {
+  const out = { ...DEFAULT_LANE_WINDOWS };
+  for (const lane of LANES) {
+    const block = config.lanes?.[lane];
+    if (!block) continue;
+    const base = { ...out[lane] };
+    if (block.window_ms !== undefined) base.windowMs = positive(`lanes.${lane}.window_ms`, block.window_ms, false);
+    if (block.token_cap !== undefined) base.tokenCap = positive(`lanes.${lane}.token_cap`, block.token_cap, true);
+    if (block.request_cap !== undefined) base.requestCap = positive(`lanes.${lane}.request_cap`, block.request_cap, true);
+    if (block.queue_reset_threshold_ms !== undefined) base.queueResetThresholdMs = positive(`lanes.${lane}.queue_reset_threshold_ms`, block.queue_reset_threshold_ms, true);
+    if (block.degrade_at !== undefined) {
+      const d = Number(block.degrade_at);
+      if (!Number.isFinite(d) || d <= 0 || d > 1) throw new LaneConfigError(`lanes config: lanes.${lane}.degrade_at must be in (0, 1] (got ${JSON.stringify(block.degrade_at)})`);
+      base.degradeAt = d;
+    }
+    if (block.confirmed) base.provisional = false;
+    out[lane] = base;
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ ledger file
+
+interface LaneWindowState {
+  windowStart: number;
+  tokensIn: number;
+  tokensOut: number;
+  estimatedTokensIn: number;
+  estimatedTokensOut: number;
+  requests: number;
+  /** Provider-derived reset (epoch ms); overrides window arithmetic. */
+  providerResetAt?: number;
+  /** A 429 landed: exhausted until providerResetAt whatever local math says. */
+  exhausted?: boolean;
+  updatedAt: number;
+}
+
+interface GatewayCaps {
+  tokenCap?: number;
+  requestCap?: number;
+  observedAt: string;
+}
+
+interface LaneLedgerFile {
+  version: 1;
+  lanes: Record<Lane, LaneWindowState>;
+  gatewayCaps?: Partial<Record<Lane, GatewayCaps>>;
+}
+
+const freshWindow = (now: number): LaneWindowState => ({
+  windowStart: now, tokensIn: 0, tokensOut: 0, estimatedTokensIn: 0, estimatedTokensOut: 0, requests: 0, updatedAt: now,
+});
+
+/** Derived, router-ready view of one lane's window. */
+export interface LaneState {
+  lane: Lane;
+  /** Measured + estimated tokens this window (caps bind the total). */
+  usedTokens: number;
+  measuredTokens: number;
+  estimatedTokens: number;
+  requests: number;
+  /** Effective caps (gateway-reported beats config beats default); 0 = uncapped. */
+  tokenCap: number;
+  requestCap: number;
+  /** Tokens left before the cap (Infinity when uncapped). */
+  remainingTokens: number;
+  /** 0..1+ of the binding cap (tokens or requests, whichever binds first); 0 when uncapped. */
+  fraction: number;
+  /** True when no further spawn fits this window. */
+  capped: boolean;
+  /** ISO reset time: provider hint when present, else window arithmetic. */
+  resetAt: string;
+  resetInMs: number;
+  resetSource: "provider" | "window";
+  capSource: "gateway" | "config" | "default";
+  provisional: boolean;
+  degradeAt: number;
+  queueResetThresholdMs: number;
+}
+
+export function laneLedgerPath(): string {
+  return join(homedir(), ".ra", "usage-lanes.json");
+}
+
+export class LaneLedger {
+  private file: LaneLedgerFile;
+  private readonly windows: Record<Lane, LaneWindowConfig>;
+  private readonly nowFn: () => number;
+  /** True when any lane's config came from ra.json (cap provenance). */
+  private readonly configuredLanes: Set<Lane>;
+
+  constructor(
+    private readonly path: string = laneLedgerPath(),
+    windows: Record<Lane, LaneWindowConfig> = DEFAULT_LANE_WINDOWS,
+    now: () => number = () => Date.now(),
+    configuredLanes: Set<Lane> = new Set(),
+  ) {
+    this.windows = windows;
+    this.nowFn = now;
+    this.configuredLanes = configuredLanes;
+    const existed = existsSync(this.path);
+    this.file = this.load();
+    // Materialise a fresh ledger so `ra usage` / the Band see the file
+    // (and its provisional windows) from first read.
+    if (!existed) this.save();
+  }
+
+  private load(): LaneLedgerFile {
+    const now = this.nowFn();
+    const fresh: LaneLedgerFile = { version: 1, lanes: { leverage: freshWindow(now), volume: freshWindow(now), local: freshWindow(now) } };
+    if (!existsSync(this.path)) return fresh;
+    try {
+      const parsed = JSON.parse(readFileSync(this.path, "utf-8")) as LaneLedgerFile;
+      if (!parsed || typeof parsed !== "object" || !parsed.lanes) throw new Error("not a lane ledger");
+      for (const lane of LANES) {
+        const w = parsed.lanes[lane];
+        if (!w || typeof w.windowStart !== "number") parsed.lanes[lane] = freshWindow(now);
+      }
+      return parsed;
+    } catch (e) {
+      // Same tolerance as the cost ledger: back the corrupt file up,
+      // accounting starts fresh — pacing never crashes a run.
+      try { renameSync(this.path, `${this.path}.corrupt-${Date.now()}`); } catch { /* best effort */ }
+      console.warn(`RA lanes: ${this.path} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting fresh.`);
+      return fresh;
+    }
+  }
+
+  private save(): void {
+    writeJsonAtomic(this.path, this.file);
+  }
+
+  /** Effective reset for a window: provider hint wins over arithmetic. */
+  private effectiveReset(lane: Lane, w: LaneWindowState): { resetAt: number; source: "provider" | "window" } {
+    const arithmetic = w.windowStart + this.windows[lane].windowMs;
+    if (w.providerResetAt && w.providerResetAt > w.windowStart) {
+      return { resetAt: w.providerResetAt, source: "provider" };
+    }
+    return { resetAt: arithmetic, source: "window" };
+  }
+
+  /** Roll the window forward if its reset has passed. Returns true if rolled. */
+  private rollover(lane: Lane, now: number): boolean {
+    const w = this.file.lanes[lane];
+    const { resetAt } = this.effectiveReset(lane, w);
+    if (now < resetAt) return false;
+    // Align to the reset boundary, then step whole windows to `now`.
+    let start = resetAt;
+    const span = this.windows[lane].windowMs;
+    if (span > 0) while (start + span <= now) start += span;
+    this.file.lanes[lane] = { ...freshWindow(start), updatedAt: now };
+    return true;
+  }
+
+  private caps(lane: Lane): { tokenCap: number; requestCap: number; capSource: LaneState["capSource"] } {
+    const gw = this.file.gatewayCaps?.[lane];
+    const cfg = this.windows[lane];
+    return {
+      tokenCap: gw?.tokenCap ?? cfg.tokenCap,
+      requestCap: gw?.requestCap ?? cfg.requestCap,
+      capSource: gw ? "gateway" : this.configuredLanes.has(lane) ? "config" : "default",
+    };
+  }
+
+  /** Router-ready state for one lane (rolls the window first). */
+  state(lane: Lane, now = this.nowFn()): LaneState {
+    if (this.rollover(lane, now)) this.save();
+    const w = this.file.lanes[lane];
+    const cfg = this.windows[lane];
+    const { tokenCap, requestCap, capSource } = this.caps(lane);
+    const measured = w.tokensIn + w.tokensOut;
+    const estimated = w.estimatedTokensIn + w.estimatedTokensOut;
+    const used = measured + estimated;
+    const { resetAt, source } = this.effectiveReset(lane, w);
+    const tokenFraction = tokenCap > 0 ? used / tokenCap : 0;
+    const requestFraction = requestCap > 0 ? w.requests / requestCap : 0;
+    const exhausted = !!w.exhausted && now < resetAt;
+    const fraction = exhausted ? Math.max(1, tokenFraction, requestFraction) : Math.max(tokenFraction, requestFraction);
+    const capped = exhausted || (tokenCap > 0 && used >= tokenCap) || (requestCap > 0 && w.requests >= requestCap);
+    return {
+      lane,
+      usedTokens: used,
+      measuredTokens: measured,
+      estimatedTokens: estimated,
+      requests: w.requests,
+      tokenCap,
+      requestCap,
+      remainingTokens: tokenCap > 0 ? Math.max(0, tokenCap - used) : Number.POSITIVE_INFINITY,
+      fraction,
+      capped,
+      resetAt: new Date(resetAt).toISOString(),
+      resetInMs: Math.max(0, resetAt - now),
+      resetSource: source,
+      capSource,
+      provisional: cfg.provisional && capSource !== "gateway",
+      degradeAt: cfg.degradeAt,
+      queueResetThresholdMs: cfg.queueResetThresholdMs,
+    };
+  }
+
+  states(now = this.nowFn()): Record<Lane, LaneState> {
+    return { leverage: this.state("leverage", now), volume: this.state("volume", now), local: this.state("local", now) };
+  }
+
+  /** Record one provider call's usage against its model's lane. */
+  record(model: string, usage: { tokensIn: number; tokensOut: number; estimated: boolean }, now = this.nowFn()): Lane {
+    const lane = laneForModel(model);
+    this.rollover(lane, now);
+    const w = this.file.lanes[lane];
+    if (usage.estimated) {
+      w.estimatedTokensIn += Math.max(0, usage.tokensIn | 0);
+      w.estimatedTokensOut += Math.max(0, usage.tokensOut | 0);
+    } else {
+      w.tokensIn += Math.max(0, usage.tokensIn | 0);
+      w.tokensOut += Math.max(0, usage.tokensOut | 0);
+    }
+    w.requests += 1;
+    w.updatedAt = now;
+    this.save();
+    return lane;
+  }
+
+  /**
+   * Fold a provider rate-limit hint into the lane window (P5.6
+   * ProviderError carries retryAfterMs/resetAt). A hint means the
+   * provider said "window spent": the lane is exhausted until the
+   * provider reset, whatever local arithmetic believed.
+   */
+  recordHint(modelOrLane: string, hints: { retryAfterMs?: number; resetAt?: string }, now = this.nowFn()): Lane {
+    const lane = (LANES as readonly string[]).includes(modelOrLane) ? (modelOrLane as Lane) : laneForModel(modelOrLane);
+    this.rollover(lane, now);
+    const w = this.file.lanes[lane];
+    let reset = hints.resetAt ? Date.parse(hints.resetAt) : NaN;
+    // A reset already in the past (stale header) loses to a fresh
+    // retry-after duration — the duration is relative to this 429.
+    if ((!Number.isFinite(reset) || reset <= now) && hints.retryAfterMs != null) reset = now + hints.retryAfterMs;
+    if (Number.isFinite(reset) && reset > now) {
+      w.providerResetAt = Math.max(w.providerResetAt ?? 0, reset);
+      w.exhausted = true;
+      w.updatedAt = now;
+      this.save();
+    }
+    return lane;
+  }
+
+  /** Gateway-reported limits (probe headers) override provisional caps. */
+  recordGatewayCaps(lane: Lane, caps: { tokenCap?: number; requestCap?: number }, now = this.nowFn()): void {
+    if (caps.tokenCap == null && caps.requestCap == null) return;
+    this.file.gatewayCaps = { ...(this.file.gatewayCaps ?? {}), [lane]: { ...caps, observedAt: new Date(now).toISOString() } };
+    this.save();
+  }
+}
+
+// ------------------------------------------------------------ shared seam
+
+let shared: LaneLedger | null = null;
+
+/** Process-wide ledger for CLI/agent paths (config-resolved windows). */
+export function sharedLaneLedger(config?: { lanes?: Partial<Record<Lane, LaneConfigBlock>> }): LaneLedger {
+  if (!shared) {
+    const windows = laneWindowsFromConfig(config ?? {});
+    const configured = new Set<Lane>(LANES.filter((l) => config?.lanes?.[l]));
+    shared = new LaneLedger(laneLedgerPath(), windows, () => Date.now(), configured);
+  }
+  return shared;
+}
+
+/** Test hygiene: drop the shared ledger. */
+export function resetSharedLaneLedger(): void {
+  shared = null;
+}
+
+/**
+ * Record one chat call into the lane ledger with the same accounting
+ * recordChatUsage persists (provider usage wins; chars/4 estimates
+ * labelled). Called beside recordChatUsage in agent.ts so every
+ * provider call lands in a lane window.
+ */
+export function recordLaneFromChat(
+  model: string,
+  cloud: boolean,
+  usage: { prompt_tokens?: number; completion_tokens?: number } | null,
+  approxChars?: { in: number; out: number },
+  ledger: LaneLedger = sharedLaneLedger(),
+): void {
+  const tagged = tagModel(model, cloud);
+  let inn = usage?.prompt_tokens ?? 0;
+  let out = usage?.completion_tokens ?? 0;
+  let estimated = false;
+  if (!inn && !out && approxChars) {
+    inn = estimateTokensFromChars(approxChars.in);
+    out = estimateTokensFromChars(approxChars.out);
+    estimated = true;
+  }
+  if (inn || out) ledger.record(tagged, { tokensIn: inn, tokensOut: out, estimated });
+}
+
+/**
+ * Fold a final provider failure's pacing hints into the ledger
+ * (called beside markExhausted in agent.ts): a rate-limit
+ * ProviderError carries retryAfterMs/resetAt (P5.6); the lane is
+ * exhausted until that reset. Non-rate-limit errors record nothing.
+ */
+export function recordLaneHintFromError(err: unknown, model: string, ledger: LaneLedger = sharedLaneLedger(), now?: number): void {
+  const e = err as { name?: string; kind?: string; retryAfterMs?: number; resetAt?: string };
+  if (e?.name !== "ProviderError" || e.kind !== "rate-limit") return;
+  if (e.retryAfterMs == null && !e.resetAt) return;
+  ledger.recordHint(model, { retryAfterMs: e.retryAfterMs, resetAt: e.resetAt }, now);
+}
+
+/** Human duration for reset countdowns (Band + CLI share the shape). */
+export function fmtResetIn(ms: number): string {
+  if (ms <= 0) return "now";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+}

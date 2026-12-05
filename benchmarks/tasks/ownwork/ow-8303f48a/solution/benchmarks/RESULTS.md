@@ -1,0 +1,750 @@
+# RA × External Benchmarks — RESULTS (Wave 5)
+
+Date: 2026-11-10 · CLI: `bun ra/src/cli.ts` at commit `5cf2d24` (+ adapter commits
+below) · Harness: `ra bench external` (see [EXTERNAL-BENCH.md](EXTERNAL-BENCH.md))
+
+## Methodology
+
+- **Suites**: HumanEval+ v0.1.10 (OriginFmt, 164 tasks) and Aider polyglot
+  benchmark — python slice only (34 Exercism practice exercises).
+- **Model/lane**: `codder/claude-sonnet-5-5` via a private cloud gateway (redacted)
+  (OpenAI-compatible provider block in `RA_CONFIG=/tmp/ra-e2e/ra-codder.json`,
+  key from gitignored `anubis/.env`), model pinned across tier/role/router
+  surfaces by the harness so results are attributable. `RA_LOCAL_ONLY=1` on
+  every run — no localhost fallback.
+- **Prompt**: HumanEval+ = task prompt + "save the complete function in
+  solution.py"; polyglot = `.docs/instructions.md` (+append) + "replace the
+  stub in <file>, tests are in this directory, don't modify them".
+- **Verify**: HumanEval+ = candidate appended to the task prompt + the suite's
+  own `test` payload + `check(entry_point)` in a sandboxed python3 subprocess
+  (60 s timeout); polyglot = the exercise's PRISTINE `*_test.py` (from the
+  cache, immune to agent tampering) run against the agent's implementation
+  (30 s timeout). One attempt per task (Aider's harness allows two; ours is
+  stricter, noted below).
+- **Environment**: macOS system python3 3.9.6 (numpy 2.0.2 available);
+  verifier prepends a PEP-263 UTF-8 header (HE+/12 and /14 embed non-ASCII).
+- **Spend cap**: $2.50 declared for the wave; **$1.67 actually spent**
+  (plus ~$0.02 on canaries). The polyglot run hit its own $1.20 sub-cap after
+  9 tasks and stopped (10th task not attempted).
+
+## Results
+
+| Suite | N | Model | pass@1 | mean latency | cost |
+| --- | --- | --- | --- | --- | --- |
+| HumanEval+ (first 20) | 20 | codder/claude-sonnet-5-5 | **20/20 (100%)** | 14.7 s (median 13.5) | $0.3631 |
+| Polyglot python | 9* | codder/claude-sonnet-5-5 | **9/9 (100%)** | 47.4 s (median 47.1) | $1.3104 |
+
+\* budget-capped before task 10; N is attempted tasks only.
+
+Per-task JSON: `runs/external-*.json` (committed). Raw run logs (redacted):
+`/tmp/ra-parity/wave5-logs/`.
+
+## Failure taxonomy
+
+Final scored runs: **zero model failures** — no syntax errors, no wrong-logic,
+no timeouts, no harness misses. The taxonomy machinery was exercised anyway:
+
+- Earlier run (discarded, HE+/12–19): 8 tasks failed as `error → harness
+  "solution.py missing/empty"` — root cause was an upstream Codder outage
+  (`503 system cpu overloaded 99%+`), not the model. That entire report was
+  deleted and re-run after recovery. This is the same 503/overload endpoint
+  flakiness Wave 3b documented; budget caps + re-run discipline handle it.
+- Unit tests (`ra/tests/bench-external.test.ts`) pin all four failure buckets
+  (syntax / wrong-logic / timeout / harness) with fixture tasks.
+
+## Honest caveats
+
+1. **First-attempt-only**: Aider's official polyglot protocol gives the model
+   two attempts (test feedback shown after attempt 1). Our harness allows one —
+   so 9/9 here is not directly comparable to Aider leaderboard "%" (theirs can
+   only be ≥ ours on the same model).
+2. **Slice selection**: first-20 (HumanEval+) / alphabetical-first-10
+   (polyglot) — not a random sample; fine for smoke-level pass@1, not a
+   leaderboard claim.
+3. **Codder pricing** comes from the provider block in `ra-codder.json`
+   (sonnet $3/$15 per M) — actual billing is whatever Codder does; treat costs
+   as estimates.
+4. **Sandbox**: verifier runs are plain subprocesses, not OS-level sandboxes —
+   same trust posture as `ra eval` (trusted benchmark data + own machine).
+5. **py3.9 verifier**: HumanEval+ canonical solutions target ≥3.10 in places
+   (e.g. /15's perf-heavy tests are fine, but any solution using 3.10+ syntax
+   would fail as `syntax` — a verifier-environment artifact; none hit in these
+   20 tasks).
+6. **MBPP+ adapter** exists and is tested offline, but was not run live —
+   spend went to the edit-style suite instead (more signal diversity).
+
+## Reproduce
+
+```bash
+source /tmp/ra-e2e/env-codder-sonnet.sh && export RA_LOCAL_ONLY=1
+bun ra/src/cli.ts bench external humanevalplus --model codder/claude-sonnet-5-5 --limit 20 --budget 2 --cwd benchmarks
+bun ra/src/cli.ts bench external polyglot-py   --model codder/claude-sonnet-5-5 --limit 10 --budget 1.2 --cwd benchmarks
+```
+
+---
+
+# RA Harness Matrix — Smoke Gate (P4.2, Wave 0)
+
+Date: 2026-12-04 · CLI: `bun ra/src/cli.ts harness smoke` · Design:
+[docs/HARNESS_MATRIX.md](../docs/HARNESS_MATRIX.md)
+
+## Methodology
+
+- **Gate**: offline, deterministic, zero spend. Per profile (25): schema
+  validation, context-budget floor (≥8192), role-fit sanity, pressure
+  thresholds firing at the profile's own low/critical watermarks, a
+  13-case tool-call repair corpus (clean/fenced/XML/RA-text at strict;
+  trailing commas + prose extraction at lenient; single-quotes +
+  truncated JSON + lowercase verbs at aggressive; garbage/unknown-tool/
+  empty must be rejected at every level), and an edit corpus (own-format
+  apply + reject cases + cross-format corruption guard).
+- **Applicability**: a repair case above a profile's repair rank is an
+  expected miss (strict profiles legitimately reject aggressive-only
+  garbage), so strict profiles run 18 checks, lenient 21, aggressive 24,
+  local-small 23.
+- **Negative control**: a deliberately corrupted profile (budget 10)
+  fails the gate — pinned in `ra/tests/harness-matrix.test.ts`.
+
+## Results
+
+**545/545 checks passed, 0 failed — all 25 profiles PASS** (exit 0).
+Per profile: 18/18 (OpenAI strict ×3), 21/21 (lenient ×12), 24/24
+(aggressive ×9), 23/23 (local-small ×1).
+
+## Honest caveats
+
+1. This proves the **harness machinery** per profile (repair, edits,
+   budgets, thresholds) — it says nothing about any live model's coding
+   quality. Profiles are `smoke-passed`, not `live-eval`; "tuned"
+   requires P4.3 live evals with recorded pass/latency/cost.
+2. Corpora are small (13 tool cases, 8 edit cases) and authored by the
+   same crew that wrote the repair code — P4.10 grows them from real
+   failure logs and external task sets.
+3. No live model was called; no API spend. Paid-API evals are parked
+   for the director's word (P4.3).
+
+## Reproduce
+
+```bash
+bun ra/src/cli.ts harness smoke          # human table, exit 1 on failure
+bun ra/src/cli.ts harness smoke --json   # machine report
+bun ra/src/cli.ts harness resolve ollama-lan/qwen3.8:latest
+```
+
+---
+
+# RA Harness Matrix — P4.3 Slice 1 (profiles 26–50 + live-eval plan)
+
+Date: 2026-12-04 · Crew: P4.3 slice 1 (single-agent baseline; Legion pilot
+compares against these numbers) · Ranking: [docs/HARNESS_MATRIX.md](../docs/HARNESS_MATRIX.md)
+
+## Smoke gate, expanded matrix
+
+Slice 3 (2026-12-04, Legion recorded run): **2197/2197 checks
+passed, 0 failed — all 100 profiles PASS** (exit 0; the pilot runs
+themselves gated at 2191/2191 before the post-pilot family-default
+additions below raised two profiles to aggressive repair, +6
+checks). Profiles 76–100 are `smoke-passed`, **not tuned**: no
+live model was called.
+
+Slice 2 record: 1641/1641 checks across 75 profiles.
+
+Slice 1 record: 1090/1090 checks across 50 profiles. Per profile:
+18/18 (strict ×8), 21/21 (lenient ×17), 24/24 (aggressive ×20),
+23/23 (local-small aggressive ×3), 20/20 (local-small lenient ×2).
+
+Reproduce: `bun ra/src/cli.ts harness smoke [--json]`
+
+## Legion self-hosting pilot (P4.11 Phase D) — 2026-12-04
+
+Task: P4.3 slice 2 — expand the harness matrix 50 → 75 (25 profiles:
+queued candidates + ranking refresh), insert into `matrix.ts`, pass
+the smoke gate and the harness test suite. Run twice on the same
+task: single-agent baseline, then the Legion. Full machine-readable
+report: `benchmarks/legion-pilot-2026-12-04.json`
+(`ra legion pilot` reproduces it).
+
+**LLM lanes were recorded, not live.** No model endpoint is reachable
+from the build VM (verified 2026-12-04: localhost refused, no
+`OLLAMA_LAN_URL`). Recorded lanes do the real file work from
+templates; token counts are chars/4 over the actual prompts each
+lane received; latency model = 120ms + output-tokens/20 per call.
+Tool workers, the smoke gate (1641/1641), and the test suite are
+fully real in both runs. Cost reads $0.00 because the recorded lanes
+ran on free-local/unpriced profiles — token counts are the honest
+currency here.
+
+| | Baseline (single agent) | Legion |
+| --- | --- | --- |
+| Subagents | 5 (1 LLM call, 4 tool workers) | 12 (6 LLM calls, 6 tool workers) |
+| Tokens in | 6,736 | 4,134 |
+| Tokens out | 144 | 341 |
+| Tokens total | 6,880 | 4,475 (−35%) |
+| Wall clock | 751ms | 1,044ms |
+| Cache hits | 0 | 1 (repeat grep served free) |
+| Profiles inserted | 25 | 25 |
+| Smoke gate | PASS (1641/1641) | PASS (1641/1641) |
+| Harness tests | PASS | PASS |
+
+Reading the numbers honestly:
+
+- **Tokens: Legion wins (−35%).** The baseline's single drafting
+  call carried the whole matrix + ranking doc in one packet
+  (6,736 in). Legion drafters each carried only their group's brief
+  plus compressed scout returns. Scoped packets + compressed
+  returns are the mechanism; the cache probe saved one grep.
+- **Wall clock: baseline wins on this recorded run.** The Legion
+  did strictly more work (extra ranking scout, cache probe,
+  verify-summary) and its 5 drafters ran in 2 waves under the
+  3-lane LLM cap. With live models the draft calls dominate and
+  parallelism pays; the recorded latency model (120ms/call) is too
+  small to show it. Live wall-clock remains unproven.
+- **Verification caught real defects.** The pilot's own smoke/test
+  workers failed the first runs: Phi-4's 16k window vs the 24k
+  local-small budget (fixed: budget 12k), stale count pins, and a
+  resolution expectation that slice 2 legitimately changed
+  (glm-5.2). All fixed in the pilot machinery, then both runs went
+  green end-to-end.
+- **Proven:** scheduling with lane caps + backpressure, budget
+  reserve/deny, scope claims, tool-first routing, cache
+  hit/invalidation, compressed returns, tree events on the Board
+  (screenshot in `docs/WEB_UI.md`), and a real 25-profile landing
+  with gates green. **Not proven:** live-model drafting quality,
+  live wall-clock, live cost. Unblock: a reachable Ollama endpoint
+  (or the parked paid ask below), then re-run `ra legion pilot`
+  with live lanes.
+
+Slice-1 reference (captain-recorded): single-agent ~4.5 min
+wall-clock for 25 profiles including live ranking research and 2
+commits. The pilot task above excludes the research step (candidate
+evidence was pre-gathered in `docs/HARNESS_MATRIX.md`), so the
+same-task baseline in the table is the honest comparison.
+
+## Legion pilot — slice 3 (75 → 100) — 2026-12-04
+
+Same machinery, same honesty contract (`bun
+benchmarks/legion-pilot-slice3.ts`; candidates in
+`benchmarks/slice3-candidates.ts`; full report
+`benchmarks/legion-pilot-slice3-2026-12-04.json`). Ranking refresh
+checked live 2026-12-04 (sources in `docs/HARNESS_MATRIX.md`); the
+task both runs executed is the insertion + gates, as in slice 2.
+**LLM lanes recorded, not live** — no live endpoint token yet; the
+director-provided feverdream endpoint (`https://ia.feverdream.cloud/v1`,
+token via Secure Vault) is the unblock path for the live wave,
+which re-runs this pilot live plus the P4.3 evals and the Ponytail
+A/B. Token counts are chars/4 over real prompts; latency model
+120ms + output-tokens/20 per call; cost $0.00 on unpriced recorded
+lanes.
+
+| | Baseline (single agent) | Legion |
+| --- | --- | --- |
+| Subagents | 5 (1 LLM call, 4 tool workers) | 12 (6 LLM calls, 6 tool workers) |
+| Tokens in | 7,484 | 4,352 |
+| Tokens out | 136 | 334 |
+| Tokens total | 7,620 | 4,686 (−39%) |
+| Wall clock | 772ms | 1,022ms |
+| Cache hits | 0 | 1 (repeat grep served free) |
+| Profiles inserted | 25 | 25 |
+| Smoke gate | PASS (2191/2191) | PASS (2191/2191) |
+| Harness tests (in-pilot) | 18 pass / 1 fail | 18 pass / 1 fail |
+
+Reading the numbers honestly:
+
+- **Tokens: Legion wins again (−39%, vs −35% on slice 2).** Same
+  mechanism: the baseline's single drafting call carried the whole
+  matrix + ranking doc (7,484 in); Legion drafters carried only
+  their group's brief. Two slices, same direction — scoped packets
+  + compressed returns hold up as the matrix grows.
+- **Wall clock: baseline wins on the recorded run, again.** The
+  Legion does strictly more work (ranking scout, cache probe,
+  verify-summary) across 2 drafter waves under the 3-lane cap; the
+  recorded 120ms/call latency model is too small for parallelism
+  to pay. Live wall-clock remains unproven until the feverdream
+  live wave.
+- **The 1 in-pilot test failure was real and instructive:** the
+  harness suite's pin expected `deepseek-v4.1-flash-1017` to
+  resolve to the base V4.1 Flash profile; slice 3 gives the 1017
+  checkpoint its own profile, so the pin legitimately changes
+  (same pattern as glm-5.2 in slice 2). The pilot's smoke gate
+  passed both runs; the pin — plus the `llama3.2` catch-all
+  aliases slice 1 had parked on `llama3.1-8b`, now owned by the
+  new `llama3.2-3b` profile — was fixed after the pilot, and the
+  suite went green: harness 20/20, full ra suite 932/0, anubis
+  374 pass / 5 skip / 0 fail. The same post-pilot pass added
+  `stepfun`/`ornith`/`poolside` family defaults (compact +
+  aggressive repair), moving step-5 and ornith-1.5-397b from
+  lenient (21 checks) to aggressive (24) and the final gate to
+  2197/2197.
+- **Proven (recorded lanes):** the slice-2 machinery generalises
+  to a second task instance with no runtime changes — budgets,
+  claims, cache, tool-first routing, tree events, and a real
+  25-profile landing at 100 profiles with the smoke gate green.
+  **Not proven:** live drafting quality, live wall-clock, live
+  cost — all three wait on the feverdream token.
+
+## Ponytail reuse-ladder A/B (P4.11) — harness built, live run parked
+
+`benchmarks/ponytail-ab.ts` runs the eval task set with RA's
+reuse-first builder layer on vs off (lines, tokens, cost, time,
+pass rate). Dry-run verified 2026-12-04: the ladder adds ~184
+prompt tokens per task. The live run is parked on the same
+endpoint blocker as the pilot: unblock is a reachable Ollama
+endpoint or the paid ask below, then
+`bun benchmarks/ponytail-ab.ts`. Until live numbers exist, the
+ladder ships as an optional builder layer (default-on inside
+Legion builder subagents only, where scoped packets bound its
+cost); it does not claim Ponytail's published −53% code / −26%
+cost — those are Ponytail's numbers on Ponytail's bench, credited
+in `ra/src/legion/reuse-ladder.ts`.
+
+## Live-eval plan (P4.3)
+
+Harness: `ra eval` runs the 21 `EVAL_TASKS` in `ra/src/eval.ts` per model
+and records pass/latency/cost; external suites via
+`ra bench external <humanevalplus|mbppplus|polyglot-py> --model <id>
+--limit N --budget USD`. Each profile also gets a constant-scaffold A/B
+(profile on vs generic mid-cloud, same tasks) so a tuning must *pay* to
+count (P4.10). A profile becomes `live-eval` ("tuned") only with its
+row recorded in the results table below.
+
+**Order of runs:**
+
+1. **Local/Ollama profiles ($0)** — `qwen3-coder-30b`, `qwen3.8-27b`,
+   `devstral-24b`, `gpt-oss-20b`, `qwen2.5-coder-7b`, `llama3.1-8b`,
+   `deepseek-r1-14b`, `gemma4-e4b`, `qwen3-8b`:
+   `bun ra/src/cli.ts eval --model ollama-lan/<tag>` per profile.
+2. **Cheap hosted profiles (~$0.40 total at list prices)** —
+   `deepseek-v4.1-flash`, `glm-5.3-flash`, `minimax-m3.1-flash`,
+   `gpt-6-luna`, `qwen3.8-flash` via OpenRouter.
+3. **Paid frontier set (parked, see ask below)** — `claude-opus-5.5`,
+   `claude-fable-5.2`, `gpt-6.2-astra`, `gemini-4-carbon`,
+   `gemini-4-argon`, `muse-spark-1.1`, `grok-4.7`, `copilot-fusion`.
+
+Cost basis for estimates: 21 tasks × ~25k input / ~8k output tokens per
+task ≈ 525k in / 168k out per profile-run (RA eval tasks are small;
+Aider Polyglot's published run costs — GPT-5 $29.08/225 exercises,
+DeepSeek V3.2 $1.30/225 — bracket the same order of magnitude).
+
+## Parked paid-API ask (director's word required)
+
+| Profile | List price (in/out per 1M) | Est. cost, 21 tasks |
+| --- | --- | --- |
+| claude-opus-5.5 | $4 / $20 | ~$5.50 |
+| claude-fable-5.2 | ~$16 blended | ~$11 |
+| gpt-6.2-astra | $10 in (out TBD at run time) | ~$10.50 |
+| gemini-4-carbon | $3 / $15 | ~$4.10 |
+| gemini-4-argon | TBD (price scheduled to double 2026-12-01) | cap $6 |
+| muse-spark-1.1 | TBD from models.dev at run time | cap $6 |
+| grok-4.7 | $2 / $6 | ~$2.10 |
+| copilot-fusion | subscription-gated | TBD |
+
+**Ask: approve a ≤$50 cap** for the 8-profile frontier set (21 tasks
+each, A/B included at 2× → ≤$100 worst case; A/B second leg runs only
+where the first leg shows a profile effect worth proving). Nothing runs
+until the director approves; the local + cheap sets above need no spend
+approval beyond an Ollama endpoint (local) and ~$0.40 (cheap hosted).
+
+**Update 2026-12-04 (P4.10):** the director provided a live endpoint
+(`https://ia.feverdream.cloud/v1`, token via Secure Vault), which
+supersedes this ask for every model it serves — the P4.10 live wave
+(`ra bench plan`, 88 cells) runs there first. This ≤$50 ask now covers
+only frontier models the endpoint does not serve.
+
+## Harness wiring (P4.4) — 2026-12-04
+
+Profiles now drive the runtime, through one shared layer
+(`ra/src/harness/wiring.ts`); every consumer resolves the same way
+(exact → longest alias → labelled inference), and an invalid profile
+fails the run loudly instead of defaulting.
+
+| Enforced | Where |
+| --- | --- |
+| Context budget caps the ledger window; profile pressure sets watermarks (explicit ra.json watermarks win) | `agent.ts` refreshLedger + `wiring.effectiveWindowTokens/watermarksFor` |
+| Repair strategy + `maxRepairAttempts` streak budget on every tool reply | `agent.ts` execToolBlock + `wiring.repairForRun` |
+| Edit format: cross-format EDIT/MULTIEDIT rejected; diffs applied; whole-file → WRITE | `agent.ts` + `tools.toolApplyEdit` + `wiring.editFormatError` |
+| Temperature, transient retries, one self-review turn before DONE | `agent.ts` run loop + `wiring.transientRetriesFor/selfReviewDue` |
+| Fallback re-resolves the fallback model's profile; profile id on fallback events + cost/latency logs | `agent.ts` chatWithFallback, `anubis/cost.ts`, `anubis/ollama.ts` runWithFallback |
+| MoA: builder-fit proposer order, critic-fit critics, planner-fit synthesis; Legion shares the scorer | `moa/layers.ts`, `legion/lead.ts`, `wiring.scoreProfileForRole` |
+| Resolved profile in force on `ra status`, Board sessions/nodes/band, `/api/harness`, `ra harness resolve` | `cli.ts`, `server/web.ts`, `server/daemon.ts` |
+
+Proof: `ra/tests/harness-wiring.test.ts` (29 tests: resolution sources
++ longest-match pins, fallback re-resolution, strict-vs-lenient repair
+through execToolBlock, edit-format application/rejection, ledger
+budget/pressure, role-fit ordering + live MoA assignment, corrupted
+profile negative control). **Wiring ≠ tuned:** all 75 profiles remain
+`smoke-passed`; whether the enforced settings beat the generic profile
+on real tasks is exactly what the P4.3 live evals will measure once an
+endpoint is reachable (blocker below).
+
+## Blocker (live runs, 2026-12-04)
+
+No Ollama is reachable from the build VM: `http://localhost:11434`
+refused and `OLLAMA_LAN_URL` is unset in `anubis/.env` (verified
+2026-12-04). `./test.sh` stops at the same wall (`ra doctor`). **Unblock:**
+set `OLLAMA_LAN_URL=http://<lan-host>:11434` in `anubis/.env`, or run
+the eval commands on a host with Ollama. No live results are claimed
+until then.
+
+## Fleet pack proof (P4.7) — 2026-12-04
+
+Task: inventory the MMORPG test surface through the `mmorpg` pack
+(`ra pack proof mmorpg`) — suite files, assertion totals, battery
+composition — read-only. Single-agent recorded baseline vs Legion,
+same task, same tools. Full artifact:
+`benchmarks/fleet-pack-proof-2026-12-04.md` (+ JSON companion).
+
+Inventory found: **46 Python suites, 1,314 `check()` call sites**
+(script-style suites — no `def test_` functions), **3 Go test files,
+29 `func Test`**, **31 GDScript files** in the client. Battery:
+`python3 server/run_battery.py --skip-soak` (write-class).
+
+| | Baseline (single agent) | Legion |
+|---|---|---|
+| Subagents | 6 | 14 |
+| Tool workers | 4 | 9 |
+| LLM calls | 2 | 5 |
+| Tokens total | 6,405 | 1,560 (−76%) |
+| Wall clock (recorded lanes) | 326ms | 546ms |
+| Cache hits | 0 | 1 |
+
+Honesty labels: LLM lanes recorded (tokens = chars/4 over real
+prompts; latency model 120ms base + output/20). The baseline's token
+cost is dominated by its fat context packet (battery runner + test
+campaign doc, ~24k chars) — the single-agent "read everything"
+pattern the Legion's scoped packets + compressed returns replace.
+Baseline won recorded wall-clock (fewer waves); live wall-clock
+remains unproven. Tool workers fully real and read-class only:
+write-class refused by name and excluded from the Legion bridge
+before the run; no write-flagged tasks (no worktrees). Fleet tree
+untouched, snapshot-proven: HEAD `39faee0` and 492 porcelain lines
+identical before/after (`git --no-optional-locks`).
+
+Proven: pack load/validation, read-only enforcement, Legion
+scheduling + cache over a foreign tree, compressed-return assembly
+into a real artifact. Not proven: live-model quality/wall-clock, any
+write path, suite pass/fail state. Director provided a live endpoint
+2026-12-04 — the live re-run (fleet pilot, P4.3 evals, Ponytail A/B)
+runs as its own wave; pack lead prefs are matrix role tiers
+(provider-agnostic), so live models bind without pack changes.
+
+## Generalised pack proof (P4.7 remainder) — 2026-12-04
+
+`ra pack proof` is now spec-driven: each pack declares an
+`inventory` (glob / counter-tool / read items in groups), executed
+by tool workers through the Legion bridge — arg-taking (`git-log
+{count}`) and subdir-cwd tools included, allowlists intact, raw
+argv refused for bridged tools. Counts come from tool artifacts,
+never LLM prose. Snapshots record HEAD + porcelain sha256. Full
+artifacts: `benchmarks/fleet-pack-proof-<pack>-2026-12-04.md`.
+
+| Pack | Inventory | Baseline tok | Legion tok | Δ | Tree |
+|---|---|---|---|---|---|
+| mmorpg (re-run) | 46 py suites · 1,314 check() · 3 go files · 29 func Test · 31 gd | 4,482 | 2,080 | **−54%** | untouched |
+| zaryville | 85 gd suites · 7,776 check() sites · 478 gd files | 1,652 | 1,491 | **−10%** | untouched |
+| fuse-racers | 65 gd suites · 4,589 check() sites · 409 gd files | 1,542 | 1,434 | **−7%** | untouched |
+| erathia | 21 luau files · 16 shared modules · 3 test files · 2,173 assertion sites | 1,382 | 1,557 | **+13%** | untouched |
+
+Honest read: the token law (scoped packets + compressed returns vs
+one agent carrying all evidence twice — draft + verify) wins where
+evidence is large or split across groups (mmorpg −54%). On
+erathia's small tree (21 Luau files) scout/cross-check overhead
+exceeds the saving and the baseline wins by 13% — a Legion is not
+free on tiny inventories, and the numbers say so. Baseline verify
+re-reads raw evidence (no compressed-return layer); Legion
+cross-check reads scout summaries — that asymmetry is the measured
+mechanism. Recorded lanes throughout; live fleet pilot stays gated
+on live numbers + director pick.
+
+Also landed: bench cwd defect fixed (paths anchor at the RA repo
+root, `ra bench controls` 20/20 from any cwd); erathia +
+ts-saas-template packs; `ra pack init` scaffolds pack + RA.md from
+detected layout (Godot/Go/TS/Luau/Python), refusing overwrites.
+
+## Lifecycle hooks (P4.8) — 2026-12-04
+
+Native blocking hooks landed (`ra/src/hooks/`, docs/HOOKS.md):
+10-event surface (SessionStart → TaskComplete), argv commands,
+typed redacted payloads, exit-2/JSON block semantics, blocking
+hooks fail closed / observers fail open, PreToolUse modify-input
+with grammar validation, Stop loop guard (3 refusals/task), JSONL
+audit + Board hook annotation nodes. Wired into the runner tool
+path (PreToolUse/PreEdit/PostToolUse/Stop/PreCompact/lifecycle),
+Legion tool workers + LLM subagents (SubagentStart/Stop with
+role+profile payloads), MoA proposer/critic/synthesis gates, and
+pack runs (ra.json hooks first, then pack hooks). `ra hooks
+list|validate|test` honors the exit-code contract (blocked test
+firing = 5). Three shipped examples (protect-env, post-edit-tests,
+tool-logger) are test-covered. Board proof:
+docs/assets/ra-board-hooks-p48-2026-12-04.png (recorded-lane Legion
+run: builder spawn denied, grep denied, glob annotated — hook nodes
+with ALLOW/BLOCK/ANNOTATE badges). What blocks where is pinned by
+tests/hooks.test.ts; live-model reaction to hook blocks remains
+unproven until the live wave on a reachable endpoint.
+
+## Saved workflows (P4.9) — 2026-12-04
+
+Three shipped workflows exercised end-to-end in recorded-lane mode
+(tokens = chars/4 over real prompts; latency model 120 ms base +
+output/20; tool workers, gates, and file work fully real). Full
+records: `benchmarks/workflow-runs-2026-12-04.json`; per-run records
+in `~/.ra/workflows/runs/`. Board proof:
+`docs/assets/ra-board-workflow-p49-2026-12-04.png` (workflow →
+steps → subagents, live tree).
+
+| Workflow | Tokens | Wall (recorded) | Hand-run equivalent |
+|---|---|---|---|
+| `pack-inventory --pack mmorpg` | **1,382** | 1,051 ms | `ra pack proof mmorpg` Legion: 1,560 tok → **workflow −11%** |
+| `matrix-refresh` (3 candidates, worktree copy) | 1,426 | 808 ms | Legion pilot slice 2: 4,475 tok / 25 profiles |
+| `review-change` (HEAD~1..HEAD) | 4,410 | 1,401 ms | no recorded ad-hoc equivalent |
+
+- **pack-inventory** reproduced the proof's inventory exactly (46
+  Python suites / 1,314 check() calls / 3 Go test files / 29 go
+  tests / 31 GDScript) at 11% fewer tokens: scout prompts carry
+  only their labelled evidence sections, where the hand-run proof's
+  compressed returns carried broader dep summaries. Same 5 LLM
+  calls, same read-class tool set.
+- **matrix-refresh** inserted 3/3 candidates into a worktree copy
+  (100 → 103 profiles; smoke + matrix-test gates PASS; shipped
+  matrix untouched). Draft cost 399 tok/profile vs the pilot's
+  179/profile run-average: the workflow fans out one builder per
+  candidate (full candidate JSON per prompt), the pilot chunked 5
+  candidates per builder prompt. Finer fan-out buys per-candidate
+  scope claims and parallelism at prompt-overhead cost; `chunk: 5`
+  in the forEach matches pilot economics. Honest trade-off, not a
+  regression in the machinery.
+- **review-change**: MoA step 4,192 of 4,410 tokens (2 proposers +
+  2 critics + synthesis, estimated chars/4 by the MoA layer);
+  scoped-test gate PASS → branch routed to verdict, failure-note
+  skipped. No hand-run MoA baseline exists yet — absolute numbers
+  only.
+
+Proven: validation (named errors), wave scheduling on the Legion
+lead, budget pre-check + denial (exit 5), gate stop/route, branch
+exclusivity, scope-claim serialisation, MoA-as-step, run-record
+persistence + Board merge. Not proven: live-lane quality or
+wall-clock (recorded lanes throughout; the live wave on the
+feverdream endpoint re-runs these three).
+
+## Benchmark programme (P4.10) — machinery landed 2026-12-04
+
+Task sets under `benchmarks/tasks/`: **tb** — 12 Terminal-Bench-style
+terminal tasks (log counting/forensics, config repair, CSV transform,
+batch rename, script/build fixes, env merge, dedupe, JSON extract,
+symlink repair, checksum manifest); **pro** — 8 SWE-bench-Pro-style
+multi-file tasks (TS cart pricing, duration feature, retry helper,
+validation refactor; Python ledger, inventory CSV export, INI parser,
+priority queue). Each task: `meta.json` + `task.md` + `fixture/` +
+`solution/` (reference solved state, never shown to the agent) +
+`verify.ts` (deterministic, prints one JSON line, exit 0/1; Pro
+verifiers hash-pin their test files so test tampering fails).
+
+**Verify controls: 20/20.** Every verifier passes on its `solution/`
+and fails on its untouched `fixture/` (`ra bench controls`; also pinned
+in `ra/tests/bench.test.ts`). The runner re-runs controls before every
+bench and aborts on any failure — broken tasks never score. One real
+defect found en route: Bun's `cpSync` rewrites relative symlink targets
+to absolute source paths, which would have silently repaired the
+symlink task's fixture; `copyTree` now copies links verbatim.
+
+**Constant scaffold `ra-bench-scaffold-v1`:** role `ptah`, tool set
+write/edit/multiedit/read/outline/diagnose/glob/grep/bash/test/done
+(no network, no delegation), max 24 steps, one user-prompt template,
+model pinned with the capability router disabled. ONLY the harness
+profile varies (tool-hint edit section + profile hint lines + P4.4
+enforcement: budget/pressure/repair/edit-format/retry/self-review).
+Scaffold constancy is test-pinned (prompt identical modulo the hint
+block). A forced profile sticks across provider fallbacks
+(`harnessProfileId`), so a failover cannot confound a cell.
+
+**Scoring:** per profile — pass@1 (mean c/n), unbiased pass@k
+(1 − C(n−c,k)/C(n,k), k = runs), median tokens/wall per task-run,
+total cost. Rows land as JSONL in `benchmarks/runs/`; summaries carry
+controls, scores, and tuned-transition decisions with reasons.
+
+**Tuned labelling, enforced in code** (`ra/src/bench/status.ts`): a
+profile becomes `live-eval` only from a LIVE summary covering a FULL
+suite under a named scaffold version, with provenance (suite, date,
+model, endpoint, scaffold, pass@1) written to
+`benchmarks/eval-status.json`. Partial suites, recorded-lane runs, and
+generic-baseline runs are refused with named reasons (all pinned by
+tests, including synthetic live-flagged summaries).
+
+### Offline proof (recorded lanes, 2026-12-04)
+
+Recorded lanes replay reference solutions — they prove machinery, never
+model quality. Tokens are chars/4 over the real scaffold prompts;
+latency model 120ms + out/20 (the pilot contract). Model label
+`qwen3-coder-30b`, 3 runs/task, profiles `qwen3-coder-30b`
+(search-replace), `qwen3-coder-480b` (diff), `generic`:
+
+| Suite | Run | qwen3-coder-30b | qwen3-coder-480b | generic |
+| --- | --- | --- | --- | --- |
+| tb (12 tasks) | bench-2026-12-04T21-21-38 | pass@1/@3 100% · median 434.5 tok | 100% · 397.5 tok | 100% · 434.5 tok |
+| pro (8 tasks) | bench-2026-12-04T21-21-56 | pass@1/@3 100% · median 875.5 tok | 100% · 839.5 tok | 100% · 875.5 tok |
+
+Reading honestly: 100% is the replay doing its job (scoring math,
+fixture isolation, verify plumbing, JSONL/summary writing, Board
+merge all exercised end-to-end). The token medians differ only by
+profile hint-block size (diff-format hints are shorter) — that delta
+is real prompt accounting, not a quality signal. Transitions all
+refused correctly: recorded lanes and generic never tune; the store
+stays empty. **Not proven:** any live model's pass rate, live
+wall-clock, live cost, or whether a tuned profile beats generic —
+that is exactly the feverdream live wave.
+
+### Live wave (feverdream)
+
+`ra bench plan` prints the exact matrix: 22 profiles (local 9, cheap
+hosted 5, frontier 8) × 2 suites × (profile leg + generic leg on the
+same model) × 3 runs = **88 cells, est. ~2.86M tokens** from recorded
+medians (live will differ). The director-provided endpoint
+`https://ia.feverdream.cloud/v1` supersedes the ≤$50 paid ask below
+for every model it serves; the ask remains only for models the
+endpoint does not serve. When the Secure Vault token lands, each cell
+is one command (`ra bench run --suite tb --model <id> --profile <id>
+--runs 3 --live`, plus its `--generic` leg). Board proof:
+`docs/assets/ra-board-bench-p410-2026-12-04.png` (harness browser with
+bench scores + recorded-lane labelling).
+
+## P5.4 offline slice — CLI round 3 + generalised pack-inventory (2026-12-04)
+
+**NDJSON run events** (`ra run --format ndjson`, schema in
+`ra/src/run-events.ts`): spawn-tested against a scripted fake Ollama
+— success stream `run.start → step.done(thoth) → step.tool(write) →
+step.edit(hello.txt) → step.done(ptah) → run.end(exit 0)` with
+provider-usage tokens (2,400 in / 300 out on the sample run);
+provider-failure stream ends `step.done(failed) → run.end(exit =
+process exit, status failed)`. Human default output unchanged
+(`RA RESULT …` pinned by test).
+
+**pack-inventory workflow generalised** (steps derived from the
+pack inventory spec; recorded lanes, tool workers real):
+
+| Pack | Workflow tokens | Counts | Pack-proof Legion tokens (P4.7) |
+|---|---|---|---|
+| zaryville | **2,444** (495 ms recorded) | 85 suites · 7,776 check() sites · 478 gd — **matches P4.7 proof exactly** | 1,491 |
+| mmorpg | **2,729** (658 ms recorded) | 46 py suites · 1,314 check() · 3 go files · 29 func Test · 31 gd — matches P4.9 | 2,080 (re-run) |
+
+Honest read: the generalised workflow costs more tokens than the
+hand-tuned P4.9 mmorpg original (1,382) and the pack proof — derived
+scout packets carry full artifact lists (needed for exact glob
+counts; summaries are compressed head+tail) plus per-item evidence
+sections, where the hand-written prompts carried only the sections
+each scout needed. The trade buys one workflow for every pack with
+counts proven identical; narrowing derived packets per group is a
+recorded optimisation candidate, not a correctness gap. Run records:
+`wf-mx9ilv1l-pack-inventory` (zaryville), `wf-mx9ilysx-pack-inventory`
+(mmorpg) under `~/.ra/workflows/runs/`.
+
+**Doctor round 2 + config edit**: category/summary/filter and
+validated atomic edits are test-pinned (`ra/tests/doctor-categories.test.ts`,
+`ra/tests/config-edit.test.ts`); no benchmark numbers claimed.
+
+## Iteration loop (P5.2) — machinery + synthetic proof (2026-12-04)
+
+The tuned-profile iteration loop is built and proven offline; the
+first live iteration fires when P5.1 numbers land. All numbers
+below are from **synthetic live-flagged fixtures** (test data with
+known failure mixes) — machinery proof, never quality claims. No
+profile was retuned on synthetic data: apply proofs ran against
+temp matrix copies and reverted, with the shipped matrix hash
+pinned unchanged.
+
+**Regression gate** (`ra harness gate`, `ra/src/harness/iterate.ts`):
+latest live summary vs previous live summary, same suite/scaffold/
+runs or a named refusal (exit 3). Decision matrix, test-pinned
+(`ra/tests/harness-iterate.test.ts`, 24 tests): pass@1 drop → FAIL
+exit 1 with flipped tasks named (`dedupe` in the fixture); equal
+pass@1 → PASS, +40% median tokens → token warning without failure;
+tolerance 0.2 absorbs a 16.7% drop that tolerance 0 refuses;
+recorded-only pair → REFUSED exit 3; scaffold v1→v2 and
+runs 3→1 mismatches → named refusals. On the real repo today the
+gate refuses honestly: `qwen3-coder-30b` has only recorded-lane
+summaries (exit 3, verified by hand).
+
+**Proposal mapping** (failure class → governing fields, asserted
+field-by-field): tool-call-malformed → repair strict→lenient +
+maxRepairAttempts 2→3; edit-format-reject → editFormat
+diff→search-replace; context-overflow → contextBudget ×0.8 +
+pressure.low −0.05 / critical −0.03; timeout → retry.maxAttempts
+3→4 + reasoning high→medium; wrong-answer → temperature 0.20→0.15
++ selfReview none→on-failure. Exhausted ladders produce notes, not
+fake edits. Apply: candidate smoke-gated inside the full matrix
+(2197/2197 required), stale-hash and synthetic proposals refused,
+smoke-failing candidate (budget 1000) refused exit 1 with no
+write; revert restores the prior `profile(...)` call
+byte-identical (temp-copy proof). `renderProfileCall` round-trips
+through a real module import (profile hash identical, 100
+profiles).
+
+**Workflow proof** (`workflows/profile-iterate.ts`, recorded):
+synthetic pair bench-synth-a (100%) → bench-synth-b (33.3%):
+scout classified 4 failures (wrong-answer×2, edit-format-reject,
+tool-call-malformed); builder drafted `prop-qwen3-coder-30b-…-1`
+with 3 edits (temperature, editFormat, maxRepairAttempts);
+gate-dry returned **fail** naming the flipped task; smoke gate
+green; report states nothing was applied. Meta-watch's
+above-threshold route now also emits profile-iterate candidates
+(Claude Opus 4.5 → `ra harness iterate claude-opus-4.8`, alias
+match via slug resolution).
+
+**Live sequence (on P5.1 numbers):** `ra bench run --suite tb
+--model <id> --profile <id> --generic --runs 3 --live` →
+`ra harness gate <id>` → `ra harness iterate <id> --from <runId>`
+→ apply only after a post-edit bench passes the gate. Until then
+every profile stays `smoke-passed` and the gate refuses recorded
+data by design.
+
+Board Gate column (seeded demo state, labelled — verdicts from a
+hand-seeded `gate-state.json`, restored after capture):
+
+![Board harness gate column, seeded demo state](../docs/assets/ra-board-gate-p52-2026-12-04.png)
+
+## Live-readiness (2026-12-05 — recorded proofs, token pending)
+
+Director order: "use coder models please to test". Everything below
+is recorded-lane proof (offline, labelled); live execution waits on
+the working feverdream token.
+
+**Coder-first subset** (`ra bench plan --coder`): 16 cells · 4 coder
+profiles (qwen3-coder-30b, devstral-24b, qwen2.5-coder-7b,
+minimax-m3.1-flash — derived from matrix tier/id, not hardcoded) +
+generic legs · est. **461,466 tokens** (runs=3). Fire order: TB
+first, cheapest first, profile leg before its generic control.
+First live smoke (cell 1, est. 15,642 tok):
+`ra bench run --suite tb --model qwen3-coder-30b --profile qwen3-coder-30b --runs 3 --live`.
+Whole subset: `ra bench run --coder-first --live --runs 3` (paced;
+profile+generic legs grouped per model; budget carries across
+groups). Recorded run of the subset: all cells pass (replay),
+TB-before-pro order pinned (`ra/tests/bench-coder.test.ts`).
+
+**`ra legion run` recorded proof** (scratch repo, fix add()):
+completed · 593 tok · 1 tool worker (glob scout) · 3 LLM calls ·
+571 ms. Planner routed claude-opus-5.5 (leverage), builder
+qwen3-coder-30b (volume coder), verify claude-opus-4.8. Run record
+in `~/.ra/legion/runs/`; tree events on the Board (capture below,
+recorded lanes). `--live` today exits 4 naming FEVERDREAM_TOKEN
+before any spawn; budget denial exits 5.
+
+**Pilot-fix workflow recorded proof** (synthetic mini-repo, planted
+`a - b` bug + pin test): pin red pre-fix → builder fix inside fence
+→ fence gate pass → pin green → completed · 1,410 tok · 737 ms ·
+5 LLM calls · 4 tool steps. Fence-violation fixture (fix outside
+fence) caught by the gate, run failed, post-fix test skipped.
+
+**CLI smoke** (`scripts/cli-smoke.sh`): **25/25 checks pass**
+(help/version/doctor shape/config/usage/harness/packs/workflows/
+bench/probe/legion recorded+ndjson+denial+live-gate). It caught one
+real defect: `ra workflow list` from `ra/` found no workflows —
+discovery now anchors at the repo root.
+
+Board tree from the recorded `ra legion run` (recorded lanes,
+builder on qwen3-coder-30b):
+
+![Board legion-run tree, recorded lanes](../docs/assets/ra-board-legionrun-liveready-2026-12-05.png)
+
+## Live results (to fill as runs land)
+
+| Profile | Tasks | Pass | Median latency | Cost | A/B delta vs generic | Date |
+| --- | --- | --- | --- | --- | --- | --- |
+| _(none yet — blocked above)_ | | | | | | |

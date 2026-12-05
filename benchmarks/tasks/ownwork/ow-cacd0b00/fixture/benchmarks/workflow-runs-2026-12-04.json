@@ -1,0 +1,245 @@
+{
+  "date": "2026-12-04",
+  "llmLanes": "recorded (no live endpoint in this wave; tokens = chars/4 over real prompts; latency model 120ms base + output/20)",
+  "runs": {
+    "pack-inventory": {
+      "id": "wf-mx9h2bao-pack-inventory",
+      "status": "completed",
+      "totals": {
+        "steps": 11,
+        "done": 11,
+        "skipped": 0,
+        "toolSteps": 7,
+        "llmCalls": 5,
+        "tokensIn": 1125,
+        "tokensOut": 257,
+        "costUsd": 0,
+        "wallMs": 1051,
+        "denied": 0
+      },
+      "result": "Test surface: 46 Python integration suites (1314 check() calls) driving a freshly built Go server, 3 Go test files (29 go test functions), and 31 gdscript files in the Godot client. Full battery: python3 server/run_battery.py --skip-soak (write-class; quiet-box gate). Inventory only \u2014 no suite was executed in this read-only run.",
+      "steps": [
+        {
+          "stepId": "glob-py",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 414
+        },
+        {
+          "stepId": "glob-go",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 457
+        },
+        {
+          "stepId": "count-py",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 623
+        },
+        {
+          "stepId": "count-go",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 482
+        },
+        {
+          "stepId": "count-gd",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 479
+        },
+        {
+          "stepId": "battery-read",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 478
+        },
+        {
+          "stepId": "git-head",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 514
+        },
+        {
+          "stepId": "scouts",
+          "kind": "parallel",
+          "status": "done",
+          "tokens": 914,
+          "ms": 127
+        },
+        {
+          "stepId": "cross-check",
+          "kind": "agent",
+          "status": "done",
+          "tokens": 255,
+          "ms": 126
+        },
+        {
+          "stepId": "cross-check-gate",
+          "kind": "gate",
+          "status": "done",
+          "tokens": 0,
+          "ms": 1
+        },
+        {
+          "stepId": "report",
+          "kind": "agent",
+          "status": "done",
+          "tokens": 213,
+          "ms": 126
+        }
+      ]
+    },
+    "review-change": {
+      "id": "wf-mx9gzt89-review-change",
+      "status": "completed",
+      "totals": {
+        "steps": 7,
+        "done": 6,
+        "skipped": 1,
+        "toolSteps": 2,
+        "llmCalls": 3,
+        "tokensIn": 4019,
+        "tokensOut": 391,
+        "costUsd": 0,
+        "wallMs": 1401,
+        "denied": 0
+      },
+      "result": "Verdict: ship-with-notes \u2014 MoA synthesis and scoped-test gate recorded in the run record; strongest reason: scoped tests pass and reviewers found the change disciplined.",
+      "steps": [
+        {
+          "stepId": "diff-stat",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 37
+        },
+        {
+          "stepId": "diff-patch",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 38
+        },
+        {
+          "stepId": "review",
+          "kind": "moa",
+          "status": "done",
+          "tokens": 4192,
+          "ms": 11
+        },
+        {
+          "stepId": "tests-gate",
+          "kind": "gate",
+          "status": "done",
+          "tokens": 0,
+          "ms": 1211
+        },
+        {
+          "stepId": "route",
+          "kind": "branch",
+          "status": "done",
+          "tokens": 0,
+          "ms": 0
+        },
+        {
+          "stepId": "verdict",
+          "kind": "agent",
+          "status": "done",
+          "tokens": 218,
+          "ms": 125
+        },
+        {
+          "stepId": "failure-note",
+          "kind": "agent",
+          "status": "skipped",
+          "tokens": 0,
+          "ms": 0
+        }
+      ]
+    },
+    "matrix-refresh": {
+      "id": "wf-mx9gzwvj-matrix-refresh",
+      "status": "completed",
+      "totals": {
+        "steps": 6,
+        "done": 6,
+        "skipped": 0,
+        "toolSteps": 2,
+        "llmCalls": 4,
+        "tokensIn": 1245,
+        "tokensOut": 181,
+        "costUsd": 0,
+        "wallMs": 808,
+        "denied": 0
+      },
+      "result": "Matrix refresh: inserted claude-opus-4.5,claude-opus-4.7,grok-4.5; smoke gate PASS; matrix tests gate recorded. Profiles remain smoke-passed, not tuned \u2014 live evals still pending an endpoint.",
+      "steps": [
+        {
+          "stepId": "grep-ids",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 3
+        },
+        {
+          "stepId": "draft",
+          "kind": "parallel",
+          "status": "done",
+          "tokens": 1196,
+          "ms": 126
+        },
+        {
+          "stepId": "apply",
+          "kind": "tool",
+          "status": "done",
+          "tokens": 0,
+          "ms": 33
+        },
+        {
+          "stepId": "smoke-gate",
+          "kind": "gate",
+          "status": "done",
+          "tokens": 0,
+          "ms": 73
+        },
+        {
+          "stepId": "tests-gate",
+          "kind": "gate",
+          "status": "done",
+          "tokens": 0,
+          "ms": 432
+        },
+        {
+          "stepId": "summarise",
+          "kind": "agent",
+          "status": "done",
+          "tokens": 230,
+          "ms": 125
+        }
+      ]
+    }
+  },
+  "comparisons": {
+    "pack-inventory": {
+      "handRun": "ra pack proof mmorpg Legion 1560 tok",
+      "workflow": "1382 tok (-11%)"
+    },
+    "matrix-refresh": {
+      "handRun": "Legion pilot slice 2: 4475 tok / 25 profiles (179/profile, builders chunked 5 candidates/prompt)",
+      "workflow": "1426 tok / 3 profiles (399/draft; one builder per candidate \u2014 finer fan-out, more prompt overhead; chunk:5 matches pilot economics)"
+    },
+    "review-change": {
+      "handRun": "no recorded ad-hoc equivalent; absolute numbers only",
+      "workflow": "4410 tok (MoA step 4192)"
+    }
+  }
+}

@@ -1,0 +1,133 @@
+// Tuned-labelling enforcement (P4.10, closing the P4.3 rule in code).
+//
+// A harness profile counts as "tuned" (evalStatus "live-eval") ONLY when a
+// bench summary proves it: a LIVE run (real model endpoint, not recorded
+// lanes) covering a FULL suite (every task attempted) under a named
+// scaffold version. Partial suites, recorded-lane runs, and the generic
+// baseline can never tune a profile. The runner writes transitions here
+// with provenance; the Board and `ra bench summary` read them back.
+//
+// The registry in matrix.ts stays the source of profile *settings*; this
+// store (benchmarks/eval-status.json) is the source of eval *status*
+// earned after ship. effectiveEvalStatus() merges the two.
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { RA_ROOT } from "../paths.ts";
+import type { EvalStatus, HarnessProfile } from "../harness/matrix.ts";
+import type { BenchSuite } from "./tasks.ts";
+
+export interface TunedRecord {
+  profileId: string;
+  status: "live-eval";
+  suite: BenchSuite;
+  /** ISO date of the qualifying run. */
+  date: string;
+  /** Model id the run executed (endpoint mapping is the operator's record). */
+  model: string;
+  /** Endpoint label (host only, never credentials). */
+  endpoint: string;
+  scaffoldVersion: string;
+  passAt1: number;
+  runsPerTask: number;
+  tasksCovered: number;
+}
+
+export interface EvalStatusStore {
+  version: 1;
+  tuned: Record<string, TunedRecord>;
+}
+
+/** Anchored at the RA repo root, never process.cwd() (see tasks.ts). */
+export function defaultStatusPath(root = RA_ROOT): string {
+  return join(root, "benchmarks", "eval-status.json");
+}
+
+export function loadEvalStatusStore(path = defaultStatusPath()): EvalStatusStore {
+  if (!existsSync(path)) return { version: 1, tuned: {} };
+  const parsed = JSON.parse(readFileSync(path, "utf-8")) as EvalStatusStore;
+  if (parsed.version !== 1 || typeof parsed.tuned !== "object" || parsed.tuned === null) {
+    throw new Error(`eval status store ${path}: unsupported shape (expected {version:1, tuned:{...}})`);
+  }
+  return parsed;
+}
+
+export function saveEvalStatusStore(store: EvalStatusStore, path = defaultStatusPath()): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(store, null, 2) + "\n");
+}
+
+/** The status a profile may claim: earned "live-eval" beats the shipped label. */
+export function effectiveEvalStatus(profile: HarnessProfile, store: EvalStatusStore): EvalStatus {
+  return store.tuned[profile.id] ? "live-eval" : profile.evalStatus;
+}
+
+// ------------------------------------------------------------- transitions
+
+/** The summary facts a transition decision is allowed to look at. */
+export interface TransitionInput {
+  profileId: string;
+  suite: BenchSuite;
+  live: boolean;
+  model: string;
+  endpoint: string;
+  scaffoldVersion: string;
+  /** Task ids in the suite. */
+  suiteTaskIds: string[];
+  /** Task ids with at least one recorded run in this summary. */
+  coveredTaskIds: string[];
+  passAt1: number;
+  runsPerTask: number;
+  date: string;
+}
+
+export interface TransitionDecision {
+  tuned: boolean;
+  reason: string;
+}
+
+/**
+ * Decide whether a bench summary earns the tuned label. Pure and total:
+ * every refusal names its reason so summaries can record why a profile
+ * stayed smoke-passed.
+ */
+export function evaluateTransition(input: TransitionInput): TransitionDecision {
+  if (input.profileId === "generic") {
+    return { tuned: false, reason: "generic baseline runs never tune a profile" };
+  }
+  if (!input.live) {
+    return { tuned: false, reason: "recorded-lane runs do not tune (live endpoint required)" };
+  }
+  if (!input.scaffoldVersion) {
+    return { tuned: false, reason: "summary carries no scaffold version (bare numbers never tune)" };
+  }
+  const covered = new Set(input.coveredTaskIds);
+  const missing = input.suiteTaskIds.filter((id) => !covered.has(id));
+  if (missing.length) {
+    return { tuned: false, reason: `partial suite: ${missing.length} task(s) not attempted (${missing.join(", ")})` };
+  }
+  if (!(input.runsPerTask >= 1)) {
+    return { tuned: false, reason: "no completed runs per task" };
+  }
+  return { tuned: true, reason: `live ${input.suite} suite complete under scaffold ${input.scaffoldVersion}` };
+}
+
+/** Apply a qualifying transition to the store. Returns the decision either way. */
+export function applyTransition(store: EvalStatusStore, input: TransitionInput): TransitionDecision {
+  const decision = evaluateTransition(input);
+  if (decision.tuned) {
+    store.tuned[input.profileId] = {
+      profileId: input.profileId,
+      status: "live-eval",
+      suite: input.suite,
+      date: input.date,
+      model: input.model,
+      endpoint: input.endpoint,
+      scaffoldVersion: input.scaffoldVersion,
+      passAt1: input.passAt1,
+      runsPerTask: input.runsPerTask,
+      tasksCovered: input.suiteTaskIds.length,
+    };
+  }
+  return decision;
+}

@@ -1,0 +1,233 @@
+{
+  "claims": {
+    "recordDir": "~/workspace/goals/ra-relic-agent-evolution-programme/hidden_files/claims",
+    "scopeRule": "Claim the tree before editing; disjoint scopes parallel, overlapping serialise; verify no other crew's run landed under you before committing; push per verified batch."
+  },
+  "conventions": {
+    "fullBatteryBeforeClose": true,
+    "notes": [
+      "Headless tests run with the Luau CLI at ~/workspace/tools/luau/luau; run_tests.luau exercises the pure shared modules exactly as the Roblox server uses them.",
+      "run_rf_tests.sh concatenates stub + server Main + driver into one chunk (Luau CLI sandboxes required modules) and deletes it after \u2014 write-class.",
+      "Studio proof + deploy happen on the director's Windows box; the box being unreachable parks deploy, never the local test loop.",
+      "No Rojo binary on this VM: default.project.json is validated as JSON + tree-path existence by the rojo-validate tool; real Rojo sync happens box-side."
+    ],
+    "scopedWhileIterating": true
+  },
+  "description": "Erathia \u2014 HoMM-inspired turn-based strategy on Roblox (Luau). Pure logic in src/shared/, server in src/server/, client in src/client/; Rojo project default.project.json; headless tests in tests/ via the Luau CLI.",
+  "inventory": {
+    "items": [
+      {
+        "countLabel": "luau files",
+        "group": "code",
+        "id": "luau-files",
+        "kind": "tool",
+        "label": "Luau files",
+        "tool": "luau-files"
+      },
+      {
+        "countLabel": "shared modules",
+        "group": "code",
+        "id": "luau-shared",
+        "kind": "tool",
+        "label": "Shared modules",
+        "tool": "luau-shared-files"
+      },
+      {
+        "countLabel": "test files",
+        "group": "tests",
+        "id": "test-files",
+        "kind": "glob",
+        "label": "Luau test files",
+        "pattern": "tests/*.luau"
+      },
+      {
+        "countLabel": "check()/eq() call sites",
+        "group": "tests",
+        "id": "check-sites",
+        "kind": "tool",
+        "label": "Assertion sites",
+        "tool": "count-check-sites"
+      },
+      {
+        "group": "config",
+        "id": "rojo-validate",
+        "kind": "tool",
+        "label": "Rojo project valid",
+        "tool": "rojo-validate"
+      },
+      {
+        "file": "default.project.json",
+        "group": "config",
+        "id": "project-read",
+        "kind": "read",
+        "label": "Rojo project file",
+        "maxLines": 60
+      },
+      {
+        "group": "tree",
+        "id": "git-head",
+        "kind": "tool",
+        "label": "Tree HEAD",
+        "tool": "git-head"
+      },
+      {
+        "args": {
+          "count": "5"
+        },
+        "group": "tree",
+        "id": "git-log",
+        "kind": "tool",
+        "label": "Recent commits",
+        "tool": "git-log"
+      }
+    ]
+  },
+  "languages": [
+    "luau"
+  ],
+  "lead": {
+    "llmConcurrency": 3,
+    "maxSubagents": 64,
+    "projectBudgetTokens": 2000000,
+    "roleTiers": {
+      "builder": [
+        "code-specialized",
+        "mid-cloud"
+      ],
+      "critic": [
+        "mid-cloud",
+        "frontier-cloud"
+      ],
+      "docs": [
+        "local-large",
+        "mid-cloud"
+      ],
+      "planner": [
+        "mid-cloud",
+        "frontier-cloud"
+      ],
+      "scout": [
+        "local-large",
+        "mid-cloud"
+      ],
+      "verify": [
+        "mid-cloud"
+      ]
+    },
+    "toolConcurrency": 8
+  },
+  "name": "erathia",
+  "root": "~/workspace/projects/heroes-clone",
+  "suites": {
+    "battery": {
+      "class": "write",
+      "command": [
+        "bash",
+        "-lc",
+        "~/workspace/tools/luau/luau tests/run_tests.luau && sh tests/run_rf_tests.sh"
+      ],
+      "description": "Full headless battery: pure-module tests + RF-dispatch defence tests. Studio proof is a separate director-side gate.",
+      "name": "battery",
+      "outputCapLines": 60,
+      "timeoutMs": 600000
+    },
+    "scoped": [
+      {
+        "class": "write",
+        "command": [
+          "~/workspace/tools/luau/luau",
+          "tests/run_tests.luau"
+        ],
+        "description": "Headless pure-module tests (Data/Rng/MapGen/Logic/Combat/\u2026)",
+        "name": "luau-tests",
+        "pattern": "tests/*.luau",
+        "timeoutMs": 300000
+      },
+      {
+        "class": "write",
+        "command": [
+          "sh",
+          "tests/run_rf_tests.sh"
+        ],
+        "description": "RF-dispatch defence tests (concatenated chunk; writes then deletes tests/.rf_combined.luau)",
+        "name": "rf-tests",
+        "timeoutMs": 300000
+      }
+    ]
+  },
+  "tools": [
+    {
+      "class": "read",
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "description": "Current HEAD sha (read-only; no index refresh)",
+      "name": "git-head"
+    },
+    {
+      "args": {
+        "count": {
+          "description": "How many commits",
+          "pattern": "[0-9]{1,3}"
+        }
+      },
+      "class": "read",
+      "command": [
+        "git",
+        "log",
+        "--oneline",
+        "-{count}"
+      ],
+      "description": "Recent commit subjects",
+      "name": "git-log"
+    },
+    {
+      "class": "read",
+      "command": [
+        "bash",
+        "-lc",
+        "find src tests -name '*.luau' | wc -l"
+      ],
+      "description": "Luau source + test files",
+      "name": "luau-files",
+      "outputCapLines": 5
+    },
+    {
+      "class": "read",
+      "command": [
+        "bash",
+        "-lc",
+        "find . -name '*.luau' | wc -l"
+      ],
+      "cwd": "src/shared",
+      "description": "Pure shared modules (subdir-cwd tool)",
+      "name": "luau-shared-files",
+      "outputCapLines": 5
+    },
+    {
+      "class": "read",
+      "command": [
+        "bash",
+        "-lc",
+        "grep -r 'check(\\|eq(' tests --include='*.luau' | grep -v 'local function' | wc -l"
+      ],
+      "description": "check()/eq() assertion call sites in tests/ (helper definitions excluded)",
+      "name": "count-check-sites",
+      "outputCapLines": 5
+    },
+    {
+      "class": "read",
+      "command": [
+        "python3",
+        "-c",
+        "import json,os,sys; d=json.load(open('default.project.json')); paths=[]; walk=lambda n: [paths.append(n['$path'])] if isinstance(n,dict) and '$path' in n else [walk(v) for v in n.values()] if isinstance(n,dict) else None; walk(d.get('tree',{})); missing=[p for p in paths if not os.path.exists(p)]; print('rojo project: valid JSON, %d tree paths, %d missing' % (len(paths), len(missing))); sys.exit(1 if missing else 0)"
+      ],
+      "description": "Validate default.project.json parses and every $path in the Rojo tree exists (no Rojo binary on this VM)",
+      "name": "rojo-validate",
+      "outputCapLines": 10
+    }
+  ],
+  "version": 1
+}

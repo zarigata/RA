@@ -1,0 +1,652 @@
+// Tuned-profile iteration loop (P5.2): regression gate, bench-delta
+// report, and the proposal → apply → revert cycle that turns bench
+// failure evidence into profile edits.
+//
+// Laws enforced here, not by reviewer memory:
+// - The gate judges LIVE summaries only. Recorded-lane summaries are
+//   refused by name (exit 3) — machinery proofs never gate quality.
+// - Comparability is strict: same suite, same scaffold version, same
+//   runs-per-task. Anything else is a named refusal, never a silent
+//   comparison across incomparable numbers.
+// - A pass@1 drop beyond tolerance FAILS the gate (exit 1) and names
+//   the tasks that flipped. Token growth >20% at equal pass@1 warns.
+// - Proposals never auto-apply. apply-proposal smoke-gates the
+//   candidate, refuses stale/synthetic proposals, writes provenance,
+//   and leaves evalStatus untouched (only live bench tunes —
+//   bench/status.ts). revert-proposal restores the prior profile
+//   call byte-identical from the stored original text.
+
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { RA_ROOT } from "../paths.ts";
+import type { BenchRow, BenchSummary, ProfileScore } from "../bench/run.ts";
+import type { BenchSuite } from "../bench/tasks.ts";
+import { applyEdits, classifyFailure, proposeEdits, type FailureClass, type ProfileEdit } from "./failures.ts";
+import {
+  listHarnessProfiles,
+  locateProfileCall,
+  renderProfileCall,
+  validateProfile,
+  type HarnessProfile,
+} from "./matrix.ts";
+import { runHarnessSmoke } from "./smoke.ts";
+
+export class IterateError extends Error {
+  readonly exitCode: number;
+  constructor(message: string, exitCode: number) {
+    super(message);
+    this.name = "IterateError";
+    this.exitCode = exitCode;
+  }
+}
+
+// ------------------------------------------------------------ summaries
+
+export function defaultRunsDir(root = RA_ROOT): string {
+  return join(root, "benchmarks", "runs");
+}
+
+export function defaultProposalsDir(root = RA_ROOT): string {
+  return join(root, "benchmarks", "proposals");
+}
+
+export function defaultGateStatePath(root = RA_ROOT): string {
+  return join(root, "benchmarks", "gate-state.json");
+}
+
+export function defaultMatrixPath(root = RA_ROOT): string {
+  return join(root, "ra", "src", "harness", "matrix.ts");
+}
+
+function isSummaryShape(v: unknown): v is BenchSummary {
+  if (!v || typeof v !== "object") return false;
+  const s = v as BenchSummary;
+  return typeof s.runId === "string" && typeof s.suite === "string" && Array.isArray(s.scores);
+}
+
+/** All bench summaries in a runs dir, oldest first. Corrupt files are counted, skipped. */
+export function loadBenchSummaries(runsDir: string): { summaries: BenchSummary[]; corrupt: number } {
+  if (!existsSync(runsDir)) return { summaries: [], corrupt: 0 };
+  const summaries: BenchSummary[] = [];
+  let corrupt = 0;
+  for (const f of readdirSync(runsDir).filter((x) => /^bench-.*-summary\.json$/.test(x) && x !== "bench-summary-latest.json").sort()) {
+    try {
+      const parsed = JSON.parse(readFileSync(join(runsDir, f), "utf-8")) as unknown;
+      if (isSummaryShape(parsed)) summaries.push(parsed);
+      else corrupt++;
+    } catch {
+      corrupt++;
+    }
+  }
+  summaries.sort((a, b) => a.date.localeCompare(b.date) || a.runId.localeCompare(b.runId));
+  return { summaries, corrupt };
+}
+
+/** JSONL rows for one run (empty when the rows file is absent). */
+export function loadSummaryRows(runsDir: string, runId: string): BenchRow[] {
+  const path = join(runsDir, `${runId}.jsonl`);
+  if (!existsSync(path)) return [];
+  const rows: BenchRow[] = [];
+  for (const line of readFileSync(path, "utf-8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      rows.push(JSON.parse(line) as BenchRow);
+    } catch {
+      // A torn final line never invalidates the rows before it.
+    }
+  }
+  return rows;
+}
+
+interface ScoredSummary {
+  summary: BenchSummary;
+  score: ProfileScore;
+}
+
+function scoredFor(profileId: string, summaries: BenchSummary[]): ScoredSummary[] {
+  const out: ScoredSummary[] = [];
+  for (const summary of summaries) {
+    const score = summary.scores.find((s) => s.profileId === profileId);
+    if (score) out.push({ summary, score });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ gate
+
+export interface GateVerdict {
+  profileId: string;
+  status: "pass" | "fail" | "refused";
+  /** Process exit code per docs/EXIT_CODES.md (0 pass, 1 fail, 3 refused). */
+  exitCode: 0 | 1 | 3;
+  reason: string;
+  suite?: BenchSuite;
+  scaffoldVersion?: string;
+  tolerance: number;
+  latestRunId?: string;
+  previousRunId?: string;
+  latestPassAt1?: number;
+  previousPassAt1?: number;
+  /** latest − previous pass@1 (negative = regression). */
+  deltaPassAt1?: number;
+  /** Tasks at 100% before, below 100% now. */
+  flipped: string[];
+  /** Tasks whose per-task pass rate decreased (superset of flipped). */
+  degraded: string[];
+  /** Median tokens up >20% at equal pass@1 — warning, not failure. */
+  tokenWarning: boolean;
+  medianTokensLatest?: number;
+  medianTokensPrevious?: number;
+}
+
+export interface GateOptions {
+  suite?: BenchSuite;
+  /** Allowed pass@1 drop (default 0 — any drop fails). */
+  tolerance?: number;
+}
+
+/**
+ * Judge a profile's latest live summary against its previous live
+ * summary of the same suite. Pure: persistence is the caller's job
+ * (writeGateState), so dry checks never touch disk.
+ */
+export function evaluateGate(profileId: string, summaries: BenchSummary[], opts: GateOptions = {}): GateVerdict {
+  const tolerance = opts.tolerance ?? 0;
+  const base: GateVerdict = {
+    profileId,
+    status: "refused",
+    exitCode: 3,
+    reason: "",
+    tolerance,
+    flipped: [],
+    degraded: [],
+    tokenWarning: false,
+  };
+  const scored = scoredFor(profileId, summaries);
+  if (!scored.length) {
+    return { ...base, reason: `no bench summaries contain profile '${profileId}' — run \`ra bench run --profile ${profileId} --live\` first` };
+  }
+  const live = scored.filter((s) => s.summary.live);
+  if (!live.length) {
+    return {
+      ...base,
+      reason: `only recorded-lane summaries exist for '${profileId}' (${scored.length}) — the gate only judges live data; recorded runs prove machinery, never quality`,
+    };
+  }
+  const latest = opts.suite ? [...live].reverse().find((s) => s.summary.suite === opts.suite) : live[live.length - 1];
+  if (!latest) {
+    return { ...base, reason: `no live ${opts.suite} summary for '${profileId}'` };
+  }
+  const suite = latest.summary.suite;
+  const previous = [...live].reverse().find((s) => s.summary.suite === suite && s.summary.runId !== latest.summary.runId);
+  if (!previous) {
+    return {
+      ...base,
+      suite,
+      latestRunId: latest.summary.runId,
+      reason: `only one live ${suite} summary for '${profileId}' (${latest.summary.runId}) — the gate needs a previous live summary to compare against`,
+    };
+  }
+  if (latest.summary.scaffoldVersion !== previous.summary.scaffoldVersion) {
+    return {
+      ...base,
+      suite,
+      latestRunId: latest.summary.runId,
+      previousRunId: previous.summary.runId,
+      reason: `scaffold changed (${previous.summary.scaffoldVersion} → ${latest.summary.scaffoldVersion}): summaries are incomparable — re-baseline with two live runs under ${latest.summary.scaffoldVersion}`,
+    };
+  }
+  if (latest.score.runsPerTask !== previous.score.runsPerTask) {
+    return {
+      ...base,
+      suite,
+      latestRunId: latest.summary.runId,
+      previousRunId: previous.summary.runId,
+      reason: `runs-per-task changed (${previous.score.runsPerTask} → ${latest.score.runsPerTask}): pass@1 across different run counts is not a regression signal — re-run with --runs ${previous.score.runsPerTask}`,
+    };
+  }
+
+  const delta = latest.score.passAt1 - previous.score.passAt1;
+  const flipped: string[] = [];
+  const degraded: string[] = [];
+  for (const [taskId, prev] of Object.entries(previous.score.perTask)) {
+    const prevRate = prev.n ? prev.c / prev.n : 0;
+    const cur = latest.score.perTask[taskId];
+    const curRate = cur && cur.n ? cur.c / cur.n : 0;
+    if (curRate < prevRate) degraded.push(taskId);
+    if (prevRate === 1 && curRate < 1) flipped.push(taskId);
+  }
+  flipped.sort();
+  degraded.sort();
+
+  const tokenGrowth =
+    previous.score.medianTokens > 0 ? latest.score.medianTokens / previous.score.medianTokens - 1 : 0;
+  const tokenWarning = Math.abs(delta) <= tolerance && tokenGrowth > 0.2;
+
+  const common = {
+    suite,
+    scaffoldVersion: latest.summary.scaffoldVersion,
+    latestRunId: latest.summary.runId,
+    previousRunId: previous.summary.runId,
+    latestPassAt1: latest.score.passAt1,
+    previousPassAt1: previous.score.passAt1,
+    deltaPassAt1: delta,
+    flipped,
+    degraded,
+    tokenWarning,
+    medianTokensLatest: latest.score.medianTokens,
+    medianTokensPrevious: previous.score.medianTokens,
+  };
+  if (-delta > tolerance) {
+    return {
+      ...base,
+      ...common,
+      status: "fail",
+      exitCode: 1,
+      reason: `pass@1 dropped ${(previous.score.passAt1 * 100).toFixed(1)}% → ${(latest.score.passAt1 * 100).toFixed(1)}% (tolerance ${(tolerance * 100).toFixed(1)}%)${flipped.length ? `; flipped pass→fail: ${flipped.join(", ")}` : ""}`,
+    };
+  }
+  return {
+    ...base,
+    ...common,
+    status: "pass",
+    exitCode: 0,
+    reason:
+      delta > 0
+        ? `pass@1 improved ${(previous.score.passAt1 * 100).toFixed(1)}% → ${(latest.score.passAt1 * 100).toFixed(1)}%`
+        : `pass@1 held at ${(latest.score.passAt1 * 100).toFixed(1)}% (drop within tolerance ${(tolerance * 100).toFixed(1)}%)`,
+  };
+}
+
+export function formatGateVerdict(v: GateVerdict): string {
+  const lines = [
+    `ra harness gate ${v.profileId}: ${v.status.toUpperCase()}${v.suite ? ` (${v.suite}, scaffold ${v.scaffoldVersion ?? "?"})` : ""}`,
+    `  ${v.reason}`,
+  ];
+  if (v.latestRunId) lines.push(`  latest ${v.latestRunId}${v.previousRunId ? ` vs previous ${v.previousRunId}` : ""}`);
+  if (v.degraded.length && !v.flipped.length) lines.push(`  degraded tasks: ${v.degraded.join(", ")}`);
+  if (v.tokenWarning) {
+    lines.push(
+      `  warning: median tokens ${v.medianTokensPrevious} → ${v.medianTokensLatest} (>20% growth at equal pass@1) — efficiency regression, not a quality failure`,
+    );
+  }
+  return lines.join("\n");
+}
+
+// ------------------------------------------------------------ gate state
+
+export interface GateStateEntry {
+  verdict: "pass" | "fail" | "refused";
+  deltaPassAt1: number | null;
+  date: string;
+  suite: string | null;
+  latestRunId: string | null;
+  previousRunId: string | null;
+  tolerance: number;
+  tokenWarning: boolean;
+  reason: string;
+}
+
+export interface GateStateStore {
+  version: 1;
+  profiles: Record<string, GateStateEntry>;
+}
+
+export function loadGateState(path = defaultGateStatePath()): GateStateStore {
+  if (!existsSync(path)) return { version: 1, profiles: {} };
+  const parsed = JSON.parse(readFileSync(path, "utf-8")) as GateStateStore;
+  if (parsed.version !== 1 || typeof parsed.profiles !== "object" || parsed.profiles === null) {
+    throw new IterateError(`gate state store ${path}: unsupported shape (expected {version:1, profiles:{...}})`, 3);
+  }
+  return parsed;
+}
+
+export function recordGateVerdict(store: GateStateStore, v: GateVerdict, date: string): GateStateStore {
+  store.profiles[v.profileId] = {
+    verdict: v.status,
+    deltaPassAt1: v.deltaPassAt1 ?? null,
+    date,
+    suite: v.suite ?? null,
+    latestRunId: v.latestRunId ?? null,
+    previousRunId: v.previousRunId ?? null,
+    tolerance: v.tolerance,
+    tokenWarning: v.tokenWarning,
+    reason: v.reason,
+  };
+  return store;
+}
+
+export function saveGateState(store: GateStateStore, path = defaultGateStatePath()): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(store, null, 2) + "\n");
+}
+
+// ------------------------------------------------------------ delta report
+
+export interface DeltaRow {
+  profileId: string;
+  suite: BenchSuite;
+  live: boolean;
+  runId: string;
+  profilePassAt1: number;
+  genericPassAt1: number;
+  /** profile − generic pass@1 (the harness's measured value). */
+  deltaPassAt1: number;
+  deltaMedianTokens: number;
+  deltaMedianWallMs: number;
+  /** True when delta ≤ 0 on BOTH suites (latest paired summaries). */
+  reworkFlag: boolean;
+}
+
+/**
+ * Profile-vs-generic deltas from the latest paired summary per suite
+ * (a summary containing both the profile and the generic leg).
+ * Profiles at ≤0 on both suites are flagged for rework — a harness
+ * that cannot beat generic has not earned its settings.
+ */
+export function deltaReport(summaries: BenchSummary[]): DeltaRow[] {
+  const rows: DeltaRow[] = [];
+  const suites = [...new Set(summaries.map((s) => s.suite))];
+  for (const suite of suites) {
+    const paired = summaries.filter(
+      (s) => s.suite === suite && s.scores.some((x) => x.profileId === "generic"),
+    );
+    const latest = paired[paired.length - 1];
+    if (!latest) continue;
+    const generic = latest.scores.find((x) => x.profileId === "generic")!;
+    for (const score of latest.scores) {
+      if (score.profileId === "generic") continue;
+      rows.push({
+        profileId: score.profileId,
+        suite,
+        live: latest.live,
+        runId: latest.runId,
+        profilePassAt1: score.passAt1,
+        genericPassAt1: generic.passAt1,
+        deltaPassAt1: score.passAt1 - generic.passAt1,
+        deltaMedianTokens: score.medianTokens - generic.medianTokens,
+        deltaMedianWallMs: score.medianWallMs - generic.medianWallMs,
+        reworkFlag: false,
+      });
+    }
+  }
+  const byProfile = new Map<string, DeltaRow[]>();
+  for (const r of rows) {
+    const list = byProfile.get(r.profileId) ?? [];
+    list.push(r);
+    byProfile.set(r.profileId, list);
+  }
+  for (const list of byProfile.values()) {
+    if (list.length >= 2 && list.every((r) => r.deltaPassAt1 <= 0)) {
+      for (const r of list) r.reworkFlag = true;
+    }
+  }
+  return rows.sort((a, b) => a.profileId.localeCompare(b.profileId) || a.suite.localeCompare(b.suite));
+}
+
+export function formatDeltaReport(rows: DeltaRow[]): string {
+  if (!rows.length) return "ra harness deltas: no paired profile-vs-generic summaries yet (run `ra bench run --profile <id> --generic`)";
+  const lines = ["profile · suite · pass@1 (profile vs generic) · Δpass@1 · Δmedian-tokens · Δmedian-ms"];
+  for (const r of rows) {
+    lines.push(
+      `${r.profileId} · ${r.suite}${r.live ? "" : " (recorded)"} · ${(r.profilePassAt1 * 100).toFixed(1)}% vs ${(r.genericPassAt1 * 100).toFixed(1)}% · Δ${r.deltaPassAt1 >= 0 ? "+" : ""}${(r.deltaPassAt1 * 100).toFixed(1)}% · Δtok ${r.deltaMedianTokens >= 0 ? "+" : ""}${r.deltaMedianTokens} · Δms ${r.deltaMedianWallMs >= 0 ? "+" : ""}${r.deltaMedianWallMs}${r.reworkFlag ? " · REWORK (≤0 on both suites)" : ""}`,
+    );
+  }
+  return lines.join("\n");
+}
+
+// -------------------------------------------------------------- proposals
+
+export interface Proposal {
+  id: string;
+  profileId: string;
+  createdAt: string;
+  status: "proposed" | "applied" | "reverted";
+  /** Source summary the failure evidence came from. */
+  sourceRunId: string;
+  suite: BenchSuite;
+  scaffoldVersion: string;
+  /** True when the source summary is live; synthetic/recorded proposals cannot apply without --allow-synthetic. */
+  live: boolean;
+  model: string;
+  failureCounts: Partial<Record<FailureClass, number>>;
+  totalFailures: number;
+  edits: ProfileEdit[];
+  notes: string[];
+  /** The candidate profile (base + edits). evalStatus always equals the base's. */
+  candidate: HarnessProfile;
+  /** Hash of the base profile at proposal time — apply refuses when stale. */
+  baseProfileHash: string;
+  /** Exact `profile(...)` call text at apply time; revert restores it byte-identical. */
+  priorCallText?: string;
+  newCallText?: string;
+  appliedAt?: string;
+  revertedAt?: string;
+  /** Exact command sequence that validates the candidate live. */
+  benchCommand: string;
+  gateCommand: string;
+}
+
+export function profileHash(p: HarnessProfile): string {
+  return createHash("sha256").update(JSON.stringify(p)).digest("hex").slice(0, 16);
+}
+
+export function countFailures(rows: BenchRow[], profileId: string): { counts: Partial<Record<FailureClass, number>>; total: number } {
+  const counts: Partial<Record<FailureClass, number>> = {};
+  let total = 0;
+  for (const r of rows) {
+    if (r.profileId !== profileId || r.pass) continue;
+    total++;
+    const cls = classifyFailure({
+      failureClass: r.failureClass,
+      verifyError: r.verifyError,
+      failedChecks: r.failedChecks,
+      wallMs: r.wallMs,
+    });
+    counts[cls] = (counts[cls] ?? 0) + 1;
+  }
+  return { counts, total };
+}
+
+export interface BuildProposalOptions {
+  proposalsDir?: string;
+  now?: () => Date;
+}
+
+/**
+ * Build an edit proposal from a summary's failure evidence. Never
+ * writes the matrix; writes only the proposal file. Candidate edits
+ * that would invalidate the profile are dropped with a note.
+ */
+export function buildProposal(
+  profile: HarnessProfile,
+  summary: BenchSummary,
+  rows: BenchRow[],
+  opts: BuildProposalOptions = {},
+): Proposal {
+  const now = (opts.now ?? (() => new Date()))();
+  const { counts, total } = countFailures(rows, profile.id);
+  const { edits, notes } = proposeEdits(profile, counts, total);
+  let candidate = applyEdits(profile, edits);
+  const errors = validateProfile(candidate);
+  let keptEdits = edits;
+  if (errors.length) {
+    // Drop edits one at a time (last first) until the candidate validates.
+    keptEdits = [...edits];
+    while (keptEdits.length && validateProfile(applyEdits(profile, keptEdits)).length) {
+      const dropped = keptEdits.pop()!;
+      notes.push(`edit ${dropped.field} dropped: candidate would violate profile schema (${errors.join("; ")})`);
+    }
+    candidate = applyEdits(profile, keptEdits);
+  }
+  if (candidate.evalStatus !== profile.evalStatus) {
+    throw new IterateError(`proposal for ${profile.id} would change evalStatus — proposals never tune`, 3);
+  }
+  const score = summary.scores.find((s) => s.profileId === profile.id);
+  const runs = score?.runsPerTask ?? 3;
+  const date = now.toISOString().slice(0, 10).replace(/-/g, "");
+  const dir = opts.proposalsDir ?? defaultProposalsDir();
+  const existing = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith(`prop-${profile.id}-${date}-`)).length : 0;
+  const proposal: Proposal = {
+    id: `prop-${profile.id}-${date}-${existing + 1}`,
+    profileId: profile.id,
+    createdAt: now.toISOString(),
+    status: "proposed",
+    sourceRunId: summary.runId,
+    suite: summary.suite,
+    scaffoldVersion: summary.scaffoldVersion,
+    live: summary.live,
+    model: summary.model,
+    failureCounts: counts,
+    totalFailures: total,
+    edits: keptEdits,
+    notes,
+    candidate,
+    baseProfileHash: profileHash(profile),
+    benchCommand: `ra bench run --suite ${summary.suite} --model ${summary.model} --profile ${profile.id} --generic --runs ${runs} --live`,
+    gateCommand: `ra harness gate ${profile.id} --suite ${summary.suite}`,
+  };
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${proposal.id}.json`), JSON.stringify(proposal, null, 2) + "\n");
+  return proposal;
+}
+
+export function loadProposal(id: string, proposalsDir = defaultProposalsDir()): Proposal {
+  const path = join(proposalsDir, `${id}.json`);
+  if (!existsSync(path)) throw new IterateError(`proposal '${id}' not found in ${proposalsDir} (run \`ra harness iterate <profile>\` first)`, 2);
+  const parsed = JSON.parse(readFileSync(path, "utf-8")) as Proposal;
+  if (!parsed || typeof parsed.id !== "string" || typeof parsed.profileId !== "string" || !parsed.candidate) {
+    throw new IterateError(`proposal file ${path}: unsupported shape`, 3);
+  }
+  return parsed;
+}
+
+export function saveProposal(p: Proposal, proposalsDir = defaultProposalsDir()): void {
+  mkdirSync(proposalsDir, { recursive: true });
+  writeFileSync(join(proposalsDir, `${p.id}.json`), JSON.stringify(p, null, 2) + "\n");
+}
+
+export function formatProposal(p: Proposal): string {
+  const lines = [
+    `proposal ${p.id} — ${p.profileId} (${p.status})`,
+    `  source ${p.sourceRunId} · ${p.suite} · scaffold ${p.scaffoldVersion} · ${p.live ? "live" : "SYNTHETIC/recorded (apply needs --allow-synthetic)"}`,
+    `  failures ${p.totalFailures}: ${Object.entries(p.failureCounts).map(([k, v]) => `${k}×${v}`).join(", ") || "none"}`,
+  ];
+  if (!p.edits.length) lines.push("  edits: none (no field-level change proposed — see notes)");
+  for (const e of p.edits) lines.push(`  edit ${e.field}: ${JSON.stringify(e.from)} → ${JSON.stringify(e.to)} — ${e.rationale}`);
+  for (const n of p.notes) lines.push(`  note: ${n}`);
+  lines.push(`  validate: ${p.benchCommand}`);
+  lines.push(`  then:     ${p.gateCommand}`);
+  lines.push(`  apply:    ra harness apply-proposal ${p.id}`);
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------- apply / revert
+
+export interface ApplyOptions {
+  matrixPath?: string;
+  changelogPath?: string;
+  proposalsDir?: string;
+  allowSynthetic?: boolean;
+  now?: () => Date;
+  /** Profile source for staleness + smoke substitution (tests inject). */
+  profiles?: HarnessProfile[];
+}
+
+function appendChangelog(path: string, entry: string): void {
+  const header = "## Profile changelog";
+  let text = existsSync(path) ? readFileSync(path, "utf-8") : "";
+  if (!text.includes(header)) {
+    text += `\n${header}\n\nProfile edits landed by \`ra harness apply-proposal\` (P5.2). Each entry\nnames the proposal, the source bench summary, and the field changes;\nreverts restore the prior profile call byte-identical.\n`;
+  }
+  writeFileSync(path, text.replace(/\n*$/, "\n") + entry + "\n");
+}
+
+/**
+ * Apply a proposal: smoke-gate the candidate inside the full matrix,
+ * rewrite its profile() call, record provenance. Refuses stale,
+ * synthetic (without --allow-synthetic), already-applied, and
+ * smoke-failing proposals. evalStatus and the eval-status store are
+ * never touched — only live bench tunes.
+ */
+export function applyProposal(id: string, opts: ApplyOptions = {}): Proposal {
+  const proposalsDir = opts.proposalsDir ?? defaultProposalsDir();
+  const proposal = loadProposal(id, proposalsDir);
+  if (proposal.status !== "proposed") {
+    throw new IterateError(`proposal ${id} is ${proposal.status} — only a proposed proposal can apply`, 3);
+  }
+  if (!proposal.live && !opts.allowSynthetic) {
+    throw new IterateError(
+      `proposal ${id} derives from a recorded/synthetic summary (${proposal.sourceRunId}) — refusing to retune a shipped profile on synthetic data; re-run iterate from a live summary, or pass --allow-synthetic against a scratch matrix`,
+      3,
+    );
+  }
+  const profiles = opts.profiles ?? listHarnessProfiles();
+  const base = profiles.find((p) => p.id === proposal.profileId);
+  if (!base) throw new IterateError(`profile '${proposal.profileId}' not in the matrix`, 3);
+  if (profileHash(base) !== proposal.baseProfileHash) {
+    throw new IterateError(
+      `proposal ${id} is stale: profile ${proposal.profileId} changed since the proposal was built (hash ${proposal.baseProfileHash} ≠ ${profileHash(base)}) — re-run \`ra harness iterate ${proposal.profileId}\``,
+      3,
+    );
+  }
+  if (proposal.candidate.evalStatus !== base.evalStatus) {
+    throw new IterateError(`proposal ${id} would change evalStatus (${base.evalStatus} → ${proposal.candidate.evalStatus}) — proposals never tune`, 3);
+  }
+  const substituted = profiles.map((p) => (p.id === proposal.profileId ? proposal.candidate : p));
+  const smoke = runHarnessSmoke(substituted);
+  if (!smoke.ok) {
+    const failed = smoke.profiles.filter((p) => p.failed > 0).map((p) => `${p.id}: ${p.failures.join("; ")}`).join(" | ");
+    throw new IterateError(`candidate fails the matrix smoke gate (${smoke.totals.passed}/${smoke.totals.checks}): ${failed}`, 1);
+  }
+
+  const matrixPath = opts.matrixPath ?? defaultMatrixPath();
+  const source = readFileSync(matrixPath, "utf-8");
+  const span = locateProfileCall(source, proposal.profileId);
+  if (!span) throw new IterateError(`profile call for '${proposal.profileId}' not found in ${matrixPath}`, 3);
+  const newCallText = renderProfileCall(proposal.candidate);
+  const next = source.slice(0, span.start) + newCallText + source.slice(span.end);
+  writeFileSync(matrixPath, next);
+
+  const now = (opts.now ?? (() => new Date()))();
+  proposal.status = "applied";
+  proposal.appliedAt = now.toISOString();
+  proposal.priorCallText = span.text;
+  proposal.newCallText = newCallText;
+  saveProposal(proposal, proposalsDir);
+
+  const changelogPath = opts.changelogPath ?? join(RA_ROOT, "docs", "HARNESS_MATRIX.md");
+  appendChangelog(
+    changelogPath,
+    `- ${now.toISOString().slice(0, 10)} · ${proposal.id} · ${proposal.profileId}: ${proposal.edits.map((e) => `${e.field} ${JSON.stringify(e.from)}→${JSON.stringify(e.to)}`).join(", ") || "no field edits"} (source ${proposal.sourceRunId}, ${proposal.suite}, scaffold ${proposal.scaffoldVersion}; smoke ${smoke.totals.passed}/${smoke.totals.checks})`,
+  );
+  return proposal;
+}
+
+/** Revert an applied proposal: restore the prior profile call byte-identical. */
+export function revertProposal(id: string, opts: ApplyOptions = {}): Proposal {
+  const proposalsDir = opts.proposalsDir ?? defaultProposalsDir();
+  const proposal = loadProposal(id, proposalsDir);
+  if (proposal.status !== "applied" || !proposal.priorCallText || !proposal.newCallText) {
+    throw new IterateError(`proposal ${id} is ${proposal.status} — only an applied proposal can revert`, 3);
+  }
+  const matrixPath = opts.matrixPath ?? defaultMatrixPath();
+  const source = readFileSync(matrixPath, "utf-8");
+  const span = locateProfileCall(source, proposal.profileId);
+  if (!span) throw new IterateError(`profile call for '${proposal.profileId}' not found in ${matrixPath}`, 3);
+  if (span.text !== proposal.newCallText) {
+    throw new IterateError(
+      `proposal ${id} cannot revert: the ${proposal.profileId} call in ${matrixPath} no longer matches the applied text (edited since apply) — revert by hand or re-propose`,
+      3,
+    );
+  }
+  writeFileSync(matrixPath, source.slice(0, span.start) + proposal.priorCallText + source.slice(span.end));
+  const now = (opts.now ?? (() => new Date()))();
+  proposal.status = "reverted";
+  proposal.revertedAt = now.toISOString();
+  saveProposal(proposal, proposalsDir);
+  const changelogPath = opts.changelogPath ?? join(RA_ROOT, "docs", "HARNESS_MATRIX.md");
+  appendChangelog(changelogPath, `- ${now.toISOString().slice(0, 10)} · ${proposal.id} · ${proposal.profileId}: REVERTED (prior profile restored byte-identical)`);
+  return proposal;
+}

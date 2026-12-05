@@ -1,0 +1,362 @@
+// Compaction survival contract (P6.4 video lessons).
+//
+// What the harness throws away decides what the model can still do.
+// Claude Code's compaction drops conversation-only rules (the pnpm
+// example); pi keeps the newest messages verbatim. RA's contract:
+//
+// 1. Structured summary — six named sections, never a freeform blob:
+//    intent, decisions, files touched, errors+fixes, pending, and a
+//    verbatim rules block. Deterministic parts (files, errors,
+//    rules) are computed from the span, not paraphrased by a model.
+// 2. Verbatim rules block — rule-shaped lines from user messages in
+//    the folded span are carried byte-for-byte, so a rule stated
+//    once in conversation survives the fold.
+// 3. Re-injection set — after folding, project instructions
+//    (AGENTS.md/RA.md chain + rules), the active plan (TODO list /
+//    .ra/plan.md), and up to N most-recently edited files are
+//    re-read from disk and re-injected, Claude Code style.
+// 4. Keep-newest-verbatim — the newest messages are never
+//    paraphrased (pi); the fold only touches the middle.
+// 5. Threshold per profile (harness/wiring.ts
+//    compactionThresholdTokens) — a cost/quality tradeoff, not a
+//    constant; mega-windows compact at ≤40% (NoLiMa context rot).
+//
+// Every compaction leaves a CompactionEvent (run record + Board
+// tree node + PreCompact hook payload carries the re-injection
+// set), so a fold is never silent.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { loadMemoryChain, loadRules } from "./rules.ts";
+
+export interface CompactionMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface CompactionPlanV2 {
+  /** System message + first user message (the task anchor). Never folded. */
+  head: CompactionMessage[];
+  /** Middle span folded into the structured summary. */
+  summarize: CompactionMessage[];
+  /** Newest messages, kept byte-for-byte (pi). */
+  verbatimTail: CompactionMessage[];
+}
+
+/**
+ * Pure: plan a contract compaction. Returns null when the prompt is
+ * under threshold or there is no middle span worth folding (head +
+ * verbatim tail already cover everything).
+ */
+export function planCompactionV2(
+  messages: CompactionMessage[],
+  opts: { thresholdChars: number; verbatimTail: number },
+): CompactionPlanV2 | null {
+  const total = messages.reduce((n, m) => n + m.content.length, 0);
+  if (total <= opts.thresholdChars) return null;
+  const head: CompactionMessage[] = [];
+  let idx = 0;
+  if (messages[0]?.role === "system") {
+    head.push(messages[0]);
+    idx = 1;
+  }
+  // Task anchor: the first user message states the objective; it is
+  // never paraphrased either.
+  const firstUser = messages.findIndex((m, i) => i >= idx && m.role === "user");
+  if (firstUser >= 0) {
+    head.push(messages[firstUser]!);
+    idx = firstUser + 1;
+  }
+  const tailCount = Math.max(2, opts.verbatimTail);
+  const tailStart = Math.max(idx, messages.length - tailCount);
+  const verbatimTail = messages.slice(tailStart);
+  const summarize = messages.slice(idx, tailStart);
+  if (summarize.length < 2) return null;
+  return { head, summarize, verbatimTail };
+}
+
+// ------------------------------------------------------------ extraction
+
+const RULE_VERB_RE = /\b(use|run|install|write|edit|commit|push|call|name|keep|avoid|prefer|never|always|must|do not|don't|only|required|forbidden|instead)\b/i;
+const RULE_MARK_RE = /\b(never|always|must|must not|do not|don't|only|instead|required|forbidden|avoid|prefer|not)\b/i;
+
+/**
+ * Verbatim rules block: rule-shaped lines from user messages in the
+ * folded span, byte-for-byte. Heuristic by design (imperative verb +
+ * rule marker); the strong path for file-based rules is the
+ * re-injection set below. A line like "Use pnpm, never npm" matches;
+ * "the test is not passing" does not (no imperative verb).
+ */
+export function extractVerbatimRules(messages: CompactionMessage[], cap = 20): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of messages) {
+    if (m.role !== "user") continue;
+    if (m.content.startsWith("Tool result:")) continue; // tool output is not instruction
+    for (const rawLine of m.content.split("\n")) {
+      const line = rawLine.trim().replace(/^[-*]\s+/, "");
+      if (line.length < 8 || line.length > 240) continue;
+      if (!RULE_VERB_RE.test(line) || !RULE_MARK_RE.test(line)) continue;
+      if (seen.has(line)) continue;
+      seen.add(line);
+      out.push(line);
+      if (out.length >= cap) return out;
+    }
+  }
+  return out;
+}
+
+const EDIT_VERB_RE = /^(WRITE|EDIT|MULTIEDIT)\s+(\S+)/gm;
+
+/** Files touched in the span: run-record writes ∪ edit verbs in assistant turns. */
+export function extractFilesTouched(messages: CompactionMessage[], filesWritten: string[] = []): string[] {
+  const order: string[] = [];
+  const touch = (p: string) => {
+    const clean = p.replace(/^["'`]|["'`]$/g, "");
+    const i = order.indexOf(clean);
+    if (i >= 0) order.splice(i, 1);
+    order.push(clean);
+  };
+  for (const m of messages) {
+    if (m.role !== "assistant") continue;
+    for (const match of m.content.matchAll(EDIT_VERB_RE)) touch(match[2]!);
+  }
+  for (const f of filesWritten) touch(f);
+  return order;
+}
+
+export interface ErrorFix {
+  error: string;
+  fixed: boolean;
+}
+
+/** Tool errors in the span, and whether a later tool result succeeded. */
+export function extractErrorsAndFixes(messages: CompactionMessage[], cap = 10): ErrorFix[] {
+  const out: ErrorFix[] = [];
+  let lastErrorIdx = -1;
+  messages.forEach((m, i) => {
+    if (m.role !== "user" || !m.content.startsWith("Tool result:")) return;
+    const errLine = m.content.split("\n").find((l) => l.startsWith("Error:"));
+    if (errLine) {
+      out.push({ error: errLine.slice(0, 200), fixed: false });
+      lastErrorIdx = i;
+    } else if (lastErrorIdx >= 0 && out.length) {
+      out[out.length - 1]!.fixed = true;
+      lastErrorIdx = -1;
+    }
+  });
+  return out.slice(-cap);
+}
+
+// ------------------------------------------------------------ summary schema
+
+export const COMPACTION_SECTIONS = ["Intent", "Decisions", "Files touched", "Errors and fixes", "Pending", "Verbatim rules"] as const;
+
+export interface StructuredSummary {
+  intent: string;
+  decisions: string[];
+  filesTouched: string[];
+  errorsAndFixes: string[];
+  pending: string[];
+  verbatimRules: string[];
+}
+
+/** Schema prompt for the compaction model: narrative sections only. */
+export const COMPACTION_NARRATIVE_PROMPT = [
+  "Summarize the agent conversation span below so work can continue with full fidelity.",
+  "Output EXACTLY these three sections, in this order, nothing else:",
+  "## Intent",
+  "One short paragraph: the task goal and its acceptance conditions.",
+  "## Decisions",
+  "Bullet lines: decisions made and their reasons. One per line, starting with '- '.",
+  "## Pending",
+  "Bullet lines: open items, blockers, and the exact next step. One per line, starting with '- '.",
+  "Drop pleasantries and redundant tool output. Keep one line on why each abandoned approach was abandoned.",
+].join("\n");
+
+function sectionBody(text: string, name: string): string | null {
+  const re = new RegExp(`^##\\s+${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m");
+  const m = re.exec(text);
+  if (!m) return null;
+  const rest = text.slice(m.index + m[0].length);
+  const next = rest.search(/^##\s+/m);
+  return (next >= 0 ? rest.slice(0, next) : rest).trim();
+}
+
+function bulletLines(body: string): string[] {
+  return body.split("\n").map((l) => l.trim().replace(/^[-*]\s+/, "")).filter(Boolean);
+}
+
+/** Parse the model's three narrative sections. Null when any is missing. */
+export function parseNarrativeSections(text: string): { intent: string; decisions: string[]; pending: string[] } | null {
+  const intent = sectionBody(text, "Intent");
+  const decisions = sectionBody(text, "Decisions");
+  const pending = sectionBody(text, "Pending");
+  if (intent == null || decisions == null || pending == null) return null;
+  return { intent, decisions: bulletLines(decisions), pending: bulletLines(pending) };
+}
+
+/** Render the full six-section structured summary. */
+export function renderStructuredSummary(s: StructuredSummary): string {
+  const bullets = (xs: string[], empty: string) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : `- ${empty}`);
+  return [
+    "## Intent",
+    s.intent || "(not recorded)",
+    "## Decisions",
+    bullets(s.decisions, "(none recorded)"),
+    "## Files touched",
+    bullets(s.filesTouched, "(none)"),
+    "## Errors and fixes",
+    bullets(s.errorsAndFixes, "(none)"),
+    "## Pending",
+    bullets(s.pending, "(none recorded)"),
+    "## Verbatim rules",
+    bullets(s.verbatimRules, "(none stated)"),
+  ].join("\n");
+}
+
+/** Validate a rendered summary carries all six schema sections. */
+export function parseStructuredSummary(text: string): StructuredSummary | null {
+  const intent = sectionBody(text, "Intent");
+  const decisions = sectionBody(text, "Decisions");
+  const files = sectionBody(text, "Files touched");
+  const errors = sectionBody(text, "Errors and fixes");
+  const pending = sectionBody(text, "Pending");
+  const rules = sectionBody(text, "Verbatim rules");
+  if ([intent, decisions, files, errors, pending, rules].some((x) => x == null)) return null;
+  return {
+    intent: intent!,
+    decisions: bulletLines(decisions!),
+    filesTouched: bulletLines(files!),
+    errorsAndFixes: bulletLines(errors!),
+    pending: bulletLines(pending!),
+    verbatimRules: bulletLines(rules!),
+  };
+}
+
+/**
+ * Assemble the structured summary for a plan: deterministic sections
+ * computed from the span, narrative sections from the model text.
+ * A schema-missing model reply degrades honestly: the raw text lands
+ * under Intent and `schemaOk` is false on the event.
+ */
+export function assembleStructuredSummary(
+  plan: CompactionPlanV2,
+  narrativeText: string,
+  filesWritten: string[] = [],
+): { summary: StructuredSummary; text: string; schemaOk: boolean } {
+  const narrative = parseNarrativeSections(narrativeText);
+  const errors = extractErrorsAndFixes(plan.summarize);
+  const summary: StructuredSummary = {
+    intent: narrative?.intent ?? narrativeText.trim().slice(0, 2000),
+    decisions: narrative?.decisions ?? [],
+    filesTouched: extractFilesTouched(plan.summarize, filesWritten),
+    errorsAndFixes: errors.map((e) => `${e.error}${e.fixed ? " — fixed (later tool result succeeded)" : " — unresolved at fold time"}`),
+    pending: narrative?.pending ?? [],
+    verbatimRules: extractVerbatimRules(plan.summarize),
+  };
+  return { summary, text: renderStructuredSummary(summary), schemaOk: narrative != null };
+}
+
+// ------------------------------------------------------------ re-injection
+
+export interface ReinjectionItem {
+  kind: "instructions" | "plan" | "file";
+  name: string;
+  body: string;
+}
+
+export interface ReinjectionOptions {
+  cwd: string;
+  /** Files edited this run (oldest → newest); the newest maxFiles re-inject. */
+  editedFiles: string[];
+  maxFiles: number;
+  charCapPerFile?: number;
+  /** Total instruction cap (memory chain + rules). */
+  instructionCap?: number;
+}
+
+/**
+ * The post-compaction re-injection set, re-read from disk NOW (not
+ * from the folded conversation): project instructions (AGENTS.md /
+ * RA.md chain + rules), the active plan (open TODOs + .ra/plan.md),
+ * and up to maxFiles most-recently edited files. Missing/deleted
+ * files are named, never silently dropped.
+ */
+export function buildReinjectionSet(opts: ReinjectionOptions): ReinjectionItem[] {
+  const items: ReinjectionItem[] = [];
+  const perFile = opts.charCapPerFile ?? 4_000;
+  let instructionBudget = opts.instructionCap ?? 16_000;
+  const take = (body: string) => {
+    const slice = body.slice(0, Math.max(0, instructionBudget));
+    instructionBudget -= slice.length;
+    return slice;
+  };
+  for (const m of loadMemoryChain(opts.cwd)) {
+    if (instructionBudget <= 0) break;
+    items.push({ kind: "instructions", name: m.name, body: take(m.body) });
+  }
+  for (const r of loadRules(opts.cwd, opts.editedFiles)) {
+    if (instructionBudget <= 0) break;
+    items.push({ kind: "instructions", name: `Rule ${r.name}`, body: take(r.body) });
+  }
+  // Active plan: open TODOs, then a plan file when the project keeps one.
+  try {
+    const todoPath = join(opts.cwd, ".ra", "todos.json");
+    if (existsSync(todoPath)) {
+      const todos = JSON.parse(readFileSync(todoPath, "utf-8")) as Array<{ id: number; text: string; done: boolean }>;
+      const open = todos.filter((t) => !t.done);
+      if (open.length) {
+        items.push({ kind: "plan", name: ".ra/todos.json (open)", body: open.map((t) => `- [ ] ${t.id}. ${t.text}`).join("\n") });
+      }
+    }
+  } catch { /* a corrupt todo file must not break compaction */ }
+  try {
+    const planPath = join(opts.cwd, ".ra", "plan.md");
+    if (existsSync(planPath)) {
+      items.push({ kind: "plan", name: ".ra/plan.md", body: readFileSync(planPath, "utf-8").slice(0, perFile) });
+    }
+  } catch { /* unreadable plan: skip */ }
+  const recent = [...new Set(opts.editedFiles)].slice(-Math.max(0, opts.maxFiles));
+  for (const rel of recent) {
+    const abs = join(opts.cwd, rel);
+    if (!existsSync(abs)) {
+      items.push({ kind: "file", name: rel, body: "(deleted since edit — re-read found nothing)" });
+      continue;
+    }
+    try {
+      const body = readFileSync(abs, "utf-8");
+      items.push({ kind: "file", name: rel, body: body.length > perFile ? `${body.slice(0, perFile)}\n… (truncated at ${perFile} chars; READ for the rest)` : body });
+    } catch {
+      items.push({ kind: "file", name: rel, body: "(unreadable at re-injection time)" });
+    }
+  }
+  return items;
+}
+
+/** Render the re-injection set as the post-compaction user message. */
+export function renderReinjection(items: ReinjectionItem[]): string {
+  const parts = items.map((i) => `### ${i.kind}: ${i.name}\n${i.body}`);
+  return [
+    "[RA compaction re-injection — project instructions, active plan, and recently edited files, re-read from disk after compaction. These override anything the summary paraphrased.]",
+    ...parts,
+  ].join("\n\n");
+}
+
+// ------------------------------------------------------------ event record
+
+export interface CompactionEvent {
+  at: string;
+  step: number;
+  /** Messages folded into the summary. */
+  summarized: number;
+  /** Newest messages kept verbatim. */
+  keptVerbatim: number;
+  /** Re-injection set names (instructions/plan/files), in order. */
+  reinjected: string[];
+  thresholdTokens: number;
+  /** False when the compaction model missed the narrative schema. */
+  schemaOk: boolean;
+  /** Verbatim rules carried through the fold. */
+  verbatimRules: number;
+}

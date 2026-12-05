@@ -1,0 +1,585 @@
+// `ra config` inspect commands (P4.5 config UX): show the resolved
+// config with per-key provenance, list the search order, and validate
+// with named errors (file + key + expected shape). Secrets are masked
+// by key-name pattern — literal values never print; {env:VAR}
+// templates print as-is because they are references, not secrets.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeJsonAtomic } from "../../anubis/src/cost.ts";
+import {
+  configCandidates,
+  loadRaConfig,
+  ConfigError,
+  type ConfigCandidate,
+  type RaConfig,
+} from "../../anubis/src/config.ts";
+import { contextPolicy } from "../../anubis/src/context-limits.ts";
+import { EXIT } from "./exit-codes.ts";
+import { validateHooksConfig } from "./hooks/config.ts";
+
+export interface ConfigIssue {
+  file: string;
+  key: string;
+  expected: string;
+  message: string;
+  severity: "error" | "warning";
+}
+
+export interface ConfigInspection {
+  searched: ConfigCandidate[];
+  /** Project override file (cwd/.ra/project.json), when present. */
+  projectOverride: { path: string; exists: boolean };
+  configPath: string | null;
+  /** Parsed file content before merges (null when missing/invalid). */
+  raw: Record<string, unknown> | null;
+  /** Fully resolved config (profile + project + env + flag merges). */
+  resolved: Record<string, unknown> | null;
+  /** Dotted key → provenance: default | file:<path> | profile:<name> | project:<path> | env:<VAR> | flag:<--flag>. */
+  sources: Record<string, string>;
+  issues: ConfigIssue[];
+}
+
+const SECRET_KEY = /(api[-_]?key|token|secret|password|passwd|credential|authorization|auth)/i;
+const ENV_TEMPLATE = /^\{env:[A-Z0-9_]+\}$/;
+
+/** Mask literal secret values by key name; {env:VAR} templates stay visible. */
+export function maskSecrets(value: unknown, key = ""): unknown {
+  if (typeof value === "string") {
+    if (SECRET_KEY.test(key) && !ENV_TEMPLATE.test(value)) return "***";
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((v) => maskSecrets(v, key));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, maskSecrets(v, k)]),
+    );
+  }
+  return value;
+}
+
+/** Flatten nested objects to dotted keys (arrays stay whole). */
+export function flattenKeys(value: Record<string, unknown>, prefix = ""): Array<[string, unknown]> {
+  const out: Array<[string, unknown]> = [];
+  for (const [k, v] of Object.entries(value)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) out.push(...flattenKeys(v as Record<string, unknown>, key));
+    else out.push([key, v]);
+  }
+  return out;
+}
+
+const KNOWN_KEYS = new Set([
+  "$schema", "model", "small_model", "agent", "profile", "profiles", "tier_models",
+  "provider", "plugin", "moa", "teams", "routing", "capability_router", "budget",
+  "agent_limits", "sandbox", "pipeline", "permission", "mcp", "airgap", "fallbacks",
+  "theme", "keybinds", "context", "legion", "hooks",
+]);
+
+function typeName(v: unknown): string {
+  if (v === null) return "null";
+  if (Array.isArray(v)) return "array";
+  return typeof v;
+}
+
+/**
+ * Schema validation for a parsed ra.json. Errors name file + key +
+ * expected shape; unknown top-level keys are warnings (forward-compat:
+ * a newer RA may know keys this build does not).
+ */
+export function validateConfigData(data: unknown, file: string): ConfigIssue[] {
+  const issues: ConfigIssue[] = [];
+  const err = (key: string, expected: string, got: unknown) =>
+    issues.push({ file, key, expected, severity: "error", message: `${key}: expected ${expected}, got ${typeName(got)}${typeof got === "string" ? ` ("${got.slice(0, 40)}")` : ""}` });
+  const warn = (key: string, message: string) =>
+    issues.push({ file, key, expected: "a known ra.json key", severity: "warning", message });
+
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    issues.push({ file, key: "(root)", expected: "a JSON object", severity: "error", message: `(root): expected a JSON object, got ${typeName(data)}` });
+    return issues;
+  }
+  const cfg = data as Record<string, unknown>;
+
+  for (const key of Object.keys(cfg)) {
+    if (!KNOWN_KEYS.has(key)) warn(key, `${key}: unknown top-level key (ignored by this build; check for a typo)`);
+  }
+
+  const str = (key: string) => { if (cfg[key] !== undefined && typeof cfg[key] !== "string") err(key, "a string", cfg[key]); };
+  const num = (key: string, min?: number) => {
+    const v = cfg[key];
+    if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || (min !== undefined && v < min))) err(key, `a number${min !== undefined ? ` >= ${min}` : ""}`, v);
+  };
+  const obj = (key: string) => { if (cfg[key] !== undefined && (typeof cfg[key] !== "object" || cfg[key] === null || Array.isArray(cfg[key]))) err(key, "an object", cfg[key]); };
+  const strArr = (key: string, v: unknown) => {
+    if (v !== undefined && (!Array.isArray(v) || v.some((x) => typeof x !== "string"))) err(key, "an array of strings", v);
+  };
+
+  str("model"); str("small_model"); str("profile"); str("theme"); str("$schema");
+  if (cfg.airgap !== undefined && typeof cfg.airgap !== "boolean") err("airgap", "a boolean", cfg.airgap);
+  obj("agent"); obj("profiles"); obj("provider"); obj("moa"); obj("teams"); obj("routing");
+  obj("capability_router"); obj("budget"); obj("agent_limits"); obj("sandbox"); obj("pipeline");
+  obj("permission"); obj("mcp"); obj("fallbacks"); obj("keybinds"); obj("context"); obj("tier_models"); obj("legion");
+  strArr("plugin", cfg.plugin);
+
+  // agent.<role>.model / temperature
+  if (cfg.agent && typeof cfg.agent === "object") {
+    for (const [role, a] of Object.entries(cfg.agent as Record<string, unknown>)) {
+      if (!a || typeof a !== "object" || Array.isArray(a)) { err(`agent.${role}`, "an object { model?, temperature? }", a); continue; }
+      const rec = a as Record<string, unknown>;
+      if (rec.model !== undefined && typeof rec.model !== "string") err(`agent.${role}.model`, "a string", rec.model);
+      if (rec.temperature !== undefined && (typeof rec.temperature !== "number" || rec.temperature < 0 || rec.temperature > 2)) {
+        err(`agent.${role}.temperature`, "a number between 0 and 2", rec.temperature);
+      }
+    }
+  }
+
+  // provider.<name>.options.apiKey must be an {env:VAR} template
+  if (cfg.provider && typeof cfg.provider === "object") {
+    for (const [name, def] of Object.entries(cfg.provider as Record<string, unknown>)) {
+      if (!def || typeof def !== "object" || Array.isArray(def)) { err(`provider.${name}`, "an object { options?: { baseURL?, apiKey? } }", def); continue; }
+      const opts = (def as Record<string, unknown>).options as Record<string, unknown> | undefined;
+      if (opts !== undefined && (typeof opts !== "object" || opts === null || Array.isArray(opts))) { err(`provider.${name}.options`, "an object", opts); continue; }
+      if (opts?.apiKey !== undefined && (typeof opts.apiKey !== "string" || !ENV_TEMPLATE.test(opts.apiKey))) {
+        err(`provider.${name}.options.apiKey`, "an {env:VAR} template (plaintext keys are refused)", "***");
+      }
+      if (opts?.baseURL !== undefined && typeof opts.baseURL !== "string") err(`provider.${name}.options.baseURL`, "a string URL", opts.baseURL);
+    }
+  }
+
+  const moa = cfg.moa as Record<string, unknown> | undefined;
+  if (moa) {
+    strArr("moa.roles", moa.roles); strArr("moa.models", moa.models);
+    if (moa.layers !== undefined && (!Number.isInteger(moa.layers) || (moa.layers as number) < 1)) err("moa.layers", "a positive integer", moa.layers);
+    if (moa.budget_usd !== undefined && (typeof moa.budget_usd !== "number" || moa.budget_usd < 0)) err("moa.budget_usd", "a number >= 0", moa.budget_usd);
+    if (moa.concurrency !== undefined && (!Number.isInteger(moa.concurrency) || (moa.concurrency as number) < 1)) err("moa.concurrency", "a positive integer", moa.concurrency);
+  }
+
+  const budget = cfg.budget as Record<string, unknown> | undefined;
+  if (budget?.session_usd !== undefined && (typeof budget.session_usd !== "number" || budget.session_usd < 0)) err("budget.session_usd", "a number >= 0", budget.session_usd);
+
+  const limits = cfg.agent_limits as Record<string, unknown> | undefined;
+  if (limits) for (const k of ["max_calls", "max_agents", "max_depth", "timeout_ms"]) {
+    if (limits[k] !== undefined && (typeof limits[k] !== "number" || (limits[k] as number) <= 0)) err(`agent_limits.${k}`, "a positive number", limits[k]);
+  }
+
+  const sandbox = cfg.sandbox as Record<string, unknown> | undefined;
+  if (sandbox?.mode !== undefined && !["workspace-write", "read-only", "off"].includes(String(sandbox.mode))) err("sandbox.mode", '"workspace-write" | "read-only" | "off"', sandbox.mode);
+  if (sandbox?.network !== undefined && !["deny", "allow"].includes(String(sandbox.network))) err("sandbox.network", '"deny" | "allow"', sandbox.network);
+
+  const routing = cfg.routing as Record<string, unknown> | undefined;
+  if (routing?.mode !== undefined && !["local-first", "quality-first", "balanced", "economy"].includes(String(routing.mode))) {
+    err("routing.mode", '"local-first" | "quality-first" | "balanced" | "economy"', routing.mode);
+  }
+
+  const cap = cfg.capability_router as Record<string, unknown> | undefined;
+  if (cap) {
+    if (cap.local_bonus !== undefined && typeof cap.local_bonus !== "number") err("capability_router.local_bonus", "a number", cap.local_bonus);
+    if (cap.max_candidates !== undefined && (!Number.isInteger(cap.max_candidates) || (cap.max_candidates as number) < 1)) err("capability_router.max_candidates", "a positive integer", cap.max_candidates);
+    strArr("capability_router.models", cap.models);
+  }
+
+  const perm = cfg.permission as Record<string, unknown> | undefined;
+  if (perm) for (const scope of ["tool", "skill"]) {
+    const rules = perm[scope] as Record<string, unknown> | undefined;
+    if (rules && typeof rules === "object") {
+      for (const [name, v] of Object.entries(rules)) {
+        if (!["allow", "ask", "deny"].includes(String(v))) err(`permission.${scope}.${name}`, '"allow" | "ask" | "deny"', v);
+      }
+    }
+  }
+
+  const ctx = cfg.context as Record<string, unknown> | undefined;
+  if (ctx) {
+    for (const k of ["low_watermark", "critical_watermark"]) {
+      if (ctx[k] !== undefined && (typeof ctx[k] !== "number" || (ctx[k] as number) <= 0 || (ctx[k] as number) > 1)) err(`context.${k}`, "a fraction between 0 and 1", ctx[k]);
+    }
+    if (typeof ctx.low_watermark === "number" && typeof ctx.critical_watermark === "number" && ctx.low_watermark >= ctx.critical_watermark) {
+      err("context.low_watermark", "a fraction below context.critical_watermark", ctx.low_watermark);
+    }
+    for (const k of ["resume_limit", "min_context_tokens"]) {
+      if (ctx[k] !== undefined && (typeof ctx[k] !== "number" || (ctx[k] as number) <= 0)) err(`context.${k}`, "a positive number", ctx[k]);
+    }
+  }
+
+  const fb = cfg.fallbacks as Record<string, unknown> | undefined;
+  if (fb) {
+    strArr("fallbacks.default", fb.default);
+    if (fb.models && typeof fb.models === "object") {
+      for (const [m, chain] of Object.entries(fb.models as Record<string, unknown>)) strArr(`fallbacks.models.${m}`, chain);
+    }
+  }
+
+  if (cfg.mcp && typeof cfg.mcp === "object") {
+    for (const [name, def] of Object.entries(cfg.mcp as Record<string, unknown>)) {
+      const rec = def as Record<string, unknown> | null;
+      if (!rec || typeof rec !== "object" || (typeof rec.command !== "string" && typeof rec.url !== "string")) {
+        err(`mcp.${name}`, "an object with a string `command` or `url`", def);
+      }
+    }
+  }
+
+  if (cfg.profile !== undefined && cfg.profiles && typeof cfg.profiles === "object") {
+    if (!(String(cfg.profile) in (cfg.profiles as Record<string, unknown>))) {
+      err("profile", `a key of profiles (${Object.keys(cfg.profiles as object).join(", ") || "none defined"})`, cfg.profile);
+    }
+  }
+
+  // hooks (P4.8): delegated to the hooks validator so `ra config
+  // validate`, `ra hooks validate`, and the runtime can never disagree.
+  if (cfg.hooks !== undefined) {
+    const { errors } = validateHooksConfig(cfg.hooks);
+    for (const message of errors) {
+      const key = message.split(":")[0] ?? "hooks";
+      issues.push({ file, key, expected: "a valid hook definition (docs/HOOKS.md)", severity: "error", message });
+    }
+  }
+
+  void num;
+  return issues;
+}
+
+/** Defaults RA supplies when a key is absent (source: default). */
+function configDefaults(): Record<string, unknown> {
+  const ctx = contextPolicy({});
+  return {
+    "routing.mode": "local-first",
+    "capability_router.local_bonus": 2,
+    "capability_router.max_candidates": 3,
+    "context.adaptive": ctx.adaptive,
+    "context.low_watermark": ctx.lowWatermark,
+    "context.critical_watermark": ctx.criticalWatermark,
+    "context.resume_limit": ctx.resumeLimit,
+    "context.min_context_tokens": ctx.minContextTokens,
+  };
+}
+
+export interface InspectOptions {
+  root: string;
+  cwd: string;
+  env?: Record<string, string | undefined>;
+  flagModel?: string;
+  flagSmallModel?: string;
+}
+
+/**
+ * Resolve the effective config exactly like the runtime does
+ * (loadRaConfig + project override), tracking where each key came
+ * from. Never throws on a missing/invalid file — that becomes issues.
+ */
+export function inspectConfig(opts: InspectOptions): ConfigInspection {
+  const env = opts.env ?? (process.env as Record<string, string | undefined>);
+  const searched = configCandidates(opts.root, env);
+  const selected = searched.find((c) => c.selected)!;
+  const projectPath = join(opts.cwd, ".ra", "project.json");
+  const projectOverride = { path: projectPath, exists: existsSync(projectPath) };
+  const issues: ConfigIssue[] = [];
+  const sources: Record<string, string> = {};
+
+  let raw: Record<string, unknown> | null = null;
+  if (!selected.exists) {
+    issues.push({
+      file: selected.path, key: "(file)", expected: "an existing JSON config file", severity: "error",
+      message: `config file not found (searched: ${searched.map((c) => c.path).join(", ")}); run \`ra setup\` or create ra.json`,
+    });
+  } else {
+    try {
+      const parsed = JSON.parse(readFileSync(selected.path, "utf-8")) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        issues.push({ file: selected.path, key: "(root)", expected: "a JSON object", severity: "error", message: `(root): expected a JSON object, got ${typeName(parsed)}` });
+      } else {
+        raw = parsed as Record<string, unknown>;
+        issues.push(...validateConfigData(raw, selected.path));
+      }
+    } catch (e) {
+      issues.push({
+        file: selected.path, key: "(file)", expected: "valid JSON", severity: "error",
+        message: `invalid JSON: ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+  }
+
+  let resolved: Record<string, unknown> | null = null;
+  if (raw) {
+    for (const [k] of flattenKeys(raw)) sources[k] = `file:${selected.path}`;
+    // Runtime resolution (profile merge + env overrides) via the loader.
+    try {
+      const loaded = loadRaConfig(opts.root) as unknown as Record<string, unknown>;
+      resolved = { ...loaded };
+      const profileName = typeof raw.profile === "string" ? raw.profile : undefined;
+      if (profileName && raw.profiles && typeof raw.profiles === "object") {
+        const prof = (raw.profiles as Record<string, unknown>)[profileName] as Record<string, unknown> | undefined;
+        if (prof?.agent && typeof prof.agent === "object") {
+          for (const [k] of flattenKeys(prof.agent as Record<string, unknown>, "agent")) sources[k] = `profile:${profileName}`;
+        }
+        if (prof?.tier_models) sources["tier_models"] = `profile:${profileName}`;
+      }
+    } catch (e) {
+      if (!(e instanceof ConfigError)) throw e;
+      resolved = { ...raw };
+    }
+    // Project override (cwd/.ra/project.json): model/small_model only.
+    if (projectOverride.exists) {
+      try {
+        const j = JSON.parse(readFileSync(projectPath, "utf-8")) as Record<string, unknown>;
+        if (typeof j.big === "string") { resolved.model = j.big; sources["model"] = `project:${projectPath}`; }
+        if (typeof j.small === "string") { resolved.small_model = j.small; sources["small_model"] = `project:${projectPath}`; }
+      } catch (e) {
+        issues.push({ file: projectPath, key: "(file)", expected: "valid JSON", severity: "error", message: `invalid JSON: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    }
+    // Env overrides (loadRaConfig already applied them; name the vars).
+    const bigVar = env.RA_MODEL !== undefined ? "RA_MODEL" : env.ANUBIS_MODEL !== undefined ? "ANUBIS_MODEL" : undefined;
+    const smallVar = env.RA_SMALL_MODEL !== undefined ? "RA_SMALL_MODEL" : env.ANUBIS_SMALL_MODEL !== undefined ? "ANUBIS_SMALL_MODEL" : undefined;
+    if (bigVar) sources["model"] = `env:${bigVar}`;
+    if (smallVar) sources["small_model"] = `env:${smallVar}`;
+    if (env.RA_FALLBACK !== undefined || env.ANUBIS_FALLBACK !== undefined) sources["fallbacks"] = `env:${env.RA_FALLBACK !== undefined ? "RA_FALLBACK" : "ANUBIS_FALLBACK"}`;
+    if (env.RA_SMALL_FALLBACK !== undefined || env.ANUBIS_SMALL_FALLBACK !== undefined) sources["fallbacks"] = `env:${env.RA_SMALL_FALLBACK !== undefined ? "RA_SMALL_FALLBACK" : "ANUBIS_SMALL_FALLBACK"}`;
+    // Flag preview overrides (ra config show --model/--small-model).
+    if (opts.flagModel) { resolved.model = opts.flagModel; sources["model"] = "flag:--model"; }
+    if (opts.flagSmallModel) { resolved.small_model = opts.flagSmallModel; sources["small_model"] = "flag:--small-model"; }
+    // Defaults for absent keys.
+    for (const [k, v] of Object.entries(configDefaults())) {
+      if (!(k in sources)) {
+        const [head, ...rest] = k.split(".");
+        const headVal = resolved[head!] as Record<string, unknown> | undefined;
+        const present = rest.length === 0 ? resolved[head!] !== undefined : headVal?.[rest.join(".")] !== undefined;
+        if (!present) {
+          sources[k] = "default";
+          if (rest.length === 0) resolved[head!] = v;
+          else {
+            if (!headVal || typeof headVal !== "object") resolved[head!] = {};
+            (resolved[head!] as Record<string, unknown>)[rest.join(".")] = v;
+          }
+        }
+      }
+    }
+  }
+
+  return { searched, projectOverride, configPath: selected.exists ? selected.path : null, raw, resolved, sources, issues };
+}
+
+function formatValue(v: unknown): string {
+  if (typeof v === "string") return v;
+  return JSON.stringify(v);
+}
+
+export function formatConfigShow(insp: ConfigInspection): string {
+  const lines: string[] = [];
+  lines.push(`RA config — ${insp.configPath ?? "(no config file found)"}`);
+  lines.push(`searched: ${insp.searched.map((c) => `${c.path}${c.selected ? " [selected]" : ""}${c.exists ? "" : " (missing)"}`).join(" · ")}`);
+  if (insp.projectOverride.exists) lines.push(`project override: ${insp.projectOverride.path}`);
+  const errors = insp.issues.filter((i) => i.severity === "error");
+  const warnings = insp.issues.filter((i) => i.severity === "warning");
+  if (errors.length) {
+    lines.push("", "Errors:");
+    for (const i of errors) lines.push(`  ${i.file} ${i.message} (expected: ${i.expected})`);
+  }
+  if (warnings.length) {
+    lines.push("", "Warnings:");
+    for (const i of warnings) lines.push(`  ${i.file} ${i.message}`);
+  }
+  if (insp.resolved) {
+    lines.push("", "Resolved config (secrets masked; source per key):");
+    const masked = maskSecrets(insp.resolved) as Record<string, unknown>;
+    for (const [k, v] of flattenKeys(masked)) {
+      lines.push(`  ${k} = ${formatValue(v)}  [${insp.sources[k] ?? insp.sources[k.split(".")[0]!] ?? "file"}]`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export function formatConfigPath(insp: ConfigInspection): string {
+  const lines = ["RA config search order:"];
+  insp.searched.forEach((c, i) => {
+    lines.push(`  ${i + 1}. ${c.path} (${c.kind})${c.exists ? "" : " — missing"}${c.selected ? " ← selected" : ""}`);
+  });
+  lines.push(`  project override: ${insp.projectOverride.path}${insp.projectOverride.exists ? " (present; model/small_model only)" : " (absent)"}`);
+  lines.push("  env overrides: RA_MODEL/ANUBIS_MODEL → model · RA_SMALL_MODEL/ANUBIS_SMALL_MODEL → small_model · RA_FALLBACK/RA_SMALL_FALLBACK → fallbacks");
+  return lines.join("\n");
+}
+
+export function formatConfigValidate(insp: ConfigInspection): string {
+  const errors = insp.issues.filter((i) => i.severity === "error");
+  const warnings = insp.issues.filter((i) => i.severity === "warning");
+  if (!errors.length && !warnings.length) return `ra config validate: ${insp.configPath} valid (no errors, no warnings)`;
+  const lines: string[] = [];
+  for (const i of errors) lines.push(`error: ${i.file} ${i.message} (expected: ${i.expected})`);
+  for (const i of warnings) lines.push(`warning: ${i.file} ${i.message}`);
+  lines.push(errors.length ? `ra config validate: FAILED (${errors.length} error(s), ${warnings.length} warning(s))` : `ra config validate: valid with ${warnings.length} warning(s)`);
+  return lines.join("\n");
+}
+
+export interface ConfigEditResult {
+  code: number;
+  file: string | null;
+  key: string;
+  /** Masked value written (secrets never echo); undefined on unset/refusal. */
+  value?: unknown;
+  unset?: boolean;
+  warnings: ConfigIssue[];
+  error?: string;
+}
+
+const KEY_SEGMENT = /^[A-Za-z0-9_-]+$/;
+
+/** Parse a CLI scalar: JSON when it parses to a scalar, else the raw string. */
+function parseScalar(raw: string): { ok: true; value: string | number | boolean | null } | { ok: false } {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || ["string", "number", "boolean"].includes(typeof parsed)) {
+      return { ok: true, value: parsed as string | number | boolean | null };
+    }
+    return { ok: false }; // object/array — config edit sets scalars only
+  } catch {
+    return { ok: true, value: raw };
+  }
+}
+
+/**
+ * `ra config edit <key> <value>` / `--unset` (P5.4): set one scalar key
+ * in the resolved config file. The candidate document is schema-validated
+ * BEFORE anything is written — a validation error exits 3 with the file
+ * byte-identical. Writes are atomic (tmp + rename). Secret-pattern keys
+ * refuse literal values: they must use an {env:VAR} template, and the
+ * error names that rule. Exit codes: 2 usage (bad key syntax, non-scalar
+ * value, unset of an absent key) · 3 config (missing/invalid file,
+ * schema refusal, secret refusal).
+ */
+export function editConfigValue(opts: { root: string; cwd: string; key: string; value?: string; unset?: boolean; env?: Record<string, string | undefined> }): ConfigEditResult {
+  const env = opts.env ?? (process.env as Record<string, string | undefined>);
+  const selected = configCandidates(opts.root, env).find((c) => c.selected)!;
+  const fail = (code: number, error: string): ConfigEditResult => ({ code, file: selected.exists ? selected.path : null, key: opts.key, warnings: [], error });
+
+  const segments = opts.key.split(".");
+  if (!segments.length || segments.some((s) => !KEY_SEGMENT.test(s))) {
+    return fail(EXIT.USAGE, `ra config edit: invalid key '${opts.key}' (dotted segments of letters/digits/_/-)`);
+  }
+  if (!selected.exists) {
+    return fail(EXIT.CONFIG, `ra config edit: no config file at ${selected.path} — run \`ra setup\` or create ra.json first`);
+  }
+  let raw: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(readFileSync(selected.path, "utf-8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return fail(EXIT.CONFIG, `ra config edit: ${selected.path} is not a JSON object — fix it before editing`);
+    }
+    raw = parsed as Record<string, unknown>;
+  } catch (e) {
+    return fail(EXIT.CONFIG, `ra config edit: ${selected.path} is invalid JSON (${e instanceof Error ? e.message : String(e)}) — fix it before editing`);
+  }
+
+  const candidate = JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
+  let value: string | number | boolean | null | undefined;
+  if (opts.unset) {
+    let node: Record<string, unknown> = candidate;
+    for (const seg of segments.slice(0, -1)) {
+      const next = node[seg];
+      if (!next || typeof next !== "object" || Array.isArray(next)) return fail(EXIT.USAGE, `ra config edit: key '${opts.key}' is not present in ${selected.path}`);
+      node = next as Record<string, unknown>;
+    }
+    const last = segments.at(-1)!;
+    if (!(last in node)) return fail(EXIT.USAGE, `ra config edit: key '${opts.key}' is not present in ${selected.path}`);
+    delete node[last];
+  } else {
+    if (opts.value === undefined) return fail(EXIT.USAGE, `ra config edit: missing value. Usage: ra config edit <key> <value> | ra config edit <key> --unset`);
+    const parsed = parseScalar(opts.value);
+    if (!parsed.ok) return fail(EXIT.USAGE, `ra config edit: value for '${opts.key}' must be a scalar (string/number/boolean/null) — objects and arrays are edited in the file directly`);
+    value = parsed.value;
+    const last = segments.at(-1)!;
+    if (SECRET_KEY.test(last) && !(typeof value === "string" && ENV_TEMPLATE.test(value))) {
+      return fail(EXIT.CONFIG, `ra config edit: refusing to write a literal secret to '${opts.key}' — secret keys must use an {env:VAR} template (e.g. {env:MY_API_KEY}); the literal value was not written`);
+    }
+    let node: Record<string, unknown> = candidate;
+    for (const seg of segments.slice(0, -1)) {
+      const next = node[seg];
+      if (!next || typeof next !== "object" || Array.isArray(next)) node[seg] = {};
+      node = node[seg] as Record<string, unknown>;
+    }
+    node[last] = value;
+  }
+
+  const issues = validateConfigData(candidate, selected.path);
+  const errors = issues.filter((i) => i.severity === "error");
+  if (errors.length) {
+    return { code: EXIT.CONFIG, file: selected.path, key: opts.key, warnings: [], error: `ra config edit: ${errors[0]!.message} (expected: ${errors[0]!.expected}) — file untouched` };
+  }
+  writeJsonAtomic(selected.path, candidate);
+  return {
+    code: EXIT.OK,
+    file: selected.path,
+    key: opts.key,
+    ...(opts.unset ? { unset: true } : { value: maskSecrets(value, segments.at(-1)!) }),
+    warnings: issues.filter((i) => i.severity === "warning"),
+  };
+}
+
+export interface ConfigCommandResult {
+  code: number;
+  text: string;
+  data: unknown;
+}
+
+/** `ra config show|path|validate|edit [--json] [--cwd DIR] [--model ID] [--small-model ID]` */
+export function runConfigCommand(argv: string[], opts: { root: string; cwd: string }): ConfigCommandResult {
+  const asJson = argv.includes("--json");
+  const sub = argv.find((a) => !a.startsWith("--")) ?? "show";
+  const flag = (name: string) => {
+    const i = argv.indexOf(name);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
+  const cwd = flag("--cwd") ?? opts.cwd;
+
+  if (sub === "edit") {
+    // Positional args after "edit", skipping flags and their values.
+    const positional: string[] = [];
+    for (let i = argv.indexOf("edit") + 1; i < argv.length; i++) {
+      const a = argv[i]!;
+      if (a === "--cwd" || a === "--model" || a === "--small-model") { i++; continue; }
+      if (a.startsWith("--")) continue;
+      positional.push(a);
+    }
+    const [key, value] = positional;
+    if (!key) {
+      return { code: EXIT.USAGE, text: "ra config edit: missing key. Usage: ra config edit <key> <value> | ra config edit <key> --unset", data: { ok: false, error: "missing key" } };
+    }
+    const unset = argv.includes("--unset");
+    if (!unset && value === undefined) {
+      return { code: EXIT.USAGE, text: "ra config edit: missing value. Usage: ra config edit <key> <value> | ra config edit <key> --unset", data: { ok: false, error: "missing value" } };
+    }
+    const result = editConfigValue({ root: opts.root, cwd, key, value, unset });
+    const data = { ok: result.code === EXIT.OK, file: result.file, key: result.key, ...(result.unset ? { unset: true } : { value: result.value }), warnings: result.warnings, ...(result.error ? { error: result.error } : {}) };
+    const text = result.error
+      ? result.error
+      : `ra config edit: ${result.key} ${result.unset ? "unset" : `= ${formatValue(result.value)}`} (${result.file})${result.warnings.length ? `\nwarnings: ${result.warnings.map((w) => w.message).join("; ")}` : ""}`;
+    return { code: result.code, text, data };
+  }
+  const insp = inspectConfig({ root: opts.root, cwd, flagModel: flag("--model"), flagSmallModel: flag("--small-model") });
+  const errors = insp.issues.filter((i) => i.severity === "error");
+  const warnings = insp.issues.filter((i) => i.severity === "warning");
+
+  if (sub === "path") {
+    const data = { searched: insp.searched, projectOverride: insp.projectOverride, configPath: insp.configPath };
+    return { code: EXIT.OK, text: formatConfigPath(insp), data };
+  }
+  if (sub === "validate") {
+    const data = { ok: errors.length === 0, configPath: insp.configPath, errors, warnings };
+    return { code: errors.length ? EXIT.CONFIG : EXIT.OK, text: formatConfigValidate(insp), data };
+  }
+  if (sub === "show") {
+    const data = {
+      configPath: insp.configPath,
+      searched: insp.searched,
+      projectOverride: insp.projectOverride,
+      resolved: insp.resolved ? maskSecrets(insp.resolved) : null,
+      sources: insp.sources,
+      errors,
+      warnings,
+    };
+    return { code: errors.length ? EXIT.CONFIG : EXIT.OK, text: formatConfigShow(insp), data };
+  }
+  return {
+    code: EXIT.USAGE,
+    text: `ra config: unknown subcommand '${sub}'. Usage: ra config show|path|validate|edit [--json] [--cwd DIR]`,
+    data: { ok: false, error: `unknown subcommand '${sub}'` },
+  };
+}

@@ -1,0 +1,284 @@
+{
+  "claims": {
+    "recordDir": "~/workspace/goals/ra-relic-agent-evolution-programme/hidden_files/claims",
+    "scopeRule": "Claim the tree before editing; disjoint scopes parallel, overlapping serialise; verify no other crew's run landed under you before committing; push per verified batch."
+  },
+  "conventions": {
+    "fullBatteryBeforeClose": true,
+    "notes": [
+      "Batteries need a quiet-box window: check for other crews' Godot/test runs first; failures from an overlapped run are unproven until a settled-tree run confirms.",
+      "Server binary lives at ~/workspace/builds/mmorpg/mmorpg-server \u2014 never /tmp (512 MB tmpfs).",
+      "Online two-player tests are skipped by director order; single-player local server + one client, headless, scoped."
+    ],
+    "scopedWhileIterating": true
+  },
+  "description": "Low-poly mystical-fantasy + steampunk MMORPG: Go server (server/) + Godot 4.7.2 client (godot/). Python integration suites in server/test_*.py drive a freshly built server binary; Go unit tests in server/*_test.go.",
+  "inventory": {
+    "items": [
+      {
+        "countLabel": "suites",
+        "group": "python",
+        "id": "py-suites",
+        "kind": "glob",
+        "label": "Python suites",
+        "pattern": "server/test_*.py"
+      },
+      {
+        "countLabel": "check() call sites",
+        "group": "python",
+        "id": "py-checks",
+        "kind": "tool",
+        "label": "Python check() sites",
+        "tool": "count-py-tests"
+      },
+      {
+        "countLabel": "test files",
+        "group": "go",
+        "id": "go-files",
+        "kind": "glob",
+        "label": "Go test files",
+        "pattern": "server/*_test.go"
+      },
+      {
+        "countLabel": "func Test",
+        "group": "go",
+        "id": "go-tests",
+        "kind": "tool",
+        "label": "Go test functions",
+        "tool": "count-go-tests"
+      },
+      {
+        "countLabel": "gdscript files",
+        "group": "client",
+        "id": "gd-scripts",
+        "kind": "tool",
+        "label": "GDScript files",
+        "tool": "count-gd-scripts"
+      },
+      {
+        "file": "server/run_battery.py",
+        "group": "battery",
+        "id": "battery-read",
+        "kind": "read",
+        "label": "Battery runner",
+        "maxLines": 80
+      },
+      {
+        "group": "tree",
+        "id": "git-head",
+        "kind": "tool",
+        "label": "Tree HEAD",
+        "tool": "git-head"
+      },
+      {
+        "args": {
+          "count": "5"
+        },
+        "group": "tree",
+        "id": "git-log",
+        "kind": "tool",
+        "label": "Recent commits",
+        "tool": "git-log"
+      }
+    ]
+  },
+  "languages": [
+    "go",
+    "gdscript",
+    "python"
+  ],
+  "lead": {
+    "llmConcurrency": 3,
+    "maxSubagents": 64,
+    "projectBudgetTokens": 2000000,
+    "roleTiers": {
+      "builder": [
+        "code-specialized",
+        "mid-cloud"
+      ],
+      "critic": [
+        "mid-cloud",
+        "frontier-cloud"
+      ],
+      "docs": [
+        "local-large",
+        "mid-cloud"
+      ],
+      "planner": [
+        "mid-cloud",
+        "frontier-cloud"
+      ],
+      "scout": [
+        "local-large",
+        "mid-cloud"
+      ],
+      "verify": [
+        "mid-cloud"
+      ]
+    },
+    "toolConcurrency": 8
+  },
+  "name": "mmorpg",
+  "root": "~/workspace/projects/mmorpg",
+  "suites": {
+    "battery": {
+      "class": "write",
+      "command": [
+        "python3",
+        "server/run_battery.py",
+        "--skip-soak"
+      ],
+      "description": "Full battery: Godot import + go build/test + every Python suite (--skip-soak; drop the flag for the soak-inclusive run). Needs a quiet box \u2014 isolated ports do not isolate CPUs on this VM.",
+      "name": "battery",
+      "outputCapLines": 60,
+      "timeoutMs": 3600000
+    },
+    "scoped": [
+      {
+        "args": {
+          "suite": {
+            "description": "Suite file under server/",
+            "pattern": "test_[a-z0-9_]+\\.py"
+          }
+        },
+        "class": "write",
+        "command": [
+          "python3",
+          "server/{suite}"
+        ],
+        "description": "One Python integration suite against a freshly built server",
+        "name": "py-suite",
+        "pattern": "server/test_*.py",
+        "timeoutMs": 900000
+      },
+      {
+        "class": "write",
+        "command": [
+          "go",
+          "test",
+          "./..."
+        ],
+        "cwd": "server",
+        "description": "Go unit tests for the server module",
+        "name": "go-test",
+        "pattern": "server/*_test.go",
+        "timeoutMs": 600000
+      }
+    ]
+  },
+  "tools": [
+    {
+      "class": "read",
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "description": "Current HEAD sha (read-only; no index refresh)",
+      "name": "git-head"
+    },
+    {
+      "args": {
+        "count": {
+          "description": "How many commits",
+          "pattern": "[0-9]{1,3}"
+        }
+      },
+      "class": "read",
+      "command": [
+        "git",
+        "log",
+        "--oneline",
+        "-{count}"
+      ],
+      "description": "Recent commit subjects",
+      "name": "git-log"
+    },
+    {
+      "class": "read",
+      "command": [
+        "find",
+        "server",
+        "-maxdepth",
+        "1",
+        "-name",
+        "test_*.py"
+      ],
+      "description": "Python integration suite files",
+      "name": "suite-list-py",
+      "outputCapLines": 120
+    },
+    {
+      "class": "read",
+      "command": [
+        "find",
+        "server",
+        "-maxdepth",
+        "1",
+        "-name",
+        "*_test.go"
+      ],
+      "description": "Go unit test files",
+      "name": "suite-list-go"
+    },
+    {
+      "class": "write",
+      "command": [
+        "go",
+        "vet",
+        "./..."
+      ],
+      "cwd": "server",
+      "description": "Go vet over the server module (build cache writes make it write-class)",
+      "name": "go-vet",
+      "timeoutMs": 300000
+    },
+    {
+      "class": "write",
+      "command": [
+        "go",
+        "build",
+        "-o",
+        "~/workspace/builds/mmorpg/mmorpg-server",
+        "./server"
+      ],
+      "description": "Build the server binary outside the tree (fleet convention: /tmp is a small tmpfs)",
+      "name": "go-build",
+      "timeoutMs": 300000
+    },
+    {
+      "class": "read",
+      "command": [
+        "bash",
+        "-lc",
+        "grep -r 'check(' server --include='test_*.py' | grep -v 'def check(' | wc -l"
+      ],
+      "description": "Total check() assertion call sites across server/test_*.py (script-style suites: check(name, ok) per step, no def test_ functions)",
+      "name": "count-py-tests",
+      "outputCapLines": 5
+    },
+    {
+      "class": "read",
+      "command": [
+        "bash",
+        "-lc",
+        "grep -r '^func Test' server --include='*_test.go' | wc -l"
+      ],
+      "description": "Total Go test functions across server/*_test.go",
+      "name": "count-go-tests",
+      "outputCapLines": 5
+    },
+    {
+      "class": "read",
+      "command": [
+        "bash",
+        "-lc",
+        "find godot -name '*.gd' | wc -l"
+      ],
+      "description": "GDScript files in the Godot client",
+      "name": "count-gd-scripts",
+      "outputCapLines": 5
+    }
+  ],
+  "version": 1
+}

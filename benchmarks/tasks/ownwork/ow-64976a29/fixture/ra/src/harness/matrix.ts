@@ -1,0 +1,1078 @@
+// Harness matrix — RA's per-model harness registry (P4.2).
+//
+// Frontier models have converged on raw coding ability; the harness around a
+// model is what moves benchmark scores (Terminal-Bench scores harness+model
+// pairs). This registry is RA's answer: for every top model, a tuned profile
+// — context budget + pressure thresholds, prompt style, tool-call format +
+// repair strategy, edit format, temperature/reasoning, retry + self-review
+// strictness, role fit, cost/latency tier — resolved automatically per model.
+//
+// Maintainability: tier defaults + family defaults + per-model overrides.
+// A profile counts as "tuned" only with a recorded eval result (P4.3); until
+// then it is labelled provisional. The offline smoke gate (smoke.ts) proves
+// the harness machinery per profile without spending on live model calls.
+
+export type HarnessTier =
+  | "frontier-cloud"
+  | "mid-cloud"
+  | "code-specialized"
+  | "local-large"
+  | "local-small";
+
+export type PromptStyle = "xml-sections" | "markdown" | "compact" | "minimal";
+export type ToolCallFormat = "native" | "xml-invoke" | "json-fence" | "ra-text";
+export type RepairStrategy = "strict" | "lenient" | "aggressive";
+export type EditFormat = "search-replace" | "diff" | "whole-file";
+export type ReasoningLevel = "none" | "low" | "medium" | "high" | "max";
+export type SelfReview = "none" | "on-failure" | "always";
+export type CostTier = "free-local" | "low" | "mid" | "high" | "frontier";
+export type LatencyTier = "fast" | "balanced" | "slow";
+export type EvalStatus = "provisional" | "smoke-passed" | "live-eval";
+
+export interface RoleFit {
+  planner: number; // 0..5
+  builder: number;
+  critic: number;
+  scout: number;
+}
+
+export interface HarnessProfile {
+  /** Canonical profile id, e.g. "claude-opus-5.5". */
+  id: string;
+  /** Display name. */
+  model: string;
+  family: string;
+  tier: HarnessTier;
+  /** Substrings matched against the bare model id (longest match wins). */
+  aliases: string[];
+  /** Nominal context window in tokens (marketing number, for reference). */
+  contextWindow: number;
+  /** Tokens RA plans against (usable window after reserves/caps). */
+  contextBudget: number;
+  /** Fractions of contextBudget: wrap-up mode / checkpoint-and-continue. */
+  pressure: { low: number; critical: number };
+  promptStyle: PromptStyle;
+  toolCall: { format: ToolCallFormat; repair: RepairStrategy; maxRepairAttempts: number };
+  editFormat: EditFormat;
+  temperature: number;
+  reasoning: ReasoningLevel;
+  retry: { maxAttempts: number; selfReview: SelfReview };
+  roles: RoleFit;
+  costTier: CostTier;
+  latencyTier: LatencyTier;
+  evalStatus: EvalStatus;
+  notes: string;
+  /**
+   * Compaction survival contract (P6.4 video lessons): when to fold
+   * context and what must survive the fold. `thresholdFrac` is the
+   * fraction of the nominal window at which compaction fires (the
+   * usable budget still caps it) — a per-model cost/quality
+   * tradeoff, not a constant (Claude Code compacts ~400k on 1M
+   * windows; NoLiMa context rot argues for well under the window).
+   * `verbatimTail` newest messages are never paraphrased (pi);
+   * `reinjectFiles` most-recently edited files are re-read from
+   * disk after compaction.
+   */
+  compaction: { thresholdFrac: number; verbatimTail: number; reinjectFiles: number };
+  /**
+   * Tool-output shaping (P6.4 error-visibility fidelity): head+tail
+   * character budget for a tool result before shaping, plus how
+   * many context lines ride along with each preserved error line.
+   * Error lines are always preserved; the full output stays
+   * retrievable session-side (tool-output.ts).
+   */
+  toolOutput: { headTailChars: number; errorContextLines: number };
+}
+
+type ProfilePatch = Partial<Omit<HarnessProfile, "id" | "model" | "family" | "tier" | "aliases">>;
+
+const TIER_DEFAULTS: Record<HarnessTier, ProfilePatch> = {
+  "frontier-cloud": {
+    contextWindow: 1_000_000,
+    contextBudget: 400_000,
+    pressure: { low: 0.75, critical: 0.92 },
+    promptStyle: "xml-sections",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+    editFormat: "search-replace",
+    temperature: 0.2,
+    reasoning: "high",
+    retry: { maxAttempts: 3, selfReview: "on-failure" },
+    roles: { planner: 5, builder: 5, critic: 5, scout: 4 },
+    costTier: "frontier",
+    latencyTier: "balanced",
+    evalStatus: "smoke-passed",
+    notes: "",
+    // 1M-class windows: compact at 40% of window (Claude Code's Dec-1
+    // ~400k/1M point) — context rot (NoLiMa) makes the back half of a
+    // mega-window worth less than the summary that replaces it.
+    compaction: { thresholdFrac: 0.4, verbatimTail: 8, reinjectFiles: 5 },
+    toolOutput: { headTailChars: 12_000, errorContextLines: 2 },
+  },
+  "mid-cloud": {
+    contextWindow: 256_000,
+    contextBudget: 160_000,
+    pressure: { low: 0.72, critical: 0.9 },
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+    editFormat: "search-replace",
+    temperature: 0.2,
+    reasoning: "medium",
+    retry: { maxAttempts: 3, selfReview: "on-failure" },
+    roles: { planner: 4, builder: 4, critic: 3, scout: 4 },
+    costTier: "mid",
+    latencyTier: "fast",
+    evalStatus: "smoke-passed",
+    notes: "",
+    compaction: { thresholdFrac: 0.55, verbatimTail: 6, reinjectFiles: 5 },
+    toolOutput: { headTailChars: 10_000, errorContextLines: 2 },
+  },
+  "code-specialized": {
+    contextWindow: 256_000,
+    contextBudget: 160_000,
+    pressure: { low: 0.7, critical: 0.9 },
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+    editFormat: "diff",
+    temperature: 0.1,
+    reasoning: "medium",
+    retry: { maxAttempts: 3, selfReview: "always" },
+    roles: { planner: 3, builder: 5, critic: 3, scout: 3 },
+    costTier: "low",
+    latencyTier: "fast",
+    evalStatus: "smoke-passed",
+    notes: "",
+    compaction: { thresholdFrac: 0.55, verbatimTail: 6, reinjectFiles: 5 },
+    toolOutput: { headTailChars: 10_000, errorContextLines: 2 },
+  },
+  "local-large": {
+    contextWindow: 256_000,
+    contextBudget: 96_000,
+    pressure: { low: 0.65, critical: 0.88 },
+    promptStyle: "compact",
+    toolCall: { format: "json-fence", repair: "aggressive", maxRepairAttempts: 3 },
+    editFormat: "search-replace",
+    temperature: 0.15,
+    reasoning: "medium",
+    retry: { maxAttempts: 4, selfReview: "always" },
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    costTier: "free-local",
+    latencyTier: "balanced",
+    evalStatus: "smoke-passed",
+    notes: "Budget assumes a 32k–128k num_ctx server cap; usable window is clamped again at runtime by context-limits.",
+    compaction: { thresholdFrac: 0.6, verbatimTail: 6, reinjectFiles: 5 },
+    toolOutput: { headTailChars: 8_000, errorContextLines: 1 },
+  },
+  "local-small": {
+    contextWindow: 128_000,
+    contextBudget: 24_000,
+    pressure: { low: 0.6, critical: 0.85 },
+    promptStyle: "minimal",
+    toolCall: { format: "ra-text", repair: "aggressive", maxRepairAttempts: 3 },
+    editFormat: "whole-file",
+    temperature: 0.1,
+    reasoning: "low",
+    retry: { maxAttempts: 4, selfReview: "always" },
+    roles: { planner: 2, builder: 3, critic: 1, scout: 2 },
+    costTier: "free-local",
+    latencyTier: "fast",
+    evalStatus: "smoke-passed",
+    notes: "Whole-file edits: small models mangle diffs; one file per step, verify after every write.",
+    compaction: { thresholdFrac: 0.6, verbatimTail: 4, reinjectFiles: 3 },
+    toolOutput: { headTailChars: 6_000, errorContextLines: 1 },
+  },
+};
+
+const FAMILY_DEFAULTS: Record<string, ProfilePatch> = {
+  anthropic: {
+    promptStyle: "xml-sections",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  openai: {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "strict", maxRepairAttempts: 2 },
+  },
+  google: {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  deepseek: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  "zhipu-glm": {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  "moonshot-kimi": {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  minimax: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  qwen: {
+    promptStyle: "compact",
+    toolCall: { format: "json-fence", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  meta: {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  mistral: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  xai: {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  nvidia: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  xiaomi: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  tencent: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  baidu: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  cohere: {
+    promptStyle: "markdown",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
+  stepfun: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  ornith: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  poolside: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  generic: {},
+};
+
+function profile(
+  id: string,
+  model: string,
+  family: string,
+  tier: HarnessTier,
+  aliases: string[],
+  patch: ProfilePatch = {},
+): HarnessProfile {
+  const merged: ProfilePatch = {
+    ...TIER_DEFAULTS[tier],
+    ...FAMILY_DEFAULTS[family],
+    ...patch,
+  };
+  // Mega-window rule (P6.4): a ≥1M nominal window compacts at ≤40%
+  // of window unless a patch explicitly says otherwise — the Dec-1
+  // Claude Code point. validateProfile enforces the cap.
+  if ((merged.contextWindow ?? 0) >= 1_000_000 && merged.compaction && !patch.compaction) {
+    merged.compaction = { ...merged.compaction, thresholdFrac: Math.min(merged.compaction.thresholdFrac, 0.4) };
+  }
+  return {
+    id,
+    model,
+    family,
+    tier,
+    aliases,
+    contextWindow: merged.contextWindow!,
+    contextBudget: merged.contextBudget!,
+    pressure: merged.pressure!,
+    promptStyle: merged.promptStyle!,
+    toolCall: merged.toolCall!,
+    editFormat: merged.editFormat!,
+    temperature: merged.temperature!,
+    reasoning: merged.reasoning!,
+    retry: merged.retry!,
+    roles: merged.roles!,
+    costTier: merged.costTier!,
+    latencyTier: merged.latencyTier!,
+    evalStatus: merged.evalStatus!,
+    notes: merged.notes ?? "",
+    compaction: merged.compaction!,
+    toolOutput: merged.toolOutput!,
+  };
+}
+
+/** Top-100 by real usage + benchmark presence (docs/META_LOG.md 2026-12-04;
+ *  profiles 26–50 ranked in docs/HARNESS_MATRIX.md P4.3 slice 1, 51–75
+ *  slice 2, 76–100 slice 3). */
+export const HARNESS_PROFILES: HarnessProfile[] = [
+  profile("claude-opus-5.5", "Claude Opus 5.5", "anthropic", "frontier-cloud", ["claude-opus-5.5", "opus-5.5"], {
+    reasoning: "max",
+    notes: "TB 4.1 #2 (65.8%, Claude Code). Leads Implementation spend on OpenRouter. Default planner/critic.",
+  }),
+  profile("claude-opus-5", "Claude Opus 5", "anthropic", "frontier-cloud", ["claude-opus-5", "opus-5"], {
+    reasoning: "max",
+    notes: "SWE-Bench Pro V2 #1 (99.4% scale score, Claude Code xhigh).",
+  }),
+  profile("claude-opus-4.8", "Claude Opus 4.8", "anthropic", "frontier-cloud", ["claude-opus-4.8", "opus-4.8", "claude-opus-4.7", "opus-4.7", "claude-opus-4.5", "opus-4.5"], {
+    contextWindow: 200_000,
+    contextBudget: 160_000,
+    notes: "Opus 4.5 holds official SWE-bench Verified 79.2%; 4.7 leads Epoch constant-scaffold 83.5%; 4.8 maker-reported 88.6%.",
+  }),
+  profile("claude-fable-5.2", "Claude Fable 5.2", "anthropic", "frontier-cloud", ["claude-fable-5", "fable-5"], {
+    reasoning: "max",
+    costTier: "frontier",
+    notes: "TB 4.1 #3 (65.8%). Premium tier — reserve for critic/synthesis roles.",
+  }),
+  profile("claude-sonnet-5.5", "Claude Sonnet 5.5", "anthropic", "mid-cloud", ["claude-sonnet-5.5", "sonnet-5.5", "claude-sonnet-5", "sonnet-5", "claude-sonnet-4", "sonnet-4"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 5, critic: 4, scout: 4 },
+    notes: "Workhorse builder: near-frontier coding at mid cost. RA's Wave-5 external bench ran Sonnet 5.5 at 20/20 + 9/9.",
+  }),
+  profile("claude-haiku-5.5", "Claude Haiku 5.5", "anthropic", "mid-cloud", ["claude-haiku", "haiku"], {
+    costTier: "low",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 5 },
+    notes: "Scout/summarizer lane: fast, cheap, high-volume reads.",
+  }),
+  profile("gpt-6.2-astra", "GPT-6.2 Astra", "openai", "frontier-cloud", ["gpt-6.2", "gpt-6", "gpt-5.6"], {
+    reasoning: "max",
+    notes: "TB 4.1 #6 (62.1%, Codex). Strong terminal-task builder.",
+  }),
+  profile("gpt-5.5", "GPT-5.5", "openai", "frontier-cloud", ["gpt-5.5", "gpt-5.4"], {
+    reasoning: "high",
+    notes: "Epoch Verified #2 (80.6% xhigh); SWE-Bench Pro #2 (59.1%). Codex TB 2.0 top named CLI agent (82.2%).",
+  }),
+  profile("gpt-5.6-sol", "GPT-5.6 Sol", "openai", "mid-cloud", ["gpt-5.6-sol", "gpt-5"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "Value OpenAI lane; strict tool-call repair (native calls are reliable).",
+  }),
+  profile("gemini-4-carbon", "Gemini 4 Carbon", "google", "frontier-cloud", ["gemini-4-carbon", "gemini-4"], {
+    reasoning: "high",
+    notes: "TB 4.1 #4 (64.5%, Antigravity CLI). 1M-class window: scout over whole repos.",
+  }),
+  profile("gemini-4-neon", "Gemini 4 Neon", "google", "mid-cloud", ["gemini-4-neon", "gemini-3.5", "gemini-3-flash"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
+    notes: "Price weapon ($3/$15 vs Opus 5.5 $4/$20). Gemini 3.5 Flash: Epoch Verified #3 (79.3%).",
+  }),
+  profile("gemini-3-pro", "Gemini 3 Pro", "google", "frontier-cloud", ["gemini-3-pro", "gemini-3.1-pro"], {
+    contextWindow: 1_000_000,
+    contextBudget: 400_000,
+    notes: "Official Verified #2 (77.4%). Long-context planner/scout.",
+  }),
+  profile("muse-spark-1.1", "Muse Spark 1.1", "meta", "frontier-cloud", ["muse-spark"], {
+    reasoning: "high",
+    notes: "SWE-Bench Pro #1 (61.5%, mini-SWE-agent). Multi-file long-horizon strength.",
+  }),
+  profile("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek", "mid-cloud", ["deepseek-v4.1-flash", "deepseek-v4", "deepseek"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "Usage king: 43.0% of OpenRouter tokens (week of 23 Nov 2026). Volume builder; aggressive repair pays off.",
+  }),
+  profile("deepseek-v4-pro", "DeepSeek V4 Pro", "deepseek", "mid-cloud", ["deepseek-v4-pro"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "Vals Verified 96.4% (maker-board). Critic-capable DeepSeek lane.",
+  }),
+  profile("glm-5.3-flash", "GLM 5.3 Flash", "zhipu-glm", "mid-cloud", ["glm-5.3-flash", "glm-5", "glm-4"], {
+    costTier: "low",
+    notes: "GLM 5.2: Epoch Verified 78.7% (max). RA's current cloud BIG default family (glm-5.2 in ra.json).",
+  }),
+  profile("kimi-k3.1-pro", "Kimi K3.1 Pro", "moonshot-kimi", "mid-cloud", ["kimi-k3", "kimi-k2", "kimi"], {
+    contextWindow: 256_000,
+    roles: { planner: 4, builder: 4, critic: 3, scout: 4 },
+    notes: "TB 4.1 #11 (59.7%, Claude Code harness). Kimi K3: Pro V2 97.7%.",
+  }),
+  profile("minimax-m2.5", "MiniMax M2.5 / M3", "minimax", "code-specialized", ["minimax-m3", "minimax-m2", "minimax"], {
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "M2.5 (high): official Verified 75.8% — open-weight leader class. M3.1 Flash: Pro V2 96.6%.",
+  }),
+  profile("qwen3-coder-480b", "Qwen3 Coder 480B (hosted)", "qwen", "code-specialized", ["qwen3-coder-480b", "qwen3-coder:480b"], {
+    contextWindow: 256_000,
+    notes: "SWE-Bench Pro 38.7%. Hosted code specialist; diff edits + always self-review.",
+  }),
+  profile("hy4-flash", "Hy4 flash", "tencent", "mid-cloud", ["hy4-flash"], {
+    costTier: "low",
+    notes: "#2 by OpenRouter token share (6.2%). Thin public benchmark record — profile is conservative until P4.3 evals land.",
+  }),
+  profile("qwen3-coder-30b", "Qwen3 Coder 30B (local)", "qwen", "local-large", ["qwen3-coder:30b", "qwen3-coder-30b", "qwen3-coder"], {
+    editFormat: "search-replace",
+    roles: { planner: 3, builder: 5, critic: 2, scout: 3 },
+    notes: "Best local coder per GB (30B MoE, 3.3B active, 256K nominal). RA LAN small-lane default class.",
+  }),
+  profile("qwen3.8-27b", "Qwen3.8 27B (local)", "qwen", "local-large", ["qwen3.8", "qwen3.6", "qwen3.5"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "24GB-class local pick (262K, vision). RA's configured small model family (qwen3.8:latest).",
+  }),
+  profile("devstral-24b", "Devstral 24B (local)", "mistral", "local-large", ["devstral"], {
+    editFormat: "search-replace",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "Only local coder with a hard agentic number: 46.8% SWE-Bench Verified at 14GB.",
+  }),
+  profile("gpt-oss-20b", "gpt-oss 20B (local)", "openai", "local-large", ["gpt-oss"], {
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+    promptStyle: "compact",
+    notes: "16GB-RAM local lane (MXFP4, 128K). Harmony-format quirks → aggressive repair.",
+  }),
+  profile("qwen2.5-coder-7b", "Qwen2.5 Coder 7B (local small)", "qwen", "local-small", ["qwen2.5-coder:14b", "qwen2.5-coder", "qwen2.5"], {
+    notes: "Most-pulled coding family on Ollama (24.3M). Small-lane representative: whole-file edits, minimal prompts, verify everything.",
+  }),
+  // ---- P4.3 slice 1: profiles 26–50, ranked by real usage (HARNESS_MATRIX.md) ----
+  profile("gpt-6-luna", "GPT-6 Luna", "openai", "mid-cloud", ["gpt-6-luna"], {
+    contextWindow: 1_050_000,
+    contextBudget: 320_000,
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
+    notes: "OpenRouter #6 by tokens (3.21%, 33.4T/30d) at $0.10/$0.50 — volume scout/builder lane. Strict repair (OpenAI native calls).",
+  }),
+  profile("gpt-5.6-luna", "GPT-5.6 Luna", "openai", "mid-cloud", ["gpt-5.6-luna"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 5 },
+    notes: "OpenRouter #8 (1.86%, +1.48pp/7d — fastest riser in the top 10). Cheap high-volume lane.",
+  }),
+  profile("nemotron-3-ultra", "Nemotron 3 Ultra 550B", "nvidia", "mid-cloud", ["nemotron-3-ultra", "nemotron-3", "nemotron"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "OpenRouter #9 (1.78%, 16.3T/30d). NVIDIA open MoE (550B-A55B, LatentMoE+MTP); aggressive repair until live evals say otherwise.",
+  }),
+  profile("minimax-m3.1-flash", "MiniMax M3.1 Flash", "minimax", "code-specialized", ["minimax-m3.1"], {
+    contextWindow: 1_050_000,
+    contextBudget: 320_000,
+    costTier: "low",
+    notes: "OpenRouter #10 (1.75%, 18.5T/30d) at $0.075/$0.30. Pro V2 96.6%. Flash coding lane: diff edits, always self-review.",
+  }),
+  profile("glm-5.3", "GLM 5.3", "zhipu-glm", "mid-cloud", ["glm-5.3"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 4, critic: 4, scout: 3 },
+    notes: "OpenRouter #13 (1.38%). Full GLM 5.3 (1M ctx) — critic-capable sibling of the Flash volume lane.",
+  }),
+  profile("muse-spark-1.3", "Muse Spark 1.3", "meta", "frontier-cloud", ["muse-spark-1.3"], {
+    reasoning: "high",
+    notes: "OpenRouter #15 (1.25%, Contributor listing). Successor lane to Spark 1.1 (Pro #1, 61.5%); long-horizon multi-file work.",
+  }),
+  profile("gpt-6.2-sol", "GPT-6.2 Sol", "openai", "mid-cloud", ["gpt-6.2-sol"], {
+    roles: { planner: 4, builder: 5, critic: 3, scout: 3 },
+    notes: "OpenRouter #21 (1.11%, +0.90pp/30d). Sol value lane under Astra; strict repair.",
+  }),
+  profile("mimo-v2.6-flash", "MiMo-V2.6 Flash", "xiaomi", "mid-cloud", ["mimo-v2.6-flash", "mimo"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "OpenRouter #23 (0.85%). Xiaomi volume lane; also a Nov-2026 Ollama local arrival (mimo-v2.6).",
+  }),
+  profile("gpt-6.1-sol", "GPT-6.1 Sol", "openai", "mid-cloud", ["gpt-6.1-sol"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 5, critic: 3, scout: 3 },
+    notes: "OpenRouter #24 (0.71%). Provider-positioned coding model (~1M ctx); builder lane.",
+  }),
+  profile("gemini-3.8-flash", "Gemini 3.8 Flash", "google", "mid-cloud", ["gemini-3.8-flash", "gemini-3.8", "gemini-3.7-flash"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
+    notes: "OpenRouter #25 (0.70%). Flash scout lane; 1M-class window for whole-repo reads.",
+  }),
+  profile("gpt-6.1-terra", "GPT-6.1 Terra", "openai", "mid-cloud", ["gpt-6.1-terra", "gpt-5.6-terra"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
+    notes: "OpenRouter #27 (0.64%). Terra value lane under Sol; volume edits and scouting.",
+  }),
+  profile("glm-5.4", "GLM 5.4", "zhipu-glm", "mid-cloud", ["glm-5.4"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 4, critic: 4, scout: 3 },
+    notes: "OpenRouter #29 (0.60%, rising). Newest GLM; inherits 5.3 shape until live evals differentiate.",
+  }),
+  profile("qwen3.8-flash", "Qwen3.8 Flash (hosted)", "qwen", "mid-cloud", ["qwen3.8-flash"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "OpenRouter #33 (0.37%). Hosted Flash sibling of the local 27B; fenced-JSON tools, aggressive repair.",
+  }),
+  profile("hy4", "Hy4", "tencent", "mid-cloud", ["hy4"], {
+    contextWindow: 1_050_000,
+    contextBudget: 320_000,
+    costTier: "low",
+    notes: "OpenRouter #35 daily but #5 over 30d (38.9T). Full Hy4 above the Flash lane; thin public benchmark record — conservative profile.",
+  }),
+  profile("mimo-v2.6-pro", "MiMo-V2.6 Pro", "xiaomi", "mid-cloud", ["mimo-v2.6-pro"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "OpenRouter #39 (0.29%). Pro sibling of the Flash volume lane; planner-capable.",
+  }),
+  profile("grok-4.7", "Grok 4.7", "xai", "frontier-cloud", ["grok-4.7", "grok-4", "grok"], {
+    contextWindow: 500_000,
+    contextBudget: 240_000,
+    reasoning: "high",
+    notes: "Benchmark presence: Grok 4 at Aider Polyglot 79.6%, SWE-bench Verified 71.4%. xAI frontier lane (500K ctx).",
+  }),
+  profile("grok-build-0.1", "Grok Build 0.1", "xai", "code-specialized", ["grok-build"], {
+    contextWindow: 256_000,
+    costTier: "low",
+    notes: "xAI dedicated coding model (256K, early access). Diff edits + always self-review until live evals land.",
+  }),
+  profile("codestral-2508", "Codestral 25.08", "mistral", "code-specialized", ["codestral"], {
+    contextWindow: 256_000,
+    notes: "Mistral dedicated code model (256K, fill-in-the-middle; Apache 2.0 since Apr 2026). Completion-shaped: diff edits, aggressive repair.",
+  }),
+  profile("deepseek-v3.2", "DeepSeek V3.2", "deepseek", "code-specialized", ["deepseek-v3.2", "deepseek-v3"], {
+    roles: { planner: 3, builder: 5, critic: 3, scout: 3 },
+    notes: "Top open model on Aider Polyglot (74.2% at $1.30/run); SWE-bench Verified 72.6%. Open-weights builder lane.",
+  }),
+  profile("copilot-fusion", "Copilot Fusion (hosted mix)", "generic", "frontier-cloud", ["copilot-fusion"], {
+    reasoning: "high",
+    notes: "Terminal-Bench 4.1 #1 (71.2%, GitHub Copilot). Hosted multi-model mix — profile is the conservative frontier shape; per-model tuning happens inside the mix, not here.",
+  }),
+  profile("gemini-4-argon", "Gemini 4 Argon", "google", "frontier-cloud", ["gemini-4-argon"], {
+    reasoning: "high",
+    notes: "SWE-Bench Pro V2 99.2% (reference split). Efficient frontier reasoning; coding/agentic positioning.",
+  }),
+  profile("llama3.1-8b", "Llama 3.1 8B (local)", "meta", "local-small", ["llama3.1:8b", "llama3.1"], {
+    contextWindow: 128_000,
+    notes: "Most-pulled model on Ollama (121.4M). General small lane — weaker coder than qwen2.5-coder; scout/summarize first, builder second.",
+  }),
+  profile("deepseek-r1-14b", "DeepSeek-R1 14B (local)", "deepseek", "local-small", ["deepseek-r1:14b", "deepseek-r1:8b", "deepseek-r1:32b", "deepseek-r1"], {
+    contextWindow: 128_000,
+    reasoning: "high",
+    roles: { planner: 3, builder: 3, critic: 3, scout: 2 },
+    notes: "deepseek-r1 family: 95.5M Ollama pulls; R1 0528 Aider Polyglot 71.4%. Reasoning distill — planner/critic shape, whole-file edits, verify everything.",
+  }),
+  profile("gemma4-e4b", "Gemma 4 E4B (local)", "google", "local-small", ["gemma4:e4b", "gemma4:e2b", "gemma4:12b", "gemma4"], {
+    contextWindow: 128_000,
+    roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
+    notes: "gemma4 family: 29.9M Ollama pulls; small-end leader with vision+audio. Scout lane with eyes; whole-file edits.",
+  }),
+  profile("qwen3-8b", "Qwen3 8B (local)", "qwen", "local-small", ["qwen3:8b", "qwen3:4b", "qwen3:14b", "qwen3"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 3, critic: 2, scout: 3 },
+    notes: "qwen3 family: 44.9M Ollama pulls; qwen3:8b is the default free 8GB pick (tools + thinking). RA's qwen3:4b small-lane class lives here.",
+  }),
+profile("ernie-5.5-flash", "ERNIE 5.5 Flash", "baidu", "mid-cloud", ["ernie-5.5-flash", "ernie"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #20, 1.13% (free preview; thin coding record — scout-leaning). Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("nemotron-3.5-super-vl", "Nemotron 3.5 Super VL", "nvidia", "mid-cloud", ["nemotron-3.5-super-vl", "nemotron-3.5"], {
+    roles: { planner: 3, builder: 3, critic: 3, scout: 5 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #18, 1.16%; vision-first lane (screenshot QA scout). Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("muse-ember", "Muse Ember", "meta", "mid-cloud", ["muse-ember"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #28, 0.62%, +0.36pp/30d; small Muse sibling of Spark. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("inkling-2-small", "Inkling 2 Small", "generic", "mid-cloud", ["inkling-2-small", "inkling"], {
+    costTier: "low",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #30, 0.47% (Thinking Machines); thin coding record — provisional. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("glm-4.7-flash", "GLM 4.7 Flash (local)", "zhipu-glm", "local-large", ["glm-4.7-flash", "glm-4.7"], {
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; local GLM lane below the 5.x cloud line. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("gpt-5.4-mini", "GPT-5.4 Mini", "openai", "mid-cloud", ["gpt-5.4-mini"], {
+    costTier: "low",
+    toolCall: { format: "native", repair: "strict", maxRepairAttempts: 1 },
+    roles: { planner: 3, builder: 4, critic: 3, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; OpenAI value lane, native calls reliable. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("kimi-k2.5", "Kimi K2.5", "moonshot-kimi", "mid-cloud", ["kimi-k2.5", "kimi-k2"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; K2 line under the K3.1 Pro flagship. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("llama-3.3-70b", "Llama 3.3 70B (local)", "meta", "local-large", ["llama3.3:70b", "llama-3.3-70b", "llama3.3"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 3, critic: 2, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; 70B local workhorse class. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen3-32b", "Qwen3 32B (local)", "qwen", "local-large", ["qwen3:32b", "qwen3-32b"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; mid-size Qwen local builder. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("phi-4", "Phi-4 (local)", "generic", "local-small", ["phi-4", "phi4"], {
+    contextWindow: 16_000,
+    contextBudget: 12_000,
+    roles: { planner: 2, builder: 3, critic: 1, scout: 2 },
+    notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; small Microsoft lane, reasoning-leaning; 16k window caps the budget. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("ergo-1.0", "Amazon Ergo 1.0", "generic", "mid-cloud", ["ergo-1.0", "amazon-ergo"], {
+    roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #16, 1.25%, new entrant (865B tokens/30d); coding record thin — provisional. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-flash-0731", "DeepSeek V4 Flash 0731", "deepseek", "mid-cloud", ["deepseek-v4-flash-0731", "v4-flash-0731"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #22, 1.00%; dated snapshot lane distinct from V4.1 Flash. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-flash-0423", "DeepSeek V4 Flash 0423", "deepseek", "mid-cloud", ["deepseek-v4-flash-0423", "v4-flash-0423"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #26, 0.66%; earlier snapshot still routed at scale. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("glm-5.2", "GLM 5.2", "zhipu-glm", "mid-cloud", ["glm-5.2"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #32, 0.38%; Epoch Verified 78.7% (max); RA's cloud BIG default family member. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813", "deepseek", "mid-cloud", ["deepseek-v4-pro-0813", "v4-pro-0813"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #36, 0.32%; dated Pro snapshot lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("kimi-k3", "Kimi K3", "moonshot-kimi", "mid-cloud", ["kimi-k3"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #37, 0.30%; K3 base under K3.1 Pro. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("mistral-small-24b", "Mistral Small 24B (local)", "mistral", "local-large", ["mistral-small:24b", "mistral-small-24b", "mistral-small"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 3, critic: 2, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): Ollama local staple (24B class); Qwen3.8-27B already profiled in slice 1, so the refresh takes the next local lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemini-3-flash-preview", "Gemini 3 Flash Preview", "google", "mid-cloud", ["gemini-3-flash-preview"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 5 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #41, 0.27%; preview Flash scout lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("solar-mini-4.5", "Solar Mini 4.5", "generic", "mid-cloud", ["solar-mini-4.5", "solar-mini"], {
+    costTier: "low",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #42, 0.27% (Upstage); thin coding record — provisional. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gpt-6-luna-pro", "GPT-6 Luna Pro", "openai", "mid-cloud", ["gpt-6-luna-pro"], {
+    toolCall: { format: "native", repair: "strict", maxRepairAttempts: 1 },
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #43, 0.27%; Pro tier above the Luna value lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("gemini-4-hydrogen", "Gemini 4 Hydrogen", "google", "mid-cloud", ["gemini-4-hydrogen"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #44, 0.26%; Gemini 4 mid lane between Neon and Carbon. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "google", "mid-cloud", ["gemini-3.1-flash-lite", "gemini-flash-lite"], {
+    costTier: "low",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 5 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #47, 0.25%; cheapest Gemini scout lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemma4-31b", "Gemma 4 31B (local)", "google", "local-large", ["gemma4:31b", "gemma4-31b"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #48, 0.23% hosted; 31B local sibling of the e4b scout. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("minimax-m3", "MiniMax M3", "minimax", "code-specialized", ["minimax-m3"], {
+    roles: { planner: 3, builder: 5, critic: 3, scout: 3 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #49, 0.22%; base M3 under the M3.1 Flash lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("claude-sonnet-5", "Claude Sonnet 5", "anthropic", "mid-cloud", ["claude-sonnet-5"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 5, critic: 4, scout: 4 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #45, 0.26%; prior Sonnet generation still routed at scale. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", "deepseek", "mid-cloud", ["deepseek-v4.1-flash-1017", "v4.1-flash-1017"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: OpenRouter #1, 36.94% daily share (Tidelines 2026-12-03), BenchLeader weekly 43.0%; Oct-17 checkpoint lane distinct from base V4.1 Flash. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-flash", "DeepSeek V4 Flash", "deepseek", "mid-cloud", ["deepseek-v4-flash"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: BenchLeader weekly #19 (0.99%), 30d #16 (1.3%); Aider Polyglot 70.2%; base V4 Flash lane (0731/0423 snapshots profiled in slice 2). Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-v4-flash-0420", "DeepSeek V4 Flash 0420", "deepseek", "mid-cloud", ["deepseek-v4-flash-0420", "v4-flash-0420"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: BenchLeader 30d #20, 0.93% (8.62T tokens); dated snapshot lane still routed at scale. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("step-5", "Step 5", "stepfun", "mid-cloud", ["step-5", "stepfun/step-5"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: StepFun GA 2026-11-30 replacing Preview (Nov OpenRouter #7, 6.27T in week of Nov 9; Preview FrontierCode-AA 25.1%, coding index 53.3). Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gpt-6-astra", "GPT-6 Astra", "openai", "frontier-cloud", ["gpt-6-astra"], {
+    reasoning: "max",
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Terminal-Bench 4.1 (AA) #15, 60.1% at xhigh; base Astra under the profiled 6.2. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("llama3.2-3b", "Llama 3.2 3B (local)", "meta", "local-small", ["llama3.2:3b", "llama3.2-3b", "llama3.2"], {
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #4 by pulls (88.5M, 2026-11-27), tools-capable 3B edge lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen2.5-32b", "Qwen2.5 32B (local)", "qwen", "local-large", ["qwen2.5:32b", "qwen2.5-32b"], {
+    contextWindow: 128_000,
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #5 by pulls (47.3M); general 32B lane above the profiled qwen2.5-coder-7b. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemma3-27b", "Gemma 3 27B (local)", "google", "local-large", ["gemma3:27b", "gemma3-27b"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 2, critic: 2, scout: 5 },
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #7 by pulls (42.2M); Aider Polyglot only 4.9% — usage-driven vision/scout lane, weak coding bench, labelled as such. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("mistral-7b", "Mistral 7B (local)", "mistral", "local-small", ["mistral:7b", "mistral-7b"], {
+    contextWindow: 32_000,
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #9 by pulls (34.3M), tools-capable; 32k window. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen3.5-27b", "Qwen3.5 27B (local)", "qwen", "local-large", ["qwen3.5:27b", "qwen3.5-27b"], {
+    contextWindow: 256_000,
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): pulls tier: Ollama #11 by pulls (27.6M, updated within the month); BenchLM Ollama score 41.3. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("gpt-5", "GPT-5", "openai", "frontier-cloud", ["gpt-5"], {
+    roles: { planner: 5, builder: 5, critic: 4, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot #1, 88.0% (run 2025-08-23, board read 2026-12-04); prior OpenAI flagship still benchmark-defining. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("o3-pro", "o3-pro", "openai", "frontier-cloud", ["o3-pro"], {
+    reasoning: "max",
+    latencyTier: "slow",
+    roles: { planner: 5, builder: 4, critic: 5, scout: 2 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot #3, 84.9%; reasoning-heavy critic/planner lane, slow and expensive per run. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gemini-2.5-pro", "Gemini 2.5 Pro", "google", "frontier-cloud", ["gemini-2.5-pro"], {
+    roles: { planner: 5, builder: 5, critic: 4, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 83.1% (Preview 06-05, thinking); prior Gemini flagship. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("o4-mini", "o4-mini", "openai", "mid-cloud", ["o4-mini"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 72.0%; small reasoning lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("deepseek-r1-671b", "DeepSeek R1 671B (hosted)", "deepseek", "mid-cloud", ["deepseek-r1:671b", "deepseek-r1-671b"], {
+    contextWindow: 160_000,
+    contextBudget: 120_000,
+    reasoning: "high",
+    roles: { planner: 4, builder: 3, critic: 4, scout: 2 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 71.4% full R1; the 14B distill was profiled in slice 1, the full reasoning model was not. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("qwen3-235b-a22b", "Qwen3 235B-A22B (hosted)", "qwen", "mid-cloud", ["qwen3-235b-a22b", "qwen3:235b"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 59.6%; hosted open-weight MoE lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("kimi-k2", "Kimi K2", "moonshot-kimi", "mid-cloud", ["kimi-k2-0711"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 59.1% (K2 0711); K2 base under the profiled K2.5/K3 line. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("gpt-oss-120b", "GPT-OSS 120B (local)", "openai", "local-large", ["gpt-oss:120b", "gpt-oss-120b"], {
+    contextWindow: 128_000,
+    roles: { planner: 3, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: Aider Polyglot 41.8%; 120B open-weight local lane above the profiled 20B. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("ornith-1.5-397b", "Ornith 1.5 397B (hosted)", "ornith", "mid-cloud", ["ornith-1.5:397b", "ornith-1.5-397b"], {
+    contextWindow: 256_000,
+    roles: { planner: 4, builder: 5, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama board #1, score 63.2 (Dec 2026); hosted lane — 242GB local footprint is impractical for most hosts. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen3.8-flash-next", "Qwen3.8 Flash Next (hosted)", "qwen", "mid-cloud", ["qwen3.8-flash-next"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 60.3; 125B-A6B flash lane above the profiled qwen3.8-flash. Smoke-passed only — not tuned until live evals land.",
+  }),
+profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["inkling-2-mini:26b-a5b", "inkling-2-mini"], {
+    contextWindow: 1_000_000,
+    roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 55.4; Thinking Machines 26B-A5B local sibling of the profiled Inkling 2 Small. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen4-35b-a3b", "Qwen4 35B-A3B (local)", "qwen", "local-large", ["qwen4:35b-a3b", "qwen4-35b-a3b"], {
+    contextWindow: 1_000_000,
+    roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 52.3; next-gen Qwen local MoE lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("qwen3.6-27b", "Qwen3.6 27B (local)", "qwen", "local-large", ["qwen3.6:27b", "qwen3.6-27b"], {
+    contextWindow: 256_000,
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 43.2; Qwen 3.6 local lane between the profiled 3.5/3.8 lines. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("laguna-s-2.1", "Laguna S 2.1", "poolside", "code-specialized", ["laguna-s-2.1"], {
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 42.7; Poolside coding-specialist lab lane. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("mistral-medium-3.5", "Mistral Medium 3.5 128B (hosted)", "mistral", "mid-cloud", ["mistral-medium-3.5:128b", "mistral-medium-3.5"], {
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 42.3; Mistral 128B mid lane above the profiled Small 24B. Smoke-passed only — not tuned until live evals land.",
+  }),
+];
+
+/** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */
+export function bareModelId(modelId: string): string {
+  const slash = modelId.lastIndexOf("/");
+  return (slash >= 0 ? modelId.slice(slash + 1) : modelId).toLowerCase();
+}
+
+const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
+  { family: "anthropic", needles: ["claude", "opus", "sonnet", "haiku", "fable"] },
+  { family: "openai", needles: ["gpt", "o3", "o4", "codex"] },
+  { family: "google", needles: ["gemini", "gemma"] },
+  { family: "deepseek", needles: ["deepseek"] },
+  { family: "zhipu-glm", needles: ["glm"] },
+  { family: "moonshot-kimi", needles: ["kimi"] },
+  { family: "minimax", needles: ["minimax"] },
+  { family: "qwen", needles: ["qwen"] },
+  { family: "meta", needles: ["llama", "muse"] },
+  { family: "mistral", needles: ["mistral", "devstral", "codestral"] },
+  { family: "xai", needles: ["grok"] },
+  { family: "nvidia", needles: ["nemotron"] },
+  { family: "xiaomi", needles: ["mimo"] },
+  { family: "tencent", needles: ["hy4", "hunyuan"] },
+  { family: "baidu", needles: ["ernie"] },
+  { family: "cohere", needles: ["command", "north"] },
+];
+
+function inferTier(bare: string): HarnessTier {
+  const local = /ollama|lmstudio|llamacpp|:|gguf|q4|q8/.test(bare) || /\b\d+b\b/.test(bare);
+  if (local) {
+    const size = bare.match(/(\d+(?:\.\d+)?)b\b/);
+    const params = size ? Number(size[1]) : 0;
+    return params > 0 && params <= 14 ? "local-small" : "local-large";
+  }
+  if (/coder|code|devstral|codestral/.test(bare)) return "code-specialized";
+  if (/opus|fable|astra|pro|max|ultra/.test(bare)) return "frontier-cloud";
+  return "mid-cloud";
+}
+
+export type HarnessResolutionSource = "exact" | "alias" | "inferred";
+
+export interface HarnessResolution {
+  profile: HarnessProfile;
+  source: HarnessResolutionSource;
+}
+
+/**
+ * Resolve the harness profile for a model id (provider-prefixed or bare),
+ * reporting how the match was made. Order: exact id → longest alias
+ * substring → family+tier inference (labelled "Inferred", provisional).
+ * The `profiles` parameter exists so wiring tests can pin behaviour against
+ * a small registry (and corrupt one for the negative control).
+ */
+export function resolveHarnessDetailed(
+  modelId: string,
+  profiles: HarnessProfile[] = HARNESS_PROFILES,
+): HarnessResolution {
+  const bare = bareModelId(modelId);
+  const exact = profiles.find((p) => p.id === bare);
+  if (exact) return { profile: exact, source: "exact" };
+
+  let best: HarnessProfile | null = null;
+  let bestLen = 0;
+  for (const p of profiles) {
+    for (const alias of p.aliases) {
+      if (bare.includes(alias) && alias.length > bestLen) {
+        best = p;
+        bestLen = alias.length;
+      }
+    }
+  }
+  if (best) return { profile: best, source: "alias" };
+
+  const family = FAMILY_HINTS.find((f) => f.needles.some((n) => bare.includes(n)))?.family ?? "generic";
+  const tier = inferTier(bare);
+  return {
+    profile: profile(bare || "unknown", modelId, family, tier, [bare], {
+      evalStatus: "provisional",
+      notes: "Inferred profile (family + tier defaults). Add a tuned profile + eval before relying on it.",
+    }),
+    source: "inferred",
+  };
+}
+
+/** Resolve the harness profile for a model id (provider-prefixed or bare). */
+export function resolveHarness(modelId: string): HarnessProfile {
+  return resolveHarnessDetailed(modelId).profile;
+}
+
+/**
+ * The generic baseline profile: untuned mid-cloud tier defaults. This is
+ * the constant-scaffold control in P4.10 bench comparisons — a tuned
+ * profile must beat THIS on the same tasks/scaffold to count as paying.
+ * It is not a registry profile and can never become "tuned".
+ */
+export function genericProfile(): HarnessProfile {
+  return profile("generic", "Generic (mid-cloud defaults)", "generic", "mid-cloud", [], {
+    evalStatus: "provisional",
+    notes: "Constant-scaffold baseline for bench A/B (P4.10). Not a tuned profile.",
+  });
+}
+
+export function listHarnessProfiles(): HarnessProfile[] {
+  return [...HARNESS_PROFILES];
+}
+
+/** Schema/budget sanity. Returns error strings (empty = valid). */
+export function validateProfile(p: HarnessProfile): string[] {
+  const errors: string[] = [];
+  if (!p.id) errors.push("id is empty");
+  if (p.contextBudget <= 0) errors.push("contextBudget must be positive");
+  if (p.contextBudget > p.contextWindow) errors.push("contextBudget exceeds contextWindow");
+  if (!(p.pressure.low > 0 && p.pressure.low < p.pressure.critical && p.pressure.critical <= 1)) {
+    errors.push("pressure must satisfy 0 < low < critical <= 1");
+  }
+  if (p.temperature < 0 || p.temperature > 2) errors.push("temperature out of range 0..2");
+  for (const role of ["planner", "builder", "critic", "scout"] as const) {
+    if (p.roles[role] < 0 || p.roles[role] > 5) errors.push(`roles.${role} out of range 0..5`);
+  }
+  if (p.toolCall.maxRepairAttempts < 0 || p.toolCall.maxRepairAttempts > 5) {
+    errors.push("maxRepairAttempts out of range 0..5");
+  }
+  if (p.retry.maxAttempts < 1) errors.push("retry.maxAttempts must be >= 1");
+  if (!p.compaction || !(p.compaction.thresholdFrac > 0.05 && p.compaction.thresholdFrac <= 1)) {
+    errors.push("compaction.thresholdFrac must be in (0.05, 1]");
+  }
+  if (p.contextWindow >= 1_000_000 && p.compaction && p.compaction.thresholdFrac > 0.45) {
+    errors.push("compaction.thresholdFrac must be <= 0.45 for >=1M windows (mega-window rule)");
+  }
+  if (!p.compaction || p.compaction.verbatimTail < 2 || p.compaction.verbatimTail > 32) {
+    errors.push("compaction.verbatimTail must be in 2..32");
+  }
+  if (!p.compaction || p.compaction.reinjectFiles < 0 || p.compaction.reinjectFiles > 10) {
+    errors.push("compaction.reinjectFiles must be in 0..10");
+  }
+  if (!p.toolOutput || p.toolOutput.headTailChars < 1000 || p.toolOutput.headTailChars > 100_000) {
+    errors.push("toolOutput.headTailChars must be in 1000..100000");
+  }
+  if (!p.toolOutput || p.toolOutput.errorContextLines < 0 || p.toolOutput.errorContextLines > 5) {
+    errors.push("toolOutput.errorContextLines must be in 0..5");
+  }
+  return errors;
+}
+
+export type PressureState = "ok" | "low" | "critical";
+
+/** Context-pressure state for `usedTokens` under this profile's budget. */
+export function pressureState(p: HarnessProfile, usedTokens: number): PressureState {
+  const frac = p.contextBudget > 0 ? usedTokens / p.contextBudget : 1;
+  if (frac >= p.pressure.critical) return "critical";
+  if (frac >= p.pressure.low) return "low";
+  return "ok";
+}
+
+/** Best role for a profile (highest fit; ties → builder > planner > critic > scout). */
+export function bestRole(p: HarnessProfile): keyof RoleFit {
+  const order: Array<keyof RoleFit> = ["builder", "planner", "critic", "scout"];
+  return order.reduce((best, role) => (p.roles[role] > p.roles[best] ? role : best), "builder" as keyof RoleFit);
+}
+
+export function formatProfile(p: HarnessProfile): string {
+  return [
+    `${p.model} (${p.id})`,
+    `  family ${p.family} · tier ${p.tier} · eval ${p.evalStatus}`,
+    `  context window ${p.contextWindow.toLocaleString()} · budget ${p.contextBudget.toLocaleString()} · pressure low ${p.pressure.low} / critical ${p.pressure.critical}`,
+    `  prompt ${p.promptStyle} · tools ${p.toolCall.format} (repair ${p.toolCall.repair} ×${p.toolCall.maxRepairAttempts}) · edits ${p.editFormat}`,
+    `  temperature ${p.temperature} · reasoning ${p.reasoning} · retry ×${p.retry.maxAttempts} · self-review ${p.retry.selfReview}`,
+    `  compaction @${Math.round(p.compaction.thresholdFrac * 100)}% window · verbatim tail ${p.compaction.verbatimTail} · re-inject ≤${p.compaction.reinjectFiles} files · tool output ${p.toolOutput.headTailChars} chars head+tail`,
+    `  roles planner ${p.roles.planner} builder ${p.roles.builder} critic ${p.roles.critic} scout ${p.roles.scout} (best: ${bestRole(p)})`,
+    `  cost ${p.costTier} · latency ${p.latencyTier}`,
+    ...(p.notes ? [`  notes: ${p.notes}`] : []),
+  ].join("\n");
+}
+
+// ------------------------------------------------- iteration-loop support
+//
+// P5.2: applying a profile proposal rewrites one `profile(...)` call
+// in this file. These helpers keep that surgery honest: the patch is
+// recomputed as the diff against merged tier+family defaults (the
+// same merge profile() performs), rendering is deterministic, and
+// the call locator is string-aware (notes contain parentheses).
+
+/** The defaults profile() merges under a patch for (family, tier). */
+export function mergedProfileDefaults(family: string, tier: HarnessTier): ProfilePatch {
+  return { ...TIER_DEFAULTS[tier], ...FAMILY_DEFAULTS[family] };
+}
+
+const PATCH_KEYS = [
+  "contextWindow",
+  "contextBudget",
+  "pressure",
+  "promptStyle",
+  "toolCall",
+  "editFormat",
+  "temperature",
+  "reasoning",
+  "retry",
+  "roles",
+  "costTier",
+  "latencyTier",
+  "evalStatus",
+  "notes",
+  "compaction",
+  "toolOutput",
+] as const;
+
+/** Fields of `p` that differ from its merged defaults — its patch. */
+export function profilePatchDiff(p: HarnessProfile): ProfilePatch {
+  const defaults = mergedProfileDefaults(p.family, p.tier) as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  for (const key of PATCH_KEYS) {
+    const value = (p as unknown as Record<string, unknown>)[key];
+    if (JSON.stringify(value) !== JSON.stringify(defaults[key])) patch[key] = value;
+  }
+  return patch as ProfilePatch;
+}
+
+function renderLiteral(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return `[${value.map(renderLiteral).join(", ")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    return `{ ${entries.map(([k, v]) => `${k}: ${renderLiteral(v)}`).join(", ")} }`;
+  }
+  throw new Error(`renderLiteral: unsupported value ${String(value)}`);
+}
+
+/**
+ * Render one profile as a `profile(...)` call in this file's style.
+ * Deterministic: same profile → same text (apply/revert rely on it
+ * only for the NEW text; revert restores stored original bytes).
+ */
+export function renderProfileCall(p: HarnessProfile): string {
+  const head = `profile(${JSON.stringify(p.id)}, ${JSON.stringify(p.model)}, ${JSON.stringify(p.family)}, ${JSON.stringify(p.tier)}, ${renderLiteral(p.aliases)}`;
+  const patch = profilePatchDiff(p) as Record<string, unknown>;
+  const keys = PATCH_KEYS.filter((k) => k in patch);
+  if (!keys.length) return `${head})`;
+  const lines = keys.map((k) => `    ${k}: ${renderLiteral(patch[k])},`);
+  return `${head}, {\n${lines.join("\n")}\n  })`;
+}
+
+export interface ProfileCallSpan {
+  /** Index of the `profile(` call start. */
+  start: number;
+  /** Index one past the call's closing paren. */
+  end: number;
+  /** The exact call text (no leading indent, no trailing comma). */
+  text: string;
+}
+
+/**
+ * Locate the `profile("<id>", ...)` call in matrix source text.
+ * String-aware balanced-paren scan: parentheses inside string
+ * literals (notes) do not move the depth counter.
+ */
+export function locateProfileCall(source: string, profileId: string): ProfileCallSpan | null {
+  const needle = `profile(${JSON.stringify(profileId)},`;
+  const start = source.indexOf(needle);
+  if (start < 0) return null;
+  let depth = 0;
+  let i = start + "profile".length;
+  for (; i < source.length; i++) {
+    const ch = source[i]!;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i++;
+      for (; i < source.length; i++) {
+        if (source[i] === "\\") i++;
+        else if (source[i] === ch) break;
+      }
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return { start, end: i + 1, text: source.slice(start, i + 1) };
+    }
+  }
+  return null;
+}
+
+export function formatProfileList(profiles: HarnessProfile[]): string {
+  const lines = [`RA harness matrix — ${profiles.length} profiles (P4.3 slices 1–2: top-75; expanding to 100)`];
+  for (const p of profiles) {
+    lines.push(
+      `  ${p.id.padEnd(22)} ${p.tier.padEnd(17)} budget ${String(p.contextBudget).padStart(7)}  edits ${p.editFormat.padEnd(14)} repair ${p.toolCall.repair.padEnd(10)} eval ${p.evalStatus}`,
+    );
+  }
+  return lines.join("\n");
+}

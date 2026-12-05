@@ -1,0 +1,194 @@
+{
+  "claims": {
+    "recordDir": "~/workspace/goals/ra-relic-agent-evolution-programme/hidden_files/claims",
+    "scopeRule": "Claim the tree before editing; disjoint scopes parallel, overlapping serialise; verify no other crew's run landed under you before committing; push per verified batch."
+  },
+  "conventions": {
+    "fullBatteryBeforeClose": true,
+    "notes": [
+      "TEMPLATE pack: bind root to the real SaaS tree, then run `ra pack init <dir>` for a detected pack (package.json scripts/deps decide test/typecheck/lint commands \u2014 never assumed).",
+      "eslint tool is declared but must only be bound when an eslint config exists in the tree; pack init detects it."
+    ],
+    "scopedWhileIterating": true
+  },
+  "description": "TypeScript/SaaS template pack \u2014 bind the root, or scaffold a detected pack with `ra pack init`. Assumes bun; swap the runner if the tree uses npm/pnpm/yarn.",
+  "inventory": {
+    "items": [
+      {
+        "countLabel": "ts files",
+        "group": "code",
+        "id": "ts-files",
+        "kind": "tool",
+        "label": "TypeScript files",
+        "tool": "ts-files"
+      },
+      {
+        "countLabel": "test files",
+        "group": "tests",
+        "id": "test-files",
+        "kind": "glob",
+        "label": "Test files",
+        "pattern": "**/*.test.ts"
+      },
+      {
+        "file": "package.json",
+        "group": "config",
+        "id": "pkg-read",
+        "kind": "read",
+        "label": "package.json",
+        "maxLines": 80
+      },
+      {
+        "group": "tree",
+        "id": "git-head",
+        "kind": "tool",
+        "label": "Tree HEAD",
+        "tool": "git-head"
+      },
+      {
+        "args": {
+          "count": "5"
+        },
+        "group": "tree",
+        "id": "git-log",
+        "kind": "tool",
+        "label": "Recent commits",
+        "tool": "git-log"
+      }
+    ]
+  },
+  "languages": [
+    "typescript"
+  ],
+  "lead": {
+    "llmConcurrency": 3,
+    "maxSubagents": 64,
+    "projectBudgetTokens": 2000000,
+    "roleTiers": {
+      "builder": [
+        "code-specialized",
+        "mid-cloud"
+      ],
+      "critic": [
+        "mid-cloud",
+        "frontier-cloud"
+      ],
+      "docs": [
+        "local-large",
+        "mid-cloud"
+      ],
+      "planner": [
+        "mid-cloud",
+        "frontier-cloud"
+      ],
+      "scout": [
+        "local-large",
+        "mid-cloud"
+      ],
+      "verify": [
+        "mid-cloud"
+      ]
+    },
+    "toolConcurrency": 8
+  },
+  "name": "ts-saas-template",
+  "root": "~/workspace/projects/CHANGE-ME-saas",
+  "suites": {
+    "battery": {
+      "class": "write",
+      "command": [
+        "bash",
+        "-lc",
+        "bunx tsc --noEmit && bun test"
+      ],
+      "description": "Typecheck + full test suite (bind after checking package.json scripts)",
+      "name": "battery",
+      "outputCapLines": 60,
+      "timeoutMs": 1800000
+    },
+    "scoped": [
+      {
+        "args": {
+          "file": {
+            "description": "Test file",
+            "pattern": "[A-Za-z0-9_./-]+\\.test\\.ts"
+          }
+        },
+        "class": "write",
+        "command": [
+          "bun",
+          "test",
+          "{file}"
+        ],
+        "description": "One scoped test file",
+        "name": "ts-test",
+        "pattern": "**/*.test.ts",
+        "timeoutMs": 600000
+      },
+      {
+        "class": "write",
+        "command": [
+          "bunx",
+          "tsc",
+          "--noEmit"
+        ],
+        "description": "Scoped typecheck (tsc --noEmit)",
+        "name": "typecheck",
+        "timeoutMs": 600000
+      }
+    ]
+  },
+  "template": true,
+  "tools": [
+    {
+      "class": "read",
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "description": "Current HEAD sha (read-only; no index refresh)",
+      "name": "git-head"
+    },
+    {
+      "args": {
+        "count": {
+          "description": "How many commits",
+          "pattern": "[0-9]{1,3}"
+        }
+      },
+      "class": "read",
+      "command": [
+        "git",
+        "log",
+        "--oneline",
+        "-{count}"
+      ],
+      "description": "Recent commit subjects",
+      "name": "git-log"
+    },
+    {
+      "class": "read",
+      "command": [
+        "bash",
+        "-lc",
+        "find . -name '*.ts' -not -path './node_modules/*' | wc -l"
+      ],
+      "description": "TypeScript files (node_modules excluded)",
+      "name": "ts-files",
+      "outputCapLines": 5
+    },
+    {
+      "class": "write",
+      "command": [
+        "bunx",
+        "eslint",
+        "."
+      ],
+      "description": "ESLint over the tree \u2014 bind only if an eslint config exists (pack init detects)",
+      "name": "eslint",
+      "timeoutMs": 600000
+    }
+  ],
+  "version": 1
+}

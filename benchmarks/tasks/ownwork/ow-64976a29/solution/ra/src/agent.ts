@@ -1,0 +1,1994 @@
+import { withAgentRun, withAgentScope, currentScope, checkRun, runSignal, reserveCall, scopedRenderer, cancelRuns } from "./execution.ts";
+import { normalizeToolText } from "../../anubis/src/tool-call.ts";
+import { AnthropicClient } from "../../anubis/src/anthropic.ts";
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { AGENTS_DIR, ANUBIS_HOME } from "./paths.ts";
+import { runImportedHooksFor } from "./plugins/hook-shim.ts";
+import { pickOllamaEndpoint, pickModel, pickClientForModel, resolveModelFallbacks, isAuthError, isUserCancel, isContextOverflowError, providerKindOf } from "../../anubis/src/ollama.ts";
+import { recordChatUsage, estimateCost, estimateTokensFromChars } from "../../anubis/src/cost.ts";
+import { recordLaneFromChat, recordLaneHintFromError } from "./usage-lanes.ts";
+import type { AgentRunEvent } from "./run-events.ts";
+import { contextPolicy, modelMaxContext, modelMaxContextLive, usableContext, modelKind, ContextLedger, type ContextInfo, type ContextPressure } from "../../anubis/src/context-limits.ts";
+import { resolveRoleModel } from "../../anubis/src/router.ts";
+import type { RaConfig } from "../../anubis/src/config.ts";
+import type { ToolContext } from "./tools/index.ts";
+import * as tools from "./tools/index.ts";
+import { loadEnv } from "../../anubis/src/env.ts";
+import { classifyTier, tierModel } from "./tier.ts";
+import { canRunTool, resolveCapabilities, assertTool, assertBash } from "./permission.ts";
+import { isAirgapped, localizeModel } from "./airgap.ts";
+import { loadMcpTools, McpClient, McpHttpClient, McpSseClient, isHttpConfig, toolFilterOf, toolAllowed } from "./mcp.ts";
+import type { McpServerEntry, McpTool } from "./mcp.ts";
+import { resolveAgentFile, taskCatalogHint } from "./agents/catalog.ts";
+import { toolSkill } from "./skills.ts";
+import { toolRepoMap } from "./repomap.ts";
+import { loadRules, loadMemoryChain } from "./rules.ts";
+import { resolveLane, assistantCapabilities, ASSISTANT_TOOLS, assistantSystemPrompt, resolveAssistantModel } from "./lane.ts";
+import { applyRoutingMode, downshiftForBudget, escalationChain } from "../../anubis/src/routing.ts";
+import { jobForRole } from "../../anubis/src/profiles.ts";
+import { pickForJobLive } from "../../anubis/src/capability.ts";
+import { isQuotaError, markExhausted } from "../../anubis/src/quota.ts";
+import { hostTag } from "../../anubis/src/tui.ts";
+import { languageDirective } from "./i18n.ts";
+import { buildHandoff, saveHandoff, buildContinuationTask, resumeStepBudget, lowContextNotice, pickContextEscalation, todoState, type ContextStats, type HandoffReason } from "./resume.ts";
+import {
+  compactionThresholdTokens,
+  editFormatError,
+  effectiveWindowTokens,
+  effortFor,
+  providerEffortParams,
+  providerKindForProfile,
+  harnessHintLines,
+  newRepairRunState,
+  repairForRun,
+  resolveForcedHarness,
+  resolveRunHarness,
+  selfReviewDue,
+  transientRetriesFor,
+  watermarksFor,
+  type RepairRunState,
+  type ResolvedHarness,
+} from "./harness/wiring.ts";
+import {
+  assembleStructuredSummary,
+  buildReinjectionSet,
+  COMPACTION_NARRATIVE_PROMPT,
+  planCompactionV2,
+  renderReinjection,
+  type CompactionEvent,
+  type CompactionPlanV2,
+} from "./compaction.ts";
+import { shapeToolOutput, ToolOutputStore } from "./tool-output.ts";
+import { subsetAllows, subsetRefusal, toolSubsetForRole, type ToolSubset } from "./tool-subsets.ts";
+import type { HarnessProfile } from "./harness/matrix.ts";
+import {
+  buildHookRuntime,
+  daemonHookTreeEmitter,
+  newHookSessionId,
+  summarize,
+  type HookRuntime,
+} from "./hooks/index.ts";
+
+/** Host tag for a local base URL: last IPv4 octet, hostname, or "local". */
+function hostTagOf(baseURL: string): string {
+  return hostTag(baseURL, "local");
+}
+
+/** Global hook registry — allows agent code to emit events without a PluginHost reference. */
+type GlobalHookFn = (input: Record<string, unknown>) => void;
+const globalHooks = new Map<string, GlobalHookFn[]>();
+
+export function onGlobalHook(event: string, fn: GlobalHookFn): void {
+  if (!globalHooks.has(event)) globalHooks.set(event, []);
+  globalHooks.get(event)!.push(fn);
+}
+
+export function emitGlobalHook(event: string, input: Record<string, unknown>): void {
+  for (const fn of globalHooks.get(event) ?? []) {
+    try { fn(input); } catch { /* ignore hook errors */ }
+  }
+  // Imported Claude-Stop handlers ride agent.turn.end (Wave B). Fire-and-
+  // forget: the turn already ended, decisions are non-blocking by design.
+  // ponytail: cwd = process.cwd() — emitGlobalHook call sites don't carry one.
+  if (event === "agent.turn.end") {
+    void runImportedHooksFor(event, input, process.cwd());
+  }
+}
+
+export interface TaskResult {
+  role: string;
+  model: string;
+  output: string;
+  host?: string;
+  /** Populated when the primary model failed on a provider error and an explicit fallback candidate completed the work. */
+  fallbacks?: FallbackEvent[];
+  /** Harness profile in force at completion (P4.4) — the fallback model's after a failover. */
+  harness?: string;
+  /** P6.4 effort surface: the reasoning effort in force for this run
+   *  (profile reasoning × role floor), how it was applied to the
+   *  provider, and whether the provider could honour it. */
+  effort?: { level: string; applied: string; supported: boolean };
+  /** P6.4 task-fit tool subset in force for this run. */
+  toolSubset?: { role: string; verbs: string[] | "full"; label: string };
+  /**
+   * Adaptive low-context runs (ra.78): "done" (default) | "resumable" (handoff
+   * ready — runTaskAgent continues it) | "partial" (context exhausted, no
+   * bigger model available — output says so honestly).
+   */
+  status?: "done" | "resumable" | "partial";
+  /** Handoff packet carried onto the continuation run. */
+  handoff?: string;
+  /** Where the handoff packet was persisted (~/.ra/handoffs/...). */
+  handoffPath?: string;
+  /** Context telemetry for /context, eval and benchmark reports. */
+  context?: ContextStats;
+  /** Context-pressure escalations to a bigger-window model (reason recorded). */
+  escalations?: Array<{ from: string; to: string; reason: string }>;
+  /** Token/cost totals across every chat in the run (P5.4 NDJSON step.done). Provider usage when reported, chars/4 otherwise. */
+  tokensIn?: number;
+  tokensOut?: number;
+  costUsd?: number;
+  /** True when any chat in the run lacked provider usage, so the token
+   *  totals above include chars/4 estimates (P5.6 MoA accounting). */
+  tokensEstimated?: boolean;
+}
+
+export interface FallbackEvent {
+  from: string;
+  to: string;
+  reason: string;
+  ms: number;
+  /** Harness profile re-resolved for the fallback model (P4.4) — never the primary's. */
+  profile?: string;
+  /** True when the in-band hint refresh note was injected for this failover (P5.6). */
+  hintRefreshed?: boolean;
+}
+
+/**
+ * Build the tool-grammar hint appended to every agent system prompt.
+ * - `allowed`: frontmatter `tools:` whitelist (lowercase tool names); verbs
+ *   outside the list are omitted from the hint.
+ * - `mcpTools`: MCP tools discovered from config; advertised in their own
+ *   section so the model knows it can call them via `MCP <server.tool>`.
+ */
+export function buildToolHint(
+  allowed?: string[],
+  mcpTools?: Array<McpTool & { server: string }>,
+  profile?: HarnessProfile,
+  subset?: ToolSubset,
+): string {
+  // P6.4: the hint only advertises verbs the role's task-fit subset
+  // allows (intersected with the agent frontmatter whitelist).
+  const want = (verb: string) =>
+    (!allowed || allowed.includes(verb.toLowerCase())) && (!subset || subsetAllows(subset, verb));
+  const sections: string[] = [];
+  if (want("WRITE")) {
+    sections.push(`WRITE path/to/file
+\`\`\`
+file contents
+\`\`\``);
+  }
+  if (want("EDIT")) {
+    if (profile?.editFormat === "diff") {
+      sections.push(`EDIT path/to/file
+@@ -1,3 +1,3 @@
+ context
+-old text
++new text
+ context`);
+    } else if (profile?.editFormat === "whole-file") {
+      sections.push(`EDIT is not available under this harness — rewrite the whole file with WRITE.`);
+    } else {
+      sections.push(`EDIT path/to/file
+<<<<<<< OLD
+exact old text
+=======
+exact new text
+>>>>>>> NEW`);
+    }
+  }
+  if (want("MULTIEDIT") && profile?.editFormat !== "diff" && profile?.editFormat !== "whole-file") {
+    sections.push(`Or: MULTIEDIT path/to/file
+<<<<<<< OLD
+old text 1
+=======
+new text 1
+>>>>>>> NEW
+<<<<<<< OLD
+old text 2
+=======
+new text 2
+>>>>>>> NEW`);
+  }
+  if (want("READ")) sections.push("Or: READ path/to/file");
+  if (want("OUTPUT")) sections.push("Or: OUTPUT <id> [start-end]   (retrieve exact omitted lines of a shaped tool output; ids appear in [RA tool-output ...] markers)");
+  if (want("OUTLINE")) sections.push("Or: OUTLINE path/to/file");
+  if (want("DIAGNOSE")) sections.push("Or: DIAGNOSE path/to/file");
+  if (want("GLOB")) sections.push("Or: GLOB **/*.py");
+  if (want("GREP")) sections.push("Or: GREP pattern [optional/glob]");
+  if (want("BASH")) sections.push("Or: BASH command here");
+  if (want("WEBFETCH")) sections.push("Or: WEBFETCH https://example.com");
+  if (want("WEBSEARCH")) sections.push("Or: WEBSEARCH <query>   (web search; needs BRAVE_SEARCH_API_KEY or TAVILY_API_KEY)");
+  if (want("SKILL")) sections.push("Or: SKILL name|list   (load a skill's instructions)");
+  if (want("REPOMAP")) sections.push("Or: REPOMAP   (ranked repo overview: files + symbols)");
+  if (want("TEST")) sections.push("Or: TEST [target]   (run the project test suite in the sandbox)");
+  if (want("TODO")) sections.push("Or: TODO add <text> / TODO done <id> / TODO list");
+  if (want("TASK")) sections.push(`Or: TASK <role> <task>   (spawn a subagent)
+Agents: ${taskCatalogHint()}`);
+  if (mcpTools && mcpTools.length) {
+    const lines = mcpTools
+      .slice(0, 20)
+      .map((t) => `  ${t.server}.${t.name}${t.description ? ` — ${t.description.slice(0, 100)}` : ""}`);
+    sections.push(`Or: MCP <server.tool> <json-args>   (configured MCP tools:\n${lines.join("\n")})`);
+  }
+  if (want("DONE")) sections.push("Or: DONE — when finished, with a short summary.");
+  const footer = [
+    ...(want("WRITE") || want("EDIT") ? ["Use WRITE for new files and EDIT for changes, so edits are tracked and undoable. Do not create or edit files with BASH."] : []),
+    ...(profile ? harnessHintLines(profile) : []),
+    "Return exactly one tool call, then stop and wait for the real result. Never simulate tool results or claim a file was written before the tool confirms it.",
+    "Always produce real content.",
+  ].join(" ");
+  return `
+You may call tools with this exact format (one at a time):
+${sections.join("\n\n")}
+
+${footer}
+`;
+}
+
+/**
+ * In-band system note injected when a fallback attempt switches harness
+ * profile (P5.6). The original system prompt already went out with the
+ * primary profile's tool/edit hint; this note supersedes that hint for
+ * the fallback model so prompt guidance and P4.4 enforcement agree.
+ */
+export function fallbackHintNote(fromProfileId: string, toProfile: HarnessProfile, candidate: string): string {
+  return [
+    `[RA harness update: the previous model became unavailable; this turn now runs on ${candidate} under harness profile ${toProfile.id} (was ${fromProfileId}).`,
+    `The tool/edit-format guidance below supersedes the earlier hint for the rest of this run:`,
+    ...harnessHintLines(toProfile),
+    `]`,
+  ].join("\n");
+}
+
+/** Default hint with every built-in tool (no MCP, no restrictions). */
+export const TOOL_HINT = buildToolHint();
+
+function loadAgentPrompt(role: string, cwd = process.cwd()): string {
+  const p = resolveAgentFile(role, cwd) ?? join(AGENTS_DIR, `${role}.md`);
+  if (!existsSync(p)) return `You are ${role}.`;
+  const raw = readFileSync(p, "utf-8");
+  const body = raw.split("---").slice(2).join("---").trim();
+  return body || `You are ${role}.`;
+}
+
+export interface BashPatternRule {
+  pattern: string;
+  level: "allow" | "ask" | "deny";
+}
+
+/**
+ * Parse an agent's frontmatter `permission` block (e.g. thoth: edit/bash deny).
+ * Returns a map of tool → allow/ask/deny, or null if no frontmatter permission.
+ * Nested maps (e.g. `bash:` with `"git diff*": allow` entries) collapse to
+ * their `"*"` default — or the most restrictive entry when no `"*"` exists —
+ * with the full pattern list available via `loadAgentBashPatterns`.
+ */
+export function loadAgentPermissions(role: string): Record<string, "allow" | "ask" | "deny"> | null {
+  const detail = loadAgentPermissionDetail(role);
+  return detail ? detail.tools : null;
+}
+
+/** Full permission detail including per-command bash pattern rules. */
+export function loadAgentPermissionDetail(role: string, cwd = process.cwd()): {
+  tools: Record<string, "allow" | "ask" | "deny">;
+  bashPatterns: BashPatternRule[];
+} | null {
+  const p = resolveAgentFile(role, cwd) ?? join(AGENTS_DIR, `${role}.md`);
+  if (!existsSync(p)) return null;
+  const raw = readFileSync(p, "utf-8");
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/); // CRLF-tolerant (Wave 3a)
+  if (!fm) return null;
+  const RANK: Record<string, number> = { deny: 0, ask: 1, allow: 2 };
+  const out: Record<string, "allow" | "ask" | "deny"> = {};
+  const bashPatterns: BashPatternRule[] = [];
+  const lines = fm[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = line.match(/^permission:\s*$/);
+    if (!m) continue;
+    // Parse the permission block until the next top-level key.
+    for (let j = i + 1; j < lines.length; j++) {
+      const l = lines[j];
+      if (/^[a-zA-Z]/.test(l)) break; // next top-level key ends the block
+      const flat = l.match(/^\s*([a-zA-Z]+):\s*(allow|ask|deny)\s*$/);
+      if (flat) {
+        out[flat[1]] = flat[2] as "allow" | "ask" | "deny";
+        continue;
+      }
+      const nested = l.match(/^\s*([a-zA-Z]+):\s*$/);
+      if (nested) {
+        // Nested map (e.g. bash: with "pattern": level entries).
+        const tool = nested[1];
+        const rules: BashPatternRule[] = [];
+        for (let k = j + 1; k < lines.length; k++) {
+          const nl = lines[k];
+          if (!/^\s+"/.test(nl)) {
+            j = k - 1;
+            break;
+          }
+          const rm = nl.match(/^\s*"([^"]+)":\s*(allow|ask|deny)\s*$/);
+          if (rm) rules.push({ pattern: rm[1], level: rm[2] as BashPatternRule["level"] });
+        }
+        if (rules.length) {
+          if (tool === "bash") bashPatterns.push(...rules);
+          const star = rules.find((r) => r.pattern === "*");
+          out[tool] = star
+            ? star.level
+            : rules.reduce((min, r) => (RANK[r.level] < RANK[min.level] ? r : min)).level;
+        }
+      }
+    }
+    break;
+  }
+  if (!Object.keys(out).length && !bashPatterns.length) return null;
+  return { tools: out, bashPatterns };
+}
+
+/** Shell-style glob match (`*` wildcard) for bash permission patterns. */
+export function bashPatternMatches(pattern: string, command: string): boolean {
+  const re = new RegExp(
+    "^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$",
+  );
+  return re.test(command.trim());
+}
+
+/** Resolve the effective bash level for a command: first matching pattern wins
+ *  (`"*"` acts as the default, not a pattern, so it can't shadow the rest). */
+export function resolveBashLevel(
+  command: string,
+  patterns: BashPatternRule[],
+  fallback: "allow" | "ask" | "deny" | undefined,
+): "allow" | "ask" | "deny" | undefined {
+  for (const r of patterns) {
+    if (r.pattern === "*") continue;
+    if (bashPatternMatches(r.pattern, command)) return r.level;
+  }
+  return fallback;
+}
+
+export interface AgentMeta {
+  steps?: number;
+  temperature?: number;
+  /** Override the model for this agent role. */
+  model?: string;
+  /** Restrict available tools (comma-separated list in frontmatter). */
+  tools?: string[];
+  /** Library category from frontmatter (research/review/ops/…). */
+  category?: string;
+}
+
+/**
+ * Parse an agent's frontmatter `steps` and `temperature` (used to bound the
+ * tool loop and set sampling). Returns empty object if absent.
+ */
+export function loadAgentMeta(role: string, cwd = process.cwd()): AgentMeta {
+  const p = resolveAgentFile(role, cwd) ?? join(AGENTS_DIR, `${role}.md`);
+  if (!existsSync(p)) return {};
+  const raw = readFileSync(p, "utf-8");
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/); // CRLF-tolerant (Wave 3a)
+  if (!fm) return {};
+  const out: AgentMeta = {};
+  const steps = fm[1].match(/^steps:\s*(\d+)\s*$/m);
+  if (steps) out.steps = Number(steps[1]);
+  const temp = fm[1].match(/^temperature:\s*([\d.]+)\s*$/m);
+  if (temp) out.temperature = Number(temp[1]);
+  const model = fm[1].match(/^model:[ \t]*([^\r\n]+)[ \t]*$/m);
+  if (model) out.model = model[1].trim();
+  const tools = fm[1].match(/^tools:[ \t]*([^\r\n]*)$/m);
+  if (tools) out.tools = tools[1].split(",").map((t) => t.trim()).filter(Boolean);
+  const category = fm[1].match(/^category:[ \t]*(\S+)[ \t]*$/m);
+  if (category) out.category = category[1];
+  return out;
+}
+
+/**
+ * Load project memory: AGENTS.md/RA.md chain (global → root → cwd, one file
+ * per level, 32 KiB cap) plus imported rules from .ra/rules/ (Cline imports
+ * land there). Injected into the system prompt so the agent follows project
+ * conventions. Rules with `paths:` frontmatter are always injected at this
+ * layer — tools that know the touched-file set can filter via loadRules().
+ */
+export function loadProjectMemory(cwd: string): string {
+  const parts: string[] = [];
+  for (const m of loadMemoryChain(cwd)) parts.push(`Project memory (${m.name}):\n${m.body}`);
+  // ponytail: paths-conditional rules inject always at prompt-assembly time —
+  // filtering needs the session's touched-file list which this layer doesn't
+  // have. Ceiling noted; upgrade = pass ctx.mutations/files into loadRules.
+  const rules = loadRules(cwd);
+  for (const r of rules) parts.push(`Rule (${r.name}${r.paths.length ? `, paths: ${r.paths.join(", ")}` : ""}):\n${r.body}`);
+  return parts.length ? `\n\n${parts.join("\n\n")}` : "";
+}
+
+/**
+ * Split a reply that batches multiple tool calls into individual blocks.
+ * A block starts at a line-initial tool verb (WRITE/EDIT/BASH/...) and runs
+ * until the next one (or DONE). Fences inside a block are preserved verbatim,
+ * so a WRITE body containing "BASH" text is never split. Replies with a
+ * single verb (the normal case) return [content] unchanged.
+ */
+export function splitToolBlocks(content: string): string[] {
+  const verb = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/m;
+  const lines = content.split("\n");
+  const starts: number[] = [];
+  let inFence = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*```/.test(lines[i]!)) inFence = !inFence;
+    if (!inFence && verb.test(lines[i]!)) starts.push(i);
+  }
+  if (starts.length <= 1) return [content];
+  const blocks: string[] = [];
+  for (let b = 0; b < starts.length; b++) {
+    const end = b + 1 < starts.length ? starts[b + 1]! : lines.length;
+    blocks.push(lines.slice(starts[b]!, end).join("\n"));
+  }
+  // Prose before the first verb is planning text, not a tool call — drop it.
+  return blocks;
+}
+
+/** Harness context threaded into tool execution (P4.4): profile + repair streak. */
+export interface HarnessToolContext {
+  profile: HarnessProfile;
+  repairState: RepairRunState;
+  /** P6.4 task-fit tool subset for this run's role. */
+  toolSubset?: ToolSubset;
+  /** Native lifecycle hooks (P4.8): PreToolUse/PreEdit/PostToolUse gates. */
+  hooks?: HookRuntime;
+  /** Agent identity for hook payloads (role + model in force). */
+  hookAgent?: { role: string; model: string };
+  /** Internal: hook notes (modifications) collected for the wrapper to append. */
+  hookNotes?: string[];
+}
+
+const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i;
+
+/**
+ * Validate a PreToolUse hook's updatedInput against the tool grammar:
+ * same verb as the original call, exactly one tool block, non-empty.
+ * A hook may rewrite arguments, never smuggle a different tool.
+ */
+export function validateUpdatedInput(originalVerb: string, updated: string): string | null {
+  const verb = updated.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
+  if (!verb) return "updatedInput is not a tool call";
+  if (verb !== originalVerb.toLowerCase()) return `updatedInput changes the tool (${originalVerb} → ${verb})`;
+  if (splitToolBlocks(updated).length !== 1) return "updatedInput must contain exactly one tool call";
+  return null;
+}
+
+export async function execToolBlock(
+  ctx: ToolContext,
+  content: string,
+  config?: RaConfig,
+  agentPerms?: Record<string, "allow" | "ask" | "deny"> | null,
+  spawn?: (role: string, task: string) => Promise<string>,
+  bashPatterns?: BashPatternRule[],
+  mcpCall?: (name: string, args: Record<string, unknown>) => Promise<string>,
+  harness?: HarnessToolContext,
+): Promise<{ done: boolean; note: string }> {
+  const hookNotes: string[] = [];
+  const inner = await execToolBlockInner(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall, harness ? { ...harness, hookNotes } : harness);
+  // P6.4 error-visibility fidelity: shape oversized tool results
+  // under the profile policy (head+tail + preserved error lines +
+  // labelled, retrievable cut). OUTPUT retrievals are never shaped —
+  // exact lines are the point. Done/DONE notes pass through.
+  const shapedVerb = content.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
+  const result = harness && inner.note && !inner.done && shapedVerb !== "output" && ctx.toolOutputs
+    ? { ...inner, note: shapeToolOutput(inner.note, harness.profile.toolOutput, ctx.toolOutputs).text }
+    : inner;
+  // Imported PostToolUse handlers fire after every tool execution (Wave B).
+  // Non-blocking by design — the tool already ran; decision output is ignored.
+  const verb = content.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
+  if (verb) void runImportedHooksFor("tool.execute.after", { tool_name: verb, tool_input: { command: content }, tool_response: result.note, cwd: ctx.cwd }, ctx.cwd);
+  // Native PostToolUse (P4.8): observe + annotate. Fires only when a tool
+  // actually executed — a PreToolUse/PreEdit block means nothing ran, so
+  // there is nothing to observe. Annotations ride the tool result so the
+  // model sees them; they cannot undo the tool.
+  if (verb && harness?.hooks && !result.done && !result.note.startsWith("Error: hook '")) {
+    const post = await harness.hooks.fire("PostToolUse", {
+      tool: { name: verb, inputSummary: summarize(content) },
+      agent: harness.hookAgent ? { role: harness.hookAgent.role, model: harness.hookAgent.model, harnessProfile: harness.profile.id } : undefined,
+      result: { status: result.note.startsWith("Error:") ? "error" : "done", summary: summarize(result.note) },
+      nodeId: currentScope()?.node?.id,
+    });
+    hookNotes.push(...post.annotations);
+  }
+  if (hookNotes.length && result.note) return { ...result, note: `${result.note}\n${hookNotes.join("\n")}` };
+  return result;
+}
+
+async function execToolBlockInner(
+  ctx: ToolContext,
+  content: string,
+  config?: RaConfig,
+  agentPerms?: Record<string, "allow" | "ask" | "deny"> | null,
+  spawn?: (role: string, task: string) => Promise<string>,
+  bashPatterns?: BashPatternRule[],
+  mcpCall?: (name: string, args: Record<string, unknown>) => Promise<string>,
+  harness?: HarnessToolContext,
+): Promise<{ done: boolean; note: string }> {
+  ctx.signal?.throwIfAborted();
+  checkRun();
+  // P4.4: repair the reply under the resolved profile's strategy before
+  // grammar dispatch. A failed repair of an attempted tool call is an
+  // error the model must hear about (naming the strategy); plain prose
+  // passes through untouched.
+  if (harness) {
+    const repaired = repairForRun(content, harness.profile, harness.repairState);
+    if (repaired.ok && repaired.text) {
+      content = repaired.text;
+    } else if (repaired.attempted) {
+      return {
+        done: false,
+        note: `Error: tool call rejected by harness ${harness.profile.id} (${harness.profile.toolCall.repair} repair): ${repaired.error ?? "unparseable tool call"}. Emit exactly one clean tool call using the grammar from the system prompt.`,
+      };
+    }
+  }
+  content = normalizeToolText(content);
+  // Imported-hook runtime (Wave A): emit tool.execute.before for every
+  // well-formed tool call. No-op (one manifest stat, cached) when no hooks
+  // are enabled, so emissions without listeners stay cheap.
+  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i);
+  // P6.4 task-fit subsetting: refuse out-of-subset verbs by name
+  // before any hook or dispatch sees them.
+  if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!)) {
+    return { done: false, note: subsetRefusal(harness.toolSubset, verbMatch[1]!) };
+  }
+  if (verbMatch) {
+    const guard = await runImportedHooksFor("tool.execute.before", { tool: verbMatch[1]!.toLowerCase(), tool_input: { command: content }, cwd: ctx.cwd }, ctx.cwd);
+    if (guard.blocked) return { done: false, note: `Error: imported hook blocked: ${guard.reason ?? "denied"}` };
+  }
+  // Models sometimes batch several tool calls in one reply despite the
+  // "one at a time" grammar. Execute every well-formed block sequentially,
+  // stopping at DONE or the first error; results are joined for the next turn.
+  const blocks = splitToolBlocks(content);
+  if (blocks.length > 1) {
+    const notes: string[] = [];
+    for (const block of blocks) {
+      const r = await execToolBlock(ctx, block, config, agentPerms, spawn, bashPatterns, mcpCall, harness);
+      if (r.done) return { done: true, note: r.note };
+      if (r.note.startsWith("Error:") || r.note.startsWith("RA permission denied")) return r;
+      if (r.note) notes.push(r.note);
+    }
+    return { done: false, note: notes.join("\n---\n") };
+  }
+  // Native PreToolUse gate (P4.8): fires on the repaired, normalized,
+  // single-block call. A block returns a tool error the model can react
+  // to (never a crash); updatedInput is validated against the grammar
+  // (same verb, one block) and the modification is logged into the
+  // result note. Batched replies recurse above, so each block gates
+  // individually.
+  if (verbMatch && harness?.hooks?.hasHooks("PreToolUse", verbMatch[1]!.toLowerCase())) {
+    const verb = verbMatch[1]!.toLowerCase();
+    const pre = await harness.hooks.fire("PreToolUse", {
+      tool: { name: verb, inputSummary: summarize(content), input: content },
+      agent: harness.hookAgent ? { role: harness.hookAgent.role, model: harness.hookAgent.model, harnessProfile: harness.profile.id } : undefined,
+      nodeId: currentScope()?.node?.id,
+    });
+    if (pre.blocked) return { done: false, note: `Error: hook '${pre.blockedBy}' blocked ${verb}: ${pre.reason ?? "denied"}` };
+    if (pre.updatedInput !== undefined) {
+      const invalid = validateUpdatedInput(verb, pre.updatedInput);
+      if (invalid) return { done: false, note: `Error: hook '${pre.updatedBy}' returned invalid updatedInput: ${invalid}` };
+      content = normalizeToolText(pre.updatedInput);
+      harness.hookNotes?.push(`[hook:${pre.updatedBy} modified tool input]`);
+    }
+  }
+  if (/^UNSUPPORTED_TOOL|<tool_calls>/i.test(content.trim())) return { done: false, note: "Error: unsupported tool call. Use the exact tool grammar from the system prompt." };
+  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i)?.[1]?.toLowerCase();
+  if (requestedVerb) {
+    try { assertTool(ctx.capabilities, requestedVerb); }
+    catch (error) { console.error(`RA permission denied: ${String(error)}`); return { done: false, note: `Error: ${String(error)}` }; }
+  }
+  const denied = (tool: string, verb = tool) => {
+    try { assertTool(ctx.capabilities, verb); } catch (e) { console.error(`RA permission denied: ${String(e)}`); return `Error: ${String(e)}`; }
+    const agentLevel = agentPerms?.[tool] ?? (tool === "write" ? agentPerms?.edit : undefined);
+    if (agentLevel && agentLevel !== "allow") {
+      return `Error: tool '${tool}' is not permitted for this agent`;
+    }
+    if (config && !canRunTool(config, tool)) {
+      return `Error: tool '${tool}' is not permitted by config`;
+    }
+    return null;
+  };
+
+  // Native PreEdit gate (P4.8): fires after RA's own permission checks,
+  // immediately before a write applies. A block leaves the file
+  // untouched and returns a tool error the model can react to.
+  const preEdit = async (verb: string, path: string): Promise<string | null> => {
+    if (!harness?.hooks?.hasHooks("PreEdit", verb)) return null;
+    const out = await harness.hooks.fire("PreEdit", {
+      tool: { name: verb, inputSummary: summarize(content) },
+      edit: { path, verb },
+      agent: harness.hookAgent ? { role: harness.hookAgent.role, model: harness.hookAgent.model, harnessProfile: harness.profile.id } : undefined,
+      nodeId: currentScope()?.node?.id,
+    });
+    return out.blocked ? `Error: hook '${out.blockedBy}' blocked ${verb} ${path}: ${out.reason ?? "denied"}` : null;
+  };
+
+  const write = content.match(/^WRITE[ \t]+([^\n]+)\n(`{3,})[^\n]*\n([\s\S]*)^\2[ \t]*$/im);
+  if (write) {
+    const d = denied("write");
+    if (d) return { done: false, note: d };
+    const writePath = write[1].trim().replace(/^["\']|["\']$/g, "");
+    const pe = await preEdit("write", writePath);
+    if (pe) return { done: false, note: pe };
+    return { done: false, note: tools.toolWrite(ctx, writePath, write[3].replace(/\n$/, "")) };
+  }
+  // P4.4 edit-format enforcement: the profile's format is the only one
+  // accepted. Diff profiles apply via toolApplyEdit; whole-file profiles
+  // are sent back to WRITE; search-replace profiles reject diff payloads.
+  const editVerb = content.match(/^EDIT\s+(\S+)\s*\n([\s\S]*)/im);
+  if (editVerb && harness) {
+    const fmtErr = editFormatError(harness.profile, "EDIT", editVerb[2]);
+    if (fmtErr) return { done: false, note: fmtErr };
+    if (harness.profile.editFormat === "diff") {
+      const d = denied("edit");
+      if (d) return { done: false, note: d };
+      const pe = await preEdit("edit", editVerb[1]);
+      if (pe) return { done: false, note: pe };
+      return { done: false, note: tools.toolApplyEdit(ctx, editVerb[1], editVerb[2], harness.profile) };
+    }
+  }
+  const edit = content.match(
+    /^EDIT\s+(\S+)\s*\n<<<<<<<\s*OLD\n([\s\S]*?)\n=======\n([\s\S]*?)\n>>>>>>>\s*NEW/im,
+  );
+  if (edit) {
+    const d = denied("edit");
+    if (d) return { done: false, note: d };
+    const pe = await preEdit("edit", edit[1]);
+    if (pe) return { done: false, note: pe };
+    return { done: false, note: tools.toolEdit(ctx, edit[1], edit[2], edit[3]) };
+  }
+  const multiedit = content.match(/^MULTIEDIT\s+(\S+)\s*\n([\s\S]*)/im);
+  if (multiedit) {
+    if (harness) {
+      const fmtErr = editFormatError(harness.profile, "MULTIEDIT", multiedit[2]);
+      if (fmtErr) return { done: false, note: fmtErr };
+    }
+    const d = denied("edit", "multiedit");
+    if (d) return { done: false, note: d };
+    const ops: tools.EditOp[] = [];
+    const re = /<<<<<<<\s*OLD\n([\s\S]*?)\n=======\n([\s\S]*?)\n>>>>>>>\s*NEW/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(multiedit[2])) !== null) {
+      ops.push({ old: m[1], new: m[2] });
+    }
+    if (!ops.length) return { done: false, note: "Error: MULTIEDIT had no edit blocks" };
+    const pe = await preEdit("multiedit", multiedit[1]);
+    if (pe) return { done: false, note: pe };
+    return { done: false, note: tools.toolMultiEdit(ctx, multiedit[1], ops) };
+  }
+  const read = content.match(/^READ\s+(\S+)/im);
+  if (read) {
+    const d = denied("read");
+    if (d) return { done: false, note: d };
+    return { done: false, note: tools.toolRead(ctx, read[1]) };
+  }
+  // P6.4: retrieve exact lines of a shaped tool output by store id.
+  const output = content.match(/^OUTPUT\s+(\S+)(?:\s+(\d+)\s*-\s*(\d+))?/im);
+  if (output) {
+    const store = ctx.toolOutputs;
+    if (!store) return { done: false, note: "Error: no tool-output store in this session (nothing has been shaped yet)" };
+    const id = output[1]!;
+    const total = store.lineCount(id);
+    if (total == null) return { done: false, note: `Error: unknown tool-output id '${id}' (ids look like out-1; they appear in [RA tool-output ...] markers)` };
+    const start = output[2] ? Number(output[2]) : 1;
+    const end = output[3] ? Number(output[3]) : total;
+    const text = store.get(id, start, end);
+    return { done: false, note: `OUTPUT ${id} lines ${start}–${Math.min(end, total)} of ${total}:\n${text}` };
+  }
+  const outline = content.match(/^OUTLINE\s+(\S+)/im);
+  if (outline) {
+    const d = denied("read", "outline");
+    if (d) return { done: false, note: d };
+    return { done: false, note: tools.toolOutline(ctx, outline[1]) };
+  }
+  const diagnose = content.match(/^DIAGNOSE\s+(\S+)/im);
+  if (diagnose) {
+    const d = denied("bash", "diagnose");
+    if (d) return { done: false, note: d };
+    return { done: false, note: await tools.toolDiagnose(ctx, diagnose[1]) };
+  }
+  const glob = content.match(/^GLOB\s+(.+)/im);
+  if (glob) {
+    const d = denied("glob");
+    if (d) return { done: false, note: d };
+    return { done: false, note: await tools.toolGlob(ctx, glob[1].trim()) };
+  }
+  const grep = content.match(/^GREP\s+(\S+)(?:\s+(\S+))?/im);
+  if (grep) {
+    const d = denied("grep");
+    if (d) return { done: false, note: d };
+    return { done: false, note: await tools.toolGrep(ctx, grep[1], grep[2] ?? "**/*") };
+  }
+  const bash = content.match(/^BASH[ \t]+([\s\S]+)/im);
+  if (bash) {
+    const cmd = bash[1].trim();
+    try { assertTool(ctx.capabilities, "bash"); assertBash(ctx.capabilities, cmd); }
+    catch (e) { return { done: false, note: `Error: ${String(e)}` }; }
+    const patterns = bashPatterns ?? [];
+    // Pattern rules (when present) decide the agent layer; an explicit
+    // pattern allow overrides the flat `bash: ask` default from `"*"`.
+    const patternLevel = patterns.length ? resolveBashLevel(cmd, patterns) : undefined;
+    if (patterns.length && patternLevel !== "allow") {
+      return { done: false, note: `Error: bash '${cmd}' is not permitted for this agent (${patternLevel ?? "no matching rule"})` };
+    }
+    if (patternLevel !== "allow") {
+      const d = denied("bash");
+      if (d) return { done: false, note: d };
+    } else if (config && !canRunTool(config, "bash")) {
+      return { done: false, note: "Error: tool 'bash' is not permitted by config" };
+    }
+    return { done: false, note: await tools.toolBash(ctx, cmd) };
+  }
+  const mcp = content.match(/^MCP\s+(\S+)(?:[ \t]+([\s\S]+?))?\s*$/im);
+  if (mcp) {
+    const d = denied("mcp");
+    if (d) return { done: false, note: d };
+    if (!mcpCall) return { done: false, note: "Error: MCP tools not available" };
+    try {
+      const args = mcp[2] ? (JSON.parse(mcp[2]) as Record<string, unknown>) : {};
+      return { done: false, note: await mcpCall(mcp[1], args) };
+    } catch (e) {
+      return { done: false, note: `Error: MCP call failed: ${String(e)}` };
+    }
+  }
+  const webfetch = content.match(/^WEBFETCH\s+(\S+)/im);
+  if (webfetch) {
+    const d = denied("webfetch");
+    if (d) return { done: false, note: d };
+    const airgap = config ? isAirgapped(config) : false;
+    return { done: false, note: await tools.toolWebFetch(webfetch[1].trim(), 15000, airgap, ctx.signal) };
+  }
+  const websearch = content.match(/^WEBSEARCH\s+([\s\S]+)/im);
+  if (websearch) {
+    const d = denied("websearch");
+    if (d) return { done: false, note: d };
+    const airgap = config ? isAirgapped(config) : false;
+    return { done: false, note: await tools.toolWebSearch(websearch[1].trim(), process.env, airgap) };
+  }
+  const skill = content.match(/^SKILL\s+(.+)/im);
+  if (skill) {
+    const d = denied("skill");
+    if (d) return { done: false, note: d };
+    return { done: false, note: toolSkill(ctx, skill[1].trim(), config) };
+  }
+  const repomap = /^REPOMAP\s*$/im.test(content.trim());
+  if (repomap) {
+    const d = denied("read", "repomap");
+    if (d) return { done: false, note: d };
+    return { done: false, note: toolRepoMap(ctx) };
+  }
+  const testRun = content.match(/^TEST\s*(.*)/im);
+  if (testRun) {
+    const d = denied("bash", "test");
+    if (d) return { done: false, note: d };
+    try { assertTool(ctx.capabilities, "test"); }
+    catch (e) { return { done: false, note: `Error: ${String(e)}` }; }
+    return { done: false, note: await tools.toolTest(ctx, testRun[1].trim() || undefined) };
+  }
+  const todo = content.match(/^TODO\s+(.+)/im);
+  if (todo) {
+    const d = denied("todo");
+    if (d) return { done: false, note: d };
+    return { done: false, note: tools.toolTodo(ctx, todo[1].trim()) };
+  }
+  const task = content.match(/^TASK\s+(\S+)\s+([\s\S]+)/im);
+  if (task) {
+    const d = denied("task");
+    if (d) return { done: false, note: d };
+    if (!spawn) return { done: false, note: "Error: subagent spawn not available" };
+    const role = task[1].trim();
+    const sub = task[2].trim();
+    const out = await spawn(role, sub);
+    return { done: false, note: `Subagent ${role} result:\n${out}` };
+  }
+  if (/^DONE\b/im.test(content.trim())) {
+    return { done: true, note: content.replace(/^DONE\s*/i, "").trim() || "done" };
+  }
+  // Fenced file with filename comment
+  const fence = content.match(/(?:file|path)[:\s]+([^\s\n]+\.[a-zA-Z0-9]+).*?```(?:\w*\n)?([\s\S]*?)```/is);
+  if (fence) {
+    const d = denied("write");
+    if (d) return { done: false, note: d };
+    const pe = await preEdit("write", fence[1]);
+    if (pe) return { done: false, note: pe };
+    return { done: false, note: tools.toolWrite(ctx, fence[1], fence[2].trim()) };
+  }
+  // ponytail: bare-fence recovery — models that answer with a raw fenced file
+  // (no WRITE verb, no "file:" label). Only when the agent may write and a
+  // plausible filename appears in the reply; upgrade path is native tool-calls.
+  if (ctx.capabilities?.tools.has("write")) {
+    // Recovery shapes, worst-first: (a) the entire reply is a fence whose first
+    // line is the WRITE verb itself ("```python\nWRITE hello.py\n…"), and (b) a
+    // bare unlabeled fence with a plausible filename in the prose.
+    const fenceAll = content.trim().match(/(^|\n)(`{3,})[\w.-]*\n([\s\S]*?)\n?\2\s*$/);
+    const inner = fenceAll?.[3]?.trim() ?? "";
+    const innerWrite = inner.match(/^WRITE[ \t]+(\S+)\n([\s\S]*)$/i);
+    if (fenceAll && innerWrite && innerWrite[2].trim()) {
+      const d = denied("write");
+      if (!d) {
+        const pe = await preEdit("write", innerWrite[1]!);
+        if (pe) return { done: false, note: pe };
+        return { done: false, note: tools.toolWrite(ctx, innerWrite[1]!, innerWrite[2]) + `\nRA: wrote ${innerWrite[1]} (WRITE was nested inside the fence)` };
+      }
+    }
+    const name = content.match(/\b([\w.-]+\.(?:py|js|ts|tsx|jsx|sh|md|json|html|css|go|rs|java|c|cpp|rb|toml|yaml|yml))\b/);
+    if (fenceAll && name && inner.trim() && !innerWrite) {
+      const d = denied("write");
+      if (!d) {
+        const pe = await preEdit("write", name[1]!);
+        if (pe) return { done: false, note: pe };
+        return { done: false, note: tools.toolWrite(ctx, name[1]!, inner) + `\nRA: wrote ${name[1]} from an unlabeled fence — use WRITE <path> for tracked edits.` };
+      }
+    }
+  }
+  if (requestedVerb) return { done: false, note: `Error: malformed ${requestedVerb.toUpperCase()} call. Follow the exact tool format, including fences or edit markers.` };
+  return { done: false, note: "" };
+}
+
+// ---- MCP runtime (module-cached; connects only when servers are configured) ----
+
+export interface McpRuntime {
+  tools: Array<McpTool & { server: string }>;
+  call: (name: string, args: Record<string, unknown>) => Promise<string>;
+}
+
+let mcpRuntime: McpRuntime | null = null;
+let mcpRuntimeKey: string | null = null;
+
+/** Connect configured MCP servers once and cache the tool list + caller. */
+export async function getMcpRuntime(config: RaConfig, context: ToolContext = { cwd: process.cwd() }): Promise<McpRuntime> {
+  const servers = (config.mcp ?? {}) as Record<string, McpServerEntry>;
+  const key = JSON.stringify([servers, context.cwd, context.sandbox]);
+  const list = mcpRuntime && mcpRuntimeKey === key ? mcpRuntime.tools : Object.keys(servers).length ? await loadMcpTools(servers, context) : [];
+  mcpRuntime = {
+    tools: list,
+    call: async (name, args) => {
+      const dot = name.indexOf(".");
+      const server = dot === -1 ? name : name.slice(0, dot);
+      const tool = dot === -1 ? "" : name.slice(dot + 1);
+      const cfg = servers[server];
+      if (!cfg) throw new Error(`unknown MCP server: ${server}`);
+      assertTool(context.capabilities, "mcp");
+      // Per-server allowlist (Cline autoApprove / Codex enabled_tools): a
+      // denied tool errors exactly like any other permission denial.
+      if (!toolAllowed(toolFilterOf(cfg), tool)) {
+        throw new Error(`MCP tool '${tool}' on server '${server}' is not permitted by the server's tool allowlist`);
+      }
+      const client = isHttpConfig(cfg)
+        ? cfg.type === "sse" ? new McpSseClient(cfg, context.signal) : new McpHttpClient(cfg, context.signal)
+        : new McpClient(cfg, context);
+      try {
+        await client.start();
+        return await client.callTool(tool, args);
+      } finally {
+        await client.close();
+      }
+    },
+  };
+  mcpRuntimeKey = key;
+  return mcpRuntime;
+}
+
+// ---- Streaming + interruption plumbing ----
+
+let activeStreamRenderer: ((token: string) => void) | null = null;
+
+/** Install a token renderer (the TUI prints tokens as they arrive). */
+export function setActiveStreamRenderer(fn: ((token: string) => void) | null): void {
+  activeStreamRenderer = fn;
+}
+
+export function getActiveStreamRenderer(): ((token: string) => void) | null { return activeStreamRenderer; }
+
+// ---- Live context state (for the /context TUI command) ----
+
+export interface LiveContextState {
+  model: string;
+  windowTokens: number;
+  budgetTokens: number;
+  usedTokens: number;
+  pressure: ContextPressure;
+}
+
+let liveContextState: LiveContextState | null = null;
+
+/** Most recent agent-loop context telemetry, or null outside a run. */
+export function getLiveContextState(): LiveContextState | null {
+  return liveContextState;
+}
+
+/** Abort the in-flight model turn (Phase 1 wires this to Esc). */
+export function abortActiveTurn(): boolean {
+  return cancelRuns();
+}
+
+/** Transient failures worth one automatic retry (timeouts, resets, 5xx). */
+export function isTransientError(e: unknown): boolean {
+  // Typed provider errors carry their own retryable verdict (P5.6) —
+  // a typed 401 is never retried even if its body mentions "timeout".
+  const kind = providerKindOf(e);
+  if (kind) return kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server";
+  const msg = e instanceof Error ? e.message : String(e);
+  return (
+    /timeout|empty response/i.test(msg) ||
+    /econnreset|econnrefused|socket hang up/i.test(msg) ||
+    /\b(?:50[0234])\b/.test(msg) ||
+    /internal server error|service unavailable|bad gateway|gateway timeout/i.test(msg) ||
+    /fetch failed/i.test(msg)
+  );
+}
+
+/** One retry with backoff on transient errors; permanent errors pass through. */
+export async function withRetry<T>(fn: () => Promise<T>, retries = 1, delayMs = 600): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (retries > 0 && isTransientError(e)) {
+      // Rate-limit pacing hint (P5.6 lane policy): never retry sooner
+      // than the provider's retry-after; capped so a far reset fails
+      // over to the next lane instead of stalling the run.
+      const hint = providerKindOf(e) === "rate-limit" ? (e as { retryAfterMs?: number }).retryAfterMs : undefined;
+      const wait = hint != null ? Math.min(Math.max(delayMs, hint), 120_000) : delayMs;
+      await new Promise((r) => setTimeout(r, wait));
+      return withRetry(fn, retries - 1, delayMs * 2);
+    }
+    throw e;
+  }
+}
+
+// ---- Subagent tracking (display-only; set by the TUI, read by /tree) ----
+
+let activeTracker: SubagentTree | null = null;
+
+export function setActiveSubagentTracker(tree: SubagentTree | null): void {
+  activeTracker = tree;
+}
+
+export function getActiveSubagentTracker(): SubagentTree | null {
+  return activeTracker;
+}
+
+// ---- Context compaction (hidden `compaction` system agent) ----
+
+/** Prompt-size ceiling before the middle of the conversation gets compacted. */
+export const COMPACTION_THRESHOLD_CHARS = 60_000;
+
+export interface CompactionPlan {
+  keep: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+  summarize: Array<{ role: "user" | "assistant"; content: string }>;
+}
+
+/**
+ * Pure: pick which middle messages to compact once the prompt is too large.
+ * Always keeps the system message, the original task exchange area start, and
+ * the last exchange (tool result + reply). Returns null when under threshold.
+ */
+export function planCompaction(
+  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
+  thresholdChars = COMPACTION_THRESHOLD_CHARS,
+): CompactionPlan | null {
+  const total = messages.reduce((n, m) => n + m.content.length, 0);
+  if (total <= thresholdChars || messages.length < 5) return null;
+  const keep = [messages[0], messages[messages.length - 2], messages[messages.length - 1]].filter(Boolean);
+  const keepSet = new Set(keep);
+  const summarize = messages.slice(1, -2).filter((m) => !keepSet.has(m));
+  if (!summarize.length) return null;
+  return { keep, summarize };
+}
+
+/** Best-effort: run the hidden compaction agent on the small lane. */
+async function compactConversation(plan: CompactionPlan, config: RaConfig): Promise<string> {
+  const env = loadEnv(ANUBIS_HOME);
+  const { client, model } = await pickClientForModel(config.small_model ?? config.model, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+  // The summarizer is a small model with its own (small!) window — cap the
+  // transcript to what IT can read, and reserve num_ctx so it actually can.
+  const policy = contextPolicy(config);
+  const smallId = config.small_model ?? config.model;
+  const smallUsable = usableContext(modelMaxContext(smallId, config), smallId, modelKind(smallId, config), policy).windowTokens;
+  const cap = Math.min(40_000, Math.floor(smallUsable * 0.6 * 4));
+  const transcript = plan.summarize.map((m) => `${m.role}: ${m.content}`).join("\n\n").slice(0, cap);
+  const res = await withRetry(() => client.nativeChatStream(model, [
+    { role: "system", content: loadAgentPrompt("compaction") },
+    { role: "user", content: `Summarize this agent conversation so work can continue with full fidelity:\n\n${transcript}` },
+  ], { signal: reserveCall(), contextTokens: smallUsable }));
+  recordChatUsage(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordLaneFromChat(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  return res.content;
+}
+
+/**
+ * P6.4 compaction survival contract: the small lane writes only the
+ * narrative sections (Intent/Decisions/Pending); files, errors, and
+ * verbatim rules are computed deterministically from the span.
+ */
+async function compactConversationV2(
+  plan: CompactionPlanV2,
+  config: RaConfig,
+  filesWritten: string[],
+): Promise<{ text: string; schemaOk: boolean; verbatimRules: number }> {
+  const env = loadEnv(ANUBIS_HOME);
+  const { client, model } = await pickClientForModel(config.small_model ?? config.model, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+  const policy = contextPolicy(config);
+  const smallId = config.small_model ?? config.model;
+  const smallUsable = usableContext(modelMaxContext(smallId, config), smallId, modelKind(smallId, config), policy).windowTokens;
+  const cap = Math.min(40_000, Math.floor(smallUsable * 0.6 * 4));
+  const transcript = plan.summarize.map((m) => `${m.role}: ${m.content}`).join("\n\n").slice(0, cap);
+  const res = await withRetry(() => client.nativeChatStream(model, [
+    { role: "system", content: COMPACTION_NARRATIVE_PROMPT },
+    { role: "user", content: `Conversation span to summarize:\n\n${transcript}` },
+  ], { signal: reserveCall(), contextTokens: smallUsable }));
+  recordChatUsage(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordLaneFromChat(res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  const assembled = assembleStructuredSummary(plan, res.content, filesWritten);
+  return { text: assembled.text, schemaOk: assembled.schemaOk, verbatimRules: assembled.summary.verbatimRules.length };
+}
+
+let compactionSeq = 0;
+
+/** Best-effort Board tree node for a compaction (observability only). */
+function emitCompactionTreeEvent(event: CompactionEvent, parentNodeId?: string): void {
+  const port = Number(process.env.RA_DAEMON_PORT ?? 8080);
+  const body = {
+    id: `compact-${Date.now().toString(36)}-${++compactionSeq}`,
+    parentId: parentNodeId,
+    role: "compaction",
+    task: `compacted ${event.summarized} messages · kept ${event.keptVerbatim} verbatim`,
+    status: "done",
+    kind: "compaction",
+    result: `re-injected: ${event.reinjected.join(", ") || "none"} · rules carried: ${event.verbatimRules} · schema ${event.schemaOk ? "ok" : "missed (raw under Intent)"} · threshold ${event.thresholdTokens} tok`.slice(0, 500),
+  };
+  void fetch(`http://127.0.0.1:${port}/api/tree/event`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => { /* no daemon: the run record still carries the event */ });
+}
+
+export interface RunTaskAgentOptions {
+  maxSteps?: number;
+  /**
+   * P4.10 bench: force this harness profile id (or "generic") for the whole
+   * run, including across provider fallbacks. Constant-scaffold comparisons
+   * vary ONLY the profile, so a fallback must not silently swap harnesses.
+   */
+  harnessProfileId?: string;
+  /** P6.4: task-fit subset role (Legion subagent role); defaults to the agent role mapping. */
+  toolRole?: string;
+  /**
+   * Wave 3c (F4): step-limit exhaustion degrades to the last model output
+   * with `status: "partial"` instead of throwing. Advisory callers (pipeline
+   * planner/review stages) set this — a wandering weak model on a tiny step
+   * budget then downgrades the stage, never aborts the whole run.
+   */
+  softStepLimit?: boolean;
+  /**
+   * P5.4: streaming run events (step.tool / step.edit) for
+   * `ra run --format ndjson`. The pipeline runner stamps runId/stage
+   * and forwards to the NDJSON sink; absent = no events (default).
+   */
+  onEvent?: (event: AgentRunEvent) => void;
+}
+
+export async function runTaskAgent(
+  role: string, task: string, config: RaConfig, ctx: ToolContext,
+  env: Record<string, string>, maxStepsOrOpts: number | RunTaskAgentOptions = 16,
+): Promise<TaskResult> {
+  if (!/^[a-z][a-z0-9_-]{0,63}$/i.test(role)) throw new Error(`Invalid agent role: ${role}`);
+  const opts = typeof maxStepsOrOpts === "number" ? { maxSteps: maxStepsOrOpts } : maxStepsOrOpts;
+  const maxSteps = opts.maxSteps ?? 16;
+  return withAgentRun({ limits: config.agent_limits, tree: activeTracker, renderer: activeStreamRenderer, signal: ctx.signal }, () =>
+    withAgentScope(role, task, () => runAdaptive(role, task, config, ctx, env, maxSteps, opts)));
+}
+
+/**
+ * Adaptive run manager (ra.78): a run that ends "resumable" (context low,
+ * overflow, or pressured step-limit) is continued by a fresh, SHORTER run
+ * seeded with the handoff packet — the original objective restated verbatim.
+ * After `context.resume_limit` continuations the task escalates once to a
+ * bigger-window model with the reason recorded, or returns partial honestly.
+ * Kill switch: RA_NO_ADAPTIVE=1 restores the old single-run behavior.
+ */
+async function runAdaptive(
+  role: string, task: string, config: RaConfig, ctx: ToolContext,
+  env: Record<string, string>, maxSteps: number, runOpts: RunTaskAgentOptions = {},
+): Promise<TaskResult> {
+  const policy = contextPolicy(config);
+  const adaptive = policy.adaptive && process.env.RA_NO_ADAPTIVE !== "1";
+  // P5.4: token/cost totals accumulate across continuations so the
+  // NDJSON step.done for the stage reports the whole stage's spend.
+  const usageTotals = { tokensIn: 0, tokensOut: 0, costUsd: 0, estimated: false };
+  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated });
+  const stats: ContextStats = { windowTokens: 0, usedTokens: 0, source: "", resumes: 0, compactions: 0, escalations: 0 };
+  const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
+  // P6.4: stats ride both paths — legacy compaction events must land
+  // in the run record too, never vanish with the non-adaptive branch.
+  if (!adaptive) return attachStats(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals }));
+  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals });
+  let resumes = 0;
+  while (result.status === "resumable" && resumes < policy.resumeLimit) {
+    resumes++;
+    stats.resumes = resumes;
+    const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals });
+  }
+  if (result.status === "resumable") {
+    // Context exhausted even after continuations: escalate once to a model
+    // with a larger usable window (reason recorded — the design pack's
+    // "required context exceeds the practical local-server budget" trigger),
+    // or return the partial result honestly when nothing bigger is reachable.
+    const tier = classifyTier(task, role === "ptah" ? "code" : role === "thoth" ? "plan" : undefined);
+    const currentWindow = stats.windowTokens || modelMaxContext(result.model, config).windowTokens;
+    const esc = await pickContextEscalation(jobForRole(role, tier), config, env, result.model, currentWindow);
+    if (esc) {
+      stats.escalations++;
+      const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
+      emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
+      const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals });
+      return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
+    }
+    return attachStats({
+      ...result,
+      status: "partial",
+      output: `${result.output}\n\n[RA: context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"} — partial result. Handoff saved: ${result.handoffPath ?? "not saved"}]`,
+    });
+  }
+  return attachStats(result);
+}
+
+async function executeTaskAgent(
+  role: string, task: string, config: RaConfig, ctx: ToolContext,
+  env: Record<string, string>, maxSteps: number,
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean } } = {},
+): Promise<TaskResult> {
+  ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
+  const initialWrites = ctx.mutations!.count;
+  // Continuation runs inherit edits from earlier runs — the no-edits guard
+  // only applies when nothing has been written for this task yet.
+  let needsEdit = (opts.continuation ?? 0) === 0 && role === "ptah" && (canRunTool(config, "write") || canRunTool(config, "edit")) && /\b(create|write|update|fix|implement|build|change)\b/i.test(task) && !/no (?:tools|files)/i.test(task);
+  let completionRepairs = 0;
+  const assignment = resolveRoleModel(role, config);
+  // Tier routing: ptah classifies the task's own tier (code work → BIG);
+  // thoth is the planner so "plan" classifies as meta-tier (small/LAN) —
+  // planning is small-model work and keeps the local-first lane honest.
+  const tier = classifyTier(task, role === "ptah" ? "code" : role === "thoth" ? "plan" : undefined);
+  const tierModels = (config as RaConfig & { tier_models?: Record<string, string> }).tier_models;
+  // Hybrid routing (ra.76): the mode adjusts the tier decision before
+  // airgap/frontmatter overrides — an agent that pins its model always wins.
+      let configured = applyRoutingMode((tierModels ? tierModel(tier, tierModels) : undefined) ?? assignment.model, tier, config);
+      // A tier entry that is missing must NEVER fall to a hardcoded model id —
+      // it resolves to the configured small/BIG lane for that tier's kind.
+      if (tierModels && !tierModels[tier]) {
+        configured = tier === "code" || tier === "heavy"
+          ? config.model ?? configured
+          : config.small_model ?? configured;
+      }
+  const airgap = isAirgapped(config, env);
+  if (airgap) configured = localizeModel(configured, config.small_model ?? "ollama-lan/qwen3.8:latest");
+  const meta = loadAgentMeta(role, ctx.cwd);
+  // Frontmatter model override takes precedence over config/tier assignment —
+  // must be applied BEFORE the client is picked, or it never takes effect.
+  if (meta.model) configured = meta.model;
+  // Provider Mosaic (ra.77): benchmark-driven capability routing. Picks the
+  // best-profiled model for this agent's job across every configured
+  // provider (local-biased), and returns a failover chain. Frontmatter pins
+  // win; the budget guard keeps the last word on cost.
+  let capabilityChain: string[] = [];
+  if (!meta.model && config.capability_router?.enabled !== false && !airgap) {
+    // Tier lanes win for cheap work (README: "cheap intelligence for volume"):
+    // meta/light tiers (planning, chat, summarizing) never escalate to cloud
+    // via the router — it only re-picks within the tier's own kind.
+    const tierPinned = tier === "meta" || tier === "light";
+    const routing = tierPinned ? null : await pickForJobLive(jobForRole(role, tier), config, env);
+    if (routing) {
+      configured = routing.primary.model;
+      capabilityChain = routing.chain;
+    }
+  }
+  // Budget guard: past budget.session_usd, cloud work downshifts to the local lane.
+  const budgetDownshift = downshiftForBudget(configured, config, undefined, config.provider as Record<string, { options?: { baseURL?: string } }> | undefined);
+  if (budgetDownshift) {
+    configured = budgetDownshift;
+    emitGlobalHook("model.fallback", { from: meta.model ?? "tier", to: budgetDownshift, reason: "session budget breached" });
+  }
+  // Context escalation (ra.78) pins the bigger-window model above all routing.
+  if (opts.modelOverride) configured = opts.modelOverride;
+  if (currentScope()?.node) currentScope()!.node!.model = configured;
+  emitGlobalHook("agent.turn.start", { role, task, model: configured });
+  // Imported UserPromptSubmit handlers run at agent-turn start (Wave B): the
+  // task text is the submitted prompt. A block decision aborts the turn
+  // before any model call — Claude parity for prompt-guard hooks.
+  const promptGuard = await runImportedHooksFor("tui.prompt.append", { prompt: task, cwd: ctx.cwd }, ctx.cwd);
+  if (promptGuard.blocked) {
+    return { role, model: configured, output: `Error: imported hook blocked the prompt: ${promptGuard.reason ?? "denied"}` };
+  }
+  // Native lifecycle hooks (P4.8): one runtime per run. Invalid hook
+  // config throws ConfigError (exit 3) here, before any model call.
+  const hooks = buildHookRuntime(config, {
+    sessionId: currentScope()?.node?.id ?? newHookSessionId(),
+    projectRoot: ctx.cwd,
+    emitTree: daemonHookTreeEmitter(),
+  });
+  const hookAgentBase = { role, model: configured, harnessProfile: resolveRunHarness(configured).profile.id };
+  if (hooks.hasHooks("SessionStart")) {
+    const started = await hooks.fire("SessionStart", { agent: hookAgentBase, nodeId: currentScope()?.node?.id });
+    if (started.blocked) {
+      return { role, model: configured, output: `Error: hook '${started.blockedBy}' blocked session start: ${started.reason ?? "denied"}` };
+    }
+  }
+  if (hooks.hasHooks("UserPromptSubmit")) {
+    const submitted = await hooks.fire("UserPromptSubmit", {
+      prompt: { summary: summarize(task) },
+      agent: hookAgentBase,
+      nodeId: currentScope()?.node?.id,
+    });
+    if (submitted.blocked) {
+      return { role, model: configured, output: `Error: hook '${submitted.blockedBy}' blocked the prompt: ${submitted.reason ?? "denied"}` };
+    }
+  }
+  const { client, model } = await pickClientForModel(configured, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+  const permDetail = loadAgentPermissionDetail(role, ctx.cwd);
+  const agentPerms = permDetail?.tools ?? null;
+  const bashPatterns = permDetail?.bashPatterns ?? [];
+  const steps = Math.min(meta.steps ?? maxSteps, maxSteps);
+  // P4.4: resolve the harness profile for the selected model once per run
+  // and enforce it (context budget/pressure, repair, edit format, retry,
+  // self-review). Throws on a corrupted profile — never silently defaults.
+  // P4.10: a forced profile (bench constant-scaffold runs) wins over
+  // per-model resolution and sticks across fallbacks below.
+  let harness: ResolvedHarness = opts.harnessProfileId
+    ? resolveForcedHarness(opts.harnessProfileId)
+    : resolveRunHarness(configured);
+  const repairState: RepairRunState = newRepairRunState();
+  // P6.4 task-fit subset: Legion passes its subagent role via
+  // opts.toolRole; standalone runs map the agent role.
+  const toolSubset = toolSubsetForRole(opts.toolRole ?? role);
+  let temperature = meta.temperature ?? harness.profile.temperature;
+  ctx = { ...ctx, capabilities: resolveCapabilities(config, agentPerms ?? {}, meta.tools, bashPatterns, ctx.capabilities), sandbox: config.sandbox };
+  needsEdit = needsEdit && (ctx.capabilities!.tools.has("write") || ctx.capabilities!.tools.has("edit"));
+  const mcpRt = ctx.capabilities!.tools.has("mcp") ? await getMcpRuntime(config, ctx) : { tools: [], call: async () => "Error: MCP is not permitted" };
+  const allowed = [...ctx.capabilities!.tools];
+  const hint = buildToolHint(allowed, mcpRt.tools, harness.profile, toolSubset);
+  const accessMode = ctx.capabilities!.readOnly ? "\nThis operation is read-only, including all delegated agents. Inspect and propose; do not modify files." : "";
+  const system = `${loadAgentPrompt(role, ctx.cwd)}${accessMode}${languageDirective()}${loadProjectMemory(ctx.cwd)}\nProject files (top level):\n${tools.listDir(ctx, ".").slice(0, 4000)}\n${hint}`;
+
+  let rootOutput = "";
+  // The active client can change mid-loop: cross-provider failover (quota,
+  // capability chain) re-picks per candidate. Used for the final host tag.
+  let activeClient = client;
+  // Adaptive context ledger (ra.78): plan against the model's USABLE window
+  // (probed/tabled max clamped by the host's num_ctx cap), never the nominal
+  // one. Registry failure disables adaptation for this run, never breaks it.
+  const policy = contextPolicy(config);
+  const adaptive = policy.adaptive && process.env.RA_NO_ADAPTIVE !== "1";
+  let ledger: ContextLedger | null = null;
+  const refreshLedger = async (m: string) => {
+    try {
+      const max = await modelMaxContextLive(activeClient, m, config);
+      const usable: ContextInfo = usableContext(max, m, activeClient.kind, policy);
+      // P4.4: the profile in force for THIS model caps the ledger window
+      // and supplies pressure watermarks (explicit config watermarks win).
+      const profile = resolveRunHarness(m).profile;
+      const window = effectiveWindowTokens(profile, usable.windowTokens);
+      ledger = new ContextLedger(m, window, watermarksFor(profile, config));
+      if (opts.stats) {
+        opts.stats.windowTokens = window;
+        opts.stats.source = usable.source;
+      }
+    } catch {
+      ledger = null;
+    }
+  };
+  if (adaptive) await refreshLedger(configured);
+  const result = await runAgentLoop();
+  if (currentScope()?.node) currentScope()!.node!.model = result.model;
+  // Native TaskComplete (P4.8): observe-only; the task already ended.
+  if (hooks.hasHooks("TaskComplete")) {
+    await hooks.fire("TaskComplete", {
+      agent: { role, model: result.model, harnessProfile: result.harness },
+      result: { status: result.status ?? "done", summary: summarize(result.output) },
+      nodeId: currentScope()?.node?.id,
+    });
+  }
+  return { ...result, host: activeClient.kind === "cloud" ? "cloud" : hostTagOf(activeClient.baseURL) };
+
+  async function runAgentLoop(): Promise<TaskResult> {
+  // P5.6: profile whose hint the system prompt currently carries. A
+  // fallback that re-resolves a different profile refreshes it in-band.
+  let hintProfileId = harness.profile.id;
+  const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+    { role: "system", content: system },
+    ...(currentScope()?.depth === 0 ? ctx.history ?? [] : []),
+    { role: "user", content: `Task: ${task}\nProject cwd: ${ctx.cwd}` },
+  ];
+
+  let last = "";
+  let toolErrors = 0; // P4.4 self-review input
+  let reviewsDone = 0; // P4.4: at most one self-review turn per run
+  let compacted = false; // legacy single-shot compaction latch (non-adaptive)
+  let lastCompactStep = -10; // adaptive: minimum 3 steps between compactions
+
+  /**
+   * P6.4 compaction survival contract, shared by both compaction
+   * sites: plan (verbatim tail) → re-injection set from disk →
+   * PreCompact hook (payload carries the set; block skips) →
+   * structured summary → splice [head, summary, re-injection,
+   * verbatim tail] → event record (stats + Board node). Best-effort:
+   * a failed fold leaves messages untouched.
+   */
+  const performCompaction = async (
+    plan: CompactionPlanV2,
+    step: number,
+    thresholdTokens: number,
+    budget: { tokensUsed?: number; tokensRemaining?: number; contextPressure?: string } | undefined,
+    renderer: ((text: string) => void) | undefined,
+    trigger: string,
+  ): Promise<void> => {
+    const reinjection = buildReinjectionSet({
+      cwd: ctx.cwd,
+      editedFiles: ctx.filesWritten ?? [],
+      maxFiles: harness.profile.compaction.reinjectFiles,
+    });
+    const preCompact = hooks.hasHooks("PreCompact")
+      ? await hooks.fire("PreCompact", {
+          agent: { role, model: usedModel, harnessProfile: harness.profile.id },
+          budget,
+          compact: {
+            summarizeCount: plan.summarize.length,
+            reinject: reinjection.map((i) => i.name),
+            thresholdTokens,
+          },
+          nodeId: currentScope()?.node?.id,
+        })
+      : null;
+    if (preCompact?.blocked) return;
+    try {
+      const { text, schemaOk, verbatimRules } = await compactConversationV2(plan, config, ctx.filesWritten ?? []);
+      messages.splice(0, messages.length,
+        ...plan.head,
+        { role: "user", content: `[Earlier conversation compacted — structured summary (P6.4 survival contract)]\n${text}` },
+        ...(reinjection.length ? [{ role: "user" as const, content: renderReinjection(reinjection) }] : []),
+        ...plan.verbatimTail);
+      const event: CompactionEvent = {
+        at: new Date().toISOString(),
+        step,
+        summarized: plan.summarize.length,
+        keptVerbatim: plan.verbatimTail.length,
+        reinjected: reinjection.map((i) => i.name),
+        thresholdTokens,
+        schemaOk,
+        verbatimRules,
+      };
+      if (opts.stats) {
+        opts.stats.compactions++;
+        (opts.stats.compactionEvents ??= []).push(event);
+      }
+      emitCompactionTreeEvent(event, currentScope()?.node?.id);
+      renderer?.(`\n\x1b[2m[RA compaction: ${plan.summarize.length} messages folded · ${plan.verbatimTail.length} kept verbatim · re-injected ${reinjection.length} item(s) · ${verbatimRules} rule(s) carried]\x1b[0m\n`);
+      void runImportedHooksFor("context.compact", { trigger, summarize: plan.summarize.length, cwd: ctx.cwd }, ctx.cwd);
+    } catch { /* compaction is best-effort */ }
+  };
+  let lowWarned = false;
+  let spawnDisabled = false;
+  let effectiveSteps = steps;
+  let usedModel = model;
+  // Same-kind user chain first, then cross-kind escalation (balanced mode
+  // local→cloud; budget breach cloud→local), then the Provider-Mosaic
+  // capability chain (next-best models for this job, any provider).
+  // fallbackChain itself stays same-kind by contract — escalation and
+  // capability candidates are appended here, at the agent layer.
+  const fallbackModels = [...new Set([
+    ...resolveModelFallbacks(configured, config.fallbacks),
+    ...escalationChain(configured, config),
+    ...capabilityChain,
+  ])];
+  const fallbackEvents: FallbackEvent[] = [];
+  const withFallbacks = (r: TaskResult): TaskResult => {
+    const eff = effortFor(harness.profile, role === "thoth" ? "planner" : role);
+    const params = providerEffortParams(eff, providerKindForProfile(harness.profile));
+    return {
+      ...r,
+      harness: harness.profile.id,
+      effort: { level: eff.level, applied: params.label, supported: params.supported },
+      toolSubset: { role: toolSubset.role, verbs: toolSubset.verbs ? [...toolSubset.verbs].sort() : "full", label: toolSubset.label },
+      ...(fallbackEvents.length > 0 ? { fallbacks: [...fallbackEvents] } : {}),
+    };
+  };
+  const spawn = async (subRole: string, subTask: string): Promise<string> => {
+    if (spawnDisabled) return "Subagent spawn skipped: context is low — finish the current sub-step yourself with direct tools.";
+    // Native SubagentStart/Stop (P4.8): a blocking start hook refuses
+    // the spawn and the parent model hears why.
+    if (hooks.hasHooks("SubagentStart")) {
+      const start = await hooks.fire("SubagentStart", {
+        subagent: { role: subRole, kind: "llm", taskId: subRole },
+        agent: { role, model: usedModel, harnessProfile: harness.profile.id },
+        nodeId: currentScope()?.node?.id,
+      });
+      if (start.blocked) return `Subagent spawn blocked by hook '${start.blockedBy}': ${start.reason ?? "denied"}`;
+    }
+    const result = await runTaskAgent(subRole, subTask, config, ctx, env, 4);
+    if (hooks.hasHooks("SubagentStop")) {
+      await hooks.fire("SubagentStop", {
+        subagent: { role: subRole, kind: "llm", model: result.model, harnessProfile: result.harness, taskId: subRole },
+        result: { status: result.status ?? "done", summary: summarize(result.output) },
+        nodeId: currentScope()?.node?.id,
+      });
+    }
+    return result.output;
+  };
+  // Checkpoint: end this run cleanly carrying a handoff packet (objective,
+  // progress, TODO state, next steps); the adaptive loop in runTaskAgent
+  // resumes a fresh, shorter run seeded with it.
+  const checkpoint = (reason: HandoffReason): TaskResult => {
+    const used = ledger?.usedTokens(messages) ?? 0;
+    const handoff = buildHandoff({
+      role,
+      objective: opts.objective ?? task,
+      reason,
+      continuation: opts.continuation ?? 0,
+      model: usedModel,
+      windowTokens: ledger?.windowTokens ?? 0,
+      usedTokens: used,
+      filesWritten: [...(ctx.filesWritten ?? [])],
+      todos: todoState(ctx.cwd),
+      lastAssistant: last,
+      recent: messages.map((m) => ({ role: m.role, content: m.content })),
+    });
+    const handoffPath = saveHandoff(ctx.cwd, role, opts.continuation ?? 0, handoff);
+    emitGlobalHook("agent.turn.end", { role, model: usedModel, checkpoint: reason });
+    return withFallbacks({
+      role,
+      model: usedModel,
+      output: last || `Run checkpointed (${reason}) — a continuation run resumes from the handoff packet.`,
+      status: "resumable",
+      handoff,
+      handoffPath,
+    });
+  };
+  for (let i = 0; i < effectiveSteps; i++) {
+    // Stream only at the root turn — subagent/parallel outputs would interleave.
+    checkRun();
+    const renderer = scopedRenderer();
+    // Context compaction: fold the middle of the conversation into a summary
+    // so long tool loops stay inside the small-model window. Adaptive runs
+    // re-fire on window pressure (min 3 steps apart) with a per-model
+    // threshold; legacy runs keep the single-shot fixed 60k-char behavior.
+    if (adaptive && ledger) {
+      const pressure = ledger.pressure(messages);
+      liveContextState = {
+        model: usedModel,
+        windowTokens: ledger.windowTokens,
+        budgetTokens: ledger.budgetTokens,
+        usedTokens: ledger.usedTokens(messages),
+        pressure,
+      };
+      // P6.4: per-profile threshold (window fraction vs budget
+      // watermark, whichever fires first) + verbatim tail.
+      const thresholdTokens = compactionThresholdTokens(harness.profile, ledger.budgetTokens, ledger.windowTokens);
+      const plan = planCompactionV2(messages, {
+        thresholdChars: Math.max(8_000, thresholdTokens * 4),
+        verbatimTail: harness.profile.compaction.verbatimTail,
+      });
+      if (plan && i - lastCompactStep >= 3) {
+        lastCompactStep = i;
+        await performCompaction(plan, i, thresholdTokens, {
+          tokensUsed: ledger.usedTokens(messages),
+          tokensRemaining: ledger.remaining(messages),
+          contextPressure: pressure,
+        }, renderer, "auto");
+      }
+      const after = ledger.pressure(messages);
+      if (after === "critical") return checkpoint("low-context");
+      if (after === "low" && !lowWarned) {
+        // Shorter runs under pressure: wrap up within 2 steps, no subagents,
+        // and tell the model to restate the objective + TODO state.
+        lowWarned = true;
+        spawnDisabled = true;
+        effectiveSteps = Math.min(effectiveSteps, i + 2);
+        const remaining = ledger.remaining(messages);
+        messages.push({ role: "user", content: lowContextNotice(remaining) });
+        renderer?.(`\n\x1b[2m[RA context low: ~${remaining} tokens left — wrapping up for a continuation run]\x1b[0m\n`);
+      }
+    } else if (!compacted) {
+      const plan = planCompactionV2(messages, {
+        thresholdChars: COMPACTION_THRESHOLD_CHARS,
+        verbatimTail: harness.profile.compaction.verbatimTail,
+      });
+      if (plan) {
+        compacted = true;
+        await performCompaction(plan, i, Math.floor(COMPACTION_THRESHOLD_CHARS / 4), undefined, renderer, "manual-threshold");
+      }
+    }
+    const keepAlive = env.OLLAMA_KEEP_ALIVE ?? "30m";
+    // P6.4 effort surface: effort is explicit per profile+role and
+    // mapped to provider params (Anthropic thinking budget /
+    // OpenAI-compat reasoning_effort / Ollama think). The April
+    // lesson: an effort default nobody can see is a silent nerf.
+    const effortRole = role === "thoth" ? "planner" : role;
+    const effort = effortFor(harness.profile, effortRole);
+    // Wire kind from the live client (a Claude model behind an
+    // OpenAI-compat gateway takes reasoning_effort, not a thinking
+    // budget); profile family is the fallback.
+    const wireKind = activeClient instanceof AnthropicClient ? "anthropic" : activeClient.openaiCompat ? "openai-compat" : providerKindForProfile(harness.profile);
+    const effortParams = providerEffortParams(effort, wireKind);
+    const thinkingBudget = (effortParams.params.thinking as { budget_tokens?: number } | undefined)?.budget_tokens;
+    const chat = async () => {
+      const signal = reserveCall();
+      // Anthropic thinking: the profile effort budget rides the
+      // per-call seam; AnthropicClient still honours explicit
+      // provider config (thinkingBudgetFor) when no budget is passed.
+      const response = await activeClient.nativeChatStream(usedModel, messages, {
+        temperature,
+        keepAlive,
+        signal,
+        onToken: renderer,
+        // Anthropic requires budget_tokens < max_tokens: raise the
+        // output cap with the budget or high effort crashes the call.
+        ...(thinkingBudget != null ? { thinkingBudget, maxTokens: thinkingBudget + 8192 } : {}),
+        ...(typeof effortParams.params.reasoning_effort === "string" ? { reasoningEffort: effortParams.params.reasoning_effort } : {}),
+        ...(typeof effortParams.params.think === "boolean" ? { think: effortParams.params.think } : {}),
+        // Reserve the window the registry promised (num_ctx) — without it
+        // native Ollama silently truncates to its small server default.
+        ...(adaptive && ledger ? { contextTokens: ledger.windowTokens } : {}),
+      });
+      if (!response.content.trim()) throw new Error(`Empty response from ${usedModel}`);
+      return response;
+    };
+    // Explicit model fallback: provider errors try the chains. Auth failures
+    // and user cancellations never fall back; quota errors mark the provider
+    // exhausted (cooldown) and keep failing over — never silently abort work.
+    const chatWithFallback = async () => {
+      try {
+        return await withRetry(chat, transientRetriesFor(harness.profile));
+      } catch (e) {
+        // Context overflow is not an outage and the fallback chain can't fix
+        // an unsendable prompt — checkpoint + resume instead (ra.78).
+        if (adaptive && isContextOverflowError(e)) throw e;
+        const quotaHit = isQuotaError(e) && !isAuthError(e);
+        // Mark under the CONFIGURED id (provider-prefixed): quotaKey derives the
+        // provider from it, which is what pickForJob checks. usedModel here is
+        // the bare wire id (e.g. "claude-sonnet-5-5") and would mark a key the
+        // router never consults — a rate-limited provider would be re-picked.
+        if (quotaHit) {
+          markExhausted(configured, String(e instanceof Error ? e.message : e).slice(0, 120));
+          // P5.1-prep: the provider's reset hint paces the lane ledger.
+          recordLaneHintFromError(e, configured);
+        }
+        const chain = fallbackModels;
+        if (chain.length === 0 || isAuthError(e) || isUserCancel(e)) throw e;
+        const primary = usedModel;
+        const reason = (quotaHit ? "quota exhausted — " : "") + String(e instanceof Error ? e.message : e).slice(0, 160);
+        let lastErr: unknown = e;
+        for (const candidate of chain) {
+          if (candidate === usedModel) continue;
+          const t0 = Date.now();
+          try {
+            // Cross-provider candidates need their own client (own host/key).
+            const picked = await pickClientForModel(candidate, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+            usedModel = picked.model;
+            activeClient = picked.client;
+            // P4.4: the fallback model runs under ITS OWN harness profile —
+            // re-resolve budget/pressure/repair/edit/retry, reset the repair
+            // streak, and record the profile id on the fallback event.
+            // P4.10 exception: a forced bench profile sticks (the profile is
+            // the variable under test; swapping it would confound the cell).
+            if (!opts.harnessProfileId) harness = resolveRunHarness(candidate);
+            repairState.attempts = 0;
+            temperature = meta.temperature ?? harness.profile.temperature;
+            // P5.6: the system prompt went out with the primary profile's
+            // hint; when the fallback profile differs, correct it in-band
+            // before the retry so guidance matches enforcement.
+            let hintRefreshed = false;
+            if (harness.profile.id !== hintProfileId) {
+              messages.push({ role: "system", content: fallbackHintNote(hintProfileId, harness.profile, candidate) });
+              hintProfileId = harness.profile.id;
+              hintRefreshed = true;
+            }
+            const r = await withRetry(chat, transientRetriesFor(harness.profile));
+            fallbackEvents.push({ from: primary, to: candidate, reason, ms: Date.now() - t0, profile: harness.profile.id, ...(hintRefreshed ? { hintRefreshed } : {}) });
+            renderer?.(`\n\x1b[2m[RA fallback: ${primary} unavailable (${reason}) — using ${candidate}]\x1b[0m\n`);
+            return r;
+          } catch (candErr) {
+            lastErr = candErr;
+            if (isAuthError(candErr) || isUserCancel(candErr)) break;
+            if (isQuotaError(candErr)) {
+              markExhausted(candidate, String(candErr instanceof Error ? candErr.message : candErr).slice(0, 120));
+              recordLaneHintFromError(candErr, candidate);
+            }
+          }
+        }
+        throw new Error(`Model ${primary} failed (${reason}); fallbacks [${chain.join(", ")}] did not recover. Last error: ${String(lastErr instanceof Error ? lastErr.message : lastErr).slice(0, 200)}`);
+      }
+    };
+    let res;
+    try {
+      res = await chatWithFallback();
+    } catch (e) {
+      // The provider refused the prompt as too large: checkpoint and let the
+      // adaptive loop resume with a compact handoff instead of dying.
+      if (adaptive && isContextOverflowError(e)) return checkpoint("context-overflow");
+      throw e;
+    }
+    checkRun();
+    renderer?.("\n");
+    // Extended-thinking channel (Anthropic parity): thinking streams are
+    // kept out of `content`; surface a one-line marker when one arrived.
+    if (res.thinking) {
+      const approx = Math.ceil(res.thinking.length / 4);
+      renderer?.(`\x1b[2m· thinking (${approx} tokens)\x1b[0m\n`);
+    }
+    usedModel = res.model;
+    last = res.content;
+    if (!last.trim()) throw new Error(`Model ${usedModel} returned an empty response`);
+    if (adaptive && ledger) {
+      // Re-resolve the window when the model changed mid-run (failover), then
+      // calibrate the ledger with real token counts (messages.length here is
+      // the prompt size the provider just reported on).
+      if (ledger.model !== usedModel) await refreshLedger(usedModel);
+      ledger.noteUsage(res.usage, messages.length);
+      if (opts.stats) opts.stats.usedTokens = ledger.usedTokens([...messages, { role: "assistant", content: last }]);
+    }
+    const inChars = messages.reduce((n, m) => n + m.content.length, 0);
+    recordChatUsage(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd, harness.profile.id);
+    recordLaneFromChat(res.model, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length });
+    // P5.4: accumulate the same accounting recordChatUsage persists, so
+    // NDJSON step.done reports this stage's real spend.
+    if (opts.usageTotals) {
+      if (!res.usage) opts.usageTotals.estimated = true;
+      const tin = res.usage?.prompt_tokens ?? estimateTokensFromChars(inChars);
+      const tout = res.usage?.completion_tokens ?? estimateTokensFromChars(last.length);
+      opts.usageTotals.tokensIn += tin;
+      opts.usageTotals.tokensOut += tout;
+      opts.usageTotals.costUsd += estimateCost(res.model, tin, tout);
+    }
+    messages.push({ role: "assistant", content: last });
+
+    const filesBefore = ctx.filesWritten?.length ?? 0;
+    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel }, toolSubset });
+    // P5.4 NDJSON events: one step.tool per executed tool call, plus a
+    // step.edit when the call mutated files. DONE is stage completion
+    // (the runner's step.done), not a tool event.
+    if (opts.onEvent) {
+      const verb = last.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
+      if (verb && verb !== "done") {
+        opts.onEvent({ type: "step.tool", step: i, tool: verb, status: tool.note.startsWith("Error:") ? "error" : "done" });
+        const edited = (ctx.filesWritten ?? []).slice(filesBefore);
+        if ((verb === "write" || verb === "edit" || verb === "multiedit") && edited.length) {
+          opts.onEvent({ type: "step.edit", step: i, tool: verb, files: edited });
+        }
+      }
+    }
+    if (tool.note.startsWith("Error:")) toolErrors++;
+    if ((tool.done || !tool.note) && needsEdit && ctx.mutations!.count === initialWrites) {
+      if (completionRepairs++ >= 1 || i === steps - 1) throw new Error(`Agent ${role} ended without applying the requested edits. Last response: ${last.slice(0, 1200)}`);
+      messages.push({ role: "user", content: "No file edits were performed. Complete the requested change using WRITE or EDIT now; a description or simulated tool call is not completion." });
+      continue;
+    }
+    if (tool.done) {
+      // P4.4 self-review: profiles with selfReview always/on-failure get
+      // one review turn before DONE is accepted (when steps remain).
+      if (
+        i < effectiveSteps - 1 &&
+        selfReviewDue(harness.profile, {
+          mutations: ctx.mutations!.count - initialWrites,
+          toolErrors,
+          reviewsDone,
+        })
+      ) {
+        reviewsDone++;
+        messages.push({
+          role: "user",
+          content: `Self-review (harness ${harness.profile.id}, self-review ${harness.profile.retry.selfReview}): before finishing, re-read the files you changed, run the relevant checks with tools, and fix any defect you find. Then return DONE again with your summary.`,
+        });
+        continue;
+      }
+      // Native Stop gate (P4.8): a blocking Stop hook refuses completion
+      // and the agent continues with the reason; the runtime loop guard
+      // caps refusals at 3 per task. On the final step there is no room
+      // to continue, so the block is annotated instead of honored.
+      if (hooks.hasHooks("Stop")) {
+        const stop = await hooks.fireStop({
+          agent: { role, model: res.model, harnessProfile: harness.profile.id },
+          result: { status: "done", summary: summarize(tool.note || last) },
+          budget: ledger ? { tokensUsed: ledger.usedTokens(messages), tokensRemaining: ledger.remaining(messages), contextPressure: ledger.pressure(messages) } : undefined,
+          nodeId: currentScope()?.node?.id,
+        });
+        if (stop.blocked && i < effectiveSteps - 1) {
+          messages.push({
+            role: "user",
+            content: `A Stop hook ('${stop.blockedBy}') blocked completion: ${stop.reason ?? "denied"}. Address it with tools, then return DONE again with your summary.`,
+          });
+          continue;
+        }
+        if (stop.blocked) {
+          emitGlobalHook("agent.turn.end", { role, model: res.model });
+          rootOutput = `${tool.note || last}\n[RA: Stop hook '${stop.blockedBy}' blocked completion (${stop.reason ?? "denied"}) but no steps remain — completing]`;
+          return withFallbacks({ role, model: res.model, output: rootOutput });
+        }
+        if (stop.guardExhausted) {
+          emitGlobalHook("agent.turn.end", { role, model: res.model });
+          rootOutput = `${tool.note || last}\n${stop.annotations.join("\n")}`;
+          return withFallbacks({ role, model: res.model, output: rootOutput });
+        }
+      }
+      emitGlobalHook("agent.turn.end", { role, model: res.model });
+      rootOutput = tool.note || last;
+      return withFallbacks({ role, model: res.model, output: rootOutput });
+    }
+    if (tool.note) {
+      messages.push({ role: "user", content: `Tool result:\n${tool.note}\nContinue your assigned role using only permitted tools. Return DONE with your summary when finished.` });
+      if (i === effectiveSteps - 1) {
+        // Adaptive runs under context pressure checkpoint instead of dying —
+        // a continuation run picks up from the handoff packet.
+        const pressured = lowWarned || (ledger?.pressure(messages) ?? "ok") !== "ok";
+        if (adaptive && pressured) return checkpoint("step-limit");
+        // F4 (Wave 3c): advisory stages (pipeline planner/review roles) degrade
+        // to the last model output instead of throwing — a wandering weak model
+        // on a tiny budget downgrades the stage, never aborts the whole run.
+        if (opts.softStepLimit) {
+          emitGlobalHook("agent.turn.end", { role, model: usedModel, degraded: "step-limit" });
+          return withFallbacks({
+            role, model: usedModel,
+            output: `[RA: ${effectiveSteps}-step limit reached — partial output]${last ? `\n${last}` : ""}`,
+            status: "partial",
+          });
+        }
+        throw new Error(`Agent ${role} reached its ${effectiveSteps}-step limit before finishing. Last tool result: ${tool.note.slice(0, 200)}`);
+      }
+      continue;
+    }
+    break;
+  }
+  emitGlobalHook("agent.turn.end", { role, model: usedModel });
+  rootOutput = last;
+  return withFallbacks({ role, model: usedModel, output: last });
+  }
+}
+
+import { SubagentTree } from "./tui/tree.ts";
+
+/** Track subagent spawns for TUI tree display. */
+export function createSubagentTracker(): SubagentTree {
+  return new SubagentTree();
+}
+
+export async function runOrchestratorTurn(
+  userText: string,
+  config: RaConfig,
+  ctx: ToolContext,
+): Promise<string> {
+  const env = loadEnv(ANUBIS_HOME);
+
+  if (userText.startsWith("read ")) return tools.toolRead(ctx, userText.slice(5).trim());
+  if (/^ls(?:\s|$)/.test(userText) || userText === "list") {
+    return tools.listDir(ctx, userText.replace(/^ls\s*/, "") || ".");
+  }
+
+  // Assistant lane (plan step 2): conversational/research asks take a cheap
+  // single-shot path — no repo scan, no ptah pipeline — with read-only tools.
+  // Edit-intent verbs route to the coding pipeline below instead.
+  const lane = resolveLane(userText);
+
+  // Coding / create tasks → ptah tool loop (edit intent, file+failure context,
+  // or debug cues — a superset of the old create/write/make/build verb list)
+  if (lane.lane === "coding") {
+    let modelTag = "local";
+    let output = "";
+    try {
+      const r = await runTaskAgent("ptah", userText, config, ctx, env);
+      modelTag = r.model;
+      output = r.output;
+    } catch (e) {
+      output = `Error: ${String(e)}`;
+    }
+    return `## ptah (${modelTag})\n${output}`;
+  }
+
+  // Assistant lane (plan step 2): conversational/research asks answered
+  // directly on the small model — no repo scan, no forced plan phase, no
+  // subagents/MoA. Read-only tools (read/search/web) stay available in a
+  // small tool loop; WRITE/EDIT/BASH are gated via assistantCapabilities.
+  return runAssistantTurn(userText, config, ctx, env, lane.reason);
+}
+
+/** One assistant-lane turn: conversational system prompt + read-only tool loop. */
+async function runAssistantTurn(
+  userText: string,
+  config: RaConfig,
+  ctx: ToolContext,
+  env: Record<string, string>,
+  laneReason: string,
+): Promise<string> {
+  return withAgentRun({ limits: config.agent_limits, tree: activeTracker, signal: ctx.signal, renderer: activeStreamRenderer }, () =>
+    withAgentScope("general", userText, async scope => {
+      emitGlobalHook("agent.turn.start", { role: "general", task: userText, lane: "assistant", reason: laneReason });
+      // Imported UserPromptSubmit handlers (Wave B) — same guard as task turns.
+      const promptGuard = await runImportedHooksFor("tui.prompt.append", { prompt: userText, cwd: ctx.cwd }, ctx.cwd);
+      if (promptGuard.blocked) {
+        emitGlobalHook("agent.turn.end", { role: "general", lane: "assistant", blocked: "imported hook" });
+        return `Error: imported hook blocked the prompt: ${promptGuard.reason ?? "denied"}`;
+      }
+      // Native lifecycle hooks (P4.8) in the assistant lane: same gates
+      // as task turns (prompt, tool, stop), one runtime per turn.
+      const hooks = buildHookRuntime(config, {
+        sessionId: scope.node?.id ?? newHookSessionId(),
+        projectRoot: ctx.cwd,
+        emitTree: daemonHookTreeEmitter(),
+      });
+      if (hooks.hasHooks("UserPromptSubmit")) {
+        const submitted = await hooks.fire("UserPromptSubmit", {
+          prompt: { summary: summarize(userText) },
+          agent: { role: "general" },
+          nodeId: scope.node?.id,
+        });
+        if (submitted.blocked) {
+          emitGlobalHook("agent.turn.end", { role: "general", lane: "assistant", blocked: "hook" });
+          return `Error: hook '${submitted.blockedBy}' blocked the prompt: ${submitted.reason ?? "denied"}`;
+        }
+      }
+      const { client, model } = await pickClientForModel(resolveAssistantModel(config), env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+      if (scope.node) scope.node.model = model;
+      // ponytail: short asks are single-shot (1 model call + up to 2 tool
+      // rounds); deep research naturally spills to the coding pipeline via
+      // edit-verb routing or RA_LANE=coding. Ceiling is deliberate — a
+      // general assistant turn should never need 16 steps.
+      const capabilities = assistantCapabilities(config, ctx.capabilities);
+      // P4.4: the assistant lane's small model also runs under its profile.
+      const aHarness = resolveRunHarness(model);
+      const aRepairState = newRepairRunState();
+      const hint = buildToolHint(ASSISTANT_TOOLS, [], aHarness.profile);
+      const system = `${assistantSystemPrompt(ctx.cwd)}\n${hint}`;
+      const aCtx: ToolContext = { ...ctx, capabilities };
+      const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+        { role: "system", content: system },
+        ...(ctx.history ?? []),
+        { role: "user", content: userText },
+      ];
+      let last = "";
+      // Small tool loop: the model may fetch (READ/WEBFETCH/WEBSEARCH/…) then
+      // answer. Cap at 3 model calls — an assistant turn is bounded by design.
+      for (let i = 0; i < 3; i++) {
+        const res = await withRetry(() => client.nativeChatStream(model, messages, {
+          temperature: aHarness.profile.temperature,
+          signal: reserveCall(),
+          onToken: scopedRenderer(),
+        }), transientRetriesFor(aHarness.profile));
+        if (!res.content.trim()) throw new Error(`Empty response from ${model}`);
+        // Extended-thinking channel (Anthropic parity): same one-line marker
+        // as the coding loop; thinking stays out of the visible answer.
+        if (res.thinking) scopedRenderer()?.(`\x1b[2m· thinking (${Math.ceil(res.thinking.length / 4)} tokens)\x1b[0m\n`);
+        recordChatUsage(res.model, client.kind === "cloud", res.usage, {
+          in: messages.reduce((n, m) => n + m.content.length, 0),
+          out: res.content.length,
+        }, ctx.cwd, aHarness.profile.id);
+        recordLaneFromChat(res.model, client.kind === "cloud", res.usage, {
+          in: messages.reduce((n, m) => n + m.content.length, 0),
+          out: res.content.length,
+        });
+        messages.push({ role: "assistant", content: res.content });
+        last = res.content;
+        const tool = await execToolBlock(aCtx, res.content, config, null, undefined, [], undefined, { profile: aHarness.profile, repairState: aRepairState, hooks, hookAgent: { role: "general", model: res.model } });
+        if (tool.done) {
+          // Native Stop gate (P4.8): block → continue with the reason
+          // (loop guard caps refusals; the 3-call lane cap bounds it too).
+          if (hooks.hasHooks("Stop")) {
+            const stop = await hooks.fireStop({
+              agent: { role: "general", model: res.model, harnessProfile: aHarness.profile.id },
+              result: { status: "done", summary: summarize(tool.note || last) },
+              nodeId: scope.node?.id,
+            });
+            if (stop.blocked && i < 2) {
+              messages.push({ role: "user", content: `A Stop hook ('${stop.blockedBy}') blocked completion: ${stop.reason ?? "denied"}. Address it, then return DONE again.` });
+              continue;
+            }
+          }
+          const out = tool.note || last;
+          emitGlobalHook("agent.turn.end", { role: "general", model: res.model, lane: "assistant" });
+          if (hooks.hasHooks("TaskComplete")) {
+            await hooks.fire("TaskComplete", {
+              agent: { role: "general", model: res.model, harnessProfile: aHarness.profile.id },
+              result: { status: "done", summary: summarize(out) },
+              nodeId: scope.node?.id,
+            });
+          }
+          return `## general (${res.model})\n${out}`;
+        }
+        if (tool.note) {
+          messages.push({ role: "user", content: `Tool result:\n${tool.note}\nContinue answering the user. Return DONE with your answer when finished.` });
+          continue;
+        }
+        // Plain reply with no tool call: the answer itself.
+        emitGlobalHook("agent.turn.end", { role: "general", model: res.model, lane: "assistant" });
+        return `## general (${res.model})\n${last}`;
+      }
+      emitGlobalHook("agent.turn.end", { role: "general", model, lane: "assistant" });
+      return `## general (${model})\n${last}`;
+    }));
+}
+
+// ---- MoA aggregation (Phase 0.6) ----
+
+export interface MoAResult {
+  role: string;
+  model: string;
+  output: string;
+}
+
+const FILE_RE = /(?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|jsx|py|go|rs|md|json|html|css|ya?ml)\b/g;
+
+/**
+ * Heuristic disagreement detection across role outputs: conflicting file
+ * targets, or some roles erroring while others succeed. Pure — unit-tested.
+ */
+export function surfaceDisagreements(results: MoAResult[]): string[] {
+  const notes: string[] = [];
+  const fileSets = results.map((r) => ({
+    role: r.role,
+    files: [...new Set((r.output.match(FILE_RE) ?? []).map((f) => f.replace(/^\.\//, "")))],
+    errored: /\b(error|failed|cannot|unable)\b/i.test(r.output),
+  }));
+  const allFiles = new Set(fileSets.flatMap((f) => f.files));
+  const contested = [...allFiles].filter((file) => {
+    const touchers = fileSets.filter((f) => f.files.includes(file)).map((f) => f.role);
+    return touchers.length > 0 && touchers.length < results.length && results.length > 1;
+  });
+  for (const file of contested.slice(0, 5)) {
+    const touchers = fileSets.filter((f) => f.files.includes(file)).map((f) => f.role);
+    notes.push(`${file}: only ${touchers.join(", ")} considered it`);
+  }
+  const errored = fileSets.filter((f) => f.errored).map((f) => f.role);
+  const ok = fileSets.filter((f) => !f.errored).map((f) => f.role);
+  if (errored.length && ok.length) {
+    notes.push(`${errored.join(", ")} reported failures while ${ok.join(", ")} succeeded`);
+  }
+  return notes;
+}
+
+/** Synthesize MOA role outputs into one answer via the small model. */
+export async function aggregateMoa(task: string, results: MoAResult[], config: RaConfig): Promise<string> {
+  return withAgentRun({ limits: config.agent_limits, tree: activeTracker }, () => withAgentScope("synthesis", task, async scope => {
+  const env = loadEnv(ANUBIS_HOME);
+  const { client, model } = await pickClientForModel(resolveAssistantModel(config), env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+  const { buildAggregatePrompt } = await import("../../anubis/src/aggregator.ts");
+  const prompt = buildAggregatePrompt(
+    task,
+    results.map((r) => ({ role: r.role, model: r.model, output: r.output })),
+  );
+  scope.node && (scope.node.model = model);
+  // P4.4: synthesis sampling/retries come from the model's harness profile.
+  const synthHarness = resolveRunHarness(model);
+  const res = await withRetry(() => client.nativeChatStream(model, [
+    {
+      role: "system",
+      content:
+        "You are the RA Mixture-of-Agents aggregator. Merge the role outputs into one coherent, correct answer to the task. Resolve conflicts by preferring the most defensible output. Merge without duplication; do not mention the aggregation process.",
+    },
+    { role: "user", content: prompt },
+  ], { temperature: synthHarness.profile.temperature, signal: reserveCall() }), transientRetriesFor(synthHarness.profile));
+  recordChatUsage(res.model, client.kind === "cloud", res.usage, {
+    in: prompt.length,
+    out: res.content.length,
+  }, undefined, synthHarness.profile.id);
+  recordLaneFromChat(res.model, client.kind === "cloud", res.usage, {
+    in: prompt.length,
+    out: res.content.length,
+  });
+  const disagreements = surfaceDisagreements(results);
+  const notes = disagreements.length
+    ? `\n\nDisagreements:\n${disagreements.map((d) => `- ${d}`).join("\n")}`
+    : "";
+  return `## MoA synthesis (${res.model})\n${res.content}${notes}`;
+  }));
+}

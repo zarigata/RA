@@ -1,7 +1,8 @@
 # Providers — lanes and routing policy
 
-Director order, 2026-12-04. This file is the provider/lane contract;
-ROADMAP P5.1 implements it once the gateway token lands.
+Director order, 2026-12-04. This file is the provider/lane contract.
+**Gateway LIVE since 2026-12-05 ~16:30 -03** (captain-verified);
+P6.1 live-fire fix landed the same day.
 
 ## Gateway
 
@@ -9,8 +10,6 @@ RA's AI endpoint is the feverdream gateway:
 `https://ia.feverdream.cloud/v1` (OpenAI-compatible). The bearer
 token lives in the Secure Vault (`custom.feverdream`) and reaches RA
 only via `{env:VAR}` config templating — never in files or chat.
-Until a working token is entered, RA runs on fake providers and
-recorded lanes, labelled as such.
 
 **Cloudflare wiring requirement (captain-verified 2026-12-04):**
 the gateway sits behind Cloudflare, which answers bare library
@@ -20,21 +19,62 @@ Every RA provider HTTP call therefore sends the browser-like
 client (list/chat/stream), the Anthropic client, `pingCloud`, and
 `ra provider probe` — pinned by `ra/tests/provider-probe.test.ts`
 (the fake gateway records the UA) and
-`anubis/tests/provider-error.test.ts`. A 403/1010 on token day
-means this header regressed, not that the token is wrong. Token
-state at P6 scoping: vault connection live, stored value rejected
-by the gateway (401 with credential attached); reconnect issued by
-the captain — no live wave fires until the captain's re-probe of
-`/v1/models` succeeds. The connector helper
-(`~/workspace/custom-connectors/custom.feverdream/bin/feverdream.py`,
-models/chat/usage) is the captain-side probe path.
+`anubis/tests/provider-error.test.ts`. A 403/1010 means this header
+regressed, not that the token is wrong.
+
+**Client-fingerprint lesson (captain-verified 2026-12-05):** the
+long 401 saga was a client issue, not token values — Python urllib
+requests to `ia.feverdream.cloud` get 401 (Cloudflare
+strips/blocks the Authorization header for that client
+fingerprint), while curl and Bun fetch succeed (HTTP 200) with the
+same token. RA is Bun, so live calls work; the Python connector
+helper (`feverdream.py`) 401s are this fingerprint effect. Probe
+the gateway with curl/Bun/`ra provider probe`, never urllib.
+
+**Wire-model contract (P6.1):** the gateway serves ALIAS ids
+(e.g. `glm-coding-plan-flash`) and echoes the CANONICAL name
+(`glm-5.3-flash`) in response `model` fields. RA sends the served
+id verbatim on every request (`ChatResult.model` = requested id;
+the echo rides `reportedModel`, accounting/display only) —
+feeding the echo back as the next request's model 400s with
+"Unknown model". Explicit `provider/model` selections never
+substitute via probe fallbacks, gateway primaries fall back only
+within the same provider, and bench live pins the model (no
+mid-cell swap; provider failures fail the cell, not the wave).
+Pinned by `ra/tests/bench-livefire.test.ts`.
+
+## Served models (captain-verified 2026-12-05)
+
+| Served id | Profile | Lane | Identity |
+|---|---|---|---|
+| `glm-coding-plan-flash` | glm-5.3-flash | volume | alias |
+| `glm-coding-plan` | glm-5.3 | volume | alias |
+| `codder-claude-opus-5-5` | claude-opus-5.5 | leverage | gateway-claimed (owned_by codder, 156k ctx) — suspected, assumed |
+| `codder-claude-sonnet-5-5` | claude-sonnet-5.5 | leverage | gateway-claimed (owned_by codder, 156k ctx) — suspected, assumed |
+| `qwen4`, `tsdata-qwen4`, `tsdata-qwen4-uncensored` | qwen4-35b-a3b | volume | inferred |
+| `qwen38-super`, `tsdata-qwen3.8-27b-uncensored` | qwen3.8-27b | volume | inferred |
+| `tsdata-bonsai-code-27b` | bonsai-code-27b | volume | inferred profile (no public ranking evidence) |
+| `bonsai`, `inkling`, `loop9b` | generic (inferred) | volume | family label only |
+| `tsdata-inkling-2-mini` | inkling-2-mini | volume | alias |
+| `nemotron-bolt` | nemotron-3-ultra | volume | inferred |
+| `qwen-local`, `qwen-agent`, `qwen-fast`, `qwen-deep` | qwen family (inferred) | volume | family label only |
+| `tsdata-qwen3.8` | — | — | **UNAVAILABLE: broken route** (gateway: model 'qwen3.8' does not exist); use `qwen38-super` |
+
+Local amdserver/tsdata models can be slow/cold (timeouts, one
+concurrency-limit 429 seen): bench live allows a 10-minute chat
+leash (`RA_CHAT_TIMEOUT_MS`), typed 429s retry with backoff, and
+lane pacing gates waves. The mapping lives in code:
+`SERVED_MODEL_FOR_PROFILE` (`ra/src/bench/run.ts`), matrix aliases
+(`ra/src/harness/matrix.ts`), provider models + `identity.assume`
+(`anubis/ra.json`); `ra provider probe feverdream` regenerates
+`benchmarks/feverdream-model-map.json` from the live list.
 
 ## Lanes
 
 | Lane | Models | Used for |
 |---|---|---|
-| **leverage** | Opus 5 only | architecture, hard debugging, final synthesis, bench frontier cells — never volume |
-| **volume** | free gateway models (incl. Ollama Cloud) | scans, summaries, routine fixes, critics, drafting |
+| **leverage** | Opus 5 family + feverdream codder-claude-* (gateway-claimed Opus/Sonnet 5.5) | architecture, hard debugging, final synthesis, bench frontier cells — never volume |
+| **volume** | free gateway models (GLM coding-plan pair, Qwen, Bonsai-Code, incl. Ollama Cloud) | scans, summaries, routine fixes, critics, drafting |
 | **local** | LAN/local runtimes (Ollama LAN, LM Studio, llama.cpp) | volume overflow + near-cap degradation target |
 
 LAN Ollama was probed unreachable from the build VM (localhost and
@@ -42,7 +82,7 @@ the tailnet box), so free gateway models carry volume until
 `OLLAMA_LAN_URL` is set — that env var remains the local unblock.
 
 Lane attribution is mechanical (`ra/src/lanes.ts`): Opus-5-family
-model ids (plus `RA_LEVERAGE_MODELS` overrides) are leverage;
+and codder-claude model ids (plus `RA_LEVERAGE_MODELS` overrides) are leverage;
 local-runtime prefixes (`ollama-lan`, `ollama`, `lmstudio`,
 `llamacpp`, plus `RA_LOCAL_MODELS`) are local; everything else is
 volume. Every MoA card, usage total, and Board row carries its
@@ -120,11 +160,13 @@ environment at call time and never printed or written), GETs
 `/models`, maps each served id to a matrix profile via the P4.4
 resolver (exact / alias / inferred), prints the lane map
 (leverage first), folds gateway limit headers into the ledger,
-and writes `benchmarks/feverdream-model-map.json`. Failures are
-named with contract exits: 3 unconfigured, 4 token missing /
-401 / unreachable. Today's expected state is the exit-4
-missing-token failure, pinned by `ra/tests/provider-probe.test.ts`
-against the in-process fake gateway (`ra/tests/fake-gateway.ts`).
+and writes `benchmarks/feverdream-model-map.json`. Identity
+labels ride along: `identity.assume` declarations resolve the
+real model's profile (labelled `assumed`), and suspicion
+heuristics (owned_by contradiction, Claude window mismatch,
+unverifiable foreign provider) label `suspected: … (inferred)` —
+inference never overrides. Failures are named with contract
+exits: 3 unconfigured, 4 token missing / 401 / unreachable.
 
 ## Status
 
@@ -135,7 +177,14 @@ against the in-process fake gateway (`ra/tests/fake-gateway.ts`).
   Board Band lane strip — all pinned offline against the fake
   gateway (`ra/tests/usage-lanes.test.ts`,
   `ra/tests/router-lanes.test.ts`, `ra/tests/provider-probe.test.ts`).
-- P5.1 execution (gated on token): fire sequence in ROADMAP P5.1 —
+- P6.1 live-fire fix (landed 2026-12-05): gateway LIVE; wire-model
+  pinning, explicit-selection passthrough, provider-aware
+  fallbacks, bench model pinning + cell-failure isolation,
+  served-id mapping (109 profiles), coder-first wave on served
+  ids + leverage frontier cell. Proof: `ra/tests/bench-livefire.test.ts`
+  (canonical-echo fake gateway). Captain fires the live cells:
+  `ra bench plan --coder` prints the exact commands.
+- P5.1 execution (gate cleared): fire sequence in ROADMAP P5.1 —
   probe → map review → paced bench cells → tuned transitions →
   Legion live re-run → Ponytail A/B → hook-reaction proof. The
   parked ≤$50 paid frontier ask is superseded for models the

@@ -1,5 +1,28 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
+## P6.1 live wave — READY TO FIRE (2026-12-05)
+
+Feverdream gateway is LIVE (captain-verified; urllib 401s were a
+Cloudflare client-fingerprint effect — see docs/PROVIDERS.md).
+Live-fire fix landed: wire-model pinning (served alias on every
+request; canonical echo is accounting-only), bench model pinning,
+cell-failure isolation, served-id mapping (109 profiles). Proof:
+`ra/tests/bench-livefire.test.ts` against a canonical-echo fake
+gateway. **No live numbers yet — the captain fires the cells**
+(token handling stays with him). Fire order (`ra bench plan
+--coder`, 18 cells, est. 605,142 tokens at runs=3):
+
+1. Smoke: `ra bench run --suite tb --model feverdream/glm-coding-plan-flash --profile glm-5.3-flash --runs 3 --live`
+2. Coder subset: `ra bench run --coder-first --live --runs 3` (glm pair, qwen4, bonsai-code + generic legs, TB→Pro, leverage frontier `feverdream/codder-claude-opus-5-5` TB last)
+3. Own-work: `ra bench run --suite ownwork --model feverdream/glm-coding-plan-flash --profile glm-5.3-flash --live`
+
+Live results land below in this format (one row per leg; ★ =
+Pareto-optimal; tuned only on live full-suite provenance):
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | median tok | median wall | cost | ★ | runId |
+|---|---|---|---|---|---|---|---|---|---|---|
+| _pending captain fire_ | | | | | | | | | | |
+
 ## Reporting format (P6.4)
 
 Every bench summary now reports the **correctness-vs-cost Pareto

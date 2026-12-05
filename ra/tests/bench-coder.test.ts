@@ -53,27 +53,46 @@ describe("coder-family filter", () => {
 });
 
 describe("coder plan", () => {
-  test("cells: coder profiles + generic legs only, TB first, ascending est tokens", () => {
+  test("cells: served coder profiles + generic legs, frontier TB last, served ids on the wire", () => {
     const plan = buildCoderPlan({ runs: 3 });
     const coders = new Set(plan.coderProfileIds);
+    // P6.1: coder cells target feverdream served models.
+    expect(plan.coderProfileIds).toEqual(["glm-5.3-flash", "glm-5.3", "qwen4-35b-a3b", "bonsai-code-27b"]);
+    expect(plan.frontierProfileId).toBe("claude-opus-5.5");
     for (const c of plan.cells) {
-      if (c.profileId !== "generic") expect(coders.has(c.profileId)).toBe(true);
+      if (c.profileId !== "generic") expect(coders.has(c.profileId) || c.profileId === plan.frontierProfileId).toBe(true);
+      // Every command sends a served gateway id, never a canonical profile id.
+      expect(c.command).toContain("--model feverdream/");
+      expect(c.model.startsWith("feverdream/")).toBe(true);
     }
-    // Generic legs retained: one per coder profile per suite.
+    // Generic legs: one per coder profile per suite + one frontier TB leg.
     const generic = plan.cells.filter((c) => c.profileId === "generic");
-    expect(generic.length).toBe(plan.coderProfileIds.length * 2);
-    expect(plan.cells.length).toBe(plan.coderProfileIds.length * 2 * 2);
-    // Fire order: every tb cell before every pro cell; est ascending within suite.
-    const firstPro = plan.cells.findIndex((c) => c.suite === "pro");
-    expect(plan.cells.slice(0, firstPro).every((c) => c.suite === "tb")).toBe(true);
+    expect(generic.length).toBe(plan.coderProfileIds.length * 2 + 1);
+    expect(plan.cells.length).toBe(plan.coderProfileIds.length * 2 * 2 + 2);
+    // Frontier cells: TB only, codder opus served id, fired last.
+    const frontier = plan.cells.filter((c) => c.model === "feverdream/codder-claude-opus-5-5");
+    expect(frontier.length).toBe(2);
+    expect(frontier.every((c) => c.suite === "tb")).toBe(true);
+    expect(plan.cells.slice(-2)).toEqual(frontier);
+    // Coder fire order: every tb cell before every pro cell; profile
+    // legs (est ascending) before generic legs (est ascending).
+    const coderCells = plan.cells.slice(0, -2);
+    const firstPro = coderCells.findIndex((c) => c.suite === "pro");
+    expect(coderCells.slice(0, firstPro).every((c) => c.suite === "tb")).toBe(true);
     for (const suite of ["tb", "pro"] as const) {
-      const ests = plan.cells.filter((c) => c.suite === suite).map((c) => c.estTokens);
-      expect([...ests].sort((a, b) => a - b)).toEqual(ests);
+      const inSuite = coderCells.filter((c) => c.suite === suite);
+      // Profile legs follow served-wave order (fast hosted first).
+      const profIds = inSuite.filter((c) => c.profileId !== "generic").map((c) => c.profileId);
+      expect(profIds).toEqual(plan.coderProfileIds);
+      const genEsts = inSuite.filter((c) => c.profileId === "generic").map((c) => c.estTokens);
+      expect([...genEsts].sort((a, b) => a - b)).toEqual(genEsts);
+      expect(inSuite.findIndex((c) => c.profileId === "generic")).toBe(profIds.length);
     }
     // First cell is a TB profile leg with the minimum TB estimate (first live smoke).
     expect(plan.cells[0]?.suite).toBe("tb");
     expect(plan.cells[0]?.profileId).not.toBe("generic");
     expect(plan.cells[0]?.command).toContain("--live");
+    expect(plan.cells[0]?.command).toContain("feverdream/glm-coding-plan-flash");
   });
 
   test("totals reconcile with the full plan subset", () => {
@@ -115,9 +134,12 @@ describe("runCoderFirst", () => {
     expect(result.budgetExceeded).toBe(false);
     expect(result.rows.length).toBeGreaterThan(0);
     expect(result.rows.every((r) => r.pass)).toBe(true);
-    // TB groups before Pro groups.
+    // Coder TB groups before Pro groups; frontier TB group last (P6.1).
     const suites = result.summaries.map((s) => s.suite);
-    expect(suites.indexOf("pro")).toBeGreaterThan(suites.lastIndexOf("tb"));
+    const coderSuites = suites.slice(0, -1);
+    expect(coderSuites.indexOf("pro")).toBeGreaterThan(coderSuites.lastIndexOf("tb"));
+    expect(result.summaries.at(-1)?.model).toBe("feverdream/codder-claude-opus-5-5");
+    expect(result.summaries.at(-1)?.suite).toBe("tb");
     // Each group carries its profile leg + generic leg.
     for (const s of result.summaries) {
       const ids = s.scores.map((x) => x.profileId);

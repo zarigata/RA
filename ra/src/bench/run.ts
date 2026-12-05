@@ -449,8 +449,18 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
           model: opts.model,
         });
         try {
-          const laneResult = await lane({ task, worktree, scaffold, profile, model: opts.model });
-          const verify = await runVerify(task, worktree);
+          // P6.1: a provider failure fails the CELL, never the wave —
+          // slow/cold gateway-local models time out and 429; the row
+          // records the failure honestly and the wave continues.
+          let laneResult: LaneResult;
+          let laneError: string | undefined;
+          try {
+            laneResult = await lane({ task, worktree, scaffold, profile, model: opts.model });
+          } catch (e) {
+            laneError = String(e instanceof Error ? e.message : e).slice(0, 300);
+            laneResult = { tokensIn: 0, tokensOut: 0, costUsd: 0, wallMs: 0, tokensEstimated: false };
+          }
+          const verify = laneError ? { pass: false, checks: [] as { name: string; pass: boolean }[], error: laneError } : await runVerify(task, worktree);
           spent += laneResult.costUsd;
           const failedChecks = verify.checks.filter((c) => !c.pass).map((c) => c.name);
           const row: BenchRow = {
@@ -613,10 +623,33 @@ export const LIVE_WAVE_PROFILES = [
   "qwen3-coder-30b", "qwen3.8-27b", "devstral-24b", "gpt-oss-20b", "qwen2.5-coder-7b",
   "qwen2.5-coder-14b", "qwen3-coder-flash", "deepseek-coder-v2-16b",
   "llama3.1-8b", "deepseek-r1-14b", "gemma4-e4b", "qwen3-8b",
-  "deepseek-v4.1-flash", "glm-5.3-flash", "minimax-m3.1-flash", "gpt-6-luna", "qwen3.8-flash",
-  "claude-opus-5.5", "claude-fable-5.2", "gpt-6.2-astra", "gemini-4-carbon", "gemini-4-argon",
+  "deepseek-v4.1-flash", "glm-5.3-flash", "glm-5.3", "qwen4-35b-a3b", "bonsai-code-27b",
+  "minimax-m3.1-flash", "gpt-6-luna", "qwen3.8-flash",
+  "claude-opus-5.5", "claude-sonnet-5.5", "claude-fable-5.2", "gpt-6.2-astra", "gemini-4-carbon", "gemini-4-argon",
   "muse-spark-1.1", "grok-4.7", "copilot-fusion",
 ];
+
+/**
+ * P6.1: profile → feverdream SERVED model id (captain-verified
+ * /v1/models 2026-12-05). Bench cells send the served id on the
+ * wire; the profile only shapes the harness. Profiles without a
+ * served id keep their canonical id (non-gateway waves).
+ */
+export const SERVED_MODEL_FOR_PROFILE: Record<string, string> = {
+  "glm-5.3-flash": "feverdream/glm-coding-plan-flash",
+  "glm-5.3": "feverdream/glm-coding-plan",
+  "qwen4-35b-a3b": "feverdream/qwen4",
+  "qwen3.8-27b": "feverdream/qwen38-super",
+  "bonsai-code-27b": "feverdream/tsdata-bonsai-code-27b",
+  "claude-opus-5.5": "feverdream/codder-claude-opus-5-5",
+  "claude-sonnet-5.5": "feverdream/codder-claude-sonnet-5-5",
+};
+
+/** Served coder cells of the live wave (director: coder models first). */
+export const SERVED_CODER_PROFILE_IDS = ["glm-5.3-flash", "glm-5.3", "qwen4-35b-a3b", "bonsai-code-27b"];
+
+/** Leverage frontier cell profile (TB only, fires after coder cells). */
+export const FRONTIER_PROFILE_ID = "claude-opus-5.5";
 
 // ------------------------------------------------------------ coder-first
 //
@@ -638,37 +671,61 @@ export function coderProfileIds(ids: string[] = LIVE_WAVE_PROFILES): string[] {
   return ids.filter((id) => id !== "generic" && isCoderProfile(resolveForcedHarness(id).profile));
 }
 
-/** Fire order: TB suite first, then ascending estimated tokens (cheapest first; profile leg before its generic control on ties). */
+/**
+ * Fire order: TB suite first; within a suite, profile legs before
+ * generic control legs. Profile legs follow served-wave order
+ * (SERVED_CODER_PROFILE_IDS — fast hosted GLM first, slow/cold
+ * gateway-locals later; the first cell is the live smoke), then
+ * ascending estimated tokens.
+ */
 export function orderCellsCoderFirst(cells: PlanCell[]): PlanCell[] {
   const suiteRank = (s: BenchSuite) => (s === "tb" ? 0 : 1);
   const genericRank = (c: PlanCell) => (c.profileId === "generic" ? 1 : 0);
+  const servedRank = (c: PlanCell) => {
+    const i = SERVED_CODER_PROFILE_IDS.indexOf(c.profileId);
+    return i >= 0 ? i : SERVED_CODER_PROFILE_IDS.length;
+  };
   return [...cells].sort(
-    (a, b) => suiteRank(a.suite) - suiteRank(b.suite) || a.estTokens - b.estTokens || genericRank(a) - genericRank(b) || a.profileId.localeCompare(b.profileId),
+    (a, b) => suiteRank(a.suite) - suiteRank(b.suite) || genericRank(a) - genericRank(b) || servedRank(a) - servedRank(b) || a.estTokens - b.estTokens || a.profileId.localeCompare(b.profileId) || a.model.localeCompare(b.model),
   );
 }
 
 export interface CoderPlan extends LivePlan {
   coderProfileIds: string[];
+  frontierProfileId: string;
 }
 
-/** The coder-first subset of the live plan, cells in fire order. */
+/**
+ * The coder-first subset of the live plan, cells in fire order.
+ * P6.1: cells target feverdream SERVED coder models (glm-coding-plan
+ * pair, qwen4, tsdata-bonsai-code-27b) with generic legs on the same
+ * served ids, then the leverage frontier cell (codder-claude-opus-5-5,
+ * TB only) last. Slow/cold gateway-local models: bench live pins the
+ * model, allows a 10-minute chat leash, and retries typed 429s with
+ * backoff — pacing (lane windows) still gates the wave.
+ */
 export function buildCoderPlan(opts: {
   cwd?: string;
   tasksRoot?: string;
   runs?: number;
   modelFor?: (profileId: string) => string;
 } = {}): CoderPlan {
-  const ids = coderProfileIds();
+  const ids = SERVED_CODER_PROFILE_IDS;
   const plan = buildLivePlan({ cwd: opts.cwd, tasksRoot: opts.tasksRoot, runs: opts.runs, profileIds: ids, modelFor: opts.modelFor });
-  const cells = orderCellsCoderFirst(plan.cells);
+  const coderCells = orderCellsCoderFirst(plan.cells);
+  const frontierPlan = buildLivePlan({ cwd: opts.cwd, tasksRoot: opts.tasksRoot, runs: opts.runs, profileIds: [FRONTIER_PROFILE_ID], modelFor: opts.modelFor });
+  const frontierCells = orderCellsCoderFirst(frontierPlan.cells.filter((c) => c.suite === "tb"));
+  const cells = [...coderCells, ...frontierCells];
   return {
     ...plan,
     cells,
     totalEstTokens: cells.reduce((s, c) => s + c.estTokens, 0),
     coderProfileIds: ids,
+    frontierProfileId: FRONTIER_PROFILE_ID,
     instructions: [
-      `Coder-first subset (director order 2026-12-05): ${ids.length} coder-family profiles (${ids.join(", ")}) + generic legs, TB suite first, cheapest cell first.`,
+      `Coder-first subset (director order 2026-12-05): served coder models ${ids.map((id) => SERVED_MODEL_FOR_PROFILE[id]).join(", ")} + generic legs on the same served ids, TB suite first, cheapest cell first; leverage frontier cell ${SERVED_MODEL_FOR_PROFILE[FRONTIER_PROFILE_ID]} (TB only) fires last.`,
       "First cell = first live smoke: run it alone first (`ra bench run --coder-first --live` starts there); a green smoke proves token + provider + scaffold before the subset spends.",
+      "Wire contract (P6.1): --model carries the SERVED id (feverdream/<alias>); --profile only shapes the harness. Bench live pins the model — provider failures fail the cell honestly, never swap models mid-cell.",
       ...plan.instructions,
     ],
   };
@@ -716,7 +773,9 @@ export async function runCoderFirst(opts: CoderFirstRunOptions = {}): Promise<{
     g.minEst = Math.min(g.minEst, cell.estTokens);
   }
   const suiteRank = (s: BenchSuite) => (s === "tb" ? 0 : 1);
-  groups.sort((a, b) => suiteRank(a.suite) - suiteRank(b.suite) || a.minEst - b.minEst);
+  // P6.1: the leverage frontier group fires after every coder group.
+  const frontierRank = (g: { profileIds: string[] }) => (g.profileIds.includes(FRONTIER_PROFILE_ID) ? 1 : 0);
+  groups.sort((a, b) => frontierRank(a) - frontierRank(b) || suiteRank(a.suite) - suiteRank(b.suite) || a.minEst - b.minEst);
 
   const summaries: BenchSummary[] = [];
   const rows: BenchRow[] = [];
@@ -781,7 +840,7 @@ export function buildLivePlan(opts: {
   const cwd = opts.cwd ?? RA_ROOT;
   const runs = opts.runs ?? 3;
   const profileIds = opts.profileIds ?? LIVE_WAVE_PROFILES;
-  const modelFor = opts.modelFor ?? ((id: string) => id);
+  const modelFor = opts.modelFor ?? ((id: string) => SERVED_MODEL_FOR_PROFILE[id] ?? id);
   // Latest recorded summary per suite (estimates are per-suite).
   const recordedBySuite = new Map<BenchSuite, BenchSummary>();
   const runsDir = join(cwd, "benchmarks", "runs");
@@ -846,6 +905,7 @@ export function buildLivePlan(opts: {
     instructions: [
       "Endpoint: https://ia.feverdream.cloud/v1 (OpenAI-compatible). Configure it as an RA provider block with the bearer token referenced via {env:...} templating — the token itself comes from the Secure Vault, never from chat or files.",
       "Map each served model id to its profile first: `ra harness resolve <model-id>` (exact/alias/inferred). A profile tunes only from a live full-suite run under its own id; inferred profiles stay provisional until a registry profile exists.",
+      "Served-id wire contract (P6.1): cells send feverdream/<served-alias> on the wire (SERVED_MODEL_FOR_PROFILE); the forced profile only shapes the harness, and bench live pins the model (no mid-cell swap). Gateway-local models (qwen/bonsai/tsdata) can be slow/cold — bench allows a 10-minute chat leash and retries typed 429s; lane pacing still gates the wave. tsdata-qwen3.8 route is BROKEN (gateway: model 'qwen3.8' does not exist) — use qwen38-super.",
       "Run order: local set first (free), then cheap hosted, then frontier. The generic leg runs once per suite as the constant-scaffold control every tuned profile must beat.",
       "Each cell writes JSONL + summary under benchmarks/runs/ and applies tuned transitions with provenance (suite, date, endpoint, scaffold version). Publish the table in benchmarks/RESULTS.md — never bare numbers.",
       "Budget guard: add --budget <usd> per cell; the runner stops before exceeding it and exits 5.",

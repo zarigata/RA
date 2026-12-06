@@ -32,6 +32,10 @@ medians on death-heavy legs understate true cost.
 | 2026-12-05 | pro | feverdream/glm-coding-plan | generic | 0.167 | 0.500 | 0.167 | 0 | 0† | 0† | $0 gw | | bench-2026-12-05T22-03-42 |
 | 2026-12-06 | tb | feverdream/codder-claude-opus-5-5 | claude-opus-5.5 | 0.083 | 0.083 | 0.083 | 0 | 0† | 0† | $0 gw | | bench-2026-12-06T01-36-44 |
 | 2026-12-06 | tb | feverdream/codder-claude-opus-5-5 | generic | 0.083 | 0.083 | 0.083 | 0 | 0† | 0† | $0 gw | | bench-2026-12-06T01-36-44 |
+| 2026-12-06 | tb | feverdream/glm-coding-plan | glm-5.3 | 0.444 | 0.583 | 0.444 | 0 | 4084.5 | 12825.5ms | $0 gw | | bench-2026-12-06T12-29-00 |
+| 2026-12-06 | tb | feverdream/glm-coding-plan | generic | 0.583 | 0.750 | 0.583 | 0 | 4973 | 16545.5ms | $0 gw | ★ | bench-2026-12-06T12-29-00 |
+| 2026-12-06 | pro | feverdream/glm-coding-plan | glm-5.3 | 0.958 | 1.000 | 0.958 | 0 | 11223.5 | 25829ms | $0 gw | | bench-2026-12-06T12-57-11 |
+| 2026-12-06 | pro | feverdream/glm-coding-plan | generic | 0.958 | 1.000 | 1.000 | 1 | 9269.5 | 21213.5ms | $0 gw | ★ | bench-2026-12-06T12-57-11 |
 
 † Median 0 = pre-fix recording (lane-throw cells recorded 0 tokens/wall);
 not a cost claim. Unjudged legs (provider death, clean p@1 undefined —
@@ -72,12 +76,22 @@ pairs, JSON form, unterminated), smoke corpus +6 cases
 usage on failed cells, 900s live run-deadline floor. Tests: ra
 1322/0, anubis 394/5skip/0.
 
-**Before → after (gate verdict pending captain fire):** re-run
-`ra bench run --suite tb --model feverdream/glm-coding-plan
---profile glm-5.3 --generic --runs 3 --live` and the pro twin, then
-`ra harness gate glm-5.3`. Before: tb 0.194 / pro 0.125 (above).
-After: _pending — token handling stays with the captain; the daily
-crew's sandbox cannot hold the vault surrogate (authd 403)._
+**Before → after — GATE PASS (fired by the captain 2026-12-06,
+systemd `ra-glm-gate`):** tb 0.194 → **0.444** (generic 0.250 →
+0.583; profile Δ −0.139 but −889 median tokens), pro 0.125 →
+**0.958** (generic 0.167 → 0.958 raw / 1.000 clean; profile
+23/24, generic 23/24 with 1 provider-error). Gate: **PASS** on pro
+(+83.3 pts, tokenWarning false; `benchmarks/gate-state.json`).
+The dialect class is eliminated: `edit-format-reject` profile tb
+11→0, pro 19→0; generic tb 15→1, pro 20→0. Both legs lifted
+because `normalizeToolText` is shared lane code — the repair is a
+lane-level win, and the profile's remaining tb deficit (wrong-answer
+16, timeout 2, tool-call-malformed 2; `tb-dedupe` 3/3 profile-only;
+`tb-log-count`/`tb-log-forensics` fail both legs 3/3) is iteration
+2's target: glm-5.3 strict repair vs generic aggressive. The
+provider-death tuned guard also landed with this publish: an
+all-provider-error leg can no longer earn `live-eval`
+(`bench/status.ts`, tests in `ra/tests/bench.test.ts`).
 
 ## Reporting format (P6.4)
 
@@ -843,7 +857,7 @@ builder on qwen3-coder-30b):
 | bonsai-code-27b | pro | 0.542 vs 0.417 | 0.771 vs 0.524 | +0.125 | 2026-12-05 |
 | glm-5.3-flash | tb | 0.472 vs 0.417 | 0.472 vs 0.455 | +0.056 | 2026-12-05 |
 | glm-5.3-flash | pro | 0.792 vs 0.875 | 0.792 vs 0.875 | −0.083 (generic dominates) | 2026-12-05 |
-| glm-5.3 | tb | 0.194 vs 0.250 | 0.208 vs 0.250 | −0.056 REWORK → dialect repair 2026-12-06 | 2026-12-05 |
-| glm-5.3 | pro | 0.125 vs 0.167 | 0.125 vs 0.167 | −0.042 REWORK | 2026-12-05 |
+| glm-5.3 | tb | 0.444 vs 0.583 | 0.444 vs 0.583 | −0.139 (was −0.056 pre-repair; both legs lifted, profile −889 tok) → iteration 2: strict-repair trial | 2026-12-06 |
+| glm-5.3 | pro | 0.958 vs 0.958 | 0.958 vs 1.000 | 0.000 raw (was −0.042) — GATE PASS +83.3 pts vs own previous | 2026-12-06 |
 | claude-opus-5.5 | tb | 0.083 vs 0.083 (runs=1, deadline-bound) | 0.083 | 0.000 — unjudged, re-fire owed | 2026-12-06 |
 | qwen4-35b-a3b | tb+pro | 0.000 (120/120 provider 502) | — | unjudged — provider death | 2026-12-05 |

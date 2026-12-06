@@ -1,0 +1,182 @@
+{
+  "generatedAt": "2026-12-06T12:28:27.148Z",
+  "provider": "feverdream",
+  "host": "ia.feverdream.cloud",
+  "note": "Served model → matrix profile mapping from `ra provider probe`. source: exact = registry id, alias = alias match, inferred = family+tier inference (provisional until a registry profile exists).",
+  "models": [
+    {
+      "id": "codder-claude-opus-5-5",
+      "profileId": "claude-opus-5.5",
+      "profileModel": "Claude Opus 5.5",
+      "source": "assumed",
+      "lane": "leverage",
+      "tier": "frontier-cloud",
+      "identity": {
+        "assumed": "claude-opus-5.5",
+        "suspected": "suspected: non-anthropic (inferred, strong) — context window 156,000 matches no known Claude window (200k / 1M). Declare the real model with --assume-model or provider identity config to resolve its profile."
+      }
+    },
+    {
+      "id": "bonsai",
+      "profileId": "bonsai",
+      "profileModel": "bonsai",
+      "source": "inferred",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "codder-claude-sonnet-5-5",
+      "profileId": "claude-sonnet-5.5",
+      "profileModel": "Claude Sonnet 5.5",
+      "source": "assumed",
+      "lane": "volume",
+      "tier": "mid-cloud",
+      "identity": {
+        "assumed": "claude-sonnet-5.5",
+        "suspected": "suspected: non-anthropic (inferred, strong) — context window 156,000 matches no known Claude window (200k / 1M). Declare the real model with --assume-model or provider identity config to resolve its profile."
+      }
+    },
+    {
+      "id": "glm-coding-plan",
+      "profileId": "glm-5.3",
+      "profileModel": "GLM 5.3",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "glm-coding-plan-flash",
+      "profileId": "glm-5.3-flash",
+      "profileModel": "GLM 5.3 Flash",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "inkling",
+      "profileId": "inkling-2-small",
+      "profileModel": "Inkling 2 Small",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "loop9b",
+      "profileId": "loop9b",
+      "profileModel": "loop9b",
+      "source": "inferred",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "nemotron-bolt",
+      "profileId": "nemotron-3-ultra",
+      "profileModel": "Nemotron 3 Ultra 550B",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "qwen-agent",
+      "profileId": "qwen-agent",
+      "profileModel": "qwen-agent",
+      "source": "inferred",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "qwen-deep",
+      "profileId": "qwen-deep",
+      "profileModel": "qwen-deep",
+      "source": "inferred",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "qwen-fast",
+      "profileId": "qwen-fast",
+      "profileModel": "qwen-fast",
+      "source": "inferred",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "qwen-local",
+      "profileId": "qwen-local",
+      "profileModel": "qwen-local",
+      "source": "inferred",
+      "lane": "volume",
+      "tier": "mid-cloud"
+    },
+    {
+      "id": "qwen38-super",
+      "profileId": "qwen3.8-27b",
+      "profileModel": "Qwen3.8 27B (local)",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "local-large"
+    },
+    {
+      "id": "qwen4",
+      "profileId": "qwen4-35b-a3b",
+      "profileModel": "Qwen4 35B-A3B (local)",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "local-large"
+    },
+    {
+      "id": "tsdata-bonsai-code-27b",
+      "profileId": "bonsai-code-27b",
+      "profileModel": "Bonsai Code 27B (gateway local)",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "code-specialized"
+    },
+    {
+      "id": "tsdata-inkling-2-mini",
+      "profileId": "inkling-2-mini",
+      "profileModel": "Inkling 2 Mini (local)",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "local-large"
+    },
+    {
+      "id": "tsdata-qwen3.8",
+      "profileId": "qwen3.8-27b",
+      "profileModel": "Qwen3.8 27B (local)",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "local-large"
+    },
+    {
+      "id": "tsdata-qwen3.8-27b-uncensored",
+      "profileId": "qwen3.8-27b",
+      "profileModel": "Qwen3.8 27B (local)",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "local-large"
+    },
+    {
+      "id": "tsdata-qwen4",
+      "profileId": "qwen4-35b-a3b",
+      "profileModel": "Qwen4 35B-A3B (local)",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "local-large"
+    },
+    {
+      "id": "tsdata-qwen4-uncensored",
+      "profileId": "qwen4-35b-a3b",
+      "profileModel": "Qwen4 35B-A3B (local)",
+      "source": "alias",
+      "lane": "volume",
+      "tier": "local-large"
+    }
+  ],
+  "laneCounts": {
+    "leverage": 1,
+    "volume": 19,
+    "local": 0
+  },
+  "rateLimit": {}
+}

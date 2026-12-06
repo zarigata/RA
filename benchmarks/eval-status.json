@@ -29,11 +29,11 @@
       "profileId": "glm-5.3",
       "status": "live-eval",
       "suite": "pro",
-      "date": "2026-12-05",
+      "date": "2026-12-06",
       "model": "feverdream/glm-coding-plan",
       "endpoint": "configured",
       "scaffoldVersion": "ra-bench-scaffold-v1",
-      "passAt1": 0.125,
+      "passAt1": 0.9583333333333334,
       "runsPerTask": 3,
       "tasksCovered": 8
     },

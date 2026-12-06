@@ -1,103 +1,71 @@
 {
-  "runId": "bench-2026-12-06T01-36-44",
-  "suite": "tb",
-  "model": "feverdream/codder-claude-opus-5-5",
+  "runId": "bench-2026-12-06T12-57-11",
+  "suite": "pro",
+  "model": "feverdream/glm-coding-plan",
   "live": true,
   "endpoint": "configured",
   "scaffoldVersion": "ra-bench-scaffold-v1",
   "date": "2026-12-06",
   "controls": [
     {
-      "taskId": "tb-build-fix",
-      "suite": "tb",
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "tb-checksum-manifest",
-      "suite": "tb",
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "tb-config-repair",
-      "suite": "tb",
+      "taskId": "pro-py-parser",
+      "suite": "pro",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "tb-csv-transform",
-      "suite": "tb",
+      "taskId": "pro-py-queue",
+      "suite": "pro",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "tb-dedupe",
-      "suite": "tb",
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "tb-env-merge",
-      "suite": "tb",
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "tb-fix-script",
-      "suite": "tb",
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "tb-json-extract",
-      "suite": "tb",
-      "solutionPasses": true,
-      "fixtureFails": true,
-      "ok": true,
-      "detail": "solution passes, fixture fails"
-    },
-    {
-      "taskId": "tb-log-count",
-      "suite": "tb",
-      "solutionPasses": true,
-      "fixtureFails": true,
-      "ok": true,
-      "detail": "solution passes, fixture fails"
-    },
-    {
-      "taskId": "tb-log-forensics",
-      "suite": "tb",
-      "solutionPasses": true,
-      "fixtureFails": true,
-      "ok": true,
-      "detail": "solution passes, fixture fails"
-    },
-    {
-      "taskId": "tb-rename-batch",
-      "suite": "tb",
-      "solutionPasses": true,
-      "fixtureFails": true,
-      "ok": true,
-      "detail": "solution passes, fixture fails"
-    },
-    {
-      "taskId": "tb-symlink-repair",
-      "suite": "tb",
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
@@ -106,131 +74,103 @@
   ],
   "scores": [
     {
-      "profileId": "claude-opus-5.5",
-      "tasks": 12,
-      "runsPerTask": 1,
-      "passAt1": 0.08333333333333333,
-      "passAtK": 0.08333333333333333,
-      "medianTokens": 0,
-      "medianWallMs": 0,
+      "profileId": "glm-5.3",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 0.9583333333333334,
+      "passAtK": 1,
+      "providerErrors": 0,
+      "cleanPassAt1": 0.9583333333333334,
+      "medianTokens": 11223.5,
+      "medianWallMs": 25829,
       "totalCostUsd": 0,
       "perTask": {
-        "tb-build-fix": {
-          "n": 1,
-          "c": 0
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 3
         },
-        "tb-checksum-manifest": {
-          "n": 1,
-          "c": 0
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 3
         },
-        "tb-config-repair": {
-          "n": 1,
-          "c": 1
+        "pro-py-parser": {
+          "n": 3,
+          "c": 3
         },
-        "tb-csv-transform": {
-          "n": 1,
-          "c": 0
+        "pro-py-queue": {
+          "n": 3,
+          "c": 3
         },
-        "tb-dedupe": {
-          "n": 1,
-          "c": 0
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 2
         },
-        "tb-env-merge": {
-          "n": 1,
-          "c": 0
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 3
         },
-        "tb-fix-script": {
-          "n": 1,
-          "c": 0
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 3
         },
-        "tb-json-extract": {
-          "n": 1,
-          "c": 0
-        },
-        "tb-log-count": {
-          "n": 1,
-          "c": 0
-        },
-        "tb-log-forensics": {
-          "n": 1,
-          "c": 0
-        },
-        "tb-rename-batch": {
-          "n": 1,
-          "c": 0
-        },
-        "tb-symlink-repair": {
-          "n": 1,
-          "c": 0
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 3
         }
       }
     },
     {
       "profileId": "generic",
-      "tasks": 12,
-      "runsPerTask": 1,
-      "passAt1": 0.08333333333333333,
-      "passAtK": 0.08333333333333333,
-      "medianTokens": 0,
-      "medianWallMs": 0,
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 0.9583333333333333,
+      "passAtK": 1,
+      "providerErrors": 1,
+      "cleanPassAt1": 1,
+      "medianTokens": 9269.5,
+      "medianWallMs": 21213.5,
       "totalCostUsd": 0,
       "perTask": {
-        "tb-build-fix": {
-          "n": 1,
-          "c": 0
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 3
         },
-        "tb-checksum-manifest": {
-          "n": 1,
-          "c": 0
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 3
         },
-        "tb-config-repair": {
-          "n": 1,
-          "c": 1
+        "pro-py-parser": {
+          "n": 3,
+          "c": 3
         },
-        "tb-csv-transform": {
-          "n": 1,
-          "c": 0
+        "pro-py-queue": {
+          "n": 3,
+          "c": 2
         },
-        "tb-dedupe": {
-          "n": 1,
-          "c": 0
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 3
         },
-        "tb-env-merge": {
-          "n": 1,
-          "c": 0
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 3
         },
-        "tb-fix-script": {
-          "n": 1,
-          "c": 0
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 3
         },
-        "tb-json-extract": {
-          "n": 1,
-          "c": 0
-        },
-        "tb-log-count": {
-          "n": 1,
-          "c": 0
-        },
-        "tb-log-forensics": {
-          "n": 1,
-          "c": 0
-        },
-        "tb-rename-batch": {
-          "n": 1,
-          "c": 0
-        },
-        "tb-symlink-repair": {
-          "n": 1,
-          "c": 0
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 3
         }
       }
     }
   ],
   "transitions": [
     {
-      "profileId": "claude-opus-5.5",
+      "profileId": "glm-5.3",
       "tuned": true,
-      "reason": "live tb suite complete under scaffold ra-bench-scaffold-v1"
+      "reason": "live pro suite complete under scaffold ra-bench-scaffold-v1"
     },
     {
       "profileId": "generic",
@@ -239,34 +179,33 @@
     }
   ],
   "budgetExceeded": false,
-  "rows": 24,
+  "rows": 48,
   "pareto": {
     "legs": [
       {
-        "model": "feverdream/codder-claude-opus-5-5",
-        "profileId": "claude-opus-5.5",
-        "runs": 12,
-        "passAt1": 0.08333333333333333,
-        "medianTokens": 0,
+        "model": "feverdream/glm-coding-plan",
+        "profileId": "generic",
+        "runs": 24,
+        "passAt1": 0.9583333333333334,
+        "medianTokens": 9269.5,
         "medianCostUsd": 0,
         "paretoOptimal": true
       },
       {
-        "model": "feverdream/codder-claude-opus-5-5",
-        "profileId": "generic",
-        "runs": 12,
-        "passAt1": 0.08333333333333333,
-        "medianTokens": 0,
+        "model": "feverdream/glm-coding-plan",
+        "profileId": "glm-5.3",
+        "runs": 24,
+        "passAt1": 0.9583333333333334,
+        "medianTokens": 11223.5,
         "medianCostUsd": 0,
-        "paretoOptimal": true
+        "paretoOptimal": false
       }
     ],
     "frontier": [
-      "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
-      "feverdream/codder-claude-opus-5-5 · generic"
+      "feverdream/glm-coding-plan · generic"
     ],
-    "cheapestGoodEnough": "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
-    "bestPassAt1": 0.08333333333333333,
+    "cheapestGoodEnough": "feverdream/glm-coding-plan · generic",
+    "bestPassAt1": 0.9583333333333334,
     "tolerance": 0.05,
     "costAxis": "tokens"
   }

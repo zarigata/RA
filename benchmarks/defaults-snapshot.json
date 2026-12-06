@@ -1,6 +1,6 @@
 {
-  "takenAt": "2026-12-06T02:49:45.913Z",
-  "rationale": "bench bench-2026-12-06T01-36-44",
+  "takenAt": "2026-12-06T13:22:28.513Z",
+  "rationale": "bench bench-2026-12-06T12-57-11",
   "profiles": {
     "claude-opus-5.5": {
       "temperature": 0.2,
@@ -2724,6 +2724,81 @@
         "format": "native",
         "repair": "aggressive",
         "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "minimax-m4": {
+      "temperature": 0.2,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.72,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.4,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 320000,
+      "retry": {},
+      "toolCall": {
+        "format": "native",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "flint-1.1": {
+      "temperature": 0.1,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.7,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 96000,
+      "retry": {},
+      "toolCall": {
+        "format": "native",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "tinsel-alpha": {
+      "temperature": 0.2,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.72,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.4,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 320000,
+      "retry": {},
+      "toolCall": {
+        "format": "native",
+        "repair": "lenient",
+        "maxRepairAttempts": 2
       },
       "editFormat": "search-replace"
     }

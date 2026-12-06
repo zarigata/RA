@@ -11,6 +11,17 @@
       "tolerance": 0,
       "tokenWarning": false,
       "reason": "only recorded-lane summaries exist for 'qwen3-coder-30b' (2) — the gate only judges live data; recorded runs prove machinery, never quality"
+    },
+    "glm-5.3": {
+      "verdict": "pass",
+      "deltaPassAt1": 0.8333333333333334,
+      "date": "2026-12-06",
+      "suite": "pro",
+      "latestRunId": "bench-2026-12-06T12-57-11",
+      "previousRunId": "bench-2026-12-05T22-03-42",
+      "tolerance": 0,
+      "tokenWarning": false,
+      "reason": "pass@1 improved 12.5% → 95.8%"
     }
   }
 }

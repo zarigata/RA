@@ -576,6 +576,9 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       passAt1: score.passAt1,
       runsPerTask: score.runsPerTask,
       date: now.toISOString().slice(0, 10),
+      providerErrors: score.providerErrors,
+      totalRows: score.tasks * score.runsPerTask,
+      cleanPassAt1: score.cleanPassAt1,
     });
     return { profileId: score.profileId, tuned: decision.tuned, reason: decision.reason };
   });

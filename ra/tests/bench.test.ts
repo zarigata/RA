@@ -221,6 +221,20 @@ describe("tuned-labelling transitions (P4.10)", () => {
     expect(d.tuned).toBe(false);
     expect(d.reason).toMatch(/scaffold/);
   });
+
+  test("all-provider-error leg does not tune (provider-death guard, 2026-12-06)", () => {
+    const d = evaluateTransition({ ...base, passAt1: 0, providerErrors: 6, totalRows: 6, cleanPassAt1: null });
+    expect(d.tuned).toBe(false);
+    expect(d.reason).toMatch(/provider errors/);
+    const store: EvalStatusStore = { version: 1, tuned: {} };
+    expect(applyTransition(store, { ...base, passAt1: 0, providerErrors: 6, totalRows: 6, cleanPassAt1: null }).tuned).toBe(false);
+    expect(store.tuned["qwen3-coder-30b"]).toBeUndefined();
+  });
+
+  test("partial provider errors with clean rows still tune", () => {
+    const d = evaluateTransition({ ...base, providerErrors: 1, totalRows: 6, cleanPassAt1: 1 });
+    expect(d.tuned).toBe(true);
+  });
 });
 
 describe("recorded bench run end-to-end (P4.10)", () => {

@@ -251,6 +251,14 @@ const FAMILY_DEFAULTS: Record<string, ProfilePatch> = {
     promptStyle: "compact",
     toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
   },
+  recursive: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
+  upstage: {
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "lenient", maxRepairAttempts: 2 },
+  },
   ornith: {
     promptStyle: "compact",
     toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
@@ -465,7 +473,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
   profile("mimo-v2.6-flash", "MiMo-V2.6 Flash", "xiaomi", "mid-cloud", ["mimo-v2.6-flash", "mimo"], {
     costTier: "low",
     roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
-    notes: "OpenRouter #23 (0.85%). Xiaomi volume lane; also a Nov-2026 Ollama local arrival (mimo-v2.6).",
+    notes: "OpenRouter #23 (0.85%). Xiaomi volume lane; also a Nov-2026 Ollama local arrival (mimo-v2.6). 2026-12-06 meta-watch: usage 25→21, top mover (delta=4 board) — evidence tier refreshed, profile-iterate candidate when a live summary exists.",
   }),
   profile("gpt-6.1-sol", "GPT-6.1 Sol", "openai", "mid-cloud", ["gpt-6.1-sol"], {
     contextWindow: 1_000_000,
@@ -604,7 +612,7 @@ profile("gpt-5.4-mini", "GPT-5.4 Mini", "openai", "mid-cloud", ["gpt-5.4-mini"],
   }),
 profile("ergo-1.0", "Amazon Ergo 1.0", "generic", "mid-cloud", ["ergo-1.0", "amazon-ergo"], {
     roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
-    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #16, 1.25%, new entrant (865B tokens/30d); coding record thin — provisional. Smoke-passed only — not tuned until live evals land.",
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #16, 1.25%, new entrant (865B tokens/30d); coding record thin — provisional. Smoke-passed only — not tuned until live evals land. 2026-12-06: 1.1T/55B open weights (2026-12-01), TB 4.1 33.9% [I], usage #23 in week one (0.74%/1.83T) — frontier-adjacent volume lane.",
   }),
   profile("deepseek-v4-flash-0731", "DeepSeek V4 Flash 0731", "deepseek", "mid-cloud", ["deepseek-v4-flash-0731", "v4-flash-0731"], {
     costTier: "low",
@@ -640,10 +648,11 @@ profile("kimi-k3", "Kimi K3", "moonshot-kimi", "mid-cloud", ["kimi-k3"], {
     roles: { planner: 3, builder: 4, critic: 2, scout: 5 },
     notes: "P4.3 slice 2 (2026-12-04): OpenRouter #41, 0.27%; preview Flash scout lane. Smoke-passed only — not tuned until live evals land.",
   }),
-  profile("solar-mini-4.5", "Solar Mini 4.5", "generic", "mid-cloud", ["solar-mini-4.5", "solar-mini"], {
+  profile("solar-mini-4.5", "Solar Mini 4.5", "upstage", "mid-cloud", ["solar-mini-4.5", "solar-mini"], {
+    contextWindow: 524_000,
     costTier: "low",
     roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
-    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #42, 0.27% (Upstage); thin coding record — provisional. Smoke-passed only — not tuned until live evals land.",
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #42, 0.27% (Upstage); thin coding record — provisional. Smoke-passed only — not tuned until live evals land. 2026-12-06 refresh: GA 2026-12-03, 34B/3B MoE 524K ctx, promo $0.01/$0.04 through 2026-12-15 (list $0.10/$0.40); TB 2.1 82.4 [M], no independent rating yet — bench inside the promo window.",
   }),
   profile("gpt-6-luna-pro", "GPT-6 Luna Pro", "openai", "mid-cloud", ["gpt-6-luna-pro"], {
     toolCall: { format: "native", repair: "strict", maxRepairAttempts: 1 },
@@ -693,7 +702,7 @@ profile("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", "deepseek", "mid
     contextWindow: 1_000_000,
     contextBudget: 320_000,
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
-    notes: "P4.3 slice 3 (2026-12-04): usage tier: StepFun GA 2026-11-30 replacing Preview (Nov OpenRouter #7, 6.27T in week of Nov 9; Preview FrontierCode-AA 25.1%, coding index 53.3). Smoke-passed only — not tuned until live evals land.",
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: StepFun GA 2026-11-30 replacing Preview (Nov OpenRouter #7, 6.27T in week of Nov 9; Preview FrontierCode-AA 25.1%, coding index 53.3). Smoke-passed only — not tuned until live evals land. 2026-12-06 refresh: 600B/27B MoE $1.00/$2.70; AA 40.4 [I], TB 4.1 44.4% [M].",
   }),
   profile("gpt-6-astra", "GPT-6 Astra", "openai", "frontier-cloud", ["gpt-6-astra"], {
     reasoning: "max",
@@ -777,11 +786,11 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
   profile("qwen4-35b-a3b", "Qwen4 35B-A3B (local)", "qwen", "local-large", ["qwen4:35b-a3b", "qwen4-35b-a3b", "tsdata-qwen4", "qwen4"], {
     contextWindow: 1_000_000,
     roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
-    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 52.3; next-gen Qwen local MoE lane. Smoke-passed only — not tuned until live evals land. Feverdream served ids (inferred mapping, 131k ctx): qwen4, tsdata-qwen4, tsdata-qwen4-uncensored (volume lane).",
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 52.3; next-gen Qwen local MoE lane. Smoke-passed only — not tuned until live evals land. Feverdream served ids (inferred mapping, 131k ctx): qwen4, tsdata-qwen4, tsdata-qwen4-uncensored (volume lane). 2026-12-06 caveat: AA Terminal-Bench 4.1 21.2% [I] — terminal-weak; RA live wave 120/120 provider-502 (unjudged). Volume/chat-coder lane until RA bench refutes.",
   }),
   profile("bonsai-code-27b", "Bonsai Code 27B (gateway local)", "generic", "code-specialized", ["bonsai-code-27b", "tsdata-bonsai-code-27b"], {
     roles: { planner: 2, builder: 4, critic: 2, scout: 3 },
-    notes: "P6.1 (2026-12-05): feverdream-served tsdata-bonsai-code-27b (director's local amdserver). No public ranking evidence on file — code-specialized defaults are INFERRED, generic leg is the control; slow/cold local pacing applies. Smoke-passed only — not tuned until live evals land.",
+    notes: "P6.1 (2026-12-05): feverdream-served tsdata-bonsai-code-27b (director's local amdserver). No public ranking evidence on file — code-specialized defaults are INFERRED, generic leg is the control; slow/cold local pacing applies. Smoke-passed only — not tuned until live evals land. LIVE 2026-12-05: profile beats generic both suites (clean +0.106 tb / +0.247 pro) at ~2× tokens — first profile with live-earned settings; token discipline is the iteration target.",
   }),
   profile("qwen3.6-27b", "Qwen3.6 27B (local)", "qwen", "local-large", ["qwen3.6:27b", "qwen3.6-27b"], {
     contextWindow: 256_000,
@@ -840,6 +849,30 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     roles: { planner: 3, builder: 4, critic: 3, scout: 4 },
     notes: "P6.4 coverage (2026-12-05): BenchLeader SWE-bench Verified (Epoch) #17/#18 on 2026-12-05 — top-20 gap closed; new Typesafe family, conservative defaults until live evals.",
   }),
+  // ---- Matrix-refresh wave 2026-12-06 (meta-watch delta=4 + release
+  // sweep Nov 29–Dec 6; META_LOG 2026-12-06). step-5 + solar-mini-4.5
+  // already profiled (slices 2/3) — evidence refreshed in place above.
+  // Smoke-passed only — not tuned until live evals land.
+  profile("minimax-m4", "MiniMax M4", "minimax", "mid-cloud", ["minimax-m4"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "Matrix-refresh 2026-12-06: 2.74T/66B MoE, 1M ctx, $0.80/$3.10 (2026-12-03); BenchLeader Index 70.0 #22 [I]; weights promised, API-closed today — profile rides the hosted lane.",
+  }),
+  profile("flint-1.1", "Flint 1.1 (Recursive)", "recursive", "code-specialized", ["flint-1.1", "flint"], {
+    contextWindow: 262_000,
+    contextBudget: 96_000,
+    editFormat: "search-replace",
+    roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
+    notes: "Matrix-refresh 2026-12-06: free Apache-2.0 coder MoE 39.8B/2.5B (2026-12-02). Maker: unexecutable tool replies 0.1% [M]; field test: 15.6% format failures below 64K ctx, clean at 65,536 — budget floor 96K + aggressive repair pinned; maker Verified 76.6% unreproduced.",
+  }),
+  profile("tinsel-alpha", "Tinsel Alpha (stealth)", "generic", "mid-cloud", ["tinsel-alpha", "tinsel"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    costTier: "low",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 5 },
+    notes: "Matrix-refresh 2026-12-06: stealth small model for repeated coding subtasks/tool calls, 1M ctx, free during stealth (2026-12-04); evidence thin (one 16-task field test) — scout/tool-worker shape, conservative defaults.",
+  }),
 ];
 
 /** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */
@@ -866,6 +899,9 @@ const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
   { family: "tencent", needles: ["hy4", "hunyuan"] },
   { family: "baidu", needles: ["ernie"] },
   { family: "cohere", needles: ["command", "north"] },
+  { family: "stepfun", needles: ["stepfun", "step-"] },
+  { family: "recursive", needles: ["flint"] },
+  { family: "upstage", needles: ["solar"] },
 ];
 
 function inferTier(bare: string): HarnessTier {

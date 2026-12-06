@@ -7,13 +7,18 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
-## Coverage (2026-12-05, P6.4 audit)
+## Coverage (2026-12-06, matrix-refresh wave)
 
-108 profiles. Director-ordered family audit (GLM, Kimi, MiniMax,
-DeepSeek, Qwen incl. Qwen 4, Qwen 3.8, the Qwen Coder line, and
-cheap/small Qwen volume variants) against the 2026-12-05 usage
-snapshot (`benchmarks/meta-watch/usage/2026-12-05.json`, BenchLeader
-SWE-bench Verified Epoch, 26 rows) + META_LOG 2026-12-05:
+112 profiles. 2026-12-06 refresh (meta-watch delta=4 + Nov 29–Dec 6
+release sweep, META_LOG 2026-12-06): +`minimax-m4`, +`flint-1.1`
+(64K context-floor finding pinned), +`tinsel-alpha`; evidence
+refresh `step-5` (AA 40.4), `solar-mini-4.5` (GA + promo window to
+15 Dec, family generic→upstage), `mimo-v2.6-flash` (usage 25→21),
+`ergo-1.0` (usage #23, TB 33.9%), `qwen4-35b-a3b` (AA TB 21.2%
+caveat), `bonsai-code-27b` (first live verdict: beats generic both
+suites). Prior audit 2026-12-05
+(director-ordered family audit against the 2026-12-05 usage
+snapshot, 26 rows):
 
 | Family | Profiles | Notes |
 | --- | --- | --- |
@@ -22,21 +27,25 @@ SWE-bench Verified Epoch, 26 rows) + META_LOG 2026-12-05:
 | google | 12 | |
 | meta | 6 | |
 | deepseek | 12 | V4.1 Flash #1; +deepseek-coder-v2-16b (P6.4) |
-| zhipu-glm | 6 | GLM 5.3 Flash #4; +glm-4.7 (P6.4) |
-| moonshot-kimi | 5 | Kimi K3.1 Pro #8; +kimi-k2-thinking (P6.4) |
-| minimax | 3 | M3.1 Flash #7; M2.1 skipped — no ranking evidence on file |
+| zhipu-glm | 6 | GLM 5.3 Flash #3 (2026-12-06, was #4); +glm-4.7 (P6.4) |
+| moonshot-kimi | 5 | Kimi K3.1 Pro #7 (2026-12-06); +kimi-k2-thinking (P6.4) |
+| minimax | 4 | M3.1 Flash #8; +minimax-m4 (2026-12-06, Index 70.0 #22); M2.1 skipped — no ranking evidence on file |
 | qwen | 17 | Qwen 4 + 3.8 + Coder line + cheap volume (qwen3.5-9b TB-weak caveat pinned, qwen3-4b, qwen2.5-coder-14b, qwen3-coder-flash) |
 | typesafe | 1 | +jev-1.14 (BenchLeader #17/#18 gap closed) |
-| mistral / tencent / nvidia / xiaomi / xai / baidu / stepfun / ornith / poolside / generic | 5/2/2/2/2/1/1/1/1/6 | |
+| stepfun | 1 | step-5 (AA 40.4 refresh 2026-12-06) |
+| recursive | 1 | +flint-1.1 (2026-12-06, free coder MoE; 64K floor pinned) |
+| upstage | 1 | solar-mini-4.5 (GA 2026-12-03, promo to 15 Dec) |
+| mistral / tencent / nvidia / xiaomi / xai / baidu / ornith / poolside / generic | 5/2/2/2/2/1/1/1/7 | generic +tinsel-alpha (2026-12-06 stealth) |
 
 Cheap/small Qwen variants route to the volume lane by default
 (`ra/src/lanes.ts`); the coder bench subset now covers 7 coder
-profiles (28 cells, est. 867,312 tokens). All 108 profiles are
-`smoke-passed` (27 checks each); "tuned" still requires live bench.
+profiles (28 cells, est. 867,312 tokens). All 112 profiles are
+`smoke-passed`; "tuned" still requires live bench (first live-eval
+transitions landed 2026-12-05/06 — see benchmarks/RESULTS.md).
 
 ## Design
 
-**Tiers** (maintainability: 108 profiles stay manageable as tier defaults +
+**Tiers** (maintainability: 112 profiles stay manageable as tier defaults +
 family defaults + per-model overrides):
 
 | Tier | Who | Shape |

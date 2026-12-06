@@ -6,6 +6,177 @@
 
 ---
 
+## 2026-12-06 — Boards frozen, usage rotating, harness hardening is the meta
+
+Daily meta-watch live fetch (`wf-mxbsz0re-meta-watch`, BenchLeader
+usage board): 27 rows, **delta=4, above threshold** vs the
+2026-12-05 snapshot. Web sweep same day (sources linked; maker
+numbers labelled). Headline: no benchmark board changed leader
+Dec 4–6 — movement is in models, usage rotation, and harness
+hardening (fail-closed checks, compaction economics, MCP
+resilience, plugin trust). RA's first live bench wave landed the
+same night; its failure classes (provider 502s, tool-call dialect
+rejects, deadline timeouts) are exactly what the meta hardened
+against this week.
+
+### 1. Usage board — CORRECTED ranks, GLM pair rising
+
+- DeepSeek V4.1 Flash 1017 still #1, **39.5% / 97.4T / +7.4% WoW**
+  (rolling 7d total 246.6T, was 255.9T). DeepSeek V4.1 Flash
+  3→2 (5.4%), **GLM 5.3 Flash 4→3 (5.0%, +0.7%)**, Hy4 flash 2→4
+  (4.9%, −59% WoW — decline CONFIRMED, rank CORRECTED), Opus 5.5
+  #5 (3.5%, +34%), **GLM 5.3 11→10**, Gemini 4 Neon 10→11 (1.6%,
+  +55%), **MiMo-V2.6-Flash 25→21 (top mover)**, Ergo 1.0 new at
+  #23 (0.74%, first week). Open-weights 78.4% CONFIRMED as printed
+  (week of 23 Nov; no newer share published).
+  [BenchLeader usage](https://www.benchleader.com/usage)
+- EXTENDED for RA: both feverdream volume models (GLM pair) are
+  gaining share while RA benches them — volume-lane investment is
+  aligned with where tokens live. MiMo's jump + Ergo's entry feed
+  the matrix-refresh queue (P5.2 cadence).
+
+### 2. Benchmarks — CONFIRMED, no moves Dec 4–6 (checked 2026-12-06)
+
+- SWE-bench Verified official: Opus 4.5 **79.2%** leads; newest
+  board entry 19 Feb 2026. Epoch constant scaffold: Opus 4.7
+  (max) **83.5%**. Pro V1: Muse Spark 1.1 **61.5%**; Pro V2:
+  Opus 5 99.4%. Terminal-Bench 4.1: Copilot Fusion **71.2%**,
+  Opus 5.5 / Claude Code 65.8% (newest rows GLM 5.4 44.2% Dec 2,
+  Ergo 1.0 33.9% Dec 1 — neither touches the top). Aider Polyglot
+  frozen (GPT-5 high 88.0%, board Retired). LiveCodeBench
+  independent boards unmoved (Vals: Fable 5.1 90.5%; AA: Gemini 3
+  Pro 91.8%); maker v6 aggregations CORRECTED as non-comparable
+  (lab-reported rows only).
+  [BenchLeader coding](https://www.benchleader.com/benchmarks/coding) ·
+  [TB](https://www.tbench.ai/) · [Pro V2](https://labs.scale.com/blog/swe-bench-pro-v2)
+
+### 3. New models (Nov 29 – Dec 6) — matrix-refresh candidates
+
+- **Step 5** (StepFun, Nov 30): 600B/27B MoE, 1M ctx, $1.00/$2.70;
+  AA 40.4 [I], TB 4.1 44.4% [M].
+  [dev.to](https://dev.to/iacompa/stepfun-releases-step-5-its-flagship-model-for-agentic-work-with-a-1m-token-context-window-2p9p)
+- **Amazon Ergo 1.0** (Dec 1): 1.1T/55B open weights, $1.00/$3.00;
+  TB 33.9% [I]; usage #23 in week one. Profile exists (`ergo-1.0`).
+  [tenten](https://developer.tenten.co/amazon-ergo-open-weights-coding-model)
+- **MiniMax M4** (Dec 3): 2.74T/66B, $0.80/$3.10, weights promised,
+  API-closed today; BenchLeader Index 70.0 #22 [I].
+  [dev.to](https://dev.to/tokely/minimax-m4-pricing-kimi-k31-pros-score-at-half-the-cost-per-task-37ah)
+- **Flint 1.1** (Recursive, Dec 2): coder MoE 39.8B/2.5B, Apache
+  2.0, **free**; maker: unexecutable tool replies 78%→0.1% [M] —
+  independent tester: **15.6% format failures** until context set
+  to 65,536, then 4-bug task 3/3. Tool-call reliability is a
+  harness/context effect, not a model constant — RA's dialect
+  repair (below) is the same lesson with receipts.
+  [Vercel](https://vercel.com/changelog/flint-v1-1-now-available-on-ai-gateway-for-free) ·
+  [field test](https://aiaffer.com/2026/12/flint-1-1-claude-code-local-coding-2026/)
+- **Solar Mini 4.5** (Upstage, Dec 3): 34B/3B, promo **$0.01/$0.04
+  through 15 Dec**; TB 2.1 82.4 [M], no independent rating yet.
+  [Upstage](https://www.upstage.ai/blog/en/solar-mini-4-5)
+- **Qwen4-35B-A3B** (Dec 4): first open Qwen4, $0.06/$0.36; AA
+  Terminal-Bench 4.1 **21.2%** [I] — behind Qwen3.8-Flash-Next.
+  RA's qwen4 route 502'd all night (provider death), but the
+  independent terminal numbers say: profile as volume/chat-coder,
+  not terminal agent, until RA's own bench refutes it.
+  [OpenRouter](https://openrouter.ai/qwen/qwen4-35b-a3b)
+- **Tinsel Alpha** (Dec 4, stealth): small tool-call specialist,
+  free during stealth. [Vercel](https://vercel.com/changelog/tinsel-alpha-is-now-available-in-stealth-for-free-on-ai-gateway)
+- GLM-5.4 general API live Dec 2 ($1.40/$4.40) — availability
+  event; profile exists.
+
+### 4. Harness hardening — what to steal (ideas, not code)
+
+- **Fail-closed on unchecked actions.** Claude Code 2.1.337:
+  auto mode exits 1 with `is_error` when it *cannot check* an
+  action instead of moving past it. Codex hooks `onFailure:
+  block`. OpenCode: required prompts for unparseable shell
+  commands under deny policies. "Unable to check" ≠ "allow".
+  [dev.to](https://dev.to/raxxostudios/claude-code-21337-auto-mode-now-exits-loud-not-quiet-3fm2) ·
+  [Codex](https://codex.danielvaughan.com/2026/12/02/codex-cli-v0173-stable-mcp-connection-sharing-hook-onfailure-block/)
+- **Compaction economics.** Claude Code: default auto-compact
+  window ~400K on 1M models (trigger ~367K), status % counted
+  against the compact window, thrashing error names the
+  instruction files eating context; 2.1.337 fixed git
+  branch/status loss + vanished pre-compaction messages on
+  resume. RA's per-profile threshold + re-injection set (P6.4,
+  landed Dec 5) is the same shape — EXTENDED.
+  [wmedia](https://wmedia.es/en/tips/claude-code-compacts-at-400k-1m-context) ·
+  [memory notes](https://aiagentmemory.org/articles/claude-code-release-notes-memory/)
+- **Provider repair + error classes.** OpenCode: GLM/DeepSeek
+  thinking-without-signature kept across turns, retry once
+  without on reject; `sensitive_words_detected` classified
+  content-policy. RA landed the bench-side half today
+  (provider-error class, clean pass@1); the runner-side
+  blank-reply guard remains queued (P6.4).
+  [OpenCode changelog](https://opencode.ai/changelog?area=desktop,core)
+- **Write safety.** Kilo: write refuses when target changed
+  since read (named reason), patch-move needs destination
+  approval, refuses moves onto agent state; permission cards
+  escape zero-width/bidi/control chars. OpenCode serializes
+  whole-file writes with concurrent edits.
+  [Kilo](https://releasebot.io/updates/kilo-org)
+- **MCP resilience + supply chain.** OpenCode 2.4.5: dropped
+  server's tools stay listed, reconnect on next call, saved tool
+  lists start sessions without waiting; gone servers dropped,
+  not retried. Pi 1.8.0: stateless MCP 2026-07-28 fallback.
+  Security: MCPJungle CVE-2026-145359 (9.2, unauthenticated
+  /init → admin), MIOU fake-server stealer (~1,222 bot
+  accounts), PinePaper SSRF (loopback/private URL-fetch).
+  Skills-over-MCP (SEP-2640, Beta): digest-bound approval,
+  revoked when any file changes.
+  [OpenCode](https://opencode.ai/changelog?area=desktop,core) ·
+  [Pi](https://www.gradually.ai/en/changelogs/pi/) ·
+  [MCPJungle](http://i10x.ai/news/mcpjungle-vulnerability-init-route-admin-token-code-execution) ·
+  [MIOU](https://aviatrix.ai/threat-research-center/fake-mcp-servers-github-miou-beretta-crypto-stealer-2026/)
+- **Plugin trust.** Codex 0.174 verifies digest+signature of
+  signed archives before extraction; Grok pins marketplace
+  sources to git refs and refuses empty sources; Devin per-rule
+  shadow mode (verdicts without approving) — already RA P6.4
+  candidates, now with per-rule scoping detail.
+  [Codex changelog](https://developers.openai.com/codex/changelog/#codex-2026-12-02-gpt-56-retirement) ·
+  [Grok Build](https://grok.com/product/build/changelog)
+- **Topology + accounting.** Warp Factory Blueprints:
+  `factory.yaml` stages bound to workers (harness.type
+  oz/claude/codex/pi — swap harness without rewriting pipeline);
+  Grok JS workflows orchestrate subagents 5 levels deep with
+  human steering; Pi `appendUsage()` records subagent usage
+  session messages don't carry. RA's Legion + saved workflows
+  cover the shape; subagent-usage reconciliation is the gap.
+  [Warp](https://docs.warp.dev/factories/factory-as-code/) ·
+  [Pi](https://www.gradually.ai/en/changelogs/pi/)
+- **Tool-catalog economy.** Codex: omit echoed tool catalog,
+  defer tool-search indexing. OpenCode Code Mode: pinned tools
+  + `search` discovery. Per-turn catalog tokens are now a
+  measured cost axis. [Codex](https://developers.openai.com/codex/changelog/#codex-2026-12-02-gpt-56-retirement)
+
+### 5. Local scene
+
+- Ollama 0.40.22 (Dec 5): Qwen4 reasoning controls, conversation
+  -cache persistence. llama.cpp b13024: MoE direct-I/O (DGX Spark
+  cold prefill 151.7s→9.53s on 156GB model; 31% decode drop at
+  1.42× RAM). LM Studio 0.4.30. Pulls CONFIRMED order: llama3.1
+  121.7M, deepseek-r1 95.7M, qwen2.5-coder 24.8M > qwen3-coder
+  11.7M; qwen4 389.6K in 2 days. Qwen4 default Ollama tag is
+  36–37GB — 24GB use needs SSD-offload builds; ≥64K context is
+  the practical floor (Flint field test).
+  [Ollama](https://releasebot.io/updates/ollama) ·
+  [llama.cpp](https://thebenchmarque.com/articles/llama-cpp-b13024-pipelined-direct-io-moe-cache) ·
+  [library](https://ollama.com/library?c&)
+
+### 6. Actions taken today
+
+- P5.1 live wave evidence landed + RESULTS.md live table (clean
+  pass@1, provider-error split, Pareto read).
+- P5.2 first live iteration machinery: `<tool_call>` dialect
+  repair (glm-5.3 root cause), provider-error class, partial
+  usage on failed cells, 900s live deadline floor, per-profile
+  delta selection. Gate re-run prepared for captain fire.
+- ROADMAP queue conversions (same day): matrix-refresh profiles
+  (step-5, minimax-m4, flint-1.1, solar-mini-4.5, tinsel-alpha;
+  MiMo evidence refresh), fail-closed unchecked actions, write
+  optimistic-concurrency, MCP resilience + supply-chain guard,
+  unexecutable-rate bench reporting, subagent usage accounting,
+  tool-catalog economy — each with proof standard in P6.4.
+
 ## 2026-12-05 — Video study: "Warp Beat Claude Code by 6 Points on Claude's Own Model"
 
 Director-ordered study of [The Hype Kevin's video](https://www.youtube.com/watch?v=LknSK2tOdws)

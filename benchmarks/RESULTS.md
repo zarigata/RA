@@ -1,6 +1,6 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
-## P6.1 live wave — READY TO FIRE (2026-12-05)
+## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
 Cloudflare client-fingerprint effect — see docs/PROVIDERS.md).
@@ -8,20 +8,76 @@ Live-fire fix landed: wire-model pinning (served alias on every
 request; canonical echo is accounting-only), bench model pinning,
 cell-failure isolation, served-id mapping (109 profiles). Proof:
 `ra/tests/bench-livefire.test.ts` against a canonical-echo fake
-gateway. **No live numbers yet — the captain fires the cells**
-(token handling stays with him). Fire order (`ra bench plan
---coder`, 18 cells, est. 605,142 tokens at runs=3):
+gateway. The captain fired the first live cells 2026-12-05 19:53Z →
+2026-12-06 01:36Z (14 runs, landed `f211563`); the 2026-12-06 daily
+crew reclassified every failed row under the new provider-error
+classifier (below) — raw pass@1 is as stamped, clean pass@1 excludes
+provider-error rows. Caveat: this wave recorded 0 tokens/wall on
+lane-throw cells (fixed 2026-12-06, partial usage now recorded), so
+medians on death-heavy legs understate true cost.
 
-1. Smoke: `ra bench run --suite tb --model feverdream/glm-coding-plan-flash --profile glm-5.3-flash --runs 3 --live`
-2. Coder subset: `ra bench run --coder-first --live --runs 3` (glm pair, qwen4, bonsai-code + generic legs, TB→Pro, leverage frontier `feverdream/codder-claude-opus-5-5` TB last)
-3. Own-work: `ra bench run --suite ownwork --model feverdream/glm-coding-plan-flash --profile glm-5.3-flash --live`
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | ★ | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-05 | tb | feverdream/tsdata-bonsai-code-27b | bonsai-code-27b | 0.778 | 1.000 | 0.833 | 3 | 15537.5 | 30105ms | $0 gw | ★ | bench-2026-12-05T19-59-23 |
+| 2026-12-05 | tb | feverdream/tsdata-bonsai-code-27b | generic | 0.611 | 0.833 | 0.727 | 6 | 7892.5 | 14374.5ms | $0 gw | | bench-2026-12-05T19-59-23 |
+| 2026-12-05 | tb | feverdream/glm-coding-plan-flash | glm-5.3-flash | 0.472 | 0.583 | 0.472 | 1 | 3169.5 | 8057.5ms | $0 gw | ★ | bench-2026-12-05T20-45-32 |
+| 2026-12-05 | tb | feverdream/glm-coding-plan-flash | generic | 0.417 | 0.667 | 0.455 | 3 | 2863 | 7828.5ms | $0 gw | | bench-2026-12-05T20-45-32 |
+| 2026-12-05 | tb | feverdream/glm-coding-plan | glm-5.3 | 0.194 | 0.333 | 0.208 | 3 | 2010.5 | 6924.5ms | $0 gw | | bench-2026-12-05T20-58-47 |
+| 2026-12-05 | tb | feverdream/glm-coding-plan | generic | 0.250 | 0.500 | 0.250 | 1 | 1825.5 | 6274.5ms | $0 gw | ★ | bench-2026-12-05T20-58-47 |
+| 2026-12-05 | pro | feverdream/glm-coding-plan-flash | glm-5.3-flash | 0.792 | 1.000 | 0.792 | 0 | 7656 | 13898.5ms | $0 gw | | bench-2026-12-05T21-52-26 |
+| 2026-12-05 | pro | feverdream/glm-coding-plan-flash | generic | 0.875 | 1.000 | 0.875 | 0 | 5830.5 | 11450.5ms | $0 gw | ★ | bench-2026-12-05T21-52-26 |
+| 2026-12-05 | pro | feverdream/tsdata-bonsai-code-27b | bonsai-code-27b | 0.542 | 0.875 | 0.771 | 6 | 13221.5 | 22024ms | $0 gw | | bench-2026-12-05T22-23-59 |
+| 2026-12-05 | pro | feverdream/tsdata-bonsai-code-27b | generic | 0.417 | 0.625 | 0.524 | 8 | 706 | 1404ms | $0 gw | | bench-2026-12-05T22-23-59 |
+| 2026-12-05 | pro | feverdream/glm-coding-plan | glm-5.3 | 0.125 | 0.375 | 0.125 | 1 | 0† | 0† | $0 gw | | bench-2026-12-05T22-03-42 |
+| 2026-12-05 | pro | feverdream/glm-coding-plan | generic | 0.167 | 0.500 | 0.167 | 0 | 0† | 0† | $0 gw | | bench-2026-12-05T22-03-42 |
+| 2026-12-06 | tb | feverdream/codder-claude-opus-5-5 | claude-opus-5.5 | 0.083 | 0.083 | 0.083 | 0 | 0† | 0† | $0 gw | | bench-2026-12-06T01-36-44 |
+| 2026-12-06 | tb | feverdream/codder-claude-opus-5-5 | generic | 0.083 | 0.083 | 0.083 | 0 | 0† | 0† | $0 gw | | bench-2026-12-06T01-36-44 |
 
-Live results land below in this format (one row per leg; ★ =
-Pareto-optimal; tuned only on live full-suite provenance):
+† Median 0 = pre-fix recording (lane-throw cells recorded 0 tokens/wall);
+not a cost claim. Unjudged legs (provider death, clean p@1 undefined —
+excluded from the frontier, never capability evidence): qwen4 tb+pro
+120/120 rows `chatStream 502` gateway HTML (bench-2026-12-05T21-34-48,
+bench-2026-12-05T22-11-53); claude-opus-5.5 pro 16/16 provider-error
+(bench-2026-12-06T01-36-26); bonsai ownwork 18/18 provider-error
+(bench-2026-12-06T01-36-28). Opus tb ran runs=1 under the old 420s
+run deadline (10 timeouts) — deadline-bound, re-fire owed.
 
-| Date | Suite | Served model | Profile | pass@1 | pass@k | median tok | median wall | cost | ★ | runId |
-|---|---|---|---|---|---|---|---|---|---|---|
-| _pending captain fire_ | | | | | | | | | | |
+**Frontier read.** tb: bonsai profile ★ (0.778, clean 0.833) and
+glm-flash profile ★ (0.472 at ⅕ the tokens) — cheapest good-enough
+within 5 points of best is bonsai only. pro: glm-flash **generic**
+★ dominates its own profile (0.875 @ 5830 tok vs 0.792 @ 7656 tok) —
+the flash profile earns its keep on tb (+0.056) and not yet on pro
+(−0.083). Bonsai's profile beats generic on both suites (clean
++0.106 tb, +0.247 pro) at ~2× tokens. glm-5.3 loses both suites —
+root cause below. First `live-eval` transitions landed in
+`benchmarks/eval-status.json` (glm-5.3-flash, bonsai-code-27b,
+glm-5.3, qwen4-35b-a3b, claude-opus-5.5); none `tuned` — the P4.10
+gate still governs that label, and qwen4/opus entries carry
+provider-death provenance, not capability.
+
+### P5.2 first live iteration — glm-5.3 dialect repair (2026-12-06)
+
+Flagged profile: **glm-5.3** (REWORK: Δ −0.056 tb, −0.042 pro vs
+generic). Failure logs: `edit-format-reject` 65/96 glm-5.3-model
+failures across both legs — verifier text shows the model emitting
+its native wrapper around RA verb text
+(`<tool_call>GLOB tests/**/*.py</arg_value></tool_call>`), which no
+repair path resolved; the agent ended without applying edits. The
+iterate machinery's editFormat proposal is the wrong lever (both
+legs hit the dialect; the profile already runs aggressive repair) —
+root-cause fix landed instead (`5a26d28`): `normalizeToolText`
+resolves the `<tool_call>` dialect (verb form, arg_key/arg_value
+pairs, JSON form, unterminated), smoke corpus +6 cases
+(3417/3417), provider-error classification + clean pass@1, partial
+usage on failed cells, 900s live run-deadline floor. Tests: ra
+1322/0, anubis 394/5skip/0.
+
+**Before → after (gate verdict pending captain fire):** re-run
+`ra bench run --suite tb --model feverdream/glm-coding-plan
+--profile glm-5.3 --generic --runs 3 --live` and the pro twin, then
+`ra harness gate glm-5.3`. Before: tb 0.194 / pro 0.125 (above).
+After: _pending — token handling stays with the captain; the daily
+crew's sandbox cannot hold the vault surrogate (authd 403)._
 
 ## Reporting format (P6.4)
 
@@ -779,8 +835,15 @@ builder on qwen3-coder-30b):
 
 ![Board legion-run tree, recorded lanes](../docs/assets/ra-board-legionrun-liveready-2026-12-05.png)
 
-## Live results (to fill as runs land)
+## Live results (2026-12-05/06 wave — full table in P6.1 section above)
 
-| Profile | Tasks | Pass | Median latency | Cost | A/B delta vs generic | Date |
-| --- | --- | --- | --- | --- | --- | --- |
-| _(none yet — blocked above)_ | | | | | | |
+| Profile | Suite | Pass@1 (profile vs generic) | Clean p@1 | A/B delta vs generic | Date |
+| --- | --- | --- | --- | --- | --- |
+| bonsai-code-27b | tb | 0.778 vs 0.611 | 0.833 vs 0.727 | +0.167 (profile earns it, ~2× tokens) | 2026-12-05 |
+| bonsai-code-27b | pro | 0.542 vs 0.417 | 0.771 vs 0.524 | +0.125 | 2026-12-05 |
+| glm-5.3-flash | tb | 0.472 vs 0.417 | 0.472 vs 0.455 | +0.056 | 2026-12-05 |
+| glm-5.3-flash | pro | 0.792 vs 0.875 | 0.792 vs 0.875 | −0.083 (generic dominates) | 2026-12-05 |
+| glm-5.3 | tb | 0.194 vs 0.250 | 0.208 vs 0.250 | −0.056 REWORK → dialect repair 2026-12-06 | 2026-12-05 |
+| glm-5.3 | pro | 0.125 vs 0.167 | 0.125 vs 0.167 | −0.042 REWORK | 2026-12-05 |
+| claude-opus-5.5 | tb | 0.083 vs 0.083 (runs=1, deadline-bound) | 0.083 | 0.000 — unjudged, re-fire owed | 2026-12-06 |
+| qwen4-35b-a3b | tb+pro | 0.000 (120/120 provider 502) | — | unjudged — provider death | 2026-12-05 |

@@ -31,6 +31,14 @@ export const TOOL_CORPUS: ToolCase[] = [
   { name: "clean-json", raw: '{"name":"read","arguments":{"path":"src/a.ts"}}', expectVerb: "READ", requires: "strict" },
   { name: "fenced-json", raw: "```json\n{\"name\":\"bash\",\"arguments\":{\"command\":\"bun test\"}}\n```", expectVerb: "BASH", requires: "strict" },
   { name: "xml-invoke", raw: '<invoke name="read"><parameter name="path">src/b.ts</parameter></invoke>', expectVerb: "READ", requires: "strict" },
+  // P5.2 live iteration (2026-12-06): GLM served live wraps RA verb text in
+  // its native <tool_call> dialect — 65/96 glm-5.3 failures were this shape.
+  { name: "toolcall-verb-orphan", raw: "<tool_call>GLOB tests/**/*.py</arg_value></tool_call>", expectVerb: "GLOB", requires: "strict" },
+  { name: "toolcall-verb-read", raw: "<tool_call>READ ledger.py</arg_value></tool_call>", expectVerb: "READ", requires: "strict" },
+  { name: "toolcall-argkey", raw: "<tool_call>glob<arg_key>pattern</arg_key><arg_value>**/*.ts</arg_value></tool_call>", expectVerb: "GLOB", requires: "strict" },
+  { name: "toolcall-json", raw: '<tool_call>{"name":"read","arguments":{"path":"src/h.ts"}}</tool_call>', expectVerb: "READ", requires: "strict" },
+  { name: "toolcall-unterminated", raw: "<tool_call>BASH bun test", expectVerb: "BASH", requires: "strict" },
+  { name: "toolcall-unknown", raw: "<tool_call>TELEPORT mars</tool_call>", expectVerb: null, requires: "reject" },
   { name: "ra-text", raw: "GREP TODO src", expectVerb: "GREP", requires: "strict" },
   { name: "trailing-comma", raw: '{"name":"read","arguments":{"path":"src/c.ts",},}', expectVerb: "READ", requires: "lenient" },
   { name: "prose-wrapped", raw: 'I will read the file now.\n```json\n{"name":"read","arguments":{"path":"src/d.ts"}}\n```\nThat should work.', expectVerb: "READ", requires: "lenient" },

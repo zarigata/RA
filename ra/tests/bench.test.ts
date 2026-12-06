@@ -161,6 +161,23 @@ describe("scoring math (P4.10)", () => {
     expect(s!.totalCostUsd).toBe(2);
     expect(s!.perTask.t1).toEqual({ n: 2, c: 1 });
   });
+
+  test("scoreRows: provider-error rows counted, clean pass@1 excludes them (P5.2 live)", () => {
+    const mk = (taskId: string, pass: boolean, failureClass?: BenchRow["failureClass"]): BenchRow => ({
+      ts: "2026-12-06T00:00:00Z", runId: "bench-test", suite: "tb", taskId, model: "m",
+      profileId: "p1", scaffoldVersion: "v", live: true, runIndex: 1, pass,
+      tokensIn: pass ? 100 : 0, tokensOut: 0, tokensEstimated: false, wallMs: 10, costUsd: 0,
+      ...(failureClass ? { failureClass } : {}),
+    });
+    // t1: 1 pass + 1 provider death; t2: provider death only.
+    const rows = [mk("t1", true), mk("t1", false, "provider-error"), mk("t2", false, "provider-error")];
+    const [s] = scoreRows(rows);
+    expect(s!.providerErrors).toBe(2);
+    expect(s!.passAt1).toBeCloseTo(0.25); // raw: (1/2 + 0/1) / 2 — deaths still count raw
+    expect(s!.cleanPassAt1).toBeCloseTo(1); // clean: t1 1/1, t2 drops out
+    const [dead] = scoreRows([mk("t9", false, "provider-error")]);
+    expect(dead!.cleanPassAt1).toBeNull(); // nothing clean to judge
+  });
 });
 
 describe("tuned-labelling transitions (P4.10)", () => {
@@ -249,6 +266,34 @@ describe("recorded bench run end-to-end (P4.10)", () => {
     });
     expect(summary.budgetExceeded).toBe(true);
     expect(rows.length).toBe(0);
+  }, 60_000);
+
+  test("lane throw with partial usage: row records real tokens/wall + provider-error class (P5.2 live)", async () => {
+    const lane = async () => {
+      const err = new Error("chatStream 502: <!DOCTYPE html><html>Bad Gateway</html>") as Error & {
+        laneResult?: { tokensIn: number; tokensOut: number; costUsd: number; wallMs: number; tokensEstimated: boolean };
+      };
+      err.laneResult = { tokensIn: 1200, tokensOut: 40, costUsd: 0, wallMs: 3100, tokensEstimated: false };
+      throw err;
+    };
+    const { summary, rows } = await runBench({
+      suite: "tb",
+      model: "feverdream/qwen4",
+      profileIds: ["generic"],
+      runs: 1,
+      taskIds: ["tb-dedupe"],
+      lane,
+      live: true,
+      writeArtifacts: false,
+      cwd: join(TASKS_ROOT, "..", ".."),
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.pass).toBe(false);
+    expect(rows[0]!.tokensIn).toBe(1200); // partial usage, not a dishonest 0
+    expect(rows[0]!.wallMs).toBe(3100);
+    expect(rows[0]!.failureClass).toBe("provider-error");
+    expect(summary.scores[0]!.providerErrors).toBe(1);
+    expect(summary.scores[0]!.cleanPassAt1).toBeNull();
   }, 60_000);
 
   test("unknown profile id fails before any cell runs", async () => {

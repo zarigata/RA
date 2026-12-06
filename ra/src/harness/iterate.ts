@@ -340,8 +340,10 @@ export interface DeltaRow {
 }
 
 /**
- * Profile-vs-generic deltas from the latest paired summary per suite
- * (a summary containing both the profile and the generic leg).
+ * Profile-vs-generic deltas from the latest paired summary per
+ * (profile, suite) — a summary containing both that profile and the
+ * generic leg. (Per-suite-latest hid every profile except the most
+ * recent run's: 2026-12-06 the opus summaries masked glm/bonsai.)
  * Profiles at ≤0 on both suites are flagged for rework — a harness
  * that cannot beat generic has not earned its settings.
  */
@@ -352,13 +354,15 @@ export function deltaReport(summaries: BenchSummary[]): DeltaRow[] {
     const paired = summaries.filter(
       (s) => s.suite === suite && s.scores.some((x) => x.profileId === "generic"),
     );
-    const latest = paired[paired.length - 1];
-    if (!latest) continue;
-    const generic = latest.scores.find((x) => x.profileId === "generic")!;
-    for (const score of latest.scores) {
-      if (score.profileId === "generic") continue;
+    const profileIds = [...new Set(paired.flatMap((s) => s.scores.map((x) => x.profileId)))].filter((id) => id !== "generic");
+    for (const profileId of profileIds) {
+      const withProfile = paired.filter((s) => s.scores.some((x) => x.profileId === profileId));
+      const latest = withProfile[withProfile.length - 1];
+      if (!latest) continue;
+      const generic = latest.scores.find((x) => x.profileId === "generic")!;
+      const score = latest.scores.find((x) => x.profileId === profileId)!;
       rows.push({
-        profileId: score.profileId,
+        profileId,
         suite,
         live: latest.live,
         runId: latest.runId,

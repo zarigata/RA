@@ -139,3 +139,4 @@ ra/tests/provider-probe.test.ts
 ra/tests/adoption-meta-watch.test.ts
 ra/tests/meta-watch-daily.test.ts
 ra/tests/meta-watch-fetch.test.ts
+tests/tool-call.test.ts

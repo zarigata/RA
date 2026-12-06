@@ -20,6 +20,11 @@ export const FAILURE_CLASSES = [
   "context-overflow",
   "timeout",
   "wrong-answer",
+  // P5.2 live iteration (2026-12-06): the provider/gateway died before
+  // the model could answer (502 HTML pages, blank replies, transport
+  // faults). Infra, not capability — 120/120 qwen4 live rows were this
+  // class mislabelled wrong-answer. Never a profile-edit signal.
+  "provider-error",
 ] as const;
 
 export type FailureClass = (typeof FAILURE_CLASSES)[number];
@@ -35,9 +40,17 @@ export interface FailureSignals {
   failedChecks?: string[];
   wallMs?: number;
   timeoutMs?: number;
+  /** Tokens the cell actually consumed (live rows). 0/0 + no verifier
+   * checks = the provider never answered — provider-error, never a
+   * capability verdict. Undefined = unknown (rule does not fire). */
+  tokensIn?: number;
+  tokensOut?: number;
 }
 
 const PATTERNS: Array<{ cls: FailureClass; re: RegExp }> = [
+  // Provider death first: a 502 page must never fall through to
+  // wrong-answer (or match "tool" inside gateway HTML boilerplate).
+  { cls: "provider-error", re: /chatStream\s*\d{3}|<!DOCTYPE|<html|provider|gateway|upstream|ECONN|ENOTFOUND|fetch failed|socket|network|blank (?:reply|response|completion)|empty (?:reply|response|completion)/i },
   { cls: "timeout", re: /timed? ?out|timeout|deadline|max ?steps|step limit/i },
   { cls: "context-overflow", re: /context|overflow|too long|truncat|token limit|window exceeded/i },
   { cls: "edit-format-reject", re: /edit|patch|hunk|search-replace|diff|anchor/i },
@@ -53,6 +66,14 @@ export function classifyFailure(signals: FailureSignals): FailureClass {
   const haystack = [signals.verifyError ?? "", ...(signals.failedChecks ?? [])].join("\n");
   for (const { cls, re } of PATTERNS) {
     if (re.test(haystack)) return cls;
+  }
+  // Zero-token death: the cell consumed nothing and no verifier check
+  // ever ran — the provider never answered (blank reply / dead route).
+  if (
+    signals.tokensIn === 0 && signals.tokensOut === 0 &&
+    !(signals.failedChecks?.length)
+  ) {
+    return "provider-error";
   }
   return "wrong-answer";
 }
@@ -198,6 +219,9 @@ export function proposeEdits(
       if (scratch.retry.maxAttempts >= 5 && rRank <= 1) {
         notes.push(`${why(cls, n)} but retry/reasoning ladders exhausted — check task timeouts before editing the profile`);
       }
+    } else if (cls === "provider-error") {
+      // Infra, not harness: no profile field fixes a dead gateway route.
+      notes.push(`${why(cls, n)} — provider/gateway death, not capability; no profile edit (re-run cells after the route recovers; excluded from clean pass@1)`);
     } else if (cls === "wrong-answer") {
       const temp = Math.max(0, round2(scratch.temperature - 0.05));
       if (temp !== scratch.temperature) {

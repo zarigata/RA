@@ -46,6 +46,8 @@ function score(profileId: string, perTask: Record<string, { n: number; c: number
     runsPerTask,
     passAt1: ids.reduce((s, id) => s + perTask[id]!.c / perTask[id]!.n, 0) / ids.length,
     passAtK: 0,
+    providerErrors: 0,
+    cleanPassAt1: null,
     medianTokens,
     medianWallMs: 500,
     totalCostUsd: 0,
@@ -113,6 +115,18 @@ describe("failure classification", () => {
   test("unknown failures are wrong-answer", () => {
     expect(classifyFailure({ failedChecks: ["output-matches"] })).toBe("wrong-answer");
   });
+  test("provider death classifies as provider-error, never wrong-answer (P5.2 live)", () => {
+    // Live 2026-12-05: qwen4 route 502'd all night — 120/120 rows were
+    // provider death mislabelled wrong-answer.
+    expect(classifyFailure({ verifyError: "chatStream 502: <!DOCTYPE html><html>Bad Gateway</html>" })).toBe("provider-error");
+    expect(classifyFailure({ verifyError: "gateway upstream connect error" })).toBe("provider-error");
+    // Zero-token death: nothing consumed, no verifier check ran.
+    expect(classifyFailure({ verifyError: "Agent ptah ended without output", tokensIn: 0, tokensOut: 0, failedChecks: [] })).toBe("provider-error");
+    // Pattern priority: an edit rejection at 0 tokens stays edit-format-reject.
+    expect(classifyFailure({ verifyError: "Agent ptah ended without applying the requested edits", tokensIn: 0, tokensOut: 0 })).toBe("edit-format-reject");
+    // A genuine wrong answer consumed tokens and ran checks.
+    expect(classifyFailure({ failedChecks: ["output-matches"], tokensIn: 4000, tokensOut: 900 })).toBe("wrong-answer");
+  });
 });
 
 describe("failure-class → field mapping", () => {
@@ -160,6 +174,12 @@ describe("failure-class → field mapping", () => {
     expect(edits).toEqual([]);
     expect(notes.join(" ")).toContain("exhausted");
   });
+  test("provider-error produces a note, never a profile edit (P5.2 live)", () => {
+    const { edits, notes } = proposeEdits(baseProfile(), { "provider-error": 12 }, 12);
+    expect(edits).toHaveLength(0);
+    expect(notes.some((n) => n.includes("provider-error") && n.includes("not capability"))).toBe(true);
+  });
+
   test("applyEdits resolves dotted fields and rejects unknown ones", () => {
     const p = baseProfile();
     const out = applyEdits(p, [{ field: "toolCall.repair", from: p.toolCall.repair, to: "strict", cls: "tool-call-malformed", rationale: "t" }]);
@@ -273,6 +293,23 @@ describe("delta report", () => {
       pro,
     ]);
     expect(better.every((r) => !r.reworkFlag)).toBe(true);
+  });
+
+  test("latest paired summary is per (profile, suite), not per suite (P5.2 live)", () => {
+    // Live 2026-12-06: the newest tb summary was opus-only — per-suite
+    // selection hid glm/bonsai rows entirely.
+    const glmTb = summary({
+      runId: "bench-glm-tb",
+      scores: [score("glm-5.3", { a: { n: 3, c: 1 } }), score("generic", { a: { n: 3, c: 2 } })],
+    });
+    const opusTb = summary({
+      runId: "bench-opus-tb",
+      scores: [score("claude-opus-5.5", { a: { n: 1, c: 0 } }), score("generic", { a: { n: 1, c: 0 } })],
+    });
+    const rows = deltaReport([glmTb, opusTb]);
+    expect(rows.map((r) => r.profileId).sort()).toEqual(["claude-opus-5.5", "glm-5.3"]);
+    expect(rows.find((r) => r.profileId === "glm-5.3")!.runId).toBe("bench-glm-tb");
+    expect(rows.find((r) => r.profileId === "glm-5.3")!.deltaPassAt1).toBeLessThan(0);
   });
 });
 

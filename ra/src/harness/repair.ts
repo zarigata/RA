@@ -107,11 +107,11 @@ export function repairToolCall(raw: string, profile: HarnessProfile): RepairResu
   const level = rank(profile.toolCall.repair);
   const input = raw ?? "";
 
-  // XML invoke is a first-class encoding at every level.
+  // XML invoke / <tool_call> wrapper are first-class encodings at every level.
   const normalized = normalizeToolText(input);
   if (normalized !== input) {
     const asText = asRaText(normalized, false);
-    if (asText) return { ok: true, text: asText, repairs: ["xml-invoke"] };
+    if (asText) return { ok: true, text: asText, repairs: [/<tool_call>/i.test(input) ? "tool-call-wrapper" : "xml-invoke"] };
   }
 
   const ra = asRaText(input, level >= 2);

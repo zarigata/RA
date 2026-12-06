@@ -174,10 +174,36 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
       small_model: model,
       agent: { ...config.agent, ptah: { model } },
       capability_router: { ...config.capability_router, enabled: false },
+      // P5.2 live iteration (2026-12-06): the 420s whole-run deadline
+      // sat BELOW the 600s chat leash — slow leverage cells died
+      // mid-chat (10/24 opus tb rows). Live cells get a 900s run
+      // deadline floor; recorded lanes keep task conditions.
+      agent_limits: {
+        ...config.agent_limits,
+        timeout_ms: Math.max(config.agent_limits?.timeout_ms ?? 0, 900_000),
+      },
     } as RaConfig;
     (cfg as RaConfig & { tier_models?: Record<string, string> }).tier_models = { meta: model, light: model, heavy: model, code: model };
     const before = loadUsage();
-    await runTaskAgent(
+    const usageDelta = (): LaneResult => {
+      const after = loadUsage();
+      let tokensIn = 0;
+      let tokensOut = 0;
+      let costUsd = 0;
+      for (const [m, u] of Object.entries(after)) {
+        const prev = before[m];
+        const inD = u.inputTokens - (prev?.inputTokens ?? 0);
+        const outD = u.outputTokens - (prev?.outputTokens ?? 0);
+        if (inD > 0 || outD > 0) {
+          tokensIn += inD;
+          tokensOut += outD;
+          costUsd += estimateCost(m, inD, outD);
+        }
+      }
+      return { tokensIn, tokensOut, costUsd, wallMs: Date.now() - t0, tokensEstimated: false };
+    };
+    try {
+      await runTaskAgent(
       "ptah",
       scaffold.user,
       cfg,
@@ -189,22 +215,17 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
       // the captain set one. 429s retry via typed-error backoff.
       { RA_CHAT_TIMEOUT_MS: "600000", ...env },
       { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id, pinModel: true },
-    );
-    const after = loadUsage();
-    let tokensIn = 0;
-    let tokensOut = 0;
-    let costUsd = 0;
-    for (const [m, u] of Object.entries(after)) {
-      const prev = before[m];
-      const inD = u.inputTokens - (prev?.inputTokens ?? 0);
-      const outD = u.outputTokens - (prev?.outputTokens ?? 0);
-      if (inD > 0 || outD > 0) {
-        tokensIn += inD;
-        tokensOut += outD;
-        costUsd += estimateCost(m, inD, outD);
-      }
+      );
+    } catch (e) {
+      // P5.2: a failed cell still consumed tokens and wall-clock —
+      // carry the partial usage on the error so the row records what
+      // the cell actually cost (failed rows used to record 0/0,
+      // understating every median and hiding provider deaths).
+      const err = e instanceof Error ? e : new Error(String(e));
+      (err as Error & { laneResult?: LaneResult }).laneResult = usageDelta();
+      throw err;
     }
-    return { tokensIn, tokensOut, costUsd, wallMs: Date.now() - t0, tokensEstimated: false };
+    return usageDelta();
   };
 }
 
@@ -241,6 +262,12 @@ export interface ProfileScore {
   passAt1: number;
   /** Unbiased pass@k with k = runsPerTask: mean over tasks of 1 − C(n−c,k)/C(n,k). */
   passAtK: number;
+  /** P5.2: rows the provider/gateway killed (failureClass provider-error).
+   * Infra, not capability — reported beside pass@1, never hidden in it. */
+  providerErrors: number;
+  /** pass@1 with provider-error rows excluded (tasks left with no clean
+   * rows drop out). Null when every row died at the provider. */
+  cleanPassAt1: number | null;
   medianTokens: number;
   medianWallMs: number;
   totalCostUsd: number;
@@ -288,12 +315,26 @@ export function scoreRows(rows: BenchRow[]): ProfileScore[] {
     const passAtK = taskIds.length
       ? taskIds.reduce((s, id) => s + passAtKForTask(perTask[id]!.n, perTask[id]!.c, runsPerTask), 0) / taskIds.length
       : 0;
+    const providerErrors = rs.filter((r) => r.failureClass === "provider-error").length;
+    const cleanPerTask: Record<string, { n: number; c: number }> = {};
+    for (const r of rs) {
+      if (r.failureClass === "provider-error") continue;
+      const t = (cleanPerTask[r.taskId] ??= { n: 0, c: 0 });
+      t.n++;
+      if (r.pass) t.c++;
+    }
+    const cleanIds = Object.keys(cleanPerTask);
+    const cleanPassAt1 = cleanIds.length
+      ? cleanIds.reduce((s, id) => s + cleanPerTask[id]!.c / cleanPerTask[id]!.n, 0) / cleanIds.length
+      : null;
     return {
       profileId,
       tasks: taskIds.length,
       runsPerTask,
       passAt1,
       passAtK,
+      providerErrors,
+      cleanPassAt1,
       medianTokens: median(rs.map((r) => r.tokensIn + r.tokensOut)),
       medianWallMs: median(rs.map((r) => r.wallMs)),
       totalCostUsd: rs.reduce((s, r) => s + r.costUsd, 0),
@@ -458,7 +499,10 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             laneResult = await lane({ task, worktree, scaffold, profile, model: opts.model });
           } catch (e) {
             laneError = String(e instanceof Error ? e.message : e).slice(0, 300);
-            laneResult = { tokensIn: 0, tokensOut: 0, costUsd: 0, wallMs: 0, tokensEstimated: false };
+            // P5.2: partial usage rides the error (live lane); lanes
+            // without it fall back to an honest zero.
+            laneResult = (e as { laneResult?: LaneResult }).laneResult
+              ?? { tokensIn: 0, tokensOut: 0, costUsd: 0, wallMs: 0, tokensEstimated: false };
           }
           const verify = laneError ? { pass: false, checks: [] as { name: string; pass: boolean }[], error: laneError } : await runVerify(task, worktree);
           spent += laneResult.costUsd;
@@ -488,6 +532,8 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
                     failedChecks,
                     wallMs: laneResult.wallMs,
                     timeoutMs: task.meta.timeoutMs,
+                    tokensIn: laneResult.tokensIn,
+                    tokensOut: laneResult.tokensOut,
                   }),
                   failedChecks,
                 }),

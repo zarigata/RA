@@ -1,0 +1,209 @@
+{
+  "runId": "bench-2026-12-06T01-36-26",
+  "suite": "pro",
+  "model": "feverdream/codder-claude-opus-5-5",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-06",
+  "controls": [
+    {
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-parser",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-queue",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "claude-opus-5.5",
+      "tasks": 8,
+      "runsPerTask": 1,
+      "passAt1": 0,
+      "passAtK": 0,
+      "medianTokens": 0,
+      "medianWallMs": 0,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-py-ledger": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-py-parser": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-py-queue": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-ts-cart": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-ts-duration": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-ts-refactor": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-ts-retry": {
+          "n": 1,
+          "c": 0
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 8,
+      "runsPerTask": 1,
+      "passAt1": 0,
+      "passAtK": 0,
+      "medianTokens": 0,
+      "medianWallMs": 0,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-py-ledger": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-py-parser": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-py-queue": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-ts-cart": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-ts-duration": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-ts-refactor": {
+          "n": 1,
+          "c": 0
+        },
+        "pro-ts-retry": {
+          "n": 1,
+          "c": 0
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "claude-opus-5.5",
+      "tuned": true,
+      "reason": "live pro suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 16,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/codder-claude-opus-5-5",
+        "profileId": "claude-opus-5.5",
+        "runs": 8,
+        "passAt1": 0,
+        "medianTokens": 0,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/codder-claude-opus-5-5",
+        "profileId": "generic",
+        "runs": 8,
+        "passAt1": 0,
+        "medianTokens": 0,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      }
+    ],
+    "frontier": [
+      "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
+      "feverdream/codder-claude-opus-5-5 · generic"
+    ],
+    "cheapestGoodEnough": "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
+    "bestPassAt1": 0,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  }
+}

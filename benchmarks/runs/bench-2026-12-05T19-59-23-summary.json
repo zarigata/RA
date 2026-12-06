@@ -1,0 +1,273 @@
+{
+  "runId": "bench-2026-12-05T19-59-23",
+  "suite": "tb",
+  "model": "feverdream/tsdata-bonsai-code-27b",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-05",
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "bonsai-code-27b",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.7777777777777777,
+      "passAtK": 1,
+      "medianTokens": 15537.5,
+      "medianWallMs": 30105,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 2
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.6111111111111112,
+      "passAtK": 0.8333333333333334,
+      "medianTokens": 7892.5,
+      "medianWallMs": 14374.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "bonsai-code-27b",
+      "tuned": true,
+      "reason": "live tb suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 72,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/tsdata-bonsai-code-27b",
+        "profileId": "bonsai-code-27b",
+        "runs": 36,
+        "passAt1": 0.7777777777777778,
+        "medianTokens": 15537.5,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/tsdata-bonsai-code-27b",
+        "profileId": "generic",
+        "runs": 36,
+        "passAt1": 0.6111111111111112,
+        "medianTokens": 7892.5,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      }
+    ],
+    "frontier": [
+      "feverdream/tsdata-bonsai-code-27b · generic",
+      "feverdream/tsdata-bonsai-code-27b · bonsai-code-27b"
+    ],
+    "cheapestGoodEnough": "feverdream/tsdata-bonsai-code-27b · bonsai-code-27b",
+    "bestPassAt1": 0.7777777777777778,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "runId": "bench-2026-12-06T01-36-28",
+  "suite": "ownwork",
+  "model": "feverdream/tsdata-bonsai-code-27b",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-06",
+  "controls": [
+    {
+      "taskId": "ow-64976a29",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-8303f48a",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-cacd0b00",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "bonsai-code-27b",
+      "tasks": 3,
+      "runsPerTask": 3,
+      "passAt1": 0,
+      "passAtK": 0,
+      "medianTokens": 0,
+      "medianWallMs": 0,
+      "totalCostUsd": 0,
+      "perTask": {
+        "ow-64976a29": {
+          "n": 3,
+          "c": 0
+        },
+        "ow-8303f48a": {
+          "n": 3,
+          "c": 0
+        },
+        "ow-cacd0b00": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 3,
+      "runsPerTask": 3,
+      "passAt1": 0,
+      "passAtK": 0,
+      "medianTokens": 0,
+      "medianWallMs": 0,
+      "totalCostUsd": 0,
+      "perTask": {
+        "ow-64976a29": {
+          "n": 3,
+          "c": 0
+        },
+        "ow-8303f48a": {
+          "n": 3,
+          "c": 0
+        },
+        "ow-cacd0b00": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "bonsai-code-27b",
+      "tuned": true,
+      "reason": "live ownwork suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 18,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/tsdata-bonsai-code-27b",
+        "profileId": "bonsai-code-27b",
+        "runs": 9,
+        "passAt1": 0,
+        "medianTokens": 0,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/tsdata-bonsai-code-27b",
+        "profileId": "generic",
+        "runs": 9,
+        "passAt1": 0,
+        "medianTokens": 0,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      }
+    ],
+    "frontier": [
+      "feverdream/tsdata-bonsai-code-27b · bonsai-code-27b",
+      "feverdream/tsdata-bonsai-code-27b · generic"
+    ],
+    "cheapestGoodEnough": "feverdream/tsdata-bonsai-code-27b · bonsai-code-27b",
+    "bestPassAt1": 0,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  }
+}

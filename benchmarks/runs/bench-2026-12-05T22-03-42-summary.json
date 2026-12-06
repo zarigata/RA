@@ -1,0 +1,208 @@
+{
+  "runId": "bench-2026-12-05T22-03-42",
+  "suite": "pro",
+  "model": "feverdream/glm-coding-plan",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-05",
+  "controls": [
+    {
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-parser",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-queue",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "glm-5.3",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 0.125,
+      "passAtK": 0.375,
+      "medianTokens": 0,
+      "medianWallMs": 0,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-py-parser": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-py-queue": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 0.16666666666666666,
+      "passAtK": 0.5,
+      "medianTokens": 0,
+      "medianWallMs": 0,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-py-parser": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-py-queue": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "glm-5.3",
+      "tuned": true,
+      "reason": "live pro suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 48,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/glm-coding-plan",
+        "profileId": "generic",
+        "runs": 24,
+        "passAt1": 0.16666666666666666,
+        "medianTokens": 0,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/glm-coding-plan",
+        "profileId": "glm-5.3",
+        "runs": 24,
+        "passAt1": 0.125,
+        "medianTokens": 0,
+        "medianCostUsd": 0,
+        "paretoOptimal": false
+      }
+    ],
+    "frontier": [
+      "feverdream/glm-coding-plan · generic"
+    ],
+    "cheapestGoodEnough": "feverdream/glm-coding-plan · generic",
+    "bestPassAt1": 0.16666666666666666,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  }
+}

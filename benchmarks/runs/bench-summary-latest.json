@@ -1,11 +1,11 @@
 {
-  "runId": "bench-2026-12-05T19-50-21",
+  "runId": "bench-2026-12-06T01-36-44",
   "suite": "tb",
-  "model": "feverdream/glm-coding-plan-flash",
-  "live": false,
-  "endpoint": "recorded",
+  "model": "feverdream/codder-claude-opus-5-5",
+  "live": true,
+  "endpoint": "configured",
   "scaffoldVersion": "ra-bench-scaffold-v1",
-  "date": "2026-12-05",
+  "date": "2026-12-06",
   "controls": [
     {
       "taskId": "tb-build-fix",
@@ -106,22 +106,22 @@
   ],
   "scores": [
     {
-      "profileId": "glm-5.3-flash",
+      "profileId": "claude-opus-5.5",
       "tasks": 12,
       "runsPerTask": 1,
-      "passAt1": 1,
-      "passAtK": 1,
-      "medianTokens": 434.5,
-      "medianWallMs": 123,
+      "passAt1": 0.08333333333333333,
+      "passAtK": 0.08333333333333333,
+      "medianTokens": 0,
+      "medianWallMs": 0,
       "totalCostUsd": 0,
       "perTask": {
         "tb-build-fix": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-checksum-manifest": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-config-repair": {
           "n": 1,
@@ -129,39 +129,39 @@
         },
         "tb-csv-transform": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-dedupe": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-env-merge": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-fix-script": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-json-extract": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-log-count": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-log-forensics": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-rename-batch": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-symlink-repair": {
           "n": 1,
-          "c": 1
+          "c": 0
         }
       }
     },
@@ -169,19 +169,19 @@
       "profileId": "generic",
       "tasks": 12,
       "runsPerTask": 1,
-      "passAt1": 1,
-      "passAtK": 1,
-      "medianTokens": 434.5,
-      "medianWallMs": 123.5,
+      "passAt1": 0.08333333333333333,
+      "passAtK": 0.08333333333333333,
+      "medianTokens": 0,
+      "medianWallMs": 0,
       "totalCostUsd": 0,
       "perTask": {
         "tb-build-fix": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-checksum-manifest": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-config-repair": {
           "n": 1,
@@ -189,48 +189,48 @@
         },
         "tb-csv-transform": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-dedupe": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-env-merge": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-fix-script": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-json-extract": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-log-count": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-log-forensics": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-rename-batch": {
           "n": 1,
-          "c": 1
+          "c": 0
         },
         "tb-symlink-repair": {
           "n": 1,
-          "c": 1
+          "c": 0
         }
       }
     }
   ],
   "transitions": [
     {
-      "profileId": "glm-5.3-flash",
-      "tuned": false,
-      "reason": "recorded-lane runs do not tune (live endpoint required)"
+      "profileId": "claude-opus-5.5",
+      "tuned": true,
+      "reason": "live tb suite complete under scaffold ra-bench-scaffold-v1"
     },
     {
       "profileId": "generic",
@@ -243,30 +243,30 @@
   "pareto": {
     "legs": [
       {
-        "model": "feverdream/glm-coding-plan-flash",
-        "profileId": "glm-5.3-flash",
+        "model": "feverdream/codder-claude-opus-5-5",
+        "profileId": "claude-opus-5.5",
         "runs": 12,
-        "passAt1": 1,
-        "medianTokens": 434.5,
+        "passAt1": 0.08333333333333333,
+        "medianTokens": 0,
         "medianCostUsd": 0,
         "paretoOptimal": true
       },
       {
-        "model": "feverdream/glm-coding-plan-flash",
+        "model": "feverdream/codder-claude-opus-5-5",
         "profileId": "generic",
         "runs": 12,
-        "passAt1": 1,
-        "medianTokens": 434.5,
+        "passAt1": 0.08333333333333333,
+        "medianTokens": 0,
         "medianCostUsd": 0,
         "paretoOptimal": true
       }
     ],
     "frontier": [
-      "feverdream/glm-coding-plan-flash · glm-5.3-flash",
-      "feverdream/glm-coding-plan-flash · generic"
+      "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
+      "feverdream/codder-claude-opus-5-5 · generic"
     ],
-    "cheapestGoodEnough": "feverdream/glm-coding-plan-flash · glm-5.3-flash",
-    "bestPassAt1": 1,
+    "cheapestGoodEnough": "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
+    "bestPassAt1": 0.08333333333333333,
     "tolerance": 0.05,
     "costAxis": "tokens"
   }

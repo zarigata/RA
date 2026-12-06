@@ -1,0 +1,273 @@
+{
+  "runId": "bench-2026-12-05T20-45-32",
+  "suite": "tb",
+  "model": "feverdream/glm-coding-plan-flash",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-05",
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "glm-5.3-flash",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.47222222222222227,
+      "passAtK": 0.5833333333333334,
+      "medianTokens": 3169.5,
+      "medianWallMs": 8057.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.4166666666666667,
+      "passAtK": 0.6666666666666666,
+      "medianTokens": 2863,
+      "medianWallMs": 7828.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "glm-5.3-flash",
+      "tuned": true,
+      "reason": "live tb suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 72,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/glm-coding-plan-flash",
+        "profileId": "glm-5.3-flash",
+        "runs": 36,
+        "passAt1": 0.4722222222222222,
+        "medianTokens": 3169.5,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/glm-coding-plan-flash",
+        "profileId": "generic",
+        "runs": 36,
+        "passAt1": 0.4166666666666667,
+        "medianTokens": 2863,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      }
+    ],
+    "frontier": [
+      "feverdream/glm-coding-plan-flash · generic",
+      "feverdream/glm-coding-plan-flash · glm-5.3-flash"
+    ],
+    "cheapestGoodEnough": "feverdream/glm-coding-plan-flash · glm-5.3-flash",
+    "bestPassAt1": 0.4722222222222222,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  }
+}

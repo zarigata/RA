@@ -1,0 +1,209 @@
+{
+  "runId": "bench-2026-12-05T22-23-59",
+  "suite": "pro",
+  "model": "feverdream/tsdata-bonsai-code-27b",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-05",
+  "controls": [
+    {
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-parser",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-queue",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "bonsai-code-27b",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 0.5416666666666666,
+      "passAtK": 0.875,
+      "medianTokens": 13221.5,
+      "medianWallMs": 22024,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 2
+        },
+        "pro-py-parser": {
+          "n": 3,
+          "c": 2
+        },
+        "pro-py-queue": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 2
+        },
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 2
+        },
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 0.41666666666666663,
+      "passAtK": 0.625,
+      "medianTokens": 706,
+      "medianWallMs": 1404,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-py-parser": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-py-queue": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 2
+        },
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 1
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "bonsai-code-27b",
+      "tuned": true,
+      "reason": "live pro suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 48,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/tsdata-bonsai-code-27b",
+        "profileId": "bonsai-code-27b",
+        "runs": 24,
+        "passAt1": 0.5416666666666666,
+        "medianTokens": 13221.5,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/tsdata-bonsai-code-27b",
+        "profileId": "generic",
+        "runs": 24,
+        "passAt1": 0.4166666666666667,
+        "medianTokens": 706,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      }
+    ],
+    "frontier": [
+      "feverdream/tsdata-bonsai-code-27b · generic",
+      "feverdream/tsdata-bonsai-code-27b · bonsai-code-27b"
+    ],
+    "cheapestGoodEnough": "feverdream/tsdata-bonsai-code-27b · bonsai-code-27b",
+    "bestPassAt1": 0.5416666666666666,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  }
+}

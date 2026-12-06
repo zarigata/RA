@@ -1,4 +1,65 @@
 {
   "version": 1,
-  "tuned": {}
+  "tuned": {
+    "glm-5.3-flash": {
+      "profileId": "glm-5.3-flash",
+      "status": "live-eval",
+      "suite": "pro",
+      "date": "2026-12-05",
+      "model": "feverdream/glm-coding-plan-flash",
+      "endpoint": "configured",
+      "scaffoldVersion": "ra-bench-scaffold-v1",
+      "passAt1": 0.7916666666666667,
+      "runsPerTask": 3,
+      "tasksCovered": 8
+    },
+    "bonsai-code-27b": {
+      "profileId": "bonsai-code-27b",
+      "status": "live-eval",
+      "suite": "ownwork",
+      "date": "2026-12-06",
+      "model": "feverdream/tsdata-bonsai-code-27b",
+      "endpoint": "configured",
+      "scaffoldVersion": "ra-bench-scaffold-v1",
+      "passAt1": 0,
+      "runsPerTask": 3,
+      "tasksCovered": 3
+    },
+    "glm-5.3": {
+      "profileId": "glm-5.3",
+      "status": "live-eval",
+      "suite": "pro",
+      "date": "2026-12-05",
+      "model": "feverdream/glm-coding-plan",
+      "endpoint": "configured",
+      "scaffoldVersion": "ra-bench-scaffold-v1",
+      "passAt1": 0.125,
+      "runsPerTask": 3,
+      "tasksCovered": 8
+    },
+    "qwen4-35b-a3b": {
+      "profileId": "qwen4-35b-a3b",
+      "status": "live-eval",
+      "suite": "pro",
+      "date": "2026-12-05",
+      "model": "feverdream/qwen4",
+      "endpoint": "configured",
+      "scaffoldVersion": "ra-bench-scaffold-v1",
+      "passAt1": 0,
+      "runsPerTask": 3,
+      "tasksCovered": 8
+    },
+    "claude-opus-5.5": {
+      "profileId": "claude-opus-5.5",
+      "status": "live-eval",
+      "suite": "tb",
+      "date": "2026-12-06",
+      "model": "feverdream/codder-claude-opus-5-5",
+      "endpoint": "configured",
+      "scaffoldVersion": "ra-bench-scaffold-v1",
+      "passAt1": 0.08333333333333333,
+      "runsPerTask": 1,
+      "tasksCovered": 12
+    }
+  }
 }

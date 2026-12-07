@@ -56,10 +56,27 @@ export interface IntelligenceBlock {
     enabled?: boolean;
     /** Minimum registry pass@1 for a candidate to outrank a local default. */
     min_pass_at1?: number;
+    /** M3 stall thresholds (directive §6). */
+    max_repeated_failures?: number;
+    max_no_progress_cycles?: number;
+    max_reasoning_without_edits?: number;
+    regression_growth_threshold?: number;
+    /** Steps that must pass between escalations (anti-storm cooldown). */
+    escalation_cooldown_steps?: number;
+    /** Per-task escalation cap when budgets.max_escalations_per_task is unset. */
+    max_escalations?: number;
+    /** Completion rejections tolerated before the run ends partial (never fake-done). */
+    max_completion_rejections?: number;
   };
   cloud?: {
     /** Explicit cloud authorization for LOCAL-FIRST mode. */
     authorized?: boolean;
+    /** M3: stronger model may directly implement the blocked component (default off). */
+    mentor_direct_implementation?: boolean;
+    /** M3: escalation package size cap (chars of code excerpts). */
+    mentor_max_package_chars?: number;
+    /** M3: paths never included in escalation packages (glob-ish: exact, dir/, *.ext). */
+    confidential_paths?: string[];
   };
   budgets?: {
     task_usd?: number;
@@ -72,10 +89,28 @@ export interface IntelligenceBlock {
     monthly_tokens?: number;
     max_escalations_per_task?: number;
   };
-  /** M4 seam: memory classes land with the experience store. */
-  memory?: { enabled?: boolean };
-  /** M5 seam: tribunal verification lands with the quality tribunal. */
-  verification?: { tribunal?: boolean };
+  /** M4: experience system (verified-solution store + retrieval). */
+  memory?: {
+    enabled?: boolean;
+    /** Store path override (default ~/.ra/experience/experience.jsonl). */
+    path?: string;
+    /** Training-data exporter gate (default false — exporter refuses while off). */
+    training_export_enabled?: boolean;
+    /** MUST stay false: RA never trains weights automatically (directive §8). */
+    automatic_weight_training?: boolean;
+    /** Temporary-context record lifetime (hours, default 24). */
+    temp_ttl_hours?: number;
+    /** Minimum retrieval score for a memory hit to be applied (default 0.3). */
+    retrieval_threshold?: number;
+  };
+  /** M3/M5: independent verification gating completion (directive §5). */
+  verification?: {
+    tribunal?: boolean;
+    /** Shell command run in the project cwd; exit 0 = acceptance met. */
+    command?: string;
+    /** Timeout for the verification command (ms, default 120000). */
+    command_timeout_ms?: number;
+  };
 }
 
 export interface ResolvedIntelligence {
@@ -87,6 +122,35 @@ export interface ResolvedIntelligence {
   budgets: BudgetCaps;
   routingEnabled: boolean;
   minPassAt1: number;
+  /** M3 stall/escalation thresholds (defaults from stall-detector). */
+  stall: {
+    maxRepeatedFailures: number;
+    maxNoProgressCycles: number;
+    maxReasoningWithoutEdits: number;
+    regressionGrowthThreshold: number;
+    escalationCooldownSteps: number;
+    maxEscalations: number;
+    maxCompletionRejections: number;
+  };
+  /** M3 mentor policy. */
+  mentor: {
+    directImplementation: boolean;
+    maxPackageChars: number;
+    confidentialPaths: string[];
+  };
+  /** M4 experience-system policy. */
+  memory: {
+    enabled: boolean;
+    path?: string;
+    trainingExportEnabled: boolean;
+    tempTtlHours: number;
+    retrievalThreshold: number;
+  };
+  /** M3 independent verification policy. */
+  verification: {
+    command?: string;
+    commandTimeoutMs: number;
+  };
   /** True when an intelligence block was present in config. */
   configured: boolean;
 }
@@ -174,6 +238,60 @@ export function validateIntelligenceBlock(raw: unknown): string[] {
   if (routing?.min_pass_at1 !== undefined) {
     const n = Number(routing.min_pass_at1);
     if (!Number.isFinite(n) || n < 0 || n > 1) issues.push(`intelligence.routing.min_pass_at1: must be in [0, 1] (got ${JSON.stringify(routing.min_pass_at1)})`);
+  }
+  for (const key of ["max_repeated_failures", "max_no_progress_cycles", "max_reasoning_without_edits", "regression_growth_threshold", "escalation_cooldown_steps", "max_escalations", "max_completion_rejections"] as const) {
+    const v = (routing as Record<string, unknown> | undefined)?.[key];
+    if (v !== undefined) {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0) issues.push(`intelligence.routing.${key}: must be a non-negative number (got ${JSON.stringify(v)})`);
+    }
+  }
+  const cloudBlock = block.cloud as Record<string, unknown> | undefined;
+  if (cloudBlock?.mentor_direct_implementation !== undefined && typeof cloudBlock.mentor_direct_implementation !== "boolean") {
+    issues.push("intelligence.cloud.mentor_direct_implementation: must be true or false");
+  }
+  if (cloudBlock?.mentor_max_package_chars !== undefined) {
+    const n = Number(cloudBlock.mentor_max_package_chars);
+    if (!Number.isFinite(n) || n <= 0) issues.push(`intelligence.cloud.mentor_max_package_chars: must be a positive number (got ${JSON.stringify(cloudBlock.mentor_max_package_chars)})`);
+  }
+  if (cloudBlock?.confidential_paths !== undefined && (!Array.isArray(cloudBlock.confidential_paths) || cloudBlock.confidential_paths.some((p) => typeof p !== "string"))) {
+    issues.push("intelligence.cloud.confidential_paths: must be an array of path strings");
+  }
+  const memory = block.memory as Record<string, unknown> | undefined;
+  if (memory !== undefined) {
+    if (typeof memory !== "object" || memory === null || Array.isArray(memory)) {
+      issues.push("intelligence.memory: must be an object");
+    } else {
+      // Directive §8: automatic weight training is never permitted.
+      // The flag exists so the refusal is explicit and testable.
+      if (memory.automatic_weight_training === true) {
+        issues.push("intelligence.memory.automatic_weight_training: must stay false — RA exports training data only on explicit request and never trains weights automatically");
+      }
+      if (memory.enabled !== undefined && typeof memory.enabled !== "boolean") issues.push("intelligence.memory.enabled: must be true or false");
+      if (memory.training_export_enabled !== undefined && typeof memory.training_export_enabled !== "boolean") issues.push("intelligence.memory.training_export_enabled: must be true or false");
+      if (memory.retrieval_threshold !== undefined) {
+        const n = Number(memory.retrieval_threshold);
+        if (!Number.isFinite(n) || n < 0 || n > 1) issues.push(`intelligence.memory.retrieval_threshold: must be in [0, 1] (got ${JSON.stringify(memory.retrieval_threshold)})`);
+      }
+      if (memory.temp_ttl_hours !== undefined) {
+        const n = Number(memory.temp_ttl_hours);
+        if (!Number.isFinite(n) || n <= 0) issues.push(`intelligence.memory.temp_ttl_hours: must be a positive number (got ${JSON.stringify(memory.temp_ttl_hours)})`);
+      }
+    }
+  }
+  const verification = block.verification as Record<string, unknown> | undefined;
+  if (verification !== undefined) {
+    if (typeof verification !== "object" || verification === null || Array.isArray(verification)) {
+      issues.push("intelligence.verification: must be an object");
+    } else {
+      if (verification.command !== undefined && (typeof verification.command !== "string" || !verification.command.trim())) {
+        issues.push("intelligence.verification.command: must be a non-empty shell command string");
+      }
+      if (verification.command_timeout_ms !== undefined) {
+        const n = Number(verification.command_timeout_ms);
+        if (!Number.isFinite(n) || n <= 0) issues.push(`intelligence.verification.command_timeout_ms: must be a positive number (got ${JSON.stringify(verification.command_timeout_ms)})`);
+      }
+    }
   }
   return issues;
 }
@@ -272,6 +390,8 @@ export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
     ...(b.max_escalations_per_task !== undefined ? { maxEscalationsPerTask: nonNeg("intelligence.budgets.max_escalations_per_task", b.max_escalations_per_task) } : {}),
   };
 
+  const r = block.routing ?? {};
+  const stallNum = (v: number | undefined, fallback: number) => (v !== undefined ? Math.floor(nonNeg("intelligence.routing", v)) : fallback);
   return {
     mode,
     modeSource,
@@ -281,6 +401,31 @@ export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
     budgets,
     routingEnabled: block.routing?.enabled ?? configured,
     minPassAt1: block.routing?.min_pass_at1 ?? 0,
+    stall: {
+      maxRepeatedFailures: stallNum(r.max_repeated_failures, 3),
+      maxNoProgressCycles: stallNum(r.max_no_progress_cycles, 3),
+      maxReasoningWithoutEdits: stallNum(r.max_reasoning_without_edits, 4),
+      regressionGrowthThreshold: stallNum(r.regression_growth_threshold, 2),
+      escalationCooldownSteps: stallNum(r.escalation_cooldown_steps, 2),
+      maxEscalations: budgets.maxEscalationsPerTask ?? stallNum(r.max_escalations, 3),
+      maxCompletionRejections: stallNum(r.max_completion_rejections, 3),
+    },
+    mentor: {
+      directImplementation: block.cloud?.mentor_direct_implementation ?? false,
+      maxPackageChars: block.cloud?.mentor_max_package_chars ?? 12000,
+      confidentialPaths: block.cloud?.confidential_paths ?? [],
+    },
+    memory: {
+      enabled: block.memory?.enabled ?? true,
+      ...(block.memory?.path ? { path: block.memory.path } : {}),
+      trainingExportEnabled: block.memory?.training_export_enabled ?? false,
+      tempTtlHours: block.memory?.temp_ttl_hours ?? 24,
+      retrievalThreshold: block.memory?.retrieval_threshold ?? 0.3,
+    },
+    verification: {
+      ...(block.verification?.command ? { command: block.verification.command } : {}),
+      commandTimeoutMs: block.verification?.command_timeout_ms ?? 120000,
+    },
     configured,
   };
 }

@@ -37,7 +37,18 @@ export interface RoutingInputs {
 export interface RoutingJournalRecord {
   id: string;
   at: string;
-  kind: "route" | "scarab" | "duty" | "provider-failure";
+  kind:
+    | "route"
+    | "scarab"
+    | "duty"
+    | "provider-failure"
+    // M3: escalation lifecycle (trigger → mentor → outcome).
+    | "escalation"
+    | "escalation-denied"
+    | "escalation-outcome"
+    | "completion-rejected"
+    // M4: experience retrieval (Board seam for M5).
+    | "memory-hit";
   taskSummary: string;
   level: Level;
   model: string | null;
@@ -54,6 +65,32 @@ export interface RoutingJournalRecord {
   errorKind?: string;
   alternative?: string;
   outcome?: string;
+  /** M3 escalation records: why / prev / selected / evidence / cost / guidance / resolved. */
+  escalation?: {
+    trigger: string;
+    previousModel: string;
+    previousLevel: Level;
+    selectedModel?: string;
+    selectedLevel?: Level;
+    fingerprintHash?: string;
+    fingerprintClass?: string;
+    fingerprintCount?: number;
+    estimatedCostUsd?: number;
+    actualCostUsd?: number;
+    guidanceSummary?: string;
+    resolved?: boolean;
+    /** Links an outcome record to its escalation record. */
+    escalationId?: string;
+    deniedBy?: string;
+  };
+  /** M4 memory-hit records: retrieved experience + applied strategy. */
+  memory?: {
+    experienceId: string;
+    score: number;
+    fingerprintHash?: string;
+    strategySummary?: string;
+    applied: boolean;
+  };
 }
 
 export function routingJournalPath(): string {
@@ -117,5 +154,13 @@ export function formatJournalRecord(rec: RoutingJournalRecord): string {
     }
   }
   if (rec.errorKind) lines.push(`  error: ${rec.errorKind}${rec.alternative ? ` → alternative ${rec.alternative}` : ""}`);
+  if (rec.escalation) {
+    const e = rec.escalation;
+    lines.push(`  escalation: ${e.trigger} ${e.previousModel} [${e.previousLevel}]${e.selectedModel ? ` → ${e.selectedModel} [${e.selectedLevel}]` : ""}${e.fingerprintHash ? ` fp=${e.fingerprintHash}×${e.fingerprintCount ?? 1}` : ""}${e.estimatedCostUsd != null ? ` est=$${e.estimatedCostUsd.toFixed(4)}` : ""}${e.actualCostUsd != null ? ` actual=$${e.actualCostUsd.toFixed(4)}` : ""}${e.resolved != null ? ` resolved=${e.resolved}` : ""}${e.deniedBy ? ` denied: ${e.deniedBy}` : ""}`);
+    if (e.guidanceSummary) lines.push(`  guidance: ${e.guidanceSummary}`);
+  }
+  if (rec.memory) {
+    lines.push(`  memory: experience ${rec.memory.experienceId} score=${rec.memory.score.toFixed(2)} applied=${rec.memory.applied}${rec.memory.strategySummary ? ` — ${rec.memory.strategySummary}` : ""}`);
+  }
   return lines.join("\n");
 }

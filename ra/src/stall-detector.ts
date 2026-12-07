@@ -1,0 +1,255 @@
+// stall-detector.ts — evidence-based stall detection (P7 M3).
+//
+// The runner loop feeds one observation per step; the detector decides
+// whether the agent is STALLED (evidence the current approach is dead)
+// or merely slow. Directive §6: escalate earlier than 3 meaningless
+// retries when fingerprints prove the approach dead; NEVER escalate a
+// productive agent for slowness alone — progress (edits landing, test
+// counts improving) suppresses every trigger except regression growth,
+// which is anti-progress by definition.
+//
+// Triggers:
+//   repeated-fingerprint  same failure fingerprint ≥ maxRepeatedFailures
+//   dead-approach         same fingerprint twice with zero mutations and
+//                         the same tool signature between them (early)
+//   no-progress           ≥ maxNoProgressCycles steps with no mutations
+//                         and no test improvement
+//   regression-growth     failing-test count rising across observations
+//   reasoning-loop        ≥ maxReasoningWithoutEdits reasoning-heavy
+//                         steps with no edits
+
+import { createHash } from "node:crypto";
+import type { FailureFingerprint } from "./failure-fingerprint.ts";
+import { signatureSimilarity } from "./failure-fingerprint.ts";
+
+export interface StallThresholds {
+  maxRepeatedFailures: number;
+  maxNoProgressCycles: number;
+  maxReasoningWithoutEdits: number;
+  /** Failing-test increase (over the best seen) that counts as regression growth. */
+  regressionGrowthThreshold: number;
+  /** Reasoning chars in one step that make it "reasoning-heavy". */
+  reasoningCharsThreshold: number;
+  /** Signature similarity at/above which two failures count as the same. */
+  similarityThreshold: number;
+}
+
+export const DEFAULT_STALL_THRESHOLDS: StallThresholds = {
+  maxRepeatedFailures: 3,
+  maxNoProgressCycles: 3,
+  maxReasoningWithoutEdits: 4,
+  regressionGrowthThreshold: 2,
+  reasoningCharsThreshold: 2000,
+  similarityThreshold: 0.85,
+};
+
+export type StallTrigger =
+  | "repeated-fingerprint"
+  | "dead-approach"
+  | "no-progress"
+  | "regression-growth"
+  | "reasoning-loop";
+
+export interface StepObservation {
+  step: number;
+  /** Failure fingerprint for this step, when the step failed. */
+  fingerprint?: FailureFingerprint;
+  /** Stable signature of the tool call attempted (verb + normalized args). */
+  toolSignature?: string;
+  /** File mutations performed this step. */
+  mutations: number;
+  /** Failing-test count observed this step (null = no test evidence). */
+  failingTests?: number | null;
+  /** Chars of model output this step (reasoning proxy). */
+  reasoningChars?: number;
+}
+
+export interface StallVerdict {
+  stalled: boolean;
+  trigger?: StallTrigger;
+  /** True when recent evidence shows progress (edits / tests improving). */
+  progress: boolean;
+  evidence: {
+    fingerprintHash?: string;
+    fingerprintClass?: string;
+    fingerprintCount: number;
+    noProgressCycles: number;
+    reasoningWithoutEdits: number;
+    failingTestsNow?: number | null;
+    failingTestsBest?: number | null;
+    stepsObserved: number;
+    detail: string;
+  };
+}
+
+/** Stable tool-call signature: verb + hash of normalized args head. */
+export function toolSignatureOf(verb: string, argsHead: string): string {
+  const norm = argsHead.replace(/\s+/g, " ").trim().toLowerCase().slice(0, 160);
+  return `${verb.toLowerCase()}:${createHash("sha256").update(norm).digest("hex").slice(0, 10)}`;
+}
+
+export class StallTracker {
+  private readonly thresholds: StallThresholds;
+  private observations: StepObservation[] = [];
+  private fingerprintCounts = new Map<string, { fp: FailureFingerprint; count: number; firstStep: number; mutationsSince: number; toolSignatures: Set<string> }>();
+  private noProgressCycles = 0;
+  private reasoningWithoutEdits = 0;
+  private bestFailing: number | null = null;
+  private lastFailing: number | null = null;
+  private lastMutationStep = -1;
+  private lastImprovementStep = -1;
+
+  constructor(thresholds: Partial<StallThresholds> = {}) {
+    this.thresholds = { ...DEFAULT_STALL_THRESHOLDS, ...thresholds };
+  }
+
+  /** All fingerprints seen (for run records / experience provenance). */
+  fingerprints(): FailureFingerprint[] {
+    return [...this.fingerprintCounts.values()].map((v) => v.fp);
+  }
+
+  /** The dominant (most-repeated) fingerprint, if any. */
+  dominantFingerprint(): { fp: FailureFingerprint; count: number } | null {
+    let best: { fp: FailureFingerprint; count: number } | null = null;
+    for (const v of this.fingerprintCounts.values()) {
+      if (!best || v.count > best.count) best = { fp: v.fp, count: v.count };
+    }
+    return best;
+  }
+
+  private fingerprintKey(fp: FailureFingerprint): string {
+    // Exact hash first; semantic similarity folds near-identical
+    // signatures (same class, ≥ threshold token overlap) into one key.
+    for (const [key, v] of this.fingerprintCounts) {
+      if (v.fp.cls === fp.cls && signatureSimilarity(v.fp.signature, fp.signature) >= this.thresholds.similarityThreshold) {
+        return key;
+      }
+    }
+    return fp.hash;
+  }
+
+  observe(obs: StepObservation): StallVerdict {
+    this.observations.push(obs);
+    const step = obs.step;
+
+    if (obs.mutations > 0) this.lastMutationStep = step;
+    if (obs.failingTests != null) {
+      if (this.bestFailing == null || obs.failingTests < this.bestFailing) {
+        this.bestFailing = obs.failingTests;
+        this.lastImprovementStep = step;
+      }
+      this.lastFailing = obs.failingTests;
+    }
+
+    let fpEntry: { fp: FailureFingerprint; count: number; firstStep: number; mutationsSince: number; toolSignatures: Set<string> } | undefined;
+    if (obs.fingerprint) {
+      const key = this.fingerprintKey(obs.fingerprint);
+      fpEntry = this.fingerprintCounts.get(key);
+      if (!fpEntry) {
+        fpEntry = { fp: obs.fingerprint, count: 0, firstStep: step, mutationsSince: 0, toolSignatures: new Set() };
+        this.fingerprintCounts.set(key, fpEntry);
+      }
+      fpEntry.count += 1;
+      fpEntry.mutationsSince += obs.mutations;
+      if (obs.toolSignature) fpEntry.toolSignatures.add(obs.toolSignature);
+    }
+
+    const improved = obs.failingTests != null && this.lastImprovementStep === step;
+    const progressed = obs.mutations > 0 || improved;
+    if (progressed) {
+      this.noProgressCycles = 0;
+      this.reasoningWithoutEdits = 0;
+    } else {
+      this.noProgressCycles += 1;
+      if ((obs.reasoningChars ?? 0) >= this.thresholds.reasoningCharsThreshold) {
+        this.reasoningWithoutEdits += 1;
+      } else if (obs.mutations === 0) {
+        // Non-reasoning no-edit steps don't reset the reasoning counter:
+        // interleaved trivial tool calls don't break a reasoning loop.
+      }
+    }
+
+    // Progress = edits or test improvement within the recent window.
+    // A productive agent is never stalled for slowness alone.
+    const recentProgress = step - Math.max(this.lastMutationStep, this.lastImprovementStep) <= 1 && (this.lastMutationStep >= 0 || this.lastImprovementStep >= 0);
+
+    const base = {
+      fingerprintCount: fpEntry?.count ?? 0,
+      noProgressCycles: this.noProgressCycles,
+      reasoningWithoutEdits: this.reasoningWithoutEdits,
+      failingTestsNow: this.lastFailing,
+      failingTestsBest: this.bestFailing,
+      stepsObserved: this.observations.length,
+    };
+    const verdict = (trigger: StallTrigger, detail: string, fp?: FailureFingerprint): StallVerdict => ({
+      stalled: true,
+      trigger,
+      progress: false,
+      evidence: { ...base, ...(fp ? { fingerprintHash: fp.hash, fingerprintClass: fp.cls } : {}), detail },
+    });
+
+    // Regression growth is anti-progress: it fires even mid-editing.
+    if (
+      this.lastFailing != null && this.bestFailing != null &&
+      this.lastFailing - this.bestFailing >= this.thresholds.regressionGrowthThreshold &&
+      obs.failingTests != null
+    ) {
+      return verdict(
+        "regression-growth",
+        `failing tests rose from best ${this.bestFailing} to ${this.lastFailing} (≥ +${this.thresholds.regressionGrowthThreshold}) — the approach is making things worse`,
+        obs.fingerprint,
+      );
+    }
+
+    if (recentProgress) {
+      return { stalled: false, progress: true, evidence: { ...base, detail: "progress: edits landing or tests improving — slowness alone never escalates" } };
+    }
+
+    if (fpEntry && obs.fingerprint) {
+      if (fpEntry.count >= this.thresholds.maxRepeatedFailures) {
+        return verdict(
+          "repeated-fingerprint",
+          `failure fingerprint ${fpEntry.fp.hash} (${fpEntry.fp.cls}) repeated ${fpEntry.count}× (threshold ${this.thresholds.maxRepeatedFailures}) with no progress`,
+          fpEntry.fp,
+        );
+      }
+      // Early escalation: the same failure twice, zero mutations since
+      // it first appeared, and the identical tool call repeated — the
+      // approach is provably dead; a third identical retry burns tokens.
+      if (fpEntry.count >= 2 && fpEntry.mutationsSince === 0 && fpEntry.toolSignatures.size <= 1) {
+        return verdict(
+          "dead-approach",
+          `failure fingerprint ${fpEntry.fp.hash} (${fpEntry.fp.cls}) repeated with the identical tool call and zero edits — approach is dead, escalating early instead of a meaningless third retry`,
+          fpEntry.fp,
+        );
+      }
+    }
+
+    if (this.reasoningWithoutEdits >= this.thresholds.maxReasoningWithoutEdits) {
+      return verdict(
+        "reasoning-loop",
+        `${this.reasoningWithoutEdits} reasoning-heavy steps (≥${this.thresholds.reasoningCharsThreshold} chars) without a single edit — deliberation is not converging`,
+        obs.fingerprint,
+      );
+    }
+
+    if (this.noProgressCycles >= this.thresholds.maxNoProgressCycles) {
+      return verdict(
+        "no-progress",
+        `${this.noProgressCycles} consecutive steps with no file changes and no test improvement (threshold ${this.thresholds.maxNoProgressCycles})`,
+        obs.fingerprint,
+      );
+    }
+
+    return { stalled: false, progress: recentProgress, evidence: { ...base, detail: "no stall evidence yet" } };
+  }
+
+  /** Reset cycle counters after an intervention (memory hit / mentor guidance / strategy change). */
+  noteIntervention(): void {
+    this.noProgressCycles = 0;
+    this.reasoningWithoutEdits = 0;
+    // Fingerprint history is evidence and survives; mutations-since
+    // resets so a post-intervention repeat is judged on new behaviour.
+    for (const v of this.fingerprintCounts.values()) v.mutationsSince = 0;
+  }
+}

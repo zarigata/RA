@@ -1,6 +1,8 @@
 ra/tests/offline-list-drift.test.ts
 ra/tests/intelligence-gateway.test.ts
 ra/tests/intelligence-routing.test.ts
+ra/tests/escalation.test.ts
+ra/tests/experience.test.ts
 ra/tests/adaptive-run.test.ts
 ra/tests/agents-catalog.test.ts
 ra/tests/airgap.test.ts

@@ -63,7 +63,7 @@ benchmarks reproducible). Code existence ≠ done — pipeline-connected
   (budget exhaustion blocks cloud, local continues/checkpoints), F
   (provider failure classified, approved alternative, state
   preserved), L (suite green) all pass, mocked vs real labelled.
-- [ ] **M3 — Escalation + mentor** (queued): evidence triggers (error
+- [x] **M3 — Escalation + mentor** (wave 2, LANDED 2026-12-07): evidence triggers (error
   fingerprints + semantic similarity, stall detection, regression
   growth, capability gaps; earlier than 3 retries when evidence
   warrants; never escalate a productive agent for slowness);
@@ -74,8 +74,11 @@ benchmarks reproducible). Code existence ≠ done — pipeline-connected
   component under policy+budget; return to local. *Acceptance:*
   §17 B (local fail → sanitized escalation → local resumes →
   verified → strategy saved), I (unproductive-loop watchdog), J
-  (secrets + malicious instructions excluded/ignored).
-- [ ] **M4 — Experience** (queued): verified-solution records
+  (secrets + malicious instructions excluded/ignored) — all pass
+  (scripted fake provider, mocked + labelled; H false-completion
+  rejection also landed here as completion discipline). Detail:
+  `docs/ADAPTIVE_HYBRID.md` wave-2 section.
+- [x] **M4 — Experience** (wave 2, LANDED 2026-12-07): verified-solution records
   (category, root cause, failed/successful strategies, test
   procedure, evidence, verification-based confidence, scope,
   reusability); search before escalation; memory classes
@@ -87,7 +90,9 @@ benchmarks reproducible). Code existence ≠ done — pipeline-connected
   training-data export (SFT/LoRA/DPO), never auto-train.
   *Acceptance:* §17 C (repeat problem → memory retrieved, cloud
   avoided), G (compaction preserves requirements), K (restart
-  recovery without duplicating work).
+  recovery without duplicating work) — all pass. `ra experience
+  list|show|search|export` CLI live; store at
+  `~/.ra/experience/experience.jsonl`.
 - [ ] **M5 — Tribunal + observability + bench** (queued):
   independent code/testing/visual/security reviewers,
   deterministic evidence first, agents may not weaken tests to pass;
@@ -97,7 +102,9 @@ benchmarks reproducible). Code existence ≠ done — pipeline-connected
   hybrid+experience on identical tasks with held-out tasks for
   improvement claims; local-execution % measured, not assumed.
   *Acceptance:* §17 A (local success, no cloud), H (false completion
-  rejected); reproducible published bench results.
+  rejected — completion discipline landed in M3; M5's tribunal must
+  independently re-prove it with reviewer roles); reproducible
+  published bench results.
 
 Wave-1 scope = M1 + M2 + gap map. QUEUED beyond M3–M5: full §18
 corpus, visual game journeys, training beyond the exporter, new

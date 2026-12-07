@@ -112,6 +112,10 @@ echo "== legion run =="
 TMPREPO="$(mktemp -d)"
 TMPHOME="$(mktemp -d)"
 trap 'rm -rf "$TMPREPO" "$TMPHOME"' EXIT
+echo "== experience (P7 M4) =="
+check "experience list" 0 "experience" env HOME="$TMPHOME" "${RA[@]}" experience list
+check "experience export gated" 2 "disabled by default" env HOME="$TMPHOME" "${RA[@]}" experience export --training
+check "intelligence show (M3/M4 lines)" 0 "escalation (M3)" env HOME="$TMPHOME" "${RA[@]}" intelligence show
 printf 'export const answer = 42;\n' > "$TMPREPO/main.ts"
 git -C "$TMPREPO" init -q
 git -C "$TMPREPO" add -A

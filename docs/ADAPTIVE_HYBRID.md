@@ -227,6 +227,94 @@ D/E/F/L + journal/registry/config/CLI (34 new; ra 1358/0, anubis
 fetch counters, labelled); local tiers proven against fake local
 endpoints until LAN Ollama lands.
 
-Queued: M3 escalation+mentor, M4 experience, M5 tribunal+observability+
-bench comparison; full §18 corpus, visual game journeys, training beyond
-the exporter, new provider adapters, hardware-fit recommendations.
+Queued: M5 tribunal+observability+bench comparison; full §18 corpus,
+visual game journeys, training beyond the exporter, new provider
+adapters, hardware-fit recommendations.
+
+## Wave-2 scope (M3 + M4, LANDED 2026-12-07)
+
+M3 — Escalation + mentor (`ra/src/failure-fingerprint.ts`,
+`ra/src/stall-detector.ts`, `ra/src/escalation.ts`, wired into the
+agent loop in `ra/src/agent.ts` — Legion subagents run through the
+same loop, so they inherit it):
+
+- Failure fingerprinting: bench failure classes + runtime classes
+  (test-failure / compile-error / tool-error), normalized signatures
+  (paths/lines/ids/timestamps stripped → stable sha256 hash), recorded
+  per attempt in the run record (`TaskResult.failureFingerprints`).
+- Stall detection per step: repeated fingerprints, dead-approach
+  early escalation (same fingerprint + identical tool call + zero
+  edits), no-progress cycles, regression growth (failing-test count
+  rising), reasoning loops. A productive agent (edits landing / tests
+  improving) is never stalled for slowness. Thresholds configurable
+  via `intelligence.routing` (`max_repeated_failures` etc.).
+- Escalation engine: next level up, stronger local first (tier slots
+  + registry locals with stronger evidence), frontier only when no
+  admissible local exists; anti-storm per-task cap + cooldown +
+  anti-recursion (a mentor call cannot escalate); every escalation
+  journalled (`escalation` / `escalation-denied` /
+  `escalation-outcome` records: why, previous/selected model,
+  fingerprint evidence, estimated + actual cost, guidance, resolved).
+  OFFLINE denies cloud escalation by name and the watchdog forces a
+  local strategy change (§17 I).
+- Sanitized package: objective, problem, minimized excerpts,
+  repo summary, attempted solutions, errors, hypotheses, acceptance
+  criteria, constraints. Secrets stripped (vibeguard patterns,
+  key=value, bearer tokens, literal env values), `.gitignore` +
+  `intelligence.cloud.confidential_paths` honoured, instruction-
+  shaped lines in untrusted content quarantined and labelled data —
+  repo content never becomes instructions and never touches policy.
+  The mentor call passes through the M2 gateway choke point.
+- Mentor contract: structured JSON reply (root cause, strategy,
+  files, steps, optional patches, verification, regressions,
+  lessons) parsed + validated; malformed replies degrade to labelled
+  fallback guidance, never blind-applied. The local agent implements;
+  direct implementation of the blocked component only under
+  `intelligence.cloud.mentor_direct_implementation` (default off),
+  applying parseable search-replace patches through the normal edit
+  tool. Execution returns to local; independent verification decides
+  resolved.
+- Completion discipline (§5/H): DONE is accepted only when acceptance
+  + independent verification pass (`intelligence.verification.command`
+  exit 0, else latest test evidence); false completion is rejected
+  and journalled, the loop continues within
+  `max_completion_rejections`, then ends partial — never fake-done.
+
+M4 — Experience (`ra/src/experience-store.ts`, `ra experience` CLI):
+
+- Verified-solution store (`~/.ra/experience/experience.jsonl`,
+  append-only records + reinforce/contradict/expire events folded on
+  load): directive §8 schema (category, description, technology,
+  root cause, failed/successful strategies, verified solution, test
+  procedure, constraints, model, timestamp, evidence refs,
+  verification-based confidence, project scope, reusability class,
+  provenance). Written ONLY from independently-verified outcomes —
+  unverified model output is refused by name.
+- Memory classes: user-preferences, project-architecture,
+  engineering-experience, verified-solution, failure-pattern,
+  coding-conventions, technology-skills, temporary-context (expires
+  after `temp_ttl_hours`). Retrieval before escalation (fingerprint
+  exact > class > category > technology > text similarity); a hit is
+  applied locally first and journalled (`memory-hit`), escalation
+  only if it fails (§17 C).
+- Deduplication reinforces (same fingerprint + strategy), contradiction
+  detection flags both records and retrieval prefers stronger
+  evidence; restart recovery folds the JSONL without duplication
+  (§17 K).
+- Training export: `ra experience export --training`, disabled by
+  default (`intelligence.memory.training_export_enabled`), sanitized
+  SFT-style JSONL from verified records only, header labelled
+  "training-data export — not training; no weights modified".
+  `automatic_weight_training: true` is refused by config validation;
+  no code path trains.
+
+Interventions arm when an `intelligence:` block is configured (the
+M1/M2 convention); fingerprints are recorded regardless. Tests
+(39 new, all provider interactions mocked + labelled): §17 B (loop:
+fail → stall → escalation → mentor → local implements → verified →
+experience saved), C (repeat → memory hit, zero mentor calls), H
+(false completion rejected, unit + loop), I (offline watchdog
+strategy change), J (secrets/injections excluded, policy unchanged),
+G pin (compaction keeps the task anchor + acceptance criteria
+verbatim), K (restart recovery without duplication), L (full suite
+green: ra 1397/0, anubis 394/5skip/0, cli-smoke 28/28).

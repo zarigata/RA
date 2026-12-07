@@ -49,6 +49,10 @@ function showData(config: RaConfig, resolved: ResolvedIntelligence): unknown {
     ),
     budgets: { caps: resolved.budgets, state: budgets ?? null },
     registry: { models: registry.size, measured: registry.all().filter((r) => r.bestPassAt1 != null).length },
+    stall: resolved.stall,
+    mentor: resolved.mentor,
+    memory: resolved.memory,
+    verification: resolved.verification,
     configured: resolved.configured,
   };
 }
@@ -79,6 +83,10 @@ function showText(config: RaConfig, resolved: ResolvedIntelligence): string {
     lines.push(`spend: task $${st.task.usd.toFixed(4)} (${st.task.tokens.toLocaleString()} tok, ${st.task.escalations} escalations) · today $${st.daily.usd.toFixed(4)} · month $${st.monthly.usd.toFixed(4)}`);
   }
   lines.push(`capability registry: ${data.registry.models} models, ${data.registry.measured} with measured pass@1 (ra intelligence registry)`);
+  const s = resolved.stall;
+  lines.push(`escalation (M3): repeated-failure threshold ${s.maxRepeatedFailures} · no-progress ${s.maxNoProgressCycles} cycles · reasoning-loop ${s.maxReasoningWithoutEdits} steps · regression +${s.regressionGrowthThreshold} · cap ${s.maxEscalations}/task · cooldown ${s.escalationCooldownSteps} steps · mentor direct implementation ${resolved.mentor.directImplementation ? "ON (policy-gated)" : "off (local implements)"}`);
+  lines.push(`experience (M4): memory ${resolved.memory.enabled ? "enabled" : "disabled"} · retrieval threshold ${resolved.memory.retrievalThreshold} · training export ${resolved.memory.trainingExportEnabled ? "enabled" : "disabled (default)"} · weight training never automatic (ra experience list)`);
+  lines.push(`verification (M3): ${resolved.verification.command ? `command: ${resolved.verification.command}` : "no command configured (test evidence gates completion when present)"} · completion rejections tolerated ${s.maxCompletionRejections}`);
   lines.push("modes: offline (zero external) · local-first (cloud needs authorization) · hybrid (auto within budget) · performance (quality-first) · cloud-only (explicit only)");
   return lines.join("\n");
 }

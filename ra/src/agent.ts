@@ -13,6 +13,19 @@ import { routeIntelligence, recordProviderFailure, recordDuty, candidatePolicyRe
 import { buildCapabilityRegistry, type CapabilityRegistry } from "./capability-registry.ts";
 import { sharedRoutingJournal, type RoutingJournalRecord } from "./routing-journal.ts";
 import { currentBudgetLedger, isPolicyDenial, recordProviderSpend } from "../../anubis/src/provider-gateway.ts";
+import { fingerprintFailure, parseFailingTestCount, type FailureFingerprint } from "./failure-fingerprint.ts";
+import { StallTracker, toolSignatureOf } from "./stall-detector.ts";
+import {
+  EscalationController,
+  evaluateCompletion,
+  recordEscalationOutcome,
+  runEscalation,
+  runIndependentVerification,
+  type MentorTransport,
+  type VerificationResult,
+} from "./escalation.ts";
+import { renderMemoryGuidance, sharedExperienceStore, type ExperienceStore } from "./experience-store.ts";
+import { newJournalId } from "./routing-journal.ts";
 import type { AgentRunEvent } from "./run-events.ts";
 import { contextPolicy, modelMaxContext, modelMaxContextLive, usableContext, modelKind, ContextLedger, type ContextInfo, type ContextPressure } from "../../anubis/src/context-limits.ts";
 import { resolveRoleModel } from "../../anubis/src/router.ts";
@@ -143,6 +156,16 @@ export interface TaskResult {
   routing?: RoutingJournalRecord;
   /** P7: intelligence level in force for this run. */
   level?: Level;
+  /** P7 M3: failure fingerprints observed per attempt (class + stable hash + count). */
+  failureFingerprints?: Array<{ hash: string; cls: string; signature: string; count: number }>;
+  /** P7 M3: mentor escalations taken this run (journal-linked, resolved after verification). */
+  mentorEscalations?: Array<{ journalId: string; from: string; to: string; trigger: string; resolved?: boolean }>;
+  /** P7 M4: experience-memory hits applied this run. */
+  memoryHits?: Array<{ experienceId: string; score: number }>;
+  /** P7 M3: independent-verification verdict that gated completion. */
+  verification?: VerificationResult;
+  /** P7 M4: experience record written from this run's verified outcome. */
+  experienceRecorded?: string;
 }
 
 export interface FallbackEvent {
@@ -1098,6 +1121,10 @@ function emitCompactionTreeEvent(event: CompactionEvent, parentNodeId?: string):
 
 export interface RunTaskAgentOptions {
   maxSteps?: number;
+  /** P7 M4: experience store override (tests / alternate store paths). */
+  experienceStore?: ExperienceStore;
+  /** P7 M3: mentor transport override (tests inject a labelled mock). */
+  mentorTransport?: MentorTransport;
   /**
    * P4.10 bench: force this harness profile id (or "generic") for the whole
    * run, including across provider fallbacks. Constant-scaffold comparisons
@@ -1169,7 +1196,7 @@ async function runAdaptive(
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport });
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1184,7 +1211,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1207,7 +1234,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean } } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1475,6 +1502,90 @@ async function executeTaskAgent(
   let reviewsDone = 0; // P4.4: at most one self-review turn per run
   let compacted = false; // legacy single-shot compaction latch (non-adaptive)
   let lastCompactStep = -10; // adaptive: minimum 3 steps between compactions
+  // P7 M3/M4: stall detection + escalation + experience. Fingerprints
+  // are always recorded (run-record evidence); interventions (memory
+  // retrieval, mentor escalation, completion gate) arm when an
+  // intelligence block is configured — the M1/M2 convention that keeps
+  // unconfigured runs byte-identical to legacy behaviour.
+  const p7Active = intelligence.configured;
+  const stallTracker = new StallTracker({
+    maxRepeatedFailures: intelligence.stall.maxRepeatedFailures,
+    maxNoProgressCycles: intelligence.stall.maxNoProgressCycles,
+    maxReasoningWithoutEdits: intelligence.stall.maxReasoningWithoutEdits,
+    regressionGrowthThreshold: intelligence.stall.regressionGrowthThreshold,
+  });
+  const escalationController = new EscalationController({
+    maxEscalations: intelligence.stall.maxEscalations,
+    cooldownSteps: intelligence.stall.escalationCooldownSteps,
+  });
+  const experienceStore: ExperienceStore | null = p7Active && intelligence.memory.enabled
+    ? (opts.experienceStore ?? sharedExperienceStore(intelligence.memory.tempTtlHours))
+    : null;
+  const fingerprintAttempts: Array<{ hash: string; cls: string; signature: string; count: number }> = [];
+  const mentorEscalations: NonNullable<TaskResult["mentorEscalations"]> = [];
+  const memoryHits: NonNullable<TaskResult["memoryHits"]> = [];
+  const attemptedStrategies: string[] = [];
+  const recentErrors: string[] = [];
+  const memoryTried = new Set<string>();
+  let prevMutations = ctx.mutations!.count;
+  let lastFailingTests: number | null = null;
+  let failuresSeen = 0;
+  let completionRejections = 0;
+  let pendingEscalation: { journalId: string; strategy: string; rootCause: string; lessons: string[] } | null = null;
+  let pendingMemory: { experienceId: string; strategy: string } | null = null;
+  let lastVerification: VerificationResult | undefined;
+  let experienceRecorded: string | undefined;
+  const runRecordId = `run-${Date.now().toString(36)}-${role}`;
+  const mentorTransport: MentorTransport = opts.mentorTransport ?? (async (mentorModel, prompt) => {
+    const picked = await pickClientForModel(mentorModel, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+    const res = await picked.client.nativeChatStream(picked.model, [
+      { role: "system", content: "You are a senior engineering mentor. Reply with one JSON object only, matching the requested schema exactly." },
+      { role: "user", content: prompt },
+    ], { temperature: 0.2, signal: reserveCall() });
+    recordSpend(picked.model, picked.client, res.usage, { in: prompt.length, out: res.content.length });
+    return { content: res.content, usage: res.usage, model: picked.model };
+  });
+  const p7ResultFields = (): Partial<TaskResult> => ({
+    ...(fingerprintAttempts.length ? { failureFingerprints: fingerprintAttempts } : {}),
+    ...(mentorEscalations.length ? { mentorEscalations } : {}),
+    ...(memoryHits.length ? { memoryHits } : {}),
+    ...(lastVerification ? { verification: lastVerification } : {}),
+    ...(experienceRecorded ? { experienceRecorded } : {}),
+  });
+  /** Apply a mentor search-replace patch directly (policy-gated path only). */
+  const applyDirectPatch = (patchPath: string, patch: string): boolean => {
+    const m = patch.match(/<<<+\s*SEARCH\s*\n([\s\S]*?)\n===+\s*\n([\s\S]*?)\n>>>+\s*REPLACE/);
+    if (!m) return false;
+    const abs = patchPath.startsWith("/") ? patchPath : join(ctx.cwd, patchPath);
+    if (!existsSync(abs)) return false;
+    try {
+      const current = readFileSync(abs, "utf-8");
+      if (!current.includes(m[1]!)) return false;
+      const r = tools.toolEdit(ctx, patchPath, m[1]!, m[2]!);
+      return !r.startsWith("Error:");
+    } catch {
+      return false;
+    }
+  };
+  /** Record a failure pattern once, on run failure exits (evidence, not claims). */
+  let failurePatternRecorded = false;
+  const recordFailurePatternOnce = () => {
+    if (!experienceStore || failurePatternRecorded) return;
+    const dom = stallTracker.dominantFingerprint();
+    if (!dom || dom.count < 2) return;
+    failurePatternRecorded = true;
+    try {
+      experienceStore.recordFailurePattern({
+        fingerprint: dom.fp.hash,
+        fingerprintClass: dom.fp.cls,
+        description: `Task stalled: ${task.slice(0, 300)} — fingerprint ${dom.fp.hash} (${dom.fp.cls}) repeated ${dom.count}×: ${dom.fp.signature.slice(0, 200)}`,
+        failedStrategies: [...attemptedStrategies],
+        evidenceRefs: [runRecordId, ...mentorEscalations.map((e) => e.journalId)],
+        provenance: { source: "agent-run-failure", taskSummary: task.slice(0, 200), model: usedModel, runId: runRecordId },
+        projectScope: ctx.cwd,
+      });
+    } catch { /* experience recording never breaks a run */ }
+  };
 
   /**
    * P6.4 compaction survival contract, shared by both compaction
@@ -1570,6 +1681,7 @@ async function executeTaskAgent(
     const params = providerEffortParams(eff, providerKindForProfile(harness.profile));
     return {
       ...r,
+      ...p7ResultFields(),
       routing: routingRecord,
       level: runLevel,
       harness: harness.profile.id,
@@ -1881,12 +1993,208 @@ async function executeTaskAgent(
       }
     }
     if (tool.note.startsWith("Error:")) toolErrors++;
+    // P7 M3: fingerprint this attempt + stall observation. Test
+    // evidence in the tool note (failing counts) feeds both stall
+    // detection and the completion gate.
+    const stepMutations = ctx.mutations!.count - prevMutations;
+    prevMutations = ctx.mutations!.count;
+    const observedFailing = parseFailingTestCount(tool.note);
+    if (observedFailing != null) lastFailingTests = observedFailing;
+    let stepFingerprint: FailureFingerprint | undefined;
+    if (tool.note.startsWith("Error:") || (observedFailing != null && observedFailing > 0)) {
+      stepFingerprint = fingerprintFailure(tool.note);
+      failuresSeen++;
+      recentErrors.push(tool.note.slice(0, 400));
+      if (recentErrors.length > 5) recentErrors.shift();
+      const existing = fingerprintAttempts.find((f) => f.hash === stepFingerprint!.hash);
+      if (existing) existing.count++;
+      else fingerprintAttempts.push({ hash: stepFingerprint.hash, cls: stepFingerprint.cls, signature: stepFingerprint.signature, count: 1 });
+      const verb = last.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase() ?? "tool";
+      attemptedStrategies.push(`${verb} attempt failed (${stepFingerprint.cls}): ${stepFingerprint.signature.slice(0, 120)}`);
+    }
+    const stallVerdict = stallTracker.observe({
+      step: i,
+      ...(stepFingerprint ? { fingerprint: stepFingerprint } : {}),
+      toolSignature: toolSignatureOf(last.trim().match(TOOL_VERB_RE)?.[1] ?? "reply", last.slice(0, 200)),
+      mutations: stepMutations,
+      failingTests: observedFailing,
+      reasoningChars: last.length,
+    });
+    // P7 M3/M4 intervention: memory first (verified strategy, local),
+    // then mentor escalation, then watchdog strategy change. Runs on
+    // stall evidence only — a productive agent is never interrupted.
+    if (p7Active && stallVerdict.stalled && !tool.done && i < effectiveSteps - 1) {
+      const dom = stallTracker.dominantFingerprint();
+      let intervened = false;
+      if (experienceStore && dom) {
+        const hits = experienceStore.search({
+          fingerprint: dom.fp.hash,
+          fingerprintClass: dom.fp.cls,
+          category: dom.fp.cls,
+          text: task,
+          projectScope: ctx.cwd,
+          limit: 3,
+        }).filter((h) => h.record.memoryClass === "verified-solution" && h.record.successfulStrategy && !memoryTried.has(h.record.id));
+        const hit = hits[0];
+        if (hit && hit.score >= intelligence.memory.retrievalThreshold) {
+          memoryTried.add(hit.record.id);
+          memoryHits.push({ experienceId: hit.record.id, score: hit.score });
+          pendingMemory = { experienceId: hit.record.id, strategy: hit.record.successfulStrategy };
+          sharedRoutingJournal().append({
+            id: newJournalId(),
+            at: new Date().toISOString(),
+            kind: "memory-hit",
+            taskSummary: task.slice(0, 200),
+            level: runLevel,
+            model: usedModel,
+            reason: `stall (${stallVerdict.trigger}) answered from experience memory before escalation: ${hit.reasons.join(", ")}`,
+            memory: { experienceId: hit.record.id, score: hit.score, fingerprintHash: dom.fp.hash, strategySummary: hit.record.successfulStrategy.slice(0, 200), applied: true },
+          });
+          messages.push({ role: "user", content: `Tool result:\n${tool.note}\n\n${renderMemoryGuidance(hit)}` });
+          stallTracker.noteIntervention();
+          intervened = true;
+        }
+      }
+      if (!intervened) {
+        const outcome = await runEscalation({
+          step: i,
+          taskSummary: task,
+          verdict: stallVerdict,
+          currentLevel: runLevel,
+          currentModel: configured,
+          resolved: intelligence,
+          config,
+          registry: sharedCapabilityRegistry(),
+          controller: escalationController,
+          packageInput: {
+            objective: opts.objective ?? task,
+            problem: `Local agent stalled (${stallVerdict.trigger}): ${stallVerdict.evidence.detail}. Latest error: ${recentErrors[recentErrors.length - 1] ?? "none recorded"}`,
+            cwd: ctx.cwd,
+            files: [...new Set([...(ctx.filesWritten ?? []), ...recentErrors.flatMap((e) => e.match(/[\w./-]+\.(?:ts|js|py|rs|cpp|c|go|gd|json|md)\b/g) ?? [])])],
+            attemptedSolutions: [...attemptedStrategies],
+            errors: [...recentErrors],
+            acceptanceCriteria: [
+              intelligence.verification.command ? `verification command exits 0: ${intelligence.verification.command}` : "task objective met with relevant tests passing",
+              "no regressions in existing tests",
+            ],
+            env,
+          },
+          transport: mentorTransport,
+          journal: sharedRoutingJournal(),
+        });
+        if (outcome.escalated && outcome.guidance && outcome.selection) {
+          const applied: string[] = [];
+          for (const p of outcome.directPatches) {
+            if (applyDirectPatch(p.path, p.patch)) applied.push(p.path);
+          }
+          mentorEscalations.push({ journalId: outcome.journalId!, from: configured, to: outcome.selection.model, trigger: stallVerdict.trigger ?? "stall" });
+          pendingEscalation = {
+            journalId: outcome.journalId!,
+            strategy: outcome.parsed?.ok ? outcome.parsed.response.strategy : "mentor guidance (unstructured)",
+            rootCause: outcome.parsed?.ok ? outcome.parsed.response.rootCause : "unstructured mentor reply",
+            lessons: outcome.parsed?.ok ? outcome.parsed.response.lessons : [],
+          };
+          const guidance = applied.length
+            ? `${outcome.guidance}\nDirect implementation (intelligence.cloud.mentor_direct_implementation) applied patches to: ${applied.join(", ")}. Verify and finish locally.`
+            : outcome.guidance;
+          messages.push({ role: "user", content: `Tool result:\n${tool.note}\n\n${guidance}` });
+          renderer?.(`\n\x1b[2m[RA escalation: ${configured} → ${outcome.selection.model} (${stallVerdict.trigger}) — mentor guidance received, local agent implements]\x1b[0m\n`);
+        } else {
+          // Watchdog (§17 I): escalation denied/unavailable → forced
+          // strategy change instead of another identical retry.
+          messages.push({
+            role: "user",
+            content: `Tool result:\n${tool.note}\n\nWatchdog: stall detected (${stallVerdict.trigger}: ${stallVerdict.evidence.detail}). Escalation denied: ${outcome.deniedBy ?? "unavailable"}. Change strategy now: re-read the relevant files, state a new hypothesis, and use a different approach/tool than the failed attempts (${attemptedStrategies.slice(-3).join(" · ") || "none"}). Do not repeat the identical failing call.`,
+          });
+          renderer?.(`\n\x1b[2m[RA watchdog: stall (${stallVerdict.trigger}) — escalation denied (${outcome.deniedBy ?? "unavailable"}), strategy change forced]\x1b[0m\n`);
+        }
+        stallTracker.noteIntervention();
+      }
+      continue;
+    }
     if ((tool.done || !tool.note) && needsEdit && ctx.mutations!.count === initialWrites) {
-      if (completionRepairs++ >= 1 || i === steps - 1) throw new Error(`Agent ${role} ended without applying the requested edits. Last response: ${last.slice(0, 1200)}`);
+      if (completionRepairs++ >= 1 || i === steps - 1) { recordFailurePatternOnce(); throw new Error(`Agent ${role} ended without applying the requested edits. Last response: ${last.slice(0, 1200)}`); }
       messages.push({ role: "user", content: "No file edits were performed. Complete the requested change using WRITE or EDIT now; a description or simulated tool call is not completion." });
       continue;
     }
     if (tool.done) {
+      // P7 M3 completion discipline (§5/H): DONE is accepted only when
+      // acceptance criteria + independent verification pass. An agent
+      // claiming success against failing tests is rejected and the
+      // loop continues within limits; exhausting rejections ends the
+      // run partial — never fake-done.
+      if (p7Active) {
+        lastVerification = runIndependentVerification({ cwd: ctx.cwd, resolved: intelligence, lastFailingTests });
+        const verdict = evaluateCompletion({ claimedDone: true, verification: lastVerification });
+        if (!verdict.accepted) {
+          completionRejections++;
+          sharedRoutingJournal().append({
+            id: newJournalId(),
+            at: new Date().toISOString(),
+            kind: "completion-rejected",
+            taskSummary: task.slice(0, 200),
+            level: runLevel,
+            model: usedModel,
+            reason: `${verdict.reason} (rejection ${completionRejections}/${intelligence.stall.maxCompletionRejections})`,
+          });
+          if (completionRejections > intelligence.stall.maxCompletionRejections || i >= effectiveSteps - 1) {
+            recordFailurePatternOnce();
+            emitGlobalHook("agent.turn.end", { role, model: usedModel, degraded: "completion-rejected" });
+            return withFallbacks({
+              role,
+              model: usedModel,
+              output: `[RA: completion rejected ${completionRejections}× — ${lastVerification.detail}. The task is NOT verified complete.]${lastVerification.output ? `\nVerification output:\n${lastVerification.output}` : ""}\n${tool.note || last}`,
+              status: "partial",
+            });
+          }
+          messages.push({
+            role: "user",
+            content: `Completion rejected: ${lastVerification.detail}.${lastVerification.output ? `\nVerification output:\n${lastVerification.output}` : ""}\nFix the failing verification with tools, then return DONE again. Claiming success while verification fails is not completion.`,
+          });
+          continue;
+        }
+        // Verified: close the escalation/memory loop and return the
+        // knowledge to local (M4). Experience is recorded only from
+        // independently-verified outcomes (method command/test-evidence).
+        const verifiedIndependently = lastVerification.method !== "none";
+        if (pendingEscalation) {
+          recordEscalationOutcome(sharedRoutingJournal(), {
+            escalationId: pendingEscalation.journalId,
+            taskSummary: task,
+            level: runLevel,
+            model: usedModel,
+            resolved: true,
+            detail: `escalation resolved: local agent implemented mentor guidance and independent verification passed (${lastVerification.detail})`,
+          });
+          const rec = mentorEscalations.find((e) => e.journalId === pendingEscalation!.journalId);
+          if (rec) rec.resolved = true;
+        }
+        if (experienceStore && verifiedIndependently && !experienceRecorded && (pendingEscalation || pendingMemory || failuresSeen > 0)) {
+          try {
+            const dom = stallTracker.dominantFingerprint();
+            const strategy = pendingEscalation?.strategy ?? pendingMemory?.strategy ?? `local recovery after ${failuresSeen} failed attempt(s)`;
+            const { record } = experienceStore.recordVerified({
+              problemCategory: dom?.fp.cls ?? "task-completion",
+              description: task.slice(0, 500),
+              ...(dom ? { fingerprint: dom.fp.hash, fingerprintClass: dom.fp.cls } : {}),
+              rootCause: pendingEscalation?.rootCause ?? (dom ? `failure fingerprint ${dom.fp.hash} (${dom.fp.cls}): ${dom.fp.signature.slice(0, 200)}` : "resolved locally after failed attempts"),
+              failedStrategies: [...attemptedStrategies],
+              successfulStrategy: strategy,
+              verifiedSolution: (tool.note || last).slice(0, 2000),
+              testProcedure: intelligence.verification.command ?? `independent verification (${lastVerification.method}): ${lastVerification.detail}`,
+              modelUsed: usedModel,
+              evidenceRefs: [runRecordId, ...(pendingEscalation ? [pendingEscalation.journalId] : []), ...(pendingMemory ? [pendingMemory.experienceId] : [])],
+              verification: { testsPassed: true, method: lastVerification.method, detail: lastVerification.detail },
+              projectScope: ctx.cwd,
+              reusability: "project",
+              provenance: { source: pendingEscalation ? "mentor-escalation-verified" : pendingMemory ? "memory-hit-verified" : "local-recovery-verified", taskSummary: task.slice(0, 200), model: usedModel, runId: runRecordId },
+            });
+            experienceRecorded = record.id;
+          } catch { /* experience recording never breaks a verified run */ }
+        }
+        pendingEscalation = null;
+        pendingMemory = null;
+      }
       // P4.4 self-review: profiles with selfReview always/on-failure get
       // one review turn before DONE is accepted (when steps remain).
       if (
@@ -1955,6 +2263,7 @@ async function executeTaskAgent(
             status: "partial",
           });
         }
+        recordFailurePatternOnce();
         throw new Error(`Agent ${role} reached its ${effectiveSteps}-step limit before finishing. Last tool result: ${tool.note.slice(0, 200)}`);
       }
       continue;

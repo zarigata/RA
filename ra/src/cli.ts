@@ -192,6 +192,7 @@ Inspect:
   ra cost [--session] [--json]  Usage / cost report (per-session with --session)
   ra usage [--lane leverage|volume|local] [--json]  Per-lane usage windows: used/cap/remaining/reset-in (P5.1 router ledger)
   ra intelligence show|mode|route|registry|journal [--json]  Adaptive hybrid intelligence (P7): levels, modes, evidence routing, budgets
+  ra experience list|show|search|export [--json]  Verified-solution memory (P7): list/show/search experience, export training data (gated)
   ra sandbox status|exec     Inspect or use the command sandbox
   ra doctor [--fix] [--json] [--summary] [--category <name>] [--no-color] Health check (--fix repairs a stale model config)
   ra selfcheck               Splash + ping + lanes + models (no LLM)
@@ -1872,6 +1873,15 @@ if (args[0] === "cost") {
 if (args[0] === "intelligence") {
   const { runIntelligenceCommand } = await import("./intelligence-cli.ts");
   const result = runIntelligenceCommand(args.slice(1), { root: ANUBIS_HOME, cwd: process.cwd() });
+  if (args.includes("--json")) console.log(JSON.stringify(result.data ?? { error: result.text }, null, 2));
+  else if (result.code === EXIT.OK) console.log(result.text);
+  else console.error(result.text);
+  process.exit(result.code);
+}
+
+if (args[0] === "experience") {
+  const { runExperienceCommand } = await import("./experience-cli.ts");
+  const result = runExperienceCommand(args.slice(1), { root: ANUBIS_HOME });
   if (args.includes("--json")) console.log(JSON.stringify(result.data ?? { error: result.text }, null, 2));
   else if (result.code === EXIT.OK) console.log(result.text);
   else console.error(result.text);

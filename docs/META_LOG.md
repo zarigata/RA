@@ -6,6 +6,164 @@
 
 ---
 
+## 2026-12-07 — Boards still frozen; Code Mode economics + MCP map are the meta
+
+Daily meta-watch live fetch (`wf-mxd8fhbm-meta-watch`, BenchLeader
+usage board): 27 rows, **delta=2, below threshold** vs the
+2026-12-06 snapshot — automated verdict: no ranking change above
+threshold. Web sweep same day (sources linked; maker numbers
+labelled). Headline: no benchmark board changed leader again;
+movement is in usage shares, measured Code Mode token economics,
+the MCP extensions map, and a two-board Terminal-Bench gap that
+re-proves RA's harness thesis. RA's hybrid live v2 re-fired today:
+60/60 cells typed provider 401s (gateway up, token invalid in the
+scheduled sandbox) — the live-lane fix proven, the live
+measurement still owed a captain token fire.
+
+### 1. Usage board — order CONFIRMED, shares CORRECTED
+
+- Top-5 order unchanged vs Dec 6 (automated delta=2, below
+  threshold=3): DeepSeek V4.1 Flash 1017 #1, V4.1 Flash #2,
+  GLM 5.3 Flash #3, Hy4 flash #4, Opus 5.5 #5. Shares moved
+  underneath: 1017 **36.6% / 85.9T, −14% WoW** (was 39.5%),
+  rolling 7d total **234.7T** (was 246.6T); V4.1 Flash 5.7%;
+  GLM 5.3 Flash **5.1%** (rising, CONFIRMED); Hy4 4.6%
+  (**−65% WoW**, decline CONFIRMED); Opus 5.5 3.9% (**+41%**).
+  DeepSeek lab share 44.5% (+5.8 pts vs four weeks earlier).
+  Claude Code busiest app again (13.8T tokens).
+  [BenchLeader usage](https://www.benchleader.com/usage)
+- EXTENDED: **Jev Router (TypeSafe) #7 at 5.74T** — the Jev
+  family from the Dec 5 entry now routes real volume as a
+  router product, not just two model ids → matrix-refresh
+  candidate `jev-router`.
+  [Avenvote Dec 7](https://avenvote.com/)
+
+### 2. Benchmarks — CONFIRMED frozen; TB two-board gap EXTENDED
+
+- SWE-bench Pro (Dec 7 board): Muse Spark 1.1 **61.5%** leads,
+  GPT-5.4 59.1% — CONFIRMED, no move. Aider Polyglot: GPT-5
+  **88.0%** (result dated 23 Aug 2025) — frozen, CONFIRMED.
+  LiveCodeBench: no leader move in today's sources.
+  [Pro](https://www.benchleader.com/benchmarks/scale_swe_bench_pro) ·
+  [Aider](https://www.benchleader.com/benchmarks/aider_polyglot)
+- EXTENDED (harness thesis, receipts): Terminal-Bench 4.1 now
+  prints two boards — official vs Artificial Analysis
+  mini-swe-agent runs — and the same model's scores differ by
+  up to **14.6 points** (Grok 4.7: 38.8 official vs 24.2 AA;
+  Kimi K3.1 Pro: 59.7 official vs 68.2 AA, +8.5). Same tasks,
+  different loop+effort, different rank. RA's law stands:
+  every score carries its harness+effort provenance or it is
+  not a score.
+  [Frontier Log](https://frontierlog.ai/stories/terminal-bench-4-1-two-boards)
+
+### 3. Models — MAI lands; MiniMax M4 CORRECTED
+
+- **Microsoft MAI-Code-1-Flash** (Dec 6, seven MAI models):
+  5B active parameters, built into GitHub Copilot + VS Code —
+  a cheap coding model inside the Microsoft stack → matrix-
+  refresh candidate `mai-code-1-flash`.
+  [Dosa Dec 6](https://ai.dosa.dev/blog/today-in-ai-2026-12-06/)
+- **MiniMax M4** CORRECTED vs Dec 6 ("API-closed, weights
+  promised"): API live; #1 open model on Agent Arena
+  (1,194 pts at $0.35/task) and #1 open on Code Arena WebDev
+  per Dec 6 roundups [secondary]; weights reported both as
+  released and as "follow after security reviews" — conflicting
+  release claims, labelled; RA profile `minimax-m4` exists,
+  evidence refresh queued, bench only on a served route.
+  [Pradyot Kar Dec 6](https://pradykar.com/daily-digest/latest) ·
+  [Felipe Ferreira Dec 6](https://felipeferreira.net/2026/12/06/daily-news-2026-12-06/)
+- Ergo 1.0 CONFIRMED on Hugging Face + Bedrock ($1/$3);
+  Qwen4-35B-A3B EXTENDED: day-0 llama.cpp/vLLM/MLX support,
+  Apache 2.0, quantized 24GB-class practical.
+  [Boring AI Dec 7](https://boringai.tech/blog/2026-12-07-ai-digest/)
+
+### 4. Harness meta — Code Mode economics, Mods, formal review
+
+- **Claude Code Code Mode** (experimental since 2.1.323,
+  Nov 12; measured coverage Dec 5–6): the model writes
+  JavaScript that makes the tool calls — parallel calls, chained
+  results, only the needed output returns. Anthropic publishes
+  no savings figure; independent testers measured **15–77%
+  fewer input tokens** (task-dependent; ~13k tokens smaller
+  session start; MCP-record tasks at the high end). Safety
+  shape worth stealing: a classifier reviews the script before
+  it runs, per-call deny/ask rules + PreToolUse hooks still
+  apply inside, and a hook timeout inside Code Mode **refuses
+  the call** (fail-closed). RA's saved workflows are
+  plan-in-code for the lead; the gap is model-authored
+  ephemeral tool scripts → ROADMAP P6.4 Code Mode slice.
+  [ContextArch](https://www.contextarch.ai/blog/claude-code-code-mode-setup-savings) ·
+  [OpenAIMaster guide](https://openaimaster.com/how-to-use-claude-code-code-mode/)
+- **Claude Code Mods**: in-process JS/TS plugins hooking engine
+  events as middleware, capability-audited before load
+  (`plugin validate` lists events hooked + calls made) — the
+  signed-plugin queue item's audit half, EXTENDED.
+  [fictty dossier](https://fictty.com/research/harness/claude-code/)
+- **Multi-model review productised**: GitHub rebuilt Copilot
+  code review to run several reviewers on different models
+  independently and combine findings — RA's tribunal (M5)
+  EXTENDED validation. AWS Project C2 pairs LLMs with formal
+  reasoning (800 bugs across 22 open-source projects) →
+  tribunal formal-reviewer slice queued.
+  [Boring AI Dec 7](https://boringai.tech/blog/2026-12-07-ai-digest/)
+- Harness releases CONFIRMED latest in today's sources:
+  Claude Code 2.1.337, Codex 0.174.0, OpenCode 2.4.5,
+  Copilot CLI 1.0.121 (all Dec 4–5 checks); no Dec 6–7 harness
+  release found — stated as a search result, not a guarantee.
+  [AgentVera changelog](https://agentvera.dev/en/agent-changelog/)
+
+### 5. MCP — the extensions map (Dec 4 primary-source check)
+
+- Spec `2026-07-28` (stateless) is current; next spec planned
+  2027-03-30; agent identity is next. Extensions: **Apps**
+  stable (only stable one); **Skills** Beta (SEP-2640 Final
+  13 Sep; `skills/list`+`skills/get` over Resources; limits
+  512 entries / 16 MiB per skill; digest-bound approval,
+  revoked on change); **Tasks** Beta headed to Core
+  (SEP-2663; long ops return a ticket, agent polls);
+  **Events** Beta (SEP-3415); File Uploads still an
+  experimental draft with no SEP. n8n shipped Skills-over-MCP
+  preview + Skills Hub Dec 2 (v2.45.0+). Approving a server
+  now means approving instructions it can rewrite — RA's MCP
+  queue item EXTENDED into a Tasks+Skills client slice with
+  digest-bound approval.
+  [dev.to map](https://dev.to/agentiknet/the-real-map-of-mcp-extensions-4-december-2026-5agd) ·
+  [n8n Skills Hub](https://cortexflow.tech/blog/skills-over-mcp-n8n-skills-hub-preview/)
+
+### 6. Local scene
+
+- llama.cpp **v1.1.1 (Dec 4)**: Qwen4-35B-A3B + Ergo (1.1T MoE)
+  support, DFlash2 draft head. Ollama version sources
+  conflict: today's checks put it at v0.40.19–0.40.21
+  (Dec 2–4); the Dec 6 log's 0.40.22 is **unconfirmed** by
+  today's sources — recorded as unconfirmed, not corrected.
+  K2-Horizon Uno-Plus speculative-decoding adapters (Dec 6).
+  [UnifiedMem Dec 6](https://unifiedmem.dev/models/) ·
+  [Local Model Watch](https://localmodelwatch.tsuchitsuchi.com/en/tag/verified/)
+
+### 7. Actions taken today
+
+- Baseline re-verified: ra **1449/0**, anubis **394/5skip/0**
+  at `fdd20c0`.
+- **Hybrid live v2 re-fired** (systemd transient service,
+  `hybrid-2026-12-07T12-14-02`): 60 rows, every cell a typed
+  `provider` cellError — `chatStream 401: Invalid gateway
+  token` (×15 per arm). Route state probed fresh with Bun +
+  curl: gateway answers 401 (up, auth required); the token
+  available to the scheduled sandbox is invalid and the vault
+  surrogate is authd-403 for sandbox runs. The Dec 7
+  live-lane fix is proven in production shape (no silent
+  zeros); the live measurement is still owed a captain fire
+  with a fresh key. Scores of 0.000 are auth-blocked cells,
+  never model scores. Evidence in `benchmarks/RESULTS.md`.
+- ROADMAP queue conversions (same day): matrix candidates
+  `mai-code-1-flash`, `jev-router`; P6.4 Code Mode slice,
+  MCP Tasks+Skills client slice, tribunal formal-reviewer
+  slice; live-v2 captain token fire recorded as the P5.1
+  blocker with owner.
+- Upgrade step: blank-reply loop guard (P6.4 remainder) —
+  see ROADMAP P6.4 entry for the landed slice + proof.
+
 ## 2026-12-06 — Boards frozen, usage rotating, harness hardening is the meta
 
 Daily meta-watch live fetch (`wf-mxbsz0re-meta-watch`, BenchLeader

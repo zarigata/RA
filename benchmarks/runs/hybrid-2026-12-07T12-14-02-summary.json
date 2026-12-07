@@ -1,0 +1,327 @@
+{
+  "runId": "hybrid-2026-12-07T12-14-02",
+  "date": "2026-12-07",
+  "lane": "live",
+  "suite": "all",
+  "localModel": "feverdream/tsdata-bonsai-code-27b",
+  "cloudModel": "feverdream/glm-coding-plan",
+  "localEndpointClass": "local",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "seedTaskIds": [
+    "ow-64976a29",
+    "pro-py-inventory",
+    "pro-py-queue",
+    "pro-ts-refactor",
+    "tb-checksum-manifest",
+    "tb-dedupe",
+    "tb-json-extract",
+    "tb-rename-batch"
+  ],
+  "evalTaskIds": [
+    "ow-8303f48a",
+    "ow-cacd0b00",
+    "pro-py-ledger",
+    "pro-py-parser",
+    "pro-ts-cart",
+    "pro-ts-duration",
+    "pro-ts-retry",
+    "tb-build-fix",
+    "tb-config-repair",
+    "tb-csv-transform",
+    "tb-env-merge",
+    "tb-fix-script",
+    "tb-log-count",
+    "tb-log-forensics",
+    "tb-symlink-repair"
+  ],
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-parser",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-queue",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-64976a29",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-8303f48a",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-cacd0b00",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "metrics": [
+    {
+      "arm": "local-only",
+      "tasks": 15,
+      "verifiedCompletionRate": 0,
+      "localOnlyCompletion": 0,
+      "cloudAssistedCompletion": 0,
+      "localExecutionShare": 1,
+      "cloudCallsPerCompleted": null,
+      "cloudTokensPerCompleted": null,
+      "costPerCompletedUsd": null,
+      "meanWallMs": 157.66666666666666,
+      "totalRetries": 0,
+      "regressions": 0,
+      "memoryUsefulness": null,
+      "repeatedProblemResolution": null,
+      "meanContextUtilization": 0,
+      "externalCalls": 0,
+      "deniedCloud": 0,
+      "cellErrors": {
+        "provider": 15
+      },
+      "firstCellError": "chatStream 401: {\"error\":{\"message\":\"Invalid gateway token\",\"type\":\"authentication_error\"}}"
+    },
+    {
+      "arm": "cloud-only",
+      "tasks": 15,
+      "verifiedCompletionRate": 0,
+      "localOnlyCompletion": 0,
+      "cloudAssistedCompletion": 0,
+      "localExecutionShare": 1,
+      "cloudCallsPerCompleted": null,
+      "cloudTokensPerCompleted": null,
+      "costPerCompletedUsd": null,
+      "meanWallMs": 315.53333333333336,
+      "totalRetries": 0,
+      "regressions": 0,
+      "memoryUsefulness": null,
+      "repeatedProblemResolution": null,
+      "meanContextUtilization": 0,
+      "externalCalls": 0,
+      "deniedCloud": 0,
+      "cellErrors": {
+        "provider": 15
+      },
+      "firstCellError": "chatStream 401: {\"error\":{\"message\":\"Invalid gateway token\",\"type\":\"authentication_error\"}}"
+    },
+    {
+      "arm": "hybrid",
+      "tasks": 15,
+      "verifiedCompletionRate": 0,
+      "localOnlyCompletion": 0,
+      "cloudAssistedCompletion": 0,
+      "localExecutionShare": 1,
+      "cloudCallsPerCompleted": null,
+      "cloudTokensPerCompleted": null,
+      "costPerCompletedUsd": null,
+      "meanWallMs": 302.1333333333333,
+      "totalRetries": 0,
+      "regressions": 0,
+      "memoryUsefulness": null,
+      "repeatedProblemResolution": null,
+      "meanContextUtilization": 0,
+      "externalCalls": 0,
+      "deniedCloud": 0,
+      "cellErrors": {
+        "provider": 15
+      },
+      "firstCellError": "chatStream 401: {\"error\":{\"message\":\"Invalid gateway token\",\"type\":\"authentication_error\"}}"
+    },
+    {
+      "arm": "hybrid+experience",
+      "tasks": 15,
+      "verifiedCompletionRate": 0,
+      "localOnlyCompletion": 0,
+      "cloudAssistedCompletion": 0,
+      "localExecutionShare": 1,
+      "cloudCallsPerCompleted": null,
+      "cloudTokensPerCompleted": null,
+      "costPerCompletedUsd": null,
+      "meanWallMs": 304.93333333333334,
+      "totalRetries": 0,
+      "regressions": 0,
+      "memoryUsefulness": null,
+      "repeatedProblemResolution": null,
+      "meanContextUtilization": 0,
+      "externalCalls": 0,
+      "deniedCloud": 0,
+      "cellErrors": {
+        "provider": 15
+      },
+      "firstCellError": "chatStream 401: {\"error\":{\"message\":\"Invalid gateway token\",\"type\":\"authentication_error\"}}"
+    }
+  ],
+  "rows": 60,
+  "honesty": [
+    "live lane: real agent loop per arm; arm configs differ only in intelligence.mode + memory.enabled (model slots pinned per arm: agent.ptah, tier_models, small_model)",
+    "completion by each task's real verify.ts; controls proven both ways",
+    "tokens/cost from the usage ledger split by endpoint class; call counts approximate — local/cloud calls derived from usage-ledger model deltas + mentor escalation count (the ledger stores tokens, not request counts)",
+    "cell failures record cellError by class (policy-denial/provider/config/other); a zero-token row without a cellError means the model ran and produced nothing measurable",
+    "local model is local-class-via-gateway: self-hosted behind a remote gateway, designated local-class by explicit override — bytes leave the machine to the operator's gateway; not true-local, and OFFLINE-arm results must be read with that label",
+    "held-out: experience seeded only from seed tasks; eval tasks disjoint",
+    "local-execution share measured from call counters; 80–95% is the design target, not a claim"
+  ]
+}

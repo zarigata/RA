@@ -215,6 +215,25 @@ The `--local-endpoint-class local` flag is what makes the
 bonsai arm local-class-via-gateway; omit it and the local-only
 arm honestly reports policy-denial cellErrors instead of running.
 
+**Live v2 re-fire (2026-12-07, daily evolution run).** Re-fired
+as a systemd transient service at `fdd20c0`
+(`hybrid-2026-12-07T12-14-02`, 60 rows, controls 23/23): every
+cell recorded a typed `provider` cellError —
+`chatStream 401: {"error":{"message":"Invalid gateway token"}}`
+(×15 per arm, first message printed per arm). Route state was
+probed fresh the same hour with Bun and curl: the gateway
+answers 401 (up, auth required — never claimed down). The
+token reachable from the scheduled sandbox is invalid, and the
+Secure Vault surrogate is authd-403 for sandbox runs, so this
+fire proves the live-lane fix in production shape (typed
+errors, no silent zeros) but is **not a live measurement** —
+the 0.000 arm scores are auth-blocked cells, never model
+scores. The live measurement remains owed: captain fire with a
+fresh key (director creates it via the secure page; the three
+chat-exposed keys are revoked only after the fresh key probes
+live), same command as above. Until that summary exists, the
+§18 live claim stays exactly as labelled here.
+
 ## Reporting format (P6.4)
 
 Every bench summary now reports the **correctness-vs-cost Pareto

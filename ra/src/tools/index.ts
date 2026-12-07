@@ -14,6 +14,12 @@ export interface ToolContext {
   cwd: string;
   filesWritten?: string[];
   mutations?: { count: number };
+  /**
+   * P7 M5 tribunal baseline: pre-write content per absolute path
+   * (null = file did not exist), captured on first mutation so the
+   * quality tribunal can diff the run's changes independently.
+   */
+  baseline?: Map<string, string | null>;
   signal?: AbortSignal;
   capabilities?: AgentCapabilities;
   sandbox?: SandboxConfig;
@@ -77,6 +83,13 @@ export function toolRead(ctx: ToolContext, path: string, offset = 1, limit = 200
   return redact(slice.map((l, i) => `${offset + i}|${l}`).join("\n")).text;
 }
 
+
+/** P7 M5: capture pre-write content once per file for the tribunal diff. */
+function captureBaseline(ctx: ToolContext, abs: string): void {
+  if (!ctx.baseline || ctx.baseline.has(abs)) return;
+  ctx.baseline.set(abs, existsSync(abs) ? readFileSync(abs, "utf-8") : null);
+}
+
 export function toolWrite(ctx: ToolContext, path: string, content: string): string {
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "write");
@@ -86,6 +99,7 @@ export function toolWrite(ctx: ToolContext, path: string, content: string): stri
   if (!content.trim()) return `Error: WRITE to ${path} had empty content; emit the full file body inside the tool call`;
   mkdirSync(dirname(abs), { recursive: true });
   // Snapshot before overwrite so the change is undoable.
+  captureBaseline(ctx, abs);
   snapshotFile(ctx.cwd, path);
   // vibeguard: never write raw secrets into the project tree
   const safe = redact(content).text;
@@ -104,6 +118,7 @@ export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr:
   const content = readFileSync(abs, "utf-8");
   if (!content.includes(oldStr)) return `Error: old_string not found in ${path}`;
   if (!oldStr || content.split(oldStr).length !== 2) return `Error: old_string must match exactly once in ${path}`;
+  captureBaseline(ctx, abs);
   snapshotFile(ctx.cwd, path);
   writeFileSync(abs, redact(content.replace(oldStr, newStr)).text, "utf-8");
   if (ctx.mutations) ctx.mutations.count++;
@@ -133,6 +148,7 @@ export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, 
   if (!applied.ok || applied.content === undefined) {
     return `Error: ${profile.editFormat} edit rejected for ${path}: ${applied.error ?? "could not apply"}`;
   }
+  captureBaseline(ctx, abs);
   snapshotFile(ctx.cwd, path);
   writeFileSync(abs, redact(applied.content).text, "utf-8");
   if (ctx.mutations) ctx.mutations.count++;
@@ -157,6 +173,7 @@ export function toolMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): st
     if (!op.old || content.split(op.old).length !== 2) return `Error: old_string must match exactly once in ${path}`;
     content = content.replace(op.old, op.new);
   }
+  captureBaseline(ctx, abs);
   snapshotFile(ctx.cwd, path);
   writeFileSync(abs, redact(content).text, "utf-8");
   if (ctx.mutations) ctx.mutations.count++;

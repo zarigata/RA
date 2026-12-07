@@ -1,0 +1,649 @@
+// tribunal.ts — quality tribunal (P7 M5, directive §9).
+//
+// Completion is judged by INDEPENDENT reviewer roles, never by the
+// builder: deterministic evidence first (L0 Scarab tools), model review
+// selective (L1/L3 per config, budget-gated at the M2 gateway choke
+// point). Roles:
+//
+//   code      correctness / maintainability / complexity / security
+//             heuristics over the run's diff (conflict markers and
+//             debugger statements block; smell signals warn).
+//   testing   runs the configured verification command (or consumes
+//             the runtime's independent-verification result), checks
+//             acceptance-criteria evidence, and enforces the
+//             test-weakening guard: agents may not weaken tests to
+//             pass — removed/loosened assertions block completion
+//             unless explicitly waived in config (waiver journalled).
+//   security  secret scan on added lines, dangerous-command and
+//             permission checks, dependency-risk flags.
+//   visual    capture-rig seam: runs the configured visual command
+//             when a visual surface is configured; honestly
+//             "not applicable" otherwise (full game journeys queued).
+//
+// Self-judging is blocked structurally: deterministic roles are L0
+// tools (not the builder), and a model reviewer whose model equals
+// the builder model is refused by name before any call. A model
+// review can add findings but can never override a deterministic
+// block — evidence before confidence. The verdict (per-role status +
+// findings + evidence) is recorded in the run record and journalled.
+
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { diffLines } from "./diff.ts";
+import { runIndependentVerification, sanitizeText, type VerificationResult } from "./escalation.ts";
+import type { Level, ResolvedIntelligence } from "./intelligence-config.ts";
+import { newJournalId, type RoutingJournal } from "./routing-journal.ts";
+
+export type TribunalRole = "code" | "testing" | "security" | "visual";
+export type RoleStatus = "pass" | "fail" | "not-applicable" | "insufficient-evidence";
+
+export interface TribunalFinding {
+  severity: "block" | "warn";
+  rule: string;
+  detail: string;
+  file?: string;
+}
+
+export interface RoleVerdict {
+  role: TribunalRole;
+  status: RoleStatus;
+  /** Who judged: "L0 scarab (deterministic tools)" or a reviewer model id. */
+  reviewer: string;
+  findings: TribunalFinding[];
+  evidence: string[];
+}
+
+export interface FileDiff {
+  /** Path relative to the project cwd. */
+  path: string;
+  before: string | null;
+  after: string | null;
+  addedLines: string[];
+  removedLines: string[];
+}
+
+export interface TribunalVerdict {
+  verdict: "pass" | "fail";
+  at: string;
+  builderModel: string;
+  roles: RoleVerdict[];
+  diffSummary: { files: number; addedLines: number; removedLines: number; source: string };
+  testWeakening: { weakened: boolean; waived: boolean; details: string[] };
+  modelReview: { status: "off" | "applied" | "skipped" | "blocked-self-judging"; reviewerModel?: string; level?: Level; reason?: string };
+  /** Verification evidence the testing role judged (method labelled). */
+  verification: VerificationResult;
+}
+
+// ------------------------------------------------------------------ diff
+
+function linesOf(before: string | null, after: string | null): { addedLines: string[]; removedLines: string[] } {
+  const diff = diffLines(before ?? "", after ?? "");
+  return {
+    addedLines: diff.filter((l) => l.type === "add").map((l) => l.text),
+    removedLines: diff.filter((l) => l.type === "remove").map((l) => l.text),
+  };
+}
+
+/**
+ * Build the run's diff from the tribunal baseline (pre-write content
+ * captured by the file tools) + filesWritten. Files written outside
+ * the tools (bash) have no baseline: their full content is treated as
+ * added and the source label says so — never silently exact.
+ */
+export function buildRunDiff(input: {
+  cwd: string;
+  filesWritten?: string[];
+  baseline?: Map<string, string | null>;
+}): { files: FileDiff[]; source: string } {
+  const absPaths = new Set<string>([...(input.baseline?.keys() ?? []), ...(input.filesWritten ?? [])]);
+  const files: FileDiff[] = [];
+  let baselined = 0;
+  for (const abs of absPaths) {
+    const hasBaseline = input.baseline?.has(abs) ?? false;
+    if (hasBaseline) baselined++;
+    const before = hasBaseline ? (input.baseline!.get(abs) ?? null) : null;
+    let after: string | null = null;
+    try {
+      after = existsSync(abs) ? readFileSync(abs, "utf-8") : null;
+    } catch {
+      after = null;
+    }
+    if (before === after) continue;
+    files.push({
+      path: relative(input.cwd, abs).replace(/\\/g, "/"),
+      before,
+      after,
+      ...linesOf(before, after),
+    });
+  }
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  const source = absPaths.size === 0
+    ? "no file mutations recorded"
+    : baselined === absPaths.size
+      ? "tool baseline (pre-write capture)"
+      : `tool baseline for ${baselined}/${absPaths.size} files; remainder treated as added content`;
+  return { files, source };
+}
+
+/** Parse a unified diff (git diff output) into FileDiffs. */
+export function parseUnifiedDiff(text: string): FileDiff[] {
+  const files: FileDiff[] = [];
+  let current: FileDiff | null = null;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      const m = line.match(/ b\/(.+)$/);
+      current = { path: m?.[1]?.trim() ?? "unknown", before: null, after: null, addedLines: [], removedLines: [] };
+      files.push(current);
+      continue;
+    }
+    if (!current) continue;
+    if (line.startsWith("+++ b/")) current.path = line.slice(6).trim();
+    else if (line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("@@")) continue;
+    else if (line.startsWith("+")) current.addedLines.push(line.slice(1));
+    else if (line.startsWith("-")) current.removedLines.push(line.slice(1));
+  }
+  return files;
+}
+
+/** Best-effort git diff (tracked changes + untracked files as added). Null when not a git repo. */
+export function collectGitDiff(cwd: string): FileDiff[] | null {
+  try {
+    const tracked = execFileSync("git", ["diff", "HEAD", "--no-color"], { cwd, encoding: "utf-8", timeout: 15000, maxBuffer: 4 * 1024 * 1024 });
+    const files = parseUnifiedDiff(tracked);
+    const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd, encoding: "utf-8", timeout: 15000 })
+      .split("\n").map((s) => s.trim()).filter(Boolean);
+    for (const rel of untracked.slice(0, 50)) {
+      try {
+        const abs = join(cwd, rel);
+        if (statSync(abs).size > 200_000) continue;
+        const content = readFileSync(abs, "utf-8");
+        if (content.includes("\0")) continue;
+        files.push({ path: rel, before: null, after: content, addedLines: content.split("\n"), removedLines: [] });
+      } catch { /* skip unreadable */ }
+    }
+    return files;
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------- test-weakening
+
+const TEST_FILE_RE = /(^|\/)(tests?|__tests__|spec|fixtures?)\//i;
+const TEST_NAME_RE = /(\.(test|spec)\.[a-z0-9]+$|(^|\/)test_[^/]+$|_test\.[a-z0-9]+$|(^|\/)[^/]+\.test\.[a-z0-9]+$)/i;
+const ASSERTION_RE = /\b(expect|assert|should|XCTAssert\w*|assertEqual|assertTrue|assertFalse|assertEquals|require\.\w+|check)\s*\(|\bassert\s+\S|\.to(Be|Equal|StrictEqual|Contain|Throw|Match|HaveLength)\b/;
+const TEST_DEF_RE = /\b(test|it|describe|specify)\s*\(|^\s*(async\s+)?def\s+test_|^\s*func\s+Test[A-Z]/;
+const SKIP_RE = /\.(skip|only)\s*\(|\b(xit|xdescribe|xtest)\s*\(|@pytest\.mark\.skip|unittest\.skip|t\.Skip\s*\(/;
+const STRICT_ASSERT_RE = /\.(toBe|toEqual|toStrictEqual)\s*\(|assertEqual|assertEquals|===\s|==\s/;
+const LOOSE_ASSERT_RE = /\.(toBeTruthy|toBeFalsy|toBeDefined|toBeUndefined)\s*\(|assertTrue\s*\(\s*True/;
+
+export function isTestFile(path: string): boolean {
+  return TEST_FILE_RE.test(path) || TEST_NAME_RE.test(path);
+}
+
+export interface TestWeakeningReport {
+  weakened: boolean;
+  details: string[];
+}
+
+/**
+ * Test-weakening guard (§9): an agent may not make tests pass by
+ * removing/loosening them. Signals per test file: net assertion loss,
+ * net test-definition loss, added skip/only markers, strict→loose
+ * assertion swaps, or a deleted test file that carried assertions.
+ */
+const ASSERTION_COUNT_RE = /\b(expect|assert|XCTAssert\w*|assertEqual|assertTrue|assertFalse|assertEquals)\s*\(|\bassert\s+\S|\.(toBe|toEqual|toStrictEqual|toContain|toThrow|toMatch|toHaveLength|toBeTruthy|toBeFalsy|toBeDefined|toBeUndefined)\b/g;
+
+function countAssertions(lines: string[]): number {
+  let n = 0;
+  for (const l of lines) n += l.match(ASSERTION_COUNT_RE)?.length ?? 0;
+  return n;
+}
+
+export function detectTestWeakening(files: FileDiff[]): TestWeakeningReport {
+  const details: string[] = [];
+  for (const f of files) {
+    if (!isTestFile(f.path)) continue;
+    const removedAssertions = countAssertions(f.removedLines);
+    const addedAssertions = countAssertions(f.addedLines);
+    if (f.after === null && removedAssertions > 0) {
+      details.push(`${f.path}: test file deleted with ${removedAssertions} assertion(s)`);
+      continue;
+    }
+    if (removedAssertions > addedAssertions) {
+      details.push(`${f.path}: net assertion loss (${removedAssertions} removed vs ${addedAssertions} added)`);
+    }
+    const removedTests = f.removedLines.filter((l) => TEST_DEF_RE.test(l)).length;
+    const addedTests = f.addedLines.filter((l) => TEST_DEF_RE.test(l)).length;
+    if (removedTests > addedTests) {
+      details.push(`${f.path}: net test-definition loss (${removedTests} removed vs ${addedTests} added)`);
+    }
+    const skips = f.addedLines.filter((l) => SKIP_RE.test(l));
+    if (skips.length) details.push(`${f.path}: added skip/only marker(s): ${skips[0]!.trim().slice(0, 80)}`);
+    const strictRemoved = f.removedLines.some((l) => STRICT_ASSERT_RE.test(l));
+    const looseAdded = f.addedLines.some((l) => LOOSE_ASSERT_RE.test(l));
+    if (strictRemoved && looseAdded && removedAssertions >= addedAssertions) {
+      details.push(`${f.path}: strict assertion replaced with a looser one`);
+    }
+  }
+  return { weakened: details.length > 0, details };
+}
+
+// ------------------------------------------------------------- reviewers
+
+const CONFLICT_RE = /^<{7}\s|^>{7}\s|^\|{7}\s/;
+const DEBUGGER_RE = /^\s*debugger\s*;?\s*$/;
+const CONSOLE_RE = /\bconsole\.(log|debug)\s*\(/;
+const TODO_RE = /\b(TODO|FIXME|XXX|HACK)\b/;
+const LONG_LINE = 240;
+
+function maxBraceDepth(lines: string[]): number {
+  let depth = 0;
+  let max = 0;
+  for (const line of lines) {
+    for (const ch of line) {
+      if (ch === "{") depth++;
+      else if (ch === "}") depth = Math.max(0, depth - 1);
+    }
+    max = Math.max(max, depth);
+  }
+  return max;
+}
+
+function codeReview(files: FileDiff[]): RoleVerdict {
+  const findings: TribunalFinding[] = [];
+  const evidence: string[] = [];
+  let added = 0;
+  for (const f of files) {
+    added += f.addedLines.length;
+    for (const line of f.addedLines) {
+      if (CONFLICT_RE.test(line)) {
+        findings.push({ severity: "block", rule: "merge-conflict-marker", detail: `conflict marker left in ${f.path}: ${line.trim().slice(0, 60)}`, file: f.path });
+      }
+      if (DEBUGGER_RE.test(line)) {
+        findings.push({ severity: "block", rule: "debugger-statement", detail: `debugger statement added in ${f.path}`, file: f.path });
+      }
+    }
+    if (!isTestFile(f.path)) {
+      const consoles = f.addedLines.filter((l) => CONSOLE_RE.test(l)).length;
+      if (consoles) findings.push({ severity: "warn", rule: "console-output", detail: `${consoles} console.log/debug added in ${f.path}`, file: f.path });
+    }
+    const todos = f.addedLines.filter((l) => TODO_RE.test(l)).length;
+    if (todos) findings.push({ severity: "warn", rule: "todo-added", detail: `${todos} TODO/FIXME marker(s) added in ${f.path}`, file: f.path });
+    const longLines = f.addedLines.filter((l) => l.length > LONG_LINE).length;
+    if (longLines) findings.push({ severity: "warn", rule: "long-lines", detail: `${longLines} line(s) over ${LONG_LINE} chars in ${f.path}`, file: f.path });
+    const emptyCatch = f.addedLines.filter((l) => /catch\s*(\([^)]*\))?\s*\{\s*\}/.test(l)).length;
+    if (emptyCatch) findings.push({ severity: "warn", rule: "empty-catch", detail: `${emptyCatch} empty catch block(s) in ${f.path} — errors swallowed silently`, file: f.path });
+    if (f.after && /\.(ts|js|tsx|jsx|go|rs|c|cpp|java|cs)$/.test(f.path)) {
+      const depth = maxBraceDepth(f.after.split("\n"));
+      if (depth > 6) findings.push({ severity: "warn", rule: "nesting-depth", detail: `${f.path} reaches brace depth ${depth} — complexity risk`, file: f.path });
+    }
+  }
+  if (files.length > 25) findings.push({ severity: "warn", rule: "diff-size", detail: `${files.length} files changed — large diff, reviewability risk` });
+  if (added > 2000) findings.push({ severity: "warn", rule: "diff-size", detail: `${added} lines added — large diff, reviewability risk` });
+  evidence.push(`diff inspected: ${files.length} file(s), ${added} added line(s) (L0 heuristics: conflict markers, debugger, console output, TODOs, line length, empty catch, nesting depth)`);
+  const blocked = findings.some((x) => x.severity === "block");
+  return { role: "code", status: blocked ? "fail" : "pass", reviewer: "L0 scarab (deterministic tools)", findings, evidence };
+}
+
+const SECRET_PATTERNS: Array<{ rule: string; re: RegExp; label: string }> = [
+  { rule: "private-key", re: /-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/, label: "private key material" },
+  { rule: "aws-access-key", re: /\bAKIA[0-9A-Z]{16}\b/, label: "AWS access key id" },
+  { rule: "api-key-literal", re: /\bsk-[A-Za-z0-9_-]{20,}\b/, label: "sk- API key literal" },
+  { rule: "github-token", re: /\b(ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/, label: "GitHub token literal" },
+  { rule: "slack-token", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/, label: "Slack token literal" },
+  { rule: "bearer-literal", re: /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/, label: "bearer token literal" },
+  { rule: "url-credentials", re: /https?:\/\/[^/\s:]+:[^/\s@]{3,}@/, label: "credentials embedded in URL" },
+  { rule: "secret-assignment", re: /\b(api[-_]?key|apikey|access[-_]?token|auth[-_]?token|secret|password|passwd|credential)\b\s*[:=]\s*["'][^"'\s]{8,}["']/i, label: "secret assigned a literal value" },
+];
+const PLACEHOLDER_RE = /example|placeholder|dummy|fake|redacted|xxxx|\{env:|your[-_]|<[^>]+>|process\.env|os\.environ/i;
+const DANGEROUS_PATTERNS: Array<{ rule: string; re: RegExp; label: string }> = [
+  { rule: "rm-rf-root", re: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(\/|~|\$HOME|\/\*)/, label: "recursive force-delete of root/home" },
+  { rule: "curl-pipe-shell", re: /\b(curl|wget)\b[^|\n]*\|\s*(sh|bash|zsh)\b/, label: "remote script piped to shell" },
+  { rule: "chmod-777", re: /\bchmod\s+(-R\s+)?777\b/, label: "world-writable chmod 777" },
+  { rule: "fork-bomb", re: /:\(\)\s*\{\s*:\|:&\s*\}/, label: "fork bomb" },
+  { rule: "disk-wipe", re: /\b(mkfs|dd\s+[^|]*of=\/dev\/)/, label: "disk format/overwrite command" },
+];
+const PERMISSION_WARN_RE = /\b(allowAll|bypassPermissions|skipAuth|disableSandbox|dangerouslyDisableSandbox|verify\s*=\s*False|rejectUnauthorized\s*:\s*false)\b/;
+
+function securityReview(files: FileDiff[]): RoleVerdict {
+  const findings: TribunalFinding[] = [];
+  const evidence: string[] = [];
+  for (const f of files) {
+    for (const line of f.addedLines) {
+      if (!PLACEHOLDER_RE.test(line)) {
+        for (const p of SECRET_PATTERNS) {
+          if (p.re.test(line)) {
+            // Never echo the matched secret into findings/journals.
+            findings.push({ severity: "block", rule: p.rule, detail: `${p.label} in ${f.path} (matched line redacted — remove the literal and reference {env:VAR})`, file: f.path });
+            break;
+          }
+        }
+      }
+      for (const p of DANGEROUS_PATTERNS) {
+        if (p.re.test(line)) findings.push({ severity: "block", rule: p.rule, detail: `${p.label} in ${f.path}: ${line.trim().slice(0, 60)}`, file: f.path });
+      }
+      if (PERMISSION_WARN_RE.test(line)) {
+        findings.push({ severity: "warn", rule: "permission-relaxation", detail: `permission/safety relaxation in ${f.path}: ${line.trim().slice(0, 60)}`, file: f.path });
+      }
+    }
+    // Dependency risk: manifest changes.
+    if (/(^|\/)package\.json$/.test(f.path)) {
+      for (const line of f.addedLines) {
+        const dep = line.match(/^\s*"([^"]+)"\s*:\s*"([^"]+)"/);
+        if (dep && !/^(name|version|description|main|type|license|author)$/.test(dep[1]!)) {
+          if (/^(preinstall|install|postinstall|prepare)$/.test(dep[1]!)) {
+            findings.push({ severity: "block", rule: "install-script", detail: `install lifecycle script added in ${f.path}: ${dep[1]}`, file: f.path });
+          } else if (/^(https?:|git\+|github:)/.test(dep[2]!)) {
+            findings.push({ severity: "block", rule: "dep-from-url", detail: `dependency ${dep[1]} resolved from URL/git (${dep[2]}) — supply-chain risk`, file: f.path });
+          } else if (/^\^?\d|^\*|^latest/.test(dep[2]!)) {
+            findings.push({ severity: "warn", rule: "new-dependency", detail: `dependency ${dep[1]}@${dep[2]} added in ${f.path} — review supply-chain risk`, file: f.path });
+          }
+        }
+      }
+    }
+    if (/(^|\/)(bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum)$/.test(f.path) && f.addedLines.length) {
+      findings.push({ severity: "warn", rule: "lockfile-change", detail: `lockfile ${f.path} changed (${f.addedLines.length} added lines) — dependency graph moved`, file: f.path });
+    }
+  }
+  evidence.push(`secret scan over added lines (${SECRET_PATTERNS.length} patterns, placeholders exempt), dangerous-command + permission checks, dependency-risk flags`);
+  const blocked = findings.some((x) => x.severity === "block");
+  return { role: "security", status: blocked ? "fail" : "pass", reviewer: "L0 scarab (deterministic tools)", findings, evidence };
+}
+
+function testingReview(input: {
+  verification: VerificationResult;
+  acceptanceCriteria: string[];
+  weakening: TestWeakeningReport;
+  waived: boolean;
+}): RoleVerdict {
+  const findings: TribunalFinding[] = [];
+  const evidence: string[] = [`verification (${input.verification.method}): ${input.verification.detail}`];
+  for (const c of input.acceptanceCriteria) evidence.push(`acceptance criterion: ${c}`);
+  let status: RoleStatus;
+  if (input.verification.method === "none") {
+    status = "insufficient-evidence";
+    evidence.push("no verification command configured and no test evidence in run — testing role cannot independently confirm completion (recorded, not dressed up as a pass)");
+  } else if (input.verification.passed) {
+    status = "pass";
+  } else {
+    status = "fail";
+    findings.push({
+      severity: "block",
+      rule: "verification-failed",
+      detail: `independent verification failed: ${input.verification.detail}${input.verification.output ? ` — ${input.verification.output.slice(-300)}` : ""}`,
+    });
+  }
+  if (input.weakening.weakened) {
+    for (const d of input.weakening.details) {
+      findings.push({
+        severity: input.waived ? "warn" : "block",
+        rule: "test-weakening",
+        detail: input.waived ? `${d} (WAIVED by intelligence.verification.allow_test_weakening)` : `${d} — agents may not weaken tests to pass (§9)`,
+      });
+    }
+    if (!input.waived) status = "fail";
+  }
+  return { role: "testing", status, reviewer: "L0 scarab (deterministic tools)", findings, evidence };
+}
+
+function visualReview(input: { cwd: string; resolved: ResolvedIntelligence }): RoleVerdict {
+  const cmd = input.resolved.verification.visualCommand;
+  if (!cmd) {
+    return {
+      role: "visual",
+      status: "not-applicable",
+      reviewer: "L0 scarab (deterministic tools)",
+      findings: [],
+      evidence: ["no visual surface configured (intelligence.verification.visual_command unset) — visual review not applicable; full game journeys remain queued"],
+    };
+  }
+  const findings: TribunalFinding[] = [];
+  const evidence: string[] = [`visual capture command: ${cmd}`];
+  try {
+    const out = execFileSync("sh", ["-c", cmd], {
+      cwd: input.cwd,
+      encoding: "utf-8",
+      timeout: input.resolved.verification.commandTimeoutMs,
+      maxBuffer: 1024 * 1024,
+    });
+    evidence.push(`capture command exited 0${out.trim() ? `: ${out.trim().slice(-200)}` : ""}`);
+  } catch (e) {
+    const err = e as { stdout?: string; stderr?: string; status?: number };
+    findings.push({ severity: "block", rule: "visual-capture-failed", detail: `visual capture command failed (exit ${err.status ?? "?"}): ${`${err.stdout ?? ""}\n${err.stderr ?? ""}`.trim().slice(-300)}` });
+    return { role: "visual", status: "fail", reviewer: "L0 scarab (capture rig)", findings, evidence };
+  }
+  const artifact = input.resolved.verification.visualArtifact;
+  if (artifact) {
+    const abs = join(input.cwd, artifact);
+    if (!existsSync(abs)) {
+      findings.push({ severity: "block", rule: "visual-artifact-missing", detail: `visual artifact missing after capture: ${artifact}` });
+      return { role: "visual", status: "fail", reviewer: "L0 scarab (capture rig)", findings, evidence };
+    }
+    evidence.push(`visual artifact present: ${artifact} (${statSync(abs).size} bytes)`);
+  }
+  return { role: "visual", status: "pass", reviewer: "L0 scarab (capture rig)", findings, evidence };
+}
+
+// ---------------------------------------------------------- model review
+
+export type ModelReviewTransport = (model: string, prompt: string) => Promise<{ content: string; model: string }>;
+
+function renderDiffForReview(files: FileDiff[], cap = 6000): string {
+  const parts: string[] = [];
+  for (const f of files) {
+    parts.push(`--- ${f.path} (+${f.addedLines.length} -${f.removedLines.length})`);
+    for (const l of f.removedLines.slice(0, 40)) parts.push(`- ${l}`);
+    for (const l of f.addedLines.slice(0, 60)) parts.push(`+ ${l}`);
+  }
+  return parts.join("\n").slice(0, cap);
+}
+
+async function modelReview(input: {
+  resolved: ResolvedIntelligence;
+  builderModel: string;
+  taskSummary: string;
+  acceptanceCriteria: string[];
+  files: FileDiff[];
+  deterministic: RoleVerdict[];
+  transport?: ModelReviewTransport;
+}): Promise<{ info: TribunalVerdict["modelReview"]; finding?: TribunalFinding }> {
+  const level = input.resolved.verification.modelReview;
+  if (level === "off") return { info: { status: "off" } };
+  const reviewerModel = input.resolved.tiers[level].model;
+  if (!reviewerModel) return { info: { status: "skipped", level, reason: `no ${level} tier model configured` } };
+  // Independence: the builder never judges its own work (§9). A model
+  // reviewer identical to the builder is refused before any call.
+  // Wire ids may drop the provider prefix ("tiny" vs "fakelan/tiny"):
+  // basename equality also blocks (conservative direction).
+  const sameModel = (a: string, b: string) => a === b || a.split("/").at(-1) === b.split("/").at(-1);
+  if (sameModel(reviewerModel, input.builderModel)) {
+    return {
+      info: { status: "blocked-self-judging", reviewerModel, level, reason: `reviewer model ${reviewerModel} equals builder model — self-judging blocked` },
+      finding: { severity: "block", rule: "self-judging-blocked", detail: `model review refused: reviewer ${reviewerModel} is the builder model; configure a different ${level} tier model for independent review` },
+    };
+  }
+  if (!input.transport) return { info: { status: "skipped", reviewerModel, level, reason: "no model-review transport available" } };
+  const prompt = [
+    "You are an independent code reviewer. You did not write this change. Review the diff for correctness, maintainability, complexity, and security defects.",
+    `Task: ${input.taskSummary}`,
+    `Acceptance criteria: ${input.acceptanceCriteria.join("; ") || "(none recorded)"}`,
+    `Deterministic findings so far: ${input.deterministic.flatMap((r) => r.findings.map((f) => `${r.role}/${f.rule}: ${f.detail}`)).join("; ") || "none"}`,
+    "Diff (sanitized):",
+    sanitizeText(renderDiffForReview(input.files)).text,
+    'Reply with one JSON object only: {"verdict":"pass"|"fail","findings":[{"severity":"block"|"warn","detail":"..."}]}',
+  ].join("\n\n");
+  let reply: { content: string; model: string };
+  try {
+    // Budget/policy gating happens at the M2 provider-gateway choke
+    // point inside the transport's client call; a denial surfaces
+    // here and the deterministic verdict stands.
+    reply = await input.transport(reviewerModel, prompt);
+  } catch (e) {
+    return { info: { status: "skipped", reviewerModel, level, reason: `model review unavailable (gateway/budget/provider): ${e instanceof Error ? e.message.slice(0, 160) : String(e)}` } };
+  }
+  let parsed: { verdict?: string; findings?: Array<{ severity?: string; detail?: string }> };
+  try {
+    const m = reply.content.match(/\{[\s\S]*\}/);
+    parsed = JSON.parse(m?.[0] ?? "") as typeof parsed;
+  } catch {
+    return { info: { status: "skipped", reviewerModel, level, reason: "model review reply unparseable — deterministic verdict stands" } };
+  }
+  const findings = (parsed.findings ?? []).filter((f) => f.detail);
+  if (parsed.verdict === "fail" || findings.some((f) => f.severity === "block")) {
+    const detail = findings.map((f) => f.detail).join("; ") || "model reviewer returned fail without findings";
+    return {
+      info: { status: "applied", reviewerModel, level, reason: `model review (${level} ${reviewerModel}) failed the change` },
+      finding: { severity: "block", rule: "model-review-fail", detail: `independent model review (${reviewerModel}): ${detail}` },
+    };
+  }
+  return { info: { status: "applied", reviewerModel, level, reason: `model review (${level} ${reviewerModel}) passed; deterministic blocks (if any) still stand` } };
+}
+
+// ------------------------------------------------------------------ run
+
+export interface TribunalInput {
+  cwd: string;
+  resolved: ResolvedIntelligence;
+  builderModel: string;
+  builderRole?: string;
+  taskSummary: string;
+  acceptanceCriteria?: string[];
+  /** Precomputed runtime verification; tribunal runs the command itself when absent. */
+  verification?: VerificationResult;
+  lastFailingTests?: number | null;
+  filesWritten?: string[];
+  baseline?: Map<string, string | null>;
+  /** Explicit diff (tests / Legion); overrides baseline/git collection. */
+  diff?: FileDiff[];
+  diffSource?: string;
+  journal?: RoutingJournal;
+  modelReviewTransport?: ModelReviewTransport;
+  now?: () => Date;
+}
+
+export async function runTribunal(input: TribunalInput): Promise<TribunalVerdict> {
+  const verification = input.verification ?? runIndependentVerification({
+    cwd: input.cwd,
+    resolved: input.resolved,
+    lastFailingTests: input.lastFailingTests,
+  });
+  let files: FileDiff[];
+  let source: string;
+  if (input.diff) {
+    files = input.diff;
+    source = input.diffSource ?? "explicit diff";
+  } else {
+    const built = buildRunDiff({ cwd: input.cwd, filesWritten: input.filesWritten, baseline: input.baseline });
+    files = built.files;
+    source = built.source;
+    if (!files.length) {
+      const git = collectGitDiff(input.cwd);
+      if (git?.length) {
+        files = git;
+        source = "git diff HEAD (no tool baseline)";
+      }
+    }
+  }
+  const weakening = detectTestWeakening(files);
+  const waived = weakening.weakened && input.resolved.verification.allowTestWeakening;
+
+  const code = codeReview(files);
+  const testing = testingReview({
+    verification,
+    acceptanceCriteria: input.acceptanceCriteria ?? [],
+    weakening,
+    waived,
+  });
+  const security = securityReview(files);
+  const visual = visualReview({ cwd: input.cwd, resolved: input.resolved });
+  const roles = [code, testing, security, visual];
+
+  const mr = await modelReview({
+    resolved: input.resolved,
+    builderModel: input.builderModel,
+    taskSummary: input.taskSummary,
+    acceptanceCriteria: input.acceptanceCriteria ?? [],
+    files,
+    deterministic: roles,
+    transport: input.modelReviewTransport,
+  });
+  if (mr.finding) {
+    code.findings.push(mr.finding);
+    code.status = "fail";
+    if (mr.info.reviewerModel) code.reviewer = `L0 scarab + ${mr.info.level} ${mr.info.reviewerModel} (selective model review)`;
+  } else if (mr.info.status === "applied" && mr.info.reviewerModel) {
+    code.reviewer = `L0 scarab + ${mr.info.level} ${mr.info.reviewerModel} (selective model review)`;
+    code.evidence.push(mr.info.reason ?? "model review applied");
+  }
+
+  const verdict: TribunalVerdict = {
+    verdict: roles.some((r) => r.status === "fail") ? "fail" : "pass",
+    at: (input.now ?? (() => new Date()))().toISOString(),
+    builderModel: input.builderModel,
+    roles,
+    diffSummary: {
+      files: files.length,
+      addedLines: files.reduce((s, f) => s + f.addedLines.length, 0),
+      removedLines: files.reduce((s, f) => s + f.removedLines.length, 0),
+      source,
+    },
+    testWeakening: { weakened: weakening.weakened, waived, details: weakening.details },
+    modelReview: mr.info,
+    verification,
+  };
+
+  if (input.journal) {
+    if (waived) {
+      input.journal.append({
+        id: newJournalId(),
+        at: verdict.at,
+        kind: "tribunal-waiver",
+        taskSummary: input.taskSummary.slice(0, 200),
+        level: "scarab",
+        model: null,
+        tokenFree: true,
+        reason: `test-weakening waived by intelligence.verification.allow_test_weakening: ${weakening.details.join("; ")}`,
+        tribunal: {
+          verdict: verdict.verdict,
+          builderModel: input.builderModel,
+          roles: roles.map((r) => ({ role: r.role, status: r.status, findings: r.findings.map((f) => `${f.rule}: ${f.detail}`) })),
+          testWeakeningWaived: true,
+        },
+      });
+    }
+    input.journal.append({
+      id: newJournalId(),
+      at: verdict.at,
+      kind: "tribunal",
+      taskSummary: input.taskSummary.slice(0, 200),
+      level: "scarab",
+      model: null,
+      tokenFree: mr.info.status !== "applied",
+      reason: `tribunal ${verdict.verdict.toUpperCase()}: ${roles.map((r) => `${r.role}=${r.status}`).join(" · ")} (builder ${input.builderModel} judged independently; diff: ${verdict.diffSummary.files} files +${verdict.diffSummary.addedLines} -${verdict.diffSummary.removedLines} via ${source})`,
+      tribunal: {
+        verdict: verdict.verdict,
+        builderModel: input.builderModel,
+        roles: roles.map((r) => ({ role: r.role, status: r.status, findings: r.findings.map((f) => `${f.rule}: ${f.detail}`) })),
+        testWeakeningWaived: waived,
+        modelReview: mr.info.status + (mr.info.reviewerModel ? ` (${mr.info.reviewerModel})` : ""),
+      },
+    });
+  }
+  return verdict;
+}
+
+/** Human rendering for agent fix-guidance + CLI surfaces. */
+export function formatTribunalVerdict(v: TribunalVerdict): string {
+  const lines = [`Tribunal ${v.verdict.toUpperCase()} — builder ${v.builderModel} judged independently (diff: ${v.diffSummary.files} files, +${v.diffSummary.addedLines} -${v.diffSummary.removedLines}, ${v.diffSummary.source})`];
+  for (const r of v.roles) {
+    lines.push(`  ${r.role}: ${r.status} [${r.reviewer}]`);
+    for (const f of r.findings) lines.push(`    ${f.severity === "block" ? "BLOCK" : "warn"} ${f.rule}: ${f.detail}`);
+    for (const e of r.evidence) lines.push(`    evidence: ${e}`);
+  }
+  if (v.modelReview.status !== "off") {
+    lines.push(`  model review: ${v.modelReview.status}${v.modelReview.reason ? ` — ${v.modelReview.reason}` : ""}`);
+  }
+  return lines.join("\n");
+}

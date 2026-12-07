@@ -48,7 +48,10 @@ export interface RoutingJournalRecord {
     | "escalation-outcome"
     | "completion-rejected"
     // M4: experience retrieval (Board seam for M5).
-    | "memory-hit";
+    | "memory-hit"
+    // M5: quality-tribunal verdicts + test-weakening waivers (§9).
+    | "tribunal"
+    | "tribunal-waiver";
   taskSummary: string;
   level: Level;
   model: string | null;
@@ -90,6 +93,14 @@ export interface RoutingJournalRecord {
     fingerprintHash?: string;
     strategySummary?: string;
     applied: boolean;
+  };
+  /** M5 tribunal records: per-role verdicts + evidence (§9). */
+  tribunal?: {
+    verdict: "pass" | "fail";
+    builderModel: string;
+    roles: Array<{ role: string; status: string; findings: string[] }>;
+    testWeakeningWaived?: boolean;
+    modelReview?: string;
   };
 }
 
@@ -161,6 +172,13 @@ export function formatJournalRecord(rec: RoutingJournalRecord): string {
   }
   if (rec.memory) {
     lines.push(`  memory: experience ${rec.memory.experienceId} score=${rec.memory.score.toFixed(2)} applied=${rec.memory.applied}${rec.memory.strategySummary ? ` — ${rec.memory.strategySummary}` : ""}`);
+  }
+  if (rec.tribunal) {
+    const t = rec.tribunal;
+    lines.push(`  tribunal: ${t.verdict.toUpperCase()} (builder ${t.builderModel}${t.modelReview ? ` · model review ${t.modelReview}` : ""}${t.testWeakeningWaived ? " · test-weakening WAIVED by config" : ""})`);
+    for (const r of t.roles) {
+      lines.push(`    ${r.role}: ${r.status}${r.findings.length ? ` — ${r.findings.join("; ")}` : ""}`);
+    }
   }
   return lines.join("\n");
 }

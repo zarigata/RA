@@ -25,6 +25,7 @@ import {
   type VerificationResult,
 } from "./escalation.ts";
 import { renderMemoryGuidance, sharedExperienceStore, type ExperienceStore } from "./experience-store.ts";
+import { formatTribunalVerdict, runTribunal, type ModelReviewTransport, type TribunalVerdict } from "./tribunal.ts";
 import { newJournalId } from "./routing-journal.ts";
 import type { AgentRunEvent } from "./run-events.ts";
 import { contextPolicy, modelMaxContext, modelMaxContextLive, usableContext, modelKind, ContextLedger, type ContextInfo, type ContextPressure } from "../../anubis/src/context-limits.ts";
@@ -164,6 +165,8 @@ export interface TaskResult {
   memoryHits?: Array<{ experienceId: string; score: number }>;
   /** P7 M3: independent-verification verdict that gated completion. */
   verification?: VerificationResult;
+  /** P7 M5: quality-tribunal verdict (per-role, builder judged independently). */
+  tribunal?: TribunalVerdict;
   /** P7 M4: experience record written from this run's verified outcome. */
   experienceRecorded?: string;
 }
@@ -1125,6 +1128,8 @@ export interface RunTaskAgentOptions {
   experienceStore?: ExperienceStore;
   /** P7 M3: mentor transport override (tests inject a labelled mock). */
   mentorTransport?: MentorTransport;
+  /** P7 M5: tribunal model-review transport override (tests inject a labelled mock). */
+  tribunalTransport?: ModelReviewTransport;
   /**
    * P4.10 bench: force this harness profile id (or "generic") for the whole
    * run, including across provider fallbacks. Constant-scaffold comparisons
@@ -1196,7 +1201,7 @@ async function runAdaptive(
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport });
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1211,7 +1216,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1234,7 +1239,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1534,7 +1539,23 @@ async function executeTaskAgent(
   let pendingEscalation: { journalId: string; strategy: string; rootCause: string; lessons: string[] } | null = null;
   let pendingMemory: { experienceId: string; strategy: string } | null = null;
   let lastVerification: VerificationResult | undefined;
+  let lastTribunal: TribunalVerdict | undefined;
   let experienceRecorded: string | undefined;
+  // P7 M5: tribunal baseline — pre-write file contents captured by the
+  // file tools so the tribunal diffs the run's changes independently
+  // of the builder's claims. Armed only when the tribunal gates.
+  if (p7Active && intelligence.verification.independentReview && !ctx.baseline) {
+    ctx.baseline = new Map<string, string | null>();
+  }
+  const tribunalTransport: ModelReviewTransport = opts.tribunalTransport ?? (async (reviewerModel, prompt) => {
+    const picked = await pickClientForModel(reviewerModel, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+    const res = await picked.client.nativeChatStream(picked.model, [
+      { role: "system", content: "You are an independent code reviewer. Reply with one JSON object only, matching the requested schema exactly." },
+      { role: "user", content: prompt },
+    ], { temperature: 0.1, signal: reserveCall() });
+    recordSpend(picked.model, picked.client, res.usage, { in: prompt.length, out: res.content.length });
+    return { content: res.content, model: picked.model };
+  });
   const runRecordId = `run-${Date.now().toString(36)}-${role}`;
   const mentorTransport: MentorTransport = opts.mentorTransport ?? (async (mentorModel, prompt) => {
     const picked = await pickClientForModel(mentorModel, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
@@ -1550,6 +1571,7 @@ async function executeTaskAgent(
     ...(mentorEscalations.length ? { mentorEscalations } : {}),
     ...(memoryHits.length ? { memoryHits } : {}),
     ...(lastVerification ? { verification: lastVerification } : {}),
+    ...(lastTribunal ? { tribunal: lastTribunal } : {}),
     ...(experienceRecorded ? { experienceRecorded } : {}),
   });
   /** Apply a mentor search-replace patch directly (policy-gated path only). */
@@ -2125,9 +2147,40 @@ async function executeTaskAgent(
       // run partial — never fake-done.
       if (p7Active) {
         lastVerification = runIndependentVerification({ cwd: ctx.cwd, resolved: intelligence, lastFailingTests });
+        // P7 M5 quality tribunal (§9): independent code/testing/
+        // security/visual reviewers judge the run's diff — the
+        // builder never judges its own work. Completion requires a
+        // tribunal pass whenever independent_review is on (default
+        // when the intelligence system is configured). §17 H is
+        // re-proven through this path: a false DONE fails the
+        // tribunal's testing role.
+        if (intelligence.verification.independentReview) {
+          lastTribunal = await runTribunal({
+            cwd: ctx.cwd,
+            resolved: intelligence,
+            builderModel: usedModel,
+            builderRole: role,
+            taskSummary: task,
+            acceptanceCriteria: [
+              intelligence.verification.command ? `verification command exits 0: ${intelligence.verification.command}` : "task objective met with relevant tests passing",
+              "no regressions in existing tests",
+              "tests not weakened to pass",
+            ],
+            verification: lastVerification,
+            lastFailingTests,
+            filesWritten: ctx.filesWritten ?? [],
+            baseline: ctx.baseline,
+            journal: sharedRoutingJournal(),
+            modelReviewTransport: tribunalTransport,
+          });
+        }
         const verdict = evaluateCompletion({ claimedDone: true, verification: lastVerification });
-        if (!verdict.accepted) {
+        const tribunalBlocks = lastTribunal != null && lastTribunal.verdict === "fail";
+        if (!verdict.accepted || tribunalBlocks) {
           completionRejections++;
+          const rejectionReason = tribunalBlocks
+            ? `tribunal FAIL (${lastTribunal!.roles.filter((r) => r.status === "fail").map((r) => r.role).join(", ")}): ${lastTribunal!.roles.flatMap((r) => r.findings.filter((f) => f.severity === "block").map((f) => f.detail)).join("; ")}`
+            : verdict.reason;
           sharedRoutingJournal().append({
             id: newJournalId(),
             at: new Date().toISOString(),
@@ -2135,7 +2188,7 @@ async function executeTaskAgent(
             taskSummary: task.slice(0, 200),
             level: runLevel,
             model: usedModel,
-            reason: `${verdict.reason} (rejection ${completionRejections}/${intelligence.stall.maxCompletionRejections})`,
+            reason: `${rejectionReason} (rejection ${completionRejections}/${intelligence.stall.maxCompletionRejections})`,
           });
           if (completionRejections > intelligence.stall.maxCompletionRejections || i >= effectiveSteps - 1) {
             recordFailurePatternOnce();
@@ -2143,13 +2196,13 @@ async function executeTaskAgent(
             return withFallbacks({
               role,
               model: usedModel,
-              output: `[RA: completion rejected ${completionRejections}× — ${lastVerification.detail}. The task is NOT verified complete.]${lastVerification.output ? `\nVerification output:\n${lastVerification.output}` : ""}\n${tool.note || last}`,
+              output: `[RA: completion rejected ${completionRejections}× — ${rejectionReason}. The task is NOT verified complete.]${lastTribunal ? `\n${formatTribunalVerdict(lastTribunal)}` : ""}${lastVerification.output ? `\nVerification output:\n${lastVerification.output}` : ""}\n${tool.note || last}`,
               status: "partial",
             });
           }
           messages.push({
             role: "user",
-            content: `Completion rejected: ${lastVerification.detail}.${lastVerification.output ? `\nVerification output:\n${lastVerification.output}` : ""}\nFix the failing verification with tools, then return DONE again. Claiming success while verification fails is not completion.`,
+            content: `Completion rejected: ${rejectionReason}.${lastTribunal ? `\n${formatTribunalVerdict(lastTribunal)}` : ""}${lastVerification.output ? `\nVerification output:\n${lastVerification.output}` : ""}\nFix the failing verification/tribunal findings with tools, then return DONE again. Claiming success while independent review fails is not completion.`,
           });
           continue;
         }

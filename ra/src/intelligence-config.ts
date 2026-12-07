@@ -103,13 +103,40 @@ export interface IntelligenceBlock {
     /** Minimum retrieval score for a memory hit to be applied (default 0.3). */
     retrieval_threshold?: number;
   };
-  /** M3/M5: independent verification gating completion (directive §5). */
+  /** M3/M5: independent verification gating completion (directive §5/§9). */
   verification?: {
+    /** Legacy alias for independent_review. */
     tribunal?: boolean;
+    /**
+     * M5 quality tribunal (§9): independent code/testing/security/visual
+     * reviewers gate completion — the builder never judges its own work.
+     * Default: on when an intelligence block is configured.
+     */
+    independent_review?: boolean;
     /** Shell command run in the project cwd; exit 0 = acceptance met. */
     command?: string;
     /** Timeout for the verification command (ms, default 120000). */
     command_timeout_ms?: number;
+    /**
+     * Explicit waiver for the test-weakening guard (§9: agents may not
+     * weaken tests to pass). Default false; a waiver is journalled.
+     */
+    allow_test_weakening?: boolean;
+    /**
+     * Selective model review on top of deterministic evidence (§9):
+     * "off" (default) | "anubis" (L1) | "thoth" (L3). Budget-gated at
+     * the provider gateway; the reviewer model must differ from the
+     * builder model (self-judging is blocked).
+     */
+    model_review?: "off" | "anubis" | "thoth";
+    /**
+     * Visual reviewer seam (§9): capture-rig command run in the project
+     * cwd when a visual surface is configured; exit 0 = visual pass.
+     * Unset = visual review honestly "not applicable".
+     */
+    visual_command?: string;
+    /** Artifact path (relative to cwd) that must exist after visual_command. */
+    visual_artifact?: string;
   };
 }
 
@@ -146,10 +173,16 @@ export interface ResolvedIntelligence {
     tempTtlHours: number;
     retrievalThreshold: number;
   };
-  /** M3 independent verification policy. */
+  /** M3/M5 independent verification + tribunal policy. */
   verification: {
     command?: string;
     commandTimeoutMs: number;
+    /** M5 tribunal gates completion (builder never judges own work). */
+    independentReview: boolean;
+    allowTestWeakening: boolean;
+    modelReview: "off" | "anubis" | "thoth";
+    visualCommand?: string;
+    visualArtifact?: string;
   };
   /** True when an intelligence block was present in config. */
   configured: boolean;
@@ -291,6 +324,18 @@ export function validateIntelligenceBlock(raw: unknown): string[] {
         const n = Number(verification.command_timeout_ms);
         if (!Number.isFinite(n) || n <= 0) issues.push(`intelligence.verification.command_timeout_ms: must be a positive number (got ${JSON.stringify(verification.command_timeout_ms)})`);
       }
+      if (verification.independent_review !== undefined && typeof verification.independent_review !== "boolean") issues.push("intelligence.verification.independent_review: must be true or false");
+      if (verification.tribunal !== undefined && typeof verification.tribunal !== "boolean") issues.push("intelligence.verification.tribunal: must be true or false");
+      if (verification.allow_test_weakening !== undefined && typeof verification.allow_test_weakening !== "boolean") issues.push("intelligence.verification.allow_test_weakening: must be true or false");
+      if (verification.model_review !== undefined && !["off", "anubis", "thoth"].includes(String(verification.model_review))) {
+        issues.push(`intelligence.verification.model_review: must be off | anubis | thoth (got ${JSON.stringify(verification.model_review)})`);
+      }
+      if (verification.visual_command !== undefined && (typeof verification.visual_command !== "string" || !verification.visual_command.trim())) {
+        issues.push("intelligence.verification.visual_command: must be a non-empty shell command string");
+      }
+      if (verification.visual_artifact !== undefined && (typeof verification.visual_artifact !== "string" || !verification.visual_artifact.trim())) {
+        issues.push("intelligence.verification.visual_artifact: must be a non-empty path string");
+      }
     }
   }
   return issues;
@@ -425,6 +470,14 @@ export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
     verification: {
       ...(block.verification?.command ? { command: block.verification.command } : {}),
       commandTimeoutMs: block.verification?.command_timeout_ms ?? 120000,
+      // M5: the tribunal gates completion whenever the intelligence
+      // system is configured, unless explicitly switched off — the
+      // builder never judges its own work (directive §9).
+      independentReview: block.verification?.independent_review ?? block.verification?.tribunal ?? configured,
+      allowTestWeakening: block.verification?.allow_test_weakening ?? false,
+      modelReview: block.verification?.model_review ?? "off",
+      ...(block.verification?.visual_command ? { visualCommand: block.verification.visual_command } : {}),
+      ...(block.verification?.visual_artifact ? { visualArtifact: block.verification.visual_artifact } : {}),
     },
     configured,
   };

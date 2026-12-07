@@ -1,0 +1,277 @@
+{
+  "runId": "bench-2026-12-06T13-36-55",
+  "suite": "tb",
+  "model": "feverdream/codder-claude-opus-5-5",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-06",
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "claude-opus-5.5",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0,
+      "passAtK": 0,
+      "providerErrors": 36,
+      "cleanPassAt1": null,
+      "medianTokens": 0,
+      "medianWallMs": 420.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0,
+      "passAtK": 0,
+      "providerErrors": 36,
+      "cleanPassAt1": null,
+      "medianTokens": 0,
+      "medianWallMs": 415.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "claude-opus-5.5",
+      "tuned": false,
+      "reason": "all rows are provider errors — provider death proves nothing about the harness (re-fire when the route recovers)"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 72,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/codder-claude-opus-5-5",
+        "profileId": "claude-opus-5.5",
+        "runs": 36,
+        "passAt1": 0,
+        "medianTokens": 0,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/codder-claude-opus-5-5",
+        "profileId": "generic",
+        "runs": 36,
+        "passAt1": 0,
+        "medianTokens": 0,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      }
+    ],
+    "frontier": [
+      "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
+      "feverdream/codder-claude-opus-5-5 · generic"
+    ],
+    "cheapestGoodEnough": "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
+    "bestPassAt1": 0,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  }
+}

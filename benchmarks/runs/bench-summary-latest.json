@@ -1,7 +1,7 @@
 {
-  "runId": "bench-2026-12-06T12-57-11",
+  "runId": "bench-2026-12-06T13-37-29",
   "suite": "pro",
-  "model": "feverdream/glm-coding-plan",
+  "model": "feverdream/codder-claude-opus-5-5",
   "live": true,
   "endpoint": "configured",
   "scaffoldVersion": "ra-bench-scaffold-v1",
@@ -74,48 +74,48 @@
   ],
   "scores": [
     {
-      "profileId": "glm-5.3",
+      "profileId": "claude-opus-5.5",
       "tasks": 8,
       "runsPerTask": 3,
-      "passAt1": 0.9583333333333334,
-      "passAtK": 1,
-      "providerErrors": 0,
-      "cleanPassAt1": 0.9583333333333334,
-      "medianTokens": 11223.5,
-      "medianWallMs": 25829,
+      "passAt1": 0,
+      "passAtK": 0,
+      "providerErrors": 24,
+      "cleanPassAt1": null,
+      "medianTokens": 0,
+      "medianWallMs": 459.5,
       "totalCostUsd": 0,
       "perTask": {
         "pro-py-inventory": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-py-ledger": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-py-parser": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-py-queue": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-ts-cart": {
           "n": 3,
-          "c": 2
+          "c": 0
         },
         "pro-ts-duration": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-ts-refactor": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-ts-retry": {
           "n": 3,
-          "c": 3
+          "c": 0
         }
       }
     },
@@ -123,54 +123,54 @@
       "profileId": "generic",
       "tasks": 8,
       "runsPerTask": 3,
-      "passAt1": 0.9583333333333333,
-      "passAtK": 1,
-      "providerErrors": 1,
-      "cleanPassAt1": 1,
-      "medianTokens": 9269.5,
-      "medianWallMs": 21213.5,
+      "passAt1": 0,
+      "passAtK": 0,
+      "providerErrors": 24,
+      "cleanPassAt1": null,
+      "medianTokens": 0,
+      "medianWallMs": 437.5,
       "totalCostUsd": 0,
       "perTask": {
         "pro-py-inventory": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-py-ledger": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-py-parser": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-py-queue": {
           "n": 3,
-          "c": 2
+          "c": 0
         },
         "pro-ts-cart": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-ts-duration": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-ts-refactor": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-ts-retry": {
           "n": 3,
-          "c": 3
+          "c": 0
         }
       }
     }
   ],
   "transitions": [
     {
-      "profileId": "glm-5.3",
-      "tuned": true,
-      "reason": "live pro suite complete under scaffold ra-bench-scaffold-v1"
+      "profileId": "claude-opus-5.5",
+      "tuned": false,
+      "reason": "all rows are provider errors — provider death proves nothing about the harness (re-fire when the route recovers)"
     },
     {
       "profileId": "generic",
@@ -183,29 +183,30 @@
   "pareto": {
     "legs": [
       {
-        "model": "feverdream/glm-coding-plan",
-        "profileId": "generic",
+        "model": "feverdream/codder-claude-opus-5-5",
+        "profileId": "claude-opus-5.5",
         "runs": 24,
-        "passAt1": 0.9583333333333334,
-        "medianTokens": 9269.5,
+        "passAt1": 0,
+        "medianTokens": 0,
         "medianCostUsd": 0,
         "paretoOptimal": true
       },
       {
-        "model": "feverdream/glm-coding-plan",
-        "profileId": "glm-5.3",
+        "model": "feverdream/codder-claude-opus-5-5",
+        "profileId": "generic",
         "runs": 24,
-        "passAt1": 0.9583333333333334,
-        "medianTokens": 11223.5,
+        "passAt1": 0,
+        "medianTokens": 0,
         "medianCostUsd": 0,
-        "paretoOptimal": false
+        "paretoOptimal": true
       }
     ],
     "frontier": [
-      "feverdream/glm-coding-plan · generic"
+      "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
+      "feverdream/codder-claude-opus-5-5 · generic"
     ],
-    "cheapestGoodEnough": "feverdream/glm-coding-plan · generic",
-    "bestPassAt1": 0.9583333333333334,
+    "cheapestGoodEnough": "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
+    "bestPassAt1": 0,
     "tolerance": 0.05,
     "costAxis": "tokens"
   }

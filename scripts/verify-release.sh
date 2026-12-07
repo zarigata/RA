@@ -86,7 +86,7 @@ say "Smoke-testing compiled executable"
 
 say "Smoke-testing install launcher in an isolated HOME/bin"
 mkdir -p "$TMP_ROOT/home" "$TMP_ROOT/bin"
-HOME="$TMP_ROOT/home" RA_INSTALL_DIR="$TMP_ROOT/bin" ./install >/dev/null
+HOME="$TMP_ROOT/home" RA_INSTALL_DIR="$TMP_ROOT/bin" ./install --non-interactive >/dev/null
 [[ -x "$TMP_ROOT/bin/ra" ]] || fail "installer did not create an executable ra launcher"
 HOME="$TMP_ROOT/home" "$TMP_ROOT/bin/ra" --version >/dev/null
 HOME="$TMP_ROOT/home" "$TMP_ROOT/bin/ra" help >/dev/null

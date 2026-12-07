@@ -21,6 +21,12 @@ import { classForRole } from "../lanes.ts";
 import { toolSubsetForRole } from "../tool-subsets.ts";
 import { routeWork } from "../router-lanes.ts";
 import type { LaneLedger } from "../usage-lanes.ts";
+import type { RaConfig } from "../../../anubis/src/config.ts";
+import type { CapabilityRegistry } from "../capability-registry.ts";
+import type { ResolvedIntelligence } from "../intelligence-config.ts";
+import { routeIntelligence } from "../routing-engine.ts";
+import type { RoutingJournal, RoutingJournalRecord } from "../routing-journal.ts";
+import { recordScarabEvidence } from "../scarab.ts";
 import { BudgetLedger } from "./budgets.ts";
 import { ToolCache } from "./cache.ts";
 import { ScopeClaims } from "./claims.ts";
@@ -71,6 +77,18 @@ export interface LegionLeadOptions {
     sleep?: (ms: number) => Promise<void>;
     /** Record settled tokens as estimates (recorded-lane runs). */
     estimatedTokens?: boolean;
+  };
+  /**
+   * P7 intelligence routing: when present (with laneRouter), spawns route
+   * through the evidence-based engine (levels, registry, policy) with
+   * routeWork as the lane-pacing inner step, and every decision journals.
+   * Tool tasks journal L0 Scarab evidence. Absent = laneRouter behaviour.
+   */
+  intelligence?: {
+    resolved: ResolvedIntelligence;
+    config: RaConfig;
+    registry: CapabilityRegistry;
+    journal: RoutingJournal;
   };
 }
 
@@ -356,6 +374,13 @@ export class LegionLead {
         return runToolWorker(tool.name, tool.args, cwd, this.config);
       });
       this.cache.set(this.opts.cwd, tool.name, tool.args, deps, outcome);
+      // P7 L0 Scarab: every tool-worker execution leaves token-free evidence.
+      if (this.opts.intelligence) {
+        recordScarabEvidence(
+          { taskSummary: task.title, tools: [tool.name], outcome: outcome.testStatus ? `test:${outcome.testStatus}` : "done" },
+          this.opts.intelligence.journal,
+        );
+      }
       // Native PostToolUse (P4.8): observe + annotate the return.
       let summary = outcome.summary;
       if (this.opts.hooks?.hasHooks("PostToolUse", tool.name)) {
@@ -378,6 +403,7 @@ export class LegionLead {
         ms: Date.now() - t0,
         cacheHit: false,
         testStatus: outcome.testStatus,
+        level: "scarab",
       };
     } finally {
       release();
@@ -399,6 +425,7 @@ export class LegionLead {
     // otherwise candidates are matrix profiles ranked by role fit.
     let routedModel: string | undefined;
     let routeNote = "";
+    let routingRecord: RoutingJournalRecord | undefined;
     if (this.opts.laneRouter) {
       const lr = this.opts.laneRouter;
       const now = lr.now ?? (() => Date.now());
@@ -406,13 +433,43 @@ export class LegionLead {
         ? [task.model]
         : lr.candidates ?? orderModelsByRoleFit(listHarnessProfiles().map((p) => p.id), task.role);
       const workClass = task.workClass ?? classForRole(task.role);
-      let decision = routeWork({ workClass, candidates, ledger: lr.ledger, estTokens: estimate, now: now() });
+      // P7: with intelligence routing present, the evidence engine picks
+      // level+model (routeWork stays its lane-pacing inner step) and the
+      // decision journals; otherwise the lane router decides directly.
+      const intel = this.opts.intelligence;
+      const decide = () => {
+        if (!intel) return routeWork({ workClass, candidates, ledger: lr.ledger, estTokens: estimate, now: now() });
+        const d = routeIntelligence({
+          task: task.prompt ?? task.title,
+          role: task.role,
+          candidates,
+          resolved: intel.resolved,
+          config: intel.config,
+          registry: intel.registry,
+          ledger: lr.ledger,
+          estTokens: estimate,
+          workClass,
+          allowScarab: false,
+          now: now(),
+          journal: intel.journal,
+        });
+        routingRecord = d.journal;
+        if (d.action === "route") {
+          return { action: "route" as const, model: d.model!, lane: d.laneDecision?.action === "route" ? d.laneDecision.lane : ("volume" as const), degraded: d.level !== "horus", reason: d.reason };
+        }
+        if (d.action === "queue") {
+          const waitMs = Math.max(0, Date.parse(d.waitUntil ?? "") - now());
+          return { action: "queue" as const, waitUntil: d.waitUntil ?? "", waitMs, reason: d.reason };
+        }
+        return { action: "deny" as const, reason: d.reason };
+      };
+      let decision = decide();
       if (decision.action === "queue") {
         // Wait-until-reset: sleep to the reset, then re-route once.
         // The window rolls inside the ledger; a still-queued spawn
         // after its reset is denied by name, never spun on.
         await (lr.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(decision.waitMs);
-        decision = routeWork({ workClass, candidates, ledger: lr.ledger, estTokens: estimate, now: now() });
+        decision = decide();
         if (decision.action === "queue") {
           return {
             taskId: task.id, status: "denied",
@@ -496,6 +553,7 @@ export class LegionLead {
         cacheHit: false,
         model,
         toolSubset: toolSubsetForRole(task.role).label,
+        ...(routingRecord ? { level: routingRecord.level, routingId: routingRecord.id } : {}),
       };
     } catch (e) {
       this.budgets.settle(task.id, 0);

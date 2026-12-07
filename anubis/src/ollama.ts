@@ -10,6 +10,7 @@ import {
   providerTimeoutError,
   wrapTransportError,
 } from "./provider-error.ts";
+import { assertProviderCallAllowed, isPolicyDenial } from "./provider-gateway.ts";
 
 export { ProviderError, providerKindOf };
 export type { ProviderErrorKind } from "./provider-error.ts";
@@ -202,6 +203,24 @@ export class OllamaClient {
     return this.cfg.openaiCompat ?? false;
   }
 
+  /**
+   * P7 M2 gateway gate: EVERY network method calls this before any fetch.
+   * A policy/budget denial throws here — before a socket opens — so modes
+   * hold even against fallback chains, plugins and direct client use.
+   * Throws outside the transport try/catch so denials are never wrapped
+   * into provider errors (the agent layer must tell policy from outage).
+   */
+  protected gateProviderCall(model: string, messages?: ChatMessage[], maxTokens?: number): void {
+    const estTokensIn = messages ? Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4) : undefined;
+    assertProviderCallAllowed({
+      baseURL: this.cfg.baseURL,
+      kind: this.cfg.kind,
+      model,
+      ...(estTokensIn != null ? { estTokensIn } : {}),
+      ...(maxTokens != null ? { estTokensOut: maxTokens } : {}),
+    });
+  }
+
   static fromEnv(env: Record<string, string | undefined>): OllamaClient {
     const apiKey = env.OLLAMA_API_KEY;
     const baseURL = env.OLLAMA_BASE_URL ?? "https://ollama.com/v1";
@@ -222,6 +241,14 @@ export class OllamaClient {
   }
 
   async probe(timeoutMs = 3000): Promise<boolean> {
+    // Gateway: a denied endpoint probes as unreachable WITHOUT a request
+    // (OFFLINE makes zero external requests, probes included).
+    try {
+      this.gateProviderCall("(probe)");
+    } catch (e) {
+      if (isPolicyDenial(e)) return false;
+      throw e;
+    }
     try {
       if (this.cfg.kind === "cloud" || this.cfg.openaiCompat) {
         this.availableModels = await this.listModels(timeoutMs);
@@ -242,6 +269,7 @@ export class OllamaClient {
   }
 
   async listNativeModels(): Promise<string[]> {
+    this.gateProviderCall("(list)");
     const base = this.cfg.baseURL.replace(/\/v1$/, "");
     let res: Response;
     try {
@@ -255,6 +283,7 @@ export class OllamaClient {
   }
 
   async listModels(timeoutMs = 5000): Promise<string[]> {
+    this.gateProviderCall("(list)");
     let res: Response;
     try {
       res = await fetch(`${this.cfg.baseURL}/models`, {
@@ -276,6 +305,12 @@ export class OllamaClient {
    * the host doesn't say — callers fall back to the static table.
    */
   async showContext(model: string, timeoutMs = 3000): Promise<number | null> {
+    try {
+      this.gateProviderCall(model);
+    } catch (e) {
+      if (isPolicyDenial(e)) return null;
+      throw e;
+    }
     try {
       if (this.cfg.kind === "local" && !this.cfg.openaiCompat) {
         const base = this.cfg.baseURL.replace(/\/v1$/, "");
@@ -310,6 +345,7 @@ export class OllamaClient {
   }
 
   async chat(model: string, messages: ChatMessage[], opts: { maxTokens?: number; timeoutMs?: number; temperature?: number } = {}): Promise<ChatResult> {
+    this.gateProviderCall(model, messages, opts.maxTokens);
     const timeoutMs = opts.timeoutMs ?? 180_000;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -360,6 +396,7 @@ export class OllamaClient {
     opts: { timeoutMs?: number; temperature?: number; keepAlive?: string; contextTokens?: number; maxTokens?: number } = {},
   ): Promise<ChatResult> {
     if (this.cfg.kind === "cloud" || this.cfg.openaiCompat) return this.chat(model, messages, opts);
+    this.gateProviderCall(model, messages, opts.maxTokens);
     const base = this.cfg.baseURL.replace(/\/v1$/, "");
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     const timeoutMs = opts.timeoutMs ?? 180_000;
@@ -415,6 +452,7 @@ export class OllamaClient {
   async nativeChatStream(model: string, messages: ChatMessage[], opts: StreamChatOptions = {}): Promise<ChatResult> {
     opts.signal?.throwIfAborted();
     if (this.cfg.kind === "cloud" || this.cfg.openaiCompat) return this.chatStream(model, messages, opts);
+    this.gateProviderCall(model, messages, opts.maxTokens);
     const base = this.cfg.baseURL.replace(/\/v1$/, "");
     const timeoutMs = opts.timeoutMs ?? 180_000;
     const ka = keepAliveMs(opts.keepAlive);
@@ -489,6 +527,7 @@ export class OllamaClient {
   /** SSE streaming for OpenAI-compatible endpoints (Ollama Cloud, LM Studio). */
   async chatStream(model: string, messages: ChatMessage[], opts: StreamChatOptions = {}): Promise<ChatResult> {
     opts.signal?.throwIfAborted();
+    this.gateProviderCall(model, messages, opts.maxTokens);
     const timeoutMs = opts.timeoutMs ?? 180_000;
     const ctrl = new AbortController();
     if (opts.signal) opts.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
@@ -698,12 +737,19 @@ export async function pickClientForModel(
   if (isClaudeModel(configured)) {
     const { resolveAnthropicClient } = await import("./anthropic.ts");
     const client = resolveAnthropicClient(configured, providers, env);
-    if (client) return { client, model: bare };
+    if (client) {
+      assertProviderCallAllowed({ baseURL: client.baseURL, kind: client.kind, model: bare });
+      return { client, model: bare };
+    }
     throw providerAuthError("claude/* model selected but no usable key: set ANTHROPIC_API_KEY (or provider.claude.options.apiKey)", "anthropic");
   }
 
   const custom = resolveProviderClient(configured, providers, env);
   if (custom) {
+    // P7 M2: policy/budget denial surfaces HERE, by name, before any
+    // probe — a denied provider is never contacted (OFFLINE = zero
+    // external requests, probes included).
+    assertProviderCallAllowed({ baseURL: custom.baseURL, kind: custom.kind, model: bare });
     try {
       await custom.probe(5000);
     } catch {
@@ -719,7 +765,9 @@ export async function pickClientForModel(
 
   if (isCloudModel(configured)) {
     // Explicit cloud selections must not silently change models or providers.
-    return { client: OllamaClient.fromEnv(env), model: bare };
+    const client = OllamaClient.fromEnv(env);
+    assertProviderCallAllowed({ baseURL: client.baseURL, kind: client.kind, model: bare });
+    return { client, model: bare };
   }
 
   // Small / "local" = LAN qwen3.8 (OLLAMA_LAN_URL), then localhost gemma
@@ -959,6 +1007,8 @@ export async function warmOllama(
   const picked = await pickClientForModel(configured, env);
   const client = picked.client;
   const model = picked.model;
+  // P7 M2: warm-up is a provider call — it passes the gateway too.
+  assertProviderCallAllowed({ baseURL: client.baseURL, kind: client.kind, model });
   const base = client.baseURL.replace(/\/v1$/, "");
   const ka = keepAliveMs(keepAlive);
   const t0 = Date.now();

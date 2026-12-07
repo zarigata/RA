@@ -361,6 +361,7 @@ export class AnthropicClient extends OllamaClient {
 
   /** Anthropic's /v1/models answers the OpenAI {data:[{id}]} shape. */
   async listModels(timeoutMs = 5000): Promise<string[]> {
+    this.gateProviderCall("(list)");
     let res: Response;
     try {
       res = await fetch(`${this.baseURL}/models`, {
@@ -385,6 +386,7 @@ export class AnthropicClient extends OllamaClient {
     messages: ChatMessage[],
     opts: { maxTokens?: number; timeoutMs?: number; temperature?: number; thinkingBudget?: number } = {},
   ): Promise<ChatResult> {
+    this.gateProviderCall(model, messages, opts.maxTokens);
     const timeoutMs = opts.timeoutMs ?? 180_000;
     const thinking = this.thinkingBudgetFor(model, opts.thinkingBudget);
     const ctrl = new AbortController();
@@ -423,6 +425,7 @@ export class AnthropicClient extends OllamaClient {
    * ever adopt Anthropic-native tool schemas. */
   async nativeChatStream(model: string, messages: ChatMessage[], opts: StreamChatOptions = {}): Promise<ChatResult> {
     opts.signal?.throwIfAborted();
+    this.gateProviderCall(model, messages, opts.maxTokens);
     const timeoutMs = opts.timeoutMs ?? 180_000;
     const thinking = this.thinkingBudgetFor(model, opts.thinkingBudget);
     const ctrl = new AbortController();

@@ -7,7 +7,12 @@ import { AGENTS_DIR, ANUBIS_HOME } from "./paths.ts";
 import { runImportedHooksFor } from "./plugins/hook-shim.ts";
 import { pickOllamaEndpoint, pickModel, pickClientForModel, resolveModelFallbacks, isAuthError, isUserCancel, isContextOverflowError, providerKindOf } from "../../anubis/src/ollama.ts";
 import { recordChatUsage, estimateCost, estimateTokensFromChars } from "../../anubis/src/cost.ts";
-import { recordLaneFromChat, recordLaneHintFromError } from "./usage-lanes.ts";
+import { recordLaneFromChat, recordLaneHintFromError, sharedLaneLedger } from "./usage-lanes.ts";
+import { installIntelligencePolicy, endpointClassForModel, type Level, type ResolvedIntelligence } from "./intelligence-config.ts";
+import { routeIntelligence, recordProviderFailure, recordDuty, candidatePolicyRejection } from "./routing-engine.ts";
+import { buildCapabilityRegistry, type CapabilityRegistry } from "./capability-registry.ts";
+import { sharedRoutingJournal, type RoutingJournalRecord } from "./routing-journal.ts";
+import { currentBudgetLedger, isPolicyDenial, recordProviderSpend } from "../../anubis/src/provider-gateway.ts";
 import type { AgentRunEvent } from "./run-events.ts";
 import { contextPolicy, modelMaxContext, modelMaxContextLive, usableContext, modelKind, ContextLedger, type ContextInfo, type ContextPressure } from "../../anubis/src/context-limits.ts";
 import { resolveRoleModel } from "../../anubis/src/router.ts";
@@ -133,6 +138,11 @@ export interface TaskResult {
   /** True when any chat in the run lacked provider usage, so the token
    *  totals above include chars/4 estimates (P5.6 MoA accounting). */
   tokensEstimated?: boolean;
+  /** P7: the routing decision that selected this run's level+model
+   *  (inputs, candidates, chosen, rejected reasons) — "why this model". */
+  routing?: RoutingJournalRecord;
+  /** P7: intelligence level in force for this run. */
+  level?: Level;
 }
 
 export interface FallbackEvent {
@@ -931,11 +941,36 @@ export function isTransientError(e: unknown): boolean {
   );
 }
 
+// P7: process-cached capability registry (bench evidence changes between
+// runs, not within one). Rebuilt lazily; tests may reset via the export.
+let registryCache: CapabilityRegistry | null = null;
+export function sharedCapabilityRegistry(): CapabilityRegistry {
+  if (!registryCache) registryCache = buildCapabilityRegistry();
+  return registryCache;
+}
+export function resetCapabilityRegistry(): void {
+  registryCache = null;
+}
+
+/** Record measured spend into the P7 budget ledger (beside lane accounting). */
+function recordSpend(
+  model: string,
+  client: { baseURL: string; kind: "cloud" | "local" },
+  usage: { prompt_tokens?: number; completion_tokens?: number } | null,
+  approxChars?: { in: number; out: number },
+): void {
+  const tokensIn = usage?.prompt_tokens ?? (approxChars ? estimateTokensFromChars(approxChars.in) : 0);
+  const tokensOut = usage?.completion_tokens ?? (approxChars ? estimateTokensFromChars(approxChars.out) : 0);
+  recordProviderSpend({ baseURL: client.baseURL, kind: client.kind, model, tokensIn, tokensOut });
+}
+
 /** One retry with backoff on transient errors; permanent errors pass through. */
 export async function withRetry<T>(fn: () => Promise<T>, retries = 1, delayMs = 600): Promise<T> {
   try {
     return await fn();
   } catch (e) {
+    // P7: policy/budget denials are decisions, not transients — never retry.
+    if (isPolicyDenial(e)) throw e;
     if (retries > 0 && isTransientError(e)) {
       // Rate-limit pacing hint (P5.6 lane policy): never retry sooner
       // than the provider's retry-after; capped so a far reset fails
@@ -1006,6 +1041,8 @@ async function compactConversation(plan: CompactionPlan, config: RaConfig): Prom
   ], { signal: reserveCall(), contextTokens: smallUsable }));
   recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
   recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordSpend(res.reportedModel ?? res.model, client, res.usage, { in: transcript.length, out: res.content.length });
+  recordDuty({ taskSummary: "compaction summarize", duty: "compress", model: res.model, reason: "L1 Anubis compress duty: small-model conversation summary" }, sharedRoutingJournal());
   return res.content;
 }
 
@@ -1032,6 +1069,8 @@ async function compactConversationV2(
   ], { signal: reserveCall(), contextTokens: smallUsable }));
   recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
   recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordSpend(res.reportedModel ?? res.model, client, res.usage, { in: transcript.length, out: res.content.length });
+  recordDuty({ taskSummary: "compaction narrative (survival contract)", duty: "compress", model: res.model, reason: "L1 Anubis compress duty: small-model narrative sections; deterministic parts computed locally" }, sharedRoutingJournal());
   const assembled = assembleStructuredSummary(plan, res.content, filesWritten);
   return { text: assembled.text, schemaOk: assembled.schemaOk, verbatimRules: assembled.summary.verbatimRules.length };
 }
@@ -1222,6 +1261,65 @@ async function executeTaskAgent(
   }
   // Context escalation (ra.78) pins the bigger-window model above all routing.
   if (opts.modelOverride) configured = opts.modelOverride;
+  // P7 M2: arm the provider-gateway choke point from config before any
+  // provider call in this run (modes + budgets; the client enforces).
+  const intelligence: ResolvedIntelligence = installIntelligencePolicy(config);
+  if ((currentScope()?.depth ?? 0) === 0) currentBudgetLedger()?.beginTask(`task-${Date.now().toString(36)}`);
+  // P7 M1: evidence-based routing. Pins always win (frontmatter model,
+  // pinModel, modelOverride, forced bench profile) — the decision is
+  // still journalled so the run explains itself. With routing enabled,
+  // the engine's level+model replaces the role default; a lane queue or
+  // a policy denial of the configured model checkpoints by name.
+  const routingPinned = Boolean(meta.model || opts.pinModel || opts.modelOverride || opts.harnessProfileId);
+  const routingDecision = routeIntelligence({
+    task,
+    role,
+    candidates: [configured, ...capabilityChain],
+    resolved: intelligence,
+    config,
+    registry: sharedCapabilityRegistry(),
+    ledger: sharedLaneLedger(config),
+    allowScarab: false,
+    journal: sharedRoutingJournal(),
+  });
+  const routingRecord = routingDecision.journal;
+  const runLevel: Level = routingDecision.level;
+  if (!routingPinned && intelligence.routingEnabled) {
+    if (routingDecision.action === "route" && routingDecision.model) {
+      configured = routingDecision.model;
+    } else if (
+      routingDecision.action === "queue" ||
+      (routingDecision.action === "deny" && candidatePolicyRejection(configured, intelligence, config))
+    ) {
+      const blocker = routingDecision.action === "queue"
+        ? `lane window spent — queued until reset ${routingDecision.waitUntil ?? ""} (${routingDecision.reason})`
+        : routingDecision.reason;
+      const handoff = buildHandoff({
+        role,
+        objective: opts.objective ?? task,
+        reason: "policy-blocked",
+        continuation: opts.continuation ?? 0,
+        model: configured,
+        windowTokens: 0,
+        usedTokens: 0,
+        filesWritten: [...(ctx.filesWritten ?? [])],
+        todos: todoState(ctx.cwd),
+        lastAssistant: "",
+        recent: [],
+      });
+      const handoffPath = saveHandoff(ctx.cwd, role, opts.continuation ?? 0, handoff);
+      return {
+        role,
+        model: configured,
+        output: `Run checkpointed (policy-blocked): ${blocker}. State preserved in the handoff packet; resume after the blocker clears.`,
+        status: "resumable",
+        handoff,
+        handoffPath,
+        routing: routingRecord,
+        level: runLevel,
+      };
+    }
+  }
   if (currentScope()?.node) currentScope()!.node!.model = configured;
   emitGlobalHook("agent.turn.start", { role, task, model: configured });
   // Imported UserPromptSubmit handlers run at agent-turn start (Wave B): the
@@ -1263,7 +1361,40 @@ async function executeTaskAgent(
       return { role, model: configured, output: `Error: hook '${submitted.blockedBy}' blocked the prompt: ${submitted.reason ?? "denied"}` };
     }
   }
-  const { client, model } = await pickClientForModel(configured, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
+  // P7: a policy/budget denial at pick time (pinned model, budget spent
+  // between routing and pick) checkpoints by name — never a bare crash
+  // that loses the run's state.
+  let client: Awaited<ReturnType<typeof pickClientForModel>>["client"];
+  let model: string;
+  try {
+    ({ client, model } = await pickClientForModel(configured, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined));
+  } catch (e) {
+    if (!isPolicyDenial(e)) throw e;
+    const handoff = buildHandoff({
+      role,
+      objective: opts.objective ?? task,
+      reason: "policy-blocked",
+      continuation: opts.continuation ?? 0,
+      model: configured,
+      windowTokens: 0,
+      usedTokens: 0,
+      filesWritten: [...(ctx.filesWritten ?? [])],
+      todos: todoState(ctx.cwd),
+      lastAssistant: "",
+      recent: [],
+    });
+    const handoffPath = saveHandoff(ctx.cwd, role, opts.continuation ?? 0, handoff);
+    return {
+      role,
+      model: configured,
+      output: `Run checkpointed (policy-blocked): ${e.message}. State preserved in the handoff packet; resume after the blocker clears.`,
+      status: "resumable",
+      handoff,
+      handoffPath,
+      routing: routingRecord,
+      level: runLevel,
+    };
+  }
   const permDetail = loadAgentPermissionDetail(role, ctx.cwd);
   const agentPerms = permDetail?.tools ?? null;
   const bashPatterns = permDetail?.bashPatterns ?? [];
@@ -1414,19 +1545,33 @@ async function executeTaskAgent(
   // capability chain (next-best models for this job, any provider).
   // fallbackChain itself stays same-kind by contract — escalation and
   // capability candidates are appended here, at the agent layer.
+  // P7 M2: the fallback chain is policy-filtered BEFORE any attempt —
+  // a mode/budget-denied candidate is never even probed. When the
+  // primary is external and local fallback is policy-legal, the local
+  // tier slots join the chain so budget/mode exhaustion degrades to
+  // local instead of dying (directive §12).
+  const localTierFallbacks =
+    endpointClassForModel(configured, config) === "external" && intelligence.mode !== "cloud-only"
+      ? [intelligence.tiers.horus.model, intelligence.tiers.anubis.model].filter(
+          (m): m is string => Boolean(m) && m !== configured && endpointClassForModel(m!, config) === "local",
+        )
+      : [];
   const fallbackModels = opts.pinModel
     ? []
     : [...new Set([
         ...resolveModelFallbacks(configured, config.fallbacks, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined),
         ...escalationChain(configured, config),
         ...capabilityChain,
-      ])];
+        ...localTierFallbacks,
+      ])].filter((m) => !candidatePolicyRejection(m, intelligence, config));
   const fallbackEvents: FallbackEvent[] = [];
   const withFallbacks = (r: TaskResult): TaskResult => {
     const eff = effortFor(harness.profile, role === "thoth" ? "planner" : role);
     const params = providerEffortParams(eff, providerKindForProfile(harness.profile));
     return {
       ...r,
+      routing: routingRecord,
+      level: runLevel,
       harness: harness.profile.id,
       effort: { level: eff.level, applied: params.label, supported: params.supported },
       toolSubset: { role: toolSubset.role, verbs: toolSubset.verbs ? [...toolSubset.verbs].sort() : "full", label: toolSubset.label },
@@ -1458,7 +1603,7 @@ async function executeTaskAgent(
   // Checkpoint: end this run cleanly carrying a handoff packet (objective,
   // progress, TODO state, next steps); the adaptive loop in runTaskAgent
   // resumes a fresh, shorter run seeded with it.
-  const checkpoint = (reason: HandoffReason): TaskResult => {
+  const checkpoint = (reason: HandoffReason, note?: string): TaskResult => {
     const used = ledger?.usedTokens(messages) ?? 0;
     const handoff = buildHandoff({
       role,
@@ -1478,7 +1623,9 @@ async function executeTaskAgent(
     return withFallbacks({
       role,
       model: usedModel,
-      output: last || `Run checkpointed (${reason}) — a continuation run resumes from the handoff packet.`,
+      output: note
+        ? `Run checkpointed (${reason}): ${note}. State preserved in the handoff packet; a continuation run resumes when the blocker clears.`
+        : last || `Run checkpointed (${reason}) — a continuation run resumes from the handoff packet.`,
       status: "resumable",
       handoff,
       handoffPath,
@@ -1597,6 +1744,11 @@ async function executeTaskAgent(
           recordLaneHintFromError(e, configured);
         }
         const chain = fallbackModels;
+        // P7: a policy/budget denial is fallback-eligible — the chain is
+        // policy-filtered, so walking it can only reach approved
+        // alternatives (local tiers included). With no chain, the denial
+        // propagates and the outer catch checkpoints by name.
+        const policyHit = isPolicyDenial(e);
         if (chain.length === 0 || isAuthError(e) || isUserCancel(e)) throw e;
         const primary = usedModel;
         const reason = (quotaHit ? "quota exhausted — " : "") + String(e instanceof Error ? e.message : e).slice(0, 160);
@@ -1628,16 +1780,34 @@ async function executeTaskAgent(
             }
             const r = await withRetry(chat, transientRetriesFor(harness.profile));
             fallbackEvents.push({ from: primary, to: candidate, reason, ms: Date.now() - t0, profile: harness.profile.id, ...(hintRefreshed ? { hintRefreshed } : {}) });
+            // P7 §17 F: failure classified (L1), approved alternative
+            // named, run state (messages) preserved across the fallback.
+            recordProviderFailure(
+              { taskSummary: task, model: primary, error: e, alternative: candidate, statePreserved: true },
+              sharedRoutingJournal(),
+            );
             renderer?.(`\n\x1b[2m[RA fallback: ${primary} unavailable (${reason}) — using ${candidate}]\x1b[0m\n`);
             return r;
           } catch (candErr) {
             lastErr = candErr;
+            // P7: a candidate denied by policy/budget is skipped, never
+            // fatal — later chain entries (local tiers) may still serve.
+            if (isPolicyDenial(candErr)) continue;
             if (isAuthError(candErr) || isUserCancel(candErr)) break;
             if (isQuotaError(candErr)) {
               markExhausted(candidate, String(candErr instanceof Error ? candErr.message : candErr).slice(0, 120));
               recordLaneHintFromError(candErr, candidate);
             }
           }
+        }
+        // P7: when policy/budget denied every route, propagate the named
+        // denial — the outer catch checkpoints instead of failing the run.
+        if (policyHit || isPolicyDenial(lastErr)) {
+          recordProviderFailure(
+            { taskSummary: task, model: primary, error: e, statePreserved: true },
+            sharedRoutingJournal(),
+          );
+          throw isPolicyDenial(lastErr) ? lastErr : e;
         }
         throw new Error(`Model ${primary} failed (${reason}); fallbacks [${chain.join(", ")}] did not recover. Last error: ${String(lastErr instanceof Error ? lastErr.message : lastErr).slice(0, 200)}`);
       }
@@ -1649,6 +1819,10 @@ async function executeTaskAgent(
       // The provider refused the prompt as too large: checkpoint and let the
       // adaptive loop resume with a compact handoff instead of dying.
       if (adaptive && isContextOverflowError(e)) return checkpoint("context-overflow");
+      // P7 §12: budget/mode exhaustion with no approved local route
+      // checkpoints with the blocker named — never silent overspend,
+      // never a bare failure that loses state.
+      if (isPolicyDenial(e)) return checkpoint("policy-blocked", e.message);
       throw e;
     }
     checkRun();
@@ -1678,6 +1852,7 @@ async function executeTaskAgent(
     const accountedModel = res.reportedModel ?? res.model;
     recordChatUsage(accountedModel, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd, harness.profile.id);
     recordLaneFromChat(accountedModel, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length });
+    recordSpend(accountedModel, activeClient, res.usage, { in: inChars, out: last.length });
     // P5.4: accumulate the same accounting recordChatUsage persists, so
     // NDJSON step.done reports this stage's real spend.
     if (opts.usageTotals) {
@@ -1848,6 +2023,7 @@ async function runAssistantTurn(
 ): Promise<string> {
   return withAgentRun({ limits: config.agent_limits, tree: activeTracker, signal: ctx.signal, renderer: activeStreamRenderer }, () =>
     withAgentScope("general", userText, async scope => {
+      installIntelligencePolicy(config); // P7: gateway armed for assistant turns too
       emitGlobalHook("agent.turn.start", { role: "general", task: userText, lane: "assistant", reason: laneReason });
       // Imported UserPromptSubmit handlers (Wave B) — same guard as task turns.
       const promptGuard = await runImportedHooksFor("tui.prompt.append", { prompt: userText, cwd: ctx.cwd }, ctx.cwd);
@@ -1909,6 +2085,10 @@ async function runAssistantTurn(
           out: res.content.length,
         }, ctx.cwd, aHarness.profile.id);
         recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, {
+          in: messages.reduce((n, m) => n + m.content.length, 0),
+          out: res.content.length,
+        });
+        recordSpend(res.reportedModel ?? res.model, client, res.usage, {
           in: messages.reduce((n, m) => n + m.content.length, 0),
           out: res.content.length,
         });
@@ -1994,6 +2174,7 @@ export function surfaceDisagreements(results: MoAResult[]): string[] {
 /** Synthesize MOA role outputs into one answer via the small model. */
 export async function aggregateMoa(task: string, results: MoAResult[], config: RaConfig): Promise<string> {
   return withAgentRun({ limits: config.agent_limits, tree: activeTracker }, () => withAgentScope("synthesis", task, async scope => {
+  installIntelligencePolicy(config); // P7: gateway armed for MoA synthesis too
   const env = loadEnv(ANUBIS_HOME);
   const { client, model } = await pickClientForModel(resolveAssistantModel(config), env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
   const { buildAggregatePrompt } = await import("../../anubis/src/aggregator.ts");
@@ -2017,6 +2198,10 @@ export async function aggregateMoa(task: string, results: MoAResult[], config: R
     out: res.content.length,
   }, undefined, synthHarness.profile.id);
   recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, {
+    in: prompt.length,
+    out: res.content.length,
+  });
+  recordSpend(res.reportedModel ?? res.model, client, res.usage, {
     in: prompt.length,
     out: res.content.length,
   });

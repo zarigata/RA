@@ -17,7 +17,7 @@ import { isAirgapped } from "./airgap.ts";
 import { formatTodos, listTodos, type TodoItem } from "./tools/index.ts";
 
 /** Why a run ended early and handed off. */
-export type HandoffReason = "low-context" | "context-overflow" | "step-limit";
+export type HandoffReason = "low-context" | "context-overflow" | "step-limit" | "policy-blocked";
 
 export interface ContextStats {
   windowTokens: number;

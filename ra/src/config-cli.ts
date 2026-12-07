@@ -17,6 +17,7 @@ import {
 import { contextPolicy } from "../../anubis/src/context-limits.ts";
 import { EXIT } from "./exit-codes.ts";
 import { validateHooksConfig } from "./hooks/config.ts";
+import { validateIntelligenceBlock } from "./intelligence-config.ts";
 
 export interface ConfigIssue {
   file: string;
@@ -73,7 +74,7 @@ const KNOWN_KEYS = new Set([
   "$schema", "model", "small_model", "agent", "profile", "profiles", "tier_models",
   "provider", "plugin", "moa", "teams", "routing", "capability_router", "budget",
   "agent_limits", "sandbox", "pipeline", "permission", "mcp", "airgap", "fallbacks",
-  "theme", "keybinds", "context", "legion", "hooks",
+  "theme", "keybinds", "context", "legion", "hooks", "intelligence",
 ]);
 
 function typeName(v: unknown): string {
@@ -221,6 +222,15 @@ export function validateConfigData(data: unknown, file: string): ConfigIssue[] {
   if (cfg.profile !== undefined && cfg.profiles && typeof cfg.profiles === "object") {
     if (!(String(cfg.profile) in (cfg.profiles as Record<string, unknown>))) {
       err("profile", `a key of profiles (${Object.keys(cfg.profiles as object).join(", ") || "none defined"})`, cfg.profile);
+    }
+  }
+
+  // intelligence (P7): delegated to the intelligence validator so
+  // `ra config validate` and the runtime resolver can never disagree.
+  if (cfg.intelligence !== undefined) {
+    for (const message of validateIntelligenceBlock(cfg.intelligence)) {
+      const key = message.split(":")[0] ?? "intelligence";
+      issues.push({ file, key, expected: "a valid intelligence block (docs/ADAPTIVE_HYBRID.md)", severity: "error", message });
     }
   }
 

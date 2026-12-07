@@ -95,6 +95,16 @@ export interface RaConfig extends RouterConfig {
    * at `ra config validate` / `ra hooks validate` / runtime build.
    */
   hooks?: unknown;
+  /**
+   * Adaptive hybrid intelligence (P7): mode, tier slots (scarab/anubis/
+   * horus/thoth/ra), routing, cloud authorization, budgets, memory and
+   * verification seams. Raw here; resolved + validated by
+   * ra/src/intelligence-config.ts (named errors, exit 3) at
+   * `ra config validate` and runtime install. No secret fields by
+   * design — tiers reference models, models reference provider blocks
+   * with {env:VAR} credentials.
+   */
+  intelligence?: unknown;
 }
 
 export function ensureRaDirs(): void {

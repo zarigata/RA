@@ -28,6 +28,9 @@ import { packRoot, packToLegionConfig, type ProjectPack } from "../packs/pack.ts
 import { ANUBIS_HOME } from "../paths.ts";
 import { createRunEventSink, newRunId, type RunEvent } from "../run-events.ts";
 import { sharedLaneLedger, type LaneLedger } from "../usage-lanes.ts";
+import { sharedCapabilityRegistry } from "../agent.ts";
+import { installIntelligencePolicy } from "../intelligence-config.ts";
+import { sharedRoutingJournal } from "../routing-journal.ts";
 import { LegionLead } from "./lead.ts";
 import { recordedLlmLane } from "./recorded.ts";
 import type { LegionRunReport, LegionTask, LlmRunner, TreeEmitter } from "./types.ts";
@@ -63,6 +66,8 @@ export interface LegionRunRecord {
     ms: number;
     model?: string;
     testStatus?: string;
+    level?: string;
+    routingId?: string;
   }>;
   handoffPath?: string;
 }
@@ -241,6 +246,8 @@ export async function runLegionTask(opts: LegionRunOptions): Promise<{ record: L
     ? { ...packToLegionConfig(opts.pack), ...(opts.budgetTokens ? { projectBudgetTokens: opts.budgetTokens } : {}) }
     : { ...(((config as unknown as Record<string, unknown>).legion as Record<string, unknown> | undefined) ?? {}), ...(opts.budgetTokens ? { projectBudgetTokens: opts.budgetTokens } : {}) };
 
+  // P7: arm the provider gateway + evidence routing for this run.
+  const intelligence = installIntelligencePolicy(config);
   const lead = new LegionLead({
     project: opts.pack ? `legion-run-${opts.pack.name}` : "legion-run",
     cwd: opts.pack ? packRoot(opts.pack) : opts.cwd,
@@ -252,6 +259,12 @@ export async function runLegionTask(opts: LegionRunOptions): Promise<{ record: L
       estimatedTokens: mode === "recorded",
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.sleep ? { sleep: opts.sleep } : {}),
+    },
+    intelligence: {
+      resolved: intelligence,
+      config,
+      registry: sharedCapabilityRegistry(),
+      journal: sharedRoutingJournal(),
     },
   });
 
@@ -285,6 +298,7 @@ export async function runLegionTask(opts: LegionRunOptions): Promise<{ record: L
       taskId: r.taskId, status: r.status, summary: r.summary, artifacts: r.artifacts,
       tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: r.costUsd, ms: r.ms,
       ...(r.model ? { model: r.model } : {}), ...(r.testStatus ? { testStatus: r.testStatus } : {}),
+      ...(r.level ? { level: r.level } : {}), ...(r.routingId ? { routingId: r.routingId } : {}),
     })),
     ...(report.handoffPath ? { handoffPath: report.handoffPath } : {}),
   };

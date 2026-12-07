@@ -60,6 +60,10 @@ export interface SubagentResult {
   testStatus?: "pass" | "fail" | "unknown";
   /** P6.4 task-fit tool subset the subagent ran under. */
   toolSubset?: string;
+  /** P7: intelligence level that served this task (scarab = tool worker). */
+  level?: string;
+  /** P7: routing journal record id ("why this model" for this spawn). */
+  routingId?: string;
 }
 
 export interface LegionRunReport {

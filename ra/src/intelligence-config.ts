@@ -45,12 +45,20 @@ export interface TierSlot {
   source: string;
   /** thoth only: may this level use an affordable cloud model? */
   allowCloud?: boolean;
+  /**
+   * Explicit endpoint-class override for this slot's model
+   * (`intelligence.tiers.<level>.endpoint_class`). "local" designates
+   * a self-hosted model served behind a remote gateway as local-class
+   * (labelled local-class-via-gateway, never true-local); absent =
+   * URL-derived class at the gateway.
+   */
+  endpointClass?: EndpointClass;
 }
 
 /** ra.json `intelligence` block shape (snake_case, like the rest of ra.json). */
 export interface IntelligenceBlock {
   mode?: string;
-  tiers?: Partial<Record<Level, { model?: string; allow_cloud?: boolean }>>;
+  tiers?: Partial<Record<Level, { model?: string; allow_cloud?: boolean; endpoint_class?: string }>>;
   routing?: {
     /** Evidence-ranked level/model selection (default true when block present). */
     enabled?: boolean;
@@ -246,6 +254,12 @@ export function validateIntelligenceBlock(raw: unknown): string[] {
         if (s.allow_cloud !== undefined && typeof s.allow_cloud !== "boolean") {
           issues.push(`intelligence.tiers.${level}.allow_cloud: must be true or false`);
         }
+        if (s.endpoint_class !== undefined && s.endpoint_class !== "local" && s.endpoint_class !== "external") {
+          issues.push(`intelligence.tiers.${level}.endpoint_class: must be "local" or "external" (got ${JSON.stringify(s.endpoint_class)})`);
+        }
+        if (s.endpoint_class !== undefined && s.model === undefined) {
+          issues.push(`intelligence.tiers.${level}.endpoint_class: an endpoint-class override needs a model in the same slot`);
+        }
       }
     }
   }
@@ -343,6 +357,21 @@ export function validateIntelligenceBlock(raw: unknown): string[] {
 
 /** Endpoint class for a configured model id, without any network probe. */
 export function endpointClassForModel(model: string, config: RaConfig): EndpointClass {
+  // Explicit tier override wins (same rule as the gateway): a
+  // self-hosted model behind a remote gateway designated local-class
+  // in intelligence.tiers.<level>.endpoint_class.
+  const rawTiers = (config.intelligence as IntelligenceBlock | undefined)?.tiers;
+  if (rawTiers) {
+    for (const slot of Object.values(rawTiers)) {
+      if (!slot?.model) continue;
+      const ec = slot.endpoint_class;
+      if (ec !== "local" && ec !== "external") continue;
+      if (slot.model === model) return ec;
+      const slotAlias = slot.model.slice(slot.model.lastIndexOf("/") + 1);
+      const modelAlias = model.slice(model.lastIndexOf("/") + 1);
+      if (slotAlias && slotAlias === modelAlias) return ec;
+    }
+  }
   const slash = model.indexOf("/");
   const provider = slash > 0 ? model.slice(0, slash) : "";
   if (provider === "ollama-cloud" || provider === "cloud" || provider === "claude") return "external";
@@ -402,10 +431,12 @@ export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
   const tiers = {} as Record<Level, TierSlot>;
   for (const level of LEVELS) {
     const t = tierModel(level);
+    const ec = block.tiers?.[level]?.endpoint_class;
     tiers[level] = {
       ...(t.model ? { model: t.model } : {}),
       source: t.source,
       ...(level === "thoth" ? { allowCloud: block.tiers?.thoth?.allow_cloud ?? true } : {}),
+      ...(ec === "local" || ec === "external" ? { endpointClass: ec } : {}),
     };
   }
 
@@ -485,10 +516,21 @@ export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
 
 /** The gateway policy for a resolved intelligence config. */
 export function policyFromIntelligence(resolved: ResolvedIntelligence): ProviderPolicy {
+  // Per-model endpoint-class overrides from tier slots: keyed by full
+  // model id AND served alias (clients assert with the wire id).
+  const endpointClassOverrides: Record<string, EndpointClass> = {};
+  for (const level of LEVELS) {
+    const slot = resolved.tiers[level];
+    if (!slot.model || !slot.endpointClass) continue;
+    endpointClassOverrides[slot.model] = slot.endpointClass;
+    const alias = slot.model.slice(slot.model.lastIndexOf("/") + 1);
+    if (alias) endpointClassOverrides[alias] = slot.endpointClass;
+  }
   return {
     mode: resolved.mode,
     cloudAuthorized: resolved.cloudAuthorized,
     budgets: resolved.budgets,
+    ...(Object.keys(endpointClassOverrides).length ? { endpointClassOverrides } : {}),
     source: `mode=${resolved.mode} (${resolved.modeSource}); cloudAuthorized=${resolved.cloudAuthorized} (${resolved.cloudAuthorizedSource})`,
   };
 }

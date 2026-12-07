@@ -56,7 +56,7 @@ function showData(config: RaConfig, resolved: ResolvedIntelligence): unknown {
     cloudAuthorizedSource: resolved.cloudAuthorizedSource,
     routingEnabled: resolved.routingEnabled,
     tiers: Object.fromEntries(
-      LEVELS.map((l) => [l, { level: LEVEL_INDEX[l], model: resolved.tiers[l].model ?? null, source: resolved.tiers[l].source, ...(resolved.tiers[l].allowCloud != null ? { allowCloud: resolved.tiers[l].allowCloud } : {}) }]),
+      LEVELS.map((l) => [l, { level: LEVEL_INDEX[l], model: resolved.tiers[l].model ?? null, source: resolved.tiers[l].source, ...(resolved.tiers[l].allowCloud != null ? { allowCloud: resolved.tiers[l].allowCloud } : {}), ...(resolved.tiers[l].endpointClass ? { endpointClass: resolved.tiers[l].endpointClass } : {}) }]),
     ),
     budgets: { caps: resolved.budgets, state: budgets ?? null },
     registry: { models: registry.size, measured: registry.all().filter((r) => r.bestPassAt1 != null).length },
@@ -81,7 +81,7 @@ function showText(config: RaConfig, resolved: ResolvedIntelligence): string {
   lines.push("levels:");
   for (const level of LEVELS) {
     const slot = resolved.tiers[level];
-    lines.push(`  L${LEVEL_INDEX[level]} ${level.padEnd(7)} ${slot.model ?? "(deterministic — no model)"}  [${slot.source}]${slot.allowCloud != null ? ` allow_cloud=${slot.allowCloud}` : ""}`);
+    lines.push(`  L${LEVEL_INDEX[level]} ${level.padEnd(7)} ${slot.model ?? "(deterministic — no model)"}  [${slot.source}]${slot.allowCloud != null ? ` allow_cloud=${slot.allowCloud}` : ""}${slot.endpointClass ? ` endpoint_class=${slot.endpointClass}${slot.endpointClass === "local" ? " (local-class-via-gateway when the URL is remote — not true-local)" : ""}` : ""}`);
   }
   lines.push("");
   const caps = resolved.budgets;

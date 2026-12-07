@@ -54,6 +54,18 @@ export interface ProviderPolicy {
   /** LOCAL-FIRST: cloud calls need this explicit authorization. */
   cloudAuthorized: boolean;
   budgets: BudgetCaps;
+  /**
+   * Per-model endpoint-class overrides (P7 live-lane fix, 2026-12-07).
+   * A self-hosted model served behind a remote gateway (e.g. the
+   * operator's own models behind feverdream) is URL-external but
+   * operator-designated local-class. The override is explicit config
+   * (`intelligence.tiers.<level>.endpoint_class`), never inferred:
+   * absent an override the URL decides, so OFFLINE still denies every
+   * truly-external endpoint. Keys are model ids; lookup tries the
+   * exact id, then the served alias after the last "/". Surfaces must
+   * label override-local as local-class-via-gateway, never true-local.
+   */
+  endpointClassOverrides?: Record<string, EndpointClass>;
   /** Human-readable provenance for `ra intelligence show`. */
   source: string;
 }
@@ -107,6 +119,28 @@ export function classifyEndpoint(baseURL: string, _kind: "cloud" | "local"): End
     /^10\./.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host);
   return localHost ? "local" : "external";
+}
+
+/**
+ * Resolve the endpoint class for one call: explicit per-model override
+ * wins (exact id, then served alias), else the URL decides. Used by
+ * the gate and by spend recording so both agree on what "external"
+ * meant for the call.
+ */
+export function resolveEndpointClass(
+  desc: { baseURL: string; kind: "cloud" | "local"; model: string },
+  overrides?: Record<string, EndpointClass>,
+): EndpointClass {
+  if (overrides) {
+    const exact = overrides[desc.model];
+    if (exact) return exact;
+    const slash = desc.model.lastIndexOf("/");
+    if (slash >= 0) {
+      const alias = overrides[desc.model.slice(slash + 1)];
+      if (alias) return alias;
+    }
+  }
+  return classifyEndpoint(desc.baseURL, desc.kind);
 }
 
 // ------------------------------------------------------------ budget ledger
@@ -318,9 +352,9 @@ export interface ProviderCallDesc {
  * class when the call may proceed. No installed policy → allow (legacy).
  */
 export function assertProviderCallAllowed(desc: ProviderCallDesc): EndpointClass {
-  const endpoint = classifyEndpoint(desc.baseURL, desc.kind);
-  if (!installed) return endpoint;
+  if (!installed) return classifyEndpoint(desc.baseURL, desc.kind);
   const { policy, ledger } = installed;
+  const endpoint = resolveEndpointClass(desc, policy.endpointClassOverrides);
   const { mode } = policy;
 
   if (endpoint === "external") {
@@ -361,7 +395,7 @@ export function assertProviderCallAllowed(desc: ProviderCallDesc): EndpointClass
  */
 export function recordProviderSpend(desc: { baseURL: string; kind: "cloud" | "local"; model: string; tokensIn: number; tokensOut: number }): void {
   if (!installed) return;
-  if (classifyEndpoint(desc.baseURL, desc.kind) !== "external") return;
+  if (resolveEndpointClass(desc, installed.policy.endpointClassOverrides) !== "external") return;
   installed.ledger.record({
     usd: estimateCost(desc.model, desc.tokensIn, desc.tokensOut),
     tokens: desc.tokensIn + desc.tokensOut,

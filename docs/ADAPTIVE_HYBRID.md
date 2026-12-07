@@ -499,3 +499,43 @@ unreachable from the VM (OLLAMA_LAN_URL unblock), so local tiers
 stand proven against fake/recorded endpoints + feverdream
 local-class models; live hybrid cells are captain/director-gated
 (exact commands in benchmarks/RESULTS.md).
+
+### §20 release-gate checklist — live evidence status (2026-12-07 publish audit)
+
+Per-item status against the directive's §20 gate. "Live" means a
+real-model run through the production pipeline; recorded and
+fake-gateway proofs are named as such, never upgraded.
+
+| §20 item | Status | Evidence |
+|---|---|---|
+| Local-first routing enforced in runtime | PROVEN (recorded + fake-gateway live lane) | M2 gateway choke point; offline arm 0 external calls in recorded bench + fake-gateway live-lane tests |
+| Multiple intelligence levels operate | PROVEN (recorded/fake endpoints) | L0–L4 ladder routing journalled; live true-local levels gated on LAN Ollama (below) |
+| Objective escalation triggers function | PROVEN (recorded) | Escalation journal + recorded hybrid arms (12 mentor calls hybrid, 2 with experience) |
+| Cloud assistance returns execution to local | PROVEN (recorded) | hybrid arm: cloud mentors, local implements (local-exec share 0.765 call-share) |
+| Verified knowledge persisted + retrieved | PROVEN (recorded) | hybrid+experience: memoryHit/useful 10/10 on repeat problems, cloud calls/done 0.86 → 0.14 |
+| Offline mode prevents external requests | PROVEN (unit + bench path) | Gateway denials counted in bench; §17 D tests |
+| Cloud budgets enforced | PROVEN (unit) | Pre-call budget denial tests; no live spend yet to audit against |
+| Existing functionality remains operational | PROVEN | Full ra suite green at publish: 1456 pass / 0 fail (113 files) |
+| Stalled execution detected | PROVEN (unit) | Watchdog/stall tests (§17 I) |
+| Checkpoint recovery works | PROVEN (unit) | §17 K recovery tests |
+| Independent validation controls completion | PROVEN (unit + recorded bench) | Tribunal gates completion; bench completion by real verify.ts, controls 23/23 |
+| Provider compatibility documented | PROVEN (docs pinned to code) | docs/PROVIDERS.md matrix; native structured output + Anthropic tool_use UNSUPPORTED, stated |
+| Security boundaries tested | PROVEN (unit) | §17 J + tribunal secret scan; escalation-package sanitisation tests |
+| Automated test suite passes | PROVEN | ra 1456/0 at publish (incl. summary-selection + Board hybrid-block pins) |
+| Real integration tests where infrastructure permits | PARTIAL — live hybrid measurement OWED | Two live fires are non-measurements: 04-43-43 pre-fix silent zeros (defect fixed, typed cellErrors now), 12-14-02 401 auth-blocked (60 provider cellErrors). Captain fire with fresh key owed; recorded numbers (04-57-50 re-run) are NOT live evidence |
+| Remaining limitations transparently documented | PROVEN | This checklist + RESULTS publish audit |
+| Benchmark results reproducible | PROVEN (recorded) / live pending | Recorded run reproducible from rows in benchmarks/runs/; live reproducibility waits on the owed live measurement |
+
+Live-evidence gaps that keep §20 from a full pass, stated
+plainly: (1) no live four-arm hybrid measurement exists yet —
+the captain fire needs a fresh gateway key (director secure-page
+step; chat-exposed keys revoked only after the fresh key probes
+live); (2) true-local live proof is gated on LAN Ollama
+(`OLLAMA_LAN_URL` unreachable from the VM) — feverdream
+local-class arms are local-class-via-gateway, never true-local;
+(3) §18 corpus expansion (Rust/C++/DB/API/game journeys) is
+queued — current corpus is tb/pro/ownwork (23 tasks). Summary
+selection honesty (2026-12-07): `ra bench hybrid summary`
+defaults to the newest measurable run and names skipped
+provider-dead runs; `--run <id>` inspects any run with its
+non-measurement reason printed.

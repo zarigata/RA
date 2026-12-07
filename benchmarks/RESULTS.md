@@ -234,6 +234,62 @@ chat-exposed keys are revoked only after the fresh key probes
 live), same command as above. Until that summary exists, the
 §18 live claim stays exactly as labelled here.
 
+**P7 live publish audit (2026-12-07, publish crew).** The publish
+crew recomputed every arm metric from the raw JSONL rows instead
+of trusting summaries. Finding, stated plainly: run
+`hybrid-2026-12-07T04-57-50` — the run briefed to the crew as
+"the completed live run" — is the **recorded-lane re-run** after
+the live-lane fix (`lane: recorded`, `localModel:
+recorded/local-horus`, cloud costed at the sonnet price table).
+Its numbers are real recorded-lane numbers, identical to the
+04-20-18 proof; they are **not live model measurements** and are
+published below only as recorded. No live hybrid measurement
+exists yet: both live fires are non-measurements (04-43-43
+pre-fix silent zeros; 12-14-02 401 auth-blocked). The table
+therefore puts recorded and live side by side without blending
+them.
+
+Recorded lane, recomputed from
+`hybrid-2026-12-07T04-57-50.jsonl` (60 rows, 15 eval tasks/arm;
+local-execution share = local calls ÷ all calls, token share in
+parentheses):
+
+| Arm | Verified | Total tok | Cloud tok | Cloud calls | Cost | Cost/done | Cloud tok/done | Local-exec share |
+|---|---|---|---|---|---|---|---|---|
+| local-only | 3/15 | 23,408 | 0 | 0 | $0.0000 | $0.0000 | 0 | 1.000 (1.000) |
+| cloud-only | 14/15 | 117,648 | 117,648 | 16 | $1.6826 | $0.1202 | 8,403 | 0.000 (0.000) |
+| hybrid | 14/15 | 145,749 | 14,040 | 12 | $0.0882 | $0.0063 | 1,003 | 0.765 (0.904) |
+| hybrid+experience | 14/15 | 134,049 | 2,340 | 2 | $0.0147 | $0.0011 | 167 | 0.951 (0.983) |
+
+Cost math: hybrid cost/done is cloud-only ÷ 19.1; hybrid+
+experience is cloud-only ÷ 114.5 and hybrid ÷ 6.0. Experience
+retrieval fired on all 10 repeat-problem eval tasks (memoryHit
+10/10, useful 10/10) — that is where the cloud calls went away.
+Held-out note: the 8 seed tasks seed experience only; the 15
+eval tasks are disjoint (split pinned by tests), so the
+experience arm's advantage is measured on tasks it never seeded
+from, though repeat-problem eval tasks deliberately share a
+fingerprint category with seed tasks — the metric under test is
+category-level reuse, not unseen-category generalisation.
+
+Live lane, both fires (evidence, not scores):
+
+| Run | Lane config | Result | Status |
+|---|---|---|---|
+| `hybrid-2026-12-07T04-43-43` | live, bonsai + glm via feverdream | 60 rows, 0 tok, 0 verified, no cellErrors | RA defect (pre-fix silent zeros) — non-measurement |
+| `hybrid-2026-12-07T12-14-02` | live, bonsai (local-class-via-gateway) + glm | 60 rows, 60 provider cellErrors (401 Invalid gateway token), 0 tok | auth-blocked — non-measurement |
+
+`ra bench hybrid summary` no longer defaults to the newest run
+blindly: it selects the newest **measurable** run and names any
+newer provider-dead runs it skipped (inspect them with
+`--run <run-id>`, which prints the non-measurement reason).
+Until a captain fire with a fresh key lands, the §18 live claim
+remains: machinery proven recorded + fake-gateway live-lane
+tests; live four-arm measurement owed. True-local live proof
+additionally needs a LAN Ollama endpoint (`OLLAMA_LAN_URL`) —
+feverdream local-class arms are labelled local-class-via-gateway,
+never true-local.
+
 ## Reporting format (P6.4)
 
 Every bench summary now reports the **correctness-vs-cost Pareto

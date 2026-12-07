@@ -14,6 +14,7 @@ ra/tests/agents-catalog.test.ts
 ra/tests/airgap.test.ts
 ra/tests/assistant-lane.test.ts
 ra/tests/bare-fence.test.ts
+ra/tests/blank-reply-guard.test.ts
 ra/tests/bench-external.test.ts
 ra/tests/bench-coder.test.ts
 ra/tests/bench-livefire.test.ts

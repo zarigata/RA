@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { AGENTS_DIR, ANUBIS_HOME } from "./paths.ts";
 import { runImportedHooksFor } from "./plugins/hook-shim.ts";
 import { pickOllamaEndpoint, pickModel, pickClientForModel, resolveModelFallbacks, isAuthError, isUserCancel, isContextOverflowError, providerKindOf } from "../../anubis/src/ollama.ts";
+import { blankReplyError, isBlankReplyError } from "../../anubis/src/provider-error.ts";
 import { recordChatUsage, estimateCost, estimateTokensFromChars } from "../../anubis/src/cost.ts";
 import { recordLaneFromChat, recordLaneHintFromError, sharedLaneLedger } from "./usage-lanes.ts";
 import { installIntelligencePolicy, endpointClassForModel, type Level, type ResolvedIntelligence } from "./intelligence-config.ts";
@@ -169,6 +170,10 @@ export interface TaskResult {
   tribunal?: TribunalVerdict;
   /** P7 M4: experience record written from this run's verified outcome. */
   experienceRecorded?: string;
+  /** P6.4 blank-reply guard evidence: blank completions seen this
+   *  run, the longest consecutive streak, and the bound in force.
+   *  Present only when at least one blank reply occurred. */
+  blankReplyGuard?: { bound: number; replies: number; maxStreak: number };
 }
 
 export interface FallbackEvent {
@@ -951,11 +956,23 @@ export function abortActiveTurn(): boolean {
   return cancelRuns();
 }
 
+/**
+ * P6.4 blank-reply guard bound: consecutive empty completions from
+ * one route before the runner stops retrying it and fails over (or
+ * stops by name). Below the bound a blank is a bounded transient
+ * retry; at the bound it is a named provider-side failure class —
+ * never blind-retry to the wall clock. PROVISIONAL (2026-12-07):
+ * 3 consecutive blanks; a single healthy completion resets the
+ * streak, and a fallback route starts a fresh streak.
+ */
+export const BLANK_REPLY_BOUND = 3;
+
 /** Transient failures worth one automatic retry (timeouts, resets, 5xx). */
 export function isTransientError(e: unknown): boolean {
   // Typed provider errors carry their own retryable verdict (P5.6) —
   // a typed 401 is never retried even if its body mentions "timeout".
   const kind = providerKindOf(e);
+  if (kind === "blank-reply") return (e as { blankBoundExceeded?: boolean }).blankBoundExceeded !== true;
   if (kind) return kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server";
   const msg = e instanceof Error ? e.message : String(e);
   return (
@@ -1527,6 +1544,22 @@ async function executeTaskAgent(
     ? (opts.experienceStore ?? sharedExperienceStore(intelligence.memory.tempTtlHours))
     : null;
   const fingerprintAttempts: Array<{ hash: string; cls: string; signature: string; count: number }> = [];
+  // P6.4 blank-reply guard: consecutive-blank streak for the route
+  // currently serving (reset by any healthy completion and by a
+  // fallback pick — a new route starts a fresh streak). Every blank
+  // is fingerprinted as provider-error evidence in the run record.
+  let blankStreak = 0;
+  let blankReplies = 0;
+  let blankMaxStreak = 0;
+  const recordBlankReply = (model: string): void => {
+    blankStreak++;
+    blankReplies++;
+    blankMaxStreak = Math.max(blankMaxStreak, blankStreak);
+    const fp = fingerprintFailure(`Blank reply from ${model}: provider returned an empty completion (${blankStreak}/${BLANK_REPLY_BOUND} consecutive blank replies)`);
+    const existing = fingerprintAttempts.find((f) => f.hash === fp.hash);
+    if (existing) existing.count++;
+    else fingerprintAttempts.push({ hash: fp.hash, cls: fp.cls, signature: fp.signature, count: 1 });
+  };
   const mentorEscalations: NonNullable<TaskResult["mentorEscalations"]> = [];
   const memoryHits: NonNullable<TaskResult["memoryHits"]> = [];
   const attemptedStrategies: string[] = [];
@@ -1573,6 +1606,7 @@ async function executeTaskAgent(
     ...(lastVerification ? { verification: lastVerification } : {}),
     ...(lastTribunal ? { tribunal: lastTribunal } : {}),
     ...(experienceRecorded ? { experienceRecorded } : {}),
+    ...(blankReplies > 0 ? { blankReplyGuard: { bound: BLANK_REPLY_BOUND, replies: blankReplies, maxStreak: blankMaxStreak } } : {}),
   });
   /** Apply a mentor search-replace patch directly (policy-gated path only). */
   const applyDirectPatch = (patchPath: string, patch: string): boolean => {
@@ -1837,7 +1871,9 @@ async function executeTaskAgent(
       // Anthropic thinking: the profile effort budget rides the
       // per-call seam; AnthropicClient still honours explicit
       // provider config (thinkingBudgetFor) when no budget is passed.
-      const response = await activeClient.nativeChatStream(usedModel, messages, {
+      let response;
+      try {
+        response = await activeClient.nativeChatStream(usedModel, messages, {
         temperature,
         keepAlive,
         signal,
@@ -1853,8 +1889,28 @@ async function executeTaskAgent(
         // Reserve the window the registry promised (num_ctx) — without it
         // native Ollama silently truncates to its small server default.
         ...(adaptive && ledger ? { contextTokens: ledger.windowTokens } : {}),
-      });
-      if (!response.content.trim()) throw new Error(`Empty response from ${usedModel}`);
+        });
+      } catch (e) {
+        // Client-layer blank: the stream produced no content and the
+        // client threw its empty-payload error before a response
+        // object existed. Same provider-side class, same guard.
+        if (isBlankReplyError(e)) {
+          recordBlankReply(usedModel);
+          throw blankReplyError(usedModel, blankStreak, BLANK_REPLY_BOUND);
+        }
+        throw e;
+      }
+      // P6.4 blank-reply guard: a blank completion is a provider-side
+      // failure class, not model output. Below the bound it retries
+      // as a bounded transient; at the bound the typed error turns
+      // non-retryable and chatWithFallback fails over (or the run
+      // stops) with the class named — never blind-retry to the wall
+      // clock. A healthy completion resets the streak.
+      if (!response.content.trim()) {
+        recordBlankReply(usedModel);
+        throw blankReplyError(usedModel, blankStreak, BLANK_REPLY_BOUND);
+      }
+      blankStreak = 0;
       return response;
     };
     // Explicit model fallback: provider errors try the chains. Auth failures
@@ -1895,6 +1951,10 @@ async function executeTaskAgent(
             const picked = await pickClientForModel(candidate, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
             usedModel = picked.model;
             activeClient = picked.client;
+            // P6.4: a fallback route starts a fresh blank streak —
+            // the primary's consecutive blanks must not count
+            // against a different provider route.
+            blankStreak = 0;
             // P4.4: the fallback model runs under ITS OWN harness profile —
             // re-resolve budget/pressure/repair/edit/retry, reset the repair
             // streak, and record the profile id on the fallback event.
@@ -1973,7 +2033,10 @@ async function executeTaskAgent(
     // is accounting/display only — feeding it back as the next
     // request's model 400s on alias gateways ("Unknown model").
     last = res.content;
-    if (!last.trim()) throw new Error(`Model ${usedModel} returned an empty response`);
+    // Defensive: chat() already blank-checks every completion, so a
+    // blank here would mean a future path bypassed the guard — name
+    // the class anyway instead of a generic empty-response error.
+    if (!last.trim()) throw blankReplyError(usedModel, BLANK_REPLY_BOUND, BLANK_REPLY_BOUND);
     if (adaptive && ledger) {
       // Re-resolve the window when the model changed mid-run (failover), then
       // calibrate the ledger with real token counts (messages.length here is
@@ -2438,7 +2501,10 @@ async function runAssistantTurn(
           signal: reserveCall(),
           onToken: scopedRenderer(),
         }), transientRetriesFor(aHarness.profile));
-        if (!res.content.trim()) throw new Error(`Empty response from ${model}`);
+        // P6.4: blank completions carry the typed blank-reply class
+        // in every lane (the assistant lane is single-turn bounded,
+        // so it names the class and stops rather than streaking).
+        if (!res.content.trim()) throw blankReplyError(model, 1, BLANK_REPLY_BOUND);
         // Extended-thinking channel (Anthropic parity): same one-line marker
         // as the coding loop; thinking stays out of the visible answer.
         if (res.thinking) scopedRenderer()?.(`\x1b[2m· thinking (${Math.ceil(res.thinking.length / 4)} tokens)\x1b[0m\n`);

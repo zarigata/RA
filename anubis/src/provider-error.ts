@@ -11,6 +11,9 @@
 //   unreachable  connection refused / DNS / fetch failed — retryable
 //   timeout      client-side abort on deadline — retryable
 //   server       5xx / empty or malformed provider response — retryable
+//   blank-reply  provider answered 2xx with an empty completion —
+//                retryable below the blank-reply guard bound, then
+//                fail over / stop by name (P6.4 blank-reply guard)
 //   bad-request  other 4xx (incl. context overflow) — not retryable as-is
 
 /**
@@ -29,6 +32,7 @@ export type ProviderErrorKind =
   | "unreachable"
   | "timeout"
   | "server"
+  | "blank-reply"
   | "bad-request";
 
 export class ProviderError extends Error {
@@ -42,11 +46,15 @@ export class ProviderError extends Error {
   readonly retryAfterMs?: number;
   /** Rate-limit hint: ISO timestamp when the usage window resets. */
   readonly resetAt?: string;
+  /** Blank-reply guard: true when the consecutive-blank bound was
+   *  reached — the error is no longer retryable on this route; the
+   *  runner must fail over or stop by name (P6.4). */
+  readonly blankBoundExceeded?: boolean;
 
   constructor(
     kind: ProviderErrorKind,
     message: string,
-    opts: { status?: number; provider?: string; cause?: unknown; retryAfterMs?: number; resetAt?: string } = {},
+    opts: { status?: number; provider?: string; cause?: unknown; retryAfterMs?: number; resetAt?: string; blankBoundExceeded?: boolean } = {},
   ) {
     super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined);
     this.name = "ProviderError";
@@ -55,7 +63,10 @@ export class ProviderError extends Error {
     this.provider = opts.provider;
     this.retryAfterMs = opts.retryAfterMs;
     this.resetAt = opts.resetAt;
-    this.retryable = kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server";
+    this.blankBoundExceeded = opts.blankBoundExceeded;
+    this.retryable =
+      (kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server" || kind === "blank-reply") &&
+      !opts.blankBoundExceeded;
   }
 }
 
@@ -160,6 +171,38 @@ export function providerEmptyError(message: string, provider?: string): Provider
 }
 
 /**
+ * Blank completion (P6.4 blank-reply guard): the provider answered
+ * but the completion content is empty/whitespace. Consecutive blanks
+ * are a provider-side failure class (a content filter blanking every
+ * reply once made a frontier harness retry to a 2-hour wall clock) —
+ * bounded retries below `bound`, then fail over or stop by name.
+ * The message names the class, the streak and the bound so run
+ * records, bench rows and fallback reasons carry it verbatim.
+ */
+export function blankReplyError(model: string, streak: number, bound: number, provider?: string): ProviderError {
+  const exceeded = streak >= bound;
+  return new ProviderError(
+    "blank-reply",
+    `Blank reply from ${model}: provider returned an empty completion (${streak}/${bound} consecutive blank replies${exceeded ? " — blank-reply guard bound reached, failing over or stopping by name" : ""})`,
+    { provider, blankBoundExceeded: exceeded },
+  );
+}
+
+/**
+ * True for blank-completion failures in every shape they arrive:
+ * typed blank-reply errors, client-layer empty-payload errors
+ * (providerEmptyError "Empty response from …" — the stream produced
+ * no content), and legacy untyped blank/empty-response errors. The
+ * message patterns are deliberately narrow (blank/empty response
+ * only) so auth/server errors with incidental wording never match.
+ */
+export function isBlankReplyError(e: unknown): boolean {
+  if (providerKindOf(e) === "blank-reply") return true;
+  const msg = e instanceof Error ? e.message : String(e);
+  return /blank (?:reply|response|completion)|empty (?:reply|response|completion)|returned an empty response/i.test(msg);
+}
+
+/**
  * Wrap a transport-level failure (fetch threw before any HTTP status):
  * connection refused / DNS / socket reset → unreachable; abort on our
  * deadline → timeout. Already-typed errors pass through untouched.
@@ -195,7 +238,8 @@ export function classifyProviderErrorLegacy(e: unknown): ProviderErrorKind | und
   if (/\b429\b|quota|rate[ _-]?limit|too many requests|insufficient(?:\s+\w+)?\s*(?:credits?|balance|funds)?|billing|exceeded your|payment required|capacity/i.test(msg)) return "rate-limit";
   if (/timeout|timed out/i.test(msg)) return "timeout";
   if (/econnrefused|econnreset|enotfound|socket hang up|fetch failed/i.test(msg)) return "unreachable";
-  if (/\b50[0234]\b|internal server error|service unavailable|bad gateway|gateway timeout|empty response/i.test(msg)) return "server";
+  if (/blank (?:reply|response|completion)|empty (?:reply|response|completion)|returned an empty response/i.test(msg)) return "blank-reply";
+  if (/\b50[0234]\b|internal server error|service unavailable|bad gateway|gateway timeout/i.test(msg)) return "server";
   return undefined;
 }
 

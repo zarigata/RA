@@ -89,7 +89,7 @@ export interface ProbeOptions {
   now?: () => number;
 }
 
-export async function probeProvider(
+async function probeProviderInner(
   name: string,
   config: { provider?: Record<string, unknown> },
   env: Record<string, string | undefined>,
@@ -208,6 +208,50 @@ export async function probeProvider(
   }
 
   return { provider: name, host, models, laneCounts, rateLimit, ...(mapPath ? { mapPath } : {}) };
+}
+
+
+/**
+ * Probe + persist health (P7 M5 §10): every probe outcome is recorded
+ * with a timestamp to the provider-health store so `ra intelligence
+ * providers` and the Board show registry health with staleness,
+ * never probe-time folklore. Health recording never breaks a probe.
+ */
+export async function probeProvider(
+  name: string,
+  config: { provider?: Record<string, unknown> },
+  env: Record<string, string | undefined>,
+  opts: ProbeOptions = {},
+): Promise<ProbeResult> {
+  const t0 = Date.now();
+  try {
+    const result = await probeProviderInner(name, config, env, opts);
+    try {
+      const { recordProviderHealth } = await import("./provider-health.ts");
+      recordProviderHealth({
+        provider: name,
+        at: new Date(opts.now?.() ?? Date.now()).toISOString(),
+        ok: true,
+        latencyMs: Date.now() - t0,
+        source: "probe",
+        detail: `${result.models.length} served models @ ${result.host}`,
+      });
+    } catch { /* health recording never breaks a probe */ }
+    return result;
+  } catch (e) {
+    try {
+      const { recordProviderHealth } = await import("./provider-health.ts");
+      recordProviderHealth({
+        provider: name,
+        at: new Date(opts.now?.() ?? Date.now()).toISOString(),
+        ok: false,
+        latencyMs: Date.now() - t0,
+        source: "probe",
+        detail: e instanceof Error ? e.message.slice(0, 200) : String(e),
+      });
+    } catch { /* health recording never breaks a probe */ }
+    throw e;
+  }
 }
 
 /** Render the lane map for the terminal (leverage first). */

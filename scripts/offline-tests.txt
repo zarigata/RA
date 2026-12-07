@@ -5,6 +5,7 @@ ra/tests/escalation.test.ts
 ra/tests/experience.test.ts
 ra/tests/tribunal.test.ts
 ra/tests/p7-section17a.test.ts
+ra/tests/hardware-health.test.ts
 ra/tests/adaptive-run.test.ts
 ra/tests/agents-catalog.test.ts
 ra/tests/airgap.test.ts

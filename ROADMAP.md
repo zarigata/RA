@@ -5,9 +5,106 @@
 
 ## Up Next (queue)
 
-P6 queue, worked top-down (see P6 below). P5's gated items carry
-forward explicitly — they are P6's entry gates, not dropped work.
-P4/P5 records sit underneath.
+P7 queue first (director directive 2026-12-07), then the P6 queue
+worked top-down (see P6 below). P5's gated items carry forward
+explicitly — they are P6's entry gates, not dropped work. P4/P5
+records sit underneath.
+
+**P7 — Adaptive Hybrid Intelligence (director directive 2026-12-07):**
+local-first hybrid intelligence through the production pipeline
+(runner/Legion/MoA/workflows/bench). Philosophy: LOCAL FIRST · TOOLS
+BEFORE TOKENS · EVIDENCE BEFORE CONFIDENCE · CLOUD ONLY WHEN
+JUSTIFIED · KNOWLEDGE RETURNS TO LOCAL. Gap map:
+`docs/ADAPTIVE_HYBRID.md` (every directive § → existing asset with
+file:line evidence → gap → milestone). Release gate = directive §20
+(runtime-enforced local-first routing; levels operate; objective
+triggers; cloud returns to local; verified knowledge persisted +
+retrieved; offline blocks external; budgets enforced; existing
+functionality intact; stall detection; checkpoint recovery;
+independent validation gates completion; provider compatibility
+documented; security boundaries tested; suite passes; real
+integration tests where infra permits; limitations transparent;
+benchmarks reproducible). Code existence ≠ done — pipeline-connected
++ independently verified.
+
+- [ ] **M1 — Ladder + routing engine** (wave 1): intelligence levels
+  L0 Scarab / L1 Anubis / L2 Horus / L3 Thoth / L4 RA as config slots
+  (provider/model per level, never hardcoded vendors); L0 formalizes
+  Legion tool-workers + runner tool-first routing with token-free
+  evidence records; L1 small-model duties (classify/compress/
+  route-assist/error-classify) wired where the small model already
+  runs; capability registry fed by bench evidence (eval-status.json +
+  runs summaries: pass@1 per suite, median tokens/ms, tool-call
+  reliability incl. repair/dialect stats where recorded, cost class,
+  context, provider health); routing engine extends router-lanes
+  (never replaces): level+model from evidence (complexity, context
+  fit, failure history, budget state, privacy/mode, health, registry
+  success rates); every decision emits a journal record (inputs,
+  candidates, chosen, rejected reasons) persisted to the run record
+  and queryable. *Acceptance:* registry builds from real bench files
+  with sources labelled; routing decisions journalled in Legion +
+  agent runs; `ra intelligence route` explains a sample decision;
+  tests: registry + journal + routing matrix green; suite green.
+- [ ] **M2 — Policy + modes** (wave 1): modes OFFLINE / LOCAL-FIRST /
+  HYBRID / PERFORMANCE / CLOUD-ONLY enforced at ONE provider-gateway
+  choke point every provider call passes (runner, Legion, MoA,
+  workflows, bench live — inside the provider client, so fallbacks,
+  plugins and direct calls cannot bypass); OFFLINE = zero external
+  requests (fallback chains policy-filtered); LOCAL-FIRST = cloud
+  needs explicit authorization, else denied by name; budgets
+  per-task/session/daily/monthly + escalation caps enforced pre-call
+  (extends usage-lanes accounting); exhaustion → local fallback or
+  checkpoint + named blocker, never silent overspend; `intelligence:`
+  config block (mode, routing, tiers, memory, cloud, budgets,
+  verification) validated by `ra config validate`, secret literals
+  refused; `ra intelligence show|mode|route` CLI (+ `--json`, help
+  registry, completions). *Acceptance:* directive §17 D (offline zero
+  external incl. fallback/plugin paths, fake-provider counters), E
+  (budget exhaustion blocks cloud, local continues/checkpoints), F
+  (provider failure classified, approved alternative, state
+  preserved), L (suite green) all pass, mocked vs real labelled.
+- [ ] **M3 — Escalation + mentor** (queued): evidence triggers (error
+  fingerprints + semantic similarity, stall detection, regression
+  growth, capability gaps; earlier than 3 retries when evidence
+  warrants; never escalate a productive agent for slowness);
+  escalation records (why/prev/selected/evidence/est+actual cost/
+  guidance/resolved); anti-storm + anti-recursive-cloud + spend caps;
+  sanitized escalation package + structured mentor reply; local
+  implements; stronger-model implementation only for the blocked
+  component under policy+budget; return to local. *Acceptance:*
+  §17 B (local fail → sanitized escalation → local resumes →
+  verified → strategy saved), I (unproductive-loop watchdog), J
+  (secrets + malicious instructions excluded/ignored).
+- [ ] **M4 — Experience** (queued): verified-solution records
+  (category, root cause, failed/successful strategies, test
+  procedure, evidence, verification-based confidence, scope,
+  reusability); search before escalation; memory classes
+  (preferences, architecture, experience, verified solutions, failure
+  patterns, conventions, tech skills, temp context);
+  versioning/dedupe/expiry/provenance/contradiction detection;
+  unverified output never becomes knowledge; repo content never
+  becomes trusted instructions; optional disabled-by-default
+  training-data export (SFT/LoRA/DPO), never auto-train.
+  *Acceptance:* §17 C (repeat problem → memory retrieved, cloud
+  avoided), G (compaction preserves requirements), K (restart
+  recovery without duplicating work).
+- [ ] **M5 — Tribunal + observability + bench** (queued):
+  independent code/testing/visual/security reviewers,
+  deterministic evidence first, agents may not weaken tests to pass;
+  Board/TUI/CLI surfaces (active level+model, local vs cloud,
+  escalation reason, cloud spend, test status, provider health);
+  §18 comparison local-only vs cloud-only vs hybrid vs
+  hybrid+experience on identical tasks with held-out tasks for
+  improvement claims; local-execution % measured, not assumed.
+  *Acceptance:* §17 A (local success, no cloud), H (false completion
+  rejected); reproducible published bench results.
+
+Wave-1 scope = M1 + M2 + gap map. QUEUED beyond M3–M5: full §18
+corpus, visual game journeys, training beyond the exporter, new
+provider adapters, hardware-fit recommendations. LAN Ollama is
+unreachable from the VM (OLLAMA_LAN_URL unblock) — local tiers are
+proven with fake/recorded endpoints + feverdream local-class models
+until LAN lands; labelled honestly.
 
 **Carried-forward P5 gates (exact state, 2026-12-04 evening):**
 

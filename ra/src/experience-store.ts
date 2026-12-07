@@ -1,0 +1,445 @@
+// experience-store.ts — verified knowledge that returns to local (P7 M4).
+//
+// Directive §8: the experience system stores ONLY verified outcomes —
+// a solution becomes knowledge when independent verification passed
+// after it (tests green / acceptance command exit 0), never because a
+// model said so. Records carry provenance, verification-based
+// confidence, project scope and reusability class. Retrieval runs
+// BEFORE escalation: a repeat problem should be solved locally from
+// memory, cloud avoided. Deduplication reinforces instead of
+// duplicating; contradictions (same fingerprint, conflicting verified
+// solutions) flag both records and retrieval prefers stronger
+// evidence; temporary-context records expire.
+//
+// Storage: append-only JSONL at ~/.ra/experience/experience.jsonl.
+// Lines are records or events (reinforce / contradict / expire);
+// loading folds events into current state, so restarts recover
+// without duplicating work (§17 K). The training exporter is
+// disabled by default and only ever exports sanitized verified
+// records — it is data export, not training; no weights are modified
+// and no code path in RA trains (config validation refuses
+// automatic_weight_training: true).
+
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { sanitizeText } from "./escalation.ts";
+import { signatureSimilarity } from "./failure-fingerprint.ts";
+
+export const MEMORY_CLASSES = [
+  "user-preferences",
+  "project-architecture",
+  "engineering-experience",
+  "verified-solution",
+  "failure-pattern",
+  "coding-conventions",
+  "technology-skills",
+  "temporary-context",
+] as const;
+export type MemoryClass = (typeof MEMORY_CLASSES)[number];
+
+export type ReusabilityClass = "global" | "project" | "task";
+
+export interface ExperienceRecord {
+  id: string;
+  version: 1;
+  memoryClass: MemoryClass;
+  problemCategory: string;
+  description: string;
+  technology: string[];
+  /** Failure fingerprint hash this knowledge answers (when known). */
+  fingerprint?: string;
+  fingerprintClass?: string;
+  rootCause: string;
+  failedStrategies: string[];
+  successfulStrategy: string;
+  verifiedSolution: string;
+  testProcedure: string;
+  constraints: string[];
+  modelUsed: string;
+  timestamp: string;
+  /** Journal ids / run ids / verification outputs proving the outcome. */
+  evidenceRefs: string[];
+  /** Verification-based confidence in [0,1] (evidence strength, not model say-so). */
+  confidence: number;
+  projectScope: string;
+  reusability: ReusabilityClass;
+  provenance: { source: string; taskSummary: string; model: string; runId?: string };
+  reinforcements: number;
+  /** Ids of records with conflicting verified solutions for the same fingerprint. */
+  contradictions: string[];
+  expiresAt?: string;
+  status: "active" | "contradicted" | "expired";
+}
+
+export class ExperienceError extends Error {
+  readonly code = "RA_EXPERIENCE_ERROR";
+  readonly exitCode = 1;
+}
+
+export function experienceStorePath(): string {
+  return process.env.RA_EXPERIENCE_PATH ?? join(homedir(), ".ra", "experience", "experience.jsonl");
+}
+
+let seq = 0;
+function newExperienceId(now: number): string {
+  seq += 1;
+  return `exp-${now.toString(36)}-${seq.toString(36)}`;
+}
+
+type StoreLine =
+  | { type: "record"; record: ExperienceRecord }
+  | { type: "reinforce"; id: string; at: string; evidenceRef?: string }
+  | { type: "contradict"; id: string; otherId: string; at: string }
+  | { type: "expire"; id: string; at: string };
+
+export interface RecordVerifiedInput {
+  memoryClass?: MemoryClass;
+  problemCategory: string;
+  description: string;
+  technology?: string[];
+  fingerprint?: string;
+  fingerprintClass?: string;
+  rootCause: string;
+  failedStrategies?: string[];
+  successfulStrategy: string;
+  verifiedSolution: string;
+  testProcedure: string;
+  constraints?: string[];
+  modelUsed: string;
+  evidenceRefs: string[];
+  /** Verification evidence: the gate. testsPassed must be true. */
+  verification: { testsPassed: boolean; method: string; detail: string };
+  projectScope?: string;
+  reusability?: ReusabilityClass;
+  provenance: { source: string; taskSummary: string; model: string; runId?: string };
+}
+
+export interface RetrievalQuery {
+  fingerprint?: string;
+  fingerprintClass?: string;
+  category?: string;
+  technology?: string[];
+  text?: string;
+  projectScope?: string;
+  limit?: number;
+}
+
+export interface RetrievalHit {
+  record: ExperienceRecord;
+  score: number;
+  reasons: string[];
+}
+
+function normalizeStrategy(s: string): string {
+  return s.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
+export class ExperienceStore {
+  private records: Map<string, ExperienceRecord> | null = null;
+
+  constructor(
+    private readonly path: string = experienceStorePath(),
+    private readonly opts: { tempTtlHours?: number; now?: () => number } = {},
+  ) {}
+
+  private now(): number { return this.opts.now?.() ?? Date.now(); }
+
+  private append(line: StoreLine): void {
+    mkdirSync(dirname(this.path), { recursive: true });
+    appendFileSync(this.path, `${JSON.stringify(line)}\n`, "utf-8");
+  }
+
+  /** Load + fold events. Corrupt lines are skipped, never fatal. */
+  load(): ExperienceRecord[] {
+    if (this.records) return [...this.records.values()];
+    const map = new Map<string, ExperienceRecord>();
+    if (existsSync(this.path)) {
+      for (const raw of readFileSync(this.path, "utf-8").split("\n")) {
+        if (!raw.trim()) continue;
+        let line: StoreLine;
+        try { line = JSON.parse(raw) as StoreLine; } catch { continue; }
+        if (line.type === "record") {
+          if (line.record?.version !== 1) continue; // unknown versions skipped, never guessed
+          map.set(line.record.id, { ...line.record, contradictions: [...(line.record.contradictions ?? [])] });
+        } else if (line.type === "reinforce") {
+          const rec = map.get(line.id);
+          if (rec) {
+            rec.reinforcements += 1;
+            if (line.evidenceRef && !rec.evidenceRefs.includes(line.evidenceRef)) rec.evidenceRefs.push(line.evidenceRef);
+            rec.confidence = Math.min(0.99, rec.confidence + 0.03);
+          }
+        } else if (line.type === "contradict") {
+          const a = map.get(line.id);
+          const b = map.get(line.otherId);
+          if (a && !a.contradictions.includes(line.otherId)) { a.contradictions.push(line.otherId); a.status = "contradicted"; }
+          if (b && !b.contradictions.includes(line.id)) { b.contradictions.push(line.id); b.status = "contradicted"; }
+        } else if (line.type === "expire") {
+          const rec = map.get(line.id);
+          if (rec) rec.status = "expired";
+        }
+      }
+    }
+    // Expiry is time-based for the temporary-context class.
+    const now = this.now();
+    for (const rec of map.values()) {
+      if (rec.status === "active" && rec.expiresAt && Date.parse(rec.expiresAt) <= now) rec.status = "expired";
+    }
+    this.records = map;
+    return [...map.values()];
+  }
+
+  /** Force a reload from disk (restart recovery / external writers). */
+  reload(): ExperienceRecord[] {
+    this.records = null;
+    return this.load();
+  }
+
+  get(id: string): ExperienceRecord | null {
+    return this.load().find((r) => r.id === id) ?? null;
+  }
+
+  list(filter: { memoryClass?: MemoryClass; includeExpired?: boolean } = {}): ExperienceRecord[] {
+    return this.load()
+      .filter((r) => filter.includeExpired || r.status !== "expired")
+      .filter((r) => !filter.memoryClass || r.memoryClass === filter.memoryClass)
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  }
+
+  /**
+   * Record a verified solution. The verification gate is absolute:
+   * without passing independent verification + evidence refs, nothing
+   * is stored — unverified model output never becomes knowledge.
+   * Same fingerprint + same strategy reinforces the existing record
+   * instead of duplicating it; same fingerprint + a different
+   * verified strategy flags a contradiction on both records.
+   */
+  recordVerified(input: RecordVerifiedInput): { record: ExperienceRecord; reinforced: boolean; contradiction?: string } {
+    if (!input.verification?.testsPassed) {
+      throw new ExperienceError("experience: refusing to store unverified knowledge — verification.testsPassed must be true (independent verification passed); unverified model output never becomes knowledge");
+    }
+    if (!input.evidenceRefs?.length) {
+      throw new ExperienceError("experience: refusing to store knowledge without evidenceRefs (journal/run/verification references)");
+    }
+    if (!input.successfulStrategy.trim() || !input.verifiedSolution.trim()) {
+      throw new ExperienceError("experience: successfulStrategy and verifiedSolution are required");
+    }
+    const records = this.load();
+    const strategyKey = normalizeStrategy(input.successfulStrategy);
+    if (input.fingerprint) {
+      const same = records.find(
+        (r) => r.status !== "expired" && r.fingerprint === input.fingerprint && normalizeStrategy(r.successfulStrategy) === strategyKey,
+      );
+      if (same) {
+        const at = new Date(this.now()).toISOString();
+        this.append({ type: "reinforce", id: same.id, at, evidenceRef: input.evidenceRefs[0] });
+        same.reinforcements += 1;
+        for (const ref of input.evidenceRefs) if (!same.evidenceRefs.includes(ref)) same.evidenceRefs.push(ref);
+        same.confidence = Math.min(0.99, same.confidence + 0.03);
+        same.timestamp = at;
+        return { record: same, reinforced: true };
+      }
+    }
+    const memoryClass = input.memoryClass ?? "verified-solution";
+    const now = this.now();
+    const record: ExperienceRecord = {
+      id: newExperienceId(now),
+      version: 1,
+      memoryClass,
+      problemCategory: input.problemCategory,
+      description: input.description.slice(0, 1000),
+      technology: input.technology ?? [],
+      ...(input.fingerprint ? { fingerprint: input.fingerprint } : {}),
+      ...(input.fingerprintClass ? { fingerprintClass: input.fingerprintClass } : {}),
+      rootCause: input.rootCause.slice(0, 1000),
+      failedStrategies: input.failedStrategies ?? [],
+      successfulStrategy: input.successfulStrategy.slice(0, 1000),
+      verifiedSolution: input.verifiedSolution.slice(0, 4000),
+      testProcedure: input.testProcedure.slice(0, 1000),
+      constraints: input.constraints ?? [],
+      modelUsed: input.modelUsed,
+      timestamp: new Date(now).toISOString(),
+      evidenceRefs: [...input.evidenceRefs],
+      // Verification-based confidence: command-verified > test-evidence;
+      // more evidence refs = stronger. Model confidence plays no part.
+      confidence: Math.min(0.95, (input.verification.method === "command" ? 0.85 : 0.7) + Math.min(0.1, input.evidenceRefs.length * 0.02)),
+      projectScope: input.projectScope ?? "global",
+      reusability: input.reusability ?? "global",
+      provenance: input.provenance,
+      reinforcements: 0,
+      contradictions: [],
+      ...(memoryClass === "temporary-context"
+        ? { expiresAt: new Date(now + (this.opts.tempTtlHours ?? 24) * 3600_000).toISOString() }
+        : {}),
+      status: "active",
+    };
+    this.append({ type: "record", record });
+    this.records!.set(record.id, record);
+
+    let contradiction: string | undefined;
+    if (input.fingerprint) {
+      const conflicting = records.find(
+        (r) => r.id !== record.id && r.status !== "expired" && r.fingerprint === input.fingerprint && normalizeStrategy(r.successfulStrategy) !== strategyKey,
+      );
+      if (conflicting) {
+        const at = new Date(now).toISOString();
+        this.append({ type: "contradict", id: record.id, otherId: conflicting.id, at });
+        record.contradictions.push(conflicting.id);
+        record.status = "contradicted";
+        if (!conflicting.contradictions.includes(record.id)) conflicting.contradictions.push(record.id);
+        conflicting.status = "contradicted";
+        contradiction = conflicting.id;
+      }
+    }
+    return { record, reinforced: false, ...(contradiction ? { contradiction } : {}) };
+  }
+
+  /**
+   * Record a failure pattern from observed run evidence (fingerprints
+   * + counts). Failure patterns are evidence, not model claims — but
+   * they still require evidence refs and carry lower confidence.
+   */
+  recordFailurePattern(input: {
+    fingerprint: string;
+    fingerprintClass: string;
+    description: string;
+    failedStrategies: string[];
+    evidenceRefs: string[];
+    provenance: { source: string; taskSummary: string; model: string; runId?: string };
+    projectScope?: string;
+    technology?: string[];
+  }): ExperienceRecord {
+    if (!input.evidenceRefs.length) throw new ExperienceError("experience: failure patterns require evidenceRefs (observed run evidence)");
+    const now = this.now();
+    const record: ExperienceRecord = {
+      id: newExperienceId(now),
+      version: 1,
+      memoryClass: "failure-pattern",
+      problemCategory: input.fingerprintClass,
+      description: input.description.slice(0, 1000),
+      technology: input.technology ?? [],
+      fingerprint: input.fingerprint,
+      fingerprintClass: input.fingerprintClass,
+      rootCause: "unresolved — failure pattern recorded from run evidence",
+      failedStrategies: input.failedStrategies,
+      successfulStrategy: "",
+      verifiedSolution: "",
+      testProcedure: "",
+      constraints: [],
+      modelUsed: input.provenance.model,
+      timestamp: new Date(now).toISOString(),
+      evidenceRefs: [...input.evidenceRefs],
+      confidence: 0.5,
+      projectScope: input.projectScope ?? "global",
+      reusability: "project",
+      provenance: input.provenance,
+      reinforcements: 0,
+      contradictions: [],
+      status: "active",
+    };
+    this.append({ type: "record", record });
+    this.load();
+    this.records!.set(record.id, record);
+    return record;
+  }
+
+  /**
+   * Retrieval before escalation: fingerprint exact match dominates,
+   * then category, technology overlap and text similarity. Expired
+   * records never surface. Contradicted records rank below clean ones
+   * with equal evidence; stronger evidence (confidence ×
+   * reinforcements × evidence count) wins ties.
+   */
+  search(query: RetrievalQuery): RetrievalHit[] {
+    const hits: RetrievalHit[] = [];
+    for (const rec of this.load()) {
+      if (rec.status === "expired") continue;
+      if (query.projectScope && rec.reusability === "project" && rec.projectScope !== query.projectScope && rec.projectScope !== "global") continue;
+      let score = 0;
+      const reasons: string[] = [];
+      if (query.fingerprint && rec.fingerprint === query.fingerprint) { score += 0.5; reasons.push("fingerprint exact match"); }
+      else if (query.fingerprintClass && rec.fingerprintClass === query.fingerprintClass) { score += 0.15; reasons.push(`same failure class (${query.fingerprintClass})`); }
+      if (query.category && rec.problemCategory.toLowerCase() === query.category.toLowerCase()) { score += 0.2; reasons.push("category match"); }
+      if (query.technology?.length && rec.technology.length) {
+        const overlap = query.technology.filter((t) => rec.technology.some((r) => r.toLowerCase() === t.toLowerCase())).length;
+        if (overlap) { score += Math.min(0.15, overlap * 0.05); reasons.push(`technology overlap (${overlap})`); }
+      }
+      if (query.text) {
+        const sim = signatureSimilarity(query.text.toLowerCase(), `${rec.description} ${rec.rootCause} ${rec.successfulStrategy}`.toLowerCase());
+        if (sim > 0) { score += sim * 0.3; reasons.push(`text similarity ${sim.toFixed(2)}`); }
+      }
+      if (score <= 0) continue;
+      // Evidence strength breaks ties; contradictions discount.
+      const evidenceBoost = rec.confidence * 0.05 + Math.min(0.05, rec.reinforcements * 0.01) + Math.min(0.03, rec.evidenceRefs.length * 0.005);
+      const contradictionPenalty = rec.status === "contradicted" ? 0.1 : 0;
+      hits.push({ record: rec, score: Math.min(1, score + evidenceBoost - contradictionPenalty), reasons });
+    }
+    hits.sort((a, b) => b.score - a.score || b.record.confidence - a.record.confidence);
+    return hits.slice(0, query.limit ?? 5);
+  }
+
+  /**
+   * Training-data export (disabled by default). Produces sanitized
+   * JSONL from VERIFIED records only, headed by the explicit label
+   * that this is data export — not training; no weights modified.
+   */
+  exportTraining(input: { enabled: boolean; env?: Record<string, string> }): string {
+    if (!input.enabled) {
+      throw new ExperienceError("experience export: training-data export is disabled by default — set intelligence.memory.training_export_enabled: true to enable it (export only; RA never trains weights automatically)");
+    }
+    const verified = this.load().filter((r) => r.status !== "expired" && r.memoryClass === "verified-solution" && r.verifiedSolution);
+    const lines: string[] = [
+      JSON.stringify({
+        type: "header",
+        label: "training-data export — not training; no weights modified",
+        generatedAt: new Date(this.now()).toISOString(),
+        records: verified.length,
+        source: "verified records only (independent verification passed)",
+        formats: "SFT-style messages; DPO pairs derivable from failedStrategies vs successfulStrategy",
+      }),
+    ];
+    for (const rec of verified) {
+      const problem = sanitizeText(`Problem (${rec.problemCategory}): ${rec.description}\nRoot cause: ${rec.rootCause}\nFailed strategies: ${rec.failedStrategies.join("; ") || "none recorded"}`, input.env).text;
+      const solution = sanitizeText(`Strategy: ${rec.successfulStrategy}\nSolution: ${rec.verifiedSolution}\nVerification: ${rec.testProcedure}`, input.env).text;
+      lines.push(JSON.stringify({
+        type: "sft",
+        id: rec.id,
+        messages: [
+          { role: "user", content: problem },
+          { role: "assistant", content: solution },
+        ],
+        metadata: {
+          fingerprint: rec.fingerprint ?? null,
+          confidence: rec.confidence,
+          reinforcements: rec.reinforcements,
+          evidenceRefs: rec.evidenceRefs,
+          provenance: rec.provenance,
+        },
+      }));
+    }
+    return `${lines.join("\n")}\n`;
+  }
+}
+
+let shared: ExperienceStore | null = null;
+export function sharedExperienceStore(tempTtlHours?: number): ExperienceStore {
+  if (!shared) shared = new ExperienceStore(experienceStorePath(), { tempTtlHours });
+  return shared;
+}
+export function setSharedExperienceStore(store: ExperienceStore | null): void {
+  shared = store;
+}
+
+/** Guidance message for a memory hit (verified strategy tried locally first). */
+export function renderMemoryGuidance(hit: RetrievalHit): string {
+  const r = hit.record;
+  return [
+    `Verified prior solution retrieved from experience memory (${r.id}, score ${hit.score.toFixed(2)}: ${hit.reasons.join(", ")}; confidence ${r.confidence.toFixed(2)}, reinforced ${r.reinforcements}×). Apply this verified strategy locally before any escalation:`,
+    `Root cause (verified): ${r.rootCause}`,
+    `Successful strategy: ${r.successfulStrategy}`,
+    `Verified solution: ${r.verifiedSolution.slice(0, 2000)}`,
+    r.failedStrategies.length ? `Strategies that failed before (avoid): ${r.failedStrategies.join(" · ")}` : "",
+    `Test procedure that proved it: ${r.testProcedure}`,
+    "Implement it with tools now. If it fails here, say what differed and continue.",
+  ].filter(Boolean).join("\n");
+}

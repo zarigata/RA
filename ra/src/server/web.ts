@@ -1342,6 +1342,8 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
   .stat-value,.stat-sub{max-width:none}
   th,td{white-space:nowrap}
   td.mono{white-space:nowrap;word-break:normal}
+  #intelligence-section th,#intelligence-section td{white-space:normal;word-break:break-word}
+  #intelligence-section td.mono{white-space:normal;word-break:break-word}
 }
 @media(max-width:560px){
   /* P5.5 narrow Band: two-column grid, lane strip stacked full-width,

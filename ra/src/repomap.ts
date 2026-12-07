@@ -15,9 +15,9 @@ export interface RepoMapEntry {
   score: number;
 }
 
-function gitFiles(cwd: string, limit = 600): string[] {
+function gitFiles(cwd: string, limit = 20000): string[] {
   try {
-    const out = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd, timeout: 4000, maxBuffer: 4_000_000, encoding: "utf-8" });
+    const out = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd, timeout: 4000, maxBuffer: 16_000_000, encoding: "utf-8" });
     return out.split("\n").filter(Boolean).slice(0, limit);
   } catch {
     return [];
@@ -58,11 +58,19 @@ export function buildRepoMap(entries: RepoMapEntry[], budgetChars = 6000): strin
   return lines.join("\n");
 }
 
-/** Collect symbols for tracked source files (caps work for big repos). */
+/** Collect symbols for tracked source files (caps work for big repos).
+ * Candidates are ranked by mtime BEFORE the cap: an alphabetical
+ * pre-cap starves real sources behind alphabetically-earlier trees
+ * (e.g. bench fixture copies) in big repos. */
 export function collectRepoEntries(cwd: string, maxFiles = 250): RepoMapEntry[] {
-  const files = gitFiles(cwd).filter((f) => SOURCE_RE.test(f));
+  const files = gitFiles(cwd)
+    .filter((f) => SOURCE_RE.test(f))
+    .map((f) => ({ f, mtime: fileMtime(cwd, f) }))
+    .sort((a, b) => b.mtime - a.mtime)
+    .slice(0, maxFiles)
+    .map((x) => x.f);
   const entries: RepoMapEntry[] = [];
-  for (const f of files.slice(0, maxFiles)) {
+  for (const f of files) {
     let symbols: string[] = [];
     try {
       const src = readFileSync(join(cwd, f), "utf-8");

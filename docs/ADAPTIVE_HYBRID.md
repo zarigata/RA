@@ -99,6 +99,12 @@ Gap: reviewers are pipeline stages, not independent tribunal roles with
 deterministic-evidence-first rules; no "agents may not weaken tests"
 enforcement. M5.
 
+**M5 landed (2026-12-07):** independent code/testing/security/visual
+tribunal (`ra/src/tribunal.ts`) with deterministic-evidence-first
+rules, test-weakening guard (journalled waivers), self-judging
+blocked, verdict in run record + journal; completion gated on pass.
+Visual game journeys remain QUEUED (capture seam only).
+
 ## §10 — Providers & hardware
 
 Existing: Provider Mosaic — OpenAI-compatible custom providers with
@@ -113,6 +119,13 @@ resolution for fake-Claude gateways (`ra/src/harness/identity.ts`).
 Gap: no hardware detection / fit recommendations; health is probe-time
 only, not registry-persisted. M1 persists health into the registry;
 hardware fit + new adapters are QUEUED (wave 2+).
+
+**M5 landed (2026-12-07):** probe outcomes persist to
+`~/.ra/provider-health.jsonl` with staleness labels; OS hardware
+detection (VRAM only via nvidia-smi, else unknown) + labelled fit
+estimator; compatibility matrix from adapter code in
+docs/PROVIDERS.md. New adapters + native structured-output modes
+stay QUEUED.
 
 ## §11 — Modes
 
@@ -176,6 +189,13 @@ Gap: no "why this model" surface; no routing journal; Board shows lanes,
 not levels/escalations/spend-per-task. M1 journal + `ra intelligence`
 CLI; M5 Board surfaces.
 
+**M5 landed (2026-12-07):** Board Intelligence section + Band strip
++ `ra intelligence observe|tribunal|providers|hardware` from real
+stores: ladder, why-this-model, escalation reasons, budget burn,
+memories retrieved, tribunal verdicts, registry success rates,
+provider health, hardware. §10 hardware/health/matrix also landed
+in M5 (see wave-3 section).
+
 ## §16 — Config
 
 Existing: `ra.json` + env overrides + profiles (`anubis/src/config.ts`);
@@ -212,6 +232,12 @@ gate (`ra/src/harness/iterate.ts:154`), live evidence in
 Gap: no local-only vs cloud-only vs hybrid vs hybrid+experience
 comparison; no local-execution % metric. M5 builds the comparison on the
 existing bench; the full §18 corpus (Rust/C++/DB/game journeys) is QUEUED.
+
+**M5 landed (2026-12-07):** `ra bench hybrid` 4-arm comparison with
+gateway-enforced arms + held-out seeding; recorded results in
+benchmarks/RESULTS.md (hybrid+experience local-execution share
+0.951 measured); live lane captain-fired. Full §18 corpus expansion
+stays QUEUED.
 
 ## Wave-1 scope vs queued
 
@@ -318,3 +344,140 @@ strategy change), J (secrets/injections excluded, policy unchanged),
 G pin (compaction keeps the task anchor + acceptance criteria
 verbatim), K (restart recovery without duplication), L (full suite
 green: ra 1397/0, anubis 394/5skip/0, cli-smoke 28/28).
+
+## Wave-3 scope (M5, LANDED 2026-12-07) — P7 wave 1 complete
+
+M5 — Tribunal + observability + provider/hardware + hybrid bench.
+All M1–M5 acceptance criteria are now proven; §17 A–L coverage is
+complete (A/H landed here, B/C/G/I/J/K in M3/M4, D/E/F in M2, L
+throughout).
+
+Tribunal (§9, `ra/src/tribunal.ts`, wired into the agent DONE gate
+— Legion inherits via the same loop):
+
+- Independent reviewer roles over the run's diff (pre-write tool
+  baseline capture in `ra/src/tools/index.ts`; git-diff fallback):
+  **code** (conflict markers + debugger block; console/TODO/long-
+  line/empty-catch/nesting warn), **testing** (runs/consumes
+  independent verification, checks acceptance evidence, enforces
+  the test-weakening guard), **security** (secret scan on added
+  lines — findings never echo the secret — dangerous-command +
+  permission checks, dependency-risk flags incl. install scripts
+  and URL deps), **visual** (capture-rig seam:
+  `intelligence.verification.visual_command` + optional artifact;
+  honest "not applicable" when unconfigured).
+- Deterministic L0 evidence first; selective model review
+  (`model_review: anubis|thoth`) is budget-gated at the M2 gateway
+  and can add findings but never override a deterministic block.
+  Self-judging blocked by name: reviewer model == builder model
+  (incl. wire-id basename equality) refuses before any call.
+- Test-weakening guard: net assertion/test-definition loss, added
+  skip/only markers, strict→loose swaps, deleted test files block
+  completion unless `allow_test_weakening: true` — the waiver is
+  journalled (`tribunal-waiver`).
+- Verdict (per-role status + findings + evidence) recorded in the
+  run record (`TaskResult.tribunal`) and journalled (`tribunal`
+  kind). Completion requires tribunal pass when
+  `intelligence.verification.independent_review` is on (default
+  when an intelligence block is configured). §17 H re-proven
+  through this path (false DONE → testing role FAIL → rejected →
+  fixed → PASS), plus a loop-level test-weakening rejection where
+  the verification command passes but the tribunal blocks.
+
+Observability (§15, `ra/src/observability.ts`):
+
+- One real-data snapshot behind the Board Intelligence section,
+  the Band intelligence strip (mode/level, escalations, tribunal),
+  and `ra intelligence observe`: ladder with local/external
+  routes, active level+model+objective, why-this-model (latest
+  routing-journal record), retries + escalation reasons (journal
+  kinds escalation*), budget burn (caps + spend + lane windows),
+  memories retrieved (memory-hit journal) + experience counts,
+  tribunal verdicts, registry success rates, provider health,
+  hardware. Absent data renders as absent — no simulated metrics.
+- CLI: `ra intelligence observe|tribunal|providers|hardware`
+  (+ M5 lines in `show`). Board screenshots (seeded journal data,
+  labelled `[seeded]` in-frame):
+  `docs/assets/ra-board-p7-band-2026-12-07.png`,
+  `ra-board-p7-intelligence-2026-12-07.png`,
+  `ra-board-p7-escalation-2026-12-07.png`,
+  `ra-board-p7-intelligence-narrow-2026-12-07.png` (registry
+  success-rate rows in the shots are real bench evidence).
+
+Provider/hardware (§10, `ra/src/provider-health.ts`,
+`ra/src/hardware.ts`, `ra/src/provider-compat.ts`):
+
+- Probe outcomes persist with timestamps to
+  `~/.ra/provider-health.jsonl`; reads fold to latest per
+  provider/model and label stale (>24 h) health as stale.
+- Hardware: RAM/CPU from the OS; VRAM only via `nvidia-smi` when
+  present, otherwise "unknown" (never fabricated). Fit estimator:
+  weights (params × bits/8) + KV cache (exact GQA math with arch,
+  stated ~12 KB/token/1B heuristic without) + 10% overhead vs
+  VRAM/RAM — labelled estimate with assumptions.
+- Compatibility matrix from actual adapter code (streaming /
+  tool-calls / structured-output / cancellation / usage):
+  Anthropic native tool_use and native structured output are
+  UNSUPPORTED on every adapter today (RA parses JSON from text);
+  matrix in docs/PROVIDERS.md, pinned against source by tests.
+  No new provider adapters (queued).
+
+Hybrid bench (§18, `ra/src/bench/hybrid.ts`, `ra bench hybrid
+plan|run|summary`):
+
+- Four arms (local-only offline / cloud-only / hybrid /
+  hybrid+experience) on identical tb/pro/ownwork tasks +
+  verifiers (controls 23/23); arms differ only in
+  `intelligence.mode` + `memory.enabled` and are enforced at the
+  M2 gateway choke point — the offline arm's cloud attempts are
+  gateway-denied and counted, external calls stay 0.
+- Held-out discipline: deterministic split (every 3rd sorted task
+  seeds experience; 8 seed / 15 eval on the full corpus),
+  disjointness pinned by tests; repeat-problem eval tasks share a
+  fingerprint category with seed tasks.
+- Recorded proof `hybrid-2026-12-07T04-20-18` (scripted fake
+  providers, labelled recorded; completion by real verify.ts):
+  hybrid matches cloud-only verified completion (0.933) at ~1/19
+  cost per completed task ($0.0063 vs $0.1202 at sonnet price
+  table); hybrid+experience cuts cloud calls/done 0.86 → 0.14,
+  repeat-problem resolution 1.000, measured local-execution share
+  **0.951** (plain hybrid 0.765 — below the 80–95% target band;
+  experience retrieval is what closes the gap). Full table +
+  captain live-fire commands in `benchmarks/RESULTS.md`.
+- Live lane (`--live`): real agent loop per arm, usage-ledger
+  token split by endpoint class, completion by verify.ts.
+  Captain-fired only — the M5 crew ran no live cells.
+
+§17 A end-to-end pin (`ra/tests/p7-section17a.test.ts`): local
+agent fails once, recovers locally in OFFLINE mode (mentor/cloud
+counters 0, no escalation journalled), tribunal verifies
+independently, experience recorded from the verified outcome.
+
+Tests (44 new): tribunal roles + self-judging + weakening +
+planted secret + visual seam (20), §17 A/H/weakening loop proofs
+(3), hardware/health/compat honesty (9), observability snapshot +
+Board + CLI (5), hybrid arms/held-out/recorded run (7). Full
+suite: ra **1441/0**, anubis 394/5skip/0, cli-smoke 33/33.
+
+### P7 wave-1 close-out: proven vs queued
+
+Proven (pipeline-connected + independently verified, §20):
+runtime-enforced local-first routing (L0–L4 operate, journalled);
+objective escalation triggers with return-to-local; verified
+knowledge persisted + retrieved before escalation; offline blocks
+external at the gateway (unit + bench-path counters); budgets
+enforced pre-call; stall detection + checkpoint recovery;
+tribunal-gated completion (builder never judges own work);
+provider compatibility documented from code; security boundaries
+tested (§17 J + tribunal secret scan); suite green; reproducible
+recorded bench results published.
+
+Queued (stated plainly, not claimed): §18 corpus expansion
+(Rust/C++/DB/API/game journeys beyond tb/pro/ownwork); visual
+game journeys (capture seam only); training beyond the exporter;
+new provider adapters; native structured-output modes; Anthropic
+tool_use mapping; **live local-inference proof** — LAN Ollama is
+unreachable from the VM (OLLAMA_LAN_URL unblock), so local tiers
+stand proven against fake/recorded endpoints + feverdream
+local-class models; live hybrid cells are captain/director-gated
+(exact commands in benchmarks/RESULTS.md).

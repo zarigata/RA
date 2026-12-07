@@ -168,6 +168,59 @@ unverifiable foreign provider) label `suspected: … (inferred)` —
 inference never overrides. Failures are named with contract
 exits: 3 unconfigured, 4 token missing / 401 / unreachable.
 
+## Compatibility matrix (P7 M5, §10)
+
+What each adapter actually supports, from the adapter code
+(`ra/src/provider-compat.ts`; `ra intelligence providers` prints
+the same matrix; tests pin the load-bearing facts against the
+source). Unsupported is marked UNSUPPORTED — never claimed. No
+adapter wires a native structured-output mode today; structured
+replies (mentor contract, tribunal model review) are parsed and
+validated from text by RA. New provider adapters are queued
+(P7 wave 2+); existing adapters are normalized through the shared
+ChatResult/ChatUsage contract + typed ProviderError.
+
+| Adapter | Providers | streaming | tool-calls | structured-output | cancellation | usage-reporting |
+|---|---|---|---|---|---|---|
+| ollama-native | Ollama (local/LAN, /api/chat NDJSON) | supported | partial | UNSUPPORTED | partial | supported |
+| openai-compatible | Ollama Cloud, LM Studio, llama.cpp server, vLLM, OpenAI-compatible gateways (feverdream), OpenRouter-style endpoints | supported | supported | UNSUPPORTED | partial | partial |
+| anthropic-native | Anthropic (/v1/messages) | supported | UNSUPPORTED | UNSUPPORTED | partial | supported |
+
+**ollama-native**
+
+- streaming: supported — anubis/src/ollama.ts nativeChatStream NDJSON path + parseNativeChatLine
+- tool-calls: partial — streaming collects message.tool_calls (parseNativeChatLine → collectToolCalls); non-streaming nativeChat returns content only
+- structured-output: UNSUPPORTED — no format/json-mode field is sent (nativeChat body: model/messages/stream/options); RA parses JSON from text itself
+- cancellation: partial — nativeChatStream honours opts.signal; non-streaming nativeChat is timeout-abort only
+- usage-reporting: supported — prompt_eval_count/eval_count mapped to ChatUsage (nativeChat + stream done frame)
+
+**openai-compatible**
+
+- streaming: supported — anubis/src/ollama.ts openai SSE stream + parseOpenAIStreamLine
+- tool-calls: supported — chat() and the SSE stream collect message/delta tool_calls (collectToolCalls)
+- structured-output: UNSUPPORTED — no response_format is sent (chat body: model/messages/max_tokens/temperature); RA parses JSON from text itself
+- cancellation: partial — SSE stream honours opts.signal; non-streaming chat() is timeout-abort only
+- usage-reporting: partial — usage parsed when the provider sends it (data.usage); absent usage stays null and RA estimates chars/4, labelled estimated
+
+**anthropic-native**
+
+- streaming: supported — anubis/src/anthropic.ts nativeChatStream SSE over /v1/messages
+- tool-calls: UNSUPPORTED — native Anthropic tool_use blocks are not mapped (anthropic.ts ponytail note) — RA's text tool loop carries tools instead
+- structured-output: UNSUPPORTED — no output-format/tool-schema structured mode is sent; RA parses JSON from text itself
+- cancellation: partial — nativeChatStream honours opts.signal; non-streaming chat() is timeout-abort only
+- usage-reporting: supported — input_tokens/output_tokens mapped to ChatUsage (response + stream usage frames)
+
+**Health + hardware (P7 M5):** every `ra provider probe` outcome
+persists to `~/.ra/provider-health.jsonl` with a timestamp
+(`ra/src/provider-health.ts`); `ra intelligence providers` and
+the Board Intelligence section show latest health per provider
+with staleness labelled (>24 h = STALE). Hardware facts come from
+the OS (`ra/src/hardware.ts`): RAM/CPU always, VRAM only via
+`nvidia-smi` when present (otherwise "unknown", never fabricated).
+`ra intelligence hardware --params 27 --quant 4 --context 8192`
+prints a labelled fit estimate (weights + KV cache + overhead vs
+VRAM/RAM, KV assumption stated).
+
 ## Status
 
 - P5.6 (landed): typed errors with pacing hints, per-lane MoA

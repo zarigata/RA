@@ -116,6 +116,12 @@ echo "== experience (P7 M4) =="
 check "experience list" 0 "experience" env HOME="$TMPHOME" "${RA[@]}" experience list
 check "experience export gated" 2 "disabled by default" env HOME="$TMPHOME" "${RA[@]}" experience export --training
 check "intelligence show (M3/M4 lines)" 0 "escalation (M3)" env HOME="$TMPHOME" "${RA[@]}" intelligence show
+echo "== tribunal + observability (P7 M5) =="
+check "intelligence observe" 0 "ladder:" env HOME="$TMPHOME" "${RA[@]}" intelligence observe
+check "intelligence tribunal" 0 "quality tribunal" env HOME="$TMPHOME" "${RA[@]}" intelligence tribunal
+check "intelligence providers" 0 "UNSUPPORTED" env HOME="$TMPHOME" "${RA[@]}" intelligence providers
+check "intelligence hardware" 0 "RAM" env HOME="$TMPHOME" "${RA[@]}" intelligence hardware --params 7 --quant 4
+check "bench hybrid plan" 0 "Hybrid bench plan" "${RA[@]}" bench hybrid plan --suite tb
 printf 'export const answer = 42;\n' > "$TMPREPO/main.ts"
 git -C "$TMPREPO" init -q
 git -C "$TMPREPO" add -A

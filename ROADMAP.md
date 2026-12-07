@@ -93,18 +93,37 @@ benchmarks reproducible). Code existence ≠ done — pipeline-connected
   recovery without duplicating work) — all pass. `ra experience
   list|show|search|export` CLI live; store at
   `~/.ra/experience/experience.jsonl`.
-- [ ] **M5 — Tribunal + observability + bench** (queued):
-  independent code/testing/visual/security reviewers,
-  deterministic evidence first, agents may not weaken tests to pass;
-  Board/TUI/CLI surfaces (active level+model, local vs cloud,
-  escalation reason, cloud spend, test status, provider health);
-  §18 comparison local-only vs cloud-only vs hybrid vs
-  hybrid+experience on identical tasks with held-out tasks for
-  improvement claims; local-execution % measured, not assumed.
-  *Acceptance:* §17 A (local success, no cloud), H (false completion
-  rejected — completion discipline landed in M3; M5's tribunal must
-  independently re-prove it with reviewer roles); reproducible
-  published bench results.
+- [x] **M5 — Tribunal + observability + bench** (wave 3, LANDED
+  2026-12-07): quality tribunal (`ra/src/tribunal.ts`) — independent
+  code/testing/security/visual reviewers over the run diff
+  (tool-baseline capture), deterministic L0 evidence first,
+  selective budget-gated model review (L1/L3), self-judging blocked
+  by name, test-weakening guard (removed/loosened assertions block
+  completion unless waived in config, waiver journalled), planted-
+  secret + dangerous-command scans, visual capture-rig seam
+  (honest not-applicable otherwise); verdict in run record +
+  journal; completion requires tribunal pass when
+  `intelligence.verification.independent_review` is on (default
+  when configured). Observability (§15): Board Intelligence
+  section + Band strip + `ra intelligence
+  observe|tribunal|providers|hardware` — ladder, why-this-model,
+  escalation reasons, budget burn, memories, tribunal, registry
+  success rates, provider health (persisted probe records,
+  staleness labelled), hardware + labelled fit estimates;
+  compatibility matrix from adapter code (docs/PROVIDERS.md).
+  §18 hybrid bench (`ra bench hybrid plan|run|summary`): 4 arms on
+  identical tasks/verifiers, arms enforced at the gateway choke
+  point, held-out seeding (8 seed / 15 eval, disjoint pinned);
+  recorded proof `hybrid-2026-12-07T04-20-18`: hybrid = cloud-only
+  completion 0.933 at ~1/19 cost/done; hybrid+experience cloud
+  calls/done 0.86→0.14, repeat resolution 1.000, measured
+  local-execution share 0.951. *Acceptance:* §17 A end-to-end pin
+  (local success → tribunal-verified → zero cloud counters →
+  experience recorded), §17 H re-proven through the tribunal,
+  tribunal/hybrid/observability tests green; reproducible
+  published results in benchmarks/RESULTS.md (recorded lane
+  labelled; live lane captain-fired). Detail:
+  `docs/ADAPTIVE_HYBRID.md` wave-3 section.
 
 Wave-1 scope = M1 + M2 + gap map. QUEUED beyond M3–M5: full §18
 corpus, visual game journeys, training beyond the exporter, new
@@ -112,6 +131,28 @@ provider adapters, hardware-fit recommendations. LAN Ollama is
 unreachable from the VM (OLLAMA_LAN_URL unblock) — local tiers are
 proven with fake/recorded endpoints + feverdream local-class models
 until LAN lands; labelled honestly.
+
+**P7 wave-1 close-out (2026-12-07, M1–M5 landed):** proven —
+ladder L0–L4 as config slots with evidence-ranked routing +
+journal (M1); modes + budgets enforced at one gateway choke point,
+offline = zero external incl. fallback paths (M2, §17 D/E/F);
+evidence-triggered escalation + sanitized mentor packages +
+return-to-local (M3, §17 B/I/J); verified-solution experience with
+search-before-escalation (M4, §17 C/G/K); tribunal-gated
+completion with test-weakening guard (M5, §17 A/H re-proven);
+observability on Board + CLI from real stores (M5); §18 four-arm
+bench with held-out discipline + recorded published results (M5);
+full suite green (§17 L: ra 1441/0, anubis 394/5skip/0,
+cli-smoke 33/33). QUEUED (not proven, stated plainly): §18 corpus
+expansion (Rust/C++/DB/API/game journeys beyond tb/pro/ownwork),
+visual game journeys (capture seam exists; journeys unbuilt),
+training beyond the exporter (exporter only, never auto-train),
+new provider adapters (matrix documents current three), live
+local-inference proof — LAN Ollama unreachable from the VM, live
+hybrid cells captain/director-gated (exact commands in
+benchmarks/RESULTS.md), structured-output native modes
+(UNSUPPORTED on all adapters today), Anthropic native tool_use
+mapping.
 
 **Carried-forward P5 gates (exact state, 2026-12-04 evening):**
 

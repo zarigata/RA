@@ -32,6 +32,10 @@ say "Checking tracked repository hygiene"
 BAD_TRACKED=""
 while IFS= read -r path; do
   case "$path" in
+    # Bench task fixtures are tracked source by design (a task's
+    # solution may legitimately contain dist/ artifacts) — exempt
+    # benchmarks/tasks/** from the generated-file patterns below.
+    benchmarks/tasks/*) ;;
     */node_modules/*|node_modules/*|*/.DS_Store|.DS_Store|*/__pycache__/*|__pycache__/*|*.pyc|*.pyo|*.log|*.tsbuildinfo|dist/*|*/dist/*|build/*|*/build/*|coverage/*|*/coverage/*|tmp/*|*/tmp/*)
       BAD_TRACKED+="$path"$'\n'
       ;;

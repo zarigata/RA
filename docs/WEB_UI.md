@@ -74,6 +74,15 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
   for its checkpoint → current diff (`/api/diff`).
 - **Providers** — configured providers, per-model usage tokens/cost
   from the ledger (`~/.ra/usage.json`), mean MoA card latency.
+- **Intelligence** (P7 M5) — adaptive-hybrid observability from
+  real stores only: ladder L0–L4 with local/external routes, active
+  level + model + objective, why-this-model (latest routing-journal
+  record), escalation reasons + outcomes, quality-tribunal verdicts
+  (per-role), budget burn (caps + lane windows), memories retrieved
+  + experience counts, registry success rates, provider health
+  (persisted probes, staleness labelled), hardware + fit estimates.
+  The Band gains an intelligence strip (mode/level, escalations,
+  tribunal). Absent data renders as absent.
 - **Harness** — all matrix profiles with tier, budget, edit format,
   repair strategy, eval status, per-profile smoke results, latest
   bench pass@1, and a **trend** column (P5.5): hand-computed SVG
@@ -171,3 +180,17 @@ runs shown greyed", Gate column "not gated" — the exact state P6.1
 converts to live points once a working feverdream token lands:
 
 ![P6 entry state](assets/ra-board-p6-2026-12-04.png)
+
+## Screenshots (2026-12-07, P7 M5 intelligence surfaces)
+
+Seeded journal/experience/health data (labelled `[seeded]` in-frame;
+registry success-rate rows are real bench evidence), captured via
+the local headless-Chrome rig against a seeded-HOME daemon:
+
+![Band intelligence strip](assets/ra-board-p7-band-2026-12-07.png)
+
+![Intelligence ladder + why-this-model](assets/ra-board-p7-intelligence-2026-12-07.png)
+
+![Escalations + tribunal + budget burn](assets/ra-board-p7-escalation-2026-12-07.png)
+
+![Intelligence narrow](assets/ra-board-p7-intelligence-narrow-2026-12-07.png)

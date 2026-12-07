@@ -191,7 +191,7 @@ Inspect:
   ra models                  Probe the configured models on LAN + cloud BIG
   ra cost [--session] [--json]  Usage / cost report (per-session with --session)
   ra usage [--lane leverage|volume|local] [--json]  Per-lane usage windows: used/cap/remaining/reset-in (P5.1 router ledger)
-  ra intelligence show|mode|route|registry|journal [--json]  Adaptive hybrid intelligence (P7): levels, modes, evidence routing, budgets
+  ra intelligence show|mode|route|registry|journal|observe|tribunal|providers|hardware [--json]  Adaptive hybrid intelligence (P7): levels, modes, evidence routing, budgets, tribunal, observability
   ra experience list|show|search|export [--json]  Verified-solution memory (P7): list/show/search experience, export training data (gated)
   ra sandbox status|exec     Inspect or use the command sandbox
   ra doctor [--fix] [--json] [--summary] [--category <name>] [--no-color] Health check (--fix repairs a stale model config)

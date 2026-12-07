@@ -1,4 +1,4 @@
-// intelligence-cli.ts — `ra intelligence show|mode|route|registry|journal` (P7).
+// intelligence-cli.ts — `ra intelligence show|mode|route|registry|journal|observe|tribunal|providers|hardware` (P7).
 //
 // show     resolved mode, tier slots with provenance, cloud authorization,
 //          budget caps + live spend state, registry summary.
@@ -8,6 +8,12 @@
 //          decision (inputs, candidates, chosen, rejected reasons).
 // registry the measured capability records routing selects from.
 // journal  recent routing decisions ("why this model").
+// observe  M5 observability snapshot (§15): ladder, active model,
+//          escalations, budget burn, memories, tribunal, success
+//          rates, provider health, hardware — real data only.
+// tribunal recent quality-tribunal verdicts (§9) from the journal.
+// providers compatibility matrix + persisted provider health (§10).
+// hardware detected hardware + labelled model-fit estimates (§10).
 //
 // All surfaces support --json. Exit codes: 0 ok · 2 usage · 3 config.
 
@@ -15,6 +21,8 @@ import { loadRaConfig, type RaConfig } from "../../anubis/src/config.ts";
 import { currentBudgetLedger, installProviderPolicy, INTELLIGENCE_MODES } from "../../anubis/src/provider-gateway.ts";
 import { sharedCapabilityRegistry } from "./agent.ts";
 import { EXIT } from "./exit-codes.ts";
+import { sharedExperienceStore } from "./experience-store.ts";
+import { detectHardware, estimateModelFit, formatFit, formatHardware } from "./hardware.ts";
 import {
   LEVELS,
   LEVEL_INDEX,
@@ -22,7 +30,10 @@ import {
   resolveIntelligence,
   type ResolvedIntelligence,
 } from "./intelligence-config.ts";
+import { buildIntelligenceSnapshot, formatIntelligenceSnapshot } from "./observability.ts";
 import { ANUBIS_HOME } from "./paths.ts";
+import { formatCompatMatrix, PROVIDER_COMPAT } from "./provider-compat.ts";
+import { formatProviderHealth, latestProviderHealth } from "./provider-health.ts";
 import { routeIntelligence } from "./routing-engine.ts";
 import { formatJournalRecord, sharedRoutingJournal } from "./routing-journal.ts";
 import { sharedLaneLedger } from "./usage-lanes.ts";
@@ -87,6 +98,10 @@ function showText(config: RaConfig, resolved: ResolvedIntelligence): string {
   lines.push(`escalation (M3): repeated-failure threshold ${s.maxRepeatedFailures} · no-progress ${s.maxNoProgressCycles} cycles · reasoning-loop ${s.maxReasoningWithoutEdits} steps · regression +${s.regressionGrowthThreshold} · cap ${s.maxEscalations}/task · cooldown ${s.escalationCooldownSteps} steps · mentor direct implementation ${resolved.mentor.directImplementation ? "ON (policy-gated)" : "off (local implements)"}`);
   lines.push(`experience (M4): memory ${resolved.memory.enabled ? "enabled" : "disabled"} · retrieval threshold ${resolved.memory.retrievalThreshold} · training export ${resolved.memory.trainingExportEnabled ? "enabled" : "disabled (default)"} · weight training never automatic (ra experience list)`);
   lines.push(`verification (M3): ${resolved.verification.command ? `command: ${resolved.verification.command}` : "no command configured (test evidence gates completion when present)"} · completion rejections tolerated ${s.maxCompletionRejections}`);
+  lines.push(`tribunal (M5): independent review ${resolved.verification.independentReview ? "ON (builder never judges own work)" : "off"} · model review ${resolved.verification.modelReview} · test-weakening ${resolved.verification.allowTestWeakening ? "WAIVED by config" : "blocked"} · visual ${resolved.verification.visualCommand ? `capture: ${resolved.verification.visualCommand}` : "not applicable (no visual surface configured)"} (ra intelligence tribunal)`);
+  lines.push(`observability (M5): ra intelligence observe (ladder · why-this-model · escalations · budget burn · memories · tribunal · provider health · hardware)`);
+  const health = latestProviderHealth();
+  lines.push(`provider health (M5): ${health.length ? health.map((h) => `${h.provider}=${h.ok ? "OK" : "DOWN"}${h.stale ? " (stale)" : ""}`).join(" · ") : "no probe records yet"} (ra intelligence providers)`);
   lines.push("modes: offline (zero external) · local-first (cloud needs authorization) · hybrid (auto within budget) · performance (quality-first) · cloud-only (explicit only)");
   return lines.join("\n");
 }
@@ -178,5 +193,90 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
     };
   }
 
-  return { code: EXIT.USAGE, text: `ra intelligence: unknown subcommand '${sub}'. Usage: ra intelligence show|mode|route|registry|journal [--json]` };
+  if (sub === "observe") {
+    installProviderPolicy(policyFromIntelligence(resolved));
+    const ledger = currentBudgetLedger();
+    let lanes: Array<{ lane: string; usedTokens: number; capTokens: number | null; fraction: number; requests: number }> = [];
+    try {
+      const states = sharedLaneLedger(config).states(Date.now());
+      lanes = [states.leverage, states.volume, states.local].map((s) => ({
+        lane: s.lane,
+        usedTokens: s.usedTokens,
+        capTokens: s.tokenCap > 0 ? s.tokenCap : null,
+        fraction: s.fraction,
+        requests: s.requests,
+      }));
+    } catch { /* lanes unavailable: snapshot says so via empty list */ }
+    const snapshot = buildIntelligenceSnapshot({
+      config,
+      resolved,
+      journal: sharedRoutingJournal(),
+      registry: sharedCapabilityRegistry(),
+      budgetState: ledger?.state(resolved.budgets) ?? null,
+      lanes,
+      experienceStore: sharedExperienceStore(resolved.memory.tempTtlHours),
+    });
+    return { code: EXIT.OK, text: formatIntelligenceSnapshot(snapshot), data: snapshot };
+  }
+
+  if (sub === "tribunal") {
+    const records = sharedRoutingJournal().read({ kind: "tribunal", limit: 10 });
+    const waivers = sharedRoutingJournal().read({ kind: "tribunal-waiver" });
+    const data = { records, waivers: waivers.length, independentReview: resolved.verification.independentReview, modelReview: resolved.verification.modelReview };
+    const head = `quality tribunal (§9): independent review ${resolved.verification.independentReview ? "ON" : "off"} · model review ${resolved.verification.modelReview} · test-weakening waivers ${waivers.length}`;
+    return {
+      code: EXIT.OK,
+      text: records.length ? `${head}\n${records.map(formatJournalRecord).join("\n")}` : `${head}\nno tribunal verdicts recorded yet (verdicts land when an intelligence-configured run claims DONE)`,
+      data,
+    };
+  }
+
+  if (sub === "providers") {
+    const health = latestProviderHealth();
+    const data = { compat: PROVIDER_COMPAT, health };
+    return { code: EXIT.OK, text: `${formatCompatMatrix()}\n\n${formatProviderHealth(health)}`, data };
+  }
+
+  if (sub === "hardware") {
+    const hardware = detectHardware();
+    const flag = (name: string): number | undefined => {
+      const i = args.indexOf(name);
+      if (i < 0 || i + 1 >= args.length) return undefined;
+      const n = Number(args[i + 1]);
+      return Number.isFinite(n) && n > 0 ? n : undefined;
+    };
+    const fits: string[] = [];
+    const fitData: unknown[] = [];
+    const explicitParams = flag("--params");
+    const targets: Array<{ label: string; paramsB: number }> = [];
+    if (explicitParams) {
+      targets.push({ label: `${explicitParams}B model`, paramsB: explicitParams });
+    } else {
+      for (const level of ["anubis", "horus", "thoth"] as const) {
+        const model = resolved.tiers[level].model;
+        if (!model) continue;
+        const m = model.match(/(\d+(?:\.\d+)?)\s*b\b/i);
+        if (m) targets.push({ label: `${level} ${model}`, paramsB: Number(m[1]) });
+        else fits.push(`${level} ${model}: parameter count not parseable from model id — use --params <B> for a fit estimate`);
+      }
+    }
+    for (const t of targets) {
+      const fit = estimateModelFit({
+        paramsB: t.paramsB,
+        quantBits: flag("--quant") ?? 4,
+        contextTokens: flag("--context") ?? 8192,
+        hardware,
+      });
+      fits.push(formatFit(fit, t.label));
+      fitData.push({ label: t.label, ...fit });
+    }
+    const data = { hardware, fits: fitData };
+    return {
+      code: EXIT.OK,
+      text: `${formatHardware(hardware)}${fits.length ? `\n\nmodel fit (estimates; --params B --quant bits --context tokens to override):\n${fits.join("\n")}` : "\n\nno tier model with a parseable parameter count — use: ra intelligence hardware --params 27 --quant 4 --context 8192"}`,
+      data,
+    };
+  }
+
+  return { code: EXIT.USAGE, text: `ra intelligence: unknown subcommand '${sub}'. Usage: ra intelligence show|mode|route|registry|journal|observe|tribunal|providers|hardware [--json]` };
 }

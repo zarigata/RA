@@ -32,6 +32,12 @@ import { RA_ROOT } from "../paths.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { LaneLedger, laneLedgerPath, laneWindowsFromConfig, fmtResetIn, type LaneState } from "../usage-lanes.ts";
+import { buildCapabilityRegistry } from "../capability-registry.ts";
+import { ExperienceStore, experienceStorePath } from "../experience-store.ts";
+import { fmtBytes } from "../hardware.ts";
+import { resolveIntelligence } from "../intelligence-config.ts";
+import { buildIntelligenceSnapshot, type IntelligenceSnapshot } from "../observability.ts";
+import { RoutingJournal } from "../routing-journal.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
 /** "hook" nodes annotate lifecycle-hook firings (P4.8): role `hook:<name>`, task = event, result = decision. */
@@ -226,6 +232,20 @@ export interface BandState {
   totalNodes: number;
   /** P5.1-prep: per-lane usage windows from the lane ledger. */
   lanes: LaneBandState[];
+  /** P7 M5: intelligence strip (mode/level/route/escalations/tribunal). */
+  intelligence: BandIntelligence | null;
+}
+
+/** P7 M5 Band slice of the observability snapshot (§15). */
+export interface BandIntelligence {
+  mode: string;
+  level: string | null;
+  model: string | null;
+  localOrCloud: string | null;
+  escalations: number;
+  lastEscalation: string | null;
+  tribunal: string | null;
+  memories: number;
 }
 
 /** One lane's window, Band-shaped (capTokens null = uncapped). */
@@ -371,6 +391,8 @@ export interface BoardState extends WebState {
   compare: WorkflowRunDiff | null;
   /** Why the requested comparison could not resolve (shown, never silent). */
   compareError: string | null;
+  /** P7 M5 observability snapshot (§15); null when config/journal unavailable. */
+  intelligence: IntelligenceSnapshot | null;
 }
 
 export function buildWebState(store: AgentTreeStore, startedAt: number): WebState {
@@ -439,7 +461,23 @@ function priceKnown(model: string): boolean {
   return p.in > 0 || p.out > 0;
 }
 
-export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: LaneBandState[]): BandState {
+export function bandIntelligenceOf(snapshot: IntelligenceSnapshot | null): BandIntelligence | null {
+  if (!snapshot) return null;
+  const lastEsc = snapshot.escalations.at(-1);
+  const lastTrib = snapshot.tribunal.recent.at(-1);
+  return {
+    mode: snapshot.mode,
+    level: snapshot.active?.level ?? null,
+    model: snapshot.active?.model ?? null,
+    localOrCloud: snapshot.active?.localOrCloud ?? null,
+    escalations: snapshot.retries.escalations,
+    lastEscalation: lastEsc ? `${lastEsc.trigger}${lastEsc.to ? ` → ${lastEsc.to}` : ""}` : null,
+    tribunal: lastTrib ? lastTrib.verdict.toUpperCase() : snapshot.tribunal.independentReview ? "armed" : "off",
+    memories: snapshot.memories.retrieved,
+  };
+}
+
+export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: LaneBandState[], intelligence?: BandIntelligence | null): BandState {
   const all = flatten(tree);
   const reports = buildReport(loadUsage());
   const active = tree.find((n) => n.status === "running") ?? null;
@@ -472,6 +510,7 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
     runningNodes: all.filter((n) => n.status === "running").length,
     totalNodes: all.length,
     lanes: lanesOverride ?? loadLaneBandStates(now),
+    intelligence: intelligence ?? null,
   };
 }
 
@@ -791,6 +830,29 @@ export function legionRunTasks(dir = join(homedir(), ".ra", "legion", "runs")): 
   return rows;
 }
 
+/** P7 M5: load the observability snapshot from real stores; never breaks the Board. */
+export function loadIntelligenceSnapshot(now = Date.now()): IntelligenceSnapshot | null {
+  try {
+    const config = loadRaConfig(join(RA_ROOT, "anubis"));
+    const resolved = resolveIntelligence(config);
+    let lanes: Array<{ lane: string; usedTokens: number; capTokens: number | null; fraction: number; requests: number }> = [];
+    try {
+      lanes = loadLaneBandStates(now).map((l) => ({ lane: l.lane, usedTokens: l.usedTokens, capTokens: l.capTokens, fraction: l.fraction, requests: l.requests }));
+    } catch { /* lanes optional */ }
+    return buildIntelligenceSnapshot({
+      config,
+      resolved,
+      journal: new RoutingJournal(),
+      registry: buildCapabilityRegistry(),
+      lanes,
+      experienceStore: new ExperienceStore(experienceStorePath()),
+      now,
+    });
+  } catch {
+    return null;
+  }
+}
+
 export function buildBoardState(
   store: AgentTreeStore,
   startedAt: number,
@@ -834,9 +896,11 @@ export function buildBoardState(
       }
     }
   }
+  const intelligence = loadIntelligenceSnapshot();
   return {
     ...base,
-    band: buildBand(base.tree),
+    intelligence,
+    band: buildBand(base.tree, Date.now(), undefined, bandIntelligenceOf(intelligence)),
     tasks: (() => {
       const live = buildTasks(base.tree);
       const liveIds = new Set(live.map((t) => t.id));
@@ -1003,6 +1067,11 @@ function renderBand(band: BandState): string {
     stat("effort", "effort", band.activeEffort ?? "—", band.activeEffort ? "profile reasoning × role floor" : "no active node") +
     stat("tests", "tests", band.testStatus.toUpperCase(), band.testDetail) +
     stat("agents", "agents", `${band.runningNodes} running`, `${band.totalNodes} nodes total`) +
+    (band.intelligence
+      ? stat("intelligence", "intel", `${band.intelligence.mode}${band.intelligence.level ? ` · ${band.intelligence.level}` : ""}`, band.intelligence.model ? `${band.intelligence.model} (${band.intelligence.localOrCloud ?? "?"})` : "no routing decision yet") +
+        stat("escalations", "esc", String(band.intelligence.escalations), band.intelligence.lastEscalation ?? "none recorded") +
+        stat("tribunal", "tribunal", band.intelligence.tribunal ?? "—", `${band.intelligence.memories} memories retrieved`)
+      : "") +
     band.lanes.map((l) => {
       const pct = Math.round(l.fraction * 100);
       const hot = l.fraction >= 0.8;
@@ -1302,6 +1371,9 @@ svg.spark{display:block}
 .spark-live-dot{fill:var(--brass2)}
 .spark-rec-dot{fill:var(--saved)}
 .compare-controls{align-items:center}
+#intelligence-section h3{font-size:.85rem;color:var(--brass2);margin:1rem 0 .4rem;font-family:Georgia,serif}
+.intel-why pre{white-space:pre-wrap;word-break:break-word}
+td.dim,.dim{color:var(--dim)}
 .compare-label{font-size:.78rem;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
 .compare-controls button{background:var(--panel2);border:1px solid var(--brass);color:var(--brass2);padding:.35rem .8rem;font:inherit;font-size:.82rem;border-radius:2px;cursor:pointer}
 .compare-controls button:hover{background:var(--brass);color:#14171c}
@@ -1374,6 +1446,11 @@ function renderBand(band) {
     ['tests', 'tests', band.testStatus.toUpperCase(), band.testDetail],
     ['agents', 'agents', band.runningNodes + ' running', band.totalNodes + ' nodes total'],
   ];
+  if (band.intelligence) {
+    stats.push(['intelligence', 'intel', band.intelligence.mode + (band.intelligence.level ? ' · ' + band.intelligence.level : ''), band.intelligence.model ? band.intelligence.model + ' (' + (band.intelligence.localOrCloud || '?') + ')' : 'no routing decision yet']);
+    stats.push(['escalations', 'esc', String(band.intelligence.escalations), band.intelligence.lastEscalation || 'none recorded']);
+    stats.push(['tribunal', 'tribunal', band.intelligence.tribunal || '—', band.intelligence.memories + ' memories retrieved']);
+  }
   const statLabel = (full, short) => {
     const s = el('span', 'stat-label');
     s.appendChild(el('span', 'lbl-full', full));
@@ -1591,6 +1668,63 @@ source.addEventListener('state', (e) => { try { render(JSON.parse(e.data)); } ca
 source.addEventListener('telemetry', (e) => { try { const t = JSON.parse(e.data); renderBand(t.band); document.getElementById('health').textContent = 'daemon pid ' + t.health.pid + ' · up ' + Math.round(t.health.uptimeMs / 1000) + 's · live'; } catch {} });
 `;
 
+/** P7 M5 Intelligence section (§15): ladder, why-this-model, escalations, tribunal, budgets, memories, success rates, provider health, hardware. */
+export function renderIntelligence(snap: IntelligenceSnapshot | null): string {
+  if (!snap) return `<p class="empty">Intelligence snapshot unavailable (config or journal unreadable). Run <code>ra intelligence observe</code> for the same surface on the CLI.</p>`;
+  const ladderRows = snap.tiers.map((t) =>
+    `<tr><td class="mono">L${t.index} ${escapeHtml(t.level)}</td><td class="mono">${escapeHtml(t.model ?? "(deterministic)")}</td><td>${escapeHtml(t.endpointClass)}</td><td class="dim">${escapeHtml(t.source)}${t.allowCloud != null ? ` · allow_cloud=${t.allowCloud}` : ""}</td></tr>`,
+  ).join("");
+  const activeLine = snap.active
+    ? `<p id="intel-active">Active: <strong>${escapeHtml(snap.active.level)}</strong> · <span class="mono">${escapeHtml(snap.active.model ?? "—")}</span> (${escapeHtml(snap.active.localOrCloud)}) · objective: ${escapeHtml(snap.active.objective)} · <span class="dim">${escapeHtml(snap.active.at)}</span></p>`
+    : `<p class="empty">No routing decision recorded yet.</p>`;
+  const why = snap.whyThisModel
+    ? `<details class="intel-why" open><summary>Why this model (latest routing decision)</summary><pre class="diff">${escapeHtml(snap.whyThisModel)}</pre></details>`
+    : "";
+  const escRows = snap.escalations.length
+    ? snap.escalations.map((e) => `<tr><td class="mono">${escapeHtml(e.at)}</td><td>${escapeHtml(e.trigger)}</td><td class="mono">${escapeHtml(e.from)}${e.to ? ` → ${escapeHtml(e.to)}` : ""}</td><td>${e.resolved != null ? `resolved=${e.resolved}` : e.deniedBy ? `denied: ${escapeHtml(e.deniedBy)}` : "open"}</td><td class="dim">${escapeHtml(e.reason)}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="dim">No escalations recorded.</td></tr>`;
+  const tribRows = snap.tribunal.recent.length
+    ? snap.tribunal.recent.map((t) => `<tr><td class="mono">${escapeHtml(t.at)}</td><td><span class="gate ${t.verdict === "pass" ? "gate-pass" : "gate-fail"}">${escapeHtml(t.verdict.toUpperCase())}</span></td><td class="mono">${escapeHtml(t.builderModel)}</td><td class="dim">${escapeHtml(t.roles)}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="dim">No tribunal verdicts yet.</td></tr>`;
+  const memRows = snap.memories.recent.length
+    ? snap.memories.recent.map((m) => `<tr><td class="mono">${escapeHtml(m.at)}</td><td class="mono">${escapeHtml(m.experienceId)}</td><td class="num">${m.score.toFixed(2)}</td><td>${m.applied ? "applied" : "not applied"}</td><td class="dim">${escapeHtml(m.strategy ?? "")}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="dim">No memories retrieved yet.</td></tr>`;
+  const rateRows = snap.successRates.length
+    ? snap.successRates.map((r) => `<tr><td class="mono">${escapeHtml(r.model)}</td><td class="num">${r.bestPassAt1?.toFixed(3) ?? "—"}</td><td>${escapeHtml(r.health)}</td><td>${escapeHtml(r.costClass)}</td><td class="num">${r.toolReliability == null ? "unrecorded" : r.toolReliability.toFixed(3)}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="dim">No measured models in the capability registry yet.</td></tr>`;
+  const healthRows = snap.providerHealth.length
+    ? snap.providerHealth.map((h) => `<tr><td class="mono">${escapeHtml(h.provider)}${h.model ? `/${escapeHtml(h.model)}` : ""}</td><td>${h.ok ? "OK" : `DOWN${h.errorKind ? ` (${escapeHtml(h.errorKind)})` : ""}`}</td><td class="mono">${escapeHtml(h.at)}${h.stale ? " · STALE" : ""}</td><td class="dim">${escapeHtml(h.detail ?? "")}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="dim">No probe records yet — run <code>ra provider probe &lt;name&gt;</code>.</td></tr>`;
+  const laneRows = snap.budgets.lanes.map((l) =>
+    `<tr><td>${escapeHtml(l.lane)}</td><td class="num">${Math.round(l.fraction * 100)}%</td><td class="num">${fmtTokens(l.usedTokens)}/${l.capTokens != null ? fmtTokens(l.capTokens) : "uncapped"}</td><td class="num">${l.requests} req</td></tr>`,
+  ).join("");
+  const caps = Object.entries(snap.budgets.caps).map(([k, v]) => `${k}=${v}`).join(" · ") || "none configured";
+  const hw = snap.hardware;
+  return `
+<p id="intel-summary">Mode <strong>${escapeHtml(snap.mode)}</strong> (${escapeHtml(snap.modeSource)}) · cloud authorized: ${snap.cloudAuthorized ? "yes" : "no"} · journal records: ${snap.journalRecords} · retries: ${snap.retries.completionRejections} completion rejection(s), ${snap.retries.escalations} escalation(s) (${snap.retries.escalationsResolved} resolved, ${snap.retries.escalationsDenied} denied)</p>
+${activeLine}
+${why}
+<h3>Intelligence ladder</h3>
+<table><thead><tr><th>Level</th><th>Model</th><th>Route</th><th>Source</th></tr></thead><tbody>${ladderRows}</tbody></table>
+<h3>Escalations</h3>
+<table><thead><tr><th>At</th><th>Trigger</th><th>Route</th><th>Outcome</th><th>Reason</th></tr></thead><tbody>${escRows}</tbody></table>
+<h3>Quality tribunal</h3>
+<p>Independent review ${snap.tribunal.independentReview ? "ON — builder never judges own work" : "off"} · model review ${escapeHtml(snap.tribunal.modelReview)} · ${snap.tribunal.passes} pass / ${snap.tribunal.fails} fail · test-weakening waivers ${snap.tribunal.waivers}</p>
+<table><thead><tr><th>At</th><th>Verdict</th><th>Builder</th><th>Roles</th></tr></thead><tbody>${tribRows}</tbody></table>
+<h3>Budget burn</h3>
+<p>Caps: ${escapeHtml(caps)}</p>
+<table><thead><tr><th>Lane</th><th class="num">Used</th><th class="num">Tokens</th><th class="num">Requests</th></tr></thead><tbody>${laneRows || `<tr><td colspan="4" class="dim">No lane data.</td></tr>`}</tbody></table>
+<h3>Memories retrieved (${snap.memories.retrieved})</h3>
+${snap.experience ? `<p>Experience store: ${snap.experience.records} record(s) · ${snap.experience.verifiedSolutions} verified solutions · ${snap.experience.failurePatterns} failure patterns</p>` : ""}
+<table><thead><tr><th>At</th><th>Experience</th><th class="num">Score</th><th>Applied</th><th>Strategy</th></tr></thead><tbody>${memRows}</tbody></table>
+<h3>Model success rates (measured)</h3>
+<table><thead><tr><th>Model</th><th class="num">pass@1</th><th>Health</th><th>Cost</th><th class="num">Tool reliability</th></tr></thead><tbody>${rateRows}</tbody></table>
+<h3>Provider health</h3>
+<table><thead><tr><th>Provider</th><th>Status</th><th>Probed</th><th>Detail</th></tr></thead><tbody>${healthRows}</tbody></table>
+<h3>Hardware</h3>
+<p>${escapeHtml(hw.platform)}/${escapeHtml(hw.arch)} · RAM ${fmtBytes(hw.ramBytes)} · CPU ${hw.cpuCount} core(s)${hw.cpuModel ? ` (${escapeHtml(hw.cpuModel)})` : ""} · VRAM ${hw.vram.status === "detected" ? `${fmtBytes(hw.vram.bytes!)} (${escapeHtml(hw.vram.source)})` : `unknown — ${escapeHtml(hw.vram.reason ?? "not exposed")}`}</p>`;
+}
+
 export function renderBoard(state: BoardState): string {
   const embedded = JSON.stringify(state).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
@@ -1600,7 +1734,7 @@ export function renderBoard(state: BoardState): string {
 <body>
 <header><h1><span class="eye">𓂀</span> RA Board</h1><span class="sub">Relic Agent — the Board: band · tasks · legion tree · harness</span><span id="health">daemon pid ${state.health.pid}</span></header>
 <div id="band">${renderBand(state.band)}</div>
-<nav><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#harness-section">Harness</a><a href="#sessions-section">Sessions</a></nav>
+<nav><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#harness-section">Harness</a><a href="#sessions-section">Sessions</a></nav>
 <main>
 <section class="wide" id="board-section"><h2><span class="kicker">Board</span>Past tasks</h2>
 <div class="controls"><input id="board-filter" type="search" placeholder="Filter tasks…" aria-label="Filter tasks">
@@ -1612,6 +1746,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section id="moa-section"><h2><span class="kicker">MoA</span>Proposals · critics · synthesis</h2>${renderMoa(state.moa)}</section>
 <section id="swarm-section"><h2><span class="kicker">Swarm</span>Worktrees</h2>${renderSwarm(state.swarm)}</section>
 <section id="diff-section"><h2><span class="kicker">Checkpoints</span>Diff viewer</h2>${renderCheckpoints(state.checkpoints)}<div id="diff-out"></div></section>
+<section class="wide" id="intelligence-section"><h2><span class="kicker">Intelligence</span>Adaptive hybrid — ladder · routing · tribunal</h2>${renderIntelligence(state.intelligence)}</section>
 <section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers)}</section>
 <section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke, state.bench)}</section>
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
@@ -1638,6 +1773,7 @@ export function renderDashboard(state: WebState): string {
     workflowRuns: [],
     compare: null,
     compareError: null,
+    intelligence: null,
   };
   return renderBoard(board);
 }

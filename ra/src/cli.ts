@@ -220,6 +220,8 @@ Bench:
   ra bench list|controls|plan|summary [--json]
   ra bench run --suite tb|pro --model <id> [--profile <id>] [--generic] [--runs K] [--live] [--budget USD]
                              Constant-scaffold harness bench (P4.10; recorded lanes unless --live)
+  ra bench hybrid plan|run|summary [--suite tb|pro|ownwork|all] [--live --local-model <id> --cloud-model <id>] [--json]
+                             §18 hybrid bench (P7): local-only vs cloud-only vs hybrid vs hybrid+experience, held-out seeded
 
 Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
 BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run ./install)"; } })()})
@@ -427,6 +429,45 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     process.exit(0);
   }
   if (sub === "smoke") { const { benchmarkSmoke } = await import("./benchmark/runner.ts"); process.exit(await benchmarkSmoke()); }
+  // P7 M5 §18 hybrid bench: local-only vs cloud-only vs hybrid vs hybrid+experience.
+  if (sub === "hybrid") {
+    const hsub = args[2] ?? "plan";
+    const asJson = args.includes("--json");
+    const benchCwd = arg("--cwd") ? resolve(arg("--cwd")!) : RA_ROOT;
+    const suiteFlag = arg("--suite") ?? "all";
+    if (!["tb", "pro", "ownwork", "all"].includes(suiteFlag)) { console.error("ra bench hybrid: --suite must be tb, pro, ownwork or all"); process.exit(EXIT.USAGE); }
+    const hybrid = await import("./bench/hybrid.ts");
+    try {
+      if (hsub === "plan") {
+        const plan = hybrid.buildHybridPlan(suiteFlag as "tb" | "pro" | "ownwork" | "all", benchCwd);
+        console.log(asJson ? JSON.stringify(plan, null, 2) : hybrid.formatHybridPlan(plan));
+        process.exit(EXIT.OK);
+      }
+      if (hsub === "summary") {
+        const summary = hybrid.loadLatestHybridSummary(benchCwd);
+        if (!summary) { console.error("ra bench hybrid summary: no hybrid summary yet — run `ra bench hybrid run --suite all` first"); process.exit(EXIT.RUNTIME); }
+        console.log(asJson ? JSON.stringify(summary, null, 2) : hybrid.formatHybridSummary(summary));
+        process.exit(EXIT.OK);
+      }
+      if (hsub === "run") {
+        const live = args.includes("--live");
+        const localModel = arg("--local-model");
+        const cloudModel = arg("--cloud-model");
+        if (live && (!localModel || !cloudModel)) { console.error("ra bench hybrid run --live: --local-model and --cloud-model are required (pin both models so arms are attributable)"); process.exit(EXIT.USAGE); }
+        const { summary, rows } = live
+          ? await hybrid.runHybridLive({ suite: suiteFlag as "tb" | "pro" | "ownwork" | "all", localModel: localModel!, cloudModel: cloudModel!, cwd: benchCwd })
+          : await hybrid.runHybridRecorded({ suite: suiteFlag as "tb" | "pro" | "ownwork" | "all", cwd: benchCwd, ...(localModel ? { localModel } : {}), ...(cloudModel ? { cloudModel } : {}) });
+        console.log(asJson ? JSON.stringify(summary, null, 2) : hybrid.formatHybridSummary(summary));
+        console.log(`rows: benchmarks/runs/${summary.runId}.jsonl · summary: benchmarks/runs/${summary.runId}-summary.json (${rows.length} rows)`);
+        process.exit(EXIT.OK);
+      }
+      console.error(`ra bench hybrid: unknown subcommand '${hsub}'. Usage: ra bench hybrid plan|run|summary [--suite tb|pro|ownwork|all] [--live --local-model <id> --cloud-model <id>] [--json]`);
+      process.exit(EXIT.USAGE);
+    } catch (e) {
+      console.error(`ra bench hybrid: ${String(e instanceof Error ? e.message : e)}`);
+      process.exit(EXIT.RUNTIME);
+    }
+  }
   // P4.10 constant-scaffold bench: list | controls | run --suite | plan | summary.
   if (sub === "list" || sub === "controls" || sub === "plan" || sub === "summary" || sub === "harvest" || (sub === "run" && (args.includes("--suite") || args.includes("--coder-first")))) {
     const asJson = args.includes("--json");

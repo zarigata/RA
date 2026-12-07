@@ -93,6 +93,80 @@ provider-death tuned guard also landed with this publish: an
 all-provider-error leg can no longer earn `live-eval`
 (`bench/status.ts`, tests in `ra/tests/bench.test.ts`).
 
+## P7 §18 hybrid bench — recorded proof (2026-12-07)
+
+Four arms on identical tasks + verifiers (`ra bench hybrid`):
+**local-only** (offline), **cloud-only**, **hybrid** (local-first +
+mentor escalation), **hybrid+experience** (hybrid + verified-
+solution retrieval before escalation). Arms differ only in
+`intelligence.mode` + `memory.enabled` and are enforced at the M2
+provider-gateway choke point — the offline arm's cloud attempts
+are denied by the gateway itself (counted as denied, never as
+external calls). Held-out discipline: 8 seed tasks seed experience
+only; 15 disjoint eval tasks are scored (split pinned by
+`ra/tests/hybrid-bench.test.ts`). Controls 23/23 (every verifier
+passes its solution and fails its fixture). Run
+`hybrid-2026-12-07T04-20-18` (60 rows; summary + JSONL in
+`benchmarks/runs/`).
+
+**Lane honesty:** RECORDED lane — scripted fake providers behind
+the real gateway (arm enforcement is real; model behaviour is
+scripted by difficulty class: easy = local-solvable, medium =
+mentor-unlocked, hard = mentor-unlocked with extra retries, a
+deterministic share unsolvable). Completion is decided by each
+task's real `verify.ts` after recorded solution replay. Tokens are
+chars/4 estimates (output modelled on `meta.expectedFiles` bytes);
+cost uses the price table for `anthropic/claude-sonnet-4-5`; wall
+time uses the recorded-lane model (120 ms + out/20 per call).
+Regressions are 0 by script construction — the live lane measures
+real regressions. **These numbers prove the machinery and the
+arm economics shape; they are not live model-quality claims.**
+
+| Arm | Verified | Local-only done | Cloud-assisted | Local-exec share | Cloud calls/done | Cloud tok/done | Cost/done | Mean wall | Retries | Memory useful | Repeat resolved | Ctx util |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| local-only | 0.200 | 0.200 | 0.000 | 1.000 | 0.00 | 0 | $0.0000 | 334 ms | 24 | n/a | 0.000 | 0.034 |
+| cloud-only | 0.933 | 0.000 | 0.933 | 0.000 | 1.14 | 8,403 | $0.1202 | 498 ms | 1 | n/a | 0.000 | 0.014 |
+| hybrid | 0.933 | 0.200 | 0.733 | 0.765 | 0.86 | 1,003 | $0.0063 | 804 ms | 13 | n/a | 0.000 | 0.055 |
+| hybrid+experience | 0.933 | 0.867 | 0.067 | 0.951 | 0.14 | 167 | $0.0011 | 713 ms | 13 | 1.000 | 1.000 | 0.038 |
+
+**Read.** Hybrid matches cloud-only completion (0.933) at ~1/19
+the cost per completed task ($0.0063 vs $0.1202) because the cloud
+only mentors (compact package + guidance) while local models do
+the implementation tokens. Experience retrieval then removes most
+remaining cloud spend: repeat-problem eval tasks (same fingerprint
+category as seed tasks) resolve locally from memory (repeat
+resolved 1.000 vs hybrid 0.000), cloud calls per completed task
+fall 0.86 → 0.14, and measured local-execution share rises
+0.765 → **0.951** — inside the directive's 80–95% design target
+band, *measured from call counters, not assumed*. Plain hybrid at
+0.765 sits below the target band on this corpus: the gap is
+exactly what experience retrieval closes. Local-only completes
+only the easy class (0.200) with zero external calls (gateway
+denials recorded) — the offline guarantee holds under the bench
+path, not just in unit tests.
+
+**Captain live-fire (live lane — real agent loop per arm; the M5
+crew ran no live cells, token stays with the captain):**
+
+```sh
+cd ~/workspace/projects/ra/ra
+# gateway token in env (Secure Vault route; never in chat/files):
+#   export FEVERDREAM_TOKEN=...   (per docs/PROVIDERS.md)
+bun run src/cli.ts bench hybrid plan --suite all
+bun run src/cli.ts bench hybrid run --suite all --live \
+  --local-model feverdream/tsdata-bonsai-code-27b \
+  --cloud-model feverdream/glm-coding-plan
+bun run src/cli.ts bench hybrid summary
+```
+
+Live-lane honesty: completion by `verify.ts`; tokens/cost from
+the usage ledger split by endpoint class; cloud calls = mentor
+escalations (+ cloud-primary deltas in cloud-only); held-out
+seeding identical to recorded. LAN Ollama remains unreachable
+from the VM — a true local-model live arm needs `OLLAMA_LAN_URL`
+or a captain-side local endpoint; feverdream local-class models
+(bonsai/qwen) are the interim local arm, labelled as such.
+
 ## Reporting format (P6.4)
 
 Every bench summary now reports the **correctness-vs-cost Pareto

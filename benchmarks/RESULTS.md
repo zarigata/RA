@@ -167,6 +167,54 @@ from the VM — a true local-model live arm needs `OLLAMA_LAN_URL`
 or a captain-side local endpoint; feverdream local-class models
 (bonsai/qwen) are the interim local arm, labelled as such.
 
+**Live-lane defect + fix (2026-12-07).** The first captain-fired
+live run (`hybrid-2026-12-07T04-43-43`) produced 60 silent
+zero-token cells — an RA defect, not a model result. Root cause,
+three stacked: (1) arm configs set `model`/`small_model` but
+inherited the base profile's `agent.ptah.model` + `tier_models`
+(ollama-cloud), which `resolveRoleModel` prefers — every arm tried
+the profile model, not the pinned arm models; (2) the CLI passed
+no env, so provider auth templates never resolved
+(`ProviderError: OLLAMA_API_KEY not set` at client pick); (3)
+`runLiveTask` swallowed the throw in a bare `catch {}` — rows
+recorded 0 calls / 0 tokens with no reason, violating RA's
+error-visibility law. A fourth latent issue: feverdream-hosted
+self-hosted models are URL-external, so the OFFLINE arm would have
+denied the "local" model even after (1)–(3).
+
+Fix (commits `6cac8b3`, `de363ef`): arm configs pin `agent.ptah`,
+`tier_models` and `small_model` per arm (like `bench/run.ts`
+liveLane); live env defaults to `loadEnv()`; rows record
+`cellError` (policy-denial / provider / config / other + message)
+for throws and policy-blocked checkpoints, and the summary prints
+per-arm error classes — no silent catches in the live lane.
+Endpoint-class semantics are now explicit: `--local-endpoint-class
+local` (or `intelligence.tiers.<level>.endpoint_class`) designates
+a self-hosted model behind a remote gateway as local-class,
+labelled **local-class-via-gateway** (bytes still leave the
+machine to the operator's gateway — never true-local); without
+the override the URL decides and OFFLINE denies external locals
+by name. Fake-gateway live-lane tests
+(`ra/tests/hybrid-live-lane.test.ts`, external-classified
+loopback host) prove local-class-via-gateway completes the
+local-only arm, URL-external locals are denied with named
+cellErrors, cloud-only makes cloud calls, and a 500ing provider
+surfaces provider cellErrors. Recorded proof re-run after the fix
+(`hybrid-2026-12-07T04-57-50`): identical arm metrics — no
+regression. **Captain re-fire (supersedes the command above):**
+
+```sh
+cd ~/workspace/projects/ra/ra
+bun run src/cli.ts bench hybrid run --suite all --live \
+  --local-model feverdream/tsdata-bonsai-code-27b \
+  --cloud-model feverdream/glm-coding-plan \
+  --local-endpoint-class local
+```
+
+The `--local-endpoint-class local` flag is what makes the
+bonsai arm local-class-via-gateway; omit it and the local-only
+arm honestly reports policy-denial cellErrors instead of running.
+
 ## Reporting format (P6.4)
 
 Every bench summary now reports the **correctness-vs-cost Pareto

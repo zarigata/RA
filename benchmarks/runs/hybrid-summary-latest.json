@@ -1,10 +1,11 @@
 {
-  "runId": "hybrid-2026-12-07T04-20-18",
+  "runId": "hybrid-2026-12-07T04-57-50",
   "date": "2026-12-07",
   "lane": "recorded",
   "suite": "all",
   "localModel": "recorded/local-horus",
   "cloudModel": "anthropic/claude-sonnet-4-5",
+  "localEndpointClass": "url-derived",
   "scaffoldVersion": "ra-bench-scaffold-v1",
   "seedTaskIds": [
     "ow-64976a29",
@@ -237,7 +238,8 @@
       "repeatedProblemResolution": 0,
       "meanContextUtilization": 0.034344482421875,
       "externalCalls": 0,
-      "deniedCloud": 12
+      "deniedCloud": 12,
+      "cellErrors": {}
     },
     {
       "arm": "cloud-only",
@@ -256,7 +258,8 @@
       "repeatedProblemResolution": 0,
       "meanContextUtilization": 0.013916015625,
       "externalCalls": 16,
-      "deniedCloud": 0
+      "deniedCloud": 0,
+      "cellErrors": {}
     },
     {
       "arm": "hybrid",
@@ -275,7 +278,8 @@
       "repeatedProblemResolution": 0,
       "meanContextUtilization": 0.055096435546875,
       "externalCalls": 12,
-      "deniedCloud": 0
+      "deniedCloud": 0,
+      "cellErrors": {}
     },
     {
       "arm": "hybrid+experience",
@@ -294,7 +298,8 @@
       "repeatedProblemResolution": 1,
       "meanContextUtilization": 0.03780314127604167,
       "externalCalls": 2,
-      "deniedCloud": 0
+      "deniedCloud": 0,
+      "cellErrors": {}
     }
   ],
   "rows": 60,

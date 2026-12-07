@@ -447,6 +447,24 @@ plan|run|summary`):
 - Live lane (`--live`): real agent loop per arm, usage-ledger
   token split by endpoint class, completion by verify.ts.
   Captain-fired only — the M5 crew ran no live cells.
+- Live-lane fix (2026-12-07, after the first captain fire produced
+  60 silent zero-token cells): arm configs now pin every model
+  slot the runner consults (`agent.ptah`, `tier_models`,
+  `small_model`) — the inherited profile's `agent.ptah.model` had
+  silently overridden the arm models; live env defaults to
+  `loadEnv()`; rows record `cellError` by class
+  (policy-denial/provider/config/other) for throws and
+  policy-blocked checkpoints, printed per arm in the summary —
+  no silent catches in the live lane. Endpoint-class semantics:
+  `intelligence.tiers.<level>.endpoint_class` (bench:
+  `--local-endpoint-class`) explicitly designates a self-hosted
+  model behind a remote gateway as local-class
+  (**local-class-via-gateway** — bytes leave the machine to the
+  operator's gateway; never true-local); absent an override the
+  URL decides, so OFFLINE still denies truly-external endpoints
+  (§17 D). Proven by fake-gateway live-lane tests
+  (`ra/tests/hybrid-live-lane.test.ts`); recorded proof re-run
+  identical. Full defect record in `benchmarks/RESULTS.md`.
 
 §17 A end-to-end pin (`ra/tests/p7-section17a.test.ts`): local
 agent fails once, recovers locally in OFFLINE mode (mentor/cloud

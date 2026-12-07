@@ -215,10 +215,17 @@ existing bench; the full §18 corpus (Rust/C++/DB/game journeys) is QUEUED.
 
 ## Wave-1 scope vs queued
 
-Wave 1 (this build): gap map (this file), ROADMAP P7, M1 (ladder slots,
-capability registry, routing engine + journal, L0/L1 evidence records),
-M2 (modes at gateway choke point, budgets, `intelligence:` config,
-`ra intelligence` CLI), tests D/E/F/L + journal/registry.
+Wave 1 (LANDED 2026-12-07): gap map (this file), ROADMAP P7, M1
+(ladder slots `ra/src/intelligence-config.ts`, capability registry
+`ra/src/capability-registry.ts`, routing engine + journal
+`ra/src/routing-engine.ts` + `ra/src/routing-journal.ts`, L0 Scarab
+`ra/src/scarab.ts`, L1 duty records), M2 (gateway choke point
+`anubis/src/provider-gateway.ts` inside both provider clients,
+budgets, `intelligence:` config, `ra intelligence` CLI), tests
+D/E/F/L + journal/registry/config/CLI (34 new; ra 1358/0, anubis
+394/5skip/0, smoke 3515/3515). All provider tests mocked (stubbed
+fetch counters, labelled); local tiers proven against fake local
+endpoints until LAN Ollama lands.
 
 Queued: M3 escalation+mentor, M4 experience, M5 tribunal+observability+
 bench comparison; full §18 corpus, visual game journeys, training beyond

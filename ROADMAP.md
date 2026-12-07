@@ -27,7 +27,7 @@ integration tests where infra permits; limitations transparent;
 benchmarks reproducible). Code existence ≠ done — pipeline-connected
 + independently verified.
 
-- [ ] **M1 — Ladder + routing engine** (wave 1): intelligence levels
+- [x] **M1 — Ladder + routing engine** (wave 1, LANDED 2026-12-07): intelligence levels
   L0 Scarab / L1 Anubis / L2 Horus / L3 Thoth / L4 RA as config slots
   (provider/model per level, never hardcoded vendors); L0 formalizes
   Legion tool-workers + runner tool-first routing with token-free
@@ -45,7 +45,7 @@ benchmarks reproducible). Code existence ≠ done — pipeline-connected
   with sources labelled; routing decisions journalled in Legion +
   agent runs; `ra intelligence route` explains a sample decision;
   tests: registry + journal + routing matrix green; suite green.
-- [ ] **M2 — Policy + modes** (wave 1): modes OFFLINE / LOCAL-FIRST /
+- [x] **M2 — Policy + modes** (wave 1, LANDED 2026-12-07): modes OFFLINE / LOCAL-FIRST /
   HYBRID / PERFORMANCE / CLOUD-ONLY enforced at ONE provider-gateway
   choke point every provider call passes (runner, Legion, MoA,
   workflows, bench live — inside the provider client, so fallbacks,

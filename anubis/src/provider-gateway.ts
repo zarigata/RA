@@ -89,12 +89,14 @@ export function isPolicyDenial(e: unknown): e is PolicyDeniedError | BudgetExhau
 }
 
 /**
- * Classify an endpoint. Local = loopback / RFC1918 LAN / *.local, AND the
- * client kind agrees it is local hardware. A "local"-kind client pointed
- * at a public URL is external (defense in depth: kind labels never widen
- * trust). Everything else — public hosts, gateways, hosted APIs — external.
+ * Classify an endpoint by where the bytes go: loopback / RFC1918 LAN /
+ * *.local hosts are local (they never leave the machine or LAN),
+ * everything else — public hosts, gateways, hosted APIs — is external.
+ * The URL host decides, never the client's kind label: a "local"-kind
+ * client pointed at a public URL is external, and a cloud-protocol
+ * client pointed at loopback (local proxy, test server) is local.
  */
-export function classifyEndpoint(baseURL: string, kind: "cloud" | "local"): EndpointClass {
+export function classifyEndpoint(baseURL: string, _kind: "cloud" | "local"): EndpointClass {
   const host = baseURL.replace(/^\w+:\/\//, "").split(/[/:?#]/)[0] ?? "";
   const localHost =
     host === "localhost" ||
@@ -104,8 +106,6 @@ export function classifyEndpoint(baseURL: string, kind: "cloud" | "local"): Endp
     /^192\.168\./.test(host) ||
     /^10\./.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host);
-  if (kind === "local" && localHost) return "local";
-  if (kind === "cloud") return "external";
   return localHost ? "local" : "external";
 }
 

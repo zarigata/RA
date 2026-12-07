@@ -36,8 +36,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
-import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
-import { assertProviderCallAllowed, clearProviderPolicy, installProviderPolicy, isPolicyDenial } from "../../../anubis/src/provider-gateway.ts";
+import { ConfigError, loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
+import { loadEnv } from "../../../anubis/src/env.ts";
+import { isProviderError, classifyProviderError } from "../../../anubis/src/provider-error.ts";
+import { assertProviderCallAllowed, clearProviderPolicy, installProviderPolicy, isPolicyDenial, type EndpointClass } from "../../../anubis/src/provider-gateway.ts";
 import { runTaskAgent } from "../agent.ts";
 import { ExperienceStore } from "../experience-store.ts";
 import { endpointClassForModel, policyFromIntelligence, resolveIntelligence } from "../intelligence-config.ts";
@@ -135,19 +137,43 @@ export function loadHybridTasks(suite: BenchSuite | "all", cwd = RA_ROOT): Bench
 export function armConfigFor(
   arm: HybridArm,
   base: RaConfig,
-  opts: { localModel: string; cloudModel: string; verifyCommand: string; experiencePath: string },
+  opts: {
+    localModel: string;
+    cloudModel: string;
+    verifyCommand: string;
+    experiencePath: string;
+    /**
+     * Endpoint class designated for the local model. "local" marks a
+     * self-hosted model behind a remote gateway as local-class
+     * (local-class-via-gateway — bytes still leave the machine to the
+     * operator's gateway; never true-local). Absent = URL-derived.
+     */
+    localEndpointClass?: EndpointClass;
+  },
 ): RaConfig {
   const spec = ARM_SPECS[arm];
-  return {
+  const primary = arm === "cloud-only" ? opts.cloudModel : opts.localModel;
+  // P7 live-lane fix (2026-12-07): pin EVERY model slot the runner
+  // consults, like bench/run.ts liveLane. The base config's active
+  // profile contributes agent.ptah.model + tier_models, and
+  // resolveRoleModel prefers agent.ptah.model over config.model — the
+  // unpinned arm config silently ran the profile's ollama-cloud model
+  // in every arm (ProviderError: OLLAMA_API_KEY not set, swallowed by
+  // a bare catch into 60 zero-token rows).
+  const cfg = {
     ...base,
-    model: arm === "cloud-only" ? opts.cloudModel : opts.localModel,
-    small_model: opts.localModel,
+    model: primary,
+    // Small-model helpers (compaction, classification) ride the arm's
+    // own side: local in local/hybrid arms, cloud in cloud-only (a
+    // local helper call there would be gateway-denied by design).
+    small_model: primary,
+    agent: { ...base.agent, ptah: { model: primary } },
     capability_router: { ...base.capability_router, enabled: false },
     intelligence: {
       mode: spec.mode,
       tiers: {
-        anubis: { model: opts.localModel },
-        horus: { model: opts.localModel },
+        anubis: { model: opts.localModel, ...(opts.localEndpointClass ? { endpoint_class: opts.localEndpointClass } : {}) },
+        horus: { model: opts.localModel, ...(opts.localEndpointClass ? { endpoint_class: opts.localEndpointClass } : {}) },
         thoth: { model: opts.cloudModel },
         ra: { model: opts.cloudModel },
       },
@@ -157,15 +183,45 @@ export function armConfigFor(
       routing: { escalation_cooldown_steps: 0 },
     },
   } as RaConfig;
+  (cfg as RaConfig & { tier_models?: Record<string, string> }).tier_models = {
+    meta: primary,
+    light: primary,
+    heavy: primary,
+    code: primary,
+  };
+  return cfg;
 }
 
 // ------------------------------------------------------------ rows/metrics
+
+export type CellErrorClass = "policy-denial" | "provider" | "config" | "other";
+
+export interface CellError {
+  class: CellErrorClass;
+  message: string;
+}
+
+/**
+ * Classify a live-cell failure for the row. RA's error-visibility
+ * law: a failed cell records WHY — policy denial, provider failure,
+ * config error, or other — never a silent zero-token row (the
+ * 2026-12-07 live run's 60 silent cells are the defect this fixes).
+ */
+export function classifyCellError(e: unknown): CellError {
+  const message = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+  if (isPolicyDenial(e)) return { class: "policy-denial", message };
+  if (e instanceof ConfigError) return { class: "config", message };
+  if (isProviderError(e) || classifyProviderError(e) !== undefined) return { class: "provider", message };
+  return { class: "other", message };
+}
 
 export interface HybridRow {
   arm: HybridArm;
   taskId: string;
   suite: BenchSuite;
   pass: boolean;
+  /** Why the cell failed to run/complete (live lane; absent = ran clean). */
+  cellError?: CellError;
   localCalls: number;
   cloudCalls: number;
   /** Calls that actually reached an external endpoint (post-gateway). */
@@ -209,6 +265,10 @@ export interface ArmMetrics {
   meanContextUtilization: number;
   externalCalls: number;
   deniedCloud: number;
+  /** Live-cell failure classes in this arm (empty = every cell ran). */
+  cellErrors: Partial<Record<CellErrorClass, number>>;
+  /** First cell error message in this arm (named, never silent). */
+  firstCellError?: string;
 }
 
 export function scoreHybridRows(rows: HybridRow[]): ArmMetrics[] {
@@ -238,6 +298,11 @@ export function scoreHybridRows(rows: HybridRow[]): ArmMetrics[] {
       meanContextUtilization: rs.length ? rs.reduce((s, r) => s + r.contextUtilization, 0) / rs.length : 0,
       externalCalls: rs.reduce((s, r) => s + r.externalCalls, 0),
       deniedCloud: rs.reduce((s, r) => s + r.deniedCloud, 0),
+      cellErrors: rs.reduce<Partial<Record<CellErrorClass, number>>>((acc, r) => {
+        if (r.cellError) acc[r.cellError.class] = (acc[r.cellError.class] ?? 0) + 1;
+        return acc;
+      }, {}),
+      ...(rs.find((r) => r.cellError) ? { firstCellError: rs.find((r) => r.cellError)!.cellError!.message } : {}),
     };
   });
 }
@@ -249,6 +314,8 @@ export interface HybridSummary {
   suite: string;
   localModel: string;
   cloudModel: string;
+  /** Endpoint class designated for the local model ("url-derived" = gateway URL rule). */
+  localEndpointClass: EndpointClass | "url-derived";
   scaffoldVersion: string;
   seedTaskIds: string[];
   evalTaskIds: string[];
@@ -552,6 +619,7 @@ export async function runHybridRecorded(opts: HybridRecordedOptions = {}): Promi
     suite,
     localModel,
     cloudModel,
+    localEndpointClass: "url-derived",
     scaffoldVersion: "ra-bench-scaffold-v1",
     seedTaskIds: seed.map((t) => t.meta.id),
     evalTaskIds: evalTasks.map((t) => t.meta.id),
@@ -599,6 +667,11 @@ export function loadLatestHybridSummary(cwd = RA_ROOT): HybridSummary | null {
 export function formatHybridSummary(summary: HybridSummary): string {
   const lines: string[] = [];
   lines.push(`Hybrid bench (§18) — ${summary.lane} lane · suite ${summary.suite} · local ${summary.localModel} · cloud ${summary.cloudModel} · ${summary.runId}`);
+  if (summary.localEndpointClass === "local") {
+    lines.push(`endpoint class: local model designated local-class-via-gateway (self-hosted behind a remote gateway — not true-local; bytes leave the machine to the operator's gateway)`);
+  } else if (summary.localEndpointClass === "external") {
+    lines.push(`endpoint class: local model designated external`);
+  }
   lines.push(`held-out split: ${summary.seedTaskIds.length} seed tasks (experience seeding only) · ${summary.evalTaskIds.length} eval tasks · controls ${summary.controls.filter((c) => c.ok).length}/${summary.controls.length} ok`);
   lines.push("");
   lines.push("arm | verified | local-only | cloud-assisted | local-exec share | cloud calls/done | cloud tok/done | cost/done | mean wall | retries | regressions | memory useful | repeat resolved | ctx util");
@@ -620,6 +693,12 @@ export function formatHybridSummary(summary: HybridSummary): string {
       m.meanContextUtilization.toFixed(3),
     ].join(" | "));
   }
+  for (const m of summary.metrics) {
+    const classes = Object.entries(m.cellErrors);
+    if (classes.length) {
+      lines.push(`cell errors ${m.arm}: ${classes.map(([c, n]) => `${c}×${n}`).join(" · ")} — first: ${m.firstCellError ?? ""}`);
+    }
+  }
   lines.push("");
   for (const h of summary.honesty) lines.push(`honesty: ${h}`);
   return lines.join("\n");
@@ -637,6 +716,12 @@ export interface HybridLiveOptions {
   taskIds?: string[];
   writeArtifacts?: boolean;
   now?: () => Date;
+  /**
+   * Endpoint class designated for the local model (see armConfigFor).
+   * "local" = local-class-via-gateway for self-hosted models behind a
+   * remote gateway. Absent = URL-derived at the gateway.
+   */
+  localEndpointClass?: EndpointClass;
 }
 
 /**
@@ -649,7 +734,11 @@ export async function runHybridLive(opts: HybridLiveOptions): Promise<{ summary:
   const cwd = opts.cwd ?? RA_ROOT;
   const suite = opts.suite ?? "all";
   const baseConfig = opts.config ?? loadRaConfig(join(RA_ROOT, "anubis"));
-  const env = opts.env ?? {};
+  // P7 live-lane fix: default to the real environment (loadEnv, like
+  // bench/run.ts liveLane). The 2026-12-07 run passed env={} through
+  // the CLI, so provider {env:VAR} templates and fromEnv keys never
+  // resolved — every cell died at client pick.
+  const env = opts.env ?? loadEnv();
   const all = loadHybridTasks(suite, cwd).filter((t) => !opts.taskIds?.length || opts.taskIds.includes(t.meta.id));
   if (!all.length) throw new Error("hybrid bench: no tasks selected");
   const { seed, eval: evalTasks } = splitHeldOut(all);
@@ -666,13 +755,14 @@ export async function runHybridLive(opts: HybridLiveOptions): Promise<{ summary:
   const runLiveTask = async (arm: HybridArm, task: BenchTask, phase: "seed" | "eval"): Promise<HybridRow> => {
     const worktree = materialize(task, "fixture");
     const verifyCommand = `bun ${join(task.dir, "verify.ts")} .`;
-    const cfg = armConfigFor(arm, baseConfig, { localModel: opts.localModel, cloudModel: opts.cloudModel, verifyCommand, experiencePath: expPath });
+    const cfg = armConfigFor(arm, baseConfig, { localModel: opts.localModel, cloudModel: opts.cloudModel, verifyCommand, experiencePath: expPath, localEndpointClass: opts.localEndpointClass });
     const scaffold = buildScaffold(task, genericProfile());
     const before = loadUsage();
     const t0 = Date.now();
     let mentorCalls = 0;
     let memoryHits = 0;
     let failureCount = 0;
+    let cellError: CellError | undefined;
     try {
       const result = await runTaskAgent("ptah", scaffold.user, cfg, {
         cwd: worktree,
@@ -685,8 +775,19 @@ export async function runHybridLive(opts: HybridLiveOptions): Promise<{ summary:
       mentorCalls = result.mentorEscalations?.length ?? 0;
       memoryHits = result.memoryHits?.length ?? 0;
       failureCount = (result.failureFingerprints ?? []).reduce((s, f) => s + f.count, 0);
-    } catch {
-      // Failed cells still consumed tokens; usage delta below records them.
+      // A gateway denial inside the run does not throw: the agent
+      // checkpoints "policy-blocked" and returns partial. Surface it
+      // as a named cell error — a denied cell is evidence, not a
+      // silent zero (error-visibility law).
+      if (result.status === "partial" && (result.output ?? "").includes("policy-blocked")) {
+        const m = /Run checkpointed \(policy-blocked\): ([^\n]+)/.exec(result.output ?? "");
+        cellError = { class: "policy-denial", message: (m?.[1] ?? result.output ?? "policy-blocked").slice(0, 300) };
+      }
+    } catch (e) {
+      // Failed cells still consumed tokens; usage delta below records
+      // them. The failure itself is recorded by class + message —
+      // never swallowed (2026-12-07: 60 silent cells).
+      cellError = classifyCellError(e);
     }
     const wallMs = Date.now() - t0;
     const after = loadUsage();
@@ -719,10 +820,14 @@ export async function runHybridLive(opts: HybridLiveOptions): Promise<{ summary:
       taskId: task.meta.id,
       suite: task.meta.suite,
       pass: verify.pass,
+      ...(cellError ? { cellError } : {}),
       localCalls,
       cloudCalls,
       externalCalls: cloudCalls,
-      deniedCloud: 0,
+      // A policy denial outside cloud-only is the gateway refusing an
+      // external (cloud) call — counted as denied cloud evidence. In
+      // cloud-only the denial is of a local call, not cloud.
+      deniedCloud: cellError?.class === "policy-denial" && arm !== "cloud-only" ? 1 : 0,
       tokensIn,
       tokensOut,
       cloudTokens,
@@ -755,6 +860,7 @@ export async function runHybridLive(opts: HybridLiveOptions): Promise<{ summary:
     suite,
     localModel: opts.localModel,
     cloudModel: opts.cloudModel,
+    localEndpointClass: opts.localEndpointClass ?? "url-derived",
     scaffoldVersion: "ra-bench-scaffold-v1",
     seedTaskIds: seed.map((t) => t.meta.id),
     evalTaskIds: evalTasks.map((t) => t.meta.id),
@@ -762,9 +868,13 @@ export async function runHybridLive(opts: HybridLiveOptions): Promise<{ summary:
     metrics: scoreHybridRows(rows),
     rows: rows.length,
     honesty: [
-      "live lane: real agent loop per arm; arm configs differ only in intelligence.mode + memory.enabled",
+      "live lane: real agent loop per arm; arm configs differ only in intelligence.mode + memory.enabled (model slots pinned per arm: agent.ptah, tier_models, small_model)",
       "completion by each task's real verify.ts; controls proven both ways",
-      "tokens/cost from the usage ledger split by endpoint class; cloud calls = mentor escalations (+ cloud-primary model deltas in cloud-only)",
+      "tokens/cost from the usage ledger split by endpoint class; call counts approximate — local/cloud calls derived from usage-ledger model deltas + mentor escalation count (the ledger stores tokens, not request counts)",
+      "cell failures record cellError by class (policy-denial/provider/config/other); a zero-token row without a cellError means the model ran and produced nothing measurable",
+      ...(opts.localEndpointClass === "local"
+        ? ["local model is local-class-via-gateway: self-hosted behind a remote gateway, designated local-class by explicit override — bytes leave the machine to the operator's gateway; not true-local, and OFFLINE-arm results must be read with that label"]
+        : ["endpoint classes are URL-derived at the gateway (loopback/LAN = local, everything else external)"]),
       "held-out: experience seeded only from seed tasks; eval tasks disjoint",
       "local-execution share measured from call counters; 80–95% is the design target, not a claim",
     ],
@@ -809,7 +919,8 @@ export function formatHybridPlan(plan: HybridPlan): string {
     ...plan.arms.map((a) => `  ${a.arm}: mode=${a.mode} memory=${a.memoryEnabled ? "on" : "off"} — ${a.description}`),
     plan.note,
     "recorded: ra bench hybrid run --suite all",
-    "live (captain): ra bench hybrid run --suite all --live --local-model <local-id> --cloud-model <cloud-id>",
+    "live (captain): ra bench hybrid run --suite all --live --local-model <local-id> --cloud-model <cloud-id> [--local-endpoint-class local|external]",
+    "  --local-endpoint-class local designates a self-hosted model behind a remote gateway as local-class (labelled local-class-via-gateway, never true-local); default is URL-derived",
   ];
   return lines.join("\n");
 }

@@ -21,8 +21,10 @@ import {
   isPolicyDenial,
   PolicyDeniedError,
   recordProviderSpend,
+  resolveEndpointClass,
   type ProviderPolicy,
 } from "../../anubis/src/provider-gateway.ts";
+import { endpointClassForModel, policyFromIntelligence, resolveIntelligence, validateIntelligenceBlock } from "../src/intelligence-config.ts";
 import { runTaskAgent } from "../src/agent.ts";
 import { RoutingJournal, setSharedRoutingJournal } from "../src/routing-journal.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
@@ -421,5 +423,62 @@ describe("§17 D/E/F through runTaskAgent (mocked providers, production loop)", 
     } finally {
       cleanup();
     }
+  });
+});
+
+describe("endpoint-class overrides (local-class-via-gateway, P7 live-lane fix)", () => {
+  const GW = "https://ia.feverdream.cloud/v1";
+  const overrides = { "feverdream/tsdata-bonsai-code-27b": "local" as const, "tsdata-bonsai-code-27b": "local" as const };
+
+  test("resolveEndpointClass: override wins by exact id and served alias; URL decides otherwise", () => {
+    expect(resolveEndpointClass({ baseURL: GW, kind: "cloud", model: "feverdream/tsdata-bonsai-code-27b" }, overrides)).toBe("local");
+    expect(resolveEndpointClass({ baseURL: GW, kind: "cloud", model: "tsdata-bonsai-code-27b" }, overrides)).toBe("local");
+    expect(resolveEndpointClass({ baseURL: GW, kind: "cloud", model: "glm-coding-plan" }, overrides)).toBe("external");
+    expect(resolveEndpointClass({ baseURL: GW, kind: "cloud", model: "tsdata-bonsai-code-27b" })).toBe("external");
+    expect(resolveEndpointClass({ baseURL: "http://localhost:11434/v1", kind: "local", model: "anything" }, overrides)).toBe("local");
+  });
+
+  test("OFFLINE: designated local-class model passes; truly-external still denied by name (§17 D)", () => {
+    try {
+      installProviderPolicy({ mode: "offline", cloudAuthorized: false, budgets: {}, endpointClassOverrides: overrides, source: "test" });
+      expect(assertProviderCallAllowed({ baseURL: GW, kind: "cloud", model: "tsdata-bonsai-code-27b" })).toBe("local");
+      try {
+        assertProviderCallAllowed({ baseURL: GW, kind: "cloud", model: "glm-coding-plan" });
+        expect.unreachable();
+      } catch (e) {
+        expect(isPolicyDenial(e)).toBe(true);
+        expect((e as Error).message).toContain("offline");
+      }
+      // CLOUD-ONLY denies the designated local-class model (it is local-class now).
+      installProviderPolicy({ mode: "cloud-only", cloudAuthorized: true, budgets: {}, endpointClassOverrides: overrides, source: "test" });
+      expect(() => assertProviderCallAllowed({ baseURL: GW, kind: "cloud", model: "tsdata-bonsai-code-27b" })).toThrow(PolicyDeniedError);
+      expect(assertProviderCallAllowed({ baseURL: GW, kind: "cloud", model: "glm-coding-plan" })).toBe("external");
+    } finally {
+      clearProviderPolicy();
+    }
+  });
+
+  test("config: tier endpoint_class resolves into policy overrides + endpointClassForModel; bad values refused", () => {
+    const cfg = {
+      model: "feverdream/glm-coding-plan",
+      small_model: "feverdream/tsdata-bonsai-code-27b",
+      provider: { feverdream: { options: { baseURL: GW } } },
+      intelligence: {
+        mode: "hybrid",
+        tiers: {
+          horus: { model: "feverdream/tsdata-bonsai-code-27b", endpoint_class: "local" },
+          ra: { model: "feverdream/glm-coding-plan" },
+        },
+      },
+    } as unknown as RaConfig;
+    const resolved = resolveIntelligence(cfg);
+    expect(resolved.tiers.horus.endpointClass).toBe("local");
+    const policy = policyFromIntelligence(resolved);
+    expect(policy.endpointClassOverrides?.["feverdream/tsdata-bonsai-code-27b"]).toBe("local");
+    expect(policy.endpointClassOverrides?.["tsdata-bonsai-code-27b"]).toBe("local");
+    expect(endpointClassForModel("feverdream/tsdata-bonsai-code-27b", cfg)).toBe("local");
+    expect(endpointClassForModel("feverdream/glm-coding-plan", cfg)).toBe("external");
+    expect(validateIntelligenceBlock({ tiers: { horus: { model: "x/y", endpoint_class: "sideways" } } }).join(" ")).toContain("endpoint_class");
+    expect(validateIntelligenceBlock({ tiers: { horus: { endpoint_class: "local" } } }).join(" ")).toContain("needs a model");
   });
 });

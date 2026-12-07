@@ -220,7 +220,7 @@ Bench:
   ra bench list|controls|plan|summary [--json]
   ra bench run --suite tb|pro --model <id> [--profile <id>] [--generic] [--runs K] [--live] [--budget USD]
                              Constant-scaffold harness bench (P4.10; recorded lanes unless --live)
-  ra bench hybrid plan|run|summary [--suite tb|pro|ownwork|all] [--live --local-model <id> --cloud-model <id>] [--json]
+  ra bench hybrid plan|run|summary [--suite tb|pro|ownwork|all] [--live --local-model <id> --cloud-model <id> [--local-endpoint-class local|external]] [--json]
                              §18 hybrid bench (P7): local-only vs cloud-only vs hybrid vs hybrid+experience, held-out seeded
 
 Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
@@ -453,9 +453,11 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         const live = args.includes("--live");
         const localModel = arg("--local-model");
         const cloudModel = arg("--cloud-model");
+        const localEndpointClass = arg("--local-endpoint-class");
+        if (localEndpointClass !== undefined && localEndpointClass !== "local" && localEndpointClass !== "external") { console.error("ra bench hybrid run: --local-endpoint-class must be local or external"); process.exit(EXIT.USAGE); }
         if (live && (!localModel || !cloudModel)) { console.error("ra bench hybrid run --live: --local-model and --cloud-model are required (pin both models so arms are attributable)"); process.exit(EXIT.USAGE); }
         const { summary, rows } = live
-          ? await hybrid.runHybridLive({ suite: suiteFlag as "tb" | "pro" | "ownwork" | "all", localModel: localModel!, cloudModel: cloudModel!, cwd: benchCwd })
+          ? await hybrid.runHybridLive({ suite: suiteFlag as "tb" | "pro" | "ownwork" | "all", localModel: localModel!, cloudModel: cloudModel!, cwd: benchCwd, ...(localEndpointClass ? { localEndpointClass: localEndpointClass as "local" | "external" } : {}) })
           : await hybrid.runHybridRecorded({ suite: suiteFlag as "tb" | "pro" | "ownwork" | "all", cwd: benchCwd, ...(localModel ? { localModel } : {}), ...(cloudModel ? { cloudModel } : {}) });
         console.log(asJson ? JSON.stringify(summary, null, 2) : hybrid.formatHybridSummary(summary));
         console.log(`rows: benchmarks/runs/${summary.runId}.jsonl · summary: benchmarks/runs/${summary.runId}-summary.json (${rows.length} rows)`);

@@ -37,6 +37,7 @@ import { ExperienceStore, experienceStorePath } from "../experience-store.ts";
 import { fmtBytes } from "../hardware.ts";
 import { resolveIntelligence } from "../intelligence-config.ts";
 import { buildIntelligenceSnapshot, type IntelligenceSnapshot } from "../observability.ts";
+import { hybridNonMeasurementReason, selectHybridSummary } from "../bench/hybrid.ts";
 import { RoutingJournal } from "../routing-journal.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
@@ -393,6 +394,19 @@ export interface BoardState extends WebState {
   compareError: string | null;
   /** P7 M5 observability snapshot (§15); null when config/journal unavailable. */
   intelligence: IntelligenceSnapshot | null;
+  /** §18 hybrid bench: newest measurable run; provider-dead runs named as skipped, never as scores. */
+  hybridBench: HybridBenchBoardInfo | null;
+}
+
+export interface HybridBenchBoardInfo {
+  runId: string;
+  lane: string;
+  localModel: string;
+  cloudModel: string;
+  localEndpointClass: string;
+  nonMeasurement: string | null;
+  arms: Array<{ arm: string; verified: number; localExecShare: number; cloudCallsPerCompleted: number | null; costPerCompletedUsd: number | null; cellErrors: string }>;
+  skipped: Array<{ runId: string; reason: string }>;
 }
 
 export function buildWebState(store: AgentTreeStore, startedAt: number): WebState {
@@ -853,6 +867,34 @@ export function loadIntelligenceSnapshot(now = Date.now()): IntelligenceSnapshot
   }
 }
 
+/** §18 hybrid bench for the Board: newest measurable run; dead runs skipped + named. */
+export function loadHybridBenchBoardInfo(): HybridBenchBoardInfo | null {
+  try {
+    const selection = selectHybridSummary(RA_ROOT);
+    if (!selection) return null;
+    const s = selection.summary;
+    return {
+      runId: s.runId,
+      lane: s.lane,
+      localModel: s.localModel,
+      cloudModel: s.cloudModel,
+      localEndpointClass: s.localEndpointClass,
+      nonMeasurement: hybridNonMeasurementReason(s),
+      arms: s.metrics.map((m) => ({
+        arm: m.arm,
+        verified: m.verifiedCompletionRate,
+        localExecShare: m.localExecutionShare,
+        cloudCallsPerCompleted: m.cloudCallsPerCompleted,
+        costPerCompletedUsd: m.costPerCompletedUsd,
+        cellErrors: Object.entries(m.cellErrors).map(([c, n]) => `${c}×${n}`).join(" · "),
+      })),
+      skipped: selection.skipped,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function buildBoardState(
   store: AgentTreeStore,
   startedAt: number,
@@ -897,9 +939,11 @@ export function buildBoardState(
     }
   }
   const intelligence = loadIntelligenceSnapshot();
+  const hybridBench = loadHybridBenchBoardInfo();
   return {
     ...base,
     intelligence,
+    hybridBench,
     band: buildBand(base.tree, Date.now(), undefined, bandIntelligenceOf(intelligence)),
     tasks: (() => {
       const live = buildTasks(base.tree);
@@ -1671,8 +1715,25 @@ source.addEventListener('telemetry', (e) => { try { const t = JSON.parse(e.data)
 `;
 
 /** P7 M5 Intelligence section (§15): ladder, why-this-model, escalations, tribunal, budgets, memories, success rates, provider health, hardware. */
-export function renderIntelligence(snap: IntelligenceSnapshot | null): string {
-  if (!snap) return `<p class="empty">Intelligence snapshot unavailable (config or journal unreadable). Run <code>ra intelligence observe</code> for the same surface on the CLI.</p>`;
+export function renderHybridBench(info: HybridBenchBoardInfo | null): string {
+  if (!info) return `<h3>Hybrid bench (§18)</h3><p class="empty">No hybrid bench run yet — <code>ra bench hybrid run --suite all</code>.</p>`;
+  const rows = info.arms.map((a) =>
+    `<tr><td class="mono">${escapeHtml(a.arm)}</td><td class="num">${a.verified.toFixed(3)}</td><td class="num">${a.localExecShare.toFixed(3)}</td><td class="num">${a.cloudCallsPerCompleted?.toFixed(2) ?? "—"}</td><td class="num">${a.costPerCompletedUsd != null ? `$${a.costPerCompletedUsd.toFixed(4)}` : "—"}</td><td class="dim">${escapeHtml(a.cellErrors)}</td></tr>`,
+  ).join("");
+  const skipped = info.skipped.map((s) =>
+    `<p class="dim">skipped newer run <span class="mono">${escapeHtml(s.runId)}</span>: ${escapeHtml(s.reason)}</p>`,
+  ).join("");
+  const laneLabel = info.lane === "live"
+    ? (info.localEndpointClass === "local" ? "live · local-class-via-gateway" : "live")
+    : "recorded (scripted providers — machinery proof, not live model scores)";
+  return `<h3>Hybrid bench (§18)</h3>
+<p>Run <span class="mono">${escapeHtml(info.runId)}</span> · ${escapeHtml(laneLabel)} · local <span class="mono">${escapeHtml(info.localModel)}</span> · cloud <span class="mono">${escapeHtml(info.cloudModel)}</span>${info.nonMeasurement ? ` · <strong>non-measurement:</strong> ${escapeHtml(info.nonMeasurement)}` : ""}</p>
+<table><thead><tr><th>Arm</th><th class="num">Verified</th><th class="num">Local-exec share</th><th class="num">Cloud calls/done</th><th class="num">Cost/done</th><th>Cell errors</th></tr></thead><tbody>${rows}</tbody></table>
+${skipped}`;
+}
+
+export function renderIntelligence(snap: IntelligenceSnapshot | null, hybridBench: HybridBenchBoardInfo | null = null): string {
+  if (!snap) return `<p class="empty">Intelligence snapshot unavailable (config or journal unreadable). Run <code>ra intelligence observe</code> for the same surface on the CLI.</p>${renderHybridBench(hybridBench)}`;
   const ladderRows = snap.tiers.map((t) =>
     `<tr><td class="mono">L${t.index} ${escapeHtml(t.level)}</td><td class="mono">${escapeHtml(t.model ?? "(deterministic)")}</td><td>${escapeHtml(t.endpointClass)}</td><td class="dim">${escapeHtml(t.source)}${t.allowCloud != null ? ` · allow_cloud=${t.allowCloud}` : ""}</td></tr>`,
   ).join("");
@@ -1724,7 +1785,8 @@ ${snap.experience ? `<p>Experience store: ${snap.experience.records} record(s) �
 <h3>Provider health</h3>
 <table><thead><tr><th>Provider</th><th>Status</th><th>Probed</th><th>Detail</th></tr></thead><tbody>${healthRows}</tbody></table>
 <h3>Hardware</h3>
-<p>${escapeHtml(hw.platform)}/${escapeHtml(hw.arch)} · RAM ${fmtBytes(hw.ramBytes)} · CPU ${hw.cpuCount} core(s)${hw.cpuModel ? ` (${escapeHtml(hw.cpuModel)})` : ""} · VRAM ${hw.vram.status === "detected" ? `${fmtBytes(hw.vram.bytes!)} (${escapeHtml(hw.vram.source)})` : `unknown — ${escapeHtml(hw.vram.reason ?? "not exposed")}`}</p>`;
+<p>${escapeHtml(hw.platform)}/${escapeHtml(hw.arch)} · RAM ${fmtBytes(hw.ramBytes)} · CPU ${hw.cpuCount} core(s)${hw.cpuModel ? ` (${escapeHtml(hw.cpuModel)})` : ""} · VRAM ${hw.vram.status === "detected" ? `${fmtBytes(hw.vram.bytes!)} (${escapeHtml(hw.vram.source)})` : `unknown — ${escapeHtml(hw.vram.reason ?? "not exposed")}`}</p>
+${renderHybridBench(hybridBench)}`;
 }
 
 export function renderBoard(state: BoardState): string {
@@ -1748,7 +1810,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section id="moa-section"><h2><span class="kicker">MoA</span>Proposals · critics · synthesis</h2>${renderMoa(state.moa)}</section>
 <section id="swarm-section"><h2><span class="kicker">Swarm</span>Worktrees</h2>${renderSwarm(state.swarm)}</section>
 <section id="diff-section"><h2><span class="kicker">Checkpoints</span>Diff viewer</h2>${renderCheckpoints(state.checkpoints)}<div id="diff-out"></div></section>
-<section class="wide" id="intelligence-section"><h2><span class="kicker">Intelligence</span>Adaptive hybrid — ladder · routing · tribunal</h2>${renderIntelligence(state.intelligence)}</section>
+<section class="wide" id="intelligence-section"><h2><span class="kicker">Intelligence</span>Adaptive hybrid — ladder · routing · tribunal</h2>${renderIntelligence(state.intelligence, state.hybridBench)}</section>
 <section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers)}</section>
 <section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke, state.bench)}</section>
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
@@ -1776,6 +1838,7 @@ export function renderDashboard(state: WebState): string {
     compare: null,
     compareError: null,
     intelligence: null,
+    hybridBench: null,
   };
   return renderBoard(board);
 }

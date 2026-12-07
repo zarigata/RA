@@ -173,6 +173,21 @@ describe("Board Intelligence section (§15)", () => {
     }
   });
 
+  test("hybrid bench block shows measurable run + names skipped provider-dead runs", () => {
+    const html = renderIntelligence(null, {
+      runId: "hybrid-2026-12-07T04-57-50", lane: "recorded", localModel: "recorded/local-horus",
+      cloudModel: "anthropic/claude-sonnet-4-5", localEndpointClass: "url-derived", nonMeasurement: null,
+      arms: [{ arm: "hybrid+experience", verified: 0.933, localExecShare: 0.951, cloudCallsPerCompleted: 0.14, costPerCompletedUsd: 0.0011, cellErrors: "" }],
+      skipped: [{ runId: "hybrid-2026-12-07T12-14-02", reason: "provider-dead: all 60 cells are provider errors" }],
+    });
+    expect(html).toContain("Hybrid bench (§18)");
+    expect(html).toContain("hybrid+experience");
+    expect(html).toContain("0.951");
+    expect(html).toContain("recorded (scripted providers");
+    expect(html).toContain("skipped newer run");
+    expect(html).toContain("hybrid-2026-12-07T12-14-02");
+  });
+
   test("hostile journal text stays escaped in the Intelligence section", () => {
     const dir = tempDir("ra-obs-xss-");
     try {

@@ -444,9 +444,24 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         process.exit(EXIT.OK);
       }
       if (hsub === "summary") {
-        const summary = hybrid.loadLatestHybridSummary(benchCwd);
-        if (!summary) { console.error("ra bench hybrid summary: no hybrid summary yet — run `ra bench hybrid run --suite all` first"); process.exit(EXIT.RUNTIME); }
-        console.log(asJson ? JSON.stringify(summary, null, 2) : hybrid.formatHybridSummary(summary));
+        const runFlag = arg("--run");
+        if (runFlag !== undefined && !runFlag) { console.error("ra bench hybrid summary: --run needs a run id (e.g. hybrid-2026-12-07T04-57-50)"); process.exit(EXIT.USAGE); }
+        if (runFlag) {
+          const summary = hybrid.loadHybridSummaryByRun(runFlag, benchCwd);
+          if (!summary) { console.error(`ra bench hybrid summary: no summary for run '${runFlag}'`); process.exit(EXIT.RUNTIME); }
+          const reason = hybrid.hybridNonMeasurementReason(summary);
+          if (asJson) { console.log(JSON.stringify(summary, null, 2)); process.exit(EXIT.OK); }
+          console.log(hybrid.formatHybridSummary(summary));
+          if (reason) console.log(`\nnon-measurement: ${reason}`);
+          process.exit(EXIT.OK);
+        }
+        const selection = hybrid.selectHybridSummary(benchCwd);
+        if (!selection) { console.error("ra bench hybrid summary: no hybrid summary yet — run `ra bench hybrid run --suite all` first"); process.exit(EXIT.RUNTIME); }
+        if (asJson) { console.log(JSON.stringify(selection.summary, null, 2)); process.exit(EXIT.OK); }
+        console.log(hybrid.formatHybridSummary(selection.summary));
+        for (const s of selection.skipped) console.log(`\nskipped newer run ${s.runId}: ${s.reason} (inspect with --run ${s.runId})`);
+        const ownReason = hybrid.hybridNonMeasurementReason(selection.summary);
+        if (ownReason) console.log(`\nnon-measurement: ${ownReason} — no measurable hybrid run on disk yet`);
         process.exit(EXIT.OK);
       }
       if (hsub === "run") {

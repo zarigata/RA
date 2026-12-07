@@ -5,7 +5,7 @@
 // Recorded lane: scripted fake providers, labelled; no live cells.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,7 +13,10 @@ import {
   armConfigFor,
   buildHybridPlan,
   HYBRID_ARMS,
+  hybridNonMeasurementReason,
+  loadHybridSummaryByRun,
   loadHybridTasks,
+  selectHybridSummary,
   profileForTask,
   runHybridRecorded,
   scoreHybridRows,
@@ -156,6 +159,52 @@ describe("recorded hybrid run (§18, scripted providers)", () => {
     expect(hybrid.verifiedCompletionRate).toBe(0);
     expect(hybrid.cloudCallsPerCompleted).toBeNull();
     expect(hybrid.localExecutionShare).toBeCloseTo(2 / 3, 5);
+  });
+
+  test("summary selection skips provider-dead runs and names them (never scores)", () => {
+    const dir = tempDir("ra-hybrid-select-");
+    try {
+      const runs = join(dir, "benchmarks", "runs");
+      mkdirSync(runs, { recursive: true });
+      const metric = (over: Record<string, unknown>) => ({
+        arm: "hybrid", tasks: 15, verifiedCompletionRate: 0.5, localOnlyCompletion: 0.5,
+        cloudAssistedCompletion: 0, localExecutionShare: 0.9, cloudCallsPerCompleted: 1,
+        cloudTokensPerCompleted: 100, costPerCompletedUsd: 0.01, meanWallMs: 100,
+        totalRetries: 0, regressions: 0, memoryUsefulness: null,
+        repeatedProblemResolution: null, meanContextUtilization: 0.05,
+        externalCalls: 1, deniedCloud: 0, cellErrors: {}, ...over,
+      });
+      const summary = (runId: string, lane: string, metrics: unknown[]) => ({
+        runId, date: "2026-12-07", lane, suite: "all", localModel: "l", cloudModel: "c",
+        localEndpointClass: "url-derived", scaffoldVersion: "ra-bench-scaffold-v1",
+        seedTaskIds: [], evalTaskIds: [], controls: [], metrics, rows: 60, honesty: [],
+      });
+      const measurable = summary("hybrid-2026-12-07T04-57-50", "recorded", [metric({})]);
+      const dead = summary("hybrid-2026-12-07T12-14-02", "live", [metric({
+        verifiedCompletionRate: 0, cloudTokensPerCompleted: null, costPerCompletedUsd: null,
+        meanContextUtilization: 0, externalCalls: 0, cellErrors: { provider: 15 },
+      })]);
+      const silentZero = summary("hybrid-2026-12-07T13-00-00", "live", [metric({
+        verifiedCompletionRate: 0, cloudTokensPerCompleted: null, costPerCompletedUsd: null,
+        meanContextUtilization: 0, externalCalls: 0, cellErrors: {},
+      })]);
+      writeFileSync(join(runs, "hybrid-2026-12-07T04-57-50-summary.json"), JSON.stringify(measurable));
+      writeFileSync(join(runs, "hybrid-2026-12-07T12-14-02-summary.json"), JSON.stringify(dead));
+      writeFileSync(join(runs, "hybrid-2026-12-07T13-00-00-summary.json"), JSON.stringify(silentZero));
+      expect(hybridNonMeasurementReason(measurable as never)).toBeNull();
+      expect(hybridNonMeasurementReason(dead as never)).toContain("provider-dead");
+      expect(hybridNonMeasurementReason(silentZero as never)).toContain("no inference");
+      const selection = selectHybridSummary(dir)!;
+      expect(selection.summary.runId).toBe("hybrid-2026-12-07T04-57-50");
+      expect(selection.skipped.map((s) => s.runId)).toEqual([
+        "hybrid-2026-12-07T13-00-00",
+        "hybrid-2026-12-07T12-14-02",
+      ]);
+      expect(loadHybridSummaryByRun("hybrid-2026-12-07T12-14-02", dir)?.runId).toBe("hybrid-2026-12-07T12-14-02");
+      expect(loadHybridSummaryByRun("hybrid-nope", dir)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("task profiles: easy local-solvable, categories shared for repeats", () => {

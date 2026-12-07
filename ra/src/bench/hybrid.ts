@@ -664,6 +664,79 @@ export function loadLatestHybridSummary(cwd = RA_ROOT): HybridSummary | null {
   }
 }
 
+/** All hybrid run summaries on disk, newest run first (run ids are timestamped). */
+export function listHybridSummaries(cwd = RA_ROOT): HybridSummary[] {
+  const dir = hybridRunsDir(cwd);
+  if (!existsSync(dir)) return [];
+  const out: HybridSummary[] = [];
+  for (const name of readdirSync(dir).sort().reverse()) {
+    if (!name.startsWith("hybrid-") || !name.endsWith("-summary.json")) continue;
+    try {
+      out.push(JSON.parse(readFileSync(join(dir, name), "utf-8")) as HybridSummary);
+    } catch {
+      // unreadable summary: skip, never fabricate
+    }
+  }
+  return out;
+}
+
+export function loadHybridSummaryByRun(runId: string, cwd = RA_ROOT): HybridSummary | null {
+  const path = join(hybridRunsDir(cwd), `${runId}-summary.json`);
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf-8")) as HybridSummary;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why a run is NOT a measurement, or null when it is one. A run where
+ * every cell died at the provider (auth-blocked, route down) or where
+ * no inference happened at all (live lane, zero tokens, zero verified)
+ * proves lane honesty, never model scores — summary selection must
+ * skip it by default and say so.
+ */
+export function hybridNonMeasurementReason(summary: HybridSummary): string | null {
+  const totalTasks = summary.metrics.reduce((n, m) => n + m.tasks, 0);
+  const providerErrors = summary.metrics.reduce((n, m) => n + (m.cellErrors?.provider ?? 0), 0);
+  if (totalTasks > 0 && providerErrors >= totalTasks) {
+    return `provider-dead: all ${totalTasks} cells are provider errors (auth/route) — auth-blocked evidence, not scores`;
+  }
+  if (summary.lane === "live") {
+    const verified = summary.metrics.reduce((n, m) => n + m.verifiedCompletionRate * m.tasks, 0);
+    const cloudTok = summary.metrics.reduce((n, m) => n + (m.cloudTokensPerCompleted ?? 0), 0);
+    if (verified === 0 && cloudTok === 0 && summary.metrics.every((m) => m.meanContextUtilization === 0)) {
+      return "no inference recorded (live lane, zero tokens/context on every arm) — non-measurement";
+    }
+  }
+  return null;
+}
+
+export interface HybridSummarySelection {
+  summary: HybridSummary;
+  /** Newer runs skipped because they are non-measurements, newest first. */
+  skipped: Array<{ runId: string; reason: string }>;
+}
+
+/**
+ * Default summary selection: the newest run that is an actual
+ * measurement. Provider-dead runs are skipped and named, never
+ * silently presented as the latest result. Falls back to the newest
+ * run (with its non-measurement reason) when nothing measurable exists.
+ */
+export function selectHybridSummary(cwd = RA_ROOT): HybridSummarySelection | null {
+  const all = listHybridSummaries(cwd);
+  if (!all.length) return null;
+  const skipped: Array<{ runId: string; reason: string }> = [];
+  for (const s of all) {
+    const reason = hybridNonMeasurementReason(s);
+    if (!reason) return { summary: s, skipped };
+    skipped.push({ runId: s.runId, reason });
+  }
+  return { summary: all[0], skipped: skipped.slice(1) };
+}
+
 export function formatHybridSummary(summary: HybridSummary): string {
   const lines: string[] = [];
   lines.push(`Hybrid bench (§18) — ${summary.lane} lane · suite ${summary.suite} · local ${summary.localModel} · cloud ${summary.cloudModel} · ${summary.runId}`);

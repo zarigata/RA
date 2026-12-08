@@ -466,14 +466,22 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       }
       if (hsub === "run") {
         const live = args.includes("--live");
+        const resume = arg("--resume");
+        if (resume !== undefined && !resume) { console.error("ra bench hybrid run: --resume needs a run id (e.g. hybrid-2026-12-08T13-43-57)"); process.exit(EXIT.USAGE); }
         const localModel = arg("--local-model");
         const cloudModel = arg("--cloud-model");
         const localEndpointClass = arg("--local-endpoint-class");
         if (localEndpointClass !== undefined && localEndpointClass !== "local" && localEndpointClass !== "external") { console.error("ra bench hybrid run: --local-endpoint-class must be local or external"); process.exit(EXIT.USAGE); }
-        if (live && (!localModel || !cloudModel)) { console.error("ra bench hybrid run --live: --local-model and --cloud-model are required (pin both models so arms are attributable)"); process.exit(EXIT.USAGE); }
+        if (live && !resume && (!localModel || !cloudModel)) { console.error("ra bench hybrid run --live: --local-model and --cloud-model are required (pin both models so arms are attributable)"); process.exit(EXIT.USAGE); }
+        // Resume: the meta sidecar is authoritative; explicitly passed
+        // models/class must match it or the runner refuses by name.
+        const resumeMeta = resume ? hybrid.loadHybridMeta(resume, hybrid.hybridRunsDir(benchCwd)) : null;
+        if (resume && !resumeMeta) { console.error(`ra bench hybrid run: cannot resume '${resume}': no meta sidecar in benchmarks/runs/`); process.exit(EXIT.RUNTIME); }
+        if (resumeMeta && live !== (resumeMeta.lane === "live")) { console.error(`ra bench hybrid run: --resume ${resume} is a ${resumeMeta.lane}-lane run; ${resumeMeta.lane === "live" ? "pass --live" : "drop --live"} to resume it`); process.exit(EXIT.USAGE); }
+        const suiteForRun = (arg("--suite") ?? resumeMeta?.suite ?? suiteFlag) as "tb" | "pro" | "ownwork" | "all";
         const { summary, rows } = live
-          ? await hybrid.runHybridLive({ suite: suiteFlag as "tb" | "pro" | "ownwork" | "all", localModel: localModel!, cloudModel: cloudModel!, cwd: benchCwd, ...(localEndpointClass ? { localEndpointClass: localEndpointClass as "local" | "external" } : {}) })
-          : await hybrid.runHybridRecorded({ suite: suiteFlag as "tb" | "pro" | "ownwork" | "all", cwd: benchCwd, ...(localModel ? { localModel } : {}), ...(cloudModel ? { cloudModel } : {}) });
+          ? await hybrid.runHybridLive({ suite: suiteForRun, localModel: localModel ?? resumeMeta!.localModel, cloudModel: cloudModel ?? resumeMeta!.cloudModel, cwd: benchCwd, ...(localEndpointClass ? { localEndpointClass: localEndpointClass as "local" | "external" } : resumeMeta && resumeMeta.localEndpointClass !== "url-derived" ? { localEndpointClass: resumeMeta.localEndpointClass } : {}), ...(resume ? { resume } : {}) })
+          : await hybrid.runHybridRecorded({ suite: suiteForRun, cwd: benchCwd, ...(localModel ? { localModel } : resumeMeta ? { localModel: resumeMeta.localModel } : {}), ...(cloudModel ? { cloudModel } : resumeMeta ? { cloudModel: resumeMeta.cloudModel } : {}), ...(resume ? { resume } : {}) });
         console.log(asJson ? JSON.stringify(summary, null, 2) : hybrid.formatHybridSummary(summary));
         console.log(`rows: benchmarks/runs/${summary.runId}.jsonl · summary: benchmarks/runs/${summary.runId}-summary.json (${rows.length} rows)`);
         process.exit(EXIT.OK);

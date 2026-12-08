@@ -9,6 +9,7 @@ ra/tests/hardware-health.test.ts
 ra/tests/observability.test.ts
 ra/tests/hybrid-bench.test.ts
 ra/tests/hybrid-live-lane.test.ts
+ra/tests/hybrid-resume.test.ts
 ra/tests/adaptive-run.test.ts
 ra/tests/agents-catalog.test.ts
 ra/tests/airgap.test.ts

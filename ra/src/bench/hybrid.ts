@@ -32,7 +32,7 @@
 // runVerify. Metrics per §18; local-execution share is MEASURED
 // against the 80–95% design target, never assumed.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
@@ -219,6 +219,8 @@ export interface HybridRow {
   arm: HybridArm;
   taskId: string;
   suite: BenchSuite;
+  /** seed = experience-seeding cell; eval = scored cell (absent = eval, pre-resume rows). */
+  phase?: "seed" | "eval";
   pass: boolean;
   /** Why the cell failed to run/complete (live lane; absent = ran clean). */
   cellError?: CellError;
@@ -323,10 +325,301 @@ export interface HybridSummary {
   metrics: ArmMetrics[];
   rows: number;
   honesty: string[];
+  /** True when fewer than totalCells eval rows are checkpointed (resumable, never a full measurement). */
+  partial?: boolean;
+  /** Eval cells checkpointed so far. */
+  completedCells?: number;
+  /** Eval cells in the full run (4 arms × eval tasks). */
+  totalCells?: number;
+  /** Seed cells checkpointed so far. */
+  completedSeedCells?: number;
+  /** True when this run was completed via --resume after an interruption. */
+  resumed?: boolean;
+}
+
+/** Resume refused: missing meta sidecar or config mismatch (named, never silent). */
+export class HybridResumeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "HybridResumeError";
+  }
+}
+
+/**
+ * Test hook simulating a mid-run kill (VM reboot): thrown after N
+ * newly checkpointed cells. Checkpointed rows survive; no summary
+ * is written — exactly like a real kill.
+ */
+export class HybridAbortError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "HybridAbortError";
+  }
+}
+
+/** Run configuration sidecar, written before the first cell runs. */
+export interface HybridRunMeta {
+  runId: string;
+  lane: "recorded" | "live";
+  suite: string;
+  localModel: string;
+  cloudModel: string;
+  localEndpointClass: EndpointClass | "url-derived";
+  scaffoldVersion: string;
+  seedTaskIds: string[];
+  evalTaskIds: string[];
+  controls: ControlResult[];
+  startedAt: string;
+}
+
+export function hybridCellKey(phase: "seed" | "eval", arm: HybridArm, taskId: string): string {
+  return `${phase}|${arm}|${taskId}`;
+}
+
+export function hybridMetaPath(runId: string, runsDir: string): string {
+  return join(runsDir, `${runId}-meta.json`);
+}
+
+export function hybridRowsPath(runId: string, runsDir: string): string {
+  return join(runsDir, `${runId}.jsonl`);
+}
+
+export function loadHybridMeta(runId: string, runsDir: string): HybridRunMeta | null {
+  const path = hybridMetaPath(runId, runsDir);
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf-8")) as HybridRunMeta;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checkpointed rows for a run. Torn trailing lines (kill mid-write)
+ * are skipped — the cell simply re-runs on resume.
+ */
+export function loadHybridRows(runId: string, runsDir: string): HybridRow[] {
+  const path = hybridRowsPath(runId, runsDir);
+  if (!existsSync(path)) return [];
+  const rows: HybridRow[] = [];
+  for (const line of readFileSync(path, "utf-8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      rows.push(JSON.parse(line) as HybridRow);
+    } catch {
+      // torn write from a kill: skip, the cell re-runs on resume
+    }
+  }
+  return rows;
+}
+
+/** Append one completed cell row and fsync — a reboot loses at most the in-flight cell. */
+export function appendHybridRow(runId: string, runsDir: string, row: HybridRow): void {
+  mkdirSync(runsDir, { recursive: true });
+  const fd = openSync(hybridRowsPath(runId, runsDir), "a");
+  try {
+    writeSync(fd, JSON.stringify(row) + "\n");
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function hybridHonesty(meta: HybridRunMeta): string[] {
+  if (meta.lane === "recorded") {
+    return [
+      "recorded lane: scripted fake providers behind the real M2 gateway choke point (arm enforcement is real; model behaviour is scripted by difficulty class)",
+      "completion decided by each task's real verify.ts after recorded solution replay; controls proven both ways",
+      "tokens are chars/4 estimates; cost uses the price table for the named cloud model; wall time uses the recorded-lane model (120ms + out/20 per call)",
+      "held-out: experience seeded only from seed tasks; eval tasks disjoint (pinned by tests)",
+      "local-execution share measured from call counters; 80–95% is the design target, not a claim",
+      "regressions in the recorded lane are 0 by script construction; the live lane measures real regressions",
+    ];
+  }
+  return [
+    "live lane: real agent loop per arm; arm configs differ only in intelligence.mode + memory.enabled (model slots pinned per arm: agent.ptah, tier_models, small_model)",
+    "completion by each task's real verify.ts; controls proven both ways",
+    "tokens/cost from the usage ledger split by endpoint class; call counts approximate — local/cloud calls derived from usage-ledger model deltas + mentor escalation count (the ledger stores tokens, not request counts)",
+    "cell failures record cellError by class (policy-denial/provider/config/other); a zero-token row without a cellError means the model ran and produced nothing measurable",
+    ...(meta.localEndpointClass === "local"
+      ? ["local model is local-class-via-gateway: self-hosted behind a remote gateway, designated local-class by explicit override — bytes leave the machine to the operator's gateway; not true-local, and OFFLINE-arm results must be read with that label"]
+      : ["endpoint classes are URL-derived at the gateway (loopback/LAN = local, everything else external)"]),
+    "held-out: experience seeded only from seed tasks; eval tasks disjoint",
+    "local-execution share measured from call counters; 80–95% is the design target, not a claim",
+  ];
+}
+
+/** Summary computed from meta + checkpointed rows (on demand; partial-aware). */
+export function buildHybridSummary(meta: HybridRunMeta, rows: HybridRow[], opts: { resumed?: boolean } = {}): HybridSummary {
+  const evalRows = rows.filter((r) => (r.phase ?? "eval") === "eval");
+  const seedRows = rows.filter((r) => r.phase === "seed");
+  const totalCells = HYBRID_ARMS.length * meta.evalTaskIds.length;
+  const partial = evalRows.length < totalCells || seedRows.length < meta.seedTaskIds.length;
+  const honesty = hybridHonesty(meta);
+  if (partial) {
+    honesty.unshift(
+      `PARTIAL run: ${evalRows.length}/${totalCells} eval cells + ${seedRows.length}/${meta.seedTaskIds.length} seed cells checkpointed — metrics cover completed cells only; resume with: ra bench hybrid run --resume ${meta.runId}${meta.lane === "live" ? " --live" : ""}`,
+    );
+  }
+  if (opts.resumed) {
+    honesty.push("run completed via --resume after an interruption; checkpointed cells were not re-run (seed experience replayed deterministically / store dedupe-reinforced)");
+  }
+  return {
+    runId: meta.runId,
+    date: meta.startedAt.slice(0, 10),
+    lane: meta.lane,
+    suite: meta.suite,
+    localModel: meta.localModel,
+    cloudModel: meta.cloudModel,
+    localEndpointClass: meta.localEndpointClass,
+    scaffoldVersion: meta.scaffoldVersion,
+    seedTaskIds: meta.seedTaskIds,
+    evalTaskIds: meta.evalTaskIds,
+    controls: meta.controls,
+    metrics: scoreHybridRows(evalRows),
+    rows: evalRows.length,
+    honesty,
+    partial,
+    completedCells: evalRows.length,
+    totalCells,
+    completedSeedCells: seedRows.length,
+    ...(opts.resumed ? { resumed: true } : {}),
+  };
 }
 
 export function hybridRunId(now: Date): string {
   return "hybrid-" + now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+}
+
+// ------------------------------------------------- checkpoint / resume
+
+export interface HybridRunOptions {
+  /** Resume an interrupted run by id (meta sidecar is authoritative). */
+  resume?: string;
+  /** Explicit run id for a fresh run (default: timestamped). */
+  runId?: string;
+  /** Runs directory override (default: <cwd>/benchmarks/runs). */
+  runsDir?: string;
+  /** Test hook: throw HybridAbortError after N newly checkpointed cells. */
+  abortAfterCells?: number;
+}
+
+interface PreparedHybridRun {
+  meta: HybridRunMeta;
+  seed: BenchTask[];
+  evalTasks: BenchTask[];
+  runsDir: string;
+  /** Rows already checkpointed (resume), keyed by hybridCellKey. */
+  done: Map<string, HybridRow>;
+  resumed: boolean;
+  checkpoint: (row: HybridRow) => void;
+  allRows: () => HybridRow[];
+}
+
+async function prepareHybridRun(
+  lane: "recorded" | "live",
+  req: {
+    suite: BenchSuite | "all";
+    localModel: string;
+    cloudModel: string;
+    localEndpointClass?: EndpointClass;
+    cwd: string;
+    taskIds?: string[];
+    writeArtifacts: boolean;
+    now: () => Date;
+  } & HybridRunOptions,
+): Promise<PreparedHybridRun> {
+  const runsDir = req.runsDir ?? hybridRunsDir(req.cwd);
+  const all = loadHybridTasks(req.suite, req.cwd).filter((t) => !req.taskIds?.length || req.taskIds.includes(t.meta.id));
+  if (!all.length) throw new Error("hybrid bench: no tasks selected");
+  const { seed, eval: evalTasks } = splitHeldOut(all);
+
+  let meta: HybridRunMeta;
+  let resumed = false;
+  if (req.resume) {
+    const loaded = loadHybridMeta(req.resume, runsDir);
+    if (!loaded) {
+      throw new HybridResumeError(`cannot resume ${req.resume}: no meta sidecar at ${hybridMetaPath(req.resume, runsDir)} (run never started checkpointing, or wrong --cwd/--runs-dir)`);
+    }
+    meta = loaded;
+    resumed = true;
+    const mismatch = (field: string, metaVal: string, reqVal: string) => {
+      throw new HybridResumeError(`hybrid resume config mismatch: ${field} meta=${metaVal} requested=${reqVal} — resume runs the meta config; start a fresh run for a different config`);
+    };
+    if (meta.lane !== lane) mismatch("lane", meta.lane, lane);
+    if (meta.suite !== req.suite) mismatch("suite", meta.suite, req.suite);
+    if (meta.localModel !== req.localModel) mismatch("localModel", meta.localModel, req.localModel);
+    if (meta.cloudModel !== req.cloudModel) mismatch("cloudModel", meta.cloudModel, req.cloudModel);
+    const reqClass = req.localEndpointClass ?? "url-derived";
+    if (meta.localEndpointClass !== reqClass) mismatch("localEndpointClass", meta.localEndpointClass, reqClass);
+    const seedIds = seed.map((t) => t.meta.id).join(",");
+    const evalIds = evalTasks.map((t) => t.meta.id).join(",");
+    if (seedIds !== meta.seedTaskIds.join(",") || evalIds !== meta.evalTaskIds.join(",")) {
+      throw new HybridResumeError(`hybrid resume config mismatch: held-out split changed (meta seed=[${meta.seedTaskIds.join(",")}] eval=[${meta.evalTaskIds.join(",")}]; current seed=[${seedIds}] eval=[${evalIds}]) — task set changed since the run started`);
+    }
+  } else {
+    const controls = await runControls(all);
+    const bad = controls.filter((c) => !c.ok);
+    if (bad.length) throw new Error(`hybrid bench: verifier controls failed for ${bad.map((b) => b.taskId).join(", ")} — broken tasks never score`);
+    const now = req.now();
+    meta = {
+      runId: req.runId ?? hybridRunId(now),
+      lane,
+      suite: req.suite,
+      localModel: req.localModel,
+      cloudModel: req.cloudModel,
+      localEndpointClass: req.localEndpointClass ?? "url-derived",
+      scaffoldVersion: "ra-bench-scaffold-v1",
+      seedTaskIds: seed.map((t) => t.meta.id),
+      evalTaskIds: evalTasks.map((t) => t.meta.id),
+      controls,
+      startedAt: now.toISOString(),
+    };
+    if (req.writeArtifacts) {
+      if (loadHybridMeta(meta.runId, runsDir)) {
+        throw new HybridResumeError(`run ${meta.runId} already exists — resume it with --resume ${meta.runId} or start a fresh run`);
+      }
+      mkdirSync(runsDir, { recursive: true });
+      writeFileSync(hybridMetaPath(meta.runId, runsDir), JSON.stringify(meta, null, 2), "utf-8");
+      writeFileSync(hybridRowsPath(meta.runId, runsDir), "", "utf-8");
+    }
+  }
+
+  const done = new Map<string, HybridRow>();
+  if (req.writeArtifacts) {
+    for (const row of loadHybridRows(meta.runId, runsDir)) {
+      done.set(hybridCellKey(row.phase ?? "eval", row.arm, row.taskId), row);
+    }
+  }
+  let newCells = 0;
+  const checkpoint = (row: HybridRow) => {
+    done.set(hybridCellKey(row.phase ?? "eval", row.arm, row.taskId), row);
+    if (req.writeArtifacts) appendHybridRow(meta.runId, runsDir, row);
+    newCells++;
+    if (req.abortAfterCells !== undefined && newCells >= req.abortAfterCells) {
+      throw new HybridAbortError(`hybrid bench aborted after ${newCells} checkpointed cells (kill simulation) — resume with --resume ${meta.runId}`);
+    }
+  };
+  return {
+    meta,
+    seed,
+    evalTasks,
+    runsDir,
+    done,
+    resumed,
+    checkpoint,
+    allRows: () => [...done.values()],
+  };
+}
+
+function finishHybridRun(prep: PreparedHybridRun, writeArtifacts: boolean): { summary: HybridSummary; rows: HybridRow[] } {
+  const rows = prep.allRows().filter((r) => (r.phase ?? "eval") === "eval");
+  const summary = buildHybridSummary(prep.meta, prep.allRows(), { resumed: prep.resumed });
+  if (writeArtifacts) {
+    writeFileSync(join(prep.runsDir, `${prep.meta.runId}-summary.json`), JSON.stringify(summary, null, 2), "utf-8");
+    writeFileSync(join(prep.runsDir, "hybrid-summary-latest.json"), JSON.stringify(summary, null, 2), "utf-8");
+  }
+  return { summary, rows };
 }
 
 // ------------------------------------------------------- recorded lane
@@ -539,7 +832,7 @@ async function runRecordedTask(
   }
 }
 
-export interface HybridRecordedOptions {
+export interface HybridRecordedOptions extends HybridRunOptions {
   suite?: BenchSuite | "all";
   localModel?: string;
   cloudModel?: string;
@@ -554,89 +847,79 @@ export interface HybridRecordedOptions {
 
 export async function runHybridRecorded(opts: HybridRecordedOptions = {}): Promise<{ summary: HybridSummary; rows: HybridRow[] }> {
   const cwd = opts.cwd ?? RA_ROOT;
-  const suite = opts.suite ?? "all";
-  const localModel = opts.localModel ?? "recorded/local-horus";
-  const cloudModel = opts.cloudModel ?? "anthropic/claude-sonnet-4-5";
-  const all = loadHybridTasks(suite, cwd).filter((t) => !opts.taskIds?.length || opts.taskIds.includes(t.meta.id));
-  if (!all.length) throw new Error("hybrid bench: no tasks selected");
-  const { seed, eval: evalTasks } = splitHeldOut(all);
-  const controls = await runControls(all);
-  const bad = controls.filter((c) => !c.ok);
-  if (bad.length) throw new Error(`hybrid bench: verifier controls failed for ${bad.map((b) => b.taskId).join(", ")} — broken tasks never score`);
+  const writeArtifacts = opts.writeArtifacts ?? true;
+  const prep = await prepareHybridRun("recorded", {
+    suite: opts.suite ?? "all",
+    localModel: opts.localModel ?? "recorded/local-horus",
+    cloudModel: opts.cloudModel ?? "anthropic/claude-sonnet-4-5",
+    cwd,
+    taskIds: opts.taskIds,
+    writeArtifacts,
+    now: opts.now ?? (() => new Date()),
+    resume: opts.resume,
+    runId: opts.runId,
+    runsDir: opts.runsDir,
+    abortAfterCells: opts.abortAfterCells,
+  });
+  const { localModel, cloudModel } = prep.meta;
 
   // Experience seeding: seed tasks ONLY, through the hybrid flow,
   // recorded into a real ExperienceStore (verified outcomes only).
+  // The store is rebuilt deterministically from checkpointed seed
+  // rows on every invocation — resume replays passed seed rows in
+  // order instead of re-running them.
   const expPath = opts.experiencePath ?? join(homedir(), ".ra", "bench", "hybrid-experience.jsonl");
   mkdirSync(join(expPath, ".."), { recursive: true });
   rmSync(expPath, { force: true });
   const store = new ExperienceStore(expPath);
   const seededCategories = new Set<string>();
-  installArmPolicy("hybrid", localModel, cloudModel);
-  for (const task of seed) {
-    const profile = profileForTask(task);
-    const row = await runRecordedTask("hybrid", task, profile, { localModel, cloudModel, store: null, seededCategories });
-    if (row.pass) {
-      store.recordVerified({
-        problemCategory: profile.category,
-        description: `${task.meta.title} (${profile.category} repeat-problem class)`,
-        fingerprint: profile.fingerprint,
-        fingerprintClass: profile.category,
-        rootCause: `scripted recorded lane: ${profile.category} stall class`,
-        failedStrategies: ["local attempt (scripted)"],
-        successfulStrategy: `mentor-guided local implementation for ${profile.category}`,
-        verifiedSolution: `reference solution verified by ${task.meta.id} verify.ts (recorded lane)`,
-        testProcedure: `bun verify.ts (${task.meta.id})`,
-        modelUsed: localModel,
-        evidenceRefs: [`hybrid-seed:${task.meta.id}`],
-        verification: { testsPassed: true, method: "command", detail: "recorded-lane verifier passed on replayed solution" },
-        provenance: { source: "hybrid-bench-seed-recorded", taskSummary: task.meta.id, model: localModel },
-      });
-      seededCategories.add(profile.category);
-    }
-  }
-
-  const rows: HybridRow[] = [];
+  const recordSeed = (task: BenchTask, profile: TaskProfile) => {
+    store.recordVerified({
+      problemCategory: profile.category,
+      description: `${task.meta.title} (${profile.category} repeat-problem class)`,
+      fingerprint: profile.fingerprint,
+      fingerprintClass: profile.category,
+      rootCause: `scripted recorded lane: ${profile.category} stall class`,
+      failedStrategies: ["local attempt (scripted)"],
+      successfulStrategy: `mentor-guided local implementation for ${profile.category}`,
+      verifiedSolution: `reference solution verified by ${task.meta.id} verify.ts (recorded lane)`,
+      testProcedure: `bun verify.ts (${task.meta.id})`,
+      modelUsed: localModel,
+      evidenceRefs: [`hybrid-seed:${task.meta.id}`],
+      verification: { testsPassed: true, method: "command", detail: "recorded-lane verifier passed on replayed solution" },
+      provenance: { source: "hybrid-bench-seed-recorded", taskSummary: task.meta.id, model: localModel },
+    });
+    seededCategories.add(profile.category);
+  };
   try {
+    installArmPolicy("hybrid", localModel, cloudModel);
+    for (const task of prep.seed) {
+      const profile = profileForTask(task);
+      const key = hybridCellKey("seed", "hybrid", task.meta.id);
+      let row = prep.done.get(key);
+      if (!row) {
+        row = { ...(await runRecordedTask("hybrid", task, profile, { localModel, cloudModel, store: null, seededCategories })), phase: "seed" as const };
+        prep.checkpoint(row);
+      }
+      if (row.pass) recordSeed(task, profile);
+    }
     for (const arm of HYBRID_ARMS) {
       installArmPolicy(arm, localModel, cloudModel);
-      for (const task of evalTasks) {
-        rows.push(await runRecordedTask(arm, task, profileForTask(task), {
+      for (const task of prep.evalTasks) {
+        const key = hybridCellKey("eval", arm, task.meta.id);
+        if (prep.done.has(key)) continue;
+        const row = await runRecordedTask(arm, task, profileForTask(task), {
           localModel, cloudModel,
           store: arm === "hybrid+experience" ? store : null,
           seededCategories,
-        }));
+        });
+        prep.checkpoint({ ...row, phase: "eval" });
       }
     }
   } finally {
     clearProviderPolicy();
   }
-
-  const now = (opts.now ?? (() => new Date()))();
-  const summary: HybridSummary = {
-    runId: hybridRunId(now),
-    date: now.toISOString().slice(0, 10),
-    lane: "recorded",
-    suite,
-    localModel,
-    cloudModel,
-    localEndpointClass: "url-derived",
-    scaffoldVersion: "ra-bench-scaffold-v1",
-    seedTaskIds: seed.map((t) => t.meta.id),
-    evalTaskIds: evalTasks.map((t) => t.meta.id),
-    controls,
-    metrics: scoreHybridRows(rows),
-    rows: rows.length,
-    honesty: [
-      "recorded lane: scripted fake providers behind the real M2 gateway choke point (arm enforcement is real; model behaviour is scripted by difficulty class)",
-      "completion decided by each task's real verify.ts after recorded solution replay; controls proven both ways",
-      "tokens are chars/4 estimates; cost uses the price table for the named cloud model; wall time uses the recorded-lane model (120ms + out/20 per call)",
-      "held-out: experience seeded only from seed tasks; eval tasks disjoint (pinned by tests)",
-      "local-execution share measured from call counters; 80–95% is the design target, not a claim",
-      "regressions in the recorded lane are 0 by script construction; the live lane measures real regressions",
-    ],
-  };
-  if (opts.writeArtifacts ?? true) writeHybridArtifacts(summary, rows, cwd);
-  return { summary, rows };
+  return finishHybridRun(prep, writeArtifacts);
 }
 
 export function hybridRunsDir(cwd = RA_ROOT): string {
@@ -664,24 +947,60 @@ export function loadLatestHybridSummary(cwd = RA_ROOT): HybridSummary | null {
   }
 }
 
-/** All hybrid run summaries on disk, newest run first (run ids are timestamped). */
-export function listHybridSummaries(cwd = RA_ROOT): HybridSummary[] {
-  const dir = hybridRunsDir(cwd);
+/**
+ * All hybrid run summaries on disk, newest run first (run ids are
+ * timestamped). Checkpointed runs (meta sidecar present) compute
+ * their summary from rows on demand — partial runs included, so
+ * selection can name them instead of silently ignoring them.
+ */
+export function listHybridSummaries(cwd = RA_ROOT, runsDir?: string): HybridSummary[] {
+  const dir = runsDir ?? hybridRunsDir(cwd);
   if (!existsSync(dir)) return [];
-  const out: HybridSummary[] = [];
+  const byRun = new Map<string, HybridSummary>();
   for (const name of readdirSync(dir).sort().reverse()) {
-    if (!name.startsWith("hybrid-") || !name.endsWith("-summary.json")) continue;
-    try {
-      out.push(JSON.parse(readFileSync(join(dir, name), "utf-8")) as HybridSummary);
-    } catch {
-      // unreadable summary: skip, never fabricate
+    if (!name.startsWith("hybrid-")) continue;
+    if (name.endsWith("-summary.json")) {
+      try {
+        const s = JSON.parse(readFileSync(join(dir, name), "utf-8")) as HybridSummary;
+        if (!byRun.has(s.runId)) byRun.set(s.runId, s);
+      } catch {
+        // unreadable summary: skip, never fabricate
+      }
+    } else if (name.endsWith("-meta.json")) {
+      const runId = name.slice(0, -"-meta.json".length);
+      const computed = computeHybridSummary(runId, dir);
+      if (computed) byRun.set(runId, computed);
     }
   }
-  return out;
+  return [...byRun.values()].sort((a, b) => b.runId.localeCompare(a.runId));
 }
 
-export function loadHybridSummaryByRun(runId: string, cwd = RA_ROOT): HybridSummary | null {
-  const path = join(hybridRunsDir(cwd), `${runId}-summary.json`);
+/** Summary from meta + checkpointed rows, or null when no meta sidecar exists. */
+export function computeHybridSummary(runId: string, runsDir: string): HybridSummary | null {
+  const meta = loadHybridMeta(runId, runsDir);
+  if (!meta) return null;
+  return buildHybridSummary(meta, loadHybridRows(runId, runsDir));
+}
+
+export function loadHybridSummaryByRun(runId: string, cwd = RA_ROOT, runsDir?: string): HybridSummary | null {
+  const dir = runsDir ?? hybridRunsDir(cwd);
+  // Checkpointed runs: rows are authoritative (summary computed on
+  // demand, partial-aware). Legacy runs without a meta sidecar fall
+  // back to their written summary file.
+  const computed = computeHybridSummary(runId, dir);
+  if (computed) {
+    const path = join(dir, `${runId}-summary.json`);
+    if (existsSync(path)) {
+      try {
+        const written = JSON.parse(readFileSync(path, "utf-8")) as HybridSummary;
+        if (written.resumed) computed.resumed = true;
+      } catch {
+        // computed summary stands
+      }
+    }
+    return computed;
+  }
+  const path = join(dir, `${runId}-summary.json`);
   if (!existsSync(path)) return null;
   try {
     return JSON.parse(readFileSync(path, "utf-8")) as HybridSummary;
@@ -698,6 +1017,9 @@ export function loadHybridSummaryByRun(runId: string, cwd = RA_ROOT): HybridSumm
  * skip it by default and say so.
  */
 export function hybridNonMeasurementReason(summary: HybridSummary): string | null {
+  if (summary.partial) {
+    return `partial: ${summary.completedCells ?? 0}/${summary.totalCells ?? "?"} eval cells checkpointed — resumable with --resume ${summary.runId}, not a full measurement`;
+  }
   const totalTasks = summary.metrics.reduce((n, m) => n + m.tasks, 0);
   const providerErrors = summary.metrics.reduce((n, m) => n + (m.cellErrors?.provider ?? 0), 0);
   if (totalTasks > 0 && providerErrors >= totalTasks) {
@@ -725,8 +1047,8 @@ export interface HybridSummarySelection {
  * silently presented as the latest result. Falls back to the newest
  * run (with its non-measurement reason) when nothing measurable exists.
  */
-export function selectHybridSummary(cwd = RA_ROOT): HybridSummarySelection | null {
-  const all = listHybridSummaries(cwd);
+export function selectHybridSummary(cwd = RA_ROOT, runsDir?: string): HybridSummarySelection | null {
+  const all = listHybridSummaries(cwd, runsDir);
   if (!all.length) return null;
   const skipped: Array<{ runId: string; reason: string }> = [];
   for (const s of all) {
@@ -746,6 +1068,11 @@ export function formatHybridSummary(summary: HybridSummary): string {
     lines.push(`endpoint class: local model designated external`);
   }
   lines.push(`held-out split: ${summary.seedTaskIds.length} seed tasks (experience seeding only) · ${summary.evalTaskIds.length} eval tasks · controls ${summary.controls.filter((c) => c.ok).length}/${summary.controls.length} ok`);
+  if (summary.partial) {
+    lines.push(`PARTIAL: ${summary.completedCells ?? 0}/${summary.totalCells ?? "?"} eval cells checkpointed (${summary.completedSeedCells ?? 0}/${summary.seedTaskIds.length} seed) — metrics cover completed cells only, never a full measurement`);
+    lines.push(`resume: ra bench hybrid run --resume ${summary.runId}${summary.lane === "live" ? " --live" : ""}`);
+  }
+  if (summary.resumed) lines.push(`completed via --resume after an interruption (checkpointed cells not re-run)`);
   lines.push("");
   lines.push("arm | verified | local-only | cloud-assisted | local-exec share | cloud calls/done | cloud tok/done | cost/done | mean wall | retries | regressions | memory useful | repeat resolved | ctx util");
   for (const m of summary.metrics) {
@@ -779,7 +1106,7 @@ export function formatHybridSummary(summary: HybridSummary): string {
 
 // ----------------------------------------------------------- live lane
 
-export interface HybridLiveOptions {
+export interface HybridLiveOptions extends HybridRunOptions {
   suite?: BenchSuite | "all";
   localModel: string;
   cloudModel: string;
@@ -789,6 +1116,8 @@ export interface HybridLiveOptions {
   taskIds?: string[];
   writeArtifacts?: boolean;
   now?: () => Date;
+  /** Experience store path (default: per-run under ~/.ra/bench/). */
+  experiencePath?: string;
   /**
    * Endpoint class designated for the local model (see armConfigFor).
    * "local" = local-class-via-gateway for self-hosted models behind a
@@ -805,25 +1134,41 @@ export interface HybridLiveOptions {
  */
 export async function runHybridLive(opts: HybridLiveOptions): Promise<{ summary: HybridSummary; rows: HybridRow[] }> {
   const cwd = opts.cwd ?? RA_ROOT;
-  const suite = opts.suite ?? "all";
+  const writeArtifacts = opts.writeArtifacts ?? true;
   const baseConfig = opts.config ?? loadRaConfig(join(RA_ROOT, "anubis"));
   // P7 live-lane fix: default to the real environment (loadEnv, like
   // bench/run.ts liveLane). The 2026-12-07 run passed env={} through
   // the CLI, so provider {env:VAR} templates and fromEnv keys never
   // resolved — every cell died at client pick.
   const env = opts.env ?? loadEnv();
-  const all = loadHybridTasks(suite, cwd).filter((t) => !opts.taskIds?.length || opts.taskIds.includes(t.meta.id));
-  if (!all.length) throw new Error("hybrid bench: no tasks selected");
-  const { seed, eval: evalTasks } = splitHeldOut(all);
-  const controls = await runControls(all);
-  const bad = controls.filter((c) => !c.ok);
-  if (bad.length) throw new Error(`hybrid bench: verifier controls failed for ${bad.map((b) => b.taskId).join(", ")}`);
+  const prep = await prepareHybridRun("live", {
+    suite: opts.suite ?? "all",
+    localModel: opts.localModel,
+    cloudModel: opts.cloudModel,
+    localEndpointClass: opts.localEndpointClass,
+    cwd,
+    taskIds: opts.taskIds,
+    writeArtifacts,
+    now: opts.now ?? (() => new Date()),
+    resume: opts.resume,
+    runId: opts.runId,
+    runsDir: opts.runsDir,
+    abortAfterCells: opts.abortAfterCells,
+  });
 
-  const expPath = join(homedir(), ".ra", "bench", "hybrid-live-experience.jsonl");
+  // Per-run experience store: a fresh run starts clean; a resumed
+  // run keeps the store its checkpointed seed cells built (the
+  // store dedupe-reinforces, so re-running a seed cell whose row
+  // was lost mid-write reinforces instead of duplicating).
+  const expPath = opts.experiencePath ?? join(homedir(), ".ra", "bench", `hybrid-live-experience-${prep.meta.runId}.jsonl`);
   mkdirSync(join(expPath, ".."), { recursive: true });
-  rmSync(expPath, { force: true });
+  if (!prep.resumed) rmSync(expPath, { force: true });
   const store = new ExperienceStore(expPath);
   const seededCategories = new Set<string>();
+  for (const task of prep.seed) {
+    const row = prep.done.get(hybridCellKey("seed", "hybrid", task.meta.id));
+    if (row?.pass) seededCategories.add(profileForTask(task).category);
+  }
 
   const runLiveTask = async (arm: HybridArm, task: BenchTask, phase: "seed" | "eval"): Promise<HybridRow> => {
     const worktree = materialize(task, "fixture");
@@ -917,43 +1262,20 @@ export async function runHybridLive(opts: HybridLiveOptions): Promise<{ summary:
     return row;
   };
 
-  for (const task of seed) {
+  for (const task of prep.seed) {
+    if (prep.done.has(hybridCellKey("seed", "hybrid", task.meta.id))) continue;
     const row = await runLiveTask("hybrid", task, "seed");
+    prep.checkpoint({ ...row, phase: "seed" });
     if (row.pass) seededCategories.add(profileForTask(task).category);
   }
-  const rows: HybridRow[] = [];
   for (const arm of HYBRID_ARMS) {
-    for (const task of evalTasks) rows.push(await runLiveTask(arm, task, "eval"));
+    for (const task of prep.evalTasks) {
+      if (prep.done.has(hybridCellKey("eval", arm, task.meta.id))) continue;
+      const row = await runLiveTask(arm, task, "eval");
+      prep.checkpoint({ ...row, phase: "eval" });
+    }
   }
-  const now = (opts.now ?? (() => new Date()))();
-  const summary: HybridSummary = {
-    runId: hybridRunId(now),
-    date: now.toISOString().slice(0, 10),
-    lane: "live",
-    suite,
-    localModel: opts.localModel,
-    cloudModel: opts.cloudModel,
-    localEndpointClass: opts.localEndpointClass ?? "url-derived",
-    scaffoldVersion: "ra-bench-scaffold-v1",
-    seedTaskIds: seed.map((t) => t.meta.id),
-    evalTaskIds: evalTasks.map((t) => t.meta.id),
-    controls,
-    metrics: scoreHybridRows(rows),
-    rows: rows.length,
-    honesty: [
-      "live lane: real agent loop per arm; arm configs differ only in intelligence.mode + memory.enabled (model slots pinned per arm: agent.ptah, tier_models, small_model)",
-      "completion by each task's real verify.ts; controls proven both ways",
-      "tokens/cost from the usage ledger split by endpoint class; call counts approximate — local/cloud calls derived from usage-ledger model deltas + mentor escalation count (the ledger stores tokens, not request counts)",
-      "cell failures record cellError by class (policy-denial/provider/config/other); a zero-token row without a cellError means the model ran and produced nothing measurable",
-      ...(opts.localEndpointClass === "local"
-        ? ["local model is local-class-via-gateway: self-hosted behind a remote gateway, designated local-class by explicit override — bytes leave the machine to the operator's gateway; not true-local, and OFFLINE-arm results must be read with that label"]
-        : ["endpoint classes are URL-derived at the gateway (loopback/LAN = local, everything else external)"]),
-      "held-out: experience seeded only from seed tasks; eval tasks disjoint",
-      "local-execution share measured from call counters; 80–95% is the design target, not a claim",
-    ],
-  };
-  if (opts.writeArtifacts ?? true) writeHybridArtifacts(summary, rows, cwd);
-  return { summary, rows };
+  return finishHybridRun(prep, writeArtifacts);
 }
 
 // --------------------------------------------------------------- plan
@@ -994,6 +1316,7 @@ export function formatHybridPlan(plan: HybridPlan): string {
     "recorded: ra bench hybrid run --suite all",
     "live (captain): ra bench hybrid run --suite all --live --local-model <local-id> --cloud-model <cloud-id> [--local-endpoint-class local|external]",
     "  --local-endpoint-class local designates a self-hosted model behind a remote gateway as local-class (labelled local-class-via-gateway, never true-local); default is URL-derived",
+    "cells checkpoint per row (fsync) under a meta sidecar; an interrupted run resumes with: ra bench hybrid run --resume <run-id> [--live] (config from meta; mismatch refuses by name)",
   ];
   return lines.join("\n");
 }

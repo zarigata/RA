@@ -500,6 +500,46 @@ stand proven against fake/recorded endpoints + feverdream
 local-class models; live hybrid cells are captain/director-gated
 (exact commands in benchmarks/RESULTS.md).
 
+### Hybrid bench resumability (2026-12-08)
+
+Live fires v3/v4/v5 died mid-run with zero rows banked: VM
+reboots kill transient systemd units, 60 slow cells exceed the
+~2h reboot cadence, and rows were only written at the end. Fix
+(`ra/src/bench/hybrid.ts`): every completed cell appends its row
+to `benchmarks/runs/hybrid-<runid>.jsonl` with fsync before the
+next cell starts; a meta sidecar (`hybrid-<runid>-meta.json`:
+lane, models, endpoint class, suite, held-out split, controls)
+is written before the first cell. `ra bench hybrid run --resume
+<runid> [--live]` re-runs only missing cells (arm × task ×
+phase), refuses config mismatches by name
+(`hybrid resume config mismatch: <field> meta=… requested=…`),
+and tolerates torn trailing rows (kill mid-write re-runs that
+cell). Experience seeding is idempotent: the recorded lane
+rebuilds its store deterministically from checkpointed seed
+rows; the live lane keeps its per-run store (dedupe-reinforce
+covers a seed cell lost mid-write). Summaries compute from
+meta + rows on demand; partial runs print `PARTIAL: X/Y` and
+are non-measurements for default summary selection — never
+presented as full results. Proven by kill-mid-run tests
+(recorded resume == uninterrupted run, metrics and rows
+identical; live fake-gateway resume re-runs no checkpointed
+seed cells): `ra/tests/hybrid-resume.test.ts`.
+
+**Captain fire pattern** (token via env, never in files):
+
+```sh
+cd ~/workspace/projects/ra/ra
+# fire (transient unit is fine now — a reboot costs one cell, not the run)
+systemd-run --unit=ra-hybrid-live /path/to/fire.sh   # exports FEVERDREAM_TOKEN, runs:
+bun run src/cli.ts bench hybrid run --suite all --live \
+  --local-model feverdream/tsdata-bonsai-code-27b \
+  --cloud-model feverdream/glm-coding-plan --local-endpoint-class local
+# if a reboot kills it, re-fire with --resume <run-id from the log/meta>:
+bun run src/cli.ts bench hybrid run --resume <run-id> --live
+# progress any time:
+bun run src/cli.ts bench hybrid summary --run <run-id>   # PARTIAL X/Y until done
+```
+
 ### §20 release-gate checklist — live evidence status (2026-12-07 publish audit)
 
 Per-item status against the directive's §20 gate. "Live" means a

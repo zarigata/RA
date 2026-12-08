@@ -127,6 +127,9 @@ export function classifyError(err: unknown): ExitCode {
   const msg = messageOf(err);
   if (name === "UsageError") return EXIT.USAGE;
   if (name === "BudgetError") return EXIT.BUDGET;
+  // CheckUnavailableError (P6.4): a check that could not run stops
+  // the run — denial-class, same exit as a policy denial.
+  if (name === "CheckUnavailableError") return EXIT.BUDGET;
   if (name === "ConfigError" || code === "RA_CONFIG_ERROR") return EXIT.CONFIG;
   // HarnessWiringError: the shipped profile data is invalid — that is
   // config-class (fix the data), not a task runtime failure.

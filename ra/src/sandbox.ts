@@ -6,7 +6,14 @@ import { RA_ROOT } from "./paths.ts";
 import { assertTool, assertBash, type AgentCapabilities } from "./permission.ts";
 
 export interface SandboxConfig { mode?: "workspace-write" | "read-only" | "off"; network?: "deny" | "allow"; allow_unsandboxed?: boolean }
-export interface CommandContext { cwd: string; sandbox?: SandboxConfig; capabilities?: AgentCapabilities; signal?: AbortSignal }
+export interface CommandContext {
+  cwd: string;
+  sandbox?: SandboxConfig;
+  capabilities?: AgentCapabilities;
+  signal?: AbortSignal;
+  /** Run-record sink for RA_CHECK_FAILURE=proceed labels (P6.4). */
+  onCheckFailureLabel?: (label: string) => void;
+}
 export interface CommandResult { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; timedOut: boolean; sandbox: string }
 
 export interface ResolvedBackend {
@@ -217,7 +224,9 @@ function prepareCommand(context: CommandContext, args: string[], options: Launch
   if (tool === "bash" || tool === "diagnose") {
     // `bash -c CMD` shape (both /bin/bash and PATH bash) — assert on CMD.
     const isBashShape = tool === "bash" && args[1] === "-c" && (args[0] === "/bin/bash" || args[0] === "bash");
-    assertBash(context.capabilities, isBashShape ? args[2] : args.join(" "));
+    assertBash(context.capabilities, isBashShape ? args[2] : args.join(" "), {
+      record: context.onCheckFailureLabel,
+    });
   }
   const settings = sandboxSettings(context);
   if (settings.backend === "unavailable") throw new Error(

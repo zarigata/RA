@@ -11,7 +11,7 @@ branch on *why* a run failed. Implemented in `ra/src/exit-codes.ts`
 | 2 | Usage error: unknown command/subcommand/flag, missing argument, bad flag value, unknown pack/team name, interactive mode without a terminal | Fix the invocation (`ra help <cmd>`) |
 | 3 | Config error: `ra.json` missing/invalid, pack file invalid, harness profile data invalid (`HarnessWiringError`) | Fix the file (`ra config validate` names file + key + expected shape) |
 | 4 | Provider/auth failure: model endpoint unreachable, 401/403, missing/invalid API key, catalog/warm/setup provider failures | Fix the provider or key |
-| 5 | Budget/denial: spend cap exceeded, permission/budget denial, write-class tool refused in read-only mode | Raise the budget or narrow the run |
+| 5 | Budget/denial: spend cap exceeded, permission/budget denial, write-class tool refused in read-only mode, a check that could not run (`CheckUnavailableError`, `RA_CHECK_FAILURE=stop`) | Raise the budget or narrow the run; fix the check, or choose `RA_CHECK_FAILURE=ask\|proceed` |
 | 130 | Cancelled by SIGINT (shell convention) | — |
 
 ## Rules

@@ -1,6 +1,7 @@
 // Permission engine — per-tool allow/ask/deny rules from config.
 
 import type { RaConfig } from "../../anubis/src/config.ts";
+import { guardCheck, type CheckFailureOptions } from "./check-failure.ts";
 
 export type Permission = "allow" | "ask" | "deny";
 
@@ -34,11 +35,69 @@ export function assertTool(capabilities: AgentCapabilities | undefined, verb: st
   if (capabilities && !capabilities.tools.has(verb)) throw new Error(`Tool '${verb}' is not permitted by inherited agent capabilities`);
 }
 
-export function assertBash(capabilities: AgentCapabilities | undefined, command: string): void {
+/**
+ * Split a shell command into the segments that would actually run
+ * (`&&`, `||`, `;`, `|`, `&`, newline — quote-aware). Returns null
+ * when the command cannot be checked segment-wise: command/process
+ * substitution (`$(…)`, backticks, `<(…)`) hides the real command,
+ * and unbalanced quotes hide the segment boundaries. Null is a
+ * cannot-check moment (P6.4) — the caller must not fall back to
+ * whole-string matching silently.
+ */
+export function splitShellSegments(command: string): string[] | null {
+  const segments: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (quote === "'") {
+      cur += c;
+      if (c === "'") quote = null;
+      continue;
+    }
+    if (c === "\\" && quote !== "'") { cur += c + (command[i + 1] ?? ""); i++; continue; }
+    if (c === "'" && quote === null) { quote = "'"; cur += c; continue; }
+    if (c === '"') { quote = quote === '"' ? null : '"'; cur += c; continue; }
+    // Substitution executes in double quotes and unquoted, never in '…'.
+    if (c === "`") return null;
+    if (c === "$" && command[i + 1] === "(") return null;
+    if ((c === "<" || c === ">") && command[i + 1] === "(") return null;
+    if (quote === null) {
+      const two = command.slice(i, i + 2);
+      if (two === "&&" || two === "||") { segments.push(cur); cur = ""; i++; continue; }
+      if (c === ";" || c === "|" || c === "&" || c === "\n") { segments.push(cur); cur = ""; continue; }
+    }
+    cur += c;
+  }
+  if (quote !== null) return null;
+  segments.push(cur);
+  return segments.map((s) => s.trim()).filter(Boolean);
+}
+
+function bashSegmentAllowed(layer: { rules: ReadonlyArray<BashRule>; fallback: Permission }, segment: string): boolean {
+  const match = layer.rules.find(r => r.pattern !== "*" && new RegExp("^" + r.pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$").test(segment));
+  return (match?.level ?? layer.fallback) === "allow";
+}
+
+export function assertBash(capabilities: AgentCapabilities | undefined, command: string, opts: CheckFailureOptions = {}): void {
   if (!capabilities) return;
-  for (const layer of capabilities.bashLayers) {
-    const match = layer.rules.find(r => r.pattern !== "*" && new RegExp("^" + r.pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$").test(command.trim()));
-    if ((match?.level ?? layer.fallback) !== "allow") throw new Error("Shell command is not permitted by inherited agent capabilities");
+  const segments = splitShellSegments(command);
+  if (segments === null) {
+    // Cannot-check: substitution or unbalanced quotes hide what
+    // would run. Stop by default (P6.4); proceed mode falls back
+    // to the legacy whole-string check, labelled.
+    guardCheck("bash-policy", `command cannot be checked segment-wise (substitution or unbalanced quotes): ${command.trim().slice(0, 120)}`, opts);
+    for (const layer of capabilities.bashLayers) {
+      if (!bashSegmentAllowed(layer, command.trim())) throw new Error("Shell command is not permitted by inherited agent capabilities");
+    }
+    return;
+  }
+  for (const segment of segments) {
+    for (const layer of capabilities.bashLayers) {
+      if (!bashSegmentAllowed(layer, segment)) {
+        throw new Error(`Shell command is not permitted by inherited agent capabilities (segment: ${segment.slice(0, 120)})`);
+      }
+    }
   }
 }
 

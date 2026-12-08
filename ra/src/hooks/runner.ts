@@ -8,12 +8,18 @@
 //   stdout {"decision":"allow","updatedInput":"..."} → allow + modify (PreToolUse)
 //   stdout {"annotation":"..."}     → allow + annotation (any event)
 //   exit 0, other/no JSON           → allow (plain stdout on PostToolUse = annotation)
+//   exit 0, broken JSON / unknown
+//     decision                      → cannot-check: blocking hook fails
+//                                     closed (RA_CHECK_FAILURE governs:
+//                                     stop | ask | proceed, labelled);
+//                                     observer fails open, named
 //   timeout / crash / other exit    → blocking hook: block ("hook failed…")
 //                                     observer: allow, audited as failed-open
 // Never throws: every failure mode is a decision, not an exception.
 
 import { isAbsolute, resolve, sep } from "node:path";
 import { redact } from "../../../anubis/src/redact.ts";
+import { CheckUnavailableError, guardCheck, type CheckFailureOptions } from "../check-failure.ts";
 import { HOOK_OUTPUT_CAP_BYTES, type HookDef, type HookFiring, type HookPayload } from "./types.ts";
 
 /**
@@ -50,22 +56,34 @@ interface ParsedStdout {
   reason?: string;
   updatedInput?: string;
   annotation?: string;
+  /**
+   * Set when the hook *tried* to speak the JSON protocol and failed:
+   * stdout starts with `{` but does not parse, or `decision` carries
+   * a value outside {allow, block}. That is a cannot-check moment
+   * (P6.4) — never a silent allow.
+   */
+  unparseable?: string;
 }
 
 function parseStdout(stdout: string): ParsedStdout | null {
   const text = stdout.trim();
   if (!text.startsWith("{")) return null;
+  let j: Record<string, unknown>;
   try {
-    const j = JSON.parse(text) as Record<string, unknown>;
-    return {
-      decision: typeof j.decision === "string" ? j.decision : undefined,
-      reason: typeof j.reason === "string" ? j.reason : undefined,
-      updatedInput: typeof j.updatedInput === "string" ? j.updatedInput : undefined,
-      annotation: typeof j.annotation === "string" ? j.annotation : undefined,
-    };
-  } catch {
-    return null;
+    j = JSON.parse(text) as Record<string, unknown>;
+  } catch (e) {
+    return { unparseable: `stdout is not valid JSON (${e instanceof Error ? e.message : String(e)})` };
   }
+  const decision = typeof j.decision === "string" ? j.decision : undefined;
+  if (decision !== undefined && decision !== "allow" && decision !== "block") {
+    return { unparseable: `unknown decision '${decision}' (expected allow|block)` };
+  }
+  return {
+    decision,
+    reason: typeof j.reason === "string" ? j.reason : undefined,
+    updatedInput: typeof j.updatedInput === "string" ? j.updatedInput : undefined,
+    annotation: typeof j.annotation === "string" ? j.annotation : undefined,
+  };
 }
 
 export interface HookRunResult {
@@ -82,7 +100,7 @@ export async function runHook(
   def: HookDef,
   payload: HookPayload,
   projectRoot: string,
-  opts: { env?: Record<string, string | undefined> } = {},
+  opts: { env?: Record<string, string | undefined>; checkFailure?: CheckFailureOptions } = {},
 ): Promise<HookRunResult> {
   const t0 = Date.now();
   const base = { hook: def.name, source: def.source, event: def.event };
@@ -161,6 +179,34 @@ export async function runHook(
       };
     }
     if (code !== 0) return fail(`exited ${code}`, code);
+
+    if (parsed?.unparseable) {
+      // Cannot-check (P6.4): the hook ran but its verdict cannot be
+      // read. Observers fail open by design — named, never silent.
+      // Blocking hooks go through RA_CHECK_FAILURE: stop (default)
+      // fails closed; ask routes to the approval surface; proceed
+      // allows with the label in the firing reason.
+      const detail = `hook '${def.name}' output unparseable: ${parsed.unparseable}`;
+      if (!def.blocking) {
+        return {
+          firing: { ...base, action: "failed-open", reason: `check-failure:observer ${detail}`, exitCode: code, ms },
+        };
+      }
+      let label: string | undefined;
+      try {
+        label = guardCheck(`hook:${def.name}`, detail, {
+          ...opts.checkFailure,
+          env: opts.checkFailure?.env ?? opts.env,
+          record: (l) => { label = l; opts.checkFailure?.record?.(l); },
+        });
+      } catch (e) {
+        if (e instanceof CheckUnavailableError) return fail(detail, code);
+        throw e;
+      }
+      return {
+        firing: { ...base, action: "allow", reason: label, exitCode: code, ms },
+      };
+    }
 
     if (parsed?.updatedInput !== undefined) {
       return {

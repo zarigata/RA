@@ -36,7 +36,8 @@ import type { ToolContext } from "./tools/index.ts";
 import * as tools from "./tools/index.ts";
 import { loadEnv } from "../../anubis/src/env.ts";
 import { classifyTier, tierModel } from "./tier.ts";
-import { canRunTool, resolveCapabilities, assertTool, assertBash } from "./permission.ts";
+import { canRunTool, resolveCapabilities, assertTool, assertBash, splitShellSegments } from "./permission.ts";
+import { CheckUnavailableError, guardCheck } from "./check-failure.ts";
 import { isAirgapped, localizeModel } from "./airgap.ts";
 import { loadMcpTools, McpClient, McpHttpClient, McpSseClient, isHttpConfig, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
@@ -387,17 +388,33 @@ export function bashPatternMatches(pattern: string, command: string): boolean {
 }
 
 /** Resolve the effective bash level for a command: first matching pattern wins
- *  (`"*"` acts as the default, not a pattern, so it can't shadow the rest). */
+ *  (`"*"` acts as the default, not a pattern, so it can't shadow the rest).
+ *  Compound commands resolve per segment (P6.4): the most restrictive
+ *  segment decides, so `git status && rm -rf /` cannot ride a `git*`
+ *  allow. A command that cannot be segmented (substitution, unbalanced
+ *  quotes) is a cannot-check moment — RA_CHECK_FAILURE governs. */
 export function resolveBashLevel(
   command: string,
   patterns: BashPatternRule[],
-  fallback: "allow" | "ask" | "deny" | undefined,
+  fallback?: "allow" | "ask" | "deny" | undefined,
 ): "allow" | "ask" | "deny" | undefined {
-  for (const r of patterns) {
-    if (r.pattern === "*") continue;
-    if (bashPatternMatches(r.pattern, command)) return r.level;
+  const resolveOne = (cmd: string): "allow" | "ask" | "deny" | undefined => {
+    for (const r of patterns) {
+      if (r.pattern === "*") continue;
+      if (bashPatternMatches(r.pattern, cmd)) return r.level;
+    }
+    return fallback;
+  };
+  const segments = splitShellSegments(command);
+  if (segments === null) {
+    guardCheck("bash-policy", `command cannot be checked segment-wise (substitution or unbalanced quotes): ${command.trim().slice(0, 120)}`);
+    return resolveOne(command);
   }
-  return fallback;
+  const levels = segments.map(resolveOne);
+  if (levels.includes("deny")) return "deny";
+  if (levels.includes("ask")) return "ask";
+  if (levels.length && levels.every((l) => l === "allow")) return "allow";
+  return levels.find((l) => l !== undefined);
 }
 
 export interface AgentMeta {
@@ -757,7 +774,12 @@ async function execToolBlockInner(
   if (bash) {
     const cmd = bash[1].trim();
     try { assertTool(ctx.capabilities, "bash"); assertBash(ctx.capabilities, cmd); }
-    catch (e) { return { done: false, note: `Error: ${String(e)}` }; }
+    catch (e) {
+      // Cannot-check stops the run by name (P6.4) — it is not a
+      // tool error the model can route around.
+      if (e instanceof CheckUnavailableError) throw e;
+      return { done: false, note: `Error: ${String(e)}` };
+    }
     const patterns = bashPatterns ?? [];
     // Pattern rules (when present) decide the agent layer; an explicit
     // pattern allow overrides the flat `bash: ask` default from `"*"`.

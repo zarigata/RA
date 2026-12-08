@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
+import { CheckUnavailableError, guardCheck, type CheckFailureOptions } from "./check-failure.ts";
 
 /** Max bytes per memory file (Codex convention: 32 KiB cap). */
 export const MEMORY_CAP = 32 * 1024;
@@ -35,15 +36,25 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${re}$`);
 }
 
-/** Does a relative file path match any of the `paths:` globs? */
-export function matchesPaths(rel: string, globs: string[]): boolean {
+/**
+ * Does a relative file path match any of the `paths:` globs?
+ * A malformed glob is a cannot-check moment (P6.4): silently
+ * dropping the rule is the unsafe direction (a "never touch X"
+ * rule would vanish). Stop mode throws by name; proceed mode
+ * keeps the rule active (glob treated as matching) with the
+ * label recorded.
+ */
+export function matchesPaths(rel: string, globs: string[], opts: CheckFailureOptions = {}): boolean {
   for (const g of globs) {
     try {
       if (globToRegExp(g).test(rel)) return true;
       // `src/**` should also match `src/foo/bar` and the dir itself.
       const base = g.replace(/\/\*+$/, "");
       if (base !== g && (rel === base || rel.startsWith(`${base}/`))) return true;
-    } catch { /* malformed glob → fail open (rule inactive on this glob) */ }
+    } catch (e) {
+      guardCheck("rule-glob", `glob '${g}' is malformed (${e instanceof Error ? e.message : String(e)}); rule stays active`, opts);
+      return true;
+    }
   }
   return false;
 }
@@ -83,7 +94,7 @@ export interface LoadedRule {
  * `touchedFiles` (relative paths) gates `paths:`-conditional rules; rules
  * without frontmatter are always on.
  */
-export function loadRules(cwd = process.cwd(), touchedFiles: string[] = []): LoadedRule[] {
+export function loadRules(cwd = process.cwd(), touchedFiles: string[] = [], opts: CheckFailureOptions = {}): LoadedRule[] {
   const dirs: string[] = [];
   let cur = resolve(cwd);
   for (let depth = 0; depth < 8; depth++) {
@@ -108,10 +119,14 @@ export function loadRules(cwd = process.cwd(), touchedFiles: string[] = []): Loa
         // Conditional rule: only when a touched file matches (or the caller
         // passed no file list — startup context gets the always-on set only;
         // callers that want opt-in-everywhere pass ["*"]).
-        if (paths.length && !touchedFiles.some((t) => matchesPaths(t, paths))) continue;
+        if (paths.length && !touchedFiles.some((t) => matchesPaths(t, paths, opts))) continue;
         const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
         if (body) out.push({ name: f.slice(0, -3), body, paths });
-      } catch { /* unreadable rule — skip */ }
+      } catch (e) {
+        // Cannot-check stops by name (P6.4); only genuine read
+        // failures skip the file.
+        if (e instanceof CheckUnavailableError) throw e;
+      }
     }
   }
   return out;

@@ -89,7 +89,24 @@ and/or stdout JSON:
 | stdout `{"decision":"allow","updatedInput":"…"}` | allow + **modify** (PreToolUse only) | allow + modify |
 | stdout `{"annotation":"…"}` | allow + annotation | allow + annotation |
 | exit 0, plain stdout | allow | allow; on PostToolUse the text becomes an annotation |
+| exit 0, broken JSON or unknown `decision` | **cannot-check** — see below | allow, audited `failed-open` with `check-failure:observer` |
 | timeout / crash / other exit | **block** — `hook failed: …` (fail-closed) | allow, audited `failed-open` |
+
+- **Cannot-check (P6.4)**: a hook that exits 0 but whose verdict
+  cannot be read (stdout starts with `{` and does not parse, or
+  `decision` is neither `allow` nor `block`) never becomes a
+  silent allow. `RA_CHECK_FAILURE` selects the behaviour:
+  `stop` (default) fails the firing closed — the tool is blocked
+  with the unparseable reason named; `ask` routes to the run's
+  approval surface when one is wired (no surface or a refusal =
+  stop); `proceed` allows and stamps `check-failure:proceed …`
+  into the firing reason, the audit JSONL and stderr. The same
+  law covers RA's other check surfaces: bash commands that
+  cannot be segmented (substitution, unbalanced quotes) and
+  malformed rule `paths:` globs stop by name
+  (`CheckUnavailableError`, exit 5) instead of proceeding
+  unchecked. Compound bash commands are checked per segment —
+  `git status && rm -rf /` cannot ride a `git*` allow.
 
 - **Block**: the tool never executes. The model receives
   `Error: hook '<name>' blocked <tool>: <reason>` as the tool result

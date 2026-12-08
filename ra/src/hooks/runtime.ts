@@ -42,6 +42,11 @@ export interface HookRuntimeOptions {
   /** JSONL audit file; default ~/.ra/hooks-audit.jsonl. `null` disables the file (tests). */
   auditPath?: string | null;
   env?: Record<string, string | undefined>;
+  /**
+   * Approval surface for RA_CHECK_FAILURE=ask when a blocking hook's
+   * verdict cannot be read (P6.4). Absent = cannot-check stops.
+   */
+  onCheckAsk?: (check: string, detail: string) => boolean;
 }
 
 let sessionSeq = 0;
@@ -153,7 +158,10 @@ export class HookRuntime {
         ...(partial.budget ? { budget: partial.budget } : {}),
         ...(partial.result ? { result: partial.result } : {}),
       };
-      const { firing, updatedInput } = await runHook(def, payload, this.opts.projectRoot, { env: this.opts.env });
+      const { firing, updatedInput } = await runHook(def, payload, this.opts.projectRoot, {
+        env: this.opts.env,
+        checkFailure: { onAsk: this.opts.onCheckAsk },
+      });
       this.record(firing, partial.nodeId);
       outcome.firings.push(firing);
       if (firing.annotation) outcome.annotations.push(`[hook:${def.name}] ${firing.annotation}`);

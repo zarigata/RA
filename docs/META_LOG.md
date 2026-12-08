@@ -6,6 +6,144 @@
 
 ---
 
+## 2026-12-08 — Routing is the product: Fusion's cost win, cannot-check goes mainstream
+
+Daily meta-watch live fetch (`wf-mxensrfk-meta-watch`, BenchLeader
+usage board): 27 rows, **delta=2, below threshold** vs the
+2026-12-07 snapshot — automated verdict: no ranking change above
+threshold. Web sweep same day (sources linked; maker numbers
+labelled). Headline: the meta moved from models to **routing and
+check-failure semantics** — Copilot Fusion's independent index win
+is a routing win at one-third the cost, Claude Code now ships an
+explicit "cannot check" behaviour, and Cursor made shared-surface
+agent identity a product surface. RA's hybrid live re-fire today
+(`hybrid-2026-12-08T12-12-20`): 60/60 cells typed provider
+errors again (gateway up per fresh Bun+curl probes; sandbox token
+absent, vault surrogate authd-403) — the summary layer correctly
+skips it as auth-blocked evidence; the captain token fire remains
+the single unblock (P6.4 item).
+
+### 1. Usage board — CONFIRMED frozen
+
+- Top order unchanged vs Dec 7 (automated delta=2, below
+  threshold=3): DeepSeek V4.1 Flash 1017 #1, V4.1 Flash #2,
+  GLM 5.3 Flash #3, Claude Opus 5.5 #4, Hy4 flash #5,
+  GPT-6 Luna #6, Kimi K3.1 Pro #7. No usage-triggered
+  matrix-refresh today; the Dec 7 candidates (`mai-code-1-flash`,
+  `jev-router`) stay queued.
+  [BenchLeader usage](https://www.benchleader.com/usage)
+
+### 2. Copilot Fusion — CONFIRMED TB lead, EXTENDED to a cost story (with a funding caveat)
+
+- Artificial Analysis Coding Agent Index v2.1 (Dec 4, 17 agents,
+  equal-weight FrontierCode-AA 2.0 + Terminal-Bench 4.1 +
+  SWE-Atlas-QnA-AA, 3 runs/task): **Copilot Fusion Max #1 at 60,
+  $4.13/task, 7.7M tokens, ~30 min** vs Claude Code + Opus 5.5
+  (max) 58 at $12.61 and Claude Code + Fable 5.2 58 at $15.47.
+  Fusion's TB 4.1 leg measured 71 by AA, matching GitHub's own
+  71.2% public-board claim — Dec 4's "Copilot Fusion leads
+  Terminal-Bench" is CONFIRMED by an independent runner.
+  [i10X](https://i10x.ai/news/copilot-fusion-coding-agent-index-cost-per-task-fusion-max-plans) ·
+  [Codesprint summary of GitHub Blog](https://www.codesprintconsulting.com/blog/copilot-fusion)
+- CORRECTED framing: the #1 is narrower than the headline. The
+  lead rests on the TB leg (71 vs 63); Fusion trails Claude Code
+  on FrontierCode (46 vs ~52-56) and SWE-Atlas Q&A (63 vs ~66).
+  AA's run was GitHub-commissioned/funded (disclosed on X, not
+  on the leaderboard pages), and a Nov 13 board snapshot had
+  Fusion 59.86 vs Claude Code 61.65 — rankings move between
+  snapshots and model-pool changes drift the score silently.
+  Only Max has third-party figures; Standard/High are unmeasured.
+  [Brennen Monson analysis](https://www.brennenmonson.co/blog/github-copilot-fusion)
+- EXTENDED — the harness lesson RA takes: Fusion routes
+  **per prompt** (model + workflow + effort per turn) and
+  **switches models only at cache boundaries** to avoid cache
+  re-pay. Routing granularity + cache-aware switching, not a
+  better base model, bought the cost win. RA's router switches
+  at spawn/fallback granularity today → new P6.4 item:
+  cache-boundary-aware switching + per-turn effort routing,
+  measured on bench cost/task with zero pass regression.
+
+### 3. Cannot-check semantics — EXTENDED (validates today's build pick)
+
+- Claude Code v2.1.339 (Dec 7): auto-mode safety-check warning
+  for sessions without the server-side check; Agent SDK TS
+  v0.3.339 adds **`askWhenAutoModeCannotCheck`** — where the
+  safety check is unavailable, actions route to `canUseTool`
+  (ask) instead of being refused. The meta now ships both
+  shapes of "unable to check": fail-closed (2.1.337 exit 1,
+  Dec 6 entry) and ask-the-human (2.1.339). RA's queued
+  fail-closed item gains the ask-mode variant: named stop by
+  default, opt-in ask where a human surface exists, env opt-out
+  labelled in the run record. Implementing today (P6.4).
+  [skillselion changelog feed](https://skillselion.com/updates) ·
+  [Subagentic 2.1.339 notes](https://subagentic.ai/posts/claude-code-2-1-339-code-mode/)
+- Same release: Haiku 5.5 on /model (Bedrock/Vertex/Foundry),
+  account/org switch prompt, Edit CRLF/LF line-ending fix,
+  worktree-deletion guard — hygiene, no RA action.
+
+### 4. Shared-surface agents — NEW meta surface
+
+- Cursor Cloud Agents went multiplayer (Dec 7): team service
+  accounts on Slack/Teams/Linear/GitHub/Jira, per-steerer auth,
+  attribution and billing; personal secrets/files/skills are NOT
+  loaded on shared surfaces. Agent identity separation (service
+  identity vs steerer identity) is now a product requirement,
+  not an ops detail → new P6.4 item for RA's fleet runtime:
+  shared-surface runs execute under a service identity with
+  per-steerer attribution and no personal-secret loading.
+  [Cursor changelog via releases.sh](https://releases.sh/collections/coding-agents) ·
+  [DigiOffly analysis](https://medium.com/@digioffly/one-cloud-coding-agent-multiple-teammates-what-cursors-december-update-changes-b054ffca46c7)
+- Interoperable Context initiative (OpenAI, NVIDIA, Microsoft,
+  Notion, Dec 7) targets agent lock-in — EXTENDS the queued
+  cross-harness session import item: context portability is
+  becoming an industry surface, RA's import should track its
+  shapes. [Atlasnote daily](https://www.atlasnote.ai/en/brief/2026-12-08-daily)
+
+### 5. Models + benchmarks
+
+- **Nemotron-Cascade-14B** (NVIDIA, NeurIPS 2026 Best Paper,
+  open weights + training data on HF): cascade domain-by-domain
+  training; 14B beats its DeepSeek-R1-0528 teacher on coding,
+  IOI 2025 silver-level. Nemotron-Labs-Sigma (block-diffusion,
+  >16 tokens/pass) targets agent-loop latency. A 14B open model
+  with a hard coding number is a local-lane candidate →
+  matrix-refresh candidate `nemotron-cascade-14b` (bench on
+  LAN Ollama when P6.3 lands; maker numbers labelled until then).
+  [NVIDIA via 3dsınıfı](https://3dsinifi.com/en/news/nvidia-unveils-open-models-and-physical-ai-tools-at-neurips) ·
+  [Smartotics daily](https://www.smartotics.com/2026/12/2026-12-08-ai-daily-2026-12-08)
+- Ling-3.2-flash (Ant Ling, MIT, 560B/25B MoE, 1M ctx) — hosted
+  class only; no RA action beyond matrix awareness.
+- Terminal-Bench 4.1 two-board divergence quantified (Dec 5
+  copies): AA's mini-swe-agent runs vs the official board
+  differ by up to **14.6 pts on the same model** (Kimi K3.1 Pro
+  +8.5 under AA, Grok 4.7 −14.6) — EXTENDS RA's founding
+  thesis: scores measure harness+model pairs, and the runner
+  is part of the harness. RA's provenance labelling (scaffold
+  version + lane on every number) is the correct defence.
+  [Frontier Log](https://frontierlog.ai/stories/terminal-bench-4-1-two-boards)
+- HF official-benchmarks daily (Dec 5): terminal-bench #1
+  Kimi-K3.1-Pro 59.7; SWE-bench Verified #1 Ornith-1.5-397B 86
+  (self-reported board, settings vary — labelled, not adopted).
+  [HF daily update](http://dev.to/quantid/hugging-face-official-benchmarks-daily-update-2026-12-05-4a11)
+- MCP reference servers v2.7.0 patched 32 security advisories
+  (5 critical: git/filesystem/fetch) — EXTENDS the queued MCP
+  resilience + supply-chain item: server version pinning joins
+  SSRF + digest approval in scope.
+  [skillselion feed](https://skillselion.com/updates)
+
+### 6. Actions taken today
+
+- ROADMAP P6.4: fail-closed item extended with ask-mode shape
+  (implementing today); new items — cache-boundary-aware
+  routing, shared-surface service identity; matrix-refresh
+  candidates gain `nemotron-cascade-14b`; MCP item gains
+  server version pinning.
+- Hybrid live re-fire `hybrid-2026-12-08T12-12-20` published
+  with typed cell errors; summary layer skips it by name.
+  Live measurement still gated on the director's fresh key.
+
+---
+
 ## 2026-12-07 — Boards still frozen; Code Mode economics + MCP map are the meta
 
 Daily meta-watch live fetch (`wf-mxd8fhbm-meta-watch`, BenchLeader

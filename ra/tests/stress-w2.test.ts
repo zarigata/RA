@@ -14,7 +14,7 @@ import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolOutputStore, errorPreservingTail, shapeToolOutput } from "../src/tool-output.ts";
-import { AgentTreeStore, TREE_MAX_DEPTH, TREE_MAX_NODES, type TreeNode } from "../src/server/web.ts";
+import { AgentTreeStore, TREE_MAX_DEPTH, TREE_MAX_NODES, buildBoardState, renderBoard, type TreeNode } from "../src/server/web.ts";
 import { RoutingJournal, JOURNAL_READ_TAIL_BYTES, JOURNAL_TRIM_BYTES, newJournalId } from "../src/routing-journal.ts";
 import { ExperienceStore } from "../src/experience-store.ts";
 import { assembleStructuredSummary, extractErrorsAndFixes, extractFilesTouched, planCompactionV2, type CompactionMessage } from "../src/compaction.ts";
@@ -164,6 +164,20 @@ describe("agent tree bounds (128-node Legion render data)", () => {
     expect(node.task.length).toBe(500);
     expect(node.result!.length).toBe(2000);
     expect(node.model!.length).toBe(200);
+  });
+});
+
+describe("board narrow-render pins (W2 screenshot QA)", () => {
+  test("wide tables scroll in-section instead of crushing; band wraps at token joints", () => {
+    const store = new AgentTreeStore();
+    store.upsert({ id: "root", role: "lead", task: "legion", status: "running", model: "glm-5.3" });
+    const html = renderBoard(buildBoardState(store, Date.now(), tmp("ra-w2-board-")));
+    // Narrow table rule: natural-width tables inside overflow-x:auto sections.
+    expect(html).toContain("table{min-width:40rem}");
+    expect(html).toContain("#intelligence-section table{min-width:36rem}");
+    expect(html).toContain("#intelligence-section td:first-child{white-space:nowrap}");
+    // Band stat values carry <wbr> at _ and = joints (server render).
+    expect(html).toContain("reasoning_<wbr>effort=<wbr>medium");
   });
 });
 

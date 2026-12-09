@@ -1158,9 +1158,13 @@ function renderBand(band: BandState): string {
   // P5.5: every stat carries a full label (wide) + short label
   // (narrow) and a title with the untruncated value — at 420px the
   // Band wraps instead of ellipsising (CSS media query below).
+  // W2: <wbr> after _ and = so narrow wraps break at token joints
+  // ("reasoning_<wbr>effort=<wbr>medium") instead of mid-word.
+  // Safe post-escape: neither char is altered by escapeHtml.
+  const wbr = (s: string) => escapeHtml(s).replace(/([_=])/g, "$1<wbr>");
   const stat = (label: string, short: string, value: string, sub = "") =>
     `<div class="stat"><span class="stat-label"><span class="lbl-full">${escapeHtml(label)}</span><span class="lbl-short">${escapeHtml(short)}</span></span>` +
-    `<span class="stat-value" title="${escapeHtml(sub ? `${value} — ${sub}` : value)}">${escapeHtml(value)}</span>${sub ? `<span class="stat-sub">${escapeHtml(sub)}</span>` : ""}</div>`;
+    `<span class="stat-value" title="${escapeHtml(sub ? `${value} — ${sub}` : value)}">${wbr(value)}</span>${sub ? `<span class="stat-sub">${wbr(sub)}</span>` : ""}</div>`;
   return (
     stat("task cost", "cost", fmtUsd(band.costUsd), band.unpricedModels ? `priced models only · ${band.unpricedModels} unpriced` : "all recorded usage") +
     stat("tokens", "tokens", `${fmtTokens(band.tokensIn)} in · ${fmtTokens(band.tokensOut)} out`) +
@@ -1444,8 +1448,16 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
   .stat-value,.stat-sub{max-width:none}
   th,td{white-space:nowrap}
   td.mono{white-space:nowrap;word-break:normal}
-  #intelligence-section th,#intelligence-section td{white-space:normal;word-break:break-word}
-  #intelligence-section td.mono{white-space:normal;word-break:break-word}
+  /* W2 narrow fix: wide tables scroll inside their section instead
+     of crushing columns to per-character wraps ("PAS SED" headers).
+     The section already has overflow-x:auto; min-width gives the
+     table its natural width to scroll within. */
+  table{min-width:40rem}
+  #intelligence-section table{min-width:36rem}
+  #intelligence-section th{white-space:nowrap}
+  #intelligence-section td{white-space:normal;overflow-wrap:break-word}
+  #intelligence-section td:first-child{white-space:nowrap}
+  #intelligence-section td.mono{white-space:normal;overflow-wrap:anywhere}
 }
 @media(max-width:560px){
   /* P5.5 narrow Band: two-column grid, lane strip stacked full-width,
@@ -1455,7 +1467,7 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
   .stat-lane{grid-column:1/-1}
   .lbl-full{display:none}
   .lbl-short{display:inline}
-  .stat-value,.stat-sub{white-space:normal;overflow:visible;text-overflow:clip;max-width:none;word-break:break-word}
+  .stat-value,.stat-sub{white-space:normal;overflow:visible;text-overflow:clip;max-width:none;overflow-wrap:break-word}
   .stat-value{font-size:.92rem}
   .lane-bar{min-width:0;width:100%}
   .compare-controls select{max-width:100%}
@@ -1561,13 +1573,24 @@ function renderBand(band) {
     s.appendChild(el('span', 'lbl-short', short));
     return s;
   };
+  // W2: <wbr> at _ and = joints (DOM nodes, never innerHTML) so
+  // narrow wraps break at token joints, mirroring the server render.
+  const wbrText = (parent, text) => {
+    const parts = String(text).split(/([_=])/);
+    for (const p of parts) {
+      if (!p) continue;
+      parent.appendChild(document.createTextNode(p));
+      if (p === '_' || p === '=') parent.appendChild(document.createElement('wbr'));
+    }
+  };
   for (const [label, short, value, sub] of stats) {
     const d = el('div', 'stat');
     d.appendChild(statLabel(label, short));
-    const v = el('span', 'stat-value', value);
+    const v = el('span', 'stat-value');
+    wbrText(v, value);
     v.title = sub ? value + ' — ' + sub : value;
     d.appendChild(v);
-    if (sub) d.appendChild(el('span', 'stat-sub', sub));
+    if (sub) { const s = el('span', 'stat-sub'); wbrText(s, sub); d.appendChild(s); }
     host.appendChild(d);
   }
   for (const l of band.lanes || []) {

@@ -22,6 +22,17 @@
       "tolerance": 0,
       "tokenWarning": false,
       "reason": "pass@1 improved 12.5% → 95.8%"
+    },
+    "kimi-k3.1-pro": {
+      "verdict": "refused",
+      "deltaPassAt1": null,
+      "date": "2026-12-09",
+      "suite": "tb",
+      "latestRunId": "bench-2026-12-09T12-46-38",
+      "previousRunId": null,
+      "tolerance": 0,
+      "tokenWarning": false,
+      "reason": "only one live tb summary for 'kimi-k3.1-pro' (bench-2026-12-09T12-46-38) — the gate needs a previous live summary to compare against"
     }
   }
 }

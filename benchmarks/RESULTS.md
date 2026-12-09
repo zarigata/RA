@@ -1,5 +1,38 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
+## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cell 1/8 banked (2026-12-09)
+
+Live lane, recomputed from raw rows (`benchmarks/runs/bench-2026-12-09T12-46-38.jsonl`,
+bank commit `c933ec4`). Provenance: runId `bench-2026-12-09T12-46-38`,
+served model `feverdream/nvidia/moonshotai/kimi-k3.1-pro` on 72/72
+rows, live=true 72/72, scaffold `ra-bench-scaffold-v1`, controls
+12/12 ok, runs=3, tokens profile 82,327 + generic 82,422 = 164,749,
+tool attempts 80/78 with 0 failures. **Exclusions: 20 provider-error
+zero-token rows (9 profile + 11 generic), all gateway 503 router-queue
+/ overloaded — excluded from clean rates below.** Timeout rows
+(profile 23, generic 17) stay in: deadline-shaped, not provider death.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-09 | tb | feverdream/nvidia/moonshotai/kimi-k3.1-pro | kimi-k3.1-pro | 0.111 (4/36) | 0.333 | 0.111 (4/27 clean) | 9 | 1547.5 | 120247ms | $0 gw | bench-2026-12-09T12-46-38 |
+| 2026-12-09 | tb | feverdream/nvidia/moonshotai/kimi-k3.1-pro | generic | 0.222 (8/36) | 0.583 | 0.361 (8/25 clean) | 11 | 1219 | 112706.5ms | $0 gw | bench-2026-12-09T12-46-38 |
+
+**Read: profile loses to generic — Δ −0.111 raw, −0.250 clean p@1 —
+at more tokens and more wall time. REPAIR TARGET, not tuned.** The
+runner stamped a tuned transition on suite completion and
+`eval-status.json` records `live-eval`; the governing check,
+`ra harness gate kimi-k3.1-pro`, **REFUSED (exit 3)**: only one live
+tb summary exists, no previous live summary to compare against
+(`benchmarks/gate-state.json`). The tuned label is therefore **not
+earned** on this cell — a label resting on 20 excluded provider-error
+rows and a first-ever summary would be void. Failure shape: timeout
+dominates the profile leg (23/36) vs generic (17/36) — post-wave
+iteration target (timeout → retry/reasoning lever); no profile edit
+mid-wave, so the remaining 7 cells stay comparable. The v1 Kimi
+generic 13.9% from the 02:33Z log stays **VOID** (raw rows lost in a
+VM reboot) and is not cited here. Cells banked: **1/8**; cell 2
+(TB minimax-m3.1-flash, `bench-2026-12-09T17-16-34`) in flight.
+
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
@@ -1148,3 +1181,4 @@ builder on qwen3-coder-30b):
 | glm-5.3 | pro | 0.958 vs 0.958 | 0.958 vs 1.000 | 0.000 raw (was −0.042) — GATE PASS +83.3 pts vs own previous | 2026-12-06 |
 | claude-opus-5.5 | tb | 0.083 vs 0.083 (runs=1, deadline-bound) | 0.083 | 0.000 — unjudged, re-fire owed | 2026-12-06 |
 | qwen4-35b-a3b | tb+pro | 0.000 (120/120 provider 502) | — | unjudged — provider death | 2026-12-05 |
+| kimi-k3.1-pro | tb | 0.111 vs 0.222 | 0.111 vs 0.361 | −0.250 clean — REPAIR TARGET; harness gate REFUSED (no previous live summary), tuned not earned; 20 prov-err rows excluded | 2026-12-09 |

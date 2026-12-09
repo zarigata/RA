@@ -1,0 +1,223 @@
+{
+  "runId": "hybrid-2026-12-08T15-55-25",
+  "lane": "live",
+  "suite": "all",
+  "localModel": "feverdream/tsdata-bonsai-code-27b",
+  "cloudModel": "feverdream/glm-coding-plan",
+  "localEndpointClass": "local",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "seedTaskIds": [
+    "ow-64976a29",
+    "pro-py-inventory",
+    "pro-py-queue",
+    "pro-ts-refactor",
+    "tb-checksum-manifest",
+    "tb-dedupe",
+    "tb-json-extract",
+    "tb-rename-batch"
+  ],
+  "evalTaskIds": [
+    "ow-8303f48a",
+    "ow-cacd0b00",
+    "pro-py-ledger",
+    "pro-py-parser",
+    "pro-ts-cart",
+    "pro-ts-duration",
+    "pro-ts-retry",
+    "tb-build-fix",
+    "tb-config-repair",
+    "tb-csv-transform",
+    "tb-env-merge",
+    "tb-fix-script",
+    "tb-log-count",
+    "tb-log-forensics",
+    "tb-symlink-repair"
+  ],
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-parser",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-queue",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-64976a29",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-8303f48a",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-cacd0b00",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "startedAt": "2026-12-08T15:55:25.516Z"
+}

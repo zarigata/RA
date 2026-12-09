@@ -1,0 +1,334 @@
+{
+  "runId": "hybrid-2026-12-08T15-55-25",
+  "date": "2026-12-08",
+  "lane": "live",
+  "suite": "all",
+  "localModel": "feverdream/tsdata-bonsai-code-27b",
+  "cloudModel": "feverdream/glm-coding-plan",
+  "localEndpointClass": "local",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "seedTaskIds": [
+    "ow-64976a29",
+    "pro-py-inventory",
+    "pro-py-queue",
+    "pro-ts-refactor",
+    "tb-checksum-manifest",
+    "tb-dedupe",
+    "tb-json-extract",
+    "tb-rename-batch"
+  ],
+  "evalTaskIds": [
+    "ow-8303f48a",
+    "ow-cacd0b00",
+    "pro-py-ledger",
+    "pro-py-parser",
+    "pro-ts-cart",
+    "pro-ts-duration",
+    "pro-ts-retry",
+    "tb-build-fix",
+    "tb-config-repair",
+    "tb-csv-transform",
+    "tb-env-merge",
+    "tb-fix-script",
+    "tb-log-count",
+    "tb-log-forensics",
+    "tb-symlink-repair"
+  ],
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-parser",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-queue",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-64976a29",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-8303f48a",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "ow-cacd0b00",
+      "suite": "ownwork",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "metrics": [
+    {
+      "arm": "local-only",
+      "tasks": 15,
+      "verifiedCompletionRate": 0.6666666666666666,
+      "localOnlyCompletion": 0.6666666666666666,
+      "cloudAssistedCompletion": 0,
+      "localExecutionShare": 1,
+      "cloudCallsPerCompleted": 0,
+      "cloudTokensPerCompleted": 37136.5,
+      "costPerCompletedUsd": 0,
+      "meanWallMs": 34150.46666666667,
+      "totalRetries": 9,
+      "regressions": 0,
+      "memoryUsefulness": null,
+      "repeatedProblemResolution": 0.75,
+      "meanContextUtilization": 0.6757893880208333,
+      "externalCalls": 0,
+      "deniedCloud": 0,
+      "cellErrors": {
+        "provider": 3,
+        "other": 5
+      },
+      "firstCellError": "Provider stream error: {\"message\":\"XML syntax error on line 4: element <function> closed by </parameter>\",\"type\":\"server_error\",\"code\":\"upstream_error\"}"
+    },
+    {
+      "arm": "cloud-only",
+      "tasks": 15,
+      "verifiedCompletionRate": 0.8666666666666667,
+      "localOnlyCompletion": 0,
+      "cloudAssistedCompletion": 0.8666666666666667,
+      "localExecutionShare": 0,
+      "cloudCallsPerCompleted": 1.1538461538461537,
+      "cloudTokensPerCompleted": 34232,
+      "costPerCompletedUsd": 0,
+      "meanWallMs": 60337.4,
+      "totalRetries": 3,
+      "regressions": 0,
+      "memoryUsefulness": null,
+      "repeatedProblemResolution": 0,
+      "meanContextUtilization": 0.8063232421875,
+      "externalCalls": 15,
+      "deniedCloud": 0,
+      "cellErrors": {
+        "other": 3
+      },
+      "firstCellError": "Agent ptah reached its 12-step limit before finishing. Last tool result: $ ls ra/tests | head -50; echo ===; grep -rln \"toolOutput\\|shapeToolOutput\\|OUTPUT\\|errorContextLines\" ra/tests | head\n[Linux bubblewrap/workspace-write; network=shared (netns unavailable)]\nexit 0\nfak"
+    },
+    {
+      "arm": "hybrid",
+      "tasks": 15,
+      "verifiedCompletionRate": 0.4,
+      "localOnlyCompletion": 0.3333333333333333,
+      "cloudAssistedCompletion": 0.06666666666666667,
+      "localExecutionShare": 0.8,
+      "cloudCallsPerCompleted": 0.3333333333333333,
+      "cloudTokensPerCompleted": 39176,
+      "costPerCompletedUsd": 0,
+      "meanWallMs": 302872.5333333333,
+      "totalRetries": 2,
+      "regressions": 5,
+      "memoryUsefulness": null,
+      "repeatedProblemResolution": 0.25,
+      "meanContextUtilization": 0.450830078125,
+      "externalCalls": 2,
+      "deniedCloud": 0,
+      "cellErrors": {
+        "other": 11
+      },
+      "firstCellError": "Model tsdata-bonsai-code-27b failed (Run deadline exceeded (420000ms)); fallbacks [feverdream/glm-coding-plan-flash, feverdream/glm-coding-plan, feverdream/codder-claude-opus-5-5, feverdream/codder-claude-sonnet-5-5, feverdream/qwen4, feverdream/tsdata-qwen4, feverdream/tsdata-qwen4-uncensored, feve"
+    },
+    {
+      "arm": "hybrid+experience",
+      "tasks": 15,
+      "verifiedCompletionRate": 0.5333333333333333,
+      "localOnlyCompletion": 0.26666666666666666,
+      "cloudAssistedCompletion": 0.26666666666666666,
+      "localExecutionShare": 0.6818181818181818,
+      "cloudCallsPerCompleted": 0.875,
+      "cloudTokensPerCompleted": 90709.125,
+      "costPerCompletedUsd": 0,
+      "meanWallMs": 198156.2,
+      "totalRetries": 6,
+      "regressions": 5,
+      "memoryUsefulness": 1,
+      "repeatedProblemResolution": 0.375,
+      "meanContextUtilization": 1.3996968587239584,
+      "externalCalls": 7,
+      "deniedCloud": 0,
+      "cellErrors": {
+        "other": 8
+      },
+      "firstCellError": "Model tsdata-bonsai-code-27b failed (Run deadline exceeded (420000ms)); fallbacks [feverdream/glm-coding-plan-flash, feverdream/glm-coding-plan, feverdream/codder-claude-opus-5-5, feverdream/codder-claude-sonnet-5-5, feverdream/qwen4, feverdream/tsdata-qwen4, feverdream/tsdata-qwen4-uncensored, feve"
+    }
+  ],
+  "rows": 60,
+  "honesty": [
+    "live lane: real agent loop per arm; arm configs differ only in intelligence.mode + memory.enabled (model slots pinned per arm: agent.ptah, tier_models, small_model)",
+    "completion by each task's real verify.ts; controls proven both ways",
+    "tokens/cost from the usage ledger split by endpoint class; call counts approximate — local/cloud calls derived from usage-ledger model deltas + mentor escalation count (the ledger stores tokens, not request counts)",
+    "cell failures record cellError by class (policy-denial/provider/config/other); a zero-token row without a cellError means the model ran and produced nothing measurable",
+    "local model is local-class-via-gateway: self-hosted behind a remote gateway, designated local-class by explicit override — bytes leave the machine to the operator's gateway; not true-local, and OFFLINE-arm results must be read with that label",
+    "held-out: experience seeded only from seed tasks; eval tasks disjoint",
+    "local-execution share measured from call counters; 80–95% is the design target, not a claim",
+    "run completed via --resume after an interruption; checkpointed cells were not re-run (seed experience replayed deterministically / store dedupe-reinforced)"
+  ],
+  "partial": false,
+  "completedCells": 60,
+  "totalCells": 60,
+  "completedSeedCells": 8,
+  "resumed": true
+}

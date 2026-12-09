@@ -239,6 +239,36 @@ benchmarks/RESULTS.md (hybrid+experience local-execution share
 0.951 measured); live lane captain-fired. Full §18 corpus expansion
 stays QUEUED.
 
+**Live §18 measurement (2026-12-08).** Provenance: run
+`hybrid-2026-12-08T15-55-25` · meta `lane: live` · local
+`feverdream/tsdata-bonsai-code-27b` (local-class-via-gateway,
+not true-local) · cloud `feverdream/glm-coding-plan` ·
+scaffold `ra-bench-scaffold-v1` · controls 23/23 · 60/60 eval
+cells (15/arm) + 8 seed · eval tokens (in+out) 1,777,110,
+nonzero · completed via `--resume` · rows in
+`benchmarks/runs/hybrid-2026-12-08T15-55-25.jsonl`. Full
+detail in benchmarks/RESULTS.md ("Live v6 measurement").
+Clean rates exclude every cellError row; error cells are
+never scores.
+
+| Arm | Verified (summary, pass/15) | cellError rows excluded | Clean pass / non-error rows | Local-exec share | Cloud calls | Mean wall |
+|---|---|---|---|---|---|---|
+| local-only | 10/15 (0.667) | 8 (provider×3, other×5) | 6/7 | 1.000 | 0 | 34,150 ms |
+| cloud-only | 13/15 (0.867) | 3 (other×3) | 12/12 | 0.000 | 15 | 60,337 ms |
+| hybrid | 6/15 (0.400) | 11 (9× 420s run-deadline, 2× bash-policy) | 3/4 | 0.800 | 2 | 302,873 ms |
+| hybrid+experience | 8/15 (0.533) | 8 (3× 420s run-deadline, 2× step limit, 2× bash-policy, 1× broken symlink) | 6/7 | 0.682 | 7 | 198,156 ms |
+
+Read: first complete live four-arm measurement for the
+local-class-via-gateway lane (true-local still owed, LAN
+Ollama). Hybrid completion trails cloud-only and local-only
+live because Bonsai-paced cells hit the 420s run deadline
+before escalation fires (hybrid 9/15 deadline cells, 7 of
+them zero-token); experience fired 2/2 useful live, not the
+recorded lane's 10/10. `costUsd` is $0 on all live rows
+(feverdream unpriced) — no live cost claim. Next gate:
+deadline/fallback fix (earlier escalation or faster local
+lane), then re-fire.
+
 ## Wave-1 scope vs queued
 
 Wave 1 (LANDED 2026-12-07): gap map (this file), ROADMAP P7, M1
@@ -562,15 +592,15 @@ fake-gateway proofs are named as such, never upgraded.
 | Provider compatibility documented | PROVEN (docs pinned to code) | docs/PROVIDERS.md matrix; native structured output + Anthropic tool_use UNSUPPORTED, stated |
 | Security boundaries tested | PROVEN (unit) | §17 J + tribunal secret scan; escalation-package sanitisation tests |
 | Automated test suite passes | PROVEN | ra 1456/0 at publish (incl. summary-selection + Board hybrid-block pins) |
-| Real integration tests where infrastructure permits | PARTIAL — live hybrid measurement OWED | Two live fires are non-measurements: 04-43-43 pre-fix silent zeros (defect fixed, typed cellErrors now), 12-14-02 401 auth-blocked (60 provider cellErrors). Captain fire with fresh key owed; recorded numbers (04-57-50 re-run) are NOT live evidence |
+| Real integration tests where infrastructure permits | PARTIAL — live measurement LANDED, error-heavy (2026-12-08) | Run `hybrid-2026-12-08T15-55-25` (lane live, 60/60 eval cells, 1,777,110 eval tokens): cloud-only 13/15, local-only 10/15, hybrid+experience 8/15, hybrid 6/15 summary rates, with 30/60 cellError rows excluded from clean rates (hybrid 9× 420s run-deadline). Earlier fires 04-43-43 / 12-14-02 remain non-measurements; recorded numbers are NOT live evidence |
 | Remaining limitations transparently documented | PROVEN | This checklist + RESULTS publish audit |
-| Benchmark results reproducible | PROVEN (recorded) / live pending | Recorded run reproducible from rows in benchmarks/runs/; live reproducibility waits on the owed live measurement |
+| Benchmark results reproducible | PROVEN (recorded + live rows) | Recorded and live runs reproducible from rows in benchmarks/runs/; live re-fire after the deadline/fallback fix still owed |
 
 Live-evidence gaps that keep §20 from a full pass, stated
-plainly: (1) no live four-arm hybrid measurement exists yet —
-the captain fire needs a fresh gateway key (director secure-page
-step; chat-exposed keys revoked only after the fresh key probes
-live); (2) true-local live proof is gated on LAN Ollama
+plainly: (1) the live hybrid arms trail cloud-only/local-only
+because Bonsai-paced cells hit the 420s run deadline before
+escalation (hybrid 9/15 deadline cells) — deadline/fallback
+fix + re-fire owed; (2) true-local live proof is gated on LAN Ollama
 (`OLLAMA_LAN_URL` unreachable from the VM) — feverdream
 local-class arms are local-class-via-gateway, never true-local;
 (3) §18 corpus expansion (Rust/C++/DB/API/game journeys) is

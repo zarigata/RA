@@ -1,71 +1,103 @@
 {
-  "runId": "bench-2026-12-06T13-37-29",
-  "suite": "pro",
-  "model": "feverdream/codder-claude-opus-5-5",
+  "runId": "bench-2026-12-09T12-46-38",
+  "suite": "tb",
+  "model": "feverdream/nvidia/moonshotai/kimi-k3.1-pro",
   "live": true,
   "endpoint": "configured",
   "scaffoldVersion": "ra-bench-scaffold-v1",
-  "date": "2026-12-06",
+  "date": "2026-12-09",
   "controls": [
     {
-      "taskId": "pro-py-inventory",
-      "suite": "pro",
+      "taskId": "tb-build-fix",
+      "suite": "tb",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "pro-py-ledger",
-      "suite": "pro",
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "pro-py-parser",
-      "suite": "pro",
+      "taskId": "tb-config-repair",
+      "suite": "tb",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "pro-py-queue",
-      "suite": "pro",
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "pro-ts-cart",
-      "suite": "pro",
+      "taskId": "tb-dedupe",
+      "suite": "tb",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "pro-ts-duration",
-      "suite": "pro",
+      "taskId": "tb-env-merge",
+      "suite": "tb",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "pro-ts-refactor",
-      "suite": "pro",
+      "taskId": "tb-fix-script",
+      "suite": "tb",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
       "detail": "solution passes, fixture fails"
     },
     {
-      "taskId": "pro-ts-retry",
-      "suite": "pro",
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
       "solutionPasses": true,
       "fixtureFails": true,
       "ok": true,
@@ -74,46 +106,72 @@
   ],
   "scores": [
     {
-      "profileId": "claude-opus-5.5",
-      "tasks": 8,
+      "profileId": "kimi-k3.1-pro",
+      "tasks": 12,
       "runsPerTask": 3,
-      "passAt1": 0,
-      "passAtK": 0,
-      "providerErrors": 24,
-      "cleanPassAt1": null,
-      "medianTokens": 0,
-      "medianWallMs": 459.5,
+      "passAt1": 0.1111111111111111,
+      "passAtK": 0.3333333333333333,
+      "providerErrors": 9,
+      "cleanPassAt1": 0.1111111111111111,
+      "unexecutable": {
+        "total": 27,
+        "failed": 0,
+        "rate": 0
+      },
+      "unexecutableExact": {
+        "total": 80,
+        "failed": 0,
+        "rate": 0
+      },
+      "medianTokens": 1547.5,
+      "medianWallMs": 120247,
       "totalCostUsd": 0,
       "perTask": {
-        "pro-py-inventory": {
+        "tb-build-fix": {
           "n": 3,
           "c": 0
         },
-        "pro-py-ledger": {
+        "tb-checksum-manifest": {
           "n": 3,
           "c": 0
         },
-        "pro-py-parser": {
+        "tb-config-repair": {
           "n": 3,
           "c": 0
         },
-        "pro-py-queue": {
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-env-merge": {
           "n": 3,
           "c": 0
         },
-        "pro-ts-cart": {
+        "tb-fix-script": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-log-count": {
           "n": 3,
           "c": 0
         },
-        "pro-ts-duration": {
+        "tb-log-forensics": {
           "n": 3,
           "c": 0
         },
-        "pro-ts-refactor": {
+        "tb-rename-batch": {
           "n": 3,
           "c": 0
         },
-        "pro-ts-retry": {
+        "tb-symlink-repair": {
           "n": 3,
           "c": 0
         }
@@ -121,45 +179,71 @@
     },
     {
       "profileId": "generic",
-      "tasks": 8,
+      "tasks": 12,
       "runsPerTask": 3,
-      "passAt1": 0,
-      "passAtK": 0,
-      "providerErrors": 24,
-      "cleanPassAt1": null,
-      "medianTokens": 0,
-      "medianWallMs": 437.5,
+      "passAt1": 0.2222222222222222,
+      "passAtK": 0.5833333333333334,
+      "providerErrors": 11,
+      "cleanPassAt1": 0.3611111111111111,
+      "unexecutable": {
+        "total": 25,
+        "failed": 0,
+        "rate": 0
+      },
+      "unexecutableExact": {
+        "total": 78,
+        "failed": 0,
+        "rate": 0
+      },
+      "medianTokens": 1219,
+      "medianWallMs": 112706.5,
       "totalCostUsd": 0,
       "perTask": {
-        "pro-py-inventory": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-checksum-manifest": {
           "n": 3,
           "c": 0
         },
-        "pro-py-ledger": {
+        "tb-config-repair": {
           "n": 3,
           "c": 0
         },
-        "pro-py-parser": {
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-json-extract": {
           "n": 3,
           "c": 0
         },
-        "pro-py-queue": {
+        "tb-log-count": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-log-forensics": {
           "n": 3,
           "c": 0
         },
-        "pro-ts-cart": {
+        "tb-rename-batch": {
           "n": 3,
-          "c": 0
+          "c": 1
         },
-        "pro-ts-duration": {
-          "n": 3,
-          "c": 0
-        },
-        "pro-ts-refactor": {
-          "n": 3,
-          "c": 0
-        },
-        "pro-ts-retry": {
+        "tb-symlink-repair": {
           "n": 3,
           "c": 0
         }
@@ -168,9 +252,9 @@
   ],
   "transitions": [
     {
-      "profileId": "claude-opus-5.5",
-      "tuned": false,
-      "reason": "all rows are provider errors — provider death proves nothing about the harness (re-fire when the route recovers)"
+      "profileId": "kimi-k3.1-pro",
+      "tuned": true,
+      "reason": "live tb suite complete under scaffold ra-bench-scaffold-v1"
     },
     {
       "profileId": "generic",
@@ -179,35 +263,38 @@
     }
   ],
   "budgetExceeded": false,
-  "rows": 48,
+  "rows": 72,
   "pareto": {
     "legs": [
       {
-        "model": "feverdream/codder-claude-opus-5-5",
-        "profileId": "claude-opus-5.5",
-        "runs": 24,
-        "passAt1": 0,
-        "medianTokens": 0,
+        "model": "feverdream/nvidia/moonshotai/kimi-k3.1-pro",
+        "profileId": "generic",
+        "runs": 36,
+        "passAt1": 0.2222222222222222,
+        "medianTokens": 1219,
         "medianCostUsd": 0,
         "paretoOptimal": true
       },
       {
-        "model": "feverdream/codder-claude-opus-5-5",
-        "profileId": "generic",
-        "runs": 24,
-        "passAt1": 0,
-        "medianTokens": 0,
+        "model": "feverdream/nvidia/moonshotai/kimi-k3.1-pro",
+        "profileId": "kimi-k3.1-pro",
+        "runs": 36,
+        "passAt1": 0.1111111111111111,
+        "medianTokens": 1547.5,
         "medianCostUsd": 0,
-        "paretoOptimal": true
+        "paretoOptimal": false
       }
     ],
     "frontier": [
-      "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
-      "feverdream/codder-claude-opus-5-5 · generic"
+      "feverdream/nvidia/moonshotai/kimi-k3.1-pro · generic"
     ],
-    "cheapestGoodEnough": "feverdream/codder-claude-opus-5-5 · claude-opus-5.5",
-    "bestPassAt1": 0,
+    "cheapestGoodEnough": "feverdream/nvidia/moonshotai/kimi-k3.1-pro · generic",
+    "bestPassAt1": 0.2222222222222222,
     "tolerance": 0.05,
     "costAxis": "tokens"
-  }
+  },
+  "partial": false,
+  "completedCells": 72,
+  "totalCells": 72,
+  "resumed": true
 }

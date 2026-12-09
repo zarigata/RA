@@ -60,6 +60,18 @@
       "passAt1": 0.08333333333333333,
       "runsPerTask": 1,
       "tasksCovered": 12
+    },
+    "kimi-k3.1-pro": {
+      "profileId": "kimi-k3.1-pro",
+      "status": "live-eval",
+      "suite": "tb",
+      "date": "2026-12-09",
+      "model": "feverdream/nvidia/moonshotai/kimi-k3.1-pro",
+      "endpoint": "configured",
+      "scaffoldVersion": "ra-bench-scaffold-v1",
+      "passAt1": 0.1111111111111111,
+      "runsPerTask": 3,
+      "tasksCovered": 12
     }
   }
 }

@@ -96,16 +96,188 @@ function asRaText(s: string, allowLowercase: boolean): string | null {
   return null;
 }
 
+// ── Family dialects (W3, 2026-12-08) ────────────────────────────────────────
+//
+// Native tool-call encodings families emit when the gateway does not
+// translate them into OpenAI function calls. Encodings with an
+// unambiguous envelope (Kimi tokens, DeepSeek tool-sep, Mistral
+// [TOOL_CALLS], Nemotron <TOOLCALL>, Qwen/Hermes <function=…>) are
+// first-class at every repair level, like XML invoke and the GLM/Qwen
+// <tool_call> wrapper. Leakage shapes (thinking tags, Harmony channel
+// tokens, pythonic calls) need lenient+; unclosed thinking tags and
+// JS-object JSON drift need aggressive. Every dialect is named for
+// telemetry, and an unresolvable dialect body falls through to the
+// core repair unchanged — visible to the agent, never executed.
+
+function argsObjectToToolText(name: string, argsText: string): string | null {
+  const obj = tryParseJson(argsText.trim());
+  if (obj) {
+    const text = toolCallText(name, obj);
+    return text.startsWith("UNSUPPORTED_TOOL") ? null : text;
+  }
+  // Args may arrive as a bare JSON string body for single-arg tools.
+  const text = toolCallText(name, { arguments: argsText });
+  return text.startsWith("UNSUPPORTED_TOOL") ? null : text;
+}
+
+function normalizeDialects(input: string, level: number): { text: string; repairs: string[] } {
+  let text = input;
+  const repairs: string[] = [];
+
+  // Harmony channel tokens (gpt-oss): drop analysis-channel content,
+  // keep the final channel, strip the control tokens themselves.
+  if (level >= 1 && /<\|(?:channel|message|start|end)\|>/.test(text)) {
+    const stripped = text
+      .replace(/<\|start\|>assistant<\|channel\|>analysis<\|message\|>[\s\S]*?(?:<\|end\|>|$)/g, "\n")
+      .replace(/<\|channel\|>analysis<\|message\|>[\s\S]*?(?=<\|end\|>|<\|start\|>|$)/g, "\n")
+      .replace(/<\|start\|>(?:assistant|user|system)/g, "\n")
+      .replace(/<\|channel\|>(?:final|commentary)<\|message\|>/g, "\n")
+      .replace(/<\|[^|]*\|>/g, "")
+      .replace(/^(?:analysis|final|commentary)\s*/gm, "")
+      .trim();
+    if (stripped && stripped !== text.trim()) {
+      text = stripped;
+      repairs.push("harmony-strip");
+    }
+  }
+
+  // Thinking-tag leakage (Qwen/DeepSeek/Kimi thinking lanes): the
+  // reasoning block is never the tool call; what follows it is.
+  if (level >= 1 && /<(think|thinking|reasoning)>/i.test(text)) {
+    const closed = text.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, "").trim();
+    if (closed !== text.trim()) {
+      text = closed;
+      repairs.push("thinking-strip");
+    } else if (level >= 2) {
+      // Unclosed: cut from the tag to the first tool-shaped line.
+      const open = text.search(/<(think|thinking|reasoning)>/i);
+      const rest = text.slice(open);
+      const toolAt = rest.search(/\n\s*(?:READ|WRITE|EDIT|MULTIEDIT|BASH|GLOB|GREP|WEBFETCH|DONE|OUTLINE|DIAGNOSE|\{|<tool_call)/);
+      if (toolAt >= 0) {
+        text = (text.slice(0, open) + rest.slice(toolAt)).trim();
+        repairs.push("thinking-strip-unclosed");
+      }
+    }
+  }
+
+  // Kimi (Moonshot) native tokens:
+  // <|tool_call_begin|>functions.read:0<|tool_call_argument_begin|>{…}<|tool_call_end|>
+  const kimi = text.match(/<\|tool_call_begin\|>\s*(?:functions\.)?([A-Za-z0-9_-]+)(?::\d+)?\s*<\|tool_call_argument_begin\|>([\s\S]*?)<\|tool_call_end\|>/);
+  if (kimi) {
+    const ra = argsObjectToToolText(kimi[1]!, kimi[2]!);
+    if (ra) return { text: ra, repairs: [...repairs, "kimi-toolcall"] };
+  }
+
+  // DeepSeek native: <｜tool▁call▁begin｜>function<｜tool▁sep｜>name
+  // followed by fenced or bare JSON args, <｜tool▁call▁end｜>.
+  const sepAt = text.indexOf("tool▁sep｜>");
+  if (sepAt >= 0) {
+    const after = text.slice(sepAt + "tool▁sep｜>".length);
+    const name = after.match(/^\s*([A-Za-z0-9_-]+)/)?.[1];
+    const braces = extractBraces(after);
+    if (name && braces) {
+      const ra = argsObjectToToolText(name, braces);
+      if (ra) return { text: ra, repairs: [...repairs, "deepseek-toolsep"] };
+    }
+  }
+
+  // Mistral native: [TOOL_CALLS] [{"name":…,"arguments":{…}}]
+  const mistral = text.match(/\[TOOL_CALLS\]\s*(\[[\s\S]*\])/);
+  if (mistral) {
+    try {
+      const arr = JSON.parse(mistral[1]!) as unknown;
+      if (Array.isArray(arr) && arr[0] && typeof arr[0] === "object") {
+        const ra = jsonToToolText(arr[0] as Record<string, unknown>);
+        if (ra) return { text: ra, repairs: [...repairs, "mistral-toolcalls"] };
+      }
+    } catch { /* fall through */ }
+  }
+
+  // Nemotron native: <TOOLCALL>{…}</TOOLCALL> (object or array body).
+  const nemotron = text.match(/<TOOLCALL>([\s\S]*?)<\/TOOLCALL>/i);
+  if (nemotron) {
+    const inner = nemotron[1]!.trim();
+    const obj = tryParseJson(inner);
+    if (obj) {
+      const ra = jsonToToolText(obj);
+      if (ra) return { text: ra, repairs: [...repairs, "toolcall-upper"] };
+    } else if (inner.startsWith("[")) {
+      try {
+        const arr = JSON.parse(inner) as unknown;
+        if (Array.isArray(arr) && arr[0] && typeof arr[0] === "object") {
+          const ra = jsonToToolText(arr[0] as Record<string, unknown>);
+          if (ra) return { text: ra, repairs: [...repairs, "toolcall-upper"] };
+        }
+      } catch { /* fall through */ }
+    }
+  }
+
+  // Qwen/Hermes function-tag: <function=read><parameter=path>x</parameter></function>
+  const fnTag = text.match(/<function=([A-Za-z0-9_-]+)>([\s\S]*?)<\/function>/i);
+  if (fnTag) {
+    const args: Record<string, string> = {};
+    for (const p of fnTag[2]!.matchAll(/<parameter=([A-Za-z0-9_-]+)>([\s\S]*?)<\/parameter>/gi)) {
+      args[p[1]!] = p[2]!;
+    }
+    if (Object.keys(args).length) {
+      const ra = toolCallText(fnTag[1]!, args);
+      if (!ra.startsWith("UNSUPPORTED_TOOL")) return { text: ra, repairs: [...repairs, "function-tag"] };
+    }
+  }
+
+  // Pythonic calls (Llama family): read(path="src/a.ts") as the whole reply.
+  if (level >= 1) {
+    const py = text.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\(([\s\S]*)\)$/);
+    if (py) {
+      const args: Record<string, unknown> = {};
+      let ok = true;
+      const body = py[2]!.trim();
+      if (body) {
+        for (const part of body.split(/,(?![^"']*["'])/)) {
+          const kv = part.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/s);
+          if (!kv) { ok = false; break; }
+          const rawVal = kv[2]!.trim();
+          const str = rawVal.match(/^(?:"([\s\S]*)"|'([\s\S]*)')$/);
+          if (str) args[kv[1]!] = str[1] ?? str[2] ?? "";
+          else if (/^-?\d+(?:\.\d+)?$/.test(rawVal)) args[kv[1]!] = Number(rawVal);
+          else if (rawVal === "true" || rawVal === "True") args[kv[1]!] = true;
+          else if (rawVal === "false" || rawVal === "False") args[kv[1]!] = false;
+          else if (rawVal === "null" || rawVal === "None") args[kv[1]!] = null;
+          else { ok = false; break; }
+        }
+      }
+      if (ok) {
+        const ra = toolCallText(py[1]!, args);
+        if (!ra.startsWith("UNSUPPORTED_TOOL")) return { text: ra, repairs: [...repairs, "pythonic-call"] };
+      }
+    }
+  }
+
+  return { text, repairs };
+}
+
 /**
  * Repair raw model output into RA tool text under the profile's strategy.
- * strict: clean JSON / fenced JSON / XML invoke / RA text only.
- * lenient: + trailing commas, prose-wrapped fences, brace extraction.
- * aggressive: + single-quoted JSON, truncated JSON (close braces), lowercase RA verbs.
+ * strict: clean JSON / fenced JSON / XML invoke / RA text / native family
+ * encodings (Kimi, DeepSeek, Mistral, Nemotron, Qwen function-tag).
+ * lenient: + trailing commas, prose-wrapped fences, brace extraction,
+ * thinking-tag and Harmony stripping, pythonic calls.
+ * aggressive: + single-quoted JSON, JS-object JSON drift, truncated JSON
+ * (close braces), lowercase RA verbs, unclosed thinking tags.
  */
 export function repairToolCall(raw: string, profile: HarnessProfile): RepairResult {
-  const repairs: string[] = [];
   const level = rank(profile.toolCall.repair);
   const input = raw ?? "";
+  const dialect = normalizeDialects(input, level);
+  if (dialect.repairs.length) {
+    const inner = repairCore(dialect.text, profile, level);
+    return { ...inner, repairs: [...dialect.repairs, ...inner.repairs] };
+  }
+  return repairCore(input, profile, level);
+}
+
+function repairCore(input: string, profile: HarnessProfile, level: number): RepairResult {
+  const repairs: string[] = [];
 
   // XML invoke / <tool_call> wrapper are first-class encodings at every level.
   const normalized = normalizeToolText(input);
@@ -164,6 +336,19 @@ export function repairToolCall(raw: string, profile: HarnessProfile): RepairResu
     if (obj) {
       const text = jsonToToolText(obj);
       if (text) return { ok: true, text, repairs: [...repairs, "single-quotes"] };
+    }
+    // JS/Python object drift (W3): unquoted keys + True/False/None.
+    const jsObject = squoted
+      .replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:/g, '$1"$2":')
+      .replace(/:\s*True\b/g, ": true")
+      .replace(/:\s*False\b/g, ": false")
+      .replace(/:\s*None\b/g, ": null");
+    if (jsObject !== squoted) {
+      obj = tryParseJson(jsObject);
+      if (obj) {
+        const text = jsonToToolText(obj);
+        if (text) return { ok: true, text, repairs: [...repairs, "js-object"] };
+      }
     }
     // Truncated: close open braces/brackets (outside strings, approximately).
     let depth = 0;

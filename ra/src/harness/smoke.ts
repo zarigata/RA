@@ -18,6 +18,7 @@ import {
   type RepairStrategy,
 } from "./matrix.ts";
 import { applyEdit, repairToolCall, REPAIR_RANK } from "./repair.ts";
+import { harnessHintLines } from "./wiring.ts";
 
 interface ToolCase {
   name: string;
@@ -46,6 +47,23 @@ export const TOOL_CORPUS: ToolCase[] = [
   { name: "single-quotes", raw: "{'name':'read','arguments':{'path':'src/e.ts'}}", expectVerb: "READ", requires: "aggressive" },
   { name: "truncated", raw: '{"name":"read","arguments":{"path":"src/f.ts"', expectVerb: "READ", requires: "aggressive" },
   { name: "lowercase-verb", raw: "read src/g.ts", expectVerb: "READ", requires: "aggressive" },
+  // W3 family dialects (2026-12-08): native encodings are strict-level
+  // (unambiguous envelopes, like XML invoke); leakage shapes gate at
+  // lenient/aggressive. Each case plants one family's dialect shape.
+  { name: "function-calls-wrapper", raw: '<function_calls><invoke name="read"><parameter name="path">src/i.ts</parameter></invoke></function_calls>', expectVerb: "READ", requires: "strict" },
+  { name: "kimi-toolcall", raw: '<|tool_call_begin|>functions.read:0<|tool_call_argument_begin|>{"path": "src/j.ts"}<|tool_call_end|>', expectVerb: "READ", requires: "strict" },
+  { name: "deepseek-toolsep", raw: '<｜tool▁call▁begin｜>function<｜tool▁sep｜>bash\n```json\n{"command": "bun test"}\n```<｜tool▁call▁end｜>', expectVerb: "BASH", requires: "strict" },
+  { name: "mistral-toolcalls", raw: '[TOOL_CALLS] [{"name": "grep", "arguments": {"pattern": "TODO"}}]', expectVerb: "GREP", requires: "strict" },
+  { name: "nemotron-toolcall", raw: '<TOOLCALL>[{"name": "glob", "arguments": {"pattern": "src/**/*.ts"}}]</TOOLCALL>', expectVerb: "GLOB", requires: "strict" },
+  { name: "qwen-function-tag", raw: '<function=read><parameter=path>src/k.ts</parameter></function>', expectVerb: "READ", requires: "strict" },
+  { name: "thinking-strip-ra", raw: "<think>I should check the parser first.</think>\nREAD src/l.ts", expectVerb: "READ", requires: "lenient" },
+  { name: "thinking-strip-json", raw: '<thinking>plan: read it</thinking>\n{"name":"read","arguments":{"path":"src/m.ts"}}', expectVerb: "READ", requires: "lenient" },
+  { name: "harmony-strip", raw: "<|start|>assistant<|channel|>analysis<|message|>thinking about it<|end|><|start|>assistant<|channel|>final<|message|>READ src/n.ts<|end|>", expectVerb: "READ", requires: "lenient" },
+  { name: "pythonic-call", raw: 'read(path="src/o.ts")', expectVerb: "READ", requires: "lenient" },
+  { name: "thinking-unclosed", raw: "<think>long reasoning that never closes\nREAD src/p.ts", expectVerb: "READ", requires: "aggressive" },
+  { name: "js-object", raw: '{name: "read", arguments: {path: "src/q.ts"}}', expectVerb: "READ", requires: "aggressive" },
+  { name: "thinking-only", raw: "<think>I am still deciding what to do.</think>", expectVerb: null, requires: "reject" },
+  { name: "pythonic-unknown", raw: 'teleport(where="mars")', expectVerb: null, requires: "reject" },
   { name: "garbage-prose", raw: "I think the answer is probably in the config file somewhere.", expectVerb: null, requires: "reject" },
   { name: "unknown-tool", raw: '{"name":"teleport","arguments":{"where":"mars"}}', expectVerb: null, requires: "reject" },
   { name: "empty", raw: "", expectVerb: null, requires: "reject" },
@@ -167,6 +185,29 @@ export function smokeProfile(p: HarnessProfile): ProfileSmoke {
   }
   check("compaction/verbatim-tail", p.compaction.verbatimTail >= 2, "verbatim tail under 2 messages");
   check("tool-output/budget", p.toolOutput.headTailChars >= 2000, "tool-output budget under 2000 chars");
+
+  // W3 compaction-tuning invariants (2026-12-08): per-context-size
+  // ratios, not absolutes. One tool result must stay a small slice of
+  // the budget (chars/4 ≈ tokens; phi-4 sat at 12.5% before the fix),
+  // the budget must leave window headroom, and the effective
+  // compaction point must land well inside the window (context rot).
+  check("compaction/tool-output-ratio", p.toolOutput.headTailChars / 4 <= p.contextBudget * 0.08,
+    `tool output ${p.toolOutput.headTailChars} chars > 8% of budget ${p.contextBudget}`);
+  check("compaction/budget-window-ratio", p.contextBudget <= p.contextWindow * 0.85,
+    `budget ${p.contextBudget} > 85% of window ${p.contextWindow}`);
+  check("compaction/effective-window-frac", thresholdTokens <= p.contextWindow * 0.65,
+    `effective compaction at ${thresholdTokens} > 65% of window ${p.contextWindow}`);
+
+  // W3: the system-prompt hint must name the profile's real tool-call
+  // format (the pre-W3 mapping keyed on "json"/"xml" and silently
+  // fell through to the RA-text line for every profile).
+  const hint = harnessHintLines(p).join("\n");
+  const hintNeedle =
+    p.toolCall.format === "native" ? "native function calls"
+    : p.toolCall.format === "json-fence" ? "fenced JSON"
+    : p.toolCall.format === "xml-invoke" ? "<invoke"
+    : "RA text verbs";
+  check("prompt/hint-format", hint.includes(hintNeedle), `hint does not name format ${p.toolCall.format}`);
 
   // Pressure thresholds fire at the profile's own watermarks.
   const b = p.contextBudget;

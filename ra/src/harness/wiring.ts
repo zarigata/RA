@@ -281,8 +281,17 @@ export function newRepairRunState(): RepairRunState {
   return { attempts: 0 };
 }
 
-/** Format encodings, not repairs: they never consume the repair budget. */
-const CLEAN_REPAIRS = new Set(["json", "fence", "xml-invoke"]);
+/** Format encodings, not repairs: they never consume the repair budget.
+ * W3 (2026-12-08): native family envelopes join the set — a model that
+ * always speaks its native dialect (<tool_call>, Kimi tokens, …) must
+ * not exhaust its repair streak on well-formed calls. Leakage repairs
+ * (thinking-strip, harmony-strip, pythonic-call, js-object, …) still
+ * consume budget: they mark output that needed rescuing. */
+const CLEAN_REPAIRS = new Set([
+  "json", "fence", "xml-invoke",
+  "tool-call-wrapper", "kimi-toolcall", "deepseek-toolsep",
+  "mistral-toolcalls", "toolcall-upper", "function-tag",
+]);
 
 const RA_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|DONE)\b/;
 
@@ -298,6 +307,18 @@ export function attemptedToolCall(raw: string): boolean {
   if (RA_VERB_RE.test(t)) return true;
   // Lowercase RA verb or a JSON object naming a tool, near the start.
   if (/^(write|edit|multiedit|read|bash|glob|grep|done)\b/.test(t)) return true;
+  // W3 family dialects: native envelopes count as attempts so a failed
+  // repair surfaces as an error the model hears about, not silent prose.
+  if (/<tool_call/i.test(t) || /<TOOLCALL/i.test(t) || t.includes("[TOOL_CALLS]")) return true;
+  if (/<function=/i.test(t) || t.includes("tool_call_begin") || t.includes("tool▁sep")) return true;
+  if (/<\|channel\|>/.test(t)) return true;
+  if (/^(read|write|edit|multiedit|bash|glob|grep|done|outline|diagnose)\s*\(/i.test(t)) return true;
+  // Pythonic call to ANY name (teleport(where="mars")) is an attempt:
+  // the model must hear the rejection, not have it read as prose.
+  if (/^[A-Za-z_][A-Za-z0-9_]*\s*\([^)]*=/.test(t)) return true;
+  // Thinking-tag leakage: judge the attempt on what follows the block.
+  const afterThink = t.replace(/^<(think|thinking|reasoning)>[\s\S]*?<\/\1>/i, "").trim();
+  if (afterThink && afterThink !== t && attemptedToolCall(afterThink)) return true;
   const head = t.slice(0, 200);
   return head.includes("{") && /"(name|tool|function)"\s*:/.test(head);
 }
@@ -507,12 +528,17 @@ export function harnessHintLines(profile: HarnessProfile): string[] {
       : profile.editFormat === "diff"
         ? "EDIT takes a unified diff (@@ hunks) after the path line (search-replace blocks are rejected)."
         : "This harness edits whole-file: use WRITE with the complete file content instead of EDIT.";
+  // W3 (2026-12-08): the format names here were "json"/"xml", which no
+  // profile carries (native/json-fence/xml-invoke/ra-text) — every
+  // profile silently got the RA-text line. Map the real formats.
+  const repairNote = `malformed calls are repaired at most ${profile.toolCall.maxRepairAttempts} times in a row (${profile.toolCall.repair})`;
   const formatLine =
-    profile.toolCall.format === "json"
-      ? "Tool calls may be JSON objects {\"name\": \"READ\", \"args\": {…}} — keep them clean; malformed calls are repaired at most " +
-        `${profile.toolCall.maxRepairAttempts} times in a row (${profile.toolCall.repair}).`
-      : profile.toolCall.format === "xml"
-        ? "Tool calls may be XML <invoke name=\"READ\">…</invoke> blocks."
-        : "Tool calls use the RA text verbs shown below.";
+    profile.toolCall.format === "native"
+      ? `Tool calls may be native function calls or JSON objects {"name": "READ", "args": {…}} — keep them clean; ${repairNote}.`
+      : profile.toolCall.format === "json-fence"
+        ? `Tool calls may be fenced JSON (\`\`\`json {"name": "READ", "args": {…}} \`\`\`) or plain JSON objects — keep them clean; ${repairNote}.`
+        : profile.toolCall.format === "xml-invoke"
+          ? "Tool calls may be XML <invoke name=\"READ\">…</invoke> blocks."
+          : "Tool calls use the RA text verbs shown below.";
   return [formatLine, editLine];
 }

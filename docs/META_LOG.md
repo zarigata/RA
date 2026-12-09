@@ -6,6 +6,131 @@
 
 ---
 
+## 2026-12-09 — Real-usage meta: model choice sets the bill, harness sets the score
+
+Web sweep (sources linked; maker numbers labelled). Headline:
+two independent real-usage datasets now say the same thing RA's
+Dec 8 routing thesis predicted — **which model you route to
+decides cost, which harness you wrap it in decides score**.
+OpenRouter's 200-trillion-token CLI-agent ranking (Dec 4) puts
+a ~55x cost swing on model choice inside one agent against
+0.90–1.26x for switching agents on one model; Terminal-Bench
+2.1's top rows are harness pairings (DeepSeek V4.1 Flash +
+TransHarness 95.5, GLM-5.3 in Claude Code 88.2), not bare
+models. RA's live hybrid measurement published Dec 8
+(`hybrid-2026-12-08T15-55-25`, lane live, 60 eval + 8 seed
+cells, controls 23/23, 1,777,110 eval tokens; recomputed
+today from raw rows) is the local instance of the same law:
+cloud-only 13/15 (clean 12/12), local-only 10/15 (clean 6/7),
+hybrid+experience 8/15 (clean 6/7), hybrid 6/15 (clean 3/4) —
+hybrid arms lost cells to the 420s deadline and typed provider
+errors, an artifact, not a capability verdict.
+
+### 1. Usage boards — EXTENDED (tokens frozen, spend rotating)
+
+- OpenRouter coding tokens (trailing 7 days, read Dec 9):
+  DeepSeek V4.1 Flash 1017 #1 (77.3T), GLM 5.3 Flash #2
+  (14.9T), DeepSeek V4.1 Flash #3 (13.6T), Claude Opus 5.5 #4
+  (11T) — CONFIRMS Dec 8's frozen top order on the token board.
+  [OpenRouter](https://openrouter.ai/collections/programming)
+- Spend board through Dec 7 tells a different story:
+  Implementation-category spend has Claude Opus 5.5 at 20.1%
+  (−5.6 pts), **Gemini 4 Neon new at #2 with 11.9%**, Kimi
+  K3.1 Pro 9.8% (+6.8), DeepSeek V4.1 Flash 6.0%, Fable 5.2
+  5.7%, Gemini 4 Carbon 4.4%. Cheap-token volume and paid
+  coding spend are decoupling — RA's lanes must track both.
+  [i10X](https://i10x.ai/news/gemini-4-neon-vs-claude-openrouter-coding-spend-share-developer-switch)
+- Agent ranking (OpenRouter, Dec 4; 200T tokens, Oct 4–Nov 2):
+  dedicated coding agents — Claude Code 44.69T (22.3%, +74%),
+  Kilo Code 23.59T (+24%), pi 16.58T (+58%), Codex 13.20T
+  (+50%), Cline 11.13T (−37%); general-purpose Hermes Agent
+  leads overall at 52.54T. Model swap inside Claude Code:
+  $1.331 (Opus 5.5) vs $0.024 (GPT-6 Luna) median 10–49-turn
+  session — ~55x. Harness swap at fixed model: 0.90x–1.26x.
+  EXTENDS Dec 8 §2: routing granularity is a cost lever an
+  order of magnitude larger than harness overhead.
+  [AICoder](https://aicoder.com/news/news-20261204-openrouter-ai-coding-agents-usage-cost-ranking)
+
+### 2. Benchmarks — Verified saturated (CORRECTED), TB is the discriminator
+
+- Terminal-Bench 4.1 board (Dec 9): Copilot Fusion 71.2%
+  (Nov 17 result) still #1 — CONFIRMS Dec 8 §2; Opus 5.5 and
+  Fable 5.2 tied 65.8%, Gemini 4 Carbon 64.5%, Kimi K3.1 Pro
+  59.7%. [BenchLeader](https://www.benchleader.com/benchmarks/terminal_bench)
+- Terminal-Bench 2.1 (verified 2.0 iteration): DeepSeek V4.1
+  Flash (1017) + TransHarness 95.5, SWE-2 (Devin) 92.8,
+  GPT-5.6 Sol Ultra 91.9, Mistral Large 4 90.2, GLM-5.3 88.2
+  (Claude Code harness), GLM-5.3-Flash 84.3. The top row is a
+  harness-evolution paper — direct evidence for RA's
+  harness+model-pair thesis.
+  [PapersWithCode](https://paperswithcode.co/benchmark/terminal-bench-2-1?task=coding-agents&eval=52062)
+- SWE-bench Verified: CORRECTED as a discriminator — Vals AI
+  stopped at 97% (Opus 5, saturated, contamination risk); the
+  operator board has no entries after Feb 2026 (top 79.2%).
+  SWE-bench Pro V2 (Scale) is the live SWE discriminator:
+  Opus 5 (Claude Code) 99.4% public / 98.0% harder subset.
+  RA bench claims must cite TB/Pro-class boards, never
+  Verified alone. [AI Benchmark Atlas](https://opennash.com/ai-evals-benchmark-atlas/)
+- Flint 1.1 (Recursive, Dec 2; open Apache-2.0 MoE 39.8B/2.5B)
+  [maker]: MCP-Atlas filtered 66.8% (+22 vs 1.0), TB 2.1
+  64.5%, Verified 76.6%, Pro v2 91.5%; web-retrieval solutions
+  counted as failures under Terminus 2. EXTENDS Dec 6's Flint
+  context-floor pin: tool-use reliability is the marketed gain
+  — exactly what RA's unexecutable-rate must measure on its
+  own profiles (implementing today, P6.4).
+  [explainx](https://explainx.ai/blog/recursive-flint-1-1-mcp-atlas-open-coding-model-december-2026)
+
+### 3. Harness releases Dec 8–9 — MCP pooling + effort locks
+
+- OpenCode 2.5.0 (Dec 9): one shared connection per remote
+  MCP server instead of hundreds, Copilot Auto tiers, Home
+  search across server sessions. 2.4.6 (Dec 8): read tool
+  accepts audio/video, provider media-rejection auto-recovery,
+  admin remote-access lockdown. MCP connection pooling
+  EXTENDS RA's queued MCP-resilience item.
+- Codex CLI 0.175.0 (Dec 9): cloud tasks runnable from
+  scripts, `/diff` from any subdirectory. Claude Code
+  2.1.340 (Dec 8): admins lock effort levels org-wide, Vertex
+  Google sign-in in `/login`. Factory Droid 1.30.0 (Dec 9):
+  cloud automations editable from CLI. Kiro CLI 3.10.0
+  (Dec 8): `!` commands in a live terminal card.
+  [Havoptic](https://www.havoptic.com/)
+- Agent-manager category: Autonomous Harness (MIT, Dec 4)
+  runs Claude Code/Codex/Cursor/OpenCode side by side reading
+  vendor transcripts/hooks (49 harnesses in its Store [README]);
+  Podium/T3 Code/Orca/Paseo cover the same four agents in one
+  window (read Dec 8). One-window multi-agent operation is
+  now a product category — RA's Board + Legion is the same
+  shape with orchestration, not just display.
+  [nands.ai](https://www.nands.ai/a/autonomous-releases-harness-open-app-for-coding-agents) ·
+  [dev.to](https://dev.to/nora_podium/how-to-manage-claude-code-codex-cursor-and-opencode-from-one-place-2026-43m0)
+
+### 4. Local scene — context defaults are the trap
+
+- Ollama v0.40.21 (Dec 4). Runner guidance (Dec 3–8): Ollama
+  defaults to a 4k context under 24 GiB VRAM while agent use
+  needs ≥64k; llama.cpp router mode + llama-mcp-bridge gives
+  inspectable per-preset KV/context budgets. EXTENDS the
+  Flint 64K-floor finding into a general local-lane rule:
+  RA local onboarding (P6.3) must assert served context ≥64K
+  by name, never inherit a 4k default silently.
+  [agentpedia](https://agentpedia.codes/blog/ollama-vs-lm-studio-vs-llama-cpp-vs-vllm-sglang-2026) ·
+  [llama-mcp-bridge](https://pypi.org/project/llama-mcp-bridge/1.8.0/)
+
+### 5. Actionable today → ROADMAP
+
+- Exact call-level unexecutable-rate wiring (runner repair
+  counters → bench rows → summary + Board beside pass@1):
+  implementing today (P6.4 item, W3 queued half).
+- MCP shared-connection pooling folded into the MCP
+  resilience item; org effort-lock config ceiling queued;
+  matrix-refresh candidates: `swe-2` (Devin, TB 2.1 92.8, no
+  profile), evidence refresh `deepseek-v4.1-flash-1017`
+  (TB 2.1 95.5 harness-paired [paper], OpenRouter coding #1)
+  and `gemini-4-neon` (spend #2 11.9%).
+
+---
+
 ## 2026-12-08 — Routing is the product: Fusion's cost win, cannot-check goes mainstream
 
 Daily meta-watch live fetch (`wf-mxensrfk-meta-watch`, BenchLeader

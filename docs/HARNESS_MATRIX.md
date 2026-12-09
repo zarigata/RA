@@ -7,6 +7,70 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-08, W3 harness maximisation)
+
+118 profiles. W3 (P8, 2026-12-08) audited every gateway-served id
+(`benchmarks/feverdream-model-map.json`, 20 served ids) against the
+registry: **6 resolved only by family+tier inference** — `bonsai`,
+`loop9b`, `qwen-agent`, `qwen-deep`, `qwen-fast`, `qwen-local` — and
+`loop9b` was mis-inferred mid-cloud (160k budget for a 9B-class id;
+the size regex required a word boundary before `9b`). All six now
+have registry profiles (exact resolution), the inference regex is
+fixed, and served aliases are pinned explicitly (`nemotron-bolt`,
+`tsdata-*-uncensored`). Smoke gate: **5672/5672 across 118
+profiles** (was 3515/3515 at 112). Live cells for every served
+profile are queued in `benchmarks/V1_FIRE_LIST.md` (captain-fired;
+tuned labels still require live full-suite summaries).
+
+| Served id | Profile | Resolution | Dialect coverage | Context verdict | Effort (volume / leverage) |
+| --- | --- | --- | --- | --- | --- |
+| `glm-coding-plan` | `glm-5.3` | alias | `<tool_call>` wrapper + arg pairs (live-proven), thinking-strip | 1M win / 320k budget, mega-window compaction 0.40 ✓ | medium / high floor |
+| `glm-coding-plan-flash` | `glm-5.3-flash` | alias | same GLM set | 256k / 160k ✓ | medium / high floor |
+| `tsdata-bonsai-code-27b` | `bonsai-code-27b` | alias | JSON/RA + aggressive (live-earned) | 256k / 160k ✓ | medium / high floor |
+| `bonsai` | `bonsai` (new) | inferred → **exact** | aggressive generic; native dialect unproven until live cells | tier-default 256k/160k — served window unverified, probe owed | medium / high floor |
+| `qwen38-super`, `tsdata-qwen3.8`, `tsdata-qwen3.8-27b-uncensored` | `qwen3.8-27b` | alias | `<tool_call>` JSON, `<function=…>`, thinking-strip, JS-object | 256k / 96k ✓ (tsdata-qwen3.8 route broken — fire qwen38-super) | medium (local keeps profile) / high floor |
+| `qwen4`, `tsdata-qwen4`, `tsdata-qwen4-uncensored` | `qwen4-35b-a3b` | alias | Qwen set as above | nominal 1M vs served 131k — budget 96k stays under served ✓, compaction watermark-bound at 62.4k | medium / high floor |
+| `qwen-agent` | `qwen-agent` (new) | inferred → **exact** | Qwen set, code-specialized shape | tier-default 256k/160k — unverified, probe owed | medium / high floor |
+| `qwen-deep` | `qwen-deep` (new) | inferred → **exact** | Qwen set + thinking-strip (deep lane) | tier-default 256k/160k — unverified, probe owed | high / high |
+| `qwen-fast` | `qwen-fast` (new) | inferred → **exact** | Qwen set | tier-default 256k/160k — unverified, probe owed | low→medium cloud floor / high floor |
+| `qwen-local` | `qwen-local` (new) | inferred → **exact** | Qwen set, local-large shape | 256k / 96k, runtime-clamped by host num_ctx | medium / high floor |
+| `nemotron-bolt` | `nemotron-3-ultra` | alias (pinned) | `<TOOLCALL>` envelope (new W3), aggressive | 256k / 160k ✓ | medium / high floor |
+| `inkling` | `inkling-2-small` | alias | generic JSON/XML/RA, lenient | 256k / 160k ✓ | medium / high floor |
+| `tsdata-inkling-2-mini` | `inkling-2-mini` | alias (pinned) | fenced JSON + aggressive | 1M win / 96k budget, watermark-bound 62.4k ✓ | medium / high floor |
+| `loop9b` | `loop9b` (new) | inferred (mid-cloud ✗) → **exact local-small** | RA-text + aggressive, whole-file edits | 128k / 24k ✓ for 9B class | low / high floor |
+| `codder-claude-opus-5-5` | `claude-opus-5.5` | alias (identity **assumed**, suspicion labelled) | XML invoke / `<function_calls>` | profile 1M/400k vs gateway-claimed 156k — **flagged**: runtime caps the ledger at the usable served window; profile stays for real Claude, probe refresh owed | max / max |
+| `codder-claude-sonnet-5-5` | `claude-sonnet-5.5` | alias (identity **assumed**) | XML invoke / `<function_calls>` | same 156k flag as opus | medium / high floor |
+
+Matrix families with profiles but **no gateway route** — kimi
+(`kimi-toolcall` dialect added), minimax (aggressive generic paths;
+no native envelope on file), deepseek (`deepseek-toolsep` +
+thinking-strip added), mistral (`mistral-toolcalls` added) — hold
+queued live cells in the fire list (Wave 3, LAN/paid endpoint
+required). Llama pythonic calls and gpt-oss Harmony stripping also
+landed in the W3 dialect set; every dialect is planted in the smoke
+corpus (14 new cases) and native envelopes no longer consume the
+repair-streak budget.
+
+**Compaction/tool-output audit (W3).** Per-context-size ratios are
+now smoke-pinned invariants: one tool result ≤8% of budget tokens,
+budget ≤85% of window, effective compaction ≤65% of window. One
+outlier fixed: `phi-4` tool output 6000→3000 chars (was 12.5% of
+its 12k budget per result; now 6.25%, the local-small tier ratio).
+`defaults-diff` is clean after re-snapshot — the pre-snapshot diff
+showed exactly that one real default change; the fingerprint
+previously stored `retry:{}` (it read fields no profile has), so
+retry/self-review drift was invisible until W3.
+
+**Unexecutable rate (W3).** `repairFailureRate` (call-level, exact)
+and `legUnexecutableRate` (row-level proxy, provider-errors
+excluded) live in `ra/src/harness/failures.ts`;
+`benchmarks/unexecutable-proof.ts` plants dialect failures through
+the real repair path and reports the planted rate exactly
+(aggressive 3/20, lenient 4/20, prose excluded). Wiring the rate
+into bench summaries + Board trend needs `bench/run.ts` and Board
+surfaces — queued to W4; the row-proxy is computable from existing
+summary rows today.
+
 ## Coverage (2026-12-06, matrix-refresh wave)
 
 112 profiles. 2026-12-06 refresh (meta-watch delta=4 + Nov 29–Dec 6
@@ -238,10 +302,16 @@ earn a harness profile.
 ## Eval gate
 
 **v1 (shipped, offline):** `ra harness smoke` runs, per profile: schema
-validation, budget floor, pressure-threshold firing, a tool-call repair
-corpus (13 cases: clean/fenced/XML/RA-text at strict; trailing commas
-and prose extraction at lenient; single-quotes/truncation/lowercase at
-aggressive; garbage must be rejected at every level), and an edit corpus
+validation, budget floor, pressure-threshold firing, compaction-ratio
+invariants (W3), a format-true prompt-hint check (W3), a tool-call repair
+corpus (33 cases: clean/fenced/XML/RA-text + native family encodings
+— GLM/Qwen `<tool_call>`, Kimi tokens, DeepSeek tool-sep, Mistral
+`[TOOL_CALLS]`, Nemotron `<TOOLCALL>`, Qwen `<function=…>` — at strict;
+trailing commas, prose extraction, thinking/Harmony stripping and
+pythonic calls at lenient; single-quotes, JS-object drift, truncation,
+lowercase verbs and unclosed thinking tags at aggressive; garbage,
+thinking-only and unknown-tool attempts must be rejected at every
+level), and an edit corpus
 (own-format apply + reject cases + cross-format corruption guard).
 A case above a profile's repair rank is an expected miss, not a failure.
 Results: `benchmarks/RESULTS.md`.

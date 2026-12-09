@@ -93,6 +93,35 @@ provider-death tuned guard also landed with this publish: an
 all-provider-error leg can no longer earn `live-eval`
 (`bench/status.ts`, tests in `ra/tests/bench.test.ts`).
 
+## P8 W3 harness maximisation — recorded results (2026-12-08)
+
+Offline/recorded lane only (no gateway key in the crew sandbox);
+live cells are queued in `benchmarks/V1_FIRE_LIST.md` for the
+captain. Numbers below prove machinery, never live model quality.
+
+- **Coverage:** 20/20 feverdream-served ids resolve exact/alias
+  (was 14/20; `bonsai`, `loop9b`, `qwen-agent`, `qwen-deep`,
+  `qwen-fast`, `qwen-local` were inference-only, `loop9b`
+  mis-inferred mid-cloud). Matrix 112 → **118 profiles**.
+- **Smoke gate:** **5672/5672** checks (was 3515/3515) — +14
+  planted family-dialect cases (Kimi, DeepSeek, Mistral, Nemotron,
+  Qwen function-tag, thinking/Harmony stripping, pythonic,
+  JS-object drift, reject guards), +compaction-ratio and
+  hint-format invariants per profile.
+- **Unexecutable-rate proof** (`bun benchmarks/unexecutable-proof.ts`):
+  planted dialect failures report exactly — aggressive legs
+  3/20 = 0.15, lenient leg 4/20 = 0.20, prose excluded from the
+  denominator. The proof caught one real gap before passing:
+  pythonic unknown-tool calls were not counted as attempts.
+- **Defaults:** `defaults-diff` clean after re-snapshot; the
+  pre-snapshot diff showed exactly one real default change
+  (phi-4 tool output 6000→3000 chars) plus the fingerprint repair
+  (retry fields were stored as `retry:{}` and drift-invisible).
+- **Tests:** ra harness/bench suites green (see commit log);
+  full-suite numbers in the W3 crew report. Tuned labels unchanged
+  (glm-5.3, glm-5.3-flash, bonsai-code-27b) pending Wave-1
+  regression re-gate under the new repair machinery.
+
 ## P7 §18 hybrid bench — recorded proof (2026-12-07)
 
 Four arms on identical tasks + verifiers (`ra bench hybrid`):

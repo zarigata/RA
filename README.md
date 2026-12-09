@@ -575,6 +575,32 @@ The major direction is:
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the deeper design.
 
+## V1.0 scope notes (honest boundaries)
+
+The V1.0 programme (ROADMAP P8) closed the front-door gaps against
+OpenCode/Codex/Claude Code: interactive approvals, session
+fork/rewind/redo, plan mode + pre-apply edit review, the headless
+flag contract, and model/effort switching. These items are
+**explicitly scoped out of V1.0** so the claim stays honest:
+
+- **IDE extension** — no VS Code extension or ACP server yet. The
+  `ra ide` JSON-RPC bridge is an internal surface, not an IDE
+  product. V1.0 does not claim IDE parity.
+- **Packaged binary distribution** — RA installs from a git clone
+  (`install-ra.sh`, `ra update --apply`); there is no brew/npm/
+  single-binary release yet. Windows is supported via WSL2
+  (recommended) or native Bun with the sandbox limits documented in
+  [docs/INSTALL.md](docs/INSTALL.md).
+- **Subscription/OAuth provider logins** — RA uses guided API-key
+  setup (`ra auth login`, keys stored as `{env:VAR}` templates).
+  ChatGPT/Claude subscription OAuth flows are not supported.
+- **Share links, voice input, desktop app** — non-goals for V1.0.
+  The Board web UI is the visual surface; transcripts export via
+  `ra session export` / `ra export`.
+- **Image attach in the TUI** — image paths render as placeholders
+  with dimensions; attaching image bytes to provider payloads is
+  not in V1.0. `@file` mentions and `@file#L37-42` ranges are.
+
 ## Contributing
 
 RA benefits most from contributions that improve one of four things:

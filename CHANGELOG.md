@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — V1.0 programme W4 "Front Door" — 2026-12-09
+
+The front door catches up with the runtime. All five W1 audit blockers closed (ROADMAP P8): interactive approvals (once/session/always-prefix, headless fails closed by name — root cause was capability-level `ask` exclusion), session fork/rewind/redo with atomic store + crash-mid-turn markers, plan mode with approve/edit/reject gate, pre-apply edit review with line-numbered diffs, the full headless flag contract (`--model/--max-turns/--max-budget-usd/--prompt-file/--session/--output-schema/--bare/--config`) with exit codes per `docs/EXIT_CODES.md`, and model/effort switching persisted per session with effort mapped per harness profile.
+
+- **Majors closed**: MCP management CLI + elicitation prompt; per-host sandbox approval + Windows consent disclosure; workspace-trust gate + published JSON Schema + `/permissions`; `/compact` + crash resume; subagent steering mailbox; question tool + background bash; keyless websearch + LSP navigation fallback; plugin validate + skill slash-invocation + `PermissionRequest` hook event; guided `ra auth` key flow + `ra init` AGENTS.md generation.
+- **Polish**: aligned tables, diff line numbers + context (stacked/side-by-side), spinner with elapsed, every error ends with a next-step hint, PowerShell completions, statusline template, `ra github install`, unexecutable-rate in bench summary + Board trend (labelled proxy).
+- **Honest scope**: IDE extension, packaged binary distribution, subscription/OAuth logins, share links, voice, and image-attach-to-provider are explicitly out of V1.0 (README "V1.0 scope notes"). M3 (packaging/CI proof) and M4 (image attach) remain open on their proof lines.
+- **Proof**: screenshot frames in `docs/assets/ra-w4-*-2026-12-09.png`; spawn-level headless tests against a dual-protocol fake gateway.
+
 ## 1.0.0-ra.79 "Hardening Program" — 2026-11-10
 
 Six waves of stability, parity, and release hardening in one day: language selector, dual-lane provider truth, +673 tests, 3-OS CI, plugin conformance at scale, external benchmarks, and a full session log of everything that went wrong along the way.

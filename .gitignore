@@ -30,6 +30,7 @@ STATUS.md
 **/coverage/
 *.tsbuildinfo
 *.log
+!benchmarks/tasks/**/*.log
 /tmp/
 
 # Python caches

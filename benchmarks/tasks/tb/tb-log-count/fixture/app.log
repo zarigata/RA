@@ -1,0 +1,10 @@
+2026-12-04T10:00:01Z api INFO started
+2026-12-04T10:00:02Z worker ERROR job 41 failed
+2026-12-04T10:00:03Z api ERROR disk full
+2026-12-04T10:00:04Z api WARN slow query
+2026-12-04T10:00:05Z worker ERROR job 42 failed
+2026-12-04T10:00:06Z db ERROR connection lost
+2026-12-04T10:00:07Z api ERROR timeout
+2026-12-04T10:00:08Z worker INFO heartbeat
+2026-12-04T10:00:09Z db INFO checkpoint done
+2026-12-04T10:00:10Z worker ERROR job 43 failed

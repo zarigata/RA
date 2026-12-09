@@ -532,10 +532,51 @@ export interface ConfigCommandResult {
 /** `ra config show|path|validate|edit [--json] [--cwd DIR] [--model ID] [--small-model ID]` */
 export function runConfigCommand(argv: string[], opts: { root: string; cwd: string }): ConfigCommandResult {
   const asJson = argv.includes("--json");
-  const sub = argv.find((a) => !a.startsWith("--")) ?? "show";
+  // Flag discipline (W2 sweep): unknown flags, missing values and
+  // stray positionals are usage errors naming the fix.
+  const usage = "ra config show|path|validate|edit <key> <value>|edit <key> --unset [--json] [--cwd DIR] [--model ID] [--small-model ID]";
+  const valueFlags = new Set(["--cwd", "--model", "--small-model"]);
+  const boolFlags = new Set(["--json", "--unset"]);
+  const positionals: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a.startsWith("--")) {
+      const eq = a.indexOf("=");
+      const name = eq >= 0 ? a.slice(0, eq) : a;
+      if (boolFlags.has(name)) {
+        if (eq >= 0) return { code: EXIT.USAGE, text: `ra config: ${name} takes no value. Usage: ${usage}`, data: { ok: false, error: `${name} takes no value` } };
+        continue;
+      }
+      if (valueFlags.has(name)) {
+        if (eq >= 0) {
+          if (!a.slice(eq + 1)) return { code: EXIT.USAGE, text: `ra config: ${name} needs a value. Usage: ${usage}`, data: { ok: false, error: `${name} needs a value` } };
+          continue;
+        }
+        const v = argv[i + 1];
+        if (v === undefined || v.startsWith("--")) return { code: EXIT.USAGE, text: `ra config: ${name} needs a value. Usage: ${usage}`, data: { ok: false, error: `${name} needs a value` } };
+        i++;
+        continue;
+      }
+      return { code: EXIT.USAGE, text: `ra config: unknown flag '${name}'. Usage: ${usage}`, data: { ok: false, error: `unknown flag '${name}'` } };
+    }
+    positionals.push(a);
+  }
+  const sub = positionals[0] ?? "show";
+  if (sub !== "edit" && positionals.length > 1) {
+    return { code: EXIT.USAGE, text: `ra config: unexpected argument '${positionals[1]}'. Usage: ${usage}`, data: { ok: false, error: `unexpected argument '${positionals[1]}'` } };
+  }
+  if (sub === "edit" && positionals.length > 3) {
+    return { code: EXIT.USAGE, text: `ra config edit: unexpected argument '${positionals[3]}'. Usage: ra config edit <key> <value> | ra config edit <key> --unset`, data: { ok: false, error: `unexpected argument '${positionals[3]}'` } };
+  }
+  if (argv.includes("--unset") && sub !== "edit") {
+    return { code: EXIT.USAGE, text: `ra config: --unset applies only to edit. Usage: ${usage}`, data: { ok: false, error: "--unset applies only to edit" } };
+  }
   const flag = (name: string) => {
-    const i = argv.indexOf(name);
-    return i >= 0 ? argv[i + 1] : undefined;
+    for (let i = 0; i < argv.length; i++) {
+      if (argv[i] === name) return argv[i + 1];
+      if (argv[i]!.startsWith(name + "=")) return argv[i]!.slice(name.length + 1);
+    }
+    return undefined;
   };
   const cwd = flag("--cwd") ?? opts.cwd;
 

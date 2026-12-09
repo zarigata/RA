@@ -7,6 +7,7 @@ import { ANUBIS_HOME } from "../paths.ts";
 import { runTaskAgent, loadAgentMeta, getActiveSubagentTracker } from "../agent.ts";
 import { visibleCatalog } from "../agents/catalog.ts";
 import { startSwarm, applySwarm, loadSwarm, listSwarms, formatSwarm } from "../swarm.ts";
+import { UsageError } from "../exit-codes.ts";
 import { withAgentRun, currentScope } from "../execution.ts";
 
 export function agentCatalog(config: RaConfig, cwd = process.cwd()) {
@@ -57,25 +58,32 @@ export async function swarmCommand(args: string[], cwd: string, config: RaConfig
     if (value === "--json") continue;
     if (value === "--cwd") { if (!args[++i] || args[i].startsWith("--")) throw new Error("--cwd needs a directory"); continue; }
     if (value === "--merge") { merge = true; continue; }
-    if (value === "--concurrency") { if (!args[++i] || args[i].startsWith("--")) throw new Error("--concurrency needs an integer"); concurrency = Number(args[i]); continue; }
-    if (value.startsWith("--")) throw new Error(`Unknown swarm option: ${value}`);
+    if (value === "--concurrency") { if (!args[++i] || args[i].startsWith("--")) throw new UsageError("--concurrency needs a positive integer (fix: ra swarm run TASKS.json --concurrency 2)"); if (!/^\d+$/.test(args[i]) || Number(args[i]) < 1) throw new UsageError(`--concurrency needs a positive integer (got "${args[i]}"; fix: e.g. --concurrency 2)`); concurrency = Number(args[i]); continue; }
+    if (value.startsWith("--")) throw new UsageError(`unknown swarm option: ${value} (fix: ra swarm help)`);
     positional.push(value);
   }
   const [action, target] = positional;
   if (!action || action === "help") return { data: { help: SWARM_HELP }, text: SWARM_HELP, code: 0 };
-  if (positional.length > (action === "list" ? 1 : 2)) throw new Error("Unexpected swarm argument");
-  if (action !== "run" && (merge || concurrency !== undefined)) throw new Error("--merge and --concurrency apply only to swarm run");
+  if (positional.length > (action === "list" ? 1 : 2)) throw new UsageError(`unexpected swarm argument '${positional[action === "list" ? 1 : 2]}' (fix: ra swarm help)`);
+  if (action !== "run" && (merge || concurrency !== undefined)) throw new UsageError("--merge and --concurrency apply only to swarm run (fix: drop them, or use ra swarm run)");
   if (action === "list") {
     const data = listSwarms(cwd);
     return { data, text: data.length ? data.map(s => `${s.id} · ${s.status} · ${s.results.length} tasks`).join("\n") : "No recorded swarms.", code: 0 };
   }
-  if (!target) throw new Error(SWARM_HELP);
+  if (action !== "run" && action !== "status" && action !== "apply") throw new UsageError(`unknown swarm action: ${action} (fix: use run, list, status or apply)\n${SWARM_HELP}`);
+  if (!target) throw new UsageError(`swarm ${action} needs ${action === "run" ? "a TASKS.json path" : "a swarm id"} (fix: ra swarm ${action} ${action === "run" ? "TASKS.json" : "<id>"})\n${SWARM_HELP}`);
   if (action === "status" || action === "apply") {
     const data = action === "status" ? loadSwarm(cwd, target) : applySwarm(cwd, target);
     return { data, text: formatSwarm(data), code: action === "apply" && data.status !== "applied" ? 1 : 0 };
   }
-  if (action !== "run") throw new Error(`Unknown swarm action: ${action}`);
-  const tasks = JSON.parse(readFileSync(resolve(cwd, target), "utf-8"));
+  let tasks: unknown;
+  try {
+    tasks = JSON.parse(readFileSync(resolve(cwd, target), "utf-8"));
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    if (code === "ENOENT") throw new Error(`swarm tasks file not found: ${resolve(cwd, target)} (fix: pass an existing TASKS.json path)`);
+    throw new UsageError(`swarm tasks file ${target} is not valid JSON: ${e instanceof Error ? e.message : String(e)} (fix the file — a JSON array of {id, prompt, files?} — then re-run)`);
+  }
   const data = await withAgentRun({ label: "swarm", task: target, limits: config.agent_limits, tree: getActiveSubagentTracker(), parallel: true }, async () => {
     const env = loadEnv(ANUBIS_HOME);
     const manifest = await startSwarm({

@@ -9,6 +9,7 @@
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { UsageError } from "../exit-codes.ts";
 import { AGENTS_DIR } from "../paths.ts";
 
 export type AgentScope = "project" | "user" | "builtin";
@@ -168,7 +169,7 @@ export function scaffoldAgent(
   role: string,
   opts: { cwd?: string; user?: boolean; description?: string } = {},
 ): { path: string } {
-  if (!ROLE_RE.test(role)) throw new Error(`Invalid agent name: ${role}`);
+  if (!ROLE_RE.test(role)) throw new UsageError(`invalid agent name '${role}' (fix: use 1-64 chars, starting with a letter, then letters/digits/-/_ — e.g. ra agents new scout)`);
   const cwd = opts.cwd ?? process.cwd();
   const dir = opts.user ? join(process.env.RA_PLUGIN_HOME ?? homedir(), ".ra", "agents") : join(cwd, ".ra", "agents");
   const path = join(dir, `${role}.md`);

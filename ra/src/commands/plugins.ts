@@ -1,4 +1,5 @@
 // commands/plugins.ts — `ra plugins` CLI: detect stores, import entries, show manifest.
+import { UsageError } from "../exit-codes.ts";
 import type { StoreEntry } from "../plugins/stores.ts";
 import { detectStores } from "../plugins/stores.ts";
 import { importEntry, loadManifest, removeImported, applyMcpToConfig } from "../plugins/import.ts";
@@ -7,7 +8,7 @@ export const PLUGINS_HELP = `RA plugins — convert other stores' declarative co
   ra plugins                      Detect local stores (Claude Code, OpenCode, Cursor, Cline, Roo, Codex) + counts
   ra plugins --json               Detected entries as JSON
   ra plugins import <name>        Convert one entry into ~/.ra/{skills,agents,commands,rules}
-    10|  ra plugins import <name> --with-hooks   Also mark imported command hooks runnable
+  ra plugins import <name> --with-hooks   Also mark imported command hooks runnable
                                          (still needs ra.json plugin_runtime.hooks:"on")
   ra plugins import <name> --apply-mcp    Write MCP servers into ra.json instead of paste-only
                                          (existing names are skipped, never overwritten)
@@ -37,7 +38,7 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
 
   const entries = detectStores(home);
   if (action === "import" || action === "remove") {
-    if (!name) throw new Error(`Usage: ra plugins ${action} <name>`);
+    if (!name || name.startsWith("--")) throw new UsageError(`Usage: ra plugins ${action} <name> (fix: name the entry to ${action}; list entries with: ra plugins)`);
     if (action === "remove") {
       const ok = removeImported(name, home);
       return { code: ok ? 0 : 1, data: { removed: ok }, text: ok ? `Removed ${name}` : `Not imported: ${name}` };
@@ -45,7 +46,7 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
     const withHooks = args.includes("--with-hooks");
     const applyMcp = args.includes("--apply-mcp");
     const matches = entries.filter((e) => e.name === name || e.name === `${name}.md`);
-    if (!matches.length) throw new Error(`No detected entry named '${name}'. Try: ra plugins`);
+    if (!matches.length) return { code: 1, data: { ok: false, error: `no detected entry named '${name}'` }, text: `No detected entry named '${name}'. Try: ra plugins` };
     const results = matches.map((e) => importEntry(e, home, { withHooks }));
     const text = results.map((r) => [`RA plugins import ${r.record.name} [${r.status}]`, ...r.report].join("\n")).join("\n\n");
     let mcpText = "";
@@ -59,7 +60,7 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
     return { code: 0, data: results.map((r) => ({ ...r.record, status: r.status, snippet: r.snippet })), text: text + mcpText };
   }
 
-  throw new Error(PLUGINS_HELP);
+  throw new UsageError(`unknown plugins action '${action}' (fix: use import, list-imported or remove)\n${PLUGINS_HELP}`);
 }
 
 /** Human listing for `ra plugins` (no action): stores + kinds + counts. */

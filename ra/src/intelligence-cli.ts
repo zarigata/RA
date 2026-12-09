@@ -109,8 +109,58 @@ function showText(config: RaConfig, resolved: ResolvedIntelligence): string {
 /** `ra intelligence show|mode|route|registry|journal [--json] [--cwd DIR]` */
 export function runIntelligenceCommand(args: string[], opts: { root?: string; cwd?: string } = {}): IntelligenceCliResult {
   const asJson = args.includes("--json");
-  const positional = args.filter((a) => !a.startsWith("--"));
+  // Flag discipline (W2 sweep): flag-aware positional extraction —
+  // a flag's value is never miscounted as a positional, unknown
+  // flags and missing/garbage values are usage errors naming the fix.
+  const usage = "ra intelligence show|mode [<mode>]|route \"<task>\"|registry|journal|observe|tribunal|providers|hardware [--params B] [--quant 4|8|16] [--context tokens] [--json]";
+  const valueFlags = new Set(["--params", "--quant", "--context", "--cwd"]);
+  const positional: string[] = [];
+  const flagValues = new Map<string, string>();
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a.startsWith("--")) {
+      const eq = a.indexOf("=");
+      const name = eq >= 0 ? a.slice(0, eq) : a;
+      if (name === "--json") {
+        if (eq >= 0) return { code: EXIT.USAGE, text: `ra intelligence: --json takes no value. Usage: ${usage}` };
+        continue;
+      }
+      if (valueFlags.has(name)) {
+        const v = eq >= 0 ? a.slice(eq + 1) : args[i + 1];
+        if (!v || v.startsWith("--")) return { code: EXIT.USAGE, text: `ra intelligence: ${name} needs a value. Usage: ${usage}` };
+        flagValues.set(name, v);
+        if (eq < 0) i++;
+        continue;
+      }
+      return { code: EXIT.USAGE, text: `ra intelligence: unknown flag '${name}'. Usage: ${usage}` };
+    }
+    positional.push(a);
+  }
   const sub = positional[0] ?? "show";
+  const hardwareFlags = ["--params", "--quant", "--context"].filter((f) => flagValues.has(f));
+  if (hardwareFlags.length && sub !== "hardware") {
+    return { code: EXIT.USAGE, text: `ra intelligence: ${hardwareFlags[0]} applies only to hardware (fix: ra intelligence hardware ${hardwareFlags[0]} <value>)` };
+  }
+  if (sub === "hardware") {
+    const params = flagValues.get("--params");
+    if (params !== undefined && !(Number.isFinite(Number(params)) && Number(params) > 0)) {
+      return { code: EXIT.USAGE, text: `ra intelligence hardware: --params needs a positive number of billions (got '${params}'; fix: --params 27)` };
+    }
+    const quant = flagValues.get("--quant");
+    if (quant !== undefined && !["4", "8", "16"].includes(quant)) {
+      return { code: EXIT.USAGE, text: `ra intelligence hardware: --quant must be 4, 8 or 16 (got '${quant}'; fix: --quant 4)` };
+    }
+    const context = flagValues.get("--context");
+    if (context !== undefined && !(/^\d+$/.test(context) && Number(context) > 0)) {
+      return { code: EXIT.USAGE, text: `ra intelligence hardware: --context needs a positive token count (got '${context}'; fix: --context 8192)` };
+    }
+  }
+  if (sub !== "route" && sub !== "mode" && positional.length > 1) {
+    return { code: EXIT.USAGE, text: `ra intelligence: unexpected argument '${positional[1]}'. Usage: ${usage}` };
+  }
+  if (sub === "mode" && positional.length > 2) {
+    return { code: EXIT.USAGE, text: `ra intelligence mode: unexpected argument '${positional[2]}'. Usage: ra intelligence mode [<mode>]` };
+  }
   let config: RaConfig;
   try {
     config = loadRaConfig(opts.root ?? ANUBIS_HOME);
@@ -240,9 +290,9 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
   if (sub === "hardware") {
     const hardware = detectHardware();
     const flag = (name: string): number | undefined => {
-      const i = args.indexOf(name);
-      if (i < 0 || i + 1 >= args.length) return undefined;
-      const n = Number(args[i + 1]);
+      const v = flagValues.get(name);
+      if (v === undefined) return undefined;
+      const n = Number(v);
       return Number.isFinite(n) && n > 0 ? n : undefined;
     };
     const fits: string[] = [];

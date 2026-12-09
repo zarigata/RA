@@ -32,10 +32,10 @@ branch on *why* a run failed. Implemented in `ra/src/exit-codes.ts`
   equals the process exit code.
 - **`ra sandbox exec` passes through the child command's exit code**
   (it is a command runner, not an RA outcome).
-- **Uncaught classified failures** (e.g. `loadRaConfig` throwing in
+- **Uncaught failures** (e.g. `loadRaConfig` throwing in
   `ra status`) print one clean `RA: …` line to stderr and exit with
-  the contract code — no stack trace. Unclassified errors keep their
-  stack and exit 1.
+  the contract code — never a stack trace. The stack stays available
+  for debugging behind `RA_DEBUG=1` (W2 reliability sweep).
 - **Config errors name file + key + expected shape** everywhere:
   `RA configuration invalid: /path/ra.json: model: expected a string,
   got number`. `ra config validate` lists them all; `ra config path`

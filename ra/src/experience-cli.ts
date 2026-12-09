@@ -57,12 +57,51 @@ export function runExperienceCommand(
 ): ExperienceCliResult {
   const asJson = args.includes("--json");
   void asJson;
-  const positional = args.filter((a) => !a.startsWith("--"));
+  // Flag discipline (W2 sweep): flag-aware positionals, unknown
+  // flags / missing values / misapplied flags are usage errors.
+  const usage = "ra experience list [--class <class>]|show <id>|search \"<text>\" [--fingerprint <hash>] [--category <name>]|export --training [--out <path>] [--json]";
+  const valueFlags = new Set(["--class", "--fingerprint", "--category", "--out"]);
+  const boolFlags = new Set(["--json", "--training"]);
+  const positional: string[] = [];
+  const flagValues = new Map<string, string>();
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a.startsWith("--")) {
+      const eq = a.indexOf("=");
+      const name = eq >= 0 ? a.slice(0, eq) : a;
+      if (boolFlags.has(name)) {
+        if (eq >= 0) return { code: EXIT.USAGE, text: `ra experience: ${name} takes no value. Usage: ${usage}` };
+        continue;
+      }
+      if (valueFlags.has(name)) {
+        const v = eq >= 0 ? a.slice(eq + 1) : args[i + 1];
+        if (!v || v.startsWith("--")) return { code: EXIT.USAGE, text: `ra experience: ${name} needs a value. Usage: ${usage}` };
+        flagValues.set(name, v);
+        if (eq < 0) i++;
+        continue;
+      }
+      return { code: EXIT.USAGE, text: `ra experience: unknown flag '${name}'. Usage: ${usage}` };
+    }
+    positional.push(a);
+  }
   const sub = positional[0] ?? "list";
-  const flagValue = (name: string): string | undefined => {
-    const i = args.indexOf(name);
-    return i >= 0 ? args[i + 1] : undefined;
-  };
+  const flagValue = (name: string): string | undefined => flagValues.get(name);
+  const misapplied = (flag: string, only: string) =>
+    flagValues.has(flag) || args.includes(flag)
+      ? sub !== only
+        ? { code: EXIT.USAGE, text: `ra experience: ${flag} applies only to ${only} (fix: ra experience ${only} ${flag} <value>)` }
+        : null
+      : null;
+  for (const [flag, only] of [["--class", "list"], ["--fingerprint", "search"], ["--category", "search"], ["--out", "export"], ["--training", "export"]] as const) {
+    const bad = misapplied(flag, only);
+    if (bad) return bad;
+  }
+  if ((sub === "list" || sub === "export") && positional.length > 1) {
+    return { code: EXIT.USAGE, text: `ra experience ${sub}: unexpected argument '${positional[1]}'. Usage: ${usage}` };
+  }
+  if (sub === "show" && positional.length > 2) {
+    return { code: EXIT.USAGE, text: `ra experience show: unexpected argument '${positional[2]}'. Usage: ra experience show <id> [--json]` };
+  }
 
   let store: ExperienceStore;
   let exportEnabled: boolean;
@@ -94,7 +133,7 @@ export function runExperienceCommand(
     const id = positional[1];
     if (!id) return { code: EXIT.USAGE, text: "ra experience show: missing record id. Usage: ra experience show <id> [--json]" };
     const rec = store.get(id);
-    if (!rec) return { code: EXIT.USAGE, text: `ra experience show: no record '${id}' (ra experience list shows ids)` };
+    if (!rec) return { code: EXIT.RUNTIME, text: `ra experience show: no record '${id}' (ra experience list shows ids)` };
     return { code: EXIT.OK, text: formatRecord(rec), data: rec };
   }
 
@@ -131,7 +170,11 @@ export function runExperienceCommand(
     }
     const out = flagValue("--out");
     if (out) {
-      writeFileSync(out, jsonl, "utf-8");
+      try {
+        writeFileSync(out, jsonl, "utf-8");
+      } catch (e) {
+        return { code: EXIT.RUNTIME, text: `ra experience export: cannot write to '${out}': ${e instanceof Error ? e.message : String(e)} (fix: pass a writable --out path)` };
+      }
       const count = jsonl.trim().split("\n").length - 1;
       return { code: EXIT.OK, text: `training-data export written to ${out} (${count} verified records; header labelled: not training, no weights modified)`, data: { out, records: count } };
     }

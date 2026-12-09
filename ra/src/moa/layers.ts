@@ -16,6 +16,7 @@ import { ANUBIS_HOME } from "../paths.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { TeamBoard } from "../teams/board.ts";
 import { orderModelsByRoleFit, pickModelByRoleFit, resolveRunHarness } from "../harness/wiring.ts";
+import { UsageError } from "../exit-codes.ts";
 import { buildHookRuntime, daemonHookTreeEmitter, newHookSessionId, summarize } from "../hooks/index.ts";
 
 /** Rough token estimate (~4 chars/token) — same heuristic as cost.ts. */
@@ -208,7 +209,19 @@ export function parseMoaArgs(argv: string[]): MoaCliFlags {
     if (argv[i] === "--cwd") i++;
   }
   for (const [flag, value] of Object.entries(flags)) {
-    if (value === undefined || value.startsWith("--")) throw new Error(`--${flag} needs a value`);
+    if (value === undefined || value.startsWith("--")) throw new UsageError(`--${flag} needs a value (fix: ra moa "task" --${flag} <value>)`);
+  }
+  // Numeric flags validate here, before any model call: a garbage
+  // budget/concurrency/layers must be a usage error, never a silent
+  // NaN that disables the cap or clamps the fan-out (W2 sweep).
+  for (const flag of ["concurrency", "layers"] as const) {
+    const v = flags[flag];
+    if (v !== undefined && (!/^\d+$/.test(v) || Number(v) < 1)) {
+      throw new UsageError(`--${flag} needs a positive integer (got "${v}"; fix: e.g. --${flag} 2)`);
+    }
+  }
+  if (flags.budget !== undefined && !/^\d+(\.\d+)?$/.test(flags.budget)) {
+    throw new UsageError(`--budget needs a USD amount (got "${flags.budget}"; fix: e.g. --budget 0.50)`);
   }
   return flags;
 }
@@ -222,7 +235,7 @@ export function parseMoaArgs(argv: string[]): MoaCliFlags {
 export function withMoaTimeout<T extends { agent_limits?: { timeout_ms?: number } }>(config: T, timeoutSeconds: string | undefined): T {
   if (timeoutSeconds === undefined) return config;
   const n = Number(timeoutSeconds);
-  if (!Number.isFinite(n) || n <= 0) throw new Error(`--timeout needs seconds > 0 (got "${timeoutSeconds}")`);
+  if (!Number.isFinite(n) || n <= 0) throw new UsageError(`--timeout needs seconds > 0 (got "${timeoutSeconds}"; fix: e.g. --timeout 120)`);
   return { ...config, agent_limits: { ...config.agent_limits, timeout_ms: Math.round(n * 1000) } };
 }
 

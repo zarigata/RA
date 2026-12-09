@@ -17,9 +17,16 @@ describe("parseMoaArgs — valid flag permutations", () => {
   const FLAGS = ["roles", "concurrency", "layers", "models", "budget", "team", "timeout"] as const;
 
   test("every flag individually", () => {
+    // W2 sweep: numeric flags validate at parse time, so each flag
+    // gets a value valid for its shape (garbage numerics are usage
+    // errors — pinned in cli-fuzz-w2.test.ts).
+    const values: Record<string, string> = {
+      roles: "thoth,ptah", concurrency: "4", layers: "2", models: "a,b",
+      budget: "1.50", team: "sec", timeout: "60",
+    };
     for (const f of FLAGS) {
-      const argv = [`--${f}`, "VALUE"];
-      expect(parseMoaArgs(argv)[f]).toBe("VALUE"); // --${f}
+      const argv = [`--${f}`, values[f]!];
+      expect(parseMoaArgs(argv)[f]).toBe(values[f]); // --${f}
     }
   });
 

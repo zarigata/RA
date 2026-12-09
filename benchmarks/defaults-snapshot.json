@@ -1,6 +1,6 @@
 {
-  "takenAt": "2026-12-06T13:37:52.961Z",
-  "rationale": "bench bench-2026-12-06T13-37-29",
+  "takenAt": "2026-12-09T02:38:22.457Z",
+  "rationale": "W3 harness maximisation 2026-12-08: +6 gateway profiles (bonsai, loop9b, qwen-agent/deep/fast/local), phi-4 toolOutput 6000->3000 (compaction-ratio audit), fingerprint now carries real retry{maxAttempts,selfReview} (was retry:{} — drift invisible). Dialect repairs are machinery, not defaults.",
   "profiles": {
     "claude-opus-5.5": {
       "temperature": 0.2,
@@ -19,7 +19,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -44,7 +47,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -69,7 +75,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -94,7 +103,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -119,7 +131,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -144,7 +159,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -169,7 +187,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -194,7 +215,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -219,7 +243,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -244,7 +271,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -269,7 +299,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -294,7 +327,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -319,7 +355,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -344,7 +383,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -369,7 +411,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -394,7 +439,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -419,7 +467,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -444,7 +495,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -469,7 +523,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -494,7 +551,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -519,7 +579,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -544,7 +607,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -569,7 +635,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -594,7 +663,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -619,7 +691,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 24000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -644,7 +719,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -669,7 +747,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -694,7 +775,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -719,7 +803,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -744,7 +831,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -769,7 +859,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -794,7 +887,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -819,7 +915,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -844,7 +943,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -869,7 +971,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -894,7 +999,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -919,7 +1027,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -944,7 +1055,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -969,7 +1083,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -994,7 +1111,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1019,7 +1139,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 240000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1044,7 +1167,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1069,7 +1195,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1094,7 +1223,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1119,7 +1251,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1144,7 +1279,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1169,7 +1307,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 24000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1194,7 +1335,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 24000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1219,7 +1363,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 24000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1244,7 +1391,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 24000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -1269,7 +1419,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1294,7 +1447,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1319,7 +1475,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1344,7 +1503,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1369,7 +1531,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1394,7 +1559,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -1419,7 +1587,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1444,7 +1615,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1469,7 +1643,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -1490,11 +1667,14 @@
         "reinjectFiles": 3
       },
       "toolOutput": {
-        "headTailChars": 6000,
+        "headTailChars": 3000,
         "errorContextLines": 1
       },
       "contextBudget": 12000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "ra-text",
         "repair": "aggressive",
@@ -1519,7 +1699,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1544,7 +1727,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1569,7 +1755,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1594,7 +1783,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1619,7 +1811,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1644,7 +1839,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1669,7 +1867,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1694,7 +1895,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1719,7 +1923,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1744,7 +1951,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -1769,7 +1979,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1794,7 +2007,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1819,7 +2035,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1844,7 +2063,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1869,7 +2091,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -1894,7 +2119,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1919,7 +2147,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1944,7 +2175,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1969,7 +2203,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -1994,7 +2231,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -2019,7 +2259,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 24000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -2044,7 +2287,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2069,7 +2315,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -2094,7 +2343,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 24000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2119,7 +2371,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2144,7 +2399,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -2169,7 +2427,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -2194,7 +2455,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 400000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -2219,7 +2483,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -2244,7 +2511,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 120000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2269,7 +2539,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2294,7 +2567,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -2319,7 +2595,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "strict",
@@ -2344,7 +2623,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2369,7 +2651,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2394,7 +2679,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2419,7 +2707,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2444,7 +2735,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2469,7 +2763,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2494,7 +2791,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2519,7 +2819,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2544,7 +2847,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 24000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2569,7 +2875,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 24000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2594,7 +2903,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2619,7 +2931,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "json-fence",
         "repair": "aggressive",
@@ -2644,7 +2959,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2669,7 +2987,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
@@ -2694,7 +3015,10 @@
         "errorContextLines": 1
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2719,7 +3043,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 160000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2744,7 +3071,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2769,7 +3099,10 @@
         "errorContextLines": 2
       },
       "contextBudget": 96000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
@@ -2794,11 +3127,182 @@
         "errorContextLines": 2
       },
       "contextBudget": 320000,
-      "retry": {},
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
       "toolCall": {
         "format": "native",
         "repair": "lenient",
         "maxRepairAttempts": 2
+      },
+      "editFormat": "search-replace"
+    },
+    "bonsai": {
+      "temperature": 0.2,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.72,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 160000,
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
+      "toolCall": {
+        "format": "native",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "loop9b": {
+      "temperature": 0.1,
+      "reasoning": "low",
+      "pressure": {
+        "low": 0.6,
+        "critical": 0.85
+      },
+      "compaction": {
+        "thresholdFrac": 0.6,
+        "verbatimTail": 4,
+        "reinjectFiles": 3
+      },
+      "toolOutput": {
+        "headTailChars": 6000,
+        "errorContextLines": 1
+      },
+      "contextBudget": 24000,
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
+      "toolCall": {
+        "format": "ra-text",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "whole-file"
+    },
+    "qwen-agent": {
+      "temperature": 0.1,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.7,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 160000,
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "always"
+      },
+      "toolCall": {
+        "format": "json-fence",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "qwen-deep": {
+      "temperature": 0.15,
+      "reasoning": "high",
+      "pressure": {
+        "low": 0.72,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 160000,
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
+      "toolCall": {
+        "format": "json-fence",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "qwen-fast": {
+      "temperature": 0.15,
+      "reasoning": "low",
+      "pressure": {
+        "low": 0.72,
+        "critical": 0.9
+      },
+      "compaction": {
+        "thresholdFrac": 0.55,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 10000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 160000,
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
+      "toolCall": {
+        "format": "json-fence",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
+      },
+      "editFormat": "search-replace"
+    },
+    "qwen-local": {
+      "temperature": 0.15,
+      "reasoning": "medium",
+      "pressure": {
+        "low": 0.65,
+        "critical": 0.88
+      },
+      "compaction": {
+        "thresholdFrac": 0.6,
+        "verbatimTail": 6,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 8000,
+        "errorContextLines": 1
+      },
+      "contextBudget": 96000,
+      "retry": {
+        "maxAttempts": 4,
+        "selfReview": "always"
+      },
+      "toolCall": {
+        "format": "json-fence",
+        "repair": "aggressive",
+        "maxRepairAttempts": 3
       },
       "editFormat": "search-replace"
     }

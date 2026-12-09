@@ -11,6 +11,12 @@ import { CheckUnavailableError, guardCheck, type CheckFailureOptions } from "./c
 /** Max bytes per memory file (Codex convention: 32 KiB cap). */
 export const MEMORY_CAP = 32 * 1024;
 
+/** Home dir honouring a runtime $HOME override (Bun's homedir() caches
+ *  the startup value; tests and sandboxed runs set HOME per-process). */
+function homeDir(): string {
+  return process.env.HOME || homedir();
+}
+
 /** Shell-style glob → RegExp (`* ** ? [abc] {a,b}` per the Cline spec). */
 export function globToRegExp(glob: string): RegExp {
   let re = "";
@@ -103,7 +109,7 @@ export function loadRules(cwd = process.cwd(), touchedFiles: string[] = [], opts
     if (parent === cur) break;
     cur = parent;
   }
-  dirs.push(join(homedir(), ".ra", "rules"), join(homedir(), ".ra", "rules", "memory-bank"));
+  dirs.push(join(homeDir(), ".ra", "rules"), join(homeDir(), ".ra", "rules", "memory-bank"));
   const out: LoadedRule[] = [];
   const seen = new Set<string>();
   for (const dir of dirs) {
@@ -146,6 +152,11 @@ export function loadMemoryChain(cwd = process.cwd()): Array<{ name: string; body
     levels.unshift(cur);
     const parent = dirname(cur);
     if (parent === cur) break;
+    // Stop below the home directory: ~/AGENTS.md belongs to other tools'
+    // workspaces; RA's home-level memory is the global ~/.ra/AGENTS.md
+    // added below. Ascending into $HOME leaked foreign AGENTS.md files
+    // into every project under home (fresh-clone W5 finding).
+    if (cur === homeDir() || parent === homeDir()) break;
     cur = parent;
   }
   for (const level of levels) {
@@ -162,7 +173,7 @@ export function loadMemoryChain(cwd = process.cwd()): Array<{ name: string; body
     }
   }
   // Global memory applies before project memory.
-  for (const p of [join(homedir(), ".ra", "AGENTS.md"), join(homedir(), ".agents", "AGENTS.md")]) {
+  for (const p of [join(homeDir(), ".ra", "AGENTS.md"), join(homeDir(), ".agents", "AGENTS.md")]) {
     try {
       if (!existsSync(p)) continue;
       let body = readFileSync(p, "utf-8");

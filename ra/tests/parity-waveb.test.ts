@@ -489,3 +489,27 @@ describe("9. project opencode.json scan", () => {
     rmSync(join(PROJ, "opencode.json"));
   });
 });
+
+describe("memory chain home boundary (W5 fresh-clone)", () => {
+  test("chain stops below $HOME: foreign ~/AGENTS.md never leaks into projects", () => {
+    const home = mkdtempSync(join(tmpdir(), "ra-home-"));
+    const proj = join(home, "ws", "proj");
+    mkdirSync(proj, { recursive: true });
+    writeFileSync(join(home, "AGENTS.md"), "FOREIGN HOME MEMORY");
+    writeFileSync(join(proj, "RA.md"), "PROJECT MEMORY");
+    const prevHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      const bodies = loadMemoryChain(proj).map((m) => m.body).join("\n");
+      expect(bodies).toContain("PROJECT MEMORY");
+      expect(bodies).not.toContain("FOREIGN HOME MEMORY");
+      // cwd == home itself still reads its own level
+      const atHome = loadMemoryChain(home).map((m) => m.body).join("\n");
+      expect(atHome).toContain("FOREIGN HOME MEMORY");
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

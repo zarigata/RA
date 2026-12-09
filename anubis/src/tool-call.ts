@@ -1,3 +1,5 @@
+import { ProviderError } from "./provider-error.ts";
+
 /** Normalize provider tool encodings into RA's permission-checked tool grammar.
  * Unsupported calls remain visible to the agent; they are never executed.
  */
@@ -128,19 +130,38 @@ function normalizeToolCallWrapper(content: string, decode: (s: string) => string
 
 export interface StreamToolCall { index?: number; function?: { name?: string; arguments?: string | Record<string, unknown> } }
 export function collectToolCalls(target: Map<number, { name: string; args: string }>, calls: StreamToolCall[]): void {
+  if (!Array.isArray(calls)) return;
   for (const call of calls) {
-    const i = call.index ?? 0;
+    if (!call || typeof call !== "object") continue; // drifted entries never crash collection
+    const i = typeof call.index === "number" && Number.isFinite(call.index) ? call.index : 0;
     const entry = target.get(i) ?? { name: "", args: "" };
-    if (call.function?.name) entry.name += call.function.name;
+    if (typeof call.function?.name === "string") entry.name += call.function.name;
     const args = call.function?.arguments;
     if (typeof args === "string") entry.args += args;
-    else if (args) entry.args += JSON.stringify(args);
+    else if (args && typeof args === "object") entry.args += JSON.stringify(args);
     target.set(i, entry);
   }
 }
 export function collectedToolText(calls: Map<number, { name: string; args: string }>): string {
   const first = calls.values().next().value;
   if (!first) return "";
-  try { return toolCallText(first.name, JSON.parse(first.args || "{}")); }
-  catch { throw new Error(`Invalid tool arguments for ${first.name}`); }
+  // Tool-call JSON drift (W2): truncated/drifted argument JSON is a
+  // typed, retryable provider failure — never an untyped throw and
+  // never a half-parsed tool execution.
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(first.args || "{}");
+  } catch {
+    throw new ProviderError(
+      "server",
+      `Invalid tool arguments for ${first.name || "(unnamed tool)"}: provider tool-call JSON drifted (unparseable arguments, ${first.args.length} chars) — retrying/failing over by name`,
+    );
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new ProviderError(
+      "server",
+      `Invalid tool arguments for ${first.name || "(unnamed tool)"}: provider tool-call arguments are not a JSON object (got ${Array.isArray(parsed) ? "array" : typeof parsed}) — retrying/failing over by name`,
+    );
+  }
+  return toolCallText(first.name, parsed as Record<string, unknown>);
 }

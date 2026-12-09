@@ -116,6 +116,9 @@ export function parseOllamaStreamLine(
   } catch {
     return null;
   }
+  // W2: valid JSON that is not an object ("null", "5", "[]") is a
+  // malformed stream line, not a crash on property access.
+  if (!j || typeof j !== "object" || Array.isArray(j)) return null;
   const usage =
     j.done && (j.eval_count != null || j.prompt_eval_count != null)
       ? {
@@ -154,6 +157,7 @@ export function parseSSEFrame(
   } catch {
     return null;
   }
+  if (!j || typeof j !== "object" || Array.isArray(j)) return null;
   if (j.error) throw new ProviderError("server", `Provider stream error: ${typeof j.error === "string" ? j.error : JSON.stringify(j.error)}`);
   return {
     token: j.choices?.[0]?.delta?.content ?? "",
@@ -278,8 +282,12 @@ export class OllamaClient {
       throw wrapTransportError(e, "listNativeModels");
     }
     if (!res.ok) throw providerErrorFromStatus("listNativeModels", res.status, "", undefined, res.headers);
-    const data = (await res.json()) as { models?: Array<{ name: string }> };
-    return (data.models ?? []).map((m) => m.name);
+    const data = (await res.json().catch(() => {
+      throw providerEmptyError("listNativeModels: provider returned malformed JSON (expected a model list)");
+    })) as { models?: Array<{ name: string }> };
+    return (Array.isArray(data?.models) ? data.models : [])
+      .map((m) => m?.name)
+      .filter((n): n is string => typeof n === "string");
   }
 
   async listModels(timeoutMs = 5000): Promise<string[]> {
@@ -294,8 +302,12 @@ export class OllamaClient {
       throw wrapTransportError(e, "listModels");
     }
     if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text(), undefined, res.headers);
-    const data = (await res.json()) as { data?: Array<{ id: string }> };
-    return (data.data ?? []).map((m) => m.id);
+    const data = (await res.json().catch(() => {
+      throw providerEmptyError("listModels: provider returned malformed JSON (expected a model list)");
+    })) as { data?: Array<{ id: string }> };
+    return (Array.isArray(data?.data) ? data.data : [])
+      .map((m) => m?.id)
+      .filter((id): id is string => typeof id === "string");
   }
 
   /**
@@ -366,15 +378,21 @@ export class OllamaClient {
         }),
       });
       if (!res.ok) throw providerErrorFromStatus("chat", res.status, await res.text(), undefined, res.headers);
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => {
+        throw providerEmptyError(`chat: provider returned malformed JSON for ${model} (expected a chat completion)`);
+      })) as {
         choices: Array<{ message: { content: string; tool_calls?: StreamToolCall[] } }>;
         model: string;
         usage?: ChatUsage;
       };
+      if (!data || typeof data !== "object" || !Array.isArray(data.choices)) {
+        throw providerEmptyError(`chat: malformed chat response from ${model} (no choices array)`);
+      }
       const calls = new Map<number, { name: string; args: string }>();
       collectToolCalls(calls, data.choices[0]?.message?.tool_calls ?? []);
+      const rawContent = data.choices[0]?.message?.content;
       return {
-        content: collectedToolText(calls) || data.choices[0]?.message?.content || "",
+        content: collectedToolText(calls) || (typeof rawContent === "string" ? rawContent : ""),
         model,
         ...(data.model && data.model !== model ? { reportedModel: data.model } : {}),
         usage: data.usage ?? null,
@@ -416,14 +434,19 @@ export class OllamaClient {
         }),
       });
       if (!res.ok) throw providerErrorFromStatus("nativeChat", res.status, await res.text(), undefined, res.headers);
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => {
+        throw providerEmptyError(`nativeChat: provider returned malformed JSON for ${model} (expected a chat reply)`);
+      })) as {
         message?: { content: string };
         model: string;
         prompt_eval_count?: number;
         eval_count?: number;
       };
+      if (!data || typeof data !== "object" || !data.message || typeof data.message !== "object") {
+        throw providerEmptyError(`nativeChat: malformed chat response from ${model} (no message object)`);
+      }
       return {
-        content: data.message?.content ?? "",
+        content: typeof data.message.content === "string" ? data.message.content : "",
         model,
         ...(data.model && data.model !== model ? { reportedModel: data.model } : {}),
         usage: {
@@ -480,37 +503,49 @@ export class OllamaClient {
         }),
       });
       if (!res.ok) throw providerErrorFromStatus("nativeChatStream", res.status, await res.text(), undefined, res.headers);
-      const reader = res.body!.getReader();
+      if (!res.body) throw providerEmptyError(`nativeChatStream: provider returned no response body for ${model}`);
+      const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
+      // W2 stream-integrity tracking: a stream that ends without its
+      // done marker is truncated — partial content must never pass
+      // as a finished reply. Malformed lines are counted, not
+      // silently swallowed.
+      let sawDone = false;
+      let malformed = 0;
+      const applyLine = (line: string) => {
+        const part = parseOllamaStreamLine(line);
+        if (!part) {
+          if (line.trim()) malformed += 1;
+          return;
+        }
+        if (part.done) sawDone = true;
+        if (part.toolCalls) collectToolCalls(calls, part.toolCalls);
+        if (part.model && part.model !== model) reportedModel = part.model;
+        if (part.usage) usage = part.usage;
+        if (part.token) {
+          content += part.token;
+          opts.onToken?.(part.token);
+        }
+      };
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
         const lines = buf.split("\n");
         buf = lines.pop() ?? "";
-        for (const line of lines) {
-          const part = parseOllamaStreamLine(line);
-          if (!part) continue;
-          if (part.toolCalls) collectToolCalls(calls, part.toolCalls);
-          if (part.model && part.model !== model) reportedModel = part.model;
-          if (part.usage) usage = part.usage;
-          if (part.token) {
-            content += part.token;
-            opts.onToken?.(part.token);
-          }
-        }
+        for (const line of lines) applyLine(line);
       }
-      if (buf.trim()) {
-        const part = parseOllamaStreamLine(buf);
-        if (part?.token) {
-          content += part.token;
-          opts.onToken?.(part.token);
-        }
-        if (part?.usage) usage = part.usage;
-        if (part?.toolCalls) collectToolCalls(calls, part.toolCalls);
+      if (buf.trim()) applyLine(buf);
+      if (malformed > 0) {
+        throw new ProviderError("server", `nativeChatStream: provider sent ${malformed} malformed stream line(s) for ${model} — reply refused rather than guessed at`);
       }
-      return { content: collectedToolText(calls) || content, model, ...(reportedModel ? { reportedModel } : {}), usage };
+      const output = collectedToolText(calls) || content;
+      if (!sawDone) {
+        if (!output.trim()) throw providerEmptyError(`nativeChatStream: empty response from ${model} (stream ended with no content and no completion marker)`);
+        throw new ProviderError("server", `nativeChatStream: stream ended before completion for ${model} (no done marker; ${output.length} chars received) — truncated reply refused`);
+      }
+      return { content: output, model, ...(reportedModel ? { reportedModel } : {}), usage };
     } catch (e) {
       // A bare local-timeout abort carries no reason; user/run cancellations carry one.
       if (opts.signal?.aborted) throw new Error(opts.signal.reason ? String(opts.signal.reason) : `model call aborted after ${timeoutMs}ms timeout (model=${model})`);
@@ -558,9 +593,46 @@ export class OllamaClient {
         }),
       });
       if (!res.ok) throw providerErrorFromStatus("chatStream", res.status, await res.text(), undefined, res.headers);
-      const reader = res.body!.getReader();
+      if (!res.body) throw providerEmptyError(`chatStream: provider returned no response body for ${model}`);
+      const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
+      // W2 stream-integrity tracking: [DONE] is the completion
+      // contract; a stream that closes without it is truncated, and
+      // malformed data payloads are counted instead of swallowed.
+      let sawDone = false;
+      let malformed = 0;
+      const handlePayload = (payload: string) => {
+        const p = payload.trim();
+        if (!p) return;
+        if (p === "[DONE]") {
+          sawDone = true;
+          return;
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(p);
+        } catch {
+          malformed += 1;
+          return;
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          malformed += 1;
+          return;
+        }
+        const frame = parsed as { choices?: Array<{ delta?: Record<string, unknown>; finish_reason?: unknown }> };
+        frameShapes.add(JSON.stringify({ keys: Object.keys(frame), delta: Object.keys(frame.choices?.[0]?.delta ?? {}), finish: frame.choices?.[0]?.finish_reason }));
+        const part = parseSSEFrame(p); // throws typed ProviderError on error frames
+        if (!part) return;
+        if (part.done) sawDone = true;
+        if (part.toolCalls) collectToolCalls(calls, part.toolCalls);
+        if (part.model && part.model !== model) reportedModel = part.model;
+        if (part.usage) usage = part.usage;
+        if (part.token) {
+          content += part.token;
+          opts.onToken?.(part.token);
+        }
+      };
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -570,31 +642,22 @@ export class OllamaClient {
         for (const frame of frames) {
           for (const line of frame.split("\n")) {
             if (!line.startsWith("data:")) continue;
-            try {
-              const frame = JSON.parse(line.slice(5));
-              frameShapes.add(JSON.stringify({ keys: Object.keys(frame), delta: Object.keys(frame.choices?.[0]?.delta ?? {}), finish: frame.choices?.[0]?.finish_reason }));
-            } catch { /* terminal SSE marker */ }
-            const part = parseSSEFrame(line.slice(5));
-            if (!part) continue;
-          if (part.toolCalls) collectToolCalls(calls, part.toolCalls);
-            if (part.model && part.model !== model) reportedModel = part.model;
-            if (part.usage) usage = part.usage;
-            if (part.token) {
-              content += part.token;
-              opts.onToken?.(part.token);
-            }
+            handlePayload(line.slice(5));
           }
         }
       }
       for (const line of buf.split(/\r?\n/)) {
-        const payload = line.startsWith("data:") ? line.slice(5) : line;
-        const part = parseSSEFrame(payload);
-        if (part?.toolCalls) collectToolCalls(calls, part.toolCalls);
-        if (part?.token) { content += part.token; opts.onToken?.(part.token); }
-        if (part?.usage) usage = part.usage;
+        if (line.startsWith("data:")) handlePayload(line.slice(5));
+        else if (line.trim().startsWith("{")) handlePayload(line); // bare-JSON tail tolerance
+      }
+      if (malformed > 0) {
+        throw new ProviderError("server", `chatStream: provider sent ${malformed} malformed SSE frame(s) for ${model} — reply refused rather than guessed at`);
       }
       const output = collectedToolText(calls) || content;
       if (!output.trim()) throw providerEmptyError(`Empty response from ${model}; type=${res.headers.get("content-type")}; pending=${buf.length}; frames=${[...frameShapes].join(";")}`);
+      if (!sawDone) {
+        throw new ProviderError("server", `chatStream: stream ended before completion for ${model} (no [DONE] marker; ${output.length} chars received) — truncated reply refused`);
+      }
       return { content: output, model, ...(reportedModel ? { reportedModel } : {}), usage };
     } catch (e) {
       // A bare local-timeout abort carries no reason; user/run cancellations carry one.

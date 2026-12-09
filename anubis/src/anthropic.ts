@@ -202,7 +202,7 @@ function claudeModelId(requestedModel: string): string {
 
 /** Map a non-streaming /v1/messages response onto RA's ChatResult (pure). */
 export function mapAnthropicResponse(data: AnthropicMessagesResponse, requestedModel: string): ChatResult {
-  const blocks = data.content ?? [];
+  const blocks = Array.isArray(data?.content) ? data.content : [];
   const content = blocks
     .filter((b) => b.type === "text" && typeof b.text === "string")
     .map((b) => b.text!)
@@ -212,7 +212,7 @@ export function mapAnthropicResponse(data: AnthropicMessagesResponse, requestedM
     .filter((b) => b.type === "thinking" && typeof b.thinking === "string")
     .map((b) => b.thinking!)
     .join("");
-  const u = data.usage;
+  const u = data?.usage;
   return {
     content,
     ...(thinking ? { thinking } : {}),
@@ -280,6 +280,7 @@ export function parseAnthropicEvent(data: string): AnthropicStreamPart | null {
   } catch {
     return null;
   }
+  if (!j || typeof j !== "object" || Array.isArray(j)) return null;
   if (j.error) {
     const msg = typeof j.error === "string" ? j.error : (j.error.message ?? JSON.stringify(j.error));
     throw new ProviderError("server", `Provider stream error: ${msg}`, { provider: "anthropic" });
@@ -372,8 +373,12 @@ export class AnthropicClient extends OllamaClient {
       throw wrapTransportError(e, "listModels", "anthropic");
     }
     if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text(), "anthropic", res.headers);
-    const data = (await res.json()) as { data?: Array<{ id: string }> };
-    return (data.data ?? []).map((m) => m.id);
+    const data = (await res.json().catch(() => {
+      throw providerEmptyError("listModels: provider returned malformed JSON (expected a model list)", "anthropic");
+    })) as { data?: Array<{ id: string }> };
+    return (Array.isArray(data?.data) ? data.data : [])
+      .map((m) => m?.id)
+      .filter((id): id is string => typeof id === "string");
   }
 
   /** No live context probe endpoint — the static table (claude → 200k) is it. */
@@ -404,7 +409,12 @@ export class AnthropicClient extends OllamaClient {
         body: JSON.stringify(req.body),
       });
       if (!res.ok) throw providerErrorFromStatus("anthropic chat", res.status, await res.text(), "anthropic", res.headers);
-      const data = (await res.json()) as AnthropicMessagesResponse;
+      const data = (await res.json().catch(() => {
+        throw providerEmptyError(`anthropic chat: provider returned malformed JSON for ${model} (expected a messages reply)`, "anthropic");
+      })) as AnthropicMessagesResponse;
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw providerEmptyError(`anthropic chat: malformed messages response from ${model} (not a JSON object)`, "anthropic");
+      }
       if (data.error) throw new ProviderError("server", `anthropic chat: ${data.error.message ?? data.error.type}`, { provider: "anthropic" });
       return mapAnthropicResponse(data, model);
     } catch (e) {
@@ -452,13 +462,29 @@ export class AnthropicClient extends OllamaClient {
         body: JSON.stringify(req.body),
       });
       if (!res.ok) throw providerErrorFromStatus("anthropic chatStream", res.status, await res.text(), "anthropic", res.headers);
-      const reader = res.body!.getReader();
+      if (!res.body) throw providerEmptyError(`anthropic chatStream: provider returned no response body for ${model}`, "anthropic");
+      const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
+      // W2 stream-integrity: message_stop is the completion contract;
+      // malformed data payloads are counted, never swallowed.
+      let sawDone = false;
+      let malformed = 0;
       const apply = (line: string) => {
         if (!line.startsWith("data:")) return;
+        const payload = line.slice(5).trim();
+        if (payload && payload !== "[DONE]") {
+          try {
+            const parsed: unknown = JSON.parse(payload);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) malformed += 1;
+          } catch {
+            malformed += 1;
+            return;
+          }
+        }
         const part = parseAnthropicEvent(line.slice(5));
         if (!part) return;
+        if (part.done) sawDone = true;
         if (part.inputTokens != null) inputTokens = part.inputTokens;
         if (part.outputTokens != null) outputTokens = part.outputTokens;
         // -- content-block assembly (extended thinking) --
@@ -499,8 +525,14 @@ export class AnthropicClient extends OllamaClient {
         for (const frame of frames) for (const line of frame.split(/\r?\n/)) apply(line);
       }
       for (const line of buf.split(/\r?\n/)) apply(line); // tail without trailing blank line
+      if (malformed > 0) {
+        throw new ProviderError("server", `anthropic chatStream: provider sent ${malformed} malformed SSE frame(s) for ${model} — reply refused rather than guessed at`, { provider: "anthropic" });
+      }
       if (!content.trim()) {
         throw providerEmptyError(`Empty response from ${model} (anthropic); type=${res.headers.get("content-type")}`, "anthropic");
+      }
+      if (!sawDone) {
+        throw new ProviderError("server", `anthropic chatStream: stream ended before completion for ${model} (no message_stop; ${content.length} chars received) — truncated reply refused`, { provider: "anthropic" });
       }
       // Preserve thinking blocks for the tool-result follow-up turn: store
       // the raw blocks (in stream order) keyed by the answer they accompany.

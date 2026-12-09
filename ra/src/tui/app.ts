@@ -37,6 +37,13 @@ import { buildHeader, buildStatusLine, buildInputLabel, buildHookStrip, footerHi
 import { setHookFiringListener } from "../hooks/runtime.ts";
 import type { HookFiring } from "../hooks/types.ts";
 import { visibleCatalog } from "../agents/catalog.ts";
+import { ApprovalBroker, brokerFromConfig, parseApprovalKey, renderApprovalPrompt as approvalPromptRender } from "../approvals.ts";
+import { gatePlan, makePlan, parsePlanSteps, renderPlan as planArtifactRender } from "../plan-mode.ts";
+import { setElicitationSurface } from "../mcp.ts";
+import { drainSteer, sendSteer } from "../steer.ts";
+
+const approvalRender = { renderApprovalPrompt: approvalPromptRender };
+const planRender = { renderPlan: planArtifactRender };
 import { buildTree, toggleDir, renderExplorer, parseWebResults, flattenTree, type TreeNode, type RightPane } from "./explorer.ts";
 import { resolveLane } from "../lane.ts";
 import { promptHistory } from "./history.ts";
@@ -85,7 +92,60 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   setPriceOverrides(priceOverridesFromConfig(config));
   const remote = opts.remoteUrl ? new RemoteClient({ url: opts.remoteUrl }) : null;
   const remoteOk = remote ? await remote.health() : false;
-  const session = remoteOk ? await remote.loadSession(opts.cwd) : loadSession(opts.cwd);
+  let session = remoteOk ? await remote.loadSession(opts.cwd) : loadSession(opts.cwd);
+  if (opts.sessionId && !remoteOk) {
+    const { findSession } = await import("../server/session.ts");
+    const found = findSession(opts.sessionId);
+    if (found) session = found;
+    else console.error(`ra: session '${opts.sessionId}' not found — starting the workspace session instead. Next: ra session list.`);
+  }
+  // P8 W1-B2/B5: launch flags + persisted session state (model switch,
+  // effort, permission mode, edit review) survive restarts.
+  let effort: import("../harness/wiring.ts").UserEffort = opts.effort ?? session.effort ?? config.effort ?? "standard";
+  let permissionMode: import("../approvals.ts").PermissionMode = opts.permissionMode ?? session.permissionMode ?? config.permission?.mode ?? "ask";
+  let editReview: "review" | "auto" = opts.editReview ?? session.editReview ?? config.edit_review ?? "auto";
+  if (opts.model) {
+    session.modelOverride = opts.model;
+    config.model = opts.model;
+  } else if (session.modelOverride) {
+    config.model = session.modelOverride;
+  }
+  const crashedTurn = session.inProgress !== undefined;
+  if (crashedTurn) session.inProgress = undefined;
+  const persistSessionPrefs = () => {
+    session.effort = effort;
+    session.permissionMode = permissionMode;
+    session.editReview = editReview;
+    session.modelOverride = config.model;
+    if (!remoteOk) saveSession(session);
+  };
+  persistSessionPrefs();
+
+  // P8 W1-B1/B3: approval + plan + question surfaces (modal-backed).
+  let pendingQuestion: { resolve: (answer: string) => void; choices?: string[] } | null = null;
+  const approvalSurface = (req: import("../approvals.ts").ApprovalRequest) =>
+    new Promise<import("../approvals.ts").ApprovalDecision>((resolve) => {
+      modal = { kind: "approval", req, selected: 0, resolve };
+      scheduleRender();
+    });
+  const broker: ApprovalBroker = brokerFromConfig(config, { mode: permissionMode, surface: approvalSurface });
+  const planSurface = (plan: import("../plan-mode.ts").PlanArtifact) =>
+    new Promise<import("../plan-mode.ts").PlanDecision>((resolve) => {
+      modal = { kind: "plan", plan, selected: 0, resolve };
+      scheduleRender();
+    });
+  const questionSurface = (question: string, options: string[] = []) =>
+    new Promise<string | null>((resolve) => {
+      pendingQuestion = { resolve: (a) => resolve(a), choices: options.length ? options : undefined };
+      push("info", `? ${question}${options.length ? `\n  ${options.map((c, i) => `[${i + 1}] ${c}`).join("  ")}\n  type a number or your own answer, then enter` : "\n  type your answer, then enter"}`);
+      statusText = t("waiting for your answer…");
+      scheduleRender();
+    });
+  setElicitationSurface(async (message) => questionSurface(`MCP server asks: ${message}`));
+  const steerPoll = () => drainSteer(session.id);
+  let showThinking = true;
+  let verboseTools = true;
+  const messageQueue: string[] = [];
   const subagentTree = new SubagentTree();
   setActiveSubagentTracker(subagentTree);
   const plugins = new PluginHost();
@@ -200,7 +260,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     | { kind: "menu"; x: number; y: number; title: string; entries: MenuEntry[]; selected: number }
     | { kind: "shortcuts" }
     | { kind: "setup"; phase: SetupPhase; selected: number; scanLines: string[]; found: import("../../../anubis/src/setup.ts").SetupFound[]; small?: string; big?: string; rescan?: boolean }
-    | { kind: "onboard"; step: 0 | 1 | 2; selected: number } = null;
+    | { kind: "onboard"; step: 0 | 1 | 2; selected: number }
+    | { kind: "approval"; req: import("../approvals.ts").ApprovalRequest; selected: number; resolve: (d: import("../approvals.ts").ApprovalDecision) => void }
+    | { kind: "plan"; plan: import("../plan-mode.ts").PlanArtifact; selected: number; resolve: (d: import("../plan-mode.ts").PlanDecision) => void } = null;
   let menuHitbox = new Map<number, number>();
   let onboardHit = { theme: new Map<number, string>(), action: new Map<number, string>() };
   let setupHit = new Map<number, string>();
@@ -473,12 +535,18 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
 
   void collectProjectFiles(opts.cwd).then((f) => { projectFiles = f; if (paletteOpen) { refreshPalette(); scheduleRender(); } }).catch(() => {});
   void (async () => {
+    // P8 W1-B5: the picker is catalog-backed — harness profile ids
+    // (118 tuned models) plus any live Ollama catalog.
+    try {
+      const { listHarnessProfiles } = await import("../harness/matrix.ts");
+      modelCatalog = listHarnessProfiles().map((p) => p.id);
+    } catch { /* matrix unavailable */ }
     try {
       const key = process.env.OLLAMA_API_KEY;
       if (!key) return;
       const res = await fetch("https://ollama.com/api/tags", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(6000) });
       const j = await res.json() as { models?: Array<{ name: string }> };
-      modelCatalog = (j.models ?? []).map((m) => m.name);
+      modelCatalog = [...new Set([...modelCatalog, ...(j.models ?? []).map((m) => m.name)])];
       if (paletteOpen) { refreshPalette(); scheduleRender(); }
     } catch { /* offline */ }
   })();
@@ -509,12 +577,20 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       } else if (seg.kind === "assistant") {
         lines.push("");
         lines.push(sty.ok(`  ${glyphs.assistant} RA`));
-        for (const l of renderMarkdown(seg.text, mdStyle, width - 4)) lines.push(`  ${l}`);
+        const visible = showThinking ? seg.text : seg.text.replace(/<thinking>[\s\S]*?<\/thinking>/gi, "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+        for (const l of renderMarkdown(visible, mdStyle, width - 4)) lines.push(`  ${l}`);
       } else if (seg.kind === "info") {
         lines.push("");
         for (const l of seg.text.split("\n")) lines.push(sty.muted(`  ${l}`));
       } else {
-        lines.push(sty.warn(`  ${glyphs.warning} ${seg.text}`));
+        // P8 W1-M10: collapsed tool output keeps the first line + count.
+        const segLines = seg.text.split("\n");
+        if (!verboseTools && segLines.length > 3) {
+          lines.push(sty.warn(`  ${glyphs.warning} ${segLines[0]}`));
+          lines.push(sty.muted(`    … +${segLines.length - 1} lines (/verbose to expand)`));
+        } else {
+          lines.push(sty.warn(`  ${glyphs.warning} ${seg.text}`));
+        }
       }
     }
     if (streaming) {
@@ -547,7 +623,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       glyphs,
     });
     out.push(sty.bar(fit(W, header)));
-    out.push(sty.muted(fit(W, buildStatusLine({ width: W, cwd: cwdShort, branch: branch(), theme: themeId.current, lane: setupNeeded ? undefined : lane, mode: currentLane ?? (editor.text.trim() ? resolveLane(editor.text).lane : undefined), costUsd: sessionCostUsd(), glyphs }))));
+    out.push(sty.muted(fit(W, buildStatusLine({ width: W, cwd: cwdShort, branch: branch(), theme: themeId.current, lane: setupNeeded ? undefined : lane, mode: currentLane ?? (editor.text.trim() ? resolveLane(editor.text).lane : undefined), costUsd: sessionCostUsd(), glyphs, effort, permissionMode, model: config.model, template: config.statusline }))));
 
     if (paletteOpen) {
       const title = t(" search everything — commands · agents · files · models · sessions · themes ");
@@ -654,6 +730,28 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       onboardHit = { theme: frame.themeHit, action: frame.actionHit };
       out.length = 0;
       out.push(...frame.lines);
+    } else if (modal?.kind === "approval") {
+      const { renderApprovalPrompt } = approvalRender;
+      const lines = renderApprovalPrompt(modal.req, Math.min(W - 4, 100));
+      out.length = 0;
+      out.push(sty.accent(fit(W, ` ${t("APPROVAL REQUIRED — RA paused before running this")}`)));
+      out.push("");
+      for (const l of lines) out.push(l.startsWith("+") ? sty.ok(fit(W, l)) : l.startsWith("-") ? sty.err(fit(W, l)) : fit(W, l));
+      out.push("");
+      const choices = ["[y] allow once", "[s] allow for this session", "[a] always allow", "[n] deny"];
+      out.push(choices.map((c, i) => (i === modal.selected ? sty.bar(` ${c} `) : sty.muted(` ${c} `))).join("  "));
+      out.push(sty.muted(fit(W, t("  y/s/a/n choose directly · ←→ + enter · esc denies"))));
+    } else if (modal?.kind === "plan") {
+      const { renderPlan } = planRender;
+      const lines = renderPlan(modal.plan, Math.min(W - 4, 100));
+      out.length = 0;
+      out.push(sty.accent(fit(W, ` ${t("PLAN REVIEW — nothing executes until you approve")}`)));
+      out.push("");
+      for (const l of lines) out.push(fit(W, l));
+      out.push("");
+      const choices = ["[enter] approve & execute", "[e] edit plan, then approve", "[n] reject"];
+      out.push(choices.map((c, i) => (i === modal.selected ? sty.bar(` ${c} `) : sty.muted(` ${c} `))).join("  "));
+      out.push(sty.muted(fit(W, t("  ←→ + enter · esc rejects"))));
     } else if (modal?.kind === "setup") {
       const frame = renderSetupOverlay({
         screenW: W, screenH: H,
@@ -684,6 +782,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   };
 
   // ---------- history seeding ----------
+  if (crashedTurn) push("info", t("previous turn was interrupted (crash or kill) — session restored; /rewind returns to the last checkpoint"));
   if (session.messages.length === 0) {
     push("info", [
       t("Welcome to {0}.", APP_NAME),
@@ -738,7 +837,8 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (type === "setup") { void openSetupWizard(a.mode === "rescan"); return; }
     if (type === "model") {
       if (a.slot === "small") config.small_model = String(a.model); else config.model = String(a.model);
-      push("info", t("{0} model → {1} (this session)", String(a.slot), String(a.model)));
+      persistSessionPrefs();
+      push("info", t("{0} model → {1} (saved to session; harness re-resolves)", String(a.slot), String(a.model)));
       scheduleRender();
       return;
     }
@@ -795,11 +895,172 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     runAction(run);
   };
 
+  const drainQueue = () => {
+    const next = messageQueue.shift();
+    if (next) void submit(next);
+  };
+
+  /** P8 W1 front-door commands: /mode /effort /model /fork /rewind
+   *  /redo /compact /permissions /steer /thinking /verbose /review. */
+  const handleFrontDoorCommand = async (input: string): Promise<boolean> => {
+    const [cmd, ...rest] = input.split(/\s+/);
+    const arg = rest.join(" ").trim();
+    switch (cmd) {
+      case "/mode": {
+        if (!arg) { push("info", t("permission mode: {0} — /mode ask|auto|read-only|plan", permissionMode)); scheduleRender(); return true; }
+        if (!["ask", "auto", "read-only", "plan"].includes(arg)) { push("activity", t("unknown mode '{0}' — ask|auto|read-only|plan", arg)); scheduleRender(); return true; }
+        permissionMode = arg as typeof permissionMode;
+        broker.setMode(permissionMode);
+        persistSessionPrefs();
+        push("info", t("permission mode → {0} (saved to session)", permissionMode));
+        scheduleRender();
+        return true;
+      }
+      case "/effort": {
+        if (!arg) { push("info", t("reasoning effort: {0} — /effort low|standard|high", effort)); scheduleRender(); return true; }
+        if (!["low", "standard", "high"].includes(arg)) { push("activity", t("unknown effort '{0}' — low|standard|high", arg)); scheduleRender(); return true; }
+        effort = arg as typeof effort;
+        persistSessionPrefs();
+        push("info", t("reasoning effort → {0} (saved to session; mapped per harness profile)", effort));
+        scheduleRender();
+        return true;
+      }
+      case "/review": {
+        if (arg !== "on" && arg !== "off") { push("info", t("edit review: {0} — /review on|off", editReview)); scheduleRender(); return true; }
+        editReview = arg === "on" ? "review" : "auto";
+        persistSessionPrefs();
+        push("info", t("edit review → {0}", editReview));
+        scheduleRender();
+        return true;
+      }
+      case "/model": {
+        if (!arg) { openPalette("model:"); return true; }
+        config.model = arg;
+        persistSessionPrefs();
+        push("info", t("model → {0} (saved to session; harness re-resolves per model)", arg));
+        scheduleRender();
+        return true;
+      }
+      case "/fork": {
+        const { forkSession } = await import("../server/session.ts");
+        const fork = forkSession(session);
+        push("info", t("forked session → {0} (parent {1} untouched). Switch with: ra --session {0}", fork.id, session.id));
+        scheduleRender();
+        return true;
+      }
+      case "/rewind": {
+        const { rewindSession } = await import("../server/session.ts");
+        const marks = session.checkpoints ?? [];
+        if (!marks.length) { push("activity", t("no checkpoints yet — RA marks one before each turn")); scheduleRender(); return true; }
+        const target = arg ? Number(arg) : marks[marks.length - 1]!.messageIndex;
+        if (!Number.isInteger(target)) { push("activity", t("usage: /rewind [message-index] — marks: {0}", marks.map((m) => m.messageIndex).join(", "))); scheduleRender(); return true; }
+        try {
+          const result = await rewindSession(session, target);
+          segments.length = 0;
+          push("info", t("rewound to message {0}: restored {1} file(s), removed {2} created file(s). /redo undoes the rewind.", target, result.restored.length, result.deleted.length));
+        } catch (e) {
+          push("activity", e instanceof Error ? e.message : String(e));
+        }
+        scheduleRender();
+        return true;
+      }
+      case "/redo": {
+        const { redoSession } = await import("../server/session.ts");
+        const result = await redoSession(session);
+        push("info", result ? t("redo applied — back to {0} messages", session.messages.length) : t("nothing to redo"));
+        scheduleRender();
+        return true;
+      }
+      case "/compact": {
+        if (session.messages.length < 4) { push("info", t("nothing to compact yet ({0} messages)", session.messages.length)); scheduleRender(); return true; }
+        busy = true;
+        statusText = t("compacting context…");
+        scheduleRender();
+        try {
+          const compaction = await import("../compaction.ts");
+          const msgs = session.messages.map((m) => ({ role: m.role as "user" | "assistant" | "system", content: m.text }));
+          const plan = compaction.planCompactionV2(msgs, { thresholdChars: 1, verbatimTail: 6 });
+          if (!plan) {
+            push("info", t("nothing to compact — history already fits the verbatim tail"));
+          } else {
+            const summary = compaction.renderStructuredSummary({
+              intent: msgs.find((m) => m.role === "user")?.content.slice(0, 300) ?? "",
+              decisions: [],
+              filesTouched: compaction.extractFilesTouched(plan.summarize),
+              errorsAndFixes: compaction.extractErrorsAndFixes(plan.summarize).map((e) => `${e.error}${e.fixed ? " (fixed)" : ""}`),
+              pending: [],
+              verbatimRules: compaction.extractVerbatimRules(plan.summarize),
+            });
+            const kept = [...plan.head, { role: "assistant" as const, content: `[compacted summary]\n${summary}` }, ...plan.verbatimTail];
+            session.messages = kept.map((m) => ({ role: m.role, text: m.content, ts: Date.now() }));
+            saveSession(session);
+            push("info", t("compacted → {0} messages (structured summary + recent tail; verbatim rules preserved)", session.messages.length));
+          }
+        } catch (e) {
+          push("activity", `compact failed: ${e instanceof Error ? e.message : String(e)}`);
+        } finally {
+          busy = false;
+          statusText = "";
+          scheduleRender();
+          drainQueue();
+        }
+        return true;
+      }
+      case "/permissions": {
+        const { formatPermissions } = await import("../permissions-view.ts");
+        const { resolveConfigPath } = await import("../../../anubis/src/config.ts");
+        push("info", formatPermissions(config, resolveConfigPath(ANUBIS_HOME)));
+        scheduleRender();
+        return true;
+      }
+      case "/steer": {
+        if (!arg) { push("activity", t("usage: /steer <text> — redirects the running agent at its next turn")); scheduleRender(); return true; }
+        sendSteer(session.id, arg);
+        push("info", t("steering queued: {0}", arg.slice(0, 80)));
+        scheduleRender();
+        return true;
+      }
+      case "/thinking": {
+        showThinking = !showThinking;
+        push("info", t("thinking blocks: {0}", showThinking ? "shown" : "hidden"));
+        scheduleRender();
+        return true;
+      }
+      case "/verbose": {
+        verboseTools = !verboseTools;
+        push("info", t("tool output: {0}", verboseTools ? "full" : "collapsed"));
+        scheduleRender();
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+
   // ---------- submit ----------
   const submit = async (raw: string) => {
     const input = raw.trim();
     editor.text = ""; editor.cursor = 0; scrollOffset = 0;
     if (!input) return;
+    // P8 W1-M9: an open question owns the next submit.
+    if (pendingQuestion) {
+      const q = pendingQuestion;
+      pendingQuestion = null;
+      const n = Number(input);
+      const answer = q.choices && Number.isInteger(n) && n >= 1 && n <= q.choices.length ? q.choices[n - 1]! : input;
+      push("user", answer);
+      statusText = "";
+      q.resolve(answer);
+      scheduleRender();
+      return;
+    }
+    // P8 W1-M9: queue messages while a turn runs (drained after).
+    if (busy && !input.startsWith("/steer")) {
+      messageQueue.push(input);
+      push("info", t("queued ({0} waiting) — runs when the current turn finishes; /steer <text> redirects the running agent now", messageQueue.length));
+      scheduleRender();
+      return;
+    }
     history.add(input);
     if (input === "/exit" || input === "exit" || input === "/quit") { quit(); return; }
     if (input === "/palette") { openPalette(""); return; }
@@ -823,24 +1084,66 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     }
     if (input === "/setup") { void openSetupWizard(input.includes("rescan")); return; }
     if (input === "/shortcuts" || input === "?") { modal = { kind: "shortcuts" }; scheduleRender(); return; }
+    if (input === "/editor") { void composeInEditor(); return; }
+    if (await handleFrontDoorCommand(input)) return;
+    // P8 W1-M9: !cmd runs a shell command and feeds its output in.
+    if (input.startsWith("!") && input.length > 1) {
+      const cmd = input.slice(1).trim();
+      push("user", input);
+      busy = true;
+      statusText = t("running !{0}…", cmd.slice(0, 40));
+      scheduleRender();
+      try {
+        const { toolBash } = await import("../tools/index.ts");
+        const out = await toolBash(cmd, ctx, 30_000);
+        push("activity", out.slice(0, 4000));
+        appendMessage(session, "user", `[shell output of: ${cmd}]\n${out.slice(0, 4000)}`);
+      } catch (e) {
+        push("activity", `Error: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        busy = false;
+        statusText = "";
+        scheduleRender();
+        drainQueue();
+      }
+      return;
+    }
     push("user", input);
     render();
     if (remoteOk) void remote!.appendMessage(session, "user", input);
     else appendMessage(session, "user", input);
     busy = true;
     beginTurnTelemetry();
+    // P8 W1-B2: rewind checkpoint + crash marker before the turn runs.
+    if (!remoteOk) {
+      const { markCheckpoint } = await import("../server/session.ts");
+      const { listCheckpoints } = await import("../server/checkpoint.ts");
+      const knownFiles = [...new Set(listCheckpoints(opts.cwd).flatMap((c) => c.files))];
+      await markCheckpoint(session, knownFiles, "before turn");
+      session.inProgress = { task: input.slice(0, 120), ts: Date.now() };
+      saveSession(session);
+    }
+    const runOpts = {
+      modelOverride: config.model,
+      effort,
+      approvals: broker,
+      permissionMode,
+      editReview,
+      questionSurface,
+      steerPoll,
+    };
     try {
       const agentM = /^agent:([a-z0-9_-]+)\s*([\s\S]*)$/i.exec(input);
       if (agentM) {
         const role = agentM[1].toLowerCase();
         statusText = t("{0} working…", role);
         scheduleRender();
-        const result = await runTaskAgent(role, agentM[2].trim() || t("Introduce yourself as the {0} agent in one short paragraph.", role), config, { cwd: opts.cwd, filesWritten: [] }, loadEnv(ANUBIS_HOME));
+        const result = await runTaskAgent(role, agentM[2].trim() || t("Introduce yourself as the {0} agent in one short paragraph.", role), config, { cwd: opts.cwd, filesWritten: [] }, loadEnv(ANUBIS_HOME), runOpts);
         streamedThisTurn = "";
         noteContextStats(result.context);
         reply(result.output);
       } else if (input.startsWith("/")) {
-        const handled = await dispatchCommand(input, { config, session, plugins, ctx, reply });
+        const handled = await dispatchCommand(input, { config, session, plugins, ctx, reply, runOpts, planSurface });
         if (handled) saveSession(session);
         else push("activity", t("unknown command {0} — press / to search", input));
       } else {
@@ -874,9 +1177,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     } finally {
       busy = false;
       statusText = "";
+      session.inProgress = undefined;
       tip();
       scheduleRender();
       saveSession(session);
+      drainQueue();
     }
   };
 
@@ -888,10 +1193,38 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     statusText = t("orchestrating…");
     beginTurnTelemetry();
     scheduleRender();
+    const runOpts = {
+      modelOverride: config.model,
+      effort,
+      approvals: broker,
+      permissionMode,
+      editReview,
+      questionSurface,
+      steerPoll,
+    };
     try {
       const enhanced = await plugins.appendPrompt(rawInput);
       const withFiles = expandMentions(enhanced, opts.cwd);
-      const out = await runOrchestratorTurn(withFiles, config, ctx);
+      // P8 W1-B3: plan mode — thoth proposes, the user approves/edits,
+      // only then does execution run (with the approved plan as context).
+      if (permissionMode === "plan") {
+        statusText = t("planning…");
+        scheduleRender();
+        const planRun = await runTaskAgent("thoth", `Write a concrete numbered plan for this task. Plan only — do not execute.\n\nTask: ${withFiles}`, config, { cwd: opts.cwd, filesWritten: [] }, loadEnv(ANUBIS_HOME), { ...runOpts, permissionMode: "read-only" });
+        const plan = makePlan(withFiles, planRun.output);
+        const gate = await gatePlan(plan, { surface: planSurface });
+        if (gate.blocked) {
+          streamedThisTurn = "";
+          reply(gate.blocked);
+          return;
+        }
+        push("info", t("plan approved{0} — executing", gate.plan.edited ? " (edited)" : ""));
+        const out = await runOrchestratorTurn(`${withFiles}\n\n[approved plan — execute it]\n${gate.plan.body}`, config, ctx, { ...runOpts, permissionMode: "ask" });
+        streamedThisTurn = "";
+        reply(out);
+        return;
+      }
+      const out = await runOrchestratorTurn(withFiles, config, ctx, runOpts);
       streamedThisTurn = "";
       reply(out);
     } catch (e) {
@@ -901,9 +1234,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     } finally {
       busy = false;
       statusText = "";
+      session.inProgress = undefined;
       tip();
       scheduleRender();
       saveSession(session);
+      drainQueue();
     }
   };
 
@@ -941,7 +1276,93 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
 
   const closeMenu = () => { if (modal?.kind === "menu") modal = null; scheduleRender(); };
 
+  /** Suspend the TUI, run $EDITOR on text, return the edited text. */
+  const editInExternalEditor = async (initial: string, suffix = ".md"): Promise<string | null> => {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, writeFileSync: wf, readFileSync: rf, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const editorCmd = process.env.VISUAL || process.env.EDITOR || "vi";
+    const dir = mkdtempSync(join(tmpdir(), "ra-edit-"));
+    const file = join(dir, `compose${suffix}`);
+    wf(file, initial, "utf-8");
+    stdout.write(MOUSE_EXIT + PASTE_EXIT + CURSOR_SHOW + ALT_EXIT);
+    stdin.setRawMode(false);
+    stdin.pause();
+    try {
+      const r = spawnSync(editorCmd, [file], { stdio: "inherit" });
+      if (r.status !== 0) return null;
+      return rf(file, "utf-8");
+    } catch {
+      return null;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      stdin.setRawMode(true);
+      stdin.resume();
+      stdout.write(ALT_ENTER + CURSOR_HIDE + PASTE_ENTER + (prefs.mouse !== false ? MOUSE_ENTER : ""));
+      scheduleRender();
+    }
+  };
+  const composeInEditor = async (): Promise<void> => {
+    const edited = await editInExternalEditor(editor.text);
+    if (edited !== null) {
+      editor.text = edited.replace(/\n$/, "");
+      editor.cursor = editor.text.length;
+      push("info", t("composed in $EDITOR — press enter to send"));
+    } else {
+      push("info", t("$EDITOR failed or was cancelled — draft kept"));
+    }
+    scheduleRender();
+  };
+  const editPlanInEditor = async (plan: import("../plan-mode.ts").PlanArtifact): Promise<import("../plan-mode.ts").PlanDecision> => {
+    const edited = await editInExternalEditor(plan.body);
+    if (edited === null || !edited.trim()) return { action: "reject" };
+    return { action: "approve-edited", body: edited, steps: parsePlanSteps(edited) };
+  };
+
   function handleKey(k: Key): void {
+    // P8 W1-B1/B3: approval + plan modals own the keyboard first.
+    if (modal?.kind === "approval") {
+      const m = modal;
+      const decide = (d: import("../approvals.ts").ApprovalDecision) => { modal = null; m.resolve(d); scheduleRender(); };
+      if (k.type === "text") {
+        const d = parseApprovalKey(k.text.trim().toLowerCase());
+        if (d) decide(d);
+        return;
+      }
+      if (k.type === "left" || k.type === "right") {
+        m.selected = (m.selected + (k.type === "right" ? 1 : 3)) % 4;
+        scheduleRender();
+        return;
+      }
+      if (k.type === "enter") { decide((["allow-once", "allow-session", "allow-always", "deny"] as const)[m.selected]!); return; }
+      if (k.type === "escape" || (k.type === "ctrl" && k.name === "c")) { decide("deny"); return; }
+      return;
+    }
+    if (modal?.kind === "plan") {
+      const m = modal;
+      const decide = (d: import("../plan-mode.ts").PlanDecision) => { modal = null; m.resolve(d); scheduleRender(); };
+      if (k.type === "text") {
+        const key = k.text.trim().toLowerCase();
+        if (key === "e") { void editPlanInEditor(m.plan).then(decide); return; }
+        if (key === "n") { decide({ action: "reject" }); return; }
+        if (key === "y") { decide({ action: "approve" }); return; }
+        return;
+      }
+      if (k.type === "left" || k.type === "right") { m.selected = (m.selected + (k.type === "right" ? 1 : 2)) % 3; scheduleRender(); return; }
+      if (k.type === "enter") {
+        if (m.selected === 1) { void editPlanInEditor(m.plan).then(decide); return; }
+        decide(m.selected === 2 ? { action: "reject" } : { action: "approve" });
+        return;
+      }
+      if (k.type === "escape" || (k.type === "ctrl" && k.name === "c")) { decide({ action: "reject" }); return; }
+      return;
+    }
+    // P8 W1-M4: user keybinds (config.keybinds) run before defaults.
+    if (k.type === "ctrl" && config.keybinds) {
+      const bound = config.keybinds[`ctrl+${k.name}`];
+      if (bound) { void submit(bound.startsWith("/") ? bound : `/${bound}`); return; }
+    }
+    if (k.type === "ctrl" && k.name === "g") { void composeInEditor(); return; }
     switch (k.type) {
       case "osc":
         return;

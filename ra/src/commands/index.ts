@@ -93,6 +93,10 @@ export interface CommandContext {
   plugins: PluginHost;
   ctx: ToolContext;
   reply: (text: string) => void;
+  /** P8 W1: front-door run options (broker, effort, mode, model). */
+  runOpts?: import("../agent.ts").RunTaskAgentOptions;
+  /** P8 W1-B3: plan surface for /plan and plan mode. */
+  planSurface?: import("../plan-mode.ts").PlanSurface;
 }
 
 const HELP_SIMPLE = `RA Simple Mode — commands:
@@ -380,7 +384,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     }
     case "diff": {
       const { listCheckpoints, checkpointContent } = await import("../server/checkpoint.ts");
-      const { diffLines, renderDiffStyled, diffStats } = await import("../diff.ts");
+      const { diffLines, formatDiffWithLines, diffStats } = await import("../diff.ts");
       const { readFileSync, existsSync } = await import("node:fs");
       const { join } = await import("node:path");
       const st = {
@@ -405,7 +409,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       if (!stats.added && !stats.removed) { c.reply(`${rel}: unchanged since checkpoint`); return true; }
       c.reply([
         `diff ${rel} — +${stats.added} -${stats.removed} (checkpoint → current · /undo to revert)`,
-        ...renderDiffStyled(lines, st),
+        formatDiffWithLines(lines, { style: c.config.diff_style ?? "stacked" }),
       ].join("\n"));
       return true;
     }
@@ -517,8 +521,22 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       c.reply(await formatRaModels(c.config, env));
       return true;
     }
-    case "plan":
-      return runRole("thoth", arg || "survey project", c);
+    case "plan": {
+      // P8 W1-B3: /plan proposes, the user approves/edits, then ptah
+      // executes the approved plan. Without a surface it stays a
+      // plan-only report (nothing executes).
+      const task = arg || "survey project";
+      if (!c.planSurface) return runRole("thoth", task, c);
+      const planRun = await runTaskAgent("thoth", `Write a concrete numbered plan for this task. Plan only — do not execute.\n\nTask: ${task}`, c.config, c.ctx, loadEnv(ANUBIS_HOME), { ...c.runOpts, permissionMode: "read-only" });
+      const { makePlan, gatePlan } = await import("../plan-mode.ts");
+      const gate = await gatePlan(makePlan(task, planRun.output), { surface: c.planSurface });
+      if (gate.blocked) {
+        c.reply(gate.blocked);
+        return true;
+      }
+      c.reply(`plan approved${gate.plan.edited ? " (edited)" : ""} — executing`);
+      return runRole("ptah", `${task}\n\n[approved plan — execute it]\n${gate.plan.body}`, c);
+    }
     case "code":
       return runRole("ptah", arg || "implement from plan", c);
     case "review":
@@ -556,6 +574,14 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         root: ANUBIS_HOME,
         stages: plan.stages,
         cwd,
+        modelOverride: c.runOpts?.modelOverride,
+        approvals: c.runOpts?.approvals,
+        permissionMode: c.runOpts?.permissionMode,
+        editReview: c.runOpts?.editReview,
+        effort: c.runOpts?.effort,
+        questionSurface: c.runOpts?.questionSurface,
+        steerPoll: c.runOpts?.steerPoll,
+        planGate: c.planSurface ? { surface: c.planSurface } : undefined,
       });
       c.reply(`Files: ${result.filesWritten.join(", ") || "(none)"}`);
       return true;
@@ -609,6 +635,19 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     case "pipeline":
       return runFullDev(arg, c.config.pipeline?.stages ?? DEFAULT_PIPELINE_STAGES, c);
     default: {
+      // P8 W1-M11: skills are slash-invocable with $ARGUMENTS.
+      const { listSkills, loadSkillBody } = await import("../skills.ts");
+      const skill = listSkills(c.ctx.cwd).find((s) => s.name === slashCmd);
+      if (skill) {
+        const body = loadSkillBody(skill.name, c.ctx.cwd);
+        if (body !== null) {
+          const words = arg.split(/\s+/).filter(Boolean);
+          const prompt = body.replace(/\$ARGUMENTS/g, arg).replace(/\$(\d+)/g, (_, n) => words[Number(n) - 1] ?? "");
+          const result = await runTaskAgent("anubis", prompt, c.config, c.ctx, loadEnv(ANUBIS_HOME), c.runOpts);
+          c.reply(`## /${skill.name}\n${result.output}`);
+          return true;
+        }
+      }
       // Custom slash commands (Markdown-defined)
       const custom = loadCustomCommands(customCommandDirs(c.ctx.cwd)).find((cc) => cc.name === slashCmd);
       if (custom) {
@@ -638,7 +677,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
           };
         }
         try {
-          const result = await runTaskAgent(custom.agent ?? "anubis", prompt, c.config, c.ctx, env);
+          const result = await runTaskAgent(custom.agent ?? "anubis", prompt, c.config, c.ctx, env, c.runOpts);
           c.reply(`## ${custom.name}\n${result.output}`);
         } finally {
           if (custom.allowedTools) (c.config as RaConfig).permission = originalPermission;
@@ -657,7 +696,7 @@ async function runRole(role: string, task: string, c: CommandContext): Promise<b
   const tierModels = (c.config as RaConfig & { tier_models?: Record<string, string> }).tier_models;
   c.reply(`${c.session.simpleMode ? "Working on it…" : `[${role}] tier=${tier} model=${tierModels ? tierModel(tier, tierModels) : resolveRoleModel(role, c.config).model}`}`);
   const env = loadEnv(ANUBIS_HOME);
-  const result = await runTaskAgent(role, task, c.config, c.ctx, env);
+  const result = await runTaskAgent(role, task, c.config, c.ctx, env, c.runOpts);
   const fbNote = (result.fallbacks ?? []).map((f) => `↪ fallback: ${f.from} unavailable → ${f.to}`).join("\n");
   c.reply(`## ${result.role} (${result.model})\n${result.output}${fbNote ? `\n\n${fbNote}` : ""}`);
   return true;
@@ -672,6 +711,14 @@ async function runFullDev(task: string, stages: string[], c: CommandContext): Pr
     root: ANUBIS_HOME,
     stages: plan.stages,
     cwd: c.ctx.cwd,
+    modelOverride: c.runOpts?.modelOverride,
+    approvals: c.runOpts?.approvals,
+    permissionMode: c.runOpts?.permissionMode,
+    editReview: c.runOpts?.editReview,
+    effort: c.runOpts?.effort,
+    questionSurface: c.runOpts?.questionSurface,
+    steerPoll: c.runOpts?.steerPoll,
+    planGate: c.planSurface ? { surface: c.planSurface } : undefined,
   });
   c.reply(
     `Files: ${result.filesWritten.join(", ") || "(none)"}\n` +
@@ -758,4 +805,5 @@ export const PALETTE_COMMANDS = [
   "/simple on", "/simple off", "/palette", "/lang",
   "/replay list", "/connect", "/tree", "/agents", "/swarm help", "/swarm list", "/sandbox status",
   "/team list", "/board list", "/board", "/diff", "/providers", "/context",
+  "/mode", "/effort", "/model", "/review on", "/review off", "/fork", "/rewind", "/redo", "/compact", "/permissions", "/steer", "/editor", "/thinking", "/verbose",
 ];

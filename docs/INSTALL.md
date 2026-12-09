@@ -1,0 +1,85 @@
+# Installing RA
+
+RA is a Bun + TypeScript runtime with zero npm runtime dependencies.
+It installs from a git clone on every platform; `ra update --apply`
+fast-forwards the clone.
+
+## macOS / Linux
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zarigata/RA/main/install-ra.sh | bash
+```
+
+Or manually:
+
+```sh
+git clone https://github.com/zarigata/RA.git ~/RA
+cd ~/RA && ./install
+ra doctor
+```
+
+`./install` checks for Bun (installs it if missing), links `ra` onto
+your PATH, and runs a first-run setup scan. Re-running is safe.
+
+## Windows
+
+RA runs on Windows through Bun. Two supported routes:
+
+### Route 1 — WSL2 (recommended)
+
+1. Install WSL2 with a Linux distro (`wsl --install` in an elevated
+   PowerShell, then restart).
+2. Inside the distro, run the macOS/Linux one-liner above.
+3. Keep your repos inside the Linux filesystem (`~/...`) for full
+   speed; `/mnt/c/...` works but is slower.
+
+This route gets the full RA surface, including the OS command
+sandbox (bubblewrap) when installed.
+
+### Route 2 — Native Windows (Bun for Windows)
+
+1. Install [Bun for Windows](https://bun.sh) and Git for Windows.
+2. Clone and install from PowerShell:
+
+```powershell
+git clone https://github.com/zarigata/RA.git $HOME\RA
+cd $HOME\RA
+bun install --cwd ra
+# add ra\bin to PATH, or call it directly:
+.\ra\bin\ra.cmd doctor
+```
+
+3. Shell completions: `ra completions powershell >> $PROFILE`.
+
+**Native-Windows limits (explicit, by design):**
+
+- There is no OS sandbox backend on Windows. RA says so in
+  `ra doctor` and `ra permissions`, and commands run unsandboxed
+  only when you set `"sandbox": { "allow_unsandboxed": true }` in
+  `ra.json` — explicit consent, never silent. File-access rules
+  (workspace boundaries, permission modes, approvals) still apply.
+- MCP servers and hooks run outside the sandbox on every platform
+  (they are your own configured code); RA discloses this in
+  `ra permissions`.
+- The TUI needs a terminal with ANSI + mouse support: Windows
+  Terminal works; legacy `cmd.exe` falls back to the readline TUI.
+
+## First run
+
+```sh
+ra init      # detect providers, write config + AGENTS.md, doctor pass
+ra           # open the TUI
+ra run "fix the failing test" --verify   # headless
+```
+
+`ra init` is idempotent: it never overwrites an existing `ra.json`
+or `AGENTS.md`. Provider keys are configured with `ra auth login
+<provider>` and stored as `{env:VAR}` templates — RA never writes a
+literal secret to disk.
+
+## Updating
+
+```sh
+ra update            # check for a newer release
+ra update --apply    # fast-forward the clone (refuses on a dirty tree)
+```

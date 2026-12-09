@@ -17,6 +17,16 @@ export interface TuiOptions {
   cwd: string;
   headless?: boolean;
   remoteUrl?: string | null;
+  /** P8 W1-B2: open this session id (--session / --continue / --fork). */
+  sessionId?: string;
+  /** P8 W1-B5: launch model override (--model), persisted to the session. */
+  model?: string;
+  /** P8 W1-B5: launch effort override (--effort), persisted to the session. */
+  effort?: "low" | "standard" | "high";
+  /** P8 W1-B1: launch permission mode, persisted to the session. */
+  permissionMode?: "ask" | "auto" | "read-only" | "plan";
+  /** P8 W1-B3: launch edit-review choice, persisted to the session. */
+  editReview?: "review" | "auto";
 }
 
 export async function startLegacyTui(opts: TuiOptions): Promise<void> {
@@ -30,7 +40,28 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
   const config = applyEnvOverrides(applyProjectOverride(loadRaConfig(ANUBIS_HOME), opts.cwd));
   const remote = opts.remoteUrl ? new RemoteClient({ url: opts.remoteUrl }) : null;
   const remoteOk = remote ? await remote.health() : false;
-  const session = remoteOk ? await remote.loadSession(opts.cwd) : loadSession(opts.cwd);
+  let session = remoteOk ? await remote.loadSession(opts.cwd) : loadSession(opts.cwd);
+  if (opts.sessionId && !remoteOk) {
+    const { findSession } = await import("../server/session.ts");
+    const found = findSession(opts.sessionId);
+    if (found) session = found;
+    else console.error(`ra: session '${opts.sessionId}' not found — starting the workspace session instead. Next: ra session list.`);
+  }
+  // P8 W1-B1/B3/B5: persisted front-door state + approval surfaces.
+  let effort: "low" | "standard" | "high" = opts.effort ?? session.effort ?? config.effort ?? "standard";
+  let permissionMode: "ask" | "auto" | "read-only" | "plan" = opts.permissionMode ?? session.permissionMode ?? config.permission?.mode ?? "ask";
+  let editReview: "review" | "auto" = opts.editReview ?? session.editReview ?? config.edit_review ?? "auto";
+  if (opts.model) { session.modelOverride = opts.model; config.model = opts.model; }
+  else if (session.modelOverride) config.model = session.modelOverride;
+  if (session.inProgress) { session.inProgress = undefined; console.log("RA: previous turn was interrupted — session restored (/rewind returns to the last checkpoint)."); }
+  const persistPrefs = () => {
+    session.effort = effort;
+    session.permissionMode = permissionMode;
+    session.editReview = editReview;
+    session.modelOverride = config.model;
+    if (!remoteOk) saveSession(session);
+  };
+  persistPrefs();
   const subagentTree = new SubagentTree();
   // Make the tree visible to agent.ts (spawn tracking) and /tree (rendering).
   setActiveSubagentTracker(subagentTree);
@@ -131,6 +162,61 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
     prompt: `\x1b[32m${APP_NAME}\x1b[0m › `,
   });
 
+  // P8 W1-B1/B3: readline approval + plan + question surfaces.
+  const { brokerFromConfig, renderApprovalPrompt, parseApprovalKey } = await import("../approvals.ts");
+  const { renderPlan, parsePlanSteps } = await import("../plan-mode.ts");
+  const { drainSteer } = await import("../steer.ts");
+  const askLine = (prompt: string) => new Promise<string>((resolve) => rl.question(prompt, resolve));
+  const broker = brokerFromConfig(config, {
+    mode: permissionMode,
+    surface: async (req) => {
+      console.log(renderApprovalPrompt(req).join("\n"));
+      const answer = await askLine("approve? [y] once · [s] session · [a] always · [n] deny › ");
+      return parseApprovalKey(answer.trim().toLowerCase()) ?? "deny";
+    },
+  });
+  const planSurface = async (plan: import("../plan-mode.ts").PlanArtifact) => {
+    console.log(renderPlan(plan).join("\n"));
+    const answer = (await askLine("plan? [y] approve · [e] edit in $EDITOR · [n] reject › ")).trim().toLowerCase();
+    if (answer === "y") return { action: "approve" as const };
+    if (answer === "e") {
+      const { spawnSync } = await import("node:child_process");
+      const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+      const dir = mkdtempSync(join(tmpdir(), "ra-plan-"));
+      const file = join(dir, "plan.md");
+      writeFileSync(file, plan.body, "utf-8");
+      const r = spawnSync(process.env.VISUAL || process.env.EDITOR || "vi", [file], { stdio: "inherit" });
+      const body = r.status === 0 ? readFileSync(file, "utf-8") : "";
+      rmSync(dir, { recursive: true, force: true });
+      if (body.trim()) return { action: "approve-edited" as const, body, steps: parsePlanSteps(body) };
+    }
+    return { action: "reject" as const };
+  };
+  const frontDoor = {
+    runOpts: () => ({
+      modelOverride: config.model,
+      effort,
+      approvals: broker,
+      permissionMode,
+      editReview,
+      questionSurface: async (question: string, options: string[] = []) => {
+        console.log(`? ${question}${options.length ? `\n  ${options.map((c, i) => `[${i + 1}] ${c}`).join("  ")}` : ""}`);
+        const answer = await askLine("answer › ");
+        const n = Number(answer.trim());
+        return options.length && Number.isInteger(n) && n >= 1 && n <= options.length ? options[n - 1]! : answer;
+      },
+      steerPoll: () => drainSteer(session.id),
+    }),
+    planSurface,
+    setMode: (m: typeof permissionMode) => { permissionMode = m; broker.setMode(m); persistPrefs(); },
+    setEffort: (e: typeof effort) => { effort = e; persistPrefs(); },
+    setReview: (r: typeof editReview) => { editReview = r; persistPrefs(); },
+    setModel: (m: string) => { config.model = m; persistPrefs(); },
+    state: () => ({ permissionMode, effort, editReview, model: config.model }),
+  };
+
   if (process.stdin.isTTY) {
     readline.emitKeypressEvents(process.stdin, rl);
     process.stdin.setRawMode(true);
@@ -184,7 +270,7 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
         rl.setPrompt(`\x1b[32m${APP_NAME}\x1b[0m › `);
         const cmd = PALETTE_COMMANDS[parseInt(input, 10) - 1];
         if (cmd) {
-          try { await handleInput(cmd, config, session, plugins, ctx, reply, remote, remoteOk, subagentTree); }
+          try { await handleInput(cmd, config, session, plugins, ctx, reply, remote, remoteOk, subagentTree, frontDoor); }
           catch (e) { reply(`Error: ${String(e)}`); }
         }
         continue;
@@ -192,7 +278,7 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
       paletteOpen = false;
       rl.setPrompt(`\x1b[32m${APP_NAME}\x1b[0m › `);
       try {
-        await handleInput(input, config, session, plugins, ctx, reply, remote, remoteOk, subagentTree);
+        await handleInput(input, config, session, plugins, ctx, reply, remote, remoteOk, subagentTree, frontDoor);
       } catch (e) { reply(`Error: ${String(e)}`); }
     }
     busy = false;
@@ -225,6 +311,16 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
   });
 }
 
+interface FrontDoor {
+  runOpts: () => import("../agent.ts").RunTaskAgentOptions;
+  planSurface: import("../plan-mode.ts").PlanSurface;
+  setMode: (m: "ask" | "auto" | "read-only" | "plan") => void;
+  setEffort: (e: "low" | "standard" | "high") => void;
+  setReview: (r: "review" | "auto") => void;
+  setModel: (m: string) => void;
+  state: () => { permissionMode: string; effort: string; editReview: string; model: string };
+}
+
 async function handleInput(
   input: string,
   config: ReturnType<typeof loadRaConfig>,
@@ -235,6 +331,7 @@ async function handleInput(
   remote: RemoteClient | null,
   remoteOk: boolean,
   _subagentTree: SubagentTree,
+  frontDoor?: FrontDoor,
 ): Promise<void> {
   if (remoteOk) {
     void remote!.appendMessage(session, "user", input);
@@ -242,8 +339,69 @@ async function handleInput(
     appendMessage(session, "user", input);
   }
 
+  // P8 W1 front-door commands (legacy TUI).
+  if (frontDoor && input.trim().startsWith("/")) {
+    const [cmd, ...rest] = input.trim().split(/\s+/);
+    const arg = rest.join(" ").trim();
+    const st = frontDoor.state();
+    if (cmd === "/mode") {
+      if (["ask", "auto", "read-only", "plan"].includes(arg)) { frontDoor.setMode(arg as "ask"); reply(`permission mode → ${arg} (saved to session)`); }
+      else reply(`permission mode: ${st.permissionMode} — /mode ask|auto|read-only|plan`);
+      return;
+    }
+    if (cmd === "/effort") {
+      if (["low", "standard", "high"].includes(arg)) { frontDoor.setEffort(arg as "low"); reply(`reasoning effort → ${arg} (saved to session)`); }
+      else reply(`reasoning effort: ${st.effort} — /effort low|standard|high`);
+      return;
+    }
+    if (cmd === "/review") {
+      if (arg === "on" || arg === "off") { frontDoor.setReview(arg === "on" ? "review" : "auto"); reply(`edit review → ${arg === "on" ? "review" : "auto"}`); }
+      else reply(`edit review: ${st.editReview} — /review on|off`);
+      return;
+    }
+    if (cmd === "/model" && arg) { frontDoor.setModel(arg); reply(`model → ${arg} (saved to session)`); return; }
+    if (cmd === "/fork") {
+      const { forkSession } = await import("../server/session.ts");
+      const fork = forkSession(session);
+      reply(`forked session → ${fork.id} (parent untouched). Switch with: ra --session ${fork.id}`);
+      return;
+    }
+    if (cmd === "/rewind") {
+      const { rewindSession } = await import("../server/session.ts");
+      const marks = session.checkpoints ?? [];
+      if (!marks.length) { reply("no checkpoints yet — RA marks one before each turn"); return; }
+      const target = arg ? Number(arg) : marks[marks.length - 1]!.messageIndex;
+      try {
+        const result = await rewindSession(session, target);
+        reply(`rewound to message ${target}: restored ${result.restored.length} file(s), removed ${result.deleted.length} created. /redo undoes.`);
+      } catch (e) {
+        reply(e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
+    if (cmd === "/redo") {
+      const { redoSession } = await import("../server/session.ts");
+      const result = await redoSession(session);
+      reply(result ? `redo applied — back to ${session.messages.length} messages` : "nothing to redo");
+      return;
+    }
+    if (cmd === "/steer") {
+      if (!arg) { reply("usage: /steer <text>"); return; }
+      const { sendSteer } = await import("../steer.ts");
+      sendSteer(session.id, arg);
+      reply(`steering queued: ${arg.slice(0, 80)}`);
+      return;
+    }
+    if (cmd === "/permissions") {
+      const { formatPermissions } = await import("../permissions-view.ts");
+      const { resolveConfigPath } = await import("../../../anubis/src/config.ts");
+      reply(formatPermissions(config, resolveConfigPath(ANUBIS_HOME)));
+      return;
+    }
+  }
+
   if (input.trim().startsWith("/")) {
-    const handled = await dispatchCommand(input.trim(), { config, session, plugins, ctx, reply });
+    const handled = await dispatchCommand(input.trim(), { config, session, plugins, ctx, reply, runOpts: frontDoor?.runOpts(), planSurface: frontDoor?.planSurface });
     if (handled) {
       saveSession(session);
       return;
@@ -263,7 +421,16 @@ async function handleInput(
   try {
     // @-mention file picker: inline referenced files into the prompt.
     const withFiles = expandMentions(enhanced, ctx.cwd);
-    const out = await runOrchestratorTurn(withFiles, config, ctx);
+    if (!remoteOk) {
+      const { markCheckpoint } = await import("../server/session.ts");
+      const { listCheckpoints } = await import("../server/checkpoint.ts");
+      const knownFiles = [...new Set(listCheckpoints(ctx.cwd).flatMap((c) => c.files))];
+      await markCheckpoint(session, knownFiles, "before turn");
+      session.inProgress = { task: input.slice(0, 120), ts: Date.now() };
+      saveSession(session);
+    }
+    const out = await runOrchestratorTurn(withFiles, config, ctx, frontDoor?.runOpts());
+    session.inProgress = undefined;
     reply(out);
   } catch (e) {
     reply(`Error: ${String(e)}`);

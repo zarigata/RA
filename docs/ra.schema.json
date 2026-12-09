@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zarigata/RA/blob/main/docs/ra.schema.json",
+  "title": "RA configuration (ra.json)",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string",
+      "description": "BIG lane model id (provider/model)"
+    },
+    "small_model": {
+      "type": "string",
+      "description": "Small/planning lane model id"
+    },
+    "profile": {
+      "type": "string"
+    },
+    "theme": {
+      "type": "string"
+    },
+    "effort": {
+      "type": "string",
+      "enum": [
+        "low",
+        "standard",
+        "high"
+      ],
+      "description": "Reasoning-effort override"
+    },
+    "edit_review": {
+      "type": "string",
+      "enum": [
+        "review",
+        "auto"
+      ],
+      "description": "Pre-apply edit review"
+    },
+    "diff_style": {
+      "type": "string",
+      "enum": [
+        "stacked",
+        "side-by-side"
+      ]
+    },
+    "statusline": {
+      "type": "string",
+      "description": "TUI statusline template ({cwd} {branch} {model} {effort} {cost} {mode})"
+    },
+    "airgap": {
+      "type": "boolean"
+    },
+    "keybinds": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "permission": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "auto",
+            "read-only",
+            "plan"
+          ]
+        },
+        "tool": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ]
+          }
+        },
+        "skill": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ]
+          }
+        },
+        "bashPrefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Persisted always-allow bash prefixes"
+        }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "workspace-write",
+            "read-only",
+            "off"
+          ]
+        },
+        "network": {
+          "type": "string",
+          "enum": [
+            "deny",
+            "allow"
+          ]
+        },
+        "allow_unsandboxed": {
+          "type": "boolean"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Per-host network allowlist"
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "session_usd": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "trust": {
+      "type": "object",
+      "properties": {
+        "require": {
+          "type": "boolean"
+        }
+      }
+    },
+    "provider": {
+      "type": "object",
+      "description": "Provider blocks; apiKey must be an {env:VAR} template"
+    },
+    "mcp": {
+      "type": "object",
+      "description": "MCP servers: {command,args} stdio or {url,headers} http"
+    },
+    "hooks": {
+      "description": "Lifecycle hooks (validated by ra hooks validate)"
+    },
+    "intelligence": {
+      "description": "Adaptive hybrid intelligence block (validated by ra config validate)"
+    }
+  }
+}

@@ -4,7 +4,7 @@ import { ANUBIS_HOME, RA_ROOT } from "./paths.ts";
 import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, ConfigError } from "../../anubis/src/config.ts";
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
-import { EXIT, UsageError, classifyError } from "./exit-codes.ts";
+import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
 import { forceNoColor, installNonTtyGuard } from "./cli-output.ts";
 
 // Startup-speed budget (P4.5): heavy modules (TUI, runner, benchmark,
@@ -23,6 +23,8 @@ installNonTtyGuard();
 function fatalHandler(err: unknown): void {
   const code = classifyError(err);
   console.error(`RA: ${err instanceof Error ? err.message : String(err)}`);
+  const hint = hintForError(err);
+  if (hint) console.error(`RA: ${hint}`);
   if (process.env.RA_DEBUG === "1" && err instanceof Error && err.stack) console.error(err.stack);
   else if (code === EXIT.RUNTIME) console.error("RA: (set RA_DEBUG=1 for a stack trace)");
   process.exit(code);
@@ -244,14 +246,17 @@ if (args.includes("--help") || args.includes("-h") || args[0] === "help") {
 
 Usage:
   ra                         Interactive TUI
-  ra help                    This help
+  ra --continue | --session <id> | --fork   Resume, open, or fork a session
+  ra --model <id> --effort low|standard|high --permission-mode ask|auto|read-only|plan  Launch overrides (persist to session)
+  ra help [command]          This help, or one command's help
   ra version                 Print RA version
   ra splash                  Print RA TUI splash (branding check)
   ra --task "..." [--quick] [--verify] [--json]  Full pipeline with RA TUI (--quick = 2 stages)
   ra --remote <URL>          Connect TUI to a running daemon (or set RA_REMOTE env)
 
 Run:
-  ra run "..." [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]  Headless full-dev (no TUI, for CI/scripting)
+  ra run "..." [--model ID] [--max-turns N] [--max-budget-usd X] [--prompt-file FILE] [--session ID|--continue] [--output-schema FILE] [--bare] [--permission-mode MODE] [--auto-approve] [--edit-review review|auto] [--effort E] [--plan|--approve-plan] [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]  Headless full-dev (no TUI, for CI/scripting)
+  ra session list|show|fork|rewind|redo|import|export|delete  Session management (rewind restores files)
   ra moa "task" [--roles A,B] [--concurrency N] [--layers N] [--models a,b] [--budget USD] [--team NAME] [--timeout <seconds>] [--json]  Layered mixture: cross-model proposals + critics + synthesis
   ra team list|status NAME|mail NAME  Persistent team boards (~/.ra/teams)
   ra swarm help              Isolated worktree teams; explicit apply
@@ -304,17 +309,24 @@ Inspect:
 
 Configure:
   ra lang [code]             Show or set the UI/agent language (en, pt-BR, ja, de, pl); locks ~/.ra/locale.json
-  ra config show|path|validate|edit [--json]  Inspect + edit resolved config: per-key sources, secrets masked, validated scalar edits
+  ra config show|path|validate|edit|schema [--json]  Inspect + edit resolved config: per-key sources, secrets masked, validated scalar edits, published JSON Schema
   ra provider probe <name> [--json] [--no-write]  Probe a provider's /models → profile + lane map (P5.1 wiring)
-  ra init                    Mark cwd as RA project
+  ra auth login <provider> [--env VAR] [--base-url URL] | ra auth list  Provider API keys as {env:VAR} templates
+  ra init [--json] [--no-doctor]  First-run: detect providers, write config + AGENTS.md, doctor pass
   ra setup [--rescan] [--no-lan] [--json]  First-run model setup: find local AI servers (Ollama / LM Studio / llama.cpp), pick small + big
   ra setup --check           Non-interactive localhost check; exit 0 if a small model is reachable
-  ra completions bash|zsh|fish  Print a shell completion script
+  ra completions bash|zsh|fish|powershell  Print a shell completion script
+  ra trust [--list] [--remove]  Trust this workspace's project hooks/MCP/plugin config
+  ra permissions [--json]    Resolved permission rules + sources
+  ra update [--apply] [--json]  Check for a newer RA; --apply fast-forwards the clone
   ra warm [--model ID]       Load the small model on the LAN box (warm start)
 
 Extend:
   ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
   ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
+  ra mcp list|status|add|remove|debug|auth  MCP server management
+  ra github install          Install the RA GitHub Action (/ra comment trigger)
+  ra plugin validate <path> | ra plugin list  Plugin validation + stores
   ra plugins                 Detect plugin stores (Claude Code/OpenCode/Cursor/Cline/Roo) + import
 
 Bench:
@@ -333,6 +345,7 @@ BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).mode
 
 In TUI:
   /quick /again /plan /code /pipeline /help /simple on /status /files /show /result /lane /intent /prefer /summary /timings /verify /history /clear
+  /mode ask|auto|read-only|plan · /effort low|standard|high · /model <id> · /review on|off · /fork · /rewind [N] · /redo · /compact · /permissions · /steer <text> · /editor (ctrl+g) · /thinking · /verbose · !cmd runs a shell command
   /lang [code]               Show or switch the UI/agent language
   /replay [list|N|keyword]   Session replay + time-travel
   /connect [URL]             Connect to a daemon
@@ -721,7 +734,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
           console.log(JSON.stringify({ summary, tuned: store.tuned }, null, 2));
         } else {
           console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"} · scaffold ${summary.scaffoldVersion} · ${summary.date}`);
-          for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+          for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · unexec ${s.unexecutable?.rate != null ? `${(s.unexecutable.rate * 100).toFixed(1)}% (${s.unexecutable.failed}/${s.unexecutable.total} rows, proxy)` : "n/a"} · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
           const { formatParetoReport, paretoFromScores } = await import("./bench/pareto.ts");
           console.log(formatParetoReport(summary.pareto ?? paretoFromScores(summary.scores, summary.model)));
           for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
@@ -763,7 +776,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         } else {
           for (const summary of result.summaries) {
             console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"}`);
-            for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+            for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · unexec ${s.unexecutable?.rate != null ? `${(s.unexecutable.rate * 100).toFixed(1)}% (proxy)` : "n/a"} · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
             for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
           }
           console.log(`coder-first: ${result.summaries.length} group(s) · ${result.rows.length} rows · ${result.rows.filter((r) => r.pass).length} pass${result.stoppedReason ? ` · stopped: ${result.stoppedReason}` : ""}`);
@@ -1029,6 +1042,334 @@ if (args[0] === "sessions") {
   }
   console.log(formatSessions(listSessions()));
   process.exit(0);
+}
+
+if (args[0] === "session") {
+  const SESSION_USAGE = "ra session list|show <id>|fork <id> [--at N]|rewind <id> --to N|redo <id>|import <file>|export <id> [--json]|delete <id>";
+  const sub = args[1];
+  if (!sub || !["list", "show", "fork", "rewind", "redo", "import", "export", "delete"].includes(sub)) {
+    console.error(`ra session: unknown subcommand '${sub ?? ""}'. Usage: ${SESSION_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  validateFlags({ value: ["--at", "--to"], bool: ["--json"], maxPositional: 2, usage: SESSION_USAGE });
+  const sess = await import("./server/session.ts");
+  const asJson = args.includes("--json");
+  const target = args[2];
+  const needTarget = () => {
+    if (!target) { console.error(`ra session ${sub}: missing session id. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    const found = sess.findSession(target!);
+    if (!found) { console.error(`ra session ${sub}: session '${target}' not found. Next: list sessions with ra session list.`); process.exit(EXIT.RUNTIME); }
+    return found;
+  };
+  if (sub === "list") {
+    const all = sess.listSessions();
+    console.log(asJson
+      ? JSON.stringify({ sessions: all.map((s) => ({ id: s.id, cwd: s.cwd, created: s.created, updated: s.updated ?? s.created, messages: s.messages.length, model: s.modelOverride ?? null, parentId: s.parentId ?? null, checkpoints: (s.checkpoints ?? []).length })) }, null, 2)
+      : sess.formatSessions(all));
+    process.exit(0);
+  }
+  if (sub === "show") {
+    const s = needTarget();
+    console.log(asJson ? JSON.stringify(s, null, 2) : [
+      `RA session ${s.id}`,
+      `  cwd: ${s.cwd}`,
+      `  messages: ${s.messages.length} · created: ${new Date(s.created).toISOString()}${s.parentId ? ` · forked from: ${s.parentId}` : ""}`,
+      `  model: ${s.modelOverride ?? "(config default)"} · effort: ${s.effort ?? "standard"} · mode: ${s.permissionMode ?? "ask"} · edit-review: ${s.editReview ?? "auto"}`,
+      `  checkpoints: ${(s.checkpoints ?? []).map((c) => `@${c.messageIndex}`).join(", ") || "none"} · redo entries: ${(s.redoStack ?? []).length}`,
+      ...(s.inProgress ? [`  in-progress turn (crash marker): ${s.inProgress.task.slice(0, 100)}`] : []),
+      ...s.messages.slice(-6).map((m) => `  [${m.role}] ${m.content.slice(0, 140).replace(/\n/g, " ")}`),
+    ].join("\n"));
+    process.exit(0);
+  }
+  if (sub === "fork") {
+    const s = needTarget();
+    const atRaw = flagValue("--at");
+    const at = atRaw === undefined ? undefined : Number(atRaw);
+    if (at !== undefined && (!Number.isInteger(at) || at < 0)) { console.error(`ra session fork: --at needs a message index >= 0 (got '${atRaw}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    const fork = sess.forkSession(s, at);
+    console.log(asJson ? JSON.stringify({ ok: true, action: "fork", id: fork.id, parentId: s.id, messages: fork.messages.length }, null, 2) : `RA session forked: ${fork.id} (from ${s.id}, ${fork.messages.length} messages)\nNext: ra --session ${fork.id}`);
+    process.exit(0);
+  }
+  if (sub === "rewind") {
+    const s = needTarget();
+    const toRaw = flagValue("--to");
+    const to = toRaw === undefined ? NaN : Number(toRaw);
+    if (!Number.isInteger(to) || to < 0) { console.error(`ra session rewind: --to needs a message index >= 0 (got '${toRaw ?? ""}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    try {
+      const r = await sess.rewindSession(s, to);
+      console.log(asJson ? JSON.stringify({ ok: true, action: "rewind", id: s.id, ...r }, null, 2) : `RA session rewound to message ${to}: ${r.messagesRemoved} messages moved to redo, ${r.restored.length} files restored${r.deleted.length ? `, ${r.deleted.length} created files removed` : ""}. Next: ra session redo ${s.id} to undo the rewind.`);
+      process.exit(0);
+    } catch (e) {
+      console.error(`ra session rewind: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(EXIT.RUNTIME);
+    }
+  }
+  if (sub === "redo") {
+    const s = needTarget();
+    const r = await sess.redoSession(s);
+    if (!r) { console.error(`ra session redo: nothing to redo in session ${s.id}. Next: rewind first (ra session rewind ${s.id} --to N).`); process.exit(EXIT.RUNTIME); }
+    console.log(asJson ? JSON.stringify({ ok: true, action: "redo", id: s.id, ...r }, null, 2) : `RA session redo: ${r.messagesRestored} messages restored, ${r.restored.length} files restored.`);
+    process.exit(0);
+  }
+  if (sub === "import") {
+    if (!target) { console.error(`ra session import: missing file. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    try {
+      const { readFileSync } = await import("node:fs");
+      const imported = sess.importSession(readFileSync(target, "utf-8"), process.cwd());
+      console.log(asJson ? JSON.stringify({ ok: true, action: "import", id: imported.id, messages: imported.messages.length }, null, 2) : `RA session imported: ${imported.id} (${imported.messages.length} messages)\nNext: ra --session ${imported.id}`);
+      process.exit(0);
+    } catch (e) {
+      console.error(`ra session import: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(EXIT.RUNTIME);
+    }
+  }
+  if (sub === "export") {
+    const s = needTarget();
+    console.log(asJson ? JSON.stringify(s, null, 2) : sess.exportSession(s));
+    process.exit(0);
+  }
+  if (sub === "delete") {
+    const s = needTarget();
+    const ok = sess.deleteSession(s.id);
+    console.log(asJson ? JSON.stringify({ ok, action: "delete", id: s.id }, null, 2) : ok ? `RA session deleted: ${s.id}` : `RA session not found: ${s.id}`);
+    process.exit(ok ? 0 : 1);
+  }
+}
+
+if (args[0] === "mcp") {
+  const MCP_USAGE = "ra mcp list|status|add <name> (--command <cmd> [--args a,b] | --url <url>)|remove <name>|debug <name>|auth <name> [--env VAR] [--json]";
+  const sub = args[1];
+  if (!sub || !["list", "status", "add", "remove", "debug", "auth"].includes(sub)) {
+    console.error(`ra mcp: unknown subcommand '${sub ?? ""}'. Usage: ${MCP_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  validateFlags({ value: ["--command", "--args", "--url", "--env"], bool: ["--json"], maxPositional: 2, usage: MCP_USAGE });
+  const mcpCli = await import("./mcp-cli.ts");
+  const asJson = args.includes("--json");
+  let mcpConfig: import("../../anubis/src/config.ts").RaConfig;
+  try { mcpConfig = loadRaConfig(ANUBIS_HOME); } catch (e) { console.error(`ra mcp: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.CONFIG); }
+  const name = args[2];
+  if (sub === "list") {
+    const rows = Object.entries(mcpCli.mcpServersOf(mcpConfig)).map(([n, e]) => ({
+      name: n,
+      kind: "url" in e ? "http" : "stdio",
+      target: "url" in e ? (e as { url: string }).url : [(e as { command: string }).command, ...((e as { args?: string[] }).args ?? [])].join(" "),
+      status: "unknown" as const,
+      tools: null,
+    }));
+    console.log(asJson ? JSON.stringify({ servers: rows }, null, 2) : mcpCli.formatMcpRows(rows).replace("✗", "○"));
+    process.exit(0);
+  }
+  if (sub === "status") {
+    const rows = await mcpCli.mcpStatus(mcpConfig, process.cwd());
+    console.log(asJson ? JSON.stringify({ servers: rows }, null, 2) : mcpCli.formatMcpRows(rows));
+    process.exit(rows.some((r) => r.status === "down") ? 1 : 0);
+  }
+  if (!name) { console.error(`ra mcp ${sub}: missing server name. Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
+  if (sub === "add") {
+    const command = flagValue("--command");
+    const url = flagValue("--url");
+    if ((command && url) || (!command && !url)) { console.error(`ra mcp add: give exactly one of --command or --url. Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
+    try {
+      const entry = url
+        ? { url }
+        : { command: command!, args: flagValue("--args") ? flagValue("--args")!.split(",").map((a) => a.trim()).filter(Boolean) : [] };
+      mcpCli.addMcpServer(name, entry);
+      console.log(asJson ? JSON.stringify({ ok: true, action: "add", name }, null, 2) : `RA MCP server added: ${name}\nNext: ra mcp status (probes it), then use MCP ${name}.<tool> in a run.`);
+      process.exit(0);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(EXIT.USAGE);
+    }
+  }
+  if (sub === "remove") {
+    const ok = mcpCli.removeMcpServer(name);
+    console.log(asJson ? JSON.stringify({ ok, action: "remove", name }, null, 2) : ok ? `RA MCP server removed: ${name}` : `ra mcp remove: server '${name}' not found. Next: ra mcp list.`);
+    process.exit(ok ? 0 : 1);
+  }
+  if (sub === "debug") {
+    console.log(await mcpCli.mcpDebug(name, mcpConfig, process.cwd()));
+    process.exit(0);
+  }
+  if (sub === "auth") {
+    // Guided key flow (W1-M12 shape for MCP): store an {env:VAR}
+    // header template; the secret itself never enters the config.
+    const entry = mcpCli.mcpServersOf(mcpConfig)[name];
+    if (!entry) { console.error(`ra mcp auth: server '${name}' not found. Next: ra mcp add ${name} --url <url> first.`); process.exit(EXIT.RUNTIME); }
+    if (!("url" in entry)) { console.log(`RA MCP auth: ${name} is a stdio server — credentials ride its env block in ra.json (use {env:VAR} templates). No header auth applies.`); process.exit(0); }
+    const envVar = flagValue("--env") ?? `${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_TOKEN`;
+    if (!/^[A-Z][A-Z0-9_]*$/.test(envVar)) { console.error(`ra mcp auth: --env needs an env var name like MY_TOKEN (got '${envVar}'). Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
+    const { resolveConfigPath } = await import("../../anubis/src/config.ts");
+    const { readFileSync, writeFileSync, renameSync } = await import("node:fs");
+    const path = resolveConfigPath(ANUBIS_HOME);
+    const cfg = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+    const mcp = cfg.mcp as Record<string, Record<string, unknown>>;
+    mcp[name] = { ...mcp[name], headers: { ...((mcp[name]?.headers as Record<string, string>) ?? {}), Authorization: `{env:${envVar}}` } };
+    const tmp = `${path}.tmp.${process.pid}`;
+    writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf-8");
+    renameSync(tmp, path);
+    console.log(`RA MCP auth: ${name} now sends Authorization from {env:${envVar}}.\nNext: export ${envVar}=<token> (or add it to anubis/.env), then ra mcp status. OAuth servers: RA's MCP client runs the OAuth 2.1 PKCE flow on first connect.`);
+    process.exit(0);
+  }
+}
+
+if (args[0] === "permissions") {
+  validateFlags({ bool: ["--json"], maxPositional: 0, usage: "ra permissions [--json]" });
+  const { formatPermissions, permissionRows } = await import("./permissions-view.ts");
+  const { resolveConfigPath } = await import("../../anubis/src/config.ts");
+  let cfg: import("../../anubis/src/config.ts").RaConfig;
+  try { cfg = loadRaConfig(ANUBIS_HOME); } catch (e) { console.error(`ra permissions: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.CONFIG); }
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ mode: cfg.permission?.mode ?? "ask", editReview: cfg.edit_review ?? "auto", rules: permissionRows(cfg, resolveConfigPath(ANUBIS_HOME)), bashPrefixes: cfg.permission?.bashPrefixes ?? [] }, null, 2));
+  } else {
+    console.log(formatPermissions(cfg, resolveConfigPath(ANUBIS_HOME)));
+  }
+  process.exit(0);
+}
+
+if (args[0] === "trust") {
+  validateFlags({ value: ["--cwd"], bool: ["--list", "--remove"], maxPositional: 0, usage: "ra trust [--cwd DIR] [--list] [--remove]" });
+  const trust = await import("./trust.ts");
+  const dir = flagValue("--cwd") ?? process.cwd();
+  if (args.includes("--list")) {
+    const list = trust.loadTrustedWorkspaces();
+    console.log(list.length ? ["RA trusted workspaces", ...list.map((t) => `  ${t}`)].join("\n") : "RA trusted workspaces\n  (none — project hooks/MCP stay gated until trusted)");
+    process.exit(0);
+  }
+  if (args.includes("--remove")) {
+    trust.untrustWorkspace(dir);
+    console.log(`RA trust removed: ${dir} (project hooks/MCP gated again)`);
+    process.exit(0);
+  }
+  trust.trustWorkspace(dir);
+  console.log(`RA workspace trusted: ${dir}\nProject hooks/MCP/plugin config in .ra/project.json may now load. Undo: ra trust --remove.`);
+  process.exit(0);
+}
+
+if (args[0] === "update") {
+  validateFlags({ bool: ["--apply", "--json"], maxPositional: 0, usage: "ra update [--apply] [--json]" });
+  const { checkForUpdate, formatUpdateCheck } = await import("./update.ts");
+  const check = await checkForUpdate();
+  if (args.includes("--json") && !args.includes("--apply")) {
+    console.log(JSON.stringify(check, null, 2));
+    process.exit(check.error && !check.latest ? 1 : 0);
+  }
+  console.log(formatUpdateCheck(check));
+  if (!args.includes("--apply")) process.exit(check.error && !check.latest ? 1 : 0);
+  const { spawnSync } = await import("node:child_process");
+  const status = spawnSync("git", ["-C", RA_ROOT, "status", "--porcelain"], { encoding: "utf-8" });
+  if (status.status !== 0) { console.error(`ra update: ${RA_ROOT} is not a git clone — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
+  if (status.stdout.trim()) { console.error("ra update: the RA clone has uncommitted changes — commit or stash them, then re-run ra update --apply."); process.exit(EXIT.RUNTIME); }
+  const pull = spawnSync("git", ["-C", RA_ROOT, "pull", "--ff-only"], { encoding: "utf-8" });
+  console.log((pull.stdout ?? "").trim());
+  if (pull.status !== 0) { console.error(`ra update: git pull failed (${(pull.stderr ?? "").trim().slice(0, 200)}). Next: resolve in ${RA_ROOT} with git status.`); process.exit(EXIT.RUNTIME); }
+  console.log("RA updated. Next: ra doctor to verify the new build.");
+  process.exit(0);
+}
+
+if (args[0] === "github") {
+  const sub = args[1];
+  if (sub !== "install") { console.error("ra github: usage: ra github install [--cwd DIR]"); process.exit(EXIT.USAGE); }
+  validateFlags({ value: ["--cwd"], bool: ["--force"], maxPositional: 1, usage: "ra github install [--cwd DIR] [--force]" });
+  const dir = flagValue("--cwd") ?? process.cwd();
+  const { existsSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const target = join(dir, ".github", "workflows", "ra-agent.yml");
+  if (existsSync(target) && !args.includes("--force")) {
+    console.error(`ra github install: ${target} already exists. Next: review it, or re-run with --force to overwrite.`);
+    process.exit(EXIT.RUNTIME);
+  }
+  mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+  writeFileSync(target, [
+    "name: RA Agent",
+    "on:",
+    "  issue_comment:",
+    "    types: [created]",
+    "jobs:",
+    "  ra:",
+    "    if: contains(github.event.comment.body, '/ra')",
+    "    runs-on: ubuntu-latest",
+    "    permissions:",
+    "      contents: write",
+    "      pull-requests: write",
+    "      issues: write",
+    "    steps:",
+    "      - uses: actions/checkout@v4",
+    "      - uses: oven-sh/setup-bun@v2",
+    "      - name: Install RA",
+    "        run: git clone https://github.com/zarigata/RA.git .ra-home && cd .ra-home && bun install --cwd ra",
+    "      - name: Run RA on the comment task",
+    "        env:",
+    "          FEVERDREAM_TOKEN: ${{ secrets.FEVERDREAM_TOKEN }}",
+    "        run: |",
+    "          TASK=$(echo \"${{ github.event.comment.body }}\" | sed 's|^/ra||')",
+    "          .ra-home/ra/bin/ra run \"$TASK\" --auto-approve --max-budget-usd 5 --format ndjson",
+    "",
+  ].join("\n"), "utf-8");
+  console.log(`RA GitHub Action installed: ${target}\nNext: add a FEVERDREAM_TOKEN secret (or your provider key) in repo settings, commit the workflow, then comment /ra <task> on an issue or PR.`);
+  process.exit(0);
+}
+
+if (args[0] === "auth") {
+  const sub = args[1];
+  if (sub !== "login" && sub !== "list") { console.error("ra auth: usage: ra auth login <provider> [--env VAR] [--base-url URL] | ra auth list"); process.exit(EXIT.USAGE); }
+  validateFlags({ value: ["--env", "--base-url"], bool: ["--json"], maxPositional: 2, usage: "ra auth login <provider> [--env VAR] [--base-url URL] | ra auth list [--json]" });
+  const { resolveConfigPath } = await import("../../anubis/src/config.ts");
+  if (sub === "list") {
+    let cfg: import("../../anubis/src/config.ts").RaConfig | null = null;
+    try { cfg = loadRaConfig(ANUBIS_HOME); } catch { cfg = null; }
+    const providers = Object.entries((cfg?.provider ?? {}) as Record<string, { options?: { baseURL?: string; apiKey?: string } }>);
+    if (args.includes("--json")) {
+      console.log(JSON.stringify({ providers: providers.map(([name, p]) => ({ name, baseURL: p.options?.baseURL ?? null, keyTemplate: p.options?.apiKey ?? null })) }, null, 2));
+    } else if (!providers.length) {
+      console.log("RA providers\n  (none configured — ra auth login <provider> --base-url <url> adds one; local Ollama/LM Studio need no login: ra setup)");
+    } else {
+      console.log(["RA providers", ...providers.map(([name, p]) => `  ${name}  ${p.options?.baseURL ?? ""}  key: ${p.options?.apiKey ?? "(none)"}`)].join("\n"));
+    }
+    process.exit(0);
+  }
+  const provider = args[2];
+  if (!provider || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(provider)) { console.error("ra auth login: needs a provider name (letters, digits, - and _). Usage: ra auth login <provider> [--env VAR] [--base-url URL]"); process.exit(EXIT.USAGE); }
+  const envVar = flagValue("--env") ?? `${provider.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`;
+  const baseUrl = flagValue("--base-url");
+  const { readFileSync, writeFileSync, renameSync, existsSync } = await import("node:fs");
+  const path = resolveConfigPath(ANUBIS_HOME);
+  const cfg = existsSync(path) ? JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown> : {};
+  const prov = (typeof cfg.provider === "object" && cfg.provider !== null ? cfg.provider : {}) as Record<string, unknown>;
+  prov[provider] = { npm: "@ai-sdk/openai-compatible", options: { ...(baseUrl ? { baseURL: baseUrl } : {}), apiKey: `{env:${envVar}}` } };
+  cfg.provider = prov;
+  const tmp = `${path}.tmp.${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf-8");
+  renameSync(tmp, path);
+  console.log([
+    `RA auth: provider '${provider}' configured with key template {env:${envVar}}${baseUrl ? ` at ${baseUrl}` : ""}.`,
+    `Next: set the key — export ${envVar}=<your key> (or add it to anubis/.env). RA never stores the literal key.`,
+    `Then: ra provider probe ${provider} to verify, and pick a model with --model ${provider}/<model>.`,
+    "Subscription/OAuth logins (ChatGPT/Claude plans) are not supported by RA — use the provider's API key flow above.",
+  ].join("\n"));
+  process.exit(0);
+}
+
+if (args[0] === "plugin") {
+  const sub = args[1];
+  if (sub !== "validate" && sub !== "list") { console.error("ra plugin: usage: ra plugin validate <path> [--json] | ra plugin list"); process.exit(EXIT.USAGE); }
+  validateFlags({ bool: ["--json"], maxPositional: 2, usage: "ra plugin validate <path> [--json] | ra plugin list" });
+  if (sub === "list") {
+    const { detectStores, listStoresText } = await import("./commands/plugins.ts");
+    console.log(args.includes("--json") ? JSON.stringify(detectStores(), null, 2) : listStoresText(detectStores()));
+    process.exit(0);
+  }
+  const target = args[2];
+  if (!target) { console.error("ra plugin validate: missing path. Usage: ra plugin validate <path> [--json]"); process.exit(EXIT.USAGE); }
+  const { validatePluginPath } = await import("./plugins/validate.ts");
+  const result = validatePluginPath(target);
+  if (args.includes("--json")) console.log(JSON.stringify(result, null, 2));
+  else {
+    console.log(`RA plugin validate: ${target}`);
+    for (const issue of result.issues) console.log(`  ${issue.severity === "error" ? "✗" : "○"} ${issue.message}`);
+    console.log(result.ok ? "  ✓ valid" : "  ✗ invalid — fix the errors above, then re-validate");
+  }
+  process.exit(result.ok ? 0 : 1);
 }
 
 if (args[0] === "catalog") {
@@ -2192,36 +2533,32 @@ if (args[0] === "provider") {
 }
 
 if (args[0] === "init") {
-  validateFlags({ value: ["--project"], maxPositional: 0, usage: "ra init [--project DIR]" });
-  const { writeFileSync, existsSync, mkdirSync } = await import("node:fs");
-  const { join } = await import("node:path");
+  validateFlags({ value: ["--project"], bool: ["--json", "--no-doctor"], maxPositional: 0, usage: "ra init [--project DIR] [--json] [--no-doctor]" });
   const cwd = flagValue("--project") ?? process.cwd();
-  const dir = join(cwd, ".ra");
-  mkdirSync(dir, { recursive: true });
-  const marker = join(dir, "project.json");
-  if (!existsSync(marker)) {
-    const { preferLine } = await import("../../anubis/src/tui.ts");
-    const initCfg = loadRaConfig(ANUBIS_HOME);
-    writeFileSync(
-      marker,
-      JSON.stringify(
-        {
-          name: "RA project",
-          small: initCfg.small_model ?? "ollama-lan/qwen3.8:latest",
-          big: initCfg.model ?? "ollama-cloud/glm-5.2",
-          note: `Small models on the LAN Ollama (OLLAMA_LAN_URL); localhost as fallback. ${preferLine()}`,
-        },
-        null,
-        2,
-      ) + "\n",
-    );
+  const { runInit, formatInitReport } = await import("./init.ts");
+  const { resolveConfigPath } = await import("../../anubis/src/config.ts");
+  const { scanLocalTargets } = await import("../../anubis/src/setup.ts");
+  let existingCfg: { model?: string; small_model?: string } = {};
+  try { existingCfg = loadRaConfig(ANUBIS_HOME); } catch { /* first run: no config yet */ }
+  const report = await runInit({
+    cwd,
+    configPath: resolveConfigPath(ANUBIS_HOME),
+    detectProviders: async () => (await scanLocalTargets(loadEnv(ANUBIS_HOME))).found.map((s) => `${s.name}@${s.host}:${s.port}`),
+    defaultModel: existingCfg.model,
+    defaultSmallModel: existingCfg.small_model,
+  });
+  if (args.includes("--json")) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(formatInitReport(report));
   }
-  const { preferLine } = await import("../../anubis/src/tui.ts");
-  console.log(`${APP_NAME} init → ${marker}`);
-  console.log(preferLine());
-  console.log(`  ra --task "..." --quick --verify`);
-  console.log(`  ra demo`);
-  console.log(`  ./test.sh`);
+  // Doctor pass closes the first run (skippable with --no-doctor).
+  if (!args.includes("--no-doctor")) {
+    const { doctorReport } = await import("./doctor.ts");
+    const doctor = await doctorReport();
+    const failed = doctor.checks.filter((c) => c.status === "fail");
+    console.log(`  doctor: ${doctor.checks.length - failed.length}/${doctor.checks.length} checks pass${failed.length ? ` — failing: ${failed.map((c) => c.id).join(", ")} (run ra doctor for fixes)` : ""}`);
+  }
   process.exit(0);
 }
 
@@ -2285,17 +2622,120 @@ if (args[0] === "again") {
 }
 
 if (args[0] === "run") {
+  const RUN_USAGE = 'ra run "task" [--model M] [--agent ROLE] [--max-turns N] [--max-budget-usd X] [--prompt-file F] [--session ID|--continue] [--allowedTools a,b] [--permission-mode ask|auto|read-only|plan] [--auto-approve] [--edit-review review|auto] [--effort low|standard|high] [--plan] [--approve-plan] [--output-schema F] [--bare] [--config K=V] [--quick] [--verify] [--json] [--format ndjson|json|human] [--cwd DIR]';
   const runPositional = validateFlags({
-    value: ["--format", "--cwd"],
-    bool: ["--quick", "--verify", "--json"],
+    value: ["--format", "--cwd", "--model", "--agent", "--max-turns", "--max-budget-usd", "--prompt-file", "--session", "--allowedTools", "--permission-mode", "--edit-review", "--effort", "--output-schema", "--config"],
+    bool: ["--quick", "--verify", "--json", "--continue", "--auto-approve", "--plan", "--approve-plan", "--bare"],
     maxPositional: 1,
-    usage: 'ra run "task" [--quick] [--verify] [--json] [--format ndjson|json|human] [--cwd DIR]',
+    usage: RUN_USAGE,
   });
-  const runTask = runPositional[0];
-  if (!runTask || runTask.startsWith("--")) {
-    console.error(`${APP_NAME} run: missing task. Usage: ra run "task" [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]`);
+  // P8 W1-B4: prompt sources — positional, --prompt-file, or stdin
+  // ("-" positional, or piped stdin with no positional).
+  let runTask = runPositional[0];
+  const promptFile = flagValue("--prompt-file");
+  if (promptFile !== undefined && runTask && runTask !== "-") {
+    console.error(`${APP_NAME} run: give the task once — positional or --prompt-file, not both. Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
+  if (promptFile !== undefined || runTask === "-" || (!runTask && !process.stdin.isTTY)) {
+    try {
+      runTask = promptFile && promptFile !== "-"
+        ? (await import("node:fs")).readFileSync(promptFile, "utf-8")
+        : await new Response(Bun.stdin.stream()).text();
+    } catch (e) {
+      console.error(`${APP_NAME} run: cannot read prompt ${promptFile ? `file '${promptFile}'` : "from stdin"} (${e instanceof Error ? e.message : String(e)}). Next: check the path, or pass the task as an argument.`);
+      process.exit(EXIT.USAGE);
+    }
+    runTask = runTask?.trim();
+  }
+  if (!runTask || runTask.startsWith("--")) {
+    console.error(`${APP_NAME} run: missing task. Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const runModel = flagValue("--model");
+  if (runModel !== undefined) {
+    // P8 W1-B5: unknown model = named exit-2 error, never a silent
+    // provider hunt. Known: configured provider prefixes + builtins
+    // (ollama*, claude*) + harness-catalog ids.
+    const slash = runModel.indexOf("/");
+    const providerPrefix = slash > 0 ? runModel.slice(0, slash) : "";
+    let knownProviders = new Set<string>();
+    try {
+      const cfg = loadRaConfig(ANUBIS_HOME);
+      knownProviders = new Set(Object.keys(cfg.provider ?? {}));
+    } catch { /* config errors surface later with their own code */ }
+    const builtin = /^(ollama|ollama-cloud|claude)$/i.test(providerPrefix);
+    if (!providerPrefix || (!builtin && !knownProviders.has(providerPrefix))) {
+      console.error(`${APP_NAME} run: unknown model '${runModel}' — provider '${providerPrefix || "(none)"}' is not configured. Next: pick a model from ra models, or add the provider with ra auth login ${providerPrefix || "<provider>"}. Usage: ${RUN_USAGE}`);
+      process.exit(EXIT.USAGE);
+    }
+  }
+  const runAgent = flagValue("--agent");
+  if (runAgent !== undefined && !/^[a-z][a-z0-9_-]{0,63}$/i.test(runAgent)) {
+    console.error(`${APP_NAME} run: --agent needs an agent role name (got '${runAgent}'; try thoth, ptah, maat, sekhmet, seshat). Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const maxTurnsRaw = flagValue("--max-turns");
+  const runMaxTurns = maxTurnsRaw === undefined ? undefined : Number(maxTurnsRaw);
+  if (runMaxTurns !== undefined && (!Number.isInteger(runMaxTurns) || runMaxTurns < 1)) {
+    console.error(`${APP_NAME} run: --max-turns needs a positive integer (got '${maxTurnsRaw}'). Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const maxBudgetRaw = flagValue("--max-budget-usd");
+  const runMaxBudget = maxBudgetRaw === undefined ? undefined : Number(maxBudgetRaw);
+  if (runMaxBudget !== undefined && (!Number.isFinite(runMaxBudget) || runMaxBudget < 0)) {
+    console.error(`${APP_NAME} run: --max-budget-usd needs a USD amount >= 0 (got '${maxBudgetRaw}'). Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const { isPermissionMode } = await import("./approvals.ts");
+  const permissionModeRaw = flagValue("--permission-mode");
+  if (permissionModeRaw !== undefined && !isPermissionMode(permissionModeRaw)) {
+    console.error(`${APP_NAME} run: --permission-mode must be one of ask|auto|read-only|plan (got '${permissionModeRaw}'). Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const runPermissionMode = args.includes("--auto-approve") ? "auto" as const : permissionModeRaw as "ask" | "auto" | "read-only" | "plan" | undefined;
+  const editReviewRaw = flagValue("--edit-review");
+  if (editReviewRaw !== undefined && editReviewRaw !== "review" && editReviewRaw !== "auto") {
+    console.error(`${APP_NAME} run: --edit-review must be review|auto (got '${editReviewRaw}'). Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const effortRaw = flagValue("--effort");
+  if (effortRaw !== undefined && !["low", "standard", "high"].includes(effortRaw)) {
+    console.error(`${APP_NAME} run: --effort must be low|standard|high (got '${effortRaw}'). Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const allowedToolsRaw = flagValue("--allowedTools");
+  const runAllowedTools = allowedToolsRaw ? allowedToolsRaw.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean) : undefined;
+  const schemaPath = flagValue("--output-schema");
+  let outputSchema: unknown;
+  if (schemaPath !== undefined) {
+    try {
+      const text = schemaPath.trim().startsWith("{") ? schemaPath : (await import("node:fs")).readFileSync(schemaPath, "utf-8");
+      outputSchema = JSON.parse(text);
+    } catch (e) {
+      console.error(`${APP_NAME} run: --output-schema '${schemaPath}' is not readable JSON (${e instanceof Error ? e.message : String(e)}). Next: pass a schema file path or inline JSON.`);
+      process.exit(EXIT.USAGE);
+    }
+  }
+  const configFlagValues: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--config" && args[i + 1]) configFlagValues.push(args[i + 1]!);
+    else if (args[i]!.startsWith("--config=")) configFlagValues.push(args[i]!.slice("--config=".length));
+  }
+  let runConfigOverrides: Record<string, string> | undefined;
+  if (configFlagValues.length) {
+    const { parseConfigOverrides } = await import("./config-cli.ts");
+    try { runConfigOverrides = parseConfigOverrides(configFlagValues); }
+    catch (e) { console.error(`${APP_NAME} run: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.USAGE); }
+  }
+  const runSessionId = flagValue("--session");
+  const runContinue = args.includes("--continue");
+  if (runSessionId && runContinue) {
+    console.error(`${APP_NAME} run: --session and --continue conflict (pick one). Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const runPlan = args.includes("--plan") || runPermissionMode === "plan";
+  const runApprovePlan = args.includes("--approve-plan");
   const runQuick = args.includes("--quick");
   const runVerify = args.includes("--verify");
   // P5.4: --format ndjson streams run events (run-events.ts); --format
@@ -2326,15 +2766,142 @@ if (args[0] === "run") {
       filesWritten, ...(error ? { error } : {}),
     });
   };
+  // P8 W1-B2: session continuity — load, mark a rewind checkpoint,
+  // inject prior conversation, persist the turn (crash-safe via
+  // inProgress marker cleared on completion).
+  let runSession: import("./server/session.ts").Session | null = null;
+  let sessionContext: string | undefined;
+  if (runSessionId || runContinue) {
+    const sess = await import("./server/session.ts");
+    runSession = runSessionId ? sess.findSession(runSessionId) : sess.latestSession();
+    if (!runSession) {
+      console.error(`${APP_NAME} run: session ${runSessionId ? `'${runSessionId}' not found` : "none to continue (no saved sessions)"}. Next: list with ra sessions, or drop --session/--continue.`);
+      process.exit(EXIT.USAGE);
+    }
+    sessionContext = runSession.messages.slice(-20).map((m) => `[${m.role}] ${m.content.slice(0, 1200)}`).join("\n");
+    const { listCheckpoints } = await import("./server/checkpoint.ts");
+    const knownFiles = [...new Set(listCheckpoints(runSession.cwd).flatMap((c) => c.files))];
+    await sess.markCheckpoint(runSession, knownFiles, `before run ${runId}`);
+    sess.appendMessage(runSession, "user", runTask);
+    runSession.inProgress = { task: runTask, ts: Date.now() };
+    sess.saveSession(runSession);
+  }
+  const { ApprovalBroker, brokerFromConfig } = await import("./approvals.ts");
+  let runBroker: InstanceType<typeof ApprovalBroker> | undefined;
+  try {
+    const { loadRaConfig: loadCfg } = await import("../../anubis/src/config.ts");
+    runBroker = brokerFromConfig(loadCfg(ANUBIS_HOME), {
+      mode: runPermissionMode,
+      onEvent: sink ? (e) => sink.emit({ ...e, runId, at: e.at }) : undefined,
+      // Interactive terminal: approvals prompt on stderr (stdout stays
+      // clean for --json/NDJSON). Piped/CI runs get no surface and
+      // fail closed by name (W2 law).
+      surface: process.stdin.isTTY ? async (req) => {
+        const { renderApprovalPrompt, parseApprovalKey } = await import("./approvals.ts");
+        console.error(renderApprovalPrompt(req).join("\n"));
+        const readline = await import("node:readline");
+        const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+        const answer = await new Promise<string>((res) => rl.question("approve? [y/s/a/n]: ", res));
+        rl.close();
+        return parseApprovalKey(answer) ?? "deny";
+      } : undefined,
+    });
+  } catch { /* bare/config-less runs build their broker in the agent */ }
+  // P8 W1 polish: TTY progress with elapsed time (stderr only —
+  // stdout stays clean for --json/NDJSON contracts).
+  const spinnerFrames = ["◐", "◓", "◑", "◒"];
+  let spinnerTick = 0;
+  const spinner = process.stderr.isTTY && !runNdjson
+    ? setInterval(() => {
+        const s = Math.floor((Date.now() - runT0) / 1000);
+        process.stderr.write(`\r${spinnerFrames[spinnerTick++ % spinnerFrames.length]} RA working… ${s}s`);
+      }, 250)
+    : null;
+  const stopSpinner = () => {
+    if (spinner) {
+      clearInterval(spinner);
+      process.stderr.write(`\rRA done in ${((Date.now() - runT0) / 1000).toFixed(1)}s\n`);
+    }
+  };
   try {
     const { runFullDevTask } = await import("../../anubis/src/runner.ts");
     const result = await runFullDevTask(runTask, {
       root: ANUBIS_HOME,
-      stages: runQuick ? ["thoth", "ptah"] : undefined,
+      stages: runAgent ? [runAgent] : runQuick ? ["thoth", "ptah"] : undefined,
       cwd: runCwd,
       quiet: true,
       ...(sink ? { onEvent: sink.emit, runId } : {}),
+      ...(runModel ? { modelOverride: runModel } : {}),
+      ...(runMaxTurns ? { maxSteps: runMaxTurns } : {}),
+      ...(runMaxBudget !== undefined ? { maxBudgetUsd: runMaxBudget } : {}),
+      ...(runAllowedTools ? { allowedTools: runAllowedTools } : {}),
+      ...(runBroker ? { approvals: runBroker } : runPermissionMode ? { permissionMode: runPermissionMode } : {}),
+      ...(editReviewRaw ? { editReview: editReviewRaw as "review" | "auto" } : {}),
+      ...(effortRaw ? { effort: effortRaw as "low" | "standard" | "high" } : {}),
+      ...(runPlan ? { planGate: { autoApprove: runApprovePlan, planOnly: !runApprovePlan && !process.stdin.isTTY, surface: process.stdin.isTTY && !runApprovePlan ? async (plan: import("./plan-mode.ts").PlanArtifact) => {
+        const { renderPlan, parsePlanKey } = await import("./plan-mode.ts");
+        console.log(renderPlan(plan).join("\n"));
+        const readline = await import("node:readline");
+        const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+        const answer = await new Promise<string>((res) => rl.question("approve plan? [enter]=execute [e]=edit [n]=reject: ", res));
+        const action = parsePlanKey(answer);
+        if (action === "edit") {
+          const editor = process.env.EDITOR ?? "vi";
+          const { writeFileSync, readFileSync } = await import("node:fs");
+          const tmp = `${runCwd}/.ra-plan-edit.md`;
+          writeFileSync(tmp, plan.body, "utf-8");
+          const { spawnSync } = await import("node:child_process");
+          spawnSync(editor, [tmp], { stdio: "inherit" });
+          const body = readFileSync(tmp, "utf-8");
+          rl.close();
+          return { action: "approve-edited" as const, body };
+        }
+        rl.close();
+        return action === "approve" ? { action: "approve" as const } : { action: "reject" as const };
+      } : undefined } } : {}),
+      ...(args.includes("--bare") ? { bare: true } : {}),
+      ...(sessionContext ? { sessionContext } : {}),
+      ...(runConfigOverrides ? { configOverrides: runConfigOverrides } : {}),
     });
+    stopSpinner();
+    if (runSession) {
+      const sess = await import("./server/session.ts");
+      delete runSession.inProgress;
+      sess.appendMessage(runSession, "assistant", result.summary.slice(0, 4000));
+      sess.saveSession(runSession);
+    }
+    // P8 W1-B3: plan outcomes — plan-only prints the artifact and
+    // exits 0; rejected/awaiting exits 5 (denial) with the named stop.
+    if (result.plan) {
+      const { renderPlan } = await import("./plan-mode.ts");
+      const planLines = renderPlan(result.plan).join("\n");
+      if (result.planStatus === "plan-only") {
+        (runJson || runNdjson ? console.error : console.log)(planLines);
+        if (runJson) console.log(JSON.stringify({ plan: result.plan, planStatus: result.planStatus }, null, 2));
+        endRun(0, result.filesWritten);
+        process.exit(0);
+      }
+      if (result.planStatus === "rejected" || result.planStatus === "awaiting") {
+        console.error(planLines);
+        console.error(`RA run: ${result.planBlocked}`);
+        endRun(EXIT.BUDGET, result.filesWritten, result.planBlocked);
+        process.exit(EXIT.BUDGET);
+      }
+    }
+    // P8 W1-B4: structured output — validate before claiming success.
+    if (outputSchema !== undefined) {
+      const { checkOutputSchema, formatSchemaViolations } = await import("./output-schema.ts");
+      const check = checkOutputSchema(result.summary, outputSchema);
+      if (!check.ok) {
+        const detail = check.error ?? `output does not conform to --output-schema:\n${formatSchemaViolations(check.violations)}`;
+        console.error(`RA run: ${detail}\nNext: adjust the task to emit conforming JSON, or relax the schema.`);
+        endRun(EXIT.RUNTIME, result.filesWritten, detail.slice(0, 300));
+        process.exit(EXIT.RUNTIME);
+      }
+      if (!runNdjson) console.log(JSON.stringify(check.value, null, 2));
+      endRun(0, result.filesWritten);
+      process.exit(0);
+    }
     if (!result.summary) {
       endRun(1, result.filesWritten, "run produced no summary");
       process.exit(1);
@@ -2361,6 +2928,7 @@ if (args[0] === "run") {
     }
     process.exit(exitCode);
   } catch (e) {
+    stopSpinner();
     const code = classifyError(e);
     let failedFiles: string[] = [];
     try {
@@ -2368,8 +2936,18 @@ if (args[0] === "run") {
       const failed = loadLastRun();
       if (failed?.status === "failed" && failed.task === runTask) failedFiles = failed.filesWritten;
     } catch { /* last-run is best-effort on the failure path */ }
-    endRun(code, failedFiles, String(e instanceof Error ? e.message : e).slice(0, 300));
+    // P8 W1-B1: a headless approval denial is the root cause even
+    // when the loop's final error is downstream of it — name it and
+    // exit 5 (denial), never bury it in a generic runtime failure.
+    const denial = runBroker?.lastDenial;
+    endRun(denial ? EXIT.BUDGET : code, failedFiles, String(e instanceof Error ? e.message : e).slice(0, 300));
     console.error(e instanceof Error ? e.message : String(e));
+    if (denial) {
+      console.error(`RA run: approval denied — ${denial}`);
+      process.exit(EXIT.BUDGET);
+    }
+    const hint = hintForError(e);
+    if (hint) console.error(hint);
     process.exit(code);
   }
 }
@@ -2389,8 +2967,8 @@ if (args[0] === "task") {
   task = taskPositional[0];
   if (!task) usageFail('ra task: missing task. Usage: ra task "task" [--quick] [--verify] [--json] [--cwd DIR]');
 } else if (args.length > 0 && args[0]!.startsWith("-")) {
-  const valueFlags = new Set(["--task", "--cwd", "--project", "--remote"]);
-  const boolFlags = new Set(["--quick", "--verify", "--json", "--roles"]);
+  const valueFlags = new Set(["--task", "--cwd", "--project", "--remote", "--session", "--model", "--effort", "--permission-mode", "--edit-review", "--fork"]);
+  const boolFlags = new Set(["--quick", "--verify", "--json", "--roles", "--continue", "-c", "--auto-approve"]);
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (!a.startsWith("-")) usageFail(`ra: unexpected argument '${a}'. Usage: ra --task "task" [--quick] [--verify] [--json] | ra --remote <URL> | ra help`);
@@ -2435,6 +3013,9 @@ if (task) {
       stages,
       cwd: flagValue("--cwd") ?? process.cwd(),
       quiet: asJson,
+      ...(flagValue("--model") ? { modelOverride: flagValue("--model") } : {}),
+      ...(flagValue("--effort") ? { effort: flagValue("--effort") as "low" | "standard" | "high" } : {}),
+      ...(args.includes("--auto-approve") ? { permissionMode: "auto" as const } : flagValue("--permission-mode") ? { permissionMode: flagValue("--permission-mode") as "ask" | "auto" | "read-only" | "plan" } : {}),
     });
     if (!result.summary) process.exit(1);
     if (asJson) {
@@ -2472,5 +3053,40 @@ if (!process.stdin.isTTY && process.env.RA_FORCE_TUI !== "1") {
   console.error("RA: interactive mode needs a terminal. Use ra run \"task\" or ra help.");
   process.exit(EXIT.USAGE);
 }
+// P8 W1-B2/B5: launch flags — session selection + model/effort/mode.
+let launchSessionId = flagValue("--session");
+const launchContinue = args.includes("--continue") || args.includes("-c");
+const launchFork = flagValue("--fork");
+if (launchSessionId && launchContinue) usageFail("ra: --session and --continue conflict (pick one). Usage: ra [--session ID | --continue | --fork ID] [--model M] [--effort low|standard|high]");
+if (launchSessionId || launchContinue || launchFork) {
+  const sess = await import("./server/session.ts");
+  if (launchFork) {
+    const src = sess.findSession(launchFork);
+    if (!src) { console.error(`ra: --fork session '${launchFork}' not found. Next: list sessions with ra session list.`); process.exit(EXIT.RUNTIME); }
+    launchSessionId = sess.forkSession(src).id;
+  } else if (launchContinue) {
+    const latest = sess.latestSession();
+    if (!latest) { console.error("ra: --continue found no saved session. Next: start fresh with ra, or list with ra session list."); process.exit(EXIT.RUNTIME); }
+    launchSessionId = latest.id;
+  } else if (!sess.findSession(launchSessionId!)) {
+    console.error(`ra: --session '${launchSessionId}' not found. Next: list sessions with ra session list.`);
+    process.exit(EXIT.RUNTIME);
+  }
+}
+const launchModel = flagValue("--model");
+const launchEffortRaw = flagValue("--effort");
+if (launchEffortRaw !== undefined && !["low", "standard", "high"].includes(launchEffortRaw)) usageFail(`ra: --effort must be low|standard|high (got '${launchEffortRaw}')`);
+const launchModeRaw = args.includes("--auto-approve") ? "auto" : flagValue("--permission-mode");
+if (launchModeRaw !== undefined && !["ask", "auto", "read-only", "plan"].includes(launchModeRaw)) usageFail(`ra: --permission-mode must be ask|auto|read-only|plan (got '${launchModeRaw}')`);
+const launchEditReviewRaw = flagValue("--edit-review");
+if (launchEditReviewRaw !== undefined && launchEditReviewRaw !== "review" && launchEditReviewRaw !== "auto") usageFail(`ra: --edit-review must be review|auto (got '${launchEditReviewRaw}')`);
 const { startTui } = await import("./tui/app.ts");
-await startTui({ cwd, remoteUrl });
+await startTui({
+  cwd,
+  remoteUrl,
+  ...(launchSessionId ? { sessionId: launchSessionId } : {}),
+  ...(launchModel ? { model: launchModel } : {}),
+  ...(launchEffortRaw ? { effort: launchEffortRaw as "low" | "standard" | "high" } : {}),
+  ...(launchModeRaw ? { permissionMode: launchModeRaw as "ask" | "auto" | "read-only" | "plan" } : {}),
+  ...(launchEditReviewRaw ? { editReview: launchEditReviewRaw as "review" | "auto" } : {}),
+});

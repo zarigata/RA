@@ -119,13 +119,32 @@ export function buildStatusLine(opts: {
   mode?: string;
   costUsd?: number;
   glyphs: TuiGlyphs;
+  /** P8 W1-B5: reasoning effort + permission mode chips. */
+  effort?: string;
+  permissionMode?: string;
+  model?: string;
+  /** P8 W1-m4: custom statusline template ({cwd} {branch} {model} {effort} {mode} {cost} {theme}). */
+  template?: string;
 }): string {
+  const sep = opts.glyphs === ASCII_GLYPHS ? "-" : "·";
+  if (opts.template) {
+    const rendered = opts.template
+      .replace(/\{cwd\}/g, opts.cwd)
+      .replace(/\{branch\}/g, opts.branch ?? "")
+      .replace(/\{model\}/g, opts.model ?? "")
+      .replace(/\{effort\}/g, opts.effort ?? "")
+      .replace(/\{mode\}/g, opts.permissionMode ?? "")
+      .replace(/\{theme\}/g, opts.theme)
+      .replace(/\{cost\}/g, opts.costUsd != null && Number.isFinite(opts.costUsd) ? `$${opts.costUsd.toFixed(4)}` : "");
+    return " " + truncateVisible(rendered.replace(/\s+/g, " ").trim(), Math.max(0, opts.width - 2));
+  }
   const git = opts.branch ? ` · ${opts.glyphs.branch} ${opts.branch}` : "";
   const lane = opts.lane ? ` · ${opts.lane}` : "";
   const mode = opts.mode ? ` · lane:${opts.mode}` : "";
+  const effort = opts.effort ? ` · effort:${opts.effort}` : "";
+  const perm = opts.permissionMode && opts.permissionMode !== "ask" ? ` · ${opts.permissionMode}` : "";
   const cost = opts.costUsd != null && Number.isFinite(opts.costUsd) ? ` · $${opts.costUsd.toFixed(4)}` : "";
-  const sep = opts.glyphs === ASCII_GLYPHS ? "-" : "·";
-  return " " + truncateVisible(`${opts.cwd}${git} ${sep} ${opts.theme}${lane}${mode}${cost}`.replace(/ · /g, ` ${sep} `), Math.max(0, opts.width - 2));
+  return " " + truncateVisible(`${opts.cwd}${git} ${sep} ${opts.theme}${lane}${mode}${effort}${perm}${cost}`.replace(/ · /g, ` ${sep} `), Math.max(0, opts.width - 2));
 }
 
 const ASCII_SPINNER = ["|", "/", "-", "\\"];

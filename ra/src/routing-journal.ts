@@ -115,23 +115,63 @@ export function newJournalId(now = Date.now()): string {
   return `rj-${now.toString(36)}-${seq.toString(36)}`;
 }
 
+const JOURNAL_KINDS = new Set([
+  "route", "scarab", "duty", "provider-failure", "escalation", "escalation-denied",
+  "escalation-outcome", "completion-rejected", "memory-hit", "tribunal", "tribunal-waiver",
+]);
+const JOURNAL_LEVELS = new Set(["scarab", "anubis", "horus", "thoth", "ra"]);
+
+/** Minimal shape a journal record needs to render/filter safely (W2). */
+export function isJournalRecordShape(v: unknown): v is RoutingJournalRecord {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  return (
+    typeof r.id === "string" &&
+    typeof r.at === "string" &&
+    typeof r.kind === "string" && JOURNAL_KINDS.has(r.kind) &&
+    typeof r.taskSummary === "string" &&
+    typeof r.level === "string" && JOURNAL_LEVELS.has(r.level) &&
+    (r.model === null || typeof r.model === "string") &&
+    typeof r.reason === "string"
+  );
+}
+
 export class RoutingJournal {
+  private appendWarned = false;
+
   constructor(private readonly path: string = routingJournalPath()) {}
 
   append(record: RoutingJournalRecord): RoutingJournalRecord {
-    mkdirSync(dirname(this.path), { recursive: true });
-    appendFileSync(this.path, `${JSON.stringify(record)}\n`, "utf-8");
+    // Best-effort (W2): the journal is evidence, not the run — a
+    // read-only ~/.ra must not kill a task. Warn once by name.
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      appendFileSync(this.path, `${JSON.stringify(record)}\n`, "utf-8");
+    } catch (e) {
+      if (!this.appendWarned) {
+        this.appendWarned = true;
+        console.warn(`RA routing journal: cannot write ${this.path} (${e instanceof Error ? e.message : String(e)}) — decisions continue unjournalled; fix permissions to restore evidence.`);
+      }
+    }
     return record;
   }
 
   /** Read records (newest last), optionally filtered. Corrupt lines are skipped, never fatal. */
   read(filter: { kind?: RoutingJournalRecord["kind"]; model?: string; limit?: number } = {}): RoutingJournalRecord[] {
     if (!existsSync(this.path)) return [];
+    let text: string;
+    try {
+      text = readFileSync(this.path, "utf-8");
+    } catch (e) {
+      console.warn(`RA routing journal: cannot read ${this.path} (${e instanceof Error ? e.message : String(e)}) — treating the journal as empty.`);
+      return [];
+    }
     const out: RoutingJournalRecord[] = [];
-    for (const line of readFileSync(this.path, "utf-8").split("\n")) {
+    for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       try {
-        const rec = JSON.parse(line) as RoutingJournalRecord;
+        const rec: unknown = JSON.parse(line);
+        if (!isJournalRecordShape(rec)) continue;
         if (filter.kind && rec.kind !== filter.kind) continue;
         if (filter.model && rec.model !== filter.model && rec.chosen !== filter.model) continue;
         out.push(rec);
@@ -159,25 +199,32 @@ export function setSharedRoutingJournal(journal: RoutingJournal | null): void {
 export function formatJournalRecord(rec: RoutingJournalRecord): string {
   const head = `[${rec.at}] ${rec.kind} L${{ scarab: 0, anubis: 1, horus: 2, thoth: 3, ra: 4 }[rec.level]} ${rec.level}${rec.model ? ` ${rec.model}` : ""}${rec.tokenFree ? " (token-free)" : ""}`;
   const lines = [head, `  task: ${rec.taskSummary}`, `  why: ${rec.reason}`];
-  if (rec.candidates?.length) {
+  // Numeric/array guards (W2): records are shape-checked on read,
+  // but nested optionals can still drift — render, never throw.
+  const fmtNum = (v: unknown, digits: number): string =>
+    typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "unmeasured";
+  if (Array.isArray(rec.candidates)) {
     for (const c of rec.candidates) {
-      lines.push(`  - ${c.model} [${c.level}] score=${c.score == null ? "unmeasured" : c.score.toFixed(3)}${c.rejected ? ` rejected: ${c.rejected}` : " ← chosen"}`);
+      if (!c || typeof c.model !== "string") continue;
+      lines.push(`  - ${c.model} [${c.level}] score=${fmtNum(c.score, 3)}${c.rejected ? ` rejected: ${c.rejected}` : " ← chosen"}`);
     }
   }
   if (rec.errorKind) lines.push(`  error: ${rec.errorKind}${rec.alternative ? ` → alternative ${rec.alternative}` : ""}`);
-  if (rec.escalation) {
+  if (rec.escalation && typeof rec.escalation === "object") {
     const e = rec.escalation;
-    lines.push(`  escalation: ${e.trigger} ${e.previousModel} [${e.previousLevel}]${e.selectedModel ? ` → ${e.selectedModel} [${e.selectedLevel}]` : ""}${e.fingerprintHash ? ` fp=${e.fingerprintHash}×${e.fingerprintCount ?? 1}` : ""}${e.estimatedCostUsd != null ? ` est=$${e.estimatedCostUsd.toFixed(4)}` : ""}${e.actualCostUsd != null ? ` actual=$${e.actualCostUsd.toFixed(4)}` : ""}${e.resolved != null ? ` resolved=${e.resolved}` : ""}${e.deniedBy ? ` denied: ${e.deniedBy}` : ""}`);
+    lines.push(`  escalation: ${e.trigger} ${e.previousModel} [${e.previousLevel}]${e.selectedModel ? ` → ${e.selectedModel} [${e.selectedLevel}]` : ""}${e.fingerprintHash ? ` fp=${e.fingerprintHash}×${e.fingerprintCount ?? 1}` : ""}${typeof e.estimatedCostUsd === "number" ? ` est=$${fmtNum(e.estimatedCostUsd, 4)}` : ""}${typeof e.actualCostUsd === "number" ? ` actual=$${fmtNum(e.actualCostUsd, 4)}` : ""}${e.resolved != null ? ` resolved=${e.resolved}` : ""}${e.deniedBy ? ` denied: ${e.deniedBy}` : ""}`);
     if (e.guidanceSummary) lines.push(`  guidance: ${e.guidanceSummary}`);
   }
-  if (rec.memory) {
-    lines.push(`  memory: experience ${rec.memory.experienceId} score=${rec.memory.score.toFixed(2)} applied=${rec.memory.applied}${rec.memory.strategySummary ? ` — ${rec.memory.strategySummary}` : ""}`);
+  if (rec.memory && typeof rec.memory === "object") {
+    lines.push(`  memory: experience ${rec.memory.experienceId} score=${fmtNum(rec.memory.score, 2)} applied=${rec.memory.applied}${rec.memory.strategySummary ? ` — ${rec.memory.strategySummary}` : ""}`);
   }
-  if (rec.tribunal) {
+  if (rec.tribunal && typeof rec.tribunal === "object") {
     const t = rec.tribunal;
-    lines.push(`  tribunal: ${t.verdict.toUpperCase()} (builder ${t.builderModel}${t.modelReview ? ` · model review ${t.modelReview}` : ""}${t.testWeakeningWaived ? " · test-weakening WAIVED by config" : ""})`);
-    for (const r of t.roles) {
-      lines.push(`    ${r.role}: ${r.status}${r.findings.length ? ` — ${r.findings.join("; ")}` : ""}`);
+    lines.push(`  tribunal: ${String(t.verdict ?? "?").toUpperCase()} (builder ${t.builderModel}${t.modelReview ? ` · model review ${t.modelReview}` : ""}${t.testWeakeningWaived ? " · test-weakening WAIVED by config" : ""})`);
+    for (const r of Array.isArray(t.roles) ? t.roles : []) {
+      if (!r || typeof r.role !== "string") continue;
+      const findings = Array.isArray(r.findings) ? r.findings.filter((f) => typeof f === "string") : [];
+      lines.push(`    ${r.role}: ${r.status}${findings.length ? ` — ${findings.join("; ")}` : ""}`);
     }
   }
   return lines.join("\n");

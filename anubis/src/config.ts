@@ -108,8 +108,16 @@ export interface RaConfig extends RouterConfig {
 }
 
 export function ensureRaDirs(): void {
+  // Degrade by name (W2): a read-only HOME must not crash-loop every
+  // command at startup — warn once per dir and let write paths fail
+  // by name when they actually need the directory.
   for (const d of [RA_GLOBAL, join(RA_GLOBAL, "sessions"), join(RA_GLOBAL, "benchmarks")]) {
-    if (!existsSync(d)) mkdirSync(d, { recursive: true });
+    if (existsSync(d)) continue;
+    try {
+      mkdirSync(d, { recursive: true });
+    } catch (e) {
+      console.warn(`RA: cannot create ${d} (${e instanceof Error ? e.message : String(e)}) — continuing; commands needing it will fail by name. Fix: make ${RA_GLOBAL} writable.`);
+    }
   }
 }
 
@@ -174,9 +182,19 @@ export function loadRaConfig(root = RA_HOME): RaConfig {
       `RA configuration not found: ${path} (searched: ${searched}; expected a JSON object — run \`ra setup\` or create ra.json; inspect with \`ra config path\`)`,
     );
   }
+  let rawText: string;
+  try {
+    rawText = readFileSync(path, "utf-8");
+  } catch (e) {
+    throw new ConfigError(
+      `RA configuration unreadable: ${path}: ${e instanceof Error ? e.message : String(e)} (fix: check the file exists and is readable; inspect with \`ra config path\`)`,
+    );
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(path, "utf-8"));
+    // Tolerate a UTF-8 BOM (Windows editors write one; JSON.parse
+    // rejects it) — a BOM'd config is valid intent, not corruption.
+    parsed = JSON.parse(rawText.replace(/^\uFEFF/, ""));
   } catch (e) {
     throw new ConfigError(
       `RA configuration invalid: ${path}: ${e instanceof Error ? e.message : String(e)} (expected valid JSON; run \`ra config validate\` for named errors)`,
@@ -218,7 +236,7 @@ export function saveRaConfig(cfg: RaConfig, root = RA_HOME): string {
   }
 
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
+  const tmp = `${path}.tmp.${process.pid}`;
   writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", "utf-8");
   renameSync(tmp, path);
   return path;

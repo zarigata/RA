@@ -187,10 +187,35 @@ export class LaneLedger {
     if (!existsSync(this.path)) return fresh;
     try {
       const parsed = JSON.parse(readFileSync(this.path, "utf-8")) as LaneLedgerFile;
-      if (!parsed || typeof parsed !== "object" || !parsed.lanes) throw new Error("not a lane ledger");
+      if (!parsed || typeof parsed !== "object" || !parsed.lanes || typeof parsed.lanes !== "object") throw new Error("not a lane ledger");
+      // Validate every numeric field (W2): a wrong-typed counter
+      // must reset its lane window by name, never NaN the pacing math.
+      const num = (v: unknown): number | null =>
+        typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
       for (const lane of LANES) {
-        const w = parsed.lanes[lane];
-        if (!w || typeof w.windowStart !== "number") parsed.lanes[lane] = freshWindow(now);
+        const w = parsed.lanes[lane] as LaneWindowState | undefined;
+        const valid =
+          w && typeof w === "object" &&
+          num(w.windowStart) !== null && num(w.tokensIn) !== null && num(w.tokensOut) !== null &&
+          num(w.estimatedTokensIn) !== null && num(w.estimatedTokensOut) !== null &&
+          num(w.requests) !== null && num(w.updatedAt) !== null &&
+          (w.providerResetAt === undefined || num(w.providerResetAt) !== null);
+        if (!valid) {
+          console.warn(`RA lanes: ${this.path}: lane '${lane}' window was malformed — resetting that window (other lanes preserved).`);
+          parsed.lanes[lane] = freshWindow(now);
+        }
+      }
+      if (parsed.gatewayCaps !== undefined) {
+        if (!parsed.gatewayCaps || typeof parsed.gatewayCaps !== "object") {
+          parsed.gatewayCaps = undefined;
+        } else {
+          for (const lane of LANES) {
+            const caps = parsed.gatewayCaps[lane];
+            if (caps && (num(caps.tokenCap ?? 0) === null || num(caps.requestCap ?? 0) === null)) {
+              delete parsed.gatewayCaps[lane];
+            }
+          }
+        }
       }
       return parsed;
     } catch (e) {
@@ -202,8 +227,19 @@ export class LaneLedger {
     }
   }
 
+  private saveWarned = false;
+
   private save(): void {
-    writeJsonAtomic(this.path, this.file);
+    // Best-effort (W2): a read-only ledger dir degrades pacing to
+    // in-memory with one named warning — never a crash mid-run.
+    try {
+      writeJsonAtomic(this.path, this.file);
+    } catch (e) {
+      if (!this.saveWarned) {
+        this.saveWarned = true;
+        console.warn(`RA lanes: cannot write ${this.path} (${e instanceof Error ? e.message : String(e)}) — pacing continues in-memory; fix permissions to persist.`);
+      }
+    }
   }
 
   /** Effective reset for a window: provider hint wins over arithmetic. */

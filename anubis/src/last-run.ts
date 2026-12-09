@@ -1,5 +1,5 @@
 // src/last-run.ts — persist latest full-dev result for /status and bash greps
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -37,15 +37,79 @@ export function lastRunPath(): string {
 export function saveLastRun(run: Omit<LastRun, "at">): LastRun {
   const full: LastRun = { ...run, at: Date.now() };
   mkdirSync(join(homedir(), ".ra"), { recursive: true });
-  writeFileSync(lastRunPath(), JSON.stringify(full, null, 2), "utf-8");
+  const p = lastRunPath();
+  const tmp = `${p}.tmp.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(full, null, 2), "utf-8");
+  renameSync(tmp, p);
   return full;
 }
+
+const isStringArray = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/**
+ * Shape-check a parsed last-run/history record (W2 sweep): a
+ * truncated or hand-mangled record must degrade to "no run", never
+ * crash the formatters (task.slice, stages.join, Date#toISOString
+ * on an out-of-range `at` all throw on wrong shapes).
+ */
+export function isLastRunShape(v: unknown): v is LastRun {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  return (
+    typeof r.task === "string" &&
+    isStringArray(r.stages) &&
+    isStringArray(r.models) &&
+    isStringArray(r.filesWritten) &&
+    typeof r.at === "number" &&
+    Number.isFinite(r.at) &&
+    r.at > 0 &&
+    r.at < 4_102_444_800_000 // 2100-01-01: Date#toISOString-safe
+  );
+}
+
+/** Drop malformed optional fields (timings/outputs/hosts/ms) from a shape-valid run. */
+export function normalizeLastRun(r: LastRun): LastRun {
+  const out: LastRun = { ...r };
+  if (out.timings !== undefined) {
+    out.timings = Array.isArray(out.timings)
+      ? out.timings.filter(
+          (t) =>
+            t && typeof t === "object" &&
+            typeof t.stage === "string" && typeof t.model === "string" && typeof t.host === "string" &&
+            typeof t.ms === "number" && Number.isFinite(t.ms),
+        )
+      : undefined;
+  }
+  if (out.outputs !== undefined) {
+    out.outputs = Array.isArray(out.outputs)
+      ? out.outputs.filter(
+          (o) => o && typeof o === "object" && typeof o.stage === "string" && typeof o.model === "string" && typeof o.content === "string",
+        )
+      : undefined;
+  }
+  if (out.hosts !== undefined && !isStringArray(out.hosts)) out.hosts = undefined;
+  if (out.ms !== undefined && !(typeof out.ms === "number" && Number.isFinite(out.ms))) out.ms = undefined;
+  if (out.verification !== undefined) {
+    const v = out.verification as { ok?: unknown; lines?: unknown };
+    if (!v || typeof v !== "object" || typeof v.ok !== "boolean" || !isStringArray(v.lines)) out.verification = undefined;
+  }
+  return out;
+}
+
+let lastRunWarned = false;
 
 export function loadLastRun(): LastRun | null {
   const p = lastRunPath();
   if (!existsSync(p)) return null;
   try {
-    return JSON.parse(readFileSync(p, "utf-8")) as LastRun;
+    const parsed: unknown = JSON.parse(readFileSync(p, "utf-8"));
+    if (isLastRunShape(parsed)) return normalizeLastRun(parsed);
+    if (!lastRunWarned) {
+      lastRunWarned = true;
+      console.warn(`RA last-run: ${p} has an unusable shape — ignoring it (run \`ra demo\` or a task to rewrite it).`);
+    }
+    return null;
   } catch {
     return null;
   }

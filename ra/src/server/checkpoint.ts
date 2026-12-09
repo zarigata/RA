@@ -1,6 +1,6 @@
 // Checkpoint/undo — snapshot files before an agent edit batch, restore on demand.
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { RA_GLOBAL, slugifyCwd } from "../../../anubis/src/config.ts";
 
@@ -24,8 +24,21 @@ function loadManifest(cwd: string): Checkpoint[] {
   const p = manifestPath(cwd);
   if (!existsSync(p)) return [];
   try {
-    return JSON.parse(readFileSync(p, "utf-8")) as Checkpoint[];
-  } catch {
+    const parsed: unknown = JSON.parse(readFileSync(p, "utf-8"));
+    if (!Array.isArray(parsed)) throw new Error("manifest is not an array");
+    // Shape-filter (W2): entries without id/files must not crash
+    // snapshot/restore paths that call cp.files.includes.
+    return parsed.filter(
+      (c): c is Checkpoint =>
+        !!c && typeof c === "object" &&
+        typeof (c as Checkpoint).id === "string" &&
+        typeof (c as Checkpoint).cwd === "string" &&
+        typeof (c as Checkpoint).ts === "number" && Number.isFinite((c as Checkpoint).ts) &&
+        Array.isArray((c as Checkpoint).files) &&
+        (c as Checkpoint).files.every((f) => typeof f === "string"),
+    );
+  } catch (e) {
+    console.warn(`RA checkpoints: ${p} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — ignoring it; snapshot files on disk are left untouched.`);
     return [];
   }
 }
@@ -33,7 +46,10 @@ function loadManifest(cwd: string): Checkpoint[] {
 function saveManifest(cwd: string, list: Checkpoint[]): void {
   const dir = checkpointDir(cwd);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(manifestPath(cwd), JSON.stringify(list, null, 2), "utf-8");
+  const p = manifestPath(cwd);
+  const tmp = `${p}.tmp.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(list, null, 2), "utf-8");
+  renameSync(tmp, p);
 }
 
 /**

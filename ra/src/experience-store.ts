@@ -135,8 +135,44 @@ function normalizeStrategy(s: string): string {
   return s.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
+const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/**
+ * Shape-check a stored record (W2): parseable-but-wrong lines
+ * (missing id, string confidence, absent arrays) must be skipped
+ * by name, never crash retrieval/formatting downstream.
+ */
+export function isExperienceRecordShape(v: unknown): v is ExperienceRecord {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  const prov = r.provenance as Record<string, unknown> | null;
+  return (
+    r.version === 1 &&
+    typeof r.id === "string" && r.id.length > 0 &&
+    typeof r.memoryClass === "string" && (MEMORY_CLASSES as readonly string[]).includes(r.memoryClass) &&
+    typeof r.problemCategory === "string" &&
+    typeof r.description === "string" &&
+    typeof r.rootCause === "string" &&
+    typeof r.successfulStrategy === "string" &&
+    typeof r.verifiedSolution === "string" &&
+    typeof r.testProcedure === "string" &&
+    typeof r.modelUsed === "string" &&
+    typeof r.timestamp === "string" &&
+    isStrArr(r.technology) && isStrArr(r.failedStrategies) && isStrArr(r.constraints) && isStrArr(r.evidenceRefs) &&
+    typeof r.confidence === "number" && Number.isFinite(r.confidence) &&
+    typeof r.projectScope === "string" &&
+    (r.reusability === "global" || r.reusability === "project" || r.reusability === "task") &&
+    !!prov && typeof prov === "object" && typeof prov.source === "string" && typeof prov.taskSummary === "string" && typeof prov.model === "string" &&
+    typeof r.reinforcements === "number" && Number.isFinite(r.reinforcements) &&
+    isStrArr(r.contradictions) &&
+    (r.status === "active" || r.status === "contradicted" || r.status === "expired")
+  );
+}
+
 export class ExperienceStore {
   private records: Map<string, ExperienceRecord> | null = null;
+  /** Lines skipped as corrupt/malformed on the last load (W2: named, counted). */
+  skippedLines = 0;
 
   constructor(
     private readonly path: string = experienceStorePath(),
@@ -146,22 +182,35 @@ export class ExperienceStore {
   private now(): number { return this.opts.now?.() ?? Date.now(); }
 
   private append(line: StoreLine): void {
-    mkdirSync(dirname(this.path), { recursive: true });
-    appendFileSync(this.path, `${JSON.stringify(line)}\n`, "utf-8");
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      appendFileSync(this.path, `${JSON.stringify(line)}\n`, "utf-8");
+    } catch (e) {
+      throw new ExperienceError(
+        `experience: cannot write store ${this.path}: ${e instanceof Error ? e.message : String(e)} (fix: make the directory writable, or set RA_EXPERIENCE_PATH)`,
+      );
+    }
   }
 
   /** Load + fold events. Corrupt lines are skipped, never fatal. */
   load(): ExperienceRecord[] {
     if (this.records) return [...this.records.values()];
     const map = new Map<string, ExperienceRecord>();
+    this.skippedLines = 0;
     if (existsSync(this.path)) {
-      for (const raw of readFileSync(this.path, "utf-8").split("\n")) {
+      let rawText = "";
+      try {
+        rawText = readFileSync(this.path, "utf-8");
+      } catch (e) {
+        console.warn(`RA experience: cannot read ${this.path} (${e instanceof Error ? e.message : String(e)}) — starting with an empty in-memory store; writes will fail by name until fixed.`);
+      }
+      for (const raw of rawText.split("\n")) {
         if (!raw.trim()) continue;
         let line: StoreLine;
-        try { line = JSON.parse(raw) as StoreLine; } catch { continue; }
+        try { line = JSON.parse(raw) as StoreLine; } catch { this.skippedLines++; continue; }
         if (line.type === "record") {
-          if (line.record?.version !== 1) continue; // unknown versions skipped, never guessed
-          map.set(line.record.id, { ...line.record, contradictions: [...(line.record.contradictions ?? [])] });
+          if (!isExperienceRecordShape(line.record)) { this.skippedLines++; continue; } // unknown versions/shapes skipped, never guessed
+          map.set(line.record.id, { ...line.record, contradictions: [...line.record.contradictions] });
         } else if (line.type === "reinforce") {
           const rec = map.get(line.id);
           if (rec) {
@@ -177,7 +226,12 @@ export class ExperienceStore {
         } else if (line.type === "expire") {
           const rec = map.get(line.id);
           if (rec) rec.status = "expired";
+        } else {
+          this.skippedLines++;
         }
+      }
+      if (this.skippedLines > 0) {
+        console.warn(`RA experience: ${this.path}: skipped ${this.skippedLines} corrupt/malformed line(s) — valid records loaded; the file was left untouched.`);
       }
     }
     // Expiry is time-based for the temporary-context class.

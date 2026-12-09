@@ -42,11 +42,22 @@ export function recordProviderHealth(record: ProviderHealthRecord, path: string 
 
 export function readProviderHealthRecords(path: string = providerHealthPath()): ProviderHealthRecord[] {
   if (!existsSync(path)) return [];
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (e) {
+    console.warn(`RA provider health: cannot read ${path} (${e instanceof Error ? e.message : String(e)}) — treating health as unrecorded.`);
+    return [];
+  }
   const out: ProviderHealthRecord[] = [];
-  for (const line of readFileSync(path, "utf-8").split("\n")) {
+  for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      out.push(JSON.parse(line) as ProviderHealthRecord);
+      const rec = JSON.parse(line) as ProviderHealthRecord;
+      // Shape-filter (W2): a record without provider/at would crash
+      // latestProviderHealth's sort/Date math downstream.
+      if (!rec || typeof rec.provider !== "string" || !rec.provider || typeof rec.at !== "string" || !Number.isFinite(Date.parse(rec.at))) continue;
+      out.push(rec);
     } catch {
       continue; // corrupt lines skipped, never fatal
     }

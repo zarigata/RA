@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync, mkdirSync, renameSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { sessionPath, RA_GLOBAL, type RaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 
@@ -18,14 +18,67 @@ export interface Session {
   created: number;
 }
 
-export function loadSession(cwd: string): Session {
-  const p = sessionPath(cwd);
-  if (existsSync(p)) return JSON.parse(readFileSync(p, "utf-8")) as Session;
+const ROLES = new Set(["user", "assistant", "system"]);
+
+/**
+ * Normalize a parsed session file into a safe Session, or null when
+ * the shape is unusable. A truncated/hand-mangled session file must
+ * degrade by name, never crash the daemon/TUI/export paths (W2).
+ */
+export function normalizeSession(raw: unknown, fallbackCwd: string): Session | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const s = raw as Record<string, unknown>;
+  const cwd = typeof s.cwd === "string" && s.cwd ? s.cwd : fallbackCwd;
+  const messages: Message[] = [];
+  if (Array.isArray(s.messages)) {
+    for (const m of s.messages) {
+      if (!m || typeof m !== "object") continue;
+      const mm = m as Record<string, unknown>;
+      if (typeof mm.content !== "string" || typeof mm.role !== "string" || !ROLES.has(mm.role)) continue;
+      messages.push({
+        role: mm.role as Message["role"],
+        content: mm.content,
+        ts: typeof mm.ts === "number" && Number.isFinite(mm.ts) ? mm.ts : 0,
+      });
+    }
+  }
+  const created = typeof s.created === "number" && Number.isFinite(s.created) && s.created > 0 ? s.created : Date.now();
+  return {
+    id: typeof s.id === "string" && s.id ? s.id : cwd,
+    cwd,
+    messages,
+    simpleMode: s.simpleMode === true,
+    ...(typeof s.modelOverride === "string" ? { modelOverride: s.modelOverride } : {}),
+    created,
+  };
+}
+
+function freshSession(cwd: string): Session {
   return { id: cwd, cwd, messages: [], simpleMode: false, created: Date.now() };
 }
 
+export function loadSession(cwd: string): Session {
+  const p = sessionPath(cwd);
+  if (!existsSync(p)) return freshSession(cwd);
+  try {
+    const parsed = normalizeSession(JSON.parse(readFileSync(p, "utf-8")), cwd);
+    if (parsed) return parsed;
+    throw new Error("not a session object");
+  } catch (e) {
+    // Same tolerance as the cost ledger: back the corrupt file up
+    // (never silently wipe), warn by name, start a fresh session.
+    try { renameSync(p, `${p}.corrupt-${Date.now()}`); } catch { /* best effort */ }
+    console.warn(`RA session: ${p} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting a fresh session.`);
+    return freshSession(cwd);
+  }
+}
+
 export function saveSession(session: Session): void {
-  writeFileSync(sessionPath(session.cwd), JSON.stringify(session, null, 2), "utf-8");
+  const p = sessionPath(session.cwd);
+  mkdirSync(dirname(p), { recursive: true });
+  const tmp = `${p}.tmp.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(session, null, 2), "utf-8");
+  renameSync(tmp, p);
 }
 
 export function appendMessage(session: Session, role: Message["role"], content: string): void {
@@ -42,8 +95,8 @@ export function listSessions(): Session[] {
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
     try {
-      const s = JSON.parse(readFileSync(join(dir, f), "utf-8")) as Session;
-      if (s && typeof s.cwd === "string") out.push(s);
+      const s = normalizeSession(JSON.parse(readFileSync(join(dir, f), "utf-8")), "");
+      if (s && s.cwd) out.push(s);
     } catch {
       /* skip corrupt session files */
     }
@@ -58,8 +111,8 @@ export function findSession(id: string): Session | null {
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
     try {
-      const s = JSON.parse(readFileSync(join(dir, f), "utf-8")) as Session;
-      if (s.id === id) return s;
+      const s = normalizeSession(JSON.parse(readFileSync(join(dir, f), "utf-8")), "");
+      if (s && s.id === id) return s;
     } catch {
       /* skip corrupt session files */
     }
@@ -72,7 +125,10 @@ export function switchSession(id: string): Session | null {
   const session = findSession(id);
   if (!session) return null;
   const pointerPath = join(RA_GLOBAL, "active-session.json");
-  writeFileSync(pointerPath, JSON.stringify({ id, cwd: session.cwd }, null, 2), "utf-8");
+  mkdirSync(RA_GLOBAL, { recursive: true });
+  const tmp = `${pointerPath}.tmp.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify({ id, cwd: session.cwd }, null, 2), "utf-8");
+  renameSync(tmp, pointerPath);
   return session;
 }
 
@@ -95,8 +151,8 @@ export function deleteSession(id: string): boolean {
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
     try {
-      const s = JSON.parse(readFileSync(join(dir, f), "utf-8")) as Session;
-      if (s.id === id) {
+      const s = normalizeSession(JSON.parse(readFileSync(join(dir, f), "utf-8")), "");
+      if (s && s.id === id) {
         unlinkSync(join(dir, f));
         return true;
       }
@@ -110,7 +166,8 @@ export function deleteSession(id: string): boolean {
 /** One-line reattach summary for a session with prior messages. */
 export function formatReattach(session: Session): string {
   const count = session.messages.length;
-  const last = session.messages[count - 1];
+  if (!count) return "Reattached to session (0 messages).";
+  const last = session.messages[count - 1]!;
   const preview = last.content.slice(0, 120) + (last.content.length > 120 ? "…" : "");
   return `Reattached to session (${count} message${count === 1 ? "" : "s"}). Last: [${last.role}] ${preview}`;
 }

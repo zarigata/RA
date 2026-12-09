@@ -4,9 +4,10 @@
 //   mailbox.jsonl  — coordinator ⇄ specialist messages (append-only)
 //   mission.log    — human-readable activity log (append-only)
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { UsageError } from "../exit-codes.ts";
 
 export type CardStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 
@@ -48,16 +49,67 @@ const teamsRoot = (override?: string): string => override ?? join(homedir(), ".r
 
 const now = (): string => new Date().toISOString();
 
+const CARD_STATUSES = new Set(["pending", "running", "completed", "failed", "cancelled"]);
+const BOARD_STATUSES = new Set(["active", "completed", "partial", "failed"]);
+
+/**
+ * Load a board file tolerantly (W2): a truncated board.json is
+ * backed up (never silently wiped), warned by name, and replaced
+ * with a fresh board; malformed cards are dropped, not crashed on.
+ */
+export function loadBoardData(path: string, name: string): TeamBoardData {
+  const fresh = (): TeamBoardData => ({ name, mission: "", status: "active", createdAt: now(), updatedAt: now(), cards: [] });
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not a board object");
+    const b = parsed as Record<string, unknown>;
+    const cards: BoardCard[] = [];
+    if (Array.isArray(b.cards)) {
+      for (const c of b.cards) {
+        if (!c || typeof c !== "object") continue;
+        const card = c as Record<string, unknown>;
+        if (typeof card.agent !== "string" || typeof card.task !== "string" || typeof card.status !== "string" || !CARD_STATUSES.has(card.status)) continue;
+        cards.push({
+          agent: card.agent,
+          task: card.task,
+          status: card.status as CardStatus,
+          updatedAt: typeof card.updatedAt === "string" ? card.updatedAt : now(),
+          ...(typeof card.model === "string" ? { model: card.model } : {}),
+          ...(typeof card.note === "string" ? { note: card.note } : {}),
+          ...(typeof card.ms === "number" && Number.isFinite(card.ms) ? { ms: card.ms } : {}),
+          ...(typeof card.layer === "number" && Number.isFinite(card.layer) ? { layer: card.layer } : {}),
+          ...(typeof card.tokensIn === "number" && Number.isFinite(card.tokensIn) ? { tokensIn: card.tokensIn } : {}),
+          ...(typeof card.tokensOut === "number" && Number.isFinite(card.tokensOut) ? { tokensOut: card.tokensOut } : {}),
+          ...(card.tokensEstimated === true ? { tokensEstimated: true } : {}),
+          ...(typeof card.lane === "string" ? { lane: card.lane } : {}),
+        });
+      }
+    }
+    return {
+      name: typeof b.name === "string" && b.name ? b.name : name,
+      mission: typeof b.mission === "string" ? b.mission : "",
+      status: typeof b.status === "string" && BOARD_STATUSES.has(b.status) ? (b.status as TeamBoardData["status"]) : "active",
+      createdAt: typeof b.createdAt === "string" ? b.createdAt : now(),
+      updatedAt: typeof b.updatedAt === "string" ? b.updatedAt : now(),
+      cards,
+    };
+  } catch (e) {
+    try { renameSync(path, `${path}.corrupt-${Date.now()}`); } catch { /* best effort */ }
+    console.warn(`RA team board: ${path} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting a fresh board.`);
+    return fresh();
+  }
+}
+
 export class TeamBoard {
   readonly dir: string;
   private data: TeamBoardData;
 
   constructor(name: string, rootOverride?: string) {
-    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name)) throw new Error(`Invalid team name: ${name}`);
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name)) throw new UsageError(`invalid team name '${name}' (fix: 1-64 chars, starting alphanumeric, then letters/digits/-/_)`);
     this.dir = join(teamsRoot(rootOverride), name);
     const path = join(this.dir, "board.json");
     if (existsSync(path)) {
-      this.data = JSON.parse(readFileSync(path, "utf-8")) as TeamBoardData;
+      this.data = loadBoardData(path, name);
     } else {
       this.data = { name, mission: "", status: "active", createdAt: now(), updatedAt: now(), cards: [] };
       this.flush();
@@ -69,7 +121,10 @@ export class TeamBoard {
   private flush(): void {
     mkdirSync(this.dir, { recursive: true });
     this.data.updatedAt = now();
-    writeFileSync(join(this.dir, "board.json"), JSON.stringify(this.data, null, 2));
+    const p = join(this.dir, "board.json");
+    const tmp = `${p}.tmp.${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+    renameSync(tmp, p);
   }
 
   /** Start (or restart) a mission; keeps completed cards for resume. */
@@ -145,7 +200,7 @@ export class TeamBoard {
     if (!existsSync(path)) return [];
     const all = readFileSync(path, "utf-8").split("\n").filter(Boolean)
       .map((l) => { try { return JSON.parse(l) as MailMessage; } catch { return null; } })
-      .filter((m): m is MailMessage => m !== null);
+      .filter((m): m is MailMessage => !!m && typeof m.ts === "string" && typeof m.from === "string" && typeof m.to === "string" && typeof m.text === "string");
     return (to ? all.filter((m) => m.to === to || m.to === "*") : all).slice(-limit);
   }
 
@@ -163,7 +218,13 @@ export function listTeamBoards(rootOverride?: string): Array<{ name: string; sta
     .map((d) => {
       try {
         const b = JSON.parse(readFileSync(join(root, d.name, "board.json"), "utf-8")) as TeamBoardData;
-        return { name: d.name, status: b.status, mission: b.mission, cards: b.cards.length, updatedAt: b.updatedAt };
+        return {
+          name: d.name,
+          status: typeof b.status === "string" ? b.status : "unknown",
+          mission: typeof b.mission === "string" ? b.mission : "",
+          cards: Array.isArray(b.cards) ? b.cards.length : 0,
+          updatedAt: typeof b.updatedAt === "string" ? b.updatedAt : "",
+        };
       } catch {
         return { name: d.name, status: "unknown", mission: "", cards: 0, updatedAt: "" };
       }

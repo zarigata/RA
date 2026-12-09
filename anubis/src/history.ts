@@ -1,9 +1,9 @@
 // src/history.ts — append-only full-dev history (last N runs)
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LastRun } from "./last-run.ts";
-import { formatLaneLine, formatPreferLine } from "./last-run.ts";
+import { formatLaneLine, formatPreferLine, isLastRunShape, normalizeLastRun } from "./last-run.ts";
 
 const MAX = 20;
 
@@ -17,7 +17,10 @@ export function appendHistory(run: LastRun): void {
   // Trim to last MAX lines (ponytail: rewrite whole file)
   const lines = loadHistoryRaw();
   if (lines.length > MAX) {
-    writeFileSync(historyPath(), lines.slice(-MAX).map((l) => JSON.stringify(l)).join("\n") + "\n", "utf-8");
+    const p = historyPath();
+    const tmp = `${p}.tmp.${process.pid}`;
+    writeFileSync(tmp, lines.slice(-MAX).map((l) => JSON.stringify(l)).join("\n") + "\n", "utf-8");
+    renameSync(tmp, p);
   }
 }
 
@@ -29,7 +32,10 @@ function loadHistoryRaw(): LastRun[] {
     .filter(Boolean)
     .map((line) => {
       try {
-        return JSON.parse(line) as LastRun;
+        const parsed: unknown = JSON.parse(line);
+        // Shape-valid records only (W2): a parseable-but-wrong line
+        // must not crash formatHistory's joins/slices/Date calls.
+        return isLastRunShape(parsed) ? normalizeLastRun(parsed) : null;
       } catch {
         return null;
       }

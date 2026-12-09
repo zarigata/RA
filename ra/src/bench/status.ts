@@ -11,7 +11,7 @@
 // store (benchmarks/eval-status.json) is the source of eval *status*
 // earned after ship. effectiveEvalStatus() merges the two.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 import type { EvalStatus, HarnessProfile } from "../harness/matrix.ts";
@@ -45,16 +45,27 @@ export function defaultStatusPath(root = RA_ROOT): string {
 
 export function loadEvalStatusStore(path = defaultStatusPath()): EvalStatusStore {
   if (!existsSync(path)) return { version: 1, tuned: {} };
-  const parsed = JSON.parse(readFileSync(path, "utf-8")) as EvalStatusStore;
-  if (parsed.version !== 1 || typeof parsed.tuned !== "object" || parsed.tuned === null) {
-    throw new Error(`eval status store ${path}: unsupported shape (expected {version:1, tuned:{...}})`);
+  let parsed: EvalStatusStore;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf-8")) as EvalStatusStore;
+  } catch (e) {
+    // Named config-class failure (W2): tuned labels are earned state,
+    // so a corrupt store stops by name instead of silently wiping.
+    throw new Error(
+      `RA configuration invalid: ${path}: eval status store is corrupt (${e instanceof Error ? e.message : String(e)}; fix: repair the JSON, or delete the file and re-earn tuned labels with a live bench run)`,
+    );
+  }
+  if (!parsed || typeof parsed !== "object" || parsed.version !== 1 || typeof parsed.tuned !== "object" || parsed.tuned === null || Array.isArray(parsed.tuned)) {
+    throw new Error(`RA configuration invalid: ${path}: eval status store has an unsupported shape (expected {version:1, tuned:{...}}; fix: repair the file or delete it and re-earn tuned labels)`);
   }
   return parsed;
 }
 
 export function saveEvalStatusStore(store: EvalStatusStore, path = defaultStatusPath()): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(store, null, 2) + "\n");
+  const tmp = `${path}.tmp.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(store, null, 2) + "\n");
+  renameSync(tmp, path);
 }
 
 /** The status a profile may claim: earned "live-eval" beats the shipped label. */

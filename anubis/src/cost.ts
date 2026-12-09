@@ -194,13 +194,32 @@ export function loadUsage(): Record<string, UsageEntry> {
  * wins per row); the atomic write narrows the window to lost updates, it
  * cannot produce corrupt rows. Full fix = lock file or per-process merge.
  */
+const finiteNonNeg = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+
+/** Normalize one usage entry; wrong-typed counters become 0, never NaN/string-concat. */
+function normalizeUsageEntry(model: string, raw: unknown): UsageEntry {
+  const e = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    model,
+    inputTokens: finiteNonNeg(e.inputTokens),
+    outputTokens: finiteNonNeg(e.outputTokens),
+    ...(typeof e.profile === "string" ? { profile: e.profile } : {}),
+  };
+}
+
 export function loadUsageJson(path: string): Record<string, UsageEntry> {
   if (!existsSync(path)) return {};
   try {
     const parsed = JSON.parse(readFileSync(path, "utf-8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, UsageEntry>
-      : backupCorrupt(path, `top-level ${Array.isArray(parsed) ? "array" : typeof parsed}`);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return backupCorrupt(path, `top-level ${Array.isArray(parsed) ? "array" : typeof parsed}`);
+    }
+    const out: Record<string, UsageEntry> = {};
+    for (const [model, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      out[model] = normalizeUsageEntry(model, entry);
+    }
+    return out;
   } catch (e) {
     return backupCorrupt(path, String(e instanceof Error ? e.message : e).slice(0, 120));
   }
@@ -214,8 +233,26 @@ function backupCorrupt(path: string, reason: string): Record<string, UsageEntry>
   return {};
 }
 
+const saveWarned = new Set<string>();
+
+/**
+ * Best-effort ledger save (W2): accounting must never crash a run.
+ * A read-only ~/.ra degrades to in-memory accounting with one named
+ * warning per path per process — never a crash-loop, never silent.
+ */
+function saveLedgerBestEffort(path: string, data: unknown, label: string): void {
+  try {
+    writeJsonAtomic(path, data);
+  } catch (e) {
+    if (!saveWarned.has(path)) {
+      saveWarned.add(path);
+      console.warn(`RA ${label}: cannot write ${path} (${e instanceof Error ? e.message : String(e)}) — accounting continues in-memory; fix permissions to persist.`);
+    }
+  }
+}
+
 export function saveUsage(usage: Record<string, UsageEntry>): void {
-  writeJsonAtomic(usagePath(), usage);
+  saveLedgerBestEffort(usagePath(), usage, "usage");
 }
 
 export function clearUsage(): void {
@@ -236,8 +273,11 @@ export interface SessionUsage {
  */
 export function sessionUsage(data: Record<string, Record<string, UsageEntry>> = loadSessionUsage()): SessionUsage[] {
   const out: SessionUsage[] = [];
+  if (!data || typeof data !== "object") return out;
   for (const [session, perModel] of Object.entries(data)) {
-    for (const [model, u] of Object.entries(perModel)) {
+    if (!perModel || typeof perModel !== "object" || Array.isArray(perModel)) continue;
+    for (const [model, raw] of Object.entries(perModel)) {
+      const u = normalizeUsageEntry(model, raw);
       out.push({
         session,
         model,
@@ -314,14 +354,29 @@ export function loadSessionUsage(): Record<string, Record<string, UsageEntry>> {
   const p = SESSION_USAGE_PATH();
   if (!existsSync(p)) return {};
   try {
-    return JSON.parse(readFileSync(p, "utf-8")) as Record<string, Record<string, UsageEntry>>;
-  } catch {
+    const parsed: unknown = JSON.parse(readFileSync(p, "utf-8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      console.warn(`RA usage: ${p} has an unusable shape — session accounting starts fresh (file left in place).`);
+      return {};
+    }
+    const out: Record<string, Record<string, UsageEntry>> = {};
+    for (const [session, perModel] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!perModel || typeof perModel !== "object" || Array.isArray(perModel)) continue;
+      const rows: Record<string, UsageEntry> = {};
+      for (const [model, entry] of Object.entries(perModel as Record<string, unknown>)) {
+        rows[model] = normalizeUsageEntry(model, entry);
+      }
+      out[session] = rows;
+    }
+    return out;
+  } catch (e) {
+    console.warn(`RA usage: ${p} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — session accounting starts fresh (file left in place).`);
     return {};
   }
 }
 
 export function saveSessionUsage(data: Record<string, Record<string, UsageEntry>>): void {
-  writeJsonAtomic(SESSION_USAGE_PATH(), data);
+  saveLedgerBestEffort(SESSION_USAGE_PATH(), data, "usage");
 }
 
 function recordSessionUsage(session: string, model: string, inputTokens: number, outputTokens: number): void {

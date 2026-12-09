@@ -254,6 +254,58 @@ export function proposeEdits(
   return { edits, notes };
 }
 
+// ------------------------------------------------- unexecutable rate (W3)
+//
+// ROADMAP (2026-12-06 meta-watch): bench summaries should report the
+// per-leg unexecutable-tool-call rate (repair failures / total calls)
+// beside pass@1 — Flint's maker 0.1% vs field 15.6% is a
+// harness/context effect RA must measure on its own profiles.
+//
+// Two honest levels:
+// - repairFailureRate: CALL-level, exact — over repair attempts
+//   (attempted calls only; prose is not a failed call). This is the
+//   ROADMAP definition; the runner does not yet export per-call
+//   counts into bench rows, so live legs cannot report it until that
+//   signal lands (queued: bench/run.ts + Board trend, W4).
+// - legUnexecutableRate: ROW-level proxy over bench rows —
+//   tool-call-malformed rows / clean rows (provider-error rows
+//   excluded, infra is not unexecutability). Labelled a proxy
+//   wherever reported; never presented as the call-level rate.
+
+export interface RepairAttempt {
+  /** The reply attempted a tool call (wiring.attemptedToolCall). */
+  attempted: boolean;
+  /** Repair produced executable RA tool text. */
+  ok: boolean;
+}
+
+export interface UnexecutableRate {
+  /** Attempted calls (call-level) or clean rows (row-level). */
+  total: number;
+  /** Attempts that never became executable tool text. */
+  failed: number;
+  /** failed/total; null when total is 0 (no measurement, not 0%). */
+  rate: number | null;
+}
+
+/** Call-level unexecutable rate over repair attempts. Exact. */
+export function repairFailureRate(attempts: RepairAttempt[]): UnexecutableRate {
+  const tried = attempts.filter((a) => a.attempted);
+  const failed = tried.filter((a) => !a.ok).length;
+  return { total: tried.length, failed, rate: tried.length ? failed / tried.length : null };
+}
+
+export interface LegRowLike {
+  failureClass?: string;
+}
+
+/** Row-level proxy: tool-call-malformed rows / clean rows per leg. */
+export function legUnexecutableRate(rows: LegRowLike[]): UnexecutableRate {
+  const clean = rows.filter((r) => r.failureClass !== "provider-error");
+  const failed = clean.filter((r) => r.failureClass === "tool-call-malformed").length;
+  return { total: clean.length, failed, rate: clean.length ? failed / clean.length : null };
+}
+
 /** Apply dotted-field edits to a profile clone. Unknown fields throw. */
 export function applyEdits(profile: HarnessProfile, edits: ProfileEdit[]): HarnessProfile {
   const out: HarnessProfile = JSON.parse(JSON.stringify(profile)) as HarnessProfile;

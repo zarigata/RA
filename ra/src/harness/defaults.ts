@@ -21,25 +21,30 @@ import { listHarnessProfiles, type HarnessProfile } from "./matrix.ts";
 export interface ProfileDefaults {
   temperature: number;
   reasoning: string;
-  pressure: string;
+  pressure: { low: number; critical: number };
   compaction: { thresholdFrac: number; verbatimTail: number; reinjectFiles: number };
   toolOutput: { headTailChars: number; errorContextLines: number };
   contextBudget: number;
-  retry: { maxRetries: number; backoffMs: number };
-  toolCall: string;
+  retry: { maxAttempts: number; selfReview: string };
+  toolCall: { format: string; repair: string; maxRepairAttempts: number };
   editFormat: string;
 }
 
 export function profileDefaults(p: HarnessProfile): ProfileDefaults {
+  // W3 (2026-12-08): the snapshot previously read retry.maxRetries /
+  // retry.backoffMs — fields no profile has — so every snapshot stored
+  // retry:{} and retry/self-review drift was invisible to the diff.
+  // pressure/toolCall were typed string while holding objects. The
+  // fingerprint now carries the real fields.
   return {
     temperature: p.temperature,
     reasoning: p.reasoning,
-    pressure: p.pressure,
+    pressure: { ...p.pressure },
     compaction: { ...p.compaction },
     toolOutput: { ...p.toolOutput },
     contextBudget: p.contextBudget,
-    retry: { maxRetries: p.retry.maxRetries, backoffMs: p.retry.backoffMs },
-    toolCall: p.toolCall,
+    retry: { maxAttempts: p.retry.maxAttempts, selfReview: p.retry.selfReview },
+    toolCall: { ...p.toolCall },
     editFormat: p.editFormat,
   };
 }

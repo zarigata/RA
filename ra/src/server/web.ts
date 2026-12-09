@@ -421,6 +421,8 @@ export interface BenchTrendPoint {
   live: boolean;
   passAt1: number;
   medianTokens: number;
+  /** P8 W1 (W3 queued): row-level unexecutable-rate proxy (null = unmeasured). */
+  unexecutableRate?: number | null;
 }
 
 export interface BenchBoardInfo {
@@ -549,7 +551,7 @@ export function bandIntelligenceOf(snapshot: IntelligenceSnapshot | null): BandI
   };
 }
 
-export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: LaneBandState[], intelligence?: BandIntelligence | null): BandState {
+export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: LaneBandState[], intelligence?: BandIntelligence | null, userEffort?: import("../harness/wiring.ts").UserEffort): BandState {
   const all = flatten(tree);
   const reports = buildReport(loadUsage());
   const active = tree.find((n) => n.status === "running") ?? null;
@@ -569,7 +571,7 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
     activeEffort: active?.model
       ? (() => {
           const p = resolveRunHarness(active.model).profile;
-          const eff = effortFor(p, active.role === "thoth" ? "planner" : active.role);
+          const eff = effortFor(p, active.role === "thoth" ? "planner" : active.role, userEffort);
           return `${eff.level} → ${providerEffortParams(eff, providerKindForProfile(p)).label}`;
         })()
       : null,
@@ -811,6 +813,9 @@ export function readBenchTrends(cwd: string): Map<string, BenchTrendPoint[]> {
         live: s.live === true,
         passAt1: score.passAt1,
         medianTokens: typeof score.medianTokens === "number" ? score.medianTokens : 0,
+        unexecutableRate: typeof (score as { unexecutable?: { rate?: number | null } }).unexecutable?.rate === "number"
+          ? (score as { unexecutable: { rate: number } }).unexecutable.rate
+          : null,
       });
       byProfile.set(score.profileId, list);
     }
@@ -1002,7 +1007,7 @@ export function buildBoardState(
     ...base,
     intelligence,
     hybridBench,
-    band: buildBand(base.tree, Date.now(), undefined, bandIntelligenceOf(intelligence)),
+    band: buildBand(base.tree, Date.now(), undefined, bandIntelligenceOf(intelligence), (() => { try { return loadRaConfig(join(RA_ROOT, "anubis")).effort; } catch { return undefined; } })()),
     tasks: (() => {
       const live = buildTasks(base.tree);
       const liveIds = new Set(live.map((t) => t.id));
@@ -1352,7 +1357,7 @@ export function sparklineSvg(points: BenchTrendPoint[], pick: (p: BenchTrendPoin
     segments.push(`<circle class="${p.live ? "spark-live" : "spark-rec"}-dot" cx="${x(i).toFixed(1)}" cy="${y(pick(p)).toFixed(1)}" r="1.6"/>`);
   });
   const title = points
-    .map((p) => `${p.date} ${p.suite} pass@1 ${(p.passAt1 * 100).toFixed(0)}% · median ${fmtTokens(p.medianTokens)} tok${p.live ? "" : " (recorded)"}`)
+    .map((p) => `${p.date} ${p.suite} pass@1 ${(p.passAt1 * 100).toFixed(0)}% · median ${fmtTokens(p.medianTokens)} tok · unexec ${p.unexecutableRate != null ? `${(p.unexecutableRate * 100).toFixed(1)}% (proxy)` : "n/a"}${p.live ? "" : " (recorded)"}`)
     .join("\n");
   return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img"><title>${escapeHtml(title)}</title>${segments.join("")}</svg>`;
 }
@@ -1365,7 +1370,8 @@ function trendCell(trend: BenchTrendPoint[], paretoOptimal = false): string {
   const pad = (hi - lo) * 0.15 || Math.max(1, hi * 0.1);
   const last = trend[trend.length - 1]!;
   const star = paretoOptimal ? ' <span class="pareto-star" title="Pareto-optimal: no profile beats this pass@1 at lower median tokens">★</span>' : "";
-  return `<span class="trend-cell">${sparklineSvg(trend, (p) => p.passAt1, [0, 1], 16)}${sparklineSvg(trend, (p) => p.medianTokens, [lo - pad, hi + pad], 11)}<span class="trend-last">${(last.passAt1 * 100).toFixed(0)}% · ${fmtTokens(last.medianTokens)} tok${star}</span></span>`;
+  const unexec = last.unexecutableRate != null ? ` · unexec ${(last.unexecutableRate * 100).toFixed(1)}%` : "";
+  return `<span class="trend-cell">${sparklineSvg(trend, (p) => p.passAt1, [0, 1], 16)}${sparklineSvg(trend, (p) => p.medianTokens, [lo - pad, hi + pad], 11)}<span class="trend-last">${(last.passAt1 * 100).toFixed(0)}% · ${fmtTokens(last.medianTokens)} tok${unexec}${star}</span></span>`;
 }
 
 /** P6.4: profile ids on the pass@1-vs-tokens frontier (latest points). */

@@ -29,7 +29,7 @@ import { loadEnv } from "../../../anubis/src/env.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
 import { RA_ROOT } from "../paths.ts";
 import { genericProfile, type HarnessProfile } from "../harness/matrix.ts";
-import { classifyFailure, type FailureClass } from "../harness/failures.ts";
+import { classifyFailure, legUnexecutableRate, type FailureClass } from "../harness/failures.ts";
 import { resolveForcedHarness } from "../harness/wiring.ts";
 import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
 import { applyTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
@@ -268,6 +268,10 @@ export interface ProfileScore {
   /** pass@1 with provider-error rows excluded (tasks left with no clean
    * rows drop out). Null when every row died at the provider. */
   cleanPassAt1: number | null;
+  /** P8 W1 (W3 queued): row-level unexecutable-rate proxy —
+   * tool-call-malformed rows / clean rows (harness/failures.ts
+   * legUnexecutableRate). Labelled proxy wherever reported. */
+  unexecutable: { total: number; failed: number; rate: number | null };
   medianTokens: number;
   medianWallMs: number;
   totalCostUsd: number;
@@ -335,6 +339,7 @@ export function scoreRows(rows: BenchRow[]): ProfileScore[] {
       passAtK,
       providerErrors,
       cleanPassAt1,
+      unexecutable: legUnexecutableRate(rs),
       medianTokens: median(rs.map((r) => r.tokensIn + r.tokensOut)),
       medianWallMs: median(rs.map((r) => r.wallMs)),
       totalCostUsd: rs.reduce((s, r) => s + r.costUsd, 0),

@@ -740,7 +740,7 @@ async function execToolBlockInner(
     if (!store) return { done: false, note: "Error: no tool-output store in this session (nothing has been shaped yet)" };
     const id = output[1]!;
     const total = store.lineCount(id);
-    if (total == null) return { done: false, note: `Error: unknown tool-output id '${id}' (ids look like out-1; they appear in [RA tool-output ...] markers)` };
+    if (total == null) return { done: false, note: `Error: unknown tool-output id '${id}' (ids look like out-1; they appear in [RA tool-output ...] markers; older outputs are evicted under memory pressure — re-run the tool to regenerate)` };
     const start = output[2] ? Number(output[2]) : 1;
     const end = output[3] ? Number(output[3]) : total;
     const text = store.get(id, start, end);

@@ -10,7 +10,7 @@
 // (classify / compress / error-classify) ride the same journal with
 // token-free / duty markers — the seam M3 escalation records extend.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Level } from "./intelligence-config.ts";
@@ -136,6 +136,28 @@ export function isJournalRecordShape(v: unknown): v is RoutingJournalRecord {
   );
 }
 
+/** W2 bounds: the journal is append-only evidence; reads take the
+ * tail and appends trim past a ceiling so a years-long journal
+ * cannot make every `ra journal` read (or Board render) unbounded. */
+export const JOURNAL_READ_TAIL_BYTES = 4 * 1024 * 1024;
+export const JOURNAL_TRIM_BYTES = 8 * 1024 * 1024;
+
+/** Read at most the last `maxBytes` of a file, dropping a partial first line. */
+function readTailText(path: string, maxBytes: number): string {
+  const size = statSync(path).size;
+  if (size <= maxBytes) return readFileSync(path, "utf-8");
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    readSync(fd, buf, 0, maxBytes, size - maxBytes);
+    const text = buf.toString("utf-8");
+    const nl = text.indexOf("\n");
+    return nl >= 0 ? text.slice(nl + 1) : text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export class RoutingJournal {
   private appendWarned = false;
 
@@ -147,6 +169,7 @@ export class RoutingJournal {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       appendFileSync(this.path, `${JSON.stringify(record)}\n`, "utf-8");
+      this.trimIfOversized();
     } catch (e) {
       if (!this.appendWarned) {
         this.appendWarned = true;
@@ -156,12 +179,21 @@ export class RoutingJournal {
     return record;
   }
 
+  /** Past the ceiling, rewrite keeping the newest tail of complete lines (atomic). */
+  private trimIfOversized(): void {
+    if (statSync(this.path).size <= JOURNAL_TRIM_BYTES) return;
+    const tail = readTailText(this.path, JOURNAL_READ_TAIL_BYTES);
+    const tmp = `${this.path}.trim-${process.pid}.tmp`;
+    writeFileSync(tmp, tail.endsWith("\n") ? tail : `${tail}\n`, "utf-8");
+    renameSync(tmp, this.path);
+  }
+
   /** Read records (newest last), optionally filtered. Corrupt lines are skipped, never fatal. */
   read(filter: { kind?: RoutingJournalRecord["kind"]; model?: string; limit?: number } = {}): RoutingJournalRecord[] {
     if (!existsSync(this.path)) return [];
     let text: string;
     try {
-      text = readFileSync(this.path, "utf-8");
+      text = readTailText(this.path, JOURNAL_READ_TAIL_BYTES);
     } catch (e) {
       console.warn(`RA routing journal: cannot read ${this.path} (${e instanceof Error ? e.message : String(e)}) — treating the journal as empty.`);
       return [];

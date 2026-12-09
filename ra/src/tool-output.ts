@@ -43,21 +43,50 @@ export function isErrorLine(line: string): boolean {
   return ERROR_PATTERNS.some((re) => re.test(line));
 }
 
-/** Session-side store of full tool outputs, retrievable by line range. */
+export interface ToolOutputStoreCaps {
+  /** Max stored outputs (oldest evicted first). */
+  maxEntries?: number;
+  /** Max total stored chars across outputs (oldest evicted first). */
+  maxTotalChars?: number;
+}
+
+/**
+ * Session-side store of full tool outputs, retrievable by line range.
+ * Bounded (W2): a long session must not accumulate every tool output
+ * forever. Oldest outputs evict first; an evicted id reads as
+ * unknown and the OUTPUT verb names the fix (re-run the tool). The
+ * newest entry is always kept, even if it alone exceeds the char
+ * cap — it is already in memory as the raw tool result.
+ */
 export class ToolOutputStore {
-  private outputs = new Map<string, string[]>();
+  private outputs = new Map<string, { lines: string[]; chars: number }>();
   private seq = 0;
+  private totalChars = 0;
+  private readonly maxEntries: number;
+  private readonly maxTotalChars: number;
+
+  constructor(caps: ToolOutputStoreCaps = {}) {
+    this.maxEntries = Math.max(1, Math.floor(caps.maxEntries ?? 64));
+    this.maxTotalChars = Math.max(1024, Math.floor(caps.maxTotalChars ?? 8_000_000));
+  }
 
   put(text: string): string {
     const id = `out-${++this.seq}`;
-    this.outputs.set(id, text.split("\n"));
+    this.outputs.set(id, { lines: text.split("\n"), chars: text.length });
+    this.totalChars += text.length;
+    while (this.outputs.size > 1 && (this.outputs.size > this.maxEntries || this.totalChars > this.maxTotalChars)) {
+      const oldest = this.outputs.keys().next().value as string;
+      this.totalChars -= this.outputs.get(oldest)!.chars;
+      this.outputs.delete(oldest);
+    }
     return id;
   }
 
-  /** Exact lines start..end (1-based, inclusive), or null for unknown id. */
+  /** Exact lines start..end (1-based, inclusive), or null for unknown/evicted id. */
   get(id: string, start?: number, end?: number): string | null {
-    const lines = this.outputs.get(id);
-    if (!lines) return null;
+    const entry = this.outputs.get(id);
+    if (!entry) return null;
+    const lines = entry.lines;
     const a = Math.max(1, start ?? 1);
     const b = Math.min(lines.length, end ?? lines.length);
     if (a > b) return "";
@@ -65,11 +94,16 @@ export class ToolOutputStore {
   }
 
   lineCount(id: string): number | null {
-    return this.outputs.get(id)?.length ?? null;
+    return this.outputs.get(id)?.lines.length ?? null;
   }
 
   get size(): number {
     return this.outputs.size;
+  }
+
+  /** Total chars currently held (budget evidence for tests/diagnostics). */
+  get storedChars(): number {
+    return this.totalChars;
   }
 }
 
@@ -155,14 +189,22 @@ export function shapeToolOutput(raw: string, policy: ToolOutputPolicy, store: To
  * along (labelled) instead of vanishing — a failing suite's first
  * error is usually the informative one.
  */
-export function errorPreservingTail(text: string, lines = 12): string {
+export function errorPreservingTail(text: string, lines = 12, maxChars = 4000): string {
+  // W2: line count alone does not bound size — 12 lines can be 12 MB.
+  // Cap each rendered line and the total; the cap is labelled.
+  const capLine = (l: string): string => (l.length > 400 ? `${l.slice(0, 400)}…[line capped]` : l);
   const ls = text.split("\n");
-  if (ls.length <= lines) return text;
-  const tailStart = ls.length - lines;
+  if (ls.length <= lines && text.length <= maxChars) return text;
+  const tailStart = Math.max(0, ls.length - lines);
   const earlyErrors: string[] = [];
   for (let i = 0; i < tailStart && earlyErrors.length < 6; i++) {
-    if (isErrorLine(ls[i]!)) earlyErrors.push(`${i + 1}|${ls[i]}`);
+    if (isErrorLine(ls[i]!)) earlyErrors.push(`${i + 1}|${capLine(ls[i]!)}`);
   }
   const head = earlyErrors.length ? `[earlier error lines]\n${earlyErrors.join("\n")}\n…\n` : "…\n";
-  return `${head}${ls.slice(-lines).join("\n")}`;
+  let out = `${head}${ls.slice(-lines).map(capLine).join("\n")}`;
+  if (out.length > maxChars) {
+    const keepHead = Math.min(head.length, Math.floor(maxChars * 0.4));
+    out = `${out.slice(0, keepHead)}…[tail capped at ${maxChars} chars]…\n${out.slice(-(maxChars - keepHead))}`;
+  }
+  return out;
 }

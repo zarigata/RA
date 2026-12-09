@@ -110,19 +110,22 @@ const EDIT_VERB_RE = /^(WRITE|EDIT|MULTIEDIT)\s+(\S+)/gm;
 
 /** Files touched in the span: run-record writes ∪ edit verbs in assistant turns. */
 export function extractFilesTouched(messages: CompactionMessage[], filesWritten: string[] = []): string[] {
-  const order: string[] = [];
+  // W2: Map-backed recency order (delete+set is O(1)); the old
+  // indexOf+splice was O(n²) in distinct files on long sessions.
+  // Capped at the 200 most recent so the folded summary stays
+  // bounded no matter how many files a session touched.
+  const order = new Map<string, true>();
   const touch = (p: string) => {
     const clean = p.replace(/^["'`]|["'`]$/g, "");
-    const i = order.indexOf(clean);
-    if (i >= 0) order.splice(i, 1);
-    order.push(clean);
+    order.delete(clean);
+    order.set(clean, true);
   };
   for (const m of messages) {
     if (m.role !== "assistant") continue;
     for (const match of m.content.matchAll(EDIT_VERB_RE)) touch(match[2]!);
   }
   for (const f of filesWritten) touch(f);
-  return order;
+  return [...order.keys()].slice(-200);
 }
 
 export interface ErrorFix {

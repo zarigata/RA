@@ -96,41 +96,77 @@ function nonNeg(n: number | undefined, fallback: number): number {
   return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
+/** W2 bounds: the daemon accepts tree events over HTTP, so the store
+ * must not grow without limit, render unbounded depth, or carry
+ * unbounded strings into every Board payload. */
+export const TREE_MAX_NODES = 1024;
+export const TREE_MAX_DEPTH = 128;
+
+function capStr(v: string | undefined, max: number): string | undefined {
+  return typeof v === "string" ? v.slice(0, max) : undefined;
+}
+
 /** In-memory agent tree: flat node store, nested on read. */
 export class AgentTreeStore {
   private nodes = new Map<string, Omit<TreeNode, "children">>();
   private seq = 0;
 
   upsert(event: TreeEvent): TreeNode {
-    const id = event.id ?? `node-${++this.seq}`;
+    const id = capStr(event.id, 200) ?? `node-${++this.seq}`;
     const existing = this.nodes.get(id);
     const status = event.status && STATUSES.has(event.status) ? event.status : existing?.status ?? "running";
     const node: Omit<TreeNode, "children"> = {
       id,
-      sessionId: event.sessionId ?? existing?.sessionId,
-      parentId: event.parentId ?? existing?.parentId,
-      role: event.role,
-      task: event.task,
+      sessionId: capStr(event.sessionId, 200) ?? existing?.sessionId,
+      parentId: capStr(event.parentId, 200) ?? existing?.parentId,
+      role: capStr(event.role, 100) ?? "",
+      task: capStr(event.task, 500) ?? "",
       status,
       kind: event.kind && KINDS.has(event.kind) ? event.kind : existing?.kind ?? "llm",
-      model: event.model ?? existing?.model,
+      model: capStr(event.model, 200) ?? existing?.model,
       tokensIn: nonNeg(event.tokensIn, existing?.tokensIn ?? 0),
       tokensOut: nonNeg(event.tokensOut, existing?.tokensOut ?? 0),
       costUsd: nonNeg(event.costUsd, existing?.costUsd ?? 0),
       budgetTokens: event.budgetTokens ?? existing?.budgetTokens,
-      result: event.result ?? existing?.result,
+      result: capStr(event.result, 2000) ?? existing?.result,
       testStatus:
         event.testStatus && TEST_STATUSES.has(event.testStatus) ? event.testStatus : existing?.testStatus,
       startedAt: existing?.startedAt ?? Date.now(),
       endedAt: status === "running" ? undefined : existing?.endedAt ?? Date.now(),
     };
     this.nodes.set(id, node);
+    this.evictOverflow();
     return { ...node, children: [] };
+  }
+
+  /**
+   * Bound the store (W2). Eviction priority: seeded "saved" session
+   * roots first (they are filler so the tree is never empty), then
+   * oldest finished nodes, then oldest overall — live/running work
+   * is the last thing the Board may forget.
+   */
+  private evictOverflow(): void {
+    while (this.nodes.size > TREE_MAX_NODES) {
+      let victim: string | undefined;
+      for (const n of this.nodes.values()) {
+        if (n.status === "saved") { victim = n.id; break; }
+      }
+      if (!victim) {
+        for (const n of this.nodes.values()) {
+          if (n.status !== "running") { victim = n.id; break; }
+        }
+      }
+      victim ??= this.nodes.keys().next().value as string;
+      this.nodes.delete(victim);
+    }
   }
 
   /** Seed one root per persisted session so the tree is never empty theatre. */
   seedFromSessions(sessions: Session[]): void {
     for (const s of sessions) {
+      // Seeding fills an empty tree; it must never push live nodes
+      // out of a full one (W2: 1000+ persisted sessions exist).
+      if (this.nodes.size >= TREE_MAX_NODES) break;
       if (this.nodes.has(s.id)) continue;
       this.nodes.set(s.id, {
         id: s.id,
@@ -147,6 +183,7 @@ export class AgentTreeStore {
         endedAt: s.created ?? 0,
       });
     }
+    this.evictOverflow();
   }
 
   tree(): TreeNode[] {
@@ -161,17 +198,38 @@ export class AgentTreeStore {
       }
       byId.set(n.id, copy);
     }
+    // W2: parent links are attacker/accident-shaped input (daemon
+    // POSTs). Compute each node's depth with a cycle-safe walk;
+    // nodes in a parent cycle or deeper than TREE_MAX_DEPTH are
+    // promoted to roots (link broken) instead of vanishing from
+    // the render or nesting without bound.
+    const depthOf = (node: TreeNode): number => {
+      let depth = 0;
+      let cur: TreeNode | undefined = node;
+      const seen = new Set<string>();
+      while (cur?.parentId && byId.has(cur.parentId) && cur.parentId !== cur.id) {
+        if (seen.has(cur.id)) return Number.POSITIVE_INFINITY; // cycle
+        seen.add(cur.id);
+        depth += 1;
+        if (depth > TREE_MAX_DEPTH) return depth;
+        cur = byId.get(cur.parentId);
+      }
+      return depth;
+    };
     const roots: TreeNode[] = [];
     for (const node of byId.values()) {
       const parent = node.parentId ? byId.get(node.parentId) : undefined;
-      if (parent && parent.id !== node.id) parent.children.push(node);
+      if (parent && parent.id !== node.id && depthOf(node) <= TREE_MAX_DEPTH) parent.children.push(node);
       else roots.push(node);
     }
-    const sort = (list: TreeNode[]) => {
+    // Iterative sort (explicit stack): a deep chain must not
+    // overflow the call stack on every Board render.
+    const stack: TreeNode[][] = [roots];
+    while (stack.length) {
+      const list = stack.pop()!;
       list.sort((a, b) => a.startedAt - b.startedAt);
-      for (const n of list) sort(n.children);
-    };
-    sort(roots);
+      for (const n of list) if (n.children.length) stack.push(n.children);
+    }
     return roots;
   }
 

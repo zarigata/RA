@@ -48,6 +48,8 @@ export interface CheckFailureOptions {
   env?: Record<string, string | undefined>;
   /** Approval surface for ask mode; absent or false = stop. */
   onAsk?: (check: string, detail: string) => boolean;
+  /** Async approval surface (P8 W1-B1 TUI modal); preferred over onAsk when present. */
+  onAskAsync?: (check: string, detail: string) => Promise<boolean>;
   /** Run-record label sink; defaults to a stderr warning line. */
   record?: (label: string) => void;
 }
@@ -71,6 +73,26 @@ export function guardCheck(check: string, detail: string, opts: CheckFailureOpti
     const label = `check-failure:ask-approved ${check}: ${detail}`;
     record(label);
     return label;
+  }
+  throw new CheckUnavailableError(check, detail);
+}
+
+/** Async twin of guardCheck for surfaces that prompt (TUI modal). Same law. */
+export async function guardCheckAsync(check: string, detail: string, opts: CheckFailureOptions = {}): Promise<string> {
+  const mode = opts.mode ?? checkFailureMode(opts.env);
+  const record = opts.record ?? ((label: string) => console.error(`RA ${label}`));
+  if (mode === "proceed") {
+    const label = `check-failure:proceed ${check}: ${detail} (RA_CHECK_FAILURE=proceed)`;
+    record(label);
+    return label;
+  }
+  if (mode === "ask") {
+    const approved = opts.onAskAsync ? await opts.onAskAsync(check, detail) : opts.onAsk?.(check, detail);
+    if (approved) {
+      const label = `check-failure:ask-approved ${check}: ${detail}`;
+      record(label);
+      return label;
+    }
   }
   throw new CheckUnavailableError(check, detail);
 }

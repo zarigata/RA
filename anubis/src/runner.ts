@@ -39,6 +39,10 @@ export interface RunResult {
   costUsd?: number;
   summary: string;
   filesWritten: string[];
+  /** P8 W1-B3: plan-gate outcome when --plan/plan mode was used. */
+  plan?: import("../../ra/src/plan-mode.ts").PlanArtifact;
+  planStatus?: "approved" | "rejected" | "awaiting" | "plan-only";
+  planBlocked?: string;
 }
 
 export function loadConfig(root: string): RaConfig {
@@ -126,20 +130,70 @@ export function ensureTaskArtifacts(workDir: string, task: string, filesWritten:
   return wrote;
 }
 
+export interface RunFullDevTaskOptions {
+  root?: string; stages?: string[]; quiet?: boolean; cwd?: string;
+  /** P5.4 NDJSON streaming: run.start / step.tool / step.edit / step.done (run.end is the CLI's, it owns the exit code). */
+  onEvent?: (event: import("../../ra/src/run-events.ts").RunEvent) => void;
+  runId?: string;
+  /** P8 W1-B5: explicit model for every stage (harness re-resolved per stage). */
+  modelOverride?: string;
+  /** P8 W1-B4: per-stage turn cap (--max-turns). */
+  maxSteps?: number;
+  /** P8 W1-B4: whole-run USD cap (--max-budget-usd); breach exits 5. */
+  maxBudgetUsd?: number;
+  /** P8 W1-B4: tool whitelist (--allowedTools). */
+  allowedTools?: string[];
+  /** P8 W1-B1: permission mode / approval broker for the run. */
+  permissionMode?: "ask" | "auto" | "read-only" | "plan";
+  approvals?: import("../../ra/src/approvals.ts").ApprovalBroker;
+  /** P8 W1-B3: pre-apply edit review. */
+  editReview?: "review" | "auto";
+  /** P8 W1-B5: reasoning-effort override. */
+  effort?: "low" | "standard" | "high";
+  /** P8 W1-B3: plan gate — thoth's plan must be approved before ptah runs. */
+  planGate?: { surface?: import("../../ra/src/plan-mode.ts").PlanSurface; autoApprove?: boolean; planOnly?: boolean };
+  /** P8 W1-B4: --bare minimal config (no project override/hooks/plugins/memory). */
+  bare?: boolean;
+  /** P8 W1-B2: prior session conversation injected as context. */
+  sessionContext?: string;
+  /** P8 W1-M6: per-run --config KEY=VALUE overrides (dotted keys). */
+  configOverrides?: Record<string, string>;
+  /** P8 W1-M9/M8: question surface + steer poll (TUI). */
+  questionSurface?: (question: string, options: string[]) => Promise<string | null>;
+  steerPoll?: () => string[];
+}
+
 export async function runFullDevTask(
   task: string,
-  opts: {
-    root?: string; stages?: string[]; quiet?: boolean; cwd?: string;
-    /** P5.4 NDJSON streaming: run.start / step.tool / step.edit / step.done (run.end is the CLI's, it owns the exit code). */
-    onEvent?: (event: import("../../ra/src/run-events.ts").RunEvent) => void;
-    runId?: string;
-  } = {},
+  opts: RunFullDevTaskOptions = {},
 ): Promise<RunResult> {
   const root = opts.root ?? join(import.meta.dir, "..");
   const workDir = opts.cwd ?? process.cwd();
   const env = loadEnv(root);
-  const config = applyEnvOverrides(applyProjectOverride(loadConfig(root), workDir), env);
-  const stages = opts.stages ?? DEFAULT_PIPELINE_STAGES.slice(0, 4);
+  if (opts.bare) process.env.RA_BARE = "1";
+  let config: RaConfig;
+  if (opts.bare) {
+    // --bare: minimal predictable config — env models only, no
+    // project override, no hooks, no plugins, no memory injection.
+    config = {
+      model: env.RA_MODEL ?? env.ANUBIS_MODEL ?? "ollama/qwen3.8:latest",
+      small_model: env.RA_SMALL_MODEL ?? env.ANUBIS_SMALL_MODEL ?? env.RA_MODEL ?? "ollama/qwen3.8:latest",
+    } as RaConfig;
+  } else {
+    config = applyEnvOverrides(applyProjectOverride(loadConfig(root), workDir), env);
+  }
+  if (opts.configOverrides) {
+    const { applyConfigOverrides } = await import("../../ra/src/config-cli.ts");
+    config = applyConfigOverrides(config, opts.configOverrides);
+  }
+  if (opts.modelOverride) config = { ...config, model: opts.modelOverride };
+  // P8 W1-B4: budget caps need priced usage — load config pricing
+  // overrides so costUsd is real for configured providers.
+  const { setPriceOverrides, priceOverridesFromConfig } = await import("./cost.ts");
+  setPriceOverrides(priceOverridesFromConfig(config));
+  let stages = opts.stages ?? DEFAULT_PIPELINE_STAGES.slice(0, 4);
+  // P8 W1-B3: a plan gate needs a planner stage to gate on.
+  if (opts.planGate && !stages.includes("thoth")) stages = ["thoth", ...stages];
   const plan = planPipeline(task, stages);
   if (!plan) throw new Error("invalid pipeline stages");
 
@@ -165,6 +219,9 @@ export async function runFullDevTask(
   let runTokensIn = 0;
   let runTokensOut = 0;
   let runCostUsd = 0;
+  let planArtifact: import("../../ra/src/plan-mode.ts").PlanArtifact | undefined;
+  let planStatus: RunResult["planStatus"];
+  let planBlocked: string | undefined;
   emit?.({ type: "run.start", runId, at: new Date().toISOString(), task, cwd: workDir, stages: plan.stages });
 
   for (const stage of plan.stages) {
@@ -174,7 +231,8 @@ export async function runFullDevTask(
     let usedHost = "lan";
     const stageT0 = Date.now();
     const prior = outputs.map((o) => `[${o.stage}]: ${o.content.slice(-6000)}`).join("\n");
-    const prompt = `User goal: ${task}\n\nYour assignment (${stage}): ${ROLE_PROMPTS[stage] ?? "Complete your assigned role."}${prior ? `\n\nPrior work (verify against actual files):\n${prior}` : ""}`;
+    const sessionCtx = outputs.length === 0 && opts.sessionContext ? `\n\nPrior session conversation (continue from it):\n${opts.sessionContext.slice(-8000)}` : "";
+    const prompt = `User goal: ${task}\n\nYour assignment (${stage}): ${ROLE_PROMPTS[stage] ?? "Complete your assigned role."}${sessionCtx}${prior ? `\n\nPrior work (verify against actual files):\n${prior}` : ""}`;
     let stageFallbacks: RunResult["outputs"][number]["fallbacks"];
     let stageStatus: "done" | "degraded" | "failed" = "done";
     let stageTokensIn = 0;
@@ -188,6 +246,16 @@ export async function runFullDevTask(
         {
           softStepLimit: advisory,
           onEvent: emit ? (e) => emit({ ...e, runId, at: new Date().toISOString(), stage }) : undefined,
+          ...(opts.modelOverride ? { modelOverride: opts.modelOverride } : {}),
+          ...(opts.maxSteps ? { maxSteps: opts.maxSteps } : {}),
+          ...(opts.maxBudgetUsd !== undefined ? { maxBudgetUsd: Math.max(0, opts.maxBudgetUsd - runCostUsd) } : {}),
+          ...(opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
+          ...(opts.approvals ? { approvals: opts.approvals } : {}),
+          ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
+          ...(opts.editReview ? { editReview: opts.editReview } : {}),
+          ...(opts.effort ? { effort: opts.effort } : {}),
+          ...(opts.questionSurface ? { questionSurface: opts.questionSurface } : {}),
+          ...(opts.steerPoll ? { steerPoll: opts.steerPoll } : {}),
         });
       stageTokensIn = result.tokensIn ?? 0;
       stageTokensOut = result.tokensOut ?? 0;
@@ -214,7 +282,7 @@ export async function runFullDevTask(
       // 201-server 502 on sekhmet killed 3 completed stages' work. Run-level
       // aborts (user cancel, whole-run deadline, budget) stay fatal — once
       // the run itself is dead there is nothing to continue.
-      const runDead = isUserCancel(e) || /Run deadline exceeded|budget exhausted/i.test(String(e instanceof Error ? e.message : e));
+      const runDead = isUserCancel(e) || (e instanceof Error && e.name === "BudgetError") || /Run deadline exceeded|budget (exhausted|exceeded)/i.test(String(e instanceof Error ? e.message : e));
       if (advisory && !runDead) {
         console.error(`RA stage ${stage} degraded: ${String(e instanceof Error ? e.message : e).slice(0, 200)}`);
         content = `[RA: ${stage} stage degraded (${String(e instanceof Error ? e.message : e).slice(0, 160)}) — continuing without it.]`;
@@ -245,6 +313,33 @@ export async function runFullDevTask(
       status: stageStatus, ms: stageMs, tokensIn: stageTokensIn, tokensOut: stageTokensOut, costUsd: stageCostUsd,
     });
     timings.push({ stage, model: usedModel, host: usedHost, ms: stageMs });
+    // P8 W1-B4: whole-run budget cap enforced between stages too.
+    if (opts.maxBudgetUsd !== undefined && runCostUsd > opts.maxBudgetUsd) {
+      const { BudgetError } = await import("../../ra/src/exit-codes.ts");
+      throw new BudgetError(`budget exceeded: run cost $${runCostUsd.toFixed(4)} exceeds --max-budget-usd $${opts.maxBudgetUsd} after stage ${stage}. Next: raise the cap, or narrow the task.`);
+    }
+    // P8 W1-B3: plan gate — thoth's plan is a reviewable artifact;
+    // ptah does not run until it is approved.
+    if (opts.planGate && stage === "thoth") {
+      const { makePlan, gatePlan } = await import("../../ra/src/plan-mode.ts");
+      const artifact = makePlan(task, content);
+      if (opts.planGate.planOnly) {
+        outputs.push({ stage, model: usedModel, content, ...(stageFallbacks?.length ? { fallbacks: stageFallbacks } : {}) });
+        planArtifact = artifact;
+        planStatus = "plan-only";
+        break;
+      }
+      const gated = await gatePlan(artifact, { surface: opts.planGate.surface, autoApprove: opts.planGate.autoApprove });
+      planArtifact = gated.plan;
+      if (gated.blocked) {
+        outputs.push({ stage, model: usedModel, content, ...(stageFallbacks?.length ? { fallbacks: stageFallbacks } : {}) });
+        planStatus = gated.plan.status === "rejected" ? "rejected" : "awaiting";
+        planBlocked = gated.blocked;
+        break;
+      }
+      planStatus = "approved";
+      content = gated.plan.body;
+    }
     outputs.push({ stage, model: usedModel, content, ...(stageFallbacks?.length ? { fallbacks: stageFallbacks } : {}) });
     if (!hostsUsed.includes(usedHost)) hostsUsed.push(usedHost);
     if (!opts.quiet) {
@@ -293,7 +388,7 @@ export async function runFullDevTask(
     console.log("again: ra again --quick --verify");
   }
 
-  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd };
+  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, ...(planArtifact ? { plan: planArtifact, planStatus, ...(planBlocked ? { planBlocked } : {}) } : {}) };
   });
 }
 

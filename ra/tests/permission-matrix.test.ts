@@ -89,8 +89,15 @@ describe("resolveCapabilities: frontmatter role × config × parent narrowing", 
 
   test("role '*' applies to every verb", () => {
     const caps = resolveCapabilities(base, { "*": "ask" });
-    expect(caps.tools.size).toBe(1); // only 'done' survives ask at capability level
+    // P8 W1-B1: ask verbs REMAIN capable — the approval broker decides
+    // at call time (prompt or named headless denial). The old law
+    // dropped them here, making ask indistinguishable from deny.
     expect(caps.tools.has("done")).toBe(true);
+    expect(caps.tools.has("write")).toBe(true);
+    expect(caps.tools.has("bash")).toBe(true);
+    expect(caps.readOnly).toBe(false); // ask ≠ deny: not read-only, the broker gates each call
+    const denyCaps = resolveCapabilities(base, { "*": "deny" });
+    expect(denyCaps.tools.size).toBe(1); // deny still drops everything but 'done'
   });
 
   test("config deny intersects: role-allowed verbs still drop when config denies them", () => {

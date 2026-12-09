@@ -36,8 +36,10 @@ import type { ToolContext } from "./tools/index.ts";
 import * as tools from "./tools/index.ts";
 import { loadEnv } from "../../anubis/src/env.ts";
 import { classifyTier, tierModel } from "./tier.ts";
-import { canRunTool, resolveCapabilities, assertTool, assertBash, splitShellSegments } from "./permission.ts";
-import { CheckUnavailableError, guardCheck } from "./check-failure.ts";
+import { canRunTool, toolPermission, resolveCapabilities, assertTool, assertBash, splitShellSegments } from "./permission.ts";
+import { CheckUnavailableError, guardCheck, checkFailureMode } from "./check-failure.ts";
+import { ApprovalBroker, brokerFromConfig, bashPrefixFor, editDiffPreview, type ApprovalRequest, type PermissionMode } from "./approvals.ts";
+import { BudgetError } from "./exit-codes.ts";
 import { isAirgapped, localizeModel } from "./airgap.ts";
 import { loadMcpTools, McpClient, McpHttpClient, McpSseClient, isHttpConfig, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
@@ -251,6 +253,11 @@ new text 2
   if (want("GLOB")) sections.push("Or: GLOB **/*.py");
   if (want("GREP")) sections.push("Or: GREP pattern [optional/glob]");
   if (want("BASH")) sections.push("Or: BASH command here");
+  if (want("BASH_BG")) sections.push("Or: BASH_BG command here   (background job for long builds/servers; poll with BASH_POLL <id>)");
+  if (want("BASH_POLL")) sections.push("Or: BASH_POLL <id> [kill]   (background job output/status)");
+  if (want("QUESTION")) sections.push("Or: QUESTION <question>\\nOPTIONS: a | b | c   (ask the user a structured question; headless runs auto-resolve)");
+  if (want("LSPDEFS")) sections.push("Or: LSPDEFS path/to/file SymbolName   (go-to-definition via LSP, outline fallback)");
+  if (want("LSPREFS")) sections.push("Or: LSPREFS path/to/file SymbolName   (find references via LSP, grep fallback)");
   if (want("WEBFETCH")) sections.push("Or: WEBFETCH https://example.com");
   if (want("WEBSEARCH")) sections.push("Or: WEBSEARCH <query>   (web search; needs BRAVE_SEARCH_API_KEY or TAVILY_API_KEY)");
   if (want("SKILL")) sections.push("Or: SKILL name|list   (load a skill's instructions)");
@@ -460,6 +467,10 @@ export function loadAgentMeta(role: string, cwd = process.cwd()): AgentMeta {
  * layer — tools that know the touched-file set can filter via loadRules().
  */
 export function loadProjectMemory(cwd: string): string {
+  // P8 W1-B4 --bare: minimal predictable start — no project memory,
+  // no rules injection. The flag travels via env so every layer
+  // (runner, agent, assistant lane) honours it identically.
+  if (process.env.RA_BARE === "1") return "";
   const parts: string[] = [];
   for (const m of loadMemoryChain(cwd)) parts.push(`Project memory (${m.name}):\n${m.body}`);
   // ponytail: paths-conditional rules inject always at prompt-assembly time —
@@ -478,7 +489,7 @@ export function loadProjectMemory(cwd: string): string {
  * single verb (the normal case) return [content] unchanged.
  */
 export function splitToolBlocks(content: string): string[] {
-  const verb = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/m;
+  const verb = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
   const lines = content.split("\n");
   const starts: number[] = [];
   let inFence = false;
@@ -508,9 +519,17 @@ export interface HarnessToolContext {
   hookAgent?: { role: string; model: string };
   /** Internal: hook notes (modifications) collected for the wrapper to append. */
   hookNotes?: string[];
+  /** P8 W1-B1: interactive approval broker (ask prompts, edit review). */
+  approvals?: ApprovalBroker;
+  /** P8 W1-B3: pre-apply edit review mode for this run. */
+  editReview?: "review" | "auto";
+  /** P8 W1-M9: structured question surface (TUI prompt); absent = headless policy. */
+  questionSurface?: (question: string, options: string[]) => Promise<string | null>;
+  /** P8 W1-M8: steer inbox poll — returns queued steering notes for this run. */
+  steerPoll?: () => string[];
 }
 
-const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i;
+const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
 
 /**
  * Validate a PreToolUse hook's updatedInput against the tool grammar:
@@ -597,7 +616,7 @@ async function execToolBlockInner(
   // Imported-hook runtime (Wave A): emit tool.execute.before for every
   // well-formed tool call. No-op (one manifest stat, cached) when no hooks
   // are enabled, so emissions without listeners stay cheap.
-  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i);
+  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
   // P6.4 task-fit subsetting: refuse out-of-subset verbs by name
   // before any hook or dispatch sees them.
   if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!)) {
@@ -643,19 +662,73 @@ async function execToolBlockInner(
     }
   }
   if (/^UNSUPPORTED_TOOL|<tool_calls>/i.test(content.trim())) return { done: false, note: "Error: unsupported tool call. Use the exact tool grammar from the system prompt." };
-  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT)\b/i)?.[1]?.toLowerCase();
+  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
   if (requestedVerb) {
     try { assertTool(ctx.capabilities, requestedVerb); }
     catch (error) { console.error(`RA permission denied: ${String(error)}`); return { done: false, note: `Error: ${String(error)}` }; }
   }
-  const denied = (tool: string, verb = tool) => {
+  // P8 W1-B1: the approval gate. `ask` (agent frontmatter or config)
+  // routes to the ApprovalBroker — TUI prompt when a surface is
+  // attached, named fail-closed denial headless. The old path called
+  // canRunTool with no onAsk and silently denied every ask rule.
+  const broker: ApprovalBroker = harness?.approvals ?? (config ? brokerFromConfig(config) : new ApprovalBroker());
+  const approvalSummary = (tool: string) => summarize(content.split("\n")[0] ?? tool, 120);
+  const askApproval = async (req: ApprovalRequest): Promise<string | null> => {
+    // PermissionRequest hooks (W1-M11) gate the prompt itself.
+    if (harness?.hooks?.hasHooks("PermissionRequest", req.tool)) {
+      const out = await harness.hooks.fire("PermissionRequest", {
+        tool: { name: req.tool, inputSummary: req.summary, input: content },
+        agent: harness.hookAgent ? { role: harness.hookAgent.role, model: harness.hookAgent.model, harnessProfile: harness.profile.id } : undefined,
+        nodeId: currentScope()?.node?.id,
+      });
+      if (out.blocked) return `Error: hook '${out.blockedBy}' denied approval for ${req.tool}: ${out.reason ?? "denied"}`;
+    }
+    const ok = await broker.ask(req);
+    return ok ? null : `Error: ${broker.lastDenial ?? `tool '${req.tool}' denied at the approval prompt`}`;
+  };
+  const denied = async (tool: string, verb = tool, diffPreview?: string): Promise<string | null> => {
     try { assertTool(ctx.capabilities, verb); } catch (e) { console.error(`RA permission denied: ${String(e)}`); return `Error: ${String(e)}`; }
     const agentLevel = agentPerms?.[tool] ?? (tool === "write" ? agentPerms?.edit : undefined);
-    if (agentLevel && agentLevel !== "allow") {
+    if (agentLevel === "deny") {
       return `Error: tool '${tool}' is not permitted for this agent`;
     }
-    if (config && !canRunTool(config, tool)) {
-      return `Error: tool '${tool}' is not permitted by config`;
+    if (agentLevel === "ask") {
+      return askApproval({ tool, summary: approvalSummary(tool), detail: summarize(content, 400), diffPreview, reason: "permission-ask" });
+    }
+    if (config) {
+      const level = toolPermission(config, tool);
+      if (level === "deny") return `Error: tool '${tool}' is not permitted by config`;
+      if (level === "ask") {
+        if (broker.mode === "auto") return null;
+        return askApproval({ tool, summary: approvalSummary(tool), detail: summarize(content, 400), diffPreview, reason: "permission-ask" });
+      }
+    }
+    if (broker.mode === "read-only" && ["write", "edit", "multiedit", "bash", "test", "todo", "task", "mcp"].includes(verb)) {
+      return `Error: tool '${tool}' denied: permission mode is read-only (fix: switch mode with /mode ask, or re-run without --permission-mode read-only)`;
+    }
+    return null;
+  };
+  /**
+   * P8 W1-B3 edit gate: permission-ask prompts carry the diff
+   * preview; review mode requires accept/reject per file before any
+   * write. A rejection returns a named note and the file is never
+   * touched (preview computed in memory by tools.preview*).
+   */
+  const gateEdit = async (tool: string, verb: string, path: string, preview: tools.EditPreview, preEditGate?: () => Promise<string | null>): Promise<string | null> => {
+    // Order law (P4.8): permission gate → PreEdit hook → preview
+    // validity → review prompt. Preview errors (incl. sandbox file
+    // access) surface only after hooks had their say.
+    const diffPreview = preview.ok ? editDiffPreview(preview.oldText, preview.newText) : undefined;
+    const d = await denied(tool, verb, diffPreview);
+    if (d) return d;
+    if (preEditGate) {
+      const pe = await preEditGate();
+      if (pe) return pe;
+    }
+    if (!preview.ok) return preview.error;
+    const review = (harness?.editReview ?? config?.edit_review ?? "auto") === "review";
+    if (review) {
+      return askApproval({ tool, summary: `edit ${path}`, detail: `Review edit to ${path} before it applies`, diffPreview, reason: "edit-review" });
     }
     return null;
   };
@@ -676,11 +749,9 @@ async function execToolBlockInner(
 
   const write = content.match(/^WRITE[ \t]+([^\n]+)\n(`{3,})[^\n]*\n([\s\S]*)^\2[ \t]*$/im);
   if (write) {
-    const d = denied("write");
-    if (d) return { done: false, note: d };
     const writePath = write[1].trim().replace(/^["\']|["\']$/g, "");
-    const pe = await preEdit("write", writePath);
-    if (pe) return { done: false, note: pe };
+    const d = await gateEdit("write", "write", writePath, tools.previewWrite(ctx, writePath, write[3].replace(/\n$/, "")), () => preEdit("write", writePath));
+    if (d) return { done: false, note: d };
     return { done: false, note: tools.toolWrite(ctx, writePath, write[3].replace(/\n$/, "")) };
   }
   // P4.4 edit-format enforcement: the profile's format is the only one
@@ -691,10 +762,8 @@ async function execToolBlockInner(
     const fmtErr = editFormatError(harness.profile, "EDIT", editVerb[2]);
     if (fmtErr) return { done: false, note: fmtErr };
     if (harness.profile.editFormat === "diff") {
-      const d = denied("edit");
+      const d = await gateEdit("edit", "edit", editVerb[1], tools.previewApplyEdit(ctx, editVerb[1], editVerb[2], harness.profile), () => preEdit("edit", editVerb[1]));
       if (d) return { done: false, note: d };
-      const pe = await preEdit("edit", editVerb[1]);
-      if (pe) return { done: false, note: pe };
       return { done: false, note: tools.toolApplyEdit(ctx, editVerb[1], editVerb[2], harness.profile) };
     }
   }
@@ -702,10 +771,8 @@ async function execToolBlockInner(
     /^EDIT\s+(\S+)\s*\n<<<<<<<\s*OLD\n([\s\S]*?)\n=======\n([\s\S]*?)\n>>>>>>>\s*NEW/im,
   );
   if (edit) {
-    const d = denied("edit");
+    const d = await gateEdit("edit", "edit", edit[1], tools.previewEdit(ctx, edit[1], edit[2], edit[3]), () => preEdit("edit", edit[1]));
     if (d) return { done: false, note: d };
-    const pe = await preEdit("edit", edit[1]);
-    if (pe) return { done: false, note: pe };
     return { done: false, note: tools.toolEdit(ctx, edit[1], edit[2], edit[3]) };
   }
   const multiedit = content.match(/^MULTIEDIT\s+(\S+)\s*\n([\s\S]*)/im);
@@ -714,8 +781,6 @@ async function execToolBlockInner(
       const fmtErr = editFormatError(harness.profile, "MULTIEDIT", multiedit[2]);
       if (fmtErr) return { done: false, note: fmtErr };
     }
-    const d = denied("edit", "multiedit");
-    if (d) return { done: false, note: d };
     const ops: tools.EditOp[] = [];
     const re = /<<<<<<<\s*OLD\n([\s\S]*?)\n=======\n([\s\S]*?)\n>>>>>>>\s*NEW/g;
     let m: RegExpExecArray | null;
@@ -723,13 +788,13 @@ async function execToolBlockInner(
       ops.push({ old: m[1], new: m[2] });
     }
     if (!ops.length) return { done: false, note: "Error: MULTIEDIT had no edit blocks" };
-    const pe = await preEdit("multiedit", multiedit[1]);
-    if (pe) return { done: false, note: pe };
+    const d = await gateEdit("edit", "multiedit", multiedit[1], tools.previewMultiEdit(ctx, multiedit[1], ops), () => preEdit("multiedit", multiedit[1]));
+    if (d) return { done: false, note: d };
     return { done: false, note: tools.toolMultiEdit(ctx, multiedit[1], ops) };
   }
   const read = content.match(/^READ\s+(\S+)/im);
   if (read) {
-    const d = denied("read");
+    const d = await denied("read");
     if (d) return { done: false, note: d };
     return { done: false, note: tools.toolRead(ctx, read[1]) };
   }
@@ -748,25 +813,25 @@ async function execToolBlockInner(
   }
   const outline = content.match(/^OUTLINE\s+(\S+)/im);
   if (outline) {
-    const d = denied("read", "outline");
+    const d = await denied("read", "outline");
     if (d) return { done: false, note: d };
     return { done: false, note: tools.toolOutline(ctx, outline[1]) };
   }
   const diagnose = content.match(/^DIAGNOSE\s+(\S+)/im);
   if (diagnose) {
-    const d = denied("bash", "diagnose");
+    const d = await denied("bash", "diagnose");
     if (d) return { done: false, note: d };
     return { done: false, note: await tools.toolDiagnose(ctx, diagnose[1]) };
   }
   const glob = content.match(/^GLOB\s+(.+)/im);
   if (glob) {
-    const d = denied("glob");
+    const d = await denied("glob");
     if (d) return { done: false, note: d };
     return { done: false, note: await tools.toolGlob(ctx, glob[1].trim()) };
   }
   const grep = content.match(/^GREP\s+(\S+)(?:\s+(\S+))?/im);
   if (grep) {
-    const d = denied("grep");
+    const d = await denied("grep");
     if (d) return { done: false, note: d };
     return { done: false, note: await tools.toolGrep(ctx, grep[1], grep[2] ?? "**/*") };
   }
@@ -776,9 +841,16 @@ async function execToolBlockInner(
     try { assertTool(ctx.capabilities, "bash"); assertBash(ctx.capabilities, cmd); }
     catch (e) {
       // Cannot-check stops the run by name (P6.4) — it is not a
-      // tool error the model can route around.
-      if (e instanceof CheckUnavailableError) throw e;
-      return { done: false, note: `Error: ${String(e)}` };
+      // tool error the model can route around. Ask mode (W1-B1)
+      // routes it to the same approval surface as permission asks.
+      if (e instanceof CheckUnavailableError) {
+        if (checkFailureMode() === "ask" && broker.hasSurface) {
+          const ok = await broker.askCheck(e.check, e.detail);
+          if (!ok) throw e;
+        } else throw e;
+      } else {
+        return { done: false, note: `Error: ${String(e)}` };
+      }
     }
     const patterns = bashPatterns ?? [];
     // Pattern rules (when present) decide the agent layer; an explicit
@@ -787,17 +859,33 @@ async function execToolBlockInner(
     if (patterns.length && patternLevel !== "allow") {
       return { done: false, note: `Error: bash '${cmd}' is not permitted for this agent (${patternLevel ?? "no matching rule"})` };
     }
-    if (patternLevel !== "allow") {
-      const d = denied("bash");
-      if (d) return { done: false, note: d };
-    } else if (config && !canRunTool(config, "bash")) {
+    if (config && toolPermission(config, "bash") === "deny") {
       return { done: false, note: "Error: tool 'bash' is not permitted by config" };
+    }
+    if (patternLevel !== "allow") {
+      const agentLevel = agentPerms?.bash;
+      const configLevel = config ? toolPermission(config, "bash") : "allow";
+      if (agentLevel === "ask" || configLevel === "ask") {
+        if (broker.mode !== "auto") {
+          const d = await askApproval({
+            tool: "bash",
+            summary: `bash: ${cmd.slice(0, 100)}`,
+            detail: cmd,
+            bashPrefix: bashPrefixFor(cmd),
+            reason: "permission-ask",
+          });
+          if (d) return { done: false, note: d };
+        }
+      } else {
+        const d = await denied("bash");
+        if (d) return { done: false, note: d };
+      }
     }
     return { done: false, note: await tools.toolBash(ctx, cmd) };
   }
   const mcp = content.match(/^MCP\s+(\S+)(?:[ \t]+([\s\S]+?))?\s*$/im);
   if (mcp) {
-    const d = denied("mcp");
+    const d = await denied("mcp");
     if (d) return { done: false, note: d };
     if (!mcpCall) return { done: false, note: "Error: MCP tools not available" };
     try {
@@ -809,33 +897,44 @@ async function execToolBlockInner(
   }
   const webfetch = content.match(/^WEBFETCH\s+(\S+)/im);
   if (webfetch) {
-    const d = denied("webfetch");
+    const d = await denied("webfetch");
     if (d) return { done: false, note: d };
     const airgap = config ? isAirgapped(config) : false;
+    // P8 W1-M5: per-host network approval — unapproved hosts prompt
+    // (interactive) or block by name (headless); allowlisted pass.
+    let host = "";
+    try { host = new URL(webfetch[1].trim()).host; } catch { /* toolWebFetch names the bad URL */ }
+    if (host && !airgap && config?.sandbox) {
+      const { hostNetworkDecision } = await import("./sandbox.ts");
+      if (hostNetworkDecision(config.sandbox, host) === "approve") {
+        const hd = await askApproval({ tool: "webfetch", summary: `fetch ${host}`, detail: webfetch[1].trim(), reason: "host-approval" });
+        if (hd) return { done: false, note: `Error: network host '${host}' is not approved (sandbox.network=deny, host not in sandbox.hosts). ${hd.replace(/^Error: /, "")} Next: add "${host}" to sandbox.hosts in ra.json, or approve it interactively.` };
+      }
+    }
     return { done: false, note: await tools.toolWebFetch(webfetch[1].trim(), 15000, airgap, ctx.signal) };
   }
   const websearch = content.match(/^WEBSEARCH\s+([\s\S]+)/im);
   if (websearch) {
-    const d = denied("websearch");
+    const d = await denied("websearch");
     if (d) return { done: false, note: d };
     const airgap = config ? isAirgapped(config) : false;
     return { done: false, note: await tools.toolWebSearch(websearch[1].trim(), process.env, airgap) };
   }
   const skill = content.match(/^SKILL\s+(.+)/im);
   if (skill) {
-    const d = denied("skill");
+    const d = await denied("skill");
     if (d) return { done: false, note: d };
     return { done: false, note: toolSkill(ctx, skill[1].trim(), config) };
   }
   const repomap = /^REPOMAP\s*$/im.test(content.trim());
   if (repomap) {
-    const d = denied("read", "repomap");
+    const d = await denied("read", "repomap");
     if (d) return { done: false, note: d };
     return { done: false, note: toolRepoMap(ctx) };
   }
   const testRun = content.match(/^TEST\s*(.*)/im);
   if (testRun) {
-    const d = denied("bash", "test");
+    const d = await denied("bash", "test");
     if (d) return { done: false, note: d };
     try { assertTool(ctx.capabilities, "test"); }
     catch (e) { return { done: false, note: `Error: ${String(e)}` }; }
@@ -843,13 +942,13 @@ async function execToolBlockInner(
   }
   const todo = content.match(/^TODO\s+(.+)/im);
   if (todo) {
-    const d = denied("todo");
+    const d = await denied("todo");
     if (d) return { done: false, note: d };
     return { done: false, note: tools.toolTodo(ctx, todo[1].trim()) };
   }
   const task = content.match(/^TASK\s+(\S+)\s+([\s\S]+)/im);
   if (task) {
-    const d = denied("task");
+    const d = await denied("task");
     if (d) return { done: false, note: d };
     if (!spawn) return { done: false, note: "Error: subagent spawn not available" };
     const role = task[1].trim();
@@ -857,16 +956,57 @@ async function execToolBlockInner(
     const out = await spawn(role, sub);
     return { done: false, note: `Subagent ${role} result:\n${out}` };
   }
+  // P8 W1-M9: structured question to the user. Interactive surface
+  // answers; headless auto-resolves by policy — never hangs.
+  const question = content.match(/^QUESTION\s+([\s\S]+)/im);
+  if (question) {
+    const d = await denied("question");
+    if (d) return { done: false, note: d };
+    const body = question[1].trim();
+    const optLine = body.match(/^([\s\S]*?)\nOPTIONS:\s*(.+)$/im);
+    const qText = (optLine ? optLine[1]! : body).trim();
+    const options = optLine ? optLine[2]!.split("|").map((o) => o.trim()).filter(Boolean) : [];
+    if (harness?.questionSurface) {
+      const answer = await harness.questionSurface(qText, options);
+      if (answer !== null) return { done: false, note: `User answered: ${answer}` };
+      return { done: false, note: "User declined to answer. Proceed with your best judgment and state the assumption." };
+    }
+    const policy = (config as RaConfig & { question_policy?: string } | undefined)?.question_policy;
+    if (policy === "deny") {
+      return { done: false, note: "Error: QUESTION is disabled by config question_policy=deny in headless runs. Proceed without asking." };
+    }
+    return { done: false, note: `No interactive user is attached to answer: "${qText.slice(0, 200)}". Proceed with your best judgment and state the assumption in your final summary.` };
+  }
+  const bashBg = content.match(/^BASH_BG[ \t]+([\s\S]+)/im);
+  if (bashBg) {
+    const cmd = bashBg[1].trim();
+    try { assertTool(ctx.capabilities, "bash_bg"); assertBash(ctx.capabilities, cmd); }
+    catch (e) {
+      if (e instanceof CheckUnavailableError) throw e;
+      return { done: false, note: `Error: ${String(e)}` };
+    }
+    const d = await denied("bash", "bash_bg");
+    if (d) return { done: false, note: d };
+    return { done: false, note: await tools.toolBashBackground(ctx, cmd) };
+  }
+  const bashPoll = content.match(/^BASH_POLL\s+(\S+)(?:\s+(kill))?/im);
+  if (bashPoll) {
+    return { done: false, note: tools.toolBashPoll(bashPoll[1]!, bashPoll[2]) };
+  }
+  const lsp = content.match(/^(LSPDEFS|LSPREFS)\s+(\S+)\s+(\S+)/im);
+  if (lsp) {
+    const d = await denied("read", lsp[1]!.toLowerCase());
+    if (d) return { done: false, note: d };
+    return { done: false, note: await tools.toolLspNav(ctx, lsp[1]!.toLowerCase() === "lspdefs" ? "definition" : "references", lsp[2]!, lsp[3]!) };
+  }
   if (/^DONE\b/im.test(content.trim())) {
     return { done: true, note: content.replace(/^DONE\s*/i, "").trim() || "done" };
   }
   // Fenced file with filename comment
   const fence = content.match(/(?:file|path)[:\s]+([^\s\n]+\.[a-zA-Z0-9]+).*?```(?:\w*\n)?([\s\S]*?)```/is);
   if (fence) {
-    const d = denied("write");
+    const d = await gateEdit("write", "write", fence[1], tools.previewWrite(ctx, fence[1], fence[2].trim()), () => preEdit("write", fence[1]));
     if (d) return { done: false, note: d };
-    const pe = await preEdit("write", fence[1]);
-    if (pe) return { done: false, note: pe };
     return { done: false, note: tools.toolWrite(ctx, fence[1], fence[2].trim()) };
   }
   // ponytail: bare-fence recovery — models that answer with a raw fenced file
@@ -880,19 +1020,15 @@ async function execToolBlockInner(
     const inner = fenceAll?.[3]?.trim() ?? "";
     const innerWrite = inner.match(/^WRITE[ \t]+(\S+)\n([\s\S]*)$/i);
     if (fenceAll && innerWrite && innerWrite[2].trim()) {
-      const d = denied("write");
+      const d = await gateEdit("write", "write", innerWrite[1]!, tools.previewWrite(ctx, innerWrite[1]!, innerWrite[2]), () => preEdit("write", innerWrite[1]!));
       if (!d) {
-        const pe = await preEdit("write", innerWrite[1]!);
-        if (pe) return { done: false, note: pe };
         return { done: false, note: tools.toolWrite(ctx, innerWrite[1]!, innerWrite[2]) + `\nRA: wrote ${innerWrite[1]} (WRITE was nested inside the fence)` };
       }
     }
     const name = content.match(/\b([\w.-]+\.(?:py|js|ts|tsx|jsx|sh|md|json|html|css|go|rs|java|c|cpp|rb|toml|yaml|yml))\b/);
     if (fenceAll && name && inner.trim() && !innerWrite) {
-      const d = denied("write");
+      const d = await gateEdit("write", "write", name[1]!, tools.previewWrite(ctx, name[1]!, inner), () => preEdit("write", name[1]!));
       if (!d) {
-        const pe = await preEdit("write", name[1]!);
-        if (pe) return { done: false, note: pe };
         return { done: false, note: tools.toolWrite(ctx, name[1]!, inner) + `\nRA: wrote ${name[1]} from an unlabeled fence — use WRITE <path> for tracked edits.` };
       }
     }
@@ -1198,6 +1334,24 @@ export interface RunTaskAgentOptions {
    * and forwards to the NDJSON sink; absent = no events (default).
    */
   onEvent?: (event: AgentRunEvent) => void;
+  /** P8 W1-B5: explicit model for this run (harness re-resolved; routing pinned). */
+  modelOverride?: string;
+  /** P8 W1-B5: user reasoning-effort override (low/standard/high). */
+  effort?: import("./harness/wiring.ts").UserEffort;
+  /** P8 W1-B1: approval broker for ask prompts + edit review. */
+  approvals?: ApprovalBroker;
+  /** P8 W1-B1: permission mode when no broker is supplied. */
+  permissionMode?: PermissionMode;
+  /** P8 W1-B3: pre-apply edit review for this run. */
+  editReview?: "review" | "auto";
+  /** P8 W1-B4: tool whitelist (--allowedTools); intersected with role capabilities. */
+  allowedTools?: string[];
+  /** P8 W1-B4: hard USD cap for this run; breach throws BudgetError (exit 5). */
+  maxBudgetUsd?: number;
+  /** P8 W1-M9: structured question surface. */
+  questionSurface?: (question: string, options: string[]) => Promise<string | null>;
+  /** P8 W1-M8: steer inbox poll for this run. */
+  steerPoll?: () => string[];
 }
 
 export async function runTaskAgent(
@@ -1240,7 +1394,7 @@ async function runAdaptive(
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride });
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1255,7 +1409,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1278,7 +1432,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[] } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1400,12 +1554,17 @@ async function executeTaskAgent(
   if (promptGuard.blocked) {
     return { role, model: configured, output: `Error: imported hook blocked the prompt: ${promptGuard.reason ?? "denied"}` };
   }
+  // P8 W1-B1: one approval broker per run — ask prompts, edit
+  // review, and cannot-check ask-mode all resolve through it.
+  const approvals = opts.approvals ?? brokerFromConfig(config, { mode: opts.permissionMode });
   // Native lifecycle hooks (P4.8): one runtime per run. Invalid hook
   // config throws ConfigError (exit 3) here, before any model call.
   const hooks = buildHookRuntime(config, {
     sessionId: currentScope()?.node?.id ?? newHookSessionId(),
     projectRoot: ctx.cwd,
     emitTree: daemonHookTreeEmitter(),
+    onCheckAsk: (check, detail) => approvals.checkAsk(check, detail),
+    onCheckAskAsync: (check, detail) => approvals.askCheck(check, detail),
   });
   // P6.4 identity: provider identity config (fake-Claude gateways)
   // resolves the assumed real model's profile, labelled "assumed".
@@ -1483,7 +1642,11 @@ async function executeTaskAgent(
   // opts.toolRole; standalone runs map the agent role.
   const toolSubset = toolSubsetForRole(opts.toolRole ?? role);
   let temperature = meta.temperature ?? harness.profile.temperature;
-  ctx = { ...ctx, capabilities: resolveCapabilities(config, agentPerms ?? {}, meta.tools, bashPatterns, ctx.capabilities), sandbox: config.sandbox };
+  // P8 W1-B4: --allowedTools intersects the agent whitelist (never widens).
+  const toolWhitelist = opts.allowedTools?.length
+    ? (meta.tools ? meta.tools.filter((t) => opts.allowedTools!.includes(t.toLowerCase())) : opts.allowedTools)
+    : meta.tools;
+  ctx = { ...ctx, capabilities: resolveCapabilities(config, agentPerms ?? {}, toolWhitelist, bashPatterns, ctx.capabilities), sandbox: config.sandbox };
   needsEdit = needsEdit && (ctx.capabilities!.tools.has("write") || ctx.capabilities!.tools.has("edit"));
   const mcpRt = ctx.capabilities!.tools.has("mcp") ? await getMcpRuntime(config, ctx) : { tools: [], call: async () => "Error: MCP is not permitted" };
   const allowed = [...ctx.capabilities!.tools];
@@ -1755,7 +1918,7 @@ async function executeTaskAgent(
       ])].filter((m) => !candidatePolicyRejection(m, intelligence, config));
   const fallbackEvents: FallbackEvent[] = [];
   const withFallbacks = (r: TaskResult): TaskResult => {
-    const eff = effortFor(harness.profile, role === "thoth" ? "planner" : role);
+    const eff = effortFor(harness.profile, role === "thoth" ? "planner" : role, opts.effort ?? config.effort);
     const params = providerEffortParams(eff, providerKindForProfile(harness.profile));
     return {
       ...r,
@@ -1881,7 +2044,7 @@ async function executeTaskAgent(
     // OpenAI-compat reasoning_effort / Ollama think). The April
     // lesson: an effort default nobody can see is a silent nerf.
     const effortRole = role === "thoth" ? "planner" : role;
-    const effort = effortFor(harness.profile, effortRole);
+    const effort = effortFor(harness.profile, effortRole, opts.effort ?? config.effort);
     // Wire kind from the live client (a Claude model behind an
     // OpenAI-compat gateway takes reasoning_effort, not a thinking
     // budget); profile family is the fallback.
@@ -2082,10 +2245,24 @@ async function executeTaskAgent(
       opts.usageTotals.tokensOut += tout;
       opts.usageTotals.costUsd += estimateCost(res.model, tin, tout);
     }
+    // P8 W1-B4: --max-budget-usd hard cap. Breach stops the run by
+    // name (BudgetError, exit 5) — never a silent overspend.
+    if (opts.maxBudgetUsd !== undefined && opts.usageTotals && opts.usageTotals.costUsd > opts.maxBudgetUsd) {
+      throw new BudgetError(
+        `budget exceeded: run cost $${opts.usageTotals.costUsd.toFixed(4)} exceeds --max-budget-usd $${opts.maxBudgetUsd} (tokens in ${opts.usageTotals.tokensIn}, out ${opts.usageTotals.tokensOut}). Next: raise the cap, or narrow the task.`,
+      );
+    }
     messages.push({ role: "assistant", content: last });
+    // P8 W1-M8: steering notes queued mid-run join the conversation
+    // before the next tool call, labelled as user steering.
+    if (opts.steerPoll) {
+      for (const note of opts.steerPoll()) {
+        messages.push({ role: "user", content: `[steering from user mid-run] ${note}` });
+      }
+    }
 
     const filesBefore = ctx.filesWritten?.length ?? 0;
-    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel }, toolSubset });
+    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel }, toolSubset, approvals, editReview: opts.editReview ?? config.edit_review ?? "auto", questionSurface: opts.questionSurface, steerPoll: opts.steerPoll });
     // P5.4 NDJSON events: one step.tool per executed tool call, plus a
     // step.edit when the call mutated files. DONE is stage completion
     // (the runner's step.done), not a tool event.
@@ -2425,6 +2602,7 @@ export async function runOrchestratorTurn(
   userText: string,
   config: RaConfig,
   ctx: ToolContext,
+  runOpts: RunTaskAgentOptions = {},
 ): Promise<string> {
   const env = loadEnv(ANUBIS_HOME);
 
@@ -2444,7 +2622,7 @@ export async function runOrchestratorTurn(
     let modelTag = "local";
     let output = "";
     try {
-      const r = await runTaskAgent("ptah", userText, config, ctx, env);
+      const r = await runTaskAgent("ptah", userText, config, ctx, env, runOpts);
       modelTag = r.model;
       output = r.output;
     } catch (e) {

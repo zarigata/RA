@@ -236,6 +236,29 @@ export class LspClient {
     }
   }
 
+  /** textDocument/definition at a position (P8 W1-M10). */
+  async definition(file: string, line: number, character: number): Promise<Array<{ file: string; line: number; character: number }>> {
+    if (!this.initialized) return [];
+    const uri = `file://${join(this.cwd, file)}`;
+    const result = await this.request("textDocument/definition", {
+      textDocument: { uri },
+      position: { line: Math.max(0, line - 1), character: Math.max(0, character) },
+    });
+    return normalizeLspLocations(result, this.cwd);
+  }
+
+  /** textDocument/references at a position (P8 W1-M10). */
+  async references(file: string, line: number, character: number): Promise<Array<{ file: string; line: number; character: number }>> {
+    if (!this.initialized) return [];
+    const uri = `file://${join(this.cwd, file)}`;
+    const result = await this.request("textDocument/references", {
+      textDocument: { uri },
+      position: { line: Math.max(0, line - 1), character: Math.max(0, character) },
+      context: { includeDeclaration: true },
+    });
+    return normalizeLspLocations(result, this.cwd);
+  }
+
   async close(): Promise<void> {
     if (this.proc) {
       try { await this.notify("shutdown", null); } catch { /* */ }
@@ -245,6 +268,22 @@ export class LspClient {
     }
     this.initialized = false;
   }
+}
+
+/** Normalize LSP Location | Location[] | LocationLink[] results (pure). */
+export function normalizeLspLocations(result: unknown, cwd: string): Array<{ file: string; line: number; character: number }> {
+  const items = Array.isArray(result) ? result : result ? [result] : [];
+  const out: Array<{ file: string; line: number; character: number }> = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const it = item as Record<string, unknown>;
+    const uri = typeof it.uri === "string" ? it.uri : typeof it.targetUri === "string" ? it.targetUri : null;
+    const range = (it.range ?? it.targetRange ?? it.targetSelectionRange) as { start?: { line?: number; character?: number } } | undefined;
+    if (!uri) continue;
+    const file = uri.startsWith("file://") ? uri.slice(7).replace(cwd.endsWith("/") ? cwd : `${cwd}/`, "") : uri;
+    out.push({ file, line: (range?.start?.line ?? 0) + 1, character: range?.start?.character ?? 0 });
+  }
+  return out;
 }
 
 /** Check if an LSP server is available for a file type. */

@@ -19,15 +19,15 @@ export interface ToolSubset {
   label: string;
 }
 
-const READ_TOOLS = ["read", "outline", "diagnose", "glob", "grep", "repomap"];
-const ALWAYS = ["output", "done"];
+const READ_TOOLS = ["read", "outline", "diagnose", "glob", "grep", "repomap", "lspdefs", "lsprefs"];
+const ALWAYS = ["output", "done", "question"];
 
 export const ROLE_TOOL_SUBSETS: Record<string, string[]> = {
   scout: [...READ_TOOLS, "webfetch", "websearch", "skill", "todo", "mcp", ...ALWAYS],
   planner: [...READ_TOOLS, "webfetch", "websearch", "skill", "todo", "task", "mcp", ...ALWAYS],
-  builder: ["write", "edit", "multiedit", "read", "outline", "diagnose", "glob", "grep", "bash", "test", "todo", "task", "mcp", ...ALWAYS],
+  builder: ["write", "edit", "multiedit", "read", "outline", "diagnose", "glob", "grep", "bash", "bash_bg", "bash_poll", "test", "todo", "task", "mcp", ...ALWAYS],
   critic: [...READ_TOOLS, ...ALWAYS],
-  verify: ["read", "grep", "glob", "test", "bash", ...ALWAYS],
+  verify: ["read", "grep", "glob", "test", "bash", "bash_bg", "bash_poll", ...ALWAYS],
   docs: ["read", "write", "edit", "glob", "grep", ...ALWAYS],
 };
 

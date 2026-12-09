@@ -93,9 +93,9 @@ describe("REPOMAP tool", () => {
 });
 
 describe("WEBSEARCH tool", () => {
-  test("no key → clear guidance", async () => {
+  test("no key → keyless results or clear guidance (M10)", async () => {
     const out = await toolWebSearch("q", {}, false);
-    expect(out).toMatch(/BRAVE_SEARCH_API_KEY or TAVILY_API_KEY/);
+    expect(out).toMatch(/websearch \(keyless duckduckgo\)|BRAVE_SEARCH_API_KEY or TAVILY_API_KEY/);
   });
 
   test("airgap → blocked", async () => {
@@ -119,9 +119,10 @@ describe("execToolBlock wiring (ra.76 verbs)", () => {
     expect(note.note).toContain("repo map");
   });
 
-  test("WEBSEARCH without a key returns guidance, not a crash", async () => {
+  test("WEBSEARCH without a key works keyless or names the exact key (M10)", async () => {
     const note = await execToolBlock(ctx, "WEBSEARCH ollama docs");
-    expect(note.note).toMatch(/BRAVE_SEARCH_API_KEY|TAVILY_API_KEY/);
+    // Keyless DuckDuckGo path: results, or a named-key hint — never a crash.
+    expect(note.note).toMatch(/websearch \(keyless duckduckgo\)|BRAVE_SEARCH_API_KEY|TAVILY_API_KEY/);
   });
 
   test("TEST runs the detected runner (bun test in this repo) and reports exit status", async () => {

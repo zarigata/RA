@@ -5,7 +5,38 @@ import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:chil
 import { RA_ROOT } from "./paths.ts";
 import { assertTool, assertBash, type AgentCapabilities } from "./permission.ts";
 
-export interface SandboxConfig { mode?: "workspace-write" | "read-only" | "off"; network?: "deny" | "allow"; allow_unsandboxed?: boolean }
+export interface SandboxConfig {
+  mode?: "workspace-write" | "read-only" | "off";
+  network?: "deny" | "allow";
+  allow_unsandboxed?: boolean;
+  /** P8 W1-M5: per-host network allowlist (exact host or *.suffix). */
+  hosts?: string[];
+}
+
+/**
+ * Per-host network decision (P8 W1-M5): network=allow passes all;
+ * network=deny passes only allowlisted hosts (exact or *.suffix);
+ * anything else needs an approval prompt or a named block.
+ */
+export function hostNetworkDecision(sandbox: SandboxConfig | undefined, host: string): "allow" | "approve" | "deny" {
+  const network = sandbox?.network ?? "deny";
+  if (network === "allow" || sandbox?.mode === "off") return "allow";
+  const h = host.toLowerCase();
+  for (const entry of sandbox?.hosts ?? []) {
+    const e = entry.toLowerCase();
+    if (e === h) return "allow";
+    if (e.startsWith("*.") && h.endsWith(e.slice(1))) return "allow";
+  }
+  return "approve";
+}
+
+/** Platform disclosure for the sandbox (P8 W1-M5 Windows honesty). */
+export function sandboxPlatformNote(platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    return "Windows: no OS sandbox backend — commands run unsandboxed only with sandbox.allow_unsandboxed consent; file-access rules still apply. MCP servers and hooks always run outside the sandbox.";
+  }
+  return "MCP servers and hooks run outside the sandbox (your own configured code); bash/tool execution is sandboxed.";
+}
 export interface CommandContext {
   cwd: string;
   sandbox?: SandboxConfig;

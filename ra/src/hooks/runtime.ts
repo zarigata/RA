@@ -47,6 +47,8 @@ export interface HookRuntimeOptions {
    * verdict cannot be read (P6.4). Absent = cannot-check stops.
    */
   onCheckAsk?: (check: string, detail: string) => boolean;
+  /** Async cannot-check approval (P8 W1-B1: the TUI approval modal). */
+  onCheckAskAsync?: (check: string, detail: string) => Promise<boolean>;
 }
 
 let sessionSeq = 0;
@@ -160,7 +162,7 @@ export class HookRuntime {
       };
       const { firing, updatedInput } = await runHook(def, payload, this.opts.projectRoot, {
         env: this.opts.env,
-        checkFailure: { onAsk: this.opts.onCheckAsk },
+        checkFailure: { onAsk: this.opts.onCheckAsk, onAskAsync: this.opts.onCheckAskAsync },
       });
       this.record(firing, partial.nodeId);
       outcome.firings.push(firing);

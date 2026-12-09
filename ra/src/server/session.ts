@@ -2,10 +2,26 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync, mkdir
 import { join, dirname } from "node:path";
 import { sessionPath, RA_GLOBAL, type RaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
+import { formatTable } from "../table.ts";
 
 export interface Message {
   role: "user" | "assistant" | "system";
   content: string;
+  ts: number;
+}
+
+export interface SessionCheckpointMark {
+  /** Checkpoint id in the checkpoint store (file state). */
+  checkpointId: string;
+  /** Conversation length at the mark (rewind target). */
+  messageIndex: number;
+  ts: number;
+  label?: string;
+}
+
+export interface SessionRedoEntry {
+  messages: Message[];
+  checkpointId: string;
   ts: number;
 }
 
@@ -16,6 +32,22 @@ export interface Session {
   simpleMode: boolean;
   modelOverride?: string;
   created: number;
+  /** P8 W1-B2: last-save timestamp (--continue picks the newest). */
+  updated?: number;
+  /** P8 W1-B2: fork lineage. */
+  parentId?: string;
+  /** P8 W1-B5: persisted reasoning-effort choice for this session. */
+  effort?: "low" | "standard" | "high";
+  /** P8 W1-B1: persisted permission mode for this session. */
+  permissionMode?: "ask" | "auto" | "read-only" | "plan";
+  /** P8 W1-B3: persisted edit-review choice for this session. */
+  editReview?: "review" | "auto";
+  /** P8 W1-B2: rewind marks (conversation + file state). */
+  checkpoints?: SessionCheckpointMark[];
+  /** P8 W1-B2: redo stack left by rewinds. */
+  redoStack?: SessionRedoEntry[];
+  /** P8 W1-M7: turn in flight when the process died (crash resume). */
+  inProgress?: { task: string; ts: number };
 }
 
 const ROLES = new Set(["user", "assistant", "system"]);
@@ -43,6 +75,40 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
     }
   }
   const created = typeof s.created === "number" && Number.isFinite(s.created) && s.created > 0 ? s.created : Date.now();
+  const checkpoints: SessionCheckpointMark[] = [];
+  if (Array.isArray(s.checkpoints)) {
+    for (const c of s.checkpoints) {
+      if (!c || typeof c !== "object") continue;
+      const cc = c as Record<string, unknown>;
+      if (typeof cc.checkpointId !== "string" || typeof cc.messageIndex !== "number") continue;
+      checkpoints.push({
+        checkpointId: cc.checkpointId,
+        messageIndex: cc.messageIndex,
+        ts: typeof cc.ts === "number" ? cc.ts : 0,
+        ...(typeof cc.label === "string" ? { label: cc.label } : {}),
+      });
+    }
+  }
+  const redoStack: SessionRedoEntry[] = [];
+  if (Array.isArray(s.redoStack)) {
+    for (const r of s.redoStack) {
+      if (!r || typeof r !== "object") continue;
+      const rr = r as Record<string, unknown>;
+      if (typeof rr.checkpointId !== "string" || !Array.isArray(rr.messages)) continue;
+      const msgs: Message[] = [];
+      for (const m of rr.messages) {
+        if (!m || typeof m !== "object") continue;
+        const mm = m as Record<string, unknown>;
+        if (typeof mm.content === "string" && typeof mm.role === "string" && ROLES.has(mm.role)) {
+          msgs.push({ role: mm.role as Message["role"], content: mm.content, ts: typeof mm.ts === "number" ? mm.ts : 0 });
+        }
+      }
+      redoStack.push({ messages: msgs, checkpointId: rr.checkpointId, ts: typeof rr.ts === "number" ? rr.ts : 0 });
+    }
+  }
+  const inProgress = s.inProgress && typeof s.inProgress === "object" && typeof (s.inProgress as Record<string, unknown>).task === "string"
+    ? { task: (s.inProgress as Record<string, unknown>).task as string, ts: typeof (s.inProgress as Record<string, unknown>).ts === "number" ? (s.inProgress as Record<string, unknown>).ts as number : 0 }
+    : undefined;
   return {
     id: typeof s.id === "string" && s.id ? s.id : cwd,
     cwd,
@@ -50,6 +116,14 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
     simpleMode: s.simpleMode === true,
     ...(typeof s.modelOverride === "string" ? { modelOverride: s.modelOverride } : {}),
     created,
+    ...(typeof s.updated === "number" ? { updated: s.updated } : {}),
+    ...(typeof s.parentId === "string" ? { parentId: s.parentId } : {}),
+    ...(s.effort === "low" || s.effort === "standard" || s.effort === "high" ? { effort: s.effort } : {}),
+    ...(s.permissionMode === "ask" || s.permissionMode === "auto" || s.permissionMode === "read-only" || s.permissionMode === "plan" ? { permissionMode: s.permissionMode } : {}),
+    ...(s.editReview === "review" || s.editReview === "auto" ? { editReview: s.editReview } : {}),
+    ...(checkpoints.length ? { checkpoints } : {}),
+    ...(redoStack.length ? { redoStack } : {}),
+    ...(inProgress ? { inProgress } : {}),
   };
 }
 
@@ -57,27 +131,60 @@ function freshSession(cwd: string): Session {
   return { id: cwd, cwd, messages: [], simpleMode: false, created: Date.now() };
 }
 
-export function loadSession(cwd: string): Session {
-  const p = sessionPath(cwd);
-  if (!existsSync(p)) return freshSession(cwd);
+export function newSessionId(): string {
+  return `sess-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * The file a session persists to. The primary per-cwd session
+ * (id === cwd, the pre-W1 shape) keeps the slug file; forked/imported
+ * sessions (unique ids) get their own file so parallel sessions on
+ * one project never overwrite each other.
+ */
+export function sessionFileFor(session: Pick<Session, "id" | "cwd">): string {
+  if (session.id === session.cwd) return sessionPath(session.cwd);
+  const safe = session.id.replace(/[^a-zA-Z0-9._-]/g, "_");
+  return join(RA_GLOBAL, "sessions", `${safe}.json`);
+}
+
+function tryLoadFile(p: string, cwd: string): Session | null {
   try {
-    const parsed = normalizeSession(JSON.parse(readFileSync(p, "utf-8")), cwd);
-    if (parsed) return parsed;
-    throw new Error("not a session object");
-  } catch (e) {
-    // Same tolerance as the cost ledger: back the corrupt file up
-    // (never silently wipe), warn by name, start a fresh session.
-    try { renameSync(p, `${p}.corrupt-${Date.now()}`); } catch { /* best effort */ }
-    console.warn(`RA session: ${p} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting a fresh session.`);
-    return freshSession(cwd);
+    return normalizeSession(JSON.parse(readFileSync(p, "utf-8")), cwd);
+  } catch {
+    return null;
   }
 }
 
+export function loadSession(cwd: string): Session {
+  const p = sessionPath(cwd);
+  if (!existsSync(p)) return freshSession(cwd);
+  const parsed = tryLoadFile(p, cwd);
+  if (parsed) return parsed;
+  // P8 W1-B2: the .bak of the last good save recovers first; only a
+  // store with no good copy falls back to corrupt-backup + fresh.
+  const bak = tryLoadFile(`${p}.bak`, cwd);
+  if (bak) {
+    console.warn(`RA session: ${p} was corrupt — recovered the last good backup (${p}.bak).`);
+    try { renameSync(p, `${p}.corrupt-${Date.now()}`); } catch { /* best effort */ }
+    return bak;
+  }
+  try { renameSync(p, `${p}.corrupt-${Date.now()}`); } catch { /* best effort */ }
+  console.warn(`RA session: ${p} was corrupt and no good backup exists — backed up, starting a fresh session.`);
+  return freshSession(cwd);
+}
+
 export function saveSession(session: Session): void {
-  const p = sessionPath(session.cwd);
+  const p = sessionFileFor(session);
   mkdirSync(dirname(p), { recursive: true });
+  session.updated = Date.now();
   const tmp = `${p}.tmp.${process.pid}`;
   writeFileSync(tmp, JSON.stringify(session, null, 2), "utf-8");
+  // Atomic save + backup (W1-B2): the previous good file becomes
+  // .bak before the rename, so a crash mid-save never bricks the
+  // session — loadSession recovers from .bak.
+  if (existsSync(p)) {
+    try { renameSync(p, `${p}.bak`); } catch { /* best effort */ }
+  }
   renameSync(tmp, p);
 }
 
@@ -101,7 +208,126 @@ export function listSessions(): Session[] {
       /* skip corrupt session files */
     }
   }
-  return out.sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
+  return out.sort((a, b) => (b.updated ?? b.created ?? 0) - (a.updated ?? a.created ?? 0));
+}
+
+/** The most recently active session (--continue target). */
+export function latestSession(): Session | null {
+  return listSessions()[0] ?? null;
+}
+
+/**
+ * Fork a session (P8 W1-B2): a new session carrying the source's
+ * messages up to `atMessage` (default: all), independent from then
+ * on — edits in the fork never touch the source.
+ */
+export function forkSession(source: Session, atMessage?: number): Session {
+  const cut = atMessage === undefined ? source.messages.length : Math.max(0, Math.min(atMessage, source.messages.length));
+  const fork: Session = {
+    id: newSessionId(),
+    cwd: source.cwd,
+    messages: source.messages.slice(0, cut).map((m) => ({ ...m })),
+    simpleMode: source.simpleMode,
+    ...(source.modelOverride ? { modelOverride: source.modelOverride } : {}),
+    ...(source.effort ? { effort: source.effort } : {}),
+    ...(source.permissionMode ? { permissionMode: source.permissionMode } : {}),
+    ...(source.editReview ? { editReview: source.editReview } : {}),
+    created: Date.now(),
+    parentId: source.id,
+    checkpoints: (source.checkpoints ?? []).filter((c) => c.messageIndex <= cut).map((c) => ({ ...c })),
+  };
+  saveSession(fork);
+  return fork;
+}
+
+/**
+ * Mark a rewind point: snapshot the given files' current state and
+ * bind it to the current conversation length. The TUI/runner calls
+ * this before each turn with the files the run may touch (or the
+ * checkpoint manifest's known files).
+ */
+export async function markCheckpoint(session: Session, files: string[], label?: string): Promise<SessionCheckpointMark> {
+  const { snapshotFiles } = await import("./checkpoint.ts");
+  const cp = snapshotFiles(session.cwd, files, label);
+  const mark: SessionCheckpointMark = {
+    checkpointId: cp.id,
+    messageIndex: session.messages.length,
+    ts: Date.now(),
+    ...(label ? { label } : {}),
+  };
+  session.checkpoints = [...(session.checkpoints ?? []), mark];
+  saveSession(session);
+  return mark;
+}
+
+export interface RewindResult {
+  restored: string[];
+  deleted: string[];
+  messagesRemoved: number;
+  checkpointId: string;
+}
+
+/**
+ * Rewind to a conversation point (P8 W1-B2): files return to the
+ * latest mark at or before `messageIndex`, later messages move to
+ * the redo stack (with a fresh snapshot of the pre-rewind state),
+ * so redo can restore both. No mark → named refusal, nothing moves.
+ */
+export async function rewindSession(session: Session, messageIndex: number): Promise<RewindResult> {
+  const { snapshotFiles, restoreCheckpoint, listCheckpoints } = await import("./checkpoint.ts");
+  const target = Math.max(0, Math.min(messageIndex, session.messages.length));
+  const marks = (session.checkpoints ?? []).filter((c) => c.messageIndex <= target);
+  const mark = marks[marks.length - 1];
+  if (!mark) {
+    throw new Error(`rewind: no checkpoint at or before message ${target} in session ${session.id} (marks: ${(session.checkpoints ?? []).map((c) => c.messageIndex).join(", ") || "none"}). Next: run a turn first — marks are taken before each turn.`);
+  }
+  // Snapshot the pre-rewind state for redo: every file any mark knows.
+  const knownFiles = new Set<string>();
+  for (const cp of listCheckpoints(session.cwd)) {
+    for (const f of cp.files) knownFiles.add(f);
+    for (const f of (cp as { absent?: string[] }).absent ?? []) knownFiles.add(f);
+  }
+  const redoCp = snapshotFiles(session.cwd, [...knownFiles], `pre-rewind ${new Date().toISOString()}`);
+  const removed = session.messages.slice(target);
+  session.redoStack = [...(session.redoStack ?? []), { messages: removed.map((m) => ({ ...m })), checkpointId: redoCp.id, ts: Date.now() }];
+  session.messages = session.messages.slice(0, target);
+  const restored = restoreCheckpoint(session.cwd, mark.checkpointId);
+  if (!restored) throw new Error(`rewind: checkpoint ${mark.checkpointId} is missing from the store — conversation truncated, files unchanged. Next: inspect with ra checkpoints.`);
+  saveSession(session);
+  return { restored: restored.restored, deleted: restored.deleted, messagesRemoved: removed.length, checkpointId: mark.checkpointId };
+}
+
+/** Redo the last rewind: restore its messages + file state. */
+export async function redoSession(session: Session): Promise<{ restored: string[]; deleted: string[]; messagesRestored: number } | null> {
+  const { restoreCheckpoint } = await import("./checkpoint.ts");
+  const stack = session.redoStack ?? [];
+  const entry = stack[stack.length - 1];
+  if (!entry) return null;
+  session.redoStack = stack.slice(0, -1);
+  session.messages = [...session.messages, ...entry.messages.map((m) => ({ ...m }))];
+  const restored = restoreCheckpoint(session.cwd, entry.checkpointId) ?? { restored: [], deleted: [] };
+  saveSession(session);
+  return { restored: restored.restored, deleted: restored.deleted, messagesRestored: entry.messages.length };
+}
+
+/**
+ * Import a session from exported JSON (P8 W1-B2): validates through
+ * the same normalizer as disk loads; an id collision gets a fresh
+ * id (import never overwrites a live session).
+ */
+export function importSession(jsonText: string, fallbackCwd: string): Session {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText.replace(/^﻿/, ""));
+  } catch (e) {
+    throw new Error(`session import: invalid JSON (${e instanceof Error ? e.message : String(e)}). Next: import a session file written by ra session export --json.`);
+  }
+  const session = normalizeSession(parsed, fallbackCwd);
+  if (!session) throw new Error("session import: not a session object (expected id/cwd/messages). Next: import a session file written by ra session export --json.");
+  if (findSession(session.id)) session.id = newSessionId();
+  if (session.id === session.cwd && findSession(session.id)) session.id = newSessionId();
+  saveSession(session);
+  return session;
 }
 
 /** Find a session by id. Returns the session or null. */
@@ -174,11 +400,13 @@ export function formatReattach(session: Session): string {
 
 export function formatSessions(sessions: Session[]): string {
   if (!sessions.length) return "RA sessions\n(no sessions)";
-  const rows = sessions.map((s) => {
-    const when = new Date(s.created ?? 0).toISOString().slice(0, 19).replace("T", " ");
-    return `  ${s.id}  ${s.messages.length} msgs  ${when}  ${s.cwd}`;
-  });
-  return ["RA sessions", ...rows].join("\n");
+  const rows = sessions.map((s) => [
+    s.id,
+    `${s.messages.length} msgs`,
+    new Date(s.updated ?? s.created ?? 0).toISOString().slice(0, 19).replace("T", " "),
+    s.cwd,
+  ]);
+  return `RA sessions\n${formatTable(["ID", "MSGS", "UPDATED", "CWD"], rows).split("\n").map((l) => `  ${l}`).join("\n")}`;
 }
 
 /**

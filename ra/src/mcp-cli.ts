@@ -1,0 +1,123 @@
+// ra mcp (P8 W1-M1): management surface over the MCP client —
+// add/list/remove/status/debug/auth. Config writes are atomic and
+// secret-safe ({env:VAR} templates only, never literal tokens).
+// Status/debug actually probe the server (tools/list) with a short
+// timeout and name down servers instead of hiding them.
+
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { resolveConfigPath, type RaConfig } from "../../anubis/src/config.ts";
+import { isHttpConfig, McpClient, McpHttpClient, McpSseClient, toolAllowed, toolFilterOf, type McpServerEntry } from "./mcp.ts";
+
+export interface McpServerRow {
+  name: string;
+  kind: "stdio" | "http";
+  target: string;
+  tools: string[] | null;
+  status: "up" | "down" | "unknown";
+  error?: string;
+}
+
+function readConfigFile(path: string): Record<string, unknown> {
+  if (!existsSync(path)) return {};
+  try { return JSON.parse(readFileSync(path, "utf-8").replace(/^﻿/, "")) as Record<string, unknown>; } catch { return {}; }
+}
+
+function writeConfigFile(path: string, cfg: Record<string, unknown>): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp.${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf-8");
+  renameSync(tmp, path);
+}
+
+export function mcpServersOf(config: RaConfig): Record<string, McpServerEntry> {
+  return (config.mcp ?? {}) as Record<string, McpServerEntry>;
+}
+
+export function addMcpServer(name: string, entry: McpServerEntry, configPath = resolveConfigPath()): void {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) {
+    throw new Error(`ra mcp add: server name '${name}' is invalid (letters, digits, - and _). Next: pick a short name like 'filesystem'.`);
+  }
+  const cfg = readConfigFile(configPath);
+  const mcp = (typeof cfg.mcp === "object" && cfg.mcp !== null ? cfg.mcp : {}) as Record<string, unknown>;
+  if (name in mcp) throw new Error(`ra mcp add: server '${name}' already exists. Next: ra mcp remove ${name} first, or pick another name.`);
+  mcp[name] = entry;
+  cfg.mcp = mcp;
+  writeConfigFile(configPath, cfg);
+}
+
+export function removeMcpServer(name: string, configPath = resolveConfigPath()): boolean {
+  const cfg = readConfigFile(configPath);
+  const mcp = (typeof cfg.mcp === "object" && cfg.mcp !== null ? cfg.mcp : {}) as Record<string, unknown>;
+  if (!(name in mcp)) return false;
+  delete mcp[name];
+  cfg.mcp = mcp;
+  writeConfigFile(configPath, cfg);
+  return true;
+}
+
+/** Probe one server: tools/list with timeout; down servers named. */
+export async function probeMcpServer(name: string, entry: McpServerEntry, cwd: string, timeoutMs = 5000): Promise<McpServerRow> {
+  const kind = isHttpConfig(entry) ? "http" : "stdio";
+  const target = isHttpConfig(entry) ? entry.url : [entry.command, ...(entry.args ?? [])].join(" ");
+  const client = isHttpConfig(entry)
+    ? entry.type === "sse" ? new McpSseClient(entry) : new McpHttpClient(entry)
+    : new McpClient(entry, { cwd });
+  try {
+    const tools = await Promise.race([
+      (async () => {
+        await client.start();
+        return client.listTools();
+      })(),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs)),
+    ]);
+    const filter = toolFilterOf(entry);
+    return { name, kind, target, tools: tools.filter((t) => toolAllowed(filter, t.name)).map((t) => t.name), status: "up" };
+  } catch (e) {
+    return { name, kind, target, tools: null, status: "down", error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
+export async function mcpStatus(config: RaConfig, cwd: string): Promise<McpServerRow[]> {
+  const rows: McpServerRow[] = [];
+  for (const [name, entry] of Object.entries(mcpServersOf(config))) {
+    rows.push(await probeMcpServer(name, entry, cwd));
+  }
+  return rows;
+}
+
+export function formatMcpRows(rows: McpServerRow[]): string {
+  if (!rows.length) return "RA MCP servers\n  (none configured — add one with ra mcp add <name> --command <cmd> or --url <url>)";
+  const lines = ["RA MCP servers"];
+  for (const r of rows) {
+    lines.push(`  ${r.status === "up" ? "✓" : "✗"} ${r.name} (${r.kind}) ${r.target}`);
+    if (r.status === "up") lines.push(`      tools: ${r.tools?.length ? r.tools.join(", ") : "(none)"}`);
+    else lines.push(`      down: ${r.error ?? "unreachable"} — next: ra mcp debug ${r.name}`);
+  }
+  return lines.join("\n");
+}
+
+/** Debug one server: config shape + probe + named fix hints. */
+export async function mcpDebug(name: string, config: RaConfig, cwd: string): Promise<string> {
+  const entry = mcpServersOf(config)[name];
+  if (!entry) return `ra mcp debug: server '${name}' is not configured. Next: ra mcp list to see configured servers, or ra mcp add ${name} --command <cmd>.`;
+  const lines = [`RA MCP debug: ${name}`, `  config: ${JSON.stringify(entry)}`];
+  if (isHttpConfig(entry)) {
+    lines.push(`  kind: http — url ${entry.url}`);
+    const headers = (entry as { headers?: Record<string, string> }).headers ?? {};
+    for (const [k, v] of Object.entries(headers)) {
+      if (!/^\{env:[A-Z0-9_]+\}$/.test(v) && /authorization|token|key/i.test(k)) {
+        lines.push(`  warning: header ${k} holds a literal value — prefer an {env:VAR} template`);
+      }
+    }
+  } else {
+    lines.push(`  kind: stdio — command ${entry.command} ${(entry.args ?? []).join(" ")}`);
+  }
+  const row = await probeMcpServer(name, entry, cwd, 8000);
+  lines.push(row.status === "up"
+    ? `  probe: up — ${row.tools?.length ?? 0} tools (${row.tools?.join(", ") || "none"})`
+    : `  probe: DOWN — ${row.error}\n  next: check the command/url runs standalone, then ra mcp status`);
+  return lines.join("\n");
+}

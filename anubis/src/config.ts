@@ -69,7 +69,21 @@ export interface RaConfig extends RouterConfig {
   permission?: {
     tool?: Record<string, "allow" | "ask" | "deny">;
     skill?: Record<string, "allow" | "ask" | "deny">;
+    /** P8 W1-B1: default permission mode (ask prompts interactively; auto approves; read-only denies writes; plan gates on a plan). */
+    mode?: "ask" | "auto" | "read-only" | "plan";
+    /** P8 W1-B1: persisted "always" bash prefix rules (e.g. "git status"). */
+    bashPrefixes?: string[];
   };
+  /** P8 W1-B3: pre-apply edit review — "review" shows each edit as a diff for accept/reject; "auto" applies immediately. */
+  edit_review?: "review" | "auto";
+  /** P8 W1-B5: user reasoning-effort override (low/standard/high); standard = profile+role default. */
+  effort?: "low" | "standard" | "high";
+  /** P8 W1-m3: diff rendering style in review/TUI. */
+  diff_style?: "stacked" | "side-by-side";
+  /** P8 W1-m4: TUI statusline template ({cwd} {branch} {model} {effort} {cost} {mode}). */
+  statusline?: string;
+  /** P8 W1-M6: workspace trust — when true, project hooks/MCP load only for trusted workspaces. */
+  trust?: { require?: boolean };
   mcp?: Record<string, { command: string; args?: string[]; env?: Record<string, string> } | { url: string; headers?: Record<string, string> }>;
   /** Air-gapped mode: 100% local operation, no cloud providers, no external fetches. */
   airgap?: boolean;
@@ -279,7 +293,33 @@ export function loadProjectOverride(cwd: string): Partial<RaConfig> | null {
 export function applyProjectOverride(cfg: RaConfig, cwd: string): RaConfig {
   const o = loadProjectOverride(cwd);
   if (!o) return cfg;
+  // P8 W1-M6 workspace trust: an untrusted project's hooks/mcp/plugin
+  // keys never merge (they would execute/connect on load). Trust is
+  // recorded by `ra trust` in ~/.ra/trust.json; RA_TRUST_WORKSPACE=1
+  // is the explicit CI opt-in; RA_HOME itself is always trusted.
+  const raw = o as unknown as Record<string, unknown>;
+  const executable = ["hooks", "mcp", "plugin"].filter((k) => k in raw);
+  if (executable.length && !isTrustedWorkspace(cwd)) {
+    const gated = { ...raw };
+    for (const k of executable) delete gated[k];
+    console.warn(`RA trust: workspace ${cwd} is not trusted — project ${executable.join("/")} config ignored. Next: review the project config, then run \`ra trust\` in it to enable.`);
+    return { ...cfg, ...(gated as Partial<RaConfig>) };
+  }
   return { ...cfg, ...o };
+}
+
+/** Workspace-trust check (P8 W1-M6); mirrors ra/src/trust.ts. */
+export function isTrustedWorkspace(cwd: string, env: Record<string, string | undefined> = process.env): boolean {
+  if (env.RA_TRUST_WORKSPACE === "1") return true;
+  const norm = cwd.replace(/\/+$/, "");
+  if (norm === RA_HOME.replace(/\/+$/, "")) return true;
+  try {
+    const parsed = JSON.parse(readFileSync(join(RA_GLOBAL, "trust.json"), "utf-8")) as { trusted?: unknown };
+    const list = Array.isArray(parsed.trusted) ? parsed.trusted : [];
+    return list.some((t) => typeof t === "string" && t.replace(/\/+$/, "") === norm);
+  } catch {
+    return false;
+  }
 }
 
 /**

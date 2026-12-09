@@ -23,6 +23,9 @@
 
 export type RunEvent =
   | { type: "run.start"; runId: string; at: string; task: string; cwd: string; stages: string[] }
+  // P8 W1-B1: approval prompts/decisions stream alongside tool events.
+  | { type: "approval.requested"; runId: string; at: string; tool: string; summary: string; reason: string }
+  | { type: "approval.decided"; runId: string; at: string; tool: string; summary: string; reason: string; decision: string; via?: string }
   | { type: "step.tool"; runId: string; at: string; stage: string; step: number; tool: string; status: "done" | "error" }
   | { type: "step.edit"; runId: string; at: string; stage: string; step: number; tool: string; files: string[] }
   | {

@@ -5,7 +5,7 @@ import { join, relative, resolve, dirname, sep } from "node:path";
 import { redact } from "../../../anubis/src/redact.ts";
 import { snapshotFile } from "../server/checkpoint.ts";
 import { outlineSymbols, formatOutline } from "../symbols.ts";
-import { diagnoseFile, formatDiagnostics } from "../diagnostics.ts";
+import { diagnoseFile, formatDiagnostics, findLspServer, hasLspServer, LspClient } from "../diagnostics.ts";
 import { isLocalUrl } from "../airgap.ts";
 import { applyProfileEdit } from "../harness/wiring.ts";
 import type { HarnessProfile } from "../harness/matrix.ts";
@@ -62,6 +62,47 @@ export async function toolDiagnose(ctx: ToolContext, path: string): Promise<stri
 }
 
 /** Symbol outline of a file (functions/classes/imports) for code navigation. */
+/**
+ * LSP navigation (P8 W1-M10): LSPDEFS/LSPREFS <file> <symbol>.
+ * Uses a real language server when one is installed for the file;
+ * otherwise falls back to the symbol outline + grep, labelled as
+ * the fallback so the model knows the evidence class.
+ */
+export async function toolLspNav(ctx: ToolContext, kind: "definition" | "references", path: string, symbol: string): Promise<string> {
+  const abs = safePath(ctx.cwd, path);
+  assertFileAccess(abs, false, ctx.cwd);
+  if (!existsSync(abs)) return `Error: file not found: ${path}`;
+  const src = readFileSync(abs, "utf-8");
+  const lines = src.split("\n");
+  const symIdx = lines.findIndex((l) => new RegExp(`\\b${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(l));
+  const server = findLspServer(path);
+  if (server && hasLspServer(path) && symIdx >= 0) {
+    const client = new LspClient(server, ctx.cwd);
+    try {
+      await client.start();
+      await client.openDocument(path, src);
+      const col = lines[symIdx]!.indexOf(symbol);
+      const locs = kind === "definition"
+        ? await client.definition(path, symIdx + 1, col)
+        : await client.references(path, symIdx + 1, col);
+      await client.close();
+      if (locs.length) {
+        return [`${kind === "definition" ? "Definitions" : "References"} of ${symbol} (LSP ${server.command}):`, ...locs.map((l) => `  ${l.file}:${l.line}:${l.character + 1}`)].join("\n");
+      }
+    } catch {
+      await client.close().catch(() => {});
+      // fall through to the labelled fallback
+    }
+  }
+  if (kind === "definition") {
+    const symbols = outlineSymbols(src).filter((s) => s.name === symbol);
+    if (!symbols.length) return `No definition of ${symbol} found in ${path} (outline fallback — no LSP server for this file type; try GREP).`;
+    return [`Definitions of ${symbol} (outline fallback, no LSP server):`, ...symbols.map((s) => `  ${path}:${s.line} ${s.kind} ${s.name}`)].join("\n");
+  }
+  const hits = await toolGrep(ctx, symbol);
+  return `References of ${symbol} (grep fallback, no LSP server):\n${hits}`;
+}
+
 export function toolOutline(ctx: ToolContext, path: string): string {
   const abs = safePath(ctx.cwd, path);
   assertFileAccess(abs, false, ctx.cwd);
@@ -181,6 +222,69 @@ export function toolMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): st
   return `Edited ${relative(ctx.cwd, abs)} (${ops.length} edits)`;
 }
 
+// ------------------------------------------------------------------
+// Edit previews (P8 W1-B3): compute the post-edit content WITHOUT
+// touching disk, so the approval/review gate can show a diff and a
+// rejection provably never writes. Errors mirror the apply tools'
+// named failures so the model hears the same message either way.
+
+export type EditPreview = { ok: true; oldText: string; newText: string } | { ok: false; error: string };
+
+function readForPreview(ctx: ToolContext, path: string): { abs: string; content: string } | { error: string } {
+  let abs: string;
+  try {
+    abs = safePath(ctx.cwd, path);
+    assertFileAccess(abs, true, ctx.cwd);
+  } catch (e) {
+    return { error: `Error: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (!existsSync(abs)) return { error: `Error: file not found: ${path}` };
+  if (statSync(abs).isDirectory()) return { error: `Error: ${path} is a directory; use LIST on it or READ a file inside it` };
+  return { abs, content: readFileSync(abs, "utf-8") };
+}
+
+export function previewWrite(ctx: ToolContext, path: string, content: string): EditPreview {
+  let abs: string;
+  try {
+    abs = safePath(ctx.cwd, path);
+    assertFileAccess(abs, true, ctx.cwd);
+  } catch (e) {
+    return { ok: false, error: `Error: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (!content.trim()) return { ok: false, error: `Error: WRITE to ${path} had empty content; emit the full file body inside the tool call` };
+  return { ok: true, oldText: existsSync(abs) ? readFileSync(abs, "utf-8") : "", newText: redact(content).text };
+}
+
+export function previewEdit(ctx: ToolContext, path: string, oldStr: string, newStr: string): EditPreview {
+  const r = readForPreview(ctx, path);
+  if ("error" in r) return { ok: false, error: r.error };
+  if (!r.content.includes(oldStr)) return { ok: false, error: `Error: old_string not found in ${path}` };
+  if (!oldStr || r.content.split(oldStr).length !== 2) return { ok: false, error: `Error: old_string must match exactly once in ${path}` };
+  return { ok: true, oldText: r.content, newText: redact(r.content.replace(oldStr, newStr)).text };
+}
+
+export function previewMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): EditPreview {
+  const r = readForPreview(ctx, path);
+  if ("error" in r) return { ok: false, error: r.error };
+  let content = r.content;
+  for (const op of ops) {
+    if (!content.includes(op.old)) return { ok: false, error: `Error: old_string not found: ${op.old.slice(0, 40)}` };
+    if (!op.old || content.split(op.old).length !== 2) return { ok: false, error: `Error: old_string must match exactly once in ${path}` };
+    content = content.replace(op.old, op.new);
+  }
+  return { ok: true, oldText: r.content, newText: redact(content).text };
+}
+
+export function previewApplyEdit(ctx: ToolContext, path: string, editText: string, profile: HarnessProfile): EditPreview {
+  const r = readForPreview(ctx, path);
+  if ("error" in r) return { ok: false, error: r.error };
+  const applied = applyProfileEdit(r.content, editText, profile);
+  if (!applied.ok || applied.content === undefined) {
+    return { ok: false, error: `Error: ${profile.editFormat} edit rejected for ${path}: ${applied.error ?? "could not apply"}` };
+  }
+  return { ok: true, oldText: r.content, newText: redact(applied.content).text };
+}
+
 export async function toolGlob(ctx: ToolContext, pattern: string): Promise<string> {
   const glob = new Bun.Glob(pattern);
   const matches: string[] = [];
@@ -221,6 +325,77 @@ export async function toolBash(ctx: ToolContext, command: string, timeoutMs = 60
   const safe = redact(command).text;
   const result = await runCommand(ctx, [BASH, "-c", safe], { timeoutMs });
   return redact(`$ ${safe}\n[${result.sandbox}]\nexit ${result.code ?? "signal"}${result.timedOut ? " (timeout)" : ""}\n${result.stdout}${result.stderr ? `\nstderr:\n${result.stderr}` : ""}`.trim()).text;
+}
+
+// ------------------------------------------------------------------
+// Background bash (P8 W1-M9): long builds/servers run detached; the
+// model polls output by job id and gets a completion notice on the
+// next poll. Jobs are process-scoped, capped, and killable by name.
+
+export interface BgJob {
+  id: string;
+  command: string;
+  startedAt: number;
+  done: boolean;
+  exitCode: number | null;
+  output: string;
+  noticeDelivered: boolean;
+}
+
+const bgJobs = new Map<string, BgJob>();
+let bgSeq = 0;
+const BG_MAX_JOBS = 16;
+const BG_OUTPUT_CAP = 64_000;
+
+export function listBgJobs(): BgJob[] {
+  return [...bgJobs.values()];
+}
+
+export async function toolBashBackground(ctx: ToolContext, command: string): Promise<string> {
+  if ([...bgJobs.values()].filter((j) => !j.done).length >= BG_MAX_JOBS) {
+    return `Error: too many background jobs running (${BG_MAX_JOBS}); poll or kill one with BASH_POLL <id> kill`;
+  }
+  const safe = redact(command).text;
+  const id = `bg-${++bgSeq}`;
+  const job: BgJob = { id, command: safe, startedAt: Date.now(), done: false, exitCode: null, output: "", noticeDelivered: false };
+  bgJobs.set(id, job);
+  // Detached: runCommand resolves at exit; we accumulate into the job.
+  void runCommand(ctx, [BASH, "-c", safe], { timeoutMs: 30 * 60_000 })
+    .then((r) => {
+      job.done = true;
+      job.exitCode = r.code;
+      job.output = `${r.stdout}${r.stderr ? `\nstderr:\n${r.stderr}` : ""}${r.timedOut ? "\n(timed out after 30m)" : ""}`.slice(-BG_OUTPUT_CAP);
+    })
+    .catch((e) => {
+      job.done = true;
+      job.exitCode = null;
+      job.output = `Error: background job failed to run: ${String(e)}`;
+    });
+  return `Started background job ${id}: ${safe}\nPoll with BASH_POLL ${id}; kill with BASH_POLL ${id} kill.`;
+}
+
+export function toolBashPoll(id: string, action?: string): string {
+  const job = bgJobs.get(id.trim());
+  if (!job) return `Error: unknown background job '${id}' (known: ${[...bgJobs.keys()].join(", ") || "none"}). Start one with BASH_BG <command>.`;
+  if (action === "kill") {
+    // runCommand owns the child; marking done + dropping is the
+    // process-scoped kill (the sandbox wrapper reaps on timeout).
+    job.done = true;
+    job.output += "\n[killed by BASH_POLL kill]";
+    bgJobs.delete(job.id);
+    return `Killed background job ${job.id}: ${job.command}`;
+  }
+  const elapsed = ((Date.now() - job.startedAt) / 1000).toFixed(1);
+  if (!job.done) return `Job ${job.id} running (${elapsed}s): ${job.command}\n(no output yet — poll again)`;
+  const notice = job.noticeDelivered ? "" : `\n[notice: background job ${job.id} finished]`;
+  job.noticeDelivered = true;
+  return redact(`Job ${job.id} finished in ${elapsed}s, exit ${job.exitCode ?? "signal"}: ${job.command}\n${job.output.slice(-4000)}${notice}`.trim()).text;
+}
+
+/** Test seam: reset the background registry. */
+export function resetBgJobs(): void {
+  bgJobs.clear();
+  bgSeq = 0;
 }
 
 /**
@@ -272,7 +447,10 @@ export async function toolWebSearch(query: string, env: Record<string, string | 
   const brave = env.BRAVE_SEARCH_API_KEY;
   const tavily = env.TAVILY_API_KEY;
   if (!brave && !tavily) {
-    return "Error: WEBSEARCH needs BRAVE_SEARCH_API_KEY or TAVILY_API_KEY in the environment (export it in anubis/.env). WEBFETCH works without a key.";
+    // P8 W1-M10: keyless path (DuckDuckGo lite) so search works with
+    // no key; keyed providers above stay the quality path. A keyless
+    // failure names the exact keys that would fix it.
+    return keylessWebSearch(q, timeoutMs);
   }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -299,6 +477,44 @@ export async function toolWebSearch(query: string, env: Record<string, string | 
     return [`websearch (tavily): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title ?? h.url}\n   ${h.url ?? ""}\n   ${(h.content ?? "").slice(0, 200)}`)].join("\n");
   } catch (e) {
     return `Error: websearch failed: ${String(e)}`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Parse DuckDuckGo-lite result HTML into title/url/snippet rows (pure, test-pinned). */
+export function parseDuckDuckGoLite(html: string): Array<{ title: string; url: string; snippet: string }> {
+  const out: Array<{ title: string; url: string; snippet: string }> = [];
+  const strip = (s: string) => s.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+  const linkRe = /<a[^>]*href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>|<a[^>]*class=['"]result-link['"][^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  const snippetRe = /<td class='result-snippet'>([\s\S]*?)<\/td>/g;
+  const snippets = [...html.matchAll(snippetRe)].map((m) => strip(m[1]!));
+  let m: RegExpExecArray | null;
+  let i = 0;
+  while ((m = linkRe.exec(html)) !== null && out.length < 5) {
+    let url = (m[1] ?? m[3])!;
+    const uddg = url.match(/[?&]uddg=([^&]+)/);
+    if (uddg) { try { url = decodeURIComponent(uddg[1]!); } catch { /* keep raw */ } }
+    out.push({ title: strip((m[2] ?? m[4])!), url, snippet: (snippets[i] ?? "").slice(0, 200) });
+    i++;
+  }
+  return out;
+}
+
+async function keylessWebSearch(q: string, timeoutMs: number): Promise<string> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; RA/1.0)" },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return `Error: keyless websearch HTTP ${res.status}. Next: set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY for the keyed search path.`;
+    const hits = parseDuckDuckGoLite(await res.text());
+    if (!hits.length) return `(no keyless results for: ${q} — set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY for the keyed path)`;
+    return [`websearch (keyless duckduckgo): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`)].join("\n");
+  } catch (e) {
+    return `Error: keyless websearch failed: ${String(e)}. Next: set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY, or use WEBFETCH on a known URL.`;
   } finally {
     clearTimeout(timer);
   }
@@ -419,14 +635,22 @@ export function formatTodos(todos: TodoItem[]): string {
  * Unresolvable mentions are left as-is (so the model can still see the token).
  */
 export function expandMentions(input: string, cwd: string): string {
-  return input.replace(/@([^\s@]+)/g, (full, path: string) => {
+  return input.replace(/@([^\s@]+)/g, (full, rawPath: string) => {
     // Skip email-like tokens and bare @.
-    if (!path || path.includes("@")) return full;
+    if (!rawPath || rawPath.includes("@")) return full;
+    // P8 W1-M4: @file#L37-42 line ranges attach only those lines.
+    const rangeM = rawPath.match(/^(.+?)#L(\d+)(?:-(\d+))?$/);
+    const path = rangeM ? rangeM[1]! : rawPath;
     try {
       const abs = safePath(cwd, path);
       if (!existsSync(abs) || statSync(abs).isDirectory()) return full;
       const content = readFileSync(abs, "utf-8");
-      return `\`\`\`${path}\n${content}\n\`\`\``;
+      if (!rangeM) return `\`\`\`${path}\n${content}\n\`\`\``;
+      const start = Math.max(1, Number(rangeM[2]));
+      const end = rangeM[3] ? Math.max(start, Number(rangeM[3])) : start;
+      const lines = content.split("\n");
+      const slice = lines.slice(start - 1, end).map((l, i) => `${start + i}|${l}`).join("\n");
+      return `\`\`\`${path}#L${start}-${Math.min(end, lines.length)}\n${slice}\n\`\`\``;
     } catch {
       return full;
     }

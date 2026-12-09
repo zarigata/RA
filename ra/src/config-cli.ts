@@ -19,6 +19,48 @@ import { EXIT } from "./exit-codes.ts";
 import { validateHooksConfig } from "./hooks/config.ts";
 import { validateIntelligenceBlock } from "./intelligence-config.ts";
 
+/**
+ * Per-run --config KEY=VALUE overrides (P8 W1-M6): dotted keys set
+ * into a deep copy of the resolved config; values coerce
+ * true/false/numbers/JSON, else stay strings. Secret-pattern keys
+ * are refused (credentials belong in {env:VAR} templates).
+ */
+export function applyConfigOverrides(config: RaConfig, overrides: Record<string, string>): RaConfig {
+  const out = JSON.parse(JSON.stringify(config)) as Record<string, unknown>;
+  for (const [key, raw] of Object.entries(overrides)) {
+    if (/(api[_-]?key|token|secret|password|credential)/i.test(key)) {
+      throw new ConfigError(`RA config override refused: '${key}' looks like a secret — use an {env:VAR} template in ra.json instead of --config.`);
+    }
+    const parts = key.split(".").filter(Boolean);
+    if (!parts.length) throw new ConfigError(`RA config override refused: empty key (expected KEY=VALUE with a dotted key, e.g. effort=high).`);
+    let value: unknown = raw;
+    if (raw === "true") value = true;
+    else if (raw === "false") value = false;
+    else if (/^-?\d+(\.\d+)?$/.test(raw)) value = Number(raw);
+    else if (/^[[{]/.test(raw)) {
+      try { value = JSON.parse(raw); } catch { throw new ConfigError(`RA config override '${key}': value looks like JSON but does not parse (fix: pass valid JSON or a plain string).`); }
+    }
+    let node = out;
+    for (const part of parts.slice(0, -1)) {
+      if (typeof node[part] !== "object" || node[part] === null || Array.isArray(node[part])) node[part] = {};
+      node = node[part] as Record<string, unknown>;
+    }
+    node[parts[parts.length - 1]!] = value;
+  }
+  return out as RaConfig;
+}
+
+/** Parse repeated --config KEY=VALUE flag values into a record. */
+export function parseConfigOverrides(values: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const v of values) {
+    const eq = v.indexOf("=");
+    if (eq <= 0) throw new ConfigError(`RA --config needs KEY=VALUE (got '${v}'; fix: --config effort=high).`);
+    out[v.slice(0, eq)] = v.slice(eq + 1);
+  }
+  return out;
+}
+
 export interface ConfigIssue {
   file: string;
   key: string;
@@ -529,7 +571,61 @@ export interface ConfigCommandResult {
   data: unknown;
 }
 
-/** `ra config show|path|validate|edit [--json] [--cwd DIR] [--model ID] [--small-model ID]` */
+/**
+ * Published JSON Schema for ra.json (P8 W1-M6): editors get
+ * IntelliSense via "$schema": "./ra.schema.json". Generated from
+ * one source so `ra config schema` and docs/ra.schema.json agree
+ * (drift-pinned by test).
+ */
+export function buildConfigSchema(): Record<string, unknown> {
+  const permLevel = { type: "string", enum: ["allow", "ask", "deny"] };
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $id: "https://github.com/zarigata/RA/blob/main/docs/ra.schema.json",
+    title: "RA configuration (ra.json)",
+    type: "object",
+    additionalProperties: true,
+    properties: {
+      $schema: { type: "string" },
+      model: { type: "string", description: "BIG lane model id (provider/model)" },
+      small_model: { type: "string", description: "Small/planning lane model id" },
+      profile: { type: "string" },
+      theme: { type: "string" },
+      effort: { type: "string", enum: ["low", "standard", "high"], description: "Reasoning-effort override" },
+      edit_review: { type: "string", enum: ["review", "auto"], description: "Pre-apply edit review" },
+      diff_style: { type: "string", enum: ["stacked", "side-by-side"] },
+      statusline: { type: "string", description: "TUI statusline template ({cwd} {branch} {model} {effort} {cost} {mode})" },
+      airgap: { type: "boolean" },
+      keybinds: { type: "object", additionalProperties: { type: "string" } },
+      permission: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: ["ask", "auto", "read-only", "plan"] },
+          tool: { type: "object", additionalProperties: permLevel },
+          skill: { type: "object", additionalProperties: permLevel },
+          bashPrefixes: { type: "array", items: { type: "string" }, description: "Persisted always-allow bash prefixes" },
+        },
+      },
+      sandbox: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: ["workspace-write", "read-only", "off"] },
+          network: { type: "string", enum: ["deny", "allow"] },
+          allow_unsandboxed: { type: "boolean" },
+          hosts: { type: "array", items: { type: "string" }, description: "Per-host network allowlist" },
+        },
+      },
+      budget: { type: "object", properties: { session_usd: { type: "number", minimum: 0 } } },
+      trust: { type: "object", properties: { require: { type: "boolean" } } },
+      provider: { type: "object", description: "Provider blocks; apiKey must be an {env:VAR} template" },
+      mcp: { type: "object", description: "MCP servers: {command,args} stdio or {url,headers} http" },
+      hooks: { description: "Lifecycle hooks (validated by ra hooks validate)" },
+      intelligence: { description: "Adaptive hybrid intelligence block (validated by ra config validate)" },
+    },
+  };
+}
+
+/** `ra config show|path|validate|edit|schema [--json] [--cwd DIR] [--model ID] [--small-model ID]` */
 export function runConfigCommand(argv: string[], opts: { root: string; cwd: string }): ConfigCommandResult {
   const asJson = argv.includes("--json");
   // Flag discipline (W2 sweep): unknown flags, missing values and
@@ -608,6 +704,10 @@ export function runConfigCommand(argv: string[], opts: { root: string; cwd: stri
   const errors = insp.issues.filter((i) => i.severity === "error");
   const warnings = insp.issues.filter((i) => i.severity === "warning");
 
+  if (sub === "schema") {
+    const schema = buildConfigSchema();
+    return { code: EXIT.OK, text: JSON.stringify(schema, null, 2), data: schema };
+  }
   if (sub === "path") {
     const data = { searched: insp.searched, projectOverride: insp.projectOverride, configPath: insp.configPath };
     return { code: EXIT.OK, text: formatConfigPath(insp), data };

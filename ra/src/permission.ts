@@ -5,29 +5,35 @@ import { guardCheck, type CheckFailureOptions } from "./check-failure.ts";
 
 export type Permission = "allow" | "ask" | "deny";
 
-export const TOOL_VERBS = ["write", "edit", "multiedit", "read", "outline", "diagnose", "glob", "grep", "bash", "test", "webfetch", "websearch", "skill", "repomap", "todo", "task", "mcp", "done"] as const;
+export const TOOL_VERBS = ["write", "edit", "multiedit", "read", "outline", "diagnose", "glob", "grep", "bash", "bash_bg", "bash_poll", "test", "webfetch", "websearch", "skill", "repomap", "todo", "task", "mcp", "question", "lspdefs", "lsprefs", "done"] as const;
 export interface BashRule { pattern: string; level: Permission }
 export interface AgentCapabilities {
   readonly tools: ReadonlySet<string>;
   readonly readOnly: boolean;
   readonly bashLayers: ReadonlyArray<{ rules: ReadonlyArray<BashRule>; fallback: Permission }>;
 }
-const permissionVerb = (verb: string) => verb === "multiedit" ? "edit" : verb === "outline" ? "read" : verb === "diagnose" || verb === "test" ? "bash" : verb === "repomap" ? "read" : verb;
+const permissionVerb = (verb: string) => verb === "multiedit" ? "edit" : verb === "outline" ? "read" : verb === "diagnose" || verb === "test" || verb === "bash_bg" || verb === "bash_poll" ? "bash" : verb === "repomap" || verb === "lspdefs" || verb === "lsprefs" ? "read" : verb;
 
 /** A child can narrow its inherited capabilities, never expand them. */
 export function resolveCapabilities(config: RaConfig, role: Record<string, Permission> = {}, whitelist?: string[], bashRules: BashRule[] = [], parent?: AgentCapabilities): AgentCapabilities {
   const level = (tool: string) => role[tool] ?? (tool === "write" ? role.edit : undefined) ?? role["*"] ?? "allow";
   const roleAllows = (verb: string) => {
     const permission = permissionVerb(verb);
-    const allowed = verb !== "diagnose" && permission === "bash" && bashRules.some(r => r.level === "allow") ? true : level(permission) === "allow";
-    return allowed && canRunTool(config, permission) && canRunTool(config, verb);
+    const allowed = verb !== "diagnose" && permission === "bash" && bashRules.some(r => r.level === "allow") ? true : level(permission) !== "deny";
+    // P8 W1-B1: `ask` tools stay in the capability set — the approval
+    // broker decides at call time (prompt interactively, named
+    // fail-closed denial headless). Excluding them here was the
+    // silent-deny: an ask rule behaved exactly like deny.
+    return allowed && toolPermission(config, permission) !== "deny" && toolPermission(config, verb) !== "deny";
   };
+  // P8 W1-B1: read-only derives from DENY only — ask keeps write/edit
+  // capable so the broker can prompt (or deny by name headless).
   const readOnly = parent?.readOnly === true || process.env.RA_SANDBOX === "read-only" || config.sandbox?.mode === "read-only" ||
-    ((!canRunTool(config, "write") || level("write") !== "allow") && (!canRunTool(config, "edit") || level("edit") !== "allow"));
+    ((toolPermission(config, "write") === "deny" || level("write") === "deny") && (toolPermission(config, "edit") === "deny" || level("edit") === "deny"));
   const names = whitelist?.map(t => t.toLowerCase());
   const tools = new Set(TOOL_VERBS.filter(verb => verb === "done" ||
     ((!names || names.includes(verb)) && roleAllows(verb) && (!parent || parent.tools.has(verb)) &&
-      !(readOnly && ["write", "edit", "multiedit", "todo", "mcp"].includes(verb)))));
+      !(readOnly && ["write", "edit", "multiedit", "todo", "mcp", "bash_bg"].includes(verb)))));
   return { tools, readOnly, bashLayers: [...(parent?.bashLayers ?? []), { rules: bashRules, fallback: level("bash") }] };
 }
 

@@ -43,6 +43,28 @@ export class BudgetError extends Error {
   }
 }
 
+/**
+ * P8 W1 polish: every RA error ends with a next-step hint. Returns
+ * "" when the message already carries one ("Next:"/"Try"/"Usage:").
+ */
+export function hintForError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/\bNext:|\bTry |Usage:|run `ra |ra doctor/.test(msg)) return "";
+  const code = classifyError(err);
+  switch (code) {
+    case EXIT.USAGE:
+      return "Next: ra help <command> shows the exact usage.";
+    case EXIT.CONFIG:
+      return "Next: ra config validate names the broken key; ra config schema prints the JSON Schema.";
+    case EXIT.PROVIDER:
+      return "Next: ra doctor checks providers; ra auth list shows configured keys.";
+    case EXIT.BUDGET:
+      return "Next: raise the cap (--max-budget-usd) or re-run with --auto-approve for headless approvals.";
+    default:
+      return "Next: re-run with RA_DEBUG=1 for a stack trace, or ra doctor for environment checks.";
+  }
+}
+
 function messageOf(err: unknown): string {
   if (err instanceof Error) return err.message;
   return String(err);
@@ -113,12 +135,18 @@ const PROVIDER_PATTERNS = [
   /provider.*unreachable/i,
   /no model endpoint/i,
   /ollama.*(down|unreachable|not running)/i,
+  /no reachable .*ollama/i,
+  /ProviderError/,
+  /model_not_allowed/i,
+  /unknown model/i,
+  /model .*not (found|allowed|available)/i,
 ];
 
 const BUDGET_PATTERNS = [
   /exceeds budget/i,
-  /budget.*(exceeded|exhausted|denied)/i,
+  /budget exceeded/i,
   /spend cap/i,
+  /max-budget-usd/i,
   /permission denied/i,
   /denied by policy/i,
   /write-class and refused/i,

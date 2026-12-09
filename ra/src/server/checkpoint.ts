@@ -107,6 +107,75 @@ export function clearCheckpoints(cwd: string): void {
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 }
 
+export interface NamedCheckpoint extends Checkpoint {
+  label?: string;
+  /** Files that did NOT exist at snapshot time (restore deletes them). */
+  absent?: string[];
+}
+
+/**
+ * Snapshot a named file set as a NEW checkpoint (P8 W1-B2 rewind).
+ * Unlike snapshotFile (which folds into the latest edit-batch
+ * checkpoint), this always creates a fresh entry so a session can
+ * rewind to an exact point. Absent files are recorded so restore
+ * can delete files created after the snapshot.
+ */
+export function snapshotFiles(cwd: string, files: string[], label?: string): NamedCheckpoint {
+  const list = loadManifest(cwd) as NamedCheckpoint[];
+  const cp: NamedCheckpoint = {
+    id: `cp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    cwd,
+    ts: Date.now(),
+    files: [],
+    absent: [],
+    ...(label ? { label } : {}),
+  };
+  for (const rel of [...new Set(files)]) {
+    const abs = join(cwd, rel);
+    if (!existsSync(abs)) {
+      cp.absent!.push(rel);
+      continue;
+    }
+    const store = join(checkpointDir(cwd), cp.id, rel);
+    mkdirSync(dirname(store), { recursive: true });
+    writeFileSync(store, readFileSync(abs, "utf-8"), "utf-8");
+    cp.files.push(rel);
+  }
+  list.unshift(cp);
+  saveManifest(cwd, list);
+  return cp;
+}
+
+/**
+ * Restore a named checkpoint: snapshotted files return to their
+ * captured content; files absent at snapshot time are deleted.
+ * The checkpoint is KEPT (rewind is not destructive — redo and
+ * re-rewind stay possible).
+ */
+export function restoreCheckpoint(cwd: string, id: string): { restored: string[]; deleted: string[] } | null {
+  const list = loadManifest(cwd) as NamedCheckpoint[];
+  const cp = list.find((c) => c.id === id);
+  if (!cp) return null;
+  const restored: string[] = [];
+  const deleted: string[] = [];
+  for (const rel of cp.files) {
+    const store = join(checkpointDir(cwd), cp.id, rel);
+    if (!existsSync(store)) continue;
+    const abs = join(cwd, rel);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, readFileSync(store, "utf-8"), "utf-8");
+    restored.push(rel);
+  }
+  for (const rel of cp.absent ?? []) {
+    const abs = join(cwd, rel);
+    if (existsSync(abs)) {
+      rmSync(abs, { force: true });
+      deleted.push(rel);
+    }
+  }
+  return { restored, deleted };
+}
+
 /** Return the latest checkpoint's snapshot content for a file, or null. */
 export function checkpointContent(cwd: string, relPath: string): string | null {
   const list = loadManifest(cwd);

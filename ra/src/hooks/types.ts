@@ -23,12 +23,18 @@ export const HOOK_EVENTS = [
   "SubagentStop",
   "PreCompact",
   "TaskComplete",
+  // P8 W1-M11: fires when an approval is about to be requested
+  // (ask permission / edit review / cannot-check ask). Blocking:
+  // a block denies without prompting.
+  "PermissionRequest",
+  // P8 W1-M11: observer event for turn-complete / approval notices.
+  "Notification",
 ] as const;
 
 export type HookEventName = (typeof HOOK_EVENTS)[number];
 
 /** Events whose matcher is matched against a tool name. */
-export const TOOL_MATCHER_EVENTS: ReadonlySet<HookEventName> = new Set(["PreToolUse", "PostToolUse", "PreEdit"]);
+export const TOOL_MATCHER_EVENTS: ReadonlySet<HookEventName> = new Set(["PreToolUse", "PostToolUse", "PreEdit", "PermissionRequest"]);
 
 /**
  * Events that can block. PostToolUse/SubagentStop/TaskComplete fire
@@ -44,11 +50,12 @@ export const BLOCKABLE_EVENTS: ReadonlySet<HookEventName> = new Set([
   "Stop",
   "SubagentStart",
   "PreCompact",
+  "PermissionRequest",
 ]);
 
 /** Default `blocking` when the config omits it: gates block, observers watch. */
 export function defaultBlocking(event: HookEventName): boolean {
-  return event === "UserPromptSubmit" || event === "PreToolUse" || event === "PreEdit" || event === "Stop" || event === "SubagentStart";
+  return event === "UserPromptSubmit" || event === "PreToolUse" || event === "PreEdit" || event === "Stop" || event === "SubagentStart" || event === "PermissionRequest";
 }
 
 /** One hook as declared in ra.json / pack config (validated form). */

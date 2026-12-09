@@ -211,7 +211,24 @@ export interface EffortDecision {
  * (small local models keep their profile level — forcing medium on
  * a 4B model buys tokens, not quality).
  */
-export function effortFor(profile: HarnessProfile, role: string): EffortDecision {
+export type UserEffort = "low" | "standard" | "high";
+export const USER_EFFORTS: readonly UserEffort[] = ["low", "standard", "high"];
+export function isUserEffort(v: string): v is UserEffort {
+  return (USER_EFFORTS as readonly string[]).includes(v);
+}
+
+export function effortFor(profile: HarnessProfile, role: string, userEffort?: UserEffort): EffortDecision {
+  // P8 W1-B5: an explicit user effort (--effort / TUI /effort) wins
+  // over profile floors and is labelled as a user override — never a
+  // silent change. "standard" = the profile+role default below.
+  if (userEffort === "low" || userEffort === "high") {
+    const level = userEffort === "low" ? "low" : "high";
+    return {
+      level,
+      workClass: LEVERAGE_EFFORT_ROLES.has(role) ? "leverage" : "volume",
+      label: `${level} (user --effort ${userEffort}; profile ${profile.reasoning})`,
+    };
+  }
   const base = EFFORT_RANK[profile.reasoning] ?? 2;
   if (LEVERAGE_EFFORT_ROLES.has(role)) {
     const rank = Math.max(base, EFFORT_RANK.high!);

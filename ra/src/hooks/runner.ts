@@ -19,7 +19,7 @@
 
 import { isAbsolute, resolve, sep } from "node:path";
 import { redact } from "../../../anubis/src/redact.ts";
-import { CheckUnavailableError, guardCheck, type CheckFailureOptions } from "../check-failure.ts";
+import { CheckUnavailableError, guardCheckAsync, type CheckFailureOptions } from "../check-failure.ts";
 import { HOOK_OUTPUT_CAP_BYTES, type HookDef, type HookFiring, type HookPayload } from "./types.ts";
 
 /**
@@ -194,7 +194,7 @@ export async function runHook(
       }
       let label: string | undefined;
       try {
-        label = guardCheck(`hook:${def.name}`, detail, {
+        label = await guardCheckAsync(`hook:${def.name}`, detail, {
           ...opts.checkFailure,
           env: opts.checkFailure?.env ?? opts.env,
           record: (l) => { label = l; opts.checkFailure?.record?.(l); },

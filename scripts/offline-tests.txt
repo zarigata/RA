@@ -157,3 +157,10 @@ ra/tests/cli-fuzz-w2.test.ts
 ra/tests/store-corruption-w2.test.ts
 ra/tests/provider-chaos-w2.test.ts
 ra/tests/stress-w2.test.ts
+ra/tests/approvals.test.ts
+ra/tests/plan-edit-review.test.ts
+ra/tests/sessions-v2.test.ts
+ra/tests/headless-flags.test.ts
+ra/tests/model-effort.test.ts
+ra/tests/init-trust-mcp.test.ts
+ra/tests/front-door-misc.test.ts

@@ -617,3 +617,31 @@ export function decideElicitation(
     reason: `declined elicitation (no interactive surface): ${message}`,
   };
 }
+
+/**
+ * P8 W1-M1: process-wide elicitation surface. The TUI registers its
+ * question prompt here; MCP clients consult it when a server sends
+ * elicitation/createMessage. Absent surface = decline by name
+ * (headless law — never hang on a request nobody can answer).
+ */
+let elicitationSurface: ((message: string) => Promise<string | null>) | undefined;
+export function setElicitationSurface(fn: ((message: string) => Promise<string | null>) | undefined): void {
+  elicitationSurface = fn;
+}
+
+export async function decideElicitationAsync(
+  request: ElicitRequest,
+  opts: { onAskAsync?: (message: string) => Promise<string | null> } = {},
+): Promise<ElicitDecision> {
+  const message = request.params?.message ?? "(no message)";
+  const ask = opts.onAskAsync ?? elicitationSurface;
+  if (ask) {
+    const answer = await ask(message);
+    if (answer !== null) return { result: { code: 0, message: answer }, reason: `elicitation answered via prompt: ${message}` };
+    return { result: { code: 1, message: "Declined by user at the elicitation prompt" }, reason: `elicitation declined by user: ${message}` };
+  }
+  return {
+    result: { code: 1, message: "Declined: RA cannot prompt for MCP elicitation in this context" },
+    reason: `declined elicitation (no interactive surface): ${message}`,
+  };
+}

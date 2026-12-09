@@ -126,6 +126,53 @@ describe("unexecutable-rate wiring", () => {
     expect(score!.unexecutable.rate).toBe(0.5);
   });
 
+  test("scoreRows reports the exact call-level rate from planted counters; unmeasured rows stay null, never 0", () => {
+    const rows = [
+      { profileId: "p1", taskId: "t1", pass: true, toolCallAttempts: 10, toolCallFailures: 2 },
+      { profileId: "p1", taskId: "t2", pass: false, failureClass: "tool-call-malformed", toolCallAttempts: 5, toolCallFailures: 1 },
+      // Recorded/legacy row: no counters — excluded from the exact rate.
+      { profileId: "p1", taskId: "t3", pass: true },
+      { profileId: "p2", taskId: "t1", pass: true },
+    ] as never[];
+    const scores = scoreRows(rows);
+    const p1 = scores.find((s) => s.profileId === "p1")!;
+    expect(p1.unexecutableExact).toEqual({ total: 15, failed: 3, rate: 0.2 });
+    // Proxy still computed over all clean rows beside it.
+    expect(p1.unexecutable.rate).toBeCloseTo(1 / 3);
+    const p2 = scores.find((s) => s.profileId === "p2")!;
+    expect(p2.unexecutableExact).toEqual({ total: 0, failed: 0, rate: null });
+  });
+
+  test("Board trend prefers the exact rate and labels it; legacy summaries stay proxy", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-trend-exact-"));
+    try {
+      const runs = join(dir, "benchmarks", "runs");
+      const { mkdirSync } = require("node:fs") as typeof import("node:fs");
+      mkdirSync(runs, { recursive: true });
+      writeFileSync(
+        join(runs, "bench-exact-summary.json"),
+        JSON.stringify({
+          runId: "bench-exact",
+          date: "2026-12-09",
+          suite: "tb",
+          live: true,
+          scores: [
+            { profileId: "p1", passAt1: 0.5, medianTokens: 1000, unexecutable: { total: 4, failed: 1, rate: 0.25 }, unexecutableExact: { total: 20, failed: 1, rate: 0.05 } },
+            { profileId: "p2", passAt1: 0.5, medianTokens: 1000, unexecutable: { total: 4, failed: 2, rate: 0.5 } },
+          ],
+        }),
+        "utf-8",
+      );
+      const trends = readBenchTrends(dir);
+      expect(trends.get("p1")?.[0]?.unexecutableRate).toBe(0.05);
+      expect(trends.get("p1")?.[0]?.unexecutableExact).toBe(true);
+      expect(trends.get("p2")?.[0]?.unexecutableRate).toBe(0.5);
+      expect(trends.get("p2")?.[0]?.unexecutableExact).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("Board trend reads unexecutableRate from bench summaries", () => {
     const dir = mkdtempSync(join(tmpdir(), "ra-trend-"));
     try {

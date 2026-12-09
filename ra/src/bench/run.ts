@@ -29,7 +29,7 @@ import { loadEnv } from "../../../anubis/src/env.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
 import { RA_ROOT } from "../paths.ts";
 import { genericProfile, type HarnessProfile } from "../harness/matrix.ts";
-import { classifyFailure, legUnexecutableRate, type FailureClass } from "../harness/failures.ts";
+import { classifyFailure, legUnexecutableRate, legExactUnexecutableRate, type FailureClass } from "../harness/failures.ts";
 import { resolveForcedHarness } from "../harness/wiring.ts";
 import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
 import { applyTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
@@ -118,6 +118,12 @@ export interface LaneResult {
   wallMs: number;
   /** True when tokens are chars/4 estimates (recorded lane), false for ledger-measured. */
   tokensEstimated: boolean;
+  /** P6.4 (2026-12-09): attempted tool calls in this cell (live lane).
+   * Absent = unmeasured (recorded lane replays solutions, no model
+   * replies pass through repair). */
+  toolCallAttempts?: number;
+  /** Attempted calls repair could not make executable. */
+  toolCallFailures?: number;
 }
 
 export type BenchLane = (input: LaneInput) => Promise<LaneResult>;
@@ -185,6 +191,9 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
     } as RaConfig;
     (cfg as RaConfig & { tier_models?: Record<string, string> }).tier_models = { meta: model, light: model, heavy: model, code: model };
     const before = loadUsage();
+    // P6.4: repair counters ride the cell like usage does — the error
+    // path below must carry them too (a dead cell still attempted calls).
+    const repairTotals = { attempts: 0, failures: 0 };
     const usageDelta = (): LaneResult => {
       const after = loadUsage();
       let tokensIn = 0;
@@ -200,7 +209,7 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
           costUsd += estimateCost(m, inD, outD);
         }
       }
-      return { tokensIn, tokensOut, costUsd, wallMs: Date.now() - t0, tokensEstimated: false };
+      return { tokensIn, tokensOut, costUsd, wallMs: Date.now() - t0, tokensEstimated: false, toolCallAttempts: repairTotals.attempts, toolCallFailures: repairTotals.failures };
     };
     try {
       await runTaskAgent(
@@ -214,7 +223,7 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
       // Slow/cold gateway-local models: 10-minute chat leash unless
       // the captain set one. 429s retry via typed-error backoff.
       { RA_CHAT_TIMEOUT_MS: "600000", ...env },
-      { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id, pinModel: true },
+      { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id, pinModel: true, repairTotals },
       );
     } catch (e) {
       // P5.2: a failed cell still consumed tokens and wall-clock —
@@ -252,6 +261,11 @@ export interface BenchRow {
   failureClass?: FailureClass;
   /** Failed verifier check names (failed rows only) — classification evidence. */
   failedChecks?: string[];
+  /** P6.4 (2026-12-09): attempted tool calls in this cell (live lane).
+   * Absent on recorded/legacy rows = unmeasured, never 0. */
+  toolCallAttempts?: number;
+  /** Attempted calls repair could not make executable. */
+  toolCallFailures?: number;
 }
 
 export interface ProfileScore {
@@ -272,6 +286,10 @@ export interface ProfileScore {
    * tool-call-malformed rows / clean rows (harness/failures.ts
    * legUnexecutableRate). Labelled proxy wherever reported. */
   unexecutable: { total: number; failed: number; rate: number | null };
+  /** P6.4 (2026-12-09): call-level exact unexecutable rate over rows
+   * carrying repair counters (harness/failures.ts
+   * legExactUnexecutableRate). rate null = unmeasured leg. */
+  unexecutableExact: { total: number; failed: number; rate: number | null };
   medianTokens: number;
   medianWallMs: number;
   totalCostUsd: number;
@@ -340,6 +358,7 @@ export function scoreRows(rows: BenchRow[]): ProfileScore[] {
       providerErrors,
       cleanPassAt1,
       unexecutable: legUnexecutableRate(rs),
+      unexecutableExact: legExactUnexecutableRate(rs),
       medianTokens: median(rs.map((r) => r.tokensIn + r.tokensOut)),
       medianWallMs: median(rs.map((r) => r.wallMs)),
       totalCostUsd: rs.reduce((s, r) => s + r.costUsd, 0),
@@ -528,6 +547,9 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             tokensEstimated: laneResult.tokensEstimated,
             wallMs: laneResult.wallMs,
             costUsd: laneResult.costUsd,
+            ...(laneResult.toolCallAttempts !== undefined
+              ? { toolCallAttempts: laneResult.toolCallAttempts, toolCallFailures: laneResult.toolCallFailures ?? 0 }
+              : {}),
             ...(verify.error ? { verifyError: verify.error } : {}),
             ...(verify.pass
               ? {}

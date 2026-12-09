@@ -292,10 +292,20 @@ export function providerEffortParams(effort: EffortDecision, providerKind: strin
 export interface RepairRunState {
   /** Consecutive tool calls that needed a true repair (reset on a clean call). */
   attempts: number;
+  /** P6.4 (2026-12-09): cumulative call-level counters for the exact
+   * unexecutable rate — shared across continuations/subagents when the
+   * caller passes one totals object; streak resets never touch these. */
+  totals?: RepairTotals;
 }
 
-export function newRepairRunState(): RepairRunState {
-  return { attempts: 0 };
+/** Cumulative attempted/failed tool-call counts (exact-rate numerator/denominator). */
+export interface RepairTotals {
+  attempts: number;
+  failures: number;
+}
+
+export function newRepairRunState(totals?: RepairTotals): RepairRunState {
+  return totals ? { attempts: 0, totals } : { attempts: 0 };
 }
 
 /** Format encodings, not repairs: they never consume the repair budget.
@@ -359,6 +369,10 @@ export function repairForRun(
 ): RepairRunResult {
   const attempted = attemptedToolCall(raw);
   const result = repairToolCall(raw, profile);
+  // P6.4: count every attempted call once; a failure is an attempted
+  // call repair could not make executable (incl. budget exhaustion
+  // below, which flips ok=false on the returned result).
+  if (attempted && state.totals) state.totals.attempts++;
   const needsRepair = !result.ok || result.repairs.some((r) => !CLEAN_REPAIRS.has(r));
   if (!needsRepair) {
     state.attempts = 0;
@@ -366,6 +380,7 @@ export function repairForRun(
   }
   const max = profile.toolCall.maxRepairAttempts;
   if (state.attempts >= max) {
+    if (attempted && state.totals) state.totals.failures++;
     return {
       ok: false,
       repairs: result.repairs,
@@ -377,6 +392,7 @@ export function repairForRun(
     };
   }
   state.attempts++;
+  if (attempted && !result.ok && state.totals) state.totals.failures++;
   return { ...result, attempted };
 }
 

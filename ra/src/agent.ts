@@ -156,6 +156,11 @@ export interface TaskResult {
   /** True when any chat in the run lacked provider usage, so the token
    *  totals above include chars/4 estimates (P5.6 MoA accounting). */
   tokensEstimated?: boolean;
+  /** P6.4 (2026-12-09): attempted tool calls across the run (exact
+   * unexecutable-rate denominator). Absent when no repair pass ran. */
+  toolCallAttempts?: number;
+  /** Attempted calls repair could not make executable (numerator). */
+  toolCallFailures?: number;
   /** P7: the routing decision that selected this run's level+model
    *  (inputs, candidates, chosen, rejected reasons) — "why this model". */
   routing?: RoutingJournalRecord;
@@ -1352,6 +1357,9 @@ export interface RunTaskAgentOptions {
   questionSurface?: (question: string, options: string[]) => Promise<string | null>;
   /** P8 W1-M8: steer inbox poll for this run. */
   steerPoll?: () => string[];
+  /** P6.4 bench seam: caller-owned repair counters (attempted/failed
+   * tool calls), accumulated across the run incl. failure paths. */
+  repairTotals?: { attempts: number; failures: number };
 }
 
 export async function runTaskAgent(
@@ -1382,19 +1390,23 @@ async function runAdaptive(
   // P5.4: token/cost totals accumulate across continuations so the
   // NDJSON step.done for the stage reports the whole stage's spend.
   const usageTotals = { tokensIn: 0, tokensOut: 0, costUsd: 0, estimated: false };
-  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated });
+  // P6.4: repair counters accumulate across continuations like usage.
+  // Bench seam: a caller-owned totals object accumulates even when the
+  // run throws mid-cell (dead cells still attempted tool calls).
+  const repairTotals = runOpts.repairTotals ?? { attempts: 0, failures: 0 };
+  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated, toolCallAttempts: repairTotals.attempts, toolCallFailures: repairTotals.failures });
   const stats: ContextStats = { windowTokens: 0, usedTokens: 0, source: "", resumes: 0, compactions: 0, escalations: 0 };
   const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
   // P6.4: stats ride both paths — legacy compaction events must land
   // in the run record too, never vanish with the non-adaptive branch.
-  if (!adaptive) return attachStats(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals }));
-  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals });
+  if (!adaptive) return attachStats(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals, repairTotals }));
+  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals, repairTotals });
   let resumes = 0;
   while (result.status === "resumable" && resumes < policy.resumeLimit) {
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride });
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1409,7 +1421,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1432,7 +1444,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[] } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[] } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1637,7 +1649,7 @@ async function executeTaskAgent(
   let harness: ResolvedHarness = opts.harnessProfileId
     ? resolveForcedHarness(opts.harnessProfileId)
     : harnessForModel(configured);
-  const repairState: RepairRunState = newRepairRunState();
+  const repairState: RepairRunState = newRepairRunState(opts.repairTotals);
   // P6.4 task-fit subset: Legion passes its subagent role via
   // opts.toolRole; standalone runs map the agent role.
   const toolSubset = toolSubsetForRole(opts.toolRole ?? role);
@@ -2683,6 +2695,8 @@ async function runAssistantTurn(
       const capabilities = assistantCapabilities(config, ctx.capabilities);
       // P4.4: the assistant lane's small model also runs under its profile.
       const aHarness = resolveRunHarness(model);
+      // Assistant lane has no run-level totals surface (bench forces the
+      // ptah pipeline); its repair streak stays local to the turn.
       const aRepairState = newRepairRunState();
       const hint = buildToolHint(ASSISTANT_TOOLS, [], aHarness.profile);
       const system = `${assistantSystemPrompt(ctx.cwd)}\n${hint}`;

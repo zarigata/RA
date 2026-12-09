@@ -264,9 +264,11 @@ export function proposeEdits(
 // Two honest levels:
 // - repairFailureRate: CALL-level, exact — over repair attempts
 //   (attempted calls only; prose is not a failed call). This is the
-//   ROADMAP definition; the runner does not yet export per-call
-//   counts into bench rows, so live legs cannot report it until that
-//   signal lands (queued: bench/run.ts + Board trend, W4).
+//   ROADMAP definition. The runner exports per-call counts into
+//   bench rows since 2026-12-09 (wiring RepairTotals → TaskResult →
+//   BenchRow.toolCallAttempts/Failures → legExactUnexecutableRate);
+//   rows without counts (recorded lane, pre-2026-12-09 summaries)
+//   report the exact rate as unmeasured, never as 0%.
 // - legUnexecutableRate: ROW-level proxy over bench rows —
 //   tool-call-malformed rows / clean rows (provider-error rows
 //   excluded, infra is not unexecutability). Labelled a proxy
@@ -297,6 +299,27 @@ export function repairFailureRate(attempts: RepairAttempt[]): UnexecutableRate {
 
 export interface LegRowLike {
   failureClass?: string;
+}
+
+export interface LegCallRowLike {
+  toolCallAttempts?: number;
+  toolCallFailures?: number;
+}
+
+/**
+ * Call-level exact rate per leg from bench-row counters. Rows that
+ * carry no counters are unmeasured and excluded; when no row measured
+ * anything the rate is null (unmeasured, not 0%).
+ */
+export function legExactUnexecutableRate(rows: LegCallRowLike[]): UnexecutableRate {
+  let total = 0;
+  let failed = 0;
+  for (const r of rows) {
+    if (typeof r.toolCallAttempts !== "number") continue;
+    total += r.toolCallAttempts;
+    failed += r.toolCallFailures ?? 0;
+  }
+  return { total, failed, rate: total ? failed / total : null };
 }
 
 /** Row-level proxy: tool-call-malformed rows / clean rows per leg. */

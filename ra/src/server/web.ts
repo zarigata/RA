@@ -421,8 +421,11 @@ export interface BenchTrendPoint {
   live: boolean;
   passAt1: number;
   medianTokens: number;
-  /** P8 W1 (W3 queued): row-level unexecutable-rate proxy (null = unmeasured). */
+  /** Unexecutable rate: call-level exact when the summary carries it
+   * (P6.4 2026-12-09), else the row-level proxy; null = unmeasured. */
   unexecutableRate?: number | null;
+  /** True when unexecutableRate is the call-level exact rate. */
+  unexecutableExact?: boolean;
 }
 
 export interface BenchBoardInfo {
@@ -813,9 +816,12 @@ export function readBenchTrends(cwd: string): Map<string, BenchTrendPoint[]> {
         live: s.live === true,
         passAt1: score.passAt1,
         medianTokens: typeof score.medianTokens === "number" ? score.medianTokens : 0,
-        unexecutableRate: typeof (score as { unexecutable?: { rate?: number | null } }).unexecutable?.rate === "number"
-          ? (score as { unexecutable: { rate: number } }).unexecutable.rate
-          : null,
+        unexecutableRate: typeof (score as { unexecutableExact?: { rate?: number | null } }).unexecutableExact?.rate === "number"
+          ? (score as { unexecutableExact: { rate: number } }).unexecutableExact.rate
+          : typeof (score as { unexecutable?: { rate?: number | null } }).unexecutable?.rate === "number"
+            ? (score as { unexecutable: { rate: number } }).unexecutable.rate
+            : null,
+        unexecutableExact: typeof (score as { unexecutableExact?: { rate?: number | null } }).unexecutableExact?.rate === "number",
       });
       byProfile.set(score.profileId, list);
     }
@@ -1357,7 +1363,7 @@ export function sparklineSvg(points: BenchTrendPoint[], pick: (p: BenchTrendPoin
     segments.push(`<circle class="${p.live ? "spark-live" : "spark-rec"}-dot" cx="${x(i).toFixed(1)}" cy="${y(pick(p)).toFixed(1)}" r="1.6"/>`);
   });
   const title = points
-    .map((p) => `${p.date} ${p.suite} pass@1 ${(p.passAt1 * 100).toFixed(0)}% · median ${fmtTokens(p.medianTokens)} tok · unexec ${p.unexecutableRate != null ? `${(p.unexecutableRate * 100).toFixed(1)}% (proxy)` : "n/a"}${p.live ? "" : " (recorded)"}`)
+    .map((p) => `${p.date} ${p.suite} pass@1 ${(p.passAt1 * 100).toFixed(0)}% · median ${fmtTokens(p.medianTokens)} tok · unexec ${p.unexecutableRate != null ? `${(p.unexecutableRate * 100).toFixed(1)}% (${p.unexecutableExact ? "exact" : "proxy"})` : "n/a"}${p.live ? "" : " (recorded)"}`)
     .join("\n");
   return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img"><title>${escapeHtml(title)}</title>${segments.join("")}</svg>`;
 }
@@ -1370,7 +1376,7 @@ function trendCell(trend: BenchTrendPoint[], paretoOptimal = false): string {
   const pad = (hi - lo) * 0.15 || Math.max(1, hi * 0.1);
   const last = trend[trend.length - 1]!;
   const star = paretoOptimal ? ' <span class="pareto-star" title="Pareto-optimal: no profile beats this pass@1 at lower median tokens">★</span>' : "";
-  const unexec = last.unexecutableRate != null ? ` · unexec ${(last.unexecutableRate * 100).toFixed(1)}%` : "";
+  const unexec = last.unexecutableRate != null ? ` · unexec ${(last.unexecutableRate * 100).toFixed(1)}%${last.unexecutableExact ? "" : " (proxy)"}` : "";
   return `<span class="trend-cell">${sparklineSvg(trend, (p) => p.passAt1, [0, 1], 16)}${sparklineSvg(trend, (p) => p.medianTokens, [lo - pad, hi + pad], 11)}<span class="trend-last">${(last.passAt1 * 100).toFixed(0)}% · ${fmtTokens(last.medianTokens)} tok${unexec}${star}</span></span>`;
 }
 

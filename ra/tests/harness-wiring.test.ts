@@ -147,6 +147,36 @@ describe("P4.4 repair strategy enforcement", () => {
     }
   });
 
+  test("P6.4 repair totals count attempted calls exactly; prose and streak resets do not move them", () => {
+    const totals = { attempts: 0, failures: 0 };
+    const state = newRepairRunState(totals);
+    // Clean call: attempted, executable.
+    expect(repairForRun(clean, strict, state).ok).toBe(true);
+    expect(totals).toEqual({ attempts: 1, failures: 0 });
+    // Planted dialect failure under strict: attempted, unexecutable.
+    expect(repairForRun(trailingComma, strict, state).ok).toBe(false);
+    expect(totals).toEqual({ attempts: 2, failures: 1 });
+    // Plain prose is not an attempted call — counters untouched.
+    repairForRun("Here is my plan for the fix.", strict, state);
+    expect(totals).toEqual({ attempts: 2, failures: 1 });
+    // Repaired-success counts as an attempt, not a failure. A fresh
+    // streak sharing the same totals (continuation shape) keeps counting.
+    const state2 = newRepairRunState(totals);
+    expect(repairForRun(trailingComma, lenient, state2).ok).toBe(true);
+    expect(totals).toEqual({ attempts: 3, failures: 1 });
+    // Budget exhaustion is a failure; the clean-call streak reset
+    // that follows must not reset the cumulative totals.
+    const max = lenient.toolCall.maxRepairAttempts;
+    for (let i = 1; i < max; i++) repairForRun(trailingComma, lenient, state2);
+    const before = { ...totals };
+    expect(repairForRun(trailingComma, lenient, state2).budgetExhausted).toBe(true);
+    expect(totals.attempts).toBe(before.attempts + 1);
+    expect(totals.failures).toBe(before.failures + 1);
+    repairForRun(clean, lenient, state2);
+    expect(state2.attempts).toBe(0);
+    expect(totals.failures).toBe(before.failures + 1);
+  });
+
   test("maxRepairAttempts caps a consecutive repair streak; a clean call resets it", () => {
     const state = newRepairRunState();
     const max = lenient.toolCall.maxRepairAttempts;

@@ -20,7 +20,7 @@
 // one JSONL row. Verify controls run first: a task whose verifier fails
 // its own controls aborts the bench (broken tasks never score).
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
@@ -32,7 +32,8 @@ import { genericProfile, type HarnessProfile } from "../harness/matrix.ts";
 import { classifyFailure, legUnexecutableRate, legExactUnexecutableRate, type FailureClass } from "../harness/failures.ts";
 import { resolveForcedHarness } from "../harness/wiring.ts";
 import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
-import { applyTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
+import { applyTransition, evaluateTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
+import { paretoReport } from "./pareto.ts";
 import {
   cleanupWorktree,
   copyTree,
@@ -400,6 +401,14 @@ export interface BenchRunOptions {
   cwd?: string;
   statusPath?: string;
   now?: () => Date;
+  /**
+   * Resume a checkpointed run by id: completed (profile × task ×
+   * runIndex) cells are skipped; config mismatch against the meta
+   * sidecar refuses by name (BenchResumeError). Requires artifacts.
+   */
+  resume?: string;
+  /** Test hook: throw BenchAbortError after N newly checkpointed cells. */
+  abortAfterCells?: number;
 }
 
 export interface BenchSummary {
@@ -417,6 +426,194 @@ export interface BenchSummary {
   rows: number;
   /** P6.4 correctness-vs-cost frontier for this run's legs. */
   pareto?: import("./pareto.ts").ParetoReport & { costAxis: "usd" | "tokens" };
+  /** True when fewer than totalCells rows are checkpointed (resumable, never a full measurement). */
+  partial?: boolean;
+  /** Cells checkpointed so far (profile × task × runIndex). */
+  completedCells?: number;
+  /** Cells in the full run (profiles × selected tasks × runs). */
+  totalCells?: number;
+  /** True when this run was completed via --resume after an interruption. */
+  resumed?: boolean;
+}
+
+// ------------------------------------------------------------ checkpointing
+//
+// Live cells take 30–70 min; VM reboots kill whole cells. Same pattern
+// as the hybrid bench: meta sidecar before the first cell, one fsync'd
+// JSONL row per completed cell, --resume re-runs only missing cells.
+// A reboot loses at most the in-flight cell.
+
+/** Resume refused: missing meta sidecar or config mismatch (named, never silent). */
+export class BenchResumeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BenchResumeError";
+  }
+}
+
+/**
+ * Test hook simulating a mid-run kill (VM reboot): thrown after N
+ * newly checkpointed cells. Checkpointed rows survive; no summary
+ * is written — exactly like a real kill.
+ */
+export class BenchAbortError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BenchAbortError";
+  }
+}
+
+/** Run configuration sidecar, written before the first cell runs. */
+export interface BenchRunMeta {
+  runId: string;
+  suite: BenchSuite;
+  model: string;
+  profileIds: string[];
+  runs: number;
+  live: boolean;
+  endpoint: string;
+  scaffoldVersion: string;
+  /** Selected task ids for this run (full suite unless --tasks). */
+  taskIds: string[];
+  /** Every task id in the suite (tuned coverage is judged against this). */
+  suiteTaskIds: string[];
+  controls: ControlResult[];
+  startedAt: string;
+  cwd: string;
+}
+
+export function benchCellKey(profileId: string, taskId: string, runIndex: number): string {
+  return `${profileId}|${taskId}|${runIndex}`;
+}
+
+export function benchMetaPath(runId: string, runsDir: string): string {
+  return join(runsDir, `${runId}-meta.json`);
+}
+
+export function benchRowsPath(runId: string, runsDir: string): string {
+  return join(runsDir, `${runId}.jsonl`);
+}
+
+export function loadBenchMeta(runId: string, runsDir: string): BenchRunMeta | null {
+  const path = benchMetaPath(runId, runsDir);
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf-8")) as BenchRunMeta;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checkpointed rows for a run. Torn trailing lines (kill mid-write)
+ * are skipped — the cell simply re-runs on resume. Duplicate cell
+ * keys keep the first row (a checkpointed cell is never re-run).
+ */
+export function loadBenchRows(runId: string, runsDir: string): BenchRow[] {
+  const path = benchRowsPath(runId, runsDir);
+  if (!existsSync(path)) return [];
+  const rows: BenchRow[] = [];
+  const seen = new Set<string>();
+  for (const line of readFileSync(path, "utf-8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line) as BenchRow;
+      const key = benchCellKey(row.profileId, row.taskId, row.runIndex);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push(row);
+    } catch {
+      // torn write from a kill: skip, the cell re-runs on resume
+    }
+  }
+  return rows;
+}
+
+/** Append one completed cell row and fsync — a reboot loses at most the in-flight cell. */
+export function appendBenchRow(runId: string, runsDir: string, row: BenchRow): void {
+  mkdirSync(runsDir, { recursive: true });
+  const fd = openSync(benchRowsPath(runId, runsDir), "a");
+  try {
+    writeSync(fd, JSON.stringify(row) + "\n");
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Summary computed from meta + checkpointed rows (on demand;
+ * partial-aware). Transitions are applied to the store only when
+ * `finalize` is set (run completion or budget terminal); an
+ * on-demand partial summary never tunes — tuned labelling stays
+ * complete-full-suite-live only, exactly as before.
+ */
+export function buildBenchSummary(
+  meta: BenchRunMeta,
+  rows: BenchRow[],
+  opts: { budgetExceeded?: boolean; resumed?: boolean; finalize?: boolean; store?: EvalStatusStore } = {},
+): BenchSummary {
+  const totalCells = meta.profileIds.length * meta.taskIds.length * meta.runs;
+  const partial = rows.length < totalCells;
+  const scores = scoreRows(rows);
+  const transitions = scores.map((score) => {
+    const input = {
+      profileId: score.profileId,
+      suite: meta.suite,
+      live: meta.live,
+      model: meta.model,
+      endpoint: meta.endpoint,
+      scaffoldVersion: meta.scaffoldVersion,
+      suiteTaskIds: meta.suiteTaskIds,
+      coveredTaskIds: Object.keys(score.perTask),
+      passAt1: score.passAt1,
+      runsPerTask: score.runsPerTask,
+      date: meta.startedAt.slice(0, 10),
+      providerErrors: score.providerErrors,
+      totalRows: score.tasks * score.runsPerTask,
+      cleanPassAt1: score.cleanPassAt1,
+    };
+    if (opts.finalize) {
+      const decision: TransitionDecision = applyTransition(opts.store ?? loadEvalStatusStore(), input);
+      return { profileId: score.profileId, tuned: decision.tuned, reason: decision.reason };
+    }
+    if (partial) {
+      return {
+        profileId: score.profileId,
+        tuned: false,
+        reason: `partial run ${rows.length}/${totalCells} cells — tuned transitions apply only on completion; resume with: ra bench run --resume ${meta.runId}${meta.live ? " --live" : ""}`,
+      };
+    }
+    const decision = evaluateTransition(input);
+    return { profileId: score.profileId, tuned: decision.tuned, reason: decision.reason };
+  });
+  return {
+    runId: meta.runId,
+    suite: meta.suite,
+    model: meta.model,
+    live: meta.live,
+    endpoint: meta.endpoint,
+    scaffoldVersion: meta.scaffoldVersion,
+    date: meta.startedAt.slice(0, 10),
+    controls: meta.controls,
+    scores,
+    transitions,
+    budgetExceeded: !!opts.budgetExceeded,
+    rows: rows.length,
+    pareto: paretoReport(rows),
+    partial,
+    completedCells: rows.length,
+    totalCells,
+    ...(opts.resumed ? { resumed: true } : {}),
+  };
+}
+
+/** On-demand summary for a checkpointed run (null when no meta sidecar exists). */
+export function summarizeBenchRun(runId: string, cwd: string = RA_ROOT): BenchSummary | null {
+  const runsDir = join(cwd, "benchmarks", "runs");
+  const meta = loadBenchMeta(runId, runsDir);
+  if (!meta) return null;
+  return buildBenchSummary(meta, loadBenchRows(runId, runsDir));
 }
 
 export function benchRunId(now: Date): string {
@@ -431,13 +628,43 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   // opts.cwd is an explicit repo-root override; the default anchors at
   // the RA repo root so bench paths never depend on the shell's cwd.
   const cwd = opts.cwd ?? RA_ROOT;
-  const now = (opts.now ?? (() => new Date()))();
-  const runId = benchRunId(now);
+  const writeArtifacts = opts.writeArtifacts !== false;
+  const runsDir = join(cwd, "benchmarks", "runs");
+
+  // Resume: the meta sidecar is the run's config of record. Any
+  // requested field that disagrees refuses by name — a resumed run
+  // must never silently become a different measurement.
+  let meta: BenchRunMeta | null = null;
+  if (opts.resume) {
+    if (!writeArtifacts) throw new BenchResumeError(`cannot resume '${opts.resume}': checkpointing requires artifacts (writeArtifacts is off)`);
+    meta = loadBenchMeta(opts.resume, runsDir);
+    if (!meta) throw new BenchResumeError(`cannot resume '${opts.resume}': no meta sidecar in benchmarks/runs/`);
+    const mismatch = (field: string, metaValue: unknown, requested: unknown) => {
+      throw new BenchResumeError(`bench resume config mismatch: ${field} meta=${metaValue} requested=${requested}`);
+    };
+    if (opts.suite !== meta.suite) mismatch("suite", meta.suite, opts.suite);
+    if (opts.model !== meta.model) mismatch("model", meta.model, opts.model);
+    if ((opts.runs ?? 1) !== meta.runs) mismatch("runs", meta.runs, opts.runs ?? 1);
+    if (!!opts.live !== meta.live) mismatch("live", meta.live, !!opts.live);
+    if ([...opts.profileIds].sort().join(",") !== [...meta.profileIds].sort().join(",")) {
+      mismatch("profileIds", meta.profileIds.join(","), opts.profileIds.join(","));
+    }
+    if (meta.scaffoldVersion !== SCAFFOLD_VERSION) mismatch("scaffoldVersion", meta.scaffoldVersion, SCAFFOLD_VERSION);
+  }
+
+  const now = meta ? new Date(meta.startedAt) : (opts.now ?? (() => new Date()))();
+  const runId = meta?.runId ?? benchRunId(now);
   const runs = opts.runs ?? 1;
   if (!(runs >= 1)) throw new BenchError(`--runs must be >= 1 (got ${opts.runs})`);
   const allTasks = loadSuite(opts.suite, opts.tasksRoot ?? defaultTasksRoot(cwd));
   const tasks = opts.taskIds?.length ? allTasks.filter((t) => opts.taskIds!.includes(t.meta.id)) : allTasks;
   if (!tasks.length) throw new BenchError(`no tasks selected for suite '${opts.suite}'`);
+  if (meta) {
+    const selected = tasks.map((t) => t.meta.id).sort().join(",");
+    if (selected !== [...meta.taskIds].sort().join(",")) {
+      throw new BenchResumeError(`bench resume config mismatch: taskIds meta=${meta.taskIds.join(",")} requested=${tasks.map((t) => t.meta.id).join(",")}`);
+    }
+  }
   const profiles = opts.profileIds.map((id) => resolveForcedHarness(id).profile);
   if (!profiles.length) throw new BenchError("at least one profile is required (--profile <id> or --generic)");
 
@@ -470,8 +697,9 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   }
 
   // Controls first: a task whose verifier fails its own controls is a
-  // task defect — abort before scoring anything.
-  const controls = await runControls(tasks);
+  // task defect — abort before scoring anything. A resumed run reuses
+  // the controls recorded in its meta (already proven at fire time).
+  const controls = meta ? meta.controls : await runControls(tasks);
   const badControls = controls.filter((c) => !c.ok);
   if (badControls.length) {
     throw new BenchError(
@@ -479,9 +707,36 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     );
   }
 
+  // Meta sidecar before the first cell: a kill from here on leaves a
+  // resumable run, never an orphan rows file.
+  if (!meta) {
+    meta = {
+      runId,
+      suite: opts.suite,
+      model: opts.model,
+      profileIds: opts.profileIds,
+      runs,
+      live: !!opts.live,
+      endpoint: opts.endpoint ?? (opts.live ? "configured" : "recorded"),
+      scaffoldVersion: SCAFFOLD_VERSION,
+      taskIds: tasks.map((t) => t.meta.id),
+      suiteTaskIds: allTasks.map((t) => t.meta.id),
+      controls,
+      startedAt: now.toISOString(),
+      cwd,
+    };
+    if (writeArtifacts) {
+      mkdirSync(runsDir, { recursive: true });
+      writeFileSync(benchMetaPath(runId, runsDir), JSON.stringify(meta, null, 2) + "\n");
+      if (!existsSync(benchRowsPath(runId, runsDir))) writeFileSync(benchRowsPath(runId, runsDir), "");
+    }
+  }
+
   const lane = opts.lane ?? (opts.live ? liveLane(loadRaConfig(), loadEnv()) : recordedLane());
-  const rows: BenchRow[] = [];
-  let spent = 0;
+  const rows: BenchRow[] = opts.resume ? loadBenchRows(runId, runsDir) : [];
+  const doneKeys = new Set(rows.map((r) => benchCellKey(r.profileId, r.taskId, r.runIndex)));
+  let spent = rows.reduce((s, r) => s + r.costUsd, 0);
+  let newCells = 0;
   let budgetExceeded = false;
 
   const rootEvent: LegionTreeEvent = {
@@ -497,6 +752,8 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   outer: for (const profile of profiles) {
     for (const task of tasks) {
       for (let runIndex = 1; runIndex <= runs; runIndex++) {
+        // Resume: a checkpointed cell is never re-run.
+        if (doneKeys.has(benchCellKey(profile.id, task.meta.id, runIndex))) continue;
         if (opts.budgetUsd !== undefined && spent >= opts.budgetUsd) {
           budgetExceeded = true;
           break outer;
@@ -566,6 +823,13 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
                 }),
           };
           rows.push(row);
+          // Checkpoint before anything else can kill the process:
+          // the row is durable (fsync) before the next cell starts.
+          if (writeArtifacts) appendBenchRow(runId, runsDir, row);
+          newCells++;
+          if (opts.abortAfterCells !== undefined && newCells >= opts.abortAfterCells) {
+            throw new BenchAbortError(`bench run aborted after ${newCells} checkpointed cells (kill simulation) — resume with --resume ${runId}`);
+          }
           await opts.emitTree?.({
             id: nodeId,
             parentId: runId,
@@ -587,49 +851,14 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     }
   }
 
-  const scores = scoreRows(rows);
   const store: EvalStatusStore = loadEvalStatusStore(opts.statusPath);
-  const transitions = scores.map((score) => {
-    const covered = Object.keys(score.perTask);
-    const decision: TransitionDecision = applyTransition(store, {
-      profileId: score.profileId,
-      suite: opts.suite,
-      live: !!opts.live,
-      model: opts.model,
-      endpoint: opts.endpoint ?? (opts.live ? "configured" : "recorded"),
-      scaffoldVersion: SCAFFOLD_VERSION,
-      suiteTaskIds: allTasks.map((t) => t.meta.id),
-      coveredTaskIds: covered,
-      passAt1: score.passAt1,
-      runsPerTask: score.runsPerTask,
-      date: now.toISOString().slice(0, 10),
-      providerErrors: score.providerErrors,
-      totalRows: score.tasks * score.runsPerTask,
-      cleanPassAt1: score.cleanPassAt1,
-    });
-    return { profileId: score.profileId, tuned: decision.tuned, reason: decision.reason };
-  });
+  const summary = buildBenchSummary(meta, rows, { budgetExceeded, resumed: !!opts.resume, finalize: true, store });
 
-  const { paretoReport } = await import("./pareto.ts");
-  const summary: BenchSummary = {
-    runId,
-    suite: opts.suite,
-    model: opts.model,
-    live: !!opts.live,
-    endpoint: opts.endpoint ?? (opts.live ? "configured" : "recorded"),
-    scaffoldVersion: SCAFFOLD_VERSION,
-    date: now.toISOString().slice(0, 10),
-    controls,
-    scores,
-    transitions,
-    budgetExceeded,
-    rows: rows.length,
-    pareto: paretoReport(rows),
-  };
-
-  if (opts.writeArtifacts !== false) {
-    const runsDir = join(cwd, "benchmarks", "runs");
+  if (writeArtifacts) {
     mkdirSync(runsDir, { recursive: true });
+    // Rows were checkpointed per cell; this final rewrite only
+    // normalises the file (drops any torn trailing line a resume
+    // skipped). Content is identical either way.
     writeFileSync(join(runsDir, `${runId}.jsonl`), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
     writeFileSync(join(runsDir, `${runId}-summary.json`), JSON.stringify(summary, null, 2) + "\n");
     writeFileSync(join(runsDir, "bench-summary-latest.json"), JSON.stringify(summary, null, 2) + "\n");

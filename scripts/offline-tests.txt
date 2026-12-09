@@ -20,6 +20,7 @@ ra/tests/bench-external.test.ts
 ra/tests/bench-coder.test.ts
 ra/tests/bench-livefire.test.ts
 ra/tests/bench.test.ts
+ra/tests/bench-checkpoint.test.ts
 ra/tests/benchmark-artifacts.test.ts
 ra/tests/board-p55.test.ts
 ra/tests/board.test.ts

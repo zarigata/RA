@@ -19,6 +19,17 @@ Rules that govern every cell (unchanged):
 - Publish results in `benchmarks/RESULTS.md` with provenance
   (runId, served model, live lane, nonzero tokens) — never bare
   numbers, never recorded numbers as live.
+- **Checkpointing (2026-12-09):** every `ra bench run` cell fsyncs
+  its row to `benchmarks/runs/bench-<runid>.jsonl` as it completes,
+  with a `bench-<runid>-meta.json` sidecar written before the first
+  cell. Fire pattern: fire → reboot → resume, never re-fire from
+  zero:
+  `ra bench run --resume <runid> --live` re-runs only the missing
+  (profile × task × runIndex) cells; config mismatch against the
+  meta refuses by name. Progress anytime:
+  `ra bench summary --run <runid>` (PARTIAL x/y until complete).
+  A partial run never tunes; the tuned transition applies only
+  when the resumed run completes the full suite.
 - Cost: feverdream models are unpriced in the ledger ($0 gw in
   RESULTS.md). The real cost is lane-window pacing + wall time.
   Token estimates below are median-per-cell × cells from the

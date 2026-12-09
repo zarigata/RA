@@ -271,6 +271,13 @@ const FAMILY_DEFAULTS: Record<string, ProfilePatch> = {
     promptStyle: "compact",
     toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
   },
+  bonsai: {
+    // W3 (2026-12-08): gateway Bonsai lane. The code-27b sibling earned
+    // aggressive repair live (P6.1); the bare gateway id inherits the
+    // family shape until its own live cells differentiate it.
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
   generic: {},
 };
 
@@ -416,7 +423,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     roles: { planner: 3, builder: 5, critic: 2, scout: 3 },
     notes: "Best local coder per GB (30B MoE, 3.3B active, 256K nominal). RA LAN small-lane default class.",
   }),
-  profile("qwen3.8-27b", "Qwen3.8 27B (local)", "qwen", "local-large", ["qwen3.8", "qwen3.6", "qwen3.5", "qwen38-super", "tsdata-qwen3.8"], {
+  profile("qwen3.8-27b", "Qwen3.8 27B (local)", "qwen", "local-large", ["qwen3.8", "qwen3.6", "qwen3.5", "qwen38-super", "tsdata-qwen3.8-27b-uncensored", "tsdata-qwen3.8"], {
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
     notes: "24GB-class local pick (262K, vision). RA's configured small model family (qwen3.8:latest). Feverdream served ids (inferred mapping): qwen38-super, tsdata-qwen3.8 (route BROKEN 2026-12-05: gateway 'model qwen3.8 does not exist'), tsdata-qwen3.8-27b-uncensored.",
   }),
@@ -446,7 +453,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     roles: { planner: 3, builder: 4, critic: 2, scout: 5 },
     notes: "OpenRouter #8 (1.86%, +1.48pp/7d — fastest riser in the top 10). Cheap high-volume lane.",
   }),
-  profile("nemotron-3-ultra", "Nemotron 3 Ultra 550B", "nvidia", "mid-cloud", ["nemotron-3-ultra", "nemotron-3", "nemotron"], {
+  profile("nemotron-3-ultra", "Nemotron 3 Ultra 550B", "nvidia", "mid-cloud", ["nemotron-3-ultra", "nemotron-3", "nemotron-bolt", "nemotron"], {
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
     notes: "OpenRouter #9 (1.78%, 16.3T/30d). NVIDIA open MoE (550B-A55B, LatentMoE+MTP); aggressive repair until live evals say otherwise.",
   }),
@@ -607,6 +614,10 @@ profile("gpt-5.4-mini", "GPT-5.4 Mini", "openai", "mid-cloud", ["gpt-5.4-mini"],
   profile("phi-4", "Phi-4 (local)", "generic", "local-small", ["phi-4", "phi4"], {
     contextWindow: 16_000,
     contextBudget: 12_000,
+    // W3 compaction audit (2026-12-08): 6000 chars ≈ 1500 tok = 12.5%
+    // of the 12k budget per tool result — double every other
+    // local-small ratio. 3000 chars (6.25%) aligns the tier.
+    toolOutput: { headTailChars: 3_000, errorContextLines: 1 },
     roles: { planner: 2, builder: 3, critic: 1, scout: 2 },
     notes: "P4.3 slice 2 (2026-12-04): Queued slice-2 candidate; small Microsoft lane, reasoning-leaning; 16k window caps the budget. Smoke-passed only — not tuned until live evals land.",
   }),
@@ -778,12 +789,12 @@ profile("qwen3-235b-a22b", "Qwen3 235B-A22B (hosted)", "qwen", "mid-cloud", ["qw
     roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
     notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 60.3; 125B-A6B flash lane above the profiled qwen3.8-flash. Smoke-passed only — not tuned until live evals land.",
   }),
-profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["inkling-2-mini:26b-a5b", "inkling-2-mini"], {
+profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["inkling-2-mini:26b-a5b", "tsdata-inkling-2-mini", "inkling-2-mini"], {
     contextWindow: 1_000_000,
     roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
     notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 55.4; Thinking Machines 26B-A5B local sibling of the profiled Inkling 2 Small. Smoke-passed only — not tuned until live evals land.",
   }),
-  profile("qwen4-35b-a3b", "Qwen4 35B-A3B (local)", "qwen", "local-large", ["qwen4:35b-a3b", "qwen4-35b-a3b", "tsdata-qwen4", "qwen4"], {
+  profile("qwen4-35b-a3b", "Qwen4 35B-A3B (local)", "qwen", "local-large", ["qwen4:35b-a3b", "qwen4-35b-a3b", "tsdata-qwen4-uncensored", "tsdata-qwen4", "qwen4"], {
     contextWindow: 1_000_000,
     roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
     notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 52.3; next-gen Qwen local MoE lane. Smoke-passed only — not tuned until live evals land. Feverdream served ids (inferred mapping, 131k ctx): qwen4, tsdata-qwen4, tsdata-qwen4-uncensored (volume lane). 2026-12-06 caveat: AA Terminal-Bench 4.1 21.2% [I] — terminal-weak; RA live wave 120/120 provider-502 (unjudged). Volume/chat-coder lane until RA bench refutes.",
@@ -873,6 +884,45 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     roles: { planner: 2, builder: 3, critic: 2, scout: 5 },
     notes: "Matrix-refresh 2026-12-06: stealth small model for repeated coding subtasks/tool calls, 1M ctx, free during stealth (2026-12-04); evidence thin (one 16-task field test) — scout/tool-worker shape, conservative defaults.",
   }),
+  // ---- W3 harness maximisation (2026-12-08, P8): gateway-served ids
+  // that resolved only by family+tier inference (benchmarks/
+  // feverdream-model-map.json source=inferred) get registry profiles.
+  // Identity is gateway-claimed and the served context window is
+  // unverified for all six — tier-default windows, probe refresh owed
+  // before live cells (benchmarks/V1_FIRE_LIST.md). Smoke-passed only.
+  profile("bonsai", "Bonsai (gateway)", "bonsai", "mid-cloud", ["bonsai"], {
+    costTier: "low",
+    roles: { planner: 2, builder: 4, critic: 2, scout: 3 },
+    notes: "W3 (2026-12-08): feverdream served id 'bonsai' (volume lane), distinct from tsdata-bonsai-code-27b (longest-alias keeps the code profile on its own ids). No public evidence on file — builder-leaning conservative shape, family aggressive repair from the code-27b live verdict.",
+  }),
+  profile("loop9b", "Loop 9B (gateway)", "generic", "local-small", ["loop9b", "loop-9b"], {
+    roles: { planner: 2, builder: 3, critic: 1, scout: 3 },
+    notes: "W3 (2026-12-08): feverdream served id 'loop9b' — 9B-class by served id. Previously mis-inferred mid-cloud (160k budget) because the size regex required a word boundary before '9b'; local-small shape now: 24k budget, whole-file edits, minimal prompts, verify everything.",
+  }),
+  profile("qwen-agent", "Qwen Agent (gateway)", "qwen", "code-specialized", ["qwen-agent"], {
+    editFormat: "search-replace",
+    roles: { planner: 4, builder: 5, critic: 3, scout: 3 },
+    notes: "W3 (2026-12-08): feverdream served id 'qwen-agent' (volume lane) — gateway's agentic Qwen lane by name; code-specialized shape (always self-review, aggressive fenced-JSON repair) with search-replace edits until live cells differentiate it.",
+  }),
+  profile("qwen-deep", "Qwen Deep (gateway)", "qwen", "mid-cloud", ["qwen-deep"], {
+    reasoning: "high",
+    temperature: 0.15,
+    latencyTier: "slow",
+    roles: { planner: 5, builder: 3, critic: 4, scout: 2 },
+    notes: "W3 (2026-12-08): feverdream served id 'qwen-deep' (volume lane) — deep-reasoning Qwen lane by name; planner/critic shape, high reasoning floor, slow latency tier. Thinking-tag leakage repair applies (W3 dialect corpus).",
+  }),
+  profile("qwen-fast", "Qwen Fast (gateway)", "qwen", "mid-cloud", ["qwen-fast"], {
+    reasoning: "low",
+    temperature: 0.15,
+    costTier: "low",
+    latencyTier: "fast",
+    roles: { planner: 2, builder: 4, critic: 2, scout: 5 },
+    notes: "W3 (2026-12-08): feverdream served id 'qwen-fast' (volume lane) — fast Qwen lane by name; scout/volume-builder shape. Wiring floors cloud volume effort at medium, leverage roles at high (effortFor) — the low profile level is the recorded intent, never a silent drop below those floors.",
+  }),
+  profile("qwen-local", "Qwen Local (gateway)", "qwen", "local-large", ["qwen-local"], {
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "W3 (2026-12-08): feverdream served id 'qwen-local' (volume lane) — gateway-local Qwen lane by name; local-large shape (96k planning budget, runtime-clamped by the serving host's num_ctx).",
+  }),
 ];
 
 /** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */
@@ -902,12 +952,16 @@ const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
   { family: "stepfun", needles: ["stepfun", "step-"] },
   { family: "recursive", needles: ["flint"] },
   { family: "upstage", needles: ["solar"] },
+  { family: "bonsai", needles: ["bonsai"] },
 ];
 
 function inferTier(bare: string): HarnessTier {
-  const local = /ollama|lmstudio|llamacpp|:|gguf|q4|q8/.test(bare) || /\b\d+b\b/.test(bare);
+  // W3 (2026-12-08): the size needle must not require a word boundary
+  // before the digits — gateway id "loop9b" (9B class) slipped to
+  // mid-cloud under /\b\d+b\b/. First <n>b token wins ("35b-a3b" → 35).
+  const size = bare.match(/(\d+(?:\.\d+)?)b(?![a-z])/);
+  const local = /ollama|lmstudio|llamacpp|:|gguf|q4|q8/.test(bare) || size !== null;
   if (local) {
-    const size = bare.match(/(\d+(?:\.\d+)?)b\b/);
     const params = size ? Number(size[1]) : 0;
     return params > 0 && params <= 14 ? "local-small" : "local-large";
   }

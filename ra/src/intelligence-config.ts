@@ -32,6 +32,7 @@ import {
   type ProviderPolicy,
 } from "../../anubis/src/provider-gateway.ts";
 import { laneForModel } from "./lanes.ts";
+import { EFFORT_CEILINGS, isEffortCeiling, type EffortLevel } from "./harness/wiring.ts";
 
 export const LEVELS = ["scarab", "anubis", "horus", "thoth", "ra"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -58,6 +59,14 @@ export interface TierSlot {
 /** ra.json `intelligence` block shape (snake_case, like the rest of ra.json). */
 export interface IntelligenceBlock {
   mode?: string;
+  /**
+   * Org effort-lock ceiling (P6.4): none|low|medium|high|max.
+   * Caps every effort decision (profile floors and user --effort
+   * alike); clamps are named in run records, never silent.
+   * `effortCeiling` is accepted as an alias spelling.
+   */
+  effort_ceiling?: string;
+  effortCeiling?: string;
   tiers?: Partial<Record<Level, { model?: string; allow_cloud?: boolean; endpoint_class?: string }>>;
   routing?: {
     /** Evidence-ranked level/model selection (default true when block present). */
@@ -192,6 +201,8 @@ export interface ResolvedIntelligence {
     visualCommand?: string;
     visualArtifact?: string;
   };
+  /** Org effort-lock ceiling in force (P6.4); absent = no ceiling. */
+  effortCeiling?: EffortLevel;
   /** True when an intelligence block was present in config. */
   configured: boolean;
 }
@@ -229,6 +240,16 @@ export function validateIntelligenceBlock(raw: unknown): string[] {
   walkSecrets(block, "");
   if (block.mode !== undefined && !(INTELLIGENCE_MODES as readonly string[]).includes(String(block.mode))) {
     issues.push(`intelligence.mode: must be one of ${INTELLIGENCE_MODES.join(" | ")} (got ${JSON.stringify(block.mode)})`);
+  }
+  // P6.4 org effort-lock ceiling: one value, two accepted spellings.
+  const ceilingSnake = block.effort_ceiling;
+  const ceilingCamel = block.effortCeiling;
+  if (ceilingSnake !== undefined && ceilingCamel !== undefined && ceilingSnake !== ceilingCamel) {
+    issues.push(`intelligence.effort_ceiling: effort_ceiling (${JSON.stringify(ceilingSnake)}) and effortCeiling (${JSON.stringify(ceilingCamel)}) disagree — set one spelling only`);
+  }
+  const ceiling = ceilingSnake ?? ceilingCamel;
+  if (ceiling !== undefined && !(EFFORT_CEILINGS as readonly string[]).includes(String(ceiling))) {
+    issues.push(`intelligence.effort_ceiling: must be one of ${EFFORT_CEILINGS.join(" | ")} (got ${JSON.stringify(ceiling)})`);
   }
   const tiers = block.tiers as Record<string, unknown> | undefined;
   if (tiers !== undefined) {
@@ -510,6 +531,9 @@ export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
       ...(block.verification?.visual_command ? { visualCommand: block.verification.visual_command } : {}),
       ...(block.verification?.visual_artifact ? { visualArtifact: block.verification.visual_artifact } : {}),
     },
+    ...(isEffortCeiling(block.effort_ceiling ?? block.effortCeiling)
+      ? { effortCeiling: (block.effort_ceiling ?? block.effortCeiling) as EffortLevel }
+      : {}),
     configured,
   };
 }

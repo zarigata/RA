@@ -131,8 +131,10 @@ export interface TaskResult {
   harness?: string;
   /** P6.4 effort surface: the reasoning effort in force for this run
    *  (profile reasoning × role floor), how it was applied to the
-   *  provider, and whether the provider could honour it. */
-  effort?: { level: string; applied: string; supported: boolean };
+   *  provider, and whether the provider could honour it. When the
+   *  org ceiling (intelligence.effort_ceiling) clamped the level,
+   *  clampedByCeiling/requestedLevel/ceiling name it — never silent. */
+  effort?: { level: string; applied: string; supported: boolean; decision?: string; clampedByCeiling?: boolean; requestedLevel?: string; ceiling?: string };
   /** P6.4 task-fit tool subset in force for this run. */
   toolSubset?: { role: string; verbs: string[] | "full"; label: string };
   /**
@@ -1930,7 +1932,7 @@ async function executeTaskAgent(
       ])].filter((m) => !candidatePolicyRejection(m, intelligence, config));
   const fallbackEvents: FallbackEvent[] = [];
   const withFallbacks = (r: TaskResult): TaskResult => {
-    const eff = effortFor(harness.profile, role === "thoth" ? "planner" : role, opts.effort ?? config.effort);
+    const eff = effortFor(harness.profile, role === "thoth" ? "planner" : role, opts.effort ?? config.effort, intelligence.effortCeiling);
     const params = providerEffortParams(eff, providerKindForProfile(harness.profile));
     return {
       ...r,
@@ -1938,7 +1940,13 @@ async function executeTaskAgent(
       routing: routingRecord,
       level: runLevel,
       harness: harness.profile.id,
-      effort: { level: eff.level, applied: params.label, supported: params.supported },
+      effort: {
+        level: eff.level,
+        applied: params.label,
+        supported: params.supported,
+        decision: eff.label,
+        ...(eff.clampedByCeiling ? { clampedByCeiling: true, requestedLevel: eff.requestedLevel, ceiling: eff.ceiling } : {}),
+      },
       toolSubset: { role: toolSubset.role, verbs: toolSubset.verbs ? [...toolSubset.verbs].sort() : "full", label: toolSubset.label },
       ...(fallbackEvents.length > 0 ? { fallbacks: [...fallbackEvents] } : {}),
     };
@@ -2056,7 +2064,7 @@ async function executeTaskAgent(
     // OpenAI-compat reasoning_effort / Ollama think). The April
     // lesson: an effort default nobody can see is a silent nerf.
     const effortRole = role === "thoth" ? "planner" : role;
-    const effort = effortFor(harness.profile, effortRole, opts.effort ?? config.effort);
+    const effort = effortFor(harness.profile, effortRole, opts.effort ?? config.effort, intelligence.effortCeiling);
     // Wire kind from the live client (a Claude model behind an
     // OpenAI-compat gateway takes reasoning_effort, not a thinking
     // budget); profile family is the fallback.

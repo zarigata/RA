@@ -161,7 +161,7 @@
       "description": "Lifecycle hooks (validated by ra hooks validate)"
     },
     "intelligence": {
-      "description": "Adaptive hybrid intelligence block (validated by ra config validate)"
+      "description": "Adaptive hybrid intelligence block (validated by ra config validate; effort_ceiling caps reasoning effort org-wide, clamps named in run records)"
     }
   }
 }

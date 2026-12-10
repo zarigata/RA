@@ -18,6 +18,8 @@ import { contextPolicy } from "../../anubis/src/context-limits.ts";
 import { EXIT } from "./exit-codes.ts";
 import { validateHooksConfig } from "./hooks/config.ts";
 import { validateIntelligenceBlock } from "./intelligence-config.ts";
+import { HARNESS_PROFILES } from "./harness/matrix.ts";
+import { effortRankOf, isEffortCeiling } from "./harness/wiring.ts";
 
 /**
  * Per-run --config KEY=VALUE overrides (P8 W1-M6): dotted keys set
@@ -273,6 +275,23 @@ export function validateConfigData(data: unknown, file: string): ConfigIssue[] {
     for (const message of validateIntelligenceBlock(cfg.intelligence)) {
       const key = message.split(":")[0] ?? "intelligence";
       issues.push({ file, key, expected: "a valid intelligence block (docs/ADAPTIVE_HYBRID.md)", severity: "error", message });
+    }
+    // P6.4 org effort-lock: name every profile whose own reasoning
+    // level the ceiling will clamp, so the lock's blast radius is
+    // visible at validate time, not discovered mid-run.
+    const intel = cfg.intelligence as Record<string, unknown>;
+    const ceiling = intel.effort_ceiling ?? intel.effortCeiling;
+    if (isEffortCeiling(ceiling)) {
+      const exceeding = HARNESS_PROFILES.filter((p) => effortRankOf(p.reasoning) > effortRankOf(ceiling)).map((p) => p.id);
+      if (exceeding.length) {
+        issues.push({
+          file,
+          key: "intelligence.effort_ceiling",
+          expected: "profiles at or under the ceiling run unclamped",
+          severity: "warning",
+          message: `intelligence.effort_ceiling=${ceiling}: ${exceeding.length} harness profile(s) exceed it and will clamp (named in run records): ${exceeding.join(", ")}`,
+        });
+      }
     }
   }
 
@@ -620,7 +639,7 @@ export function buildConfigSchema(): Record<string, unknown> {
       provider: { type: "object", description: "Provider blocks; apiKey must be an {env:VAR} template" },
       mcp: { type: "object", description: "MCP servers: {command,args} stdio or {url,headers} http" },
       hooks: { description: "Lifecycle hooks (validated by ra hooks validate)" },
-      intelligence: { description: "Adaptive hybrid intelligence block (validated by ra config validate)" },
+      intelligence: { description: "Adaptive hybrid intelligence block (validated by ra config validate; effort_ceiling caps reasoning effort org-wide, clamps named in run records)" },
     },
   };
 }

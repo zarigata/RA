@@ -554,7 +554,7 @@ export function bandIntelligenceOf(snapshot: IntelligenceSnapshot | null): BandI
   };
 }
 
-export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: LaneBandState[], intelligence?: BandIntelligence | null, userEffort?: import("../harness/wiring.ts").UserEffort): BandState {
+export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: LaneBandState[], intelligence?: BandIntelligence | null, userEffort?: import("../harness/wiring.ts").UserEffort, effortCeiling?: import("../harness/wiring.ts").EffortLevel): BandState {
   const all = flatten(tree);
   const reports = buildReport(loadUsage());
   const active = tree.find((n) => n.status === "running") ?? null;
@@ -574,8 +574,8 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
     activeEffort: active?.model
       ? (() => {
           const p = resolveRunHarness(active.model).profile;
-          const eff = effortFor(p, active.role === "thoth" ? "planner" : active.role, userEffort);
-          return `${eff.level} → ${providerEffortParams(eff, providerKindForProfile(p)).label}`;
+          const eff = effortFor(p, active.role === "thoth" ? "planner" : active.role, userEffort, effortCeiling);
+          return `${eff.level} → ${providerEffortParams(eff, providerKindForProfile(p)).label}${eff.clampedByCeiling ? ` (clamped by effort_ceiling=${eff.ceiling}, requested ${eff.requestedLevel})` : ""}`;
         })()
       : null,
     testStatus: tests,
@@ -1013,7 +1013,7 @@ export function buildBoardState(
     ...base,
     intelligence,
     hybridBench,
-    band: buildBand(base.tree, Date.now(), undefined, bandIntelligenceOf(intelligence), (() => { try { return loadRaConfig(join(RA_ROOT, "anubis")).effort; } catch { return undefined; } })()),
+    band: buildBand(base.tree, Date.now(), undefined, bandIntelligenceOf(intelligence), (() => { try { return loadRaConfig(join(RA_ROOT, "anubis")).effort; } catch { return undefined; } })(), (() => { try { return resolveIntelligence(loadRaConfig(join(RA_ROOT, "anubis"))).effortCeiling; } catch { return undefined; } })()),
     tasks: (() => {
       const live = buildTasks(base.tree);
       const liveIds = new Set(live.map((t) => t.id));

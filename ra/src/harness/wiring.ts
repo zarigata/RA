@@ -195,12 +195,35 @@ const LEVERAGE_EFFORT_ROLES = new Set(["planner", "synthesis", "architect", "cri
 const EFFORT_RANK: Record<string, number> = { none: 0, low: 1, medium: 2, high: 3, max: 4 };
 const EFFORT_BY_RANK = ["none", "low", "medium", "high", "max"] as const;
 
+export type EffortLevel = "none" | "low" | "medium" | "high" | "max";
+
 export interface EffortDecision {
-  level: "none" | "low" | "medium" | "high" | "max";
+  level: EffortLevel;
   /** leverage = high floor; volume = profile reasoning (cloud floor medium). */
   workClass: "leverage" | "volume";
   /** Human-readable provenance for status/Band/run records. */
   label: string;
+  /** Level the profile/role/user asked for before any org ceiling. */
+  requestedLevel: EffortLevel;
+  /** True when intelligence.effort_ceiling clamped the level down. */
+  clampedByCeiling: boolean;
+  /** The ceiling in force, when one is configured. */
+  ceiling?: EffortLevel;
+}
+
+/**
+ * Org effort-lock ceiling (P6.4, 2026-12-09 meta-watch: Claude Code
+ * 2.1.340 lockedEffortLevel). Configured as
+ * intelligence.effort_ceiling; caps every effort decision — profile
+ * floors and user --effort alike — and the clamp is always named in
+ * the decision label and run record, never silent.
+ */
+export const EFFORT_CEILINGS: readonly EffortLevel[] = ["none", "low", "medium", "high", "max"];
+export function isEffortCeiling(v: unknown): v is EffortLevel {
+  return typeof v === "string" && (EFFORT_CEILINGS as readonly string[]).includes(v);
+}
+export function effortRankOf(level: string): number {
+  return EFFORT_RANK[level] ?? 2;
 }
 
 /**
@@ -217,26 +240,48 @@ export function isUserEffort(v: string): v is UserEffort {
   return (USER_EFFORTS as readonly string[]).includes(v);
 }
 
-export function effortFor(profile: HarnessProfile, role: string, userEffort?: UserEffort): EffortDecision {
+export function effortFor(profile: HarnessProfile, role: string, userEffort?: UserEffort, ceiling?: EffortLevel): EffortDecision {
+  const workClass: EffortDecision["workClass"] = LEVERAGE_EFFORT_ROLES.has(role) ? "leverage" : "volume";
+  let requested: EffortLevel;
+  let provenance: string;
   // P8 W1-B5: an explicit user effort (--effort / TUI /effort) wins
   // over profile floors and is labelled as a user override — never a
   // silent change. "standard" = the profile+role default below.
   if (userEffort === "low" || userEffort === "high") {
-    const level = userEffort === "low" ? "low" : "high";
+    requested = userEffort === "low" ? "low" : "high";
+    provenance = `user --effort ${userEffort}; profile ${profile.reasoning}`;
+  } else {
+    const base = EFFORT_RANK[profile.reasoning] ?? 2;
+    if (workClass === "leverage") {
+      requested = EFFORT_BY_RANK[Math.max(base, EFFORT_RANK.high!)]!;
+      provenance = `leverage floor; profile ${profile.reasoning}`;
+    } else {
+      const cloud = profile.tier === "frontier-cloud" || profile.tier === "mid-cloud" || profile.tier === "code-specialized";
+      requested = EFFORT_BY_RANK[cloud ? Math.max(base, EFFORT_RANK.medium!) : base]!;
+      provenance = `volume; profile ${profile.reasoning}`;
+    }
+  }
+  // P6.4 org ceiling: caps the requested level (floors and user
+  // overrides alike); a clamp names itself, an under-ceiling
+  // decision is byte-identical to the no-ceiling label.
+  if (ceiling !== undefined && effortRankOf(requested) > effortRankOf(ceiling)) {
     return {
-      level,
-      workClass: LEVERAGE_EFFORT_ROLES.has(role) ? "leverage" : "volume",
-      label: `${level} (user --effort ${userEffort}; profile ${profile.reasoning})`,
+      level: ceiling,
+      workClass,
+      label: `${ceiling} (${provenance}; clamped by intelligence.effort_ceiling=${ceiling}, requested ${requested})`,
+      requestedLevel: requested,
+      clampedByCeiling: true,
+      ceiling,
     };
   }
-  const base = EFFORT_RANK[profile.reasoning] ?? 2;
-  if (LEVERAGE_EFFORT_ROLES.has(role)) {
-    const rank = Math.max(base, EFFORT_RANK.high!);
-    return { level: EFFORT_BY_RANK[rank]!, workClass: "leverage", label: `${EFFORT_BY_RANK[rank]} (leverage floor; profile ${profile.reasoning})` };
-  }
-  const cloud = profile.tier === "frontier-cloud" || profile.tier === "mid-cloud" || profile.tier === "code-specialized";
-  const rank = cloud ? Math.max(base, EFFORT_RANK.medium!) : base;
-  return { level: EFFORT_BY_RANK[rank]!, workClass: "volume", label: `${EFFORT_BY_RANK[rank]} (volume; profile ${profile.reasoning})` };
+  return {
+    level: requested,
+    workClass,
+    label: `${requested} (${provenance})`,
+    requestedLevel: requested,
+    clampedByCeiling: false,
+    ...(ceiling !== undefined ? { ceiling } : {}),
+  };
 }
 
 export interface ProviderEffortParams {

@@ -26,13 +26,13 @@
     "kimi-k3.1-pro": {
       "verdict": "refused",
       "deltaPassAt1": null,
-      "date": "2026-12-09",
-      "suite": "tb",
-      "latestRunId": "bench-2026-12-09T12-46-38",
+      "date": "2026-12-10",
+      "suite": "pro",
+      "latestRunId": "bench-2026-12-10T15-31-37",
       "previousRunId": null,
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "only one live tb summary for 'kimi-k3.1-pro' (bench-2026-12-09T12-46-38) — the gate needs a previous live summary to compare against"
+      "reason": "only one live pro summary for 'kimi-k3.1-pro' (bench-2026-12-10T15-31-37) — the gate needs a previous live summary to compare against"
     },
     "minimax-m3.1-flash": {
       "verdict": "refused",

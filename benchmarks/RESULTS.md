@@ -1,6 +1,6 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
-## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 4/8 banked (2026-12-09/10)
+## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 5/8 banked (2026-12-09/10)
 
 Live lane, recomputed from raw rows (`benchmarks/runs/bench-2026-12-09T12-46-38.jsonl`,
 bank commit `c933ec4`). Provenance: runId `bench-2026-12-09T12-46-38`,
@@ -190,6 +190,65 @@ edit-format-reject 3). No profile edit mid-wave, so the remaining
 kimi-k3.1-pro, `bench-2026-12-10T15-31-37`) in flight under wave
 v16. ≥4 tuned-families gate: **0 earned** — kimi, qwen4 and
 laguna repair targets, minimax positive but gate-unjudged.
+
+### Cell 5 — Pro kimi-k3.1-pro (banked 2026-12-10, provider-degraded)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-10T15-31-37.jsonl`, bank commit
+`20ebe21`). Provenance: runId `bench-2026-12-10T15-31-37`, served
+model `feverdream/nvidia/moonshotai/kimi-k3.1-pro` on 48/48 rows,
+live=true 48/48, scaffold `ra-bench-scaffold-v1`, controls 8/8 ok,
+runs=3, cell span 2026-12-10T15:33:41Z–17:28:54Z (resumed across a
+VM reboot under waves v16–v17 from per-row checkpoints; no
+re-fire), tokens profile 82,940 + generic 69,847 = 152,787
+(excluding one anomalous 57,502,400-token parse on the profile
+pro-py-queue r2 provider-error row — excluded from token totals
+only; the row is excluded from clean rates as provider-error
+below), tool attempts 40/60 with failures 0/0. **Exclusions: 36
+provider-error rows (19 profile + 17 generic) — 34 chatStream 503
+router-queue `max_wait_ms` overloads, 1 service-overloaded 503, 1
+blank reply; 14 of them zero-token (6 profile + 8 generic) —
+profile: pro-py-inventory r1–r3, pro-py-ledger r1–r3,
+pro-py-parser r1+r3, pro-py-queue r1–r3, pro-ts-cart r2,
+pro-ts-duration r1+r3, pro-ts-refactor r1–r3, pro-ts-retry r1+r2;
+generic: pro-py-inventory r2, pro-py-ledger r1+r3, pro-py-parser
+r2+r3, pro-py-queue r1+r3, pro-ts-cart r1+r2, pro-ts-duration
+r1–r3, pro-ts-refactor r1–r3, pro-ts-retry r1+r2 — excluded from
+clean rates below. Only 12 clean rows survive (profile 5 rows over
+4/8 tasks; generic 7 rows over 6/8 tasks; only 3 tasks —
+pro-py-parser, pro-ts-cart, pro-ts-retry — have clean rows on both
+legs).** Timeout rows (profile 4, generic 5) stay in:
+deadline-shaped, not provider death — and they are every clean
+non-pass row in the cell.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-10 | pro | feverdream/nvidia/moonshotai/kimi-k3.1-pro | kimi-k3.1-pro | 0.042 (1/24) | 0.125 | 0.125 (1/5 clean, 4 tasks) | 19 | 1170 | 93743ms | $0 gw | bench-2026-12-10T15-31-37 |
+| 2026-12-10 | pro | feverdream/nvidia/moonshotai/kimi-k3.1-pro | generic | 0.083 (2/24) | 0.250 | 0.250 (2/7 clean, 6 tasks) | 17 | 1491.5 | 102822.5ms | $0 gw | bench-2026-12-10T15-31-37 |
+
+**Read: provider-degraded — not a scoreable tuned verdict.** Raw
+Δ −0.042 and clean Δ −0.125 compare different surviving task
+sets (profile clean covers 4/8 tasks, generic 6/8); on the 3
+common-clean tasks the profile leads 0.167 vs 0.000 (1 profile
+pass, pro-ts-cart r3, vs 0 generic passes in 3 clean rows) — a
+single pass carrying the whole common-task delta. Neither
+direction is evidence at this sample size: 75% of the cell died
+in the gateway queue before either harness could be judged. The
+runner stamped a tuned transition on suite completion and
+`eval-status.json` records `live-eval`; the governing check,
+`ra harness gate kimi-k3.1-pro --suite pro`, **REFUSED (exit 3)**:
+only one live pro summary exists, no previous live summary to
+compare against (`benchmarks/gate-state.json`). The tuned label
+is therefore **not earned** — a label resting on 36 excluded
+provider-error rows would be void. Kimi stays a repair target
+(cell 1 TB verdict stands; among the 12 clean rows here, all 9
+non-pass rows are timeouts — the same timeout lever), and a Pro
+re-fire is owed post-wave for a scoreable Pro verdict. No profile
+edit mid-wave, so the remaining 3 cells stay comparable. Cells
+banked: **5/8**; cell 6 (Pro minimax-m3.1-flash,
+`bench-2026-12-10T17-28-55`) in flight under wave v17. ≥4
+tuned-families gate: **0 earned** — kimi, qwen4 and laguna repair
+targets, minimax positive but gate-unjudged.
 
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
@@ -1343,3 +1402,4 @@ builder on qwen3-coder-30b):
 | minimax-m3.1-flash | tb | 0.250 vs 0.056 | 0.250 vs 0.067 | +0.183 clean — profile wins at ~3× median tokens, 27/36 timeouts; harness gate REFUSED (no previous live summary), tuned not yet earned; 10 generic prov-err rows excluded (502 burst), generic clean covers 10/12 tasks | 2026-12-10 |
 | qwen4-35b-a3b | tb | 0.278 vs 0.361 | 0.306 vs 0.444 | −0.139 clean — REPAIR TARGET (edit-format lever); harness gate PASS voided (zero-token baseline), tuned not earned; 11 prov-err rows excluded | 2026-12-10 |
 | laguna-s-2.1 | tb | 0.194 vs 0.194 | 0.194 vs 0.259 | −0.065 clean — REPAIR TARGET (timeout lever, 21/36 profile timeouts at ~6.7× median tokens); harness gate REFUSED (no previous live summary), tuned not earned; 12 prov-err rows excluded, generic clean covers 9/12 tasks | 2026-12-10 |
+| kimi-k3.1-pro | pro | 0.042 vs 0.083 | 0.125 vs 0.250 | provider-degraded, not scoreable — 36/48 prov-err rows excluded (gateway 503 queue overload); clean covers profile 4/8 tasks vs generic 6/8, common-clean 3 tasks 0.167 vs 0.000 on one pass; harness gate REFUSED (no previous live pro summary), tuned not earned; Pro re-fire owed post-wave | 2026-12-10 |

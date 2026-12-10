@@ -118,9 +118,12 @@ describe("pack-inventory recorded run (zaryville)", () => {
     });
     expect(record.status).toBe("completed");
     const result = record.result ?? "";
-    expect(result).toContain("46");
-    // Live-tree count: floor, not exact — the mmorpg tree grows
-    // between RA runs (1314 at P4.9, 1327 by 2026-12-05).
+    // Live-tree counts: floors, not exact — the mmorpg tree grows
+    // between RA runs (46 suites / 1314 sites at P4.9; 47 suites /
+    // 1408 sites by 2026-12-10, when the exact "46" pin failed on
+    // a healthy tree). A shrink below the P4.9 floor still fails.
+    const suites = Number(/Python suites: (\d+) suites/.exec(result)?.[1] ?? 0);
+    expect(suites).toBeGreaterThanOrEqual(46);
     const sites = Number(/(\d+) check\(\) call sites/.exec(result)?.[1] ?? 0);
     expect(sites).toBeGreaterThanOrEqual(1314);
     rmSync(runs, { recursive: true, force: true });

@@ -1,6 +1,6 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
-## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 3/8 banked (2026-12-09/10)
+## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 4/8 banked (2026-12-09/10)
 
 Live lane, recomputed from raw rows (`benchmarks/runs/bench-2026-12-09T12-46-38.jsonl`,
 bank commit `c933ec4`). Provenance: runId `bench-2026-12-09T12-46-38`,
@@ -134,6 +134,62 @@ mid-wave, so the remaining 5 cells stay comparable. Cells banked:
 resumed under wave v13 after a VM reboot killed v12 at ~08:31Z.
 ≥4 tuned-families gate: **0 earned** — kimi and qwen4 repair
 targets, minimax positive but gate-unjudged.
+
+### Cell 4 — TB laguna-xs-2.1 (banked 2026-12-10)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-10T08-20-50.jsonl`, bank commit
+`69c6171`). Provenance: runId `bench-2026-12-10T08-20-50`, served
+model `feverdream/nvidia/poolside/laguna-xs-2.1` on 72/72 rows,
+live=true 72/72, scaffold `ra-bench-scaffold-v1`, controls 12/12 ok,
+runs=3, cell span 2026-12-10T08:44:54Z–15:31:36Z (resumed across VM
+reboots under waves v13–v16 from per-row checkpoints; no re-fire),
+tokens profile 906,051 + generic 497,558 = 1,403,609 (excluding one
+anomalous 115,082,050-token parse on the profile tb-symlink-repair
+r2 timeout row — excluded from token totals only; the row stays in
+the rates as a timeout fail), tool attempts 420/273 with failures
+2/0. **Exclusions: 12 provider-error rows (2 profile + 10 generic)
+— profile: tb-dedupe r1 (40,026 tok) + r3 (47,226 tok); generic:
+tb-build-fix r3 (41,310 tok), tb-csv-transform r1 (529 tok) +
+r2+r3 (zero-token), tb-dedupe r1–r3 (zero-token), tb-env-merge
+r1–r3 (zero-token), the generic zero-token rows all in a 23-second
+gateway 502 burst at 2026-12-10T13:47:01Z–13:47:24Z — excluded
+from clean rates below; tb-csv-transform, tb-dedupe and
+tb-env-merge have no clean generic rows, so the generic clean rate
+covers 9 of 12 tasks.** Timeout rows (profile 21, generic 12) stay
+in: deadline-shaped, not provider death — including 7 zero-token
+900s-deadline timeout rows (profile tb-log-forensics r1+r3,
+tb-symlink-repair r1+r3; generic tb-symlink-repair r1–r3), named
+here and counted as fails, as in cells 1–3.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-10 | tb | feverdream/nvidia/poolside/laguna-xs-2.1 | laguna-s-2.1 | 0.194 (7/36) | 0.417 | 0.194 (7/34 clean) | 2 | 26028.5 | 48677ms | $0 gw | bench-2026-12-10T08-20-50 |
+| 2026-12-10 | tb | feverdream/nvidia/poolside/laguna-xs-2.1 | generic | 0.194 (7/36) | 0.417 | 0.259 (7/26 clean, 9 tasks) | 10 | 3894 | 41086ms | $0 gw | bench-2026-12-10T08-20-50 |
+
+**Read: profile ties generic raw and loses clean — Δ 0.000 raw,
+−0.065 clean p@1 — at ~6.7× median tokens, with 21/36 profile
+rows timing out vs generic's 12/36.** On the 9 tasks both legs
+have clean rows for, the head-to-head is 3 profile wins
+(tb-build-fix, tb-checksum-manifest, tb-log-count) vs 3 generic
+wins (tb-fix-script, tb-json-extract, tb-rename-batch), 3 ties
+(Δ −0.037 on that common-task subset) — the profile buys no
+pass-rate advantage for its token spend on this cell. The runner
+stamped a tuned transition on suite completion and
+`eval-status.json` records `live-eval`; the governing check,
+`ra harness gate laguna-s-2.1`, **REFUSED (exit 3)**: only one live
+tb summary exists, no previous live summary to compare against
+(`benchmarks/gate-state.json`). The tuned label is therefore **not
+earned** — a label resting on 12 excluded provider-error rows and
+a raw tie at 6.7× median tokens would be void. Laguna joins kimi
+and qwen4 as a repair target; the shared post-wave iteration
+target is the timeout lever (21/36 profile timeouts is the
+dominant failure class, ahead of wrong-answer 3 and
+edit-format-reject 3). No profile edit mid-wave, so the remaining
+4 cells stay comparable. Cells banked: **4/8**; cell 5 (Pro
+kimi-k3.1-pro, `bench-2026-12-10T15-31-37`) in flight under wave
+v16. ≥4 tuned-families gate: **0 earned** — kimi, qwen4 and
+laguna repair targets, minimax positive but gate-unjudged.
 
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
@@ -1285,3 +1341,5 @@ builder on qwen3-coder-30b):
 | qwen4-35b-a3b | tb+pro | 0.000 (120/120 provider 502) | — | unjudged — provider death | 2026-12-05 |
 | kimi-k3.1-pro | tb | 0.111 vs 0.222 | 0.111 vs 0.361 | −0.250 clean — REPAIR TARGET; harness gate REFUSED (no previous live summary), tuned not earned; 20 prov-err rows excluded | 2026-12-09 |
 | minimax-m3.1-flash | tb | 0.250 vs 0.056 | 0.250 vs 0.067 | +0.183 clean — profile wins at ~3× median tokens, 27/36 timeouts; harness gate REFUSED (no previous live summary), tuned not yet earned; 10 generic prov-err rows excluded (502 burst), generic clean covers 10/12 tasks | 2026-12-10 |
+| qwen4-35b-a3b | tb | 0.278 vs 0.361 | 0.306 vs 0.444 | −0.139 clean — REPAIR TARGET (edit-format lever); harness gate PASS voided (zero-token baseline), tuned not earned; 11 prov-err rows excluded | 2026-12-10 |
+| laguna-s-2.1 | tb | 0.194 vs 0.194 | 0.194 vs 0.259 | −0.065 clean — REPAIR TARGET (timeout lever, 21/36 profile timeouts at ~6.7× median tokens); harness gate REFUSED (no previous live summary), tuned not earned; 12 prov-err rows excluded, generic clean covers 9/12 tasks | 2026-12-10 |

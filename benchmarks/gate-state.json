@@ -55,6 +55,17 @@
       "tolerance": 0,
       "tokenWarning": false,
       "reason": "pass@1 improved 0.0% → 27.8%"
+    },
+    "laguna-s-2.1": {
+      "verdict": "refused",
+      "deltaPassAt1": null,
+      "date": "2026-12-10",
+      "suite": "tb",
+      "latestRunId": "bench-2026-12-10T08-20-50",
+      "previousRunId": null,
+      "tolerance": 0,
+      "tokenWarning": false,
+      "reason": "only one live tb summary for 'laguna-s-2.1' (bench-2026-12-10T08-20-50) — the gate needs a previous live summary to compare against"
     }
   }
 }

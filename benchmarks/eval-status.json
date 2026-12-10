@@ -72,6 +72,18 @@
       "passAt1": 0.1111111111111111,
       "runsPerTask": 3,
       "tasksCovered": 12
+    },
+    "minimax-m3.1-flash": {
+      "profileId": "minimax-m3.1-flash",
+      "status": "live-eval",
+      "suite": "tb",
+      "date": "2026-12-09",
+      "model": "feverdream/nvidia/minimaxai/minimax-m3.1-flash",
+      "endpoint": "configured",
+      "scaffoldVersion": "ra-bench-scaffold-v1",
+      "passAt1": 0.25,
+      "runsPerTask": 3,
+      "tasksCovered": 12
     }
   }
 }

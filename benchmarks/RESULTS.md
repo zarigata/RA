@@ -1,6 +1,6 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
-## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 2/8 banked (2026-12-09/10)
+## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 3/8 banked (2026-12-09/10)
 
 Live lane, recomputed from raw rows (`benchmarks/runs/bench-2026-12-09T12-46-38.jsonl`,
 bank commit `c933ec4`). Provenance: runId `bench-2026-12-09T12-46-38`,
@@ -78,8 +78,62 @@ both legs (profile 27/36, generic 24/36) — the same post-wave
 iteration target as cell 1 (timeout → retry/reasoning lever); no
 profile edit mid-wave, so the remaining 6 cells stay comparable.
 Cells banked: **2/8**; cell 3 (TB qwen4-35b-a3b,
-`bench-2026-12-10T07-47-02`) in flight. ≥4 tuned-families gate:
-**0 earned** — kimi repair target, minimax positive but gate-unjudged.
+`bench-2026-12-10T07-47-02`) banked next — see Cell 3 below. ≥4
+tuned-families gate: **0 earned** — kimi repair target, minimax
+positive but gate-unjudged.
+
+### Cell 3 — TB qwen4-35b-a3b on TSDATA (banked 2026-12-10)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-10T07-47-02.jsonl`, bank commit
+`35b459b`). Provenance: runId `bench-2026-12-10T07-47-02`, served
+model `feverdream/tsdata-qwen4` on 72/72 rows (TSDATA local lane,
+local-class-via-gateway — never true-local), live=true 72/72,
+scaffold `ra-bench-scaffold-v1`, controls 12/12 ok, runs=3, cell
+span 2026-12-10T07:48:25Z–08:20:49Z, tokens profile 366,840 +
+generic 295,686 = 662,526 (excluding two anomalous token parses on
+profile tb-dedupe rows — r2 PASS at 12,522,643 tokens and r3
+provider-error at 40,009,483 tokens, both tokensEstimated=false
+gateway accounting artifacts: excluded from token totals only; the
+r2 pass stays in the rates, the r3 row is excluded as
+provider-error below), tool attempts 157/142 with failures 4/11.
+**Exclusions: 11 provider-error rows (6 profile + 5 generic), all
+TSDATA mid-stream deaths with nonzero tokens (inference-server
+stream errors, HTTP 500s, blank-reply aborts) — profile:
+tb-build-fix r3, tb-csv-transform r2, tb-dedupe r3, tb-log-count
+r1, tb-rename-batch r2, tb-symlink-repair r2; generic: tb-build-fix
+r1, tb-csv-transform r1+r2, tb-json-extract r2, tb-log-forensics
+r2 — excluded from clean rates below; both clean rates still cover
+12/12 tasks.** Timeout rows are rare here (profile 1, generic 2)
+and stay in.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-10 | tb | feverdream/tsdata-qwen4 | qwen4-35b-a3b | 0.278 (10/36) | 0.500 | 0.306 (10/30 clean) | 6 | 9775.5 | 17486ms | $0 gw | bench-2026-12-10T07-47-02 |
+| 2026-12-10 | tb | feverdream/tsdata-qwen4 | generic | 0.361 (13/36) | 0.500 | 0.444 (13/31 clean) | 5 | 4558.5 | 22557.5ms | $0 gw | bench-2026-12-10T07-47-02 |
+
+**Read: profile loses to generic — Δ −0.083 raw, −0.139 clean p@1
+— winning 1 task head-to-head vs generic's 5 (6 ties), at ~2.1×
+median tokens.** The governing check, `ra harness gate
+qwen4-35b-a3b`, returned **PASS (exit 0)** — "pass@1 improved 0.0%
+→ 27.8%" vs previous summary `bench-2026-12-05T21-34-48`
+(`benchmarks/gate-state.json`). That baseline is **void**: the
+previous run's 72 rows carry **0 tokens in total** (all
+wrong-answer, P6.1 lane-throw cells) — every row is excluded under
+the provenance rule, so the improvement claim rests on a
+provider-dead comparator and proves nothing. The tuned label is
+therefore **not earned** on this cell despite the mechanical gate
+PASS; the gate verdict is recorded as-is in `gate-state.json` and
+voided here until a clean comparison earns it. Failure shape is
+not timeout this time — the TSDATA lane is fast (median wall
+~17–23s vs minimax's ~592s) — but edit-format-reject (9 profile +
+9 generic) and wrong-answer (8 + 7): the post-wave iteration
+target for qwen4 is the edit-format lever. No profile edit
+mid-wave, so the remaining 5 cells stay comparable. Cells banked:
+**3/8**; cell 4 (TB laguna-xs-2.1, `bench-2026-12-10T08-20-50`)
+resumed under wave v13 after a VM reboot killed v12 at ~08:31Z.
+≥4 tuned-families gate: **0 earned** — kimi and qwen4 repair
+targets, minimax positive but gate-unjudged.
 
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 

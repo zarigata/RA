@@ -44,6 +44,17 @@
       "tolerance": 0,
       "tokenWarning": false,
       "reason": "only one live tb summary for 'minimax-m3.1-flash' (bench-2026-12-09T17-16-34) — the gate needs a previous live summary to compare against"
+    },
+    "qwen4-35b-a3b": {
+      "verdict": "pass",
+      "deltaPassAt1": 0.27777777777777773,
+      "date": "2026-12-10",
+      "suite": "tb",
+      "latestRunId": "bench-2026-12-10T07-47-02",
+      "previousRunId": "bench-2026-12-05T21-34-48",
+      "tolerance": 0,
+      "tokenWarning": false,
+      "reason": "pass@1 improved 0.0% → 27.8%"
     }
   }
 }

@@ -1,7 +1,7 @@
 {
-  "runId": "bench-2026-12-10T07-47-02",
+  "runId": "bench-2026-12-10T08-20-50",
   "suite": "tb",
-  "model": "feverdream/tsdata-qwen4",
+  "model": "feverdream/nvidia/poolside/laguna-xs-2.1",
   "live": true,
   "endpoint": "configured",
   "scaffoldVersion": "ra-bench-scaffold-v1",
@@ -106,25 +106,25 @@
   ],
   "scores": [
     {
-      "profileId": "qwen4-35b-a3b",
+      "profileId": "laguna-s-2.1",
       "tasks": 12,
       "runsPerTask": 3,
-      "passAt1": 0.27777777777777773,
-      "passAtK": 0.5,
-      "providerErrors": 6,
-      "cleanPassAt1": 0.3055555555555555,
+      "passAt1": 0.19444444444444442,
+      "passAtK": 0.4166666666666667,
+      "providerErrors": 2,
+      "cleanPassAt1": 0.19444444444444442,
       "unexecutable": {
-        "total": 30,
-        "failed": 2,
-        "rate": 0.06666666666666667
+        "total": 34,
+        "failed": 0,
+        "rate": 0
       },
       "unexecutableExact": {
-        "total": 157,
-        "failed": 4,
-        "rate": 0.025477707006369428
+        "total": 420,
+        "failed": 2,
+        "rate": 0.004761904761904762
       },
-      "medianTokens": 9775.5,
-      "medianWallMs": 17486,
+      "medianTokens": 26028.5,
+      "medianWallMs": 48677,
       "totalCostUsd": 0,
       "perTask": {
         "tb-build-fix": {
@@ -133,7 +133,7 @@
         },
         "tb-checksum-manifest": {
           "n": 3,
-          "c": 0
+          "c": 2
         },
         "tb-config-repair": {
           "n": 3,
@@ -141,11 +141,11 @@
         },
         "tb-csv-transform": {
           "n": 3,
-          "c": 0
+          "c": 1
         },
         "tb-dedupe": {
           "n": 3,
-          "c": 1
+          "c": 0
         },
         "tb-env-merge": {
           "n": 3,
@@ -153,19 +153,19 @@
         },
         "tb-fix-script": {
           "n": 3,
-          "c": 1
+          "c": 0
         },
         "tb-json-extract": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "tb-log-count": {
           "n": 3,
-          "c": 0
+          "c": 1
         },
         "tb-log-forensics": {
           "n": 3,
-          "c": 2
+          "c": 0
         },
         "tb-rename-batch": {
           "n": 3,
@@ -181,35 +181,35 @@
       "profileId": "generic",
       "tasks": 12,
       "runsPerTask": 3,
-      "passAt1": 0.3611111111111111,
-      "passAtK": 0.5,
-      "providerErrors": 5,
-      "cleanPassAt1": 0.4444444444444444,
+      "passAt1": 0.19444444444444442,
+      "passAtK": 0.4166666666666667,
+      "providerErrors": 10,
+      "cleanPassAt1": 0.25925925925925924,
       "unexecutable": {
-        "total": 31,
+        "total": 26,
+        "failed": 1,
+        "rate": 0.038461538461538464
+      },
+      "unexecutableExact": {
+        "total": 273,
         "failed": 0,
         "rate": 0
       },
-      "unexecutableExact": {
-        "total": 142,
-        "failed": 11,
-        "rate": 0.07746478873239436
-      },
-      "medianTokens": 4558.5,
-      "medianWallMs": 22557.5,
+      "medianTokens": 3894,
+      "medianWallMs": 41086,
       "totalCostUsd": 0,
       "perTask": {
         "tb-build-fix": {
           "n": 3,
-          "c": 2
+          "c": 0
         },
         "tb-checksum-manifest": {
           "n": 3,
-          "c": 0
+          "c": 1
         },
         "tb-config-repair": {
           "n": 3,
-          "c": 3
+          "c": 2
         },
         "tb-csv-transform": {
           "n": 3,
@@ -221,15 +221,15 @@
         },
         "tb-env-merge": {
           "n": 3,
-          "c": 2
+          "c": 0
         },
         "tb-fix-script": {
           "n": 3,
-          "c": 2
+          "c": 1
         },
         "tb-json-extract": {
           "n": 3,
-          "c": 2
+          "c": 1
         },
         "tb-log-count": {
           "n": 3,
@@ -237,11 +237,11 @@
         },
         "tb-log-forensics": {
           "n": 3,
-          "c": 2
+          "c": 0
         },
         "tb-rename-batch": {
           "n": 3,
-          "c": 0
+          "c": 2
         },
         "tb-symlink-repair": {
           "n": 3,
@@ -252,7 +252,7 @@
   ],
   "transitions": [
     {
-      "profileId": "qwen4-35b-a3b",
+      "profileId": "laguna-s-2.1",
       "tuned": true,
       "reason": "live tb suite complete under scaffold ra-bench-scaffold-v1"
     },
@@ -267,33 +267,34 @@
   "pareto": {
     "legs": [
       {
-        "model": "feverdream/tsdata-qwen4",
+        "model": "feverdream/nvidia/poolside/laguna-xs-2.1",
         "profileId": "generic",
         "runs": 36,
-        "passAt1": 0.3611111111111111,
-        "medianTokens": 4558.5,
+        "passAt1": 0.19444444444444445,
+        "medianTokens": 3894,
         "medianCostUsd": 0,
         "paretoOptimal": true
       },
       {
-        "model": "feverdream/tsdata-qwen4",
-        "profileId": "qwen4-35b-a3b",
+        "model": "feverdream/nvidia/poolside/laguna-xs-2.1",
+        "profileId": "laguna-s-2.1",
         "runs": 36,
-        "passAt1": 0.2777777777777778,
-        "medianTokens": 9775.5,
+        "passAt1": 0.19444444444444445,
+        "medianTokens": 26028.5,
         "medianCostUsd": 0,
         "paretoOptimal": false
       }
     ],
     "frontier": [
-      "feverdream/tsdata-qwen4 · generic"
+      "feverdream/nvidia/poolside/laguna-xs-2.1 · generic"
     ],
-    "cheapestGoodEnough": "feverdream/tsdata-qwen4 · generic",
-    "bestPassAt1": 0.3611111111111111,
+    "cheapestGoodEnough": "feverdream/nvidia/poolside/laguna-xs-2.1 · generic",
+    "bestPassAt1": 0.19444444444444445,
     "tolerance": 0.05,
     "costAxis": "tokens"
   },
   "partial": false,
   "completedCells": 72,
-  "totalCells": 72
+  "totalCells": 72,
+  "resumed": true
 }

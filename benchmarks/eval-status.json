@@ -84,6 +84,18 @@
       "passAt1": 0.25,
       "runsPerTask": 3,
       "tasksCovered": 12
+    },
+    "laguna-s-2.1": {
+      "profileId": "laguna-s-2.1",
+      "status": "live-eval",
+      "suite": "tb",
+      "date": "2026-12-10",
+      "model": "feverdream/nvidia/poolside/laguna-xs-2.1",
+      "endpoint": "configured",
+      "scaffoldVersion": "ra-bench-scaffold-v1",
+      "passAt1": 0.19444444444444442,
+      "runsPerTask": 3,
+      "tasksCovered": 12
     }
   }
 }

@@ -1,0 +1,300 @@
+{
+  "runId": "bench-2026-12-10T08-20-50",
+  "suite": "tb",
+  "model": "feverdream/nvidia/poolside/laguna-xs-2.1",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-10",
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "laguna-s-2.1",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.19444444444444442,
+      "passAtK": 0.4166666666666667,
+      "providerErrors": 2,
+      "cleanPassAt1": 0.19444444444444442,
+      "unexecutable": {
+        "total": 34,
+        "failed": 0,
+        "rate": 0
+      },
+      "unexecutableExact": {
+        "total": 420,
+        "failed": 2,
+        "rate": 0.004761904761904762
+      },
+      "medianTokens": 26028.5,
+      "medianWallMs": 48677,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.19444444444444442,
+      "passAtK": 0.4166666666666667,
+      "providerErrors": 10,
+      "cleanPassAt1": 0.25925925925925924,
+      "unexecutable": {
+        "total": 26,
+        "failed": 1,
+        "rate": 0.038461538461538464
+      },
+      "unexecutableExact": {
+        "total": 273,
+        "failed": 0,
+        "rate": 0
+      },
+      "medianTokens": 3894,
+      "medianWallMs": 41086,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "laguna-s-2.1",
+      "tuned": true,
+      "reason": "live tb suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 72,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/nvidia/poolside/laguna-xs-2.1",
+        "profileId": "generic",
+        "runs": 36,
+        "passAt1": 0.19444444444444445,
+        "medianTokens": 3894,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/nvidia/poolside/laguna-xs-2.1",
+        "profileId": "laguna-s-2.1",
+        "runs": 36,
+        "passAt1": 0.19444444444444445,
+        "medianTokens": 26028.5,
+        "medianCostUsd": 0,
+        "paretoOptimal": false
+      }
+    ],
+    "frontier": [
+      "feverdream/nvidia/poolside/laguna-xs-2.1 · generic"
+    ],
+    "cheapestGoodEnough": "feverdream/nvidia/poolside/laguna-xs-2.1 · generic",
+    "bestPassAt1": 0.19444444444444445,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  },
+  "partial": false,
+  "completedCells": 72,
+  "totalCells": 72,
+  "resumed": true
+}

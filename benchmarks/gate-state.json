@@ -33,6 +33,17 @@
       "tolerance": 0,
       "tokenWarning": false,
       "reason": "only one live tb summary for 'kimi-k3.1-pro' (bench-2026-12-09T12-46-38) — the gate needs a previous live summary to compare against"
+    },
+    "minimax-m3.1-flash": {
+      "verdict": "refused",
+      "deltaPassAt1": null,
+      "date": "2026-12-10",
+      "suite": "tb",
+      "latestRunId": "bench-2026-12-09T17-16-34",
+      "previousRunId": null,
+      "tolerance": 0,
+      "tokenWarning": false,
+      "reason": "only one live tb summary for 'minimax-m3.1-flash' (bench-2026-12-09T17-16-34) — the gate needs a previous live summary to compare against"
     }
   }
 }

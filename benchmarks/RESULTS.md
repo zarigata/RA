@@ -1,6 +1,6 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
-## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cell 1/8 banked (2026-12-09)
+## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 2/8 banked (2026-12-09/10)
 
 Live lane, recomputed from raw rows (`benchmarks/runs/bench-2026-12-09T12-46-38.jsonl`,
 bank commit `c933ec4`). Provenance: runId `bench-2026-12-09T12-46-38`,
@@ -30,8 +30,56 @@ dominates the profile leg (23/36) vs generic (17/36) — post-wave
 iteration target (timeout → retry/reasoning lever); no profile edit
 mid-wave, so the remaining 7 cells stay comparable. The v1 Kimi
 generic 13.9% from the 02:33Z log stays **VOID** (raw rows lost in a
-VM reboot) and is not cited here. Cells banked: **1/8**; cell 2
-(TB minimax-m3.1-flash, `bench-2026-12-09T17-16-34`) in flight.
+VM reboot) and is not cited here. Cells banked after cell 1: **1/8**.
+
+### Cell 2 — TB minimax-m3.1-flash (banked 2026-12-10)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-09T17-16-34.jsonl`, bank commit
+`af728be`). Provenance: runId `bench-2026-12-09T17-16-34`, served
+model `feverdream/nvidia/minimaxai/minimax-m3.1-flash` on 72/72 rows,
+live=true 72/72, scaffold `ra-bench-scaffold-v1`, controls 12/12 ok,
+runs=3, tokens profile 463,285 + generic 161,951 = 625,236 (excluding
+one anomalous 57,537,046-token parse on the profile
+tb-checksum-manifest r1 timeout row — excluded from token totals
+only; the row stays in the rates as a timeout fail), tool attempts
+540/170 with failures 33/19. **Exclusions: 10 provider-error
+zero-token rows, all generic (tb-csv-transform r2+r3, tb-dedupe
+r1–r3, tb-env-merge r1–r3, tb-fix-script r1+r2), all in a 27-second
+gateway 502 burst at 2026-12-10T04:40:56Z–04:41:23Z — excluded from
+clean rates below; tb-dedupe and tb-env-merge have no clean generic
+rows, so the generic clean rate covers 10 of 12 tasks.** Timeout rows
+(profile 27, generic 24) stay in: deadline-shaped, not provider
+death. One profile zero-token timeout row (tb-build-fix r2) also
+stays in as a fail.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-10 | tb | feverdream/nvidia/minimaxai/minimax-m3.1-flash | minimax-m3.1-flash | 0.250 (9/36) | 0.500 | 0.250 (9/36 clean) | 0 | 8806 | 592482ms | $0 gw | bench-2026-12-09T17-16-34 |
+| 2026-12-10 | tb | feverdream/nvidia/minimaxai/minimax-m3.1-flash | generic | 0.056 (2/36) | 0.167 | 0.067 (2/26 clean, 10 tasks) | 10 | 2874 | 324831.5ms | $0 gw | bench-2026-12-09T17-16-34 |
+
+**Read: profile beats generic — Δ +0.194 raw, +0.183 clean p@1 —
+but at ~3× median tokens and ~1.8× median wall, with 27/36 profile
+rows timing out.** Profile passes land on 6 tasks (tb-config-repair,
+tb-csv-transform, tb-dedupe, tb-json-extract, tb-log-count,
+tb-rename-batch) vs generic's 2. The runner stamped a tuned
+transition on suite completion and `eval-status.json` records
+`live-eval`; the governing check, `ra harness gate
+minimax-m3.1-flash`, **REFUSED (exit 3)**: only one live tb summary
+exists, no previous live summary to compare against
+(`benchmarks/gate-state.json`). The tuned label is therefore **not
+yet earned** — the profile-vs-generic delta is real and positive,
+but the gate needs a second live tb summary for this profile before
+it can judge, and a label resting on 10 excluded provider-error
+generic rows would be void. Minimax is the wave's first positive
+candidate; a tb re-fire (or the Pro cell's suite-matched comparison)
+is what unlocks the gate verdict. Failure shape: timeout dominates
+both legs (profile 27/36, generic 24/36) — the same post-wave
+iteration target as cell 1 (timeout → retry/reasoning lever); no
+profile edit mid-wave, so the remaining 6 cells stay comparable.
+Cells banked: **2/8**; cell 3 (TB qwen4-35b-a3b,
+`bench-2026-12-10T07-47-02`) in flight. ≥4 tuned-families gate:
+**0 earned** — kimi repair target, minimax positive but gate-unjudged.
 
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
@@ -1182,3 +1230,4 @@ builder on qwen3-coder-30b):
 | claude-opus-5.5 | tb | 0.083 vs 0.083 (runs=1, deadline-bound) | 0.083 | 0.000 — unjudged, re-fire owed | 2026-12-06 |
 | qwen4-35b-a3b | tb+pro | 0.000 (120/120 provider 502) | — | unjudged — provider death | 2026-12-05 |
 | kimi-k3.1-pro | tb | 0.111 vs 0.222 | 0.111 vs 0.361 | −0.250 clean — REPAIR TARGET; harness gate REFUSED (no previous live summary), tuned not earned; 20 prov-err rows excluded | 2026-12-09 |
+| minimax-m3.1-flash | tb | 0.250 vs 0.056 | 0.250 vs 0.067 | +0.183 clean — profile wins at ~3× median tokens, 27/36 timeouts; harness gate REFUSED (no previous live summary), tuned not yet earned; 10 generic prov-err rows excluded (502 burst), generic clean covers 10/12 tasks | 2026-12-10 |

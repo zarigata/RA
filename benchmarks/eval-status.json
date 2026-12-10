@@ -40,14 +40,14 @@
     "qwen4-35b-a3b": {
       "profileId": "qwen4-35b-a3b",
       "status": "live-eval",
-      "suite": "pro",
-      "date": "2026-12-05",
-      "model": "feverdream/qwen4",
+      "suite": "tb",
+      "date": "2026-12-10",
+      "model": "feverdream/tsdata-qwen4",
       "endpoint": "configured",
       "scaffoldVersion": "ra-bench-scaffold-v1",
-      "passAt1": 0,
+      "passAt1": 0.27777777777777773,
       "runsPerTask": 3,
-      "tasksCovered": 8
+      "tasksCovered": 12
     },
     "claude-opus-5.5": {
       "profileId": "claude-opus-5.5",

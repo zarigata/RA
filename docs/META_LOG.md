@@ -6,6 +6,144 @@
 
 ---
 
+## 2026-12-10 — Portable context becomes policy; harness adapters go weight-level
+
+Web sweep (sources linked; maker numbers labelled). Headline:
+the meta's centre of gravity moved from features to
+**portability and policy** — four vendors jointly committed to
+interoperable agent context (MCP, AGENTS.md, Skills, Plugins),
+Claude Code shipped org effort locks, and harness tuning now
+exists at weight level (LoRA adapters trained inside a harness).
+RA's answers today: the effort-lock ceiling ships
+(`intelligence.effort_ceiling`), and portable-context conformance
+joins the queue. RA's NVIDIA live wave (cells 1–3 banked, cell 4
+running) is the local measurement lane; no new live claim is made
+in this entry.
+
+### 1. Portable context — EXTENDED (standards commitment, Dec 7)
+
+- OpenAI, Microsoft, Nvidia and Notion published the
+  "Interoperable Context" letter (Dec 7): adopt/extend MCP,
+  AGENTS.md, Agent Skills and Agent Plugins so knowledge bases,
+  skills/instructions and artifacts move between agents;
+  conversation history/memory may stay private. Anthropic
+  (MCP/Skills originator) is not a signatory; no spec yet —
+  intent + working group. EXTENDS Dec 5's cross-harness import
+  queue item from a feature to a conformance obligation: RA
+  already reads AGENTS.md and ships skills/plugins; the gap is
+  proof that foreign skills/plugins/sessions import losslessly
+  by name.
+  [thearchitecthighlevel](https://thearchitecthighlevel.com/2026/12/09/interoperable-context-openai-microsoft-nvidia-notion-mcp-agents-md-skills/)
+
+### 2. Harness releases Dec 9–10 — versions CONFIRMED, policy deepens
+
+- Latest versions unchanged since Dec 9's log (fetched Dec 10):
+  Codex CLI 0.175.0, OpenCode 2.5.0, Claude Code 2.1.340,
+  Copilot CLI 1.0.124, Gemini CLI 0.73.0 — CONFIRMS Dec 9 §3.
+  [AgentVera](https://agentvera.dev/en/agent-changelog/)
+- Claude Code 2.1.340 (Dec 8): managed settings gain
+  `lockedEffortLevel` (admin effort lock), gateway
+  `managed.require_loaded_settings`, sign-in/IP/UA audit events.
+  RA ships the equivalent today: `intelligence.effort_ceiling`
+  caps profile floors and user --effort alike, clamps named in
+  run records, `ra config validate` names exceeding profiles.
+  2.1.335 (Dec 3) added an `Interrupt` hook event and
+  `/claude-api harness-audit` (finds agent code written for
+  older models) — RA's analog gap is profile-staleness audit
+  against served model versions (queued).
+  [VibePicks](https://vibepicks.dev/shipped/)
+- Codex 0.175.0 (Dec 8): `codex exec --cloud` scriptable cloud
+  tasks with JSON streaming, plugin-declared hooks in
+  plugin.json through the approval flow, `/status` rate limits
+  reported by custom providers. EXTENDS the usage-aware lane
+  law: provider-reported rate limits belong on RA's status
+  surface, not only in the ledger (queued).
+  [VibePicks](https://vibepicks.dev/shipped/)
+- OpenCode 2.5.0 (Dec 8): one shared connection per remote MCP
+  server (2026-07-28 protocol), `pool: false` opt-out —
+  CONFIRMS Dec 9 §3 pooling note; RA's MCP-resilience item
+  already carries it.
+  [VibePicks](https://vibepicks.dev/shipped/)
+
+### 3. Harness adapters — NEW (weight-level harness tuning)
+
+- Hugging Face harness-hub released Inkling-2-Mini-codex-adapted
+  (Dec 3): a LoRA trained with RL inside Codex CLI. Model card
+  [maker]: SWE-bench Pro hard-51 pass@3 66.0% → 74.0%, avg@3
+  46.7% → 60.7%, TB 2.1 ~flat (64.6% → 65.8%), output tokens
+  −33% (SWE) / −44% (TB) on solved tasks. Compare only within
+  the card (CLI version/effort/sandbox move numbers). The
+  harness+model-pair thesis now has a weight-level form: the
+  pair can be trained, not only configured. RA queue: adapter
+  evidence tier in the matrix (adapter numbers labelled
+  harness-paired, never bare-model), inkling-2-mini profile
+  candidate.
+  [explainx](https://explainx.ai/blog/inkling-2-mini-codex-adapter-swe-bench-pro-december-2026)
+
+### 4. Benchmarks — boards CONFIRMED, watchlist EXTENDED
+
+- Terminal-Bench 4.1 top unchanged: Copilot Fusion 71.2%,
+  Opus 5.5 / Fable 5.2 65.8%, Gemini 4 Carbon 64.5% — CONFIRMS
+  Dec 9 §2. SWE-bench Pro (Scale SEAL) top unchanged: Muse
+  Spark 1.1 61.5% (Jul 2026 result, board read Dec 10).
+  [chatoss](https://www.chatoss.ai/blog/top-agentic-coding-benchmarks-december-2026) ·
+  [BenchLeader Pro](https://www.benchleader.com/benchmarks/scale_swe_bench_pro)
+- December watchlist adds two quality boards RA does not yet
+  track: FrontierCode 2.0 (would a maintainer merge it? Fable
+  5.2 50.2%) and CursorBench 4.1 (real-session multi-file
+  tasks; Gemini 4 Neon Extra High 65.4%). EXTENDS Dec 9's
+  "TB/Pro are the discriminators": mergeability is becoming a
+  third axis — RA's tribunal is the local shape of it; a
+  mergeability-style held-out set joins the bench-growth queue.
+  [chatoss](https://www.chatoss.ai/blog/top-agentic-coding-benchmarks-december-2026)
+
+### 5. Models + real usage — spend rotation CONFIRMED, new open weights
+
+- OpenRouter Implementation spend through Dec 7 (read Dec 10):
+  Opus 5.5 20.1% (−5.6), Gemini 4 Neon 11.9% (new), Kimi K3.1
+  Pro 9.8% (+6.8), DeepSeek V4.1 Flash 6.0%, Fable 5.2 5.7% —
+  CONFIRMS Dec 9 §1. Code-generation request share (7d, Dec 7):
+  DeepSeek V4.1 Flash 1017 38.1% of requests; nemotron-3-ultra
+  (free) takes heavier-than-average token share — the wave's
+  cell-8 model is a real volume lane, not a curiosity.
+  [i10X](https://i10x.ai/news/gemini-4-neon-vs-claude-openrouter-coding-spend-share-developer-switch) ·
+  [modelgrep](https://modelgrep.com/most-used/code-generation)
+- New open weights since Dec 9's log: Amazon Ergo (Dec 1;
+  1.1T/55B MoE, 1M ctx, $1/$3 Bedrock; DeepSWE 74.2 [maker],
+  AA Intelligence 38, very verbose at 141K output tokens/task
+  [secondary] — verbosity is a harness cost lever RA's
+  tool-output shaping already attacks), Z.ai GLM-5.4 (Loop
+  Transformer flagship, 1M ctx, $1.4/$4.4), StepFun Step 5
+  (600B/27B, $1/$2.70), Qwen4-35B-A3B open Apache-2.0 (Dec 4;
+  already wave cell 3's model). Matrix candidates queued:
+  ergo-1.0, glm-5.4, step-5 evidence refresh.
+  [aicheap](https://aicheap.dev/en/blog/model-watch-2026-12-02/) ·
+  [synexa](http://synexa.ai/models/amazon-ergo)
+
+### 6. Local scene — MCP 2026-07-28 stateless revision
+
+- MCP 2026-07-28 (read Dec 10): handshake/sessions removed,
+  per-request `_meta` version+capabilities, Tasks becomes an
+  optional extension (`tasks/get|update|cancel`), Roots/
+  Sampling/Logging deprecated. EXTENDS the queued MCP Tasks +
+  Skills client item: RA's client must state its protocol
+  revision per request and treat Tasks as negotiated, not core.
+  [promptquorum](https://www.promptquorum.com/power-local-llm/mcp-spec-changes-local-ai)
+
+### 7. Actionable today → ROADMAP
+
+- Org effort-lock ceiling: implementing today (P6.4 item
+  closed by this run; proof = clamp named in run record +
+  validate names exceeding profiles, test-pinned).
+- Queued: portable-context conformance (foreign skills/plugins/
+  session import proof under the Dec 7 commitment); profile-
+  staleness audit (harness-audit analog); provider-reported
+  rate limits on `ra status`; harness-adapter evidence tier +
+  inkling-2-mini candidate; matrix candidates ergo-1.0 /
+  glm-5.4 / step-5; mergeability-style held-out bench set.
+
+---
+
 ## 2026-12-09 — Real-usage meta: model choice sets the bill, harness sets the score
 
 Web sweep (sources linked; maker numbers labelled). Headline:

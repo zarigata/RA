@@ -47,14 +47,14 @@
     },
     "qwen4-35b-a3b": {
       "verdict": "pass",
-      "deltaPassAt1": 0.27777777777777773,
-      "date": "2026-12-10",
-      "suite": "tb",
-      "latestRunId": "bench-2026-12-10T07-47-02",
-      "previousRunId": "bench-2026-12-05T21-34-48",
+      "deltaPassAt1": 0.75,
+      "date": "2026-12-11",
+      "suite": "pro",
+      "latestRunId": "bench-2026-12-11T00-20-03",
+      "previousRunId": "bench-2026-12-05T22-11-53",
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "pass@1 improved 0.0% → 27.8%"
+      "reason": "pass@1 improved 0.0% → 75.0%"
     },
     "laguna-s-2.1": {
       "verdict": "refused",
@@ -66,6 +66,17 @@
       "tolerance": 0,
       "tokenWarning": false,
       "reason": "only one live tb summary for 'laguna-s-2.1' (bench-2026-12-10T08-20-50) — the gate needs a previous live summary to compare against"
+    },
+    "nemotron-3-ultra": {
+      "verdict": "refused",
+      "deltaPassAt1": null,
+      "date": "2026-12-11",
+      "suite": "pro",
+      "latestRunId": "bench-2026-12-11T01-55-48",
+      "previousRunId": null,
+      "tolerance": 0,
+      "tokenWarning": false,
+      "reason": "only one live pro summary for 'nemotron-3-ultra' (bench-2026-12-11T01-55-48) — the gate needs a previous live summary to compare against"
     }
   }
 }

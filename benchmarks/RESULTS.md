@@ -1,6 +1,6 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
-## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 6/8 banked (2026-12-09/10)
+## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 8/8 banked, wave complete (2026-12-09/11)
 
 Live lane, recomputed from raw rows (`benchmarks/runs/bench-2026-12-09T12-46-38.jsonl`,
 bank commit `c933ec4`). Provenance: runId `bench-2026-12-09T12-46-38`,
@@ -319,6 +319,146 @@ the remaining 2 cells stay comparable. Cells banked: **6/8**; cell
 flight under wave v20. ≥4 tuned-families gate: **0 earned** —
 kimi, qwen4, laguna and minimax all repair targets, 2 cells
 remain (both Pro).
+
+### Cell 7 — Pro qwen4-35b-a3b on TSDATA (banked 2026-12-11)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T00-20-03.jsonl`, bank commit
+`b2fa82f`). Provenance: runId `bench-2026-12-11T00-20-03`, served
+model `feverdream/tsdata-qwen4` on 48/48 rows (TSDATA local lane,
+local-class-via-gateway — never true-local), live=true 48/48,
+scaffold `ra-bench-scaffold-v1`, controls 8/8 ok, runs=3, cell
+span 2026-12-11T00:21:05Z–01:55:47Z (resumed under wave v21 after
+a VM reboot; no re-fire), tokens profile 932,519 + generic
+717,519 = 1,650,038 (excluding three anomalous generic token
+parses — pro-py-ledger r1 PASS at 57,572,819, pro-py-parser r2
+PASS at 57,540,388, pro-ts-cart r1 edit-format-reject at
+55,015,252: excluded from token totals only; the rows stay in
+the rates), tool attempts 291/268 with failures 24/55.
+**Exclusions: 9 provider-error rows (5 profile + 4 generic) —
+profile: pro-py-inventory r2 (68,600 tok; a 24-step-limit exit
+the runner classifies provider-error — named separately below),
+pro-py-ledger r1+r2, pro-ts-cart r2, pro-ts-duration r2
+(zero-token), all TSDATA inference-stream errors; generic:
+pro-py-inventory r2, pro-py-ledger r2, pro-ts-refactor r2
+(stream errors) + pro-ts-retry r1 (blank reply) — excluded from
+clean rates below. 39 clean rows survive and both legs cover
+8/8 tasks, so raw, clean and common-clean are the same task
+set.** Clean non-pass rows stay in: profile 1 edit-format-reject;
+generic 3 edit-format-reject, 3 wrong-answer, 3 timeout.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | pro | feverdream/tsdata-qwen4 | qwen4-35b-a3b | 0.750 (18/24) | 1.000 | 0.938 (18/19 clean, 8 tasks) | 5 | 29614.5 | 59066ms | $0 gw | bench-2026-12-11T00-20-03 |
+| 2026-12-11 | pro | feverdream/tsdata-qwen4 | generic | 0.458 (11/24) | 0.875 | 0.542 (11/20 clean, 8 tasks) | 4 | 37448.5 | 46405ms | $0 gw | bench-2026-12-11T00-20-03 |
+
+**Read: profile beats generic on every cut — the wave's
+strongest profile result.** Δ +0.292 raw, +0.396 clean p@1
+(per-task mean over clean tasks, re-verified against cells
+3–6), head-to-head 5 wins / 0 losses / 3 ties, pass@3 1.000 vs
+0.875, at fewer median tokens (29,614.5 vs 37,448.5) and far
+fewer tool failures (24/291 vs 55/268); median wall is slower
+(59,066ms vs 46,405ms). Sensitivity: the one debatable
+exclusion — profile pro-py-inventory r2, a step-limit exit
+classified provider-error — changes nothing: kept in as a
+fail, clean p@1 is 0.896, still +0.354 over generic. The
+governing check, `ra harness gate qwen4-35b-a3b --suite pro`,
+returned **PASS (exit 0)** — "pass@1 improved 0.0% → 75.0%" vs
+previous summary `bench-2026-12-05T22-11-53`
+(`benchmarks/gate-state.json`). That baseline is **void**, the
+same defect as cell 3's: its 48 rows carry **0 tokens in
+total** (gateway 502s classified wrong-answer) — every row is
+excluded under the provenance rule, so the gate's improvement
+claim rests on a provider-dead comparator. The tuned label is
+therefore **not yet earned** despite the mechanical PASS; but
+unlike cell 3, this cell's own profile-vs-generic evidence is
+scoreable and positive on full clean coverage. Qwen4-Pro is
+the wave's leading tuned candidate: one clean Pro re-fire
+(a second live pro summary judged against this one) is what
+earns or refuses the label. The TB cell-3 repair-target
+reading stands for TB only. Cells banked: **7/8**.
+
+### Cell 8 — Pro nemotron-3-ultra (banked 2026-12-11)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T01-55-48.jsonl`, bank commit
+`42ed46f`). Provenance: runId `bench-2026-12-11T01-55-48`,
+served model `feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b`
+on 48/48 rows, live=true 48/48, scaffold
+`ra-bench-scaffold-v1`, controls 8/8 ok, runs=3, cell span
+2026-12-11T01:56:16Z–02:34:53Z (single uninterrupted run under
+wave v21), tokens profile 225,096 + generic 252,758 = 477,854
+(no anomalous parses), tool attempts 260/254 with **0 failures
+on both legs**. **Exclusions: 4 provider-error rows, all
+generic, all chatStream 429 rate-limit — pro-ts-duration r3,
+pro-ts-refactor r1+r2, pro-ts-retry r2 — excluded from clean
+rates below; the profile leg has zero exclusions. 44 clean
+rows survive, both legs cover 8/8 tasks.** Clean non-pass rows
+stay in: profile 3 edit-format-reject + 1 wrong-answer
+(pro-py-parser 0/3 is the profile leg's only task loss);
+generic 1 edit-format-reject.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | pro | feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b | nemotron-3-ultra | 0.833 (20/24) | 0.875 | 0.833 (20/24 clean, 8 tasks) | 0 | 8709 | 32138.5ms | $0 gw | bench-2026-12-11T01-55-48 |
+| 2026-12-11 | pro | feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b | generic | 0.792 (19/24) | 1.000 | 0.958 (19/20 clean, 8 tasks) | 4 | 10518 | 50420.5ms | $0 gw | bench-2026-12-11T01-55-48 |
+
+**Read: the model is strong, the profile adds nothing clean —
+NOT tuned, a repair target of the mild kind.** Raw Δ is +0.042
+for the profile, but that edge is entirely generic's 4 burned
+429 rows: clean p@1 is 0.833 vs 0.958, Δ −0.125, head-to-head
+3 wins / 1 loss / 4 ties, pass@3 0.875 vs 1.000. The profile
+leg is cheaper and faster (median 8,709 vs 10,518 tok;
+32,138.5ms vs 50,420.5ms) and both legs are tool-clean, so
+the repair lever is narrow: pro-py-parser (profile 0/3 vs
+generic 2/3) plus edit-format-reject (3 vs 1). The runner
+stamped a tuned transition on suite completion and
+`eval-status.json` records `live-eval`; the governing check,
+`ra harness gate nemotron-3-ultra --suite pro`, **REFUSED
+(exit 3)**: only one live pro summary exists
+(`benchmarks/gate-state.json`). The tuned label is **not
+earned** — a label resting on a first-ever summary and a
+clean-rate loss to generic would be void. Nemotron's first
+live summary is banked as the baseline a re-fire can be
+judged against. Cells banked: **8/8 — wave complete.**
+
+### NVIDIA wave final table (2026-12-11)
+
+All eight cells banked with verifiable live rows (runId,
+served model, live=true, nonzero-token provenance recomputed
+per cell above; the v1 Kimi generic 13.9% stays VOID and is
+not cited). Clean p@1 is the per-task mean over clean tasks
+after excluding provider-error and zero-token rows, each
+named in its cell section.
+
+| Cell | Suite | Profile | pass@1 prof/gen | clean p@1 prof/gen | Δ clean | Excluded | Gate | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| 1 | tb | kimi-k3.1-pro | 0.111 / 0.222 | 0.111 / 0.361 | −0.250 | 20 | REFUSED | repair target |
+| 2 | tb | minimax-m3.1-flash | 0.250 / 0.056 | 0.250 / 0.067 | +0.183 | 10 | REFUSED | positive, unjudged |
+| 3 | tb | qwen4-35b-a3b | 0.278 / 0.361 | 0.306 / 0.444 | −0.139 | 11 | PASS (void baseline) | repair target (TB) |
+| 4 | tb | laguna-s-2.1 | 0.194 / 0.194 | 0.194 / 0.259 | −0.065 | 12 | REFUSED | repair target |
+| 5 | pro | kimi-k3.1-pro | 0.042 / 0.083 | 0.125 / 0.250 | −0.125 | 36 | REFUSED | provider-degraded, re-fire owed |
+| 6 | pro | minimax-m3.1-flash | 0.042 / 0.333 | 0.067 / 0.708 | −0.642 | 26 | REFUSED | repair target |
+| 7 | pro | qwen4-35b-a3b | 0.750 / 0.458 | 0.938 / 0.542 | +0.396 | 9 | PASS (void baseline) | positive candidate, re-fire earns/refuses |
+| 8 | pro | nemotron-3-ultra | 0.833 / 0.792 | 0.833 / 0.958 | −0.125 | 4 | REFUSED | repair target (narrow lever) |
+
+**≥4 tuned-families gate: NOT MET.** Earned under the
+governing gate plus provenance: **0 of the wave's 5 families**
+(kimi, minimax, qwen4, laguna, nemotron). Two mechanical gate
+PASSes (qwen4 TB + Pro) both rest on void zero-token Dec-5
+baselines and earn nothing. Two families carry genuinely
+positive profile-vs-generic evidence awaiting one clean
+re-fire each: qwen4-Pro (Δ +0.396 clean, full 8/8 coverage)
+and minimax-TB (Δ +0.183 clean, generic TS tasks partly
+burned). Kimi (both suites), laguna, minimax-Pro and
+nemotron-Pro are repair targets with named levers (timeout/
+pacing, edit-format, parser task). Pre-wave, glm-5.3 holds a
+gate PASS on Pro (2026-12-06, old-key lane, outside the
+director's NVIDIA-only policy) — even counting it, 1 < 4.
+The V1.0.0 bump is not made here; the gate needs post-wave
+profile repairs plus clean re-fires (qwen4-Pro first — its
+baseline is now banked and scoreable).
+
 
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 

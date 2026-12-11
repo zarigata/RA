@@ -35,15 +35,15 @@
       "reason": "only one live pro summary for 'kimi-k3.1-pro' (bench-2026-12-10T15-31-37) — the gate needs a previous live summary to compare against"
     },
     "minimax-m3.1-flash": {
-      "verdict": "refused",
-      "deltaPassAt1": null,
+      "verdict": "fail",
+      "deltaPassAt1": -0.2222222222222222,
       "date": "2026-12-11",
-      "suite": "pro",
-      "latestRunId": "bench-2026-12-10T17-28-55",
-      "previousRunId": null,
+      "suite": "tb",
+      "latestRunId": "bench-2026-12-11T04-39-56",
+      "previousRunId": "bench-2026-12-09T17-16-34",
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "only one live pro summary for 'minimax-m3.1-flash' (bench-2026-12-10T17-28-55) — the gate needs a previous live summary to compare against"
+      "reason": "pass@1 dropped 25.0% → 2.8% (tolerance 0.0%)"
     },
     "qwen4-35b-a3b": {
       "verdict": "fail",

@@ -524,6 +524,66 @@ evidence: step-limit timeouts (2) and the pro-ts-retry clean
 loss; the parser task needs a provider-clean re-fire to judge at
 all. Cells banked: **1/8**. Tuned families earned: **0/5**.
 
+### Cell A2 — TB minimax-m3.1-flash (banked 2026-12-11) — PROVIDER-DEGRADED, NOT SCOREABLE
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T04-39-56.jsonl`, bank commit
+`9c8b898`). Provenance: runId `bench-2026-12-11T04-39-56`, served
+model `feverdream/nvidia/minimaxai/minimax-m3.1-flash` on 72/72
+rows, live=true 72/72, scaffold `ra-bench-scaffold-v1`, controls
+12/12 ok, runs=3, cell span 2026-12-11T04:43:43Z–06:35:16Z (23
+rows banked pre-reboot, 49 after the v3 `--resume` — same runId,
+checkpointed rows), tokens profile 60,285,494 + generic 103,129
+(provider-error-contaminated — not a cost comparison; the profile
+leg's pre-resume rows burned retry context against 429s), tool
+attempts 171/125 with 32/17 failures. **Exclusions: 55/72 rows
+(76.4%) carry a `chatStream` provider error — profile 26/36
+(all 429 Too Many Requests: 18 classed provider-error + 8
+timeout-with-429), generic 29/36 (28× 429 + 1× 502: 21
+provider-error + 8 timeout-with-429) — far past the 25%
+degraded line, so this cell is typed provider-degraded / not
+scoreable and no quality delta is judged from it.** Only 17
+provider-clean rows survive (profile 10 rows / 7 tasks, generic
+7 rows / 5 tasks); 6 zero-token rows sit inside the excluded set
+(profile tb-checksum-manifest r3, tb-dedupe r2; generic
+tb-build-fix r2, tb-csv-transform r1, tb-fix-script r2,
+tb-symlink-repair r1). Clean non-pass rows stay in: profile 3
+timeout + 6 wrong-answer (incl. 3 bash-policy
+check-unavailable), generic 1 timeout + 3 wrong-answer. The
+minimax route rate-limits under sustained bench streaming load
+while light probes pass (Bun 8-token probes returned HTTP 200 ×5
+at 2026-12-11T05:44Z, minutes before resumed row 24 hit 429
+again) — a provider-capacity fact, not a profile verdict.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | tb | feverdream/nvidia/minimaxai/minimax-m3.1-flash | minimax-m3.1-flash | 0.028 (1/36) | 0.083 | 0.100 (1/10 clean, 7 tasks) | 26 | 2202.5 | 46741.5ms | $0 gw | bench-2026-12-11T04-39-56 |
+| 2026-12-11 | tb | feverdream/nvidia/minimaxai/minimax-m3.1-flash | generic | 0.083 (3/36) | 0.167 | 0.429 (3/7 clean, 5 tasks) | 29 | 1933 | 50948.5ms | $0 gw | bench-2026-12-11T04-39-56 |
+
+**Read: NOT SCOREABLE — minimax-TB is neither tuned nor
+refused on this cell; it is unjudged.** The raw numbers
+(0.028 vs 0.083) and the common-clean reading (0.250 vs 0.250,
+Δ 0.000 over the 4 shared clean tasks — tb-checksum-manifest,
+tb-dedupe, tb-log-count, tb-symlink-repair, on 1–3 rows per
+task-arm) are recorded for provenance only and carry no quality
+claim at this sample size. The governing check, `ra harness
+gate minimax-m3.1-flash --suite tb`, returned **FAIL (exit 1)**
+— "pass@1 dropped 25.0% → 2.8% (tolerance 0.0%)" against the
+previous live tb summary `bench-2026-12-09T17-16-34` (NVIDIA
+wave cell 2) — but the 2.8% rests on 26 excluded provider-error
+rows, so the FAIL is **void as a quality verdict** under the
+provenance rule: a gate judgment cannot stand on a
+provider-dead leg. The runner's suite-completion tuned
+transition is likewise void. Tuned NOT earned, and no repair
+lever is read from this cell — the minimax pacing repair
+(`260f1ed`) remains unjudged until a provider-clean re-fire.
+Next lever: re-fire A2 (and judge B3 pro minimax with the same
+429 caution) when the minimax route holds under bench load —
+paced/serialised firing or a quieter window; the profile-clean
+rows that did run (1 pass, tb-log-count r1) are too few to aim
+a repair. Cells banked: **2/8**. Tuned families earned:
+**0/5**.
+
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
@@ -1678,3 +1738,4 @@ builder on qwen3-coder-30b):
 | laguna-s-2.1 | tb | 0.194 vs 0.194 | 0.194 vs 0.259 | −0.065 clean — REPAIR TARGET (timeout lever, 21/36 profile timeouts at ~6.7× median tokens); harness gate REFUSED (no previous live summary), tuned not earned; 12 prov-err rows excluded, generic clean covers 9/12 tasks | 2026-12-10 |
 | kimi-k3.1-pro | pro | 0.042 vs 0.083 | 0.125 vs 0.250 | provider-degraded, not scoreable — 36/48 prov-err rows excluded (gateway 503 queue overload); clean covers profile 4/8 tasks vs generic 6/8, common-clean 3 tasks 0.167 vs 0.000 on one pass; harness gate REFUSED (no previous live pro summary), tuned not earned; Pro re-fire owed post-wave | 2026-12-10 |
 | qwen4-35b-a3b | pro (iteration-2 A1) | 0.667 vs 0.750 | 0.810 vs 0.917 | −0.095 common-clean — harness gate FAIL vs non-void cell-7 baseline (75.0% → 66.7%), tuned NOT earned; 8 prov-err rows excluded, profile clean covers 7/8 tasks (pro-py-parser provider-burned) | 2026-12-11 |
+| minimax-m3.1-flash | tb (iteration-2 A2) | 0.028 vs 0.083 | 0.100 vs 0.429 | provider-degraded, not scoreable — 55/72 chatStream 429/502 rows excluded (76.4%); clean covers profile 7/12 tasks vs generic 5/12, common-clean 4 tasks Δ 0.000 on 1–3 rows/arm; harness gate FAIL (25.0% → 2.8%) void as quality verdict (rests on excluded rows), tuned NOT earned; pacing repair unjudged, provider-clean re-fire owed | 2026-12-11 |

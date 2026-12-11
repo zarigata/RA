@@ -465,7 +465,15 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
   }),
   profile("nemotron-3-ultra", "Nemotron 3 Ultra 550B", "nvidia", "mid-cloud", ["nemotron-3-ultra", "nemotron-3", "nemotron-bolt", "nemotron"], {
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
-    notes: "OpenRouter #9 (1.78%, 16.3T/30d). NVIDIA open MoE (550B-A55B, LatentMoE+MTP); aggressive repair until live evals say otherwise.",
+    // Iteration-2 (NVIDIA wave 2026-12-11, Pro bench-2026-12-11T01-55-48):
+    // clean 83.3% vs generic 95.8% (−12.5); the entire deficit is
+    // pro-py-parser 0/3 — all three rows emitted the `TOOL: READ` header
+    // dialect with 0 tool attempts under lenient repair. The dialect now
+    // repairs at every level (repair.ts tool-header); aggressive + 3
+    // attempts covers nemotron's remaining non-native drift. Everything
+    // else was clean (260 tool attempts, 0 failures, 1 wrong-answer).
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+    notes: "OpenRouter #9 (1.78%, 16.3T/30d). NVIDIA open MoE (550B-A55B, LatentMoE+MTP). LIVE 2026-12-11 (NVIDIA wave Pro): narrow repair target — pro-py-parser 0/3 on the TOOL: header dialect (now repaired); all other tasks 20/21. Re-gate after iteration-2.",
   }),
   profile("minimax-m3.1-flash", "MiniMax M3.1 Flash", "minimax", "code-specialized", ["minimax-m3.1"], {
     contextWindow: 1_050_000,

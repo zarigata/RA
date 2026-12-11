@@ -213,6 +213,17 @@ describe("iteration-2 profile repairs (NVIDIA wave evidence)", () => {
     // 2 tool failures / 420 attempts in the wave: repair was not the defect.
     expect(lag.toolCall.repair).toBe("aggressive");
   });
+
+  test("nemotron-3-ultra: aggressive repair for non-native dialects", () => {
+    const nem = resolveHarness("nvidia/nvidia/nemotron-3-ultra-550b-a55b");
+    expect(nem.id).toBe("nemotron-3-ultra");
+    expect(nem.toolCall.repair).toBe("aggressive");
+    expect(nem.toolCall.maxRepairAttempts).toBe(3);
+    // The exact wave shape now executes under the repaired profile.
+    const r = repairToolCall('\nTOOL: READ\n{"path": "/tmp/ra-bench-pro-py-parser-x/parser.py"}', nem);
+    expect(r.ok).toBe(true);
+    expect(r.text).toStartWith("READ");
+  });
 });
 
 describe("edit machinery", () => {

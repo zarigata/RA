@@ -773,6 +773,65 @@ failedChecks (tb-env-merge r1, tb-rename-batch r3) are the
 remaining profile-specific losses. Cells banked: **5/8**. Tuned
 families earned: **0/5**.
 
+### Cell B3 — Pro minimax-m3.1-flash (banked 2026-12-11) — PROVIDER-DEGRADED, NOT SCOREABLE; GATE PASS VOID FOR TUNED
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T14-39-34.jsonl`, bank commit
+`c4bd3e9`). Provenance: runId `bench-2026-12-11T14-39-34`,
+served model `feverdream/nvidia/minimaxai/minimax-m3.1-flash`
+on 48/48 rows, live=true 48/48, scaffold
+`ra-bench-scaffold-v1`, controls 8/8 ok, runs=3, cell span
+2026-12-11T14:40:38Z–16:57:54Z (9 rows banked pre-reboot under
+v7, 39 after the v8 `--resume` fired 15:45:57Z — same runId,
+checkpointed rows), tool attempts 157/135 with 27/16 failures.
+**Exclusions: 39/48 rows (81.2%) are provider-caused — 35
+classed provider-error (profile 16/24, generic 19/24; 38×
+`chatStream 429` + 1× `chatStream 502` across the cell) plus 4
+timeout rows whose verifyError is itself a `chatStream 429`
+(profile 3: pro-py-inventory r2+r3, pro-ts-cart r3; generic 1:
+pro-ts-duration r3) — far over the 25% degraded line, so this
+cell is provider-degraded and not scoreable.** Zero-token rows:
+6 (3 profile, 3 generic), all inside the provider-error set.
+Provider-clean cover collapses to 9 rows total: profile 5 rows
+over 3/8 tasks, generic 4 rows over 3/8 tasks; common-clean is
+2 tasks (pro-py-parser, pro-py-queue) on 4 vs 3 rows. One
+profile row (pro-py-inventory r3, itself a timeout-429 row)
+carries a ~48M-token provider accounting artifact; no token
+claim is made for this cell. This is A2's minimax 429 storm
+repeating on the Pro suite: the minimax route rate-limits
+under bench load on both suites.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | pro | feverdream/nvidia/minimaxai/minimax-m3.1-flash | minimax-m3.1-flash | 0.167 (4/24) | 0.250 | 0.800 (4/5 strict-clean, 3 tasks) | 19 | 3353 | 59149ms | $0 gw | bench-2026-12-11T14-39-34 |
+| 2026-12-11 | pro | feverdream/nvidia/minimaxai/minimax-m3.1-flash | generic | 0.083 (2/24) | 0.250 | 0.500 (2/4 strict-clean, 3 tasks) | 20 | 1250.5 | 44367ms | $0 gw | bench-2026-12-11T14-39-34 |
+
+Clean p@1 above is strict provider-clean (provider-error,
+timeout-429 and zero-token rows excluded); the summary's
+provider-error-only clean reads 0.400 vs 0.375. Raw pass@1
+(0.167 vs 0.083) is provenance-only — it measures the 429
+storm, not the harness. **Read: NOT SCOREABLE.** The governing
+check, `ra harness gate minimax-m3.1-flash --suite pro`,
+returned **PASS (exit 0)** — "pass@1 improved 4.2% → 16.7%;
+degraded tasks: pro-ts-refactor" — against the previous live
+pro summary `bench-2026-12-10T17-28-55`. The PASS is **void
+for tuned**: the latest leg is provider-degraded (81.2%
+provider-caused rows), and the baseline cell is degraded too
+on recompute (profile 23/24 timeout rows + 1 pass; generic
+13/24 provider-error) — neither leg supports a live-vs-live
+quality claim. The runner's suite-completion tuned transition
+is likewise void. Tuned NOT earned. The minimax pacing repair
+(`260f1ed`) remains unjudged: A2 (tb) and B3 (pro) both
+429-stormed before the repair could be measured. The few
+clean rows lean profile (parser 3/3 + queue r1 vs generic
+parser r2 + queue r2; profile's one strict-clean fail is a
+900s deadline timeout on pro-ts-refactor r2) — 5 vs 4 rows is
+a hint, not evidence. Next lever: provider-clean re-fire of
+minimax when the route holds under bench load (paced /
+serialised requests or a quieter gateway window); until then
+minimax cannot earn or lose tuned honestly. Cells banked:
+**6/8**. Tuned families earned: **0/5**.
+
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
@@ -1931,3 +1990,4 @@ builder on qwen3-coder-30b):
 | kimi-k3.1-pro | pro (iteration-2 A3) | 0.917 vs 0.917 | 0.957 vs 1.000 | Δ 0.000 raw / −0.043 clean (single profile clean fail is a 429-tainted timeout; Δ 0.000 excluding it) — profile ties generic, does not beat it; harness gate PASS (4.2% → 91.7%) void for tuned (baseline bench-2026-12-10T15-31-37 provider-degraded 36/48), tuned NOT earned; 3 prov-err rows excluded, clean covers 8/8 tasks both arms; A3 stands as non-void baseline for the next kimi gate | 2026-12-11 |
 | nemotron-3-ultra | pro (iteration-2 B1) | 0.333 vs 0.292 | 0.800 vs 0.778 | provider-degraded, not scoreable — 29/48 provider-error rows excluded (60.4%; profile 14, generic 15, mostly chatStream 429); clean covers profile 5/8 tasks vs generic 7/8, common-clean 5 tasks Δ +0.086 on 1–3 rows/arm; harness gate FAIL (83.3% → 33.3%) void as quality verdict (latest leg provider-dead; baseline bench-2026-12-11T01-55-48 non-void), tuned NOT earned; nemotron repair unjudged, provider-clean re-fire owed | 2026-12-11 |
 | kimi-k3.1-pro | tb (iteration-2 B2) | 0.556 vs 0.333 | 0.606 vs 0.462 | SCOREABLE profile win — clean Δ +0.144, raw Δ +0.222, common-clean 12/12 tasks; 13/72 provider-error rows excluded (18.1%: profile 3, generic 10 — chatStream 503/429 + blank-reply guard), 0 zero-token rows; 18 bash-policy verifier-refusal rows named (9/9 both arms, shared verifier lever, not excluded); harness gate PASS (11.1% → 55.6%) void for tuned (baseline bench-2026-12-09T12-46-38 provider-degraded 51/72), tuned NOT earned; B2 stands as non-void TB baseline for the next kimi gate | 2026-12-11 |
+| minimax-m3.1-flash | pro (iteration-2 B3) | 0.167 vs 0.083 | 0.800 vs 0.500 | provider-degraded, not scoreable — 39/48 provider-caused rows excluded (81.2%: 35 provider-error + 4 timeout-429, chatStream 429 storm; 6 zero-token rows inside the excluded set); strict-clean covers profile 3/8 tasks vs generic 3/8, common-clean 2 tasks on 4 vs 3 rows; harness gate PASS (4.2% → 16.7%) void for tuned (latest leg provider-degraded; baseline bench-2026-12-10T17-28-55 degraded too), tuned NOT earned; minimax pacing repair still unjudged (A2 + B3 both 429-stormed), provider-clean re-fire owed | 2026-12-11 |

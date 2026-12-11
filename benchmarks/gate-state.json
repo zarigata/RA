@@ -35,15 +35,15 @@
       "reason": "pass@1 improved 11.1% → 55.6%"
     },
     "minimax-m3.1-flash": {
-      "verdict": "fail",
-      "deltaPassAt1": -0.2222222222222222,
+      "verdict": "pass",
+      "deltaPassAt1": 0.125,
       "date": "2026-12-11",
-      "suite": "tb",
-      "latestRunId": "bench-2026-12-11T04-39-56",
-      "previousRunId": "bench-2026-12-09T17-16-34",
+      "suite": "pro",
+      "latestRunId": "bench-2026-12-11T14-39-34",
+      "previousRunId": "bench-2026-12-10T17-28-55",
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "pass@1 dropped 25.0% → 2.8% (tolerance 0.0%)"
+      "reason": "pass@1 improved 4.2% → 16.7%"
     },
     "qwen4-35b-a3b": {
       "verdict": "fail",

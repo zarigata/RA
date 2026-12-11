@@ -1,7 +1,7 @@
 {
-  "runId": "bench-2026-12-11T00-20-03",
+  "runId": "bench-2026-12-11T01-55-48",
   "suite": "pro",
-  "model": "feverdream/tsdata-qwen4",
+  "model": "feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b",
   "live": true,
   "endpoint": "configured",
   "scaffoldVersion": "ra-bench-scaffold-v1",
@@ -74,38 +74,38 @@
   ],
   "scores": [
     {
-      "profileId": "qwen4-35b-a3b",
+      "profileId": "nemotron-3-ultra",
       "tasks": 8,
       "runsPerTask": 3,
-      "passAt1": 0.75,
-      "passAtK": 1,
-      "providerErrors": 5,
-      "cleanPassAt1": 0.9375,
+      "passAt1": 0.8333333333333334,
+      "passAtK": 0.875,
+      "providerErrors": 0,
+      "cleanPassAt1": 0.8333333333333334,
       "unexecutable": {
-        "total": 19,
+        "total": 24,
         "failed": 0,
         "rate": 0
       },
       "unexecutableExact": {
-        "total": 291,
-        "failed": 24,
-        "rate": 0.08247422680412371
+        "total": 260,
+        "failed": 0,
+        "rate": 0
       },
-      "medianTokens": 29614.5,
-      "medianWallMs": 59066,
+      "medianTokens": 8709,
+      "medianWallMs": 32138.5,
       "totalCostUsd": 0,
       "perTask": {
         "pro-py-inventory": {
           "n": 3,
-          "c": 2
+          "c": 3
         },
         "pro-py-ledger": {
           "n": 3,
-          "c": 1
+          "c": 3
         },
         "pro-py-parser": {
           "n": 3,
-          "c": 3
+          "c": 0
         },
         "pro-py-queue": {
           "n": 3,
@@ -113,15 +113,15 @@
         },
         "pro-ts-cart": {
           "n": 3,
-          "c": 1
+          "c": 3
         },
         "pro-ts-duration": {
           "n": 3,
-          "c": 2
+          "c": 3
         },
         "pro-ts-refactor": {
           "n": 3,
-          "c": 3
+          "c": 2
         },
         "pro-ts-retry": {
           "n": 3,
@@ -133,62 +133,62 @@
       "profileId": "generic",
       "tasks": 8,
       "runsPerTask": 3,
-      "passAt1": 0.45833333333333337,
-      "passAtK": 0.875,
+      "passAt1": 0.7916666666666666,
+      "passAtK": 1,
       "providerErrors": 4,
-      "cleanPassAt1": 0.5416666666666667,
+      "cleanPassAt1": 0.9583333333333333,
       "unexecutable": {
         "total": 20,
         "failed": 0,
         "rate": 0
       },
       "unexecutableExact": {
-        "total": 268,
-        "failed": 55,
-        "rate": 0.20522388059701493
+        "total": 254,
+        "failed": 0,
+        "rate": 0
       },
-      "medianTokens": 37448.5,
-      "medianWallMs": 46405,
+      "medianTokens": 10518,
+      "medianWallMs": 50420.5,
       "totalCostUsd": 0,
       "perTask": {
         "pro-py-inventory": {
           "n": 3,
-          "c": 0
+          "c": 3
         },
         "pro-py-ledger": {
           "n": 3,
-          "c": 1
+          "c": 3
         },
         "pro-py-parser": {
           "n": 3,
-          "c": 3
+          "c": 2
         },
         "pro-py-queue": {
           "n": 3,
-          "c": 2
+          "c": 3
         },
         "pro-ts-cart": {
           "n": 3,
-          "c": 1
+          "c": 3
         },
         "pro-ts-duration": {
           "n": 3,
-          "c": 1
+          "c": 2
         },
         "pro-ts-refactor": {
           "n": 3,
-          "c": 2
+          "c": 1
         },
         "pro-ts-retry": {
           "n": 3,
-          "c": 1
+          "c": 2
         }
       }
     }
   ],
   "transitions": [
     {
-      "profileId": "qwen4-35b-a3b",
+      "profileId": "nemotron-3-ultra",
       "tuned": true,
       "reason": "live pro suite complete under scaffold ra-bench-scaffold-v1"
     },
@@ -203,34 +203,33 @@
   "pareto": {
     "legs": [
       {
-        "model": "feverdream/tsdata-qwen4",
-        "profileId": "qwen4-35b-a3b",
+        "model": "feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+        "profileId": "nemotron-3-ultra",
         "runs": 24,
-        "passAt1": 0.75,
-        "medianTokens": 29614.5,
+        "passAt1": 0.8333333333333334,
+        "medianTokens": 8709,
         "medianCostUsd": 0,
         "paretoOptimal": true
       },
       {
-        "model": "feverdream/tsdata-qwen4",
+        "model": "feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b",
         "profileId": "generic",
         "runs": 24,
-        "passAt1": 0.4583333333333333,
-        "medianTokens": 37448.5,
+        "passAt1": 0.7916666666666666,
+        "medianTokens": 10518,
         "medianCostUsd": 0,
         "paretoOptimal": false
       }
     ],
     "frontier": [
-      "feverdream/tsdata-qwen4 · qwen4-35b-a3b"
+      "feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b · nemotron-3-ultra"
     ],
-    "cheapestGoodEnough": "feverdream/tsdata-qwen4 · qwen4-35b-a3b",
-    "bestPassAt1": 0.75,
+    "cheapestGoodEnough": "feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b · nemotron-3-ultra",
+    "bestPassAt1": 0.8333333333333334,
     "tolerance": 0.05,
     "costAxis": "tokens"
   },
   "partial": false,
   "completedCells": 48,
-  "totalCells": 48,
-  "resumed": true
+  "totalCells": 48
 }

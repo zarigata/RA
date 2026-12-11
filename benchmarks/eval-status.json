@@ -96,6 +96,18 @@
       "passAt1": 0.19444444444444442,
       "runsPerTask": 3,
       "tasksCovered": 12
+    },
+    "nemotron-3-ultra": {
+      "profileId": "nemotron-3-ultra",
+      "status": "live-eval",
+      "suite": "pro",
+      "date": "2026-12-11",
+      "model": "feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+      "endpoint": "configured",
+      "scaffoldVersion": "ra-bench-scaffold-v1",
+      "passAt1": 0.8333333333333334,
+      "runsPerTask": 3,
+      "tasksCovered": 8
     }
   }
 }

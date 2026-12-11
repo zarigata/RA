@@ -225,6 +225,38 @@ function normalizeDialects(input: string, level: number): { text: string; repair
     }
   }
 
+  // TOOL: header dialect (NVIDIA wave 2026-12-11, nemotron pro-py-parser
+  // 0/3 + generic 1/3): a `TOOL: READ` line followed by a bare JSON args
+  // object. The envelope is unambiguous, so it is first-class at every
+  // repair level like the other native encodings.
+  const toolHeader = text.match(/^\s*TOOL:\s*([A-Za-z][A-Za-z0-9_-]*)\s*\n([\s\S]*)$/i);
+  if (toolHeader) {
+    const braces = extractBraces(toolHeader[2]!);
+    if (braces) {
+      const ra = argsObjectToToolText(toolHeader[1]!, braces);
+      if (ra) return { text: ra, repairs: [...repairs, "tool-header"] };
+    }
+  }
+
+  // Markdown-bold verb header (NVIDIA wave 2026-12-10, qwen4 generic
+  // edit-format-rejects): `**READ** path` or `**BASH**` + fenced command.
+  // A leakage shape (markdown dressing on an RA verb), so lenient+.
+  if (level >= 1) {
+    const bold = text.trim().match(/^\*\*([A-Za-z]+)\*\*(?:\s*\n([\s\S]*)|[ \t]+(\S[\s\S]*))?$/);
+    if (bold && RA_VERBS.has(bold[1]!.toUpperCase())) {
+      const verb = bold[1]!.toUpperCase();
+      const body = (bold[2] ?? "").trim();
+      const inline = (bold[3] ?? "").trim();
+      const fenced = body ? fenceBody(body) : null;
+      const payload = (fenced ?? (body || inline)).trim();
+      const argKey = verb === "BASH" ? "command" : verb === "READ" || verb === "OUTLINE" || verb === "DIAGNOSE" ? "path" : verb === "GLOB" || verb === "GREP" ? "pattern" : verb === "WEBFETCH" ? "url" : null;
+      if (argKey && payload) {
+        const ra = toolCallText(verb, { [argKey]: verb === "BASH" ? payload : payload.split(/\s+/)[0]! });
+        if (!ra.startsWith("UNSUPPORTED_TOOL")) return { text: ra, repairs: [...repairs, "bold-verb-header"] };
+      }
+    }
+  }
+
   // Pythonic calls (Llama family): read(path="src/a.ts") as the whole reply.
   if (level >= 1) {
     const py = text.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\(([\s\S]*)\)$/);

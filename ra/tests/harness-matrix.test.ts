@@ -144,6 +144,35 @@ describe("repair machinery", () => {
     expect(repairToolCall("{'name':'read','arguments':{'path':'a.ts'}}", strict).ok).toBe(false);
   });
 
+  test("TOOL: header dialect repairs at every level (nemotron wave rows)", () => {
+    // NVIDIA wave 2026-12-11: nemotron pro-py-parser 0/3 emitted this
+    // shape verbatim; it must become a READ, not an edit-format-reject.
+    const raw = '\nTOOL: READ\n{"path": "/tmp/ra-bench-pro-py-parser-x/parser.py"}';
+    for (const p of [strict, aggressive]) {
+      const r = repairToolCall(raw, p);
+      expect(r.ok).toBe(true);
+      expect(r.text).toStartWith("READ /tmp/ra-bench-pro-py-parser-x/parser.py");
+      expect(r.repairs).toContain("tool-header");
+    }
+    // Unknown tool under the header still falls through unexecuted.
+    expect(repairToolCall('TOOL: TELEPORT\n{"path":"a.ts"}', aggressive).ok).toBe(false);
+  });
+
+  test("markdown-bold verb headers repair at lenient+, not strict (qwen4 wave rows)", () => {
+    const lenient = resolveHarness("kimi-k3.1-pro"); // mid-cloud: lenient
+    expect(lenient.toolCall.repair).toBe("lenient");
+    const read = repairToolCall("**READ** inventory.py", lenient);
+    expect(read.ok).toBe(true);
+    expect(read.text).toStartWith("READ inventory.py");
+    expect(read.repairs).toContain("bold-verb-header");
+    const bash = repairToolCall("**BASH**\n```\ncd /tmp/ra-bench-tb-checksum-manifest && ls\n```", lenient);
+    expect(bash.ok).toBe(true);
+    expect(bash.text).toStartWith("BASH cd /tmp/ra-bench-tb-checksum-manifest");
+    // Strict keeps rejecting the leakage shape; prose stays unexecuted.
+    expect(repairToolCall("**READ** inventory.py", strict).ok).toBe(false);
+    expect(repairToolCall("**NOTE** just thinking out loud", lenient).ok).toBe(false);
+  });
+
   test("aggressive repairs single-quotes and truncation, still rejects unknown tools", () => {
     expect(aggressive.toolCall.repair).toBe("aggressive");
     expect(repairToolCall("{'name':'read','arguments':{'path':'a.ts'}}", aggressive).text).toStartWith("READ");

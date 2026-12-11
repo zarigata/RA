@@ -1,0 +1,300 @@
+{
+  "runId": "bench-2026-12-11T04-39-56",
+  "suite": "tb",
+  "model": "feverdream/nvidia/minimaxai/minimax-m3.1-flash",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-11",
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "minimax-m3.1-flash",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.027777777777777776,
+      "passAtK": 0.08333333333333333,
+      "providerErrors": 18,
+      "cleanPassAt1": 0.05,
+      "unexecutable": {
+        "total": 18,
+        "failed": 0,
+        "rate": 0
+      },
+      "unexecutableExact": {
+        "total": 171,
+        "failed": 32,
+        "rate": 0.1871345029239766
+      },
+      "medianTokens": 2202.5,
+      "medianWallMs": 46741.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.08333333333333333,
+      "passAtK": 0.16666666666666666,
+      "providerErrors": 21,
+      "cleanPassAt1": 0.15,
+      "unexecutable": {
+        "total": 15,
+        "failed": 0,
+        "rate": 0
+      },
+      "unexecutableExact": {
+        "total": 125,
+        "failed": 17,
+        "rate": 0.136
+      },
+      "medianTokens": 1933,
+      "medianWallMs": 50948.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "minimax-m3.1-flash",
+      "tuned": true,
+      "reason": "live tb suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 72,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/nvidia/minimaxai/minimax-m3.1-flash",
+        "profileId": "generic",
+        "runs": 36,
+        "passAt1": 0.08333333333333333,
+        "medianTokens": 1933,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/nvidia/minimaxai/minimax-m3.1-flash",
+        "profileId": "minimax-m3.1-flash",
+        "runs": 36,
+        "passAt1": 0.027777777777777776,
+        "medianTokens": 2202.5,
+        "medianCostUsd": 0,
+        "paretoOptimal": false
+      }
+    ],
+    "frontier": [
+      "feverdream/nvidia/minimaxai/minimax-m3.1-flash · generic"
+    ],
+    "cheapestGoodEnough": "feverdream/nvidia/minimaxai/minimax-m3.1-flash · generic",
+    "bestPassAt1": 0.08333333333333333,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  },
+  "partial": false,
+  "completedCells": 72,
+  "totalCells": 72,
+  "resumed": true
+}

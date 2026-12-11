@@ -37,13 +37,13 @@
     "minimax-m3.1-flash": {
       "verdict": "refused",
       "deltaPassAt1": null,
-      "date": "2026-12-10",
-      "suite": "tb",
-      "latestRunId": "bench-2026-12-09T17-16-34",
+      "date": "2026-12-11",
+      "suite": "pro",
+      "latestRunId": "bench-2026-12-10T17-28-55",
       "previousRunId": null,
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "only one live tb summary for 'minimax-m3.1-flash' (bench-2026-12-09T17-16-34) — the gate needs a previous live summary to compare against"
+      "reason": "only one live pro summary for 'minimax-m3.1-flash' (bench-2026-12-10T17-28-55) — the gate needs a previous live summary to compare against"
     },
     "qwen4-35b-a3b": {
       "verdict": "pass",

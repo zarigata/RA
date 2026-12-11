@@ -1,6 +1,6 @@
 # RA × External Benchmarks — RESULTS (Wave 5)
 
-## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 5/8 banked (2026-12-09/10)
+## NVIDIA live wave (V1.0 ≥4 tuned-families gate) — cells 6/8 banked (2026-12-09/10)
 
 Live lane, recomputed from raw rows (`benchmarks/runs/bench-2026-12-09T12-46-38.jsonl`,
 bank commit `c933ec4`). Provenance: runId `bench-2026-12-09T12-46-38`,
@@ -249,6 +249,76 @@ banked: **5/8**; cell 6 (Pro minimax-m3.1-flash,
 `bench-2026-12-10T17-28-55`) in flight under wave v17. ≥4
 tuned-families gate: **0 earned** — kimi, qwen4 and laguna repair
 targets, minimax positive but gate-unjudged.
+
+### Cell 6 — Pro minimax-m3.1-flash (banked 2026-12-10/11)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-10T17-28-55.jsonl`, bank commit
+`7c18b9d`). Provenance: runId `bench-2026-12-10T17-28-55`, served
+model `feverdream/nvidia/minimaxai/minimax-m3.1-flash` on 48/48
+rows, live=true 48/48, scaffold `ra-bench-scaffold-v1`, controls
+8/8 ok, runs=3, cell span 2026-12-10T17:34:48Z–2026-12-11T00:20:02Z
+(resumed across three VM reboots under waves v17–v20 from per-row
+checkpoints; no re-fire), tokens profile 102,167 + generic 422,639
+= 524,806 (excluding one anomalous 57,512,840-token parse on the
+profile pro-py-ledger r1 timeout row — excluded from token totals
+only; the row stays in rates as a timeout fail), tool attempts
+72/263 with failures 16/29. **Exclusions: 26 rows (13 profile + 13
+generic) — profile: 13 zero-token timeout rows (12 chatStream 504
+gateway HTML + 1 ECONNRESET) on pro-py-inventory r1+r2,
+pro-py-ledger r2+r3, pro-py-parser r1–r3, pro-py-queue r1–r3,
+pro-ts-cart r1–r3; generic: 13 provider-error rows (all chatStream
+429 rate-limit) on pro-py-ledger r3, pro-ts-cart r1–r3,
+pro-ts-duration r1–r3, pro-ts-refactor r1–r3, pro-ts-retry r1–r3
+— excluded from clean rates below. 22 clean rows survive (profile
+11 rows over 5/8 tasks; generic 11 rows over 4/8 tasks; only 2
+tasks — pro-py-inventory, pro-py-ledger — have clean rows on both
+legs).** The runner's own cleanPassAt1 for the profile leg (0.0417)
+excludes only provider-error rows (the profile 504s classify as
+timeout, not provider-error); the provenance method here also
+excludes zero-token rows, giving 0.067 — the conclusion below is
+unchanged on either method. Timeout rows with nonzero tokens
+(profile 10, generic 3) stay in: deadline-shaped, not provider
+death — and they are every clean non-pass row in the cell.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-10 | pro | feverdream/nvidia/minimaxai/minimax-m3.1-flash | minimax-m3.1-flash | 0.042 (1/24) | 0.125 | 0.067 (1/11 clean, 5 tasks) | 0 | 0 | 351718ms | $0 gw | bench-2026-12-10T17-28-55 |
+| 2026-12-10 | pro | feverdream/nvidia/minimaxai/minimax-m3.1-flash | generic | 0.333 (8/24) | 0.500 | 0.708 (8/11 clean, 4 tasks) | 13 | 8184 | 113892ms | $0 gw | bench-2026-12-10T17-28-55 |
+
+**Read: profile loses to generic on every cut — REPAIR TARGET, not
+tuned.** Δ −0.292 raw, −0.642 clean (on non-common surviving task
+sets: profile clean covers 5/8 tasks, generic 4/8), and −0.417 on
+the 2 common-clean tasks (profile 0.000, 0 passes in 2 clean rows;
+generic 0.417, 2 passes in 5 clean rows). Unlike cell 5, the
+direction is consistent and the mechanism is visible in the clean
+rows themselves: all 10 clean profile non-pass rows are timeouts
+with a median clean wall of 900,012ms — the profile leg runs into
+the 900s deadline on nearly every surviving row — while generic
+passes 8 of its 11 clean rows at a 113,892ms median wall. The
+minimax profile harness is actively hurting this model on Pro
+tasks (long stalls where the generic scaffold finishes); the TB
+cell-2 positive-but-unjudged reading stands for TB only and does
+not transfer. Honest caveat: the common-clean comparison rests on
+2 tasks / 7 rows, and the generic leg's TS tasks are fully burned
+by the 429 burst, so the size of the deficit on TS tasks is
+unmeasured — a Pro re-fire is owed post-wave to size it, but no
+re-fire is needed to see the direction. The runner stamped a tuned
+transition on suite completion and `eval-status.json` records
+`live-eval`; the governing check, `ra harness gate
+minimax-m3.1-flash --suite pro`, **REFUSED (exit 3)**: only one
+live pro summary exists, no previous live summary to compare
+against (`benchmarks/gate-state.json`). The tuned label is
+therefore **not earned** — a label resting on 13 excluded
+zero-token profile rows, a first-ever pro summary, and a profile
+leg that loses to generic would be void. Minimax joins the repair
+targets (profile pacing/timeout lever: deadline-bound stalls, tool
+failures 16/72 vs generic 29/263). No profile edit mid-wave, so
+the remaining 2 cells stay comparable. Cells banked: **6/8**; cell
+7 (Pro qwen4-35b-a3b on TSDATA, `bench-2026-12-11T00-20-03`) in
+flight under wave v20. ≥4 tuned-families gate: **0 earned** —
+kimi, qwen4, laguna and minimax all repair targets, 2 cells
+remain (both Pro).
 
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 

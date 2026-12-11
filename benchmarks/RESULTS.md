@@ -460,6 +460,70 @@ profile repairs plus clean re-fires (qwen4-Pro first — its
 baseline is now banked and scoreable).
 
 
+## Iteration-2 re-gate wave (2026-12-11, in progress)
+
+Post-NVIDIA-wave repairs (dialects, completion bound, per-family
+profile repairs; HEAD `49cca8e`, ra 1653/0) re-gated live: 8 paired
+cells from `benchmarks/ITERATION2_FIRE_LIST.md`, each
+`bench run --generic --runs 3 --live`, per-cell banking, then
+`ra harness gate <profile> --suite <suite>`. A tuned label is
+earned only on a gate PASS against a non-void live-vs-live
+baseline, recomputed from raw rows under the provenance rule.
+
+### Cell A1 — Pro qwen4-35b-a3b (banked 2026-12-11)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T03-04-45.jsonl`, bank commit
+`92529fd`). Provenance: runId `bench-2026-12-11T03-04-45`, served
+model `feverdream/tsdata-qwen4` on 48/48 rows, live=true 48/48,
+scaffold `ra-bench-scaffold-v1`, controls 8/8 ok, runs=3, cell
+span 2026-12-11T03:05:32Z–04:39:55Z (1 row banked pre-reboot,
+47 after the v2 `--resume` — same runId, checkpointed rows),
+tokens profile 1,018,007 + generic 777,066 = 1,795,073, tool
+attempts 351/283 with 43/41 failures. **Exclusions: 8
+provider-error rows (16.7% of 48, under the 25% degraded line) —
+profile: pro-py-ledger r2 (blank reply), pro-py-parser r1+r2+r3
+(TSDATA inference-stream errors, r1+r3 zero-token); generic:
+pro-py-inventory r2 (stream error, zero-token), pro-py-inventory
+r3 (step-limit exit classified provider-error — debatable, see
+sensitivity), pro-py-ledger r2 (stream error), pro-ts-cart r1
+(blank reply) — excluded from clean rates below. 40 clean rows
+survive; the profile leg's clean set covers 7/8 tasks
+(pro-py-parser is entirely provider-burned), generic covers
+8/8.** Clean non-pass rows stay in: profile 2 timeout (24-step
+limit) + 2 wrong-answer (bash-policy check-unavailable refusals);
+generic 2 edit-format-reject.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | pro | feverdream/tsdata-qwen4 | qwen4-35b-a3b | 0.667 (16/24) | 0.875 | 0.810 (16/20 clean, 7 tasks) | 4 | 42949.5 | 77800.5ms | $0 gw | bench-2026-12-11T03-04-45 |
+| 2026-12-11 | pro | feverdream/tsdata-qwen4 | generic | 0.750 (18/24) | 1.000 | 0.917 (18/20 clean, 8 tasks) | 4 | 27839.5 | 48808.5ms | $0 gw | bench-2026-12-11T03-04-45 |
+
+**Read: the re-fire refuses the label the first fire could not
+earn — qwen4-Pro is NOT tuned.** The governing check,
+`ra harness gate qwen4-35b-a3b --suite pro`, returned **FAIL
+(exit 1)** — "pass@1 dropped 75.0% → 66.7% (tolerance 0.0%);
+flipped pass→fail: pro-py-parser, pro-py-queue, pro-ts-refactor,
+pro-ts-retry" — judged against the previous live pro summary
+`bench-2026-12-11T00-20-03` (NVIDIA wave cell 7), a non-void
+live-vs-live baseline, so this FAIL is a real verdict, not a
+refusal (`benchmarks/gate-state.json`). The profile-vs-generic
+evidence agrees: Δ −0.083 raw, Δ −0.095 common-clean (0.810 vs
+0.905 over the 7 shared clean tasks; head-to-head 1 win / 2
+losses / 4 ties), pass@3 0.875 vs 1.000, at 1.54× median tokens
+and 1.59× median wall. Sensitivity: keeping the one debatable
+exclusion (generic pro-py-inventory r3) in as a fail moves
+generic common-clean to 0.857 — the profile still loses.
+Cell 7's +0.396 clean reading does not survive its re-fire:
+generic recovered from 0.458 to 0.750 raw while the profile fell
+from 0.750 to 0.667, with pro-py-parser provider-burned on the
+profile leg (3/3 stream errors) and pro-ts-retry the clean loss
+(1/3 vs 3/3). The runner's suite-completion tuned transition is
+void against the gate FAIL. Next lever for qwen4-Pro, from row
+evidence: step-limit timeouts (2) and the pro-ts-retry clean
+loss; the parser task needs a provider-clean re-fire to judge at
+all. Cells banked: **1/8**. Tuned families earned: **0/5**.
+
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
@@ -1613,3 +1677,4 @@ builder on qwen3-coder-30b):
 | qwen4-35b-a3b | tb | 0.278 vs 0.361 | 0.306 vs 0.444 | −0.139 clean — REPAIR TARGET (edit-format lever); harness gate PASS voided (zero-token baseline), tuned not earned; 11 prov-err rows excluded | 2026-12-10 |
 | laguna-s-2.1 | tb | 0.194 vs 0.194 | 0.194 vs 0.259 | −0.065 clean — REPAIR TARGET (timeout lever, 21/36 profile timeouts at ~6.7× median tokens); harness gate REFUSED (no previous live summary), tuned not earned; 12 prov-err rows excluded, generic clean covers 9/12 tasks | 2026-12-10 |
 | kimi-k3.1-pro | pro | 0.042 vs 0.083 | 0.125 vs 0.250 | provider-degraded, not scoreable — 36/48 prov-err rows excluded (gateway 503 queue overload); clean covers profile 4/8 tasks vs generic 6/8, common-clean 3 tasks 0.167 vs 0.000 on one pass; harness gate REFUSED (no previous live pro summary), tuned not earned; Pro re-fire owed post-wave | 2026-12-10 |
+| qwen4-35b-a3b | pro (iteration-2 A1) | 0.667 vs 0.750 | 0.810 vs 0.917 | −0.095 common-clean — harness gate FAIL vs non-void cell-7 baseline (75.0% → 66.7%), tuned NOT earned; 8 prov-err rows excluded, profile clean covers 7/8 tasks (pro-py-parser provider-burned) | 2026-12-11 |

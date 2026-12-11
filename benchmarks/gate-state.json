@@ -46,15 +46,15 @@
       "reason": "only one live pro summary for 'minimax-m3.1-flash' (bench-2026-12-10T17-28-55) — the gate needs a previous live summary to compare against"
     },
     "qwen4-35b-a3b": {
-      "verdict": "pass",
-      "deltaPassAt1": 0.75,
+      "verdict": "fail",
+      "deltaPassAt1": -0.08333333333333337,
       "date": "2026-12-11",
       "suite": "pro",
-      "latestRunId": "bench-2026-12-11T00-20-03",
-      "previousRunId": "bench-2026-12-05T22-11-53",
+      "latestRunId": "bench-2026-12-11T03-04-45",
+      "previousRunId": "bench-2026-12-11T00-20-03",
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "pass@1 improved 0.0% → 75.0%"
+      "reason": "pass@1 dropped 75.0% → 66.7% (tolerance 0.0%); flipped pass→fail: pro-py-parser, pro-py-queue, pro-ts-refactor, pro-ts-retry"
     },
     "laguna-s-2.1": {
       "verdict": "refused",

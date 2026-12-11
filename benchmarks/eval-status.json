@@ -45,7 +45,7 @@
       "model": "feverdream/tsdata-qwen4",
       "endpoint": "configured",
       "scaffoldVersion": "ra-bench-scaffold-v1",
-      "passAt1": 0.75,
+      "passAt1": 0.6666666666666666,
       "runsPerTask": 3,
       "tasksCovered": 8
     },

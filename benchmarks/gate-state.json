@@ -46,15 +46,15 @@
       "reason": "pass@1 improved 4.2% → 16.7%"
     },
     "qwen4-35b-a3b": {
-      "verdict": "fail",
-      "deltaPassAt1": -0.08333333333333337,
+      "verdict": "pass",
+      "deltaPassAt1": 0.19444444444444442,
       "date": "2026-12-11",
-      "suite": "pro",
-      "latestRunId": "bench-2026-12-11T03-04-45",
-      "previousRunId": "bench-2026-12-11T00-20-03",
+      "suite": "tb",
+      "latestRunId": "bench-2026-12-11T16-58-00",
+      "previousRunId": "bench-2026-12-10T07-47-02",
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "pass@1 dropped 75.0% → 66.7% (tolerance 0.0%); flipped pass→fail: pro-py-parser, pro-py-queue, pro-ts-refactor, pro-ts-retry"
+      "reason": "pass@1 improved 27.8% → 47.2%"
     },
     "laguna-s-2.1": {
       "verdict": "refused",

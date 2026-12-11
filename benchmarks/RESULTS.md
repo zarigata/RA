@@ -832,6 +832,72 @@ serialised requests or a quieter gateway window); until then
 minimax cannot earn or lose tuned honestly. Cells banked:
 **6/8**. Tuned families earned: **0/5**.
 
+### Cell B4 — TB qwen4-35b-a3b (banked 2026-12-11) — SCOREABLE PROFILE WIN; GATE PASS NON-VOID — QWEN4 TUNED EARNED (tb)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T16-58-00.jsonl`, bank commit
+`67ad2ed`). Provenance: runId `bench-2026-12-11T16-58-00`,
+served model `feverdream/tsdata-qwen4` on 72/72 rows,
+live=true 72/72, scaffold `ra-bench-scaffold-v1`, controls
+12/12 ok, runs=3, cell span 2026-12-11T16:58:31Z–18:12:33Z
+(26 rows banked pre-reboot under v8, killed 17:10Z; 46 after
+the v9 `--resume` fired 17:54:26Z — same runId, checkpointed
+rows), tokens profile 502,096 + generic 303,496 = 805,592,
+tool attempts 208/173 with 4/3 failures. **Exclusions: 11/72
+provider-error rows (15.3%, under the 25% degraded line) —
+profile 4 (tb-build-fix r3, tb-csv-transform r2, tb-dedupe r2,
+tb-rename-batch r1 — all TSDATA inference-stream errors);
+generic 7 (6 stream errors + tb-fix-script r1 blank reply) —
+excluded from clean rates below; 1 zero-token row sits inside
+the excluded set (generic tb-csv-transform r1).** 61 clean
+rows survive, covering 12/12 tasks on both arms; common-clean
+is the full 12 tasks. Clean non-pass rows stay in: profile 15
+(9 wrong-answer, 4 edit-format-reject, 1 timeout on
+tb-symlink-repair r1, 1 tool-call-malformed on
+tb-symlink-repair r2); generic 15 (10 edit-format-reject, 5
+wrong-answer). A `bash-policy` check-unavailable verifyError
+rides on 23 rows (profile 15, generic 8) across failure
+classes — named, not excluded: the verifier-refusal lever is
+shared, but the profile arm trips it nearly twice as often.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | tb | feverdream/tsdata-qwen4 | qwen4-35b-a3b | 0.472 (17/36) | 0.917 | 0.531 (17/32 clean, 12 tasks) | 4 | 11520 | 27752.5ms | $0 gw | bench-2026-12-11T16-58-00 |
+| 2026-12-11 | tb | feverdream/tsdata-qwen4 | generic | 0.389 (14/36) | 0.750 | 0.483 (14/29 clean, 12 tasks) | 7 | 6504.5 | 18435ms | $0 gw | bench-2026-12-11T16-58-00 |
+
+**Read: SCOREABLE profile win, modest — and the first
+non-void gate PASS of the iteration-2 wave.** Raw Δ +0.083,
+clean Δ +0.048 (common-clean = clean here, 12/12 tasks),
+pass@3 0.917 vs 0.750, at 1.77× median tokens and 1.51×
+median wall. The governing check, `ra harness gate
+qwen4-35b-a3b --suite tb`, returned **PASS (exit 0)** —
+"pass@1 improved 27.8% → 47.2%; degraded tasks: tb-dedupe,
+tb-log-forensics" — against the previous live tb summary
+`bench-2026-12-10T07-47-02` (NVIDIA wave cell 3). The PASS
+is **non-void**: the baseline recomputes clean (11/72
+provider-error, 15.3%; clean cover 12/12 tasks both arms —
+profile clean 10/30 = 0.333 vs generic 13/31 = 0.419, so the
+profile trailed generic at baseline; the baseline profile
+leg carries ~40M-token provider accounting-artifact rows —
+passes stand, no token claim), and the latest leg is
+scoreable at the same 15.3%. Both legs live-vs-live, so the
+PASS **earns tuned for qwen4 on the tb suite** — the profile
+also flipped its within-run standing, from clean −0.086 vs
+generic at baseline to +0.048 here. Named plainly: the A1
+pro gate FAIL against its non-void baseline (75.0% → 66.7%)
+still stands, so qwen4's family verdict is mixed across
+suites — tuned rests on tb, and a pro re-fire against the A1
+baseline (`bench-2026-12-11T00-20-03`) is the resolving
+lever. Per-task vs baseline, the profile gained on 8 tasks
+(tb-env-merge 0/3→2/3 the largest) and regressed on 2
+(tb-dedupe 1/3→0/3, tb-log-forensics 2/3→1/3 — the gate's
+degraded pair). Next levers, from row evidence: the
+bash-policy verifier fix (23 tainted rows, profile-heavier
+15 vs 8 — substitution/unbalanced-quote commands the checker
+refuses segment-wise), the dedupe/log-forensics regressions,
+and the pro re-fire. Cells banked: **7/8**. Tuned families
+earned: **1/5** (qwen4, tb).
+
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
@@ -1991,3 +2057,4 @@ builder on qwen3-coder-30b):
 | nemotron-3-ultra | pro (iteration-2 B1) | 0.333 vs 0.292 | 0.800 vs 0.778 | provider-degraded, not scoreable — 29/48 provider-error rows excluded (60.4%; profile 14, generic 15, mostly chatStream 429); clean covers profile 5/8 tasks vs generic 7/8, common-clean 5 tasks Δ +0.086 on 1–3 rows/arm; harness gate FAIL (83.3% → 33.3%) void as quality verdict (latest leg provider-dead; baseline bench-2026-12-11T01-55-48 non-void), tuned NOT earned; nemotron repair unjudged, provider-clean re-fire owed | 2026-12-11 |
 | kimi-k3.1-pro | tb (iteration-2 B2) | 0.556 vs 0.333 | 0.606 vs 0.462 | SCOREABLE profile win — clean Δ +0.144, raw Δ +0.222, common-clean 12/12 tasks; 13/72 provider-error rows excluded (18.1%: profile 3, generic 10 — chatStream 503/429 + blank-reply guard), 0 zero-token rows; 18 bash-policy verifier-refusal rows named (9/9 both arms, shared verifier lever, not excluded); harness gate PASS (11.1% → 55.6%) void for tuned (baseline bench-2026-12-09T12-46-38 provider-degraded 51/72), tuned NOT earned; B2 stands as non-void TB baseline for the next kimi gate | 2026-12-11 |
 | minimax-m3.1-flash | pro (iteration-2 B3) | 0.167 vs 0.083 | 0.800 vs 0.500 | provider-degraded, not scoreable — 39/48 provider-caused rows excluded (81.2%: 35 provider-error + 4 timeout-429, chatStream 429 storm; 6 zero-token rows inside the excluded set); strict-clean covers profile 3/8 tasks vs generic 3/8, common-clean 2 tasks on 4 vs 3 rows; harness gate PASS (4.2% → 16.7%) void for tuned (latest leg provider-degraded; baseline bench-2026-12-10T17-28-55 degraded too), tuned NOT earned; minimax pacing repair still unjudged (A2 + B3 both 429-stormed), provider-clean re-fire owed | 2026-12-11 |
+| qwen4-35b-a3b | tb (iteration-2 B4) | 0.472 vs 0.389 | 0.531 vs 0.483 | SCOREABLE profile win — clean Δ +0.048, raw Δ +0.083, common-clean 12/12 tasks; 11/72 provider-error rows excluded (15.3%: profile 4, generic 7 — TSDATA inference-stream errors + 1 blank reply; 1 zero-token row inside the excluded set); 23 bash-policy verifier-refusal rows named (profile 15, generic 8, shared verifier lever, not excluded); harness gate PASS (27.8% → 47.2%) NON-VOID (baseline bench-2026-12-10T07-47-02 recomputes clean: 11/72 prov-err, 12/12 clean tasks both arms), tuned EARNED for qwen4 on tb — first non-void PASS of iteration-2; A1 pro FAIL vs non-void baseline stands, pro re-fire vs bench-2026-12-11T00-20-03 is the resolving lever; degraded vs baseline: tb-dedupe, tb-log-forensics | 2026-12-11 |

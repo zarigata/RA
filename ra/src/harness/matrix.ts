@@ -832,7 +832,7 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     contextWindow: 256_000,
     notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 43.2; Qwen 3.6 local lane between the profiled 3.5/3.8 lines. Smoke-passed only — not tuned until live evals land.",
   }),
-  profile("laguna-s-2.1", "Laguna S 2.1", "poolside", "code-specialized", ["laguna-s-2.1"], {
+  profile("laguna-s-2.1", "Laguna S 2.1", "poolside", "code-specialized", ["laguna-s-2.1", "laguna-xs-2.1"], {
     // Iteration-2 token discipline (NVIDIA wave 2026-12-10, TB
     // bench-2026-12-10T08-20-50): clean 19.4% vs generic 25.9% (−6.5) at
     // ~6.7× median tokens (26,806 vs 8,678 clean median; 420 tool

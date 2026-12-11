@@ -201,6 +201,18 @@ describe("iteration-2 profile repairs (NVIDIA wave evidence)", () => {
     expect(mm.toolCall.repair).toBe("aggressive");
     expect(mm.retry.maxAttempts).toBe(3);
   });
+
+  test("laguna-s-2.1: token discipline without touching working repair", () => {
+    const lag = resolveHarness("nvidia/poolside/laguna-xs-2.1");
+    expect(lag.id).toBe("laguna-s-2.1");
+    expect(lag.toolOutput.headTailChars).toBe(5_000);
+    expect(lag.contextBudget).toBe(96_000);
+    expect(lag.pressure).toEqual({ low: 0.6, critical: 0.85 });
+    expect(lag.retry.selfReview).toBe("on-failure");
+    expect(lag.editFormat).toBe("search-replace");
+    // 2 tool failures / 420 attempts in the wave: repair was not the defect.
+    expect(lag.toolCall.repair).toBe("aggressive");
+  });
 });
 
 describe("edit machinery", () => {

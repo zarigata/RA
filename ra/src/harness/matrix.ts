@@ -833,7 +833,23 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 43.2; Qwen 3.6 local lane between the profiled 3.5/3.8 lines. Smoke-passed only — not tuned until live evals land.",
   }),
   profile("laguna-s-2.1", "Laguna S 2.1", "poolside", "code-specialized", ["laguna-s-2.1"], {
-    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 42.7; Poolside coding-specialist lab lane. Smoke-passed only — not tuned until live evals land.",
+    // Iteration-2 token discipline (NVIDIA wave 2026-12-10, TB
+    // bench-2026-12-10T08-20-50): clean 19.4% vs generic 25.9% (−6.5) at
+    // ~6.7× median tokens (26,806 vs 8,678 clean median; 420 tool
+    // attempts vs 273) with 17/30 clean timeouts incl. 7 at the 900s
+    // deadline and 24-step-limit ends. Repair works (2 tool failures /
+    // 420) — volume is the defect. Levers: halve the tool-output shaping
+    // budget (less context re-sent every step), tighten context budget +
+    // pressure so wrap-up fires earlier, self-review only on failure
+    // (the always-review turn costs a full re-read cycle; laguna's fails
+    // are timeouts/false-completions, not unreviewed mutations), and
+    // search-replace over diff (3 edit-format-rejects; simpler format).
+    editFormat: "search-replace",
+    contextBudget: 96_000,
+    pressure: { low: 0.6, critical: 0.85 },
+    retry: { maxAttempts: 3, selfReview: "on-failure" },
+    toolOutput: { headTailChars: 5_000, errorContextLines: 1 },
+    notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 42.7; Poolside coding-specialist lab lane. LIVE 2026-12-10 (NVIDIA wave TB): repair target — ties generic raw at ~6.7× median tokens, 21/36 timeouts; iteration-2 token-discipline repair (tool-output budget, earlier pressure wrap-up, on-failure review, search-replace).",
   }),
   profile("mistral-medium-3.5", "Mistral Medium 3.5 128B (hosted)", "mistral", "mid-cloud", ["mistral-medium-3.5:128b", "mistral-medium-3.5"], {
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },

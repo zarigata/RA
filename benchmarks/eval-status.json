@@ -76,14 +76,14 @@
     "minimax-m3.1-flash": {
       "profileId": "minimax-m3.1-flash",
       "status": "live-eval",
-      "suite": "tb",
-      "date": "2026-12-09",
+      "suite": "pro",
+      "date": "2026-12-10",
       "model": "feverdream/nvidia/minimaxai/minimax-m3.1-flash",
       "endpoint": "configured",
       "scaffoldVersion": "ra-bench-scaffold-v1",
-      "passAt1": 0.25,
+      "passAt1": 0.041666666666666664,
       "runsPerTask": 3,
-      "tasksCovered": 12
+      "tasksCovered": 8
     },
     "laguna-s-2.1": {
       "profileId": "laguna-s-2.1",

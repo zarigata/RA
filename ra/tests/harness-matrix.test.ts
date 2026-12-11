@@ -190,6 +190,17 @@ describe("iteration-2 profile repairs (NVIDIA wave evidence)", () => {
     // Tool failures were 0/80 in the wave: repair strategy unchanged.
     expect(kimi.toolCall.repair).toBe("lenient");
   });
+
+  test("minimax-m3.1-flash: search-replace pacing, TB persistence kept", () => {
+    const mm = resolveHarness("nvidia/minimaxai/minimax-m3.1-flash");
+    expect(mm.id).toBe("minimax-m3.1-flash");
+    expect(mm.editFormat).toBe("search-replace");
+    expect(mm.latencyTier).toBe("slow");
+    // TB gain mechanism (540 attempts) must survive the pacing fix.
+    expect(mm.retry.selfReview).toBe("always");
+    expect(mm.toolCall.repair).toBe("aggressive");
+    expect(mm.retry.maxAttempts).toBe(3);
+  });
 });
 
 describe("edit machinery", () => {

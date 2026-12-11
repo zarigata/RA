@@ -471,7 +471,22 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     contextWindow: 1_050_000,
     contextBudget: 320_000,
     costTier: "low",
-    notes: "OpenRouter #10 (1.75%, 18.5T/30d) at $0.075/$0.30. Pro V2 96.6%. Flash coding lane: diff edits, always self-review.",
+    // Iteration-2 pacing (NVIDIA wave 2026-12-09/10): TB clean 25.0% vs
+    // generic 6.7% (+18.3) on persistence (540 tool attempts vs 170 —
+    // aggressive repair + always self-review + retries; kept). Pro clean
+    // 6.7% vs 70.8%: profile stalls at the 900s deadline (median clean
+    // wall 900s vs generic 114s; 10/11 clean rows timeouts) with a 22%
+    // tool-failure rate (16/72) under diff edits vs generic's 11%
+    // (29/263) under search-replace — diff hunk failures on Pro-sized
+    // files burn slow calls until the deadline. Search-replace is the
+    // Pro-proven format (generic Pro + qwen4 Pro +39.6); TB files are
+    // small enough that the persistence machinery, not the edit format,
+    // carries the TB gain. Suite-aware formats are not supported by the
+    // profile system (single editFormat field), so this is the global
+    // pacing fix. Route is slow (504s both suites): latencyTier slow.
+    editFormat: "search-replace",
+    latencyTier: "slow",
+    notes: "OpenRouter #10 (1.75%, 18.5T/30d) at $0.075/$0.30. Pro V2 96.6%. LIVE 2026-12-09/10 (NVIDIA wave): TB positive (+18.3 clean, needs a 2nd live TB summary to judge); Pro repair target (900s stalls under diff edits → iteration-2 search-replace). Always self-review + aggressive repair retained for TB persistence.",
   }),
   profile("glm-5.3", "GLM 5.3", "zhipu-glm", "mid-cloud", ["glm-5.3", "glm-coding-plan"], {
     contextWindow: 1_000_000,

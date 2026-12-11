@@ -1,0 +1,301 @@
+{
+  "runId": "bench-2026-12-11T16-58-00",
+  "suite": "tb",
+  "model": "feverdream/tsdata-qwen4",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-11",
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "qwen4-35b-a3b",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.47222222222222215,
+      "passAtK": 0.9166666666666666,
+      "providerErrors": 4,
+      "cleanPassAt1": 0.5277777777777777,
+      "unexecutable": {
+        "total": 32,
+        "failed": 1,
+        "rate": 0.03125
+      },
+      "unexecutableExact": {
+        "total": 208,
+        "failed": 4,
+        "rate": 0.019230769230769232
+      },
+      "medianTokens": 11520,
+      "medianWallMs": 27752.5,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 1
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 12,
+      "runsPerTask": 3,
+      "passAt1": 0.3888888888888889,
+      "passAtK": 0.75,
+      "providerErrors": 7,
+      "cleanPassAt1": 0.45833333333333326,
+      "unexecutable": {
+        "total": 29,
+        "failed": 0,
+        "rate": 0
+      },
+      "unexecutableExact": {
+        "total": 173,
+        "failed": 3,
+        "rate": 0.017341040462427744
+      },
+      "medianTokens": 6504.5,
+      "medianWallMs": 18435,
+      "totalCostUsd": 0,
+      "perTask": {
+        "tb-build-fix": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-checksum-manifest": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-config-repair": {
+          "n": 3,
+          "c": 3
+        },
+        "tb-csv-transform": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-dedupe": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-env-merge": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-fix-script": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-json-extract": {
+          "n": 3,
+          "c": 2
+        },
+        "tb-log-count": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-log-forensics": {
+          "n": 3,
+          "c": 1
+        },
+        "tb-rename-batch": {
+          "n": 3,
+          "c": 0
+        },
+        "tb-symlink-repair": {
+          "n": 3,
+          "c": 0
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "qwen4-35b-a3b",
+      "tuned": true,
+      "reason": "live tb suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 72,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/tsdata-qwen4",
+        "profileId": "qwen4-35b-a3b",
+        "runs": 36,
+        "passAt1": 0.4722222222222222,
+        "medianTokens": 11520,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/tsdata-qwen4",
+        "profileId": "generic",
+        "runs": 36,
+        "passAt1": 0.3888888888888889,
+        "medianTokens": 6504.5,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      }
+    ],
+    "frontier": [
+      "feverdream/tsdata-qwen4 · generic",
+      "feverdream/tsdata-qwen4 · qwen4-35b-a3b"
+    ],
+    "cheapestGoodEnough": "feverdream/tsdata-qwen4 · qwen4-35b-a3b",
+    "bestPassAt1": 0.4722222222222222,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  },
+  "partial": false,
+  "completedCells": 72,
+  "totalCells": 72,
+  "resumed": true
+}

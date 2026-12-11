@@ -181,6 +181,17 @@ describe("repair machinery", () => {
   });
 });
 
+describe("iteration-2 profile repairs (NVIDIA wave evidence)", () => {
+  test("kimi-k3.1-pro: transient-retry raise for 503 timeout deaths", () => {
+    const kimi = resolveHarness("nvidia/moonshotai/kimi-k3.1-pro");
+    expect(kimi.id).toBe("kimi-k3.1-pro");
+    expect(kimi.retry.maxAttempts).toBe(5);
+    expect(kimi.latencyTier).toBe("slow");
+    // Tool failures were 0/80 in the wave: repair strategy unchanged.
+    expect(kimi.toolCall.repair).toBe("lenient");
+  });
+});
+
 describe("edit machinery", () => {
   const file = "const x = 1;\n";
 

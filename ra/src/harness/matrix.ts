@@ -404,7 +404,17 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
   profile("kimi-k3.1-pro", "Kimi K3.1 Pro", "moonshot-kimi", "mid-cloud", ["kimi-k3", "kimi-k2", "kimi"], {
     contextWindow: 256_000,
     roles: { planner: 4, builder: 4, critic: 3, scout: 4 },
-    notes: "TB 4.1 #11 (59.7%, Claude Code harness). Kimi K3: Pro V2 97.7%.",
+    // Iteration-2 (NVIDIA wave 2026-12-09/10): TB clean 11.1% vs generic
+    // 36.1% (−25) with 23/27 clean profile rows timeout-class — every one
+    // a gateway 503 queue-overload death mid-run (verifyError chatStream
+    // 503, 0 rows at the 900s deadline, median wall 140s). Tool failures
+    // 0/80 both arms, so repair is not the lever; riding out transient
+    // 503s is. retry.maxAttempts 5 → 4 transient retries (generic 2) and
+    // a 4-nudge completion-repair bound. Reasoning stays medium (cloud
+    // volume floor makes 'low' a no-op — wiring.ts effortFor).
+    retry: { maxAttempts: 5, selfReview: "on-failure" },
+    latencyTier: "slow",
+    notes: "TB 4.1 #11 (59.7%, Claude Code harness). Kimi K3: Pro V2 97.7%. LIVE 2026-12-09/10 (NVIDIA wave): TB repair target (503-timeout lever, iteration-2 retry raise); Pro NOT SCOREABLE (36/48 provider-error rows, bench-2026-12-10T15-31-37) — scoreable Pro re-fire owed.",
   }),
   profile("minimax-m2.5", "MiniMax M2.5 / M3", "minimax", "code-specialized", ["minimax-m3", "minimax-m2", "minimax"], {
     roles: { planner: 3, builder: 4, critic: 2, scout: 3 },

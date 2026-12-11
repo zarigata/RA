@@ -50,6 +50,7 @@ ra/tests/eval.test.ts
 ra/tests/exit-codes.test.ts
 ra/tests/explorer.test.ts
 ra/tests/fallback.test.ts
+ra/tests/harness-audit.test.ts
 ra/tests/harness-iterate.test.ts
 ra/tests/harness-matrix.test.ts
 ra/tests/harness-wiring.test.ts

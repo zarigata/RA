@@ -283,7 +283,7 @@ Inspect:
   ra export [--cwd DIR] [--out FILE]  Export sanitized session transcript
   ra checkpoints [--cwd DIR] List pending edit checkpoints
   ra diff <file> [--cwd DIR] Show checkpoint → current diff
-  ra harness list|show <model>|resolve <model>|smoke|gate|iterate|deltas|defaults-diff|defaults-snapshot [--json]  Per-model harness profiles (P4 matrix + P5.2 loop + P6.4 defaults)
+  ra harness list|show <model>|resolve <model>|smoke|gate|iterate|deltas|defaults-diff|defaults-snapshot|audit [--json]  Per-model harness profiles (P4 matrix + P5.2 loop + P6.4 defaults + staleness audit)
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)
@@ -1424,10 +1424,10 @@ if (args[0] === "eval") {
 
 if (args[0] === "harness") {
   validateFlags({
-    value: ["--assume-model", "--owned-by", "--context-window", "--cwd", "--rationale", "--suite", "--tolerance", "--from"],
+    value: ["--assume-model", "--owned-by", "--context-window", "--cwd", "--rationale", "--suite", "--tolerance", "--from", "--served-file", "--provider", "--max-age-days"],
     bool: ["--json", "--dry-run", "--allow-synthetic"],
     maxPositional: 2,
-    usage: "ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff [--json]",
+    usage: "ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]",
   });
   const { listHarnessProfiles, resolveHarnessDetailed, formatProfile, formatProfileList } = await import("./harness/matrix.ts");
   const asJson = args.includes("--json");
@@ -1505,6 +1505,48 @@ if (args[0] === "harness") {
       if (changes.length || removed.length) console.log("Cover each change with a bench delta or `ra harness defaults-snapshot --rationale \"...\"`.");
     }
     process.exit(changes.length || removed.length ? 1 : 0);
+  }
+  // Profile-staleness audit (meta-watch 2026-12-10): names
+  // evidence-bearing profiles whose model moved under them —
+  // stale evidence, superseded/retired ids, unmapped served ids.
+  // Exit 1 on findings, mirroring defaults-diff.
+  if (sub === "audit") {
+    const a = await import("./harness/audit.ts");
+    const it = await import("./harness/iterate.ts");
+    const root = flagValue("--cwd") ? resolve(flagValue("--cwd")!) : RA_ROOT;
+    let maxAgeDays: number | undefined;
+    const ageFlag = flagValue("--max-age-days");
+    if (ageFlag != null) {
+      maxAgeDays = Number(ageFlag);
+      if (!Number.isInteger(maxAgeDays) || maxAgeDays < 0) { console.error("ra harness audit: --max-age-days needs a non-negative integer"); process.exit(EXIT.USAGE); }
+    }
+    let servedIds: string[] | null = null;
+    const servedFile = flagValue("--served-file");
+    const providerName = flagValue("--provider");
+    if (servedFile && providerName) { console.error("ra harness audit: --served-file and --provider are alternatives, pick one"); process.exit(EXIT.USAGE); }
+    if (servedFile) {
+      const { readFileSync } = await import("node:fs");
+      let parsed: unknown;
+      try { parsed = JSON.parse(readFileSync(resolve(servedFile), "utf8")); }
+      catch (e) { console.error(`ra harness audit: cannot read --served-file: ${(e as Error).message}`); process.exit(EXIT.USAGE); }
+      const raw = Array.isArray(parsed) ? parsed : (parsed as { models?: unknown }).models;
+      if (!Array.isArray(raw)) { console.error("ra harness audit: --served-file must be a JSON array of ids or {models: [...]}"); process.exit(EXIT.USAGE); }
+      servedIds = raw.map((m) => (typeof m === "string" ? m : (m as { id?: unknown }).id)).filter((x): x is string => typeof x === "string");
+      if (!servedIds.length) { console.error("ra harness audit: --served-file contains no model ids"); process.exit(EXIT.USAGE); }
+    } else if (providerName) {
+      const { probeProvider, ProbeError } = await import("./provider-probe.ts");
+      try {
+        const result = await probeProvider(providerName, loadRaConfig(), process.env as Record<string, string | undefined>, { writeMap: false });
+        servedIds = result.models.map((m) => m.id);
+      } catch (e) {
+        if (e instanceof ProbeError) { console.error(`ra harness audit: ${e.message}`); process.exit(e.exitCode); }
+        throw e;
+      }
+    }
+    const evidence = a.collectLiveEvidence(it.defaultRunsDir(root));
+    const report = a.auditHarness({ evidence, servedIds, maxAgeDays });
+    console.log(asJson ? JSON.stringify(report, null, 2) : a.formatAuditReport(report));
+    process.exit(report.ok ? 0 : 1);
   }
   // P5.2 iteration loop: gate | iterate | apply-proposal | revert-proposal | deltas.
   if (sub === "gate" || sub === "iterate" || sub === "apply-proposal" || sub === "revert-proposal" || sub === "deltas") {

@@ -108,9 +108,12 @@ export const COMMAND_HELP: CommandHelp[] = [
   {
     name: "harness", group: "Inspect",
     summary: "Per-model harness profiles (P4 matrix): list, show, resolve, smoke gate, P5.2 iteration loop (gate/iterate/apply/revert/deltas), P6.4 defaults discipline (defaults-diff/defaults-snapshot)",
-    usage: "ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-diff|defaults-snapshot [--rationale TEXT] [--json]",
+    usage: "ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-diff|defaults-snapshot|audit [--rationale TEXT] [--json]",
     flags: [
       { flag: "--suite tb|pro", description: "gate/iterate: pin the bench suite" },
+      { flag: "--served-file FILE", description: "audit: JSON served-id list (array of ids or {models:[...]}) to check profiles against" },
+      { flag: "--provider NAME", description: "audit: probe this provider's /models live for the served-id list (no map write)" },
+      { flag: "--max-age-days N", description: "audit: live-evidence age cap in days (default 14, PROVISIONAL)" },
       { flag: "--tolerance N", description: "gate: allowed pass@1 drop 0..1 (default: ra.json harness.gate_tolerance, else 0)" },
       { flag: "--from <runId>", description: "iterate: source bench summary (default: latest live summary for the profile)" },
       { flag: "--dry-run", description: "gate: judge without writing benchmarks/gate-state.json" },
@@ -120,7 +123,7 @@ export const COMMAND_HELP: CommandHelp[] = [
     notes: "P5.2 iteration loop: `gate` compares the profile's latest LIVE bench summary vs its previous live summary (same suite/scaffold/runs; recorded summaries refused, exit 3; pass@1 drop beyond tolerance fails, exit 1, flipped tasks named; >20% median-token growth at equal pass@1 warns). `iterate` builds a field-level edit proposal from failure classes (tool-call-malformed→repair, edit-format-reject→editFormat, context-overflow→budget/pressure, timeout→retry/reasoning, wrong-answer→temperature/selfReview) under benchmarks/proposals/. `apply-proposal` smoke-gates the candidate in the full matrix, rewrites its profile() call, records provenance in docs/HARNESS_MATRIX.md, and never touches evalStatus (only live bench tunes); synthetic proposals refuse without --allow-synthetic. `revert-proposal` restores the prior call byte-identical. `deltas` renders profile-vs-generic pass@1/token/time deltas; ≤0 on both suites flags REWORK.",
     flags: [{ flag: "--json", description: "Machine-readable profiles/report" }],
     examples: ["ra harness resolve ollama-lan/qwen3.8:latest", "ra harness smoke"],
-    notes: "smoke exits 1 when any profile fails the offline gate; usage errors exit 2. Design: docs/HARNESS_MATRIX.md.",
+    notes: "smoke exits 1 when any profile fails the offline gate; usage errors exit 2. `audit` names evidence-bearing profiles whose model moved under them (stale live evidence past --max-age-days, superseded or retired served ids, served ids with no profile) and exits 1 on findings; fresh served profiles stay silent. Design: docs/HARNESS_MATRIX.md.",
   },
   {
     name: "eval", group: "Bench",

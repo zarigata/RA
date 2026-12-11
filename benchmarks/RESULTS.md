@@ -709,6 +709,70 @@ TB) fires only if the tuned count still needs it — flagged at
 the final report, not fired here. Cells banked: **4/8**. Tuned
 families earned: **0/5**.
 
+### Cell B2 — TB kimi-k3.1-pro (banked 2026-12-11) — SCOREABLE PROFILE WIN; GATE PASS VOID FOR TUNED (provider-dead baseline)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T10-52-45.jsonl`, bank commit
+`5db6a53`). Provenance: runId `bench-2026-12-11T10-52-45`, served
+model `feverdream/nvidia/moonshotai/kimi-k3.1-pro` on 72/72 rows,
+live=true 72/72, scaffold `ra-bench-scaffold-v1`, controls 12/12
+ok, runs=3, cell span 2026-12-11T10:53:44Z–14:39:33Z (44 rows
+banked pre-reboot under v6, 28 after the v7 `--resume` fired
+13:46:59Z — same runId, checkpointed rows), tool attempts 160/126
+with 0/0 failures. **Exclusions: 13/72 rows (18.1%) classed
+provider-error — profile 3/36 (1× `chatStream 503` queue on
+tb-log-count r1, 2× blank-reply guard on tb-csv-transform r3 and
+tb-log-forensics r3), generic 10/36 (6× `chatStream 503` queue,
+3× `chatStream 429`, 1× blank-reply guard on tb-rename-batch
+r2) — under the 25% degraded line, so this cell is scoreable.**
+Zero-token rows: 0. Provider-clean cover is 12/12 tasks on both
+arms. One shared harness class is named, not excluded: 18 rows
+(9 profile, 9 generic) fail on the verifier's bash-policy
+"check unavailable" refusal (substitution/unbalanced-quote check
+commands the policy cannot segment — tb-checksum-manifest,
+tb-symlink-repair, tb-log-forensics, tb-build-fix, tb-log-count,
+tb-rename-batch) — a verifier lever hitting both arms equally,
+inflating timeouts on both sides; it is RA-side work owed, not a
+provider fact. Three profile rows carry the provider's
+~60M-token accounting artifact (profile token total is therefore
+not claimed; passes stand on their rows).
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | tb | feverdream/nvidia/moonshotai/kimi-k3.1-pro | kimi-k3.1-pro | 0.556 (20/36) | 0.667 | 0.606 (20/33 clean, 12 tasks) | 3 | 3921 | 115303ms | $0 gw | bench-2026-12-11T10-52-45 |
+| 2026-12-11 | tb | feverdream/nvidia/moonshotai/kimi-k3.1-pro | generic | 0.333 (12/36) | 0.500 | 0.462 (12/26 clean, 12 tasks) | 10 | 3183 | 102479ms | $0 gw | bench-2026-12-11T10-52-45 |
+
+**Read: SCOREABLE — the kimi profile beats generic on TB,
+clean Δ +0.144 (0.606 vs 0.462), raw Δ +0.222 (0.556 vs 0.333),
+common-clean 12/12 tasks.** The governing check, `ra harness
+gate kimi-k3.1-pro --suite tb`, returned **PASS (exit 0)** —
+"pass@1 improved 11.1% → 55.6%; degraded tasks:
+tb-csv-transform" — against the previous live tb summary
+`bench-2026-12-09T12-46-38` (NVIDIA wave cell 1). That baseline
+is provider-degraded on recompute: 51/72 rows (70.8%) carry
+chatStream/blank-reply provider errors (profile 26/36, generic
+25/36; 20 zero-token rows inside the excluded set), leaving the
+baseline profile leg at 10 clean rows over 7/12 tasks. The
+11.1% → 55.6% jump is therefore gateway recovery, not a proven
+harness gain — the paired generic leg also recovered (raw 0.222
+→ 0.333) — so the PASS is **void for tuned** under the
+provenance rule: tuned is earned only on a non-void
+live-vs-live baseline. The runner's suite-completion tuned
+transition is likewise void. Tuned NOT earned. What B2 does
+prove: on a scoreable leg the profile outruns generic on every
+reading (raw, clean, common-clean), and B2 now stands as a
+non-void TB baseline (clean cover 12/12 both arms) — the next
+kimi TB gate against B2 can earn tuned honestly. Next levers
+from row evidence: (1) the bash-policy verifier class (18 rows,
+both arms) is the single largest loss pool — fixing the
+segment-wise check refusal lifts both arms and sharpens every
+future TB reading; (2) tb-csv-transform is the profile's one
+clean task loss (0/2 clean + 1 blank-reply) where generic also
+scores 0/2 clean — shared task lever; (3) profile timeouts with
+failedChecks (tb-env-merge r1, tb-rename-batch r3) are the
+remaining profile-specific losses. Cells banked: **5/8**. Tuned
+families earned: **0/5**.
+
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
@@ -1866,3 +1930,4 @@ builder on qwen3-coder-30b):
 | minimax-m3.1-flash | tb (iteration-2 A2) | 0.028 vs 0.083 | 0.100 vs 0.429 | provider-degraded, not scoreable — 55/72 chatStream 429/502 rows excluded (76.4%); clean covers profile 7/12 tasks vs generic 5/12, common-clean 4 tasks Δ 0.000 on 1–3 rows/arm; harness gate FAIL (25.0% → 2.8%) void as quality verdict (rests on excluded rows), tuned NOT earned; pacing repair unjudged, provider-clean re-fire owed | 2026-12-11 |
 | kimi-k3.1-pro | pro (iteration-2 A3) | 0.917 vs 0.917 | 0.957 vs 1.000 | Δ 0.000 raw / −0.043 clean (single profile clean fail is a 429-tainted timeout; Δ 0.000 excluding it) — profile ties generic, does not beat it; harness gate PASS (4.2% → 91.7%) void for tuned (baseline bench-2026-12-10T15-31-37 provider-degraded 36/48), tuned NOT earned; 3 prov-err rows excluded, clean covers 8/8 tasks both arms; A3 stands as non-void baseline for the next kimi gate | 2026-12-11 |
 | nemotron-3-ultra | pro (iteration-2 B1) | 0.333 vs 0.292 | 0.800 vs 0.778 | provider-degraded, not scoreable — 29/48 provider-error rows excluded (60.4%; profile 14, generic 15, mostly chatStream 429); clean covers profile 5/8 tasks vs generic 7/8, common-clean 5 tasks Δ +0.086 on 1–3 rows/arm; harness gate FAIL (83.3% → 33.3%) void as quality verdict (latest leg provider-dead; baseline bench-2026-12-11T01-55-48 non-void), tuned NOT earned; nemotron repair unjudged, provider-clean re-fire owed | 2026-12-11 |
+| kimi-k3.1-pro | tb (iteration-2 B2) | 0.556 vs 0.333 | 0.606 vs 0.462 | SCOREABLE profile win — clean Δ +0.144, raw Δ +0.222, common-clean 12/12 tasks; 13/72 provider-error rows excluded (18.1%: profile 3, generic 10 — chatStream 503/429 + blank-reply guard), 0 zero-token rows; 18 bash-policy verifier-refusal rows named (9/9 both arms, shared verifier lever, not excluded); harness gate PASS (11.1% → 55.6%) void for tuned (baseline bench-2026-12-09T12-46-38 provider-degraded 51/72), tuned NOT earned; B2 stands as non-void TB baseline for the next kimi gate | 2026-12-11 |

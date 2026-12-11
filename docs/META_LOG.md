@@ -6,6 +6,98 @@
 
 ---
 
+## 2026-12-11 — Retirements land; quota honesty and sandbox credential denial
+
+Web sweep (sources linked; maker numbers labelled). Headline:
+December's meta is **lifecycle discipline** — vendors retire
+models on a schedule (Copilot six models Dec 14, Codex dropped
+GPT-5.6 Sol/Terra from the picker Dec 2, Jules shuts down
+Dec 31), plan limits surface as honest quota errors instead of
+retry storms, and sandboxes stop reading saved logins by
+default. RA's answers today: the profile-staleness audit ships
+(`ra harness audit` — stale evidence, superseded ids and
+unmapped served ids named against the gateway's current served
+list), and quota-error classification + sandbox credential
+denial join the queue. RA's iteration-2 re-gates are the local
+measurement lane (cells A2/A3/B1 banked, B2 running); no new
+live claim is made in this entry.
+
+### 1. Model retirements — EXTENDED (Dec 10 portability → lifecycle)
+
+- GitHub Copilot retires six models on Dec 14 and now reports
+  per-model token counts + per-user PR metrics; Codex removed
+  GPT-5.6 Sol/Terra from the picker Dec 2; Google Jules is
+  read-only since Nov 11 and shuts down Dec 31. A profile
+  tuned against a retired id is silently worthless — the
+  staleness audit (queued Dec 10, shipped today) is the
+  countermeasure: evidence age + served-id supersession named
+  per profile, exit 1 on findings.
+  [BeevR December roundup](https://beevr.ai/blog/ai-coding-agent-news-december-2026)
+- Jules' shutdown raises the Dec 5 cross-harness import item
+  from convenience to migration path; the Dec 10
+  portable-context conformance item already covers the shape.
+
+### 2. Harness releases Dec 9–11 — versions EXTENDED
+
+- Claude Code 2.1.341 (Dec 9): sandboxed commands no longer
+  read saved SSH/cloud logins by default; org auto-mode-off
+  now applies to already-running sessions. EXTENDS Dec 10 §2
+  (2.1.340 effort lock). RA's sandbox (W1-M5) discloses
+  MCP/hooks outside the sandbox; credential-file denial
+  inside it is the new slice → queue.
+  [BeevR](https://beevr.ai/blog/ai-coding-agent-news-december-2026)
+- OpenCode 2.5.1 (Dec 9): Claude Agent plan limits report as
+  quota errors with reset time instead of being retried;
+  MCP Apps `ui://` resources kept out of the model's resource
+  list. 2.5.0's `plugin.use` policy checks what npm actually
+  installs (git/URL plugins need exact-source allow).
+  Quota-error classification EXTENDS the Dec 10
+  provider-reported rate-limits item; install-source policy
+  EXTENDS the Dec 5 signed-plugin item.
+  [OpenCode changelog](https://opencode.ai/changelog?area=core,extensions) ·
+  [Accept All](https://acceptallhq.com/diff/)
+- Codex 0.177.1 (Dec 11): `/plugins` search, conversation
+  hopping without losing live output; 0.175.0 (Dec 9)
+  scriptable cloud tasks, `/diff` from any subdirectory,
+  tamper-evident signed plugin checks, `-c/--config`
+  deprecated. CORRECTS Dec 10 §2's "Codex CLI 0.175.0 latest".
+  [Havoptic Codex changelog](https://www.havoptic.com/tools/openai-codex)
+
+### 3. Benchmarks — CONFIRMED, no moves
+
+- Terminal-Bench 4.1 top unchanged: Copilot Fusion 71.2%,
+  Opus 5.5 / Fable 5.2 65.8% (Claude Code), Kimi K3.1 Pro
+  59.7% — CONFIRMS Dec 4/10. SWE-bench Pro V2 Hard: Opus 5
+  98.0%; CursorBench 4.1 leader Gemini 4 Neon Extra High
+  65.4% (EXTENDS Dec 10 mergeability item — real-session
+  tasks are now a graded board, not just a concept).
+  SWE-bench Verified is archived at 97.0% (Vals) and OpenAI
+  stopped reporting it — RA already weights Pro/TB shapes;
+  stop citing Verified numbers as discriminators.
+  [ChatOSS December watchlist](https://www.chatoss.ai/blog/top-agentic-coding-benchmarks-december-2026) ·
+  [MorphLLM December ranking](https://www.morphllm.com/best-ai-model-for-coding)
+- Inkling-2-Mini-codex-adapted (Dec 3, harness-hub): Pro hard
+  pass@3 66.0% → 74.0%, TB 2.1 64.6% → 65.8%, −33%/−44%
+  output tokens [maker card]. CONFIRMS Dec 10 §harness-adapter
+  tier with paired numbers; the adapter evidence tier item
+  stands as queued.
+  [ExplainX](https://explainx.ai/blog/inkling-2-mini-codex-adapter-swe-bench-pro-december-2026)
+
+### 4. Actions taken today
+
+- `ra harness audit` shipped (Dec 10 queue item): profiles
+  with stale live evidence (>14 d, PROVISIONAL), superseded
+  served ids, and unmapped served ids named; fresh profiles
+  silent; exit 1 on findings. Proof in
+  `ra/tests/harness-audit.test.ts`.
+- Queue adds: quota-error classification (plan-limit errors
+  surface reset time, never retry-storm), sandbox credential
+  denial (saved SSH/cloud logins unreadable by default,
+  named opt-in), install-source plugin policy (exact-source
+  allow for git/URL plugins).
+
+---
+
 ## 2026-12-10 — Portable context becomes policy; harness adapters go weight-level
 
 Web sweep (sources linked; maker numbers labelled). Headline:

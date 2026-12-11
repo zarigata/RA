@@ -24,15 +24,15 @@
       "reason": "pass@1 improved 12.5% → 95.8%"
     },
     "kimi-k3.1-pro": {
-      "verdict": "refused",
-      "deltaPassAt1": null,
-      "date": "2026-12-10",
+      "verdict": "pass",
+      "deltaPassAt1": 0.875,
+      "date": "2026-12-11",
       "suite": "pro",
-      "latestRunId": "bench-2026-12-10T15-31-37",
-      "previousRunId": null,
+      "latestRunId": "bench-2026-12-11T06-35-18",
+      "previousRunId": "bench-2026-12-10T15-31-37",
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "only one live pro summary for 'kimi-k3.1-pro' (bench-2026-12-10T15-31-37) — the gate needs a previous live summary to compare against"
+      "reason": "pass@1 improved 4.2% → 91.7%"
     },
     "minimax-m3.1-flash": {
       "verdict": "fail",

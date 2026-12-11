@@ -584,6 +584,66 @@ rows that did run (1 pass, tb-log-count r1) are too few to aim
 a repair. Cells banked: **2/8**. Tuned families earned:
 **0/5**.
 
+### Cell A3 — Pro kimi-k3.1-pro (banked 2026-12-11) — SCOREABLE TIE; GATE PASS VOID FOR TUNED (provider-dead baseline)
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T06-35-18.jsonl`, bank commit
+`65a1990`). Provenance: runId `bench-2026-12-11T06-35-18`, served
+model `feverdream/nvidia/moonshotai/kimi-k3.1-pro` on 48/48
+rows, live=true 48/48, scaffold `ra-bench-scaffold-v1`, controls
+8/8 ok, runs=3, cell span 2026-12-11T06:37:56Z–09:02:57Z (12
+rows banked pre-reboot, 36 after the v4 `--resume` — same runId,
+checkpointed rows), tool attempts 171/164 with 0/0 failures, no
+zero-token rows (min 794 tok). **Exclusions: 3/48 rows (6.3%)
+classed provider-error — profile 1/24 (pro-py-ledger r2,
+blank-reply guard bound), generic 2/24 (pro-py-ledger r2+r3,
+gateway 503 queue max_wait) — well under the 25% degraded line,
+so this cell is scoreable.** One further profile non-pass
+(pro-ts-cart r3) is classed timeout but carries a `chatStream
+429` verify error; it is provider-tainted and named as such
+below. Token accounting is not credible on 3 profile rows
+(pro-py-parser r1+r2, pro-py-queue r3 report ~60M tokens each,
+48M in / 12M out — a provider accounting artifact; all three
+rows pass task verification, so pass verdicts stand, but no
+token or cost comparison is drawn from this cell; profile
+median 11,006.5 tok is reported for provenance only).
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | pro | feverdream/nvidia/moonshotai/kimi-k3.1-pro | kimi-k3.1-pro | 0.917 (22/24) | 1.000 | 0.957 (22/23 clean, 8 tasks) | 1 | 11006.5 | 140671ms | $0 gw | bench-2026-12-11T06-35-18 |
+| 2026-12-11 | pro | feverdream/nvidia/moonshotai/kimi-k3.1-pro | generic | 0.917 (22/24) | 1.000 | 1.000 (22/22 clean, 8 tasks) | 2 | 10574 | 132582ms | $0 gw | bench-2026-12-11T06-35-18 |
+
+**Read: the kimi profile TIES generic — it does not beat it.**
+Raw Δ 0.000 (22/24 vs 22/24); excluding the 3 provider-error
+rows, profile 22/23 (0.957) vs generic 22/22 (1.000), Δ −0.043,
+and the single profile clean fail is the 429-tainted timeout
+above — excluding it too, 22/22 vs 22/22, Δ 0.000. Common-clean
+covers all 8 tasks. Generic's clean 1.000 rests on one clean
+ledger row (1/1; its other two ledger rows are the excluded
+503s), so the clean gap is one tainted row deep, not a profile
+deficit. The governing check, `ra harness gate kimi-k3.1-pro
+--suite pro`, returned **PASS (exit 0)** — "pass@1 improved
+4.2% → 91.7%" against the previous live pro summary
+`bench-2026-12-10T15-31-37` — but that baseline is
+provider-degraded: 36/48 provider-error rows (75%; profile
+19/24, clean cover 5 rows / 4 tasks, 6 zero-token rows), typed
+not scoreable when published. Under the provenance rule a gate
+PASS earns tuned only on a non-void live-vs-live baseline, so
+this PASS is **void as tuned-earning evidence**: the 87.5-point
+jump is mostly the gateway 503 queue clearing, not proven
+harness gain, and the paired generic leg in this same cell
+recovered to 0.917 alongside the profile. The runner's
+suite-completion tuned transition is likewise void. Tuned NOT
+earned. What A3 does prove: the kimi 503-ride-out repair
+(`d2838fd`) plus a recovered route carries the profile to
+8/8 tasks at pass@3 with zero tool-call failures, and A3 now
+stands as a non-void baseline — the next kimi pro gate
+comparison (or a B2 tb win against a clean baseline) can earn
+tuned honestly. Next lever: pro-ts-cart timeout row is
+provider-tainted, no clean profile loss to repair from this
+cell; judge kimi on B2 (tb) next. Cells banked: **3/8**. Tuned
+families earned: **0/5**.
+
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
@@ -1739,3 +1799,4 @@ builder on qwen3-coder-30b):
 | kimi-k3.1-pro | pro | 0.042 vs 0.083 | 0.125 vs 0.250 | provider-degraded, not scoreable — 36/48 prov-err rows excluded (gateway 503 queue overload); clean covers profile 4/8 tasks vs generic 6/8, common-clean 3 tasks 0.167 vs 0.000 on one pass; harness gate REFUSED (no previous live pro summary), tuned not earned; Pro re-fire owed post-wave | 2026-12-10 |
 | qwen4-35b-a3b | pro (iteration-2 A1) | 0.667 vs 0.750 | 0.810 vs 0.917 | −0.095 common-clean — harness gate FAIL vs non-void cell-7 baseline (75.0% → 66.7%), tuned NOT earned; 8 prov-err rows excluded, profile clean covers 7/8 tasks (pro-py-parser provider-burned) | 2026-12-11 |
 | minimax-m3.1-flash | tb (iteration-2 A2) | 0.028 vs 0.083 | 0.100 vs 0.429 | provider-degraded, not scoreable — 55/72 chatStream 429/502 rows excluded (76.4%); clean covers profile 7/12 tasks vs generic 5/12, common-clean 4 tasks Δ 0.000 on 1–3 rows/arm; harness gate FAIL (25.0% → 2.8%) void as quality verdict (rests on excluded rows), tuned NOT earned; pacing repair unjudged, provider-clean re-fire owed | 2026-12-11 |
+| kimi-k3.1-pro | pro (iteration-2 A3) | 0.917 vs 0.917 | 0.957 vs 1.000 | Δ 0.000 raw / −0.043 clean (single profile clean fail is a 429-tainted timeout; Δ 0.000 excluding it) — profile ties generic, does not beat it; harness gate PASS (4.2% → 91.7%) void for tuned (baseline bench-2026-12-10T15-31-37 provider-degraded 36/48), tuned NOT earned; 3 prov-err rows excluded, clean covers 8/8 tasks both arms; A3 stands as non-void baseline for the next kimi gate | 2026-12-11 |

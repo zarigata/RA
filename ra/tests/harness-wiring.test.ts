@@ -28,6 +28,7 @@ import {
   repairForRun,
   resolveRunHarness,
   scoreProfileForRole,
+  completionRepairBound,
   selfReviewDue,
   transientRetriesFor,
   watermarksFor,
@@ -242,6 +243,17 @@ describe("P4.4 retry + self-review", () => {
   test("transient retries derive from retry.maxAttempts", () => {
     expect(transientRetriesFor(lenient)).toBe(lenient.retry.maxAttempts - 1);
     expect(transientRetriesFor(wholeFile)).toBe(3); // local-small maxAttempts 4
+  });
+
+  test("completionRepairBound rides the profile retry budget (iteration-2)", () => {
+    // NVIDIA wave: qwen4 TB 9 prose-stop rejects + laguna false
+    // completions survived the old single hardcoded nudge.
+    const qwen4 = resolveHarness("tsdata-qwen4");
+    expect(qwen4.id).toBe("qwen4-35b-a3b");
+    expect(completionRepairBound(qwen4)).toBe(3); // local-large maxAttempts 4
+    expect(completionRepairBound(lenient)).toBe(2); // maxAttempts 3
+    const minimal: HarnessProfile = { ...lenient, retry: { maxAttempts: 1, selfReview: "none" } };
+    expect(completionRepairBound(minimal)).toBe(1); // floor: never below the historical nudge
   });
 
   test("selfReviewDue matrix: always / on-failure / none, capped at one review", () => {

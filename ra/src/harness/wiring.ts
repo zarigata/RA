@@ -498,6 +498,19 @@ export function transientRetriesFor(profile: HarnessProfile): number {
   return Math.max(0, profile.retry.maxAttempts - 1);
 }
 
+/**
+ * Completion-repair nudges allowed when a run ends with zero edits
+ * applied (iteration-2, NVIDIA wave evidence): qwen4 TB banked 9
+ * edit-format-reject rows ending on prose stops and laguna banked
+ * false-completion ends — both after the old single hardcoded nudge.
+ * The bound rides the profile's retry budget (retry.maxAttempts - 1,
+ * floor 1) so persistent profiles get persistent completion discipline
+ * while the no-harness path keeps the historical single nudge.
+ */
+export function completionRepairBound(profile: HarnessProfile): number {
+  return Math.max(1, transientRetriesFor(profile));
+}
+
 export interface SelfReviewState {
   mutations: number;
   toolErrors: number;

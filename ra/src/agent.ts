@@ -67,6 +67,7 @@ import {
   repairForRun,
   resolveForcedHarness,
   resolveRunHarness,
+  completionRepairBound,
   selfReviewDue,
   transientRetriesFor,
   watermarksFor,
@@ -2417,7 +2418,7 @@ async function executeTaskAgent(
       continue;
     }
     if ((tool.done || !tool.note) && needsEdit && ctx.mutations!.count === initialWrites) {
-      if (completionRepairs++ >= 1 || i === steps - 1) { recordFailurePatternOnce(); throw new Error(`Agent ${role} ended without applying the requested edits. Last response: ${last.slice(0, 1200)}`); }
+      if (completionRepairs++ >= (harness ? completionRepairBound(harness.profile) : 1) || i === steps - 1) { recordFailurePatternOnce(); throw new Error(`Agent ${role} ended without applying the requested edits. Last response: ${last.slice(0, 1200)}`); }
       messages.push({ role: "user", content: "No file edits were performed. Complete the requested change using WRITE or EDIT now; a description or simulated tool call is not completion." });
       continue;
     }

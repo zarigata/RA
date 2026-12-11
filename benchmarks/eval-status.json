@@ -64,14 +64,14 @@
     "kimi-k3.1-pro": {
       "profileId": "kimi-k3.1-pro",
       "status": "live-eval",
-      "suite": "pro",
+      "suite": "tb",
       "date": "2026-12-11",
       "model": "feverdream/nvidia/moonshotai/kimi-k3.1-pro",
       "endpoint": "configured",
       "scaffoldVersion": "ra-bench-scaffold-v1",
-      "passAt1": 0.9166666666666666,
+      "passAt1": 0.5555555555555556,
       "runsPerTask": 3,
-      "tasksCovered": 8
+      "tasksCovered": 12
     },
     "minimax-m3.1-flash": {
       "profileId": "minimax-m3.1-flash",

@@ -1,0 +1,236 @@
+{
+  "runId": "bench-2026-12-11T00-20-03",
+  "suite": "pro",
+  "model": "feverdream/tsdata-qwen4",
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "date": "2026-12-11",
+  "controls": [
+    {
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-parser",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-queue",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "scores": [
+    {
+      "profileId": "qwen4-35b-a3b",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 0.75,
+      "passAtK": 1,
+      "providerErrors": 5,
+      "cleanPassAt1": 0.9375,
+      "unexecutable": {
+        "total": 19,
+        "failed": 0,
+        "rate": 0
+      },
+      "unexecutableExact": {
+        "total": 291,
+        "failed": 24,
+        "rate": 0.08247422680412371
+      },
+      "medianTokens": 29614.5,
+      "medianWallMs": 59066,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 2
+        },
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-py-parser": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-queue": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 2
+        },
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 3
+        }
+      }
+    },
+    {
+      "profileId": "generic",
+      "tasks": 8,
+      "runsPerTask": 3,
+      "passAt1": 0.45833333333333337,
+      "passAtK": 0.875,
+      "providerErrors": 4,
+      "cleanPassAt1": 0.5416666666666667,
+      "unexecutable": {
+        "total": 20,
+        "failed": 0,
+        "rate": 0
+      },
+      "unexecutableExact": {
+        "total": 268,
+        "failed": 55,
+        "rate": 0.20522388059701493
+      },
+      "medianTokens": 37448.5,
+      "medianWallMs": 46405,
+      "totalCostUsd": 0,
+      "perTask": {
+        "pro-py-inventory": {
+          "n": 3,
+          "c": 0
+        },
+        "pro-py-ledger": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-py-parser": {
+          "n": 3,
+          "c": 3
+        },
+        "pro-py-queue": {
+          "n": 3,
+          "c": 2
+        },
+        "pro-ts-cart": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-duration": {
+          "n": 3,
+          "c": 1
+        },
+        "pro-ts-refactor": {
+          "n": 3,
+          "c": 2
+        },
+        "pro-ts-retry": {
+          "n": 3,
+          "c": 1
+        }
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "profileId": "qwen4-35b-a3b",
+      "tuned": true,
+      "reason": "live pro suite complete under scaffold ra-bench-scaffold-v1"
+    },
+    {
+      "profileId": "generic",
+      "tuned": false,
+      "reason": "generic baseline runs never tune a profile"
+    }
+  ],
+  "budgetExceeded": false,
+  "rows": 48,
+  "pareto": {
+    "legs": [
+      {
+        "model": "feverdream/tsdata-qwen4",
+        "profileId": "qwen4-35b-a3b",
+        "runs": 24,
+        "passAt1": 0.75,
+        "medianTokens": 29614.5,
+        "medianCostUsd": 0,
+        "paretoOptimal": true
+      },
+      {
+        "model": "feverdream/tsdata-qwen4",
+        "profileId": "generic",
+        "runs": 24,
+        "passAt1": 0.4583333333333333,
+        "medianTokens": 37448.5,
+        "medianCostUsd": 0,
+        "paretoOptimal": false
+      }
+    ],
+    "frontier": [
+      "feverdream/tsdata-qwen4 · qwen4-35b-a3b"
+    ],
+    "cheapestGoodEnough": "feverdream/tsdata-qwen4 · qwen4-35b-a3b",
+    "bestPassAt1": 0.75,
+    "tolerance": 0.05,
+    "costAxis": "tokens"
+  },
+  "partial": false,
+  "completedCells": 48,
+  "totalCells": 48,
+  "resumed": true
+}

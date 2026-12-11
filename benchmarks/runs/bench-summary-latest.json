@@ -1,11 +1,11 @@
 {
-  "runId": "bench-2026-12-10T17-28-55",
+  "runId": "bench-2026-12-11T00-20-03",
   "suite": "pro",
-  "model": "feverdream/nvidia/minimaxai/minimax-m3.1-flash",
+  "model": "feverdream/tsdata-qwen4",
   "live": true,
   "endpoint": "configured",
   "scaffoldVersion": "ra-bench-scaffold-v1",
-  "date": "2026-12-10",
+  "date": "2026-12-11",
   "controls": [
     {
       "taskId": "pro-py-inventory",
@@ -74,58 +74,58 @@
   ],
   "scores": [
     {
-      "profileId": "minimax-m3.1-flash",
+      "profileId": "qwen4-35b-a3b",
       "tasks": 8,
       "runsPerTask": 3,
-      "passAt1": 0.041666666666666664,
-      "passAtK": 0.125,
-      "providerErrors": 0,
-      "cleanPassAt1": 0.041666666666666664,
+      "passAt1": 0.75,
+      "passAtK": 1,
+      "providerErrors": 5,
+      "cleanPassAt1": 0.9375,
       "unexecutable": {
-        "total": 24,
+        "total": 19,
         "failed": 0,
         "rate": 0
       },
       "unexecutableExact": {
-        "total": 72,
-        "failed": 16,
-        "rate": 0.2222222222222222
+        "total": 291,
+        "failed": 24,
+        "rate": 0.08247422680412371
       },
-      "medianTokens": 0,
-      "medianWallMs": 351718,
+      "medianTokens": 29614.5,
+      "medianWallMs": 59066,
       "totalCostUsd": 0,
       "perTask": {
         "pro-py-inventory": {
           "n": 3,
-          "c": 0
+          "c": 2
         },
         "pro-py-ledger": {
           "n": 3,
-          "c": 0
+          "c": 1
         },
         "pro-py-parser": {
           "n": 3,
-          "c": 0
+          "c": 3
         },
         "pro-py-queue": {
           "n": 3,
-          "c": 0
+          "c": 3
         },
         "pro-ts-cart": {
           "n": 3,
-          "c": 0
+          "c": 1
         },
         "pro-ts-duration": {
           "n": 3,
-          "c": 0
+          "c": 2
         },
         "pro-ts-refactor": {
           "n": 3,
-          "c": 1
+          "c": 3
         },
         "pro-ts-retry": {
           "n": 3,
-          "c": 0
+          "c": 3
         }
       }
     },
@@ -133,27 +133,27 @@
       "profileId": "generic",
       "tasks": 8,
       "runsPerTask": 3,
-      "passAt1": 0.3333333333333333,
-      "passAtK": 0.5,
-      "providerErrors": 13,
-      "cleanPassAt1": 0.7083333333333333,
+      "passAt1": 0.45833333333333337,
+      "passAtK": 0.875,
+      "providerErrors": 4,
+      "cleanPassAt1": 0.5416666666666667,
       "unexecutable": {
-        "total": 11,
+        "total": 20,
         "failed": 0,
         "rate": 0
       },
       "unexecutableExact": {
-        "total": 263,
-        "failed": 29,
-        "rate": 0.11026615969581749
+        "total": 268,
+        "failed": 55,
+        "rate": 0.20522388059701493
       },
-      "medianTokens": 8184,
-      "medianWallMs": 113892,
+      "medianTokens": 37448.5,
+      "medianWallMs": 46405,
       "totalCostUsd": 0,
       "perTask": {
         "pro-py-inventory": {
           "n": 3,
-          "c": 1
+          "c": 0
         },
         "pro-py-ledger": {
           "n": 3,
@@ -165,30 +165,30 @@
         },
         "pro-py-queue": {
           "n": 3,
-          "c": 3
+          "c": 2
         },
         "pro-ts-cart": {
           "n": 3,
-          "c": 0
+          "c": 1
         },
         "pro-ts-duration": {
           "n": 3,
-          "c": 0
+          "c": 1
         },
         "pro-ts-refactor": {
           "n": 3,
-          "c": 0
+          "c": 2
         },
         "pro-ts-retry": {
           "n": 3,
-          "c": 0
+          "c": 1
         }
       }
     }
   ],
   "transitions": [
     {
-      "profileId": "minimax-m3.1-flash",
+      "profileId": "qwen4-35b-a3b",
       "tuned": true,
       "reason": "live pro suite complete under scaffold ra-bench-scaffold-v1"
     },
@@ -203,30 +203,29 @@
   "pareto": {
     "legs": [
       {
-        "model": "feverdream/nvidia/minimaxai/minimax-m3.1-flash",
-        "profileId": "generic",
+        "model": "feverdream/tsdata-qwen4",
+        "profileId": "qwen4-35b-a3b",
         "runs": 24,
-        "passAt1": 0.3333333333333333,
-        "medianTokens": 8184,
+        "passAt1": 0.75,
+        "medianTokens": 29614.5,
         "medianCostUsd": 0,
         "paretoOptimal": true
       },
       {
-        "model": "feverdream/nvidia/minimaxai/minimax-m3.1-flash",
-        "profileId": "minimax-m3.1-flash",
+        "model": "feverdream/tsdata-qwen4",
+        "profileId": "generic",
         "runs": 24,
-        "passAt1": 0.041666666666666664,
-        "medianTokens": 0,
+        "passAt1": 0.4583333333333333,
+        "medianTokens": 37448.5,
         "medianCostUsd": 0,
-        "paretoOptimal": true
+        "paretoOptimal": false
       }
     ],
     "frontier": [
-      "feverdream/nvidia/minimaxai/minimax-m3.1-flash · minimax-m3.1-flash",
-      "feverdream/nvidia/minimaxai/minimax-m3.1-flash · generic"
+      "feverdream/tsdata-qwen4 · qwen4-35b-a3b"
     ],
-    "cheapestGoodEnough": "feverdream/nvidia/minimaxai/minimax-m3.1-flash · generic",
-    "bestPassAt1": 0.3333333333333333,
+    "cheapestGoodEnough": "feverdream/tsdata-qwen4 · qwen4-35b-a3b",
+    "bestPassAt1": 0.75,
     "tolerance": 0.05,
     "costAxis": "tokens"
   },

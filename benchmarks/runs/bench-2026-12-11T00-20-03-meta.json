@@ -1,0 +1,101 @@
+{
+  "runId": "bench-2026-12-11T00-20-03",
+  "suite": "pro",
+  "model": "feverdream/tsdata-qwen4",
+  "profileIds": [
+    "qwen4-35b-a3b",
+    "generic"
+  ],
+  "runs": 3,
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "taskIds": [
+    "pro-py-inventory",
+    "pro-py-ledger",
+    "pro-py-parser",
+    "pro-py-queue",
+    "pro-ts-cart",
+    "pro-ts-duration",
+    "pro-ts-refactor",
+    "pro-ts-retry"
+  ],
+  "suiteTaskIds": [
+    "pro-py-inventory",
+    "pro-py-ledger",
+    "pro-py-parser",
+    "pro-py-queue",
+    "pro-ts-cart",
+    "pro-ts-duration",
+    "pro-ts-refactor",
+    "pro-ts-retry"
+  ],
+  "controls": [
+    {
+      "taskId": "pro-py-inventory",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-ledger",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-parser",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-py-queue",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-cart",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-duration",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-refactor",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "pro-ts-retry",
+      "suite": "pro",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "startedAt": "2026-12-11T00:20:03.910Z",
+  "cwd": "/home/hatch/workspace/projects/ra"
+}

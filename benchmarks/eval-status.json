@@ -65,11 +65,11 @@
       "profileId": "kimi-k3.1-pro",
       "status": "live-eval",
       "suite": "pro",
-      "date": "2026-12-10",
+      "date": "2026-12-11",
       "model": "feverdream/nvidia/moonshotai/kimi-k3.1-pro",
       "endpoint": "configured",
       "scaffoldVersion": "ra-bench-scaffold-v1",
-      "passAt1": 0.041666666666666664,
+      "passAt1": 0.9166666666666666,
       "runsPerTask": 3,
       "tasksCovered": 8
     },

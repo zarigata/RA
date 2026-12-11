@@ -105,7 +105,7 @@
       "model": "feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b",
       "endpoint": "configured",
       "scaffoldVersion": "ra-bench-scaffold-v1",
-      "passAt1": 0.8333333333333334,
+      "passAt1": 0.3333333333333333,
       "runsPerTask": 3,
       "tasksCovered": 8
     }

@@ -68,15 +68,15 @@
       "reason": "only one live tb summary for 'laguna-s-2.1' (bench-2026-12-10T08-20-50) — the gate needs a previous live summary to compare against"
     },
     "nemotron-3-ultra": {
-      "verdict": "refused",
-      "deltaPassAt1": null,
+      "verdict": "fail",
+      "deltaPassAt1": -0.5,
       "date": "2026-12-11",
       "suite": "pro",
-      "latestRunId": "bench-2026-12-11T01-55-48",
-      "previousRunId": null,
+      "latestRunId": "bench-2026-12-11T09-02-58",
+      "previousRunId": "bench-2026-12-11T01-55-48",
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "only one live pro summary for 'nemotron-3-ultra' (bench-2026-12-11T01-55-48) — the gate needs a previous live summary to compare against"
+      "reason": "pass@1 dropped 83.3% → 33.3% (tolerance 0.0%); flipped pass→fail: pro-py-inventory, pro-py-ledger, pro-py-queue, pro-ts-duration, pro-ts-retry"
     }
   }
 }

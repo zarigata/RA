@@ -644,6 +644,71 @@ provider-tainted, no clean profile loss to repair from this
 cell; judge kimi on B2 (tb) next. Cells banked: **3/8**. Tuned
 families earned: **0/5**.
 
+### Cell B1 — Pro nemotron-3-ultra (banked 2026-12-11) — PROVIDER-DEGRADED, NOT SCOREABLE
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T09-02-58.jsonl`, bank commit
+`21d8419`). Provenance: runId `bench-2026-12-11T09-02-58`, served
+model `feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b` on
+48/48 rows, live=true 48/48, scaffold `ra-bench-scaffold-v1`,
+controls 8/8 ok, runs=3, cell span 2026-12-11T09:03:48Z–
+10:52:39Z (6 rows banked pre-reboot under v4, 42 after the v5
+`--resume` at 09:51:48Z — same runId, checkpointed rows), tokens
+profile 136,820 + generic 108,132 = 244,952, tool attempts
+176/137 with 0/0 failures. **Exclusions: 29/48 rows (60.4%)
+classed provider-error — profile 14/24 (13× `chatStream 429` +
+1× ECONNRESET on pro-py-ledger r3), generic 15/24 (all 429) —
+far past the 25% degraded line, so this cell is typed
+provider-degraded / not scoreable and no quality delta is judged
+from it.** Only 19 provider-clean rows survive (profile 10 rows /
+5 tasks — pro-py-ledger, pro-py-queue and pro-ts-refactor are
+entirely provider-burned 9/9 on the profile leg; generic 9 rows /
+7 tasks, pro-ts-refactor burned 3/3); 4 zero-token rows sit
+inside the excluded set (profile pro-py-inventory r3,
+pro-py-ledger r2; generic pro-py-ledger r1, pro-ts-duration r3).
+Clean non-pass rows stay in: 2 edit-format-reject per arm, all
+four on pro-py-parser (agent ended without applying edits) — a
+shared task-level loss, not profile-specific evidence. The
+nemotron route rate-limits under sustained bench streaming load
+while light probes pass (Bun probes returned HTTP 200 ×5 at
+2026-12-11T09:51Z, before the resumed rows hit 429 again) — a
+provider-capacity fact, not a profile verdict.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | pro | feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b | nemotron-3-ultra | 0.333 (8/24) | 0.500 | 0.800 (8/10 clean, 5 tasks) | 14 | 5393.5 | 67916.5ms | $0 gw | bench-2026-12-11T09-02-58 |
+| 2026-12-11 | pro | feverdream/nvidia/nvidia/nemotron-3-ultra-550b-a55b | generic | 0.292 (7/24) | 0.750 | 0.778 (7/9 clean, 7 tasks) | 15 | 3144.5 | 54067.5ms | $0 gw | bench-2026-12-11T09-02-58 |
+
+**Read: NOT SCOREABLE — nemotron-Pro is neither tuned nor
+refused on this cell; it is unjudged.** The raw numbers (0.333
+vs 0.292) and the common-clean reading (0.800 vs 0.714, Δ
++0.086 over the 5 shared clean tasks — pro-py-inventory,
+pro-py-parser, pro-ts-cart, pro-ts-duration, pro-ts-retry, on
+1–3 rows per task-arm) are recorded for provenance only and
+carry no quality claim at this sample size. The governing
+check, `ra harness gate nemotron-3-ultra --suite pro`, returned
+**FAIL (exit 1)** — "pass@1 dropped 83.3% → 33.3% (tolerance
+0.0%); flipped pass→fail: pro-py-inventory, pro-py-ledger,
+pro-py-queue, pro-ts-duration, pro-ts-retry" — against the
+previous live pro summary `bench-2026-12-11T01-55-48` (NVIDIA
+wave cell 8), itself a non-void baseline (profile 20/24,
+provider-error 0 profile / 4 generic, clean cover 8/8 tasks
+both arms, recomputed). But B1's 33.3% rests on 14 excluded
+provider-error rows on the latest leg, so the FAIL is **void as
+a quality verdict** under the provenance rule: a gate judgment
+cannot stand on a provider-dead leg. The runner's
+suite-completion tuned transition is likewise void. Tuned NOT
+earned, and the nemotron aggressive repair (`148de21`) remains
+unjudged until a provider-clean re-fire. Next lever: re-fire B1
+when the nemotron route holds under bench load — paced/
+serialised firing or a quieter window; the one clean signal
+worth carrying is pro-py-parser, where both arms lose 0/2 clean
+to edit-format-reject, so the parser edit-format lever is
+shared, not nemotron-specific. Wave C completeness (nemotron
+TB) fires only if the tuned count still needs it — flagged at
+the final report, not fired here. Cells banked: **4/8**. Tuned
+families earned: **0/5**.
+
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
@@ -1800,3 +1865,4 @@ builder on qwen3-coder-30b):
 | qwen4-35b-a3b | pro (iteration-2 A1) | 0.667 vs 0.750 | 0.810 vs 0.917 | −0.095 common-clean — harness gate FAIL vs non-void cell-7 baseline (75.0% → 66.7%), tuned NOT earned; 8 prov-err rows excluded, profile clean covers 7/8 tasks (pro-py-parser provider-burned) | 2026-12-11 |
 | minimax-m3.1-flash | tb (iteration-2 A2) | 0.028 vs 0.083 | 0.100 vs 0.429 | provider-degraded, not scoreable — 55/72 chatStream 429/502 rows excluded (76.4%); clean covers profile 7/12 tasks vs generic 5/12, common-clean 4 tasks Δ 0.000 on 1–3 rows/arm; harness gate FAIL (25.0% → 2.8%) void as quality verdict (rests on excluded rows), tuned NOT earned; pacing repair unjudged, provider-clean re-fire owed | 2026-12-11 |
 | kimi-k3.1-pro | pro (iteration-2 A3) | 0.917 vs 0.917 | 0.957 vs 1.000 | Δ 0.000 raw / −0.043 clean (single profile clean fail is a 429-tainted timeout; Δ 0.000 excluding it) — profile ties generic, does not beat it; harness gate PASS (4.2% → 91.7%) void for tuned (baseline bench-2026-12-10T15-31-37 provider-degraded 36/48), tuned NOT earned; 3 prov-err rows excluded, clean covers 8/8 tasks both arms; A3 stands as non-void baseline for the next kimi gate | 2026-12-11 |
+| nemotron-3-ultra | pro (iteration-2 B1) | 0.333 vs 0.292 | 0.800 vs 0.778 | provider-degraded, not scoreable — 29/48 provider-error rows excluded (60.4%; profile 14, generic 15, mostly chatStream 429); clean covers profile 5/8 tasks vs generic 7/8, common-clean 5 tasks Δ +0.086 on 1–3 rows/arm; harness gate FAIL (83.3% → 33.3%) void as quality verdict (latest leg provider-dead; baseline bench-2026-12-11T01-55-48 non-void), tuned NOT earned; nemotron repair unjudged, provider-clean re-fire owed | 2026-12-11 |

@@ -898,6 +898,107 @@ refuses segment-wise), the dedupe/log-forensics regressions,
 and the pro re-fire. Cells banked: **7/8**. Tuned families
 earned: **1/5** (qwen4, tb).
 
+### Cell B5 — TB laguna-s-2.1 (banked 2026-12-11/12) — SCOREABLE PROFILE LOSS; GATE FAIL — TUNED NOT EARNED
+
+Live lane, recomputed from raw rows
+(`benchmarks/runs/bench-2026-12-11T18-12-37.jsonl`, bank commits
+`e746dd2` + gate-state `464eeb3`). Provenance: runId
+`bench-2026-12-11T18-12-37`, served model
+`feverdream/nvidia/poolside/laguna-xs-2.1` on 72/72 rows,
+live=true 72/72, scaffold `ra-bench-scaffold-v1`, controls
+12/12 ok, runs=3, row span 2026-12-11T18:27:38Z–
+2026-12-12T01:30:55Z (checkpointed across VM reboots under
+v9/v10/v11, completed by the v12 `--resume` fired
+2026-12-12T00:44:26Z — same runId), 0 zero-token rows, tool
+attempts 394/319 with 2/0 failures. **Exclusions: 4/72 rows
+labelled provider-error (5.6%, well under the 25% degraded
+line) — profile 3 (tb-checksum-manifest r2, tb-dedupe r2,
+tb-log-count r3), generic 1 (tb-build-fix r1) — excluded from
+clean rates below; named plainly, all 4 carry 24-step-limit
+verifyError text at ~46–57k tokens each, i.e. agent step-limit
+behaviour misclassified as provider-error, not provider death.
+Reclassifying them as step-limit losses changes nothing in the
+verdict: clean-as-labelled Δ −0.047, raw Δ −0.056, profile
+trails either way.** 68 clean rows survive, covering 12/12
+tasks on both arms; common-clean is the full 12 tasks. Clean
+non-pass rows: profile 27 (17 timeout, 6 wrong-answer, 4
+edit-format-reject); generic 27 (14 timeout, 7 wrong-answer, 5
+edit-format-reject, 1 tool-call-malformed). A `bash-policy`
+check-unavailable verifyError rides on 8 rows (profile 5,
+generic 3) — named, not excluded. One profile row
+(tb-config-repair) carries a ~60M-token provider accounting
+artifact — passes stand, no token claim.
+
+| Date | Suite | Served model | Profile | pass@1 | pass@k | clean p@1 | prov-err | median tok | median wall | cost | runId |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | tb | feverdream/nvidia/poolside/laguna-xs-2.1 | laguna-s-2.1 | 0.167 (6/36) | 0.333 | 0.182 (6/33 clean, 12 tasks) | 3 | 38480.5 | 38449.5ms | $0 gw | bench-2026-12-11T18-12-37 |
+| 2026-12-11 | tb | feverdream/nvidia/poolside/laguna-xs-2.1 | generic | 0.222 (8/36) | 0.500 | 0.229 (8/35 clean, 12 tasks) | 1 | 32128.5 | 30722.5ms | $0 gw | bench-2026-12-11T18-12-37 |
+
+**Read: SCOREABLE profile loss — generic beats the laguna
+profile on its own suite.** Raw Δ −0.056, clean Δ −0.047,
+pass@3 0.333 vs 0.500, at higher median tokens and wall. The
+governing check, `ra harness gate laguna-s-2.1 --suite tb`,
+returned **FAIL (exit 1)** — "pass@1 dropped 19.4% → 16.7%;
+degraded tasks: tb-build-fix, tb-checksum-manifest,
+tb-config-repair, tb-log-count" — against the previous live tb
+summary `bench-2026-12-10T08-20-50`. The FAIL stands: the
+latest leg is scoreable (5.6% labelled provider-error, all
+step-limit text), and the baseline profile leg recomputes
+without provider death (7/36 passes; its 2 provider-error rows
+are the same step-limit misclassification, plus 4 zero-token
+timeout rows on tb-log-forensics/tb-symlink-repair, named; the
+baseline generic leg was the provider-burned one — 9 chatStream
+502 rows — which does not touch the profile-vs-previous gate).
+The runner's suite-completion tuned transition is void against
+a gate FAIL with the profile trailing generic. Tuned NOT
+earned. Per-task vs baseline, profile gained tb-csv-transform
+1/3→2/3 and tb-rename-batch 0/3→2/3, regressed on the gate's
+four degraded tasks (net −1 pass). The loss pool is timeouts:
+17/36 profile rows timed out — the laguna repair
+(`3891749`+`5cfdd54`) did not move the timeout lever, and
+edit-format-reject (4) plus wrong-answer (6) stack behind it.
+Next levers, from row evidence: step/timeout economy for
+laguna (finish-or-fail-fast inside the step budget), the
+bash-policy verifier fix (8 tainted rows), and fixing the
+provider-error classifier so step-limit rows stop wearing a
+provider label. Cells banked: **8/8**. Tuned families earned:
+**1/5** (qwen4, tb).
+
+### Iteration-2 re-gate wave — FINAL (8/8 banked, 2026-12-11/12)
+
+| Cell | Suite / profile | Live runId | Raw profile vs generic | Clean Δ | Gate verdict | Tuned |
+|---|---|---|---|---|---|---|
+| A1 | pro qwen4-35b-a3b | bench-2026-12-11T03-04-45 | 0.667 vs 0.750 | −0.095 common-clean | FAIL vs non-void baseline (75.0% → 66.7%) | NOT earned |
+| A2 | tb minimax-m3.1-flash | bench-2026-12-11T04-39-56 | 0.028 vs 0.083 | provider-degraded (76.4% excluded) | FAIL void (rests on excluded rows) | NOT earned, unjudged |
+| A3 | pro kimi-k3.1-pro | bench-2026-12-11T06-35-18 | 0.917 vs 0.917 | −0.043 (Δ 0.000 excl. 429-tainted timeout) | PASS void-for-tuned (baseline degraded) | NOT earned |
+| B1 | pro nemotron-3-ultra | bench-2026-12-11T09-02-58 | 0.333 vs 0.292 | provider-degraded (60.4% excluded) | FAIL void (latest leg provider-dead) | NOT earned, unjudged |
+| B2 | tb kimi-k3.1-pro | bench-2026-12-11T10-52-45 | 0.556 vs 0.333 | +0.144 | PASS void-for-tuned (baseline degraded) | NOT earned |
+| B3 | pro minimax-m3.1-flash | bench-2026-12-11T14-39-34 | 0.167 vs 0.083 | provider-degraded (81.2% excluded) | PASS void-for-tuned (both legs degraded) | NOT earned, unjudged |
+| B4 | tb qwen4-35b-a3b | bench-2026-12-11T16-58-00 | 0.472 vs 0.389 | +0.048 | PASS NON-VOID (27.8% → 47.2%) | **EARNED (tb)** |
+| B5 | tb laguna-s-2.1 | bench-2026-12-11T18-12-37 | 0.167 vs 0.222 | −0.047 | FAIL (19.4% → 16.7%), stands | NOT earned |
+
+**Tuned families: 1/5 (qwen4 on tb) — the ≥4 gate for the
+1.0.0 bump is NOT met.** What the wave proved: one non-void
+earned family (qwen4 tb), two scoreable profile wins whose
+gate PASSes are void only because their baselines were
+provider-degraded (kimi A3 tie/B2 win — B2 and A3 now stand as
+non-void baselines for the next kimi gate), one scoreable
+profile loss (laguna B5, timeout lever unmoved), one non-void
+FAIL (qwen4 pro A1), and three cells the provider never let us
+judge (minimax A2+B3 429 storms, nemotron B1 429 storm). Next
+levers per family, from row evidence: kimi — next gate vs the
+B2/A3 non-void baselines, bash-policy verifier fix (18 tainted
+rows on B2); nemotron — provider-clean re-fire (paced/
+serialised or quieter window), pro-py-parser edit-format
+shared loss; minimax — provider-clean re-fire, pacing repair
+still unjudged; qwen4 — pro re-fire vs the A1 baseline
+(`bench-2026-12-11T00-20-03`), bash-policy rows profile-heavier
+15 vs 8 on B4; laguna — step/timeout economy, provider-error
+classifier fix for step-limit rows. Wave C completeness cells
+(nemotron TB, laguna Pro) were not fired by this collector;
+they only matter if the tuned count still needs them after the
+re-fires above.
+
 ## P6.1 live wave — FIRST NUMBERS LANDED (2026-12-05/06)
 
 Feverdream gateway is LIVE (captain-verified; urllib 401s were a
@@ -2058,3 +2159,4 @@ builder on qwen3-coder-30b):
 | kimi-k3.1-pro | tb (iteration-2 B2) | 0.556 vs 0.333 | 0.606 vs 0.462 | SCOREABLE profile win — clean Δ +0.144, raw Δ +0.222, common-clean 12/12 tasks; 13/72 provider-error rows excluded (18.1%: profile 3, generic 10 — chatStream 503/429 + blank-reply guard), 0 zero-token rows; 18 bash-policy verifier-refusal rows named (9/9 both arms, shared verifier lever, not excluded); harness gate PASS (11.1% → 55.6%) void for tuned (baseline bench-2026-12-09T12-46-38 provider-degraded 51/72), tuned NOT earned; B2 stands as non-void TB baseline for the next kimi gate | 2026-12-11 |
 | minimax-m3.1-flash | pro (iteration-2 B3) | 0.167 vs 0.083 | 0.800 vs 0.500 | provider-degraded, not scoreable — 39/48 provider-caused rows excluded (81.2%: 35 provider-error + 4 timeout-429, chatStream 429 storm; 6 zero-token rows inside the excluded set); strict-clean covers profile 3/8 tasks vs generic 3/8, common-clean 2 tasks on 4 vs 3 rows; harness gate PASS (4.2% → 16.7%) void for tuned (latest leg provider-degraded; baseline bench-2026-12-10T17-28-55 degraded too), tuned NOT earned; minimax pacing repair still unjudged (A2 + B3 both 429-stormed), provider-clean re-fire owed | 2026-12-11 |
 | qwen4-35b-a3b | tb (iteration-2 B4) | 0.472 vs 0.389 | 0.531 vs 0.483 | SCOREABLE profile win — clean Δ +0.048, raw Δ +0.083, common-clean 12/12 tasks; 11/72 provider-error rows excluded (15.3%: profile 4, generic 7 — TSDATA inference-stream errors + 1 blank reply; 1 zero-token row inside the excluded set); 23 bash-policy verifier-refusal rows named (profile 15, generic 8, shared verifier lever, not excluded); harness gate PASS (27.8% → 47.2%) NON-VOID (baseline bench-2026-12-10T07-47-02 recomputes clean: 11/72 prov-err, 12/12 clean tasks both arms), tuned EARNED for qwen4 on tb — first non-void PASS of iteration-2; A1 pro FAIL vs non-void baseline stands, pro re-fire vs bench-2026-12-11T00-20-03 is the resolving lever; degraded vs baseline: tb-dedupe, tb-log-forensics | 2026-12-11 |
+| laguna-s-2.1 | tb (iteration-2 B5) | 0.167 vs 0.222 | 0.182 vs 0.229 | SCOREABLE profile loss — clean Δ −0.047, raw Δ −0.056, common-clean 12/12 tasks; 4/72 provider-error-labelled rows excluded (5.6%: profile 3, generic 1 — all 24-step-limit verifyError text, agent behaviour misclassified, verdict unchanged if reclassified), 0 zero-token rows; 8 bash-policy check-unavailable rows named (profile 5, generic 3, not excluded); harness gate FAIL (19.4% → 16.7% vs bench-2026-12-10T08-20-50) stands, tuned NOT earned; 17/36 profile timeouts — timeout lever unmoved; iteration-2 wave FINAL 8/8, tuned families 1/5 (qwen4 tb), ≥4 gate NOT met | 2026-12-11 |

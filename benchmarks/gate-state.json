@@ -57,15 +57,15 @@
       "reason": "pass@1 improved 27.8% → 47.2%"
     },
     "laguna-s-2.1": {
-      "verdict": "refused",
-      "deltaPassAt1": null,
-      "date": "2026-12-10",
+      "verdict": "fail",
+      "deltaPassAt1": -0.027777777777777762,
+      "date": "2026-12-12",
       "suite": "tb",
-      "latestRunId": "bench-2026-12-10T08-20-50",
-      "previousRunId": null,
+      "latestRunId": "bench-2026-12-11T18-12-37",
+      "previousRunId": "bench-2026-12-10T08-20-50",
       "tolerance": 0,
       "tokenWarning": false,
-      "reason": "only one live tb summary for 'laguna-s-2.1' (bench-2026-12-10T08-20-50) — the gate needs a previous live summary to compare against"
+      "reason": "pass@1 dropped 19.4% → 16.7% (tolerance 0.0%)"
     },
     "nemotron-3-ultra": {
       "verdict": "fail",

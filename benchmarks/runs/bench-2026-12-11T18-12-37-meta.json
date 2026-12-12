@@ -1,0 +1,141 @@
+{
+  "runId": "bench-2026-12-11T18-12-37",
+  "suite": "tb",
+  "model": "feverdream/nvidia/poolside/laguna-xs-2.1",
+  "profileIds": [
+    "laguna-s-2.1",
+    "generic"
+  ],
+  "runs": 3,
+  "live": true,
+  "endpoint": "configured",
+  "scaffoldVersion": "ra-bench-scaffold-v1",
+  "taskIds": [
+    "tb-build-fix",
+    "tb-checksum-manifest",
+    "tb-config-repair",
+    "tb-csv-transform",
+    "tb-dedupe",
+    "tb-env-merge",
+    "tb-fix-script",
+    "tb-json-extract",
+    "tb-log-count",
+    "tb-log-forensics",
+    "tb-rename-batch",
+    "tb-symlink-repair"
+  ],
+  "suiteTaskIds": [
+    "tb-build-fix",
+    "tb-checksum-manifest",
+    "tb-config-repair",
+    "tb-csv-transform",
+    "tb-dedupe",
+    "tb-env-merge",
+    "tb-fix-script",
+    "tb-json-extract",
+    "tb-log-count",
+    "tb-log-forensics",
+    "tb-rename-batch",
+    "tb-symlink-repair"
+  ],
+  "controls": [
+    {
+      "taskId": "tb-build-fix",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-checksum-manifest",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-config-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-csv-transform",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-dedupe",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-env-merge",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-fix-script",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-json-extract",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-count",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-log-forensics",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-rename-batch",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    },
+    {
+      "taskId": "tb-symlink-repair",
+      "suite": "tb",
+      "solutionPasses": true,
+      "fixtureFails": true,
+      "ok": true,
+      "detail": "solution passes, fixture fails"
+    }
+  ],
+  "startedAt": "2026-12-11T18:12:37.254Z",
+  "cwd": "/home/hatch/workspace/projects/ra"
+}

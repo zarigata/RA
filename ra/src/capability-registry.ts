@@ -14,7 +14,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { priceFor } from "../../anubis/src/cost.ts";
-import { FAILURE_CLASSES, isFailureClass, type FailureClass } from "./harness/failures.ts";
+import { FAILURE_CLASSES, isFailureClass, isInfraFailureClass, type FailureClass } from "./harness/failures.ts";
 import { resolveRunHarness } from "./harness/wiring.ts";
 import { laneForModel } from "./lanes.ts";
 
@@ -238,7 +238,7 @@ export function buildCapabilityRegistry(benchDir: string = join(import.meta.dir,
 
   // 3) JSONL rows — failure-class distribution → tool-call reliability.
   const rowFiles = existsSync(runsDir) ? readdirSync(runsDir).filter((f) => f.endsWith(".jsonl")).sort() : [];
-  const rowAgg = new Map<string, { classes: Partial<Record<FailureClass, number>>; total: number; failed: number; providerErrors: number; files: Set<string> }>();
+  const rowAgg = new Map<string, { classes: Partial<Record<FailureClass, number>>; total: number; failed: number; providerErrors: number; infraErrors: number; files: Set<string> }>();
   for (const file of rowFiles) {
     let text: string;
     try {
@@ -255,7 +255,7 @@ export function buildCapabilityRegistry(benchDir: string = join(import.meta.dir,
         continue;
       }
       if (!row.model) continue;
-      const agg = rowAgg.get(row.model) ?? { classes: {}, total: 0, failed: 0, providerErrors: 0, files: new Set<string>() };
+      const agg = rowAgg.get(row.model) ?? { classes: {}, total: 0, failed: 0, providerErrors: 0, infraErrors: 0, files: new Set<string>() };
       agg.total += 1;
       agg.files.add(file);
       if (row.pass === false) {
@@ -263,13 +263,14 @@ export function buildCapabilityRegistry(benchDir: string = join(import.meta.dir,
         const cls = isFailureClass(row.failureClass) ? row.failureClass : "wrong-answer";
         agg.classes[cls] = (agg.classes[cls] ?? 0) + 1;
         if (cls === "provider-error") agg.providerErrors += 1;
+        if (isInfraFailureClass(cls)) agg.infraErrors += 1;
       }
       rowAgg.set(row.model, agg);
     }
   }
   for (const [model, agg] of rowAgg) {
     const rec = ensureRecord(map, model, null);
-    const judged = agg.total - agg.providerErrors;
+    const judged = agg.total - agg.infraErrors;
     const toolFailures = (agg.classes["tool-call-malformed"] ?? 0) + (agg.classes["edit-format-reject"] ?? 0);
     rec.toolCall = {
       failureClasses: agg.classes,

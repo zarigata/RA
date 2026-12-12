@@ -6,6 +6,40 @@
 
 ---
 
+## 2026-12-12 — GPT-6.3 Astra; cost-per-task is the frontier axis
+
+Web sweep (sources linked; vendor numbers labelled). Headline:
+OpenAI shipped **GPT-6.3 Astra** (Dec 11) claiming Terminal-Bench
+4.1 **67.3% at $4.40/task** vs Fable 5.2 65.8% at $49.98 and Opus
+5.5 65.8% at $14.30 [vendor table] — CORRECTS Dec 11 §3 "TB top
+unchanged" if the vendor row holds on the official board (Copilot
+Fusion 71.2% still leads it); the durable signal is cost-per-task
+spread widening to >10× at near-equal scores. **Persistent mode**
+(Codex/Responses, up to 24h/problem) EXTENDS the long-horizon
+lane: checkpoint/resume + budget discipline become harness surface,
+not model trivia. RA has no `gpt-6.3-astra` profile yet → queue.
+Local scene CONFIRMED saturated-Verified: 26B-class open models
+lead with SWE-bench Verified 77–79% while scoring 5–7% on
+Terminal-Bench 4.x — Verified no longer discriminates (Dec 11 §3
+stands); RA's TB/Pro weighting is right.
+[Neowin GPT-6.3 Astra](https://www.neowin.net/news/openai-releases-gpt-63-astra-to-challenge-gemini-4-neon-and-claude-fable-52/) ·
+[local vs frontier gap](https://dev.to/alanwest/local-llms-vs-claude-opus-55-for-coding-79-swe-bench-657-terminal-bench-59fe) ·
+[OpenRouter coding spend through Dec 7](https://i10x.ai/news/gemini-4-neon-vs-claude-openrouter-coding-spend-share-developer-switch)
+
+### Actions taken today
+
+- Failure-classifier honesty fix (iteration-2 B5 lever): step-limit
+  ends no longer classify provider-error via the sandbox banner's
+  `network=shared` (10 rows across 5 live runs were excluded from
+  clean pass@1 as infra); new `check-unavailable` infra class for
+  bash-policy verifier refusals (8 scattered rows in B5 alone),
+  counted separately and excluded from clean rates/tuned guard.
+- Queue adds: `gpt-6.3-astra` matrix profile (vendor evidence
+  tier), persistent-mode long-horizon audit (checkpoint/resume +
+  budget caps named in run record).
+
+---
+
 ## 2026-12-11 — Retirements land; quota honesty and sandbox credential denial
 
 Web sweep (sources linked; maker numbers labelled). Headline:

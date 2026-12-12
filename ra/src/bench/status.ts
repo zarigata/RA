@@ -92,9 +92,11 @@ export interface TransitionInput {
   date: string;
   /** Rows lost to provider/transport errors (excluded from clean pass@1). */
   providerErrors?: number;
+  /** Rows the verifier could not judge (excluded from clean pass@1). */
+  checkUnavailable?: number;
   /** Total rows in this leg. */
   totalRows?: number;
-  /** Pass@1 over non-provider-error rows; null when no clean rows exist. */
+  /** Pass@1 over judged (non-infra) rows; null when no clean rows exist. */
   cleanPassAt1?: number | null;
 }
 
@@ -130,8 +132,8 @@ export function evaluateTransition(input: TransitionInput): TransitionDecision {
   // provider/transport layer proves nothing about the harness — the qwen4
   // wave stamped tuned at 0.0% on 120/120 gateway 502s. Partial provider
   // errors with clean rows remaining still count as live evidence.
-  if (input.cleanPassAt1 === null || (input.totalRows !== undefined && input.totalRows > 0 && (input.providerErrors ?? 0) >= input.totalRows)) {
-    return { tuned: false, reason: "all rows are provider errors — provider death proves nothing about the harness (re-fire when the route recovers)" };
+  if (input.cleanPassAt1 === null || (input.totalRows !== undefined && input.totalRows > 0 && (input.providerErrors ?? 0) + (input.checkUnavailable ?? 0) >= input.totalRows)) {
+    return { tuned: false, reason: "all rows are infra errors (provider death / verifier unavailable) — unjudged rows prove nothing about the harness (re-fire when the route/checker recovers)" };
   }
   return { tuned: true, reason: `live ${input.suite} suite complete under scaffold ${input.scaffoldVersion}` };
 }

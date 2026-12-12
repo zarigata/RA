@@ -37,7 +37,7 @@ export function classifyRunFailure(text: string): RunFailureClass {
   // Bench patterns run first for provider/timeout/context (infra must
   // never be misread as capability); test/compile evidence refines the
   // generic wrong-answer bucket into actionable runtime classes.
-  if (bench === "provider-error" || bench === "timeout" || bench === "context-overflow") return bench;
+  if (bench === "provider-error" || bench === "check-unavailable" || bench === "timeout" || bench === "context-overflow") return bench;
   if (TEST_FAILURE_RE.test(text)) return "test-failure";
   if (COMPILE_RE.test(text)) return "compile-error";
   if (bench !== "wrong-answer") return bench;

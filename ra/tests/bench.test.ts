@@ -178,6 +178,22 @@ describe("scoring math (P4.10)", () => {
     const [dead] = scoreRows([mk("t9", false, "provider-error")]);
     expect(dead!.cleanPassAt1).toBeNull(); // nothing clean to judge
   });
+
+  test("scoreRows: check-unavailable counted separately, excluded from clean (2026-12-12)", () => {
+    const mk = (taskId: string, pass: boolean, failureClass?: BenchRow["failureClass"]): BenchRow => ({
+      ts: "2026-12-12T00:00:00Z", runId: "bench-test", suite: "tb", taskId, model: "m",
+      profileId: "p1", scaffoldVersion: "v", live: true, runIndex: 1, pass,
+      tokensIn: 100, tokensOut: 0, tokensEstimated: false, wallMs: 10, costUsd: 0,
+      ...(failureClass ? { failureClass } : {}),
+    });
+    const rows = [mk("t1", true), mk("t1", false, "check-unavailable"), mk("t2", false, "timeout")];
+    const [s] = scoreRows(rows);
+    expect(s!.checkUnavailable).toBe(1);
+    expect(s!.providerErrors).toBe(0);
+    expect(s!.cleanPassAt1).toBeCloseTo(0.5); // clean: t1 1/1, t2 0/1 (timeout judged)
+    const [dead] = scoreRows([mk("t9", false, "check-unavailable")]);
+    expect(dead!.cleanPassAt1).toBeNull();
+  });
 });
 
 describe("tuned-labelling transitions (P4.10)", () => {
@@ -225,10 +241,16 @@ describe("tuned-labelling transitions (P4.10)", () => {
   test("all-provider-error leg does not tune (provider-death guard, 2026-12-06)", () => {
     const d = evaluateTransition({ ...base, passAt1: 0, providerErrors: 6, totalRows: 6, cleanPassAt1: null });
     expect(d.tuned).toBe(false);
-    expect(d.reason).toMatch(/provider errors/);
+    expect(d.reason).toMatch(/infra errors/);
     const store: EvalStatusStore = { version: 1, tuned: {} };
     expect(applyTransition(store, { ...base, passAt1: 0, providerErrors: 6, totalRows: 6, cleanPassAt1: null }).tuned).toBe(false);
     expect(store.tuned["qwen3-coder-30b"]).toBeUndefined();
+  });
+
+  test("all-check-unavailable leg does not tune (verifier death, 2026-12-12)", () => {
+    const d = evaluateTransition({ ...base, passAt1: 0, providerErrors: 0, checkUnavailable: 6, totalRows: 6, cleanPassAt1: null });
+    expect(d.tuned).toBe(false);
+    expect(d.reason).toMatch(/infra errors/);
   });
 
   test("partial provider errors with clean rows still tune", () => {

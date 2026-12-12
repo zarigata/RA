@@ -29,7 +29,7 @@ import { loadEnv } from "../../../anubis/src/env.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
 import { RA_ROOT } from "../paths.ts";
 import { genericProfile, type HarnessProfile } from "../harness/matrix.ts";
-import { classifyFailure, legUnexecutableRate, legExactUnexecutableRate, type FailureClass } from "../harness/failures.ts";
+import { classifyFailure, isInfraFailureClass, legUnexecutableRate, legExactUnexecutableRate, type FailureClass } from "../harness/failures.ts";
 import { resolveForcedHarness } from "../harness/wiring.ts";
 import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
 import { applyTransition, evaluateTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
@@ -280,8 +280,12 @@ export interface ProfileScore {
   /** P5.2: rows the provider/gateway killed (failureClass provider-error).
    * Infra, not capability — reported beside pass@1, never hidden in it. */
   providerErrors: number;
-  /** pass@1 with provider-error rows excluded (tasks left with no clean
-   * rows drop out). Null when every row died at the provider. */
+  /** Rows the verifier could not judge (failureClass check-unavailable).
+   * Infra like providerErrors, different owner — reported separately. */
+  checkUnavailable: number;
+  /** pass@1 with infra rows (provider-error + check-unavailable)
+   * excluded (tasks left with no clean rows drop out). Null when
+   * every row died before judgement. */
   cleanPassAt1: number | null;
   /** P8 W1 (W3 queued): row-level unexecutable-rate proxy —
    * tool-call-malformed rows / clean rows (harness/failures.ts
@@ -339,9 +343,10 @@ export function scoreRows(rows: BenchRow[]): ProfileScore[] {
       ? taskIds.reduce((s, id) => s + passAtKForTask(perTask[id]!.n, perTask[id]!.c, runsPerTask), 0) / taskIds.length
       : 0;
     const providerErrors = rs.filter((r) => r.failureClass === "provider-error").length;
+    const checkUnavailable = rs.filter((r) => r.failureClass === "check-unavailable").length;
     const cleanPerTask: Record<string, { n: number; c: number }> = {};
     for (const r of rs) {
-      if (r.failureClass === "provider-error") continue;
+      if (isInfraFailureClass(r.failureClass)) continue;
       const t = (cleanPerTask[r.taskId] ??= { n: 0, c: 0 });
       t.n++;
       if (r.pass) t.c++;
@@ -357,6 +362,7 @@ export function scoreRows(rows: BenchRow[]): ProfileScore[] {
       passAt1,
       passAtK,
       providerErrors,
+      checkUnavailable,
       cleanPassAt1,
       unexecutable: legUnexecutableRate(rs),
       unexecutableExact: legExactUnexecutableRate(rs),
@@ -570,6 +576,7 @@ export function buildBenchSummary(
       runsPerTask: score.runsPerTask,
       date: meta.startedAt.slice(0, 10),
       providerErrors: score.providerErrors,
+      checkUnavailable: score.checkUnavailable,
       totalRows: score.tasks * score.runsPerTask,
       cleanPassAt1: score.cleanPassAt1,
     };

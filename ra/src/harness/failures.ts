@@ -25,7 +25,21 @@ export const FAILURE_CLASSES = [
   // faults). Infra, not capability — 120/120 qwen4 live rows were this
   // class mislabelled wrong-answer. Never a profile-edit signal.
   "provider-error",
+  // 2026-12-12: the verifier itself could not run (bash-policy
+  // check-unavailable, P6.4 fail-closed). Infra like provider-error —
+  // the agent was never judged — but a different owner (our checker,
+  // not the gateway), so a different label. Iteration-2 B5 carried 8
+  // such rows scattered across timeout/edit/tool/wrong-answer.
+  "check-unavailable",
 ] as const;
+
+/** Infra classes: the row was never judged on capability. Excluded
+ * from clean pass@1 / reliability denominators, never profile edits. */
+export const INFRA_FAILURE_CLASSES = ["provider-error", "check-unavailable"] as const;
+
+export function isInfraFailureClass(v: unknown): boolean {
+  return typeof v === "string" && (INFRA_FAILURE_CLASSES as readonly string[]).includes(v);
+}
 
 export type FailureClass = (typeof FAILURE_CLASSES)[number];
 
@@ -48,10 +62,23 @@ export interface FailureSignals {
 }
 
 const PATTERNS: Array<{ cls: FailureClass; re: RegExp }> = [
-  // Provider death first: a 502 page must never fall through to
+  // Verifier death first: "check unavailable: bash-policy could not
+  // run (...) — refusing to proceed unchecked" embeds the agent's
+  // command text, which matches edit/tool/timeout patterns downstream.
+  { cls: "check-unavailable", re: /check unavailable:|refusing to proceed unchecked/i },
+  // Step-limit exhaustion is agent behaviour (timeout class), and its
+  // verifyError embeds the last tool result — sandbox banners carry
+  // "network=shared", command text carries anything. It must win over
+  // the provider patterns below (iteration-2 B5: 4/4 provider-error
+  // rows were 24-step-limit ends tripping bare /network/; 10 such rows
+  // across 5 live runs, all mislabelled infra, all excluded from clean).
+  { cls: "timeout", re: /reached its \d+-step limit|step limit|step-limit|max ?steps/i },
+  // Provider death next: a 502 page must never fall through to
   // wrong-answer (or match "tool" inside gateway HTML boilerplate).
-  { cls: "provider-error", re: /chatStream\s*\d{3}|<!DOCTYPE|<html|provider|gateway|upstream|ECONN|ENOTFOUND|fetch failed|socket|network|blank (?:reply|response|completion)|empty (?:reply|response|completion)/i },
-  { cls: "timeout", re: /timed? ?out|timeout|deadline|max ?steps|step limit/i },
+  // Bare provider/gateway/network/socket words are NOT evidence — they
+  // occur in tool output and sandbox banners; require a failure word.
+  { cls: "provider-error", re: /chatStream\s*\d{3}|<!DOCTYPE|<html|ECONN|ENOTFOUND|fetch failed|blank (?:reply|response|completion)|empty (?:reply|response|completion)|(?:provider|gateway|upstream|network|socket)[^\n]{0,40}\b(?:error|failed|failure|unavailable|timeout|timed out|closed|hang ?up|unreachable|refused|reset)\b/i },
+  { cls: "timeout", re: /timed? ?out|timeout|deadline/i },
   { cls: "context-overflow", re: /context|overflow|too long|truncat|token limit|window exceeded/i },
   { cls: "edit-format-reject", re: /edit|patch|hunk|search-replace|diff|anchor/i },
   { cls: "tool-call-malformed", re: /tool|repair|malformed|unparseable|parse|invoke|verb/i },
@@ -222,6 +249,9 @@ export function proposeEdits(
     } else if (cls === "provider-error") {
       // Infra, not harness: no profile field fixes a dead gateway route.
       notes.push(`${why(cls, n)} — provider/gateway death, not capability; no profile edit (re-run cells after the route recovers; excluded from clean pass@1)`);
+    } else if (cls === "check-unavailable") {
+      // Infra, not harness: our verifier refused to run the check.
+      notes.push(`${why(cls, n)} — verifier could not run, not capability; no profile edit (fix the checker, re-run cells; excluded from clean pass@1)`);
     } else if (cls === "wrong-answer") {
       const temp = Math.max(0, round2(scratch.temperature - 0.05));
       if (temp !== scratch.temperature) {
@@ -324,7 +354,7 @@ export function legExactUnexecutableRate(rows: LegCallRowLike[]): UnexecutableRa
 
 /** Row-level proxy: tool-call-malformed rows / clean rows per leg. */
 export function legUnexecutableRate(rows: LegRowLike[]): UnexecutableRate {
-  const clean = rows.filter((r) => r.failureClass !== "provider-error");
+  const clean = rows.filter((r) => !isInfraFailureClass(r.failureClass));
   const failed = clean.filter((r) => r.failureClass === "tool-call-malformed").length;
   return { total: clean.length, failed, rate: clean.length ? failed / clean.length : null };
 }

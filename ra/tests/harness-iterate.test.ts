@@ -174,6 +174,24 @@ describe("failure-class → field mapping", () => {
     expect(edits).toEqual([]);
     expect(notes.join(" ")).toContain("exhausted");
   });
+  test("step-limit ends are timeout, never provider-error (iteration-2 B5)", () => {
+    // Real B5 row shape: sandbox banner "network=shared" tripped the
+    // bare /network/ provider pattern; 10 such rows across 5 live runs
+    // were excluded from clean pass@1 as infra. Agent behaviour.
+    const ve = "Agent ptah reached its 24-step limit before finishing. Last tool result: $ tail -c 1 data.clean.txt | od -c\n[Linux bubblewrap/workspace-write; network=shared (netns unavailable)]\nexit 0";
+    expect(classifyFailure({ verifyError: ve, tokensIn: 45043, tokensOut: 1430, failedChecks: [] })).toBe("timeout");
+    // Bare infra words in tool output are not provider death.
+    expect(classifyFailure({ verifyError: "output mentions the gateway and network config", tokensIn: 100, tokensOut: 10 })).toBe("wrong-answer");
+    // Real provider death still classifies.
+    expect(classifyFailure({ verifyError: "network error: connection reset" })).toBe("provider-error");
+  });
+  test("check-unavailable is its own infra class (iteration-2 B5)", () => {
+    const ve = 'check unavailable: bash-policy could not run (command cannot be checked segment-wise (substitution or unbalanced quotes): ls -la dist/ 2>&1 || echo "dist directory does not exist") — refusing to proceed unchecked. Fix the check';
+    expect(classifyFailure({ verifyError: ve, tokensIn: 9000, tokensOut: 400 })).toBe("check-unavailable");
+    const { edits, notes } = proposeEdits(baseProfile(), { "check-unavailable": 8 }, 8);
+    expect(edits).toHaveLength(0);
+    expect(notes.some((n) => n.includes("check-unavailable") && n.includes("not capability"))).toBe(true);
+  });
   test("provider-error produces a note, never a profile edit (P5.2 live)", () => {
     const { edits, notes } = proposeEdits(baseProfile(), { "provider-error": 12 }, 12);
     expect(edits).toHaveLength(0);

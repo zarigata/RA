@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — P9 Web UI + Native Skills wave 1 — 2026-12-13
+
+Director order: make the web UI very nice for a starter vibe coder AND advanced for AI pros, skills like PromptUp native to RA, many tests. ROADMAP P9.1–P9.8 landed wave 1; director eyeball is the craft gate (crew eyeball provisional).
+
+- **Board starter mode (default)**: "What do you want to build?" composer, template chips, PromptUp "Improve my words" with before/after + plain what-changed list (never silently replaces), plain-language live status, readable result, obvious Stop/Undo, teaching empty states, skills as friendly cards. Honest residual: Run returns 501 `run_not_wired` with the exact `ra run "…"` next step until the Board run-execution route lands (P9 queue top) — no fake success.
+- **Board advanced mode**: all prior Board power reorganised (Band, tree, MoA/swarm, harness+gate+trends, intelligence, lanes, providers, workflows, checkpoints/diffs, sessions) + skills registry + section nav + Ctrl+K command palette. Mode toggle persisted (`ra-board-mode`, `?mode=` override).
+- **De-slop craft**: ink/stone/brass elevated, spacing/type scales, contrast computed in test (13 pairs ≥4.5:1 — dim-brown dead), no gradients/glass/emoji (scan-pinned), zero external URLs, reduced-motion, narrow (390px) first-class. Screenshots `docs/assets/ra-board-p9-{starter,advanced}{,-narrow}-2026-12-13.png`.
+- **Native skills**: bundled `ra/skills/` (promptup, de-slop, plan-first, test-first, debug-loop, ship-it) + user `~/.ra/skills` + project `.ra/skills`/`.agents/skills`, precedence project > user > bundled, malformed refused by name. `ra skills list|show|run|new`, TUI `/skills` + palette, Board `GET /api/skills`. Design: `docs/SKILLS.md`.
+- **PromptUp**: deterministic local-first prompt improvement (goal/context/requirements/constraints/done-when, concrete details preserved verbatim, idempotent, pt/es/fr/de aware) in Board composer, TUI `/promptup` overlay, and `ra promptup` CLI; small-model polish is an injected, sanity-checked option with local fallback.
+- **TUI fixes**: onboarding theme step no longer re-asks every launch (stale-snapshot prefs save was wiping `onboarded`; merge-on-save atomic prefs, pinned); Pharaonic muted text 1.47:1 → 4.70:1, all 11 themes ≥4.5:1.
+- **Proof**: +175 tests; full suites ra 1846/0 (133 files), anubis 394/5skip/0, harness smoke PASS.
+
 ## 1.0.0 — pending live gate (P8 W5, 2026-12-09)
 
 Release criteria status:

@@ -194,8 +194,12 @@ describe("Legion spawn routing", () => {
 describe("bench wave pacing", () => {
   test("live wave that would blow the window refuses with the exact reset (exit-5 class)", async () => {
     const { runBench } = await import("../src/bench/run.ts");
-    const l = ledger({ volume: { tokenCap: 100_000, windowMs: 3_600_000 } });
-    spend(l, FREE, 99_900); // 100 tok left; the wave estimate (~15k) cannot fit
+    // Cap must exceed the wave estimate (which follows recorded medians
+    // and grows as bench data lands — 404k tok on 2026-12-13) while the
+    // remaining window must not: that is the schedule-after-reset shape.
+    // A cap below the estimate is the refuse shape, pinned separately.
+    const l = ledger({ volume: { tokenCap: 10_000_000, windowMs: 3_600_000 } });
+    spend(l, FREE, 9_999_900); // 100 tok left; the wave estimate cannot fit
     const fakeLane = async () => ({ tokensIn: 1, tokensOut: 1, costUsd: 0, wallMs: 1, tokensEstimated: false });
     await expect(runBench({
       suite: "tb", model: FREE, profileIds: ["minimax-m2.5"], runs: 1, live: true,
@@ -212,6 +216,26 @@ describe("bench wave pacing", () => {
     } catch (e) {
       expect((e as LanePacingError).exitCode).toBe(5);
       expect((e as LanePacingError).resetAt).toBe(new Date(T0 + 3_600_000).toISOString());
+    }
+  });
+
+  test("live wave exceeding the whole window cap refuses by name, no reset promised", async () => {
+    const { runBench } = await import("../src/bench/run.ts");
+    const l = ledger({ volume: { tokenCap: 1_000, windowMs: 3_600_000 } });
+    const fakeLane = async () => ({ tokensIn: 1, tokensOut: 1, costUsd: 0, wallMs: 1, tokensEstimated: false });
+    try {
+      await runBench({
+        suite: "tb", model: FREE, profileIds: ["minimax-m2.5"], runs: 1, live: true,
+        lane: fakeLane, writeArtifacts: false,
+        pacing: { ledger: l, now: () => T0, sleep: async () => {} },
+      });
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(LanePacingError);
+      expect((e as LanePacingError).exitCode).toBe(5);
+      // Refuse = cannot fit even after reset, so no reset time is promised.
+      expect((e as LanePacingError).resetAt).toBeUndefined();
+      expect((e as Error).message).toContain("split the wave");
     }
   });
 

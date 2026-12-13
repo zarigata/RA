@@ -25,7 +25,8 @@ import {
 } from "../src/skills.ts";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
-const BUNDLED = ["de-slop", "debug-loop", "plan-first", "promptup", "ship-it", "test-first"];
+const BUNDLED = ["de-slop", "debug-loop", "docs-writer", "perf-hunt", "plan-first", "promptup", "refactor-safe", "release-notes", "review-diff", "ship-it", "test-first"];
+const BUNDLED_WAVE2 = ["docs-writer", "perf-hunt", "refactor-safe", "release-notes", "review-diff"];
 
 const tmpDirs: string[] = [];
 afterEach(() => {
@@ -76,7 +77,7 @@ function runCli(home: string, cwd: string, ...argv: string[]) {
 // ---------------------------------------------------------------- bundled
 
 describe("bundled skills (P9.6 seed catalogue)", () => {
-  test("all six seed skills are discovered from the real bundled dir", () => {
+  test("all eleven bundled skills are discovered from the real bundled dir", () => {
     const f = fixture();
     const skills = listSkills(f.proj, { home: f.home }); // real bundled dir
     expect(skills.map((s) => s.name)).toEqual(BUNDLED);
@@ -142,6 +143,63 @@ describe("bundled skills (P9.6 seed catalogue)", () => {
     expect(body).toContain("before/after");
     expect(body).toContain("acceptance criteria");
     expect(body).toContain("ra promptup");
+  });
+
+  // P9 queue: wave-2 bundled skills, each evidence-gated by content pins —
+  // the load-bearing rule of each skill must survive edits by name.
+  test("wave-2 skills encode their evidence gate by name", () => {
+    const f = fixture();
+    const body = (n: string) => getSkill(n, f.proj, { home: f.home })!.body.toLowerCase();
+    for (const rule of ["characteris", "invariant", "green after every step", "separate commit"]) {
+      expect(body("refactor-safe")).toContain(rule);
+    }
+    for (const rule of ["every hunk", "trigger", "secrets", "severity", "looks good"]) {
+      expect(body("review-diff")).toContain(rule);
+    }
+    for (const rule of ["verify against the source", "examples must run", "same change as the code", "seamless"]) {
+      expect(body("docs-writer")).toContain(rule);
+    }
+    for (const rule of ["breaking", "git log", "known issues", "measured or absent"]) {
+      expect(body("release-notes")).toContain(rule);
+    }
+    for (const rule of ["profile, do not guess", "baseline", "median", "re-measure the same way", "invalidation"]) {
+      expect(body("perf-hunt")).toContain(rule);
+    }
+  });
+
+  test("wave-2 skills are distinct: unique descriptions and when-to-use triggers", () => {
+    const f = fixture();
+    const skills = listSkills(f.proj, { home: f.home });
+    expect(new Set(skills.map((s) => s.description)).size).toBe(skills.length);
+    expect(new Set(skills.map((s) => s.whenToUse)).size).toBe(skills.length);
+    for (const name of BUNDLED_WAVE2) {
+      const s = skills.find((x) => x.name === name)!;
+      expect(s.source).toBe("bundled");
+      // $ARGUMENTS substitution renders the caller's input into the body
+      const rendered = substituteSkillArguments(getSkill(name, f.proj, { home: f.home })!.body, "the parser module");
+      expect(rendered).toContain("the parser module");
+      expect(rendered).not.toContain("$ARGUMENTS");
+    }
+  });
+
+  test("a malformed project copy of a wave-2 skill refuses by name, no bundled fallback", () => {
+    const f = fixture();
+    writeSkill(join(f.proj, ".ra", "skills"), "perf-hunt", "---\nname: perf-hunt\n---\nno description\n");
+    const { skills, diagnostics } = discoverSkills(f.proj, { home: f.home }); // real bundled dir
+    expect(skills.map((s) => s.name)).not.toContain("perf-hunt");
+    expect(skills).toHaveLength(BUNDLED.length - 1); // neighbours unaffected
+    expect(diagnostics.map((d) => d.name)).toEqual(["perf-hunt"]);
+    expect(getSkill("perf-hunt", f.proj, { home: f.home })).toBeNull();
+  });
+
+  test("a valid project copy shadows the bundled wave-2 skill (duplicate name, precedence wins)", () => {
+    const f = fixture();
+    writeSkill(join(f.proj, ".ra", "skills"), "review-diff", skillMd("review-diff", "project review rules", "", "PROJECT REVIEW $ARGUMENTS"));
+    const skills = listSkills(f.proj, { home: f.home });
+    expect(skills).toHaveLength(BUNDLED.length); // shadowed, not duplicated
+    const s = skills.find((x) => x.name === "review-diff")!;
+    expect(s.source).toBe("project");
+    expect(getSkill("review-diff", f.proj, { home: f.home })!.body).toContain("PROJECT REVIEW");
   });
 });
 
@@ -440,7 +498,7 @@ describe("ra skills CLI", () => {
     const f = fixture();
     const r = runCli(f.home, f.proj, "skills", "list");
     expect(r.code).toBe(0);
-    expect(r.out).toContain("bundled skills (6):");
+    expect(r.out).toContain("bundled skills (11):");
     expect(r.out).toContain("de-slop —");
     expect(r.out).toContain("when:");
     expect(r.out).toContain("promptup —");
@@ -450,7 +508,7 @@ describe("ra skills CLI", () => {
     const f = fixture();
     const r = runCli(f.home, f.proj, "skills");
     expect(r.code).toBe(0);
-    expect(r.out).toContain("bundled skills (6):");
+    expect(r.out).toContain("bundled skills (11):");
   });
 
   test("list --json is the registry + diagnostics", () => {
@@ -470,7 +528,7 @@ describe("ra skills CLI", () => {
     writeSkill(join(f.proj, ".ra", "skills"), "nodesc", "---\nname: nodesc\n---\nbody\n");
     const r = runCli(f.home, f.proj, "skills", "list");
     expect(r.code).toBe(0);
-    expect(r.out.indexOf("project skills (1):")).toBeLessThan(r.out.indexOf("bundled skills (6):"));
+    expect(r.out.indexOf("project skills (1):")).toBeLessThan(r.out.indexOf("bundled skills (11):"));
     expect(r.out).toContain("mine — my project skill");
     expect(r.out).toContain("when: when mine applies");
     expect(r.out).toContain("! nodesc [project] refused: description missing");
@@ -509,6 +567,20 @@ describe("ra skills CLI", () => {
     expect(body.source).toBe("bundled");
     expect(body.arguments).toBe("the flaky test");
     expect(body.body).toContain("The failure to chase: the flaky test");
+  });
+
+  test("run renders a wave-2 bundled skill with arguments substituted", () => {
+    const f = fixture();
+    const r = runCli(f.home, f.proj, "skills", "run", "perf-hunt", "startup takes 4s");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Skill 'perf-hunt' [bundled] (");
+    expect(r.out).toContain("The slowness to hunt: startup takes 4s");
+    expect(r.out).not.toContain("$ARGUMENTS");
+    const show = runCli(f.home, f.proj, "skills", "show", "release-notes", "--json");
+    expect(show.code).toBe(0);
+    const body = JSON.parse(show.out);
+    expect(body.name).toBe("release-notes");
+    expect(body.whenToUse).toBeTruthy();
   });
 
   test("run resolves the project copy over bundled (precedence end-to-end)", () => {

@@ -205,7 +205,7 @@ export const COMMAND_HELP: CommandHelp[] = [
       { flag: "--json", description: "Machine-readable skills/diagnostics/body" },
     ],
     examples: ["ra skills list", "ra skills show de-slop", "ra skills run plan-first migrate the config loader", "ra skills new review-diff"],
-    notes: "Sources in precedence order: project (.ra/skills, .agents/skills walking up) > user (~/.ra/skills, then compat dirs) > bundled (ra/skills: promptup, de-slop, plan-first, test-first, debug-loop, ship-it). Malformed skills are refused by name in the diagnostics, never silently skipped. run prints the body with $ARGUMENTS/$1..$N substituted, labelled with source + path. new scaffolds ~/.ra/skills/<name>/SKILL.md and refuses to overwrite. Exit codes: 0 ok · 2 usage/unknown skill · 3 named skill file malformed (docs/EXIT_CODES.md). Design: docs/SKILLS.md.",
+    notes: "Sources in precedence order: project (.ra/skills, .agents/skills walking up) > user (~/.ra/skills, then compat dirs) > bundled (ra/skills: promptup, de-slop, plan-first, test-first, debug-loop, ship-it, refactor-safe, review-diff, docs-writer, release-notes, perf-hunt). Malformed skills are refused by name in the diagnostics, never silently skipped. run prints the body with $ARGUMENTS/$1..$N substituted, labelled with source + path. new scaffolds ~/.ra/skills/<name>/SKILL.md and refuses to overwrite. Exit codes: 0 ok · 2 usage/unknown skill · 3 named skill file malformed (docs/EXIT_CODES.md). Design: docs/SKILLS.md.",
   },
   {
     name: "promptup", group: "Extend",

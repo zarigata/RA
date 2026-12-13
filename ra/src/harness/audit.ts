@@ -17,7 +17,7 @@
 //                    exact/alias profile) — named, never silently bound
 //
 // Scope discipline: staleness is judged only for profiles carrying
-// live evidence (or a live-eval claim). The matrix holds 118
+// live evidence (or a live-eval claim). The matrix holds 119
 // profiles; one gateway serves a subset, and flagging every
 // unserved profile would drown the signal. Fresh, served profiles
 // stay silent. Findings exit 1, mirroring defaults-diff.

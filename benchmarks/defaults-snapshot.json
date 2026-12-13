@@ -1,6 +1,6 @@
 {
-  "takenAt": "2026-12-09T02:38:22.457Z",
-  "rationale": "W3 harness maximisation 2026-12-08: +6 gateway profiles (bonsai, loop9b, qwen-agent/deep/fast/local), phi-4 toolOutput 6000->3000 (compaction-ratio audit), fingerprint now carries real retry{maxAttempts,selfReview} (was retry:{} — drift invisible). Dialect repairs are machinery, not defaults.",
+  "takenAt": "2026-12-13T12:19:40.803Z",
+  "rationale": "2026-12-13 daily: bank Dec 11 iteration-2 profile repairs (kimi retry 3->5, minimax search-replace, laguna/nemotron shaping — bench-regenerated 2026-12-12, previously uncommitted) + gpt-6.3-astra profile (vendor evidence tier, META_LOG 2026-12-13)",
   "profiles": {
     "claude-opus-5.5": {
       "temperature": 0.2,
@@ -166,6 +166,34 @@
       "toolCall": {
         "format": "native",
         "repair": "lenient",
+        "maxRepairAttempts": 2
+      },
+      "editFormat": "search-replace"
+    },
+    "gpt-6.3-astra": {
+      "temperature": 0.2,
+      "reasoning": "high",
+      "pressure": {
+        "low": 0.75,
+        "critical": 0.92
+      },
+      "compaction": {
+        "thresholdFrac": 0.4,
+        "verbatimTail": 8,
+        "reinjectFiles": 5
+      },
+      "toolOutput": {
+        "headTailChars": 12000,
+        "errorContextLines": 2
+      },
+      "contextBudget": 400000,
+      "retry": {
+        "maxAttempts": 3,
+        "selfReview": "on-failure"
+      },
+      "toolCall": {
+        "format": "native",
+        "repair": "strict",
         "maxRepairAttempts": 2
       },
       "editFormat": "search-replace"
@@ -468,7 +496,7 @@
       },
       "contextBudget": 160000,
       "retry": {
-        "maxAttempts": 3,
+        "maxAttempts": 5,
         "selfReview": "on-failure"
       },
       "toolCall": {
@@ -812,7 +840,7 @@
         "repair": "aggressive",
         "maxRepairAttempts": 3
       },
-      "editFormat": "diff"
+      "editFormat": "search-replace"
     },
     "glm-5.3": {
       "temperature": 0.2,
@@ -2778,8 +2806,8 @@
       "temperature": 0.1,
       "reasoning": "medium",
       "pressure": {
-        "low": 0.7,
-        "critical": 0.9
+        "low": 0.6,
+        "critical": 0.85
       },
       "compaction": {
         "thresholdFrac": 0.55,
@@ -2787,20 +2815,20 @@
         "reinjectFiles": 5
       },
       "toolOutput": {
-        "headTailChars": 10000,
-        "errorContextLines": 2
+        "headTailChars": 5000,
+        "errorContextLines": 1
       },
-      "contextBudget": 160000,
+      "contextBudget": 96000,
       "retry": {
         "maxAttempts": 3,
-        "selfReview": "always"
+        "selfReview": "on-failure"
       },
       "toolCall": {
         "format": "native",
         "repair": "aggressive",
         "maxRepairAttempts": 3
       },
-      "editFormat": "diff"
+      "editFormat": "search-replace"
     },
     "mistral-medium-3.5": {
       "temperature": 0.2,

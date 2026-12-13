@@ -536,7 +536,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   void collectProjectFiles(opts.cwd).then((f) => { projectFiles = f; if (paletteOpen) { refreshPalette(); scheduleRender(); } }).catch(() => {});
   void (async () => {
     // P8 W1-B5: the picker is catalog-backed — harness profile ids
-    // (118 tuned models) plus any live Ollama catalog.
+    // (119 tuned models) plus any live Ollama catalog.
     try {
       const { listHarnessProfiles } = await import("../harness/matrix.ts");
       modelCatalog = listHarnessProfiles().map((p) => p.id);

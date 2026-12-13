@@ -358,6 +358,14 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     roles: { planner: 2, builder: 3, critic: 2, scout: 5 },
     notes: "Scout/summarizer lane: fast, cheap, high-volume reads.",
   }),
+  profile("gpt-6.3-astra", "GPT-6.3 Astra", "openai", "frontier-cloud", ["gpt-6.3-astra", "gpt-6.3"], {
+    // Vendor effort sweep (2026-12-11 launch, META_LOG 2026-12-12/13):
+    // low 49.7%/$0.68 (regresses vs 6.2), medium 62.4%/$1.31, max
+    // 67.3%/$4.40 per TB 4.1 task — medium is the $/point knee, so the
+    // profile floor is high, not max (PROVISIONAL until RA live cells).
+    reasoning: "high",
+    notes: "Shipped 2026-12-11. TB 4.1 67.3% @ $4.40/task [vendor, no independent reproduction yet; board leader Copilot Fusion 71.2%]. $8/$40 per Mtok, persistent mode to 24h/problem. Default in Codex CLI 0.177.3, GA in Copilot/Bedrock. Inference-only resolution until a served route exists.",
+  }),
   profile("gpt-6.2-astra", "GPT-6.2 Astra", "openai", "frontier-cloud", ["gpt-6.2", "gpt-6", "gpt-5.6"], {
     reasoning: "max",
     notes: "TB 4.1 #6 (62.1%, Codex). Strong terminal-task builder.",

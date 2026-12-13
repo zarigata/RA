@@ -171,6 +171,12 @@ describe("/skills in the TUI", () => {
     expect(text).toContain("[bundled]");
     expect(text).toContain("enter injects");
     expect(frame.hit.size).toBe(4);
+    // Selected-skill detail pane: full description + when, pinned above footer.
+    const sel = skills[1]!;
+    expect(text).toContain(`/${sel.name}  [${sel.source}]`);
+    expect(text).toContain(sel.description.slice(0, 30));
+    expect(frame.lines).toHaveLength(24);
+    expect(frame.lines[23]).toContain("↑↓ select");
     const empty = renderSkillsOverlay({ screenW: 80, screenH: 20, style, skills: [], selected: 0 });
     expect(empty.lines.join("\n")).toContain("No skills found");
     const un = renderSkillsOverlay({ screenW: 80, screenH: 20, style, skills: [], selected: 0, unavailable: "skills registry unavailable: boom" });
@@ -238,7 +244,7 @@ describe("/promptup in the TUI", () => {
     expect(normalizePromptUp({ changes: [] }, "x")).toBeNull();
   });
 
-  test("overlay shows before, after, changes, and accept/keep hitboxes", () => {
+  test("overlay shows a unified diff, changes, and accept/keep hitboxes", () => {
     const frame = renderPromptUpOverlay({
       screenW: 90, screenH: 30, style,
       original: "fix the bug",
@@ -247,13 +253,58 @@ describe("/promptup in the TUI", () => {
       source: "local",
     });
     const text = frame.lines.join("\n");
-    expect(text).toContain("Before:");
-    expect(text).toContain("fix the bug");
-    expect(text).toContain("After (local):");
+    expect(text).toContain("− your words · + improved (local) · +2 −1 lines");
+    expect(text).toContain("− fix the bug");
+    expect(text).toContain("+ Task: fix the login bug");
+    expect(text).toContain("+ Acceptance: tests pass.");
     expect(text).toContain("What changed and why:");
     expect(text).toContain("structure: added a Task heading");
     expect(text).toContain("nothing is replaced yet");
     expect([...frame.hit.values()].sort()).toEqual(["accept", "keep"]);
+    for (const y of frame.hit.keys()) expect(y).toBeLessThan(30);
+  });
+
+  test("REGRESSION: huge draft keeps accept/keep pinned in-viewport and scrolls", () => {
+    const original = Array.from({ length: 300 }, (_, i) => `line ${i} do the thing`).join("\n");
+    const improved = Array.from({ length: 300 }, (_, i) => `Task ${i}: do the thing properly`).join("\n");
+    const frame = renderPromptUpOverlay({ screenW: 80, screenH: 24, style, original, improved, changes: [], source: "local" });
+    expect(frame.lines).toHaveLength(24);
+    expect(frame.maxScroll).toBeGreaterThan(0);
+    const text = frame.lines.join("\n");
+    expect(text).toContain("enter / y — use the improved prompt");
+    expect(text).toContain("esc / n — keep my original");
+    expect(text).toContain("scroll");
+    for (const y of frame.hit.keys()) expect(y).toBeLessThan(24);
+    // Scroll clamps at both ends; the tail is reachable.
+    const tail = renderPromptUpOverlay({ screenW: 80, screenH: 24, style, original, improved, changes: [], source: "local", scroll: 99999 });
+    expect(tail.scroll).toBe(tail.maxScroll);
+    expect(tail.lines.join("\n")).toContain("What changed and why:");
+    const neg = renderPromptUpOverlay({ screenW: 80, screenH: 24, style, original, improved, changes: [], source: "local", scroll: -5 });
+    expect(neg.scroll).toBe(0);
+  });
+
+  test("hostile inputs: 5000-line paste is capped+labelled, giant word, narrow 40 cols", () => {
+    const huge = Array.from({ length: 5000 }, (_, i) => `x${i}`).join("\n");
+    const frame = renderPromptUpOverlay({ screenW: 80, screenH: 24, style, original: huge, improved: huge + "\nextra", changes: [], source: "local", scroll: 99999 });
+    expect(frame.lines.join("\n")).toContain("diff truncated at 600 lines per side");
+    const word = renderPromptUpOverlay({ screenW: 40, screenH: 16, style, original: "a".repeat(5000), improved: "b".repeat(5000), changes: [{ kind: "k", why: "w".repeat(500) }], source: "local" });
+    expect(word.lines).toHaveLength(16);
+    for (const l of word.lines) expect(l.length).toBeLessThanOrEqual(40);
+    for (const y of word.hit.keys()) expect(y).toBeLessThan(16);
+  });
+
+  test("context lines survive: unchanged lines render unsigned inside hunks", () => {
+    const frame = renderPromptUpOverlay({
+      screenW: 90, screenH: 30, style,
+      original: "keep this\nchange me\nkeep that",
+      improved: "keep this\nchanged\nkeep that",
+      changes: [], source: "local",
+    });
+    const text = frame.lines.join("\n");
+    expect(text).toContain("  keep this");
+    expect(text).toContain("− change me");
+    expect(text).toContain("+ changed");
+    expect(text).toContain("+1 −1 lines");
   });
 
   test("overlay with zero changes says so plainly", () => {

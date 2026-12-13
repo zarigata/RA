@@ -3,6 +3,7 @@
 
 import { visibleWidth, truncateVisible } from "./markdown.ts";
 import { t } from "../i18n.ts";
+import { diffLines, diffStats, intoHunks } from "../diff.ts";
 
 export interface MenuEntry {
   label: string;
@@ -30,6 +31,9 @@ export interface MenuStyle {
   strong: (s: string) => string;
   muted: (s: string) => string;
   bar: (s: string) => string;
+  /** Diff colours (PromptUp view); fall back to accent/muted when absent. */
+  add?: (s: string) => string;
+  remove?: (s: string) => string;
 }
 
 /**
@@ -308,16 +312,28 @@ export function renderSkillsOverlay(opts: {
   } else if (!opts.skills.length) {
     lines.push(st.muted(fit(W, t("  No skills found. Add ~/.ra/skills/<name>/SKILL.md or <project>/.ra/skills/<name>/SKILL.md."))));
   } else {
-    const maxRows = Math.max(3, H - 6);
+    // Selected-skill detail pane pinned above the footer (Board-card parity:
+    // full description + when-to-use, wrapped — never silently truncated).
+    const sel = opts.skills[Math.max(0, Math.min(opts.selected, opts.skills.length - 1))]!;
+    const inner = Math.max(20, W - 4);
+    const detail: string[] = [st.strong(fit(W, `  /${sel.name}  [${sel.source}]`))];
+    const cap2 = (ls: string[]) => ls.length > 2 ? [ls[0]!, `${ls[1]!} …`] : ls;
+    for (const l of cap2(wrapPlain(sel.description, inner))) detail.push(st.muted(fit(W, `    ${l}`)));
+    if (sel.whenToUse) {
+      for (const l of cap2(wrapPlain(t("when: {0}", sel.whenToUse), inner))) detail.push(fit(W, `    ${l}`));
+    }
+    const maxRows = Math.max(3, H - 4 - detail.length);
     const start = Math.max(0, Math.min(opts.selected - Math.floor(maxRows / 2), opts.skills.length - maxRows));
     opts.skills.slice(start, start + maxRows).forEach((sk, i) => {
       const idx = start + i;
       const marker = idx === opts.selected ? st.accent("▌") : " ";
       const label = idx === opts.selected ? st.strong(`/${sk.name}`) : `/${sk.name}`;
-      const detail = st.muted(`  [${sk.source}] ${sk.whenToUse ?? sk.description}`);
-      lines.push(fit(W, ` ${marker}${label}${detail}`));
+      const row = st.muted(`  [${sk.source}] ${sk.whenToUse ?? sk.description}`);
+      lines.push(fit(W, ` ${marker}${label}${row}`));
       hit.set(lines.length - 1, idx);
     });
+    while (lines.length < H - 1 - detail.length) lines.push("");
+    lines.push(...detail.slice(0, Math.max(0, H - 1 - lines.length)));
   }
   while (lines.length < H - 1) lines.push("");
   lines.push(st.muted(fit(W, t("  ↑↓ select · enter inject · esc close  "))));
@@ -326,8 +342,12 @@ export function renderSkillsOverlay(opts: {
 
 export interface PromptUpFrame {
   lines: string[];
-  /** screen y → "accept" | "keep" */
+  /** screen y → "accept" | "keep" (always inside the viewport) */
   hit: Map<number, string>;
+  /** Clamped scroll offset actually rendered. */
+  scroll: number;
+  /** Largest useful scroll offset for this body/viewport. */
+  maxScroll: number;
 }
 
 function wrapPlain(text: string, width: number): string[] {
@@ -344,9 +364,12 @@ function wrapPlain(text: string, width: number): string[] {
 }
 
 /**
- * PromptUp before/after: original, improved, and the plain-language
- * changes list. Accept is explicit (enter/y/click) — esc keeps the
- * original draft untouched.
+ * PromptUp before/after as a real unified diff (P9 queue: TUI parity):
+ * "− your words · + improved", hunks with context, real +/− line stats,
+ * then the plain-language changes list. Header and the accept/keep
+ * actions are pinned — a huge draft scrolls the body (↑↓/pgup/pgdn/
+ * wheel) instead of pushing the decision off-screen. Accept is explicit
+ * (enter/y/click); esc keeps the original draft untouched.
  */
 export function renderPromptUpOverlay(opts: {
   screenW: number;
@@ -356,32 +379,72 @@ export function renderPromptUpOverlay(opts: {
   improved: string;
   changes: Array<{ kind: string; why: string }>;
   source: string;
+  scroll?: number;
 }): PromptUpFrame {
-  const W = opts.screenW, H = opts.screenH;
+  const W = opts.screenW, H = Math.max(8, opts.screenH);
   const st = opts.style;
-  const lines: string[] = [];
-  const hit = new Map<number, string>();
-  const inner = Math.max(20, W - 4);
-  lines.push(st.bar(fit(W, t("  PromptUp — review the rewrite, nothing is replaced yet  "))));
-  lines.push("");
-  lines.push(st.strong(fit(W, t("  Before:"))));
-  for (const l of wrapPlain(opts.original, inner)) lines.push(st.muted(fit(W, `    ${l}`)));
-  lines.push("");
-  lines.push(st.strong(fit(W, t("  After ({0}):", opts.source))));
-  for (const l of wrapPlain(opts.improved, inner)) lines.push(fit(W, `    ${l}`));
-  lines.push("");
-  lines.push(st.strong(fit(W, t("  What changed and why:"))));
-  if (!opts.changes.length) lines.push(st.muted(fit(W, t("    (no changes — the prompt already reads well)"))));
-  for (const c of opts.changes) {
-    for (const [i, l] of wrapPlain(`${c.kind}: ${c.why}`, inner - 2).entries()) {
-      lines.push(fit(W, i === 0 ? `    · ${l}` : `      ${l}`));
+  const add = st.add ?? st.accent;
+  const remove = st.remove ?? st.muted;
+  const inner = Math.max(20, W - 6);
+  // LCS diff is O(n·m): cap both sides so a hostile paste cannot hang the
+  // TUI; the cap is named on screen, never silent.
+  const CAP = 600;
+  const capSide = (text: string) => {
+    const ls = text.split("\n");
+    return ls.length > CAP ? { text: ls.slice(0, CAP).join("\n"), cut: ls.length - CAP } : { text, cut: 0 };
+  };
+  const before = capSide(opts.original);
+  const after = capSide(opts.improved);
+  const diff = diffLines(before.text, after.text);
+  const stats = diffStats(diff);
+
+  const body: string[] = [];
+  if (!stats.added && !stats.removed) {
+    body.push(st.muted(fit(W, t("    (no changes — the prompt already reads well)"))));
+    for (const l of wrapPlain(opts.improved, inner)) body.push(fit(W, `    ${l}`));
+  } else {
+    for (const hunk of intoHunks(diff)) {
+      body.push(st.muted(fit(W, `    ${hunk.header}`)));
+      for (const l of hunk.lines) {
+        const sign = l.type === "add" ? "+" : l.type === "remove" ? "−" : " ";
+        const paint = l.type === "add" ? add : l.type === "remove" ? remove : (s: string) => s;
+        const wrapped = wrapPlain(l.text, inner);
+        wrapped.forEach((w, i) => body.push(paint(fit(W, `  ${i === 0 ? sign : " "} ${w}`))));
+      }
     }
   }
-  lines.push("");
-  lines.push(fit(W, `  ${st.bar(t(" enter / y — use the improved prompt "))}`));
-  hit.set(lines.length - 1, "accept");
-  lines.push(fit(W, `  ${st.muted(t("esc / n — keep my original"))}`));
-  hit.set(lines.length - 1, "keep");
-  while (lines.length < H) lines.push("");
-  return { lines: lines.slice(0, H), hit };
+  if (before.cut || after.cut) {
+    body.push(st.muted(fit(W, t("    … diff truncated at {0} lines per side ({1} more not shown)", CAP, before.cut + after.cut))));
+  }
+  body.push("");
+  body.push(st.strong(fit(W, t("  What changed and why:"))));
+  if (!opts.changes.length) body.push(st.muted(fit(W, t("    (no changes — the prompt already reads well)"))));
+  for (const c of opts.changes) {
+    for (const [i, l] of wrapPlain(`${c.kind}: ${c.why}`, inner - 2).entries()) {
+      body.push(fit(W, i === 0 ? `    · ${l}` : `      ${l}`));
+    }
+  }
+
+  const header = [
+    st.bar(fit(W, t("  PromptUp — review the rewrite, nothing is replaced yet  "))),
+    st.muted(fit(W, t("  − your words · + improved ({0}) · +{1} −{2} lines", opts.source, stats.added, stats.removed))),
+    "",
+  ];
+  const actions = [
+    fit(W, `  ${st.bar(t(" enter / y — use the improved prompt "))}`),
+    fit(W, `  ${st.muted(t("esc / n — keep my original"))}`),
+  ];
+  const viewH = Math.max(1, H - header.length - actions.length - 1); // 1 scroll-hint row
+  const maxScroll = Math.max(0, body.length - viewH);
+  const scroll = Math.max(0, Math.min(opts.scroll ?? 0, maxScroll));
+  const lines = [...header, ...body.slice(scroll, scroll + viewH)];
+  while (lines.length < H - actions.length - 1) lines.push("");
+  lines.push(maxScroll > 0
+    ? st.muted(fit(W, t("  ↑↓ / pgup pgdn scroll · {0}–{1} of {2}", scroll + 1, Math.min(body.length, scroll + viewH), body.length)))
+    : "");
+  const hit = new Map<number, string>();
+  hit.set(lines.length, "accept");
+  hit.set(lines.length + 1, "keep");
+  lines.push(...actions);
+  return { lines: lines.slice(0, H), hit, scroll, maxScroll };
 }

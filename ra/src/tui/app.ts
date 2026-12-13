@@ -261,7 +261,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     | { kind: "approval"; req: import("../approvals.ts").ApprovalRequest; selected: number; resolve: (d: import("../approvals.ts").ApprovalDecision) => void }
     | { kind: "plan"; plan: import("../plan-mode.ts").PlanArtifact; selected: number; resolve: (d: import("../plan-mode.ts").PlanDecision) => void }
     | { kind: "skills"; skills: SkillSummary[]; selected: number; unavailable?: string }
-    | { kind: "promptup"; result: PromptUpResult; draft: string } = null;
+    | { kind: "promptup"; result: PromptUpResult; draft: string; scroll: number; maxScroll: number } = null;
   let menuHitbox = new Map<number, number>();
   let onboardHit = { theme: new Map<number, string>(), action: new Map<number, string>() };
   let setupHit = new Map<number, string>();
@@ -777,8 +777,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       out.length = 0;
       out.push(...frame.lines);
     } else if (modal?.kind === "promptup") {
-      const frame = renderPromptUpOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, original: modal.result.original, improved: modal.result.improved, changes: modal.result.changes, source: modal.result.source });
+      const frame = renderPromptUpOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar, add: sty.ok, remove: sty.err }, original: modal.result.original, improved: modal.result.improved, changes: modal.result.changes, source: modal.result.source, scroll: modal.scroll });
       promptUpHit = frame.hit;
+      modal.scroll = frame.scroll; modal.maxScroll = frame.maxScroll;
       out.length = 0;
       out.push(...frame.lines);
     } else if (modal?.kind === "setup") {
@@ -884,7 +885,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (!r.ok) { push("activity", r.unavailable); scheduleRender(); return; }
     editor.text = draft;
     editor.cursor = editor.text.length;
-    modal = { kind: "promptup", result: r.result, draft };
+    modal = { kind: "promptup", result: r.result, draft, scroll: 0, maxScroll: 0 };
     scheduleRender();
   };
   const decidePromptUp = (decision: "accept" | "keep") => {
@@ -1442,6 +1443,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       return;
     }
     if (modal?.kind === "promptup") {
+      const page = Math.max(1, screenHeight - 8);
+      if (k.type === "up") { modal.scroll = Math.max(0, modal.scroll - 1); render(); return; }
+      if (k.type === "down") { modal.scroll = Math.min(modal.maxScroll, modal.scroll + 1); render(); return; }
+      if (k.type === "pgup") { modal.scroll = Math.max(0, modal.scroll - page); render(); return; }
+      if (k.type === "pgdn") { modal.scroll = Math.min(modal.maxScroll, modal.scroll + page); render(); return; }
       const d = promptUpDecision(k as { type: string; text?: string; name?: string });
       if (d) decidePromptUp(d);
       return;
@@ -1469,7 +1475,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         const ev = k.event;
         if (ev.kind === "wheel-up" || ev.kind === "wheel-down") {
           const dir = ev.kind === "wheel-up" ? -1 : 1;
-          if (modal?.kind === "menu") {
+          if (modal?.kind === "promptup") {
+            modal.scroll = Math.max(0, Math.min(modal.maxScroll, modal.scroll + dir * 3));
+          } else if (modal?.kind === "menu") {
             const n = modal.entries.filter((e) => !e.separator).length;
             modal.selected = Math.max(0, Math.min(n - 1, modal.selected + dir));
           } else if (explorerOpen && !paletteOpen) {

@@ -6,6 +6,110 @@
 
 ---
 
+## 2026-12-13 — Quiet Sunday; decision models become a category, local-UI RCE lesson
+
+Web sweep (sources linked; vendor numbers labelled). Headline:
+**little moved since Dec 12** — no new frontier model, no
+benchmark-board change. The real moves are distribution (Astra GA
+everywhere), a new product category (decision models), and a
+security advisory against a background local web UI. RA's answers
+today: `gpt-6.3-astra` profile lands (119 profiles, smoke
+5712/5712), and the pre-existing bench-pacing test failure is
+root-caused and fixed (recorded-median estimate growth flipped
+its fixture from schedule-after-reset to refuse).
+
+### 1. GPT-6.3 Astra — CONFIRMED + EXTENDED (distribution)
+
+- Vendor numbers stand unreproduced: TB 4.1 **67.3% @ $4.40/task**
+  [vendor]; effort sweep low 49.7%/$0.68 (regresses vs 6.2's
+  51.8%), medium 62.4%/$1.31, max 67.3%/$4.40 — medium is the
+  $/point knee. CONFIRMS Dec 12; profile reasoning floor set
+  `high`, not `max` (PROVISIONAL until RA live cells).
+- EXTENDED: GA in GitHub Copilot (usage-billed at list), on
+  Bedrock, default in Codex CLI 0.177.3 (0.177.4 Dec 12);
+  `codex exec -m gpt-6.3-astra` reportedly rejected under
+  ChatGPT-account auth in one test — auth-surface gating is part
+  of distribution now.
+  [alphacorp Astra launch](https://alphacorp.ai/blog/gpt-6-3-astra-launch-benchmarks-pricing-and-everything-you-need-to-know) ·
+  [bam.dog 2026-12-12](https://www.bam.dog/issues/2026-12-12)
+- TB 4.1 board CONFIRMED unchanged: Copilot Fusion 71.2% leads
+  (Nov 17 row); Astra's vendor 67.3% would slot #2 ahead of
+  Opus 5.5 / Fable 5.2 65.8% if it holds on the official board.
+  SWE-bench Pro public unchanged (Muse Spark 1.1 61.5%, Jul row);
+  Aider Polyglot frozen (GPT-5 88.0%, Aug 2025 row) and
+  LiveCodeBench stale (Sep row) — stop citing either as current.
+  [BenchLeader Pro](https://www.benchleader.com/benchmarks/scale_swe_bench_pro) ·
+  [BenchLeader usage](https://www.benchleader.com/usage)
+
+### 2. Decision models — NEW category (48h, three vendors)
+
+- GitHub Copilot public preview (Dec 12): `decisions.ask` RPC —
+  up to 32 structured yes/no/choice/scoring questions over
+  shared context, probabilities per answer; models
+  `gpt-6-luna-decisions`, `microsoft-decision-1-1`; headless via
+  `copilot -p --decision`. No pricing/latency/calibration
+  published. Same weekend: Cloudflare Clef 2 (Apache 2.0,
+  $0.24/M input) and aiXcoder aiXdecision-4B (tool-selection /
+  context-compression). Routing, tool choice, compaction
+  triggers and review gating are exactly the calls RA's MoA
+  router already makes with full models — a cheap structured
+  decision lane with probability thresholds is the shape, with
+  the hard rule that it never lowers a safety/review lane.
+  [GitHub changelog 2026-12-12](https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/)
+
+### 3. Harness security + lifecycle — EXTENDED
+
+- OpenCode GHSA-6rrh-crf8-pfvx (Dec 12, high): RCE via
+  `/api/fs/read/` in `@opencode/cli` 2.0.0–<2.2.6 for users who
+  paired the web UI in the past 30 days; fixed 2.2.6, current
+  2.5.1. Lesson for RA's Board/daemon: a background local web UI
+  is a drive-by surface — token auth on every route, pairing
+  expiry, drive-by file-read regression test → queue.
+- MCP reference servers v2.8.0 (Dec 11) patched fetch
+  (GHSA-hv7x-73r7-c6pf) + filesystem; the npm semver switch
+  means 2.4.3 won't auto-offer as an upgrade — EXTENDS the
+  Dec 9 version-pinning item: pinned is not enough, the pin
+  needs a staleness check that knows about major-line moves.
+  Next MCP spec targeted 2027-03-30; Skills-over-MCP still beta.
+- Copilot model removals due Dec 14 (Fable 5, Haiku 4.5,
+  Gemini 3.8 Flash, Gemini 4 Argon, others) EXTEND Dec 11
+  lifecycle: `ra harness audit` names superseded ids after the
+  fact; warning *before* a pinned model's removal date is the
+  next slice → queue.
+  [bam.dog 2026-12-12](https://www.bam.dog/issues/2026-12-12) ·
+  [MCP v2.8.0](https://dev.to/argumentmoney8117/mcp-reference-servers-v280-patch-fetch-and-filesystem-and-stop-distrusting-your-git-repo-1jf2)
+
+### 4. Usage + local — CONFIRMED
+
+- OpenRouter (Dec 13 read): DeepSeek V4.1 Flash 1017 still owns
+  volume at 32.5% of weekly tokens, GLM 5.3 Flash 5.9%, Opus
+  5.5 4.9% (+37% WoW) — cheap Flash-class owns volume, frontier
+  owns spend. CONFIRMS Dec 9/12.
+- Local runtimes unchanged (Ollama 0.40.22 / llama.cpp v1.1.1,
+  early Dec); the 4k-default-context trap stands (Dec 9
+  context-floor item). Bienenelfe-Mini (Aleph Alpha, Dec 12,
+  11.9B/0.65B-active MoE, Apache 2.0, GGUF; vendor Verified
+  57.8%, research-only per maker) — noted, no profile until a
+  served route or non-maker numbers exist.
+
+### 5. Actions taken today
+
+- `gpt-6.3-astra` profile landed through the smoke gate
+  (119 profiles, 5712/5712); vendor evidence tier labelled in
+  profile notes + HARNESS_MATRIX.md; alias pins prove it does
+  not fall into gpt-6.2's `gpt-6` catch-all.
+- Bench-pacing test root-caused + fixed: the generic leg's
+  recorded-median estimate (385,542 tok from
+  bench-2026-12-11T18-12-37) outgrew the fixture's 100k cap,
+  flipping schedule-after-reset to refuse (resetAt undefined —
+  the pre-existing 1665/1). Fixture cap raised with the shape
+  documented; refuse branch pinned by name.
+- Queue adds: decision-model lane, Board/daemon drive-by
+  hardening audit, effort-aware routing + $/task table,
+  pinned-model removal-date watcher.
+
+---
+
 ## 2026-12-12 — GPT-6.3 Astra; cost-per-task is the frontier axis
 
 Web sweep (sources linked; vendor numbers labelled). Headline:

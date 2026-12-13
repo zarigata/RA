@@ -7,6 +7,16 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-13, matrix refresh)
+
+119 profiles. +`gpt-6.3-astra` (OpenAI, shipped 2026-12-11;
+TB 4.1 67.3% @ $4.40/task and the low/medium/max effort sweep
+are **vendor evidence**, no independent reproduction yet —
+META_LOG 2026-12-12/13). Reasoning floor `high` (medium is the
+vendor $/point knee; low regresses vs 6.2) PROVISIONAL until RA
+live cells. Resolution is exact/alias only — no served route on
+the gateway yet. Smoke gate: **5712/5712 across 119 profiles**.
+
 ## Coverage (2026-12-08, W3 harness maximisation)
 
 118 profiles. W3 (P8, 2026-12-08) audited every gateway-served id

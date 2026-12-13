@@ -37,6 +37,7 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ├── GET  /api/run           Board run snapshot (status + pending approvals)
 ├── POST /api/run/stop      stop the Board run (deny pending + cancel)
 ├── POST /api/run/approval  decide a parked approval {id, decision}
+├── GET  /api/session-transcript?id=  one conversation, redacted + capped (P9 queue)
 ├── GET  /health · /sessions · /session?cwd= · POST /session · DELETE /session
 └── AgentTreeStore          in-memory node store, nested on read
 ```
@@ -50,8 +51,11 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 - **Escaping.** Every server-interpolated value goes through
   `escapeHtml`; embedded JSON escapes `<` as `\u003c`. Pinned by test
   since slice 1.
-- **Privacy contract unchanged.** Session lists are metadata-only
-  everywhere. Transcripts stay behind `GET /session?cwd=`.
+- **Privacy contract.** Session lists carry metadata plus a redacted
+  first-user-words preview (≤120 chars) — never message bodies. Full
+  transcripts come only from `GET /api/session-transcript?id=`
+  (P9 queue, below), secret-redacted with caps labelled; the raw
+  `GET /session?cwd=` stays an API-client route behind the same auth.
 
 ## Modes (P9.1–P9.3)
 
@@ -92,6 +96,25 @@ parameter = starter.
   cancels the agent run; idle stop is a named `409 nothing_running`.
   Snapshots are secret-redacted and size-capped. Undo still lists the
   real saved checkpoint files and names `ra undo`.
+- **Transcript viewer (P9 queue, 2026-12-13):** starter mode gains
+  **Your past conversations** (what you asked first, when, message
+  count, **Read it**); advanced sessions table gains a **Read** button
+  per row; Ctrl+K gains "Read a past conversation". One shared panel
+  serves both modes — starter reads plain words (You / RA / Setup
+  note, "secret-looking value was hidden"), advanced reads raw roles
+  + char counts. Search-inside + role filter with an honest
+  "Showing X of Y", long messages collapse behind Show-the-whole-
+  message, Esc closes and focus returns to the opener.
+  `GET /api/session-transcript?id=` shapes the record in
+  `ra/src/server/transcript.ts`: vibeguard redaction (counted, shown),
+  newest 200 messages / 20k chars per message / 400k total, every cap
+  labelled in the payload (`omittedMessages`, per-message
+  `truncated`) — a partial transcript is never presented as whole.
+  The id is matched exactly against the session-store scan, never
+  used as a path; unknown/hostile ids 404 by name. Content reaches
+  the DOM via `textContent` only (test-pinned). Screenshots
+  `docs/assets/ra-board-transcript-{starter,starter-narrow,advanced}-2026-12-13.png`
+  (scripted fixture session, labelled).
 - **Daemon wiring:** the P9 endpoints live in `ra/src/server/web.ts`
   as `handleBoardApi(req, url, deps)` (returns `null` for paths it
   does not own). The daemon must call it **after** its token-auth

@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessions, deleteSession, type Session } from "./session.ts";
-import { AgentTreeStore, buildBoardState, buildWebState, renderBoard, type TreeEvent } from "./web.ts";
+import { AgentTreeStore, buildBoardState, buildWebState, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
 import { isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
@@ -123,7 +123,8 @@ export function startDaemon(opts: DaemonOptions = {}) {
       if (req.method === "GET" && (path === "/" || path === "/dashboard")) {
         const cmp = (url.searchParams.get("compare") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
         const pair = cmp.length === 2 ? ([cmp[0]!, cmp[1]!] as const) : null;
-        return new Response(renderBoard(buildBoardState(treeStore, startedAt, cwd, pair)), {
+        const mode = url.searchParams.get("mode") === "advanced" ? "advanced" : "starter";
+        return new Response(renderBoard(buildBoardState(treeStore, startedAt, cwd, pair), { mode }), {
           headers: { "Content-Type": "text/html; charset=utf-8", ...cookieHeaders },
         });
       }
@@ -296,6 +297,10 @@ export function startDaemon(opts: DaemonOptions = {}) {
         }
         return json({ ok: false, error: "missing id" }, 400);
       }
+
+      // P9 Board APIs: /api/skills, /api/promptup, /api/run (auth already checked).
+      const p9 = await handleBoardApi(req, url, { cwd });
+      if (p9) return p9;
 
       return json({ error: "not found" }, 404);
     },

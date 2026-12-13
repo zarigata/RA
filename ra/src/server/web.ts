@@ -10,9 +10,13 @@
 // JSON escapes `<` so hostile strings cannot break out of the script
 // block (pinned by test since slice 1).
 //
-// Craft law (director): hand-written CSS, ink/stone/brass, dense
-// dev-tool layout, real numbers only. No gradients, no glass, no
-// template cards. Architecture: docs/WEB_UI.md.
+// P9 (director order 2026-12-13): two audiences, one Board — starter
+// mode (plain words, default for new users) + advanced mode (full
+// control plane), mode toggle persisted, Ctrl+K palette, native
+// skills panel, PromptUp composer button. Craft law: hand-written
+// CSS, ink/stone/brass elevated, real numbers only, no gradients,
+// no glass, no emoji icons, body contrast >= 4.5:1 (test-computed).
+// Architecture: docs/WEB_UI.md.
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -1375,7 +1379,7 @@ function trendCell(trend: BenchTrendPoint[], paretoOptimal = false): string {
   const hi = Math.max(...toks);
   const pad = (hi - lo) * 0.15 || Math.max(1, hi * 0.1);
   const last = trend[trend.length - 1]!;
-  const star = paretoOptimal ? ' <span class="pareto-star" title="Pareto-optimal: no profile beats this pass@1 at lower median tokens">★</span>' : "";
+  const star = paretoOptimal ? ' <svg class="pareto-star" width="11" height="11" viewBox="0 0 12 12" role="img" aria-label="Pareto-optimal"><title>Pareto-optimal: no profile beats this pass@1 at lower median tokens</title><path d="M6 0l1.5 4.5L12 6 7.5 7.5 6 12 4.5 7.5 0 6l4.5-1.5z" fill="currentColor"/></svg>' : "";
   const unexec = last.unexecutableRate != null ? ` · unexec ${(last.unexecutableRate * 100).toFixed(1)}%${last.unexecutableExact ? "" : " (proxy)"}` : "";
   return `<span class="trend-cell">${sparklineSvg(trend, (p) => p.passAt1, [0, 1], 16)}${sparklineSvg(trend, (p) => p.medianTokens, [lo - pad, hi + pad], 11)}<span class="trend-last">${(last.passAt1 * 100).toFixed(0)}% · ${fmtTokens(last.medianTokens)} tok${unexec}${star}</span></span>`;
 }
@@ -1399,7 +1403,7 @@ function gateCell(gate: GateStateEntry | null): string {
   if (!gate) return '<span class="dim">not gated</span>';
   const delta =
     gate.deltaPassAt1 === null ? "" : ` Δ${gate.deltaPassAt1 >= 0 ? "+" : ""}${(gate.deltaPassAt1 * 100).toFixed(1)}%`;
-  const warn = gate.tokenWarning ? ' <span class="gate-warn" title="median tokens up >20% at equal pass@1">tok↑</span>' : "";
+  const warn = gate.tokenWarning ? ' <span class="gate-warn" title="median tokens up >20% at equal pass@1">tokens up</span>' : "";
   const label = gate.verdict === "pass" ? "PASS" : gate.verdict === "fail" ? "FAIL" : "REFUSED";
   return `<span class="gate gate-${gate.verdict}" title="${escapeHtml(gate.reason)}">${label}${delta}</span> <span class="dim">${escapeHtml(gate.date)}</span>${warn}`;
 }
@@ -1422,54 +1426,170 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
   const trendNote = !anyTrend
     ? "trend: no bench runs yet"
     : anyLive
-      ? "trend: pass@1 (top) + median tokens (below) per profile — brass = live, grey = recorded · ★ = Pareto-optimal leg"
-      : "trend: no live runs yet — recorded runs shown greyed · ★ = Pareto-optimal leg";
+      ? "trend: pass@1 (top) + median tokens (below) per profile — brass = live, grey = recorded · star mark = Pareto-optimal leg"
+      : "trend: no live runs yet — recorded runs shown greyed · star mark = Pareto-optimal leg";
   return `<p id="harness-summary">${rows.length} harness profiles · smoke gate ${smoke.passed}/${smoke.checks} checks ${smoke.ok ? "passing" : "FAILING"} · ${benchLine} · ${trendNote}</p>
 <table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th><th class="num">Bench pass@1</th><th>Trend</th><th>Gate</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
 const BOARD_CSS = `
-:root{--bg:#0e1013;--panel:#14171c;--panel2:#191d24;--line:#262b33;--text:#e6e0d0;--dim:#98917f;--brass:#b08d2f;--brass2:#cfa64a;--ok:#4f9d69;--err:#c0503f;--run:#cfa64a;--saved:#6d7a8c}
+:root{
+  /* ink / stone / brass (director-approved 2026-12-04), elevated P9:
+     body + secondary text lifted well past 4.5:1 on every surface
+     (dim-brown weakness judged 2026-12-13; ratios computed in
+     tests/board-p9.test.ts from these very variables). */
+  --bg:#0f1116;--panel:#161a21;--panel2:#1d222c;--panel3:#232a36;
+  --line:#39414f;--line-soft:#2a313d;
+  --text:#f2ecdc;--dim:#c4bca6;--brass:#c9a227;--brass2:#e6c15c;
+  --on-brass:#201806;--ok:#84cf96;--err:#ef9a86;--run:#e6c15c;--saved:#a7b8cc;
+  --s1:.25rem;--s2:.5rem;--s3:.75rem;--s4:1rem;--s5:1.5rem;--s6:2.25rem;
+  --fs-xs:.72rem;--fs-sm:.82rem;--fs-md:.92rem;--fs-lg:1.05rem;--fs-xl:1.35rem;--fs-2xl:1.9rem;
+  --radius:4px;--radius-lg:8px;
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-display:Georgia,"Iowan Old Style","Times New Roman",serif;
+  --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
 *{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--text);font-size:14px;line-height:1.45}
-header{display:flex;align-items:baseline;gap:1rem;padding:.9rem 1.4rem;border-bottom:1px solid var(--line)}
-header h1{font-family:Georgia,"Times New Roman",serif;font-size:1.3rem;font-weight:600;margin:0;letter-spacing:.02em}
+html{scroll-behavior:smooth}
+body{font-family:var(--font);margin:0;background:var(--bg);color:var(--text);font-size:15px;line-height:1.55}
+a{color:var(--brass2)}
+:focus-visible{outline:2px solid var(--brass2);outline-offset:2px;border-radius:2px}
+.skip-link{position:absolute;left:-9999px;top:0;background:var(--brass2);color:var(--on-brass);padding:var(--s2) var(--s4);z-index:60;font-weight:600}
+.skip-link:focus{left:var(--s3);top:var(--s3)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* ---- header + mode toggle ---- */
+header{display:flex;align-items:center;gap:var(--s4);padding:var(--s3) var(--s5);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-family:var(--font-display);font-size:var(--fs-xl);font-weight:600;margin:0;letter-spacing:.02em;white-space:nowrap}
 header h1 .eye{color:var(--brass2)}
-header .sub{color:var(--dim);font-size:.82rem}
-#health{margin-left:auto;color:var(--dim);font-size:.78rem;font-family:ui-monospace,monospace}
+header .sub{color:var(--dim);font-size:var(--fs-sm)}
+#health{margin-left:auto;color:var(--dim);font-size:var(--fs-xs);font-family:var(--font-mono)}
+.mode-toggle{display:inline-flex;border:1px solid var(--brass);border-radius:var(--radius);overflow:hidden}
+.mode-toggle button{background:var(--panel);color:var(--dim);border:none;font:inherit;font-size:var(--fs-sm);font-weight:600;padding:.45rem 1rem;cursor:pointer;min-height:2.5rem}
+.mode-toggle button[aria-pressed="true"]{background:var(--brass2);color:var(--on-brass)}
+.mode-toggle button:hover{color:var(--text)}
+.mode-toggle button[aria-pressed="true"]:hover{color:var(--on-brass)}
+#palette-btn{background:var(--panel);border:1px solid var(--line);color:var(--dim);font:inherit;font-size:var(--fs-sm);padding:.45rem .8rem;border-radius:var(--radius);cursor:pointer;min-height:2.5rem}
+#palette-btn:hover{color:var(--text);border-color:var(--brass)}
+#palette-btn kbd{font-family:var(--font-mono);font-size:var(--fs-xs);border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 .3rem;margin-left:.4rem;color:var(--text)}
+/* mode visibility: both modes are server-rendered; CSS shows one.
+   Default (no JS, no saved pref) is starter. */
+body[data-mode="starter"] #advanced-mode,body[data-mode="starter"] #band,body[data-mode="starter"] #advanced-nav{display:none}
+body[data-mode="advanced"] #starter-mode{display:none}
+/* ---- starter mode ---- */
+#starter-mode{max-width:56rem;margin:0 auto;padding:var(--s6) var(--s5) var(--s5)}
+.starter-hero h2{font-family:var(--font-display);font-size:var(--fs-2xl);font-weight:600;margin:0 0 var(--s2);line-height:1.2}
+.starter-hero p{color:var(--dim);font-size:var(--fs-lg);margin:0 0 var(--s5);max-width:42rem}
+.composer{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--brass);border-radius:var(--radius-lg);padding:var(--s4)}
+.composer label{font-weight:600;display:block;margin-bottom:var(--s2)}
+#composer-input{width:100%;min-height:7rem;resize:vertical;background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:1rem;line-height:1.5;padding:var(--s3);border-radius:var(--radius)}
+#composer-input::placeholder{color:var(--dim)}
+.composer-meta{display:flex;justify-content:space-between;gap:var(--s3);color:var(--dim);font-size:var(--fs-xs);margin-top:var(--s1);flex-wrap:wrap}
+.template-chips{display:flex;flex-wrap:wrap;gap:var(--s2);margin:var(--s4) 0 0;padding:0;list-style:none}
+.template-chips button{background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:var(--fs-sm);padding:.5rem .9rem;border-radius:999px;cursor:pointer;min-height:2.75rem}
+.template-chips button:hover{border-color:var(--brass);color:var(--brass2)}
+.composer-actions{display:flex;flex-wrap:wrap;gap:var(--s3);margin-top:var(--s4);align-items:center}
+.btn{font:inherit;font-weight:600;font-size:var(--fs-md);padding:.65rem 1.3rem;border-radius:var(--radius);cursor:pointer;min-height:3rem;border:1px solid var(--line);background:var(--panel2);color:var(--text)}
+.btn:hover{border-color:var(--brass)}
+.btn-primary{background:var(--brass2);border-color:var(--brass2);color:var(--on-brass)}
+.btn-primary:hover{background:var(--brass);color:var(--on-brass)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn[disabled]:hover{border-color:var(--line)}
+.btn svg{vertical-align:-2px;margin-right:.45rem}
+.action-note{color:var(--dim);font-size:var(--fs-sm);flex-basis:100%;margin:0}
+#starter-status{margin-top:var(--s5);background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--brass);border-radius:var(--radius);padding:var(--s4)}
+#starter-status h3{margin:0 0 var(--s1);font-size:var(--fs-lg);font-family:var(--font-display)}
+#starter-status p{margin:0;color:var(--dim)}
+#starter-status .status-live{color:var(--text)}
+#starter-result{margin-top:var(--s4)}
+#starter-result:empty{display:none}
+.result-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s4)}
+.result-card h3{margin:0 0 var(--s2);font-family:var(--font-display);font-size:var(--fs-lg)}
+.result-card p{margin:var(--s1) 0;color:var(--dim)}
+.result-card .result-strong{color:var(--text)}
+#promptup-panel{margin-top:var(--s4);background:var(--panel);border:1px solid var(--brass);border-radius:var(--radius-lg);padding:var(--s4)}
+#promptup-panel[hidden]{display:none}
+#promptup-panel h3{margin:0 0 var(--s3);font-family:var(--font-display);font-size:var(--fs-lg)}
+.promptup-cols{display:grid;grid-template-columns:1fr 1fr;gap:var(--s4)}
+.promptup-col h4{margin:0 0 var(--s2);font-size:var(--fs-sm);text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
+.promptup-text{background:var(--panel2);border:1px solid var(--line-soft);border-radius:var(--radius);padding:var(--s3);white-space:pre-wrap;word-break:break-word;font-size:var(--fs-md);margin:0}
+#promptup-changes{margin:var(--s4) 0;padding-left:1.2rem;color:var(--dim)}
+#promptup-changes li{margin:var(--s1) 0}
+#promptup-changes strong{color:var(--text)}
+#undo-panel{margin-top:var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s4)}
+#undo-panel[hidden]{display:none}
+#undo-panel h3{margin:0 0 var(--s2);font-family:var(--font-display)}
+#undo-panel p,#undo-panel li{color:var(--dim)}
+.starter-section{margin-top:var(--s6)}
+.starter-section>h3{font-family:var(--font-display);font-size:var(--fs-xl);margin:0 0 var(--s2)}
+.starter-section>.lede{color:var(--dim);margin:0 0 var(--s4);max-width:42rem}
+.how-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s4);margin:0;padding:0;list-style:none;counter-reset:step}
+.how-steps li{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s4);color:var(--dim)}
+.how-steps li::before{counter-increment:step;content:counter(step);display:block;font-family:var(--font-display);font-size:var(--fs-xl);color:var(--brass2);margin-bottom:var(--s2)}
+.how-steps strong{color:var(--text);display:block;margin-bottom:var(--s1)}
+.skill-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:var(--s4);margin:0;padding:0;list-style:none}
+.skill-card{background:var(--panel);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s4)}
+.skill-card h4{margin:0 0 var(--s1);font-size:var(--fs-md);text-transform:none;letter-spacing:0;color:var(--text)}
+.skill-card p{margin:0;color:var(--dim);font-size:var(--fs-sm)}
+.skill-card .skill-source{margin-top:var(--s2);font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.recent-list{margin:0;padding:0;list-style:none}
+.recent-list li{display:flex;gap:var(--s3);align-items:baseline;padding:var(--s2) 0;border-bottom:1px solid var(--line-soft);flex-wrap:wrap}
+.recent-list .recent-title{font-weight:600}
+.recent-list .recent-when{color:var(--dim);font-size:var(--fs-sm);margin-left:auto}
+.plain-pill{font-size:var(--fs-xs);font-weight:700;border:1px solid var(--line);border-radius:999px;padding:.1rem .6rem;white-space:nowrap}
+.plain-pill-working{color:var(--run);border-color:var(--run)}
+.plain-pill-finished{color:var(--ok);border-color:var(--ok)}
+.plain-pill-attention{color:var(--err);border-color:var(--err)}
+.plain-pill-stopped,.plain-pill-saved{color:var(--saved);border-color:var(--saved)}
+.teaching-empty{background:var(--panel);border:1px dashed var(--line);border-radius:var(--radius);padding:var(--s4);color:var(--dim)}
+.teaching-empty strong{color:var(--text)}
+/* ---- band (advanced) ---- */
 #band{display:flex;flex-wrap:wrap;gap:0;border-bottom:2px solid var(--brass);background:var(--panel)}
 .stat{display:flex;flex-direction:column;padding:.55rem 1.1rem;border-right:1px solid var(--line);min-width:9rem}
 .stat-label{font-size:.66rem;text-transform:uppercase;letter-spacing:.09em;color:var(--dim)}
 .lbl-short{display:none}
-.stat-value{font-family:ui-monospace,monospace;font-size:1rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
+.stat-value{font-family:var(--font-mono);font-size:1rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
 .stat-sub{font-size:.72rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
 .lane-bar{height:4px;background:var(--panel2);border:1px solid var(--line);margin-top:.35rem;min-width:7rem}
 .lane-bar>i{display:block;height:100%;background:var(--brass)}
 .lane-bar.hot>i{background:var(--err)}
-.pareto-star{color:var(--brass2)}
+.pareto-star{color:var(--brass2);vertical-align:-1px}
 .stat-lane .stat-value{font-size:.9rem}
 nav{display:flex;gap:1rem;padding:.5rem 1.4rem;border-bottom:1px solid var(--line);font-size:.82rem;flex-wrap:wrap}
 nav a{color:var(--dim);text-decoration:none}nav a:hover{color:var(--brass2)}
 main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max-width:1440px;margin:0 auto}
 @media(max-width:900px){
   main{grid-template-columns:1fr;padding:.8rem}
-  header{flex-wrap:wrap;padding:.8rem}
-  header h1{font-size:1.1rem;white-space:nowrap}
+  header{padding:.8rem}
+  header h1{font-size:1.1rem}
   #health{margin-left:0}
   .stat{flex:1 1 42%;min-width:0;padding:.5rem .7rem}
   .stat-value,.stat-sub{max-width:none}
   th,td{white-space:nowrap}
   td.mono{white-space:nowrap;word-break:normal}
   /* W2 narrow fix: wide tables scroll inside their section instead
-     of crushing columns to per-character wraps ("PAS SED" headers).
-     The section already has overflow-x:auto; min-width gives the
-     table its natural width to scroll within. */
+     of crushing columns to per-character wraps. */
   table{min-width:40rem}
   #intelligence-section table{min-width:36rem}
   #intelligence-section th{white-space:nowrap}
   #intelligence-section td{white-space:normal;overflow-wrap:break-word}
   #intelligence-section td:first-child{white-space:nowrap}
   #intelligence-section td.mono{white-space:normal;overflow-wrap:anywhere}
+  .how-steps{grid-template-columns:1fr}
+  .promptup-cols{grid-template-columns:1fr}
+}
+@media(max-width:640px){
+  /* P9 narrow first-class (390px): nothing essential clipped. */
+  #starter-mode{padding:var(--s5) var(--s4)}
+  .starter-hero h2{font-size:1.55rem}
+  .composer-actions .btn{flex:1 1 100%}
+  .template-chips li{flex:1 1 42%}
+  .template-chips button{width:100%;text-align:left}
+  .mode-toggle{order:3}
+  #palette-btn{order:4}
+  header .sub{flex-basis:100%}
+  .skill-cards{grid-template-columns:1fr}
+  #palette{left:var(--s3);right:var(--s3);width:auto;margin-left:0}
+  .recent-list .recent-when{margin-left:0;flex-basis:100%}
 }
 @media(max-width:560px){
   /* P5.5 narrow Band: two-column grid, lane strip stacked full-width,
@@ -1487,8 +1607,8 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
 .agent-cell{white-space:nowrap}
 .model-cell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:11.5rem;word-break:normal}
 .trend-cell{display:inline-flex;flex-direction:column;gap:1px;vertical-align:middle}
-.trend-cell .trend-last{font-family:ui-monospace,monospace;font-size:.72rem;color:var(--dim)}
-.gate{font-family:ui-monospace,monospace;font-size:.72rem;padding:.05rem .35rem;border:1px solid var(--line);border-radius:3px;white-space:nowrap}
+.trend-cell .trend-last{font-family:var(--font-mono);font-size:.72rem;color:var(--dim)}
+.gate{font-family:var(--font-mono);font-size:.72rem;padding:.05rem .35rem;border:1px solid var(--line);border-radius:3px;white-space:nowrap}
 .gate-pass{color:var(--ok);border-color:var(--ok)}
 .gate-fail{color:var(--err);border-color:var(--err)}
 .gate-refused{color:var(--dim)}
@@ -1499,38 +1619,38 @@ svg.spark{display:block}
 .spark-live-dot{fill:var(--brass2)}
 .spark-rec-dot{fill:var(--saved)}
 .compare-controls{align-items:center}
-#intelligence-section h3{font-size:.85rem;color:var(--brass2);margin:1rem 0 .4rem;font-family:Georgia,serif}
+#intelligence-section h3{font-size:.85rem;color:var(--brass2);margin:1rem 0 .4rem;font-family:var(--font-display)}
 .intel-why pre{white-space:pre-wrap;word-break:break-word}
 td.dim,.dim{color:var(--dim)}
 .compare-label{font-size:.78rem;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
 .compare-controls button{background:var(--panel2);border:1px solid var(--brass);color:var(--brass2);padding:.35rem .8rem;font:inherit;font-size:.82rem;border-radius:2px;cursor:pointer}
-.compare-controls button:hover{background:var(--brass);color:#14171c}
-.compare-totals{font-family:ui-monospace,monospace;font-size:.85rem}
-tr.row-changed td{background:rgba(192,80,63,.08)}
-section{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:.9rem 1rem;min-width:0;overflow-x:auto}
+.compare-controls button:hover{background:var(--brass2);color:var(--on-brass)}
+.compare-totals{font-family:var(--font-mono);font-size:.85rem}
+tr.row-changed td{background:rgba(239,154,134,.10)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:.9rem 1rem;min-width:0;overflow-x:auto}
 section.wide{grid-column:1/-1}
-section h2{font-family:Georgia,"Times New Roman",serif;font-size:1rem;font-weight:600;margin:0 0 .6rem;color:var(--text);border-bottom:1px solid var(--line);padding-bottom:.4rem}
-section h2 .kicker{color:var(--brass2);font-size:.72rem;text-transform:uppercase;letter-spacing:.1em;font-family:system-ui,sans-serif;margin-right:.5rem}
+section h2{font-family:var(--font-display);font-size:1rem;font-weight:600;margin:0 0 .6rem;color:var(--text);border-bottom:1px solid var(--line);padding-bottom:.4rem}
+section h2 .kicker{color:var(--brass2);font-size:.72rem;text-transform:uppercase;letter-spacing:.1em;font-family:var(--font);margin-right:.5rem}
 h3{font-size:.9rem;margin:.4rem 0}h4{font-size:.78rem;text-transform:uppercase;letter-spacing:.07em;color:var(--dim);margin:.7rem 0 .3rem}
 table{border-collapse:collapse;width:100%;font-size:.82rem}
 th,td{border-bottom:1px solid var(--line);padding:.35rem .45rem;text-align:left;vertical-align:top}
 th{color:var(--dim);font-weight:600;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em}
-td.num,th.num{text-align:right;font-family:ui-monospace,monospace}
-.mono{font-family:ui-monospace,SFMono-Regular,monospace;font-size:.76rem;word-break:break-all}
+td.num,th.num{text-align:right;font-family:var(--font-mono)}
+.mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}
 .pill{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.05rem .4rem;border-radius:2px;color:var(--dim)}
 .pill-running{color:var(--run);border-color:var(--run)}.pill-done,.pill-completed,.pill-ready,.pill-applied{color:var(--ok);border-color:var(--ok)}
 .pill-error,.pill-failed,.pill-cancelled,.pill-conflict{color:var(--err);border-color:var(--err)}
 ul.tree{list-style:none;margin:.15rem 0;padding-left:1rem;border-left:1px solid var(--line)}
 ul.tree>li{margin:.25rem 0;font-size:.85rem}
-.role{font-weight:700;color:var(--brass2)}.model{color:var(--dim);font-family:ui-monospace,monospace;font-size:.76rem}
+.role{font-weight:700;color:var(--brass2)}.model{color:var(--dim);font-family:var(--font-mono);font-size:.76rem}
 .status{color:var(--dim);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em}
 .dot{display:inline-block;width:.5rem;height:.5rem;border-radius:50%;margin-right:.4rem;background:var(--saved);vertical-align:middle}
 .dot-running{background:var(--run)}.dot-done{background:var(--ok)}.dot-error,.dot-cancelled{background:var(--err)}.dot-saved{background:var(--saved)}
 .node-btn{background:none;border:none;color:inherit;font:inherit;cursor:pointer;padding:0;text-align:left}
 .node-btn:hover .task{color:var(--brass2)}
 li.node-hook{border-left:2px solid var(--brass);padding-left:.45rem;margin-left:-.45rem}
-li.node-hook .role{color:var(--brass)}
+li.node-hook .role{color:var(--brass2)}
 li.node-compaction{border-left:2px solid var(--saved);padding-left:.45rem;margin-left:-.45rem}
 li.node-compaction .role{color:var(--saved)}
 .hook-decision{font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.02rem .35rem;border-radius:2px;color:var(--dim)}
@@ -1539,19 +1659,34 @@ li.node-compaction .role{color:var(--saved)}
 details.branch>summary,details.node-detail-wrap>summary{cursor:pointer;color:var(--dim);font-size:.76rem}
 dl.detail{display:grid;grid-template-columns:1fr 1fr;gap:.2rem .8rem;margin:.4rem 0 .4rem 1rem;font-size:.8rem}
 dl.detail dt{color:var(--dim);font-size:.7rem;text-transform:uppercase;letter-spacing:.05em}
-dl.detail dd{margin:0;font-family:ui-monospace,monospace;font-size:.78rem;word-break:break-word}
+dl.detail dd{margin:0;font-family:var(--font-mono);font-size:.78rem;word-break:break-word}
 #node-panel{border-left:3px solid var(--brass)}
 .controls{display:flex;gap:.6rem;margin-bottom:.6rem;flex-wrap:wrap}
 .controls input,.controls select{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:.35rem .5rem;font:inherit;font-size:.82rem;border-radius:2px}
-.board-card{border:1px solid var(--line);border-radius:3px;padding:.6rem .8rem;margin-bottom:.6rem;background:var(--panel2)}
+.board-card{border:1px solid var(--line);border-radius:var(--radius);padding:.6rem .8rem;margin-bottom:.6rem;background:var(--panel2)}
 .mission{color:var(--dim);font-size:.84rem}
 ul.files{list-style:none;padding:0;margin:.3rem 0}
 .diff-btn{background:none;border:none;color:var(--brass2);cursor:pointer;font:inherit;padding:.1rem 0}
 .diff-btn:hover{text-decoration:underline}
-pre.diff{background:#0a0c0f;border:1px solid var(--line);padding:.7rem;overflow:auto;font-size:.76rem;max-height:22rem}
+pre.diff{background:#0a0c10;border:1px solid var(--line);padding:.7rem;overflow:auto;font-size:.76rem;max-height:22rem;color:var(--text)}
 .diff-add{color:var(--ok)}.diff-remove{color:var(--err)}
 footer{padding:.8rem 1.4rem;color:var(--dim);font-size:.78rem;border-top:1px solid var(--line)}
-code{font-family:ui-monospace,monospace;color:var(--brass2)}
+code{font-family:var(--font-mono);color:var(--brass2)}
+/* ---- command palette ---- */
+#palette-backdrop{position:fixed;inset:0;background:rgba(5,6,8,.72);z-index:50}
+#palette-backdrop[hidden]{display:none}
+#palette{position:fixed;top:12vh;left:50%;margin-left:-17rem;width:34rem;max-width:calc(100vw - 2rem);background:var(--panel);border:1px solid var(--brass);border-radius:var(--radius-lg);z-index:51;box-shadow:0 1.2rem 3rem rgba(0,0,0,.55)}
+#palette[hidden]{display:none}
+#palette-input{width:100%;background:var(--panel2);border:none;border-bottom:1px solid var(--line);color:var(--text);font:inherit;font-size:1rem;padding:var(--s4);border-radius:var(--radius-lg) var(--radius-lg) 0 0}
+#palette-list{list-style:none;margin:0;padding:var(--s2);max-height:50vh;overflow:auto}
+#palette-list li{padding:.55rem .7rem;border-radius:var(--radius);cursor:pointer;color:var(--dim);display:flex;justify-content:space-between;gap:var(--s3)}
+#palette-list li .palette-hint{font-size:var(--fs-xs);color:var(--dim)}
+#palette-list li[aria-selected="true"]{background:var(--panel3);color:var(--text)}
+.palette-foot{padding:var(--s2) var(--s4);border-top:1px solid var(--line-soft);color:var(--dim);font-size:var(--fs-xs)}
+@media (prefers-reduced-motion: reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{transition:none!important;animation:none!important}
+}
 `;
 
 const CLIENT_JS = `
@@ -1731,6 +1866,7 @@ function render(s) {
   renderTasksInto(document.getElementById('board'), s.tasks);
   renderTreeInto(document.getElementById('tree'), s.tree);
   renderSessionsInto(document.getElementById('sessions'), s.sessions);
+  if (typeof renderStarterStatus === 'function') renderStarterStatus(s);
 }
 document.getElementById('board-filter').addEventListener('input', applyBoardFilter);
 document.getElementById('board-status').addEventListener('change', applyBoardFilter);
@@ -1801,6 +1937,288 @@ if (compareBtn) compareBtn.addEventListener('click', async () => {
     history.replaceState(null, '', '?compare=' + encodeURIComponent(a) + ',' + encodeURIComponent(b));
   } catch { out.textContent = 'comparison unavailable'; }
 });
+// ---- P9: modes, starter composer, PromptUp, skills, palette ----
+function setMode(mode, persist) {
+  const m = mode === 'advanced' ? 'advanced' : 'starter';
+  document.body.dataset.mode = m;
+  document.getElementById('mode-starter').setAttribute('aria-pressed', m === 'starter' ? 'true' : 'false');
+  document.getElementById('mode-advanced').setAttribute('aria-pressed', m === 'advanced' ? 'true' : 'false');
+  if (persist) { try { localStorage.setItem('ra-board-mode', m); } catch {} }
+  return m;
+}
+function initMode() {
+  const param = new URLSearchParams(location.search).get('mode');
+  if (param === 'starter' || param === 'advanced') { setMode(param, true); return; }
+  let saved = null;
+  try { saved = localStorage.getItem('ra-board-mode'); } catch {}
+  if (saved === 'starter' || saved === 'advanced') setMode(saved, false);
+  else setMode(document.body.dataset.mode === 'advanced' ? 'advanced' : 'starter', false);
+}
+document.getElementById('mode-starter').addEventListener('click', () => setMode('starter', true));
+document.getElementById('mode-advanced').addEventListener('click', () => setMode('advanced', true));
+const toAdvanced = document.getElementById('starter-to-advanced');
+if (toAdvanced) toAdvanced.addEventListener('click', () => { setMode('advanced', true); window.scrollTo(0, 0); });
+initMode();
+
+const composer = document.getElementById('composer-input');
+const composerCount = document.getElementById('composer-count');
+function syncCount() { composerCount.textContent = composer.value.length.toLocaleString() + ' / 50,000'; }
+composer.addEventListener('input', syncCount);
+syncCount();
+for (const chip of document.querySelectorAll('.template-chip')) {
+  chip.addEventListener('click', () => {
+    composer.value = chip.dataset.template;
+    syncCount();
+    composer.focus();
+    composer.setSelectionRange(composer.value.length, composer.value.length);
+  });
+}
+
+function starterSay(title, text) {
+  const host = document.getElementById('starter-status');
+  host.textContent = '';
+  host.appendChild(el('h3', null, title));
+  host.appendChild(el('p', 'status-live', text));
+}
+function plainWord(status) {
+  return { running: 'Working', done: 'Finished', error: 'Needs attention', cancelled: 'Stopped', saved: 'Saved' }[status] || status;
+}
+function renderStarterStatus(s) {
+  const host = document.getElementById('starter-status');
+  if (!host || host.dataset.userMessage === '1') return;
+  host.textContent = '';
+  if (s.band && s.band.runningNodes > 0) {
+    host.appendChild(el('h3', null, 'Working now'));
+    host.appendChild(el('p', 'status-live', (s.band.activeTask || 'Your request') + ' — this page updates itself while RA works.'));
+  } else {
+    host.appendChild(el('h3', null, 'Ready when you are'));
+    host.appendChild(el('p', null, 'Nothing is running right now. Describe what you want above, then press Run. Nothing changes on your computer until you do.'));
+  }
+  const recent = document.getElementById('starter-recent');
+  if (recent && s.tasks && s.tasks.length) {
+    recent.textContent = '';
+    const ul = el('ul', 'recent-list');
+    for (const t of s.tasks.slice(0, 6)) {
+      const li = el('li');
+      const cls = { running: 'working', done: 'finished', error: 'attention', cancelled: 'stopped', saved: 'saved' }[t.status] || 'saved';
+      li.appendChild(el('span', 'plain-pill plain-pill-' + cls, plainWord(t.status)));
+      li.appendChild(el('span', 'recent-title', t.title));
+      li.appendChild(el('span', 'recent-when', t.startedAt ? new Date(t.startedAt).toISOString().slice(0, 10) : ''));
+      ul.appendChild(li);
+    }
+    recent.appendChild(ul);
+  }
+}
+
+// PromptUp: before/after, plain what-changed, never silently replaces.
+let promptUpImproved = '';
+async function runPromptUp() {
+  const text = composer.value.trim();
+  if (!text) { starterSay('Write a few words first', 'Describe what you want — even one rough sentence — then press Improve my words and RA will help you sharpen it.'); composer.focus(); return; }
+  const btn = document.getElementById('promptup-btn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/promptup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: composer.value }) });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok || typeof body.improved !== 'string') {
+      starterSay('Improve my words is not available right now', (body.message || 'Something went wrong on this computer.') + ' Your words are unchanged — you can still press Run exactly as written.');
+      return;
+    }
+    promptUpImproved = body.improved;
+    document.getElementById('promptup-before').textContent = body.original || composer.value;
+    document.getElementById('promptup-after').textContent = body.improved;
+    const list = document.getElementById('promptup-changes');
+    list.textContent = '';
+    const changes = Array.isArray(body.changes) ? body.changes : [];
+    if (!changes.length) list.appendChild(el('li', null, 'Your wording was already clear — only light tidying was needed.'));
+    for (const c of changes) {
+      const li = el('li');
+      li.appendChild(el('strong', null, (c.kind || 'change') + ': '));
+      li.appendChild(document.createTextNode(c.why || ''));
+      list.appendChild(li);
+    }
+    document.getElementById('promptup-panel').hidden = false;
+    document.getElementById('promptup-accept').focus();
+  } catch {
+    starterSay('Could not reach RA on this computer', 'The page lost its connection to the RA program running locally. Check that RA is still running, then try again. Your words are unchanged.');
+  } finally { btn.disabled = false; }
+}
+document.getElementById('promptup-btn').addEventListener('click', runPromptUp);
+document.getElementById('promptup-accept').addEventListener('click', () => {
+  composer.value = promptUpImproved;
+  syncCount();
+  document.getElementById('promptup-panel').hidden = true;
+  starterSay('Improved wording in place', 'Read it over, tweak anything, then press Run when it says what you mean.');
+  composer.focus();
+});
+document.getElementById('promptup-edit').addEventListener('click', () => {
+  composer.value = promptUpImproved;
+  syncCount();
+  document.getElementById('promptup-panel').hidden = true;
+  composer.focus();
+});
+document.getElementById('promptup-keep').addEventListener('click', () => {
+  document.getElementById('promptup-panel').hidden = true;
+  starterSay('Keeping your words', 'Nothing was changed. Press Run whenever you are ready.');
+  composer.focus();
+});
+
+// Run: posts to /api/run and reports exactly what the server says —
+// no pretend progress, no invented results.
+async function runComposer() {
+  const text = composer.value.trim();
+  if (!text) { starterSay('Tell RA what to build first', 'Write a sentence or two above — or tap one of the starter ideas — then press Run.'); composer.focus(); return; }
+  const btn = document.getElementById('run-btn');
+  btn.disabled = true;
+  document.getElementById('starter-status').dataset.userMessage = '1';
+  starterSay('Sending your request…', 'Handing your words to RA on this computer.');
+  try {
+    const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: composer.value }) });
+    const body = await r.json().catch(() => ({}));
+    if (r.ok && body.ok) {
+      starterSay('RA is on it', body.message || 'Work has started. Watch this space — it updates itself.');
+      document.getElementById('stop-btn').disabled = false;
+    } else {
+      starterSay('Running from this page is not wired up yet', (body.message || 'RA could not start that from here.') + (body.nextStep ? ' Next step: ' + body.nextStep : ''));
+    }
+  } catch {
+    starterSay('Could not reach RA on this computer', 'The page lost its connection to the RA program running locally. Check that RA is still running, then press Run again. Nothing was started.');
+  } finally { btn.disabled = false; }
+}
+document.getElementById('run-btn').addEventListener('click', runComposer);
+document.getElementById('stop-btn').addEventListener('click', () => {
+  starterSay('Stopping from this page is not wired up yet', 'Work started in the terminal stops with Ctrl+C there. Nothing you started here is running.');
+});
+const undoBtn = document.getElementById('undo-btn');
+undoBtn.addEventListener('click', () => {
+  const panel = document.getElementById('undo-panel');
+  panel.hidden = !panel.hidden;
+  undoBtn.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');
+});
+
+// Skills: friendly cards in starter, full registry in advanced.
+async function loadSkills() {
+  const cards = document.getElementById('skills-cards');
+  const registry = document.getElementById('skills-registry');
+  try {
+    const r = await fetch('/api/skills');
+    const body = await r.json().catch(() => ({}));
+    const skills = Array.isArray(body.skills) ? body.skills : [];
+    if (!skills.length) {
+      cards.textContent = '';
+      const li = el('li', 'teaching-empty');
+      li.appendChild(el('strong', null, 'No skills installed yet. '));
+      li.appendChild(document.createTextNode('That is fine — describe the job above and RA will still do it. Skills simply give RA saved know-how for jobs you repeat.'));
+      cards.appendChild(li);
+      registry.textContent = '';
+      registry.appendChild(el('p', 'empty', body.error ? 'Skills unavailable: ' + body.error : 'No skills found (bundled, user, or project).'));
+      return;
+    }
+    cards.textContent = '';
+    for (const s of skills) {
+      const li = el('li', 'skill-card');
+      li.appendChild(el('h4', null, s.name));
+      li.appendChild(el('p', null, s.description || 'A saved recipe RA can follow.'));
+      li.appendChild(el('p', 'skill-source', (s.source || 'skill') + ' skill'));
+      cards.appendChild(li);
+    }
+    registry.textContent = '';
+    const table = el('table');
+    const thead = el('thead'); const htr = el('tr');
+    for (const h of ['Skill', 'What it does', 'Source', 'Path']) htr.appendChild(el('th', null, h));
+    thead.appendChild(htr); table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const s of skills) {
+      const tr = el('tr');
+      tr.appendChild(el('td', 'mono', s.name));
+      tr.appendChild(el('td', null, s.description || '—'));
+      tr.appendChild(el('td', null, s.source || '—'));
+      tr.appendChild(el('td', 'mono', s.path || '—'));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    registry.appendChild(table);
+  } catch {
+    cards.textContent = '';
+    const li = el('li', 'teaching-empty');
+    li.appendChild(el('strong', null, 'Skills could not be loaded. '));
+    li.appendChild(document.createTextNode('RA on this computer did not answer. Everything above still works; reload the page to try again.'));
+    cards.appendChild(li);
+    registry.textContent = '';
+    registry.appendChild(el('p', 'empty', 'Skills unavailable (request failed).'));
+  }
+}
+loadSkills();
+
+// Command palette (Ctrl+K): jump, switch mode, run starter actions.
+const palette = document.getElementById('palette');
+const paletteBackdrop = document.getElementById('palette-backdrop');
+const paletteInput = document.getElementById('palette-input');
+const paletteList = document.getElementById('palette-list');
+let paletteItems = Array.from(paletteList.querySelectorAll('li'));
+let paletteIndex = 0;
+let paletteReturnFocus = null;
+function paletteSelect(i) {
+  const visible = paletteItems.filter((li) => li.style.display !== 'none');
+  if (!visible.length) return;
+  paletteIndex = (i + visible.length) % visible.length;
+  for (const li of paletteItems) li.setAttribute('aria-selected', 'false');
+  const current = visible[paletteIndex];
+  current.setAttribute('aria-selected', 'true');
+  paletteInput.setAttribute('aria-activedescendant', current.id);
+  current.scrollIntoView({ block: 'nearest' });
+}
+function paletteFilter() {
+  const q = paletteInput.value.trim().toLowerCase();
+  for (const li of paletteItems) li.style.display = !q || li.textContent.toLowerCase().includes(q) ? '' : 'none';
+  paletteSelect(0);
+}
+function openPalette() {
+  paletteReturnFocus = document.activeElement;
+  palette.hidden = false;
+  paletteBackdrop.hidden = false;
+  paletteInput.value = '';
+  paletteFilter();
+  paletteInput.focus();
+}
+function closePalette() {
+  palette.hidden = true;
+  paletteBackdrop.hidden = true;
+  if (paletteReturnFocus && paletteReturnFocus.focus) paletteReturnFocus.focus();
+}
+function runPaletteAction(action) {
+  closePalette();
+  if (action === 'mode-starter') { setMode('starter', true); window.scrollTo(0, 0); return; }
+  if (action === 'mode-advanced') { setMode('advanced', true); window.scrollTo(0, 0); return; }
+  if (action === 'focus-composer') { setMode('starter', true); composer.focus(); composer.scrollIntoView(); return; }
+  if (action === 'promptup') { setMode('starter', true); runPromptUp(); return; }
+  if (action === 'run') { setMode('starter', true); runComposer(); return; }
+  if (action.startsWith('jump-')) {
+    setMode('advanced', true);
+    const target = document.getElementById(action.slice(5));
+    if (target) target.scrollIntoView();
+  }
+}
+document.getElementById('palette-btn').addEventListener('click', openPalette);
+paletteBackdrop.addEventListener('click', closePalette);
+paletteInput.addEventListener('input', paletteFilter);
+paletteInput.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); paletteSelect(paletteIndex + 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); paletteSelect(paletteIndex - 1); }
+  else if (e.key === 'Enter') {
+    e.preventDefault();
+    const visible = paletteItems.filter((li) => li.style.display !== 'none');
+    if (visible[paletteIndex]) runPaletteAction(visible[paletteIndex].dataset.action);
+  } else if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+});
+for (const li of paletteItems) li.addEventListener('click', () => runPaletteAction(li.dataset.action));
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (palette.hidden) openPalette(); else closePalette();
+  } else if (e.key === 'Escape' && !palette.hidden) closePalette();
+});
+
 render(state);
 const source = new EventSource('/api/events');
 source.addEventListener('state', (e) => { try { render(JSON.parse(e.data)); } catch {} });
@@ -1882,16 +2300,218 @@ ${snap.experience ? `<p>Experience store: ${snap.experience.records} record(s) �
 ${renderHybridBench(hybridBench)}`;
 }
 
-export function renderBoard(state: BoardState): string {
+// ---------------------------------------------------------------- P9 modes
+// Two audiences, one Board (director order 2026-12-13). Starter is the
+// default for new users: plain words, one big composer, teaching empty
+// states. Advanced keeps every existing Board surface. Both are
+// server-rendered; CSS shows one, the header toggle (persisted in
+// localStorage `ra-board-mode`, `?mode=` overrides) switches. Neither
+// mode hides the door to the other.
+
+export type BoardMode = "starter" | "advanced";
+
+const ICON_PLAY = `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M3 1.5v11l9-5.5z" fill="currentColor"/></svg>`;
+const ICON_STOP = `<svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><rect x="2" y="2" width="10" height="10" fill="currentColor"/></svg>`;
+const ICON_UNDO = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3 2.5 6.5 6 10" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 6.5h6a4 4 0 0 1 0 8H7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`;
+const ICON_SPARK = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1l1.7 5.3L15 8l-5.3 1.7L8 15l-1.7-5.3L1 8l5.3-1.7z" fill="currentColor"/></svg>`;
+
+const STARTER_TEMPLATES: Array<{ label: string; text: string }> = [
+  { label: "A landing page for…", text: "Build a landing page for " },
+  { label: "Fix a bug in…", text: "Fix the bug in " },
+  { label: "A small game…", text: "Make a small game where " },
+  { label: "Explain this code…", text: "Explain what this code does, in plain words: " },
+  { label: "Tidy up my project…", text: "Tidy up my project: rename unclear things and remove dead code, but change no behaviour. Start with " },
+  { label: "Write tests for…", text: "Write tests for " },
+];
+
+/** Plain-words status for starter mode — no internal vocabulary. */
+export function plainStatus(status: TreeStatus): { word: string; cls: string } {
+  switch (status) {
+    case "running": return { word: "Working", cls: "working" };
+    case "done": return { word: "Finished", cls: "finished" };
+    case "error": return { word: "Needs attention", cls: "attention" };
+    case "cancelled": return { word: "Stopped", cls: "stopped" };
+    case "saved": return { word: "Saved", cls: "saved" };
+  }
+}
+
+function plainDuration(ms: number): string {
+  if (ms < 1000) return "under a second";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} second${s === 1 ? "" : "s"}`;
+  const m = Math.floor(s / 60);
+  return `${m} minute${m === 1 ? "" : "s"}`;
+}
+
+function renderStarterStatus(state: BoardState): string {
+  const band = state.band;
+  if (band.runningNodes > 0) {
+    const what = band.activeTask ? escapeHtml(band.activeTask) : "your request";
+    return `<h3>Working now</h3><p class="status-live">${what} — started ${escapeHtml(plainDuration(band.activeElapsedMs))} ago. You can watch here; this page updates itself.</p>`;
+  }
+  return `<h3>Ready when you are</h3><p>Nothing is running right now. Describe what you want above, then press <strong>Run</strong>. Nothing changes on your computer until you do.</p>`;
+}
+
+function renderStarterResult(state: BoardState): string {
+  const latest = state.tasks.find((t) => t.status === "done" || t.status === "error");
+  const undoPoint = state.checkpoints[0];
+  if (!latest && !undoPoint) {
+    return `<div class="teaching-empty"><strong>Your results will land here.</strong> After a run you will see, in plain words, what was made, whether the automatic checks passed, and how to undo it if you do not like it.</div>`;
+  }
+  const lines: string[] = [];
+  if (latest) {
+    const st = plainStatus(latest.status);
+    lines.push(`<p><span class="plain-pill plain-pill-${st.cls}">${st.word}</span> <span class="result-strong">${escapeHtml(latest.title)}</span></p>`);
+    lines.push(`<p>Took ${escapeHtml(plainDuration(latest.durationMs))}. Automatic checks: ${latest.tests === "pass" ? "passed" : latest.tests === "fail" ? "failed — open Advanced mode or ask for a fix" : "not run for this piece of work"}.</p>`);
+    if (latest.costUsd > 0) lines.push(`<p>Cost so far for this piece of work: ${fmtUsd(latest.costUsd)}.</p>`);
+  }
+  if (undoPoint) {
+    lines.push(`<p>Undo point saved: a copy of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} from before the last change (${escapeHtml(undoPoint.files.slice(0, 4).join(", "))}${undoPoint.files.length > 4 ? ", …" : ""}). Press <strong>Undo</strong> below to see how to go back.</p>`);
+  }
+  return `<div class="result-card"><h3>Latest result</h3>${lines.join("")}</div>`;
+}
+
+function renderStarterRecent(state: BoardState): string {
+  const rows = state.tasks.slice(0, 6);
+  if (!rows.length) {
+    return `<div class="teaching-empty"><strong>Nothing here yet — that is normal.</strong> Your first request will appear in this list so you can see what happened and when.</div>`;
+  }
+  return `<ul class="recent-list">${rows.map((t) => {
+    const st = plainStatus(t.status);
+    const when = t.startedAt ? new Date(t.startedAt).toISOString().slice(0, 10) : "";
+    return `<li><span class="plain-pill plain-pill-${st.cls}">${st.word}</span><span class="recent-title">${escapeHtml(t.title)}</span><span class="recent-when">${escapeHtml(when)}</span></li>`;
+  }).join("")}</ul>`;
+}
+
+function renderUndoPanel(state: BoardState): string {
+  const undoPoint = state.checkpoints[0];
+  if (!undoPoint) {
+    return `<h3>Undo</h3><p>There is nothing to undo yet. Before RA changes any file it saves a copy of the original — that copy becomes your undo point, and it will be listed here.</p>`;
+  }
+  return `<h3>Undo the last change</h3>
+<p>Before the last change, RA saved copies of these files:</p>
+<ul>${undoPoint.files.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>
+<p>To go back, run <code>ra undo</code> in your terminal inside this project. Undoing from this page is not wired up yet — the saved copies above are real, and the terminal command restores them.</p>`;
+}
+
+/** Starter mode (P9.1): composer, templates, PromptUp, plain status. */
+export function renderStarter(state: BoardState): string {
+  const chips = STARTER_TEMPLATES.map((t) =>
+    `<li><button type="button" class="template-chip" data-template="${escapeHtml(t.text)}" aria-label="Start with: ${escapeHtml(t.label)}">${escapeHtml(t.label)}</button></li>`,
+  ).join("");
+  return `<div id="starter-mode">
+<div class="starter-hero">
+<h2>What do you want to build?</h2>
+<p>Say it in your own words. RA reads your project, makes the change, and checks its own work. You stay in charge: nothing runs until you press Run, and every change can be undone.</p>
+</div>
+<div class="composer">
+<label for="composer-input">Describe it like you would to a helpful colleague</label>
+<textarea id="composer-input" rows="5" maxlength="50000" placeholder="For example: a one-page website for my bakery, with opening hours and a big photo at the top" aria-describedby="composer-hint composer-count"></textarea>
+<div class="composer-meta"><span id="composer-hint">Tip: say what it is for, who will use it, and what “done” looks like. Or press Improve my words and RA will help you sharpen it.</span><span id="composer-count">0 / 50,000</span></div>
+<ul class="template-chips" aria-label="Starter ideas">${chips}</ul>
+<div class="composer-actions">
+<button type="button" class="btn btn-primary" id="run-btn" aria-label="Run what I wrote">${ICON_PLAY}Run</button>
+<button type="button" class="btn" id="promptup-btn" aria-label="Improve my words with PromptUp">${ICON_SPARK}Improve my words</button>
+<button type="button" class="btn" id="stop-btn" disabled aria-label="Stop the current work" title="Nothing is running from this page">${ICON_STOP}Stop</button>
+<button type="button" class="btn" id="undo-btn" aria-expanded="false" aria-controls="undo-panel">${ICON_UNDO}Undo</button>
+<p class="action-note" id="stop-note">Stop lights up while work you started here is running. Work started in the terminal stops with Ctrl+C there.</p>
+</div>
+<div id="promptup-panel" hidden role="region" aria-label="Improved wording, before and after">
+<h3>Here is a sharper version — you choose</h3>
+<div class="promptup-cols">
+<div class="promptup-col"><h4>Your words</h4><p class="promptup-text" id="promptup-before"></p></div>
+<div class="promptup-col"><h4>Improved</h4><p class="promptup-text" id="promptup-after"></p></div>
+</div>
+<h4>What changed, and why</h4>
+<ul id="promptup-changes"></ul>
+<div class="composer-actions">
+<button type="button" class="btn btn-primary" id="promptup-accept">Use the improved version</button>
+<button type="button" class="btn" id="promptup-edit">Edit it myself</button>
+<button type="button" class="btn" id="promptup-keep">Keep mine</button>
+</div>
+<p class="action-note">Your original words are never replaced without you pressing a button.</p>
+</div>
+<div id="undo-panel" hidden role="region" aria-label="Undo the last change">${renderUndoPanel(state)}</div>
+</div>
+<div id="starter-status" role="status" aria-live="polite">${renderStarterStatus(state)}</div>
+<div id="starter-result">${renderStarterResult(state)}</div>
+<div class="starter-section" aria-labelledby="how-heading">
+<h3 id="how-heading">How this works</h3>
+<ol class="how-steps">
+<li><strong>Describe it</strong>Plain words are fine. Vague is okay too — Improve my words helps you add the missing details.</li>
+<li><strong>RA does the work</strong>It reads your project first, makes the smallest change that does the job, then runs automatic checks.</li>
+<li><strong>You decide</strong>Read the result here. Happy? Keep going. Not happy? Undo puts every file back how it was.</li>
+</ol>
+</div>
+<div class="starter-section" aria-labelledby="skills-heading">
+<h3 id="skills-heading">Skills — ready-made recipes</h3>
+<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits.</p>
+<ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
+</div>
+<div class="starter-section" aria-labelledby="recent-heading">
+<h3 id="recent-heading">Recent work</h3>
+<div id="starter-recent">${renderStarterRecent(state)}</div>
+<p class="lede">Want every dial and number? <button type="button" class="btn" id="starter-to-advanced">Open Advanced mode</button></p>
+</div>
+</div>`;
+}
+
+/** Advanced skills registry shell (P9.2); rows fill from /api/skills. */
+export function renderSkillsRegistry(): string {
+  return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards.</p>
+<div id="skills-registry"><p class="empty">Loading skills…</p></div>`;
+}
+
+const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string }> = [
+  { action: "mode-starter", label: "Switch to Starter mode", hint: "plain words" },
+  { action: "mode-advanced", label: "Switch to Advanced mode", hint: "full Board" },
+  { action: "focus-composer", label: "Write a request (composer)", hint: "starter" },
+  { action: "promptup", label: "Improve my words (PromptUp)", hint: "starter" },
+  { action: "run", label: "Run what I wrote", hint: "starter" },
+  { action: "jump-board-section", label: "Jump: Past tasks", hint: "advanced" },
+  { action: "jump-tree-section", label: "Jump: Agent tree", hint: "advanced" },
+  { action: "jump-intelligence-section", label: "Jump: Intelligence", hint: "advanced" },
+  { action: "jump-moa-section", label: "Jump: MoA proposals and critics", hint: "advanced" },
+  { action: "jump-swarm-section", label: "Jump: Swarm worktrees", hint: "advanced" },
+  { action: "jump-diff-section", label: "Jump: Checkpoints and diffs", hint: "advanced" },
+  { action: "jump-providers-section", label: "Jump: Providers", hint: "advanced" },
+  { action: "jump-harness-section", label: "Jump: Harness matrix and gate", hint: "advanced" },
+  { action: "jump-skills-section", label: "Jump: Skills registry", hint: "advanced" },
+  { action: "jump-sessions-section", label: "Jump: Sessions", hint: "advanced" },
+];
+
+export function renderPalette(): string {
+  const items = PALETTE_COMMANDS.map((c, i) =>
+    `<li role="option" id="palette-opt-${i}" data-action="${escapeHtml(c.action)}" aria-selected="${i === 0 ? "true" : "false"}"><span>${escapeHtml(c.label)}</span><span class="palette-hint">${escapeHtml(c.hint)}</span></li>`,
+  ).join("");
+  return `<div id="palette-backdrop" hidden></div>
+<div id="palette" hidden role="dialog" aria-modal="true" aria-label="Command palette">
+<input id="palette-input" type="text" placeholder="Type a command or a section name…" aria-label="Search commands" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant="palette-opt-0" autocomplete="off">
+<ul id="palette-list" role="listbox" aria-label="Commands">${items}</ul>
+<div class="palette-foot">Arrow keys to choose · Enter to go · Esc to close · Ctrl+K anywhere opens this</div>
+</div>`;
+}
+
+export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}): string {
+  const mode: BoardMode = opts.mode === "advanced" ? "advanced" : "starter";
   const embedded = JSON.stringify(state).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RA Board — Relic Agent</title>
 <style>${BOARD_CSS}</style></head>
-<body>
-<header><h1><span class="eye">𓂀</span> RA Board</h1><span class="sub">Relic Agent — the Board: band · tasks · legion tree · harness</span><span id="health">daemon pid ${state.health.pid}</span></header>
-<div id="band">${renderBand(state.band)}</div>
-<nav><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#harness-section">Harness</a><a href="#sessions-section">Sessions</a></nav>
+<body data-mode="${mode}">
+<a class="skip-link" href="#composer-input">Skip to the composer</a>
+<header><h1><span class="eye" aria-hidden="true">𓂀</span> RA Board</h1><span class="sub">Relic Agent — build in plain words, or open every dial</span>
+<div class="mode-toggle" role="group" aria-label="Board mode: Starter for plain words, Advanced for the full control plane">
+<button type="button" id="mode-starter" aria-pressed="${mode === "starter" ? "true" : "false"}">Starter</button>
+<button type="button" id="mode-advanced" aria-pressed="${mode === "advanced" ? "true" : "false"}">Advanced</button>
+</div>
+<button type="button" id="palette-btn" aria-haspopup="dialog" aria-label="Open the command palette">Commands<kbd>Ctrl K</kbd></button>
+<span id="health">daemon pid ${state.health.pid}</span></header>
+${renderStarter(state)}
+<div id="band" role="region" aria-label="Live telemetry band">${renderBand(state.band)}</div>
+<nav id="advanced-nav" aria-label="Advanced Board sections"><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#harness-section">Harness</a><a href="#skills-section">Skills</a><a href="#sessions-section">Sessions</a></nav>
+<div id="advanced-mode">
 <main>
 <section class="wide" id="board-section"><h2><span class="kicker">Board</span>Past tasks</h2>
 <div class="controls"><input id="board-filter" type="search" placeholder="Filter tasks…" aria-label="Filter tasks">
@@ -1906,9 +2526,12 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="intelligence-section"><h2><span class="kicker">Intelligence</span>Adaptive hybrid — ladder · routing · tribunal</h2>${renderIntelligence(state.intelligence, state.hybridBench)}</section>
 <section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers)}</section>
 <section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke, state.bench)}</section>
+<section class="wide" id="skills-section"><h2><span class="kicker">Skills</span>Native skills registry</h2>${renderSkillsRegistry()}</section>
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
 </main>
-<footer>RA Board (P4.6 v2) · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · tree events <code>POST /api/tree/event</code> · sessions metadata-only; transcripts stay behind <code>GET /session?cwd=</code></footer>
+</div>
+<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · sessions metadata-only; transcripts stay behind <code>GET /session?cwd=</code></footer>
+${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
 </body></html>`;
@@ -1934,4 +2557,249 @@ export function renderDashboard(state: WebState): string {
     hybridBench: null,
   };
   return renderBoard(board);
+}
+
+// ---------------------------------------------------------------- P9 API
+// Starter/advanced endpoints (P9.1–P9.3). The daemon owns auth: these
+// handlers assume the request already passed the daemon's token check
+// (same gate as /api/state, /api/board, /api/events) and must be wired
+// AFTER that check. `handleBoardApi` returns null for paths it does
+// not own so the daemon falls through to its existing routes.
+//
+// skills.ts / promptup.ts are loaded dynamically with honest fallbacks:
+// parallel P9 crews land those modules, and the Board must degrade in
+// plain words — never fake a result — when a module or shape is absent.
+
+export interface BoardSkill {
+  name: string;
+  description: string;
+  source?: string;
+  path?: string;
+  whenToUse?: string;
+}
+
+export interface PromptUpChange {
+  kind: string;
+  why: string;
+}
+
+export interface PromptUpResult {
+  original: string;
+  improved: string;
+  changes: PromptUpChange[];
+  source: string;
+}
+
+export interface BoardApiDeps {
+  /** Project dir for skill discovery (daemon cwd). */
+  cwd?: string;
+  /** Injectable for tests; default dynamically imports ../skills.ts. */
+  loadSkillsModule?: () => Promise<unknown>;
+  /** Injectable for tests; default dynamically imports ../promptup.ts. */
+  loadPromptUpModule?: () => Promise<unknown>;
+}
+
+export const PROMPT_MAX_CHARS = 50_000;
+
+function apiJson(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function normalizeSkills(raw: unknown): BoardSkill[] | null {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as { skills?: unknown }).skills)
+      ? (raw as { skills: unknown[] }).skills
+      : null;
+  if (!list) return null;
+  const out: BoardSkill[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const s = item as Record<string, unknown>;
+    if (typeof s.name !== "string" || !s.name.trim()) continue;
+    out.push({
+      name: s.name,
+      description: typeof s.description === "string" ? s.description : "",
+      ...(typeof s.source === "string" ? { source: s.source } : {}),
+      ...(typeof s.path === "string" ? { path: s.path } : {}),
+      ...(typeof s.whenToUse === "string" ? { whenToUse: s.whenToUse } : {}),
+    });
+  }
+  return out;
+}
+
+/** GET /api/skills — native skills registry, honest fallback. */
+export async function handleSkillsApi(deps: BoardApiDeps = {}): Promise<Response> {
+  try {
+    const load = deps.loadSkillsModule ?? (() => import("../skills.ts"));
+    const mod = (await load()) as { listSkills?: unknown };
+    if (!mod || typeof mod.listSkills !== "function") {
+      return apiJson({ skills: [], error: "skills unavailable" });
+    }
+    const raw = await (mod.listSkills as (cwd?: string) => unknown)(deps.cwd);
+    const skills = normalizeSkills(raw);
+    if (!skills) return apiJson({ skills: [], error: "skills unavailable" });
+    return apiJson({ ok: true, skills });
+  } catch {
+    return apiJson({ skills: [], error: "skills unavailable" });
+  }
+}
+
+type PromptValidation =
+  | { ok: true; prompt: string }
+  | { ok: false; response: Response };
+
+async function readPromptBody(req: Request): Promise<PromptValidation> {
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return {
+      ok: false,
+      response: apiJson(
+        { ok: false, error: "invalid_json", message: "That request was not readable. Send JSON like {\"prompt\": \"what you want to build\"}." },
+        400,
+      ),
+    };
+  }
+  const prompt = body && typeof body === "object" ? (body as { prompt?: unknown }).prompt : undefined;
+  if (typeof prompt !== "string") {
+    return {
+      ok: false,
+      response: apiJson(
+        { ok: false, error: "prompt_required", message: "Tell RA what you want first — the prompt field is missing or is not text." },
+        400,
+      ),
+    };
+  }
+  if (!prompt.trim()) {
+    return {
+      ok: false,
+      response: apiJson(
+        { ok: false, error: "prompt_empty", message: "Write a few words first — even one rough sentence is enough to start." },
+        400,
+      ),
+    };
+  }
+  if (prompt.length > PROMPT_MAX_CHARS) {
+    return {
+      ok: false,
+      response: apiJson(
+        {
+          ok: false,
+          error: "prompt_too_large",
+          message: `That is ${prompt.length.toLocaleString()} characters; the limit is ${PROMPT_MAX_CHARS.toLocaleString()}. Trim it to the essentials, or split the job into smaller pieces.`,
+          limit: PROMPT_MAX_CHARS,
+          received: prompt.length,
+        },
+        400,
+      ),
+    };
+  }
+  return { ok: true, prompt };
+}
+
+function normalizePromptUp(raw: unknown, original: string): PromptUpResult | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.improved !== "string" || !r.improved.trim()) return null;
+  const changes: PromptUpChange[] = [];
+  if (Array.isArray(r.changes)) {
+    for (const c of r.changes) {
+      if (!c || typeof c !== "object") continue;
+      const change = c as Record<string, unknown>;
+      const kind = typeof change.kind === "string" ? change.kind : "change";
+      const why = typeof change.why === "string" ? change.why : "";
+      changes.push({ kind, why });
+    }
+  }
+  return {
+    original: typeof r.original === "string" ? r.original : original,
+    improved: r.improved,
+    changes,
+    source: typeof r.source === "string" ? r.source : "local",
+  };
+}
+
+/** POST /api/promptup {prompt} — PromptUp before/after, never silent. */
+export async function handlePromptUpApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const validated = await readPromptBody(req);
+  if (!validated.ok) return validated.response;
+  try {
+    const load = deps.loadPromptUpModule ?? (() => import("../promptup.ts"));
+    const mod = (await load()) as { promptUpLocal?: unknown };
+    if (!mod || typeof mod.promptUpLocal !== "function") {
+      return apiJson(
+        {
+          ok: false,
+          error: "promptup_unavailable",
+          message: "Improve my words is not available in this build yet.",
+        },
+        503,
+      );
+    }
+    const raw = await (mod.promptUpLocal as (prompt: string) => unknown)(validated.prompt);
+    const result = normalizePromptUp(raw, validated.prompt);
+    if (!result) {
+      return apiJson(
+        {
+          ok: false,
+          error: "promptup_unavailable",
+          message: "Improve my words returned something unreadable, so nothing was changed.",
+        },
+        503,
+      );
+    }
+    return apiJson({ ok: true, ...result });
+  } catch {
+    return apiJson(
+      {
+        ok: false,
+        error: "promptup_unavailable",
+        message: "Improve my words is not available in this build yet.",
+      },
+      503,
+    );
+  }
+}
+
+/**
+ * POST /api/run {prompt} — starter composer Run.
+ *
+ * Honest residual (P9.1): the daemon has no run-execution route and
+ * the Board has no approval surface yet, so starting an agent that
+ * edits files from a web POST would bypass the permission flow.
+ * Until the coordinator wires a run route through the existing
+ * session/permission machinery, this validates the request and says
+ * so plainly with the exact next step — it never pretends work ran.
+ */
+export async function handleRunApi(req: Request): Promise<Response> {
+  const validated = await readPromptBody(req);
+  if (!validated.ok) return validated.response;
+  const oneLine = validated.prompt.trim().replace(/\s+/g, " ");
+  const quoted = oneLine.length > 120 ? `${oneLine.slice(0, 117)}...` : oneLine;
+  return apiJson(
+    {
+      ok: false,
+      error: "run_not_wired",
+      message: "Running from this page is not wired up yet, so nothing was started and no files were changed.",
+      nextStep: `In your terminal, inside this project, run: ra run "${quoted.replace(/"/g, '\\"')}" — or open the RA terminal app and paste your words there.`,
+    },
+    501,
+  );
+}
+
+/**
+ * Route the P9 Board endpoints. Returns null for any other path so
+ * the daemon's existing routing (auth, SSE, state, board, tree,
+ * sessions) is untouched. Wire AFTER the daemon's auth check.
+ */
+export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
+  if (req.method === "GET" && url.pathname === "/api/skills") return handleSkillsApi(deps);
+  if (req.method === "POST" && url.pathname === "/api/promptup") return handlePromptUpApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/run") return handleRunApi(req);
+  return null;
 }

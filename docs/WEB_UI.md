@@ -1,7 +1,10 @@
-# RA — The Board (P4.6 v2)
+# RA — The Board (P4.6 v2, P9 two-mode overhaul 2026-12-13)
 
-> RA's control plane: Band telemetry, past-task Board, live Legion tree,
-> MoA, swarm, checkpoints, providers, harness browser. Bun-served,
+> Two audiences, one Board. **Starter mode** (default for new users):
+> plain words, one big composer, for a vibe coder who never used an AI
+> coding tool. **Advanced mode**: the full control plane — Band
+> telemetry, past-task Board, live Legion tree, MoA, swarm,
+> checkpoints, providers, harness browser, skills registry. Bun-served,
 > zero dependencies, server-rendered first paint, SSE live push.
 > Reference for the shape: Ponytail v5.3's band + board
 > (DietrichGebert/ponytail, MIT) — RA writes its own.
@@ -28,6 +31,9 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ├── GET  /api/harness       matrix summary · ?model= → resolved profile
 ├── GET  /api/workflow-runs workflow run summaries (compare picker)
 ├── GET  /api/workflow-compare?a=&b=  per-step run diff (P5.5)
+├── GET  /api/skills        native skills registry (P9; web.ts handler)
+├── POST /api/promptup      PromptUp before/after (P9; web.ts handler)
+├── POST /api/run           starter composer run (P9; honest 501, below)
 ├── GET  /health · /sessions · /session?cwd= · POST /session · DELETE /session
 └── AgentTreeStore          in-memory node store, nested on read
 ```
@@ -44,7 +50,57 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 - **Privacy contract unchanged.** Session lists are metadata-only
   everywhere. Transcripts stay behind `GET /session?cwd=`.
 
-## Views
+## Modes (P9.1–P9.3)
+
+Both modes are server-rendered into one page; CSS shows exactly one.
+The header toggle is always visible in both modes — neither mode hides
+the door to the other. Choice persists in `localStorage`
+(`ra-board-mode`); `?mode=starter|advanced` overrides the saved
+preference (and saves the override). No saved preference and no
+parameter = starter.
+
+- **Starter** — "What do you want to build?" composer with starter
+  template chips, an **Improve my words** (PromptUp) button that shows
+  before/after plus a plain-language what-changed list with
+  Accept / Edit / Keep-mine (never silently replaces), one-click
+  **Run**, obvious **Stop** and **Undo**, plain-language live status
+  (human words only — no lanes/harness/pass@1 jargon; test-pinned),
+  readable latest-result + undo-point summary, skills as friendly
+  cards, teaching empty states, errors in plain language with the
+  next step.
+- **Advanced** — every existing Board surface below, reorganised
+  behind section nav, plus the full skills registry and a keyboard-first
+  **Ctrl+K command palette** (jump to section, switch mode, composer /
+  PromptUp / Run actions; arrows + Enter, Esc closes).
+- **Run / Stop honesty (residual):** the daemon has no run-execution
+  route and the Board has no approval surface yet, so `POST /api/run`
+  validates the request and returns an honest `501 run_not_wired` with
+  the exact terminal next step — it never pretends work ran. Stop is
+  shown disabled with the reason until a Board-started run exists;
+  Undo lists the real saved checkpoint files and names `ra undo`.
+  Wiring a real run route through the session/permission machinery is
+  the coordinator follow-up.
+- **Daemon wiring:** the P9 endpoints live in `ra/src/server/web.ts`
+  as `handleBoardApi(req, url, deps)` (returns `null` for paths it
+  does not own). The daemon must call it **after** its token-auth
+  check, before the 404 fallthrough, passing its project `cwd`:
+  `const p9 = await handleBoardApi(req, url, { cwd }); if (p9) return p9;`
+  Same auth as `/api/state` / `/api/board` / `/api/events`. Passing
+  `?mode=` through to `renderBoard(state, { mode })` in the daemon's
+  `GET /` is the matching one-liner (client-side override works
+  without it; no-JS advanced needs it).
+- **Skills / PromptUp loading:** `GET /api/skills` dynamically imports
+  `../skills.ts` `listSkills()` and normalizes rows; a missing
+  module/shape returns `{skills: [], error: "skills unavailable"}`
+  (200, plain empty state — never a 500, never invented skills).
+  `POST /api/promptup {prompt}` dynamically imports
+  `../promptup.ts` `promptUpLocal` and returns
+  `{original, improved, changes: [{kind, why}], source}`; validation
+  is named 400s (`invalid_json`, `prompt_required`, `prompt_empty`,
+  `prompt_too_large` over 50,000 chars); a missing module/shape is an
+  honest `503 promptup_unavailable` and the user's words stay put.
+
+## Views (advanced mode)
 
 - **Band** — live task cost, tokens in/out, active-task elapsed,
   model + harness in use, test status, agent counts, per-lane usage
@@ -83,6 +139,9 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
   (persisted probes, staleness labelled), hardware + fit estimates.
   The Band gains an intelligence strip (mode/level, escalations,
   tribunal). Absent data renders as absent.
+- **Skills** (P9) — full native registry table (name, description,
+  source, path) loaded live from `GET /api/skills`; starter mode shows
+  the same list as friendly cards.
 - **Harness** — all matrix profiles with tier, budget, edit format,
   repair strategy, eval status, per-profile smoke results, latest
   bench pass@1, and a **trend** column (P5.5): hand-computed SVG
@@ -105,9 +164,23 @@ This closes the slice-1 auth gap: the daemon no longer defaults to
 
 ## Craft law
 
-Hand-written CSS, ink/stone/brass, one accent, dense dev-tool
-layout, real numbers only. No gradients, no glass, no template
-cards, no emoji icons. The director's eyeball is the gate.
+Hand-written CSS, ink/stone/brass (director-approved 2026-12-04),
+elevated in P9: real type hierarchy + spacing scale as CSS custom
+properties, real numbers only. No gradients, no glassmorphism, no
+template cards, no emoji icons (inline SVG/CSS marks only — the
+Pareto star and the tok-up gate label included). Body and secondary
+text contrast is **≥ 4.5:1 on every surface**, computed in
+`ra/tests/board-p9.test.ts` from the served CSS variables (the
+dim-brown weakness judged 2026-12-13 is dead). Hieroglyphs are
+decorative only (`aria-hidden`, text fallback beside them).
+`prefers-reduced-motion` respected, `:focus-visible` states, aria
+labels on interactive elements, semantic landmarks + skip link.
+Narrow viewport is first-class: ≤640px starter rules (full-width
+actions, stacked cards/chips) on top of the P5.5 ≤560px Band grid —
+nothing essential clipped at 390px (Band truncation residual dead).
+Zero external assets: no http/https URLs in the served HTML
+(test-pinned), works offline on loopback. The director's eyeball is
+the gate; crew screenshots are provisional.
 
 ## Screenshots (2026-12-04, seeded demo data)
 

@@ -190,8 +190,11 @@ parameter = starter.
   module/shape returns `{skills: [], error: "skills unavailable"}`
   (200, plain empty state — never a 500, never invented skills).
   `POST /api/promptup {prompt}` dynamically imports
-  `../promptup.ts` `promptUpLocal` and returns
-  `{original, improved, changes: [{kind, why}], source}`; validation
+  `../promptup-project.ts` `promptUpForProject` (daemon cwd — never a
+  client-supplied path) and returns
+  `{original, improved, changes: [{kind, why}], source, project?}`;
+  per-project memory folds relevant `AGENTS.md`/`RA.md` conventions in
+  labelled (secrets redacted first, caps/conflicts named in `changes`); validation
   is named 400s (`invalid_json`, `prompt_required`, `prompt_empty`,
   `prompt_too_large` over 50,000 chars); a missing module/shape is an
   honest `503 promptup_unavailable` and the user's words stay put.

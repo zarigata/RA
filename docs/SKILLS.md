@@ -125,7 +125,7 @@ through the same registry and precedence. `config.permission.skill`
 
 | Skill | What it does |
 | --- | --- |
-| `promptup` | Turn a rough request into a buildable prompt — goal, context, constraints, acceptance criteria — showing the before/after. Method behind `ra promptup` and the Board PromptUp button; never silently replaces the user's words. |
+| `promptup` | Turn a rough request into a buildable prompt — goal, context, constraints, acceptance criteria — showing the before/after. Method behind `ra promptup` and the Board PromptUp button; never silently replaces the user's words. Per-project memory: relevant conventions from the project-root `AGENTS.md`/`RA.md` fold in labelled (secrets redacted first, caps labelled, user words win conflicts) across CLI (`--cwd`/`--no-project`), Board, and TUI `/promptup`. |
 | `de-slop` | Review UI/code for AI-slop tells (purple gradients, glassmorphism, emoji icons, flat hierarchy, fake data) and replace them with real palette, type, spacing, drawn marks, honest states. |
 | `plan-first` | Scope, files, order, verification, and risks written before code on multi-file or hard-to-undo work. |
 | `test-first` | Failing test before the fix/feature; red-to-green as proof; exact numbers reported. |

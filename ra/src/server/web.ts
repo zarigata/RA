@@ -24,7 +24,8 @@ import { join } from "node:path";
 import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
 import { effortFor, profileSummary, providerEffortParams, providerKindForProfile, resolveRunHarness } from "../harness/wiring.ts";
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
-import { listSessions, type Session } from "./session.ts";
+import { findSession, listSessions, type Session } from "./session.ts";
+import { buildTranscript, sessionPreview } from "./transcript.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
@@ -258,7 +259,11 @@ export interface WebState {
     id: string;
     cwd: string;
     created: number;
+    /** Last-save time (null on pre-W1 session files). */
+    updated: number | null;
     messages: number;
+    /** First user words, redacted + capped (transcript viewer lists). */
+    preview: string;
     model: string | null;
     harness: {
       profileId: string;
@@ -496,7 +501,9 @@ export function buildWebState(store: AgentTreeStore, startedAt: number): WebStat
         id: s.id,
         cwd: s.cwd,
         created: s.created,
+        updated: s.updated ?? null,
         messages: s.messages.length,
+        preview: sessionPreview(s),
         model: s.modelOverride ?? null,
         harness: resolved ? profileSummary(resolved) : null,
       };
@@ -1165,10 +1172,29 @@ function renderSessions(state: WebState): string {
         `<tr><td class="mono">${escapeHtml(s.id)}</td><td class="num">${s.messages}</td>` +
         `<td>${escapeHtml(new Date(s.created || 0).toISOString().slice(0, 19).replace("T", " "))}</td>` +
         `<td class="mono">${escapeHtml(s.cwd)}</td>` +
-        `<td>${s.harness ? `${escapeHtml(s.harness.profileId)} <span class="tier">${escapeHtml(s.harness.tier)} · ${escapeHtml(s.harness.source)} · edits ${escapeHtml(s.harness.editFormat)} · repair ${escapeHtml(s.harness.repair)}</span>` : '<span class="dim">default lane</span>'}</td></tr>`,
+        `<td>${s.harness ? `${escapeHtml(s.harness.profileId)} <span class="tier">${escapeHtml(s.harness.tier)} · ${escapeHtml(s.harness.source)} · edits ${escapeHtml(s.harness.editFormat)} · repair ${escapeHtml(s.harness.repair)}</span>` : '<span class="dim">default lane</span>'}</td>` +
+        `<td><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" aria-label="Read transcript of session ${escapeHtml(s.id)}">Read</button></td></tr>`,
     )
     .join("");
-  return `<table><thead><tr><th>Session</th><th class="num">Msgs</th><th>Created</th><th>cwd</th><th>Harness profile</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table><thead><tr><th>Session</th><th class="num">Msgs</th><th>Created</th><th>cwd</th><th>Harness profile</th><th>Transcript</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/**
+ * Starter "Your past conversations" (P9 transcript viewer): the same
+ * sessions Advanced lists, in plain words — what you asked first,
+ * when, how long it ran — each with a Read button into the shared
+ * transcript panel. Teaching empty state, never a bare blank.
+ */
+export function renderStarterConversations(state: BoardState): string {
+  const rows = state.sessions.slice(0, 6);
+  if (!rows.length) {
+    return `<div class="teaching-empty"><strong>No conversations yet — that is normal.</strong> After your first Run, the conversation will be saved here so you can re-read exactly what you asked and what RA answered.</div>`;
+  }
+  return `<ul class="conversation-list">${rows.map((s) => {
+    const when = new Date(s.updated ?? s.created ?? 0).toISOString().slice(0, 10);
+    const title = s.preview || `Conversation in ${s.cwd}`;
+    return `<li><span class="conversation-title">${escapeHtml(title)}</span><span class="conversation-meta">${escapeHtml(when)} · ${s.messages} message${s.messages === 1 ? "" : "s"}</span><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" aria-label="Read this conversation: ${escapeHtml(title)}">Read it</button></li>`;
+  }).join("")}</ul>`;
 }
 
 function renderBand(band: BandState): string {
@@ -1697,6 +1723,40 @@ code{font-family:var(--font-mono);color:var(--brass2)}
 #palette-list li .palette-hint{font-size:var(--fs-xs);color:var(--dim)}
 #palette-list li[aria-selected="true"]{background:var(--panel3);color:var(--text)}
 .palette-foot{padding:var(--s2) var(--s4);border-top:1px solid var(--line-soft);color:var(--dim);font-size:var(--fs-xs)}
+/* ---- transcript viewer (P9 queue; shared starter + advanced) ---- */
+.btn-small{padding:.35rem .9rem;min-height:2.5rem;font-size:var(--fs-sm)}
+.conversation-list{margin:0;padding:0;list-style:none}
+.conversation-list li{display:flex;gap:var(--s3);align-items:center;padding:var(--s2) 0;border-bottom:1px solid var(--line-soft);flex-wrap:wrap}
+.conversation-list .conversation-title{font-weight:600;flex:1 1 16rem;min-width:0;overflow-wrap:break-word}
+.conversation-list .conversation-meta{color:var(--dim);font-size:var(--fs-sm);white-space:nowrap}
+#transcript-panel{max-width:56rem;margin:var(--s5) auto 0;padding:0 var(--s5)}
+#transcript-panel[hidden]{display:none}
+.transcript-card{background:var(--panel);border:1px solid var(--brass);border-radius:var(--radius-lg);padding:var(--s4)}
+.transcript-head{display:flex;gap:var(--s3);align-items:flex-start;flex-wrap:wrap}
+.transcript-head h3{margin:0;font-family:var(--font-display);font-size:var(--fs-lg);flex:1 1 16rem;min-width:0;overflow-wrap:break-word}
+.transcript-meta{color:var(--dim);font-size:var(--fs-sm);margin:var(--s2) 0 0}
+.transcript-meta .transcript-warn{color:var(--brass2)}
+.transcript-controls{display:flex;gap:var(--s3);flex-wrap:wrap;margin:var(--s4) 0}
+.transcript-controls input[type="search"]{flex:1 1 14rem;background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:var(--fs-md);padding:.55rem .8rem;border-radius:var(--radius);min-height:2.75rem}
+.transcript-controls select{background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:var(--fs-md);padding:.55rem .8rem;border-radius:var(--radius);min-height:2.75rem}
+.transcript-showing{color:var(--dim);font-size:var(--fs-sm);margin:0 0 var(--s3)}
+.transcript-messages{display:flex;flex-direction:column;gap:var(--s3);max-height:70vh;overflow:auto;padding-right:var(--s1)}
+.transcript-msg{background:var(--panel2);border:1px solid var(--line-soft);border-left:3px solid var(--line);border-radius:var(--radius);padding:var(--s3)}
+.transcript-msg-user{border-left-color:var(--brass2)}
+.transcript-msg-system{border-style:dashed}
+.transcript-msg-head{display:flex;gap:var(--s3);align-items:baseline;flex-wrap:wrap;margin-bottom:var(--s2)}
+.transcript-role{font-size:var(--fs-xs);font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--brass2)}
+.transcript-msg-assistant .transcript-role{color:var(--saved)}
+.transcript-msg-system .transcript-role{color:var(--dim)}
+.transcript-when{color:var(--dim);font-size:var(--fs-xs);font-family:var(--font-mono)}
+.transcript-body{margin:0;white-space:pre-wrap;word-break:break-word;font-size:var(--fs-md)}
+.transcript-note{color:var(--dim);font-size:var(--fs-sm);margin:var(--s2) 0 0}
+.transcript-msg .btn-small{margin-top:var(--s2)}
+@media(max-width:640px){
+  #transcript-panel{padding:0 var(--s4)}
+  .conversation-list .btn-small{flex:1 1 100%}
+  .transcript-controls input[type="search"],.transcript-controls select{flex:1 1 100%}
+}
 @media (prefers-reduced-motion: reduce){
   html{scroll-behavior:auto}
   *,*::before,*::after{transition:none!important;animation:none!important}
@@ -1858,7 +1918,7 @@ function renderSessionsInto(container, sessions) {
   if (!sessions.length) { container.appendChild(el('p', 'empty', 'No sessions yet.')); return; }
   const table = el('table');
   const thead = el('thead'); const htr = el('tr');
-  for (const h of ['Session', 'Msgs', 'Created', 'cwd', 'Harness profile']) htr.appendChild(el('th', null, h));
+  for (const h of ['Session', 'Msgs', 'Created', 'cwd', 'Harness profile', 'Transcript']) htr.appendChild(el('th', null, h));
   thead.appendChild(htr); table.appendChild(thead);
   const tbody = el('tbody');
   for (const s of sessions) {
@@ -1868,6 +1928,13 @@ function renderSessionsInto(container, sessions) {
     tr.appendChild(el('td', null, new Date(s.created || 0).toISOString().slice(0, 19).replace('T', ' ')));
     tr.appendChild(el('td', 'mono', s.cwd));
     tr.appendChild(el('td', null, s.harness ? s.harness.profileId + ' (' + s.harness.tier + ' · ' + s.harness.source + ' · edits ' + s.harness.editFormat + ' · repair ' + s.harness.repair + ')' : 'default lane'));
+    const readCell = el('td');
+    const readBtn = el('button', 'btn btn-small transcript-btn', 'Read');
+    readBtn.type = 'button';
+    readBtn.dataset.sessionId = s.id;
+    readBtn.setAttribute('aria-label', 'Read transcript of session ' + s.id);
+    readCell.appendChild(readBtn);
+    tr.appendChild(readCell);
     tbody.appendChild(tr);
   }
   table.appendChild(tbody); container.appendChild(table);
@@ -1881,6 +1948,7 @@ function render(s) {
   renderTreeInto(document.getElementById('tree'), s.tree);
   renderSessionsInto(document.getElementById('sessions'), s.sessions);
   if (typeof renderStarterStatus === 'function') renderStarterStatus(s);
+  if (typeof renderStarterConversations === 'function') renderStarterConversations(s);
 }
 document.getElementById('board-filter').addEventListener('input', applyBoardFilter);
 document.getElementById('board-status').addEventListener('change', applyBoardFilter);
@@ -2300,6 +2368,14 @@ function runPaletteAction(action) {
   if (action === 'focus-composer') { setMode('starter', true); composer.focus(); composer.scrollIntoView(); return; }
   if (action === 'promptup') { setMode('starter', true); runPromptUp(); return; }
   if (action === 'run') { setMode('starter', true); runComposer(); return; }
+  if (action === 'read-conversation') {
+    setMode('starter', true);
+    const section = document.getElementById('conversations-heading');
+    if (section) section.scrollIntoView();
+    const first = document.querySelector('#starter-conversations .transcript-btn');
+    if (first) first.focus();
+    return;
+  }
   if (action.startsWith('jump-')) {
     setMode('advanced', true);
     const target = document.getElementById(action.slice(5));
@@ -2324,6 +2400,186 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (palette.hidden) openPalette(); else closePalette();
   } else if (e.key === 'Escape' && !palette.hidden) closePalette();
+});
+
+// ---- Transcript viewer (P9 queue): one panel, both modes. Content
+// arrives redacted + capped from /api/session-transcript and is only
+// ever inserted via textContent — a hostile transcript stays text.
+function renderStarterConversations(s) {
+  const host = document.getElementById('starter-conversations');
+  if (!host || !s.sessions) return;
+  host.textContent = '';
+  const rows = s.sessions.slice(0, 6);
+  if (!rows.length) {
+    const empty = el('div', 'teaching-empty');
+    empty.appendChild(el('strong', null, 'No conversations yet — that is normal.'));
+    empty.appendChild(document.createTextNode(' After your first Run, the conversation will be saved here so you can re-read exactly what you asked and what RA answered.'));
+    host.appendChild(empty);
+    return;
+  }
+  const ul = el('ul', 'conversation-list');
+  for (const sess of rows) {
+    const li = el('li');
+    const title = sess.preview || ('Conversation in ' + sess.cwd);
+    li.appendChild(el('span', 'conversation-title', title));
+    const when = new Date(sess.updated || sess.created || 0).toISOString().slice(0, 10);
+    li.appendChild(el('span', 'conversation-meta', when + ' · ' + sess.messages + ' message' + (sess.messages === 1 ? '' : 's')));
+    const btn = el('button', 'btn btn-small transcript-btn', 'Read it');
+    btn.type = 'button';
+    btn.dataset.sessionId = sess.id;
+    btn.setAttribute('aria-label', 'Read this conversation: ' + title);
+    li.appendChild(btn);
+    ul.appendChild(li);
+  }
+  host.appendChild(ul);
+}
+let transcriptReturnFocus = null;
+let transcriptData = null;
+function transcriptPlain() { return document.body.dataset.mode !== 'advanced'; }
+function closeTranscript() {
+  const panel = document.getElementById('transcript-panel');
+  panel.hidden = true;
+  panel.textContent = '';
+  transcriptData = null;
+  if (transcriptReturnFocus && transcriptReturnFocus.focus) transcriptReturnFocus.focus();
+}
+function transcriptWhen(ts) {
+  if (!ts) return '';
+  return new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
+}
+function renderTranscriptMessages() {
+  const host = document.getElementById('transcript-messages');
+  const showing = document.getElementById('transcript-showing');
+  if (!host || !transcriptData) return;
+  const q = document.getElementById('transcript-search').value.trim().toLowerCase();
+  const role = document.getElementById('transcript-role').value;
+  const plain = transcriptPlain();
+  host.textContent = '';
+  let shown = 0;
+  for (const m of transcriptData.messages) {
+    if (role && m.role !== role) continue;
+    if (q && m.content.toLowerCase().indexOf(q) === -1) continue;
+    shown++;
+    const card = el('article', 'transcript-msg transcript-msg-' + m.role);
+    const head = el('div', 'transcript-msg-head');
+    head.appendChild(el('span', 'transcript-role', plain ? m.plainRole : m.role));
+    if (m.ts) head.appendChild(el('span', 'transcript-when', transcriptWhen(m.ts)));
+    head.appendChild(el('span', 'transcript-when', m.chars.toLocaleString() + ' chars'));
+    card.appendChild(head);
+    const body = el('p', 'transcript-body');
+    const COLLAPSE_AT = 1200;
+    if (m.content.length > COLLAPSE_AT) {
+      body.textContent = m.content.slice(0, COLLAPSE_AT) + '…';
+      card.appendChild(body);
+      const toggle = el('button', 'btn btn-small', 'Show the whole message');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.addEventListener('click', () => {
+        const open = toggle.getAttribute('aria-expanded') === 'true';
+        body.textContent = open ? m.content.slice(0, COLLAPSE_AT) + '…' : m.content;
+        toggle.textContent = open ? 'Show the whole message' : 'Show less';
+        toggle.setAttribute('aria-expanded', open ? 'false' : 'true');
+      });
+      card.appendChild(toggle);
+    } else {
+      body.textContent = m.content;
+      card.appendChild(body);
+    }
+    if (m.truncated) card.appendChild(el('p', 'transcript-note', plain
+      ? 'This message was very long, so only the first part is shown here. The full text is still saved on this computer.'
+      : 'Truncated at the Board cap — full text remains in the session file.'));
+    if (m.redactions) card.appendChild(el('p', 'transcript-note', m.redactions + ' secret-looking value' + (m.redactions === 1 ? ' was' : 's were') + ' hidden in this message.'));
+    host.appendChild(card);
+  }
+  if (!shown) host.appendChild(el('p', 'empty', transcriptData.messages.length
+    ? 'No messages match that search. Clear the search to see the whole conversation.'
+    : 'This conversation has no messages yet.'));
+  showing.textContent = 'Showing ' + shown + ' of ' + transcriptData.messages.length + ' message' + (transcriptData.messages.length === 1 ? '' : 's') + '.';
+}
+async function openTranscript(sessionId, opener) {
+  const panel = document.getElementById('transcript-panel');
+  transcriptReturnFocus = opener || document.activeElement;
+  panel.hidden = false;
+  panel.textContent = '';
+  const card = el('div', 'transcript-card');
+  const head = el('div', 'transcript-head');
+  const title = el('h3', null, transcriptPlain() ? 'Reading a past conversation…' : 'Loading transcript…');
+  title.tabIndex = -1;
+  head.appendChild(title);
+  const closeBtn = el('button', 'btn btn-small', 'Close');
+  closeBtn.type = 'button';
+  closeBtn.addEventListener('click', closeTranscript);
+  head.appendChild(closeBtn);
+  card.appendChild(head);
+  panel.appendChild(card);
+  panel.scrollIntoView();
+  title.focus();
+  try {
+    const r = await fetch('/api/session-transcript?id=' + encodeURIComponent(sessionId));
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok || !body.transcript) {
+      title.textContent = transcriptPlain() ? 'That conversation could not be opened' : 'Transcript unavailable';
+      card.appendChild(el('p', 'transcript-meta', body.error || 'Something went wrong on this computer. The saved conversation itself is untouched.'));
+      return;
+    }
+    transcriptData = body.transcript;
+    const t = transcriptData;
+    const plain = transcriptPlain();
+    title.textContent = plain ? 'Your conversation, word for word' : 'Transcript · ' + t.id;
+    const meta = el('p', 'transcript-meta');
+    const bits = [];
+    bits.push(t.messageCount + ' message' + (t.messageCount === 1 ? '' : 's') + ' in ' + t.cwd);
+    if (plain) bits.push(t.counts.user + ' from you, ' + t.counts.assistant + ' from RA' + (t.counts.system ? ', ' + t.counts.system + ' setup note' + (t.counts.system === 1 ? '' : 's') : ''));
+    else bits.push(t.counts.user + ' user · ' + t.counts.assistant + ' assistant · ' + t.counts.system + ' system · ' + t.totalChars.toLocaleString() + ' chars' + (t.model ? ' · model ' + t.model : ''));
+    meta.appendChild(document.createTextNode(bits.join(' — ') + '.'));
+    if (t.omittedMessages) {
+      const warn = el('span', 'transcript-warn', ' The oldest ' + t.omittedMessages + ' message' + (t.omittedMessages === 1 ? ' is' : 's are') + ' not shown here (Board size limit) — nothing was deleted.');
+      meta.appendChild(warn);
+    }
+    if (t.redactions) meta.appendChild(document.createTextNode(' ' + t.redactions + ' secret-looking value' + (t.redactions === 1 ? ' was' : 's were') + ' hidden before showing this.'));
+    card.appendChild(meta);
+    const controls = el('div', 'transcript-controls');
+    const search = el('input');
+    search.type = 'search';
+    search.id = 'transcript-search';
+    search.placeholder = plain ? 'Search inside this conversation…' : 'Filter messages…';
+    search.setAttribute('aria-label', 'Search inside this conversation');
+    search.addEventListener('input', renderTranscriptMessages);
+    controls.appendChild(search);
+    const roleSel = el('select');
+    roleSel.id = 'transcript-role';
+    roleSel.setAttribute('aria-label', 'Show only messages from');
+    const roleOptions = plain
+      ? [['', 'Everyone'], ['user', 'Only me'], ['assistant', 'Only RA'], ['system', 'Only setup notes']]
+      : [['', 'all roles'], ['user', 'user'], ['assistant', 'assistant'], ['system', 'system']];
+    for (const pair of roleOptions) {
+      const opt = el('option', null, pair[1]);
+      opt.value = pair[0];
+      roleSel.appendChild(opt);
+    }
+    roleSel.addEventListener('change', renderTranscriptMessages);
+    controls.appendChild(roleSel);
+    card.appendChild(controls);
+    const showing = el('p', 'transcript-showing');
+    showing.id = 'transcript-showing';
+    showing.setAttribute('role', 'status');
+    card.appendChild(showing);
+    const messages = el('div', 'transcript-messages');
+    messages.id = 'transcript-messages';
+    card.appendChild(messages);
+    renderTranscriptMessages();
+  } catch {
+    title.textContent = transcriptPlain() ? 'Could not reach RA on this computer' : 'Transcript fetch failed';
+    card.appendChild(el('p', 'transcript-meta', 'The page lost its connection to the RA program running locally. Check that RA is still running, then try again.'));
+  }
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('.transcript-btn') : null;
+  if (btn && btn.dataset.sessionId) openTranscript(btn.dataset.sessionId, btn);
+});
+document.addEventListener('keydown', (e) => {
+  const panel = document.getElementById('transcript-panel');
+  if (e.key === 'Escape' && panel && !panel.hidden && palette.hidden) closeTranscript();
 });
 
 render(state);
@@ -2560,6 +2816,11 @@ export function renderStarter(state: BoardState): string {
 <div class="starter-section" aria-labelledby="recent-heading">
 <h3 id="recent-heading">Recent work</h3>
 <div id="starter-recent">${renderStarterRecent(state)}</div>
+</div>
+<div class="starter-section" aria-labelledby="conversations-heading">
+<h3 id="conversations-heading">Your past conversations</h3>
+<p class="lede">Every conversation is saved on this computer. Read one back any time to see exactly what you asked and what RA answered.</p>
+<div id="starter-conversations">${renderStarterConversations(state)}</div>
 <p class="lede">Want every dial and number? <button type="button" class="btn" id="starter-to-advanced">Open Advanced mode</button></p>
 </div>
 </div>`;
@@ -2587,6 +2848,7 @@ const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string }> =
   { action: "jump-harness-section", label: "Jump: Harness matrix and gate", hint: "advanced" },
   { action: "jump-skills-section", label: "Jump: Skills registry", hint: "advanced" },
   { action: "jump-sessions-section", label: "Jump: Sessions", hint: "advanced" },
+  { action: "read-conversation", label: "Read a past conversation", hint: "starter" },
 ];
 
 export function renderPalette(): string {
@@ -2617,6 +2879,7 @@ export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}):
 </div>
 <button type="button" id="palette-btn" aria-haspopup="dialog" aria-label="Open the command palette">Commands<kbd>Ctrl K</kbd></button>
 <span id="health">daemon pid ${state.health.pid}</span></header>
+<div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>
 ${renderStarter(state)}
 <div id="band" role="region" aria-label="Live telemetry band">${renderBand(state.band)}</div>
 <nav id="advanced-nav" aria-label="Advanced Board sections"><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#harness-section">Harness</a><a href="#skills-section">Skills</a><a href="#sessions-section">Sessions</a></nav>
@@ -2639,7 +2902,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
 </main>
 </div>
-<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · sessions metadata-only; transcripts stay behind <code>GET /session?cwd=</code></footer>
+<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled)</footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
@@ -2708,6 +2971,8 @@ export interface BoardApiDeps {
   loadPromptUpModule?: () => Promise<unknown>;
   /** Board run manager (daemon owns one); default is a lazy singleton. */
   boardRun?: BoardRunManager;
+  /** Injectable for tests; default scans the session store by id. */
+  findSessionById?: (id: string) => Session | null;
 }
 
 export const PROMPT_MAX_CHARS = 50_000;
@@ -2962,8 +3227,27 @@ export async function handleRunApprovalApi(req: Request, deps: BoardApiDeps = {}
  * the daemon's existing routing (auth, SSE, state, board, tree,
  * sessions) is untouched. Wire AFTER the daemon's auth check.
  */
+/**
+ * GET /api/session-transcript?id= — one saved conversation, shaped
+ * for the Board viewer (redacted, capped, caps labelled — see
+ * transcript.ts). The id is matched exactly against the session
+ * store scan (never used as a filesystem path), so a hostile id can
+ * only miss. Session ids may be project paths (id === cwd on the
+ * primary session), hence no charset restriction, just a length cap.
+ */
+export function handleTranscriptApi(url: URL, deps: BoardApiDeps = {}): Response {
+  const id = url.searchParams.get("id") ?? "";
+  if (!id) return apiJson({ ok: false, error: "id is required: pass ?id=<session id> from the sessions list" }, 400);
+  if (id.length > 512) return apiJson({ ok: false, error: "id is too long to be a session id" }, 400);
+  const find = deps.findSessionById ?? findSession;
+  const session = find(id);
+  if (!session) return apiJson({ ok: false, error: `unknown session: ${id}` }, 404);
+  return apiJson({ ok: true, transcript: buildTranscript(session) });
+}
+
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
   if (req.method === "GET" && url.pathname === "/api/skills") return handleSkillsApi(deps);
+  if (req.method === "GET" && url.pathname === "/api/session-transcript") return handleTranscriptApi(url, deps);
   if (req.method === "POST" && url.pathname === "/api/promptup") return handlePromptUpApi(req, deps);
   if (req.method === "POST" && url.pathname === "/api/run") return handleRunApi(req, deps);
   if (req.method === "GET" && url.pathname === "/api/run") return handleRunStatusApi(deps);

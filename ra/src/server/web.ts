@@ -2400,7 +2400,7 @@ function wfRenderList() {
       const li = el('li', 'skill-card workflow-card');
       li.appendChild(el('h4', null, w.name));
       li.appendChild(el('p', null, w.description || 'A saved multi-step plan.'));
-      const meta = w.steps + ' step' + (w.steps === 1 ? '' : 's') + (detail ? ' · budget cap ' + fmtTokens(w.budgetTokens) + ' tokens' : '') + (w.requiresPack ? ' · needs pack ' + w.requiresPack : '') + (w.packInventory ? ' · plan built from a project pack' : '');
+      const meta = (w.packInventory ? 'steps built from a project pack' : w.steps + ' step' + (w.steps === 1 ? '' : 's')) + (detail ? ' · budget cap ' + fmtTokens(w.budgetTokens) + ' tokens' : '') + (w.requiresPack ? ' · needs pack ' + w.requiresPack : '');
       li.appendChild(el('p', 'workflow-meta', meta));
       if (detail) li.appendChild(el('p', 'workflow-meta', w.file));
       const btn = el('button', 'btn btn-small', wfState.selected === w.name ? 'Plan open below' : 'See the plan');
@@ -2533,7 +2533,8 @@ function wfRenderPlan() {
     const preview = wfState.preview;
     if (preview && preview.name === summary.name) {
       panel.appendChild(el('p', 'plan-cost', preview.modeLabel + '. ' + preview.costClass));
-      const totals = preview.stepCount + ' steps: ' + preview.aiSteps + ' helper, ' + preview.toolSteps + ' tool, ' + preview.checkSteps + ' check · budget cap ' + fmtTokens(preview.budgetTokens) + ' tokens' + (preview.pack ? ' · pack ' + preview.pack : '');
+      const otherSteps = preview.stepCount - preview.aiSteps - preview.toolSteps - preview.checkSteps;
+      const totals = preview.stepCount + ' steps: ' + preview.aiSteps + ' helper, ' + preview.toolSteps + ' tool, ' + preview.checkSteps + ' check' + (otherSteps > 0 ? ', ' + otherSteps + ' routing' : '') + ' · budget cap ' + fmtTokens(preview.budgetTokens) + ' tokens' + (preview.pack ? ' · pack ' + preview.pack : '');
       panel.appendChild(el('p', 'plan-lede', totals));
       if (preview.inputs && preview.inputs.length) {
         panel.appendChild(el('p', 'plan-lede', 'Inputs: ' + preview.inputs.map((i) => i.name + ' = ' + i.value).join(' · ')));

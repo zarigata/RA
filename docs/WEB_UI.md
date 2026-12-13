@@ -38,6 +38,13 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ├── POST /api/run/stop      stop the Board run (deny pending + cancel)
 ├── POST /api/run/approval  decide a parked approval {id, decision}
 ├── GET  /api/session-transcript?id=  one conversation, redacted + capped (P9 queue)
+├── GET  /api/workflows     saved workflows + broken-file failures (P9 queue)
+├── POST /api/workflows/preview  plan preview + one-time approval token
+├── POST /api/workflows/launch   launch exactly the previewed plan {token}
+├── POST /api/workflows/deny     deny a previewed plan {token} — nothing runs
+├── GET  /api/workflows/run      workflow run snapshot (progress + approvals)
+├── POST /api/workflows/stop     stop the workflow run (deny pending + cancel)
+├── POST /api/workflows/approval decide a parked per-tool approval {id, decision}
 ├── GET  /health · /sessions · /session?cwd= · POST /session · DELETE /session
 └── AgentTreeStore          in-memory node store, nested on read
 ```
@@ -115,11 +122,65 @@ parameter = starter.
   the DOM via `textContent` only (test-pinned). Screenshots
   `docs/assets/ra-board-transcript-{starter,starter-narrow,advanced}-2026-12-13.png`
   (scripted fixture session, labelled).
+- **Workflow launcher (P9 queue, 2026-12-13):** starter gains
+  **Saved workflows — ready-made multi-step jobs**; advanced gains the
+  same launcher as a Workflows section with raw detail (lanes,
+  budgets, scopes, file); Ctrl+K gains "Run a saved workflow". A
+  workflow is a TypeScript program on the user's computer — tool/check
+  steps run real commands in both modes, a live run spends model
+  calls — so the Board never launches from a bare click
+  (`ra/src/server/board-workflow.ts`):
+  1. **List** (`GET /api/workflows`) — plain-language cards; broken
+     workflow files are named with their errors, never silently
+     skipped; empty list is a teaching state. Listing loads each
+     workflow module to read its plan (same trust as
+     `ra workflow list` / hooks — the user's own code), and the UI
+     says so.
+  2. **Plan preview** (`POST /api/workflows/preview {name, inputs,
+     mode}`) — inputs form from the declared schema, mode choice
+     (**Practice run** = recorded lanes, no AI models called, no
+     model cost, tool/check steps still really run — starter default,
+     PROVISIONAL; **Real run** = live, may cost money, budget cap
+     labelled a limit not a price quote), then the exact plan in
+     plain words: every step, write scopes, commands the plan can
+     run, warnings. Names match exactly against the loaded list,
+     never as paths (hostile names 404 by name); inputs are capped
+     and re-validated server-side. The preview issues a one-time
+     approval token (10-minute expiry) bound to a hash of that plan.
+  3. **Approve / deny** — **Approve and run this plan**
+     (`POST /api/workflows/launch {token}`) re-loads the workflow and
+     re-checks the plan hash: what runs is what was approved, and a
+     changed plan is refused by name. **Not now**
+     (`POST /api/workflows/deny`) kills the token. Deny, expiry, and
+     changed plan all run nothing; editing inputs/mode after preview
+     invalidates the preview in the UI. Busy (composer run or another
+     workflow) is `409` and the approval is kept until expiry.
+  4. **Run** — existing machinery: `runWorkflow` on the Legion
+     scheduler (pack binding incl. pack-inventory expansion, run
+     record checkpointed as usual), session recorded, plain-language
+     progress + result (redacted, capped, truncation labelled),
+     **Stop** denies parked approvals and cancels active agents
+     (a step already running a command may finish — the result says
+     what actually happened). Per-tool asks inside live agent steps
+     park on this page: the workflow runner now threads an
+     `ApprovalBroker` into its live lane, and the Board forces mode
+     `ask` (web never auto-approves, PROVISIONAL; 15-minute deny
+     timeout). Recorded-mode token/cost numbers are labelled practice
+     estimates; live cost is labelled price-table, provider bill is
+     truth.
+  Screenshots `docs/assets/ra-board-workflow-launcher{,-narrow}-2026-12-13.png`
+  (real shipped workflow list + review-change plan preview from the
+  daemon; nothing was launched). Tests inject a scripted executor +
+  loader (recorded lane, labelled) — no test executes a real
+  workflow module or spends a model call; the director's first real
+  launch is the live proof.
 - **Daemon wiring:** the P9 endpoints live in `ra/src/server/web.ts`
   as `handleBoardApi(req, url, deps)` (returns `null` for paths it
   does not own). The daemon must call it **after** its token-auth
   check, before the 404 fallthrough, passing its project `cwd`:
-  `const p9 = await handleBoardApi(req, url, { cwd, boardRun }); if (p9) return p9;` (daemon owns one `BoardRunManager({ cwd })`)
+  `const p9 = await handleBoardApi(req, url, { cwd, boardRun, boardWorkflow }); if (p9) return p9;`
+  (daemon owns one `BoardRunManager` + one `BoardWorkflowManager`,
+  cross-wired so only one Board job runs at a time)
   Same auth as `/api/state` / `/api/board` / `/api/events`. Passing
   `?mode=` through to `renderBoard(state, { mode })` in the daemon's
   `GET /` is the matching one-liner (client-side override works

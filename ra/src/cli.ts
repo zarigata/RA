@@ -324,7 +324,7 @@ Configure:
 Extend:
   ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
   ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
-  ra skills list|show|run|new [--json]  Native skills (P9.4): bundled + user + project SKILL.md registry
+  ra skills list|show|run|new|import [--json]  Native skills (P9.4): bundled + user + project SKILL.md registry; import validates then installs with provenance
   ra promptup [--json] [--cwd DIR] [--no-project] "<prompt>"  PromptUp (P9.5): local-first prompt improvement + project AGENTS.md rules, before/after
   ra mcp list|status|add|remove|debug|auth  MCP server management
   ra github install          Install the RA GitHub Action (/ra comment trigger)
@@ -2037,19 +2037,25 @@ if (args[0] === "skills") {
   // $ARGUMENTS substituted, labelled with source + path provenance.
   const positional = validateFlags({
     value: ["--cwd"],
-    bool: ["--json"],
-    usage: "ra skills list|show <name>|run <name> [args...]|new <name> [--cwd DIR] [--json]",
+    bool: ["--json", "--project", "--force"],
+    usage: "ra skills list|show <name>|run <name> [args...]|new <name>|import <path> [--project] [--force] [--cwd DIR] [--json]",
   });
   const asJson = args.includes("--json");
   const skillCwd = flagValue("--cwd") ?? process.cwd();
   const sub = positional[0] ?? "list";
   const { discoverSkills, getSkill, scaffoldSkill, substituteSkillArguments } = await import("./skills.ts");
-  const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name> [--cwd DIR] [--json]";
+  const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name>|import <path> [--project] [--force] [--cwd DIR] [--json]";
+  if (sub !== "import" && (args.includes("--project") || args.includes("--force"))) {
+    usageFail(`ra skills ${sub}: --project/--force only apply to import. ${usage}`);
+  }
   if (sub === "list") {
     if (positional.length > 1) usageFail(`ra skills list: unexpected argument '${positional[1]}'. ${usage}`);
     const { skills, diagnostics } = discoverSkills(skillCwd);
+    const { skillUsageCounts } = await import("./skills-usage.ts");
+    const usageReport = skillUsageCounts();
     if (asJson) {
-      console.log(JSON.stringify({ skills, diagnostics }, null, 2));
+      const withUsage = skills.map((s) => ({ ...s, usage: usageReport.counts.get(s.name) ?? null }));
+      console.log(JSON.stringify({ skills: withUsage, diagnostics, usageSkippedLines: usageReport.skippedLines }, null, 2));
     } else {
       const lines: string[] = [];
       for (const source of ["project", "user", "bundled"] as const) {
@@ -2059,6 +2065,12 @@ if (args[0] === "skills") {
         for (const s of group) {
           lines.push(`  ${s.name} — ${s.description}`);
           if (s.whenToUse) lines.push(`    when: ${s.whenToUse}`);
+          if (s.imported) {
+            lines.push(`    imported (untrusted) from ${s.imported.source} on ${s.imported.importedAt.slice(0, 10)}${s.imported.scripts.length ? `; scripts installed inert, never run by RA: ${s.imported.scripts.join(", ")}` : ""}`);
+            for (const t of s.imported.tampered) lines.push(`    ! ${t}`);
+          }
+          const u = usageReport.counts.get(s.name);
+          if (u) lines.push(`    used ${u.total} time${u.total === 1 ? "" : "s"} (last ${u.lastAt.slice(0, 10)})`);
         }
       }
       if (!skills.length) lines.push("no skills found (bundled ra/skills, ~/.ra/skills, or .ra/skills in this project)");
@@ -2086,14 +2098,21 @@ if (args[0] === "skills") {
       process.exit(EXIT.USAGE);
     }
     if (sub === "show") {
+      const { skillUsageCounts } = await import("./skills-usage.ts");
+      const u = skillUsageCounts().counts.get(skill.name) ?? null;
+      const provLines = skill.imported
+        ? `\nimported (untrusted) from ${skill.imported.source} on ${skill.imported.importedAt}${skill.imported.scripts.length ? `\nscripts (inert, never run by RA): ${skill.imported.scripts.join(", ")}` : ""}${skill.imported.tampered.map((t) => `\n! ${t}`).join("")}`
+        : "";
       console.log(
         asJson
-          ? JSON.stringify(skill, null, 2)
-          : `${skill.name} [${skill.source}] — ${skill.description}\npath: ${skill.path}${skill.whenToUse ? `\nwhen: ${skill.whenToUse}` : ""}\n\n${skill.body}`,
+          ? JSON.stringify({ ...skill, usage: u }, null, 2)
+          : `${skill.name} [${skill.source}] — ${skill.description}\npath: ${skill.path}${skill.whenToUse ? `\nwhen: ${skill.whenToUse}` : ""}${provLines}\nused: ${u ? `${u.total} time${u.total === 1 ? "" : "s"} (last ${u.lastAt})` : "never yet"}\n\n${skill.body}`,
       );
       process.exit(EXIT.OK);
     }
     const skillArgs = positional.slice(2).join(" ");
+    const { recordSkillUse } = await import("./skills-usage.ts");
+    recordSkillUse(skill.name, "cli");
     const rendered = substituteSkillArguments(skill.body, skillArgs);
     console.log(
       asJson
@@ -2120,6 +2139,37 @@ if (args[0] === "skills") {
     } catch (e) {
       console.error(e instanceof Error ? e.message : String(e));
       process.exit(EXIT.USAGE);
+    }
+  }
+  if (sub === "import") {
+    // Validate-then-install (skills-import.ts): malformed/hostile source
+    // exits 3 (config — the file is wrong), collision/usage exits 2.
+    const source = positional[1];
+    if (!source || positional.length > 2) {
+      console.error(`Usage: ra skills import <path> [--project] [--force] [--cwd DIR] [--json] — path is a skill directory or a SKILL.md file`);
+      process.exit(EXIT.USAGE);
+    }
+    const { importSkill, SkillImportError } = await import("./skills-import.ts");
+    try {
+      const result = importSkill(source, {
+        cwd: skillCwd,
+        project: args.includes("--project"),
+        force: args.includes("--force"),
+      });
+      console.log(
+        asJson
+          ? JSON.stringify(result, null, 2)
+          : [
+              `skill '${result.name}' imported (untrusted) from ${result.source}`,
+              `installed: ${result.installedPath} (${result.files.length} file${result.files.length === 1 ? "" : "s"})`,
+              ...result.warnings.map((w) => `note: ${w}`),
+              `check it with: ra skills show ${result.name}`,
+            ].join("\n"),
+      );
+      process.exit(EXIT.OK);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(e instanceof SkillImportError && e.kind === "invalid" ? EXIT.CONFIG : EXIT.USAGE);
     }
   }
   console.error(`ra skills: unknown subcommand '${sub}'. ${usage}`);

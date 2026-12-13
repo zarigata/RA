@@ -641,6 +641,9 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       if (skill) {
         const body = loadSkillBody(skill.name, c.ctx.cwd);
         if (body !== null) {
+          // Real invocation (TUI injects through this slash path too).
+          const { recordSkillUse } = await import("../skills-usage.ts");
+          recordSkillUse(skill.name, "slash");
           const words = arg.split(/\s+/).filter(Boolean);
           const prompt = body.replace(/\$ARGUMENTS/g, arg).replace(/\$(\d+)/g, (_, n) => words[Number(n) - 1] ?? "");
           const result = await runTaskAgent("anubis", prompt, c.config, c.ctx, loadEnv(ANUBIS_HOME), c.runOpts);

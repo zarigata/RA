@@ -17,6 +17,10 @@ import { homedir } from "node:os";
 // ponytail: RA_PLUGIN_HOME seam shared with hook-shim — prod callers never set it.
 const userHome = () => process.env.RA_PLUGIN_HOME ?? homedir();
 import type { RaConfig } from "../../anubis/src/config.ts";
+import { skillProvenance, type SkillProvenance } from "./skills-provenance.ts";
+import { recordSkillUse } from "./skills-usage.ts";
+
+export type { SkillProvenance };
 
 export type SkillSource = "project" | "user" | "bundled";
 
@@ -27,6 +31,8 @@ export interface SkillEntry {
   whenToUse?: string;
   path: string;
   source: SkillSource;
+  /** Import provenance when installed via `ra skills import` (untrusted). */
+  imported?: SkillProvenance;
 }
 
 /** A skill folder that was found but refused, named so the user can fix it. */
@@ -172,12 +178,14 @@ export function discoverSkills(cwd = process.cwd(), opts: SkillDiscoveryOptions 
         diagnostics.push({ name, path: p, source, problem: "description missing (frontmatter needs a one-line `description:`)" });
         continue;
       }
+      const imported = skillProvenance(join(dir, name));
       skills.set(name, {
         name,
         description: fm.description,
         ...(fm.whenToUse ? { whenToUse: fm.whenToUse } : {}),
         path: p,
         source,
+        ...(imported ? { imported } : {}),
       });
     }
   }
@@ -379,5 +387,6 @@ export function toolSkill(ctx: { cwd: string }, arg: string, config?: RaConfig):
     const known = skills.map((s) => s.name);
     return `Error: skill '${name}' not found.${known.length ? ` Available: ${known.join(", ")}` : ""}`;
   }
+  recordSkillUse(name, "agent"); // real invocation; listing above is not a use
   return `Skill '${name}' loaded. Follow it for the rest of this task:\n\n${body}`;
 }

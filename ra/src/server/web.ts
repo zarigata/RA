@@ -1572,6 +1572,10 @@ body[data-mode="advanced"] #starter-mode{display:none}
 .skill-card h4{margin:0 0 var(--s1);font-size:var(--fs-md);text-transform:none;letter-spacing:0;color:var(--text)}
 .skill-card p{margin:0;color:var(--dim);font-size:var(--fs-sm)}
 .skill-card .skill-source{margin-top:var(--s2);font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.skill-card .skill-meta{margin-top:var(--s2);font-size:var(--fs-xs);color:var(--dim)}
+.skill-card .skill-warn{margin-top:var(--s2);font-size:var(--fs-xs);color:var(--err)}
+#skills-registry td:first-child{white-space:nowrap}
+#skills-registry .skill-warn{color:var(--err)}
 .recent-list{margin:0;padding:0;list-style:none}
 .recent-list li{display:flex;gap:var(--s3);align-items:baseline;padding:var(--s2) 0;border-bottom:1px solid var(--line-soft);flex-wrap:wrap}
 .recent-list .recent-title{font-weight:600}
@@ -2327,17 +2331,32 @@ async function loadSkills() {
       return;
     }
     cards.textContent = '';
+    let anyUsed = false;
     for (const s of skills) {
       const li = el('li', 'skill-card');
       li.appendChild(el('h4', null, s.name));
       li.appendChild(el('p', null, s.description || 'A saved recipe RA can follow.'));
       li.appendChild(el('p', 'skill-source', (s.source || 'skill') + ' skill'));
+      if (s.imported) {
+        li.appendChild(el('p', 'skill-meta', 'Imported by you from ' + s.imported.source + ' — RA treats it as untrusted and never runs its scripts.'));
+        for (const t of (s.imported.tampered || [])) li.appendChild(el('p', 'skill-warn', 'Changed since import: ' + t));
+      }
+      if (s.usage && s.usage.total > 0) {
+        anyUsed = true;
+        li.appendChild(el('p', 'skill-meta', 'Used ' + s.usage.total + (s.usage.total === 1 ? ' time' : ' times') + ' so far.'));
+      }
+      cards.appendChild(li);
+    }
+    if (!anyUsed) {
+      const li = el('li', 'teaching-empty');
+      li.appendChild(el('strong', null, 'None used yet — that is normal. '));
+      li.appendChild(document.createTextNode('When you or RA actually run a skill, its real count appears on its card. RA counts only real runs, never guesses.'));
       cards.appendChild(li);
     }
     registry.textContent = '';
     const table = el('table');
     const thead = el('thead'); const htr = el('tr');
-    for (const h of ['Skill', 'What it does', 'Source', 'Path']) htr.appendChild(el('th', null, h));
+    for (const h of ['Skill', 'What it does', 'Source', 'Uses', 'Provenance', 'Path']) htr.appendChild(el('th', null, h));
     thead.appendChild(htr); table.appendChild(thead);
     const tbody = el('tbody');
     for (const s of skills) {
@@ -2345,11 +2364,24 @@ async function loadSkills() {
       tr.appendChild(el('td', 'mono', s.name));
       tr.appendChild(el('td', null, s.description || '—'));
       tr.appendChild(el('td', null, s.source || '—'));
+      const u = s.usage;
+      tr.appendChild(el('td', null, u && u.total > 0
+        ? u.total + ' (last ' + String(u.lastAt || '').slice(0, 10) + '; ' + Object.keys(u.bySurface || {}).map((k) => k + ' ' + u.bySurface[k]).join(', ') + ')'
+        : 'never yet'));
+      const prov = el('td', null, s.imported
+        ? 'imported (untrusted) from ' + s.imported.source + ' on ' + String(s.imported.importedAt || '').slice(0, 10) + ((s.imported.scripts || []).length ? '; scripts inert: ' + s.imported.scripts.join(', ') : '')
+        : '—');
+      for (const t of ((s.imported && s.imported.tampered) || [])) {
+        prov.appendChild(document.createElement('br'));
+        prov.appendChild(el('span', 'skill-warn', t));
+      }
+      tr.appendChild(prov);
       tr.appendChild(el('td', 'mono', s.path || '—'));
       tbody.appendChild(tr);
     }
     table.appendChild(tbody);
     registry.appendChild(table);
+    registry.appendChild(el('p', 'note', 'Uses are real counts from ~/.ra/skill-usage.jsonl (CLI run, agent SKILL tool, slash/TUI invocation; listing is not a use, and the Board has no skill-run surface to count). Imported skills are untrusted: scripts install inert and RA never runs them.')); 
   } catch {
     cards.textContent = '';
     const li = el('li', 'teaching-empty');
@@ -3199,7 +3231,7 @@ export function renderStarter(state: BoardState): string {
 </div>
 <div class="starter-section" aria-labelledby="skills-heading">
 <h3 id="skills-heading">Skills — ready-made recipes</h3>
-<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits.</p>
+<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits. Found a skill somewhere else? Add it from the terminal with <code>ra skills import &lt;folder&gt;</code> — RA checks it first and labels where it came from.</p>
 <ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
 </div>
 <div class="starter-section" aria-labelledby="workflows-heading">
@@ -3346,6 +3378,10 @@ export interface BoardSkill {
   source?: string;
   path?: string;
   whenToUse?: string;
+  /** Import provenance (untrusted) when installed via `ra skills import`. */
+  imported?: { source: string; importedAt: string; untrusted: true; scripts: string[]; tampered: string[] };
+  /** Real invocation counts (skills-usage.ts); null = never used yet. */
+  usage?: { total: number; lastAt: string; bySurface: Record<string, number> } | null;
 }
 
 export interface PromptUpChange {
@@ -3365,6 +3401,8 @@ export interface PromptUpResult {
 export interface BoardApiDeps {
   /** Project dir for skill discovery (daemon cwd). */
   cwd?: string;
+  /** Home dir for the skill-usage store (default RA_PLUGIN_HOME seam). */
+  home?: string;
   /** Injectable for tests; default dynamically imports ../skills.ts. */
   loadSkillsModule?: () => Promise<unknown>;
   /** Injectable for tests; default dynamically imports ../promptup-project.ts. */
@@ -3398,12 +3436,24 @@ function normalizeSkills(raw: unknown): BoardSkill[] | null {
     if (!item || typeof item !== "object") continue;
     const s = item as Record<string, unknown>;
     if (typeof s.name !== "string" || !s.name.trim()) continue;
+    const imp = s.imported && typeof s.imported === "object" ? (s.imported as Record<string, unknown>) : null;
     out.push({
       name: s.name,
       description: typeof s.description === "string" ? s.description : "",
       ...(typeof s.source === "string" ? { source: s.source } : {}),
       ...(typeof s.path === "string" ? { path: s.path } : {}),
       ...(typeof s.whenToUse === "string" ? { whenToUse: s.whenToUse } : {}),
+      ...(imp && typeof imp.source === "string" && typeof imp.importedAt === "string"
+        ? {
+            imported: {
+              source: imp.source,
+              importedAt: imp.importedAt,
+              untrusted: true as const,
+              scripts: Array.isArray(imp.scripts) ? imp.scripts.filter((x): x is string => typeof x === "string") : [],
+              tampered: Array.isArray(imp.tampered) ? imp.tampered.filter((x): x is string => typeof x === "string") : [],
+            },
+          }
+        : {}),
     });
   }
   return out;
@@ -3420,7 +3470,18 @@ export async function handleSkillsApi(deps: BoardApiDeps = {}): Promise<Response
     const raw = await (mod.listSkills as (cwd?: string) => unknown)(deps.cwd);
     const skills = normalizeSkills(raw);
     if (!skills) return apiJson({ skills: [], error: "skills unavailable" });
-    return apiJson({ ok: true, skills });
+    // Real usage counts only (skills-usage.ts); a missing store is an
+    // honest zero (usage: null per skill), never a fabricated number.
+    let usageSkippedLines = 0;
+    try {
+      const { skillUsageCounts } = await import("../skills-usage.ts");
+      const report = skillUsageCounts(deps.home ? { home: deps.home } : {});
+      usageSkippedLines = report.skippedLines;
+      for (const s of skills) s.usage = report.counts.get(s.name) ?? null;
+    } catch {
+      for (const s of skills) s.usage = null;
+    }
+    return apiJson({ ok: true, skills, usageSkippedLines });
   } catch {
     return apiJson({ skills: [], error: "skills unavailable" });
   }

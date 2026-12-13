@@ -151,7 +151,10 @@ describe("starter mode render (P9.1)", () => {
   });
 
   test("no jargon in starter markup", () => {
-    const jargon = ["harness", "lane", "pass@1", "moa", "swarm", "tribunal", "escalat", "checkpoint", "legion", "bench", "provider", "workflow", "token", "session"];
+    // "workflow" left the ban list 2026-12-13: the starter workflow
+    // launcher teaches the term in plain words in its own section
+    // (queue item: launcher from starter mode). Everything else stays.
+    const jargon = ["harness", "lane", "pass@1", "moa", "swarm", "tribunal", "escalat", "checkpoint", "legion", "bench", "provider", "token", "session"];
     const lower = starter.toLowerCase();
     for (const word of jargon) expect(lower).not.toContain(word);
     expect(lower).not.toMatch(/\bdiff\b/);

@@ -16,6 +16,7 @@ import { resolveRunHarness } from "../harness/wiring.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
 import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError } from "./run-compare.ts";
 import { BoardRunManager } from "./board-run.ts";
+import { BoardWorkflowManager } from "./board-workflow.ts";
 
 export interface DaemonOptions {
   port?: number;
@@ -54,7 +55,16 @@ export function startDaemon(opts: DaemonOptions = {}) {
 
   const startedAt = Date.now();
   const treeStore = new AgentTreeStore();
-  const boardRun = new BoardRunManager({ cwd });
+  // One Board job at a time across composer runs and workflow
+  // launches: each manager refuses while the other is busy.
+  const boardWorkflow: BoardWorkflowManager = new BoardWorkflowManager({
+    cwd,
+    busyElsewhere: () => boardRun.busy,
+  });
+  const boardRun: BoardRunManager = new BoardRunManager({
+    cwd,
+    busyElsewhere: () => boardWorkflow.busy,
+  });
   const encoder = new TextEncoder();
   const subscribers = new Set<SseController>();
 
@@ -301,7 +311,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
       }
 
       // P9 Board APIs: /api/skills, /api/promptup, /api/run (+stop/approval; auth already checked).
-      const p9 = await handleBoardApi(req, url, { cwd, boardRun });
+      const p9 = await handleBoardApi(req, url, { cwd, boardRun, boardWorkflow });
       if (p9) return p9;
 
       return json({ error: "not found" }, 404);

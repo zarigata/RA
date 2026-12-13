@@ -67,6 +67,12 @@ export interface WorkflowRunOptions {
   /** MoA team-board root override (tests). */
   boardRoot?: string;
   onProgress?: (message: string) => void;
+  /**
+   * Approval broker for per-tool asks inside live agent steps
+   * (Board launcher passes its forced-"ask" page surface; absent =
+   * config policy, the CLI behaviour).
+   */
+  approvals?: import("../approvals.ts").ApprovalBroker;
 }
 
 const SUMMARY_CAP = 4000;
@@ -133,14 +139,14 @@ function recordedWorkflowLane(def: WorkflowDef, runId: string): LlmRunner {
 }
 
 /** Live LLM lane: Legion tasks through the real agent runner. */
-function liveWorkflowLane(config: RaConfig): LlmRunner {
+function liveWorkflowLane(config: RaConfig, approvals?: import("../approvals.ts").ApprovalBroker): LlmRunner {
   const roleMap: Record<string, string> = { scout: "scout", builder: "general", critic: "general", verify: "general", docs: "general", planner: "general" };
   return async ({ task, model, prompt, cwd }) => {
     const { runTaskAgent } = await import("../agent.ts");
     const { loadEnv } = await import("../../../anubis/src/env.ts");
     const role = roleMap[task.role] ?? "general";
     const cfg: RaConfig = { ...config, agent: { ...config.agent, [role]: { ...config.agent?.[role], model } } };
-    const result = await runTaskAgent(role, prompt, cfg, { cwd }, loadEnv(ANUBIS_HOME));
+    const result = await runTaskAgent(role, prompt, cfg, { cwd }, loadEnv(ANUBIS_HOME), approvals ? { approvals } : 16);
     const tokensIn = Math.ceil(prompt.length / 4);
     const tokensOut = Math.ceil(result.output.length / 4);
     return { text: result.output, tokensIn, tokensOut, costUsd: estimateCost(model, tokensIn, tokensOut) };
@@ -274,7 +280,7 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
     project: `workflow-${def.name}`,
     cwd: leadCwd,
     config: legionConfig,
-    runLlm: opts.runLlm ?? (mode === "live" && config ? liveWorkflowLane(config) : recordedWorkflowLane(def, runId)),
+    runLlm: opts.runLlm ?? (mode === "live" && config ? liveWorkflowLane(config, opts.approvals) : recordedWorkflowLane(def, runId)),
     emitTree: wrappedEmit,
     hooks,
   });

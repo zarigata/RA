@@ -70,6 +70,8 @@ export interface BoardRunManagerOptions {
   recordSession?: (role: "user" | "assistant", content: string) => void;
   /** A pending approval nobody decides is denied after this long. */
   approvalTimeoutMs?: number;
+  /** True while another Board run owns the page (workflow launcher). */
+  busyElsewhere?: () => boolean;
 }
 
 export const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
@@ -219,7 +221,7 @@ export class BoardRunManager {
    * running (caller answers 409 — never queue silently).
    */
   start(prompt: string): BoardRunSnapshot | null {
-    if (this.busy) return null;
+    if (this.busy || this.opts.busyElsewhere?.()) return null;
     this.runId = `board-${Date.now().toString(36)}-${++runSeq}`;
     this.title = clean(prompt.trim().replace(/\s+/g, " "), TITLE_MAX);
     this.startedAt = Date.now();

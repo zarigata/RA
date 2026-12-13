@@ -45,6 +45,7 @@ import { buildIntelligenceSnapshot, type IntelligenceSnapshot } from "../observa
 import { hybridNonMeasurementReason, selectHybridSummary } from "../bench/hybrid.ts";
 import { RoutingJournal } from "../routing-journal.ts";
 import { APPROVAL_DECISIONS, BoardRunManager } from "./board-run.ts";
+import { BoardWorkflowManager } from "./board-workflow.ts";
 import type { ApprovalDecision } from "../approvals.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
@@ -1582,6 +1583,39 @@ body[data-mode="advanced"] #starter-mode{display:none}
 .plain-pill-stopped,.plain-pill-saved{color:var(--saved);border-color:var(--saved)}
 .teaching-empty{background:var(--panel);border:1px dashed var(--line);border-radius:var(--radius);padding:var(--s4);color:var(--dim)}
 .teaching-empty strong{color:var(--text)}
+/* ---- workflow launcher (starter + advanced, shared) ---- */
+.workflow-card .workflow-meta{margin-top:var(--s2);font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.workflow-card .btn{margin-top:var(--s3)}
+.workflow-failures{margin-top:var(--s4);border:1px solid var(--err);border-radius:var(--radius);padding:var(--s4);color:var(--dim)}
+.workflow-failures strong{color:var(--err)}
+.workflow-plan{margin-top:var(--s5);background:var(--panel);border:1px solid var(--brass);border-top:3px solid var(--brass);border-radius:var(--radius-lg);padding:var(--s4)}
+.workflow-plan h4{font-family:var(--font-display);font-size:var(--fs-lg);text-transform:none;letter-spacing:0;color:var(--text);margin:0 0 var(--s2)}
+.workflow-plan .plan-lede{color:var(--dim);margin:0 0 var(--s3)}
+.workflow-inputs{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:var(--s3);margin:0 0 var(--s4)}
+.workflow-inputs label{display:block;font-weight:600;font-size:var(--fs-sm);color:var(--text)}
+.workflow-inputs .input-help{display:block;font-weight:400;color:var(--dim);font-size:var(--fs-xs);margin-top:.15rem}
+.workflow-inputs input,.workflow-inputs select{width:100%;margin-top:var(--s1);background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:var(--fs-md);padding:.55rem .7rem;border-radius:var(--radius);min-height:2.75rem;box-sizing:border-box}
+.mode-choice{display:flex;flex-wrap:wrap;gap:var(--s3);margin:0 0 var(--s4);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s3)}
+.mode-choice legend{font-weight:600;font-size:var(--fs-sm);color:var(--text);padding:0 .4rem}
+.mode-choice label{display:flex;gap:.5rem;align-items:flex-start;flex:1 1 14rem;color:var(--dim);font-size:var(--fs-sm);cursor:pointer}
+.mode-choice input{margin-top:.2rem;accent-color:var(--brass2)}
+.mode-choice strong{color:var(--text);display:block}
+.plan-steps{margin:0 0 var(--s4);padding-left:1.4rem;color:var(--dim)}
+.plan-steps li{margin:var(--s2) 0}
+.plan-steps .step-title{color:var(--text);font-weight:600}
+.plan-steps .step-raw{font-family:var(--font-mono);font-size:var(--fs-xs);display:block}
+.plan-steps ol{padding-left:1.2rem;margin:var(--s1) 0}
+.plan-warnings{border-left:3px solid var(--brass2);background:var(--panel2);border-radius:var(--radius);padding:var(--s3) var(--s4);margin:0 0 var(--s4);color:var(--dim)}
+.plan-warnings p{margin:var(--s1) 0}
+.plan-warnings strong{color:var(--text)}
+.plan-cost{color:var(--text);font-weight:600;margin:0 0 var(--s3)}
+.workflow-run{margin-top:var(--s5);background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--brass);border-radius:var(--radius);padding:var(--s4)}
+.workflow-run h4{font-family:var(--font-display);font-size:var(--fs-lg);text-transform:none;letter-spacing:0;color:var(--text);margin:0 0 var(--s2)}
+.workflow-run p{color:var(--dim);margin:var(--s1) 0}
+.workflow-run .run-progress{font-family:var(--font-mono);font-size:var(--fs-xs);margin:var(--s3) 0;padding-left:1.2rem;color:var(--dim)}
+.workflow-run .run-result-text{white-space:pre-wrap;word-break:break-word;color:var(--dim)}
+.workflow-run .run-error{color:var(--err);white-space:pre-wrap;word-break:break-word}
+.workflow-note{color:var(--dim);font-size:var(--fs-sm);margin:var(--s3) 0 0}
 /* ---- band (advanced) ---- */
 #band{display:flex;flex-wrap:wrap;gap:0;border-bottom:2px solid var(--brass);background:var(--panel)}
 .stat{display:flex;flex-direction:column;padding:.55rem 1.1rem;border-right:1px solid var(--line);min-width:9rem}
@@ -1628,6 +1662,9 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
   #palette-btn{order:4}
   header .sub{flex-basis:100%}
   .skill-cards{grid-template-columns:1fr}
+  .workflow-inputs{grid-template-columns:1fr}
+  .mode-choice label{flex:1 1 100%}
+  .workflow-card .btn{width:100%}
   #palette{left:var(--s3);right:var(--s3);width:auto;margin-left:0}
   .recent-list .recent-when{margin-left:0;flex-basis:100%}
 }
@@ -2325,6 +2362,349 @@ async function loadSkills() {
 }
 loadSkills();
 
+// Workflow launcher: list → plan preview → approve exact plan → run.
+// Nothing launches without the preview's one-time approval token;
+// deny/expiry/changed plan run nothing (server-enforced). Starter
+// shows plain words; advanced adds lanes/budgets/scopes/file.
+const wfState = { workflows: [], failures: [], selected: null, preview: null, token: null, snapshot: null, note: '' };
+let wfPollTimer = null;
+function wfHosts() {
+  return [
+    { host: document.getElementById('workflow-launcher'), detail: false },
+    { host: document.getElementById('workflow-launcher-advanced'), detail: true },
+  ].filter((h) => h.host);
+}
+function wfSkeleton(host) {
+  if (host.dataset.ready) return;
+  host.dataset.ready = '1';
+  host.textContent = '';
+  const list = el('div', 'workflow-list');
+  const plan = el('div', 'workflow-plan-host');
+  const run = el('div', 'workflow-run-host');
+  host.appendChild(list); host.appendChild(plan); host.appendChild(run);
+}
+function wfRenderList() {
+  for (const { host, detail } of wfHosts()) {
+    wfSkeleton(host);
+    const list = host.querySelector('.workflow-list');
+    list.textContent = '';
+    if (!wfState.workflows.length && !wfState.failures.length) {
+      const empty = el('div', 'teaching-empty');
+      empty.appendChild(el('strong', null, 'No saved workflows yet — that is normal. '));
+      empty.appendChild(document.createTextNode('Workflows are saved multi-step plans. Create one from the terminal with ra workflow new <name>, and it will appear here with its plan ready to preview. Everything above works without them.'));
+      list.appendChild(empty);
+      continue;
+    }
+    const cards = el('ul', 'skill-cards');
+    for (const w of wfState.workflows) {
+      const li = el('li', 'skill-card workflow-card');
+      li.appendChild(el('h4', null, w.name));
+      li.appendChild(el('p', null, w.description || 'A saved multi-step plan.'));
+      const meta = w.steps + ' step' + (w.steps === 1 ? '' : 's') + (detail ? ' · budget cap ' + fmtTokens(w.budgetTokens) + ' tokens' : '') + (w.requiresPack ? ' · needs pack ' + w.requiresPack : '') + (w.packInventory ? ' · plan built from a project pack' : '');
+      li.appendChild(el('p', 'workflow-meta', meta));
+      if (detail) li.appendChild(el('p', 'workflow-meta', w.file));
+      const btn = el('button', 'btn btn-small', wfState.selected === w.name ? 'Plan open below' : 'See the plan');
+      btn.type = 'button';
+      btn.setAttribute('aria-label', 'See the plan for workflow ' + w.name + ' before running anything');
+      btn.addEventListener('click', () => wfSelect(w.name));
+      li.appendChild(btn);
+      cards.appendChild(li);
+    }
+    list.appendChild(cards);
+    if (wfState.failures.length) {
+      const box = el('div', 'workflow-failures');
+      box.appendChild(el('strong', null, 'Some workflow files are broken and cannot run:'));
+      const ul = el('ul');
+      for (const f of wfState.failures) ul.appendChild(el('li', null, f.file + ' — ' + (f.errors || []).join('; ')));
+      box.appendChild(ul);
+      list.appendChild(box);
+    }
+  }
+}
+function wfSelectedSummary() {
+  return wfState.workflows.find((w) => w.name === wfState.selected) || null;
+}
+function wfSelect(name) {
+  wfState.selected = name;
+  wfState.preview = null;
+  wfState.token = null;
+  wfState.note = '';
+  wfRenderList();
+  wfRenderPlan();
+  const heading = document.querySelector('#workflow-launcher .workflow-plan h4, #workflow-launcher-advanced .workflow-plan h4');
+  if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); heading.scrollIntoView({ block: 'nearest' }); }
+}
+function wfClearPreview(note) {
+  wfState.preview = null;
+  wfState.token = null;
+  wfState.note = note || '';
+  wfRenderPlan();
+}
+function wfRenderPlan() {
+  const summary = wfSelectedSummary();
+  for (const { host, detail } of wfHosts()) {
+    wfSkeleton(host);
+    const planHost = host.querySelector('.workflow-plan-host');
+    planHost.textContent = '';
+    if (!summary) continue;
+    const panel = el('div', 'workflow-plan');
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', 'Plan preview for workflow ' + summary.name);
+    panel.appendChild(el('h4', null, 'Plan: ' + summary.name));
+    panel.appendChild(el('p', 'plan-lede', summary.description || 'A saved multi-step plan.'));
+    // Inputs form (declared inputs only; server re-validates).
+    const inputsWrap = el('div', 'workflow-inputs');
+    const fields = {};
+    for (const input of summary.inputs || []) {
+      const label = el('label', null, input.name + (input.required ? ' (needed)' : ''));
+      if (input.description) label.appendChild(el('span', 'input-help', input.description));
+      let field;
+      if (input.type === 'boolean') {
+        field = el('select');
+        for (const v of ['', 'true', 'false']) { const o = el('option', null, v === '' ? 'Default' : v); o.value = v; field.appendChild(o); }
+        if (input.defaultValue === 'true' || input.defaultValue === 'false') field.value = input.defaultValue;
+      } else {
+        field = el('input');
+        field.type = input.type === 'number' ? 'number' : 'text';
+        if (input.defaultValue != null) field.value = input.defaultValue;
+        field.placeholder = input.required ? 'Needed before preview' : 'Optional';
+      }
+      field.dataset.inputName = input.name;
+      field.setAttribute('aria-label', 'Workflow input ' + input.name);
+      field.addEventListener('input', () => { if (wfState.preview) wfClearPreview('You changed an input, so the old preview no longer applies. Show the plan again to approve the new one.'); });
+      fields[input.name] = field;
+      label.appendChild(field);
+      inputsWrap.appendChild(label);
+    }
+    if ((summary.inputs || []).length) panel.appendChild(inputsWrap);
+    // Mode choice: practice default, real run explicit.
+    const modeBox = el('fieldset', 'mode-choice');
+    modeBox.appendChild(el('legend', null, 'How should it run?'));
+    const modeRadios = {};
+    for (const [value, title, help] of [
+      ['recorded', 'Practice run', 'No AI models are called and there is no model cost. Tool and check steps still really run.'],
+      ['live', 'Real run', 'Calls AI models and may cost money. Helpers ask you here before changing files or running commands.'],
+    ]) {
+      const label = el('label');
+      const radio = el('input');
+      radio.type = 'radio';
+      radio.name = 'wf-mode-' + (detail ? 'advanced' : 'starter');
+      radio.value = value;
+      radio.checked = value === 'recorded';
+      radio.addEventListener('change', () => { if (wfState.preview) wfClearPreview('You changed how it runs, so the old preview no longer applies. Show the plan again to approve the new one.'); });
+      modeRadios[value] = radio;
+      const text = el('span');
+      text.appendChild(el('strong', null, title));
+      text.appendChild(document.createTextNode(help));
+      label.appendChild(radio); label.appendChild(text);
+      modeBox.appendChild(label);
+    }
+    panel.appendChild(modeBox);
+    const actions = el('div', 'composer-actions');
+    const previewBtn = el('button', 'btn', wfState.preview ? 'Show the plan again' : 'Show me the plan');
+    previewBtn.type = 'button';
+    previewBtn.setAttribute('aria-label', 'Preview the exact plan for ' + summary.name + ' — nothing runs yet');
+    previewBtn.addEventListener('click', async () => {
+      const inputs = {};
+      for (const [name, field] of Object.entries(fields)) if (field.value !== '') inputs[name] = field.value;
+      const mode = modeRadios.live.checked ? 'live' : 'recorded';
+      previewBtn.disabled = true;
+      try {
+        const r = await fetch('/api/workflows/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: summary.name, inputs, mode }) });
+        const body = await r.json().catch(() => ({}));
+        if (r.ok && body.preview && body.approval) {
+          wfState.preview = body.preview;
+          wfState.token = body.approval.token;
+          wfState.note = '';
+        } else {
+          wfState.preview = null; wfState.token = null;
+          wfState.note = body.message || 'RA could not build that plan. Nothing was run.';
+        }
+      } catch {
+        wfState.note = 'Could not reach RA on this computer. Nothing was run.';
+      }
+      wfRenderPlan();
+      const h = document.querySelector('#workflow-launcher .plan-steps, #workflow-launcher-advanced .plan-steps');
+      if (h) h.scrollIntoView({ block: 'nearest' });
+    });
+    actions.appendChild(previewBtn);
+    panel.appendChild(actions);
+    if (wfState.note) panel.appendChild(el('p', 'workflow-note', wfState.note));
+    const preview = wfState.preview;
+    if (preview && preview.name === summary.name) {
+      panel.appendChild(el('p', 'plan-cost', preview.modeLabel + '. ' + preview.costClass));
+      const totals = preview.stepCount + ' steps: ' + preview.aiSteps + ' helper, ' + preview.toolSteps + ' tool, ' + preview.checkSteps + ' check · budget cap ' + fmtTokens(preview.budgetTokens) + ' tokens' + (preview.pack ? ' · pack ' + preview.pack : '');
+      panel.appendChild(el('p', 'plan-lede', totals));
+      if (preview.inputs && preview.inputs.length) {
+        panel.appendChild(el('p', 'plan-lede', 'Inputs: ' + preview.inputs.map((i) => i.name + ' = ' + i.value).join(' · ')));
+      }
+      const ol = el('ol', 'plan-steps');
+      const addStep = (parent, step) => {
+        const li = el('li');
+        li.appendChild(el('span', 'step-title', step.title));
+        li.appendChild(document.createTextNode(' — ' + step.plain));
+        if (detail) li.appendChild(el('span', 'step-raw', step.id + ' [' + step.kind + '] lane ' + step.lane + ' · budget ' + step.budgetTokens + ' tok' + (step.scopes && step.scopes.length ? ' · scopes ' + step.scopes.join(', ') : '') + (step.deps && step.deps.length ? ' · after ' + step.deps.join(', ') : '')));
+        if (step.note) li.appendChild(el('span', 'step-raw', 'note: ' + step.note));
+        if (step.children && step.children.length) {
+          const sub = el('ol');
+          for (const child of step.children) addStep(sub, child);
+          li.appendChild(sub);
+        }
+        parent.appendChild(li);
+      };
+      for (const step of preview.steps) addStep(ol, step);
+      panel.appendChild(ol);
+      if (preview.commands && preview.commands.length) {
+        panel.appendChild(el('p', 'plan-lede', 'Commands this plan can run: ' + preview.commands.join(' · ')));
+      }
+      const warn = el('div', 'plan-warnings');
+      warn.appendChild(el('strong', null, 'Before you approve'));
+      for (const w of preview.warnings) warn.appendChild(el('p', null, w));
+      panel.appendChild(warn);
+      const decide = el('div', 'composer-actions');
+      const approveBtn = el('button', 'btn btn-primary', 'Approve and run this plan');
+      approveBtn.type = 'button';
+      approveBtn.setAttribute('aria-label', 'Approve and run the previewed plan for ' + summary.name);
+      approveBtn.addEventListener('click', async () => {
+        approveBtn.disabled = true;
+        try {
+          const r = await fetch('/api/workflows/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: wfState.token }) });
+          const body = await r.json().catch(() => ({}));
+          if (body.run) wfApplySnapshot(body.run);
+          if (r.ok) { wfState.preview = null; wfState.token = null; wfState.note = ''; }
+          else wfState.note = body.message || 'RA could not start that. Nothing was run.';
+        } catch {
+          wfState.note = 'Could not reach RA on this computer. Nothing was started.';
+        }
+        wfRenderPlan();
+        wfPoll();
+      });
+      const denyBtn = el('button', 'btn', 'Not now');
+      denyBtn.type = 'button';
+      denyBtn.setAttribute('aria-label', 'Do not run ' + summary.name + ' — nothing runs');
+      denyBtn.addEventListener('click', async () => {
+        const token = wfState.token;
+        wfState.preview = null; wfState.token = null;
+        try {
+          const r = await fetch('/api/workflows/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+          const body = await r.json().catch(() => ({}));
+          wfState.note = body.message || 'Okay — nothing was run.';
+        } catch {
+          wfState.note = 'Okay — nothing was run. (The approval also expires on its own.)';
+        }
+        wfRenderPlan();
+      });
+      decide.appendChild(approveBtn);
+      decide.appendChild(denyBtn);
+      panel.appendChild(decide);
+      panel.appendChild(el('p', 'workflow-note', 'Approving runs exactly this plan. If the workflow file changes before you approve, RA refuses and asks you to preview again. The approval expires after 10 minutes.'));
+    }
+    planHost.appendChild(panel);
+  }
+}
+function wfRenderRun() {
+  const run = wfState.snapshot;
+  for (const { host } of wfHosts()) {
+    wfSkeleton(host);
+    const runHost = host.querySelector('.workflow-run-host');
+    runHost.textContent = '';
+    if (!run || run.status === 'idle') continue;
+    const panel = el('div', 'workflow-run');
+    panel.setAttribute('role', 'status');
+    panel.setAttribute('aria-live', 'polite');
+    panel.setAttribute('aria-label', 'Workflow run status');
+    const heads = { running: 'Running: ' + run.workflow, 'waiting-approval': 'Your call: ' + run.workflow, done: 'Finished: ' + run.workflow, failed: 'Did not finish: ' + run.workflow, stopped: 'Stopped: ' + run.workflow };
+    panel.appendChild(el('h4', null, heads[run.status] || run.workflow || 'Workflow'));
+    if (run.modeLabel) panel.appendChild(el('p', null, run.modeLabel + '.'));
+    panel.appendChild(el('p', null, run.message || ''));
+    if (run.progress && run.progress.length) {
+      const ul = el('ul', 'run-progress');
+      for (const line of run.progress) ul.appendChild(el('li', null, line));
+      panel.appendChild(ul);
+    }
+    for (const a of run.pendingApprovals || []) {
+      const block = el('div', 'approval-block');
+      block.appendChild(el('p', 'approval-plain', plainApprovalWhat(a) + ': ' + (a.summary || '')));
+      if (a.diffPreview) block.appendChild(el('pre', 'approval-diff', a.diffPreview));
+      else if (a.detail && a.detail !== a.summary) block.appendChild(el('pre', 'approval-detail', a.detail));
+      const actions = el('div', 'composer-actions');
+      for (const [decision, label, primary] of [['allow-once', 'Allow this once', true], ['allow-session', 'Allow for this run', false], ['deny', 'Say no', false]]) {
+        const btn = el('button', primary ? 'btn btn-primary' : 'btn', label);
+        btn.type = 'button';
+        btn.addEventListener('click', async () => {
+          for (const b of actions.querySelectorAll('button')) b.disabled = true;
+          try {
+            await fetch('/api/workflows/approval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, decision }) });
+          } catch { /* poll shows the truth either way */ }
+          wfPoll();
+        });
+        actions.appendChild(btn);
+      }
+      block.appendChild(actions);
+      panel.appendChild(block);
+    }
+    const busy = run.status === 'running' || run.status === 'waiting-approval';
+    if (busy) {
+      const stopBtn = el('button', 'btn', 'Stop this workflow');
+      stopBtn.type = 'button';
+      stopBtn.setAttribute('aria-label', 'Stop the running workflow');
+      stopBtn.addEventListener('click', async () => {
+        stopBtn.disabled = true;
+        try {
+          const r = await fetch('/api/workflows/stop', { method: 'POST' });
+          const body = await r.json().catch(() => ({}));
+          if (body.run) wfApplySnapshot(body.run);
+        } catch { /* poll shows the truth either way */ }
+        wfPoll();
+      });
+      const actions = el('div', 'composer-actions');
+      actions.appendChild(stopBtn);
+      panel.appendChild(actions);
+    }
+    if (run.error) panel.appendChild(el('p', 'run-error', run.error));
+    if (run.result) {
+      panel.appendChild(el('p', 'run-result-text', run.result));
+      if (run.resultTruncated) panel.appendChild(el('p', 'workflow-note', 'Result shortened for this page — the full text is in the run record' + (run.recordId ? ' ' + run.recordId : '') + '.'));
+    }
+    if (run.stepsTotal != null) {
+      panel.appendChild(el('p', null, run.stepsDone + ' of ' + run.stepsTotal + ' steps finished' + (run.tokensIn != null ? ' · ' + fmtTokens(run.tokensIn + run.tokensOut) + ' tokens' : '') + (run.costUsd != null && run.mode === 'live' ? ' · ' + fmtUsd(run.costUsd) : '') + (run.recordId ? ' · record ' + run.recordId : '')));
+    }
+    if (run.costLabel) panel.appendChild(el('p', 'workflow-note', run.costLabel));
+    runHost.appendChild(panel);
+  }
+}
+function wfApplySnapshot(run) {
+  if (!run) return;
+  wfState.snapshot = run;
+  wfRenderRun();
+  const busy = run.status === 'running' || run.status === 'waiting-approval';
+  if (busy && !wfPollTimer) wfPollTimer = setInterval(wfPoll, 2000);
+  if (!busy && wfPollTimer) { clearInterval(wfPollTimer); wfPollTimer = null; }
+}
+async function wfPoll() {
+  try {
+    const r = await fetch('/api/workflows/run');
+    const body = await r.json().catch(() => ({}));
+    if (body.run) wfApplySnapshot(body.run);
+  } catch { /* page keeps last honest state; next poll retries */ }
+}
+async function loadWorkflows() {
+  try {
+    const r = await fetch('/api/workflows');
+    const body = await r.json().catch(() => ({}));
+    wfState.workflows = Array.isArray(body.workflows) ? body.workflows : [];
+    wfState.failures = Array.isArray(body.failures) ? body.failures : [];
+    if (!r.ok && body.message) wfState.failures = [{ file: 'workflow list', errors: [body.message] }];
+  } catch {
+    wfState.workflows = [];
+    wfState.failures = [{ file: 'workflow list', errors: ['RA on this computer did not answer. Reload the page to try again.'] }];
+  }
+  wfRenderList();
+  wfRenderPlan();
+  wfPoll();
+}
+loadWorkflows();
+
 // Command palette (Ctrl+K): jump, switch mode, run starter actions.
 const palette = document.getElementById('palette');
 const paletteBackdrop = document.getElementById('palette-backdrop');
@@ -2368,6 +2748,14 @@ function runPaletteAction(action) {
   if (action === 'focus-composer') { setMode('starter', true); composer.focus(); composer.scrollIntoView(); return; }
   if (action === 'promptup') { setMode('starter', true); runPromptUp(); return; }
   if (action === 'run') { setMode('starter', true); runComposer(); return; }
+  if (action === 'run-workflow') {
+    setMode('starter', true);
+    const section = document.getElementById('workflows-heading');
+    if (section) section.scrollIntoView();
+    const first = document.querySelector('#workflow-launcher .workflow-card .btn');
+    if (first) first.focus();
+    return;
+  }
   if (action === 'read-conversation') {
     setMode('starter', true);
     const section = document.getElementById('conversations-heading');
@@ -2813,6 +3201,11 @@ export function renderStarter(state: BoardState): string {
 <p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits.</p>
 <ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
 </div>
+<div class="starter-section" aria-labelledby="workflows-heading">
+<h3 id="workflows-heading">Saved workflows — ready-made multi-step jobs</h3>
+<p class="lede">A workflow is a saved plan RA can run for you: several steps in order, with checks along the way. You always see the full plan first — what each step does, whether it can change files, and what it may cost — and nothing runs until you approve that exact plan. Listing them reads each workflow file on this computer to show its plan; running one is always your explicit choice.</p>
+<div id="workflow-launcher"><p class="teaching-empty"><strong>Looking for saved workflows…</strong> If none are saved yet, this space will say so plainly.</p></div>
+</div>
 <div class="starter-section" aria-labelledby="recent-heading">
 <h3 id="recent-heading">Recent work</h3>
 <div id="starter-recent">${renderStarterRecent(state)}</div>
@@ -2849,6 +3242,7 @@ const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string }> =
   { action: "jump-skills-section", label: "Jump: Skills registry", hint: "advanced" },
   { action: "jump-sessions-section", label: "Jump: Sessions", hint: "advanced" },
   { action: "read-conversation", label: "Read a past conversation", hint: "starter" },
+  { action: "run-workflow", label: "Run a saved workflow", hint: "starter · plan preview first" },
 ];
 
 export function renderPalette(): string {
@@ -2882,7 +3276,7 @@ export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}):
 <div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>
 ${renderStarter(state)}
 <div id="band" role="region" aria-label="Live telemetry band">${renderBand(state.band)}</div>
-<nav id="advanced-nav" aria-label="Advanced Board sections"><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#harness-section">Harness</a><a href="#skills-section">Skills</a><a href="#sessions-section">Sessions</a></nav>
+<nav id="advanced-nav" aria-label="Advanced Board sections"><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#harness-section">Harness</a><a href="#skills-section">Skills</a><a href="#workflows-section">Workflows</a><a href="#sessions-section">Sessions</a></nav>
 <div id="advanced-mode">
 <main>
 <section class="wide" id="board-section"><h2><span class="kicker">Board</span>Past tasks</h2>
@@ -2899,10 +3293,13 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers)}</section>
 <section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke, state.bench)}</section>
 <section class="wide" id="skills-section"><h2><span class="kicker">Skills</span>Native skills registry</h2>${renderSkillsRegistry()}</section>
+<section class="wide" id="workflows-section"><h2><span class="kicker">Workflows</span>Saved workflow launcher</h2>
+<p class="note">Same launcher as Starter, with raw detail (lanes, budgets, scopes, file). Plan preview + one-time approval token; launch re-checks the plan, deny/expiry runs nothing. <code>GET /api/workflows</code> · <code>POST /api/workflows/preview|launch|deny|stop|approval</code> · <code>GET /api/workflows/run</code>.</p>
+<div id="workflow-launcher-advanced"><p class="empty">Loading workflows…</p></div></section>
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
 </main>
 </div>
-<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled)</footer>
+<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs)</footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
@@ -2971,6 +3368,8 @@ export interface BoardApiDeps {
   loadPromptUpModule?: () => Promise<unknown>;
   /** Board run manager (daemon owns one); default is a lazy singleton. */
   boardRun?: BoardRunManager;
+  /** Workflow launcher manager (daemon owns one); lazy singleton default. */
+  boardWorkflow?: BoardWorkflowManager;
   /** Injectable for tests; default scans the session store by id. */
   findSessionById?: (id: string) => Session | null;
 }
@@ -3145,10 +3544,26 @@ export async function handlePromptUpApi(req: Request, deps: BoardApiDeps = {}): 
 // One Board run per daemon process. Tests inject their own manager
 // with a scripted executor — the default runs the real pipeline.
 let defaultBoardRun: BoardRunManager | null = null;
+let defaultBoardWorkflow: BoardWorkflowManager | null = null;
 function boardRunManager(deps: BoardApiDeps): BoardRunManager {
   if (deps.boardRun) return deps.boardRun;
-  if (!defaultBoardRun) defaultBoardRun = new BoardRunManager({ cwd: deps.cwd ?? process.cwd() });
+  if (!defaultBoardRun) {
+    defaultBoardRun = new BoardRunManager({
+      cwd: deps.cwd ?? process.cwd(),
+      busyElsewhere: () => defaultBoardWorkflow?.busy ?? false,
+    });
+  }
   return defaultBoardRun;
+}
+function boardWorkflowManager(deps: BoardApiDeps): BoardWorkflowManager {
+  if (deps.boardWorkflow) return deps.boardWorkflow;
+  if (!defaultBoardWorkflow) {
+    defaultBoardWorkflow = new BoardWorkflowManager({
+      cwd: deps.cwd ?? process.cwd(),
+      busyElsewhere: () => defaultBoardRun?.busy ?? false,
+    });
+  }
+  return defaultBoardWorkflow;
 }
 
 /**
@@ -3245,6 +3660,83 @@ export function handleTranscriptApi(url: URL, deps: BoardApiDeps = {}): Response
   return apiJson({ ok: true, transcript: buildTranscript(session) });
 }
 
+async function readJsonBody(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const body = await req.json();
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Workflow launcher (P9 queue): list → plan preview + one-time
+ * approval token → launch exactly that plan. See board-workflow.ts
+ * for the safety contract (deny/expiry/changed plan = nothing runs).
+ */
+export async function handleWorkflowsApi(deps: BoardApiDeps = {}): Promise<Response> {
+  try {
+    const { workflows, failures } = await boardWorkflowManager(deps).list();
+    return apiJson({ ok: true, workflows, failures });
+  } catch {
+    return apiJson({ ok: false, error: "workflows_unavailable", message: "Saved workflows could not be loaded on this computer.", workflows: [], failures: [] }, 503);
+  }
+}
+
+export async function handleWorkflowPreviewApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
+  const outcome = await boardWorkflowManager(deps).preview(body.name, body.inputs, body.mode);
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message }, outcome.status);
+  return apiJson({ ok: true, preview: outcome.preview, approval: { token: outcome.token, expiresAt: outcome.expiresAt } });
+}
+
+export async function handleWorkflowLaunchApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was run." }, 400);
+  const outcome = await boardWorkflowManager(deps).launch(body.token);
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, run: outcome.snapshot }, outcome.status);
+  return apiJson({ ok: true, message: outcome.snapshot.message, run: outcome.snapshot }, 202);
+}
+
+export async function handleWorkflowDenyApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
+  if (!boardWorkflowManager(deps).deny(body.token)) {
+    return apiJson({ ok: false, error: "approval_unknown", message: "That approval is no longer waiting — nothing was run either way." }, 404);
+  }
+  return apiJson({ ok: true, message: "Okay — nothing was run." });
+}
+
+export function handleWorkflowRunStatusApi(deps: BoardApiDeps = {}): Response {
+  return apiJson({ ok: true, run: boardWorkflowManager(deps).snapshot() });
+}
+
+export function handleWorkflowStopApi(deps: BoardApiDeps = {}): Response {
+  const manager = boardWorkflowManager(deps);
+  if (!manager.stop()) {
+    return apiJson({ ok: false, error: "nothing_running", message: "No workflow you started here is running.", run: manager.snapshot() }, 409);
+  }
+  return apiJson({ ok: true, message: "Stopping…", run: manager.snapshot() });
+}
+
+export async function handleWorkflowApprovalApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
+  const { id, decision } = body;
+  if (typeof id !== "string" || !id) {
+    return apiJson({ ok: false, error: "approval_id_required", message: "Which request is this deciding? The id is missing." }, 400);
+  }
+  if (typeof decision !== "string" || !(APPROVAL_DECISIONS as readonly string[]).includes(decision)) {
+    return apiJson({ ok: false, error: "decision_invalid", message: `Decision must be one of: ${APPROVAL_DECISIONS.join(", ")}.` }, 400);
+  }
+  const manager = boardWorkflowManager(deps);
+  if (!manager.decide(id, decision as ApprovalDecision)) {
+    return apiJson({ ok: false, error: "approval_unknown", message: "That request is no longer waiting — it may have timed out or the run stopped.", run: manager.snapshot() }, 404);
+  }
+  return apiJson({ ok: true, run: manager.snapshot() });
+}
+
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
   if (req.method === "GET" && url.pathname === "/api/skills") return handleSkillsApi(deps);
   if (req.method === "GET" && url.pathname === "/api/session-transcript") return handleTranscriptApi(url, deps);
@@ -3253,5 +3745,12 @@ export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps 
   if (req.method === "GET" && url.pathname === "/api/run") return handleRunStatusApi(deps);
   if (req.method === "POST" && url.pathname === "/api/run/stop") return handleRunStopApi(deps);
   if (req.method === "POST" && url.pathname === "/api/run/approval") return handleRunApprovalApi(req, deps);
+  if (req.method === "GET" && url.pathname === "/api/workflows") return handleWorkflowsApi(deps);
+  if (req.method === "POST" && url.pathname === "/api/workflows/preview") return handleWorkflowPreviewApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/workflows/launch") return handleWorkflowLaunchApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/workflows/deny") return handleWorkflowDenyApi(req, deps);
+  if (req.method === "GET" && url.pathname === "/api/workflows/run") return handleWorkflowRunStatusApi(deps);
+  if (req.method === "POST" && url.pathname === "/api/workflows/stop") return handleWorkflowStopApi(deps);
+  if (req.method === "POST" && url.pathname === "/api/workflows/approval") return handleWorkflowApprovalApi(req, deps);
   return null;
 }

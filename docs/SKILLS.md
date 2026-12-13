@@ -121,7 +121,7 @@ Skills are also invocable in-session: the SKILL tool (`SKILL list`,
 through the same registry and precedence. `config.permission.skill`
 (`allow` | `ask` | `deny`, default `allow`) gates the SKILL tool.
 
-## Bundled catalogue (P9.6)
+## Bundled catalogue (P9.6 + P9 queue wave 2)
 
 | Skill | What it does |
 | --- | --- |
@@ -131,6 +131,11 @@ through the same registry and precedence. `config.permission.skill`
 | `test-first` | Failing test before the fix/feature; red-to-green as proof; exact numbers reported. |
 | `debug-loop` | Reproduce, narrow, hypothesise, one change at a time; suspect your own test path; pin the regression. |
 | `ship-it` | Verify-commit-push checklist: read the diff, green tests with numbers, docs current, small commits, remote verified, residuals named. |
+| `refactor-safe` | Behaviour-preserving restructure: state the invariant, characterise first, one mechanical step at a time, green after every step, behaviour changes in separate commits. |
+| `review-diff` | Adversarial diff review: every hunk read, correctness/error-paths/tests/scope/secrets checked, findings with file, line, trigger scenario, severity. |
+| `docs-writer` | Docs verified against the shipped code: task-first structure, examples executed before commit, limits stated plainly, docs land with the code change. |
+| `release-notes` | Notes built from the actual commit range and diff: breaking changes first with migration paths, grouped by user impact, numbers measured or absent. |
+| `perf-hunt` | Measurement-first performance work: define slow as a number, baseline honestly, profile to the hot spot, one change, re-measure the same way. |
 
 ## Low-context and provenance rules (P7 law)
 

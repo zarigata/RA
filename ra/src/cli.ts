@@ -324,6 +324,8 @@ Configure:
 Extend:
   ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
   ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
+  ra skills list|show|run|new [--json]  Native skills (P9.4): bundled + user + project SKILL.md registry
+  ra promptup [--json] "<prompt>"  PromptUp (P9.5): local-first prompt improvement, before/after + what changed
   ra mcp list|status|add|remove|debug|auth  MCP server management
   ra github install          Install the RA GitHub Action (/ra comment trigger)
   ra plugin validate <path> | ra plugin list  Plugin validation + stores
@@ -2024,6 +2026,130 @@ if (args[0] === "hooks") {
   }
   console.error(`ra hooks: unknown subcommand '${sub}'. Usage: ra hooks list|validate|test <event> [--tool NAME] [--pack NAME] [--json]`);
   process.exit(EXIT.USAGE);
+}
+
+if (args[0] === "skills") {
+  // Native skills (P9.4): bundled (ra/skills) + user (~/.ra/skills) +
+  // project (.ra/skills, .agents/skills) registry. Exit codes: 0 ok ·
+  // 2 usage (unknown skill/subcommand, scaffold refusal) · 3 a named
+  // skill file is malformed and was refused (docs/EXIT_CODES.md).
+  // `run` is the injection surface: it prints the skill body with
+  // $ARGUMENTS substituted, labelled with source + path provenance.
+  const positional = validateFlags({
+    value: ["--cwd"],
+    bool: ["--json"],
+    usage: "ra skills list|show <name>|run <name> [args...]|new <name> [--cwd DIR] [--json]",
+  });
+  const asJson = args.includes("--json");
+  const skillCwd = flagValue("--cwd") ?? process.cwd();
+  const sub = positional[0] ?? "list";
+  const { discoverSkills, getSkill, scaffoldSkill, substituteSkillArguments } = await import("./skills.ts");
+  const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name> [--cwd DIR] [--json]";
+  if (sub === "list") {
+    if (positional.length > 1) usageFail(`ra skills list: unexpected argument '${positional[1]}'. ${usage}`);
+    const { skills, diagnostics } = discoverSkills(skillCwd);
+    if (asJson) {
+      console.log(JSON.stringify({ skills, diagnostics }, null, 2));
+    } else {
+      const lines: string[] = [];
+      for (const source of ["project", "user", "bundled"] as const) {
+        const group = skills.filter((s) => s.source === source);
+        if (!group.length) continue;
+        lines.push(`${source} skills (${group.length}):`);
+        for (const s of group) {
+          lines.push(`  ${s.name} — ${s.description}`);
+          if (s.whenToUse) lines.push(`    when: ${s.whenToUse}`);
+        }
+      }
+      if (!skills.length) lines.push("no skills found (bundled ra/skills, ~/.ra/skills, or .ra/skills in this project)");
+      for (const d of diagnostics) lines.push(`  ! ${d.name} [${d.source}] refused: ${d.problem} (${d.path})`);
+      console.log(lines.join("\n"));
+    }
+    process.exit(EXIT.OK);
+  }
+  if (sub === "show" || sub === "run") {
+    const name = positional[1];
+    if (!name) {
+      console.error(`Usage: ra skills ${sub} <name>${sub === "run" ? " [args...]" : ""} [--cwd DIR] [--json]`);
+      process.exit(EXIT.USAGE);
+    }
+    if (sub === "show" && positional.length > 2) usageFail(`ra skills show: unexpected argument '${positional[2]}'. ${usage}`);
+    const skill = getSkill(name, skillCwd);
+    if (!skill) {
+      const { skills, diagnostics } = discoverSkills(skillCwd);
+      const refused = diagnostics.find((d) => d.name === name);
+      if (refused) {
+        console.error(`ra skills: skill '${name}' refused: ${refused.problem} (${refused.path}) — fix the file, then re-run`);
+        process.exit(EXIT.CONFIG);
+      }
+      console.error(`ra skills: unknown skill '${name}'. Known: ${skills.map((s) => s.name).join(", ") || "(none)"} — try: ra skills list`);
+      process.exit(EXIT.USAGE);
+    }
+    if (sub === "show") {
+      console.log(
+        asJson
+          ? JSON.stringify(skill, null, 2)
+          : `${skill.name} [${skill.source}] — ${skill.description}\npath: ${skill.path}${skill.whenToUse ? `\nwhen: ${skill.whenToUse}` : ""}\n\n${skill.body}`,
+      );
+      process.exit(EXIT.OK);
+    }
+    const skillArgs = positional.slice(2).join(" ");
+    const rendered = substituteSkillArguments(skill.body, skillArgs);
+    console.log(
+      asJson
+        ? JSON.stringify({ name: skill.name, source: skill.source, path: skill.path, arguments: skillArgs, body: rendered }, null, 2)
+        : `Skill '${skill.name}' [${skill.source}] (${skill.path}) — follow it for this task:\n\n${rendered}`,
+    );
+    process.exit(EXIT.OK);
+  }
+  if (sub === "new") {
+    const name = positional[1];
+    if (!name || positional.length > 2) {
+      console.error("Usage: ra skills new <name> [--json]");
+      process.exit(EXIT.USAGE);
+    }
+    try {
+      const shadowed = discoverSkills(skillCwd).skills.find((s) => s.name === name);
+      const path = scaffoldSkill(name);
+      console.log(
+        asJson
+          ? JSON.stringify({ name, path, shadows: shadowed ? { source: shadowed.source, path: shadowed.path } : null }, null, 2)
+          : `skill '${name}' scaffolded: ${path}\nEdit the description, when-to-use, and method, then check it with: ra skills show ${name}${shadowed ? `\nNote: this user skill shadows the ${shadowed.source} skill '${name}' (${shadowed.path}).` : ""}`,
+      );
+      process.exit(EXIT.OK);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(EXIT.USAGE);
+    }
+  }
+  console.error(`ra skills: unknown subcommand '${sub}'. ${usage}`);
+  process.exit(EXIT.USAGE);
+}
+
+if (args[0] === "promptup") {
+  // PromptUp (P9.5): local-first deterministic prompt improvement.
+  // Never silently replaces: prints the improved brief + plain-language
+  // list of what changed and why. Exit codes: 0 ok · 2 usage.
+  const asJson = args.includes("--json");
+  const prompt = args.slice(1).filter((a) => a !== "--json").join(" ").trim();
+  if (!prompt) {
+    console.error('Usage: ra promptup [--json] "<prompt>" — e.g. ra promptup "make a todo app with login"');
+    process.exit(EXIT.USAGE);
+  }
+  const { promptUpLocal } = await import("./promptup.ts");
+  const result = promptUpLocal(prompt);
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+  } else if (result.improved === result.original) {
+    console.log(result.improved);
+    for (const c of result.changes) console.log(`\n(${c.why})`);
+  } else {
+    console.log(result.improved);
+    console.log("\n— What PromptUp changed (local rules, nothing sent anywhere):");
+    for (const c of result.changes) console.log(`  · ${c.why}`);
+    console.log("Use it as-is, edit it, or keep your original — your call.");
+  }
+  process.exit(EXIT.OK);
 }
 
 if (args[0] === "workflow") {

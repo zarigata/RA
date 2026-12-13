@@ -197,6 +197,27 @@ export const COMMAND_HELP: CommandHelp[] = [
     notes: "Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreEdit, Stop, SubagentStart, SubagentStop, PreCompact, TaskComplete. Exit codes: 0 ok/allowed · 2 usage · 3 invalid hook config · 5 test firing blocked by a hook (docs/EXIT_CODES.md). Design + trust model: docs/HOOKS.md.",
   },
   {
+    name: "skills", group: "Extend",
+    summary: "Native skills (P9.4): bundled + user + project SKILL.md registry — list, show, run (print body for injection), scaffold new",
+    usage: "ra skills list|show <name>|run <name> [args...]|new <name> [--cwd DIR] [--json]",
+    flags: [
+      { flag: "--cwd DIR", description: "Project directory for .ra/skills + .agents/skills discovery (default: cwd)" },
+      { flag: "--json", description: "Machine-readable skills/diagnostics/body" },
+    ],
+    examples: ["ra skills list", "ra skills show de-slop", "ra skills run plan-first migrate the config loader", "ra skills new review-diff"],
+    notes: "Sources in precedence order: project (.ra/skills, .agents/skills walking up) > user (~/.ra/skills, then compat dirs) > bundled (ra/skills: promptup, de-slop, plan-first, test-first, debug-loop, ship-it). Malformed skills are refused by name in the diagnostics, never silently skipped. run prints the body with $ARGUMENTS/$1..$N substituted, labelled with source + path. new scaffolds ~/.ra/skills/<name>/SKILL.md and refuses to overwrite. Exit codes: 0 ok · 2 usage/unknown skill · 3 named skill file malformed (docs/EXIT_CODES.md). Design: docs/SKILLS.md.",
+  },
+  {
+    name: "promptup", group: "Extend",
+    summary: "PromptUp (P9.5): local-first prompt improvement — vague ask in, structured brief out, with plain-language what-changed list",
+    usage: 'ra promptup [--json] "<prompt>"',
+    flags: [
+      { flag: "--json", description: "Machine-readable {original, improved, changes, source}" },
+    ],
+    examples: ['ra promptup "make a todo app with login and dark mode"', 'ra promptup --json "fix the login button on Safari"'],
+    notes: "Deterministic local rules only on this surface (no network, no model): goal/context/requirements/constraints/done-when structure, concrete details (names, numbers, paths, quoted strings) preserved verbatim. Never silently replaces — Board composer and TUI /promptup show before/after for accept/edit/keep. Exit codes: 0 ok · 2 usage (docs/EXIT_CODES.md). Design: docs/SKILLS.md.",
+  },
+  {
     name: "workflow", group: "Run",
     summary: "Saved workflow scripts: plan-in-code multi-agent runs (P4.9)",
     usage: "ra workflow list|show <name>|validate [<name>]|new <name>|run <name>|runs [--input k=v] [--pack <pack>] [--dry-run] [--live] [--cwd DIR] [--port N] [--json]",

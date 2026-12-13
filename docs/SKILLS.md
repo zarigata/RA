@@ -1,0 +1,145 @@
+# RA — Native Skills (P9.4 + P9.6)
+
+A skill is a folder with one `SKILL.md`: frontmatter that says what it is
+and when it applies, plus a Markdown body of instructions an agent
+follows for a task. Skills are how RA carries method — planning,
+debugging, de-slopping a UI — as inspectable text instead of model
+folklore. The runtime is `ra/src/skills.ts`; bundled skills live in
+`ra/skills/`.
+
+## Sources and precedence
+
+First match wins a name. A local copy always shadows the bundled one.
+
+| Precedence | Source | Location |
+| --- | --- | --- |
+| 1 (highest) | project | `<cwd>/.ra/skills/`, then `<cwd>/.agents/skills/`, walking up 8 levels (nearest first) |
+| 2 | user | `~/.ra/skills/`, then compat dirs `~/.agents/skills/`, `~/.claude/skills/`, `~/.codex/skills/`, `~/.cursor/skills/` (read-only courtesy — RA only writes `~/.ra`) |
+| 3 (lowest) | bundled | `ra/skills/` shipped with RA, resolved relative to the module file |
+
+Every registry entry carries its provenance: `name`, `description`,
+optional `whenToUse`, absolute `path`, and `source`
+(`project` | `user` | `bundled`). Wherever a skill body is injected —
+the SKILL tool, slash invocation, `ra skills run` — it is labelled with
+that source and path. No anonymous instructions.
+
+## Malformed skills are refused by name
+
+Discovery never crashes on a bad skill, and never silently skips one
+either. A folder with a `SKILL.md` is refused, by name, in the
+diagnostics list when:
+
+- the folder name is not a valid skill name
+  (letters/digits/`-`/`_`, starting with a letter or digit),
+- the file is unreadable,
+- the frontmatter `name:` does not match the folder name,
+- the frontmatter `description:` is missing.
+
+A refused skill still claims its name: a broken project `de-slop` does
+not silently fall back to the bundled `de-slop` it was meant to shadow.
+The diagnostic points at the file to fix. `ra skills list` prints
+diagnostics under the registry; `ra skills show|run <malformed>` exits 3
+(config) naming the problem; an unknown skill exits 2 (usage) naming the
+known skills. See `docs/EXIT_CODES.md`.
+
+Folders without a `SKILL.md` are not skills and are ignored. Optional
+extra files (scripts, references) may sit beside `SKILL.md`; the loader
+reads only `SKILL.md`.
+
+## Authoring a skill
+
+```markdown
+---
+name: review-diff
+description: Review a diff for correctness, scope creep, and missing tests.
+when-to-use: Before merging any change you did not write.
+---
+
+# Review diff
+
+## Purpose
+…
+## When to use
+…
+## Method
+1. …
+   Input arrives here: $ARGUMENTS
+## Anti-patterns
+- …
+## Done when
+- [ ] …
+```
+
+Frontmatter rules:
+
+- `name` — kebab-case, ≤64 chars, must match the folder name.
+- `description` — one line, ≤1024 chars. Shown in listings; write what
+  the skill does, not why it is great. Folded (`>`) multi-line values
+  are accepted.
+- `when-to-use` — optional RA-native trigger hint, shown in listings so
+  humans and routers can tell when the skill applies. `whenToUse` and
+  `when_to_use` spellings are accepted and normalised. It is an extra
+  key under the strict agent-skills.io/Codex subset (`checkSkillStrict`
+  flags it as an extra key, not a problem — RA honours it, strict
+  importers ignore it).
+- CRLF files parse identically to LF files.
+
+Body rules, learned the hard way:
+
+- Concrete beats inspiring. Steps name commands, files, and numbers a
+  checker could verify. Delete filler adjectives.
+- Include the anti-patterns: the tempting shortcut the skill exists to
+  prevent is half its value.
+- End with done criteria someone else could run.
+- `$ARGUMENTS` receives the full input text; `$1`, `$2`, … receive
+  individual words (same semantics as slash commands). Arguments with
+  no placeholder to land in are appended under an `Arguments:` label —
+  never silently dropped.
+- Keep the body focused. Injection is capped at 8000 chars in the SKILL
+  tool; a skill that needs more is two skills.
+
+Scaffold one with `ra skills new <name>` — it writes the template to
+`~/.ra/skills/<name>/SKILL.md`, refuses invalid names, and refuses to
+overwrite an existing skill. If the name shadows a bundled or project
+skill, it says so.
+
+## CLI
+
+```sh
+ra skills list [--cwd DIR] [--json]        # grouped by source, with when-to-use + diagnostics
+ra skills show <name> [--cwd DIR] [--json] # frontmatter + body, with provenance
+ra skills run <name> [args...] [--json]    # body with $ARGUMENTS substituted, labelled source + path
+ra skills new <name> [--json]              # scaffold ~/.ra/skills/<name>/SKILL.md
+```
+
+`run` is the injection surface: it prints exactly what would be handed
+to an agent, so it can be piped, diffed, or audited before use. It does
+not execute anything itself.
+
+Skills are also invocable in-session: the SKILL tool (`SKILL list`,
+`SKILL <name>`) and slash invocation (`/<skill-name> args`) resolve
+through the same registry and precedence. `config.permission.skill`
+(`allow` | `ask` | `deny`, default `allow`) gates the SKILL tool.
+
+## Bundled catalogue (P9.6)
+
+| Skill | What it does |
+| --- | --- |
+| `promptup` | Turn a rough request into a buildable prompt — goal, context, constraints, acceptance criteria — showing the before/after. Method behind `ra promptup` and the Board PromptUp button; never silently replaces the user's words. |
+| `de-slop` | Review UI/code for AI-slop tells (purple gradients, glassmorphism, emoji icons, flat hierarchy, fake data) and replace them with real palette, type, spacing, drawn marks, honest states. |
+| `plan-first` | Scope, files, order, verification, and risks written before code on multi-file or hard-to-undo work. |
+| `test-first` | Failing test before the fix/feature; red-to-green as proof; exact numbers reported. |
+| `debug-loop` | Reproduce, narrow, hypothesise, one change at a time; suspect your own test path; pin the regression. |
+| `ship-it` | Verify-commit-push checklist: read the diff, green tests with numbers, docs current, small commits, remote verified, residuals named. |
+
+## Low-context and provenance rules (P7 law)
+
+- Listing is cheap: name, description, and when-to-use only. Bodies are
+  loaded on invocation, not carried in every prompt.
+- Injection happens only when a skill is invoked (explicitly, or by a
+  surface that labels it), never silently for every task.
+- Every injected body is labelled with source and path, so a human can
+  always answer "whose instructions were those?"
+- A skill claiming an effect needs a test. Bundled skills are pinned by
+  `ra/tests/skills-native.test.ts` (discovery, frontmatter validity,
+  section structure, precedence, refusal, CLI).

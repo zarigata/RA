@@ -1,42 +1,80 @@
-// skills.ts — the SKILL tool runtime (ra.76, PLAN.md Phase 1).
-// Skills are agent-skills.io style SKILL.md files with name/description
-// frontmatter. Sources (both optional): <cwd>/.agents/skills/ and
-// ~/.ra/skills/. `SKILL list` shows them; `SKILL <name>` injects the body
-// into the conversation so the current agent follows it.
+// skills.ts — native skills runtime (ra.76 SKILL tool + P9.4 native skills).
+// A skill is a folder with a SKILL.md: frontmatter (name, description,
+// optional when-to-use) plus a Markdown body of instructions. Sources, in
+// precedence order (first match wins a name):
+//   project  <cwd>/.ra/skills and <cwd>/.agents/skills, walking up 8 levels
+//   user     ~/.ra/skills, then compat dirs (~/.agents, ~/.claude,
+//            ~/.codex, ~/.cursor — read-only courtesy, RA writes only ~/.ra)
+//   bundled  ra/skills/ shipped with RA (lowest: any local copy shadows it)
+// Malformed skills (bad name, missing description, unreadable file) are
+// refused BY NAME in the diagnostics list — they never crash discovery and
+// never silently fall back to a lower-precedence skill of the same name:
+// the user wrote that file, so the error must point at it.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 // ponytail: RA_PLUGIN_HOME seam shared with hook-shim — prod callers never set it.
 const userHome = () => process.env.RA_PLUGIN_HOME ?? homedir();
 import type { RaConfig } from "../../anubis/src/config.ts";
 
+export type SkillSource = "project" | "user" | "bundled";
+
 export interface SkillEntry {
   name: string;
   description: string;
+  /** Optional trigger hint from `when-to-use` frontmatter (P9.4). */
+  whenToUse?: string;
   path: string;
-  source: "project" | "user";
+  source: SkillSource;
+}
+
+/** A skill folder that was found but refused, named so the user can fix it. */
+export interface SkillDiagnostic {
+  name: string;
+  path: string;
+  source: SkillSource;
+  problem: string;
+}
+
+export interface SkillRegistry {
+  skills: SkillEntry[];
+  diagnostics: SkillDiagnostic[];
+}
+
+export interface SkillDiscoveryOptions {
+  /** Home directory for user skills (default: RA_PLUGIN_HOME or ~). */
+  home?: string;
+  /** Bundled skills directory (default: ra/skills next to ra/src). */
+  bundledDir?: string;
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 
+/** Bundled skills ship in ra/skills/, sibling of ra/src/ (this file's dir). */
+export function bundledSkillsDir(): string {
+  return join(import.meta.dir, "..", "skills");
+}
+
 /**
- * Skill sources: every `.agents/skills` from cwd up to the repo/root
- * (nearest wins on name conflicts), plus the user-level neutral + compat
- * dirs (~/.ra/skills, ~/.agents/skills, ~/.claude/skills, ~/.codex/skills,
- * ~/.cursor/skills). Project dirs win over user dirs.
+ * Skill source dirs in precedence order. Project dirs walk up from cwd
+ * (nearest first; .ra/skills before .agents/skills at each level), then
+ * user dirs (RA's own first, compat dirs after), then bundled last.
  */
-export function skillDirs(cwd = process.cwd()): Array<{ source: SkillEntry["source"]; dir: string }> {
-  const dirs: Array<{ source: SkillEntry["source"]; dir: string }> = [];
+export function skillDirs(
+  cwd = process.cwd(),
+  opts: SkillDiscoveryOptions = {},
+): Array<{ source: SkillSource; dir: string }> {
+  const dirs: Array<{ source: SkillSource; dir: string }> = [];
   let cur = resolve(cwd);
   for (let depth = 0; depth < 8; depth++) {
+    dirs.push({ source: "project", dir: join(cur, ".ra", "skills") });
     dirs.push({ source: "project", dir: join(cur, ".agents", "skills") });
     const parent = dirname(cur);
     if (parent === cur) break;
     cur = parent;
   }
-  // User-level dirs, RA's own first, then the neutral standard + compat dirs.
-  const home = userHome();
+  const home = opts.home ?? userHome();
   dirs.push(
     { source: "user", dir: join(home, ".ra", "skills") },
     { source: "user", dir: join(home, ".agents", "skills") },
@@ -44,68 +82,214 @@ export function skillDirs(cwd = process.cwd()): Array<{ source: SkillEntry["sour
     { source: "user", dir: join(home, ".codex", "skills") },
     { source: "user", dir: join(home, ".cursor", "skills") },
   );
+  dirs.push({ source: "bundled", dir: opts.bundledDir ?? bundledSkillsDir() });
   return dirs;
 }
 
-export function parseSkillFrontmatter(raw: string): { name?: string; description: string } {
+/** One frontmatter field: inline value, or folded (`>`/`|`) block lines. */
+function frontmatterField(lines: string[], keyRe: RegExp): string | undefined {
+  const idx = lines.findIndex((l) => keyRe.test(l));
+  if (idx < 0) return undefined;
+  const inline = lines[idx]!.match(/^[A-Za-z][\w-]*:[ \t]*(.*)$/)?.[1]?.trim() ?? "";
+  if (inline && inline !== ">" && inline !== "|") return unquote(inline);
+  const fold: string[] = [];
+  for (const l of lines.slice(idx + 1)) {
+    if (!/^\s+\S/.test(l)) break;
+    fold.push(l.trim());
+  }
+  return fold.length ? fold.join(" ") : undefined;
+}
+
+function unquote(v: string): string {
+  if (v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) {
+    return v.slice(1, -1);
+  }
+  return v;
+}
+
+export function parseSkillFrontmatter(raw: string): { name?: string; description: string; whenToUse?: string } {
   // \r?\n: Windows-authored SKILL.md files (CRLF) must parse identically —
   // Wave 3a fix (was ^---\n only, which dropped the whole frontmatter).
   const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!fm) return { description: "" };
-  const name = fm[1].match(/^name:[ \t]*(.+)$/m)?.[1]?.trim();
-  // Description may be a folded block scalar (`>` lines).
-  const descLine = fm[1].split(/\r?\n/);
-  const descIdx = descLine.findIndex((l) => /^description:/.test(l));
-  let description = "";
-  if (descIdx >= 0) {
-    const inline = descLine[descIdx].match(/^description:[ \t]*(.*)$/)?.[1]?.trim();
-    if (inline && inline !== ">" && inline !== "|" && inline !== "") {
-      description = inline;
-    } else {
-      const fold: string[] = [];
-      for (const l of descLine.slice(descIdx + 1)) {
-        if (!/^\s/.test(l) || /^\S/.test(l)) break;
-        fold.push(l.trim());
-      }
-      description = fold.join(" ");
-    }
-  }
-  return { name, description };
+  const lines = fm[1]!.split(/\r?\n/);
+  const name = frontmatterField(lines, /^name:/);
+  const description = frontmatterField(lines, /^description:/) ?? "";
+  // RA-native trigger hint; accept the spellings authors actually write.
+  const whenToUse = frontmatterField(lines, /^(?:when-to-use|whenToUse|when_to_use):/);
+  return { name, description, ...(whenToUse ? { whenToUse } : {}) };
 }
 
-export function listSkills(cwd = process.cwd()): SkillEntry[] {
-  const out = new Map<string, SkillEntry>();
-  for (const { source, dir } of skillDirs(cwd)) {
+/** SKILL.md body after the frontmatter fence (CRLF-safe). */
+export function skillBody(raw: string): string {
+  const m = raw.match(/^---\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n?/);
+  const body = m ? raw.slice(m[0].length) : raw;
+  // Frontmatter-only file: fall back to the raw text so the injection is
+  // never silently empty (pinned by skill-strict.test.ts).
+  return body.trim() || raw.trim();
+}
+
+/**
+ * Discover every visible skill. Valid skills land in `skills` (sorted by
+ * name); malformed folders land in `diagnostics`, named with the problem.
+ * A malformed folder still claims its name: a broken project skill must
+ * not silently run the bundled skill it was meant to shadow.
+ */
+export function discoverSkills(cwd = process.cwd(), opts: SkillDiscoveryOptions = {}): SkillRegistry {
+  const skills = new Map<string, SkillEntry>();
+  const diagnostics: SkillDiagnostic[] = [];
+  const claimed = new Set<string>();
+  for (const { source, dir } of skillDirs(cwd, opts)) {
     let entries: string[] = [];
-    try { entries = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { continue; }
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+        .sort();
+    } catch { continue; } // missing/unreadable source dir: not an error
     for (const name of entries) {
+      if (claimed.has(name)) continue;
       const p = join(dir, name, "SKILL.md");
-      if (!existsSync(p) || out.has(name)) continue;
-      let description = "";
-      try { description = parseSkillFrontmatter(readFileSync(p, "utf-8")).description; } catch { /* unreadable */ }
-      out.set(name, {
+      if (!existsSync(p)) continue; // folder without SKILL.md is not a skill
+      claimed.add(name);
+      if (!NAME_RE.test(name)) {
+        diagnostics.push({ name, path: p, source, problem: `skill name '${name}' is not a valid skill name (letters, digits, '-' and '_', starting with a letter or digit)` });
+        continue;
+      }
+      let raw: string;
+      try {
+        raw = readFileSync(p, "utf-8");
+      } catch (e) {
+        diagnostics.push({ name, path: p, source, problem: `unreadable (${e instanceof Error ? e.message : String(e)})` });
+        continue;
+      }
+      const fm = parseSkillFrontmatter(raw);
+      if (fm.name && fm.name !== name) {
+        diagnostics.push({ name, path: p, source, problem: `frontmatter name '${fm.name}' does not match folder name '${name}'` });
+        continue;
+      }
+      if (!fm.description) {
+        diagnostics.push({ name, path: p, source, problem: "description missing (frontmatter needs a one-line `description:`)" });
+        continue;
+      }
+      skills.set(name, {
         name,
-        description: description || "(no description)",
+        description: fm.description,
+        ...(fm.whenToUse ? { whenToUse: fm.whenToUse } : {}),
         path: p,
         source,
       });
     }
   }
-  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    skills: [...skills.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    diagnostics,
+  };
+}
+
+/** Registry API: every valid skill visible from `cwd`, sorted by name. */
+export function listSkills(cwd = process.cwd(), opts: SkillDiscoveryOptions = {}): SkillEntry[] {
+  return discoverSkills(cwd, opts).skills;
+}
+
+/** Malformed skills refused during discovery, each named with its problem. */
+export function skillDiagnostics(cwd = process.cwd(), opts: SkillDiscoveryOptions = {}): SkillDiagnostic[] {
+  return discoverSkills(cwd, opts).diagnostics;
+}
+
+/** One skill with its full body, or null when unknown/refused. */
+export function getSkill(
+  name: string,
+  cwd = process.cwd(),
+  opts: SkillDiscoveryOptions = {},
+): (SkillEntry & { body: string }) | null {
+  if (!NAME_RE.test(name)) return null;
+  const entry = listSkills(cwd, opts).find((s) => s.name === name);
+  if (!entry) return null;
+  try {
+    return { ...entry, body: skillBody(readFileSync(entry.path, "utf-8")) };
+  } catch {
+    return null; // became unreadable between discovery and read
+  }
 }
 
 /** The SKILL.md body (after frontmatter), capped for injection. */
 export function loadSkillBody(name: string, cwd = process.cwd(), maxChars = 8000): string | null {
-  if (!NAME_RE.test(name)) return null;
-  for (const { dir } of skillDirs(cwd)) {
-    const p = join(dir, name, "SKILL.md");
-    if (!existsSync(p)) continue;
-    const raw = readFileSync(p, "utf-8");
-    const body = raw.split(/^---\n[\s\S]*?\n---\n?/).slice(1).join("---").trim();
-    const text = body || raw;
-    return text.length > maxChars ? `${text.slice(0, maxChars)}\n… (skill truncated)` : text;
+  const skill = getSkill(name, cwd);
+  if (!skill) return null;
+  const text = skill.body;
+  return text.length > maxChars ? `${text.slice(0, maxChars)}\n… (skill truncated)` : text;
+}
+
+/**
+ * $ARGUMENTS / $1..$N substitution — same semantics as slash-invoked
+ * skills and custom commands (commands/index.ts). Arguments with no
+ * placeholder to land in are appended under a label, never dropped.
+ */
+export function substituteSkillArguments(body: string, args: string): string {
+  const trimmed = args.trim();
+  if (!/\$ARGUMENTS|\$\d/.test(body)) {
+    return trimmed ? `${body}\n\nArguments: ${trimmed}` : body;
   }
-  return null;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  return body
+    .replace(/\$ARGUMENTS/g, trimmed)
+    .replace(/\$(\d+)/g, (_, n) => words[Number(n) - 1] ?? "");
+}
+
+const SCAFFOLD_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * Scaffold ~/.ra/skills/<name>/SKILL.md from the starter template.
+ * Refuses invalid names and refuses to overwrite an existing skill,
+ * both by name. Returns the written path.
+ */
+export function scaffoldSkill(name: string, opts: SkillDiscoveryOptions = {}): string {
+  if (!SCAFFOLD_NAME_RE.test(name) || name.length > 64) {
+    throw new Error(`ra skills new: '${name}' is not a valid skill name (kebab-case, max 64 chars, e.g. review-diff)`);
+  }
+  const dir = join(opts.home ?? userHome(), ".ra", "skills", name);
+  const p = join(dir, "SKILL.md");
+  if (existsSync(p)) {
+    throw new Error(`ra skills new: skill '${name}' already exists at ${p} — edit it, or pick another name (nothing overwritten)`);
+  }
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(p, `---
+name: ${name}
+description: One line saying what this skill does. Shown in ra skills list.
+when-to-use: The situation that should trigger this skill.
+---
+
+# ${name}
+
+## Purpose
+
+What this skill is for, in two or three plain sentences. Write the
+outcome, not the vibe: what is true when the skill has been followed?
+
+## When to use
+
+- The trigger situation, concretely.
+- A second trigger, if there is one.
+
+Do not use it when: the nearby situation where this skill would hurt.
+
+## Method
+
+1. First step. Say what to read or run, and what to look for.
+2. Second step. Keep each step checkable — a command, a file, a number.
+3. If the skill takes input, it arrives here: $ARGUMENTS
+
+## Anti-patterns
+
+- The tempting shortcut this skill exists to prevent, and why it fails.
+
+## Done when
+
+- [ ] A check someone else could run to confirm the work is finished.
+- [ ] The evidence is reported with real numbers, not adjectives.
+`, "utf-8");
+  return p;
 }
 
 /** The permission level for skills from config.permission.skill (default allow). */
@@ -133,7 +317,7 @@ export function frontmatterKeys(raw: string): { keys: string[]; values: Record<s
   if (!fm) return { keys: [], values: {} };
   const keys: string[] = [];
   const values: Record<string, string> = {};
-  for (const line of fm[1].split(/\r?\n/)) {
+  for (const line of fm[1]!.split(/\r?\n/)) {
     const m = line.match(/^([A-Za-z][\w-]*):\s*(.*)$/);
     if (!m) continue;
     keys.push(m[1]!);
@@ -147,13 +331,13 @@ export function frontmatterKeys(raw: string): { keys: string[]; values: Record<s
  * name ≤64 chars kebab-case matching nothing else required; description
  * present and ≤1024 chars; no extra frontmatter keys (flagged, not fatal —
  * RA's superset reads them fine; they just don't round-trip to Codex).
+ * `when-to-use` is an RA-native extra key: flagged here, honoured by RA.
  */
 export function checkSkillStrict(name: string, raw: string): SkillSpecFinding {
   const problems: string[] = [];
   const { keys, values } = frontmatterKeys(raw);
   const extraKeys = keys.filter((k) => !STRICT_KEYS.has(k));
   const fmName = values.name;
-  const effName = fmName || name;
   if (!fmName) problems.push("frontmatter `name` missing (dirname would be used on import)");
   else if (fmName.length > 64) problems.push(`name exceeds 64 chars (${fmName.length})`);
   else if (!KEBAB_RE.test(fmName)) problems.push(`name '${fmName}' is not kebab-case`);
@@ -164,7 +348,7 @@ export function checkSkillStrict(name: string, raw: string): SkillSpecFinding {
   return { skill: name, ...(extraKeys.length ? { extraKeys } : {}), problems };
 }
 
-/** Check every skill visible from `cwd` (project + user dirs) against the strict spec. */
+/** Check every skill visible from `cwd` (project + user + bundled) against the strict spec. */
 export function checkSkillsStrict(cwd = process.cwd()): SkillSpecFinding[] {
   return listSkills(cwd).map((s) => {
     try { return checkSkillStrict(s.name, readFileSync(s.path, "utf-8")); }
@@ -180,14 +364,19 @@ export function toolSkill(ctx: { cwd: string }, arg: string, config?: RaConfig):
   }
   const a = arg.trim();
   if (!a || a === "list") {
-    const skills = listSkills(ctx.cwd);
-    if (!skills.length) return "No skills found (.agents/skills/ or ~/.ra/skills/ with SKILL.md files).";
-    return [`Skills (${skills.length}):`, ...skills.map((s) => `  ${s.name} [${s.source}] — ${s.description.slice(0, 100)}`)].join("\n");
+    const { skills, diagnostics } = discoverSkills(ctx.cwd);
+    if (!skills.length && !diagnostics.length) return "No skills found (.ra/skills/, .agents/skills/, ~/.ra/skills/ or bundled, with SKILL.md files).";
+    const lines = [`Skills (${skills.length}):`, ...skills.map((s) => `  ${s.name} [${s.source}] — ${s.description.slice(0, 100)}`)];
+    for (const d of diagnostics) lines.push(`  ! ${d.name} [${d.source}] refused: ${d.problem} (${d.path})`);
+    return lines.join("\n");
   }
-  const name = a.split(/\s+/)[0];
+  const name = a.split(/\s+/)[0]!;
   const body = loadSkillBody(name, ctx.cwd);
   if (body === null) {
-    const known = listSkills(ctx.cwd).map((s) => s.name);
+    const { skills, diagnostics } = discoverSkills(ctx.cwd);
+    const refused = diagnostics.find((d) => d.name === name);
+    if (refused) return `Error: skill '${name}' refused: ${refused.problem} (${refused.path})`;
+    const known = skills.map((s) => s.name);
     return `Error: skill '${name}' not found.${known.length ? ` Available: ${known.join(", ")}` : ""}`;
   }
   return `Skill '${name}' loaded. Follow it for the rest of this task:\n\n${body}`;

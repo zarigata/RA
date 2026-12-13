@@ -8,7 +8,6 @@
 import * as readline from "node:readline";
 import { readFileSync, writeFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { APP_NAME } from "../../../anubis/src/tui.ts";
 import { RA_VERSION } from "../../../anubis/src/version.ts";
@@ -27,12 +26,15 @@ import { expandMentions } from "../tools/index.ts";
 import { loadUsage, buildReport, formatCost, setPriceOverrides, priceOverridesFromConfig } from "../../../anubis/src/cost.ts";
 import { startLegacyTui, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
-import { searchPalette, groupRows, collectProjectFiles, type PaletteEntry, type PaletteRow } from "./palette.ts";
+import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
+import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
+import { readablePalette } from "./theme.ts";
+import { loadSkillsForTui, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, type SkillSummary, type PromptUpResult } from "./native.ts";
 import { renderMarkdown, visibleWidth, truncateVisible } from "./markdown.ts";
 import { decodeKeys, type Key } from "./keys.ts";
 import { MOUSE_ENTER, MOUSE_EXIT, ALT_ENTER, ALT_EXIT, PASTE_ENTER, PASTE_EXIT, SYNC_BEGIN, SYNC_END, CURSOR_HIDE, CURSOR_SHOW, fg as hexFg, bg as hexBg } from "./mouse.ts";
 import { renderSplashFrame, parseOscColorReply, luminance, OSC_TITLE, OSC_QUERY_BG } from "./splash.ts";
-import { renderMenuOverlay, renderShortcutsOverlay, renderOnboardingOverlay, renderSetupOverlay, type MenuEntry, type SetupPhase } from "./overlays.ts";
+import { renderMenuOverlay, renderShortcutsOverlay, renderOnboardingOverlay, renderSetupOverlay, renderSkillsOverlay, renderPromptUpOverlay, type MenuEntry, type SetupPhase } from "./overlays.ts";
 import { buildHeader, buildStatusLine, buildInputLabel, buildHookStrip, footerHints, getTuiGlyphs, useAsciiGlyphs, spinnerFrame, workspaceLabel, contextPctFromLive } from "./chrome.ts";
 import { setHookFiringListener } from "../hooks/runtime.ts";
 import type { HookFiring } from "../hooks/types.ts";
@@ -52,14 +54,9 @@ import { initLocale, t, getLocale, lockLocale, SUPPORTED } from "../i18n.ts";
 
 export type { TuiOptions };
 
-interface Prefs { theme?: string; mouse?: boolean; scrollSpeed?: number; onboarded?: boolean; notify?: boolean }
-const TUI_PREFS = join(homedir(), ".ra", "tui.json");
-function loadPrefs(): Prefs {
-  try { return JSON.parse(readFileSync(TUI_PREFS, "utf-8")) as Prefs; } catch { return {}; }
-}
-function savePrefs(p: Prefs): void {
-  try { writeFileSync(TUI_PREFS, JSON.stringify(p, null, 2) + "\n"); } catch { /* read-only home */ }
-}
+// Prefs live in ./prefs.ts (P9): merge-on-save + atomic write. The old
+// stale-snapshot spread here wiped `onboarded` on any same-session theme
+// save, so onboarding re-asked every launch.
 
 type Segment = { kind: "user" | "assistant" | "info" | "activity"; text: string };
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -158,9 +155,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
 
   const stdin = process.stdin;
   const stdout = process.stdout;
-  const prefs = loadPrefs();
+  let prefs: TuiPrefs = loadPrefs();
   const glyphs = getTuiGlyphs(useAsciiGlyphs(process.env));
-  let onboarded = prefs.onboarded === true;
+  let onboarded = !shouldOnboard(prefs);
   let savedTheme = prefs.theme;
   stdin.setRawMode(true);
   stdin.resume();
@@ -185,7 +182,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   }
 
   const themeId = { current: savedTheme ?? config.theme ?? "pharaonic" };
-  let palette: ColorPalette = getPalette(themeId.current);
+  let palette: ColorPalette = readablePalette(getPalette(themeId.current));
   let previewing = false;
   const scrollSpeed = Math.max(1, prefs.scrollSpeed ?? 3);
   const mdStyle = { accent: (s: string) => sty.accent(s), muted: (s: string) => sty.muted(s), strong: (s: string) => sty.strong(s), error: (s: string) => sty.err(s) };
@@ -193,11 +190,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   const sty = {
     accent: (s: string) => `${hexFg(palette.accent)}${s}\x1b[0m`,
     strong: (s: string) => `\x1b[1m${hexFg(palette.foreground)}${s}\x1b[0m`,
-    muted: (s: string) => `\x1b[2m${hexFg(palette.muted)}${s}\x1b[0m`,
+    muted: (s: string) => `${hexFg(palette.muted)}${s}\x1b[0m`,
     ok: (s: string) => `${hexFg(palette.success)}${s}\x1b[0m`,
     warn: (s: string) => `${hexFg(palette.warning)}${s}\x1b[0m`,
     bar: (s: string) => `${hexBg(palette.accent)}${hexFg(palette.background)}${s}\x1b[0m`,
-    chip: (s: string) => `\x1b[2m${hexFg(palette.muted)}${s}\x1b[0m`,
+    chip: (s: string) => `${hexFg(palette.muted)}${s}\x1b[0m`,
     user: (s: string) => `\x1b[1m${hexFg(palette.accent)}${s}\x1b[0m`,
     err: (s: string) => `${hexFg(palette.error)}${s}\x1b[0m`,
   };
@@ -262,10 +259,16 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     | { kind: "setup"; phase: SetupPhase; selected: number; scanLines: string[]; found: import("../../../anubis/src/setup.ts").SetupFound[]; small?: string; big?: string; rescan?: boolean }
     | { kind: "onboard"; step: 0 | 1 | 2; selected: number }
     | { kind: "approval"; req: import("../approvals.ts").ApprovalRequest; selected: number; resolve: (d: import("../approvals.ts").ApprovalDecision) => void }
-    | { kind: "plan"; plan: import("../plan-mode.ts").PlanArtifact; selected: number; resolve: (d: import("../plan-mode.ts").PlanDecision) => void } = null;
+    | { kind: "plan"; plan: import("../plan-mode.ts").PlanArtifact; selected: number; resolve: (d: import("../plan-mode.ts").PlanDecision) => void }
+    | { kind: "skills"; skills: SkillSummary[]; selected: number; unavailable?: string }
+    | { kind: "promptup"; result: PromptUpResult; draft: string } = null;
   let menuHitbox = new Map<number, number>();
   let onboardHit = { theme: new Map<number, string>(), action: new Map<number, string>() };
   let setupHit = new Map<number, string>();
+  let skillsHit = new Map<number, number>();
+  let promptUpHit = new Map<number, string>();
+  let cachedSkills: SkillSummary[] = [];
+  let prePaletteDraft = "";
   let tipIndex = 0;
   // ---------- explorer (Ctrl+E / /files) ----------
   let explorerOpen = false;
@@ -394,6 +397,18 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
 
   // ---------- output ----------
   const push = (kind: Segment["kind"], text: string) => { segments.push({ kind, text }); scrollOffset = 0; };
+  // Single prefs write path: merge-on-save (never wipes onboarded), keeps
+  // the in-memory copy current, names a save failure once per session.
+  let prefsSaveWarned = false;
+  const persistPrefs = (patch: Partial<TuiPrefs>) => {
+    const r = savePrefs(patch);
+    prefs = r.prefs;
+    if (!r.ok && !prefsSaveWarned) {
+      prefsSaveWarned = true;
+      push("activity", t("could not save TUI prefs to {0}: {1} — theme/onboarding will not persist until that path is writable (not re-asking this session)", r.path, r.error));
+    }
+    return r;
+  };
   // Turn telemetry (ra.76): time-to-first-token and throughput per streamed turn.
   let turnStartTs = 0;
   let firstTokenTs = 0;
@@ -520,6 +535,8 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     { label: "/web <query>", category: "command", detail: t("web search in the explorer (Brave/Tavily key)"), action: { type: "insert", text: "/web " } },
     ...projectFiles.map((f) => ({ label: f, category: "file" as const, detail: t("insert @file reference"), action: { type: "insert" as const, text: `@${f} ` } })),
     { label: "/lang [code]", category: "command", detail: t("show or switch the UI/agent language"), action: { type: "command", command: "/lang" } },
+    ...nativeCommandEntries(),
+    ...skillPaletteEntries(cachedSkills.map((sk) => ({ name: sk.name, detail: skillDetail(sk) }))),
     { label: "/exit", category: "command", detail: t("quit RA"), action: { type: "exit" as const } },
   ];
   const refreshPalette = () => {
@@ -528,10 +545,12 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     paletteScroll = Math.min(paletteScroll, paletteSelected);
   };
   const setTheme = (id: string, persist: boolean) => {
-    palette = getPalette(id);
+    palette = readablePalette(getPalette(id));
     themeId.current = id;
-    if (persist) savePrefs({ ...prefs, theme: id });
+    if (persist) persistPrefs({ theme: id });
   };
+  // Warm the palette skill rows (dynamic-import contract, named fallback).
+  void loadSkillsForTui(opts.cwd).then((r) => { if (r.ok) cachedSkills = r.skills; }).catch(() => {});
 
   void collectProjectFiles(opts.cwd).then((f) => { projectFiles = f; if (paletteOpen) { refreshPalette(); scheduleRender(); } }).catch(() => {});
   void (async () => {
@@ -752,6 +771,16 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       const choices = ["[enter] approve & execute", "[e] edit plan, then approve", "[n] reject"];
       out.push(choices.map((c, i) => (i === modal.selected ? sty.bar(` ${c} `) : sty.muted(` ${c} `))).join("  "));
       out.push(sty.muted(fit(W, t("  ←→ + enter · esc rejects"))));
+    } else if (modal?.kind === "skills") {
+      const frame = renderSkillsOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
+      skillsHit = frame.hit;
+      out.length = 0;
+      out.push(...frame.lines);
+    } else if (modal?.kind === "promptup") {
+      const frame = renderPromptUpOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, original: modal.result.original, improved: modal.result.improved, changes: modal.result.changes, source: modal.result.source });
+      promptUpHit = frame.hit;
+      out.length = 0;
+      out.push(...frame.lines);
     } else if (modal?.kind === "setup") {
       const frame = renderSetupOverlay({
         screenW: W, screenH: H,
@@ -800,6 +829,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
 
   // ---------- palette / modal actions ----------
   const openPalette = (query: string) => {
+    if (!editor.text.startsWith("/")) prePaletteDraft = editor.text;
     modal = null;
     paletteOpen = true;
     paletteViaSlash = query.startsWith("/");
@@ -828,6 +858,44 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     process.exit(0);
   };
 
+  /** Inject a skill via the existing slash-skill mechanism (dispatchCommand
+   *  resolves /<name> against the registry and runs it with $ARGUMENTS). */
+  const injectSkill = (name: string) => {
+    modal = null;
+    paletteOpen = false;
+    editor.text = `/${name} `;
+    editor.cursor = editor.text.length;
+    push("info", name === "promptup"
+      ? t("/promptup improves your draft in the TUI (before/after) — type the draft and press enter")
+      : t("skill /{0} ready — add your task and press enter", name));
+    scheduleRender();
+  };
+  const openSkills = async () => {
+    const r = await loadSkillsForTui(opts.cwd);
+    if (r.ok) cachedSkills = r.skills;
+    modal = { kind: "skills", skills: r.skills, selected: 0, unavailable: r.ok ? undefined : r.unavailable };
+    if (!r.ok) push("activity", r.unavailable);
+    scheduleRender();
+  };
+  /** PromptUp: show before/after; the draft only changes on explicit accept. */
+  const openPromptUp = async (text: string) => {
+    const draft = text.trim() ? text : prePaletteDraft || (!editor.text.startsWith("/") ? editor.text : "");
+    const r = await runPromptUpForTui(draft);
+    if (!r.ok) { push("activity", r.unavailable); scheduleRender(); return; }
+    editor.text = draft;
+    editor.cursor = editor.text.length;
+    modal = { kind: "promptup", result: r.result, draft };
+    scheduleRender();
+  };
+  const decidePromptUp = (decision: "accept" | "keep") => {
+    if (modal?.kind !== "promptup") return;
+    editor.text = applyPromptUpDecision(modal.draft, modal.result, decision);
+    editor.cursor = editor.text.length;
+    modal = null;
+    push("info", decision === "accept" ? t("PromptUp applied — review it, then press enter to send") : t("PromptUp discarded — your original draft is untouched"));
+    scheduleRender();
+  };
+
   const runAction = (a: Record<string, unknown>) => {
     const type = a.type as string;
     if (type === "exit") { quit(); return; }
@@ -850,6 +918,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       scheduleRender();
     }
     if (type === "explorer") { openExplorer(); return; }
+    if (type === "skill") { injectSkill(String(a.name)); return; }
+    if (type === "skills") { void openSkills(); return; }
+    if (type === "promptup") { void openPromptUp(""); return; }
   };
 
   const mainMenuEntries = (): MenuEntry[] => [
@@ -1054,6 +1125,19 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       scheduleRender();
       return;
     }
+    // P9 native surfaces work even while a turn runs (local, no model call).
+    if (input === "/skills") { void openSkills(); return; }
+    if (input.startsWith("/skills ")) {
+      const name = input.slice(8).trim().split(/\s+/)[0] ?? "";
+      const r = await loadSkillsForTui(opts.cwd);
+      if (!r.ok) { push("activity", r.unavailable); scheduleRender(); return; }
+      cachedSkills = r.skills;
+      if (r.skills.some((sk) => sk.name === name)) injectSkill(name);
+      else { push("activity", t("skill '{0}' not found — /skills lists: {1}", name, r.skills.map((sk) => sk.name).join(", ") || "(none)")); scheduleRender(); }
+      return;
+    }
+    if (input === "/promptup") { void openPromptUp(""); return; }
+    if (input.startsWith("/promptup ")) { void openPromptUp(input.slice(10).trim()); return; }
     // P8 W1-M9: queue messages while a turn runs (drained after).
     if (busy && !input.startsWith("/steer")) {
       messageQueue.push(input);
@@ -1357,6 +1441,18 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       if (k.type === "escape" || (k.type === "ctrl" && k.name === "c")) { decide({ action: "reject" }); return; }
       return;
     }
+    if (modal?.kind === "promptup") {
+      const d = promptUpDecision(k as { type: string; text?: string; name?: string });
+      if (d) decidePromptUp(d);
+      return;
+    }
+    if (modal?.kind === "skills") {
+      if (k.type === "escape" || (k.type === "ctrl" && k.name === "c")) { modal = null; scheduleRender(); return; }
+      if (k.type === "up") { modal.selected = Math.max(0, modal.selected - 1); render(); return; }
+      if (k.type === "down") { modal.selected = Math.min(Math.max(0, modal.skills.length - 1), modal.selected + 1); render(); return; }
+      if (k.type === "enter") { const sk = modal.skills[modal.selected]; if (sk) injectSkill(sk.name); return; }
+      return;
+    }
     // P8 W1-M4: user keybinds (config.keybinds) run before defaults.
     if (k.type === "ctrl" && config.keybinds) {
       const bound = config.keybinds[`ctrl+${k.name}`];
@@ -1407,7 +1503,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         if (modal?.kind === "onboard") {
           const themeHit = onboardHit.theme.get(ev.y);
           if (themeHit !== undefined && modal.step === 1) {
-            setTheme(themeHit, true);
+            setTheme(themeHit, false);
+            onboarded = true;
+            persistPrefs({ onboarded: true, theme: themeHit });
             modal = { kind: "onboard", step: 2, selected: 0 };
             scheduleRender();
             return;
@@ -1419,6 +1517,17 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
             return;
           }
           finishOnboarding();
+          return;
+        }
+        if (modal?.kind === "skills") {
+          const hit = skillsHit.get(ev.y);
+          const sk = hit !== undefined ? modal.skills[hit] : undefined;
+          if (sk) injectSkill(sk.name); else { modal = null; scheduleRender(); }
+          return;
+        }
+        if (modal?.kind === "promptup") {
+          const hit = promptUpHit.get(ev.y);
+          if (hit === "accept" || hit === "keep") decidePromptUp(hit);
           return;
         }
         if (explorerOpen) {
@@ -1450,9 +1559,10 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         return;
       }
       case "ctrl":
-        if (k.name === "d") { quit(); return; }
+        if (k.name === "d") { if (modal?.kind === "onboard") finishOnboarding(); quit(); return; }
         if (k.name === "c") {
           if (modal) {
+          if (modal.kind === "onboard") { finishOnboarding(); return; }
           if (pendingMixture && modal.kind === "menu") {
             pendingMixture = null;
             push("info", t("cancelled — prompt discarded"));
@@ -1469,6 +1579,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
           return;
         }
         if (k.name === "p") {
+          if (modal?.kind === "onboard") { finishOnboarding(); openPalette(""); return; }
           if (modal) { modal = null; scheduleRender(); return; }
           if (paletteOpen) closePalette(); else openPalette("");
           return;
@@ -1529,7 +1640,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         if (modal?.kind === "onboard") {
           if (modal.step === 1) {
             const themes = listPalettes().map((p) => p.name.toLowerCase());
-            setTheme(themes[modal.selected] ?? themeId.current, true);
+            setTheme(themes[modal.selected] ?? themeId.current, false);
+            onboarded = true;
+            persistPrefs({ onboarded: true, theme: themeId.current });
             modal = { kind: "onboard", step: 2, selected: 0 };
           } else {
             const prefixes = ["/quick ", "/moa ", ""];
@@ -1683,7 +1796,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
 
   const finishOnboarding = () => {
     onboarded = true;
-    savePrefs({ ...prefs, onboarded: true, theme: themeId.current });
+    persistPrefs({ onboarded: true, theme: themeId.current });
     modal = null;
     push("info", t("You're set. Press / any time to search everything."));
     scheduleRender();

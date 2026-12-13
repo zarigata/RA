@@ -99,6 +99,8 @@ const SHORTCUTS: Array<[string, string]> = [
   ["agent:<name> <task>", t("delegate directly to one agent")],
   ["@file", t("attach a project file to the prompt")],
   ["!shell", t("run a shell command (standard tools apply)")],
+  ["/skills", t("browse native skills — enter injects /<name>")],
+  ["/promptup", t("improve the current draft — before/after, you accept or keep")],
 ];
 
 /** Full-screen shortcuts modal ("?"). */
@@ -276,4 +278,110 @@ export function renderSetupOverlay(opts: {
   lines.push(fit(W, " ".repeat(x0) + st.accent(`╰${"─".repeat(boxW - 2)}╯`)));
   while (lines.length < H - 1) lines.push("");
   return { lines, hit };
+}
+
+// ---------- P9 native skills + PromptUp overlays ----------
+
+export interface SkillsFrame {
+  lines: string[];
+  /** screen y → skill index */
+  hit: Map<number, number>;
+}
+
+/** /skills browser: bundled/user/project skills, ↑↓ + enter (or click) injects. */
+export function renderSkillsOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  skills: Array<{ name: string; description: string; whenToUse?: string; source: string }>;
+  selected: number;
+  unavailable?: string;
+}): SkillsFrame {
+  const W = opts.screenW, H = opts.screenH;
+  const st = opts.style;
+  const lines: string[] = [];
+  const hit = new Map<number, number>();
+  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, esc closes  "))));
+  lines.push("");
+  if (opts.unavailable) {
+    lines.push(st.muted(fit(W, `  ${opts.unavailable}`)));
+  } else if (!opts.skills.length) {
+    lines.push(st.muted(fit(W, t("  No skills found. Add ~/.ra/skills/<name>/SKILL.md or <project>/.ra/skills/<name>/SKILL.md."))));
+  } else {
+    const maxRows = Math.max(3, H - 6);
+    const start = Math.max(0, Math.min(opts.selected - Math.floor(maxRows / 2), opts.skills.length - maxRows));
+    opts.skills.slice(start, start + maxRows).forEach((sk, i) => {
+      const idx = start + i;
+      const marker = idx === opts.selected ? st.accent("▌") : " ";
+      const label = idx === opts.selected ? st.strong(`/${sk.name}`) : `/${sk.name}`;
+      const detail = st.muted(`  [${sk.source}] ${sk.whenToUse ?? sk.description}`);
+      lines.push(fit(W, ` ${marker}${label}${detail}`));
+      hit.set(lines.length - 1, idx);
+    });
+  }
+  while (lines.length < H - 1) lines.push("");
+  lines.push(st.muted(fit(W, t("  ↑↓ select · enter inject · esc close  "))));
+  return { lines, hit };
+}
+
+export interface PromptUpFrame {
+  lines: string[];
+  /** screen y → "accept" | "keep" */
+  hit: Map<number, string>;
+}
+
+function wrapPlain(text: string, width: number): string[] {
+  const out: string[] = [];
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      if (line && visibleWidth(line) + 1 + visibleWidth(word) > width) { out.push(line); line = word; }
+      else line = line ? `${line} ${word}` : word;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/**
+ * PromptUp before/after: original, improved, and the plain-language
+ * changes list. Accept is explicit (enter/y/click) — esc keeps the
+ * original draft untouched.
+ */
+export function renderPromptUpOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  original: string;
+  improved: string;
+  changes: Array<{ kind: string; why: string }>;
+  source: string;
+}): PromptUpFrame {
+  const W = opts.screenW, H = opts.screenH;
+  const st = opts.style;
+  const lines: string[] = [];
+  const hit = new Map<number, string>();
+  const inner = Math.max(20, W - 4);
+  lines.push(st.bar(fit(W, t("  PromptUp — review the rewrite, nothing is replaced yet  "))));
+  lines.push("");
+  lines.push(st.strong(fit(W, t("  Before:"))));
+  for (const l of wrapPlain(opts.original, inner)) lines.push(st.muted(fit(W, `    ${l}`)));
+  lines.push("");
+  lines.push(st.strong(fit(W, t("  After ({0}):", opts.source))));
+  for (const l of wrapPlain(opts.improved, inner)) lines.push(fit(W, `    ${l}`));
+  lines.push("");
+  lines.push(st.strong(fit(W, t("  What changed and why:"))));
+  if (!opts.changes.length) lines.push(st.muted(fit(W, t("    (no changes — the prompt already reads well)"))));
+  for (const c of opts.changes) {
+    for (const [i, l] of wrapPlain(`${c.kind}: ${c.why}`, inner - 2).entries()) {
+      lines.push(fit(W, i === 0 ? `    · ${l}` : `      ${l}`));
+    }
+  }
+  lines.push("");
+  lines.push(fit(W, `  ${st.bar(t(" enter / y — use the improved prompt "))}`));
+  hit.set(lines.length - 1, "accept");
+  lines.push(fit(W, `  ${st.muted(t("esc / n — keep my original"))}`));
+  hit.set(lines.length - 1, "keep");
+  while (lines.length < H) lines.push("");
+  return { lines: lines.slice(0, H), hit };
 }

@@ -6,6 +6,9 @@ import { fuzzyFilter, type FuzzyItem } from "./fuzzy.ts";
 
 export type PaletteAction =
   | { type: "command"; command: string }
+  | { type: "skill"; name: string }
+  | { type: "skills" }
+  | { type: "promptup" }
   | { type: "insert"; text: string }
   | { type: "theme"; theme: string }
   | { type: "model"; slot: "big" | "small"; model: string }
@@ -14,7 +17,7 @@ export type PaletteAction =
 
 export interface PaletteEntry {
   label: string;
-  category: "command" | "custom" | "agent" | "file" | "session" | "model" | "theme";
+  category: "command" | "custom" | "agent" | "skill" | "file" | "session" | "model" | "theme";
   detail?: string;
   action: PaletteAction;
 }
@@ -32,6 +35,8 @@ export function paletteItems(sources: {
   sessions: Array<{ id: string; detail?: string }>;
   models: string[];
   themes: Array<{ id: string; name: string }>;
+  /** P9 native skills (bundled/user/project); optional for older callers. */
+  skills?: Array<{ name: string; detail?: string }>;
 }): PaletteEntry[] {
   const items: PaletteEntry[] = [];
   for (const c of sources.commands) {
@@ -59,6 +64,10 @@ export function paletteItems(sources: {
   for (const t of sources.themes) {
     items.push({ label: `theme:${t.id}`, category: "theme", detail: t.name, action: { type: "theme", theme: t.id } });
   }
+  for (const sk of sources.skills ?? []) {
+    items.push({ label: `skill:${sk.name}`, category: "skill", detail: sk.detail ?? `inject /${sk.name}`, action: { type: "skill", name: sk.name } });
+  }
+  items.push(...nativeCommandEntries());
   items.push({ label: "/exit", category: "command", detail: "quit RA", action: { type: "exit" } });
   return items;
 }
@@ -71,7 +80,7 @@ export function paletteItems(sources: {
 export function searchPalette(query: string, entries: PaletteEntry[], limit = 40): PaletteRow[] {
   const q = query.startsWith("/") ? query.slice(1) : query;
   if (!q.trim()) {
-    const categoryOrder = ["command", "custom", "agent", "file", "session", "model", "theme"] as const;
+    const categoryOrder = ["command", "custom", "agent", "skill", "file", "session", "model", "theme"] as const;
     const rows: PaletteRow[] = [];
     for (const cat of categoryOrder) {
       for (const e of entries) if (e.category === cat && rows.length < limit) rows.push({ entry: e, indices: [] });
@@ -92,6 +101,7 @@ const GROUP_LABEL: Record<PaletteEntry["category"], string> = {
   command: "Commands",
   custom: "Custom commands",
   agent: "Agents",
+  skill: "Skills",
   file: "Project files",
   session: "Sessions",
   model: "Models",
@@ -142,4 +152,22 @@ export async function collectProjectFiles(cwd: string, limit = 400): Promise<str
   };
   walk(cwd, 0);
   return out;
+}
+
+/** P9 native surfaces in the palette: /skills browser + /promptup rewrite. */
+export function nativeCommandEntries(): PaletteEntry[] {
+  return [
+    { label: "/skills", category: "command", detail: "browse bundled/user/project skills — pick one to inject", action: { type: "skills" } },
+    { label: "/promptup", category: "command", detail: "improve the current draft — before/after, you accept or keep", action: { type: "promptup" } },
+  ];
+}
+
+/** One palette row per skill; selecting injects /<name> into the editor. */
+export function skillPaletteEntries(skills: Array<{ name: string; detail?: string }>): PaletteEntry[] {
+  return skills.map((sk) => ({
+    label: `skill:${sk.name}`,
+    category: "skill" as const,
+    detail: sk.detail ?? `inject /${sk.name}`,
+    action: { type: "skill" as const, name: sk.name },
+  }));
 }

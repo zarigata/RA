@@ -881,7 +881,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   /** PromptUp: show before/after; the draft only changes on explicit accept. */
   const openPromptUp = async (text: string) => {
     const draft = text.trim() ? text : prePaletteDraft || (!editor.text.startsWith("/") ? editor.text : "");
-    const r = await runPromptUpForTui(draft);
+    const r = await runPromptUpForTui(draft, undefined, opts.cwd);
     if (!r.ok) { push("activity", r.unavailable); scheduleRender(); return; }
     editor.text = draft;
     editor.cursor = editor.text.length;

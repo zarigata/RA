@@ -325,7 +325,7 @@ Extend:
   ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
   ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
   ra skills list|show|run|new [--json]  Native skills (P9.4): bundled + user + project SKILL.md registry
-  ra promptup [--json] "<prompt>"  PromptUp (P9.5): local-first prompt improvement, before/after + what changed
+  ra promptup [--json] [--cwd DIR] [--no-project] "<prompt>"  PromptUp (P9.5): local-first prompt improvement + project AGENTS.md rules, before/after
   ra mcp list|status|add|remove|debug|auth  MCP server management
   ra github install          Install the RA GitHub Action (/ra comment trigger)
   ra plugin validate <path> | ra plugin list  Plugin validation + stores
@@ -2131,13 +2131,36 @@ if (args[0] === "promptup") {
   // Never silently replaces: prints the improved brief + plain-language
   // list of what changed and why. Exit codes: 0 ok · 2 usage.
   const asJson = args.includes("--json");
-  const prompt = args.slice(1).filter((a) => a !== "--json").join(" ").trim();
-  if (!prompt) {
-    console.error('Usage: ra promptup [--json] "<prompt>" — e.g. ra promptup "make a todo app with login"');
+  const noProject = args.includes("--no-project");
+  const cwdIdx = args.indexOf("--cwd");
+  const cwdArg = cwdIdx >= 0 ? args[cwdIdx + 1] : undefined;
+  if (cwdIdx >= 0 && (!cwdArg || cwdArg.startsWith("--"))) {
+    console.error('Usage: ra promptup [--json] [--cwd DIR] [--no-project] "<prompt>" — --cwd needs a directory');
     process.exit(EXIT.USAGE);
   }
-  const { promptUpLocal } = await import("./promptup.ts");
-  const result = promptUpLocal(prompt);
+  const prompt = args.slice(1)
+    .filter((a, i, arr) => a !== "--json" && a !== "--no-project" && a !== "--cwd" && arr[i - 1] !== "--cwd")
+    .join(" ").trim();
+  if (!prompt) {
+    console.error('Usage: ra promptup [--json] [--cwd DIR] [--no-project] "<prompt>" — e.g. ra promptup "make a todo app with login"');
+    process.exit(EXIT.USAGE);
+  }
+  let result;
+  if (noProject) {
+    const { promptUpLocal } = await import("./promptup.ts");
+    result = promptUpLocal(prompt);
+  } else {
+    const { promptUpForProject, PromptUpProjectError } = await import("./promptup-project.ts");
+    try {
+      result = promptUpForProject(prompt, cwdArg ?? process.cwd());
+    } catch (e) {
+      if (e instanceof PromptUpProjectError) {
+        console.error(e.message);
+        process.exit(EXIT.USAGE);
+      }
+      throw e;
+    }
+  }
   if (asJson) {
     console.log(JSON.stringify(result, null, 2));
   } else if (result.improved === result.original) {

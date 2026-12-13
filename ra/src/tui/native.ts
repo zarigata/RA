@@ -91,7 +91,7 @@ export function formatSkillsList(skills: SkillSummary[]): string {
 }
 
 type SkillsModule = { listSkills?: (cwd: string) => unknown; getSkill?: unknown };
-type PromptUpModule = { promptUpLocal?: (prompt: string) => unknown };
+type PromptUpModule = { promptUpLocal?: (prompt: string) => unknown; promptUpForProject?: (prompt: string, root: string) => unknown };
 
 /**
  * Load skills through the registry contract. `importer` is injectable for
@@ -144,17 +144,22 @@ export function normalizePromptUp(raw: unknown, fallbackOriginal: string): Promp
  */
 export async function runPromptUpForTui(
   prompt: string,
-  importer: () => Promise<PromptUpModule> = () => import("../promptup.ts") as Promise<PromptUpModule>,
+  importer: () => Promise<PromptUpModule> = () => import("../promptup-project.ts") as Promise<PromptUpModule>,
+  cwd: string = process.cwd(),
 ): Promise<PromptUpLoad> {
   if (!prompt.trim()) {
     return { ok: false, unavailable: "promptup needs text — type a draft first, or /promptup <text>" };
   }
   try {
     const mod = await importer();
-    if (typeof mod.promptUpLocal !== "function") {
+    if (typeof mod.promptUpForProject !== "function" && typeof mod.promptUpLocal !== "function") {
       return { ok: false, unavailable: "promptup unavailable: ra/src/promptup.ts has no promptUpLocal export yet" };
     }
-    const result = normalizePromptUp(await mod.promptUpLocal(prompt), prompt);
+    // Per-project memory: the TUI's project root AGENTS.md/RA.md folds in labelled.
+    const raw = typeof mod.promptUpForProject === "function"
+      ? await mod.promptUpForProject(prompt, cwd)
+      : await mod.promptUpLocal!(prompt);
+    const result = normalizePromptUp(raw, prompt);
     if (!result) return { ok: false, unavailable: "promptup unavailable: engine returned no improved prompt" };
     return { ok: true, result };
   } catch (e) {

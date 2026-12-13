@@ -210,12 +210,14 @@ export const COMMAND_HELP: CommandHelp[] = [
   {
     name: "promptup", group: "Extend",
     summary: "PromptUp (P9.5): local-first prompt improvement — vague ask in, structured brief out, with plain-language what-changed list",
-    usage: 'ra promptup [--json] "<prompt>"',
+    usage: 'ra promptup [--json] [--cwd DIR] [--no-project] "<prompt>"',
     flags: [
-      { flag: "--json", description: "Machine-readable {original, improved, changes, source}" },
+      { flag: "--json", description: "Machine-readable {original, improved, changes, source, project?}" },
+      { flag: "--cwd DIR", description: "Project root whose AGENTS.md/RA.md conventions fold in (default: current directory; '..' traversal refused)" },
+      { flag: "--no-project", description: "Skip per-project memory; local rules only" },
     ],
     examples: ['ra promptup "make a todo app with login and dark mode"', 'ra promptup --json "fix the login button on Safari"'],
-    notes: "Deterministic local rules only on this surface (no network, no model): goal/context/requirements/constraints/done-when structure, concrete details (names, numbers, paths, quoted strings) preserved verbatim. Never silently replaces — Board composer and TUI /promptup show before/after for accept/edit/keep. Exit codes: 0 ok · 2 usage (docs/EXIT_CODES.md). Design: docs/SKILLS.md.",
+    notes: "Deterministic local rules only on this surface (no network, no model): goal/context/requirements/constraints/done-when structure, concrete details (names, numbers, paths, quoted strings) preserved verbatim. Per-project memory: relevant conventions from the project root AGENTS.md (else RA.md) fold in under a labelled heading (secrets vibeguard-redacted first, caps labelled, user words win conflicts). Never silently replaces — Board composer and TUI /promptup show before/after for accept/edit/keep. Exit codes: 0 ok · 2 usage (docs/EXIT_CODES.md). Design: docs/SKILLS.md.",
   },
   {
     name: "workflow", group: "Run",

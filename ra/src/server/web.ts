@@ -3358,6 +3358,8 @@ export interface PromptUpResult {
   improved: string;
   changes: PromptUpChange[];
   source: string;
+  /** Per-project memory provenance (AGENTS.md/RA.md), when a project file was read. */
+  project?: { source: string; folded: number; truncated: boolean; redactions: number; conflicts: number };
 }
 
 export interface BoardApiDeps {
@@ -3365,7 +3367,7 @@ export interface BoardApiDeps {
   cwd?: string;
   /** Injectable for tests; default dynamically imports ../skills.ts. */
   loadSkillsModule?: () => Promise<unknown>;
-  /** Injectable for tests; default dynamically imports ../promptup.ts. */
+  /** Injectable for tests; default dynamically imports ../promptup-project.ts. */
   loadPromptUpModule?: () => Promise<unknown>;
   /** Board run manager (daemon owns one); default is a lazy singleton. */
   boardRun?: BoardRunManager;
@@ -3497,6 +3499,7 @@ function normalizePromptUp(raw: unknown, original: string): PromptUpResult | nul
     improved: r.improved,
     changes,
     source: typeof r.source === "string" ? r.source : "local",
+    ...(r.project && typeof r.project === "object" ? { project: r.project as PromptUpResult["project"] } : {}),
   };
 }
 
@@ -3505,9 +3508,9 @@ export async function handlePromptUpApi(req: Request, deps: BoardApiDeps = {}): 
   const validated = await readPromptBody(req);
   if (!validated.ok) return validated.response;
   try {
-    const load = deps.loadPromptUpModule ?? (() => import("../promptup.ts"));
-    const mod = (await load()) as { promptUpLocal?: unknown };
-    if (!mod || typeof mod.promptUpLocal !== "function") {
+    const load = deps.loadPromptUpModule ?? (() => import("../promptup-project.ts"));
+    const mod = (await load()) as { promptUpLocal?: unknown; promptUpForProject?: unknown };
+    if (!mod || (typeof mod.promptUpLocal !== "function" && typeof mod.promptUpForProject !== "function")) {
       return apiJson(
         {
           ok: false,
@@ -3517,7 +3520,11 @@ export async function handlePromptUpApi(req: Request, deps: BoardApiDeps = {}): 
         503,
       );
     }
-    const raw = await (mod.promptUpLocal as (prompt: string) => unknown)(validated.prompt);
+    // Per-project memory: conventions from the daemon cwd's AGENTS.md/RA.md
+    // fold in labelled (never a client-supplied path — no traversal surface).
+    const raw = typeof mod.promptUpForProject === "function"
+      ? await (mod.promptUpForProject as (prompt: string, root: string) => unknown)(validated.prompt, deps.cwd ?? process.cwd())
+      : await (mod.promptUpLocal as (prompt: string) => unknown)(validated.prompt);
     const result = normalizePromptUp(raw, validated.prompt);
     if (!result) {
       return apiJson(

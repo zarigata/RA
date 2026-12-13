@@ -27,6 +27,26 @@ export interface PromptUpResult {
   improved: string;
   changes: PromptUpChange[];
   source: "local-rules" | "small-model";
+  /** Per-project memory provenance, present only when a project file was read. */
+  project?: ProjectPromptMeta;
+}
+
+export interface ProjectPromptMeta {
+  source: string;
+  folded: number;
+  truncated: boolean;
+  redactions: number;
+  conflicts: number;
+}
+
+/** Conventions extracted from a project's AGENTS.md / RA.md (loader: promptup-project.ts). */
+export interface ProjectConventions {
+  source: string;
+  conventions: string[];
+  truncated: boolean;
+  redactions: number;
+  /** Why the file could not be used (binary, symlink escape, ...); conventions empty. */
+  skipped?: string;
 }
 
 type TaskType = "build" | "fix" | "explain" | "refactor" | "test" | "design" | "general";
@@ -472,7 +492,7 @@ function result(original: string, improved: string, changes: PromptUpChange[]): 
   return { original, improved, changes, source: "local-rules" };
 }
 
-export function promptUpLocal(prompt: string): PromptUpResult {
+function promptUpLocalBase(prompt: string): PromptUpResult {
   const original = prompt;
 
   if (!prompt.trim()) {
@@ -734,6 +754,9 @@ function polishIsSane(original: string, draft: string, polished: string): boolea
   if (/\bas an ai\b/i.test(p) && !/\bas an ai\b/i.test(original)) return false;
   // Placeholders the model invented are garbage, not a brief.
   if (/\[(?:insert|your|todo|placeholder)[^\]]*\]/i.test(p) && !/\[/.test(original)) return false;
+  // Folded project conventions must survive a polish — dropping them
+  // silently would undo the labelled project-memory step.
+  if (/project conventions \(from /i.test(draft) && !/project conventions \(from /i.test(p)) return false;
   // The draft's finish line must survive a polish.
   if (/done when|acceptance criteria/i.test(draft) && !/done when|acceptance criteria|pronto quando|listo cuando|terminé quand|fertig wenn/i.test(p)) return false;
   if (!preservesConcrete(original, p)) return false;
@@ -742,9 +765,9 @@ function polishIsSane(original: string, draft: string, polished: string): boolea
 
 export async function promptUp(
   prompt: string,
-  opts?: { polish?: (draft: string) => Promise<string> },
+  opts?: { polish?: (draft: string) => Promise<string>; project?: ProjectConventions | null },
 ): Promise<PromptUpResult> {
-  const local = promptUpLocal(prompt);
+  const local = promptUpLocal(prompt, { project: opts?.project });
   if (!opts?.polish) return local;
   // Nothing to polish: empty input, or a prompt that was already perfect.
   if (!prompt.trim() || local.improved === local.original) return local;
@@ -771,5 +794,218 @@ export async function promptUp(
       },
     ],
     source: "small-model",
+    ...(local.project ? { project: local.project } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Per-project prompt memory (P9 queue): conventions from AGENTS.md / RA.md
+//
+// Pure half: extract convention lines from (already redacted) markdown,
+// rank them against the prompt, fold the relevant ones into the improved
+// brief under a labelled heading. The fs loader + vibeguard redaction live
+// in promptup-project.ts. Invariants (test-pinned):
+//   - no project file / no conventions -> result identical to no-project
+//   - folded lines are labelled with their source file, never silent
+//   - a convention conflicting with the user's own words is left out and
+//     the conflict is noted — the user's words win
+//   - re-running on an already-folded brief adds nothing (idempotent)
+// ---------------------------------------------------------------------------
+
+export const PROJECT_CONVENTION_CAP = 6;
+const CONVENTION_POOL_CAP = 40;
+const CONVENTION_MAX_CHARS = 200;
+
+const CONVENTION_SIGNAL =
+  /\b(must|never|always|don'?t|do not|avoid|prefer|use|using|run|test|tests|verify|check|lint|format|style|commit|push|keep|only|before|after|write|name|follow|ensure|require|no new|zero|offline)\b/i;
+const CONVENTION_HEADING = /\b(convention|rule|style|test|command|constraint|law|guideline|workflow|build|verify)/i;
+
+/** Extract candidate convention lines from redacted AGENTS.md/RA.md text. */
+export function extractConventions(body: string): { conventions: string[]; truncated: boolean } {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  let truncated = false;
+  let inFence = false;
+  let headingRelevant = false;
+  for (const rawLine of body.split("\n")) {
+    const line = rawLine.trim();
+    if (/^```/.test(line)) { inFence = !inFence; continue; }
+    if (inFence) continue; // code blocks are not prose conventions
+    const heading = line.match(/^#{1,6}\s+(.+)$/);
+    if (heading) { headingRelevant = CONVENTION_HEADING.test(heading[1]!); continue; }
+    if (!line || line.startsWith("|") || line.startsWith("<!--") || /^!?\[[^\]]*\]\([^)]*\)$/.test(line)) continue;
+    const bullet = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/);
+    const text = (bullet?.[1] ?? line.replace(/^>\s*/, ""))
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .trim();
+    if (text.length < 12) continue;
+    // Plain prose only counts under a conventions-ish heading; bullets
+    // count anywhere but still need a convention signal, so project
+    // description/history never folds into a prompt as a "rule".
+    if (!bullet && !headingRelevant) continue;
+    if (!CONVENTION_SIGNAL.test(text)) continue;
+    let clean = text.replace(/\s+/g, " ");
+    if (clean.length > CONVENTION_MAX_CHARS) {
+      clean = clean.slice(0, CONVENTION_MAX_CHARS - 1).trimEnd() + "…";
+      truncated = true;
+    }
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= CONVENTION_POOL_CAP) { truncated = true; break; }
+  }
+  return { conventions: out, truncated };
+}
+
+const STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "your", "you",
+  "are", "was", "were", "will", "when", "then", "than", "them", "they",
+  "have", "has", "had", "not", "but", "all", "any", "can", "should", "must",
+  "make", "add", "fix", "use", "using", "used", "new", "more", "also",
+]);
+
+function contentWords(text: string): Set<string> {
+  return new Set(
+    (text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.-]*/gu) ?? [])
+      .map((w) => w.replace(/[.-]+$/, ""))
+      .filter((w) => w.length >= 4 && !STOPWORDS.has(w)),
+  );
+}
+
+/** True when the user's own words contradict this convention. */
+function conflictsWithPrompt(convention: string, prompt: string): boolean {
+  const c = convention.toLowerCase();
+  const p = " " + prompt.toLowerCase() + " ";
+  // "never use X" / "don't use X" vs the user asking for X.
+  const forbidden = c.match(/\b(?:never|don'?t|do not|avoid|no)\s+(?:use\s+|using\s+|add\s+|run\s+)?([a-z][\w.-]{2,})/);
+  if (forbidden && !/^(the|a|an|new|more|any)$/.test(forbidden[1]!)) {
+    const term = forbidden[1]!.replace(/[.-]+$/, "");
+    const asked = new RegExp(`\\b(?:use|using|add|with|via|in)\\s+(?:the\\s+)?${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+    if (asked.test(p) && !new RegExp(`\\b(?:never|don'?t|do not|avoid|no)\\s+(?:use\\s+)?${term}\\b`).test(p)) return true;
+  }
+  // "always run tests" vs "skip / don't run tests" (and the reverse).
+  const convTests = /\b(always|must)\b[^.]{0,40}\btests?\b/.test(c) || /\brun\b[^.]{0,30}\btests?\b[^.]{0,30}\b(before|after)\b/.test(c);
+  const promptSkipsTests = /\b(?:don'?t|do not|skip|no need (?:to|for)|without)\b[^.]{0,20}\btests?\b/.test(p);
+  if (convTests && promptSkipsTests) return true;
+  const convSkipsTests = /\b(?:never|don'?t|do not)\b[^.]{0,20}\btests?\b/.test(c);
+  const promptWantsTests = /\b(?:add|write|run|with)\b[^.]{0,20}\btests?\b/.test(p) && !promptSkipsTests;
+  if (convSkipsTests && promptWantsTests) return true;
+  return false;
+}
+
+interface SelectedConventions {
+  folded: string[];
+  conflicts: string[];
+}
+
+function selectConventions(project: ProjectConventions, prompt: string): SelectedConventions {
+  const words = contentWords(prompt);
+  const task = detectTask(prompt);
+  const scored = project.conventions.map((text, i) => {
+    let score = 0;
+    let overlap = 0;
+    for (const w of contentWords(text)) if (words.has(w)) overlap++;
+    score += overlap * 2;
+    // A pure explanation ask doesn't get build/test/commit rules forced in
+    // unless the user actually mentioned that ground.
+    if (task === "explain" && overlap === 0 && /\b(test|tests|verify|commit|push|build|lint)\b/i.test(text)) {
+      return { text, i, score: 0 };
+    }
+    if (/\b(never|always|must|don'?t|do not)\b/i.test(text)) score += 2; // standing constraints
+    if (/\b(test|tests|verify|check)\b/i.test(text) && task !== "explain") score += 3;
+    if (/`[^`]+`/.test(text)) score += 1; // names a concrete command/tool
+    return { text, i, score };
+  });
+  const relevant = scored
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .slice(0, PROJECT_CONVENTION_CAP);
+  const folded: string[] = [];
+  const conflicts: string[] = [];
+  for (const s of relevant) {
+    if (conflictsWithPrompt(s.text, prompt)) conflicts.push(s.text);
+    else folded.push(s.text);
+  }
+  return { folded, conflicts };
+}
+
+/**
+ * PromptUp with optional per-project memory. Without `project` (or with an
+ * empty one) this is exactly the local-rules result, byte for byte.
+ */
+export function promptUpLocal(
+  prompt: string,
+  opts?: { project?: ProjectConventions | null },
+): PromptUpResult {
+  const base = promptUpLocalBase(prompt);
+  const project = opts?.project;
+  if (!project) return base;
+  const meta: ProjectPromptMeta = {
+    source: project.source, folded: 0, truncated: project.truncated,
+    redactions: project.redactions, conflicts: 0,
+  };
+  // Nothing to improve (empty / language we don't rewrite): never fold
+  // project rules into a prompt the user hasn't written yet.
+  if (!prompt.trim() || mostlyNonLatin(prompt)) return base;
+
+  const notes: PromptUpChange[] = [];
+  if (project.skipped) {
+    notes.push({
+      kind: "project-skipped",
+      why: `Found your project's ${project.source} but didn't use it: ${project.skipped}. Your prompt was improved without it.`,
+    });
+    return { ...base, changes: [...base.changes, ...notes], project: meta };
+  }
+  if (project.conventions.length === 0) return base; // file had no usable rules: unchanged
+  if (new RegExp(`## Project conventions \\(from ${project.source.replace(".", "\\.")}\\)`).test(base.improved)) {
+    notes.push({
+      kind: "project-memory",
+      why: `Your project's ${project.source} rules are already in this brief — PromptUp didn't add them twice.`,
+    });
+    return { ...base, changes: [...base.changes, ...notes], project: meta };
+  }
+
+  const { folded, conflicts } = selectConventions(project, prompt);
+  meta.conflicts = conflicts.length;
+  for (const c of conflicts) {
+    notes.push({
+      kind: "project-conflict",
+      why: `Left out a rule from your project's ${project.source} ("${c}") because your own words say otherwise — your words win.`,
+    });
+  }
+  if (project.redactions > 0) {
+    notes.push({
+      kind: "project-redacted",
+      why: `Removed ${project.redactions} secret-looking value${project.redactions === 1 ? "" : "s"} from ${project.source} before using it — secrets never go into a prompt.`,
+    });
+  }
+  if (folded.length === 0) {
+    if (conflicts.length === 0) {
+      notes.push({
+        kind: "project-memory",
+        why: `Checked your project's ${project.source} — none of its rules matched this ask, so nothing was added.`,
+      });
+    }
+    return { ...base, changes: [...base.changes, ...notes], project: meta };
+  }
+  meta.folded = folded.length;
+  const section = `## Project conventions (from ${project.source})\n${folded.map((f) => `- ${sentence(f)}`).join("\n")}`;
+  notes.unshift({
+    kind: "project-memory",
+    why: `Added from your project's ${project.source}: ${folded.map((f) => `"${f}"`).join("; ")} — delete any line you don't want before sending.`,
+  });
+  if (project.truncated) {
+    notes.push({
+      kind: "project-truncated",
+      why: `Your ${project.source} is long, so PromptUp read a capped amount and folded in at most ${PROJECT_CONVENTION_CAP} rules — the rest was left out openly, not silently.`,
+    });
+  }
+  return {
+    ...base,
+    improved: `${base.improved.replace(/\s+$/, "")}\n\n${section}`,
+    changes: [...base.changes, ...notes],
+    project: meta,
   };
 }

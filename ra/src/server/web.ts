@@ -43,6 +43,8 @@ import { resolveIntelligence } from "../intelligence-config.ts";
 import { buildIntelligenceSnapshot, type IntelligenceSnapshot } from "../observability.ts";
 import { hybridNonMeasurementReason, selectHybridSummary } from "../bench/hybrid.ts";
 import { RoutingJournal } from "../routing-journal.ts";
+import { APPROVAL_DECISIONS, BoardRunManager } from "./board-run.ts";
+import type { ApprovalDecision } from "../approvals.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
 /** "hook" nodes annotate lifecycle-hook firings (P4.8): role `hook:<name>`, task = event, result = decision. */
@@ -1519,6 +1521,18 @@ body[data-mode="advanced"] #starter-mode{display:none}
 #undo-panel[hidden]{display:none}
 #undo-panel h3{margin:0 0 var(--s2);font-family:var(--font-display)}
 #undo-panel p,#undo-panel li{color:var(--dim)}
+#approval-panel{margin-top:var(--s4);background:var(--panel);border:1px solid var(--brass);border-left:3px solid var(--brass2);border-radius:var(--radius-lg);padding:var(--s4)}
+#approval-panel[hidden]{display:none}
+#approval-panel h3{margin:0 0 var(--s2);font-family:var(--font-display);font-size:var(--fs-lg)}
+#approval-panel .approval-plain{color:var(--text);font-weight:600;margin:0 0 var(--s2)}
+#approval-panel .approval-detail,#approval-panel .approval-diff{background:var(--panel2);border:1px solid var(--line-soft);border-radius:var(--radius);padding:var(--s3);font-family:var(--font-mono);font-size:var(--fs-sm);white-space:pre-wrap;word-break:break-word;max-height:16rem;overflow:auto;margin:0 0 var(--s3)}
+#approval-panel .approval-note{color:var(--dim);font-size:var(--fs-sm);margin:var(--s3) 0 0}
+#run-result{margin-top:var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s4)}
+#run-result[hidden]{display:none}
+#run-result h3{margin:0 0 var(--s2);font-family:var(--font-display);font-size:var(--fs-lg)}
+#run-result .run-summary{white-space:pre-wrap;word-break:break-word;color:var(--dim);margin:0}
+#run-result .run-files{color:var(--dim);margin:var(--s3) 0 0;padding-left:1.2rem}
+#run-result .run-error{color:var(--err);white-space:pre-wrap;word-break:break-word;margin:0}
 .starter-section{margin-top:var(--s6)}
 .starter-section>h3{font-family:var(--font-display);font-size:var(--fs-xl);margin:0 0 var(--s2)}
 .starter-section>.lede{color:var(--dim);margin:0 0 var(--s4);max-width:42rem}
@@ -2063,8 +2077,87 @@ document.getElementById('promptup-keep').addEventListener('click', () => {
   composer.focus();
 });
 
-// Run: posts to /api/run and reports exactly what the server says —
-// no pretend progress, no invented results.
+// Run: posts to /api/run, then polls /api/run for honest status.
+// Approvals park server-side; this page is the approval surface —
+// nothing is allowed until a button here says so.
+let runPollTimer = null;
+function plainApprovalWhat(a) {
+  if (a.tool === 'bash') return 'RA wants to run a command on this computer';
+  if (a.tool === 'write' || a.tool === 'edit') return 'RA wants to change a file';
+  if (a.tool === 'check') return 'RA could not run one of its safety checks and asks whether to go on';
+  return 'RA wants to use its ' + a.tool + ' tool';
+}
+function renderApprovals(pending) {
+  const panel = document.getElementById('approval-panel');
+  panel.textContent = '';
+  if (!pending || !pending.length) { panel.hidden = true; return; }
+  panel.hidden = false;
+  panel.appendChild(el('h3', null, 'RA needs your okay'));
+  for (const a of pending) {
+    const block = el('div', 'approval-block');
+    block.appendChild(el('p', 'approval-plain', plainApprovalWhat(a) + ': ' + (a.summary || '')));
+    if (a.diffPreview) block.appendChild(el('pre', 'approval-diff', a.diffPreview));
+    else if (a.detail && a.detail !== a.summary) block.appendChild(el('pre', 'approval-detail', a.detail));
+    const actions = el('div', 'composer-actions');
+    const choices = [
+      ['allow-once', 'Allow this once', true],
+      ['allow-session', 'Allow for this run', false],
+      ['allow-always', a.bashPrefix ? 'Always allow ' + a.bashPrefix : 'Always allow this', false],
+      ['deny', 'Say no', false],
+    ];
+    for (const [decision, label, primary] of choices) {
+      const btn = el('button', primary ? 'btn btn-primary' : 'btn', label);
+      btn.type = 'button';
+      btn.addEventListener('click', async () => {
+        for (const b of actions.querySelectorAll('button')) b.disabled = true;
+        try {
+          await fetch('/api/run/approval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, decision }) });
+        } catch { /* poll below shows the truth either way */ }
+        pollRun();
+      });
+      actions.appendChild(btn);
+    }
+    block.appendChild(actions);
+    panel.appendChild(block);
+  }
+  panel.appendChild(el('p', 'approval-note', 'Saying no is safe — RA will find another way or explain what it cannot do. If you walk away, the request is refused after 15 minutes.'));
+}
+function renderRunResult(run) {
+  const host = document.getElementById('run-result');
+  host.textContent = '';
+  if (!run || (run.status !== 'done' && run.status !== 'failed' && run.status !== 'stopped')) { host.hidden = true; return; }
+  host.hidden = false;
+  host.appendChild(el('h3', null, run.status === 'done' ? 'Here is what RA did' : run.status === 'stopped' ? 'Stopped' : 'That did not finish'));
+  if (run.error) host.appendChild(el('p', 'run-error', run.error));
+  if (run.summary) host.appendChild(el('p', 'run-summary', run.summary));
+  if (Array.isArray(run.filesWritten) && run.filesWritten.length) {
+    const ul = el('ul', 'run-files');
+    for (const f of run.filesWritten) ul.appendChild(el('li', null, 'Changed: ' + f));
+    host.appendChild(ul);
+  }
+}
+function applyRunSnapshot(run) {
+  if (!run) return;
+  const busy = run.status === 'running' || run.status === 'waiting-approval';
+  document.getElementById('stop-btn').disabled = !busy;
+  document.getElementById('run-btn').disabled = busy;
+  renderApprovals(run.pendingApprovals);
+  renderRunResult(run);
+  if (run.status !== 'idle') {
+    document.getElementById('starter-status').dataset.userMessage = '1';
+    const heads = { running: 'RA is on it', 'waiting-approval': 'Your call', done: 'Done', failed: 'Needs a look', stopped: 'Stopped' };
+    starterSay(heads[run.status] || 'RA', run.message || '');
+  }
+  if (busy && !runPollTimer) runPollTimer = setInterval(pollRun, 2000);
+  if (!busy && runPollTimer) { clearInterval(runPollTimer); runPollTimer = null; }
+}
+async function pollRun() {
+  try {
+    const r = await fetch('/api/run');
+    const body = await r.json().catch(() => ({}));
+    if (body.run) applyRunSnapshot(body.run);
+  } catch { /* page keeps last honest state; next poll retries */ }
+}
 async function runComposer() {
   const text = composer.value.trim();
   if (!text) { starterSay('Tell RA what to build first', 'Write a sentence or two above — or tap one of the starter ideas — then press Run.'); composer.focus(); return; }
@@ -2075,20 +2168,34 @@ async function runComposer() {
   try {
     const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: composer.value }) });
     const body = await r.json().catch(() => ({}));
-    if (r.ok && body.ok) {
-      starterSay('RA is on it', body.message || 'Work has started. Watch this space — it updates itself.');
-      document.getElementById('stop-btn').disabled = false;
-    } else {
-      starterSay('Running from this page is not wired up yet', (body.message || 'RA could not start that from here.') + (body.nextStep ? ' Next step: ' + body.nextStep : ''));
+    if (body.run) applyRunSnapshot(body.run);
+    if (!r.ok && !body.run) {
+      starterSay('RA could not start that', body.message || 'Something went wrong on this computer. Nothing was started.');
+      btn.disabled = false;
+    } else if (!r.ok) {
+      starterSay('One job at a time', body.message || 'RA is already working on something from this page.');
     }
   } catch {
     starterSay('Could not reach RA on this computer', 'The page lost its connection to the RA program running locally. Check that RA is still running, then press Run again. Nothing was started.');
-  } finally { btn.disabled = false; }
+    btn.disabled = false;
+  }
 }
 document.getElementById('run-btn').addEventListener('click', runComposer);
-document.getElementById('stop-btn').addEventListener('click', () => {
-  starterSay('Stopping from this page is not wired up yet', 'Work started in the terminal stops with Ctrl+C there. Nothing you started here is running.');
+document.getElementById('stop-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('stop-btn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/run/stop', { method: 'POST' });
+    const body = await r.json().catch(() => ({}));
+    if (body.run) applyRunSnapshot(body.run);
+    else starterSay('Nothing to stop', body.message || 'Nothing you started here is running.');
+  } catch {
+    starterSay('Could not reach RA on this computer', 'The stop request did not get through. If RA is working, it still is — try again.');
+    btn.disabled = false;
+  }
+  pollRun();
 });
+pollRun();
 const undoBtn = document.getElementById('undo-btn');
 undoBtn.addEventListener('click', () => {
   const panel = document.getElementById('undo-panel');
@@ -2414,7 +2521,7 @@ export function renderStarter(state: BoardState): string {
 <button type="button" class="btn" id="promptup-btn" aria-label="Improve my words with PromptUp">${ICON_SPARK}Improve my words</button>
 <button type="button" class="btn" id="stop-btn" disabled aria-label="Stop the current work" title="Nothing is running from this page">${ICON_STOP}Stop</button>
 <button type="button" class="btn" id="undo-btn" aria-expanded="false" aria-controls="undo-panel">${ICON_UNDO}Undo</button>
-<p class="action-note" id="stop-note">Stop lights up while work you started here is running. Work started in the terminal stops with Ctrl+C there.</p>
+<p class="action-note" id="stop-note">Stop lights up while work you started here is running. Before RA changes files or runs commands, it asks you here first.</p>
 </div>
 <div id="promptup-panel" hidden role="region" aria-label="Improved wording, before and after">
 <h3>Here is a sharper version — you choose</h3>
@@ -2434,6 +2541,8 @@ export function renderStarter(state: BoardState): string {
 <div id="undo-panel" hidden role="region" aria-label="Undo the last change">${renderUndoPanel(state)}</div>
 </div>
 <div id="starter-status" role="status" aria-live="polite">${renderStarterStatus(state)}</div>
+<div id="approval-panel" hidden role="region" aria-label="RA needs your okay"></div>
+<div id="run-result" hidden role="region" aria-label="Result of your last run"></div>
 <div id="starter-result">${renderStarterResult(state)}</div>
 <div class="starter-section" aria-labelledby="how-heading">
 <h3 id="how-heading">How this works</h3>
@@ -2597,6 +2706,8 @@ export interface BoardApiDeps {
   loadSkillsModule?: () => Promise<unknown>;
   /** Injectable for tests; default dynamically imports ../promptup.ts. */
   loadPromptUpModule?: () => Promise<unknown>;
+  /** Board run manager (daemon owns one); default is a lazy singleton. */
+  boardRun?: BoardRunManager;
 }
 
 export const PROMPT_MAX_CHARS = 50_000;
@@ -2766,30 +2877,84 @@ export async function handlePromptUpApi(req: Request, deps: BoardApiDeps = {}): 
   }
 }
 
+// One Board run per daemon process. Tests inject their own manager
+// with a scripted executor — the default runs the real pipeline.
+let defaultBoardRun: BoardRunManager | null = null;
+function boardRunManager(deps: BoardApiDeps): BoardRunManager {
+  if (deps.boardRun) return deps.boardRun;
+  if (!defaultBoardRun) defaultBoardRun = new BoardRunManager({ cwd: deps.cwd ?? process.cwd() });
+  return defaultBoardRun;
+}
+
 /**
- * POST /api/run {prompt} — starter composer Run.
- *
- * Honest residual (P9.1): the daemon has no run-execution route and
- * the Board has no approval surface yet, so starting an agent that
- * edits files from a web POST would bypass the permission flow.
- * Until the coordinator wires a run route through the existing
- * session/permission machinery, this validates the request and says
- * so plainly with the exact next step — it never pretends work ran.
+ * POST /api/run {prompt} — starter composer Run (P9 queue #1).
+ * Starts the real pipeline through the session/permission machinery:
+ * ApprovalBroker in "ask" mode with this page as the surface. 202 on
+ * start, 409 while a Board run is already going (never queued).
  */
-export async function handleRunApi(req: Request): Promise<Response> {
+export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
   const validated = await readPromptBody(req);
   if (!validated.ok) return validated.response;
-  const oneLine = validated.prompt.trim().replace(/\s+/g, " ");
-  const quoted = oneLine.length > 120 ? `${oneLine.slice(0, 117)}...` : oneLine;
-  return apiJson(
-    {
-      ok: false,
-      error: "run_not_wired",
-      message: "Running from this page is not wired up yet, so nothing was started and no files were changed.",
-      nextStep: `In your terminal, inside this project, run: ra run "${quoted.replace(/"/g, '\\"')}" — or open the RA terminal app and paste your words there.`,
-    },
-    501,
-  );
+  const manager = boardRunManager(deps);
+  const snapshot = manager.start(validated.prompt);
+  if (!snapshot) {
+    return apiJson(
+      {
+        ok: false,
+        error: "run_busy",
+        message: "RA is already working on something you started here. Let it finish, or press Stop first.",
+        run: manager.snapshot(),
+      },
+      409,
+    );
+  }
+  return apiJson({ ok: true, message: snapshot.message, run: snapshot }, 202);
+}
+
+/** GET /api/run — current Board run snapshot (status + approvals). */
+export function handleRunStatusApi(deps: BoardApiDeps = {}): Response {
+  return apiJson({ ok: true, run: boardRunManager(deps).snapshot() });
+}
+
+/** POST /api/run/stop — deny pending approvals + cancel the run. */
+export function handleRunStopApi(deps: BoardApiDeps = {}): Response {
+  const manager = boardRunManager(deps);
+  if (!manager.stop()) {
+    return apiJson(
+      { ok: false, error: "nothing_running", message: "Nothing you started here is running.", run: manager.snapshot() },
+      409,
+    );
+  }
+  return apiJson({ ok: true, message: "Stopping…", run: manager.snapshot() });
+}
+
+/** POST /api/run/approval {id, decision} — decide a parked approval. */
+export async function handleRunApprovalApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
+  }
+  const id = body && typeof body === "object" ? (body as { id?: unknown }).id : undefined;
+  const decision = body && typeof body === "object" ? (body as { decision?: unknown }).decision : undefined;
+  if (typeof id !== "string" || !id) {
+    return apiJson({ ok: false, error: "approval_id_required", message: "Which request is this deciding? The id is missing." }, 400);
+  }
+  if (typeof decision !== "string" || !(APPROVAL_DECISIONS as readonly string[]).includes(decision)) {
+    return apiJson(
+      { ok: false, error: "decision_invalid", message: `Decision must be one of: ${APPROVAL_DECISIONS.join(", ")}.` },
+      400,
+    );
+  }
+  const manager = boardRunManager(deps);
+  if (!manager.decide(id, decision as ApprovalDecision)) {
+    return apiJson(
+      { ok: false, error: "approval_unknown", message: "That request is no longer waiting — it may have timed out or the run stopped.", run: manager.snapshot() },
+      404,
+    );
+  }
+  return apiJson({ ok: true, run: manager.snapshot() });
 }
 
 /**
@@ -2800,6 +2965,9 @@ export async function handleRunApi(req: Request): Promise<Response> {
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
   if (req.method === "GET" && url.pathname === "/api/skills") return handleSkillsApi(deps);
   if (req.method === "POST" && url.pathname === "/api/promptup") return handlePromptUpApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/run") return handleRunApi(req);
+  if (req.method === "POST" && url.pathname === "/api/run") return handleRunApi(req, deps);
+  if (req.method === "GET" && url.pathname === "/api/run") return handleRunStatusApi(deps);
+  if (req.method === "POST" && url.pathname === "/api/run/stop") return handleRunStopApi(deps);
+  if (req.method === "POST" && url.pathname === "/api/run/approval") return handleRunApprovalApi(req, deps);
   return null;
 }

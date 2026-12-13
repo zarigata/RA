@@ -1,0 +1,305 @@
+// Board run execution (P9 queue #1, 2026-12-13) — the starter
+// composer's Run/Stop, wired through the same machinery as `ra run`:
+// runFullDevTask pipeline + ApprovalBroker. The Board IS the approval
+// surface: every `ask` permission (and edit review) parks here as a
+// pending approval the page decides (allow once / session / always /
+// deny). Nothing auto-approves from the web: Board runs always use
+// permission mode "ask" (persisted rules the user already granted
+// still apply), even if the config mode is "auto" — PROVISIONAL
+// safety call, director eyeball owns it.
+//
+// One Board run at a time (409 while busy). Stop denies every pending
+// approval and cancels the active agent run (execution.ts cancelRuns;
+// the daemon is its own process, so this cannot kill a TUI run).
+// Snapshots are secret-redacted and size-capped before they leave.
+
+import { ApprovalBroker, brokerFromConfig, type ApprovalDecision, type ApprovalRequest, type ApprovalSurface } from "../approvals.ts";
+import { cancelRuns } from "../execution.ts";
+import { ANUBIS_HOME } from "../paths.ts";
+import { loadRaConfig } from "../../../anubis/src/config.ts";
+import { redact } from "../../../anubis/src/redact.ts";
+import { appendMessage, loadSession, saveSession } from "./session.ts";
+
+export type BoardRunStatus = "idle" | "running" | "waiting-approval" | "done" | "failed" | "stopped";
+
+export interface PendingApproval {
+  id: string;
+  tool: string;
+  summary: string;
+  detail?: string;
+  diffPreview?: string;
+  bashPrefix?: string;
+  reason: ApprovalRequest["reason"];
+  requestedAt: number;
+}
+
+export interface BoardRunSnapshot {
+  status: BoardRunStatus;
+  runId: string | null;
+  /** Truncated, redacted prompt title — never the full prompt echo. */
+  title: string | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+  /** Plain-language status line for starter mode. */
+  message: string;
+  summary: string | null;
+  filesWritten: string[];
+  pendingApprovals: PendingApproval[];
+  approvalsDecided: number;
+  error: string | null;
+}
+
+export interface BoardRunResult {
+  summary: string;
+  filesWritten: string[];
+}
+
+export type BoardRunExecutor = (ctx: {
+  prompt: string;
+  cwd: string;
+  approvals: ApprovalBroker;
+}) => Promise<BoardRunResult>;
+
+export interface BoardRunManagerOptions {
+  cwd: string;
+  /** Injectable for tests; default runs the real pipeline. */
+  executor?: BoardRunExecutor;
+  /** Injectable for tests; default cancels active agent runs. */
+  cancelActive?: () => boolean;
+  /** Injectable for tests; default appends to the cwd session store. */
+  recordSession?: (role: "user" | "assistant", content: string) => void;
+  /** A pending approval nobody decides is denied after this long. */
+  approvalTimeoutMs?: number;
+}
+
+export const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
+  "allow-once",
+  "allow-session",
+  "allow-always",
+  "deny",
+];
+
+const DEFAULT_APPROVAL_TIMEOUT_MS = 15 * 60_000;
+const SUMMARY_MAX = 8_000;
+const DETAIL_MAX = 4_000;
+const DIFF_MAX = 8_000;
+const TITLE_MAX = 200;
+
+function clean(text: string, max: number): string {
+  const safe = redact(text).text;
+  return safe.length > max ? `${safe.slice(0, max - 1)}…` : safe;
+}
+
+let runSeq = 0;
+
+/** Default executor: the real `ra run` pipeline, Board broker attached. */
+async function defaultExecutor(ctx: { prompt: string; cwd: string; approvals: ApprovalBroker }): Promise<BoardRunResult> {
+  const { runFullDevTask } = await import("../../../anubis/src/runner.ts");
+  const result = await runFullDevTask(ctx.prompt, {
+    root: ANUBIS_HOME,
+    cwd: ctx.cwd,
+    quiet: true,
+    approvals: ctx.approvals,
+  });
+  return { summary: result.summary ?? "", filesWritten: result.filesWritten ?? [] };
+}
+
+interface ParkedApproval {
+  pending: PendingApproval;
+  resolve: (decision: ApprovalDecision) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export class BoardRunManager {
+  private status: BoardRunStatus = "idle";
+  private runId: string | null = null;
+  private title: string | null = null;
+  private startedAt: number | null = null;
+  private finishedAt: number | null = null;
+  private message = "Nothing is running from this page yet.";
+  private summary: string | null = null;
+  private filesWritten: string[] = [];
+  private error: string | null = null;
+  private approvalsDecided = 0;
+  private parked = new Map<string, ParkedApproval>();
+  private stopRequested = false;
+  private approvalSeq = 0;
+
+  constructor(private opts: BoardRunManagerOptions) {}
+
+  get busy(): boolean {
+    return this.status === "running" || this.status === "waiting-approval";
+  }
+
+  snapshot(): BoardRunSnapshot {
+    return {
+      status: this.status,
+      runId: this.runId,
+      title: this.title,
+      startedAt: this.startedAt,
+      finishedAt: this.finishedAt,
+      message: this.message,
+      summary: this.summary,
+      filesWritten: [...this.filesWritten],
+      pendingApprovals: [...this.parked.values()].map((p) => ({ ...p.pending })),
+      approvalsDecided: this.approvalsDecided,
+      error: this.error,
+    };
+  }
+
+  /** The approval surface handed to the broker: park and wait for the page. */
+  private surface: ApprovalSurface = (req) =>
+    new Promise<ApprovalDecision>((resolve) => {
+      const id = `ap-${++this.approvalSeq}`;
+      const timeoutMs = this.opts.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
+      const timer = setTimeout(() => {
+        if (this.parked.delete(id)) {
+          this.approvalsDecided++;
+          this.refreshWaiting();
+          resolve("deny");
+        }
+      }, timeoutMs);
+      timer.unref?.();
+      this.parked.set(id, {
+        pending: {
+          id,
+          tool: req.tool,
+          summary: clean(req.summary, 500),
+          ...(req.detail ? { detail: clean(req.detail, DETAIL_MAX) } : {}),
+          ...(req.diffPreview ? { diffPreview: clean(req.diffPreview, DIFF_MAX) } : {}),
+          ...(req.bashPrefix ? { bashPrefix: req.bashPrefix } : {}),
+          reason: req.reason,
+          requestedAt: Date.now(),
+        },
+        resolve,
+        timer,
+      });
+      this.refreshWaiting();
+    });
+
+  private refreshWaiting(): void {
+    if (!this.busy) return;
+    if (this.parked.size > 0) {
+      this.status = "waiting-approval";
+      this.message = "RA needs your okay before it goes on. Nothing happens until you decide below.";
+    } else {
+      this.status = "running";
+      this.message = "RA is working on it. This page updates itself — you can stop it any time.";
+    }
+  }
+
+  private broker(): ApprovalBroker {
+    try {
+      // Mode forced to "ask": the web never auto-approves (see header).
+      return brokerFromConfig(loadRaConfig(ANUBIS_HOME), { mode: "ask", surface: this.surface });
+    } catch {
+      return new ApprovalBroker({ mode: "ask", surface: this.surface });
+    }
+  }
+
+  private record(role: "user" | "assistant", content: string): void {
+    try {
+      if (this.opts.recordSession) return this.opts.recordSession(role, content);
+      const session = loadSession(this.opts.cwd);
+      appendMessage(session, role, content.slice(0, 4000));
+      if (role === "user") {
+        session.inProgress = { task: content.slice(0, 500), ts: Date.now() };
+        saveSession(session);
+      } else if (session.inProgress) {
+        delete session.inProgress;
+        saveSession(session);
+      }
+    } catch {
+      // Session bookkeeping must never break the run itself.
+    }
+  }
+
+  /**
+   * Start a run. Returns the snapshot, or null when one is already
+   * running (caller answers 409 — never queue silently).
+   */
+  start(prompt: string): BoardRunSnapshot | null {
+    if (this.busy) return null;
+    this.runId = `board-${Date.now().toString(36)}-${++runSeq}`;
+    this.title = clean(prompt.trim().replace(/\s+/g, " "), TITLE_MAX);
+    this.startedAt = Date.now();
+    this.finishedAt = null;
+    this.summary = null;
+    this.filesWritten = [];
+    this.error = null;
+    this.approvalsDecided = 0;
+    this.stopRequested = false;
+    this.status = "running";
+    this.message = "RA is working on it. This page updates itself — you can stop it any time.";
+    this.record("user", prompt);
+
+    const executor = this.opts.executor ?? defaultExecutor;
+    void (async () => {
+      try {
+        const result = await executor({ prompt, cwd: this.opts.cwd, approvals: this.broker() });
+        this.filesWritten = (result.filesWritten ?? []).map((f) => clean(String(f), 500));
+        this.summary = result.summary ? clean(result.summary, SUMMARY_MAX) : null;
+        if (this.stopRequested) {
+          this.status = "stopped";
+          this.message = "Stopped. Anything RA already changed stays changed — Undo above can put files back.";
+        } else if (!this.summary) {
+          this.status = "failed";
+          this.error = "The run finished without a summary, so RA cannot say what it did. Check Recent work, or run it again from the terminal for full output.";
+          this.message = "That did not finish cleanly.";
+        } else {
+          this.status = "done";
+          this.message = this.filesWritten.length
+            ? `Done — ${this.filesWritten.length} file${this.filesWritten.length === 1 ? "" : "s"} changed. Read the result below.`
+            : "Done — no files were changed. Read the result below.";
+        }
+        if (this.summary) this.record("assistant", this.summary);
+      } catch (e) {
+        const text = clean(e instanceof Error ? e.message : String(e), 1000);
+        if (this.stopRequested) {
+          this.status = "stopped";
+          this.message = "Stopped. Anything RA already changed stays changed — Undo above can put files back.";
+        } else {
+          this.status = "failed";
+          this.error = text;
+          this.message = "That did not finish cleanly. The reason is below — nothing was hidden.";
+        }
+      } finally {
+        // No approval may outlive its run.
+        for (const [id, parked] of this.parked) {
+          clearTimeout(parked.timer);
+          parked.resolve("deny");
+          this.parked.delete(id);
+        }
+        this.finishedAt = Date.now();
+      }
+    })();
+    return this.snapshot();
+  }
+
+  /** Decide one pending approval. False when the id is unknown/stale. */
+  decide(id: string, decision: ApprovalDecision): boolean {
+    const parked = this.parked.get(id);
+    if (!parked) return false;
+    this.parked.delete(id);
+    clearTimeout(parked.timer);
+    this.approvalsDecided++;
+    parked.resolve(decision);
+    this.refreshWaiting();
+    return true;
+  }
+
+  /** Stop the current run: deny pending approvals, cancel the agent. */
+  stop(): boolean {
+    if (!this.busy) return false;
+    this.stopRequested = true;
+    for (const [id, parked] of this.parked) {
+      clearTimeout(parked.timer);
+      this.approvalsDecided++;
+      parked.resolve("deny");
+      this.parked.delete(id);
+    }
+    (this.opts.cancelActive ?? cancelRuns)();
+    this.message = "Stopping… RA will wind down and report what it had already changed.";
+    return true;
+  }
+}

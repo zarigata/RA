@@ -17,6 +17,7 @@ import {
   PROMPT_MAX_CHARS,
   type BoardState,
 } from "../src/server/web.ts";
+import { BoardRunManager } from "../src/server/board-run.ts";
 
 /** Controlled state: real harness rows, everything user-shaped pinned. */
 function controlledState(populated = false): BoardState {
@@ -123,7 +124,7 @@ describe("starter mode render (P9.1)", () => {
     expect(starter).toContain('id="stop-btn" disabled');
     expect(starter).toContain('id="undo-btn"');
     expect(starter).toContain('aria-controls="undo-panel"');
-    expect(starter).toContain("Ctrl+C");
+    expect(starter).toContain("it asks you here first");
     expect(html).toContain("fetch('/api/run'");
   });
 
@@ -356,6 +357,13 @@ const fakePromptUp = async () => ({
   }),
 });
 
+const fakeBoardRun = new BoardRunManager({
+  cwd: "/tmp",
+  executor: async () => ({ summary: "scripted", filesWritten: [] }),
+  recordSession: () => {},
+  cancelActive: () => true,
+});
+
 beforeAll(() => {
   server = Bun.serve({
     port: 0,
@@ -363,10 +371,10 @@ beforeAll(() => {
     async fetch(req) {
       const url = new URL(req.url);
       const deps = url.searchParams.get("fake") === "1"
-        ? { loadSkillsModule: fakeSkills, loadPromptUpModule: fakePromptUp }
+        ? { loadSkillsModule: fakeSkills, loadPromptUpModule: fakePromptUp, boardRun: fakeBoardRun }
         : url.searchParams.get("broken") === "1"
-          ? { loadSkillsModule: async () => { throw new Error("no module"); }, loadPromptUpModule: async () => ({}) }
-          : {};
+          ? { loadSkillsModule: async () => { throw new Error("no module"); }, loadPromptUpModule: async () => ({}), boardRun: fakeBoardRun }
+          : { boardRun: fakeBoardRun };
       const res = await handleBoardApi(req, url, deps);
       return res ?? new Response(JSON.stringify({ error: "not found" }), { status: 404 });
     },
@@ -502,14 +510,13 @@ describe("/api/run (starter composer)", () => {
     expect((await post({ prompt: "x".repeat(PROMPT_MAX_CHARS + 1) })).status).toBe(400);
   });
 
-  test("honest 501 with plain message + exact next step, no fake success", async () => {
+  test("starts through the run manager (202 + snapshot), scripted executor", async () => {
     const res = await post({ prompt: "a landing page for my bakery" });
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(202);
     const body = await res.json();
-    expect(body.ok).toBe(false);
-    expect(body.error).toBe("run_not_wired");
-    expect(body.message).toContain("nothing was started");
-    expect(body.nextStep).toContain('ra run "a landing page for my bakery"');
+    expect(body.ok).toBe(true);
+    expect(body.run.title).toBe("a landing page for my bakery");
+    expect(["running", "done"]).toContain(body.run.status);
   });
 });
 

@@ -25,6 +25,7 @@ ra/tests/benchmark-artifacts.test.ts
 ra/tests/board-p55.test.ts
 ra/tests/board.test.ts
 ra/tests/board-p9.test.ts
+ra/tests/board-run.test.ts
 ra/tests/promptup.test.ts
 ra/tests/promptup-cli.test.ts
 ra/tests/skills-native.test.ts

@@ -33,7 +33,10 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ├── GET  /api/workflow-compare?a=&b=  per-step run diff (P5.5)
 ├── GET  /api/skills        native skills registry (P9; web.ts handler)
 ├── POST /api/promptup      PromptUp before/after (P9; web.ts handler)
-├── POST /api/run           starter composer run (P9; honest 501, below)
+├── POST /api/run           starter composer run (P9 queue #1, below)
+├── GET  /api/run           Board run snapshot (status + pending approvals)
+├── POST /api/run/stop      stop the Board run (deny pending + cancel)
+├── POST /api/run/approval  decide a parked approval {id, decision}
 ├── GET  /health · /sessions · /session?cwd= · POST /session · DELETE /session
 └── AgentTreeStore          in-memory node store, nested on read
 ```
@@ -72,19 +75,28 @@ parameter = starter.
   behind section nav, plus the full skills registry and a keyboard-first
   **Ctrl+K command palette** (jump to section, switch mode, composer /
   PromptUp / Run actions; arrows + Enter, Esc closes).
-- **Run / Stop honesty (residual):** the daemon has no run-execution
-  route and the Board has no approval surface yet, so `POST /api/run`
-  validates the request and returns an honest `501 run_not_wired` with
-  the exact terminal next step — it never pretends work ran. Stop is
-  shown disabled with the reason until a Board-started run exists;
-  Undo lists the real saved checkpoint files and names `ra undo`.
-  Wiring a real run route through the session/permission machinery is
-  the coordinator follow-up.
+- **Run / Stop / approvals (P9 queue #1, 2026-12-13):** `POST /api/run`
+  starts the real `ra run` pipeline (`runFullDevTask`) through
+  `BoardRunManager` (`ra/src/server/board-run.ts`): one Board run at a
+  time (busy = `409 run_busy` with the live snapshot, never queued),
+  session recorded (user turn + assistant summary, `inProgress`
+  marker), plain-language status polled from `GET /api/run` every 2s
+  while busy. The page IS the approval surface: the run's
+  `ApprovalBroker` is forced to mode `ask` (the web never
+  auto-approves, even when config mode is `auto` — PROVISIONAL safety
+  call; persisted rules the user already granted still apply), and
+  every ask parks as a pending approval the starter panel decides in
+  plain words (Allow this once / Allow for this run / Always allow /
+  Say no; diff preview shown for edits). Undecided approvals deny
+  after 15 minutes. `POST /api/run/stop` denies pending approvals and
+  cancels the agent run; idle stop is a named `409 nothing_running`.
+  Snapshots are secret-redacted and size-capped. Undo still lists the
+  real saved checkpoint files and names `ra undo`.
 - **Daemon wiring:** the P9 endpoints live in `ra/src/server/web.ts`
   as `handleBoardApi(req, url, deps)` (returns `null` for paths it
   does not own). The daemon must call it **after** its token-auth
   check, before the 404 fallthrough, passing its project `cwd`:
-  `const p9 = await handleBoardApi(req, url, { cwd }); if (p9) return p9;`
+  `const p9 = await handleBoardApi(req, url, { cwd, boardRun }); if (p9) return p9;` (daemon owns one `BoardRunManager({ cwd })`)
   Same auth as `/api/state` / `/api/board` / `/api/events`. Passing
   `?mode=` through to `renderBoard(state, { mode })` in the daemon's
   `GET /` is the matching one-liner (client-side override works

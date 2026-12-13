@@ -15,6 +15,7 @@ import { listHarnessProfiles } from "../harness/matrix.ts";
 import { resolveRunHarness } from "../harness/wiring.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
 import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError } from "./run-compare.ts";
+import { BoardRunManager } from "./board-run.ts";
 
 export interface DaemonOptions {
   port?: number;
@@ -53,6 +54,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
 
   const startedAt = Date.now();
   const treeStore = new AgentTreeStore();
+  const boardRun = new BoardRunManager({ cwd });
   const encoder = new TextEncoder();
   const subscribers = new Set<SseController>();
 
@@ -298,8 +300,8 @@ export function startDaemon(opts: DaemonOptions = {}) {
         return json({ ok: false, error: "missing id" }, 400);
       }
 
-      // P9 Board APIs: /api/skills, /api/promptup, /api/run (auth already checked).
-      const p9 = await handleBoardApi(req, url, { cwd });
+      // P9 Board APIs: /api/skills, /api/promptup, /api/run (+stop/approval; auth already checked).
+      const p9 = await handleBoardApi(req, url, { cwd, boardRun });
       if (p9) return p9;
 
       return json({ error: "not found" }, 404);

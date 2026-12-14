@@ -46,6 +46,9 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ├── POST /api/undo/preview  latest undo point, per-file plain preview + token
 ├── POST /api/undo          confirm exactly the previewed undo {token}
 ├── POST /api/undo/deny     "Keep everything" {token} — nothing restored
+├── POST /api/skills/import/preview  paste/link preview + one-time token (P9 queue)
+├── POST /api/skills/import/confirm  install exactly the previewed bytes {token}
+├── POST /api/skills/import/deny     cancel a previewed import {token} — nothing added
 ├── POST /api/workflows/stop     stop the workflow run (deny pending + cancel)
 ├── POST /api/workflows/approval decide a parked per-tool approval {id, decision}
 ├── GET  /health · /sessions · /session?cwd= · POST /session · DELETE /session
@@ -227,9 +230,14 @@ parameter = starter.
   also carry import `provenance` (untrusted label, source, tamper flags)
   and real `usage` counts from `~/.ra/skill-usage.jsonl` (`null` =
   never used, a teaching empty — never a fake number; coverage labelled
-  in the registry footnote). Import itself is CLI-only
-  (`ra skills import`, see `docs/SKILLS.md`); the starter lede points
-  there in plain words.
+  in the registry footnote). Import from the Board (**Add a skill**,
+  P9 queue) reuses the CLI contract: paste/link → plain-words preview
+  → one-time token installs exactly the previewed bytes (URL bytes
+  cached server-side at preview, never re-fetched); collision needs a
+  checkbox naming what it replaces plus a force re-preview; the
+  client can never name a path (user target default, project from
+  daemon cwd); secrets redacted before display; busy Board job 409.
+  See `docs/SKILLS.md`.
   `POST /api/promptup {prompt}` dynamically imports
   `../promptup-project.ts` `promptUpForProject` (daemon cwd — never a
   client-supplied path) and returns
@@ -286,7 +294,10 @@ parameter = starter.
   source, real use counts with last-used + surfaces, import provenance,
   path) loaded live from `GET /api/skills`; starter mode shows the same
   list as friendly cards with plain-words provenance ("Imported by you
-  from … — RA treats it as untrusted") and "Used N times so far".
+  from … — RA treats it as untrusted") and "Used N times so far". Both
+  modes carry the **Add a skill** import panel (paste/link → preview →
+  one-time confirm; Ctrl+K entry; starter plain words with short
+  fingerprint, advanced raw sha256/target/provenance).
 - **Harness** — all matrix profiles with tier, budget, edit format,
   repair strategy, eval status, per-profile smoke results, latest
   bench pass@1, and a **trend** column (P5.5): hand-computed SVG

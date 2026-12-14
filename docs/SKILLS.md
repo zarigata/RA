@@ -232,6 +232,43 @@ an existing name hits the same collision rule as local import
 https-except-loopback, 5 redirects, 15 s timeout, single-file only,
 confirmation required.)
 
+### Adding a skill from the Board (paste or link)
+
+The Board's **Add a skill** panel (starter skills section, advanced
+registry, Ctrl+K "Add a skill") is the same contract without the
+terminal: paste a whole `SKILL.md` or give an https link, press
+**Check it first**, and RA validates the full contract and shows a
+preview in plain words — name, what it does, where it came from, a
+short fingerprint (sha256) of the exact words, where it will live
+(your personal skills by default, or only this project), and any
+collision/shadowing or untrusted warning by name. Advanced shows the
+raw fields (full sha256, bytes, target directory, provenance).
+
+Nothing is added until you confirm that exact preview. Confirm uses a
+one-time approval bound to the previewed content hash, target, and
+force flag; the previewed bytes are held server-side, so a link
+confirm never re-fetches and installs exactly what was previewed.
+Cancel, expiry (10 minutes), a changed collision state, or a replayed
+approval install nothing, each named. Editing the text after a
+preview cancels that preview. If the name is already taken, the
+preview issues no approval at all: a checkbox naming what would be
+replaced (or shadowed) must be ticked and the preview re-run with
+force before anything can be confirmed — never a silent overwrite.
+
+The browser can never name a filesystem path: path-like fields are
+refused by name, the user target is `~/.ra/skills`, and the project
+target derives from the daemon's cwd only. Paste/link is single-file
+only (no scripts ever arrive this way; multi-file skills stay terminal
+folder import). Secret-looking values in the content are
+vibeguard-redacted before display and warned about — confirming still
+saves the exact previewed text, secrets included, so remove them
+first unless you mean it. Credential URLs are refused un-echoed, and
+the URL policy above (https/loopback, redirects, archives, caps)
+applies unchanged. Provenance source is `pasted in the Board` or the
+redacted URL (`sourceKind: "paste" | "url"` in `.ra-import.json`).
+While a Board run/workflow is active, preview and confirm refuse 409.
+(PROVISIONAL: paste provenance label; force via checkbox + re-preview.)
+
 ## Usage counts (real only)
 
 Actual invocations are counted in `~/.ra/skill-usage.jsonl` — one

@@ -106,10 +106,11 @@ skill, it says so.
 ## CLI
 
 ```sh
-ra skills list [--cwd DIR] [--json]        # grouped by source, with when-to-use + diagnostics
-ra skills show <name> [--cwd DIR] [--json] # frontmatter + body, with provenance
+ra skills list [--cwd DIR] [--json]        # grouped by source, with when-to-use, provenance, use counts + diagnostics
+ra skills show <name> [--cwd DIR] [--json] # frontmatter + body, with provenance + use count
 ra skills run <name> [args...] [--json]    # body with $ARGUMENTS substituted, labelled source + path
 ra skills new <name> [--json]              # scaffold ~/.ra/skills/<name>/SKILL.md
+ra skills import <path> [--project] [--force] [--json] # validate-then-install a skill dir or lone SKILL.md
 ```
 
 `run` is the injection surface: it prints exactly what would be handed
@@ -148,3 +149,53 @@ through the same registry and precedence. `config.permission.skill`
 - A skill claiming an effect needs a test. Bundled skills are pinned by
   `ra/tests/skills-native.test.ts` (discovery, frontmatter validity,
   section structure, precedence, refusal, CLI).
+
+## Importing a skill (validate-then-install, provenance shown)
+
+`ra skills import <path>` installs a skill from disk — a skill directory
+or a lone `SKILL.md` file (which must name itself in frontmatter) — into
+`~/.ra/skills` by default, or `<cwd>/.ra/skills` with `--project`. URL
+import is not supported yet (queued in ROADMAP): download it yourself,
+review it, then import from disk.
+
+The full contract is validated **before anything is written**; a bad or
+hostile source is refused by name with the reason and nothing is
+half-installed (install stages beside the target and renames into place;
+`--force` swaps the old copy out only after the new one is staged).
+Refused by name: missing `SKILL.md`/description/body, frontmatter name
+≠ folder name, invalid/traversal names, symlinks anywhere in the tree
+(they can point outside the skill), binary junk in `SKILL.md`, and size
+caps (SKILL.md 256 KiB, any file 1 MiB, total 8 MiB, 64 files, depth 4).
+Malformed source exits 3 (config); collision/usage exits 2.
+
+**Collisions never silently shadow.** If any visible skill already
+claims the name — bundled, user, project, or even a refused diagnostic —
+import refuses and names the existing source and path. `--force`
+proceeds and says plainly what shadows what under the precedence rules.
+
+**Imported skills are untrusted.** A `scripts/` payload installs inert
+(no exec permission; RA never runs skill scripts — the loader reads only
+`SKILL.md`) and is labelled untrusted everywhere the skill is shown.
+Import leaves a provenance manifest (`.ra-import.json`) beside
+`SKILL.md`: source exactly as given, import date, and a sha256 of every
+installed file. `ra skills list|show` and the Board (starter cards in
+plain words, advanced registry raw) show that provenance, and files
+changed/missing since import — or scripts added after import — are
+flagged by name. Tamper-evident, not tamper-proof: the manifest is a
+local file you own. (PROVISIONAL choices, director may overturn:
+collision-anywhere needs `--force`; caps above; lone file must carry
+its frontmatter name.)
+
+## Usage counts (real only)
+
+Actual invocations are counted in `~/.ra/skill-usage.jsonl` — one
+append-only line per use carrying skill name, surface, and timestamp
+only; no prompt content, nothing leaves the machine. Surfaces counted:
+`cli` (`ra skills run`), `agent` (the SKILL tool loading a body), and
+`slash` (`/<skill>` dispatch — the TUI injects through this path, so
+TUI use counts here). Listing or showing a skill is not a use, and the
+Board displays counts but has no skill-run surface to count yet.
+Never-used skills show a teaching empty / `usage: null`, never a fake
+zero dressed as data; malformed store lines are skipped and counted
+(`usageSkippedLines`). Opt out with `RA_NO_TELEMETRY=1`. The store
+rotates to one `.old` generation past 8 MiB.

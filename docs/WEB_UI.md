@@ -188,7 +188,13 @@ parameter = starter.
 - **Skills / PromptUp loading:** `GET /api/skills` dynamically imports
   `../skills.ts` `listSkills()` and normalizes rows; a missing
   module/shape returns `{skills: [], error: "skills unavailable"}`
-  (200, plain empty state — never a 500, never invented skills).
+  (200, plain empty state — never a 500, never invented skills). Rows
+  also carry import `provenance` (untrusted label, source, tamper flags)
+  and real `usage` counts from `~/.ra/skill-usage.jsonl` (`null` =
+  never used, a teaching empty — never a fake number; coverage labelled
+  in the registry footnote). Import itself is CLI-only
+  (`ra skills import`, see `docs/SKILLS.md`); the starter lede points
+  there in plain words.
   `POST /api/promptup {prompt}` dynamically imports
   `../promptup-project.ts` `promptUpForProject` (daemon cwd — never a
   client-supplied path) and returns
@@ -239,8 +245,10 @@ parameter = starter.
   The Band gains an intelligence strip (mode/level, escalations,
   tribunal). Absent data renders as absent.
 - **Skills** (P9) — full native registry table (name, description,
-  source, path) loaded live from `GET /api/skills`; starter mode shows
-  the same list as friendly cards.
+  source, real use counts with last-used + surfaces, import provenance,
+  path) loaded live from `GET /api/skills`; starter mode shows the same
+  list as friendly cards with plain-words provenance ("Imported by you
+  from … — RA treats it as untrusted") and "Used N times so far".
 - **Harness** — all matrix profiles with tier, budget, edit format,
   repair strategy, eval status, per-profile smoke results, latest
   bench pass@1, and a **trend** column (P5.5): hand-computed SVG

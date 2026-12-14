@@ -2339,7 +2339,7 @@ async function loadSkills() {
       li.appendChild(el('p', 'skill-source', (s.source || 'skill') + ' skill'));
       if (s.imported) {
         li.appendChild(el('p', 'skill-meta', 'Imported by you from ' + s.imported.source + ' — RA treats it as untrusted and never runs its scripts.'));
-        for (const t of (s.imported.tampered || [])) li.appendChild(el('p', 'skill-warn', 'Changed since import: ' + t));
+        for (const t of (s.imported.tampered || [])) li.appendChild(el('p', 'skill-warn', 'Heads up: ' + t));
       }
       if (s.usage && s.usage.total > 0) {
         anyUsed = true;

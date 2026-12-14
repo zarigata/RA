@@ -2369,7 +2369,7 @@ async function loadSkills() {
         ? u.total + ' (last ' + String(u.lastAt || '').slice(0, 10) + '; ' + Object.keys(u.bySurface || {}).map((k) => k + ' ' + u.bySurface[k]).join(', ') + ')'
         : 'never yet'));
       const prov = el('td', null, s.imported
-        ? 'imported (untrusted) from ' + s.imported.source + ' on ' + String(s.imported.importedAt || '').slice(0, 10) + ((s.imported.scripts || []).length ? '; scripts inert: ' + s.imported.scripts.join(', ') : '')
+        ? 'imported (untrusted) from ' + s.imported.source + (s.imported.finalUrl && s.imported.finalUrl !== s.imported.source ? ' (final: ' + s.imported.finalUrl + ')' : '') + ' on ' + String(s.imported.importedAt || '').slice(0, 10) + ((s.imported.scripts || []).length ? '; scripts inert: ' + s.imported.scripts.join(', ') : '')
         : '—');
       for (const t of ((s.imported && s.imported.tampered) || [])) {
         prov.appendChild(document.createElement('br'));
@@ -3231,7 +3231,7 @@ export function renderStarter(state: BoardState): string {
 </div>
 <div class="starter-section" aria-labelledby="skills-heading">
 <h3 id="skills-heading">Skills — ready-made recipes</h3>
-<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits. Found a skill somewhere else? Add it from the terminal with <code>ra skills import &lt;folder&gt;</code> — RA checks it first and labels where it came from.</p>
+<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits. Found a skill somewhere else? Add it from the terminal with <code>ra skills import &lt;folder-or-link&gt;</code> — RA checks it first, shows you exactly what it fetched, and labels where it came from.</p>
 <ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
 </div>
 <div class="starter-section" aria-labelledby="workflows-heading">
@@ -3379,7 +3379,7 @@ export interface BoardSkill {
   path?: string;
   whenToUse?: string;
   /** Import provenance (untrusted) when installed via `ra skills import`. */
-  imported?: { source: string; importedAt: string; untrusted: true; scripts: string[]; tampered: string[] };
+  imported?: { source: string; finalUrl?: string; importedAt: string; untrusted: true; scripts: string[]; tampered: string[] };
   /** Real invocation counts (skills-usage.ts); null = never used yet. */
   usage?: { total: number; lastAt: string; bySurface: Record<string, number> } | null;
 }
@@ -3447,6 +3447,7 @@ function normalizeSkills(raw: unknown): BoardSkill[] | null {
         ? {
             imported: {
               source: imp.source,
+              ...(typeof imp.finalUrl === "string" ? { finalUrl: imp.finalUrl } : {}),
               importedAt: imp.importedAt,
               untrusted: true as const,
               scripts: Array.isArray(imp.scripts) ? imp.scripts.filter((x): x is string => typeof x === "string") : [],

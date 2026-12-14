@@ -26,9 +26,15 @@ export interface SkillImportManifest {
   kind: "ra-skill-import";
   version: 1;
   name: string;
-  /** Source exactly as the user gave it (path as typed). */
+  /**
+   * Source as the user gave it: path as typed for local import; for URL
+   * import the URL with query string and fragment redacted (signed URLs
+   * carry secrets — they never enter provenance).
+   */
   source: string;
-  sourceKind: "dir" | "file";
+  sourceKind: "dir" | "file" | "url";
+  /** URL import only: final URL after redirects, query/fragment redacted. */
+  finalUrl?: string;
   importedAt: string;
   untrusted: true;
   /** Relative paths under scripts/ (installed inert, never run by RA). */
@@ -39,6 +45,8 @@ export interface SkillImportManifest {
 /** Provenance summary attached to a registry entry (skills.ts). */
 export interface SkillProvenance {
   source: string;
+  /** URL import only: final URL after redirects (redacted). */
+  finalUrl?: string;
   importedAt: string;
   untrusted: true;
   scripts: string[];
@@ -57,6 +65,7 @@ export function readImportManifest(skillDir: string): SkillImportManifest | null
     const m = JSON.parse(raw) as Partial<SkillImportManifest>;
     if (m.kind !== "ra-skill-import" || m.version !== 1) return null;
     if (typeof m.name !== "string" || typeof m.source !== "string" || typeof m.importedAt !== "string") return null;
+    if (m.finalUrl !== undefined && typeof m.finalUrl !== "string") return null;
     if (!Array.isArray(m.files) || !Array.isArray(m.scripts)) return null;
     return m as SkillImportManifest;
   } catch {
@@ -96,6 +105,7 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
   } catch { /* no scripts dir: nothing added */ }
   return {
     source: m.source,
+    ...(m.finalUrl ? { finalUrl: m.finalUrl } : {}),
     importedAt: m.importedAt,
     untrusted: true,
     scripts: m.scripts,

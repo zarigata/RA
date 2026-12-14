@@ -2037,16 +2037,16 @@ if (args[0] === "skills") {
   // $ARGUMENTS substituted, labelled with source + path provenance.
   const positional = validateFlags({
     value: ["--cwd"],
-    bool: ["--json", "--project", "--force"],
-    usage: "ra skills list|show <name>|run <name> [args...]|new <name>|import <path> [--project] [--force] [--cwd DIR] [--json]",
+    bool: ["--json", "--project", "--force", "--yes"],
+    usage: "ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes] [--cwd DIR] [--json]",
   });
   const asJson = args.includes("--json");
   const skillCwd = flagValue("--cwd") ?? process.cwd();
   const sub = positional[0] ?? "list";
   const { discoverSkills, getSkill, scaffoldSkill, substituteSkillArguments } = await import("./skills.ts");
-  const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name>|import <path> [--project] [--force] [--cwd DIR] [--json]";
-  if (sub !== "import" && (args.includes("--project") || args.includes("--force"))) {
-    usageFail(`ra skills ${sub}: --project/--force only apply to import. ${usage}`);
+  const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes] [--cwd DIR] [--json]";
+  if (sub !== "import" && (args.includes("--project") || args.includes("--force") || args.includes("--yes"))) {
+    usageFail(`ra skills ${sub}: --project/--force/--yes only apply to import. ${usage}`);
   }
   if (sub === "list") {
     if (positional.length > 1) usageFail(`ra skills list: unexpected argument '${positional[1]}'. ${usage}`);
@@ -2066,7 +2066,7 @@ if (args[0] === "skills") {
           lines.push(`  ${s.name} — ${s.description}`);
           if (s.whenToUse) lines.push(`    when: ${s.whenToUse}`);
           if (s.imported) {
-            lines.push(`    imported (untrusted) from ${s.imported.source} on ${s.imported.importedAt.slice(0, 10)}${s.imported.scripts.length ? `; scripts installed inert, never run by RA: ${s.imported.scripts.join(", ")}` : ""}`);
+            lines.push(`    imported (untrusted) from ${s.imported.source}${s.imported.finalUrl && s.imported.finalUrl !== s.imported.source ? ` (final: ${s.imported.finalUrl})` : ""} on ${s.imported.importedAt.slice(0, 10)}${s.imported.scripts.length ? `; scripts installed inert, never run by RA: ${s.imported.scripts.join(", ")}` : ""}`);
             for (const t of s.imported.tampered) lines.push(`    ! ${t}`);
           }
           const u = usageReport.counts.get(s.name);
@@ -2101,7 +2101,7 @@ if (args[0] === "skills") {
       const { skillUsageCounts } = await import("./skills-usage.ts");
       const u = skillUsageCounts().counts.get(skill.name) ?? null;
       const provLines = skill.imported
-        ? `\nimported (untrusted) from ${skill.imported.source} on ${skill.imported.importedAt}${skill.imported.scripts.length ? `\nscripts (inert, never run by RA): ${skill.imported.scripts.join(", ")}` : ""}${skill.imported.tampered.map((t) => `\n! ${t}`).join("")}`
+        ? `\nimported (untrusted) from ${skill.imported.source}${skill.imported.finalUrl && skill.imported.finalUrl !== skill.imported.source ? `\nfinal URL after redirects: ${skill.imported.finalUrl}` : ""} on ${skill.imported.importedAt}${skill.imported.scripts.length ? `\nscripts (inert, never run by RA): ${skill.imported.scripts.join(", ")}` : ""}${skill.imported.tampered.map((t) => `\n! ${t}`).join("")}`
         : "";
       console.log(
         asJson
@@ -2143,19 +2143,48 @@ if (args[0] === "skills") {
   }
   if (sub === "import") {
     // Validate-then-install (skills-import.ts): malformed/hostile source
-    // exits 3 (config — the file is wrong), collision/usage exits 2.
+    // exits 3 (config — the file is wrong), collision/usage/declined
+    // exits 2. URL sources fetch one SKILL.md with hash-before-install:
+    // plan printed first, then TTY confirmation (or --yes; non-TTY
+    // without --yes installs nothing).
     const source = positional[1];
     if (!source || positional.length > 2) {
-      console.error(`Usage: ra skills import <path> [--project] [--force] [--cwd DIR] [--json] — path is a skill directory or a SKILL.md file`);
+      console.error(`Usage: ra skills import <path|https-url> [--project] [--force] [--yes] [--cwd DIR] [--json] — path is a skill directory or a SKILL.md file; URL fetches a single SKILL.md (https, or http to loopback)`);
       process.exit(EXIT.USAGE);
     }
-    const { importSkill, SkillImportError } = await import("./skills-import.ts");
+    const { importSkill, importSkillFromUrl, isSkillImportUrl, SkillImportError } = await import("./skills-import.ts");
     try {
-      const result = importSkill(source, {
+      const importOpts = {
         cwd: skillCwd,
         project: args.includes("--project"),
         force: args.includes("--force"),
-      });
+      };
+      const result = isSkillImportUrl(source)
+        ? await importSkillFromUrl(source, {
+            ...importOpts,
+            yes: args.includes("--yes"),
+            onPlan: (plan) => {
+              const lines = [
+                `skill '${plan.name}' — ${plan.description}`,
+                `from: ${plan.sourceUrl}${plan.finalUrl !== plan.sourceUrl ? `\nfinal URL after ${plan.redirects} redirect${plan.redirects === 1 ? "" : "s"}: ${plan.finalUrl}` : ""}`,
+                `size: ${plan.bytes} bytes · sha256: ${plan.sha256}`,
+                `would install (untrusted, nothing executable) to: ${plan.targetDir}`,
+              ].join("\n");
+              // Plan stays visible in --json mode too, on stderr.
+              if (asJson) console.error(lines); else console.log(lines);
+            },
+            confirm: async () => {
+              const { createInterface } = await import("node:readline/promises");
+              const rl = createInterface({ input: process.stdin, output: process.stdout });
+              try {
+                const answer = await rl.question("Install this skill? [y/N] ");
+                return /^y(es)?$/i.test(answer.trim());
+              } finally {
+                rl.close();
+              }
+            },
+          })
+        : importSkill(source, importOpts);
       console.log(
         asJson
           ? JSON.stringify(result, null, 2)

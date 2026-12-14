@@ -219,9 +219,11 @@ describe("import: hostile refusals write nothing", () => {
     expectImportError(() => importSkill(file, f.opts), "invalid", "no frontmatter `name:`");
   });
 
-  test("URL and nonexistent sources are usage refusals, nothing fetched", () => {
+  test("URL via sync local path and nonexistent sources are usage refusals", () => {
     const f = fixture();
-    expectImportError(() => importSkill("https://example.com/skill.zip", f.opts), "usage", "URL import is not supported yet");
+    // URL import lives in importSkillFromUrl (skills-import-url.test.ts);
+    // the sync local path refuses and points at the CLI flow.
+    expectImportError(() => importSkill("https://example.com/SKILL.md", f.opts), "usage", "URL import runs through the CLI confirmation flow");
     expectImportError(() => importSkill(join(f.src, "ghost"), f.opts), "usage", "does not exist");
   });
 });
@@ -425,15 +427,16 @@ describe("CLI surface", () => {
     expect(alpha.imported.untrusted).toBe(true);
   });
 
-  test("malformed import exits 3, URL exits 2, --force on list is usage", () => {
+  test("malformed import exits 3, plain-http URL exits 2, --force on list is usage", () => {
     const f = fixture();
     const bad = sourceSkill(f.src, "bad", "---\nname: bad\n---\n\nBody.\n");
     const r1 = runCli(f.home, f.proj, "skills", "import", bad);
     expect(r1.code).toBe(3);
     expect(r1.err).toContain("no description");
-    const r2 = runCli(f.home, f.proj, "skills", "import", "https://example.com/x");
+    // Plain http to a non-loopback host is refused before any fetch.
+    const r2 = runCli(f.home, f.proj, "skills", "import", "http://example.com/x/SKILL.md", "--yes");
     expect(r2.code).toBe(2);
-    expect(r2.err).toContain("URL import is not supported yet");
+    expect(r2.err).toContain("plain http URL refused");
     const r3 = runCli(f.home, f.proj, "skills", "list", "--force");
     expect(r3.code).toBe(2);
     const r4 = runCli(f.home, f.proj, "skills", "import");

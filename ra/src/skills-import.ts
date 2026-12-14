@@ -1,7 +1,15 @@
 // skills-import.ts — `ra skills import` (P9 queue: skills marketplace/
-// import). Local-first: import a skill directory or a lone SKILL.md file
-// from disk. URL import is deliberately NOT here (queued in ROADMAP):
-// fetching untrusted instructions over the network needs its own design.
+// import). Local: import a skill directory or a lone SKILL.md file from
+// disk. URL (same queue, next iteration): fetch ONE SKILL.md over https
+// (plain http only to loopback) with hash-before-install — the plan
+// (name, description, redacted source + final URL, bytes, sha256) is
+// shown and confirmed before anything lands; redirects are followed
+// manually (max 5, never downgrading https), the 256 KiB cap is enforced
+// while streaming, archives are refused by extension and magic bytes,
+// and query strings/fragments are redacted from plan + provenance so a
+// signed URL's secret never persists. No silent update channel:
+// re-import hits the same collision rule as local. A lone SKILL.md
+// carries no scripts — nothing executable ever arrives via URL.
 //
 // Validate-then-install: the full contract (frontmatter, name, sizes,
 // file tree) is checked BEFORE anything is written; a malformed or
@@ -17,7 +25,11 @@
 // requires --force and names what shadows what; default target is the
 // user dir ~/.ra/skills, --project installs to <cwd>/.ra/skills; caps
 // below; a lone file must carry its name in frontmatter (no parent-dir
-// guessing).
+// guessing). URL PROVISIONAL: https-only except loopback http
+// (127.0.0.1/localhost/[::1]); credential URLs refused; max 5 redirects;
+// 15 s overall timeout; single-file only (archives refused, multi-file
+// skills stay local-import); confirmation required (TTY prompt, or
+// --yes; non-TTY without --yes installs nothing).
 
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
@@ -47,7 +59,7 @@ export const IMPORT_CAPS = {
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 
-export type SkillImportErrorKind = "invalid" | "collision" | "usage";
+export type SkillImportErrorKind = "invalid" | "collision" | "usage" | "declined";
 
 export class SkillImportError extends Error {
   readonly kind: SkillImportErrorKind;
@@ -72,11 +84,59 @@ export interface SkillImportResult {
   name: string;
   installedPath: string;
   source: string;
-  sourceKind: "dir" | "file";
+  sourceKind: "dir" | "file" | "url";
   files: string[];
   scripts: string[];
   warnings: string[];
 }
+
+/** What a URL import would install — shown (hash first) before confirm. */
+export interface SkillUrlImportPlan {
+  name: string;
+  description: string;
+  /** Source URL as given, query string + fragment redacted. */
+  sourceUrl: string;
+  /** Final URL after redirects, query string + fragment redacted. */
+  finalUrl: string;
+  redirects: number;
+  bytes: number;
+  sha256: string;
+  /** Directory the skill would land in. */
+  targetDir: string;
+}
+
+export interface SkillUrlImportResult extends SkillImportResult {
+  sourceKind: "url";
+  plan: SkillUrlImportPlan;
+}
+
+/** Minimal fetch surface so tests inject a recorded/mocked lane. */
+export interface SkillFetchResponse {
+  status: number;
+  headers: { get(name: string): string | null };
+  body: AsyncIterable<Uint8Array> | null;
+}
+export type SkillFetcher = (
+  url: string,
+  init: { signal: AbortSignal; redirect: "manual" },
+) => Promise<SkillFetchResponse>;
+
+export interface SkillUrlImportOptions extends SkillImportOptions {
+  /** Skip the confirmation prompt (plan is still shown via onPlan). */
+  yes?: boolean;
+  /** Injectable fetcher; default is global fetch, redirects manual. */
+  fetcher?: SkillFetcher;
+  /** Called with the validated plan before any confirmation/install. */
+  onPlan?: (plan: SkillUrlImportPlan) => void;
+  /** Interactive confirmation; CLI wires a TTY prompt. */
+  confirm?: (plan: SkillUrlImportPlan) => boolean | Promise<boolean>;
+  /** TTY override for tests; default stdin+stdout isTTY. */
+  isTTY?: boolean;
+  /** Overall fetch+download timeout; default 15 s. */
+  timeoutMs?: number;
+}
+
+export const URL_IMPORT_CAPS = { maxRedirects: 5, timeoutMs: 15_000 } as const;
 
 interface StagedFile { rel: string; data: Buffer }
 
@@ -159,8 +219,10 @@ function validateName(name: string): void {
  */
 export function importSkill(sourceArg: string, opts: SkillImportOptions = {}): SkillImportResult {
   const cwd = opts.cwd ?? process.cwd();
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(sourceArg)) {
-    refuse("usage", `ra skills import: URL import is not supported yet (queued in ROADMAP) — download '${sourceArg}' yourself, review it, then import the folder or SKILL.md from disk`);
+  if (isSkillImportUrl(sourceArg)) {
+    // Sync local path cannot fetch; the CLI routes URLs to
+    // importSkillFromUrl (hash-before-install + confirmation).
+    refuse("usage", `ra skills import: '${sourceArg}' is a URL — URL import runs through the CLI confirmation flow: ra skills import <https-url> [--yes]`);
   }
   const sourceAbs = resolve(cwd, sourceArg);
   let st;
@@ -209,12 +271,38 @@ export function importSkill(sourceArg: string, opts: SkillImportOptions = {}): S
     refuse("invalid", `ra skills import: '${sourceArg}' is neither a directory nor a regular file (nothing installed)`);
   }
 
-  // Collision: never silently shadow. Any visible same-name skill (or a
-  // refused diagnostic claiming the name) needs explicit --force.
-  const targetParent = opts.project
+  return installValidated({
+    name: name!, files: files!, source: sourceArg, sourceKind: sourceKind!,
+    warnings, cwd, opts,
+  });
+}
+
+interface InstallArgs {
+  name: string;
+  files: StagedFile[];
+  /** Provenance source (path as typed, or redacted URL). */
+  source: string;
+  sourceKind: "dir" | "file" | "url";
+  finalUrl?: string;
+  warnings: string[];
+  cwd: string;
+  opts: SkillImportOptions;
+}
+
+function targetParentFor(cwd: string, opts: SkillImportOptions): string {
+  return opts.project
     ? join(cwd, ".ra", "skills")
     : join(opts.home ?? userHome(), ".ra", "skills");
-  const targetDir = join(targetParent, name!);
+}
+
+/**
+ * Collision rule shared by local + URL import: never silently shadow.
+ * Any visible same-name skill (or a refused diagnostic claiming the
+ * name) needs explicit --force. Returns warnings to surface.
+ */
+function checkCollision(name: string, cwd: string, opts: SkillImportOptions): string[] {
+  const warnings: string[] = [];
+  const targetDir = join(targetParentFor(cwd, opts), name);
   const { skills, diagnostics } = discoverSkills(cwd, opts);
   const existing = skills.find((s) => s.name === name);
   const refusedExisting = diagnostics.find((d) => d.name === name);
@@ -237,8 +325,18 @@ export function importSkill(sourceArg: string, opts: SkillImportOptions = {}): S
   } else if (refusedExisting) {
     warnings.push(`a refused ${refusedExisting.source} skill '${name}' still claims the name (${refusedExisting.path}) — fix or remove it or the import stays unreachable`);
   }
+  return warnings;
+}
 
-  const scripts = files!.filter((f) => f.rel.startsWith("scripts/")).map((f) => f.rel);
+/** Atomic stage-then-rename install of already-validated files. */
+function installValidated(args: InstallArgs): SkillImportResult {
+  const { name, files, cwd, opts } = args;
+  const warnings = [...args.warnings, ...checkCollision(name, cwd, opts)];
+  const targetParent = targetParentFor(cwd, opts);
+  const targetDir = join(targetParent, name);
+  const targetExists = existsSync(targetDir);
+
+  const scripts = files.filter((f) => f.rel.startsWith("scripts/")).map((f) => f.rel);
   if (scripts.length) {
     warnings.push(`carries ${scripts.length} script(s) (${scripts.join(", ")}) — installed inert without exec permission; RA never runs skill scripts. Review before running anything yourself`);
   }
@@ -252,7 +350,7 @@ export function importSkill(sourceArg: string, opts: SkillImportOptions = {}): S
   const asideDir = join(targetParent, `.ra-import-old-${name}-${stamp}`);
   const records: ImportedFileRecord[] = [];
   try {
-    for (const f of files!) {
+    for (const f of files) {
       const dest = join(stageDir, ...f.rel.split("/"));
       mkdirSync(dirname(dest), { recursive: true });
       writeFileSync(dest, f.data);
@@ -262,9 +360,10 @@ export function importSkill(sourceArg: string, opts: SkillImportOptions = {}): S
     const manifest: SkillImportManifest = {
       kind: "ra-skill-import",
       version: 1,
-      name: name!,
-      source: sourceArg,
-      sourceKind: sourceKind!,
+      name,
+      source: args.source,
+      sourceKind: args.sourceKind,
+      ...(args.finalUrl ? { finalUrl: args.finalUrl } : {}),
       importedAt: (opts.now?.() ?? new Date()).toISOString(),
       untrusted: true,
       scripts,
@@ -286,12 +385,267 @@ export function importSkill(sourceArg: string, opts: SkillImportOptions = {}): S
   }
 
   return {
-    name: name!,
+    name,
     installedPath: join(targetDir, "SKILL.md"),
-    source: sourceArg,
-    sourceKind: sourceKind!,
-    files: files!.map((f) => f.rel),
+    source: args.source,
+    sourceKind: args.sourceKind,
+    files: files.map((f) => f.rel),
     scripts,
     warnings,
   };
+}
+
+// ---------------------------------------------------------------------------
+// URL import: fetch ONE SKILL.md, hash-before-install, same contract.
+
+const ARCHIVE_EXTS = [".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".7z", ".rar"];
+
+/** True when the argument looks like scheme://… (vs a disk path). */
+export function isSkillImportUrl(arg: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(arg);
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1";
+}
+
+/** URL with query + fragment redacted — safe for plan/provenance/logs. */
+export function redactSkillUrl(url: URL): string {
+  const u = new URL(url.href);
+  const hadQuery = u.search.length > 0;
+  const hadHash = u.hash.length > 0;
+  u.search = "";
+  u.hash = "";
+  u.username = "";
+  u.password = "";
+  return `${u.href}${hadQuery ? "?redacted" : ""}${hadHash ? "#redacted" : ""}`;
+}
+
+/**
+ * Static URL policy, checked before any fetch and again on every
+ * redirect hop. `from` is the previous hop (downgrade naming).
+ */
+function checkUrlPolicy(url: URL, from?: URL): void {
+  if (url.username || url.password) {
+    // Never echo the URL here: it carries the credential.
+    refuse("usage", `ra skills import: URL carries embedded credentials (user:pass@) — refused; secrets never enter provenance. Use a plain https URL (a signed query string is fine, it is redacted)`);
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    refuse("usage", `ra skills import: '${url.protocol}//' URLs are refused — only https (or http to loopback) skill URLs can be imported`);
+  }
+  if (url.protocol === "http:" && !isLoopbackHost(url.hostname)) {
+    if (from?.protocol === "https:") {
+      refuse("invalid", `ra skills import: redirect downgrades https to plain http (${redactSkillUrl(url)}) — refusing (nothing installed)`);
+    }
+    refuse("usage", `ra skills import: plain http URL refused (${redactSkillUrl(url)}) — use https (http is allowed only to loopback: 127.0.0.1, localhost, [::1])`);
+  }
+  const path = url.pathname.toLowerCase();
+  const archive = ARCHIVE_EXTS.find((ext) => path.endsWith(ext));
+  if (archive) {
+    refuse("usage", `ra skills import: '${redactSkillUrl(url)}' is an archive (${archive}) — URL import fetches a single SKILL.md only. Download it, review it, then import the folder from disk: ra skills import <folder>`);
+  }
+}
+
+/** Archive magic bytes, whatever the URL claimed. */
+function archiveMagic(data: Buffer): string | null {
+  if (data.length >= 4 && data[0] === 0x50 && data[1] === 0x4b &&
+    ((data[2] === 0x03 && data[3] === 0x04) || (data[2] === 0x05 && data[3] === 0x06) || (data[2] === 0x07 && data[3] === 0x08))) {
+    return "zip";
+  }
+  if (data.length >= 2 && data[0] === 0x1f && data[1] === 0x8b) return "gzip";
+  if (data.length >= 6 && data.subarray(0, 6).equals(Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]))) return "xz";
+  if (data.length >= 4 && data.subarray(0, 4).toString("latin1") === "Rar!") return "rar";
+  if (data.length >= 3 && data.subarray(0, 3).toString("latin1") === "BZh") return "bzip2";
+  if (data.length >= 262 && data.subarray(257, 262).toString("latin1") === "ustar") return "tar";
+  return null;
+}
+
+const defaultFetcher: SkillFetcher = async (url, init) => {
+  const res = await fetch(url, { signal: init.signal, redirect: init.redirect });
+  return { status: res.status, headers: res.headers, body: res.body as AsyncIterable<Uint8Array> | null };
+};
+
+/**
+ * Import one SKILL.md from an https URL (http only to loopback).
+ * Fetch → validate full contract → plan via onPlan (hash before
+ * install) → collision rule → confirmation (TTY prompt via confirm,
+ * or --yes; non-TTY without --yes installs nothing) → atomic install
+ * with provenance (source + final URL, query redacted).
+ */
+export async function importSkillFromUrl(
+  urlArg: string,
+  opts: SkillUrlImportOptions = {},
+): Promise<SkillUrlImportResult> {
+  const cwd = opts.cwd ?? process.cwd();
+  let start: URL;
+  try {
+    start = new URL(urlArg);
+  } catch {
+    refuse("usage", `ra skills import: '${urlArg}' is not a valid URL — give an https URL to a SKILL.md, or a skill directory / SKILL.md path on disk`);
+  }
+  checkUrlPolicy(start!);
+
+  const fetcher = opts.fetcher ?? defaultFetcher;
+  const timeoutMs = opts.timeoutMs ?? URL_IMPORT_CAPS.timeoutMs;
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      reject(new Error("ra-skill-url-timeout"));
+    }, timeoutMs);
+  });
+  // The deadline may fire after we finish; never leave it unhandled.
+  deadline.catch(() => {});
+
+  const race = async <T>(p: Promise<T>, what: string): Promise<T> => {
+    try {
+      return await Promise.race([p, deadline]);
+    } catch (e) {
+      if (timedOut || (e instanceof Error && e.message === "ra-skill-url-timeout")) {
+        refuse("invalid", `ra skills import: fetching ${redactSkillUrl(start!)} timed out after ${timeoutMs} ms while ${what} — nothing installed`);
+      }
+      throw e;
+    }
+  };
+
+  try {
+    // Manual redirects: every hop re-checked against policy.
+    let current = start!;
+    const visited = new Set<string>([current.href]);
+    let redirects = 0;
+    let response: SkillFetchResponse;
+    for (;;) {
+      try {
+        response = await race(
+          fetcher(current.href, { signal: controller.signal, redirect: "manual" }),
+          "waiting for the server",
+        );
+      } catch (e) {
+        if (e instanceof SkillImportError) throw e;
+        refuse("invalid", `ra skills import: fetching ${redactSkillUrl(current)} failed (${e instanceof Error ? e.message : String(e)}) — nothing installed`);
+      }
+      const status = response!.status;
+      if (status >= 300 && status < 400) {
+        const location = response!.headers.get("location");
+        if (!location) {
+          refuse("invalid", `ra skills import: ${redactSkillUrl(current)} answered HTTP ${status} with no Location to follow — nothing installed`);
+        }
+        if (redirects >= URL_IMPORT_CAPS.maxRedirects) {
+          refuse("invalid", `ra skills import: more than ${URL_IMPORT_CAPS.maxRedirects} redirects from ${redactSkillUrl(start!)} — refusing (nothing installed)`);
+        }
+        let next: URL;
+        try {
+          next = new URL(location!, current);
+        } catch {
+          refuse("invalid", `ra skills import: redirect from ${redactSkillUrl(current)} points at an invalid URL — refusing (nothing installed)`);
+        }
+        checkUrlPolicy(next!, current);
+        if (visited.has(next!.href)) {
+          refuse("invalid", `ra skills import: redirect loop (${redactSkillUrl(next!)} already visited) — refusing (nothing installed)`);
+        }
+        visited.add(next!.href);
+        current = next!;
+        redirects++;
+        continue;
+      }
+      if (status !== 200) {
+        refuse("invalid", `ra skills import: ${redactSkillUrl(current)} answered HTTP ${status} — only a 200 SKILL.md can be imported (nothing installed)`);
+      }
+      break;
+    }
+
+    const declared = Number(response!.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > IMPORT_CAPS.skillMdBytes) {
+      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} declares ${declared} bytes, over the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap — refusing (nothing installed)`);
+    }
+    if (!response!.body) {
+      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent no body — nothing installed`);
+    }
+
+    // Stream with the cap enforced during download; abort over cap.
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const iterator = response!.body![Symbol.asyncIterator]();
+    for (;;) {
+      const step = await race(iterator.next(), "downloading");
+      if (step.done) break;
+      const chunk = Buffer.from(step.value);
+      total += chunk.length;
+      if (total > IMPORT_CAPS.skillMdBytes) {
+        controller.abort();
+        try { await iterator.return?.(); } catch { /* already aborting */ }
+        refuse("invalid", `ra skills import: ${redactSkillUrl(current)} exceeds the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap while downloading — aborted, nothing installed`);
+      }
+      chunks.push(chunk);
+    }
+    const data = Buffer.concat(chunks);
+
+    const magic = archiveMagic(data);
+    if (magic) {
+      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent ${magic} archive bytes, not a SKILL.md — URL import is single-file only; download, review, then import the folder from disk (nothing installed)`);
+    }
+    let raw: string;
+    try {
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(data);
+    } catch {
+      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} is not valid UTF-8 text — binary junk, not a SKILL.md (nothing installed)`);
+    }
+    // Content-Type is never trusted; the body must pass the contract.
+    if (raw!.includes("\0")) {
+      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} contains NUL bytes — binary junk, not a SKILL.md (nothing installed)`);
+    }
+    const fm = parseSkillFrontmatter(raw!);
+    if (!fm.name) {
+      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} has no frontmatter \`name:\` — a fetched SKILL.md must name itself (nothing installed)`);
+    }
+    const name = fm.name!;
+    validateName(name);
+    validateSkillMd(name, raw!, redactSkillUrl(current));
+
+    const plan: SkillUrlImportPlan = {
+      name,
+      description: fm.description!,
+      sourceUrl: redactSkillUrl(start!),
+      finalUrl: redactSkillUrl(current),
+      redirects,
+      bytes: data.length,
+      sha256: sha256Hex(data),
+      targetDir: join(targetParentFor(cwd, opts), name),
+    };
+    opts.onPlan?.(plan);
+
+    // Collision before confirmation: never ask, then refuse.
+    checkCollision(name, cwd, opts);
+
+    if (!opts.yes) {
+      const isTTY = opts.isTTY ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
+      if (!isTTY) {
+        refuse("declined", `ra skills import: not a terminal, so RA will not install '${name}' from ${plan.finalUrl} without explicit consent — re-run with --yes after checking the plan and sha256 above (nothing installed)`);
+      }
+      const ok = opts.confirm ? await opts.confirm(plan) : false;
+      if (!ok) {
+        refuse("declined", `ra skills import: declined — '${name}' from ${plan.finalUrl} was not installed`);
+      }
+    }
+
+    const result = installValidated({
+      name,
+      files: [{ rel: "SKILL.md", data }],
+      source: plan.sourceUrl,
+      sourceKind: "url",
+      finalUrl: plan.finalUrl,
+      warnings: redirects
+        ? [`followed ${redirects} redirect${redirects === 1 ? "" : "s"}; final URL ${plan.finalUrl}`]
+        : [],
+      cwd,
+      opts,
+    });
+    return { ...result, sourceKind: "url" as const, plan };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

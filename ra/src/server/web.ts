@@ -46,6 +46,7 @@ import { hybridNonMeasurementReason, selectHybridSummary } from "../bench/hybrid
 import { RoutingJournal } from "../routing-journal.ts";
 import { APPROVAL_DECISIONS, BoardRunManager } from "./board-run.ts";
 import { BoardWorkflowManager } from "./board-workflow.ts";
+import { BoardUndoManager } from "./board-undo.ts";
 import type { ApprovalDecision } from "../approvals.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
@@ -1336,17 +1337,25 @@ function renderSwarm(swarms: SwarmView[]): string {
 function renderCheckpoints(cps: BoardState["checkpoints"]): string {
   if (!cps.length) return `<p class="empty">No checkpoints for this project yet.</p>`;
   return cps
-    .map(
-      (c) =>
-        `<div class="board-card"><h3 class="mono">${escapeHtml(c.id)}</h3><p class="note">${escapeHtml(new Date(c.ts).toISOString().slice(0, 19).replace("T", " "))} · ${c.files.length} file(s)</p><ul class="files">${c.files
-          .map(
-            (f) =>
-              `<li><button type="button" class="diff-btn mono" data-file="${escapeHtml(f)}">${escapeHtml(f)}</button></li>`,
-          )
-          .join("")}</ul></div>`,
-    )
+    .map((c, i) => {
+      // Undo goes newest-first, same as `ra undo` (PROVISIONAL): only
+      // the latest checkpoint carries the undo affordance; older ones
+      // stay view/diff-only and say why.
+      const undo =
+        i === 0
+          ? `<p class="note">Latest checkpoint — undoable from here (preview first, one-time confirm token; <code>POST /api/undo/preview</code> then <code>POST /api/undo</code>).</p><button type="button" class="btn undo-advanced-btn" aria-expanded="false" aria-controls="undo-advanced-panel">${ICON_UNDO_ADVANCED}Undo this checkpoint…</button>`
+          : `<p class="note">View/diff only — undo goes newest-first, same as <code>ra undo</code>. Undo the newer point(s) above first to reach this one.</p>`;
+      return `<div class="board-card"><h3 class="mono">${escapeHtml(c.id)}</h3><p class="note">${escapeHtml(new Date(c.ts).toISOString().slice(0, 19).replace("T", " "))} · ${c.files.length} file(s)</p><ul class="files">${c.files
+        .map(
+          (f) =>
+            `<li><button type="button" class="diff-btn mono" data-file="${escapeHtml(f)}">${escapeHtml(f)}</button></li>`,
+        )
+        .join("")}</ul>${undo}</div>`;
+    })
     .join("");
 }
+
+const ICON_UNDO_ADVANCED = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3 2.5 6.5 6 10" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 6.5h6a4 4 0 0 1 0 8H7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg> `;
 
 function renderProviders(p: BoardState["providers"]): string {
   const configured = p.configured.length
@@ -1548,6 +1557,21 @@ body[data-mode="advanced"] #starter-mode{display:none}
 #undo-panel[hidden]{display:none}
 #undo-panel h3{margin:0 0 var(--s2);font-family:var(--font-display)}
 #undo-panel p,#undo-panel li{color:var(--dim)}
+#undo-advanced-panel{margin-top:var(--s4);background:var(--panel);border:1px solid var(--brass);border-radius:var(--radius-lg);padding:var(--s4)}
+#undo-advanced-panel[hidden]{display:none}
+#undo-advanced-panel h3{margin:0 0 var(--s2);font-family:var(--font-display);font-size:var(--fs-lg)}
+#undo-advanced-panel p,#undo-advanced-panel li{color:var(--dim)}
+.undo-summary{color:var(--text);font-weight:600;margin:0 0 var(--s3)}
+.undo-files{margin:0 0 var(--s3);padding:0;list-style:none}
+.undo-files li{display:flex;gap:var(--s3);align-items:baseline;padding:var(--s2) 0;border-bottom:1px solid var(--line-soft);flex-wrap:wrap}
+.undo-file-name{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--text);word-break:break-all}
+.undo-file-plain{color:var(--dim)}
+.undo-file-counts{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--dim);margin-left:auto;white-space:nowrap}
+.undo-warning{border-left:3px solid var(--brass2);background:var(--panel2);border-radius:var(--radius);padding:var(--s3) var(--s4);margin:0 0 var(--s4);color:var(--dim)}
+.undo-warning strong{color:var(--text)}
+.undo-result{color:var(--text);font-weight:600;margin:0 0 var(--s3)}
+.undo-error{color:var(--err);margin:0 0 var(--s3)}
+.undo-meta{font-size:var(--fs-sm);color:var(--dim);margin:0 0 var(--s3)}
 #approval-panel{margin-top:var(--s4);background:var(--panel);border:1px solid var(--brass);border-left:3px solid var(--brass2);border-radius:var(--radius-lg);padding:var(--s4)}
 #approval-panel[hidden]{display:none}
 #approval-panel h3{margin:0 0 var(--s2);font-family:var(--font-display);font-size:var(--fs-lg)}
@@ -2305,11 +2329,151 @@ document.getElementById('stop-btn').addEventListener('click', async () => {
   pollRun();
 });
 pollRun();
+// Undo: preview first, one-time confirm token, plain words. The page
+// never sends a path or checkpoint id — only the token the preview
+// issued — so what gets restored is exactly what was shown.
 const undoBtn = document.getElementById('undo-btn');
-undoBtn.addEventListener('click', () => {
-  const panel = document.getElementById('undo-panel');
-  panel.hidden = !panel.hidden;
-  undoBtn.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');
+let undoReturnFocus = null;
+function undoWhen(iso) {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+function undoCountsText(f) {
+  if (f.binary) return 'binary';
+  if (f.added == null && f.removed == null) return f.large ? 'large file' : '';
+  return '+' + (f.added || 0) + ' −' + (f.removed || 0) + ' lines since the save';
+}
+function closeUndoPanel(panel, opener) {
+  panel.hidden = true;
+  if (opener) opener.setAttribute('aria-expanded', 'false');
+  if (undoReturnFocus && undoReturnFocus.focus) undoReturnFocus.focus();
+}
+async function loadUndoPreview(panel, opener, advanced) {
+  const body = panel.querySelector('.undo-body');
+  body.textContent = '';
+  body.appendChild(el('p', null, advanced ? 'Checking the latest checkpoint…' : 'Checking what undoing would do…'));
+  let data = null;
+  let status = 0;
+  try {
+    const r = await fetch('/api/undo/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    status = r.status;
+    data = await r.json().catch(() => ({}));
+  } catch {
+    body.textContent = '';
+    body.appendChild(el('p', 'undo-error', 'Could not reach RA on this computer, so nothing was checked and nothing was changed. Check that RA is still running, then open Undo again.'));
+    return;
+  }
+  body.textContent = '';
+  if (!data || data.ok !== true) {
+    body.appendChild(el('p', 'undo-error', (data && data.message) || 'Undo could not be checked right now. Nothing was changed.'));
+    const retry = el('button', 'btn', 'Check again');
+    retry.type = 'button';
+    retry.addEventListener('click', () => loadUndoPreview(panel, opener, advanced));
+    body.appendChild(retry);
+    return;
+  }
+  if (!data.preview) {
+    body.appendChild(el('p', null, data.message || 'There is nothing to undo yet.'));
+    return;
+  }
+  const p = data.preview;
+  const token = data.token;
+  if (advanced) body.appendChild(el('p', 'undo-meta', 'Checkpoint ' + p.checkpointId + ' · saved ' + undoWhen(p.savedAt) + (p.label ? ' · ' + p.label : '') + ' · token expires ' + undoWhen(new Date(data.expiresAt).toISOString())));
+  else body.appendChild(el('p', 'undo-meta', 'Saved ' + undoWhen(p.savedAt) + '. Here is exactly what undoing would do:'));
+  body.appendChild(el('p', 'undo-summary', p.summary));
+  const ul = el('ul', 'undo-files');
+  for (const f of p.files) {
+    const li = el('li');
+    li.appendChild(el('span', 'undo-file-name', f.file));
+    li.appendChild(el('span', 'undo-file-plain', f.plain));
+    const counts = undoCountsText(f);
+    if (counts) li.appendChild(el('span', 'undo-file-counts', counts));
+    ul.appendChild(li);
+  }
+  body.appendChild(ul);
+  if (p.omittedFiles) body.appendChild(el('p', 'undo-meta', '…and ' + p.omittedFiles + ' more file' + (p.omittedFiles === 1 ? '' : 's') + ' not listed here (' + p.totalFiles + ' in total). The summary above counts every one.'));
+  const warn = el('p', 'undo-warning');
+  warn.appendChild(el('strong', null, 'Before you decide: '));
+  warn.appendChild(document.createTextNode(p.warning));
+  body.appendChild(warn);
+  const actions = el('div', 'composer-actions');
+  const yes = el('button', 'btn btn-primary', 'Yes, undo it');
+  yes.type = 'button';
+  const keep = el('button', 'btn', 'Keep everything');
+  keep.type = 'button';
+  yes.addEventListener('click', async () => {
+    yes.disabled = true;
+    keep.disabled = true;
+    yes.textContent = 'Undoing…';
+    try {
+      const r = await fetch('/api/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token }) });
+      const out = await r.json().catch(() => ({}));
+      body.textContent = '';
+      if (r.ok && out.ok && out.result) {
+        body.appendChild(el('p', 'undo-result', out.result.message));
+        const list = el('ul', 'undo-files');
+        for (const f of out.result.restored) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f)); li.appendChild(el('span', 'undo-file-plain', 'put back')); list.appendChild(li); }
+        for (const f of out.result.removed) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f)); li.appendChild(el('span', 'undo-file-plain', 'removed (created after the save)')); list.appendChild(li); }
+        for (const f of out.result.alreadyMatching) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f)); li.appendChild(el('span', 'undo-file-plain', 'already matched')); list.appendChild(li); }
+        for (const f of out.result.missingSnapshots) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f)); li.appendChild(el('span', 'undo-file-plain', 'saved copy missing — not put back')); list.appendChild(li); }
+        for (const f of out.result.refused) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f.file)); li.appendChild(el('span', 'undo-file-plain', 'not touched — ' + f.reason)); list.appendChild(li); }
+        if (list.children.length) body.appendChild(list);
+        const next = el('button', 'btn', out.result.remainingUndoPoints ? 'See the next undo point' : 'Check for undo points');
+        next.type = 'button';
+        next.addEventListener('click', () => loadUndoPreview(panel, opener, advanced));
+        body.appendChild(next);
+        next.focus();
+      } else {
+        body.appendChild(el('p', 'undo-error', out.message || 'Undo did not go through. Nothing was changed.'));
+        const again = el('button', 'btn', 'See a fresh preview');
+        again.type = 'button';
+        again.addEventListener('click', () => loadUndoPreview(panel, opener, advanced));
+        body.appendChild(again);
+        again.focus();
+      }
+    } catch {
+      body.textContent = '';
+      body.appendChild(el('p', 'undo-error', 'The connection to RA on this computer dropped while undoing, so this page cannot say whether it finished. Check your files, then open Undo again — it will show the current state honestly.'));
+    }
+  });
+  keep.addEventListener('click', async () => {
+    yes.disabled = true;
+    keep.disabled = true;
+    try { await fetch('/api/undo/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token }) }); } catch { /* token expires on its own */ }
+    body.textContent = '';
+    body.appendChild(el('p', 'undo-result', 'Okay — everything stays as it is. Nothing was changed.'));
+    const again = el('button', 'btn', 'Check undo again');
+    again.type = 'button';
+    again.addEventListener('click', () => loadUndoPreview(panel, opener, advanced));
+    body.appendChild(again);
+    again.focus();
+  });
+  actions.appendChild(yes);
+  actions.appendChild(keep);
+  body.appendChild(actions);
+  yes.focus();
+}
+function openUndoPanel(panelId, opener, advanced) {
+  const panel = document.getElementById(panelId);
+  if (!panel) return;
+  if (!panel.hidden) { closeUndoPanel(panel, opener); return; }
+  undoReturnFocus = opener || document.activeElement;
+  panel.hidden = false;
+  if (opener) opener.setAttribute('aria-expanded', 'true');
+  panel.scrollIntoView();
+  loadUndoPreview(panel, opener, advanced);
+}
+undoBtn.addEventListener('click', () => openUndoPanel('undo-panel', undoBtn, false));
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('.undo-advanced-btn') : null;
+  if (btn) openUndoPanel('undo-advanced-panel', btn, true);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !palette.hidden) return;
+  const starter = document.getElementById('undo-panel');
+  const adv = document.getElementById('undo-advanced-panel');
+  if (adv && !adv.hidden) closeUndoPanel(adv, document.querySelector('.undo-advanced-btn'));
+  else if (starter && !starter.hidden) closeUndoPanel(starter, undoBtn);
 });
 
 // Skills: friendly cards in starter, full registry in advanced.
@@ -2781,6 +2945,7 @@ function runPaletteAction(action) {
   if (action === 'focus-composer') { setMode('starter', true); composer.focus(); composer.scrollIntoView(); return; }
   if (action === 'promptup') { setMode('starter', true); runPromptUp(); return; }
   if (action === 'run') { setMode('starter', true); runComposer(); return; }
+  if (action === 'undo') { setMode('starter', true); const panel = document.getElementById('undo-panel'); if (panel && panel.hidden) openUndoPanel('undo-panel', undoBtn, false); else if (panel) panel.scrollIntoView(); return; }
   if (action === 'run-workflow') {
     setMode('starter', true);
     const section = document.getElementById('workflows-heading');
@@ -3170,12 +3335,15 @@ function renderStarterRecent(state: BoardState): string {
 function renderUndoPanel(state: BoardState): string {
   const undoPoint = state.checkpoints[0];
   if (!undoPoint) {
-    return `<h3>Undo</h3><p>There is nothing to undo yet. Before RA changes any file it saves a copy of the original — that copy becomes your undo point, and it will be listed here.</p>`;
+    return `<h3>Undo</h3><div class="undo-body" aria-live="polite"><p>There is nothing to undo yet. Before RA changes any file it saves a copy of the original — that copy becomes your undo point, and it will be listed here.</p></div>`;
   }
+  // Server-rendered first paint; opening the panel fetches a live
+  // preview (POST /api/undo/preview) and replaces this body — nothing
+  // is restored until "Yes, undo it" confirms that exact preview.
   return `<h3>Undo the last change</h3>
-<p>Before the last change, RA saved copies of these files:</p>
-<ul>${undoPoint.files.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>
-<p>To go back, run <code>ra undo</code> in your terminal inside this project. Undoing from this page is not wired up yet — the saved copies above are real, and the terminal command restores them.</p>`;
+<div class="undo-body" aria-live="polite">
+<p>Before the last change, RA saved copies of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} (${escapeHtml(undoPoint.files.slice(0, 4).join(", "))}${undoPoint.files.length > 4 ? ", …" : ""}). Opening this panel checks exactly what undoing would do — nothing changes until you say yes. The terminal <code>ra undo</code> does the same thing.</p>
+</div>`;
 }
 
 /** Starter mode (P9.1): composer, templates, PromptUp, plain status. */
@@ -3276,6 +3444,7 @@ const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string }> =
   { action: "jump-sessions-section", label: "Jump: Sessions", hint: "advanced" },
   { action: "read-conversation", label: "Read a past conversation", hint: "starter" },
   { action: "run-workflow", label: "Run a saved workflow", hint: "starter · plan preview first" },
+  { action: "undo", label: "Undo the last change", hint: "starter · preview first" },
 ];
 
 export function renderPalette(): string {
@@ -3321,7 +3490,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section id="node-panel"><h2><span class="kicker">Node</span>Detail</h2><div id="node-panel-body"><p class="empty">Select a node in the tree. Finished branches stay collapsed; running branches stay open.</p></div></section>
 <section id="moa-section"><h2><span class="kicker">MoA</span>Proposals · critics · synthesis</h2>${renderMoa(state.moa)}</section>
 <section id="swarm-section"><h2><span class="kicker">Swarm</span>Worktrees</h2>${renderSwarm(state.swarm)}</section>
-<section id="diff-section"><h2><span class="kicker">Checkpoints</span>Diff viewer</h2>${renderCheckpoints(state.checkpoints)}<div id="diff-out"></div></section>
+<section id="diff-section"><h2><span class="kicker">Checkpoints</span>Diff viewer</h2>${renderCheckpoints(state.checkpoints)}<div id="undo-advanced-panel" hidden role="region" aria-label="Undo the latest checkpoint"><h3>Undo the latest checkpoint</h3><div class="undo-body" aria-live="polite"><p class="note">Preview loads when opened — nothing is restored until the one-time confirm.</p></div></div><div id="diff-out"></div></section>
 <section class="wide" id="intelligence-section"><h2><span class="kicker">Intelligence</span>Adaptive hybrid — ladder · routing · tribunal</h2>${renderIntelligence(state.intelligence, state.hybridBench)}</section>
 <section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers)}</section>
 <section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke, state.bench)}</section>
@@ -3332,7 +3501,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
 </main>
 </div>
-<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs)</footer>
+<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first)</footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
@@ -3411,6 +3580,8 @@ export interface BoardApiDeps {
   boardRun?: BoardRunManager;
   /** Workflow launcher manager (daemon owns one); lazy singleton default. */
   boardWorkflow?: BoardWorkflowManager;
+  /** Board undo manager (daemon cwd); default cached per cwd. */
+  boardUndo?: BoardUndoManager;
   /** Injectable for tests; default scans the session store by id. */
   findSessionById?: (id: string) => Session | null;
 }
@@ -3807,6 +3978,60 @@ export async function handleWorkflowApprovalApi(req: Request, deps: BoardApiDeps
   return apiJson({ ok: true, run: manager.snapshot() });
 }
 
+/**
+ * Board undo (P9 queue): preview → one-time confirm token → restore
+ * exactly what was previewed. See board-undo.ts for the contract.
+ * The manager is cached per daemon cwd so tokens survive across the
+ * preview/confirm requests; busy reads the run/workflow managers
+ * already in deps (one busy source of truth, never a second one).
+ */
+const undoManagers = new Map<string, { manager: BoardUndoManager; run?: BoardRunManager; workflow?: BoardWorkflowManager }>();
+function boardUndoManager(deps: BoardApiDeps): BoardUndoManager {
+  if (deps.boardUndo) return deps.boardUndo;
+  const cwd = deps.cwd ?? process.cwd();
+  let entry = undoManagers.get(cwd);
+  if (!entry) {
+    if (undoManagers.size >= 8) undoManagers.clear();
+    entry = {
+      manager: new BoardUndoManager({
+        cwd,
+        busy: () => Boolean(entry?.run?.busy || entry?.workflow?.busy || defaultBoardRun?.busy || defaultBoardWorkflow?.busy),
+      }),
+    };
+    undoManagers.set(cwd, entry);
+  }
+  if (deps.boardRun) entry.run = deps.boardRun;
+  if (deps.boardWorkflow) entry.workflow = deps.boardWorkflow;
+  return entry.manager;
+}
+
+/** POST /api/undo/preview — describe latest undo point; mutates nothing. */
+export function handleUndoPreviewApi(deps: BoardApiDeps = {}): Response {
+  const outcome = boardUndoManager(deps).preview();
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message }, outcome.status);
+  return apiJson({ ok: true, ...outcome.value });
+}
+
+/** POST /api/undo {token} — confirm exactly the previewed undo. */
+export async function handleUndoApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was changed." }, 400);
+  // Token only: any path/cwd/checkpoint fields are ignored by design.
+  const outcome = boardUndoManager(deps).confirm(body.token);
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message }, outcome.status);
+  return apiJson({ ok: true, result: outcome.value });
+}
+
+/** POST /api/undo/deny {token} — "Keep everything". */
+export async function handleUndoDenyApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
+  if (!boardUndoManager(deps).deny(body.token)) {
+    return apiJson({ ok: false, error: "undo_unknown", message: "That undo approval is no longer waiting — nothing was changed either way." }, 404);
+  }
+  return apiJson({ ok: true, message: "Okay — everything stays as it is. Nothing was changed." });
+}
+
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
   if (req.method === "GET" && url.pathname === "/api/skills") return handleSkillsApi(deps);
   if (req.method === "GET" && url.pathname === "/api/session-transcript") return handleTranscriptApi(url, deps);
@@ -3822,5 +4047,8 @@ export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps 
   if (req.method === "GET" && url.pathname === "/api/workflows/run") return handleWorkflowRunStatusApi(deps);
   if (req.method === "POST" && url.pathname === "/api/workflows/stop") return handleWorkflowStopApi(deps);
   if (req.method === "POST" && url.pathname === "/api/workflows/approval") return handleWorkflowApprovalApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/undo/preview") return handleUndoPreviewApi(deps);
+  if (req.method === "POST" && url.pathname === "/api/undo") return handleUndoApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/undo/deny") return handleUndoDenyApi(req, deps);
   return null;
 }

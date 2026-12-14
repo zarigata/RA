@@ -2494,15 +2494,18 @@ if (args[0] === "daemon") {
 
 if (args[0] === "undo") {
   validateFlags({ value: ["--cwd"], maxPositional: 0, usage: "ra undo [--cwd DIR]" });
-  const { restoreLatest } = await import("./server/checkpoint.ts");
+  const { restoreLatestDetailed } = await import("./server/checkpoint.ts");
   const cwd = flagValue("--cwd") ?? process.cwd();
-  const restored = restoreLatest(cwd);
-  if (!restored.length) {
+  const report = restoreLatestDetailed(cwd);
+  if (!report.checkpointId) {
     console.log("RA undo: no checkpoint to restore.");
     process.exit(1);
   }
-  console.log(`RA undo → restored ${restored.length} file(s):`);
-  for (const f of restored) console.log(`  ${f}`);
+  console.log(`RA undo → restored ${report.restored.length} file(s), removed ${report.deleted.length} created file(s):`);
+  for (const f of report.restored) console.log(`  ${f}`);
+  for (const f of report.deleted) console.log(`  removed ${f} (created after the save)`);
+  for (const r of report.refused) console.log(`  refused ${r.file}: ${r.reason}`);
+  console.log(report.remaining ? `${report.remaining} older undo point(s) remain.` : "No older undo points remain.");
   process.exit(0);
 }
 

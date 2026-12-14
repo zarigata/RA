@@ -191,3 +191,4 @@ ra/tests/board-plain-message.test.ts
 ra/tests/board-plain-skill-source.test.ts
 ra/tests/board-plain-skill-description.test.ts
 ra/tests/board-plain-skill-when.test.ts
+ra/tests/board-plain-step-role-tool.test.ts

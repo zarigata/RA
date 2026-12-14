@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainQuotedSlugs, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainQuotedSlugs, plainStepRole, plainStepTool, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -191,6 +191,10 @@ export interface PreviewStep {
   note?: string;
   /** Starter note: path tokens in plain words. */
   plainNote?: string;
+  /** Exact agent role for advanced (starter reads plainStepRole). */
+  role?: string;
+  /** Exact tool name for advanced (starter reads plainStepTool). */
+  tool?: string;
 }
 
 export interface WorkflowPlanPreview {
@@ -236,14 +240,14 @@ function plainStep(
   switch (step.kind) {
     case "agent":
       return say(mode === "live"
-        ? `Ask an AI helper (${step.role})`
-        : `Ask a practice helper (${step.role}) — no AI model is called`);
+        ? `Ask an AI helper to ${plainStepRole(step.role)}`
+        : `Ask a practice helper to ${plainStepRole(step.role)} — no AI model is called`);
     case "moa":
       return say(mode === "live"
         ? "Ask several AI helpers and compare their answers"
         : "Ask several practice helpers and compare their answers — no AI models are called");
     case "tool":
-      return say(`Run a tool on this computer: ${step.tool}${step.write ? " (can change files)" : ""}`);
+      return say(`Use a helper on this computer to ${plainStepTool(step.tool)}${step.write ? " (can change files)" : ""}`);
     case "gate": {
       const check = step.check;
       if (check.kind === "command") {
@@ -314,6 +318,8 @@ export function shapeWorkflowPreview(
     scopes: planned.scopes.map((s) => clean(s, 300)),
     writes: stepWrites(child),
     deps: [],
+    ...(child.kind === "agent" ? { role: clean(child.role, 200) } : {}),
+    ...(child.kind === "tool" ? { tool: clean(child.tool, 200) } : {}),
     };
   };
   const steps: PreviewStep[] = [];
@@ -342,6 +348,8 @@ export function shapeWorkflowPreview(
         scopes: planned.scopes.map((s) => clean(s, 300)),
         writes: stepWrites(step) || Boolean(children?.some((c) => c.writes)),
         deps: planned.deps,
+        ...(step.kind === "agent" ? { role: clean(step.role, 200) } : {}),
+        ...(step.kind === "tool" ? { tool: clean(step.tool, 200) } : {}),
         ...(children ? { children } : {}),
         ...(planned.note ? { note: clean(planned.note, 300), plainNote: notePlain!.text } : {}),
       });

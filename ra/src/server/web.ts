@@ -3321,7 +3321,7 @@ function wfRenderPlan() {
         const li = el('li');
         li.appendChild(el('span', 'step-title', detail ? step.title : (step.plainTitle || step.title)));
         li.appendChild(document.createTextNode(' — ' + step.plain));
-        if (detail) li.appendChild(el('span', 'step-raw', step.id + ' [' + step.kind + '] lane ' + step.lane + ' · budget ' + step.budgetTokens + ' tok' + (step.scopes && step.scopes.length ? ' · scopes ' + step.scopes.join(', ') : '') + (step.deps && step.deps.length ? ' · after ' + step.deps.join(', ') : '')));
+        if (detail) li.appendChild(el('span', 'step-raw', step.id + ' [' + step.kind + ']' + (step.role ? ' role ' + step.role : '') + (step.tool ? ' tool ' + step.tool : '') + ' lane ' + step.lane + ' · budget ' + step.budgetTokens + ' tok' + (step.scopes && step.scopes.length ? ' · scopes ' + step.scopes.join(', ') : '') + (step.deps && step.deps.length ? ' · after ' + step.deps.join(', ') : '')));
         if (detail && step.note) li.appendChild(el('span', 'step-raw', 'note: ' + step.note));
         else if (!detail && step.plainNote) li.appendChild(el('span', 'step-raw', 'Note: ' + step.plainNote));
         if (step.children && step.children.length) {

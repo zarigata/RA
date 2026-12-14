@@ -115,8 +115,8 @@ describe("workflow list + plan preview (nothing runs)", () => {
     expect(p.costClass).toContain("No AI models are called");
     expect(p.costClass).toContain("still really run");
     expect(p.steps.map((s) => s.plain)).toEqual([
-      "Run a tool on this computer: glob",
-      "Ask a practice helper (scout) — no AI model is called",
+      "Use a helper on this computer to list the files that match a pattern",
+      "Ask a practice helper to look around and report what it finds — no AI model is called",
       "Check by running a command: bun test x.test.ts in tests",
     ]);
     expect(p.writes).toEqual(["src"]);
@@ -136,7 +136,7 @@ describe("workflow list + plan preview (nothing runs)", () => {
     expect(out.preview.modeLabel).toContain("Real run");
     expect(out.preview.costClass).toContain("may cost money");
     expect(out.preview.costClass).toContain("not a price quote");
-    expect(out.preview.steps[1]!.plain).toBe("Ask an AI helper (scout)");
+    expect(out.preview.steps[1]!.plain).toBe("Ask an AI helper to look around and report what it finds");
     expect(out.preview.warnings.join(" ")).toContain("Nothing is auto-approved");
   });
 

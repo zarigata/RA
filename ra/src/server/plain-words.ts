@@ -1100,3 +1100,59 @@ export function plainSkillSource(source: unknown): string {
       return "a copy RA already has";
   }
 }
+
+/**
+ * Starter words for a workflow agent step's role. The raw role is
+ * operator vocabulary ("scout", "critic", "verify" — validation
+ * already refuses anything outside the known six, so an unknown or
+ * hostile value here is defence in depth and reads as generic help,
+ * never raw). Returns a verb phrase: "Ask an AI helper to …".
+ * Display only — advanced shows the exact role.
+ */
+export function plainStepRole(role: unknown): string {
+  switch (role) {
+    case "scout":
+      return "look around and report what it finds";
+    case "builder":
+      return "build or change things";
+    case "critic":
+      return "check the work and point out problems";
+    case "verify":
+      return "double-check that things really work";
+    case "docs":
+      return "write or update the written guides";
+    case "planner":
+      return "make a plan before anything changes";
+    default:
+      return "help with this step";
+  }
+}
+
+/**
+ * Starter words for a workflow tool step's tool. Built-in tools get
+ * hand-written plain copy (verb phrase after "…on this computer
+ * to"); a workflow-declared or pack tool is the author's own helper,
+ * named in plain display words (slug split, emoji/control stripped,
+ * capped, secret/path/URL-like reads as a generic saved helper —
+ * never the raw slug). Display only — advanced shows the exact tool.
+ */
+export function plainStepTool(tool: unknown): string {
+  switch (tool) {
+    case "grep":
+      return "search the project's files for matching words";
+    case "glob":
+      return "list the files that match a pattern";
+    case "read":
+      return "read a file";
+    case "git":
+      return "look at the project's saved history";
+    case "test":
+      return "run the project's automatic checks";
+    case "shell":
+      return "run a command";
+    default: {
+      const name = plainDisplayName(tool, "");
+      return name ? `do the \u201c${name}\u201d job` : "do a saved job";
+    }
+  }
+}

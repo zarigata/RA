@@ -492,7 +492,7 @@ const SECRET_NAME_PROSE =
   "(?:api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|tokens?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))";
 const SECRET_VALUE_PROSE = "(\"[^\"]*\"|'[^']*'|`[^`]*`|[^\\s,;)\\]}]+)";
 const SECRET_PROSE_COPULA = new RegExp(
-  `\\b(${SECRET_NAME_PROSE})(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+)?)${SECRET_VALUE_PROSE}`,
+  `\\b(${SECRET_NAME_PROSE})(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)${SECRET_VALUE_PROSE}`,
   "gi",
 );
 const SECRET_PROSE_VERB = new RegExp(
@@ -511,7 +511,7 @@ const SECRET_PROSE_ADJACENT = new RegExp(
 const SECRET_PROSE_SEPARATED = new RegExp(
   `\\b(${SECRET_NAME_PROSE})(\\s+(?:(?:for|of|on|to)\\s+(?:(?:the|your|my|our|this|that)\\s+)?|(?:that|which)\\s+)` +
   `(?:(?!(?:is|are|was|were)\\b)[\\w'\\u2019-]+\\s+){0,3}` +
-  `(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+)?)` +
+  `(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)` +
   SECRET_VALUE_PROSE,
   "gi",
 );
@@ -545,7 +545,7 @@ const SECRET_LIST_NEXT =
 // Words after a secret name that describe it, never state its
 // value. Anything else after a copula is treated as the value.
 const SECRET_PROSE_WORDS =
-  /^(?:required|missing|expired|expiring|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden|safe|protected|encrypted|stored|saved|shared|changed|reset|forgotten|lost|strong|weak|long|short|longer|shorter|same|different|new|old|correct|incorrect|valid|accepted|rejected|locked|unlocked|disabled|enabled|active|inactive|available|unavailable|private|public|personal|mine|yours|his|hers|ours|theirs|the|a|an|this|that|it|not|never|always|now|still|already|very|too|more|less|about|for|from|with|without|in|on|at|to|of|and|or|but|if|when|working|failing|coming|going|important|essential|confidential|sensitive|necessary|mandatory|optional|temporary|permanent|unique|random|generated|chosen|typed|entered|provided|given|known|visible|masked|shown|displayed|rotated|revoked|refreshed|renewed|updated|created|deleted|removed|added|issued|granted|denied|checked|verified|tested|used|listed|leaked|exposed|compromised|stolen|published|documented|mentioned|described|explained|included|excluded|supported|allowed|blocked|limited|counted|measured|reported|logged|audited)$/i;
+  /^(?:required|missing|expired|expiring|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden|safe|protected|encrypted|stored|saved|shared|changed|reset|forgotten|lost|strong|weak|long|short|longer|shorter|same|different|new|old|correct|incorrect|valid|accepted|rejected|locked|unlocked|disabled|enabled|active|inactive|available|unavailable|private|public|personal|mine|yours|his|hers|ours|theirs|the|a|an|this|that|it|not|never|always|now|still|already|very|too|more|less|about|for|from|with|without|in|on|at|to|of|and|or|but|if|when|working|failing|coming|going|important|essential|confidential|sensitive|necessary|mandatory|optional|temporary|permanent|unique|random|generated|chosen|typed|entered|provided|given|known|visible|masked|shown|displayed|rotated|revoked|refreshed|renewed|updated|created|deleted|removed|added|issued|granted|denied|checked|verified|tested|used|listed|leaked|exposed|compromised|stolen|published|documented|mentioned|described|explained|included|excluded|supported|allowed|blocked|limited|counted|measured|reported|logged|audited|called|named)$/i;
 
 /** True when a bare token reads as a written secret value. */
 function secretLookingValue(core: string): boolean {

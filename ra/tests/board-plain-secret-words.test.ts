@@ -216,6 +216,8 @@ describe("secret values separated, reversed, appositive, plural", () => {
       .toEqual({ text: "the password for the bakery is (hidden)", privateFile: true });
     expect(plainMessageText("the api key for production was abc123xyz").text)
       .toBe("the private key for production was (hidden)");
+    expect(plainMessageText("the password is called hunter2").text)
+      .toBe("the password is called (hidden)");
     expect(plainMessageText("the token that we use is tok999").text)
       .toBe("the private pass that we use is (hidden)");
     const approval = plainApprovalText("note: the password for wifi is hunter2");

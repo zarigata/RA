@@ -477,8 +477,13 @@ const SECRET_NAME_WORDS: Array<[RegExp, string]> = [
 // value ("password: required" stays readable).
 // Plural compound names assign too ("api keys: …"); bare
 // "tokens:" is a usage count, so it is left out on purpose.
+// Assignment, arrow forms too ("password -> hunter2",
+// "password => hunter2", "password → hunter2"), and a
+// pronoun tail ("password: it is hunter2", "it's …",
+// "the value is …") so the pronoun is not hidden in the
+// value's place while the value leaks.
 const SECRET_ASSIGNMENT =
-  /\b(api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*[:=]\s*)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
+  /\b(api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*(?:=>|->|\u2192|[:=])\s*(?:(?:it['\u2019]s|it is|the value is|value)\s+)?)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
 const SECRET_STATUS_WORDS =
   /^(?:required|missing|expired|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden)$/i;
 // A secret value stated in plain prose: "the password is hunter2",
@@ -492,7 +497,17 @@ const SECRET_NAME_PROSE =
   "(?:api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|tokens?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))";
 const SECRET_VALUE_PROSE = "(\"[^\"]*\"|'[^']*'|`[^`]*`|[^\\s,;)\\]}]+)";
 const SECRET_PROSE_COPULA = new RegExp(
-  `\\b(${SECRET_NAME_PROSE})(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)${SECRET_VALUE_PROSE}`,
+  `\\b(${SECRET_NAME_PROSE})(\\s+(?:is|are|was|were|equals)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)${SECRET_VALUE_PROSE}`,
+  "gi",
+);
+// Markdown-wrapped name: "**password**: hunter2",
+// "**password** is hunter2", "`password`: hunter2",
+// "_password_: hunter2", colon inside the wrap too
+// ("**password:** hunter2"). The wrap is unwrapped first
+// so every form below sees the bare name; only an exact
+// secret name unwraps, ordinary emphasis is untouched.
+const SECRET_NAME_MARKDOWN = new RegExp(
+  `(\\*\\*|__|\`|_)(${SECRET_NAME_PROSE})(:?)\\1`,
   "gi",
 );
 const SECRET_PROSE_VERB = new RegExp(
@@ -656,7 +671,51 @@ const SECRET_PROSE_REVERSED_SEPARATOR = new RegExp(
 // readable.
 const SECRET_PROSE_UNCLOSED_APPOSITIVE = new RegExp(
   `\\b(${SECRET_NAME_PROSE})(\\s*,\\s*)${SECRET_VALUE_PROSE}` +
-  `(?=\\s+(?:was|were|is|are|failed|worked|expired)\\b|\\s*[.!?](?:\\s|$)|$)`,
+  `(?=\\s+(?:was|were|is|are|failed|worked|expired)\\b|\\s*;\\s*(?:was|were|is|are|failed|worked|expired)\\b|\\s*[.!?;](?:\\s|$)|$)`,
+  "gi",
+);
+// Value stated inside the aside itself: "the password
+// (which is hunter2) was rejected", dash and bracket
+// forms too ("— which is hunter2 —", "[which is
+// hunter2]", "(it is hunter2)"). Copula tail, so the
+// prose-word guard keeps status ("(which is required)")
+// readable.
+const SECRET_PROSE_ASIDE_STATED = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})` +
+  `(\\s*(?:\\(\\s*|\\[\\s*|\\{\\s*|[\\u2014\\u2013]\\s*|\\s+-\\s+)` +
+  `(?:(?:which|that|it)\\s+)?(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)` +
+  SECRET_VALUE_PROSE,
+  "gi",
+);
+// Bracket value: "password [hunter2] was rejected",
+// "password {hunter2}". Secret-looking, quoted or PIN
+// only, so ordinary brackets ("password [required]")
+// stay readable; the closing bracket is consumed so no
+// dangling "]" is left behind.
+const SECRET_PROSE_BRACKET = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(\\s*[\\[{])${SECRET_VALUE_PROSE}([\\]}])`,
+  "gi",
+);
+// Reversed colon/equals: "hunter2: my password",
+// "hunter2 = my password", adjectives too. Secret-looking,
+// quoted or PIN only; compound and counting followers
+// ("hunter2: password manager", "1234: password
+// attempts") mean no value is being stated.
+const SECRET_PROSE_REVERSED_ASSIGN = new RegExp(
+  `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
+  `(\\s*[:=]\\s*(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,12}?)` +
+  `(${SECRET_NAME_PROSE})` +
+  `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?|attempts?|tries|times?)\\b)`,
+  "gi",
+);
+// Bracketed reversed value: "(hunter2) is my password",
+// "[hunter2] is my old backup password". Same guards as
+// the plain reversed form.
+const SECRET_PROSE_REVERSED_BRACKET = new RegExp(
+  `([\\(\\[{])${SECRET_VALUE_PROSE}([\\)\\]}])` +
+  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,12}?)` +
+  `(${SECRET_NAME_PROSE})` +
+  `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
   "gi",
 );
 // Parenthetical/dash relative: "the password (the one we
@@ -711,7 +770,11 @@ const SECRET_VALUE_SHAPE =
 
 function plainSecretWords(text: string): PlainApprovalText {
   let privateFile = false;
-  let out = text.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{4,}/gi, () => {
+  // Unwrap a markdown-wrapped secret name first so every
+  // form below sees the bare name.
+  let out = text.replace(SECRET_NAME_MARKDOWN,
+    (_whole, _wrap: string, name: string, colon: string) => `${name}${colon}`);
+  out = out.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{4,}/gi, () => {
     privateFile = true;
     return "(hidden)";
   });
@@ -739,6 +802,9 @@ function plainSecretWords(text: string): PlainApprovalText {
       hideProse(whole, `${name}${sep}`, value));
   out = out.replace(SECRET_PROSE_VERB,
     (whole, head: string, value: string) => hideProse(whole, head, value));
+  out = out.replace(SECRET_PROSE_ASIDE_STATED,
+    (whole, name: string, sep: string, value: string) =>
+      hideProse(whole, `${name}${sep}`, value));
   out = out.replace(SECRET_PROSE_SEPARATED,
     (whole, name: string, sep: string, value: string) =>
       hideProse(whole, `${name}${sep}`, value));
@@ -862,6 +928,24 @@ function plainSecretWords(text: string): PlainApprovalText {
       if (!statedValue(value)) return whole;
       privateFile = true;
       return `${name}${open}(hidden)${valueCore(value).trail}`;
+    });
+  out = out.replace(SECRET_PROSE_BRACKET,
+    (whole, name: string, open: string, value: string, close: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `${name}${open}(hidden)${close}`;
+    });
+  out = out.replace(SECRET_PROSE_REVERSED_ASSIGN,
+    (whole, value: string, sep: string, name: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `(hidden)${sep}${name}`;
+    });
+  out = out.replace(SECRET_PROSE_REVERSED_BRACKET,
+    (whole, open: string, value: string, close: string, sep: string, name: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `${open}(hidden)${close}${sep}${name}`;
     });
   // Parenthetical/dash relative: a copula tail states the
   // value in prose (status words stay), a punctuation tail

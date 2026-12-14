@@ -809,3 +809,112 @@ describe("secret values seven-adjective, beyond-twenty-four, long-parenthetical,
     expect(plainMessageText(null)).toEqual({ text: "", privateFile: false });
   });
 });
+
+describe("markdown/which-is/assignment-pronoun/arrow/reversed-colon forms", () => {
+  test("markdown-wrapped names hide their values", () => {
+    for (const [raw, plain] of [
+      ["**password**: hunter2", "password: (hidden)"],
+      ["**password** is hunter2", "password is (hidden)"],
+      ["**password:** hunter2", "password: (hidden)"],
+      ["`password`: hunter2", "password: (hidden)"],
+      ["_password_: hunter2", "password: (hidden)"],
+      ["**OPENAI_API_KEY**: hunter2", "private key: (hidden)"],
+      ["**api_key** is hunter2", "private key is (hidden)"],
+    ] as const) {
+      expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
+    }
+  });
+
+  test("value stated inside the aside hides (paren, dash, bracket)", () => {
+    for (const [raw, plain] of [
+      ["the password (which is hunter2) was rejected",
+        "the password (which is (hidden)) was rejected"],
+      ["the password \u2014 which is hunter2 \u2014 was rejected",
+        "the password \u2014 which is (hidden) \u2014 was rejected"],
+      ["the password [which is hunter2] was rejected",
+        "the password [which is (hidden)] was rejected"],
+      ["the password (it is hunter2) was rejected",
+        "the password (it is (hidden)) was rejected"],
+      ["the api keys (which are hunter2) were rejected",
+        "the private keys (which are (hidden)) were rejected"],
+      ["the password (which is 'correct horse') was rejected",
+        "the password (which is (hidden)) was rejected"],
+    ] as const) {
+      expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
+    }
+  });
+
+  test("assignment pronoun and arrow forms hide the value, not the pronoun", () => {
+    for (const [raw, plain] of [
+      ["password: it is hunter2", "password: it is (hidden)"],
+      ["password = it is hunter2", "password = it is (hidden)"],
+      ["password: it's hunter2", "password: it's (hidden)"],
+      ["password: the value is hunter2", "password: the value is (hidden)"],
+      ["password: value hunter2", "password: value (hidden)"],
+      ["password: it is 1234", "password: it is (hidden)"],
+      ["password -> hunter2", "password -> (hidden)"],
+      ["password => hunter2", "password => (hidden)"],
+      ["password \u2192 hunter2", "password \u2192 (hidden)"],
+      ["password -> 1234", "password -> (hidden)"],
+      ["password: it is hunter2 and correcthorse9",
+        "password: it is (hidden) and (hidden)"],
+    ] as const) {
+      expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
+    }
+  });
+
+  test("reversed colon/equals/bracketed and bracket values hide", () => {
+    for (const [raw, plain] of [
+      ["hunter2: my password", "(hidden): my password"],
+      ["hunter2 = my password", "(hidden) = my password"],
+      ["hunter2: my old backup password", "(hidden): my old backup password"],
+      ["1234: my password", "(hidden): my password"],
+      ["'correct horse' : my password", "(hidden) : my password"],
+      ["(hunter2) is my password", "((hidden)) is my password"],
+      ["[1234] is my password", "[(hidden)] is my password"],
+      ["password [hunter2] was rejected", "password [(hidden)] was rejected"],
+      ["password {hunter2} was rejected", "password {(hidden)} was rejected"],
+      ["password [1234] was rejected", "password [(hidden)] was rejected"],
+      ["my password, hunter2; was rejected", "my password, (hidden); was rejected"],
+      ["the password equals hunter2", "the password equals (hidden)"],
+    ] as const) {
+      expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
+    }
+  });
+
+  test("status, ordinary and counting prose stays readable, no warning", () => {
+    for (const raw of [
+      "the password (which is required) was rejected",
+      "the password \u2014 which is required \u2014 was rejected",
+      "the password (it is required) was rejected",
+      "password: it is required",
+      "the password [required] was rejected",
+      "the password equals the old one",
+      "note: my password is required",
+      "1234: password attempts were logged",
+      "hunter2: password manager is open",
+      "**important**: read this first",
+      "the **bakery** is open",
+    ]) {
+      expect(plainMessageText(raw)).toEqual({ text: raw, privateFile: false });
+    }
+    // Markdown unwrap only: status stays, no warning.
+    expect(plainMessageText("**password** is required"))
+      .toEqual({ text: "password is required", privateFile: false });
+  });
+
+  test("hostile input never leaks the value or a path", () => {
+    const plain = plainMessageText(
+      "see /home/nick/.env \u2014 **password**: hunter2, the password (which is 1234) was rejected");
+    expect(plain.text).not.toContain("/home/nick");
+    expect(plain.text).not.toContain("hunter2");
+    expect(plain.text).not.toContain("1234");
+    expect(plain.privateFile).toBe(true);
+    const huge = plainMessageText(
+      `${"**password** is required. ".repeat(2000)}password: it is hunter2`);
+    expect(huge.text).not.toContain("hunter2");
+    expect(huge.privateFile).toBe(true);
+    expect(plainMessageText("")).toEqual({ text: "", privateFile: false });
+    expect(plainMessageText(null)).toEqual({ text: "", privateFile: false });
+  });
+});

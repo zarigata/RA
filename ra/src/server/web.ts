@@ -2698,7 +2698,7 @@ function initSkillImport(sfx, detail) {
     card.appendChild(facts);
     if (p.bodyPreview) {
       card.appendChild(el('p', 'skill-import-meta', detail ? 'Body preview (redacted, capped):' : 'The instructions themselves start like this:'));
-      card.appendChild(el('pre', 'skill-import-body', p.bodyPreview + (p.bodyTruncated ? '\n… (more below the fold — the whole file was checked)' : '')));
+      card.appendChild(el('pre', 'skill-import-body', p.bodyPreview + (p.bodyTruncated ? '\\n… (more below the fold — the whole file was checked)' : '')));
     }
     if (p.warnings && p.warnings.length) {
       const warn = el('div', 'skill-import-warnings');

@@ -507,6 +507,15 @@ describe("board skill import: render + craft", () => {
     expect(client).toContain("loadSkills()");
   });
 
+  test("served client JS parses (no template-literal escape breakage)", () => {
+    const html = renderBoard(controlledState());
+    const start = html.lastIndexOf("<script>");
+    const end = html.lastIndexOf("</script>");
+    expect(start).toBeGreaterThan(-1);
+    const client = html.slice(start + "<script>".length, end);
+    expect(() => new Function(client)).not.toThrow();
+  });
+
   test("narrow + reduced-motion rules cover the panel", () => {
     const html = renderBoard(controlledState());
     expect(html).toContain(".skill-import .composer-actions .btn{flex:1 1 100%}");

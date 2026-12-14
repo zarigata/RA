@@ -122,6 +122,19 @@ describe("workflow plan preview plain step lines, raw kept for advanced", () => 
     expect(p.steps[0]!.plain).toBe("Ask an AI helper to look around and report what it finds");
   });
 
+  test("starter commands name a declared tool in plain words, raw kept", () => {
+    const withTool = {
+      ...def,
+      tools: { "snapshot-fetch": { command: ["bun", "snapshot.ts"] }, "api-key-helper": { command: ["bun", "x.ts"] } },
+    } as unknown as WorkflowDef;
+    const p = shapeWorkflowPreview(withTool, "/w/x.ts", {}, "recorded");
+    expect(p.commands).toContain("snapshot-fetch: bun snapshot.ts");
+    expect(p.plainCommands).toContain("Saved copy fetch: bun snapshot.ts");
+    expect(p.plainCommands.join(" ")).not.toContain("snapshot-fetch");
+    expect(p.plainCommands.join(" ")).not.toContain("api-key-helper");
+    expect(p.plainCommands.some((c) => c.startsWith("Saved helper: bun x.ts"))).toBe(true);
+  });
+
   test("hostile role/tool in a def never reach the plain line raw", () => {
     const hostile = {
       name: "hostile-steps", description: "x", budgetTokens: 1000,

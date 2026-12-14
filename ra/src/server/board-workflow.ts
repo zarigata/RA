@@ -358,8 +358,16 @@ export function shapeWorkflowPreview(
   const flat: PreviewStep[] = steps.flatMap((s) => [s, ...(s.children ?? [])]);
   const writes = [...new Set(flat.flatMap((s) => s.scopes))];
   const commands: string[] = [];
+  // Starter twin per command: a declared tool's slug prefix is named
+  // in plain display words, never raw ("snapshot-fetch: bun …" →
+  // "Saved copy fetch: bun …"); the command itself stays readable
+  // approval evidence with paths in plain words.
+  const plainCommandSeeds: string[] = [];
   const collectCommands = (step: WorkflowStep | ChildStep): void => {
-    if (step.kind === "gate" && step.check.kind === "command") commands.push(clean(step.check.argv.join(" "), 500));
+    if (step.kind === "gate" && step.check.kind === "command") {
+      commands.push(clean(step.check.argv.join(" "), 500));
+      plainCommandSeeds.push(clean(step.check.argv.join(" "), 500));
+    }
     if (step.kind === "parallel") {
       for (const child of step.steps ?? []) collectCommands(child);
       if (step.forEach) collectCommands(step.forEach.step);
@@ -368,6 +376,7 @@ export function shapeWorkflowPreview(
   def.steps.forEach(collectCommands);
   for (const [name, tool] of Object.entries(def.tools ?? {})) {
     commands.push(clean(`${name}: ${tool.command.join(" ")}`, 500));
+    plainCommandSeeds.push(clean(`${plainDisplayName(name, "Saved helper")}: ${tool.command.join(" ")}`, 500));
   }
   const warnings = [
     "A workflow is a program on your computer. Approving runs its steps for real — tool and check steps run commands even in a practice run.",
@@ -396,7 +405,7 @@ export function shapeWorkflowPreview(
     warnings.push(live);
     plainWarnings.push(live);
   }
-  const plainCommands = [...new Set(commands)].map((c) => {
+  const plainCommands = [...new Set(plainCommandSeeds)].map((c) => {
     const plain = plainApprovalText(c);
     if (plain.privateFile) privateFile = true;
     return plain.text;

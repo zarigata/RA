@@ -504,6 +504,9 @@ describe("secret values PIN, exclamation, three-adjective, long-relative", () =>
     ]) {
       expect(plainMessageText(raw)).toEqual({ text: raw, privateFile: false });
     }
+    // Compound name mention: plain swap only, no warning.
+    expect(plainMessageText("access-token is missing"))
+      .toEqual({ text: "private pass is missing", privateFile: false });
   });
 
   test("hostile input never leaks the value or a path", () => {
@@ -633,6 +636,9 @@ describe("secret values semicolon, four-adjective, beyond-fourteen, parenthetica
     ]) {
       expect(plainMessageText(raw)).toEqual({ text: raw, privateFile: false });
     }
+    // Compound name mention: plain swap only, no warning.
+    expect(plainMessageText("access-token is missing"))
+      .toEqual({ text: "private pass is missing", privateFile: false });
   });
 
   test("hostile input never leaks the value or a path", () => {
@@ -1079,6 +1085,9 @@ describe("punctuation-joiner/see/reads-says forms", () => {
     ]) {
       expect(plainMessageText(raw)).toEqual({ text: raw, privateFile: false });
     }
+    // Compound name mention: plain swap only, no warning.
+    expect(plainMessageText("access-token is missing"))
+      .toEqual({ text: "private pass is missing", privateFile: false });
   });
 
   test("hostile input never leaks the value or a path", () => {
@@ -1091,6 +1100,205 @@ describe("punctuation-joiner/see/reads-says forms", () => {
     const huge = plainMessageText(
       `${"the password reads clearly. ".repeat(2000)}my password says hunter2`);
     expect(huge.text).not.toContain("hunter2");
+    expect(huge.privateFile).toBe(true);
+    expect(plainMessageText("")).toEqual({ text: "", privateFile: false });
+    expect(plainMessageText(null)).toEqual({ text: "", privateFile: false });
+  });
+});
+
+describe("plain-word-value/reversed-see forms", () => {
+  test("plain-word punctuation-joined values hide, name still plain", () => {
+    for (const [raw, plain] of [
+      ["password.correcthorse was rejected", "password.(hidden) was rejected"],
+      ["password#correcthorse", "password#(hidden)"],
+      ["password@correcthorse", "password@(hidden)"],
+      ["password+correcthorse", "password+(hidden)"],
+      ["password~correcthorse", "password~(hidden)"],
+      ["password*correcthorse", "password*(hidden)"],
+      ["password%correcthorse", "password%(hidden)"],
+      ["password&correcthorse", "password&(hidden)"],
+      ["password!correcthorse", "password!(hidden)"],
+      ["password?correcthorse", "password?(hidden)"],
+      ["password$correcthorse", "password$(hidden)"],
+      ["password^correcthorse", "password^(hidden)"],
+      ["password<correcthorse>", "password<(hidden)>"],
+      ["password\\correcthorse", "password\\(hidden)"],
+      ["password_correcthorse", "password_(hidden)"],
+      ["password-correcthorse", "password-(hidden)"],
+      ["password. correcthorse", "password. (hidden)"],
+      ["password . correcthorse", "password . (hidden)"],
+      ["password# correcthorse", "password# (hidden)"],
+      ["api key.correcthorse", "private key.(hidden)"],
+      ["api_key#correcthorse", "private key#(hidden)"],
+      ["OPENAI_API_KEY.correcthorse", "private key.(hidden)"],
+      ["tokens.correcthorse", "tokens.(hidden)"],
+      ["passwords#correcthorse", "passwords#(hidden)"],
+      ["correcthorse.password was rejected", "(hidden).password was rejected"],
+      ["correcthorse#password", "(hidden)#password"],
+      ["password.correct-horse", "password.(hidden)"],
+      ["password.sunshine", "password.(hidden)"],
+    ] as const) {
+      expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
+    }
+    const approval = plainApprovalText("note: password.correcthorse was rejected");
+    expect(approval.text).not.toContain("correcthorse");
+    expect(approval.privateFile).toBe(true);
+  });
+
+  test("plain-word see and reads/says values hide", () => {
+    for (const [raw, plain] of [
+      ["password see correcthorse", "password see (hidden)"],
+      ["password (see correcthorse) was rejected",
+        "password (see (hidden)) was rejected"],
+      ["password see also correcthorse", "password see also (hidden)"],
+      ["password: see correcthorse", "password: see (hidden)"],
+      ["password see sunshine", "password see (hidden)"],
+      ["password see correct-horse", "password see (hidden)"],
+      ["passwords (see correcthorse) were rejected",
+        "passwords (see (hidden)) were rejected"],
+      ["the password reads correcthorse", "the password reads (hidden)"],
+      ["my password says correcthorse", "my password says (hidden)"],
+      ["the password reads as correcthorse", "the password reads as (hidden)"],
+      ["my password says: correcthorse", "my password says: (hidden)"],
+      ["the password read correcthorse", "the password read (hidden)"],
+      ["the password said correcthorse", "the password said (hidden)"],
+      ["the passwords say correcthorse", "the passwords say (hidden)"],
+      ["the token reads correcthorse", "the private pass reads (hidden)"],
+      ["OPENAI_API_KEY reads correcthorse", "private key reads (hidden)"],
+      ["the password is read as correcthorse",
+        "the password is read as (hidden)"],
+      ["the password shows correcthorse", "the password shows (hidden)"],
+      ["the password displays correcthorse", "the password displays (hidden)"],
+      ["the password spells correcthorse", "the password spells (hidden)"],
+      ["the password contains correcthorse", "the password contains (hidden)"],
+      ["the password holds correcthorse", "the password holds (hidden)"],
+      ["password: reads correcthorse", "password: reads (hidden)"],
+      ["the password reads correct_horse", "the password reads (hidden)"],
+    ] as const) {
+      expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
+    }
+  });
+
+  test("reversed see hides the value before the name", () => {
+    for (const [raw, plain] of [
+      ["see hunter2, my password", "see (hidden), my password"],
+      ["see also hunter2 \u2014 that's my password",
+        "see also (hidden) \u2014 that's my password"],
+      ["see also hunter2, that's my password",
+        "see also (hidden), that's my password"],
+      ["see hunter2 \u2014 my password", "see (hidden) \u2014 my password"],
+      ["see hunter2 - my password", "see (hidden) - my password"],
+      ["see hunter2 (my password)", "see (hidden) (my password)"],
+      ["see hunter2 [my password]", "see (hidden) [my password]"],
+      ["see hunter2, the password", "see (hidden), the password"],
+      ["see hunter2, your api key", "see (hidden), your private key"],
+      ["see hunter2, your api keys", "see (hidden), your private keys"],
+      ["see hunter2, OPENAI_API_KEY", "see (hidden), private key"],
+      ["see 1234, my password", "see (hidden), my password"],
+      ["see 'correct horse', my password", "see (hidden), my password"],
+      ["see correcthorse, my password", "see (hidden), my password"],
+      ["see sunshine, my password", "see (hidden), my password"],
+      ["see hunter2, my old backup password",
+        "see (hidden), my old backup password"],
+      ["see also: hunter2, my password", "see also: (hidden), my password"],
+      ["(see hunter2) my password", "(see (hidden)) my password"],
+      ["see hunter2? my password", "see (hidden)? my password"],
+      ["see hunter2! my password", "see (hidden)! my password"],
+      ["see hunter2; my password", "see (hidden); my password"],
+      ["see hunter2: my password", "see (hidden): my password"],
+      ["see hunter2 = my password", "see (hidden) = my password"],
+      ["see hunter2 / my password", "see (hidden) / my password"],
+      ["see hunter2 | my password", "see (hidden) | my password"],
+      ["see hunter2... my password", "see (hidden)... my password"],
+    ] as const) {
+      expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
+    }
+    const approval = plainApprovalText("note: see hunter2, my password");
+    expect(approval.text).not.toContain("hunter2");
+    expect(approval.privateFile).toBe(true);
+  });
+
+  test("plural interplay: every list value hides in the new forms", () => {
+    for (const [raw, plain] of [
+      ["api keys see correcthorse and staplebattery",
+        "private keys see (hidden) and (hidden)"],
+      ["the api keys read correcthorse and staplebattery",
+        "the private keys read (hidden) and (hidden)"],
+      ["password.correcthorse and staplebattery were rejected",
+        "password.(hidden) and (hidden) were rejected"],
+      ["see hunter2 and abc123xyz, my password",
+        "see (hidden) and (hidden), my password"],
+      ["see correcthorse and staplebattery, my password",
+        "see (hidden) and (hidden), my password"],
+      ["see hunter2, abc123xyz, my password",
+        "see (hidden), (hidden), my password"],
+    ] as const) {
+      expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
+    }
+  });
+
+  test("status, ordinary and counting prose stays readable, no warning", () => {
+    for (const raw of [
+      "password is required",
+      "the password reads clearly",
+      "see the password policy",
+      "password see the policy",
+      "the password (see the policy) was rejected",
+      "my password says it is required",
+      "the password reads as required",
+      "the password reads well",
+      "the password reads fine",
+      "my password says hello",
+      "the password says nothing",
+      "password see below",
+      "password see docs",
+      "see password manager",
+      "passwords are required",
+      "the tokens read clearly",
+      "token limit is 5000",
+      "password policy reads clearly",
+      "password.manager was rejected",
+      "password#1 was rejected",
+      "password.12 was rejected",
+      "password@home was rejected",
+      "password.txt was edited",
+      "password-manager is open",
+      "token-limit is 5000",
+      "password. The next step failed",
+      "password# heading",
+      "email password@example.com failed",
+      "my password? I forgot it",
+      "my password? It's required",
+      "password reads 1234 attempts",
+      "password see 1234 tokens",
+      "password.1234 attempts were made",
+      "see the docs, my password policy is strict",
+      "see the docs, my password manager is open",
+      "see hunter2, my password manager is open",
+      "see hunter2, my password attempts were logged",
+      "see the policy, my password is required",
+      "see below, my password is required",
+      "see also the password policy",
+      "see also, my password is required",
+      "see 1234 tokens, my password",
+    ]) {
+      expect(plainMessageText(raw)).toEqual({ text: raw, privateFile: false });
+    }
+    // Compound name mention: plain swap only, no warning.
+    expect(plainMessageText("access-token is missing"))
+      .toEqual({ text: "private pass is missing", privateFile: false });
+  });
+
+  test("hostile input never leaks the value or a path", () => {
+    const plain = plainMessageText(
+      "see /home/nick/.env \u2014 password.correcthorse, see hunter2, my password");
+    expect(plain.text).not.toContain("/home/nick");
+    expect(plain.text).not.toContain("correcthorse");
+    expect(plain.text).not.toContain("hunter2");
+    expect(plain.privateFile).toBe(true);
+    const huge = plainMessageText(
+      `${"the password reads clearly. ".repeat(2000)}see correcthorse, my password`);
+    expect(huge.text).not.toContain("correcthorse");
     expect(huge.privateFile).toBe(true);
     expect(plainMessageText("")).toEqual({ text: "", privateFile: false });
     expect(plainMessageText(null)).toEqual({ text: "", privateFile: false });

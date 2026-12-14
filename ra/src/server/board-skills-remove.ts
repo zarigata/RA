@@ -35,7 +35,7 @@ import {
   type SkillRemoveOrigin,
 } from "../skills-remove.ts";
 import type { SkillSource } from "../skills.ts";
-import { plainApprovalText, plainDisplayName, plainFileList, plainFileName, plainImportedSource, plainSkillSource, plainTampered, plainWhen } from "./plain-words.ts";
+import { plainDisplayName, plainFileList, plainFileName, plainImportedSource, plainSkillDescription, plainSkillSource, plainTampered, plainWhen } from "./plain-words.ts";
 
 export const SKILL_REMOVE_TOKEN_TTL_MS = 10 * 60_000;
 const MAX_PENDING_TOKENS = 8;
@@ -210,10 +210,10 @@ export class BoardSkillRemoveManager {
     }
   }
 
-  private copyView(copy: SkillCopy): SkillRemoveCopyView {
+  private copyView(copy: SkillCopy, name: string): SkillRemoveCopyView {
     // Starter plain never carries raw problem text (it can embed a
     // filesystem path) or raw description paths — advanced keeps both.
-    const desc = copy.description ? plainApprovalText(clean(copy.description), this.home) : null;
+    const desc = copy.description ? plainSkillDescription(name, clean(copy.description), this.home) : null;
     return {
       source: copy.source,
       dir: copy.dir,
@@ -229,8 +229,8 @@ export class BoardSkillRemoveManager {
 
   private previewOf(plan: SkillRemovalPlan): SkillRemovePreview {
     const target = plan.target;
-    const hiddenBy = plan.hiddenBy.map((c) => this.copyView(c));
-    const underneath = plan.underneath.map((c) => this.copyView(c));
+    const hiddenBy = plan.hiddenBy.map((c) => this.copyView(c, plan.name));
+    const underneath = plan.underneath.map((c) => this.copyView(c, plan.name));
     let shadowPlain: string;
     if (!plan.visible && hiddenBy.length) {
       shadowPlain = `This copy is currently hidden behind ${hiddenBy[0]!.plain}. Removing it will not change which “${plainDisplayName(plan.name, "a saved skill")}” RA uses — that stays the hidden-behind copy.`;
@@ -242,7 +242,7 @@ export class BoardSkillRemoveManager {
     const warnings: string[] = [];
     const plainWarnings: string[] = [];
     let privateFile = false;
-    const descPlain = target.description ? plainApprovalText(clean(target.description), this.home) : null;
+    const descPlain = target.description ? plainSkillDescription(plan.name, clean(target.description), this.home) : null;
     if (descPlain?.privateFile) privateFile = true;
     const shadowCopy = !plan.visible && hiddenBy.length ? hiddenBy[0] : underneath[0];
     if (shadowCopy?.plainPrivateFile) privateFile = true;

@@ -637,6 +637,112 @@ export function plainWorkflowDescription(
   return { text, privateFile };
 }
 
+/** Honest starter stand-in when a skill description cannot be
+ *  said in plain words without inventing what the skill does. */
+export const PLAIN_SKILL_FALLBACK =
+  "A saved recipe RA can follow. Advanced mode shows the author's exact words.";
+
+/** Longest starter skill-card description before an ellipsis. */
+export const PLAIN_SKILL_DESCRIPTION_CAP = 240;
+
+// Bundled skills get hand-written starter copy, same rule as
+// bundled workflows: their file descriptions are written for the
+// operator ("Review a diff like an adversary…", "Turn a range of
+// commits…"). Keyed by skill name, each guarded by a signature
+// fragment of the bundled description so a user/project skill that
+// merely reuses a bundled name for a different job never inherits
+// copy that would misdescribe it. PROVISIONAL wording — director
+// eyeball is the craft gate.
+const KNOWN_SKILL_PLAIN: Record<string, { signature: RegExp; text: string }> = {
+  "de-slop": { signature: /ai-slop|glassmorphism/i, text:
+    "Check a screen or piece of code for generic, AI-made-looking design and replace it with real design choices." },
+  "debug-loop": { signature: /debug by evidence/i, text:
+    "Find a bug by evidence: make it happen again, narrow it down, and test one change at a time instead of guessing." },
+  "docs-writer": { signature: /docs that match/i, text:
+    "Write help pages that match how the thing really works, with examples that actually run, and update them when the code changes." },
+  "perf-hunt": { signature: /performance problems by measurement/i, text:
+    "Find why something is slow by measuring first, fix the proven cause, then measure again the same way." },
+  "plan-first": { signature: /plan before the code/i, text:
+    "Write the plan before the code — what will change, in what order, and how it will be checked." },
+  promptup: { signature: /rough request into a clear/i, text:
+    "Turn a rough request into a clear one, and show what changed and why." },
+  "refactor-safe": { signature: /refactor without changing/i, text:
+    "Tidy up code without changing what it does, in small safe steps, checking the tests after each one." },
+  "release-notes": { signature: /range of commits/i, text:
+    "Turn a set of saved changes into honest notes about what is new, with anything that might break things listed first." },
+  "review-diff": { signature: /review a diff/i, text:
+    "Read the latest changes like a critic — mistakes, missing tests, secrets, error cases — with each finding tied to an exact place." },
+  "ship-it": { signature: /verify-commit-push/i, text:
+    "The finishing checklist: tests pass with real numbers, changes reviewed, help pages current, and everything saved and backed up." },
+  "test-first": { signature: /failing test before/i, text:
+    "Write a test that fails first, then make the change, so the test proves the new behaviour really works." },
+};
+
+// Skill-author vocabulary on top of the shared workflow swaps.
+const SKILL_PLAIN_SWAPS: Array<[RegExp, string]> = [
+  [/\bcommits\b/gi, "saved changes"],
+  [/\bcommit\b/gi, "saved change"],
+  [/\brefactoring\b/gi, "tidying up"],
+  [/\brefactor\b/gi, "tidy up"],
+  [/\bfrontmatter\b/gi, "header"],
+  [/\bregex\b/gi, "pattern"],
+  [/\blinting\b/gi, "style checking"],
+  [/\blint\b/gi, "style check"],
+  [/\bdeploying\b/gi, "publishing"],
+  [/\bdeploy\b/gi, "publish"],
+  [/\bmarkdown\b/gi, "formatted text"],
+  [/\bui\b/gi, "screen"],
+];
+
+const SKILL_JARGON =
+  /\b(?:refactor(?:ing)?|frontmatter|regex|lint(?:ing)?|commits?|markdown)\b/i;
+
+/**
+ * Starter skill-card description (also the starter import/remove
+ * preview description). Bundled skills use the hand-written copy
+ * above; an unknown skill's own description is translated (paths,
+ * URLs and secret names via plainMessageText — a signed URL never
+ * reaches starter whole — then the shared jargon swaps plus
+ * skill-author vocabulary, emoji/control stripped, capped).
+ * Missing, empty, short, mostly-jargon, or still-jargon text falls
+ * back to an honest stand-in rather than leaking author jargon or
+ * inventing a purpose. Advanced keeps the raw description exactly.
+ */
+export function plainSkillDescription(
+  name: unknown,
+  description: unknown,
+  home: string = homedir(),
+): PlainApprovalText {
+  const raw = typeof description === "string" ? description : "";
+  // Path/secret scan runs even for known copy so the private-file
+  // warning still fires when the file description names one.
+  const scanned = plainMessageText(raw, home);
+  const known = typeof name === "string" ? KNOWN_SKILL_PLAIN[name] : undefined;
+  if (known && known.signature.test(raw)) {
+    return { text: known.text, privateFile: scanned.privateFile };
+  }
+
+  const words = raw.trim().split(/\s+/).filter(Boolean);
+  if (words.length < 3) return { text: PLAIN_SKILL_FALLBACK, privateFile: scanned.privateFile };
+  const jargonHits = words.filter((w) => WORKFLOW_JARGON.test(w) || SKILL_JARGON.test(w)).length;
+  if (jargonHits / words.length > 0.35) {
+    return { text: PLAIN_SKILL_FALLBACK, privateFile: scanned.privateFile };
+  }
+
+  const swapped = applyPlainSwaps(scanned.text);
+  let text = swapped.text;
+  for (const [re, plain] of SKILL_PLAIN_SWAPS) text = text.replace(re, plain);
+  text = text.replace(/\s+/g, " ").trim();
+  const privateFile = scanned.privateFile || swapped.privateFile;
+  if (!text || WORKFLOW_JARGON.test(text) || SKILL_JARGON.test(text)) {
+    return { text: PLAIN_SKILL_FALLBACK, privateFile };
+  }
+  text = capPlainText(text, PLAIN_SKILL_DESCRIPTION_CAP);
+  text = text.charAt(0).toUpperCase() + text.slice(1);
+  if (!/[.!?…]$/.test(text)) text += ".";
+  return { text, privateFile };
+}
+
 /** Honest starter stand-in when input help cannot be said in
  *  plain words without inventing what the input is for. */
 export const PLAIN_WORKFLOW_INPUT_HELP_FALLBACK =

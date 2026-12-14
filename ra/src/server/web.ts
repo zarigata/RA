@@ -26,7 +26,7 @@ import { effortFor, profileSummary, providerEffortParams, providerKindForProfile
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessions, type Session } from "./session.ts";
 import { buildTranscript, sessionPreview } from "./transcript.ts";
-import { plainApprovalText, plainDisplayName, plainFileList, plainImportedSource, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainFileList, plainImportedSource, plainSkillDescription, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
@@ -4307,7 +4307,7 @@ function normalizeSkills(raw: unknown): BoardSkill[] | null {
     const s = item as Record<string, unknown>;
     if (typeof s.name !== "string" || !s.name.trim()) continue;
     const imp = s.imported && typeof s.imported === "object" ? (s.imported as Record<string, unknown>) : null;
-    const descPlain = plainApprovalText(typeof s.description === "string" ? s.description : "");
+    const descPlain = plainSkillDescription(s.name, typeof s.description === "string" ? s.description : "");
     out.push({
       name: s.name,
       plainName: plainDisplayName(s.name, "A saved skill"),

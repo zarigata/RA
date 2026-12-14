@@ -3479,8 +3479,13 @@ function renderTranscriptMessages() {
     const card = el('article', 'transcript-msg transcript-msg-' + m.role);
     const head = el('div', 'transcript-msg-head');
     head.appendChild(el('span', 'transcript-role', plain ? m.plainRole : m.role));
-    if (m.ts) head.appendChild(el('span', 'transcript-when', transcriptWhen(m.ts)));
-    head.appendChild(el('span', 'transcript-when', m.chars.toLocaleString() + ' chars'));
+    if (plain) {
+      head.appendChild(el('span', 'transcript-when', m.plainWhen || 'no time saved'));
+      head.appendChild(el('span', 'transcript-when', m.plainLength || ''));
+    } else {
+      if (m.ts) head.appendChild(el('span', 'transcript-when', transcriptWhen(m.ts)));
+      head.appendChild(el('span', 'transcript-when', m.chars.toLocaleString() + ' chars'));
+    }
     card.appendChild(head);
     const body = el('p', 'transcript-body');
     const COLLAPSE_AT = 1200;

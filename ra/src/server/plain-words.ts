@@ -125,6 +125,40 @@ export function plainWhen(ts: unknown, now: number): string {
   return plainDate(ts);
 }
 
+/** Plain clock time, e.g. "2:32 pm" (local, 12-hour). */
+export function plainClockTime(ts: number): string {
+  const d = new Date(ts);
+  const h24 = d.getHours();
+  const h = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h}:${String(d.getMinutes()).padStart(2, "0")} ${h24 < 12 ? "am" : "pm"}`;
+}
+
+/**
+ * Message-head time words: "today at 2:32 pm", "yesterday at
+ * 9:05 am", "3 days ago at ...", older = plain date + time.
+ * Invalid says "no time saved"; near-future skew reads today,
+ * far-future shows its date (same honesty rule as plainWhen).
+ */
+export function plainMessageWhen(ts: unknown, now: number): string {
+  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return "no time saved";
+  const day = plainWhen(ts, now);
+  return `${day} at ${plainClockTime(ts)}`;
+}
+
+/** Real word count of a message body (whitespace-separated tokens). */
+export function countWords(content: string): number {
+  const t = content.trim();
+  return t ? t.split(/\s+/).length : 0;
+}
+
+/** Message-head length words from the real word count. */
+export function plainMessageLength(words: unknown): string {
+  if (typeof words !== "number" || !Number.isFinite(words) || words <= 0) return "empty message";
+  const n = Math.floor(words);
+  if (n === 1) return "1 word";
+  return `${n.toLocaleString("en-US")} words`;
+}
+
 export interface StarterConversationShape {
   cwd?: unknown;
   created?: unknown;

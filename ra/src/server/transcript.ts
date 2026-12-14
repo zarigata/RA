@@ -8,7 +8,7 @@
 
 import { redact } from "../../../anubis/src/redact.ts";
 import type { Message, Session } from "./session.ts";
-import { plainProjectLabel, plainWhen } from "./plain-words.ts";
+import { countWords, plainMessageLength, plainMessageWhen, plainProjectLabel, plainWhen } from "./plain-words.ts";
 
 /** Newest messages kept in one transcript payload. */
 export const TRANSCRIPT_MESSAGE_CAP = 200;
@@ -39,8 +39,14 @@ export interface TranscriptMessage {
   role: TranscriptRole;
   plainRole: string;
   ts: number;
-  /** Original content length before redaction/capping. */
+  /** Starter message-head time words, e.g. "yesterday at 2:32 pm". */
+  plainWhen: string;
+  /** Original content length before redaction/capping (advanced). */
   chars: number;
+  /** Real word count of the original content. */
+  words: number;
+  /** Starter message-head length words, e.g. "42 words". */
+  plainLength: string;
   /** Redacted content, capped at TRANSCRIPT_CHAR_CAP. */
   content: string;
   /** True when content was cut at the per-message cap. */
@@ -75,7 +81,7 @@ export interface Transcript {
   messages: TranscriptMessage[];
 }
 
-function shapeMessage(m: Message, index: number): TranscriptMessage {
+function shapeMessage(m: Message, index: number, now: number): TranscriptMessage {
   const { text, count } = redact(m.content);
   const truncated = text.length > TRANSCRIPT_CHAR_CAP;
   return {
@@ -83,7 +89,10 @@ function shapeMessage(m: Message, index: number): TranscriptMessage {
     role: m.role,
     plainRole: plainRole(m.role),
     ts: m.ts,
+    plainWhen: plainMessageWhen(m.ts, now),
     chars: m.content.length,
+    words: countWords(m.content),
+    plainLength: plainMessageLength(countWords(m.content)),
     content: truncated ? text.slice(0, TRANSCRIPT_CHAR_CAP) : text,
     truncated,
     redactions: count,
@@ -109,7 +118,7 @@ export function buildTranscript(session: Session, now: number = Date.now()): Tra
   const kept: TranscriptMessage[] = [];
   let budget = TRANSCRIPT_TOTAL_CHAR_CAP;
   for (let i = all.length - 1; i >= 0 && kept.length < TRANSCRIPT_MESSAGE_CAP; i--) {
-    const shaped = shapeMessage(all[i]!, i);
+    const shaped = shapeMessage(all[i]!, i, now);
     if (kept.length > 0 && shaped.content.length > budget) break;
     budget -= shaped.content.length;
     kept.push(shaped);

@@ -29,6 +29,9 @@ import {
   plainTaskTitle,
   plainProjectName,
   plainWhen,
+  plainMessageWhen,
+  plainMessageLength,
+  countWords,
   starterConversationMeta,
   starterConversationTitle,
   PLAIN_PROJECT_NAME_CAP,
@@ -520,5 +523,72 @@ describe("plain words: starter recent work", () => {
     expect(slice).toContain("t.starterWhen");
     expect(slice).not.toContain("t.title");
     expect(slice).not.toContain("toISOString");
+  });
+});
+
+describe("plain words: starter message heads", () => {
+  const now = new Date(2026, 11, 13, 12, 0, 0).getTime();
+  const at = (y: number, m: number, d: number, h = 12, min = 0) =>
+    new Date(y, m, d, h, min).getTime();
+
+  test("time words: today/yesterday/days/old date, 12-hour clock edges", () => {
+    expect(plainMessageWhen(at(2026, 11, 13, 14, 32), now)).toBe("today at 2:32 pm");
+    expect(plainMessageWhen(at(2026, 11, 12, 9, 5), now)).toBe("yesterday at 9:05 am");
+    expect(plainMessageWhen(at(2026, 11, 10, 0, 0), now)).toBe("3 days ago at 12:00 am");
+    expect(plainMessageWhen(at(2026, 11, 13, 12, 0), now)).toBe("today at 12:00 pm");
+    expect(plainMessageWhen(at(2023, 10, 14, 23, 59), now)).toBe("14 Nov 2023 at 11:59 pm");
+    expect(plainMessageWhen(at(2026, 11, 13, 14, 32), now)).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  test("invalid/future timestamps stay honest", () => {
+    for (const bad of [undefined, null, 0, -5, NaN, Infinity, "2026-12-13"]) {
+      expect(plainMessageWhen(bad, now)).toBe("no time saved");
+    }
+    expect(plainMessageWhen(at(2026, 11, 14, 1, 0), now)).toBe("today at 1:00 am");
+    expect(plainMessageWhen(at(2027, 0, 5, 8, 0), now)).toBe("5 Jan 2027 at 8:00 am");
+  });
+
+  test("word count + length words are real, empty/singular/huge pinned", () => {
+    expect(countWords("")).toBe(0);
+    expect(countWords("   \n\t ")).toBe(0);
+    expect(countWords("hello")).toBe(1);
+    expect(countWords("  make   it\npop  ")).toBe(3);
+    expect(plainMessageLength(0)).toBe("empty message");
+    expect(plainMessageLength(1)).toBe("1 word");
+    expect(plainMessageLength(42)).toBe("42 words");
+    expect(plainMessageLength(12345)).toBe("12,345 words");
+    for (const bad of [undefined, null, NaN, -3, "42"]) {
+      expect(plainMessageLength(bad)).toBe("empty message");
+    }
+  });
+
+  test("transcript payload carries plain head beside raw ts/chars", () => {
+    const t = buildTranscript(
+      session([
+        msg("user", "make it pop please", at(2026, 11, 12, 14, 32)),
+        msg("assistant", "", at(2026, 11, 12, 14, 33)),
+      ]),
+      now,
+    );
+    expect(t.messages[0]!.plainWhen).toBe("yesterday at 2:32 pm");
+    expect(t.messages[0]!.words).toBe(4);
+    expect(t.messages[0]!.plainLength).toBe("4 words");
+    expect(t.messages[0]!.chars).toBe(18);
+    expect(t.messages[0]!.ts).toBe(at(2026, 11, 12, 14, 32));
+    expect(t.messages[1]!.plainLength).toBe("empty message");
+  });
+
+  test("served client: starter head reads plain fields, advanced keeps ISO+chars", () => {
+    const html = renderBoard(controlledState(true));
+    const start = html.indexOf("function renderTranscriptMessages");
+    const slice = html.slice(start, html.indexOf("async function openTranscript", start));
+    expect(slice).toContain("m.plainWhen");
+    expect(slice).toContain("m.plainLength");
+    expect(slice).toContain("transcriptWhen(m.ts)");
+    expect(slice).toContain("' chars'");
+    // Plain branch comes first and never touches chars/ISO helpers.
+    const plainBranch = slice.slice(slice.indexOf("if (plain)"), slice.indexOf("} else {"));
+    expect(plainBranch).not.toContain("chars");
+    expect(plainBranch).not.toContain("transcriptWhen");
   });
 });

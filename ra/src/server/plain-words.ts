@@ -322,3 +322,77 @@ export function plainApprovalText(text: unknown, home: string = homedir()): Plai
   });
   return { text: out, privateFile };
 }
+
+/**
+ * Starter workflow progress line: the runner's only progress
+ * vocabulary is "wave: <step-id>, ..." (scheduler jargon) — starter
+ * reads "Working on steps: a, b" (step ids are the author's own
+ * names, capped with an honest "and N more"). Any other line goes
+ * through plainApprovalText so a path in it can never leak raw.
+ */
+export function plainProgressLine(line: unknown, home: string = homedir()): PlainApprovalText {
+  if (typeof line !== "string") return { text: "", privateFile: false };
+  const wave = line.match(/^wave:\s*(.+)$/);
+  if (wave) {
+    const ids = wave[1]!.split(",").map((s) => cleanName(s)).filter(Boolean);
+    if (ids.length) {
+      const shown = ids.slice(0, 4);
+      const rest = ids.length - shown.length;
+      return {
+        text: `Working on step${ids.length === 1 ? "" : "s"}: ${shown.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`,
+        privateFile: false,
+      };
+    }
+  }
+  return plainApprovalText(line, home);
+}
+
+/**
+ * Starter label for where an imported skill came from: a web page
+ * is named by its site only (never the URL path/query, which can
+ * carry a signed token), a paste says so, and a folder/file on
+ * this computer is named in plain words (never the full path or
+ * username; secret-looking → "a private file" + warning flag).
+ */
+export function plainImportedSource(source: unknown, home: string = homedir()): PlainApprovalText {
+  if (typeof source !== "string" || !source.trim()) return { text: "somewhere on this computer", privateFile: false };
+  const raw = source.trim();
+  if (/^pasted\b/i.test(raw)) return { text: "pasted by you in the Board", privateFile: false };
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const host = new URL(raw).hostname;
+      if (host) return { text: `a web page at ${cleanName(host)}`, privateFile: false };
+    } catch { /* fall through to plain words */ }
+    return { text: "a web page", privateFile: false };
+  }
+  const label = plainPathLabel(raw, home);
+  if (label === "a private file") return { text: "a private file on this computer", privateFile: true };
+  if (label === "a file") return { text: "somewhere on this computer", privateFile: false };
+  return { text: `${label} on this computer`, privateFile: false };
+}
+
+const TAMPER_REASONS: Array<[RegExp, string]> = [
+  [/\(changed since import\)$/, "changed since you imported it"],
+  [/\(missing since import\)$/, "is missing since you imported it"],
+  [/\(unreadable since import\)$/, "could not be read since you imported it"],
+  [/\(added after import\)$/, "was added after you imported it"],
+];
+
+/**
+ * Starter tamper line: provenance entries are "<relpath> (<reason>
+ * since import)" — starter names the plain file and the reason in
+ * plain words; an unrecognised entry goes through
+ * plainApprovalText so no path leaks raw.
+ */
+export function plainTampered(entry: unknown, home: string = homedir()): PlainApprovalText {
+  if (typeof entry !== "string" || !entry.trim()) return { text: "a file changed since you imported it", privateFile: false };
+  const raw = entry.trim();
+  for (const [re, words] of TAMPER_REASONS) {
+    if (re.test(raw)) {
+      const file = raw.replace(re, "").trim();
+      const name = plainFileName(file);
+      return { text: `${name} ${words}`, privateFile: name === "a private file" };
+    }
+  }
+  return plainApprovalText(raw, home);
+}

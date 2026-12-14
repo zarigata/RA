@@ -655,3 +655,94 @@ describe("starter workflow plan plain-words (hostile)", () => {
     expect(slice).not.toContain("'note: ' + step.note));\n        if (step.children");
   });
 });
+
+describe("starter workflow run plain-words (hostile)", () => {
+  test("progress/result plain: no wave jargon, home path, username, or secret name; raw kept", async () => {
+    const { m } = manager(async (ctx) => {
+      ctx.onProgress("wave: analyse, check");
+      ctx.onProgress("wave: a, b, c, d, e, f");
+      ctx.onProgress("wrote /home/someone/bakery/.env");
+      return {
+        recordId: "wf-secret-record", status: "completed",
+        result: "Updated /home/someone/bakery/src/app.ts and C:\\Users\\someone\\api-token.txt; and/or 1/2 done. Key at ~/.ssh/id_rsa.",
+        stepsDone: 3, stepsTotal: 3, tokensIn: 100, tokensOut: 50, costUsd: 0,
+      };
+    });
+    const preview = await m.preview("review-thing", {}, undefined);
+    if (!preview.ok) throw new Error("preview failed");
+    expect((await m.launch(preview.token)).ok).toBe(true);
+    await until(() => m.snapshot().status === "done");
+    const snap = m.snapshot();
+    expect(snap.plainProgress[0]).toBe("Working on steps: analyse, check");
+    expect(snap.plainProgress[1]).toBe("Working on steps: a, b, c, d, and 2 more");
+    const plain = JSON.stringify({ p: snap.plainProgress, r: snap.plainResult });
+    for (const leak of ["wave:", "/home/someone", "someone", ".env", "api-token", "id_rsa", "C:", "\\Users"]) {
+      expect(plain).not.toContain(leak);
+    }
+    expect(snap.plainResult).toContain("app.ts in src");
+    expect(snap.plainResult).toContain("and/or 1/2 done");
+    expect(snap.privateFile).toBe(true);
+    // Advanced raw fields unchanged.
+    expect(snap.progress[0]).toBe("wave: analyse, check");
+    expect(snap.result).toContain("/home/someone/bakery/src/app.ts");
+    expect(snap.recordId).toBe("wf-secret-record");
+  });
+
+  test("failed status: plain error has no raw status word or record id", async () => {
+    const { m } = manager(async () => ({
+      recordId: "wf-failed-9", status: "budget_exceeded", result: "",
+      stepsDone: 1, stepsTotal: 3, tokensIn: 0, tokensOut: 0, costUsd: 0,
+    }));
+    const preview = await m.preview("review-thing", {}, undefined);
+    if (!preview.ok) throw new Error("preview failed");
+    await m.launch(preview.token);
+    await until(() => m.snapshot().status === "failed");
+    const snap = m.snapshot();
+    expect(snap.plainError).toContain("1 of 3 steps finished");
+    expect(snap.plainError).not.toContain("budget_exceeded");
+    expect(snap.plainError).not.toContain("wf-failed-9");
+    expect(snap.error).toContain("budget_exceeded");
+    expect(snap.privateFile).toBeUndefined();
+  });
+
+  test("exception error: plain error hides paths/secrets, flags private file", async () => {
+    const { m } = manager(async () => {
+      throw new Error("cannot read /home/someone/.env from C:\\Users\\someone\\deploy.ts");
+    });
+    const preview = await m.preview("review-thing", {}, undefined);
+    if (!preview.ok) throw new Error("preview failed");
+    await m.launch(preview.token);
+    await until(() => m.snapshot().status === "failed");
+    const snap = m.snapshot();
+    expect(snap.plainError).not.toContain("someone");
+    expect(snap.plainError).not.toContain(".env");
+    expect(snap.plainError).toContain("a private file");
+    expect(snap.plainError).toContain("deploy.ts");
+    expect(snap.privateFile).toBe(true);
+    expect(snap.error).toContain("/home/someone/.env");
+  });
+
+  test("clean run: no private-file flag; client starter reads plain only", async () => {
+    const { m } = manager(async (ctx) => {
+      ctx.onProgress("wave: analyse");
+      return { recordId: "wf-1", status: "completed", result: "All good.", stepsDone: 3, stepsTotal: 3, tokensIn: 1, tokensOut: 1, costUsd: 0 };
+    });
+    const preview = await m.preview("review-thing", {}, undefined);
+    if (!preview.ok) throw new Error("preview failed");
+    await m.launch(preview.token);
+    await until(() => m.snapshot().status === "done");
+    expect(m.snapshot().privateFile).toBeUndefined();
+    expect(m.snapshot().plainResult).toBe("All good.");
+    const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"));
+    const slice = html.slice(html.indexOf("function wfRenderRun"), html.indexOf("function wfApplySnapshot"));
+    expect(slice).toContain("detail ? run.progress : run.plainProgress");
+    expect(slice).toContain("detail ? run.error : run.plainError");
+    expect(slice).toContain("detail ? run.result : run.plainResult");
+    expect(slice).toContain("detail && run.tokensIn != null");
+    expect(slice).toContain("detail && run.recordId");
+    expect(slice).toContain("this run touched a private file");
+    expect(slice).not.toContain("for (const line of run.progress)");
+    expect(slice).not.toContain("el('p', 'run-error', run.error)");
+    expect(slice).not.toContain("el('p', 'run-result-text', run.result)");
+  });
+});

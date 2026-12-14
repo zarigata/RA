@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainPathLabel } from "./plain-words.ts";
+import { plainApprovalText, plainPathLabel, plainProgressLine } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -429,9 +429,13 @@ export interface BoardWorkflowSnapshot {
   startedAt: number | null;
   finishedAt: number | null;
   progress: string[];
+  /** Starter progress lines in plain words (no wave jargon/paths). */
+  plainProgress: string[];
   pendingApprovals: PendingApproval[];
   approvalsDecided: number;
   result: string | null;
+  /** Starter result text: path tokens in plain words. */
+  plainResult: string | null;
   resultTruncated: boolean;
   recordId: string | null;
   stepsDone: number | null;
@@ -441,6 +445,10 @@ export interface BoardWorkflowSnapshot {
   costUsd: number | null;
   costLabel: string | null;
   error: string | null;
+  /** Starter error in plain words (no raw status/record id/paths). */
+  plainError: string | null;
+  /** True when progress/result/error names a private file — warn. */
+  privateFile?: boolean;
 }
 
 export type PreviewOutcome =
@@ -525,6 +533,9 @@ export class BoardWorkflowManager {
   private finishedAt: number | null = null;
   private progress: string[] = [];
   private result: string | null = null;
+  private plainResult: string | null = null;
+  private plainError: string | null = null;
+  private runPrivateFile = false;
   private resultTruncated = false;
   private recordId: string | null = null;
   private stepsDone: number | null = null;
@@ -559,9 +570,11 @@ export class BoardWorkflowManager {
       startedAt: this.startedAt,
       finishedAt: this.finishedAt,
       progress: [...this.progress],
+      plainProgress: this.progress.map((line) => plainProgressLine(line).text),
       pendingApprovals: [...this.parked.values()].map((p) => ({ ...p.pending })),
       approvalsDecided: this.approvalsDecided,
       result: this.result,
+      plainResult: this.plainResult,
       resultTruncated: this.resultTruncated,
       recordId: this.recordId,
       stepsDone: this.stepsDone,
@@ -576,6 +589,11 @@ export class BoardWorkflowManager {
             ? "Practice run: no AI models were called, so there is no model cost. Any token numbers are practice estimates."
             : "Cost from RA's price table for the models used; your provider bill is the source of truth.",
       error: this.error,
+      plainError: this.plainError,
+      ...(this.runPrivateFile ||
+      this.progress.some((line) => plainProgressLine(line).privateFile)
+        ? { privateFile: true }
+        : {}),
     };
   }
 
@@ -844,6 +862,9 @@ export class BoardWorkflowManager {
     this.finishedAt = null;
     this.progress = [];
     this.result = null;
+    this.plainResult = null;
+    this.plainError = null;
+    this.runPrivateFile = false;
     this.resultTruncated = false;
     this.recordId = null;
     this.stepsDone = null;
@@ -881,6 +902,9 @@ export class BoardWorkflowManager {
           const safe = redact(outcome.result).text;
           this.resultTruncated = safe.length > RESULT_MAX;
           this.result = this.resultTruncated ? `${safe.slice(0, RESULT_MAX - 1)}…` : safe;
+          const plain = plainApprovalText(this.result);
+          this.plainResult = plain.text;
+          if (plain.privateFile) this.runPrivateFile = true;
         }
         if (this.stopRequested) {
           this.status = "stopped";
@@ -891,6 +915,7 @@ export class BoardWorkflowManager {
         } else {
           this.status = "failed";
           this.error = `The workflow ended as '${clean(outcome.status, 60)}' (${outcome.stepsDone} of ${outcome.stepsTotal} steps finished). The run record${this.recordId ? ` ${this.recordId}` : ""} has the per-step detail.`;
+          this.plainError = `It stopped before finishing (${outcome.stepsDone} of ${outcome.stepsTotal} steps finished). Advanced mode shows the exact record.`;
           this.message = "That did not finish cleanly.";
         }
         if (this.result) this.record("assistant", this.result);
@@ -902,6 +927,9 @@ export class BoardWorkflowManager {
         } else {
           this.status = "failed";
           this.error = text;
+          const plain = plainApprovalText(text);
+          this.plainError = plain.text;
+          if (plain.privateFile) this.runPrivateFile = true;
           this.message = "That did not finish cleanly. The reason is below — nothing was hidden.";
         }
       } finally {

@@ -523,3 +523,65 @@ describe("board skill import: render + craft", () => {
     expect(html).toContain(".skill-import-fact-label{flex-basis:100%}");
   });
 });
+
+describe("starter skill card plain-words (hostile)", () => {
+  test("imported source + tampered plain; raw kept for advanced; collision path advanced-only", async () => {
+    const req = new Request("http://127.0.0.1/api/skills");
+    const res = await handleBoardApi(req, new URL(req.url), {
+      loadSkillsModule: async () => ({
+        listSkills: () => [
+          {
+            name: "cool", description: "Does cool things.", source: "user",
+            path: "/home/someone/.ra/skills/cool",
+            imported: {
+              source: "/home/someone/downloads/cool-skill", importedAt: "2026-12-13T00:00:00Z",
+              untrusted: true, scripts: ["scripts/run.sh"],
+              tampered: ["scripts/run.sh (changed since import)", ".env (added after import)"],
+            },
+          },
+          {
+            name: "webby", description: "From the web.", source: "user",
+            imported: {
+              source: "https://example.com/skills/webby.md?token=sekrit123", importedAt: "2026-12-13T00:00:00Z",
+              untrusted: true, scripts: [], tampered: [],
+            },
+          },
+          {
+            name: "keyish", description: "From a private place.", source: "project",
+            imported: {
+              source: "C:\\Users\\someone\\api-token.txt", importedAt: "2026-12-13T00:00:00Z",
+              untrusted: true, scripts: [], tampered: [],
+            },
+          },
+        ],
+      }),
+    });
+    expect(res).not.toBeNull();
+    const body = (await res!.json()) as { skills: Array<Record<string, any>> };
+    const [cool, webby, keyish] = body.skills;
+    expect(cool!.imported.plainSource).toBe("cool-skill in downloads on this computer");
+    expect(cool!.imported.plainTampered).toEqual([
+      "run.sh changed since you imported it",
+      "a private file was added after you imported it",
+    ]);
+    expect(cool!.imported.privateFile).toBe(true);
+    expect(webby!.imported.plainSource).toBe("a web page at example.com");
+    expect(webby!.imported.privateFile).toBeUndefined();
+    expect(keyish!.imported.plainSource).toBe("a private file on this computer");
+    expect(keyish!.imported.privateFile).toBe(true);
+    const plain = JSON.stringify(body.skills.map((s) => [s.imported.plainSource, s.imported.plainTampered]));
+    for (const leak of ["someone", ".env", "api-token", "sekrit123", "C:", "\\Users"]) {
+      expect(plain).not.toContain(leak);
+    }
+    // Advanced raw fields unchanged.
+    expect(cool!.imported.source).toBe("/home/someone/downloads/cool-skill");
+    expect(cool!.imported.tampered[0]).toContain("scripts/run.sh");
+    const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"));
+    expect(html).toContain("s.imported.plainSource");
+    expect(html).toContain("s.imported.plainTampered");
+    expect(html).toContain("it came from a private file");
+    expect(html).toContain("detail && p.collision.kind === 'existing'");
+    expect(html).not.toContain("'Imported by you from ' + s.imported.source");
+    expect(html).not.toContain("for (const t of (s.imported.tampered || [])) li.appendChild");
+  });
+});

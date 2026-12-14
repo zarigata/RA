@@ -26,7 +26,7 @@ import { effortFor, profileSummary, providerEffortParams, providerKindForProfile
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessions, type Session } from "./session.ts";
 import { buildTranscript, sessionPreview } from "./transcript.ts";
-import { plainFileList, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
+import { plainFileList, plainImportedSource, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
@@ -2577,10 +2577,12 @@ async function loadSkills() {
       const li = el('li', 'skill-card');
       li.appendChild(el('h4', null, s.name));
       li.appendChild(el('p', null, s.description || 'A saved recipe RA can follow.'));
-      li.appendChild(el('p', 'skill-source', (s.source || 'skill') + ' skill'));
+      const sourceWords = { bundled: 'Built into RA', user: 'Your skill', project: "This project's skill" };
+      li.appendChild(el('p', 'skill-source', sourceWords[s.source] || 'A skill'));
       if (s.imported) {
-        li.appendChild(el('p', 'skill-meta', 'Imported by you from ' + s.imported.source + ' — RA treats it as untrusted and never runs its scripts.'));
-        for (const t of (s.imported.tampered || [])) li.appendChild(el('p', 'skill-warn', 'Heads up: ' + t));
+        li.appendChild(el('p', 'skill-meta', 'Imported by you from ' + (s.imported.plainSource || 'somewhere on this computer') + ' — RA treats it as untrusted and never runs its scripts.'));
+        if (s.imported.privateFile) li.appendChild(el('p', 'skill-warn', 'Careful: it came from a private file — settings or secrets. Advanced mode shows the exact place.'));
+        for (const t of (s.imported.plainTampered || [])) li.appendChild(el('p', 'skill-warn', 'Heads up: ' + t));
       }
       if (s.usage && s.usage.total > 0) {
         anyUsed = true;
@@ -2780,7 +2782,7 @@ function initSkillImport(sfx, detail) {
       box.id = 'skill-import-replace' + sfx;
       box.setAttribute('aria-label', 'Yes, ' + p.collision.replacesPlain);
       label.appendChild(box);
-      label.appendChild(el('span', null, 'Yes, ' + p.collision.replacesPlain + '. I understand the existing one will no longer be the one RA uses' + (p.collision.kind === 'existing' ? ' (' + p.collision.path + ')' : '') + '.'));
+      label.appendChild(el('span', null, 'Yes, ' + p.collision.replacesPlain + '. I understand the existing one will no longer be the one RA uses' + (detail && p.collision.kind === 'existing' ? ' (' + p.collision.path + ')' : '') + '.'));
       card.appendChild(label);
       const cont = el('button', 'btn btn-primary', detail ? 'Continue with force' : 'Continue — show me the final check');
       cont.type = 'button';
@@ -3265,11 +3267,13 @@ function wfRenderRun() {
     panel.appendChild(el('h4', null, heads[run.status] || run.workflow || 'Workflow'));
     if (run.modeLabel) panel.appendChild(el('p', null, run.modeLabel + '.'));
     panel.appendChild(el('p', null, run.message || ''));
-    if (run.progress && run.progress.length) {
+    const shownProgress = detail ? run.progress : run.plainProgress;
+    if (shownProgress && shownProgress.length) {
       const ul = el('ul', 'run-progress');
-      for (const line of run.progress) ul.appendChild(el('li', null, line));
+      for (const line of shownProgress) ul.appendChild(el('li', null, line));
       panel.appendChild(ul);
     }
+    if (run.privateFile) panel.appendChild(el('p', 'approval-warning', 'Careful: this run touched a private file — settings or secrets. Advanced mode shows the exact name.'));
     for (const a of run.pendingApprovals || []) {
       const block = el('div', 'approval-block');
       appendApprovalText(block, a, detail);
@@ -3307,13 +3311,15 @@ function wfRenderRun() {
       actions.appendChild(stopBtn);
       panel.appendChild(actions);
     }
-    if (run.error) panel.appendChild(el('p', 'run-error', run.error));
-    if (run.result) {
-      panel.appendChild(el('p', 'run-result-text', run.result));
-      if (run.resultTruncated) panel.appendChild(el('p', 'workflow-note', 'Result shortened for this page — the full text is in the run record' + (run.recordId ? ' ' + run.recordId : '') + '.'));
+    const shownError = detail ? run.error : run.plainError;
+    if (shownError) panel.appendChild(el('p', 'run-error', shownError));
+    const shownResult = detail ? run.result : run.plainResult;
+    if (shownResult) {
+      panel.appendChild(el('p', 'run-result-text', shownResult));
+      if (run.resultTruncated) panel.appendChild(el('p', 'workflow-note', 'Result shortened for this page — the full text is in the run record' + (detail && run.recordId ? ' ' + run.recordId : '') + '.'));
     }
     if (run.stepsTotal != null) {
-      panel.appendChild(el('p', null, run.stepsDone + ' of ' + run.stepsTotal + ' steps finished' + (run.tokensIn != null ? ' · ' + fmtTokens(run.tokensIn + run.tokensOut) + ' tokens' : '') + (run.costUsd != null && run.mode === 'live' ? ' · ' + fmtUsd(run.costUsd) : '') + (run.recordId ? ' · record ' + run.recordId : '')));
+      panel.appendChild(el('p', null, run.stepsDone + ' of ' + run.stepsTotal + ' steps finished' + (detail && run.tokensIn != null ? ' · ' + fmtTokens(run.tokensIn + run.tokensOut) + ' tokens' : '') + (run.costUsd != null && run.mode === 'live' ? ' · ' + fmtUsd(run.costUsd) : '') + (detail && run.recordId ? ' · record ' + run.recordId : '')));
     }
     if (run.costLabel) panel.appendChild(el('p', 'workflow-note', run.costLabel));
     runHost.appendChild(panel);
@@ -4077,7 +4083,7 @@ export interface BoardSkill {
   path?: string;
   whenToUse?: string;
   /** Import provenance (untrusted) when installed via `ra skills import`. */
-  imported?: { source: string; finalUrl?: string; importedAt: string; untrusted: true; scripts: string[]; tampered: string[] };
+  imported?: { source: string; finalUrl?: string; importedAt: string; untrusted: true; scripts: string[]; tampered: string[]; plainSource: string; plainTampered: string[]; privateFile?: boolean };
   /** Real invocation counts (skills-usage.ts); null = never used yet. */
   usage?: { total: number; lastAt: string; bySurface: Record<string, number> } | null;
 }
@@ -4153,6 +4159,14 @@ function normalizeSkills(raw: unknown): BoardSkill[] | null {
         ? {
             imported: {
               source: imp.source,
+              plainSource: plainImportedSource(imp.source).text,
+              ...(plainImportedSource(imp.source).privateFile ||
+              (Array.isArray(imp.tampered) && imp.tampered.some((t) => typeof t === "string" && plainTampered(t).privateFile))
+                ? { privateFile: true }
+                : {}),
+              plainTampered: Array.isArray(imp.tampered)
+                ? imp.tampered.filter((x): x is string => typeof x === "string").map((t) => plainTampered(t).text)
+                : [],
               ...(typeof imp.finalUrl === "string" ? { finalUrl: imp.finalUrl } : {}),
               importedAt: imp.importedAt,
               untrusted: true as const,

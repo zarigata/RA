@@ -250,7 +250,14 @@ parameter = starter.
      `ask` (web never auto-approves, PROVISIONAL; 15-minute deny
      timeout). Recorded-mode token/cost numbers are labelled practice
      estimates; live cost is labelled price-table, provider bill is
-     truth.
+     truth. Starter run words are server-precomputed plain fields
+     (2026-12-14): progress reads "Working on steps: analyse, check"
+     (no runner wave jargon), result/error path tokens read plain
+     file labels with secret-looking names as "a private file" plus
+     a brass warning in both modes, a failed status reads plain
+     steps-finished words, and token totals + record id are
+     advanced-only; the starter client never reads raw
+     progress/result/error (test-pinned), advanced keeps them raw.
   Screenshots `docs/assets/ra-board-workflow-launcher{,-narrow}-2026-12-13.png`
   (real shipped workflow list + review-change plan preview from the
   daemon; nothing was launched). Tests inject a scripted executor +
@@ -282,6 +289,14 @@ parameter = starter.
   checkbox naming what it replaces plus a force re-preview; the
   client can never name a path (user target default, project from
   daemon cwd); secrets redacted before display; busy Board job 409.
+  Starter skill cards read plain words (2026-12-14): source reads
+  "Your skill" / "Built into RA", an imported skill's origin reads
+  "cool-skill in downloads on this computer" / "a web page at
+  example.com" (never the full path, username, or URL query) with a
+  private-file warning when secret-looking, tamper flags read plain
+  file + reason, and the import collision checkbox names the
+  existing path in advanced only; advanced registry keeps raw
+  source/tampered/path.
   See `docs/SKILLS.md`.
   `POST /api/promptup {prompt}` dynamically imports
   `../promptup-project.ts` `promptUpForProject` (daemon cwd — never a

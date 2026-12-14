@@ -10,6 +10,7 @@
 import { describe, expect, test, beforeAll, afterAll } from "bun:test";
 import {
   AgentTreeStore,
+  buildBand,
   buildBoardState,
   handleBoardApi,
   plainStatus,
@@ -178,10 +179,10 @@ describe("starter mode render (P9.1)", () => {
 
   test("hostile task titles stay escaped in starter", () => {
     const state = controlledState(true);
-    state.tasks[0]!.title = "<script>alert(1)</script>";
+    state.tasks[0]!.title = "<script>alert(1)</script> now";
     const pop = starterSlice(renderBoard(state));
     expect(pop).not.toContain("<script>alert(1)</script>");
-    expect(pop).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(pop).toContain("&lt;script&gt;alert(1)&lt;/script&gt; now");
   });
 
   test("plainStatus maps every internal status to human words", () => {
@@ -190,6 +191,41 @@ describe("starter mode render (P9.1)", () => {
     expect(plainStatus("error").word).toBe("Needs attention");
     expect(plainStatus("cancelled").word).toBe("Stopped");
     expect(plainStatus("saved").word).toBe("Saved");
+  });
+});
+
+describe("starter result/status/undo plain-words (P9 queue)", () => {
+  test("path titles and file paths never reach starter; advanced keeps raw files", () => {
+    const state = controlledState(true);
+    state.tasks[0]!.title = "/home/nick/projects/bakery";
+    state.band.activeTask = "/home/nick/projects/bakery";
+    state.band.starterActiveTask = undefined;
+    state.checkpoints = [{ id: "cp1", ts: Date.now(), files: [
+      "/home/nick/projects/bakery/index.html", "/home/nick/projects/bakery/.env",
+      "src/style.css", "src/app.ts", "src/extra.ts",
+    ] }];
+    const html = renderBoard(state);
+    const starter = starterSlice(html);
+    expect(starter).toContain("Work in bakery");
+    expect(starter).toContain("index.html, a private file, style.css, app.ts, and 1 more");
+    expect(starter).not.toContain("/home/nick");
+    expect(starter).not.toContain(".env");
+    expect(starter).not.toContain("src/style.css");
+    // Advanced checkpoint list still shows the raw recorded paths.
+    expect(html).toContain("/home/nick/projects/bakery/index.html");
+  });
+
+  test("buildBand precomputes starterActiveTask; client reads only that", () => {
+    const band = buildBand([{
+      id: "n1", role: "coder", task: "/home/nick/projects/bakery", status: "running",
+      kind: "agent", tokensIn: 0, tokensOut: 0, costUsd: 0,
+      startedAt: Date.now(), children: [],
+    }], Date.now(), [], null);
+    expect(band.activeTask).toBe("/home/nick/projects/bakery");
+    expect(band.starterActiveTask).toBe("Work in bakery");
+    const html = renderBoard(controlledState(true));
+    expect(html).toContain("(s.band.starterActiveTask || 'Your request')");
+    expect(html).not.toContain("(s.band.activeTask ||");
   });
 });
 

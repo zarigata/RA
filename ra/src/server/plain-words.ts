@@ -205,3 +205,34 @@ export function plainTaskTitle(title: unknown, home: string = homedir()): string
   const label = plainProjectLabel(t, home);
   return label === "no project folder" ? "Saved work" : `Work ${label}`;
 }
+
+const PRIVATE_FILE =
+  /^(id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|.*\.(pem|key|p12|pfx))$/i;
+
+/**
+ * Starter file name: the file's own name only, never its folder
+ * path (which can carry a username or a secret-looking segment).
+ * Secret-looking names (.env, *token*, key files, long key-like
+ * tokens) read "a private file"; missing/empty/control-only input
+ * reads "a file" instead of inventing a name.
+ */
+export function plainFileName(file: unknown): string {
+  if (typeof file !== "string") return "a file";
+  const segs = segmentsOf(file.trim());
+  if (!segs.length) return "a file";
+  const name = cleanName(segs[segs.length - 1]!);
+  if (!name || name === "." || name === "..") return "a file";
+  if (looksSecret(name) || PRIVATE_FILE.test(name)) return "a private file";
+  return name;
+}
+
+/**
+ * Starter file list: up to `max` plain file names, then an honest
+ * "and N more" for the rest. Non-array input is an empty list.
+ */
+export function plainFileList(files: unknown, max = 4): string {
+  if (!Array.isArray(files) || !files.length) return "";
+  const shown = files.slice(0, Math.max(0, max)).map(plainFileName);
+  const rest = files.length - shown.length;
+  return rest > 0 ? `${shown.join(", ")}, and ${rest} more` : shown.join(", ");
+}

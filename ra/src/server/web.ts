@@ -26,7 +26,7 @@ import { effortFor, profileSummary, providerEffortParams, providerKindForProfile
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessions, type Session } from "./session.ts";
 import { buildTranscript, sessionPreview } from "./transcript.ts";
-import { plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
+import { plainFileList, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
@@ -300,6 +300,8 @@ export interface BandState {
   tokensIn: number;
   tokensOut: number;
   activeTask: string | null;
+  /** Starter plain-words active task (never a raw path). */
+  starterActiveTask?: string | null;
   activeElapsedMs: number;
   activeModel: string | null;
   activeHarness: string | null;
@@ -600,6 +602,7 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
     tokensIn: reports.reduce((s, r) => s + r.inputTokens, 0),
     tokensOut: reports.reduce((s, r) => s + r.outputTokens, 0),
     activeTask: active ? active.task : null,
+    starterActiveTask: active ? plainTaskTitle(active.task) : null,
     activeElapsedMs: active ? Math.max(0, now - active.startedAt) : 0,
     activeModel: active?.model ?? null,
     activeHarness: active?.model ? resolveRunHarness(active.model).profile.id : null,
@@ -2191,7 +2194,7 @@ function renderStarterStatus(s) {
   host.textContent = '';
   if (s.band && s.band.runningNodes > 0) {
     host.appendChild(el('h3', null, 'Working now'));
-    host.appendChild(el('p', 'status-live', (s.band.activeTask || 'Your request') + ' — this page updates itself while RA works.'));
+    host.appendChild(el('p', 'status-live', (s.band.starterActiveTask || 'Your request') + ' — this page updates itself while RA works.'));
   } else {
     host.appendChild(el('h3', null, 'Ready when you are'));
     host.appendChild(el('p', null, 'Nothing is running right now. Describe what you want above, then press Run. Nothing changes on your computer until you do.'));
@@ -3730,7 +3733,7 @@ function plainDuration(ms: number): string {
 function renderStarterStatus(state: BoardState): string {
   const band = state.band;
   if (band.runningNodes > 0) {
-    const what = band.activeTask ? escapeHtml(band.activeTask) : "your request";
+    const what = escapeHtml(band.starterActiveTask || (band.activeTask ? plainTaskTitle(band.activeTask) : "your request"));
     return `<h3>Working now</h3><p class="status-live">${what} — started ${escapeHtml(plainDuration(band.activeElapsedMs))} ago. You can watch here; this page updates itself.</p>`;
   }
   return `<h3>Ready when you are</h3><p>Nothing is running right now. Describe what you want above, then press <strong>Run</strong>. Nothing changes on your computer until you do.</p>`;
@@ -3745,12 +3748,12 @@ function renderStarterResult(state: BoardState): string {
   const lines: string[] = [];
   if (latest) {
     const st = plainStatus(latest.status);
-    lines.push(`<p><span class="plain-pill plain-pill-${st.cls}">${st.word}</span> <span class="result-strong">${escapeHtml(latest.title)}</span></p>`);
+    lines.push(`<p><span class="plain-pill plain-pill-${st.cls}">${st.word}</span> <span class="result-strong">${escapeHtml(latest.starterTitle || plainTaskTitle(latest.title))}</span></p>`);
     lines.push(`<p>Took ${escapeHtml(plainDuration(latest.durationMs))}. Automatic checks: ${latest.tests === "pass" ? "passed" : latest.tests === "fail" ? "failed — open Advanced mode or ask for a fix" : "not run for this piece of work"}.</p>`);
     if (latest.costUsd > 0) lines.push(`<p>Cost so far for this piece of work: ${fmtUsd(latest.costUsd)}.</p>`);
   }
   if (undoPoint) {
-    lines.push(`<p>Undo point saved: a copy of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} from before the last change (${escapeHtml(undoPoint.files.slice(0, 4).join(", "))}${undoPoint.files.length > 4 ? ", …" : ""}). Press <strong>Undo</strong> above to see exactly what going back would do.</p>`);
+    lines.push(`<p>Undo point saved: a copy of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} from before the last change (${escapeHtml(plainFileList(undoPoint.files))}). Press <strong>Undo</strong> above to see exactly what going back would do.</p>`);
   }
   return `<div class="result-card"><h3>Latest result</h3>${lines.join("")}</div>`;
 }
@@ -3778,7 +3781,7 @@ function renderUndoPanel(state: BoardState): string {
   // is restored until "Yes, undo it" confirms that exact preview.
   return `<h3>Undo the last change</h3>
 <div class="undo-body" aria-live="polite">
-<p>Before the last change, RA saved copies of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} (${escapeHtml(undoPoint.files.slice(0, 4).join(", "))}${undoPoint.files.length > 4 ? ", …" : ""}). Opening this panel checks exactly what undoing would do — nothing changes until you say yes. The terminal <code>ra undo</code> does the same thing.</p>
+<p>Before the last change, RA saved copies of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} (${escapeHtml(plainFileList(undoPoint.files))}). Opening this panel checks exactly what undoing would do — nothing changes until you say yes. The terminal <code>ra undo</code> does the same thing.</p>
 </div>`;
 }
 

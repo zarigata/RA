@@ -26,6 +26,8 @@ import {
 } from "../src/server/web.ts";
 import {
   plainProjectLabel,
+  plainFileList,
+  plainFileName,
   plainTaskTitle,
   plainProjectName,
   plainWhen,
@@ -590,5 +592,40 @@ describe("plain words: starter message heads", () => {
     const plainBranch = slice.slice(slice.indexOf("if (plain)"), slice.indexOf("} else {"));
     expect(plainBranch).not.toContain("chars");
     expect(plainBranch).not.toContain("transcriptWhen");
+  });
+});
+
+describe("plain words: starter file names (result/status/undo)", () => {
+  test("file name only, never the folder path", () => {
+    expect(plainFileName("/home/nick/projects/bakery/index.html")).toBe("index.html");
+    expect(plainFileName("src/pages/menu.css")).toBe("menu.css");
+    expect(plainFileName("C:\\Users\\nick\\bakery\\app.ts")).toBe("app.ts");
+    expect(plainFileName("index.html")).toBe("index.html");
+    expect(plainFileName("my résumé page.html")).toBe("my résumé page.html");
+  });
+
+  test("secret-looking names read as a private file", () => {
+    for (const f of ["/home/nick/bakery/.env", ".env.local", "config/api-key.txt",
+      "secrets/token.json", "home/id_rsa", "certs/server.pem", "keys/signing.key",
+      "x/sk-abcdefghijklmnopqrstuvwx"]) {
+      expect(plainFileName(f)).toBe("a private file");
+    }
+  });
+
+  test("missing/hostile input says a file, huge names capped, controls stripped", () => {
+    for (const bad of [undefined, null, 42, "", "   ", "/", "..", "."]) {
+      expect(plainFileName(bad)).toBe("a file");
+    }
+    expect(plainFileName(`a/${"x".repeat(200)}.html`).length).toBeLessThanOrEqual(48);
+    expect(plainFileName("a/ind\u0007ex.html")).toBe("index.html");
+  });
+
+  test("file list caps with an honest and-N-more", () => {
+    expect(plainFileList(["/a/index.html", "b/style.css"])).toBe("index.html, style.css");
+    expect(plainFileList(["a/1.ts", "a/2.ts", "a/3.ts", "a/4.ts", "a/5.ts", "a/6.ts"]))
+      .toBe("1.ts, 2.ts, 3.ts, 4.ts, and 2 more");
+    expect(plainFileList([])).toBe("");
+    expect(plainFileList("index.html")).toBe("");
+    expect(plainFileList([null, "/home/nick/.env"])).toBe("a file, a private file");
   });
 });

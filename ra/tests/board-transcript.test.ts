@@ -170,7 +170,10 @@ describe("GET /api/session-transcript", () => {
   test("missing id is a named 400", async () => {
     const r = handleTranscriptApi(url(""), deps);
     expect(r.status).toBe(400);
-    expect((await r.json()).error).toContain("id is required");
+    const body = await r.json();
+    expect(body.error).toBe("transcript_id_required");
+    expect(body.message).toContain("id is required");
+    expect(body.plainMessage).toContain("past conversations");
   });
 
   test("overlong id is a named 400 before any lookup", async () => {
@@ -186,7 +189,10 @@ describe("GET /api/session-transcript", () => {
     for (const id of ["nope", "../../etc/passwd", "<script>alert(1)</script>", "a/b/c"]) {
       const r = handleTranscriptApi(url(`?id=${encodeURIComponent(id)}`), deps);
       expect(r.status).toBe(404);
-      expect((await r.json()).error).toContain("unknown session");
+      const body = await r.json();
+      expect(body.error).toBe("transcript_unknown_session");
+      expect(body.message).toBe(`unknown session: ${id}`);
+      expect(body.plainMessage).not.toContain(id);
     }
   });
 

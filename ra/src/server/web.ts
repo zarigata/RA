@@ -3726,8 +3726,14 @@ async function openTranscript(sessionId, opener) {
     const r = await fetch('/api/session-transcript?id=' + encodeURIComponent(sessionId));
     const body = await r.json().catch(() => ({}));
     if (!r.ok || !body.transcript) {
-      title.textContent = transcriptPlain() ? 'That conversation could not be opened' : 'Transcript unavailable';
-      card.appendChild(el('p', 'transcript-meta', body.error || 'Something went wrong on this computer. The saved conversation itself is untouched.'));
+      const plainErr = transcriptPlain();
+      title.textContent = plainErr ? 'That conversation could not be opened' : 'Transcript unavailable';
+      // Starter reads plainMessage only — body.error/message can carry
+      // the raw session id (ids can be project paths). Advanced keeps
+      // the exact message.
+      card.appendChild(el('p', 'transcript-meta', plainErr
+        ? (body.plainMessage || 'Something went wrong on this computer. Nothing changed — pick one from your past conversations and try again.')
+        : (body.message || body.error || 'Something went wrong on this computer. The saved conversation itself is untouched.')));
       return;
     }
     transcriptData = body.transcript;
@@ -4604,11 +4610,30 @@ export async function handleRunApprovalApi(req: Request, deps: BoardApiDeps = {}
  */
 export function handleTranscriptApi(url: URL, deps: BoardApiDeps = {}): Response {
   const id = url.searchParams.get("id") ?? "";
-  if (!id) return apiJson({ ok: false, error: "id is required: pass ?id=<session id> from the sessions list" }, 400);
-  if (id.length > 512) return apiJson({ ok: false, error: "id is too long to be a session id" }, 400);
+  // Stable error code + advanced message (exact id kept — the user
+  // supplied it, and advanced is decision/debug evidence) + starter
+  // plainMessage, which must never carry the id: ids can be project
+  // paths. Starter client renders plainMessage only.
+  if (!id) return apiJson({
+    ok: false,
+    error: "transcript_id_required",
+    message: "id is required: pass ?id=<session id> from the sessions list",
+    plainMessage: "RA was not told which conversation to open, so nothing was opened. Nothing changed. Pick one from your past conversations and try again.",
+  }, 400);
+  if (id.length > 512) return apiJson({
+    ok: false,
+    error: "transcript_id_too_long",
+    message: "id is too long to be a session id",
+    plainMessage: "That conversation could not be opened — the name RA was given for it is far too long to be one of yours. Nothing changed. Pick one from your past conversations and try again.",
+  }, 400);
   const find = deps.findSessionById ?? findSession;
   const session = find(id);
-  if (!session) return apiJson({ ok: false, error: `unknown session: ${id}` }, 404);
+  if (!session) return apiJson({
+    ok: false,
+    error: "transcript_unknown_session",
+    message: `unknown session: ${id}`,
+    plainMessage: "RA could not find that conversation on this computer — it may have been removed, or it belongs to a different project. Nothing changed. Pick one from your past conversations and try again.",
+  }, 404);
   return apiJson({ ok: true, transcript: buildTranscript(session) });
 }
 

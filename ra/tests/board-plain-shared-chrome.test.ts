@@ -67,6 +67,13 @@ describe("palette + skip-link plain words", () => {
     expect(html).toContain('role="combobox"');
   });
 
+  test("narrow palette rule follows the base rule (cascade pin)", () => {
+    const base = html.indexOf("#palette{position:fixed");
+    const narrow = html.lastIndexOf("@media(max-width:640px){#palette{left:var(--s3);right:var(--s3);width:auto;margin-left:0}}");
+    expect(base).toBeGreaterThan(-1);
+    expect(narrow).toBeGreaterThan(base);
+  });
+
   test("empty/huge/offline chrome: static text, no interpolation to break", () => {
     // Chrome is server-rendered static copy: an empty board (no
     // tasks/sessions/models) still carries it whole, and nothing in

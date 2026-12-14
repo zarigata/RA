@@ -1866,6 +1866,9 @@ code{font-family:var(--font-mono);color:var(--brass2)}
 #palette-list li .palette-hint{font-size:var(--fs-xs);color:var(--dim)}
 #palette-list li[aria-selected="true"]{background:var(--panel3);color:var(--text)}
 .palette-foot{padding:var(--s2) var(--s4);border-top:1px solid var(--line-soft);color:var(--dim);font-size:var(--fs-xs)}
+/* Narrow: this must follow the base #palette rule above — the
+   earlier 640px block loses the cascade to it (390px overflow). */
+@media(max-width:640px){#palette{left:var(--s3);right:var(--s3);width:auto;margin-left:0}}
 /* ---- transcript viewer (P9 queue; shared starter + advanced) ---- */
 .btn-small{padding:.35rem .9rem;min-height:2.5rem;font-size:var(--fs-sm)}
 .conversation-list{margin:0;padding:0;list-style:none}

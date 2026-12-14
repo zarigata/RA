@@ -117,7 +117,7 @@ describe("workflow list + plan preview (nothing runs)", () => {
     expect(p.steps.map((s) => s.plain)).toEqual([
       "Use a helper on this computer to list the files that match a pattern",
       "Ask a practice helper to look around and report what it finds — no AI model is called",
-      "Check by running a command: bun test x.test.ts in tests",
+      "Check the work — run the project's automatic checks",
     ]);
     expect(p.writes).toEqual(["src"]);
     expect(p.commands).toContain("bun test tests/x.test.ts");
@@ -605,10 +605,11 @@ describe("starter workflow plan plain-words (hostile)", () => {
     expect(p.writes).toContain("C:\\Users\\someone\\api-token.txt");
   });
 
-  test("clean plan has no private-file flag; plain commands stay readable", () => {
+  test("clean plan has no private-file flag; plain commands describe, never quote", () => {
     const p = shapeWorkflowPreview(reviewDef, "/w/review-thing.ts", { range: "HEAD" }, "recorded");
     expect(p.privateFile).toBeUndefined();
-    expect(p.plainCommands).toContain("bun test x.test.ts in tests");
+    expect(p.plainCommands).toContain("Run the project's automatic checks");
+    expect(p.plainCommands.join(" ")).not.toContain("bun test");
     expect(p.plainWarnings.join(" ")).toContain("can change files in: src");
   });
 

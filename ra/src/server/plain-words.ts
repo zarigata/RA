@@ -1157,6 +1157,305 @@ export function plainStepTool(tool: unknown): string {
   }
 }
 
+/**
+ * Starter description of one command a workflow plan can run, from
+ * its argv. Starter never reads shell text: no program flags, no
+ * `{cwd}`-style placeholders, no paths, no secret values. What it
+ * reads is what the command does in human words — automatic
+ * checks, a saved script (named by its plain file label), the
+ * project's saved history, deleting files, fetching from the
+ * internet (site words only) — because approving the plan is the
+ * decision. Anything unrecognised, and any command the author
+ * wrote out in full for a shell, says so honestly and points at
+ * Advanced for the exact text. Display only — advanced keeps the
+ * exact argv, and `privateFile` still flags a secret-looking file
+ * anywhere in the argv so the UI warns.
+ */
+export interface PlainPlanCommand {
+  text: string;
+  privateFile: boolean;
+}
+
+function commandArgv(argv: unknown): string[] {
+  if (!Array.isArray(argv)) return [];
+  return argv
+    .filter((a): a is string => typeof a === "string")
+    // eslint-disable-next-line no-control-regex
+    .map((a) => a.replace(/[\u0000-\u001f\u007f]/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 64);
+}
+
+function argvTouchesPrivateFile(tokens: string[]): boolean {
+  return tokens.some((token) => {
+    const value = token.includes("=") ? token.slice(token.indexOf("=") + 1) : token;
+    return value.split(/[\\/]+/).some(
+      (seg) => looksSecret(seg) || PRIVATE_FILE.test(seg),
+    );
+  });
+}
+
+/** Program word from argv[0]: folder, extension and version stripped. */
+function programWord(token: string): string {
+  const base = segmentsOf(token.replace(/^\{cwd\}[\\/]?/, "")).pop() ?? "";
+  return base.toLowerCase().replace(/\.(exe|cmd|bat|com)$/, "").replace(/[\d.]+$/, "");
+}
+
+/** Plain label for a script/file argument, placeholders resolved. */
+function scriptLabel(arg: string, home: string): string {
+  const resolved = arg.replace(/^\{cwd\}[\\/]?/, "").replace(/\{cwd\}/g, "project");
+  if (!resolved || resolved === "project") return "";
+  const label = plainPathLabel(resolved, home);
+  return label === "a file" ? "" : label;
+}
+
+const CHECK_PROGRAMS = new Set(["pytest", "jest", "vitest", "mocha", "phpunit", "rspec"]);
+const RUNTIME_PROGRAMS = new Set(["bun", "node", "deno", "python", "ruby", "php", "perl", "tsx", "ts-node"]);
+const PACKAGE_PROGRAMS = new Set(["npm", "pnpm", "yarn", "pip", "uv", "cargo", "gem", "composer", "go", "make", "cmake", "ninja", "gradle", "mvn"]);
+const SHELL_PROGRAMS = new Set(["sh", "bash", "zsh", "fish", "powershell", "pwsh", "cmd"]);
+
+export function plainPlanCommand(argv: unknown, home: string = homedir()): PlainPlanCommand {
+  const tokens = commandArgv(argv);
+  const privateFile = argvTouchesPrivateFile(tokens);
+  const say = (text: string): PlainPlanCommand => ({ text, privateFile });
+  if (!tokens.length) return say("Run a saved command on this computer");
+  const program = programWord(tokens[0]!);
+  const args = tokens.slice(1);
+  const words = args.filter((a) => !a.startsWith("-"));
+  const first = (words[0] ?? "").toLowerCase();
+  const scriptArg = words.find((a) => /[\\/]/.test(a) || /\.[a-z0-9]{1,8}$/i.test(a));
+  const script = scriptArg ? scriptLabel(scriptArg, home) : "";
+  const isCheckScript = scriptArg !== undefined &&
+    /(^|[\\/._-])(test|tests|spec|check|verify)([\\/._-]|$)/i.test(scriptArg);
+
+  // Administrator permission is decision-relevant: name it, then
+  // describe the command it wraps.
+  if (program === "sudo" || program === "doas") {
+    const inner = plainPlanCommand(args.filter((a) => !a.startsWith("-")), home);
+    return { text: `With administrator permission: ${inner.text.charAt(0).toLowerCase()}${inner.text.slice(1)}`, privateFile: privateFile || inner.privateFile };
+  }
+  // A shell command written out in full: describe a single simple
+  // command; anything chained/redirected is the author's exact
+  // text, which only Advanced shows — say so instead of guessing.
+  if (SHELL_PROGRAMS.has(program)) {
+    const flagAt = args.findIndex((a) => /^-(c|command)$/i.test(a) || a === "/c");
+    const inner = flagAt >= 0 ? args.slice(flagAt + 1).join(" ") : "";
+    if (inner && !/[;&|<>`$()]/.test(inner)) {
+      const described = plainPlanCommand(inner.split(/\s+/), home);
+      return { text: `${described.text} (written out by the workflow author)`, privateFile: privateFile || described.privateFile };
+    }
+    return say("Run a command the workflow author wrote out in full — switch to Advanced to read it exactly before approving");
+  }
+  if (CHECK_PROGRAMS.has(program) || isCheckScript ||
+      (first === "test" && (RUNTIME_PROGRAMS.has(program) || PACKAGE_PROGRAMS.has(program)))) {
+    return say("Run the project's automatic checks");
+  }
+  if (program === "git") {
+    if (["status", "log", "diff", "show", "blame", "branch", "tag"].includes(first)) {
+      return say("Look at the project's saved history");
+    }
+    if (["add", "commit"].includes(first)) return say("Save a snapshot of the project's changes");
+    if (first === "push") return say("Send the project's saved history to its online home");
+    if (["pull", "fetch", "clone"].includes(first)) return say("Bring in the project's saved history from online");
+    if (["checkout", "switch", "restore", "reset", "clean", "stash"].includes(first)) {
+      return say("Change which saved version of the project is on disk — this can replace files");
+    }
+    return say("Work with the project's saved history");
+  }
+  if (["grep", "rg", "ag", "ack", "findstr"].includes(program)) {
+    return say("Search the project's files for matching words");
+  }
+  if (["find", "fd", "ls", "dir", "tree"].includes(program)) return say("List files on this computer");
+  if (["cat", "head", "tail", "less", "more", "type"].includes(program)) {
+    return say(script ? `Read a file on this computer (${script})` : "Read a file on this computer");
+  }
+  if (["cp", "copy", "xcopy", "robocopy"].includes(program)) return say("Copy files on this computer");
+  if (["mv", "move", "ren", "rename"].includes(program)) return say("Move or rename files on this computer");
+  if (["rm", "del", "rmdir", "erase", "remove-item"].includes(program)) {
+    return say("Delete files on this computer");
+  }
+  if (["mkdir", "touch", "new-item"].includes(program)) return say("Create files or folders on this computer");
+  if (["chmod", "chown", "icacls"].includes(program)) return say("Change who may open files on this computer");
+  if (["tar", "zip", "unzip", "7z", "gzip", "gunzip"].includes(program)) {
+    return say("Pack or unpack files on this computer");
+  }
+  if (["curl", "wget", "invoke-webrequest", "invoke-restmethod"].includes(program)) {
+    const url = args.find((a) => /^https?:\/\//i.test(a));
+    return say(url
+      ? `Fetch something from the internet (${plainImportedSource(url, home).text})`
+      : "Fetch something from the internet");
+  }
+  if (["ssh", "scp", "sftp", "rsync"].includes(program)) return say("Connect to another computer");
+  if (["kill", "pkill", "killall", "stop-process"].includes(program)) {
+    return say("Stop a program running on this computer");
+  }
+  if (["open", "xdg-open", "start"].includes(program)) return say("Open something on this computer");
+  if (["echo", "printf"].includes(program)) return say("Print a message");
+  if (program === "sleep") return say("Wait a moment");
+  if (["true", "false", "test", "["].includes(program)) return say("Run a small built-in check");
+  if (["docker", "podman", "kubectl"].includes(program)) {
+    return say("Start or manage a packaged copy of a program");
+  }
+  if (["ffmpeg", "convert", "magick", "pandoc"].includes(program)) {
+    return say("Work on sound, picture or document files");
+  }
+  if (["sqlite", "psql", "mysql", "redis-cli", "mongosh"].includes(program)) {
+    return say("Work with a store of saved information");
+  }
+  if (["tsc", "eslint", "prettier", "biome", "ruff", "flake8", "mypy"].includes(program)) {
+    return say("Check the project's code for mistakes");
+  }
+  if (["npx", "bunx", "uvx"].includes(program) || (PACKAGE_PROGRAMS.has(program) && ["dlx", "exec"].includes(first))) {
+    return say("Download and run a tool from the internet");
+  }
+  if (PACKAGE_PROGRAMS.has(program) || program === "bun") {
+    if (["install", "add", "remove", "update", "upgrade", "ci", "sync"].includes(first)) {
+      return say("Download or update the extra parts this project uses");
+    }
+    if (["build", "compile", "bundle"].includes(first) || ["make", "cmake", "ninja"].includes(program)) {
+      return say("Build the project from its code");
+    }
+    if (["run", "exec", "task"].includes(first) && words[1] && /^(test|check|verify)/i.test(words[1])) {
+      return say("Run the project's automatic checks");
+    }
+    if (program !== "bun" && !RUNTIME_PROGRAMS.has(program)) {
+      const job = ["run", "exec", "task"].includes(first) && words[1]
+        ? plainDisplayName(words[1], "") : "";
+      return say(job ? `Run the project's saved \u201c${job}\u201d job` : "Run one of this project's saved jobs");
+    }
+  }
+  if (RUNTIME_PROGRAMS.has(program)) {
+    if (first === "run" || first === "exec") {
+      if (script) return say(`Run a saved script (${script})`);
+      const job = words[1] ? plainDisplayName(words[1], "") : "";
+      if (words[1] && /^(test|check|verify)/i.test(words[1])) return say("Run the project's automatic checks");
+      return say(job ? `Run the project's saved \u201c${job}\u201d job` : "Run one of this project's saved jobs");
+    }
+    if (args.includes("-m")) return say("Run a saved part of this project");
+    return say(script ? `Run a saved script (${script})` : "Run a saved script on this computer");
+  }
+  const name = plainDisplayName(program, "");
+  return say(name
+    ? `Run the \u201c${name}\u201d command on this computer`
+    : "Run a saved command on this computer");
+}
+
+// Operator words an author may write into a step title. Starter
+// reads the same step in human words; advanced keeps the title.
+const PLAIN_STEP_TITLE_WORDS: Record<string, string> = {
+  ...PLAIN_INPUT_NAME_WORDS,
+  grep: "search files for",
+  rg: "search files for",
+  glob: "list files matching",
+  git: "saved history",
+  matrix: "table",
+  routing: "choosing",
+  route: "choice",
+  budget: "spending limit",
+  tokens: "AI usage",
+  scout: "look around",
+  critic: "check the work",
+  verify: "double-check",
+  builder: "build",
+  planner: "plan",
+  refactor: "tidy up",
+  lint: "code check",
+  compile: "build",
+  deploy: "publish",
+  fetch: "bring in",
+  parse: "read",
+  render: "draw",
+  cache: "saved copies",
+  config: "settings",
+  regex: "pattern",
+  worktree: "separate copy",
+  commit: "saved snapshot",
+  push: "send online",
+  pull: "bring in",
+  merge: "combine",
+  argv: "command details",
+  stdin: "input",
+  stdout: "output",
+  stderr: "messages",
+  subprocess: "helper program",
+  repo: "project",
+  env: "settings",
+  sdk: "toolkit",
+  ids: "names",
+  gate: "check",
+  deterministic: "repeatable",
+};
+
+const STEP_TITLE_FILE_EXT =
+  /\.(ts|tsx|js|jsx|mjs|cjs|json|md|py|rs|go|gd|sh|toml|ya?ml|css|html?|txt)$/i;
+
+/**
+ * Starter step title: the author's own title with operator words
+ * translated ("grep harness matrix.ts" → "search files for AI
+ * model setup table"), file tokens named by their plain stem,
+ * pack-inventory parentheticals ("(glob src/**)", "(read x.ts)")
+ * dropped, placeholders and flags never shown, secret-looking
+ * names read "a private file" with the warning flag. A slug/camel
+ * title goes through plainDisplayName first. Display only —
+ * advanced keeps the exact title.
+ */
+export function plainStepTitle(title: unknown, fallback = "A step"): PlainApprovalText {
+  if (typeof title !== "string" || !title.trim()) return { text: fallback, privateFile: false };
+  let privateFile = false;
+  let raw = title.trim();
+  // Pack-inventory parentheticals carry patterns/paths, not meaning.
+  raw = raw.replace(/\((?:glob|read|pack tool)\b[^)]*\)/gi, " ");
+  // Author asides with equations are operator notes, not the step.
+  raw = raw.replace(/\([^)]*=[^)]*\)/g, " ");
+  const words: string[] = [];
+  for (const token of raw.split(/\s+/)) {
+    // eslint-disable-next-line no-control-regex
+    const clean = token.replace(/[\u0000-\u001f\u007f]/g, "")
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "");
+    if (!clean || clean.startsWith("-")) continue;
+    if (/^\{[^}]*\}$/.test(clean)) {
+      words.push(clean === "{cwd}" ? "this project" : "each item");
+      continue;
+    }
+    if (/^https?:\/\//i.test(clean)) {
+      words.push(plainImportedSource(clean).text);
+      continue;
+    }
+    const bare = clean.replace(/^[{[(]+|[})\].,;:!?]+$/g, "");
+    if (!bare) continue;
+    if (looksSecret(bare) || PRIVATE_FILE.test(bare) ||
+        bare.split(/[\\/]+/).some((s) => looksSecret(s) || PRIVATE_FILE.test(s))) {
+      privateFile = true;
+      words.push("a private file");
+      continue;
+    }
+    if (/[\\/]/.test(bare) || STEP_TITLE_FILE_EXT.test(bare)) {
+      const stem = (segmentsOf(bare).pop() ?? "").replace(STEP_TITLE_FILE_EXT, "");
+      const stemWords = stem
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .split(/[-_]+/).filter(Boolean)
+        .map((w) => PLAIN_STEP_TITLE_WORDS[w.toLowerCase()] ?? w.toLowerCase());
+      if (stemWords.length) words.push(stemWords.join(" "));
+      continue;
+    }
+    if (/[*?[\]]/.test(bare)) continue; // a file pattern, not words
+    // Slug/camel tokens split into words, then operator words map.
+    const split = bare
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .split(/[-_]+/)
+      .filter(Boolean);
+    for (const part of split) {
+      words.push(PLAIN_STEP_TITLE_WORDS[part.toLowerCase()] ?? part);
+    }
+  }
+  let text = words.join(" ").replace(/\s+/g, " ").trim();
+  if (!text) return { text: fallback, privateFile };
+  if (text.length > PLAIN_PROJECT_NAME_CAP) {
+    text = `${text.slice(0, PLAIN_PROJECT_NAME_CAP - 1).trimEnd()}…`;
+  }
+  return { text: text.charAt(0).toUpperCase() + text.slice(1), privateFile };
+}
+
 /** Starter label + sentence for one PromptUp what-changed entry. */
 export interface PlainPromptUpChange {
   label: string;

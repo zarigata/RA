@@ -97,7 +97,7 @@ describe("workflow summary/preview/snapshot plain names, raw kept", () => {
     expect(p.name).toBe("meta-watch");
     expect(p.plainName).toBe("Meta watch");
     expect(p.steps[0]!.title).toBe("fetch-sources");
-    expect(p.steps[0]!.plainTitle).toBe("Fetch sources");
+    expect(p.steps[0]!.plainTitle).toBe("Bring in sources");
     expect(p.steps[1]!.plainTitle).toBe("Check the till");
   });
 

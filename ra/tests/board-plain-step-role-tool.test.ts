@@ -129,10 +129,11 @@ describe("workflow plan preview plain step lines, raw kept for advanced", () => 
     } as unknown as WorkflowDef;
     const p = shapeWorkflowPreview(withTool, "/w/x.ts", {}, "recorded");
     expect(p.commands).toContain("snapshot-fetch: bun snapshot.ts");
-    expect(p.plainCommands).toContain("Saved copy fetch: bun snapshot.ts");
+    expect(p.plainCommands).toContain("Saved copy fetch — run a saved script (snapshot.ts)");
     expect(p.plainCommands.join(" ")).not.toContain("snapshot-fetch");
     expect(p.plainCommands.join(" ")).not.toContain("api-key-helper");
-    expect(p.plainCommands.some((c) => c.startsWith("Saved helper: bun x.ts"))).toBe(true);
+    expect(p.plainCommands.join(" ")).not.toContain("bun ");
+    expect(p.plainCommands.some((c) => c.startsWith("Saved helper — run a saved script"))).toBe(true);
   });
 
   test("hostile role/tool in a def never reach the plain line raw", () => {

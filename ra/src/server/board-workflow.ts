@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainQuotedSlugs, plainStepRole, plainStepTool, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainPlanCommand, plainProgressLine, plainQuotedSlugs, plainStepRole, plainStepTitle, plainStepTool, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -229,7 +229,7 @@ export interface WorkflowPlanPreview {
   writes: string[];
   /** Commands the plan can run (gate argv + workflow-declared tools). */
   commands: string[];
-  /** Starter commands: paths in plain words, command kept readable. */
+  /** Starter commands: what each command does, in plain words. */
   plainCommands: string[];
   warnings: string[];
   /** Starter warnings: write scopes as plain file/folder labels. */
@@ -260,8 +260,8 @@ function plainStep(
     case "gate": {
       const check = step.check;
       if (check.kind === "command") {
-        const plain = plainApprovalText(check.argv.join(" "));
-        return { text: `Check by running a command: ${plain.text}`, privateFile: plain.privateFile };
+        const plain = plainPlanCommand(check.argv);
+        return { text: `Check the work — ${plain.text.charAt(0).toLowerCase()}${plain.text.slice(1)}`, privateFile: plain.privateFile };
       }
       if (check.kind === "test") return say("Check by running tests");
       if (check.kind === "file-exists") {
@@ -316,10 +316,12 @@ export function shapeWorkflowPreview(
   const shapeChild = (child: ChildStep, planned: { lane: string; budgetTokens: number; scopes: string[] }): PreviewStep => {
     const plain = plainStep(child, mode);
     if (plain.privateFile) privateFile = true;
+    const plainTitle = plainStepTitle(child.title ?? child.id, "A step");
+    if (plainTitle.privateFile) privateFile = true;
     return {
     id: child.id,
     title: clean(child.title ?? child.id, 200),
-    plainTitle: plainDisplayName(child.title ?? child.id, "A step"),
+    plainTitle: plainTitle.text,
     kind: child.kind,
     plain: clean(plain.text, 500),
     lane: planned.lane,
@@ -344,12 +346,14 @@ export function shapeWorkflowPreview(
             : undefined;
       const plain = plainStep(step, mode);
       if (plain.privateFile) privateFile = true;
+      const plainTitle = plainStepTitle(step.title ?? step.id, "A step");
+      if (plainTitle.privateFile) privateFile = true;
       const notePlain = planned.note ? plainNoteText(clean(planned.note, 300)) : null;
       if (notePlain?.privateFile) privateFile = true;
       steps.push({
         id: step.id,
         title: clean(step.title ?? step.id, 200),
-        plainTitle: plainDisplayName(step.title ?? step.id, "A step"),
+        plainTitle: plainTitle.text,
         kind: step.kind,
         plain: clean(plain.text, 500),
         lane: planned.lane,
@@ -367,15 +371,14 @@ export function shapeWorkflowPreview(
   const flat: PreviewStep[] = steps.flatMap((s) => [s, ...(s.children ?? [])]);
   const writes = [...new Set(flat.flatMap((s) => s.scopes))];
   const commands: string[] = [];
-  // Starter twin per command: a declared tool's slug prefix is named
-  // in plain display words, never raw ("snapshot-fetch: bun …" →
-  // "Saved copy fetch: bun …"); the command itself stays readable
-  // approval evidence with paths in plain words.
-  const plainCommandSeeds: string[] = [];
+  // Starter twin per command: what the command does in plain words
+  // (plainPlanCommand — never shell text, placeholders or paths);
+  // a declared tool's slug is named in plain display words first.
+  const plainCommandSeeds: Array<{ prefix?: string; argv: string[] }> = [];
   const collectCommands = (step: WorkflowStep | ChildStep): void => {
     if (step.kind === "gate" && step.check.kind === "command") {
       commands.push(clean(step.check.argv.join(" "), 500));
-      plainCommandSeeds.push(clean(step.check.argv.join(" "), 500));
+      plainCommandSeeds.push({ argv: step.check.argv });
     }
     if (step.kind === "parallel") {
       for (const child of step.steps ?? []) collectCommands(child);
@@ -385,7 +388,7 @@ export function shapeWorkflowPreview(
   def.steps.forEach(collectCommands);
   for (const [name, tool] of Object.entries(def.tools ?? {})) {
     commands.push(clean(`${name}: ${tool.command.join(" ")}`, 500));
-    plainCommandSeeds.push(clean(`${plainDisplayName(name, "Saved helper")}: ${tool.command.join(" ")}`, 500));
+    plainCommandSeeds.push({ prefix: plainDisplayName(name, "Saved helper"), argv: tool.command });
   }
   const warnings = [
     "A workflow is a program on your computer. Approving runs its steps for real — tool and check steps run commands even in a practice run.",
@@ -414,11 +417,13 @@ export function shapeWorkflowPreview(
     warnings.push(live);
     plainWarnings.push(live);
   }
-  const plainCommands = [...new Set(plainCommandSeeds)].map((c) => {
-    const plain = plainApprovalText(c);
+  const plainCommands = [...new Set(plainCommandSeeds.map((seed) => {
+    const plain = plainPlanCommand(seed.argv);
     if (plain.privateFile) privateFile = true;
-    return plain.text;
-  });
+    return seed.prefix
+      ? `${seed.prefix} — ${plain.text.charAt(0).toLowerCase()}${plain.text.slice(1)}`
+      : plain.text;
+  }))];
   const plainDescription = plainWorkflowDescription(def.name, clean(def.description ?? "", 500));
   if (plainDescription.privateFile) privateFile = true;
   const plainInputs = Object.entries(inputs).map(([name, value]) => {

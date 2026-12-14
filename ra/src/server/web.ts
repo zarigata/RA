@@ -3346,7 +3346,7 @@ function wfRenderPlan() {
       panel.appendChild(ol);
       const shownCommands = detail ? preview.commands : preview.plainCommands;
       if (shownCommands && shownCommands.length) {
-        panel.appendChild(el('p', 'plan-lede', 'Commands this plan can run: ' + shownCommands.join(' · ')));
+        panel.appendChild(el('p', 'plan-lede', (detail ? 'Commands this plan can run: ' : 'What this plan can run on your computer: ') + shownCommands.join(' · ')));
       }
       const warn = el('div', 'plan-warnings');
       warn.appendChild(el('strong', null, 'Before you approve'));

@@ -48,6 +48,7 @@ import { APPROVAL_DECISIONS, BoardRunManager } from "./board-run.ts";
 import { BoardWorkflowManager } from "./board-workflow.ts";
 import { BoardUndoManager } from "./board-undo.ts";
 import { BoardSkillImportManager } from "./board-skills-import.ts";
+import { BoardSkillRemoveManager } from "./board-skills-remove.ts";
 import type { SkillFetcher } from "../skills-import.ts";
 import type { ApprovalDecision } from "../approvals.ts";
 
@@ -1628,6 +1629,10 @@ body[data-mode="advanced"] #starter-mode{display:none}
 .skill-import-result{color:var(--text);font-weight:600;margin:var(--s4) 0 var(--s2)}
 .skill-import-error{color:var(--err);margin:var(--s4) 0 var(--s2)}
 .skill-import-meta{font-size:var(--fs-sm);color:var(--dim);margin:0 0 var(--s3)}
+.skill-card .skill-remove-btn{margin-top:var(--s3)}
+.skill-remove-out{margin-top:var(--s4)}
+.skill-remove-out:empty{margin-top:0}
+#skills-registry .skill-remove-btn{white-space:nowrap}
 .recent-list{margin:0;padding:0;list-style:none}
 .recent-list li{display:flex;gap:var(--s3);align-items:baseline;padding:var(--s2) 0;border-bottom:1px solid var(--line-soft);flex-wrap:wrap}
 .recent-list .recent-title{font-weight:600}
@@ -2539,6 +2544,15 @@ async function loadSkills() {
         anyUsed = true;
         li.appendChild(el('p', 'skill-meta', 'Used ' + s.usage.total + (s.usage.total === 1 ? ' time' : ' times') + ' so far.'));
       }
+      if (s.source === 'user' || s.source === 'project') {
+        const rm = el('button', 'btn btn-small skill-remove-btn', 'Remove…');
+        rm.type = 'button';
+        rm.setAttribute('aria-label', 'Remove the skill ' + s.name + ' — RA shows exactly what would go first, nothing is removed yet');
+        rm.addEventListener('click', () => openSkillRemove(s.name, s.source, false, rm));
+        li.appendChild(rm);
+      } else {
+        li.appendChild(el('p', 'skill-meta', 'Built into RA — it cannot be removed.'));
+      }
       cards.appendChild(li);
     }
     if (!anyUsed) {
@@ -2550,7 +2564,7 @@ async function loadSkills() {
     registry.textContent = '';
     const table = el('table');
     const thead = el('thead'); const htr = el('tr');
-    for (const h of ['Skill', 'What it does', 'Source', 'Uses', 'Provenance', 'Path']) htr.appendChild(el('th', null, h));
+    for (const h of ['Skill', 'What it does', 'Source', 'Uses', 'Provenance', 'Path', 'Remove']) htr.appendChild(el('th', null, h));
     thead.appendChild(htr); table.appendChild(thead);
     const tbody = el('tbody');
     for (const s of skills) {
@@ -2571,6 +2585,17 @@ async function loadSkills() {
       }
       tr.appendChild(prov);
       tr.appendChild(el('td', 'mono', s.path || '—'));
+      const rmCell = el('td');
+      if (s.source === 'user' || s.source === 'project') {
+        const rm = el('button', 'btn btn-small skill-remove-btn', 'Remove…');
+        rm.type = 'button';
+        rm.setAttribute('aria-label', 'Remove the ' + s.source + ' skill ' + s.name + ' — preview first, nothing removed yet');
+        rm.addEventListener('click', () => openSkillRemove(s.name, s.source, true, rm));
+        rmCell.appendChild(rm);
+      } else {
+        rmCell.appendChild(el('span', 'skill-meta', 'built-in'));
+      }
+      tr.appendChild(rmCell);
       tbody.appendChild(tr);
     }
     table.appendChild(tbody);
@@ -2776,6 +2801,154 @@ function initSkillImport(sfx, detail) {
 }
 initSkillImport('', false);
 initSkillImport('-adv', true);
+
+// Remove a skill: card/registry button -> preview in plain words
+// (shadow/reveal stated before confirm) -> one-time approval deletes
+// exactly that folder. Starter and advanced share this factory;
+// advanced adds raw path/origin/sha. All server text via textContent.
+const skillRemoveState = { token: null, detail: false, opener: null };
+function skillRemoveHost(detail) {
+  return document.getElementById(detail ? 'skill-remove-out-adv' : 'skill-remove-out');
+}
+function skillRemoveFocusBack() {
+  const opener = skillRemoveState.opener;
+  if (opener && document.contains(opener)) { opener.focus(); return; }
+  const head = document.getElementById(skillRemoveState.detail ? 'skills-section' : 'skills-heading');
+  if (head) { head.tabIndex = -1; head.focus(); }
+}
+function skillRemoveDenyQuiet() {
+  if (!skillRemoveState.token) return;
+  const t = skillRemoveState.token; skillRemoveState.token = null;
+  fetch('/api/skills/remove/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }).catch(() => {});
+}
+function skillRemoveFact(list, label, value, mono) {
+  const li = el('li');
+  li.appendChild(el('span', 'skill-import-fact-label', label));
+  li.appendChild(el('span', 'skill-import-fact-value' + (mono ? ' mono' : ''), value));
+  list.appendChild(li);
+}
+async function openSkillRemove(name, origin, detail, opener) {
+  skillRemoveDenyQuiet();
+  skillRemoveState.detail = detail;
+  skillRemoveState.opener = opener || null;
+  const out = skillRemoveHost(detail);
+  if (!out) return;
+  out.textContent = '';
+  out.appendChild(el('p', 'skill-import-meta', detail ? 'Checking copies, provenance and usage…' : 'Checking what would be removed…'));
+  out.scrollIntoView();
+  try {
+    const r = await fetch('/api/skills/remove/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, origin: origin }) });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok || !body.preview) {
+      out.textContent = '';
+      out.appendChild(el('p', 'skill-import-error', body.message || 'That skill could not be checked. Nothing was removed.'));
+      if (detail && body.detail) out.appendChild(el('p', 'skill-import-meta', body.detail));
+      skillRemoveFocusBack();
+      return;
+    }
+    skillRemoveState.token = body.token || null;
+    renderSkillRemovePreview(body.preview, body.expiresAt, detail);
+  } catch {
+    out.textContent = '';
+    out.appendChild(el('p', 'skill-import-error', 'Could not reach RA on this computer, so nothing was checked and nothing was removed. Check that RA is still running, then try again.'));
+    skillRemoveFocusBack();
+  }
+}
+function renderSkillRemovePreview(p, expiresAt, detail) {
+  const out = skillRemoveHost(detail);
+  out.textContent = '';
+  const card = el('div', 'skill-import-preview');
+  card.setAttribute('role', 'region');
+  card.setAttribute('aria-label', detail ? 'Skill removal preview' : 'What would be removed');
+  const head = el('h5', null, detail ? 'Remove preview — ' + p.name : 'Remove this skill?');
+  head.tabIndex = -1;
+  card.appendChild(head);
+  card.appendChild(el('p', 'skill-import-summary', p.summary));
+  const facts = el('ul', 'skill-import-facts');
+  skillRemoveFact(facts, detail ? 'Name' : 'Skill name', p.name, detail);
+  if (p.description) skillRemoveFact(facts, detail ? 'Description' : 'What it does', p.description);
+  if (p.problem) skillRemoveFact(facts, detail ? 'Problem' : 'Heads up', detail ? p.problem : 'This copy is broken and RA cannot use it right now.');
+  skillRemoveFact(facts, detail ? 'Origin' : 'Lives', detail ? p.origin + ' · ' + p.dir : p.livesPlain, detail);
+  if (detail) skillRemoveFact(facts, 'Path', p.path, true);
+  if (detail) skillRemoveFact(facts, 'sha256', p.sha256, true);
+  if (detail) skillRemoveFact(facts, 'Files', p.fileCount + ' file(s), ' + p.totalBytes + ' bytes', true);
+  if (detail) skillRemoveFact(facts, 'Visible copy', p.visible ? 'yes — RA uses this copy' : 'no — hidden behind another copy', true);
+  if (p.provenancePlain) skillRemoveFact(facts, detail ? 'Provenance' : 'Came from', detail && p.imported ? 'imported (untrusted) from ' + p.imported.source + ' on ' + p.imported.importedAt : p.provenancePlain, detail);
+  skillRemoveFact(facts, detail ? 'Usage (kept)' : 'Used so far', detail ? (p.usage ? p.usage.total + ' (last ' + String(p.usage.lastAt).slice(0, 10) + '); history kept after removal' : 'never yet') : p.usagePlain);
+  if (detail && expiresAt) skillRemoveFact(facts, 'Token expires', new Date(expiresAt).toLocaleTimeString(), true);
+  card.appendChild(facts);
+  const warn = el('div', 'skill-import-warnings');
+  warn.appendChild(el('p', null, p.shadowPlain));
+  if (detail) {
+    for (const c of (p.hiddenBy || [])) warn.appendChild(el('p', null, 'Hidden by: ' + c.source + ' copy at ' + c.dir));
+    for (const c of (p.underneath || [])) warn.appendChild(el('p', null, 'Underneath: ' + c.source + ' copy at ' + c.dir + (c.problem ? ' (broken: ' + c.problem + ')' : '')));
+  }
+  for (const w of (p.warnings || [])) warn.appendChild(el('p', null, w));
+  card.appendChild(warn);
+  const actions = el('div', 'composer-actions');
+  const yes = el('button', 'btn btn-primary', detail ? 'Confirm remove' : 'Yes, remove this skill');
+  yes.type = 'button';
+  yes.setAttribute('aria-label', detail ? 'Confirm removal of ' + p.name : 'Yes, remove the skill ' + p.name);
+  yes.addEventListener('click', () => confirmSkillRemove(detail));
+  const cancel = el('button', 'btn', detail ? 'Deny' : 'Cancel — keep this skill');
+  cancel.type = 'button';
+  cancel.addEventListener('click', async () => {
+    const t = skillRemoveState.token; skillRemoveState.token = null;
+    if (t) { try { await fetch('/api/skills/remove/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }); } catch { /* approval expires on its own */ } }
+    out.textContent = '';
+    out.appendChild(el('p', 'skill-import-result', detail ? 'Okay — nothing was removed.' : 'Okay — the skill stays exactly as it is. Nothing was removed.'));
+    skillRemoveFocusBack();
+  });
+  actions.appendChild(yes);
+  actions.appendChild(cancel);
+  card.appendChild(actions);
+  out.appendChild(card);
+  head.focus();
+}
+async function confirmSkillRemove(detail) {
+  const out = skillRemoveHost(detail);
+  const t = skillRemoveState.token; skillRemoveState.token = null;
+  if (!t) {
+    out.textContent = '';
+    out.appendChild(el('p', 'skill-import-error', 'That check is no longer waiting. Press Remove on the skill again — nothing was removed.'));
+    skillRemoveFocusBack();
+    return;
+  }
+  out.textContent = '';
+  out.appendChild(el('p', 'skill-import-meta', detail ? 'Removing the previewed folder…' : 'Removing it…'));
+  try {
+    const r = await fetch('/api/skills/remove/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok || !body.result) {
+      out.textContent = '';
+      out.appendChild(el('p', 'skill-import-error', body.message || 'That skill was not removed. Nothing was changed.'));
+      if (detail && body.detail) out.appendChild(el('p', 'skill-import-meta', body.detail));
+      skillRemoveFocusBack();
+      return;
+    }
+    out.textContent = '';
+    const done = el('p', 'skill-import-result', body.result.message);
+    done.tabIndex = -1;
+    out.appendChild(done);
+    if (detail) out.appendChild(el('p', 'skill-import-meta', 'Removed: ' + body.result.removedDir + (body.result.revealed ? ' · now visible: ' + body.result.revealed.source + ' copy at ' + body.result.revealed.dir : ' · no copy remains')));
+    loadSkills();
+    done.focus();
+  } catch {
+    out.textContent = '';
+    out.appendChild(el('p', 'skill-import-error', 'The connection to RA on this computer dropped while removing, so this page cannot say whether it finished. Look at the skill list — if it is gone, it was removed; if it is still there, preview again.'));
+    skillRemoveFocusBack();
+  }
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !skillRemoveState.token) return;
+  const out = skillRemoveHost(skillRemoveState.detail);
+  if (!out || !out.firstChild) return;
+  skillRemoveDenyQuiet();
+  out.textContent = '';
+  out.appendChild(el('p', 'skill-import-result', 'Okay — the skill stays exactly as it is. Nothing was removed.'));
+  skillRemoveFocusBack();
+});
+
 
 // Workflow launcher: list → plan preview → approve exact plan → run.
 // Nothing launches without the preview's one-time approval token;
@@ -3170,6 +3343,15 @@ function runPaletteAction(action) {
     if (panel) panel.scrollIntoView();
     const text = document.getElementById('skill-import-text');
     if (text) text.focus();
+    return;
+  }
+  if (action === 'remove-skill') {
+    setMode('starter', true);
+    const section = document.getElementById('skills-heading');
+    if (section) section.scrollIntoView();
+    const first = document.querySelector('#skills-cards .skill-remove-btn');
+    if (first) first.focus();
+    else if (section) { section.tabIndex = -1; section.focus(); }
     return;
   }
   if (action === 'undo') { setMode('starter', true); const panel = document.getElementById('undo-panel'); if (panel && panel.hidden) openUndoPanel('undo-panel', undoBtn, false); else if (panel) panel.scrollIntoView(); return; }
@@ -3626,8 +3808,9 @@ export function renderStarter(state: BoardState): string {
 </div>
 <div class="starter-section" aria-labelledby="skills-heading">
 <h3 id="skills-heading">Skills — ready-made recipes</h3>
-<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from.</p>
+<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted.</p>
 <ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
+<div class="skill-remove-out" id="skill-remove-out" aria-live="polite"></div>
 ${renderSkillImportPanel(false)}
 </div>
 <div class="starter-section" aria-labelledby="workflows-heading">
@@ -3700,8 +3883,9 @@ export function renderSkillImportPanel(detail: boolean): string {
 
 /** Advanced skills registry shell (P9.2); rows fill from /api/skills. */
 export function renderSkillsRegistry(): string {
-  return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards.</p>
+  return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards. Remove… previews the exact folder, shadow/reveal state, provenance and usage before a one-time confirm token deletes anything (<code>POST /api/skills/remove/preview|confirm|deny</code>); bundled and compat copies are refused by name, the client never names a path.</p>
 <div id="skills-registry"><p class="empty">Loading skills…</p></div>
+<div class="skill-remove-out" id="skill-remove-out-adv" aria-live="polite"></div>
 ${renderSkillImportPanel(true)}`;
 }
 
@@ -3725,6 +3909,7 @@ const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string }> =
   { action: "run-workflow", label: "Run a saved workflow", hint: "starter · plan preview first" },
   { action: "undo", label: "Undo the last change", hint: "starter · preview first" },
   { action: "add-skill", label: "Add a skill", hint: "starter · check first, then add" },
+  { action: "remove-skill", label: "Remove a skill", hint: "starter · preview first, then remove" },
 ];
 
 export function renderPalette(): string {
@@ -3781,7 +3966,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
 </main>
 </div>
-<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token)</footer>
+<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token)</footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
@@ -3864,6 +4049,8 @@ export interface BoardApiDeps {
   boardUndo?: BoardUndoManager;
   /** Board skill-import manager (daemon cwd); default cached per cwd+home. */
   boardSkillImport?: BoardSkillImportManager;
+  /** Board skill-remove manager (daemon cwd); default cached per cwd+home. */
+  boardSkillRemove?: BoardSkillRemoveManager;
   /** Injectable URL fetcher for skill-import preview (tests: recorded/loopback). */
   skillImportFetcher?: SkillFetcher;
   /** Injectable for tests; default scans the session store by id. */
@@ -4375,6 +4562,64 @@ export async function handleSkillImportDenyApi(req: Request, deps: BoardApiDeps 
   return apiJson({ ok: true, message: "Okay — nothing was added." });
 }
 
+
+/**
+ * Board "Remove a skill" (P9 queue): name+origin → preview (shadow/
+ * reveal, provenance, usage) → one-time confirm deletes exactly that
+ * folder. See board-skills-remove.ts for the contract. Cached per
+ * daemon cwd+home so tokens survive preview/confirm; busy reads the
+ * run/workflow managers already in deps (one busy source of truth).
+ */
+const skillRemoveManagers = new Map<string, { manager: BoardSkillRemoveManager; run?: BoardRunManager; workflow?: BoardWorkflowManager }>();
+function boardSkillRemoveManager(deps: BoardApiDeps): BoardSkillRemoveManager {
+  if (deps.boardSkillRemove) return deps.boardSkillRemove;
+  const cwd = deps.cwd ?? process.cwd();
+  const key = cwd + "\n" + (deps.home ?? "");
+  let entry = skillRemoveManagers.get(key);
+  if (!entry) {
+    if (skillRemoveManagers.size >= 8) skillRemoveManagers.clear();
+    entry = {
+      manager: new BoardSkillRemoveManager({
+        cwd,
+        ...(deps.home ? { home: deps.home } : {}),
+        busy: () => Boolean(entry?.run?.busy || entry?.workflow?.busy || defaultBoardRun?.busy || defaultBoardWorkflow?.busy),
+      }),
+    };
+    skillRemoveManagers.set(key, entry);
+  }
+  if (deps.boardRun) entry.run = deps.boardRun;
+  if (deps.boardWorkflow) entry.workflow = deps.boardWorkflow;
+  return entry.manager;
+}
+
+/** POST /api/skills/remove/preview {name, origin?} — name only, never a path. */
+export async function handleSkillRemovePreviewApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was removed." }, 400);
+  const outcome = boardSkillRemoveManager(deps).preview(body);
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, ...(outcome.detail ? { detail: outcome.detail } : {}) }, outcome.status);
+  return apiJson({ ok: true, ...outcome.value });
+}
+
+/** POST /api/skills/remove/confirm {token} — token only, never a path. */
+export async function handleSkillRemoveConfirmApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was removed." }, 400);
+  const outcome = boardSkillRemoveManager(deps).confirm(body.token);
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, ...(outcome.detail ? { detail: outcome.detail } : {}) }, outcome.status);
+  return apiJson({ ok: true, result: outcome.value });
+}
+
+/** POST /api/skills/remove/deny {token} — "Cancel — keep this skill". */
+export async function handleSkillRemoveDenyApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
+  if (!boardSkillRemoveManager(deps).deny(body.token)) {
+    return apiJson({ ok: false, error: "skill_remove_unknown", message: "That remove approval is no longer waiting — nothing was removed either way." }, 404);
+  }
+  return apiJson({ ok: true, message: "Okay — the skill stays exactly as it is. Nothing was removed." });
+}
+
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
   if (req.method === "GET" && url.pathname === "/api/skills") return handleSkillsApi(deps);
   if (req.method === "GET" && url.pathname === "/api/session-transcript") return handleTranscriptApi(url, deps);
@@ -4396,5 +4641,8 @@ export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps 
   if (req.method === "POST" && url.pathname === "/api/skills/import/preview") return handleSkillImportPreviewApi(req, deps);
   if (req.method === "POST" && url.pathname === "/api/skills/import/confirm") return handleSkillImportConfirmApi(req, deps);
   if (req.method === "POST" && url.pathname === "/api/skills/import/deny") return handleSkillImportDenyApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/skills/remove/preview") return handleSkillRemovePreviewApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/skills/remove/confirm") return handleSkillRemoveConfirmApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/skills/remove/deny") return handleSkillRemoveDenyApi(req, deps);
   return null;
 }

@@ -324,7 +324,7 @@ Configure:
 Extend:
   ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
   ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
-  ra skills list|show|run|new|import [--json]  Native skills (P9.4): bundled + user + project SKILL.md registry; import validates then installs with provenance
+  ra skills list|show|run|new|import|remove [--json]  Native skills (P9.4): bundled + user + project SKILL.md registry; import validates then installs with provenance; remove deletes one user/project copy (bundled refused)
   ra promptup [--json] [--cwd DIR] [--no-project] "<prompt>"  PromptUp (P9.5): local-first prompt improvement + project AGENTS.md rules, before/after
   ra mcp list|status|add|remove|debug|auth  MCP server management
   ra github install          Install the RA GitHub Action (/ra comment trigger)
@@ -2038,15 +2038,18 @@ if (args[0] === "skills") {
   const positional = validateFlags({
     value: ["--cwd"],
     bool: ["--json", "--project", "--force", "--yes"],
-    usage: "ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes] [--cwd DIR] [--json]",
+    usage: "ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes]|remove <name> [--project] [--yes] [--cwd DIR] [--json]",
   });
   const asJson = args.includes("--json");
   const skillCwd = flagValue("--cwd") ?? process.cwd();
   const sub = positional[0] ?? "list";
   const { discoverSkills, getSkill, scaffoldSkill, substituteSkillArguments } = await import("./skills.ts");
-  const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes] [--cwd DIR] [--json]";
-  if (sub !== "import" && (args.includes("--project") || args.includes("--force") || args.includes("--yes"))) {
-    usageFail(`ra skills ${sub}: --project/--force/--yes only apply to import. ${usage}`);
+  const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes]|remove <name> [--project] [--yes] [--cwd DIR] [--json]";
+  if (sub !== "import" && sub !== "remove" && (args.includes("--project") || args.includes("--force") || args.includes("--yes"))) {
+    usageFail(`ra skills ${sub}: --project/--force/--yes only apply to import/remove. ${usage}`);
+  }
+  if (sub === "remove" && args.includes("--force")) {
+    usageFail(`ra skills remove: --force does not apply to remove (removal is confirmed, never forced). ${usage}`);
   }
   if (sub === "list") {
     if (positional.length > 1) usageFail(`ra skills list: unexpected argument '${positional[1]}'. ${usage}`);
@@ -2199,6 +2202,87 @@ if (args[0] === "skills") {
     } catch (e) {
       console.error(e instanceof Error ? e.message : String(e));
       process.exit(e instanceof SkillImportError && e.kind === "invalid" ? EXIT.CONFIG : EXIT.USAGE);
+    }
+  }
+  if (sub === "remove") {
+    // Skill removal (skills-remove.ts): plan first — every other copy
+    // named (shadow/reveal), provenance + usage shown — then TTY
+    // confirmation (or --yes; non-TTY without --yes removes nothing).
+    // Default removes the visible copy; --project picks the project
+    // copy even when a personal copy hides it. Bundled/compat/symlink
+    // copies are refused by name; the name is never treated as a path.
+    const name = positional[1];
+    if (!name || positional.length > 2) {
+      console.error(`Usage: ra skills remove <name> [--project] [--yes] [--cwd DIR] [--json]`);
+      process.exit(EXIT.USAGE);
+    }
+    const { planSkillRemoval, executeSkillRemoval } = await import("./skills-remove.ts");
+    try {
+      const removeOpts = { cwd: skillCwd, ...(args.includes("--project") ? { origin: "project" as const } : {}) };
+      const plan = planSkillRemoval(name, removeOpts);
+      const t = plan.target;
+      const lines = [
+        `skill '${plan.name}' [${plan.origin}]${t.description ? ` — ${t.description}` : ""}`,
+        `folder: ${t.dir} (${plan.fileCount} file${plan.fileCount === 1 ? "" : "s"}, ${plan.totalBytes} bytes)`,
+        `sha256: ${plan.skillMdSha256}`,
+      ];
+      if (t.problem) lines.push(`note: this copy is broken and refused by discovery: ${t.problem}`);
+      if (t.imported) {
+        lines.push(`imported (untrusted) from ${t.imported.source}${t.imported.finalUrl && t.imported.finalUrl !== t.imported.source ? ` (final: ${t.imported.finalUrl})` : ""} on ${t.imported.importedAt}${t.imported.scripts.length ? `; scripts inert, deleted with the folder: ${t.imported.scripts.join(", ")}` : ""}`);
+        for (const tampered of t.imported.tampered) lines.push(`! ${tampered}`);
+      }
+      lines.push(plan.usage
+        ? `used ${plan.usage.total} time${plan.usage.total === 1 ? "" : "s"} (last ${plan.usage.lastAt.slice(0, 10)}); usage history is kept, labelled '${plan.name}', after removal`
+        : "used: never yet (no usage history to keep)");
+      if (!plan.visible && plan.hiddenBy.length) {
+        lines.push(`note: this copy is hidden behind the ${plan.hiddenBy[0]!.source} copy (${plan.hiddenBy[0]!.dir}) — removing it will not change which '${plan.name}' RA uses`);
+      } else if (plan.underneath.length) {
+        const under = plan.underneath[0]!;
+        lines.push(`note: underneath is the ${under.source} copy (${under.dir})${under.description ? ` — ${under.description}` : ""}${under.problem ? ` (broken: ${under.problem})` : ""}; removing this copy reveals it and RA will use that one`);
+        for (const extra of plan.underneath.slice(1)) lines.push(`note: also underneath: ${extra.source} copy (${extra.dir})`);
+      } else {
+        lines.push(`note: no other copy underneath — RA will forget '${plan.name}' entirely until it is added again`);
+      }
+      // Plan stays visible in --json mode too, on stderr.
+      if (asJson) console.error(lines.join("\n")); else console.log(lines.join("\n"));
+      if (!args.includes("--yes")) {
+        if (!process.stdin.isTTY) {
+          console.error(`ra skills remove: not a terminal and no --yes — nothing removed. Re-run with --yes to confirm.`);
+          process.exit(EXIT.USAGE);
+        }
+        const { createInterface } = await import("node:readline/promises");
+        const rl = createInterface({ input: process.stdin, output: asJson ? process.stderr : process.stdout });
+        let answer: string;
+        try {
+          answer = await rl.question(`Remove skill '${plan.name}' (${t.dir})? [y/N] `);
+        } finally {
+          rl.close();
+        }
+        if (!/^y(es)?$/i.test(answer.trim())) {
+          console.error(`ra skills remove: declined — nothing removed.`);
+          process.exit(EXIT.USAGE);
+        }
+      }
+      const result = executeSkillRemoval(plan, removeOpts);
+      console.log(
+        asJson
+          ? JSON.stringify(result, null, 2)
+          : [
+              `skill '${result.name}' removed: ${result.removedDir} (${result.fileCount} file${result.fileCount === 1 ? "" : "s"})`,
+              result.wasVisible
+                ? result.revealed
+                  ? `revealed: the ${result.revealed.source} copy (${result.revealed.dir}) is now the '${result.name}' RA uses`
+                  : `no copy remains — add it again any time with: ra skills import`
+                : `the visible '${result.name}' is unchanged (${result.revealed?.dir ?? "none"})`,
+              result.usageKept
+                ? `usage history kept: ${result.usageKept.total} past use${result.usageKept.total === 1 ? "" : "s"} stay labelled '${result.name}'`
+                : `usage history: none to keep`,
+            ].join("\n"),
+      );
+      process.exit(EXIT.OK);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(EXIT.USAGE);
     }
   }
   console.error(`ra skills: unknown subcommand '${sub}'. ${usage}`);

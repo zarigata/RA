@@ -3193,7 +3193,17 @@ function wfRenderPlan() {
       } else {
         field = el('input');
         field.type = input.type === 'number' ? 'number' : 'text';
-        if (input.defaultValue != null) {
+        if (!detail && input.type === 'json' && input.plainDefaultValue != null) {
+          // Structured default in plain words ("Empty list — nothing
+          // in it yet"), never raw JSON syntax. Untouched submits the
+          // raw default exactly (dataset.rawValue); a default too
+          // large for the form submits nothing and the saved default
+          // applies exactly. Editing is checked before preview.
+          field.value = input.plainDefaultValue;
+          field.dataset.plainValue = input.plainDefaultValue;
+          field.dataset.structured = '1';
+          if (input.defaultValue != null) field.dataset.rawValue = input.defaultValue;
+        } else if (input.defaultValue != null) {
           // Starter shows the default in plain words; an untouched
           // field still submits the real default (dataset.rawValue).
           if (!detail && input.plainDefaultValue != null && input.plainDefaultValue !== input.defaultValue) {
@@ -3202,6 +3212,7 @@ function wfRenderPlan() {
             field.dataset.rawValue = input.defaultValue;
           } else field.value = input.defaultValue;
         }
+        if (!detail && input.type === 'json') field.dataset.structured = '1';
         field.placeholder = input.required ? 'Needed before preview' : 'Optional';
       }
       field.dataset.inputName = input.name;
@@ -3209,6 +3220,13 @@ function wfRenderPlan() {
       field.addEventListener('input', () => { if (wfState.preview) wfClearPreview('You changed an input, so the old preview no longer applies. Show the plan again to approve the new one.'); });
       fields[input.name] = field;
       label.appendChild(field);
+      if (!detail && input.type === 'json' && input.plainDefaultValue != null) {
+        label.appendChild(el('span', 'input-help', 'Shown in plain words. Leave it as it is to use the saved value exactly; switch to Advanced mode to change it precisely.'));
+        if (input.defaultPrivateFile) label.appendChild(el('span', 'input-help skill-warn', 'Careful: the saved value mentions a private file or secret-looking value. Advanced mode shows the exact value.'));
+      }
+      if (detail && input.defaultTooLarge) {
+        label.appendChild(el('span', 'input-help', 'Saved default is too large for this form — leave empty to use it exactly, or type a replacement JSON value.'));
+      }
       inputsWrap.appendChild(label);
     }
     if ((summary.inputs || []).length) panel.appendChild(inputsWrap);
@@ -3243,7 +3261,26 @@ function wfRenderPlan() {
       const inputs = {};
       for (const [name, field] of Object.entries(fields)) {
         if (field.value === '') continue;
-        inputs[name] = (field.dataset.rawValue && field.value === field.dataset.plainValue) ? field.dataset.rawValue : field.value;
+        if (field.dataset.plainValue && field.value === field.dataset.plainValue) {
+          // Untouched plain-words field: submit the raw default
+          // exactly, or nothing when it was too large for the form
+          // (the saved default then applies exactly).
+          if (field.dataset.rawValue) inputs[name] = field.dataset.rawValue;
+          continue;
+        }
+        if (field.dataset.structured) {
+          // Edited structured value must still be exact structured
+          // data — never silently send the plain-words text as if
+          // it were the value. Nothing is previewed or run.
+          try { JSON.parse(field.value); } catch {
+            let note = panel.querySelector('.workflow-note');
+            if (!note) { note = el('p', 'workflow-note'); panel.appendChild(note); }
+            note.textContent = 'That change is not in the exact format this setting needs, so nothing was previewed. Undo your edit to use the saved value, or switch to Advanced mode to change it precisely.';
+            field.focus();
+            return;
+          }
+        }
+        inputs[name] = field.value;
       }
       const mode = modeRadios.live.checked ? 'live' : 'recorded';
       previewBtn.disabled = true;

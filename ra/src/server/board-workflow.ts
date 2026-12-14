@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
+import { plainApprovalText, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -84,6 +84,12 @@ export interface WorkflowInputSummary {
   /** Starter form display of the default (plain words); the raw
    *  default is still what an untouched field submits. */
   plainDefaultValue?: string;
+  /** Structured default mentions a secret-looking value — warn. */
+  defaultPrivateFile?: boolean;
+  /** Raw default exceeds the form limit: no raw value is sent, an
+   *  untouched field submits nothing and the saved default applies
+   *  exactly (never a truncated value). */
+  defaultTooLarge?: boolean;
 }
 
 export interface WorkflowSummary {
@@ -125,6 +131,22 @@ function summarizeInputs(def: WorkflowDef): WorkflowInputSummary[] {
     descriptionPrivateFile: plain.privateFile,
     ...(field.default !== undefined
       ? (() => {
+          if (field.type === "json") {
+            // Structured default: starter reads plain words, an
+            // untouched field submits the raw JSON exactly. The raw
+            // form is capped at the form's own input limit — a
+            // longer default is omitted whole (server applies the
+            // saved default), never truncated into invalid JSON.
+            const rawJson = JSON.stringify(field.default) ?? "null";
+            const plain = plainStructuredDefault(field.default);
+            return {
+              ...(rawJson.length <= INPUT_VALUE_MAX
+                ? { defaultValue: clean(rawJson, INPUT_VALUE_MAX) }
+                : { defaultTooLarge: true }),
+              plainDefaultValue: plain.text,
+              ...(plain.privateFile ? { defaultPrivateFile: true } : {}),
+            };
+          }
           const raw = clean(typeof field.default === "string" ? field.default : JSON.stringify(field.default), 500);
           return { defaultValue: raw, plainDefaultValue: plainApprovalText(raw).text };
         })()
@@ -365,9 +387,17 @@ export function shapeWorkflowPreview(
   const plainDescription = plainWorkflowDescription(def.name, clean(def.description ?? "", 500));
   if (plainDescription.privateFile) privateFile = true;
   const plainInputs = Object.entries(inputs).map(([name, value]) => {
-    const plain = plainApprovalText(clean(typeof value === "string" ? value : JSON.stringify(value) ?? "", 500));
+    // Starter reads the input name and any structured value in
+    // plain words — never raw camelCase or raw JSON syntax.
+    const plain = typeof value === "string"
+      ? plainApprovalText(clean(value, 500))
+      : typeof value === "boolean"
+        ? { text: value ? "Yes" : "No", privateFile: false }
+        : typeof value === "number"
+          ? { text: String(value), privateFile: false }
+          : plainStructuredDefault(value);
     if (plain.privateFile) privateFile = true;
-    return { name, value: plain.text };
+    return { name: plainInputName(name), value: plain.text };
   });
   return {
     name: def.name,

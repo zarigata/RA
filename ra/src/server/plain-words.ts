@@ -743,3 +743,94 @@ export function plainInputName(name: unknown): string {
     : label;
   return capped.charAt(0).toUpperCase() + capped.slice(1) + unit;
 }
+
+/** Longest starter structured-default display before an ellipsis. */
+export const PLAIN_STRUCTURED_DEFAULT_CAP = 220;
+
+// One string inside a structured default: verbatim only when it is
+// short, plain, and neither path-like nor secret-looking. Paths get
+// their plain label; secrets are never shown (the raw value still
+// submits untouched — display only, advanced keeps raw JSON).
+function plainStructuredString(value: string, home: string): PlainApprovalText {
+  // eslint-disable-next-line no-control-regex
+  const flat = value.replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "")
+    .replace(/\s+/g, " ").trim();
+  if (!flat) return { text: "empty text", privateFile: false };
+  if (looksSecret(flat) || flat.split(/[\\/]+/).some((s) => looksSecret(s))) {
+    return { text: "a private value", privateFile: true };
+  }
+  if (/^https?:\/\//i.test(flat)) return plainMessageText(flat, home);
+  if (/[\\/]/.test(flat) || /^\.env($|\.)/.test(flat) || /\.(pem|key|p12|pfx)$/i.test(flat)) {
+    return plainApprovalText(flat, home);
+  }
+  return {
+    text: flat.length > 60 ? `${flat.slice(0, 59).trimEnd()}…` : flat,
+    privateFile: false,
+  };
+}
+
+/**
+ * Starter display of a structured (JSON) workflow-input default:
+ * lists and sets of details in plain words, never raw JSON syntax
+ * ("Empty list — nothing in it yet", "List with 1 item: hooks.test.ts
+ * in tests", "Set of details with 3 entries: Id, Model, Family").
+ * Counts are the real counts; at most three items / four entry names
+ * are spelled out and the rest are counted honestly ("and 2 more").
+ * Nested structures are summarised, never dumped, so a huge or deep
+ * default cannot flood the form or leak a secret-looking string
+ * inside it. Display only: an untouched field submits the raw
+ * default exactly as before, and advanced keeps raw JSON.
+ */
+export function plainStructuredDefault(
+  value: unknown,
+  home: string = homedir(),
+): PlainApprovalText {
+  let privateFile = false;
+  const describe = (v: unknown, depth: number): string => {
+    if (v === null || v === undefined) return "nothing set";
+    if (typeof v === "boolean") return v ? "yes" : "no";
+    if (typeof v === "number") return Number.isFinite(v) ? String(v) : "a number";
+    if (typeof v === "string") {
+      const plain = plainStructuredString(v, home);
+      if (plain.privateFile) privateFile = true;
+      return plain.text;
+    }
+    if (Array.isArray(v)) {
+      if (!v.length) return depth === 0 ? "empty list — nothing in it yet" : "empty list";
+      const shown = v.slice(0, 3).map((item) => describe(item, depth + 1));
+      const more = v.length > 3 ? `, and ${v.length - 3} more` : "";
+      return `list with ${v.length} item${v.length === 1 ? "" : "s"}: ${shown.join(", ")}${more}`;
+    }
+    if (typeof v === "object") {
+      const entries = Object.entries(v as Record<string, unknown>);
+      if (!entries.length) {
+        return depth === 0 ? "empty set of details — nothing in it yet" : "empty set of details";
+      }
+      // Inside a list, a set is counted, not spelled out — the exact
+      // entries are Advanced's raw JSON, not starter reading matter.
+      if (depth > 0) return `a set of details (${entries.length} ${entries.length === 1 ? "entry" : "entries"})`;
+      // Entry names in plain words; a secret-looking name hides both
+      // itself and its value. Primitive values ride along only at the
+      // top level of a small set — deeper values are summarised.
+      const parts = entries.slice(0, 4).map(([key, val]) => {
+        const name = plainInputName(key);
+        if (name === "Setting") { privateFile = true; return "a private setting"; }
+        if (depth === 0 && entries.length <= 3 &&
+            (typeof val === "string" || typeof val === "number" || typeof val === "boolean")) {
+          return `${name}: ${describe(val, depth + 1)}`;
+        }
+        return name;
+      });
+      const more = entries.length > 4 ? `, and ${entries.length - 4} more` : "";
+      return `set of details with ${entries.length} ${entries.length === 1 ? "entry" : "entries"}: ${parts.join(", ")}${more}`;
+    }
+    return "a saved value";
+  };
+  let text = describe(value, 0);
+  text = text.charAt(0).toUpperCase() + text.slice(1);
+  if (text.length > PLAIN_STRUCTURED_DEFAULT_CAP) {
+    text = `${text.slice(0, PLAIN_STRUCTURED_DEFAULT_CAP - 1).trimEnd()}…`;
+  }
+  return { text, privateFile };
+}

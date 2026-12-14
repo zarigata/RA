@@ -153,6 +153,14 @@ parameter = starter.
   + char counts. Search-inside + role filter with an honest
   "Showing X of Y", long messages collapse behind Show-the-whole-
   message, Esc closes and focus returns to the opener.
+  Starter meta is plain words only (`ra/src/server/plain-words.ts`,
+  server-precomputed): "in bakery · yesterday · 4 messages" — plain
+  project name + date words, never the raw path or an ISO date; the
+  home folder reads "your home folder" (username never shown),
+  secret-looking folder names read "a private folder", root/missing
+  reads "no project folder". Advanced keeps the raw cwd + ISO
+  timestamps. Starter Recent work follows the same rule (path-like
+  task titles become "Work in <name>").
   `GET /api/session-transcript?id=` shapes the record in
   `ra/src/server/transcript.ts`: vibeguard redaction (counted, shown),
   newest 200 messages / 20k chars per message / 400k total, every cap

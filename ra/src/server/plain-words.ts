@@ -516,13 +516,13 @@ const SECRET_PROSE_SEPARATED = new RegExp(
   "gi",
 );
 // Reversed statement: "hunter2 is my password", with
-// adjective(s) too ("hunter2 is my old backup api key"),
+// adjective(s) too ("hunter2 is my very old backup api key"),
 // quoted passphrase first. Only a secret-looking or quoted value
 // hides, and a compound follower ("token limit", "password
 // manager") means the name is not stating a value at all.
 const SECRET_PROSE_REVERSED = new RegExp(
   `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
-  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,2}?)` +
+  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,3}?)` +
   `(${SECRET_NAME_PROSE})` +
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
   "gi",
@@ -539,8 +539,10 @@ const SECRET_PROSE_PARENTHETICAL = new RegExp(
   "gi",
 );
 // Longer/bare relative separation: "the password we agreed
-// on yesterday is hunter2", "the token you gave me last
-// week is …", comma-relative too. A compound follower
+// on together at the bakery last Tuesday morning is
+// hunter2", "the token you gave me for the shop when we
+// met last week is …", comma-relative too (up to fourteen
+// between-words, still inside one sentence). A compound follower
 // ("token limit we set is 5000", "password policy … is
 // strict") is not stating a value; status values stay
 // readable via the prose-word guard.
@@ -548,26 +550,34 @@ const SECRET_PROSE_RELATIVE = new RegExp(
   `\\b(${SECRET_NAME_PROSE})` +
   `((?:\\s*,\\s*|\\s+)` +
   `(?!(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)` +
-  `(?:(?!(?:is|are|was|were)\\b)[\\w'\\u2019-]+(?:\\s+|,\\s*)){1,7}?` +
+  `(?:(?!(?:is|are|was|were)\\b)[\\w'\\u2019-]+(?:\\s+|,\\s*)){1,14}?` +
   `(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)` +
   SECRET_VALUE_PROSE,
   "gi",
 );
 // Dash appositive: "the password — hunter2 — was rejected"
-// (en/hyphen dash and an unclosed dash too). Secret-looking
-// or quoted only, so ordinary dash asides stay readable.
+// (en/hyphen dash and an unclosed dash too), numeric PIN
+// too ("the password — 1234 — was rejected"). Secret-looking,
+// quoted or PIN only, and a number counting something
+// ("the password — 1234 attempts — was the limit") is a
+// count, so ordinary dash asides stay readable.
 const SECRET_PROSE_DASH = new RegExp(
   `\\b(${SECRET_NAME_PROSE})(\\s*[\\u2014\\u2013]\\s*|\\s+-\\s+)` +
   `("[^"]*"|'[^']*'|` + "`[^`]*`" + `|[^\\s,;)\\]}\\u2014\\u2013]+)` +
+  `(?![A-Za-z0-9])(?!\\s+(?:attempts?|tries|times?|days?|weeks?|months?|years?|characters?|letters?|digits?|users?|accounts?|failures?|errors?|requests?|tokens?|passwords?|keys?)\\b)` +
   `(\\s*[\\u2014\\u2013-](?![\\w]))?`,
   "gi",
 );
-// Question form: "my password? hunter2", "my password?
-// It's hunter2". Secret-looking or quoted only, so
-// ordinary questions ("my password? I forgot it") stay.
+// Question/exclamation form: "my password? hunter2",
+// "my password! hunter2", "my password? It's 1234".
+// Secret-looking, quoted or PIN only, and a counting
+// number stays, so ordinary questions/exclamations
+// ("my password? I forgot it", "my password! I forgot
+// it again") stay readable.
 const SECRET_PROSE_QUESTION = new RegExp(
-  `\\b(${SECRET_NAME_PROSE})(\\?+\\s+(?:it['\\u2019]s\\s+|it is\\s+)?)` +
-  SECRET_VALUE_PROSE,
+  `\\b(${SECRET_NAME_PROSE})([?!]+\\s+(?:it['\\u2019]s\\s+|it is\\s+)?)` +
+  SECRET_VALUE_PROSE +
+  `(?![A-Za-z0-9])(?!\\s+(?:attempts?|tries|times?|days?|weeks?|months?|years?|characters?|letters?|digits?|users?|accounts?|failures?|errors?|requests?|tokens?|passwords?|keys?)\\b)`,
   "gi",
 );
 // List continuation after a hidden value: "the api keys are
@@ -645,7 +655,12 @@ function plainSecretWords(text: string): PlainApprovalText {
     const { core, quoted } = valueCore(value);
     if (!core || core.startsWith("(hidden")) return false;
     if (!quoted && SECRET_PROSE_WORDS.test(core)) return false;
-    return quoted || secretLookingValue(core);
+    // A bare number in a stated-value slot (dash/question/
+    // exclamation/reversed/appositive/list) is a PIN, not a
+    // count — counting numbers are guarded at the dash and
+    // question forms, compound followers at the reversed
+    // form ("5000 is my token limit" stays readable).
+    return quoted || secretLookingValue(core) || /^\d+$/.test(core);
   };
   out = out.replace(SECRET_PROSE_REVERSED,
     (whole, value: string, sep: string, name: string) => {

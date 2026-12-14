@@ -110,7 +110,7 @@ ra skills list [--cwd DIR] [--json]        # grouped by source, with when-to-use
 ra skills show <name> [--cwd DIR] [--json] # frontmatter + body, with provenance + use count
 ra skills run <name> [args...] [--json]    # body with $ARGUMENTS substituted, labelled source + path
 ra skills new <name> [--json]              # scaffold ~/.ra/skills/<name>/SKILL.md
-ra skills import <path> [--project] [--force] [--json] # validate-then-install a skill dir or lone SKILL.md
+ra skills import <path|https-url> [--project] [--force] [--yes] [--json] # validate-then-install a skill dir, lone SKILL.md, or fetched SKILL.md
 ```
 
 `run` is the injection surface: it prints exactly what would be handed
@@ -154,9 +154,9 @@ through the same registry and precedence. `config.permission.skill`
 
 `ra skills import <path>` installs a skill from disk — a skill directory
 or a lone `SKILL.md` file (which must name itself in frontmatter) — into
-`~/.ra/skills` by default, or `<cwd>/.ra/skills` with `--project`. URL
-import is not supported yet (queued in ROADMAP): download it yourself,
-review it, then import from disk.
+`~/.ra/skills` by default, or `<cwd>/.ra/skills` with `--project`.
+`ra skills import <https-url>` fetches a single `SKILL.md` from a URL
+under the same contract, plus the hash-before-install rules below.
 
 The full contract is validated **before anything is written**; a bad or
 hostile source is refused by name with the reason and nothing is
@@ -185,6 +185,52 @@ flagged by name. Tamper-evident, not tamper-proof: the manifest is a
 local file you own. (PROVISIONAL choices, director may overturn:
 collision-anywhere needs `--force`; caps above; lone file must carry
 its frontmatter name.)
+
+### Importing from a URL (hash before install)
+
+`ra skills import https://…/SKILL.md [--project] [--force] [--yes]`
+fetches **one** `SKILL.md` — multi-file skills (scripts, references)
+stay local-import only, so nothing executable ever arrives over the
+network. The fetched body must pass the same frontmatter contract as a
+lone file (it must name itself); `Content-Type` is never trusted.
+
+Before anything is written, RA prints the install plan: skill name,
+description, source URL, final URL after redirects, byte size, and the
+**sha256 of the exact bytes** — then installs only after confirmation:
+an interactive prompt on a terminal, or `--yes`. Without a terminal
+and without `--yes` it installs nothing and says so (exit 2). `--yes`
+still prints the plan. In `--json` mode the plan goes to stderr so
+stdout stays machine-readable.
+
+Refused by name, nothing installed:
+
+- plain `http://` to anywhere but loopback (`127.0.0.1`, `localhost`,
+  `[::1]` — for local development/testing); non-http(s) schemes;
+- URLs with embedded credentials (`user:pass@`) — secrets never enter
+  provenance, and the refusal never echoes the URL;
+- archive URLs (`.zip`, `.tar`, `.tar.gz`, `.tgz`, …) and archive
+  magic bytes (zip/gzip/…) in the body, whatever the URL claimed —
+  download, review, import the folder from disk instead;
+- redirects: more than 5, loops, missing `Location`, any hop that
+  downgrades https to plain http, or lands on a credential/archive/
+  non-https URL (every hop is re-checked);
+- non-200 responses (named with the status), fetch failures, and
+  anything over the 256 KiB `SKILL.md` cap — enforced *while
+  streaming*, so an endless body is aborted, not buffered — plus a
+  15 s overall timeout;
+- binary junk, invalid UTF-8, malformed frontmatter.
+
+**Query strings and fragments are redacted** (`?redacted`) in the plan,
+in error messages, and in the provenance manifest, so a signed URL
+keeps working without its secret persisting. The manifest records both
+the source as given and the final URL after redirects (both redacted),
+the fetch date, and the sha256; `ra skills list|show` and the Board
+registry show the final URL when it differs, and tamper flags work as
+for local imports. There is **no silent update channel**: re-importing
+an existing name hits the same collision rule as local import
+(`--force` required, naming what shadows what). (PROVISIONAL choices:
+https-except-loopback, 5 redirects, 15 s timeout, single-file only,
+confirmation required.)
 
 ## Usage counts (real only)
 

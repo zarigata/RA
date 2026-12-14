@@ -26,7 +26,7 @@ import { effortFor, profileSummary, providerEffortParams, providerKindForProfile
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessions, type Session } from "./session.ts";
 import { buildTranscript, sessionPreview } from "./transcript.ts";
-import { plainApprovalText, plainDisplayName, plainFileList, plainImportedSource, plainSkillDescription, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainFileList, plainImportedSource, plainPromptUpChange, plainSkillDescription, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
@@ -2316,14 +2316,18 @@ async function runPromptUp() {
     document.getElementById('promptup-after').textContent = body.improved;
     const list = document.getElementById('promptup-changes');
     list.textContent = '';
-    const changes = Array.isArray(body.changes) ? body.changes : [];
+    // Starter plain words only (server-precomputed plainChanges):
+    // the raw kind slug and raw why (project file names, quoted
+    // rules, paths) never render here.
+    const changes = Array.isArray(body.plainChanges) ? body.plainChanges : [];
     if (!changes.length) list.appendChild(el('li', null, 'Your wording was already clear — only light tidying was needed.'));
     for (const c of changes) {
       const li = el('li');
-      li.appendChild(el('strong', null, (c.kind || 'change') + ': '));
+      li.appendChild(el('strong', null, (c.label || 'Wording improved') + ': '));
       li.appendChild(document.createTextNode(c.why || ''));
       list.appendChild(li);
     }
+    if (changes.some((c) => c.privateFile)) list.appendChild(el('li', null, 'Careful: one note above mentions a private file — settings or secrets. Advanced mode shows the exact words.'));
     document.getElementById('promptup-panel').hidden = false;
     document.getElementById('promptup-accept').focus();
   } catch {
@@ -4261,6 +4265,8 @@ export interface PromptUpResult {
   original: string;
   improved: string;
   changes: PromptUpChange[];
+  /** Starter what-changed list in plain words (raw changes kept for advanced/API). */
+  plainChanges: Array<{ label: string; why: string; privateFile?: boolean }>;
   source: string;
   /** Per-project memory provenance (AGENTS.md/RA.md), when a project file was read. */
   project?: { source: string; folded: number; truncated: boolean; redactions: number; conflicts: number };
@@ -4448,6 +4454,7 @@ function normalizePromptUp(raw: unknown, original: string): PromptUpResult | nul
     original: typeof r.original === "string" ? r.original : original,
     improved: r.improved,
     changes,
+    plainChanges: changes.map((c) => plainPromptUpChange(c.kind, c.why)),
     source: typeof r.source === "string" ? r.source : "local",
     ...(r.project && typeof r.project === "object" ? { project: r.project as PromptUpResult["project"] } : {}),
   };

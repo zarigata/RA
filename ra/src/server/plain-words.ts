@@ -1156,3 +1156,71 @@ export function plainStepTool(tool: unknown): string {
     }
   }
 }
+
+/** Starter label + sentence for one PromptUp what-changed entry. */
+export interface PlainPromptUpChange {
+  label: string;
+  why: string;
+  privateFile?: boolean;
+}
+
+/** Longest starter PromptUp why sentence before an ellipsis. */
+export const PLAIN_PROMPTUP_WHY_CAP = 400;
+
+const PROMPTUP_KIND_LABELS: Record<string, string> = {
+  none: "Left as you wrote it",
+  tighten: "Tidied up",
+  goal: "Clear goal first",
+  context: "Background grouped together",
+  requirements: "What it must do, listed",
+  constraints: "Your limits, listed",
+  "open-questions": "Questions to answer first",
+  "done-when": "How RA knows it is done",
+  "preserve-code": "Your code kept exactly",
+  structure: "Kept whole, nothing lost",
+  language: "Your language kept",
+  polish: "Wording polished",
+  "project-memory": "Your project's saved rules",
+  "project-conflict": "Your words win",
+  "project-redacted": "Secrets kept out",
+  "project-skipped": "Saved rules not used",
+  "project-truncated": "Saved rules shortened",
+};
+
+/**
+ * Starter words for one PromptUp change. The raw kind is an operator
+ * slug ("done-when", "preserve-code", "project-skipped") and the raw
+ * why can name the project rules file (AGENTS.md/RA.md), say "the
+ * agent", or quote a project rule / skipped reason carrying a path —
+ * starter reads a hand plain label per known kind (unknown or hostile
+ * kinds fall back to a fixed label, never the slug) and the why with
+ * plain swaps, then plainMessageText so paths, signed links and bare
+ * secret file names never render raw. Display only — the raw
+ * kind/why stay in the API payload for advanced consumers.
+ */
+export function plainPromptUpChange(
+  kind: unknown,
+  why: unknown,
+  home: string = homedir(),
+): PlainPromptUpChange {
+  const label =
+    (typeof kind === "string" && PROMPTUP_KIND_LABELS[kind]) || "Wording improved";
+  let text = typeof why === "string" ? why : "";
+  text = text
+    .replace(/your project's (?:AGENTS|RA)\.md\b/gi, "your project's saved rules")
+    .replace(/\b(?:AGENTS|RA)\.md\b/g, "your project's saved rules")
+    .replace(/\bthe agent\b/gi, "RA")
+    .replace(/\ban agent\b/gi, "RA")
+    .replace(/\bbrief\b/gi, "request")
+    .replace(/\bcapped amount\b/gi, "limited amount")
+    .replace(/\bfolded in\b/gi, "added")
+    .replace(/\bfolded\b/gi, "added");
+  const plain = plainMessageText(text, home);
+  // eslint-disable-next-line no-control-regex
+  let out = plain.text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!out) out = "RA tidied the wording without changing what you asked for.";
+  if (out.length > PLAIN_PROMPTUP_WHY_CAP) {
+    out = `${out.slice(0, PLAIN_PROMPTUP_WHY_CAP - 1).trimEnd()}…`;
+  }
+  return { label, why: out, ...(plain.privateFile ? { privateFile: true } : {}) };
+}

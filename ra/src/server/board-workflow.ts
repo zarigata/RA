@@ -75,6 +75,9 @@ export interface WorkflowInputSummary {
   description: string;
   /** Default rendered for the form, capped; absent when none. */
   defaultValue?: string;
+  /** Starter form display of the default (plain words); the raw
+   *  default is still what an untouched field submits. */
+  plainDefaultValue?: string;
 }
 
 export interface WorkflowSummary {
@@ -109,7 +112,10 @@ function summarizeInputs(def: WorkflowDef): WorkflowInputSummary[] {
     required: Boolean(field.required && field.default === undefined),
     description: clean(field.description ?? "", 300),
     ...(field.default !== undefined
-      ? { defaultValue: clean(typeof field.default === "string" ? field.default : JSON.stringify(field.default), 500) }
+      ? (() => {
+          const raw = clean(typeof field.default === "string" ? field.default : JSON.stringify(field.default), 500);
+          return { defaultValue: raw, plainDefaultValue: plainApprovalText(raw).text };
+        })()
       : {}),
   }));
 }

@@ -633,6 +633,8 @@ describe("starter workflow plan plain-words (hostile)", () => {
     const { m } = manager(undefined, { loadWorkflows: async () => loadResult([hostileDef]) });
     const list = await m.list();
     expect(list.workflows[0]!.plainDescription).not.toContain("someone");
+    expect(list.workflows[0]!.inputs[0]!.plainDefaultValue).toBe("a private file");
+    expect(list.workflows[0]!.inputs[0]!.defaultValue).toBe("/home/someone/bakery/.env");
     expect(list.workflows[0]!.description).toContain("/home/someone/bakery");
     const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"));
     const slice = html.slice(html.indexOf("function wfRenderList"), html.indexOf("function wfRenderRun"));
@@ -645,6 +647,8 @@ describe("starter workflow plan plain-words (hostile)", () => {
     expect(slice).toContain("step.plainNote");
     expect(slice).toContain("Careful: this plan touches a private file");
     expect(slice).toContain("needs a project pack first");
+    expect(slice).toContain("input.plainDefaultValue");
+    expect(slice).toContain("field.dataset.rawValue");
     // Raw fields only behind the detail (advanced) branch.
     expect(slice).not.toContain("preview.commands.join");
     expect(slice).not.toContain("for (const w of preview.warnings)");

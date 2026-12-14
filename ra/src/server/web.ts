@@ -3098,7 +3098,15 @@ function wfRenderPlan() {
       } else {
         field = el('input');
         field.type = input.type === 'number' ? 'number' : 'text';
-        if (input.defaultValue != null) field.value = input.defaultValue;
+        if (input.defaultValue != null) {
+          // Starter shows the default in plain words; an untouched
+          // field still submits the real default (dataset.rawValue).
+          if (!detail && input.plainDefaultValue != null && input.plainDefaultValue !== input.defaultValue) {
+            field.value = input.plainDefaultValue;
+            field.dataset.plainValue = input.plainDefaultValue;
+            field.dataset.rawValue = input.defaultValue;
+          } else field.value = input.defaultValue;
+        }
         field.placeholder = input.required ? 'Needed before preview' : 'Optional';
       }
       field.dataset.inputName = input.name;
@@ -3138,7 +3146,10 @@ function wfRenderPlan() {
     previewBtn.setAttribute('aria-label', 'Preview the exact plan for ' + summary.name + ' — nothing runs yet');
     previewBtn.addEventListener('click', async () => {
       const inputs = {};
-      for (const [name, field] of Object.entries(fields)) if (field.value !== '') inputs[name] = field.value;
+      for (const [name, field] of Object.entries(fields)) {
+        if (field.value === '') continue;
+        inputs[name] = (field.dataset.rawValue && field.value === field.dataset.plainValue) ? field.dataset.rawValue : field.value;
+      }
       const mode = modeRadios.live.checked ? 'live' : 'recorded';
       previewBtn.disabled = true;
       try {

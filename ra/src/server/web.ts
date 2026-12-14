@@ -3317,9 +3317,11 @@ function wfRenderPlan() {
     if (shownNote) panel.appendChild(el('p', 'workflow-note', shownNote));
     const preview = wfState.preview;
     if (preview && preview.name === summary.name) {
-      panel.appendChild(el('p', 'plan-cost', preview.modeLabel + '. ' + preview.costClass));
+      panel.appendChild(el('p', 'plan-cost', preview.modeLabel + '. ' + (detail ? preview.costClass : (preview.plainCostClass || preview.costClass))));
       const otherSteps = preview.stepCount - preview.aiSteps - preview.toolSteps - preview.checkSteps;
-      const totals = preview.stepCount + ' steps: ' + preview.aiSteps + ' helper, ' + preview.toolSteps + ' tool, ' + preview.checkSteps + ' check' + (otherSteps > 0 ? ', ' + otherSteps + ' routing' : '') + (detail ? ' · budget cap ' + fmtTokens(preview.budgetTokens) + ' tokens' + (preview.pack ? ' · pack ' + preview.pack : '') : '');
+      const totals = detail
+        ? preview.stepCount + ' steps: ' + preview.aiSteps + ' helper, ' + preview.toolSteps + ' tool, ' + preview.checkSteps + ' check' + (otherSteps > 0 ? ', ' + otherSteps + ' routing' : '') + ' · budget cap ' + fmtTokens(preview.budgetTokens) + ' tokens' + (preview.pack ? ' · pack ' + preview.pack : '')
+        : preview.stepCount + (preview.stepCount === 1 ? ' step' : ' steps') + ' in all: ' + preview.aiSteps + ' where a helper thinks, ' + preview.toolSteps + ' that use tools, ' + preview.checkSteps + ' that check the work' + (otherSteps > 0 ? ', ' + otherSteps + ' that choose what happens next' : '') + '.';
       panel.appendChild(el('p', 'plan-lede', totals));
       const shownInputs = detail ? preview.inputs : preview.plainInputs;
       if (shownInputs && shownInputs.length) {

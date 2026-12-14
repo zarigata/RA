@@ -62,6 +62,13 @@ export function modeLabel(mode: WorkflowLaunchMode): string {
   return mode === "live" ? "Real run — calls AI models" : "Practice run — no AI models called";
 }
 
+/** Starter cost line: same honesty, no tokens/providers vocabulary. */
+export function plainCostClass(mode: WorkflowLaunchMode): string {
+  return mode === "live"
+    ? "This asks AI helpers for real and may cost money, depending on the AI service you use. RA sets a size limit on the work first; that limit is not a price — RA cannot know the exact cost before it runs."
+    : "No AI helpers are asked and there is no AI cost. Steps that use tools or check things still really happen on this computer, so read the plan before approving.";
+}
+
 function costClass(mode: WorkflowLaunchMode, budgetTokens: number): string {
   return mode === "live"
     ? `This calls AI models and may cost money, depending on your providers. The workflow caps itself at ${budgetTokens.toLocaleString()} tokens; that cap is a limit, not a price quote — RA cannot know the exact cost before it runs.`
@@ -208,6 +215,8 @@ export interface WorkflowPlanPreview {
   mode: WorkflowLaunchMode;
   modeLabel: string;
   costClass: string;
+  /** Starter cost line: plain words, no tokens/providers. */
+  plainCostClass: string;
   pack?: string;
   steps: PreviewStep[];
   stepCount: number;
@@ -434,6 +443,7 @@ export function shapeWorkflowPreview(
     mode,
     modeLabel: modeLabel(mode),
     costClass: costClass(mode, def.budgetTokens),
+    plainCostClass: plainCostClass(mode),
     ...(packName ? { pack: packName } : {}),
     steps,
     stepCount: flat.length,

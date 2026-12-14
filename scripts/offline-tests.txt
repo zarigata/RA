@@ -195,3 +195,4 @@ ra/tests/board-plain-step-role-tool.test.ts
 ra/tests/board-plain-transcript-error.test.ts
 ra/tests/board-plain-promptup-changes.test.ts
 ra/tests/board-plain-shared-chrome.test.ts
+ra/tests/board-workflow-plain-cost.test.ts

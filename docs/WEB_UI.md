@@ -164,7 +164,14 @@ parameter = starter.
   plain too: "yesterday at 2:49 am · 9 words" (plain time + real
   word count, server-precomputed per message; "no time saved" /
   "empty message" when honest); advanced heads keep the ISO
-  timestamp + char count.
+  timestamp + char count. Starter Latest result / Working now /
+  undo-point file lists follow the same rule (2026-12-14): plain
+  task title ("Work in bakery", server-precomputed
+  `starterActiveTask`; the SSE client reads only that) and plain
+  file names only — "index.html, a private file, style.css,
+  menu.html, and 1 more" — never folder paths, secret-looking
+  names (`.env`, key files) read "a private file"; advanced
+  checkpoint list keeps the raw recorded paths.
   `GET /api/session-transcript?id=` shapes the record in
   `ra/src/server/transcript.ts`: vibeguard redaction (counted, shown),
   newest 200 messages / 20k chars per message / 400k total, every cap

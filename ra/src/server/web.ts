@@ -1527,6 +1527,18 @@ header h1{font-family:var(--font-display);font-size:var(--fs-xl);font-weight:600
 header h1 .eye{color:var(--brass2)}
 header .sub{color:var(--dim);font-size:var(--fs-sm)}
 #health{margin-left:auto;color:var(--dim);font-size:var(--fs-xs);font-family:var(--font-mono)}
+body[data-mode="starter"] #health{font-family:var(--font);font-size:var(--fs-sm)}
+/* connection-loss notice: hidden until the SSE link really drops;
+   wording variants are server-rendered, CSS picks by mode + state,
+   so toggling mode while disconnected rewords it in place. */
+#connection-notice{background:var(--panel2);border-bottom:1px solid var(--line);border-left:3px solid var(--err);padding:var(--s3) var(--s5);color:var(--dim);font-size:var(--fs-md)}
+#connection-notice[hidden]{display:none}
+#connection-notice strong{color:var(--text)}
+#connection-notice .conn-text{display:none}
+body[data-mode="starter"] #connection-notice[data-connection="retrying"] .conn-starter-retrying,
+body[data-mode="starter"] #connection-notice[data-connection="closed"] .conn-starter-closed,
+body[data-mode="advanced"] #connection-notice[data-connection="retrying"] .conn-advanced-retrying,
+body[data-mode="advanced"] #connection-notice[data-connection="closed"] .conn-advanced-closed{display:inline}
 .mode-toggle{display:inline-flex;border:1px solid var(--brass);border-radius:var(--radius);overflow:hidden}
 .mode-toggle button{background:var(--panel);color:var(--dim);border:none;font:inherit;font-size:var(--fs-sm);font-weight:600;padding:.45rem 1rem;cursor:pointer;min-height:2.5rem}
 .mode-toggle button[aria-pressed="true"]{background:var(--brass2);color:var(--on-brass)}
@@ -1739,6 +1751,7 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
 @media(max-width:640px){
   /* P9 narrow first-class (390px): nothing essential clipped. */
   #starter-mode{padding:var(--s5) var(--s4)}
+  #connection-notice{padding:var(--s3) var(--s4)}
   .starter-hero h2{font-size:1.55rem}
   .composer-actions .btn{flex:1 1 100%}
   .template-chips li{flex:1 1 42%}
@@ -1890,6 +1903,67 @@ code{font-family:var(--font-mono);color:var(--brass2)}
 const CLIENT_JS = `
 const stateEl = document.getElementById('ra-state');
 let state = JSON.parse(stateEl.textContent);
+// ---- connection-loss notice ----
+// The Board is only honest while its event link is up: if the daemon
+// dies/restarts, say so instead of silently showing stale state.
+// connection-notice:start (pure state machine; extracted + hostile-
+// tested in tests/board-connection.test.ts — keep it dependency-free)
+// States: connected | grace (error seen, blip window, notice hidden)
+// | retrying (notice shown, EventSource auto-reconnecting) | closed
+// (notice shown, readyState CLOSED — no retry is coming).
+// Events: error | open | message | grace-elapsed.
+function connectionNoticeStep(current, event, readyState) {
+  if (event === 'open' || event === 'message') return 'connected';
+  if (event === 'error') {
+    if (readyState === 2) return 'closed';
+    if (current === 'connected') return 'grace';
+    return current;
+  }
+  if (event === 'grace-elapsed' && current === 'grace') return 'retrying';
+  return current;
+}
+// connection-notice:end
+// Grace before showing the notice on a transient drop, so a
+// sub-second blip never flashes it. PROVISIONAL 1500ms (2026-12-14):
+// long enough to cover a daemon restart hiccup, short enough that a
+// starter user is not left typing into a dead page. CLOSED skips it.
+const CONNECTION_GRACE_MS = 1500;
+let connectionState = 'connected';
+let connectionGraceTimer = null;
+let lastHealth = state.health;
+let lastHealthSuffix = '';
+function refreshConnectionChrome() {
+  const notice = document.getElementById('connection-notice');
+  const shown = connectionState === 'retrying' || connectionState === 'closed';
+  if (notice) {
+    notice.hidden = !shown;
+    notice.dataset.connection = shown ? connectionState : 'retrying';
+  }
+  const health = document.getElementById('health');
+  if (!health) return;
+  const starter = document.body.dataset.mode !== 'advanced';
+  if (shown) {
+    health.textContent = starter
+      ? 'Not connected right now'
+      : 'daemon unreachable · SSE ' + (connectionState === 'closed' ? 'closed' : 'retrying');
+  } else if (starter) {
+    health.textContent = 'Connected to RA on this computer';
+  } else {
+    health.textContent = 'daemon pid ' + lastHealth.pid + ' · up ' + Math.round(lastHealth.uptimeMs / 1000) + 's' + (lastHealthSuffix ? ' · ' + lastHealthSuffix : '');
+  }
+}
+function connectionEvent(event, readyState) {
+  const prev = connectionState;
+  connectionState = connectionNoticeStep(prev, event, readyState);
+  if (connectionState === 'grace' && prev !== 'grace') {
+    connectionGraceTimer = setTimeout(() => { connectionGraceTimer = null; connectionEvent('grace-elapsed'); }, CONNECTION_GRACE_MS);
+  }
+  if (connectionState === 'connected' && connectionGraceTimer !== null) {
+    clearTimeout(connectionGraceTimer);
+    connectionGraceTimer = null;
+  }
+  if (connectionState !== prev) refreshConnectionChrome();
+}
 const openBranches = new Set();
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 function fmtMs(ms) { if (ms < 1000) return Math.round(ms) + 'ms'; const s = ms / 1000; if (s < 60) return s.toFixed(1) + 's'; const m = Math.floor(s / 60); return m + 'm ' + Math.round(s - m * 60) + 's'; }
@@ -2065,7 +2139,7 @@ function renderSessionsInto(container, sessions) {
 }
 function render(s) {
   state = s;
-  document.getElementById('health').textContent = 'daemon pid ' + s.health.pid + ' · up ' + Math.round(s.health.uptimeMs / 1000) + 's · ' + s.generatedAt;
+  lastHealth = s.health; lastHealthSuffix = s.generatedAt; refreshConnectionChrome();
   document.getElementById('session-count').textContent = s.sessions.length + ' session(s)';
   renderBand(s.band);
   renderTasksInto(document.getElementById('board'), s.tasks);
@@ -2150,6 +2224,7 @@ function setMode(mode, persist) {
   document.getElementById('mode-starter').setAttribute('aria-pressed', m === 'starter' ? 'true' : 'false');
   document.getElementById('mode-advanced').setAttribute('aria-pressed', m === 'advanced' ? 'true' : 'false');
   if (persist) { try { localStorage.setItem('ra-board-mode', m); } catch {} }
+  refreshConnectionChrome();
   return m;
 }
 function initMode() {
@@ -3660,8 +3735,10 @@ document.addEventListener('keydown', (e) => {
 
 render(state);
 const source = new EventSource('/api/events');
-source.addEventListener('state', (e) => { try { render(JSON.parse(e.data)); } catch {} });
-source.addEventListener('telemetry', (e) => { try { const t = JSON.parse(e.data); renderBand(t.band); document.getElementById('health').textContent = 'daemon pid ' + t.health.pid + ' · up ' + Math.round(t.health.uptimeMs / 1000) + 's · live'; } catch {} });
+source.addEventListener('open', () => connectionEvent('open', source.readyState));
+source.addEventListener('error', () => connectionEvent('error', source.readyState));
+source.addEventListener('state', (e) => { connectionEvent('message', source.readyState); try { render(JSON.parse(e.data)); } catch {} });
+source.addEventListener('telemetry', (e) => { connectionEvent('message', source.readyState); try { const t = JSON.parse(e.data); renderBand(t.band); lastHealth = t.health; lastHealthSuffix = 'live'; refreshConnectionChrome(); } catch {} });
 `;
 
 /** P7 M5 Intelligence section (§15): ladder, why-this-model, escalations, tribunal, budgets, memories, success rates, provider health, hardware. */
@@ -4021,7 +4098,8 @@ export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}):
 <button type="button" id="mode-advanced" aria-pressed="${mode === "advanced" ? "true" : "false"}">Advanced</button>
 </div>
 <button type="button" id="palette-btn" aria-haspopup="dialog" aria-label="Open the command palette">Commands<kbd>Ctrl K</kbd></button>
-<span id="health">daemon pid ${state.health.pid}</span></header>
+<span id="health">${mode === "advanced" ? `daemon pid ${state.health.pid}` : "Connected to RA on this computer"}</span></header>
+<div id="connection-notice" hidden role="status" aria-live="polite" data-connection="retrying"><strong>Connection lost.</strong> <span class="conn-text conn-starter-retrying">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. Trying to reconnect…</span><span class="conn-text conn-starter-closed">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. RA is not answering, so this page will not update — check that RA is still running, then reload this page.</span><span class="conn-text conn-advanced-retrying">SSE link to the daemon dropped (<code>/api/events</code>); shown state may be stale. EventSource is retrying automatically…</span><span class="conn-text conn-advanced-closed">SSE link to the daemon is closed (<code>/api/events</code>, readyState CLOSED); shown state is stale and will not update. Restart the daemon, then reload.</span></div>
 <div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>
 ${renderStarter(state)}
 <div id="band" role="region" aria-label="Live telemetry band">${renderBand(state.band)}</div>

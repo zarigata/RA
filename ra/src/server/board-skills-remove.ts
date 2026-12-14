@@ -35,7 +35,7 @@ import {
   type SkillRemoveOrigin,
 } from "../skills-remove.ts";
 import type { SkillSource } from "../skills.ts";
-import { plainApprovalText, plainFileList, plainFileName, plainImportedSource, plainTampered, plainWhen } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainFileList, plainFileName, plainImportedSource, plainTampered, plainWhen } from "./plain-words.ts";
 
 export const SKILL_REMOVE_TOKEN_TTL_MS = 10 * 60_000;
 const MAX_PENDING_TOKENS = 8;
@@ -56,6 +56,8 @@ export interface SkillRemoveCopyView {
 
 export interface SkillRemovePreview {
   name: string;
+  /** Starter name: plain words, never a raw slug. */
+  plainName: string;
   origin: SkillRemoveOrigin;
   /** What it does, secret-redacted; absent when the copy is broken. */
   description?: string;
@@ -273,6 +275,7 @@ export class BoardSkillRemoveManager {
     const usage = plan.usage ? { total: plan.usage.total, lastAt: plan.usage.lastAt } : null;
     return {
       name: plan.name,
+      plainName: plainDisplayName(plan.name, "A saved skill"),
       origin: plan.origin,
       ...(target.description ? { description: clean(target.description), plainDescription: descPlain!.text } : {}),
       ...(target.problem ? { problem: clean(target.problem) } : {}),

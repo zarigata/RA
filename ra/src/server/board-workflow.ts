@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -94,6 +94,8 @@ export interface WorkflowInputSummary {
 
 export interface WorkflowSummary {
   name: string;
+  /** Starter card heading: the name in plain words. */
+  plainName: string;
   description: string;
   /** Starter card description: plain words, no operator jargon. */
   plainDescription: string;
@@ -159,6 +161,7 @@ export function summarizeWorkflow(loaded: LoadedWorkflow): WorkflowSummary {
   const { def, file } = loaded;
   return {
     name: def.name,
+    plainName: plainDisplayName(def.name, "A saved workflow"),
     description: clean(def.description ?? "", 500),
     plainDescription: plainWorkflowDescription(def.name, clean(def.description ?? "", 500)).text,
     steps: def.steps.length,
@@ -173,6 +176,8 @@ export function summarizeWorkflow(loaded: LoadedWorkflow): WorkflowSummary {
 export interface PreviewStep {
   id: string;
   title: string;
+  /** Starter step title: plain words, never a raw step id. */
+  plainTitle: string;
   kind: string;
   /** Plain-language what-this-step-does for starter mode. */
   plain: string;
@@ -190,6 +195,8 @@ export interface PreviewStep {
 
 export interface WorkflowPlanPreview {
   name: string;
+  /** Starter plan heading: the name in plain words. */
+  plainName: string;
   description: string;
   /** Starter plan description: plain words, no operator jargon. */
   plainDescription: string;
@@ -299,6 +306,7 @@ export function shapeWorkflowPreview(
     return {
     id: child.id,
     title: clean(child.title ?? child.id, 200),
+    plainTitle: plainDisplayName(child.title ?? child.id, "A step"),
     kind: child.kind,
     plain: clean(plain.text, 500),
     lane: planned.lane,
@@ -326,6 +334,7 @@ export function shapeWorkflowPreview(
       steps.push({
         id: step.id,
         title: clean(step.title ?? step.id, 200),
+        plainTitle: plainDisplayName(step.title ?? step.id, "A step"),
         kind: step.kind,
         plain: clean(plain.text, 500),
         lane: planned.lane,
@@ -401,6 +410,7 @@ export function shapeWorkflowPreview(
   });
   return {
     name: def.name,
+    plainName: plainDisplayName(def.name, "A saved workflow"),
     description: clean(def.description ?? "", 500),
     plainDescription: plainDescription.text,
     file: clean(file, 500),
@@ -466,6 +476,8 @@ export type BoardWorkflowExecutor = (ctx: {
 export interface BoardWorkflowSnapshot {
   status: BoardWorkflowStatus;
   workflow: string | null;
+  /** Starter run heading: the workflow name in plain words. */
+  plainWorkflow: string | null;
   mode: WorkflowLaunchMode | null;
   modeLabel: string | null;
   message: string;
@@ -607,6 +619,7 @@ export class BoardWorkflowManager {
     return {
       status: this.status,
       workflow: this.workflow,
+      plainWorkflow: this.workflow ? plainDisplayName(this.workflow, "A saved workflow") : null,
       mode: this.mode,
       modeLabel: this.mode ? modeLabel(this.mode) : null,
       message: this.message,

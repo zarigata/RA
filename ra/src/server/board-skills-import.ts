@@ -43,7 +43,7 @@ import {
   type SkillFetcher,
 } from "../skills-import.ts";
 import { sha256Hex } from "../skills-provenance.ts";
-import { plainApprovalText, plainImportedSource, plainMessageText } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainImportedSource, plainMessageText } from "./plain-words.ts";
 
 export const SKILL_IMPORT_TOKEN_TTL_MS = 10 * 60_000;
 /** Body text shown in a preview (redacted); the rest is counted. */
@@ -69,6 +69,8 @@ export interface SkillImportCollision {
 
 export interface SkillImportPreview {
   name: string;
+  /** Starter name: plain words, never a raw slug. */
+  plainName: string;
   /** What it does, secret-redacted before display. */
   description: string;
   /** Starter description: path tokens in plain words. */
@@ -420,6 +422,7 @@ export class BoardSkillImportManager {
 
     const preview: SkillImportPreview = {
       name: validated.name,
+      plainName: plainDisplayName(validated.name, "A saved skill"),
       description,
       plainDescription: descPlain.text,
       ...(whenToUse ? { whenToUse, plainWhenToUse: whenPlain!.text } : {}),

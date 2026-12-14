@@ -705,6 +705,7 @@ const PLAIN_INPUT_NAME_WORDS: Record<string, string> = {
   cli: "RA",
   fence: "agreed file list",
   pack: "project guide",
+  perf: "speed",
   candidate: "suggestion",
   candidates: "suggestions",
   id: "name",
@@ -742,6 +743,44 @@ export function plainInputName(name: unknown): string {
     ? `${label.slice(0, PLAIN_PROJECT_NAME_CAP - 1).trimEnd()}…`
     : label;
   return capped.charAt(0).toUpperCase() + capped.slice(1) + unit;
+}
+
+// Names that are proper names, not slugs to split apart.
+const PLAIN_DISPLAY_PROPER: Record<string, string> = {
+  promptup: "PromptUp",
+  "de-slop": "De-slop",
+};
+
+/**
+ * Starter display name for a skill/workflow/step ("meta-watch" →
+ * "Meta watch", "perf-hunt" → "Speed hunt", "fetchTimeout" →
+ * "Fetch timeout"). A name already written as words keeps its own
+ * words. Path-like, URL-like or secret-looking names read as the
+ * fallback instead of leaking; huge names are capped, controls and
+ * emoji stripped. Display only — the raw name is still what
+ * selection/submission uses, and advanced shows it exactly.
+ */
+export function plainDisplayName(name: unknown, fallback = "A saved item"): string {
+  if (typeof name !== "string") return fallback;
+  const raw = name.trim();
+  if (!raw || /[\\/]/.test(raw) || /^https?:/i.test(raw) || looksSecret(raw)) return fallback;
+  const proper = PLAIN_DISPLAY_PROPER[raw.toLowerCase()];
+  if (proper) return proper;
+  if (/\s/.test(raw)) {
+    // Already words: keep them, minus controls/emoji, capped. A
+    // secret-looking word anywhere hides the whole name.
+    const flat = raw
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "")
+      .replace(/\s+/g, " ").trim();
+    if (!flat || flat.split(" ").some((w) => looksSecret(w))) return fallback;
+    return flat.length > PLAIN_PROJECT_NAME_CAP
+      ? `${flat.slice(0, PLAIN_PROJECT_NAME_CAP - 1).trimEnd()}…`
+      : flat;
+  }
+  const label = plainInputName(raw);
+  return label === "Setting" ? fallback : label;
 }
 
 /** Longest starter structured-default display before an ellipsis. */

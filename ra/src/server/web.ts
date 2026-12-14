@@ -26,7 +26,7 @@ import { effortFor, profileSummary, providerEffortParams, providerKindForProfile
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessions, type Session } from "./session.ts";
 import { buildTranscript, sessionPreview } from "./transcript.ts";
-import { plainApprovalText, plainFileList, plainImportedSource, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainFileList, plainImportedSource, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
@@ -2660,7 +2660,7 @@ async function loadSkills() {
     let anyUsed = false;
     for (const s of skills) {
       const li = el('li', 'skill-card');
-      li.appendChild(el('h4', null, s.name));
+      li.appendChild(el('h4', null, s.plainName || s.name));
       li.appendChild(el('p', null, s.plainDescription || s.description || 'A saved recipe RA can follow.'));
       if (s.privateFile) li.appendChild(el('p', 'skill-warn', 'Careful: its description names a private file — settings or secrets. Advanced mode shows the exact words.'));
       const sourceWords = { bundled: 'Built into RA', user: 'Your skill', project: "This project's skill" };
@@ -2677,7 +2677,7 @@ async function loadSkills() {
       if (s.source === 'user' || s.source === 'project') {
         const rm = el('button', 'btn btn-small skill-remove-btn', 'Remove…');
         rm.type = 'button';
-        rm.setAttribute('aria-label', 'Remove the skill ' + s.name + ' — RA shows exactly what would go first, nothing is removed yet');
+        rm.setAttribute('aria-label', 'Remove the skill ' + (s.plainName || s.name) + ' — RA shows exactly what would go first, nothing is removed yet');
         rm.addEventListener('click', () => openSkillRemove(s.name, s.source, false, rm));
         li.appendChild(rm);
       } else {
@@ -2838,7 +2838,7 @@ function initSkillImport(sfx, detail) {
     card.appendChild(head);
     card.appendChild(el('p', 'skill-import-summary', p.summary));
     const facts = el('ul', 'skill-import-facts');
-    fact(facts, detail ? 'Name' : 'Skill name', p.name, detail);
+    fact(facts, detail ? 'Name' : 'Skill name', detail ? p.name : (p.plainName || p.name), detail);
     fact(facts, detail ? 'Description' : 'What it does', (detail ? p.description : p.plainDescription) || '—');
     if (detail ? p.whenToUse : p.plainWhenToUse) fact(facts, detail ? 'When to use' : 'Use it when', detail ? p.whenToUse : p.plainWhenToUse);
     fact(facts, detail ? 'Source' : 'Came from', detail ? (p.sourceUrl || p.sourcePlain) : p.sourcePlain, detail);
@@ -2886,7 +2886,7 @@ function initSkillImport(sfx, detail) {
     } else {
       const yes = el('button', 'btn btn-primary', detail ? 'Confirm import' : 'Yes, add this skill');
       yes.type = 'button';
-      yes.setAttribute('aria-label', detail ? 'Confirm import of ' + p.name : 'Yes, add the skill ' + p.name);
+      yes.setAttribute('aria-label', detail ? 'Confirm import of ' + p.name : 'Yes, add the skill ' + (p.plainName || p.name));
       yes.addEventListener('click', confirmAdd);
       const cancel = el('button', 'btn', detail ? 'Deny' : 'Cancel — add nothing');
       cancel.type = 'button';
@@ -2999,7 +2999,7 @@ function renderSkillRemovePreview(p, expiresAt, detail) {
   card.appendChild(head);
   card.appendChild(el('p', 'skill-import-summary', p.summary));
   const facts = el('ul', 'skill-import-facts');
-  skillRemoveFact(facts, detail ? 'Name' : 'Skill name', p.name, detail);
+  skillRemoveFact(facts, detail ? 'Name' : 'Skill name', detail ? p.name : (p.plainName || p.name), detail);
   if (detail ? p.description : p.plainDescription) skillRemoveFact(facts, detail ? 'Description' : 'What it does', detail ? p.description : p.plainDescription);
   if (p.problem) skillRemoveFact(facts, detail ? 'Problem' : 'Heads up', detail ? p.problem : 'This copy is broken and RA cannot use it right now.');
   skillRemoveFact(facts, detail ? 'Origin' : 'Lives', detail ? p.origin + ' · ' + p.dir : p.livesPlain, detail);
@@ -3023,7 +3023,7 @@ function renderSkillRemovePreview(p, expiresAt, detail) {
   const actions = el('div', 'composer-actions');
   const yes = el('button', 'btn btn-primary', detail ? 'Confirm remove' : 'Yes, remove this skill');
   yes.type = 'button';
-  yes.setAttribute('aria-label', detail ? 'Confirm removal of ' + p.name : 'Yes, remove the skill ' + p.name);
+  yes.setAttribute('aria-label', detail ? 'Confirm removal of ' + p.name : 'Yes, remove the skill ' + (p.plainName || p.name));
   yes.addEventListener('click', () => confirmSkillRemove(detail));
   const cancel = el('button', 'btn', detail ? 'Deny' : 'Cancel — keep this skill');
   cancel.type = 'button';
@@ -3121,14 +3121,14 @@ function wfRenderList() {
     const cards = el('ul', 'skill-cards');
     for (const w of wfState.workflows) {
       const li = el('li', 'skill-card workflow-card');
-      li.appendChild(el('h4', null, w.name));
+      li.appendChild(el('h4', null, detail ? w.name : (w.plainName || w.name)));
       li.appendChild(el('p', null, detail ? (w.description || 'A saved multi-step plan.') : (w.plainDescription || 'A saved multi-step plan.')));
       const meta = (w.packInventory ? 'steps built from a project pack' : w.steps + ' step' + (w.steps === 1 ? '' : 's')) + (detail ? ' · budget cap ' + fmtTokens(w.budgetTokens) + ' tokens' : '') + (w.requiresPack ? (detail ? ' · needs pack ' + w.requiresPack : ' · needs a project pack first') : '');
       li.appendChild(el('p', 'workflow-meta', meta));
       if (detail) li.appendChild(el('p', 'workflow-meta', w.file));
       const btn = el('button', 'btn btn-small', wfState.selected === w.name ? 'Plan open below' : 'See the plan');
       btn.type = 'button';
-      btn.setAttribute('aria-label', 'See the plan for workflow ' + w.name + ' before running anything');
+      btn.setAttribute('aria-label', 'See the plan for workflow ' + (detail ? w.name : (w.plainName || w.name)) + ' before running anything');
       btn.addEventListener('click', () => wfSelect(w.name));
       li.appendChild(btn);
       cards.appendChild(li);
@@ -3174,8 +3174,8 @@ function wfRenderPlan() {
     if (!summary) continue;
     const panel = el('div', 'workflow-plan');
     panel.setAttribute('role', 'region');
-    panel.setAttribute('aria-label', 'Plan preview for workflow ' + summary.name);
-    panel.appendChild(el('h4', null, 'Plan: ' + summary.name));
+    panel.setAttribute('aria-label', 'Plan preview for workflow ' + (detail ? summary.name : (summary.plainName || summary.name)));
+    panel.appendChild(el('h4', null, 'Plan: ' + (detail ? summary.name : (summary.plainName || summary.name))));
     panel.appendChild(el('p', 'plan-lede', detail ? (summary.description || 'A saved multi-step plan.') : (summary.plainDescription || 'A saved multi-step plan.')));
     // Inputs form (declared inputs only; server re-validates).
     const inputsWrap = el('div', 'workflow-inputs');
@@ -3256,7 +3256,7 @@ function wfRenderPlan() {
     const actions = el('div', 'composer-actions');
     const previewBtn = el('button', 'btn', wfState.preview ? 'Show the plan again' : 'Show me the plan');
     previewBtn.type = 'button';
-    previewBtn.setAttribute('aria-label', 'Preview the exact plan for ' + summary.name + ' — nothing runs yet');
+    previewBtn.setAttribute('aria-label', 'Preview the exact plan for ' + (detail ? summary.name : (summary.plainName || summary.name)) + ' — nothing runs yet');
     previewBtn.addEventListener('click', async () => {
       const inputs = {};
       for (const [name, field] of Object.entries(fields)) {
@@ -3318,7 +3318,7 @@ function wfRenderPlan() {
       const ol = el('ol', 'plan-steps');
       const addStep = (parent, step) => {
         const li = el('li');
-        li.appendChild(el('span', 'step-title', step.title));
+        li.appendChild(el('span', 'step-title', detail ? step.title : (step.plainTitle || step.title)));
         li.appendChild(document.createTextNode(' — ' + step.plain));
         if (detail) li.appendChild(el('span', 'step-raw', step.id + ' [' + step.kind + '] lane ' + step.lane + ' · budget ' + step.budgetTokens + ' tok' + (step.scopes && step.scopes.length ? ' · scopes ' + step.scopes.join(', ') : '') + (step.deps && step.deps.length ? ' · after ' + step.deps.join(', ') : '')));
         if (detail && step.note) li.appendChild(el('span', 'step-raw', 'note: ' + step.note));
@@ -3344,7 +3344,7 @@ function wfRenderPlan() {
       const decide = el('div', 'composer-actions');
       const approveBtn = el('button', 'btn btn-primary', 'Approve and run this plan');
       approveBtn.type = 'button';
-      approveBtn.setAttribute('aria-label', 'Approve and run the previewed plan for ' + summary.name);
+      approveBtn.setAttribute('aria-label', 'Approve and run the previewed plan for ' + (detail ? summary.name : (summary.plainName || summary.name)));
       approveBtn.addEventListener('click', async () => {
         approveBtn.disabled = true;
         try {
@@ -3361,7 +3361,7 @@ function wfRenderPlan() {
       });
       const denyBtn = el('button', 'btn', 'Not now');
       denyBtn.type = 'button';
-      denyBtn.setAttribute('aria-label', 'Do not run ' + summary.name + ' — nothing runs');
+      denyBtn.setAttribute('aria-label', 'Do not run ' + (detail ? summary.name : (summary.plainName || summary.name)) + ' — nothing runs');
       denyBtn.addEventListener('click', async () => {
         const token = wfState.token;
         wfState.preview = null; wfState.token = null;
@@ -3393,8 +3393,9 @@ function wfRenderRun() {
     panel.setAttribute('role', 'status');
     panel.setAttribute('aria-live', 'polite');
     panel.setAttribute('aria-label', 'Workflow run status');
-    const heads = { running: 'Running: ' + run.workflow, 'waiting-approval': 'Your call: ' + run.workflow, done: 'Finished: ' + run.workflow, failed: 'Did not finish: ' + run.workflow, stopped: 'Stopped: ' + run.workflow };
-    panel.appendChild(el('h4', null, heads[run.status] || run.workflow || 'Workflow'));
+    const shownName = detail ? run.workflow : (run.plainWorkflow || run.workflow);
+    const heads = { running: 'Running: ' + shownName, 'waiting-approval': 'Your call: ' + shownName, done: 'Finished: ' + shownName, failed: 'Did not finish: ' + shownName, stopped: 'Stopped: ' + shownName };
+    panel.appendChild(el('h4', null, heads[run.status] || shownName || 'Workflow'));
     if (run.modeLabel) panel.appendChild(el('p', null, run.modeLabel + '.'));
     panel.appendChild(el('p', null, run.message || ''));
     const shownProgress = detail ? run.progress : run.plainProgress;
@@ -4228,6 +4229,8 @@ export function renderDashboard(state: WebState): string {
 
 export interface BoardSkill {
   name: string;
+  /** Starter card heading: the name in plain words. */
+  plainName: string;
   description: string;
   /** Starter description: path tokens in plain words. */
   plainDescription: string;
@@ -4306,6 +4309,7 @@ function normalizeSkills(raw: unknown): BoardSkill[] | null {
     const descPlain = plainApprovalText(typeof s.description === "string" ? s.description : "");
     out.push({
       name: s.name,
+      plainName: plainDisplayName(s.name, "A saved skill"),
       description: typeof s.description === "string" ? s.description : "",
       plainDescription: descPlain.text,
       ...(descPlain.privateFile ? { privateFile: true } : {}),

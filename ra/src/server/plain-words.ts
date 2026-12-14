@@ -516,13 +516,14 @@ const SECRET_PROSE_SEPARATED = new RegExp(
   "gi",
 );
 // Reversed statement: "hunter2 is my password", with
-// adjective(s) too ("hunter2 is my very old backup api key"),
+// adjective(s) too ("hunter2 is my very very old backup
+// password", up to six between-words),
 // quoted passphrase first. Only a secret-looking or quoted value
 // hides, and a compound follower ("token limit", "password
 // manager") means the name is not stating a value at all.
 const SECRET_PROSE_REVERSED = new RegExp(
   `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
-  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,3}?)` +
+  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,6}?)` +
   `(${SECRET_NAME_PROSE})` +
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
   "gi",
@@ -541,7 +542,7 @@ const SECRET_PROSE_PARENTHETICAL = new RegExp(
 // Longer/bare relative separation: "the password we agreed
 // on together at the bakery last Tuesday morning is
 // hunter2", "the token you gave me for the shop when we
-// met last week is …", comma-relative too (up to fourteen
+// met last week is …", comma-relative too (up to twenty-four
 // between-words, still inside one sentence). A compound follower
 // ("token limit we set is 5000", "password policy … is
 // strict") is not stating a value; status values stay
@@ -550,7 +551,7 @@ const SECRET_PROSE_RELATIVE = new RegExp(
   `\\b(${SECRET_NAME_PROSE})` +
   `((?:\\s*,\\s*|\\s+)` +
   `(?!(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)` +
-  `(?:(?!(?:is|are|was|were)\\b)[\\w'\\u2019-]+(?:\\s+|,\\s*)){1,14}?` +
+  `(?:(?!(?:is|are|was|were)\\b)[\\w'\\u2019-]+(?:\\s+|,\\s*)){1,24}?` +
   `(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)` +
   SECRET_VALUE_PROSE,
   "gi",
@@ -580,11 +581,57 @@ const SECRET_PROSE_QUESTION = new RegExp(
   `(?![A-Za-z0-9])(?!\\s+(?:attempts?|tries|times?|days?|weeks?|months?|years?|characters?|letters?|digits?|users?|accounts?|failures?|errors?|requests?|tokens?|passwords?|keys?)\\b)`,
   "gi",
 );
+// Semicolon form: "my password; hunter2", "my password;
+// it's 1234", and reversed "hunter2; my password".
+// Secret-looking, quoted or PIN only, and a counting
+// number stays, so ordinary semicolons ("my password;
+// I forgot it", "my password; 1234 tokens were used")
+// stay readable.
+const SECRET_PROSE_SEMICOLON = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(;\\s+(?:it['\\u2019]s\\s+|it is\\s+)?)` +
+  SECRET_VALUE_PROSE +
+  `(?![A-Za-z0-9])(?!\\s+(?:attempts?|tries|times?|days?|weeks?|months?|years?|characters?|letters?|digits?|users?|accounts?|failures?|errors?|requests?|tokens?|passwords?|keys?)\\b)`,
+  "gi",
+);
+const SECRET_PROSE_REVERSED_SEMICOLON = new RegExp(
+  `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
+  `(;\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,6}?)` +
+  `(${SECRET_NAME_PROSE})` +
+  `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
+  "gi",
+);
+// Parenthetical/dash relative: "the password (the one we
+// agreed on yesterday) is hunter2", "the password — the
+// one we agreed on yesterday — is hunter2", plus the
+// appositive/semicolon tail after a parenthetical
+// ("the password (the old one), hunter2, was rejected").
+// Copula values use the prose-word guard, so status
+// ("… is required") stays readable; punctuation tails
+// hide secret-looking, quoted or PIN values only.
+const SECRET_PROSE_PAREN_RELATIVE = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})` +
+  `(\\s*\\((?:[\\w'\\u2019-]+(?:\\s+|,\\s*)){0,12}[\\w'\\u2019-]+\\)\\s*` +
+  `(?:(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?` +
+  `|[;?!]+\\s+(?:it['\\u2019]s\\s+|it is\\s+)?|,\\s*))` +
+  SECRET_VALUE_PROSE +
+  `(?![A-Za-z0-9])(?!\\s+(?:attempts?|tries|times?|days?|weeks?|months?|years?|characters?|letters?|digits?|users?|accounts?|failures?|errors?|requests?|tokens?|passwords?|keys?)\\b)`,
+  "gi",
+);
+const SECRET_PROSE_DASH_RELATIVE = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})` +
+  `((?:\\s*[\\u2014\\u2013]\\s*|\\s+-\\s+)` +
+  `(?:[\\w'\\u2019-]+(?:\\s+|,\\s*)){1,12}[\\w'\\u2019-]+` +
+  `(?:\\s*[\\u2014\\u2013]\\s*|\\s+-\\s+)` +
+  `(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)` +
+  SECRET_VALUE_PROSE +
+  `(?![A-Za-z0-9])(?!\\s+(?:attempts?|tries|times?|days?|weeks?|months?|years?|characters?|letters?|digits?|users?|accounts?|failures?|errors?|requests?|tokens?|passwords?|keys?)\\b)`,
+  "gi",
+);
 // List continuation after a hidden value: "the api keys are
 // (hidden) and correcthorse9". Only secret-looking or quoted
 // items join the list; ordinary following words stop it.
 const SECRET_LIST_NEXT =
-  /(\(hidden\))(\s*(?:,|and|&)\s*)(?!\(hidden\))("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
+  /(\(hidden\))(\s*(?:,|;|and|&)\s*)(?!\(hidden\))("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
 // Words after a secret name that describe it, never state its
 // value. Anything else after a copula is treated as the value.
 const SECRET_PROSE_WORDS =
@@ -692,6 +739,39 @@ function plainSecretWords(text: string): PlainApprovalText {
       privateFile = true;
       return `${name}${open}(hidden)${valueCore(value).trail}`;
     });
+  out = out.replace(SECRET_PROSE_SEMICOLON,
+    (whole, name: string, open: string, value: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `${name}${open}(hidden)${valueCore(value).trail}`;
+    });
+  out = out.replace(SECRET_PROSE_REVERSED_SEMICOLON,
+    (whole, value: string, sep: string, name: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `(hidden)${sep}${name}`;
+    });
+  // Parenthetical/dash relative: a copula tail states the
+  // value in prose (status words stay), a punctuation tail
+  // hides secret-looking/quoted/PIN values only. A bare
+  // plural with a plain number is a count, as relative.
+  const hideRelativeTail = (
+    whole: string, name: string, sep: string, value: string,
+  ): string => {
+    const core = value.replace(/[.!?;:]+$/, "");
+    if (/^(?:tokens|passwords)$/i.test(name) && /^\d+$/.test(core)) {
+      return whole;
+    }
+    if (/(?:is|are|was|were)(?:\s+not|n['\u2019]t)?\s*:?\s+(?:(?:set|changed|reset)\s+to\s+|called\s+|named\s+)?$/
+      .test(sep)) {
+      return hideProse(whole, `${name}${sep}`, value);
+    }
+    if (!statedValue(value)) return whole;
+    privateFile = true;
+    return `${name}${sep}(hidden)${valueCore(value).trail}`;
+  };
+  out = out.replace(SECRET_PROSE_PAREN_RELATIVE, hideRelativeTail);
+  out = out.replace(SECRET_PROSE_DASH_RELATIVE, hideRelativeTail);
   // Direct adjacency only hides a secret-looking value, so
   // ordinary compounds ("password manager", "token budget") and
   // usage counts ("token 5000") stay readable.

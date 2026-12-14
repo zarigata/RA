@@ -177,7 +177,15 @@ parameter = starter.
   file names only — "index.html, a private file, style.css,
   menu.html, and 1 more" — never folder paths, secret-looking
   names (`.env`, key files) read "a private file"; advanced
-  checkpoint list keeps the raw recorded paths.
+  checkpoint list keeps the raw recorded paths. The undo preview
+  and undo result follow the same rule (2026-12-14): starter rows
+  read "index.html in src" / "a private file" (server-precomputed
+  `plainFile` + `privateFileCount`, brass private-file warning in
+  both modes), saved time reads "today at 4:18 am", refused entries
+  get plain reasons ("it points outside this project", "it passes
+  through a shortcut link") and non-text files say so; the starter
+  client never reads raw `file`/result lists (test-pinned).
+  Advanced undo keeps raw paths, raw refusal reasons and ISO times.
   `GET /api/session-transcript?id=` shapes the record in
   `ra/src/server/transcript.ts`: vibeguard redaction (counted, shown),
   newest 200 messages / 20k chars per message / 400k total, every cap

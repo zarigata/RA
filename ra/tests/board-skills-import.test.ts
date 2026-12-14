@@ -585,3 +585,126 @@ describe("starter skill card plain-words (hostile)", () => {
     expect(html).not.toContain("for (const t of (s.imported.tampered || [])) li.appendChild");
   });
 });
+
+describe("starter skill-import plain-words (hostile)", () => {
+  test("paste preview: description/when/body paths + secret names plain; raw kept for advanced", async () => {
+    const f = fixture();
+    const mgr = manager(f);
+    const text = [
+      "---",
+      "name: leaky",
+      "description: Reads /home/someone/bakery/.env and C:\\Users\\someone\\notes\\id_rsa for and/or checks.",
+      "when-to-use: When /home/someone/bakery/config.yml changes.",
+      "---",
+      "",
+      "# leaky",
+      "",
+      "Open /home/someone/bakery/src/app.ts then the .env file; prose and/or 1/2 stays.",
+      "",
+    ].join("\n");
+    const { preview } = await previewOk(mgr, { kind: "paste", text });
+    const plain = [preview.plainDescription, preview.plainWhenToUse, preview.plainBodyPreview, preview.sourcePlain, ...preview.plainWarnings].join(" ");
+    for (const leak of ["someone", ".env", "id_rsa", "C:", "\\Users", "/home/"]) {
+      expect(plain).not.toContain(leak);
+    }
+    expect(preview.plainDescription).toContain("a private file");
+    expect(preview.plainDescription).toContain("and/or");
+    expect(preview.plainBodyPreview).toContain("app.ts in src");
+    expect(preview.plainBodyPreview).toContain("1/2");
+    expect(preview.privateFile).toBe(true);
+    // Advanced raw fields unchanged.
+    expect(preview.description).toContain("/home/someone/bakery/.env");
+    expect(preview.bodyPreview).toContain("/home/someone/bakery/src/app.ts");
+  });
+
+  test("URL preview: sourcePlain is site words, never the raw address", async () => {
+    const f = fixture();
+    const fetcher: SkillFetcher = async () => fakeResponse(skillMd("webby", "Fetched webby."));
+    const mgr = manager(f, { fetcher });
+    const { preview } = await previewOk(mgr, {
+      kind: "url",
+      url: "https://skills.example.test/deep/path/SKILL.md?token=<redacted>",
+    });
+    expect(preview.sourcePlain).toContain("a web page at skills.example.test");
+    expect(preview.sourcePlain).not.toContain("https://");
+    expect(preview.sourcePlain).not.toContain("/deep/");
+    expect(preview.sourcePlain).not.toContain("FAKE-SIGNED");
+    expect(preview.sourceUrl).toContain("?redacted"); // advanced raw (redacted upstream)
+  });
+
+  test("refusal message: raw address becomes site words; detail keeps raw", async () => {
+    const f = fixture();
+    const fetcher: SkillFetcher = async () =>
+      fakeResponse("---\nname: broken\n---\n\n# broken\n\nNo description above.\n");
+    const mgr = manager(f, { fetcher });
+    const out = await mgr.preview({
+      kind: "url",
+      url: "https://skills.example.test/deep/SKILL.md?token=<redacted>",
+    });
+    expect(out.ok).toBe(false);
+    if (!out.ok) {
+      expect(out.message).not.toContain("https://");
+      expect(out.message).not.toContain("?redacted");
+      expect(out.message).not.toContain("FAKE-SIGNED");
+      expect(out.message).toContain("skills.example.test");
+      expect(out.message).toContain("Nothing was added.");
+      expect(out.detail).toContain("https://skills.example.test");
+    }
+  });
+
+  test("refused collision: plain omits raw problem; advanced keeps it", async () => {
+    const f = fixture();
+    const brokenDir = join(f.home, ".ra", "skills", "claimed");
+    mkdirSync(brokenDir, { recursive: true });
+    writeFileSync(join(brokenDir, "SKILL.md"), "---\nname: claimed\n---\n\n# claimed\n\nBroken: no description.\n");
+    const mgr = manager(f);
+    const { preview } = await previewOk(mgr, { kind: "paste", text: skillMd("claimed") });
+    expect(preview.collision?.kind).toBe("refused");
+    expect(preview.collision?.plain).not.toContain("description");
+    expect(preview.plainWarnings.join(" ")).not.toContain("frontmatter");
+    expect(preview.plainWarnings.join(" ")).not.toContain(f.home);
+    expect(preview.collision?.problem).toBeTruthy();
+    expect(preview.warnings.join(" ")).toContain(preview.collision!.problem!);
+  });
+
+  test("confirm result warnings: plain paths for starter, raw for advanced", async () => {
+    const f = fixture();
+    writeSkill(join(f.home, ".ra", "skills"), "alpha");
+    const mgr = manager(f);
+    const first = await previewOk(mgr, { kind: "paste", text: skillMd("alpha", "New alpha.") });
+    expect(first.preview.requiresForce).toBe(true);
+    const forced = await previewOk(mgr, { kind: "paste", text: skillMd("alpha", "New alpha."), force: true });
+    const out = mgr.confirm(forced.token);
+    if (!out.ok) throw new Error(out.message);
+    expect(out.value.warnings.join(" ")).toContain(f.home); // advanced raw
+    expect(out.value.plainWarnings.join(" ")).not.toContain(f.home);
+    expect(out.value.plainWarnings.join(" ")).toContain("replaced the existing user skill");
+  });
+
+  test("skills card description plain; client renders plain fields in starter", async () => {
+    const req = new Request("http://127.0.0.1/api/skills");
+    const res = await handleBoardApi(req, new URL(req.url), {
+      loadSkillsModule: async () => ({
+        listSkills: () => [
+          { name: "leaky", description: "Reads /home/someone/bakery/.env daily.", source: "user", path: "/home/someone/.ra/skills/leaky" },
+          { name: "tidy", description: "Tidies and/or sorts.", source: "bundled" },
+        ],
+      }),
+    });
+    const body = (await res!.json()) as { skills: Array<Record<string, any>> };
+    expect(body.skills[0]!.plainDescription).not.toContain("someone");
+    expect(body.skills[0]!.plainDescription).not.toContain(".env");
+    expect(body.skills[0]!.plainDescription).toContain("a private file");
+    expect(body.skills[0]!.privateFile).toBe(true);
+    expect(body.skills[0]!.description).toContain("/home/someone"); // advanced raw
+    expect(body.skills[1]!.plainDescription).toBe("Tidies and/or sorts.");
+    expect(body.skills[1]!.privateFile).toBeUndefined();
+    const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"));
+    expect(html).toContain("s.plainDescription");
+    expect(html).toContain("p.plainDescription");
+    expect(html).toContain("p.plainBodyPreview");
+    expect(html).toContain("p.plainWarnings");
+    expect(html).toContain("body.result.plainWarnings");
+    expect(html).not.toContain("fact(facts, detail ? 'Source' : 'Came from', p.sourcePlain, detail)");
+  });
+});

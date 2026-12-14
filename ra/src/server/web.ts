@@ -26,7 +26,7 @@ import { effortFor, profileSummary, providerEffortParams, providerKindForProfile
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessions, type Session } from "./session.ts";
 import { buildTranscript, sessionPreview } from "./transcript.ts";
-import { plainFileList, plainImportedSource, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
+import { plainApprovalText, plainFileList, plainImportedSource, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
@@ -2576,7 +2576,8 @@ async function loadSkills() {
     for (const s of skills) {
       const li = el('li', 'skill-card');
       li.appendChild(el('h4', null, s.name));
-      li.appendChild(el('p', null, s.description || 'A saved recipe RA can follow.'));
+      li.appendChild(el('p', null, s.plainDescription || s.description || 'A saved recipe RA can follow.'));
+      if (s.privateFile) li.appendChild(el('p', 'skill-warn', 'Careful: its description names a private file — settings or secrets. Advanced mode shows the exact words.'));
       const sourceWords = { bundled: 'Built into RA', user: 'Your skill', project: "This project's skill" };
       li.appendChild(el('p', 'skill-source', sourceWords[s.source] || 'A skill'));
       if (s.imported) {
@@ -2753,9 +2754,9 @@ function initSkillImport(sfx, detail) {
     card.appendChild(el('p', 'skill-import-summary', p.summary));
     const facts = el('ul', 'skill-import-facts');
     fact(facts, detail ? 'Name' : 'Skill name', p.name, detail);
-    fact(facts, detail ? 'Description' : 'What it does', p.description || '—');
-    if (p.whenToUse) fact(facts, detail ? 'When to use' : 'Use it when', p.whenToUse);
-    fact(facts, detail ? 'Source' : 'Came from', p.sourcePlain, detail);
+    fact(facts, detail ? 'Description' : 'What it does', (detail ? p.description : p.plainDescription) || '—');
+    if (detail ? p.whenToUse : p.plainWhenToUse) fact(facts, detail ? 'When to use' : 'Use it when', detail ? p.whenToUse : p.plainWhenToUse);
+    fact(facts, detail ? 'Source' : 'Came from', detail ? (p.sourceUrl || p.sourcePlain) : p.sourcePlain, detail);
     if (detail && p.finalUrl && p.finalUrl !== p.sourceUrl) fact(facts, 'Final URL', p.finalUrl, true);
     if (detail) fact(facts, 'sha256', p.sha256, true);
     else fact(facts, 'Fingerprint', p.sha256Short + ' — a short code for the exact words checked');
@@ -2765,13 +2766,16 @@ function initSkillImport(sfx, detail) {
     if (detail && p.secretCount) fact(facts, 'Secrets hidden', String(p.secretCount) + ' secret-looking value(s) redacted in this preview', true);
     if (detail && expiresAt) fact(facts, 'Token expires', new Date(expiresAt).toLocaleTimeString(), true);
     card.appendChild(facts);
-    if (p.bodyPreview) {
+    const bodyShown = detail ? p.bodyPreview : p.plainBodyPreview;
+    if (bodyShown) {
       card.appendChild(el('p', 'skill-import-meta', detail ? 'Body preview (redacted, capped):' : 'The instructions themselves start like this:'));
-      card.appendChild(el('pre', 'skill-import-body', p.bodyPreview + (p.bodyTruncated ? '\\n… (more below the fold — the whole file was checked)' : '')));
+      card.appendChild(el('pre', 'skill-import-body', bodyShown + (p.bodyTruncated ? '\\n… (more below the fold — the whole file was checked)' : '')));
     }
-    if (p.warnings && p.warnings.length) {
+    if (!detail && p.privateFile) card.appendChild(el('p', 'skill-warn', 'Careful: this skill names a private file — settings or secrets. The exact words are in advanced mode; think before adding it.'));
+    const warningsShown = detail ? p.warnings : p.plainWarnings;
+    if (warningsShown && warningsShown.length) {
       const warn = el('div', 'skill-import-warnings');
-      for (const w of p.warnings) warn.appendChild(el('p', null, w));
+      for (const w of warningsShown) warn.appendChild(el('p', null, w));
       card.appendChild(warn);
     }
     const actions = el('div', 'composer-actions');
@@ -2827,7 +2831,8 @@ function initSkillImport(sfx, detail) {
       done.tabIndex = -1;
       out.appendChild(done);
       if (detail) out.appendChild(el('p', 'skill-import-meta', 'Installed: ' + body.result.installedPath + ' · source: ' + body.result.source));
-      for (const w of (body.result.warnings || [])) out.appendChild(el('p', 'skill-import-meta', w));
+      for (const w of ((detail ? body.result.warnings : body.result.plainWarnings) || [])) out.appendChild(el('p', 'skill-import-meta', w));
+      if (!detail && body.result.privateFile) out.appendChild(el('p', 'skill-warn', 'Careful: a note above names a private file — settings or secrets. Advanced mode shows the exact place.'));
       loadSkills();
       done.focus();
     } catch {
@@ -4080,6 +4085,10 @@ export function renderDashboard(state: WebState): string {
 export interface BoardSkill {
   name: string;
   description: string;
+  /** Starter description: path tokens in plain words. */
+  plainDescription: string;
+  /** True when the plain description replaced a secret-looking name. */
+  privateFile?: boolean;
   source?: string;
   path?: string;
   whenToUse?: string;
@@ -4150,9 +4159,12 @@ function normalizeSkills(raw: unknown): BoardSkill[] | null {
     const s = item as Record<string, unknown>;
     if (typeof s.name !== "string" || !s.name.trim()) continue;
     const imp = s.imported && typeof s.imported === "object" ? (s.imported as Record<string, unknown>) : null;
+    const descPlain = plainApprovalText(typeof s.description === "string" ? s.description : "");
     out.push({
       name: s.name,
       description: typeof s.description === "string" ? s.description : "",
+      plainDescription: descPlain.text,
+      ...(descPlain.privateFile ? { privateFile: true } : {}),
       ...(typeof s.source === "string" ? { source: s.source } : {}),
       ...(typeof s.path === "string" ? { path: s.path } : {}),
       ...(typeof s.whenToUse === "string" ? { whenToUse: s.whenToUse } : {}),

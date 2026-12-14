@@ -324,6 +324,22 @@ export function plainApprovalText(text: unknown, home: string = homedir()): Plai
 }
 
 /**
+ * Starter message text (refusals, result warnings): web addresses
+ * become site words only (never the path/query, which can carry a
+ * signed token), then path tokens / bare secret file names go
+ * through plainApprovalText. Advanced keeps the raw message.
+ */
+export function plainMessageText(text: unknown, home: string = homedir()): PlainApprovalText {
+  if (typeof text !== "string") return { text: "", privateFile: false };
+  const noUrls = text.replace(/https?:\/\/[^\s"'`<>()[\]{}]+/gi, (url) => {
+    const trail = url.match(/[.,;:!?]+$/)?.[0] ?? "";
+    const core = trail ? url.slice(0, -trail.length) : url;
+    return plainImportedSource(core, home).text + trail;
+  });
+  return plainApprovalText(noUrls, home);
+}
+
+/**
  * Starter workflow progress line: the runner's only progress
  * vocabulary is "wave: <step-id>, ..." (scheduler jargon) — starter
  * reads "Working on steps: a, b" (step ids are the author's own

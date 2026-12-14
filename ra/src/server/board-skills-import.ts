@@ -43,6 +43,7 @@ import {
   type SkillFetcher,
 } from "../skills-import.ts";
 import { sha256Hex } from "../skills-provenance.ts";
+import { plainApprovalText, plainImportedSource, plainMessageText } from "./plain-words.ts";
 
 export const SKILL_IMPORT_TOKEN_TTL_MS = 10 * 60_000;
 /** Body text shown in a preview (redacted); the rest is counted. */
@@ -62,13 +63,19 @@ export interface SkillImportCollision {
   plain: string;
   /** Plain words naming exactly what the force checkbox replaces. */
   replacesPlain: string;
+  /** Raw broken-copy problem (advanced detail; starter plain omits it). */
+  problem?: string;
 }
 
 export interface SkillImportPreview {
   name: string;
   /** What it does, secret-redacted before display. */
   description: string;
+  /** Starter description: path tokens in plain words. */
+  plainDescription: string;
   whenToUse?: string;
+  /** Starter when-to-use: path tokens in plain words. */
+  plainWhenToUse?: string;
   sourceKind: "paste" | "url";
   /** Plain words: where it came from (URL query/fragment redacted). */
   sourcePlain: string;
@@ -86,12 +93,18 @@ export interface SkillImportPreview {
   /** True when a collision needs the explicit replace confirmation. */
   requiresForce: boolean;
   force: boolean;
-  /** Plain-words warnings (untrusted, secrets, shadowing, redirects). */
+  /** Warnings (advanced; collision warning may carry raw problem). */
   warnings: string[];
+  /** Starter warnings: no raw problem text, no raw address. */
+  plainWarnings: string[];
+  /** True when plain words replaced a secret-looking file name. */
+  privateFile?: boolean;
   /** Secret-looking values hidden in this preview (vibeguard count). */
   secretCount: number;
   /** First body chars, redacted; `bodyTruncated` labels the cap. */
   bodyPreview: string;
+  /** Starter body preview: path tokens in plain words. */
+  plainBodyPreview: string;
   bodyTruncated: boolean;
   /** Single-file import carries no scripts, ever. */
   scripts: string[];
@@ -105,6 +118,10 @@ export interface SkillImportBoardResult {
   sourceKind: "paste" | "url";
   target: SkillImportTarget;
   warnings: string[];
+  /** Starter warnings: paths/addresses in plain words. */
+  plainWarnings: string[];
+  /** True when plain words replaced a secret-looking file name. */
+  privateFile?: boolean;
   message: string;
 }
 
@@ -123,6 +140,11 @@ function plainRefusal(e: SkillImportError): { status: number; message: string; d
     .replace(/^ra skills import:\s*/, "")
     .replace(/\s*\(nothing installed\)\.?$/, "")
     .replace(/\s*— refusing$/, "");
+  plain = plain
+    .replace(/Re-run with --force if that is what you mean/, "Check it again and tick the replace box if that is what you mean")
+    .replace(/\bra skills import <https-url> \[--yes\]/, "the link check above")
+    .replace(/\bra skills import <folder>/, "the folder check in your terminal");
+  plain = plainMessageText(plain).text;
   plain = plain.charAt(0).toUpperCase() + plain.slice(1);
   if (!/[.!?]$/.test(plain)) plain += ".";
   plain += " Nothing was added.";
@@ -253,7 +275,8 @@ export class BoardSkillImportManager {
           kind: "refused",
           source: probe.refused.source,
           path: probe.refused.path,
-          plain: `A broken skill folder already claims the name “${name}” (${probe.refused.source}: ${stripSecrets(probe.refused.problem).text}). Adding this one may stay unreachable until that folder is fixed or removed.`,
+          problem: stripSecrets(probe.refused.problem).text,
+          plain: `A broken skill folder already claims the name “${name}”. Adding this one may stay unreachable until that folder is fixed or removed.`,
           replacesPlain: `add “${name}” to ${targetWord} even though a broken folder claims that name`,
         },
       };
@@ -343,8 +366,8 @@ export class BoardSkillImportManager {
         finalUrl = fetched.finalUrl;
         redirects = fetched.redirects;
         sourcePlain = redirects
-          ? `fetched from ${fetched.finalUrl} (the link you gave redirected ${redirects} time${redirects === 1 ? "" : "s"})`
-          : `fetched from ${fetched.finalUrl}`;
+          ? `fetched from ${plainImportedSource(fetched.finalUrl, this.home).text} (the link you gave redirected ${redirects} time${redirects === 1 ? "" : "s"}; advanced mode shows the exact address)`
+          : `fetched from ${plainImportedSource(fetched.finalUrl, this.home).text} (advanced mode shows the exact address)`;
       }
     } catch (e) {
       if (e instanceof SkillImportError) {
@@ -382,15 +405,24 @@ export class BoardSkillImportManager {
         `This skill contains ${secrets.redactions} secret-looking value${secrets.redactions === 1 ? "" : "s"}. ${secrets.redactions === 1 ? "It was" : "They were"} hidden in this preview, but adding the skill saves the exact text ${kind === "paste" ? "you pasted" : "that was fetched"}, secrets included. Remove ${secrets.redactions === 1 ? "it" : "them"} first unless you truly mean to keep ${secrets.redactions === 1 ? "it" : "them"} there.`,
       );
     }
-    if (collision) warnings.push(collision.plain);
+    if (collision) warnings.push(collision.problem ? `${collision.plain} (${collision.source}: ${collision.problem})` : collision.plain);
     if (redirects > 0) {
       warnings.push(`The link redirected ${redirects} time${redirects === 1 ? "" : "s"} before reaching the skill file. The final address above is where the words actually came from.`);
     }
+    const plainWarnings = warnings.map((w) =>
+      collision && w.startsWith(collision.plain) ? collision.plain : plainMessageText(w, this.home).text,
+    );
+    const descPlain = plainApprovalText(description, this.home);
+    const whenPlain = whenToUse ? plainApprovalText(whenToUse, this.home) : null;
+    const bodyPreview = bodyText.slice(0, SKILL_IMPORT_BODY_PREVIEW_CHARS);
+    const bodyPlain = plainApprovalText(bodyPreview, this.home);
+    const privateFile = descPlain.privateFile || Boolean(whenPlain?.privateFile) || bodyPlain.privateFile;
 
     const preview: SkillImportPreview = {
       name: validated.name,
       description,
-      ...(whenToUse ? { whenToUse } : {}),
+      plainDescription: descPlain.text,
+      ...(whenToUse ? { whenToUse, plainWhenToUse: whenPlain!.text } : {}),
       sourceKind: kind,
       sourcePlain,
       ...(sourceUrl ? { sourceUrl } : {}),
@@ -406,8 +438,11 @@ export class BoardSkillImportManager {
       requiresForce,
       force,
       warnings,
+      plainWarnings,
+      ...(privateFile ? { privateFile: true } : {}),
       secretCount: secrets.redactions,
-      bodyPreview: bodyText.slice(0, SKILL_IMPORT_BODY_PREVIEW_CHARS),
+      bodyPreview,
+      plainBodyPreview: bodyPlain.text,
       bodyTruncated: bodyText.length > SKILL_IMPORT_BODY_PREVIEW_CHARS,
       scripts: [],
       summary: requiresForce
@@ -482,6 +517,10 @@ export class BoardSkillImportManager {
           sourceKind: pending.sourceKind,
           target: pending.target,
           warnings: result.warnings.map((w) => stripSecrets(w).text),
+          plainWarnings: result.warnings.map((w) => plainMessageText(stripSecrets(w).text, this.home).text),
+          ...(result.warnings.some((w) => plainMessageText(stripSecrets(w).text, this.home).privateFile)
+            ? { privateFile: true }
+            : {}),
           message: `Added “${result.name}” to ${pending.target === "project" ? "this project" : "your personal skills"}. It is in the list ${pending.target === "project" ? "for this project" : "above"} now, labelled with where it came from. RA treats it as untrusted and never runs scripts for it.`,
         },
       };

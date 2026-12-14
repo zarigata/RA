@@ -1848,6 +1848,12 @@ ul.files{list-style:none;padding:0;margin:.3rem 0}
 pre.diff{background:#0a0c10;border:1px solid var(--line);padding:.7rem;overflow:auto;font-size:.76rem;max-height:22rem;color:var(--text)}
 .diff-add{color:var(--ok)}.diff-remove{color:var(--err)}
 footer{padding:.8rem 1.4rem;color:var(--dim);font-size:.78rem;border-top:1px solid var(--line)}
+/* footer wording variants are server-rendered, CSS picks by mode
+   (same pattern as the connection notice): starter plain words,
+   advanced keeps the full API reference. */
+footer .footer-starter,footer .footer-advanced{display:none}
+body[data-mode="starter"] footer .footer-starter{display:inline}
+body[data-mode="advanced"] footer .footer-advanced{display:inline}
 code{font-family:var(--font-mono);color:var(--brass2)}
 /* ---- command palette ---- */
 #palette-backdrop{position:fixed;inset:0;background:rgba(5,6,8,.72);z-index:50}
@@ -3462,9 +3468,21 @@ function paletteSelect(i) {
   paletteInput.setAttribute('aria-activedescendant', current.id);
   current.scrollIntoView({ block: 'nearest' });
 }
+// palette-visibility:start (pure; hostile-tested by extraction)
+// Advanced-only commands never list in Starter, even on an exact
+// text match; only an explicit advanced board mode reveals them
+// (unknown/missing mode fails safe to starter).
+function paletteItemVisible(itemMode, boardMode, query, text) {
+  if (itemMode === 'advanced' && boardMode !== 'advanced') return false;
+  const q = String(query || '').trim().toLowerCase();
+  return !q || String(text || '').toLowerCase().includes(q);
+}
+// palette-visibility:end
 function paletteFilter() {
-  const q = paletteInput.value.trim().toLowerCase();
-  for (const li of paletteItems) li.style.display = !q || li.textContent.toLowerCase().includes(q) ? '' : 'none';
+  const boardMode = document.body.dataset.mode === 'advanced' ? 'advanced' : 'starter';
+  for (const li of paletteItems) {
+    li.style.display = paletteItemVisible(li.dataset.paletteMode, boardMode, paletteInput.value, li.textContent) ? '' : 'none';
+  }
   paletteSelect(0);
 }
 function openPalette() {
@@ -3910,7 +3928,7 @@ function renderUndoPanel(state: BoardState): string {
   // is restored until "Yes, undo it" confirms that exact preview.
   return `<h3>Undo the last change</h3>
 <div class="undo-body" aria-live="polite">
-<p>Before the last change, RA saved copies of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} (${escapeHtml(plainFileList(undoPoint.files))}). Opening this panel checks exactly what undoing would do — nothing changes until you say yes. The terminal <code>ra undo</code> does the same thing.</p>
+<p>Before the last change, RA saved copies of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} (${escapeHtml(plainFileList(undoPoint.files))}). Opening this panel checks exactly what undoing would do — nothing changes until you say yes.</p>
 </div>`;
 }
 
@@ -4048,32 +4066,37 @@ export function renderSkillsRegistry(): string {
 ${renderSkillImportPanel(true)}`;
 }
 
-const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string }> = [
-  { action: "mode-starter", label: "Switch to Starter mode", hint: "plain words" },
-  { action: "mode-advanced", label: "Switch to Advanced mode", hint: "full Board" },
-  { action: "focus-composer", label: "Write a request (composer)", hint: "starter" },
-  { action: "promptup", label: "Improve my words (PromptUp)", hint: "starter" },
-  { action: "run", label: "Run what I wrote", hint: "starter" },
-  { action: "jump-board-section", label: "Jump: Past tasks", hint: "advanced" },
-  { action: "jump-tree-section", label: "Jump: Agent tree", hint: "advanced" },
-  { action: "jump-intelligence-section", label: "Jump: Intelligence", hint: "advanced" },
-  { action: "jump-moa-section", label: "Jump: MoA proposals and critics", hint: "advanced" },
-  { action: "jump-swarm-section", label: "Jump: Swarm worktrees", hint: "advanced" },
-  { action: "jump-diff-section", label: "Jump: Checkpoints and diffs", hint: "advanced" },
-  { action: "jump-providers-section", label: "Jump: Providers", hint: "advanced" },
-  { action: "jump-harness-section", label: "Jump: Harness matrix and gate", hint: "advanced" },
-  { action: "jump-skills-section", label: "Jump: Skills registry", hint: "advanced" },
-  { action: "jump-sessions-section", label: "Jump: Sessions", hint: "advanced" },
-  { action: "read-conversation", label: "Read a past conversation", hint: "starter" },
-  { action: "run-workflow", label: "Run a saved workflow", hint: "starter · plan preview first" },
-  { action: "undo", label: "Undo the last change", hint: "starter · preview first" },
-  { action: "add-skill", label: "Add a skill", hint: "starter · check first, then add" },
-  { action: "remove-skill", label: "Remove a skill", hint: "starter · preview first, then remove" },
+// mode "advanced" commands (section jumps into the full Board) are
+// hidden while the Board is in Starter, so plain-words mode never
+// lists MoA/harness/worktree jargon; "Switch to Advanced mode" stays
+// visible in both as the door. Starter actions stay visible in
+// Advanced too (they switch back), PROVISIONAL.
+const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string; mode: "both" | "advanced" }> = [
+  { action: "mode-starter", label: "Switch to Starter mode", hint: "plain words" , mode: "both" },
+  { action: "mode-advanced", label: "Switch to Advanced mode", hint: "full Board" , mode: "both" },
+  { action: "focus-composer", label: "Write a request (composer)", hint: "starter" , mode: "both" },
+  { action: "promptup", label: "Improve my words (PromptUp)", hint: "starter" , mode: "both" },
+  { action: "run", label: "Run what I wrote", hint: "starter" , mode: "both" },
+  { action: "jump-board-section", label: "Jump: Past tasks", hint: "advanced" , mode: "advanced" },
+  { action: "jump-tree-section", label: "Jump: Agent tree", hint: "advanced" , mode: "advanced" },
+  { action: "jump-intelligence-section", label: "Jump: Intelligence", hint: "advanced" , mode: "advanced" },
+  { action: "jump-moa-section", label: "Jump: MoA proposals and critics", hint: "advanced" , mode: "advanced" },
+  { action: "jump-swarm-section", label: "Jump: Swarm worktrees", hint: "advanced" , mode: "advanced" },
+  { action: "jump-diff-section", label: "Jump: Checkpoints and diffs", hint: "advanced" , mode: "advanced" },
+  { action: "jump-providers-section", label: "Jump: Providers", hint: "advanced" , mode: "advanced" },
+  { action: "jump-harness-section", label: "Jump: Harness matrix and gate", hint: "advanced" , mode: "advanced" },
+  { action: "jump-skills-section", label: "Jump: Skills registry", hint: "advanced" , mode: "advanced" },
+  { action: "jump-sessions-section", label: "Jump: Sessions", hint: "advanced" , mode: "advanced" },
+  { action: "read-conversation", label: "Read a past conversation", hint: "starter" , mode: "both" },
+  { action: "run-workflow", label: "Run a saved workflow", hint: "starter · plan preview first" , mode: "both" },
+  { action: "undo", label: "Undo the last change", hint: "starter · preview first" , mode: "both" },
+  { action: "add-skill", label: "Add a skill", hint: "starter · check first, then add" , mode: "both" },
+  { action: "remove-skill", label: "Remove a skill", hint: "starter · preview first, then remove" , mode: "both" },
 ];
 
 export function renderPalette(): string {
   const items = PALETTE_COMMANDS.map((c, i) =>
-    `<li role="option" id="palette-opt-${i}" data-action="${escapeHtml(c.action)}" aria-selected="${i === 0 ? "true" : "false"}"><span>${escapeHtml(c.label)}</span><span class="palette-hint">${escapeHtml(c.hint)}</span></li>`,
+    `<li role="option" id="palette-opt-${i}" data-action="${escapeHtml(c.action)}" data-palette-mode="${c.mode}" aria-selected="${i === 0 ? "true" : "false"}"><span>${escapeHtml(c.label)}</span><span class="palette-hint">${escapeHtml(c.hint)}</span></li>`,
   ).join("");
   return `<div id="palette-backdrop" hidden></div>
 <div id="palette" hidden role="dialog" aria-modal="true" aria-label="Command palette">
@@ -4093,7 +4116,7 @@ export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}):
 <body data-mode="${mode}">
 <a class="skip-link" href="#composer-input">Skip to the composer</a>
 <header><h1><span class="eye" aria-hidden="true">𓂀</span> RA Board</h1><span class="sub">Relic Agent — build in plain words, or open every dial</span>
-<div class="mode-toggle" role="group" aria-label="Board mode: Starter for plain words, Advanced for the full control plane">
+<div class="mode-toggle" role="group" aria-label="Board mode: Starter for plain words, Advanced for every detail">
 <button type="button" id="mode-starter" aria-pressed="${mode === "starter" ? "true" : "false"}">Starter</button>
 <button type="button" id="mode-advanced" aria-pressed="${mode === "advanced" ? "true" : "false"}">Advanced</button>
 </div>
@@ -4126,7 +4149,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
 </main>
 </div>
-<footer>RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token)</footer>
+<footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token)</span></footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>

@@ -172,7 +172,8 @@ describe("starter mode render (P9.1)", () => {
     expect(pop).toContain("Automatic checks: passed");
     expect(pop).toContain("Undo point saved");
     expect(pop).toContain("index.html");
-    expect(pop).toContain("ra undo");
+    expect(pop).toContain("nothing changes until you say yes");
+    expect(pop).not.toContain("ra undo"); // starter undo panel is plain words (2026-12-14 jargon audit)
     expect(pop).toContain("Finished");
     expect(pop).toContain("Working");
   });

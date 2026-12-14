@@ -650,3 +650,162 @@ describe("secret values semicolon, four-adjective, beyond-fourteen, parenthetica
     expect(plainMessageText(null)).toEqual({ text: "", privateFile: false });
   });
 });
+
+describe("secret values seven-adjective, beyond-twenty-four, long-parenthetical, slash-pipe-ellipsis, unclosed-appositive", () => {
+  test("reversed with seven adjectives hides", () => {
+    expect(plainMessageText(
+      "hunter2 is my very very very very very very old backup password"))
+      .toEqual({
+        text: "(hidden) is my very very very very very very old backup password",
+        privateFile: true,
+      });
+    expect(plainMessageText(
+      "1234 is my very very very very very very old backup password").text)
+      .toBe("(hidden) is my very very very very very very old backup password");
+    expect(plainMessageText(
+      "'correct horse battery' is my very very very very very very old backup api key").text)
+      .toBe("(hidden) is my very very very very very very old backup private key");
+  });
+
+  test("relative separation beyond twenty-four words hides, inner copula included", () => {
+    expect(plainMessageText(
+      "the password we agreed on together at the bakery last Tuesday morning before the shop opened early while the rain was falling hard outside is hunter2"))
+      .toEqual({
+        text: "the password we agreed on together at the bakery last Tuesday morning before the shop opened early while the rain was falling hard outside is (hidden)",
+        privateFile: true,
+      });
+    expect(plainMessageText(
+      "the password we agreed on is hunter2 and the token is abc123xyz").text)
+      .toBe("the password we agreed on is (hidden) and the private pass is (hidden)");
+    expect(plainMessageText(
+      "the password we agreed on is required and the token is hunter2").text)
+      .toBe("the password we agreed on is required and the private pass is (hidden)");
+  });
+
+  test("long parenthetical and dash relative hide the stated value", () => {
+    expect(plainMessageText(
+      "the password (the one we agreed on together at the bakery last Tuesday morning before the shop opened) is hunter2"))
+      .toEqual({
+        text: "the password (the one we agreed on together at the bakery last Tuesday morning before the shop opened) is (hidden)",
+        privateFile: true,
+      });
+    expect(plainMessageText(
+      "the password — the one we agreed on together at the bakery last Tuesday morning before the shop opened — is hunter2").text)
+      .toBe("the password — the one we agreed on together at the bakery last Tuesday morning before the shop opened — is (hidden)");
+    expect(plainMessageText(
+      "the password (the one we agreed on together at the bakery last Tuesday morning before the shop opened); hunter2").text)
+      .toBe("the password (the one we agreed on together at the bakery last Tuesday morning before the shop opened); (hidden)");
+    expect(plainMessageText(
+      "the password (the one we agreed on together at the bakery last Tuesday morning before the shop opened), hunter2, was rejected").text)
+      .toBe("the password (the one we agreed on together at the bakery last Tuesday morning before the shop opened), (hidden), was rejected");
+  });
+
+  test("slash, pipe and ellipsis forms hide, reversed too", () => {
+    expect(plainMessageText("my password / hunter2"))
+      .toEqual({ text: "my password / (hidden)", privateFile: true });
+    expect(plainMessageText("my password/hunter2").text)
+      .toBe("my password/(hidden)");
+    expect(plainMessageText("my password // hunter2").text)
+      .toBe("my password // (hidden)");
+    expect(plainMessageText("my password | hunter2").text)
+      .toBe("my password | (hidden)");
+    expect(plainMessageText("my password... hunter2").text)
+      .toBe("my password... (hidden)");
+    expect(plainMessageText("my password… hunter2").text)
+      .toBe("my password… (hidden)");
+    expect(plainMessageText("my password / 1234").text)
+      .toBe("my password / (hidden)");
+    expect(plainMessageText("my password | it's hunter2").text)
+      .toBe("my password | it's (hidden)");
+    expect(plainMessageText("my api key / abc123xyz").text)
+      .toBe("my private key / (hidden)");
+    expect(plainMessageText("hunter2 / my password").text)
+      .toBe("(hidden) / my password");
+    expect(plainMessageText("hunter2 | my password").text)
+      .toBe("(hidden) | my password");
+    expect(plainMessageText("hunter2... my password").text)
+      .toBe("(hidden)... my password");
+    const approval = plainApprovalText("note: my password / hunter2");
+    expect(approval.text).not.toContain("hunter2");
+    expect(approval.privateFile).toBe(true);
+  });
+
+  test("unclosed appositive hides", () => {
+    expect(plainMessageText("the password, hunter2 was rejected"))
+      .toEqual({ text: "the password, (hidden) was rejected", privateFile: true });
+    expect(plainMessageText("the password, 1234 was rejected").text)
+      .toBe("the password, (hidden) was rejected");
+    expect(plainMessageText("the password, hunter2").text)
+      .toBe("the password, (hidden)");
+    expect(plainMessageText("the token, abc123xyz expired").text)
+      .toBe("the private pass, (hidden) expired");
+    expect(plainMessageText("the password, 'correct horse' was rejected").text)
+      .toBe("the password, (hidden) was rejected");
+  });
+
+  test("plural interplay: every list value hides in the new forms", () => {
+    expect(plainMessageText("the passwords / hunter2 and correcthorse9").text)
+      .toBe("the passwords / (hidden) and (hidden)");
+    expect(plainMessageText("the passwords / hunter2 / correcthorse9").text)
+      .toBe("the passwords / (hidden) / (hidden)");
+    expect(plainMessageText("the passwords | hunter2 | correcthorse9").text)
+      .toBe("the passwords | (hidden) | (hidden)");
+    expect(plainMessageText(
+      "the passwords we agreed on together at the bakery last Tuesday morning before the shop opened early while the rain was falling hard outside are hunter2 and correcthorse9").text)
+      .toBe("the passwords we agreed on together at the bakery last Tuesday morning before the shop opened early while the rain was falling hard outside are (hidden) and (hidden)");
+    expect(plainMessageText(
+      "the api keys (the ones we agreed on together at the bakery last Tuesday morning before the shop opened) are hunter2, correcthorse9").text)
+      .toBe("the private keys (the ones we agreed on together at the bakery last Tuesday morning before the shop opened) are (hidden), (hidden)");
+  });
+
+  test("status, ordinary and counting prose stays readable, no warning", () => {
+    for (const raw of [
+      "the password is required",
+      "the password is wrong",
+      "the token limit is 5000",
+      "my password... I forgot it again",
+      "the password… is required",
+      "my password / 1234 tokens were used",
+      "my password | 1234 tokens were used",
+      "my password... 1234 tokens were used",
+      "the password, sadly, was rejected",
+      "the password, required as always, was rejected",
+      "the password, 1234 attempts in, was rejected",
+      "5000 is my very very very very very very old backup token limit",
+      "the password (the one we agreed on together at the bakery last Tuesday morning before the shop opened) is required",
+      "the password policy (the one we agreed on together at the bakery last Tuesday morning before the shop opened) is strict",
+      "the password we agreed on together at the bakery last Tuesday morning before the shop opened early while the rain was falling hard outside is required",
+      "the token limit we agreed on together at the bakery last Tuesday morning before the shop opened early while the rain was falling hard outside is 5000",
+      "the password we agreed on is required and the token limit is 5000",
+      "the password we agreed on is required and the shop is open",
+    ]) {
+      expect(plainMessageText(raw)).toEqual({ text: raw, privateFile: false });
+    }
+    // Ordinary separators keep the plain-name swap only.
+    expect(plainMessageText("the password / token screen is confusing"))
+      .toEqual({
+        text: "the password / private pass screen is confusing",
+        privateFile: false,
+      });
+    expect(plainMessageText("use the password and/or token option"))
+      .toEqual({
+        text: "use the password and/or private pass option",
+        privateFile: false,
+      });
+  });
+
+  test("hostile input never leaks the value or a path", () => {
+    const plain = plainMessageText(
+      "see /home/nick/.env — my password / hunter2, the password, 1234 was rejected");
+    expect(plain.text).not.toContain("/home/nick");
+    expect(plain.text).not.toContain("hunter2");
+    expect(plain.text).not.toContain("1234");
+    expect(plain.privateFile).toBe(true);
+    const huge = plainMessageText(
+      `${"password ".repeat(2000)}we agreed on together at the bakery last Tuesday morning before the shop opened early while the rain was falling hard outside is hunter2`);
+    expect(huge.text).not.toContain("hunter2");
+    expect(huge.privateFile).toBe(true);
+    expect(plainMessageText("")).toEqual({ text: "", privateFile: false });
+    expect(plainMessageText(null)).toEqual({ text: "", privateFile: false });
+  });
+});

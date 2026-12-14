@@ -674,3 +674,121 @@ describe("board undo render", () => {
     expect(html).toContain('data-action="undo"');
   });
 });
+
+describe("board undo starter plain-words", () => {
+  test("preview plainFile: name in folder, secret-looking hidden + counted, plain saved-when", () => {
+    const cwd = project();
+    try {
+      write(cwd, "src/index.html", "<h1>v1</h1>\n");
+      write(cwd, ".env", "FAKE=1\n");
+      write(cwd, "config/api-token.txt", "fake\n");
+      snapshotFiles(cwd, ["src/index.html", ".env", "config/api-token.txt"]);
+      write(cwd, "src/index.html", "<h1>v2</h1>\n");
+      const now = Date.now();
+      const mgr = new BoardUndoManager({ cwd, now: () => now });
+      const { preview } = previewOk(mgr);
+      const byFile = new Map(preview!.files.map((f) => [f.file, f]));
+      expect(byFile.get("src/index.html")?.plainFile).toBe("index.html in src");
+      expect(byFile.get("src/index.html")?.privateFile).toBeUndefined();
+      expect(byFile.get(".env")?.plainFile).toBe("a private file");
+      expect(byFile.get(".env")?.privateFile).toBe(true);
+      expect(byFile.get("config/api-token.txt")?.plainFile).toBe("a private file");
+      expect(preview!.privateFileCount).toBe(2);
+      expect(preview!.plainSavedWhen).toMatch(/^today at \d{1,2}:\d{2} (am|pm)$/);
+      const plain = JSON.stringify(preview!.files.map((f) => [f.plainFile, f.plain, f.plainReason ?? ""]));
+      expect(plain).not.toContain(".env");
+      expect(plain).not.toContain("api-token");
+      expect(plain).not.toContain("src/index.html");
+    } finally {
+      cleanup(cwd);
+    }
+  });
+
+  test("refused hostile entries: plain label + plain reason, raw reason kept for advanced", () => {
+    const cwd = project();
+    try {
+      forgeManifest(cwd, [{ id: "cp-hostile", files: ["../outside.txt", "/home/someone/.env", "dir\\win.txt"] }]);
+      const { preview } = previewOk(new BoardUndoManager({ cwd }));
+      for (const f of preview!.files) {
+        expect(f.status).toBe("refused");
+        expect(f.plain).toStartWith("will not be touched — ");
+        expect(f.plainReason).toBeTruthy();
+        expect(f.reason).toBeTruthy();
+      }
+      const plain = JSON.stringify(preview!.files.map((f) => [f.plainFile, f.plain]));
+      expect(plain).not.toContain("someone");
+      expect(plain).not.toContain(".env");
+      expect(plain).not.toContain("..");
+      expect(preview!.files.find((f) => f.file === "/home/someone/.env")?.plainFile).toBe("a private file");
+      expect(preview!.files.find((f) => f.file === "../outside.txt")?.plainReason).toBe("it points outside this project");
+      expect(preview!.files.find((f) => f.file === "dir\\win.txt")?.plainReason).toBe("the saved name uses Windows-style separators");
+    } finally {
+      cleanup(cwd);
+    }
+  });
+
+  test("symlink refusal plain reason carries no path; binary plain text has no jargon", () => {
+    const cwd = project();
+    try {
+      write(cwd, "real/pic.bin", Buffer.from([0, 1, 2, 0]));
+      snapshotFiles(cwd, ["real/pic.bin", "linkdir/secret-notes.txt"]);
+      write(cwd, "real/pic.bin", Buffer.from([0, 9, 9, 0]));
+      mkdirSync(join(cwd, "elsewhere"), { recursive: true });
+      write(cwd, "elsewhere/secret-notes.txt", "x\n");
+      symlinkSync(join(cwd, "elsewhere"), join(cwd, "linkdir"));
+      const { preview } = previewOk(new BoardUndoManager({ cwd }));
+      const link = preview!.files.find((f) => f.file === "linkdir/secret-notes.txt");
+      expect(link?.status).toBe("refused");
+      expect(link?.plainReason).toBe("it passes through a shortcut link — undo never follows those");
+      expect(link?.plain).not.toContain("linkdir");
+      expect(link?.reason).toContain("symbolic link");
+      const bin = preview!.files.find((f) => f.file === "real/pic.bin");
+      expect(bin?.plain).toContain("not a text file");
+      expect(bin?.plain).not.toContain("binary");
+      expect(bin?.plainFile).toBe("pic.bin in real");
+    } finally {
+      cleanup(cwd);
+    }
+  });
+
+  test("confirm result plain lists hide secret names; raw lists unchanged", () => {
+    const cwd = project();
+    try {
+      write(cwd, "src/app.ts", "v1\n");
+      write(cwd, ".env", "FAKE=1\n");
+      snapshotFiles(cwd, ["src/app.ts", ".env", "created.txt"]);
+      write(cwd, "src/app.ts", "v2\n");
+      write(cwd, ".env", "FAKE=2\n");
+      write(cwd, "created.txt", "new\n");
+      const mgr = new BoardUndoManager({ cwd });
+      const { token } = previewOk(mgr);
+      const out = mgr.confirm(token);
+      if (!out.ok) throw new Error(out.message);
+      expect(out.value.restored).toContain(".env");
+      expect(out.value.plainRestored).toContain("app.ts in src");
+      expect(out.value.plainRestored).toContain("a private file");
+      expect(out.value.plainRemoved).toEqual(["created.txt"]);
+      expect(out.value.privateFileCount).toBe(1);
+      const plain = JSON.stringify([out.value.plainRestored, out.value.plainRemoved, out.value.plainRefused]);
+      expect(plain).not.toContain(".env");
+      expect(plain).not.toContain("src/app.ts");
+    } finally {
+      cleanup(cwd);
+    }
+  });
+
+  test("client: starter undo reads plain fields only, advanced keeps raw, warning both", () => {
+    const state = buildBoardState(new AgentTreeStore(), Date.now(), "/tmp");
+    const html = renderBoard(state);
+    const slice = html.slice(html.indexOf("function undoCountsText"), html.indexOf("function openUndoPanel"));
+    expect(slice).toContain("advanced ? f.file : (f.plainFile || 'a file')");
+    expect(slice).toContain("p.plainSavedWhen");
+    expect(slice).toContain("out.result.plainRestored");
+    expect(slice).toContain("out.result.plainRefused");
+    expect(slice).toContain("advanced ? (names || []) : (plainNames || [])");
+    expect(slice).toContain("Careful: this undo point covers");
+    expect(slice).toContain("'not a text file'");
+    // Raw savedAt only on the advanced meta line.
+    expect(slice).not.toContain("'Saved ' + undoWhen(p.savedAt)");
+  }, 30_000);
+});

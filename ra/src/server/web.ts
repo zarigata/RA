@@ -1603,7 +1603,7 @@ body[data-mode="advanced"] #starter-mode{display:none}
 #approval-panel h3{margin:0 0 var(--s2);font-family:var(--font-display);font-size:var(--fs-lg)}
 #approval-panel .approval-plain{color:var(--text);font-weight:600;margin:0 0 var(--s2)}
 #approval-panel .approval-detail,#approval-panel .approval-diff{background:var(--panel2);border:1px solid var(--line-soft);border-radius:var(--radius);padding:var(--s3);font-family:var(--font-mono);font-size:var(--fs-sm);white-space:pre-wrap;word-break:break-word;max-height:16rem;overflow:auto;margin:0 0 var(--s3)}
-#approval-panel .approval-warning,.workflow-run .approval-warning{color:var(--brass2);font-weight:700;border:1px solid var(--brass);border-radius:var(--radius);padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
+#approval-panel .approval-warning,.workflow-run .approval-warning,#undo-panel .approval-warning,#undo-advanced-panel .approval-warning{color:var(--brass2);font-weight:700;border:1px solid var(--brass);border-radius:var(--radius);padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
 #approval-panel .approval-note{color:var(--dim);font-size:var(--fs-sm);margin:var(--s3) 0 0}
 #run-result{margin-top:var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s4)}
 #run-result[hidden]{display:none}
@@ -2408,8 +2408,8 @@ function undoWhen(iso) {
   const d = new Date(iso);
   return isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
-function undoCountsText(f) {
-  if (f.binary) return 'binary';
+function undoCountsText(f, advanced) {
+  if (f.binary) return advanced ? 'binary' : 'not a text file';
   if (f.added == null && f.removed == null) return f.large ? 'large file' : '';
   return '+' + (f.added || 0) + ' −' + (f.removed || 0) + ' lines since the save';
 }
@@ -2449,14 +2449,15 @@ async function loadUndoPreview(panel, opener, advanced) {
   const p = data.preview;
   const token = data.token;
   if (advanced) body.appendChild(el('p', 'undo-meta', 'Checkpoint ' + p.checkpointId + ' · saved ' + undoWhen(p.savedAt) + (p.label ? ' · ' + p.label : '') + ' · token expires ' + undoWhen(new Date(data.expiresAt).toISOString())));
-  else body.appendChild(el('p', 'undo-meta', 'Saved ' + undoWhen(p.savedAt) + '. Here is exactly what undoing would do:'));
+  else body.appendChild(el('p', 'undo-meta', 'Saved ' + (p.plainSavedWhen || 'earlier') + '. Here is exactly what undoing would do:'));
   body.appendChild(el('p', 'undo-summary', p.summary));
+  if (p.privateFileCount) body.appendChild(el('p', 'approval-warning', 'Careful: this undo point covers ' + (p.privateFileCount === 1 ? 'a private file' : p.privateFileCount + ' private files') + ' — settings or secrets. Undoing puts the saved copy back. Only go ahead if you meant that.'));
   const ul = el('ul', 'undo-files');
   for (const f of p.files) {
     const li = el('li');
-    li.appendChild(el('span', 'undo-file-name', f.file));
-    li.appendChild(el('span', 'undo-file-plain', f.plain));
-    const counts = undoCountsText(f);
+    li.appendChild(el('span', 'undo-file-name', advanced ? f.file : (f.plainFile || 'a file')));
+    li.appendChild(el('span', 'undo-file-plain', advanced && f.reason ? 'will not be touched — ' + f.reason : f.plain));
+    const counts = undoCountsText(f, advanced);
     if (counts) li.appendChild(el('span', 'undo-file-counts', counts));
     ul.appendChild(li);
   }
@@ -2481,12 +2482,18 @@ async function loadUndoPreview(panel, opener, advanced) {
       body.textContent = '';
       if (r.ok && out.ok && out.result) {
         body.appendChild(el('p', 'undo-result', out.result.message));
+        if (out.result.privateFileCount) body.appendChild(el('p', 'approval-warning', 'That included ' + (out.result.privateFileCount === 1 ? 'a private file' : out.result.privateFileCount + ' private files') + ' — settings or secrets.'));
         const list = el('ul', 'undo-files');
-        for (const f of out.result.restored) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f)); li.appendChild(el('span', 'undo-file-plain', 'put back')); list.appendChild(li); }
-        for (const f of out.result.removed) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f)); li.appendChild(el('span', 'undo-file-plain', 'removed (created after the save)')); list.appendChild(li); }
-        for (const f of out.result.alreadyMatching) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f)); li.appendChild(el('span', 'undo-file-plain', 'already matched')); list.appendChild(li); }
-        for (const f of out.result.missingSnapshots) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f)); li.appendChild(el('span', 'undo-file-plain', 'saved copy missing — not put back')); list.appendChild(li); }
-        for (const f of out.result.refused) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', f.file)); li.appendChild(el('span', 'undo-file-plain', 'not touched — ' + f.reason)); list.appendChild(li); }
+        const rows = [];
+        const addRows = (names, plainNames, note) => { const src = advanced ? (names || []) : (plainNames || []); for (const f of src) rows.push([f, note]); };
+        addRows(out.result.restored, out.result.plainRestored, 'put back');
+        addRows(out.result.removed, out.result.plainRemoved, 'removed (created after the save)');
+        addRows(out.result.alreadyMatching, out.result.plainAlreadyMatching, 'already matched');
+        addRows(out.result.missingSnapshots, out.result.plainMissingSnapshots, 'saved copy missing — not put back');
+        if (advanced) { for (const f of out.result.refused || []) rows.push([f.file, 'not touched — ' + f.reason]); }
+        else { for (const f of out.result.plainRefused || []) rows.push([f.plainFile || 'a file', 'not touched — ' + f.plainReason]); }
+        for (const row of rows.slice(0, 100)) { const li = el('li'); li.appendChild(el('span', 'undo-file-name', row[0])); li.appendChild(el('span', 'undo-file-plain', row[1])); list.appendChild(li); }
+        if (rows.length > 100) { const li = el('li'); li.appendChild(el('span', 'undo-file-plain', '…and ' + (rows.length - 100) + ' more files (' + rows.length + ' in total).')); list.appendChild(li); }
         if (list.children.length) body.appendChild(list);
         const next = el('button', 'btn', out.result.remainingUndoPoints ? 'See the next undo point' : 'Check for undo points');
         next.type = 'button';

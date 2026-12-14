@@ -29,6 +29,7 @@ import {
   type NamedCheckpoint,
   type RefusedEntry,
 } from "./checkpoint.ts";
+import { plainApprovalText, plainMessageWhen, plainPathLabel } from "./plain-words.ts";
 
 export const UNDO_TOKEN_TTL_MS = 10 * 60_000;
 /** Files shown in a preview payload; the rest are counted, not hidden. */
@@ -45,9 +46,15 @@ export type UndoFileStatus = "restore" | "matches" | "remove" | "missing-snapsho
 
 export interface UndoFilePreview {
   file: string;
+  /** Starter label: "index.html in bakery" / "a private file". */
+  plainFile: string;
+  /** True when plainFile hides a secret-looking name — UI warns. */
+  privateFile?: boolean;
   status: UndoFileStatus;
-  /** Plain-words consequence, starter-safe (no jargon). */
+  /** Plain-words consequence, starter-safe (no jargon, no raw path). */
   plain: string;
+  /** Starter-safe refusal reason (raw `reason` is advanced-only). */
+  plainReason?: string;
   /** Lines changed since the save (+added / −removed), when countable. */
   added: number | null;
   removed: number | null;
@@ -60,6 +67,10 @@ export interface UndoPreview {
   checkpointId: string;
   /** ISO time the undo point was saved. */
   savedAt: string;
+  /** Starter saved time: "yesterday at 2:49 pm". */
+  plainSavedWhen: string;
+  /** Secret-looking files in the whole point (incl. omitted rows). */
+  privateFileCount: number;
   label?: string;
   summary: string;
   warning: string;
@@ -78,6 +89,13 @@ export interface UndoResult {
   alreadyMatching: string[];
   refused: RefusedEntry[];
   missingSnapshots: string[];
+  /** Starter labels for the lists above (advanced keeps raw). */
+  plainRestored: string[];
+  plainRemoved: string[];
+  plainAlreadyMatching: string[];
+  plainMissingSnapshots: string[];
+  plainRefused: Array<{ plainFile: string; privateFile?: boolean; plainReason: string }>;
+  privateFileCount: number;
   remainingUndoPoints: number;
   message: string;
 }
@@ -148,11 +166,49 @@ function countLines(buf: Buffer): number {
   return buf[buf.length - 1] === 10 ? n : n + 1;
 }
 
+/** Starter label + private flag for one undo file (never raw path). */
+function plainUndoFile(rel: string): { plainFile: string; privateFile?: boolean } {
+  const plainFile = plainPathLabel(rel);
+  return plainFile === "a private file" ? { plainFile, privateFile: true } : { plainFile };
+}
+
+/**
+ * Starter-safe refusal reason: known checkpoint reasons in plain
+ * words (the raw reason can carry a symlink path or jargon like
+ * "NUL byte"); anything unknown still goes through plainApprovalText
+ * so no path token survives. Advanced keeps the raw `reason`.
+ */
+export function plainUndoReason(reason: string): string {
+  if (reason.includes("symbolic link")) return "it passes through a shortcut link — undo never follows those";
+  const known: Record<string, string> = {
+    "empty path in the saved list": "the saved list has a blank entry",
+    "path contains a NUL byte": "the saved name contains a hidden control character",
+    "path uses backslash separators": "the saved name uses Windows-style separators",
+    "absolute paths are never restored": "it points outside this project",
+    "path climbs out of the project (..)": "it points outside this project",
+    "path climbs out of the project": "it points outside this project",
+    "path has an empty or . segment": "the saved name is not a plain file name",
+    "a folder sits where this file should go": "a folder sits where this file should go",
+    "the saved copy's id is not a plain name": "the saved copy has an unsafe name",
+    "saved copy path escapes its store": "the saved copy points outside its storage",
+  };
+  return known[reason] ?? plainApprovalText(reason).text;
+}
+
+function refusedPreview(rel: string, reason: string): UndoFilePreview {
+  const plainReason = plainUndoReason(reason);
+  return {
+    file: rel, ...plainUndoFile(rel), status: "refused",
+    plain: `will not be touched — ${plainReason}`, plainReason,
+    added: null, removed: null, reason,
+  };
+}
+
 function inspectEntry(cwd: string, cp: NamedCheckpoint, rel: string, absent: boolean): InspectedEntry {
   const target = checkpointTargetPath(cwd, rel);
   if (!target.ok) {
     return {
-      preview: { file: rel, status: "refused", plain: `will not be touched — ${target.reason}`, added: null, removed: null, reason: target.reason },
+      preview: refusedPreview(rel, target.reason),
       currentMark: `refused:${target.reason}`,
       snapshotMark: "refused",
     };
@@ -161,7 +217,7 @@ function inspectEntry(cwd: string, cp: NamedCheckpoint, rel: string, absent: boo
   if (absent) {
     if (!currentExists) {
       return {
-        preview: { file: rel, status: "matches", plain: "already gone — nothing to do", added: 0, removed: 0 },
+        preview: { file: rel, ...plainUndoFile(rel), status: "matches", plain: "already gone — nothing to do", added: 0, removed: 0 },
         currentMark: "absent",
         snapshotMark: "absent",
       };
@@ -171,6 +227,7 @@ function inspectEntry(cwd: string, cp: NamedCheckpoint, rel: string, absent: boo
     return {
       preview: {
         file: rel,
+        ...plainUndoFile(rel),
         status: "remove",
         plain: "was created after the save — undo removes it",
         added: cur.buf && !binary ? countLines(cur.buf) : null,
@@ -185,7 +242,7 @@ function inspectEntry(cwd: string, cp: NamedCheckpoint, rel: string, absent: boo
   const store = checkpointSnapshotPath(cwd, cp.id, rel);
   if (!store.ok) {
     return {
-      preview: { file: rel, status: "refused", plain: `will not be touched — ${store.reason}`, added: null, removed: null, reason: store.reason },
+      preview: refusedPreview(rel, store.reason),
       currentMark: currentExists ? readForInspect(target.path).mark : "absent",
       snapshotMark: `refused:${store.reason}`,
     };
@@ -194,6 +251,7 @@ function inspectEntry(cwd: string, cp: NamedCheckpoint, rel: string, absent: boo
     return {
       preview: {
         file: rel,
+        ...plainUndoFile(rel),
         status: "missing-snapshot",
         plain: "the saved copy is missing — undo cannot put this one back",
         added: null,
@@ -208,6 +266,7 @@ function inspectEntry(cwd: string, cp: NamedCheckpoint, rel: string, absent: boo
     return {
       preview: {
         file: rel,
+        ...plainUndoFile(rel),
         status: "restore",
         plain: "is gone now — undo brings back the saved copy",
         added: null,
@@ -222,7 +281,7 @@ function inspectEntry(cwd: string, cp: NamedCheckpoint, rel: string, absent: boo
   const cur = readForInspect(target.path);
   if (cur.mark === snap.mark) {
     return {
-      preview: { file: rel, status: "matches", plain: "already matches the saved copy — no change", added: 0, removed: 0 },
+      preview: { file: rel, ...plainUndoFile(rel), status: "matches", plain: "already matches the saved copy — no change", added: 0, removed: 0 },
       currentMark: cur.mark,
       snapshotMark: snap.mark,
     };
@@ -232,9 +291,10 @@ function inspectEntry(cwd: string, cp: NamedCheckpoint, rel: string, absent: boo
   return {
     preview: {
       file: rel,
+      ...plainUndoFile(rel),
       status: "restore",
       plain: binary
-        ? "will go back to the saved copy (binary file — line counts do not apply)"
+        ? "will go back to the saved copy (not a text file — line counts do not apply)"
         : "will go back to how it was at the save",
       added: counts?.added ?? null,
       removed: counts?.removed ?? null,
@@ -276,7 +336,7 @@ function inspectLatest(cwd: string): Inspection | null {
   return { checkpoint: cp, olderUndoPoints: list.length - 1, entries, fingerprint };
 }
 
-function summarize(inspection: Inspection): UndoPreview {
+function summarize(inspection: Inspection, now: number): UndoPreview {
   const counts: Record<UndoFileStatus, number> = {
     restore: 0, matches: 0, remove: 0, "missing-snapshot": 0, refused: 0,
   };
@@ -291,6 +351,8 @@ function summarize(inspection: Inspection): UndoPreview {
   return {
     checkpointId: inspection.checkpoint.id,
     savedAt: new Date(inspection.checkpoint.ts).toISOString(),
+    plainSavedWhen: plainMessageWhen(inspection.checkpoint.ts, now),
+    privateFileCount: inspection.entries.filter((e) => e.preview.privateFile).length,
     ...(inspection.checkpoint.label ? { label: inspection.checkpoint.label } : {}),
     summary: bits.length ? bits.join("; ") + "." : "This undo point covers no files.",
     warning:
@@ -385,7 +447,7 @@ export class BoardUndoManager {
       fingerprint: inspection.fingerprint,
       expiresAt,
     });
-    return { ok: true, value: { preview: summarize(inspection), token, expiresAt } };
+    return { ok: true, value: { preview: summarize(inspection, this.nowFn()), token, expiresAt } };
   }
 
   /** Confirm with the preview token. Any mismatch restores nothing. */
@@ -441,6 +503,13 @@ export class BoardUndoManager {
         alreadyMatching,
         refused: report.refused,
         missingSnapshots,
+        plainRestored: report.restored.map((f) => plainUndoFile(f).plainFile),
+        plainRemoved: report.deleted.map((f) => plainUndoFile(f).plainFile),
+        plainAlreadyMatching: alreadyMatching.map((f) => plainUndoFile(f).plainFile),
+        plainMissingSnapshots: missingSnapshots.map((f) => plainUndoFile(f).plainFile),
+        plainRefused: report.refused.map((r) => ({ ...plainUndoFile(r.file), plainReason: plainUndoReason(r.reason) })),
+        privateFileCount: [...report.restored, ...report.deleted, ...alreadyMatching, ...missingSnapshots, ...report.refused.map((r) => r.file)]
+          .filter((f) => plainUndoFile(f).privateFile).length,
         remainingUndoPoints: report.remaining,
         message:
           `Done — ${bits.length ? bits.join(", ") : "nothing needed changing"}. This undo point is used up. ` +

@@ -8,6 +8,7 @@
 
 import { redact } from "../../../anubis/src/redact.ts";
 import type { Message, Session } from "./session.ts";
+import { plainProjectLabel, plainWhen } from "./plain-words.ts";
 
 /** Newest messages kept in one transcript payload. */
 export const TRANSCRIPT_MESSAGE_CAP = 200;
@@ -50,7 +51,12 @@ export interface TranscriptMessage {
 
 export interface Transcript {
   id: string;
+  /** Raw project path — advanced mode only; starter uses projectLabel. */
   cwd: string;
+  /** Starter plain-words project label, e.g. "in bakery". */
+  projectLabel: string;
+  /** Starter date words, e.g. "yesterday" (against build time). */
+  whenWords: string;
   created: number;
   updated: number | null;
   model: string | null;
@@ -90,7 +96,7 @@ function shapeMessage(m: Message, index: number): TranscriptMessage {
  * returning to it needs first); whatever was dropped is counted in
  * `omittedMessages` so the UI can say so plainly.
  */
-export function buildTranscript(session: Session): Transcript {
+export function buildTranscript(session: Session, now: number = Date.now()): Transcript {
   const all = session.messages;
   const counts: Record<TranscriptRole, number> = { user: 0, assistant: 0, system: 0 };
   let totalChars = 0;
@@ -113,6 +119,8 @@ export function buildTranscript(session: Session): Transcript {
   return {
     id: session.id,
     cwd: session.cwd,
+    projectLabel: plainProjectLabel(session.cwd),
+    whenWords: plainWhen(session.updated ?? session.created, now),
     created: session.created,
     updated: session.updated ?? null,
     model: session.modelOverride ?? null,

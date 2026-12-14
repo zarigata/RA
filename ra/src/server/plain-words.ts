@@ -1,0 +1,157 @@
+// Plain words for starter mode (P9 queue: starter transcript meta).
+// Starter surfaces never show a raw filesystem path or an ISO date:
+// a conversation is "in bakery · yesterday · 4 messages", not
+// "/home/someone/projects/bakery · 2026-12-12". Advanced mode keeps
+// the raw path and raw timestamps — these helpers only shape the
+// starter copy, they never hide data from advanced.
+//
+// Honesty rules (P7): the project name is the real folder name
+// (verbatim, capped), a home folder is called "your home folder"
+// (the username segment is never shown), a secret-looking folder
+// name is called "a private folder", and a missing/root path says
+// "no project folder" instead of inventing one. Date words are
+// calendar-day words against an explicit `now` so tests pin them;
+// older than a month falls back to a plain date, never fake
+// precision.
+
+import { homedir } from "node:os";
+
+/** Longest folder name shown in starter copy before an ellipsis. */
+export const PLAIN_PROJECT_NAME_CAP = 48;
+
+const SECRET_SEGMENT =
+  /(api[-_]?key|secret|token|password|passwd|credential|private[-_]?key)/i;
+const SECRET_PREFIX = /^(sk-|ghp_|github_pat_|xox[bap]-|AKIA)/;
+const LONG_TOKEN = /^[A-Za-z0-9+/=_-]{32,}$/;
+
+function looksSecret(segment: string): boolean {
+  if (SECRET_SEGMENT.test(segment) || SECRET_PREFIX.test(segment)) return true;
+  if (/^\.env($|\.)/.test(segment)) return true;
+  // A long unbroken token with both letters and digits reads as a
+  // key/id, not a folder a person named.
+  return LONG_TOKEN.test(segment) && /[0-9]/.test(segment) && /[A-Za-z]/.test(segment);
+}
+
+/** Split a path on either separator, dropping empty segments. */
+function segmentsOf(path: string): string[] {
+  return path.split(/[\\/]+/).filter((s) => s.length > 0);
+}
+
+function cleanName(segment: string): string {
+  // Control characters never reach the page; the rest is verbatim.
+  // eslint-disable-next-line no-control-regex
+  const flat = segment.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (flat.length <= PLAIN_PROJECT_NAME_CAP) return flat;
+  return `${flat.slice(0, PLAIN_PROJECT_NAME_CAP - 1).trimEnd()}…`;
+}
+
+/**
+ * Plain project name for a session cwd: the folder's own name, or
+ * an honest stand-in ("your home folder", "a private folder",
+ * "no project folder") when showing the name would leak a username
+ * or a secret, or when there is no folder to name.
+ */
+export function plainProjectName(cwd: unknown, home: string = homedir()): string {
+  if (typeof cwd !== "string") return "no project folder";
+  const raw = cwd.trim();
+  if (!raw || raw === "." || raw === "..") return "no project folder";
+  if (raw === "~") return "your home folder";
+
+  const segs = segmentsOf(raw);
+  if (!segs.length) return "no project folder"; // "/" or "///"
+  // A bare drive ("C:", "C:\") is a root, not a project.
+  if (segs.length === 1 && /^[A-Za-z]:$/.test(segs[0]!)) return "no project folder";
+  if (segs.length === 1 && segs[0] === "~") return "your home folder";
+
+  // The home folder itself, however it was spelled: exact home path,
+  // or /home/<user> / /Users/<user> / C:\Users\<user> — the username
+  // segment is never the starter label.
+  const homeSegs = segmentsOf(home);
+  const isHome =
+    homeSegs.length > 0 &&
+    segs.length === homeSegs.length &&
+    segs.every((s, i) => s === homeSegs[i]);
+  if (isHome) return "your home folder";
+  if (
+    (segs.length === 2 && (segs[0] === "home" || segs[0] === "Users")) ||
+    (segs.length === 3 && /^[A-Za-z]:$/.test(segs[0]!) && segs[1] === "Users")
+  ) {
+    return "your home folder";
+  }
+
+  const name = cleanName(segs[segs.length - 1]!);
+  if (!name || name === "." || name === "..") return "no project folder";
+  if (looksSecret(name)) return "a private folder";
+  return name;
+}
+
+/** "in bakery" / "in your home folder" / "no project folder". */
+export function plainProjectLabel(cwd: unknown, home: string = homedir()): string {
+  const name = plainProjectName(cwd, home);
+  return name === "no project folder" ? name : `in ${name}`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Plain calendar date, e.g. "3 Nov 2026" (local time). */
+export function plainDate(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function startOfLocalDay(ts: number): number {
+  const d = new Date(ts);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/**
+ * Date words against an explicit `now`: today / yesterday /
+ * N days ago / a week ago / N weeks ago, then a plain date once
+ * relative words stop being clearer than the date itself.
+ * Missing/invalid timestamps say so; a near-future timestamp
+ * (clock skew) reads "today", a far-future one shows its date.
+ */
+export function plainWhen(ts: unknown, now: number): string {
+  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return "no date saved";
+  const days = Math.round((startOfLocalDay(now) - startOfLocalDay(ts)) / 86_400_000);
+  if (days < 0) return days >= -1 ? "today" : plainDate(ts);
+  if (days === 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 7) return `${days} days ago`;
+  if (days < 30) {
+    const weeks = Math.floor(days / 7);
+    return weeks === 1 ? "a week ago" : `${weeks} weeks ago`;
+  }
+  return plainDate(ts);
+}
+
+export interface StarterConversationShape {
+  cwd?: unknown;
+  created?: unknown;
+  updated?: unknown;
+  messages: number;
+  preview?: string;
+}
+
+/** Starter meta line: "in bakery · yesterday · 4 messages". */
+export function starterConversationMeta(
+  s: StarterConversationShape,
+  now: number,
+  home: string = homedir(),
+): string {
+  const when = plainWhen(s.updated ?? s.created, now);
+  return `${plainProjectLabel(s.cwd, home)} · ${when} · ${s.messages} message${s.messages === 1 ? "" : "s"}`;
+}
+
+/**
+ * Starter title: the first words the user asked, or a plain
+ * stand-in naming the project — never the raw path.
+ */
+export function starterConversationTitle(
+  s: Pick<StarterConversationShape, "cwd" | "preview">,
+  home: string = homedir(),
+): string {
+  if (s.preview) return s.preview;
+  const label = plainProjectLabel(s.cwd, home);
+  return label === "no project folder" ? "A past conversation" : `Conversation ${label}`;
+}

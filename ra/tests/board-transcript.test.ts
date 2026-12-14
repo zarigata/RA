@@ -20,8 +20,17 @@ import {
   handleBoardApi,
   handleTranscriptApi,
   renderBoard,
+  renderStarterConversations,
   type BoardState,
 } from "../src/server/web.ts";
+import {
+  plainProjectLabel,
+  plainProjectName,
+  plainWhen,
+  starterConversationMeta,
+  starterConversationTitle,
+  PLAIN_PROJECT_NAME_CAP,
+} from "../src/server/plain-words.ts";
 
 function session(messages: Session["messages"], extra: Partial<Session> = {}): Session {
   return {
@@ -217,6 +226,8 @@ function controlledState(populated: boolean): BoardState {
         updated: 1_700_000_100_000,
         messages: 4,
         preview: "build a one-page website for my bakery",
+        starterTitle: "build a one-page website for my bakery",
+        starterMeta: "in bakery · 14 Nov 2023 · 4 messages",
         model: null,
         harness: null,
       }]
@@ -266,6 +277,7 @@ describe("Board render: transcript entry points", () => {
   test("hostile preview and id are escaped in server render", () => {
     const state = controlledState(true);
     state.sessions[0]!.preview = '<script>alert("x")</script>';
+    state.sessions[0]!.starterTitle = '<script>alert("x")</script>';
     state.sessions[0]!.id = '"><img src=x onerror=alert(1)>';
     const html = renderBoard(state);
     expect(html).not.toContain('<script>alert("x")</script>');
@@ -286,5 +298,187 @@ describe("Board render: transcript entry points", () => {
     expect(slice).toContain("transcript-role");
     expect(slice).toContain("Show the whole message");
     expect(slice).toContain("Escape");
+  });
+});
+
+// P9 queue: starter transcript meta plain-words. Starter never
+// shows the raw project path or an ISO date; advanced keeps both.
+describe("plain words: project name", () => {
+  const home = "/home/nick";
+
+  test("folder name verbatim, trailing slash and windows separators", () => {
+    expect(plainProjectName("/home/nick/projects/bakery", home)).toBe("bakery");
+    expect(plainProjectName("/home/nick/projects/bakery/", home)).toBe("bakery");
+    expect(plainProjectName("/home/nick/projects/bakery///", home)).toBe("bakery");
+    expect(plainProjectName("C:\\Users\\nick\\bakery", home)).toBe("bakery");
+    expect(plainProjectName("~/bakery", home)).toBe("bakery");
+    expect(plainProjectLabel("/srv/bakery", home)).toBe("in bakery");
+  });
+
+  test("home folder never leaks the username segment", () => {
+    expect(plainProjectName("/home/nick", home)).toBe("your home folder");
+    expect(plainProjectName("/home/nick/", home)).toBe("your home folder");
+    expect(plainProjectName("/Users/nick", home)).toBe("your home folder");
+    expect(plainProjectName("C:\\Users\\nick", home)).toBe("your home folder");
+    expect(plainProjectName("~", home)).toBe("your home folder");
+    expect(plainProjectLabel("/home/nick", home)).toBe("in your home folder");
+  });
+
+  test("missing, root and relative-dot paths say no project folder", () => {
+    for (const bad of ["", "   ", "/", "///", ".", "..", "C:\\", "C:", undefined, null, 42, {}]) {
+      expect(plainProjectName(bad, home)).toBe("no project folder");
+    }
+    expect(plainProjectLabel("", home)).toBe("no project folder");
+  });
+
+  test("secret-looking folder names are a private folder, never echoed", () => {
+    for (const cwd of [
+      "/home/nick/api_key_prod",
+      "/home/nick/.env",
+      "/home/nick/my-secret-stuff",
+      "/home/nick/sk-live-abcdef",
+      "/home/nick/a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+    ]) {
+      expect(plainProjectName(cwd, home)).toBe("a private folder");
+    }
+  });
+
+  test("huge and unicode names cap cleanly; control chars stripped", () => {
+    const huge = plainProjectName(`/x/${"a".repeat(500)}`, home);
+    expect(huge.length).toBeLessThanOrEqual(PLAIN_PROJECT_NAME_CAP);
+    expect(huge.endsWith("…")).toBe(true);
+    expect(plainProjectName("/x/padaria-ação", home)).toBe("padaria-ação");
+    expect(plainProjectName("/x/ba\u0007kery", home)).toBe("bakery");
+  });
+});
+
+describe("plain words: date words", () => {
+  const now = new Date(2026, 11, 13, 12, 0, 0).getTime();
+  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m, d, h).getTime();
+
+  test("today / yesterday / days / weeks against an explicit now", () => {
+    expect(plainWhen(at(2026, 11, 13, 0), now)).toBe("today");
+    expect(plainWhen(at(2026, 11, 13, 23), now)).toBe("today");
+    expect(plainWhen(at(2026, 11, 12, 23), now)).toBe("yesterday");
+    expect(plainWhen(at(2026, 11, 10), now)).toBe("3 days ago");
+    expect(plainWhen(at(2026, 11, 6), now)).toBe("a week ago");
+    expect(plainWhen(at(2026, 11, 3), now)).toBe("a week ago");
+    expect(plainWhen(at(2026, 10, 29), now)).toBe("2 weeks ago");
+  });
+
+  test("older than a month is a plain date, never an ISO stamp", () => {
+    expect(plainWhen(at(2026, 10, 3), now)).toBe("3 Nov 2026");
+    expect(plainWhen(at(2023, 10, 14), now)).toBe("14 Nov 2023");
+  });
+
+  test("missing/invalid says so; clock skew reads today, far future dates", () => {
+    for (const bad of [undefined, null, 0, -5, NaN, "2026-12-13"]) {
+      expect(plainWhen(bad, now)).toBe("no date saved");
+    }
+    expect(plainWhen(at(2026, 11, 14, 1), now)).toBe("today");
+    expect(plainWhen(at(2027, 0, 5), now)).toBe("5 Jan 2027");
+  });
+});
+
+describe("plain words: starter meta + title", () => {
+  const now = new Date(2026, 11, 13, 12).getTime();
+  const yesterday = new Date(2026, 11, 12, 18).getTime();
+
+  test("meta is project + date words + count, no path, no ISO date", () => {
+    const meta = starterConversationMeta(
+      { cwd: "/home/nick/projects/bakery", created: yesterday, updated: yesterday, messages: 4 },
+      now,
+      "/home/nick",
+    );
+    expect(meta).toBe("in bakery · yesterday · 4 messages");
+    expect(meta).not.toContain("/home");
+    expect(meta).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  test("singular message, missing date, missing project stay plain", () => {
+    expect(
+      starterConversationMeta({ cwd: "", created: 0, updated: null, messages: 1 }, now, "/home/nick"),
+    ).toBe("no project folder · no date saved · 1 message");
+  });
+
+  test("title falls back to plain project words, never the raw path", () => {
+    expect(starterConversationTitle({ cwd: "/home/nick/bakery", preview: "" }, "/home/nick"))
+      .toBe("Conversation in bakery");
+    expect(starterConversationTitle({ cwd: "", preview: "" }, "/home/nick"))
+      .toBe("A past conversation");
+    expect(starterConversationTitle({ cwd: "/x/y", preview: "make it pop" }, "/home/nick"))
+      .toBe("make it pop");
+  });
+});
+
+describe("plain words: starter render path-absence, advanced raw", () => {
+  const now = new Date(2026, 11, 13, 12).getTime();
+
+  function stateWith(cwd: string, preview: string): BoardState {
+    const state = controlledState(true);
+    const s = state.sessions[0]!;
+    s.cwd = cwd;
+    s.preview = preview;
+    // No precomputed fields: the render fallback must still be plain.
+    s.starterTitle = "";
+    s.starterMeta = "";
+    s.updated = new Date(2026, 11, 12, 18).getTime();
+    s.created = s.updated;
+    return state;
+  }
+
+  test("starter list shows plain meta; full raw path and parents absent", () => {
+    const html = renderStarterConversations(
+      stateWith("/home/someone/private-tree/bakery", ""),
+      now,
+    );
+    expect(html).toContain("Conversation in bakery");
+    expect(html).toContain("in bakery · yesterday · 4 messages");
+    expect(html).not.toContain("/home/someone");
+    expect(html).not.toContain("private-tree");
+    expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  test("starter section of the full page carries no raw path either", () => {
+    const state = stateWith("/home/someone/private-tree/bakery", "");
+    state.sessions[0]!.starterTitle = "Conversation in bakery";
+    state.sessions[0]!.starterMeta = "in bakery · yesterday · 4 messages";
+    const html = renderBoard(state, { mode: "starter" });
+    const start = html.indexOf('id="conversations-heading"');
+    const slice = html.slice(start, html.indexOf('id="band"'));
+    expect(slice).toContain("in bakery · yesterday · 4 messages");
+    expect(slice).not.toContain("/home/someone");
+    expect(slice).not.toContain("private-tree");
+  });
+
+  test("advanced sessions table still shows the raw path + ISO created", () => {
+    const html = renderBoard(stateWith("/home/someone/private-tree/bakery", ""), { mode: "advanced" });
+    expect(html).toContain("/home/someone/private-tree/bakery");
+    expect(html).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
+  });
+
+  test("transcript payload carries plain label + date words beside raw cwd", () => {
+    const t = buildTranscript(
+      session([msg("user", "hello")], {
+        cwd: "/home/someone/private-tree/bakery",
+        updated: new Date(2026, 11, 12, 18).getTime(),
+      }),
+      now,
+    );
+    expect(t.projectLabel).toBe("in bakery");
+    expect(t.whenWords).toBe("yesterday");
+    expect(t.cwd).toBe("/home/someone/private-tree/bakery");
+  });
+
+  test("client starter render uses precomputed plain words, never sess.cwd", () => {
+    const html = renderBoard(controlledState(true));
+    const start = html.indexOf("function renderStarterConversations");
+    const slice = html.slice(start, html.indexOf("let transcriptReturnFocus", start));
+    expect(slice).toContain("sess.starterTitle");
+    expect(slice).toContain("sess.starterMeta");
+    expect(slice).not.toContain("sess.cwd");
+    // Panel meta: plain branch reads projectLabel/whenWords.
+    expect(html).toContain("t.projectLabel");
+    expect(html).toContain("t.whenWords");
   });
 });

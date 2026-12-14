@@ -26,6 +26,7 @@ import { effortFor, profileSummary, providerEffortParams, providerKindForProfile
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessions, type Session } from "./session.ts";
 import { buildTranscript, sessionPreview } from "./transcript.ts";
+import { starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
@@ -269,6 +270,9 @@ export interface WebState {
     messages: number;
     /** First user words, redacted + capped (transcript viewer lists). */
     preview: string;
+    /** Starter plain-words title/meta (never the raw path/ISO date). */
+    starterTitle: string;
+    starterMeta: string;
     model: string | null;
     harness: {
       profileId: string;
@@ -490,6 +494,7 @@ export interface HybridBenchBoardInfo {
 
 export function buildWebState(store: AgentTreeStore, startedAt: number): WebState {
   const sessions = listSessions();
+  const now = Date.now();
   store.seedFromSessions(sessions);
   const profiles = listHarnessProfiles();
   const tiers: Record<string, number> = {};
@@ -502,13 +507,19 @@ export function buildWebState(store: AgentTreeStore, startedAt: number): WebStat
       // P4.4: the Board shows the RESOLVED profile in force, through the
       // same validated resolver the runner uses — never a re-derivation.
       const resolved = s.modelOverride ? resolveRunHarness(s.modelOverride) : null;
+      const preview = sessionPreview(s);
       return {
         id: s.id,
         cwd: s.cwd,
         created: s.created,
         updated: s.updated ?? null,
         messages: s.messages.length,
-        preview: sessionPreview(s),
+        preview,
+        starterTitle: starterConversationTitle({ cwd: s.cwd, preview }),
+        starterMeta: starterConversationMeta(
+          { cwd: s.cwd, created: s.created, updated: s.updated ?? null, messages: s.messages.length },
+          now,
+        ),
         model: s.modelOverride ?? null,
         harness: resolved ? profileSummary(resolved) : null,
       };
@@ -1190,15 +1201,19 @@ function renderSessions(state: WebState): string {
  * when, how long it ran — each with a Read button into the shared
  * transcript panel. Teaching empty state, never a bare blank.
  */
-export function renderStarterConversations(state: BoardState): string {
+export function renderStarterConversations(state: BoardState, now: number = Date.now()): string {
   const rows = state.sessions.slice(0, 6);
   if (!rows.length) {
     return `<div class="teaching-empty"><strong>No conversations yet — that is normal.</strong> After your first Run, the conversation will be saved here so you can re-read exactly what you asked and what RA answered.</div>`;
   }
+  // Plain words only: project name + date words, never the raw path
+  // or an ISO date (advanced keeps both). Precomputed fields come
+  // from buildWebState; the fallback recomputes from the same
+  // helpers so no render path can leak the path.
   return `<ul class="conversation-list">${rows.map((s) => {
-    const when = new Date(s.updated ?? s.created ?? 0).toISOString().slice(0, 10);
-    const title = s.preview || `Conversation in ${s.cwd}`;
-    return `<li><span class="conversation-title">${escapeHtml(title)}</span><span class="conversation-meta">${escapeHtml(when)} · ${s.messages} message${s.messages === 1 ? "" : "s"}</span><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" aria-label="Read this conversation: ${escapeHtml(title)}">Read it</button></li>`;
+    const title = s.starterTitle || starterConversationTitle(s);
+    const meta = s.starterMeta || starterConversationMeta(s, now);
+    return `<li><span class="conversation-title">${escapeHtml(title)}</span><span class="conversation-meta">${escapeHtml(meta)}</span><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" aria-label="Read this conversation: ${escapeHtml(title)}">Read it</button></li>`;
   }).join("")}</ul>`;
 }
 
@@ -3415,10 +3430,11 @@ function renderStarterConversations(s) {
   const ul = el('ul', 'conversation-list');
   for (const sess of rows) {
     const li = el('li');
-    const title = sess.preview || ('Conversation in ' + sess.cwd);
+    // Plain words precomputed server-side (plain-words.ts): starter
+    // never shows the raw path or an ISO date; advanced keeps both.
+    const title = sess.starterTitle || sess.preview || 'A past conversation';
     li.appendChild(el('span', 'conversation-title', title));
-    const when = new Date(sess.updated || sess.created || 0).toISOString().slice(0, 10);
-    li.appendChild(el('span', 'conversation-meta', when + ' · ' + sess.messages + ' message' + (sess.messages === 1 ? '' : 's')));
+    li.appendChild(el('span', 'conversation-meta', sess.starterMeta || (sess.messages + ' message' + (sess.messages === 1 ? '' : 's'))));
     const btn = el('button', 'btn btn-small transcript-btn', 'Read it');
     btn.type = 'button';
     btn.dataset.sessionId = sess.id;
@@ -3523,7 +3539,7 @@ async function openTranscript(sessionId, opener) {
     title.textContent = plain ? 'Your conversation, word for word' : 'Transcript · ' + t.id;
     const meta = el('p', 'transcript-meta');
     const bits = [];
-    bits.push(t.messageCount + ' message' + (t.messageCount === 1 ? '' : 's') + ' in ' + t.cwd);
+    bits.push(t.messageCount + ' message' + (t.messageCount === 1 ? '' : 's') + ' ' + (plain ? (t.projectLabel || 'in your project') + ', ' + (t.whenWords || 'no date saved') : 'in ' + t.cwd));
     if (plain) bits.push(t.counts.user + ' from you, ' + t.counts.assistant + ' from RA' + (t.counts.system ? ', ' + t.counts.system + ' setup note' + (t.counts.system === 1 ? '' : 's') : ''));
     else bits.push(t.counts.user + ' user · ' + t.counts.assistant + ' assistant · ' + t.counts.system + ' system · ' + t.totalChars.toLocaleString() + ' chars' + (t.model ? ' · model ' + t.model : ''));
     meta.appendChild(document.createTextNode(bits.join(' — ') + '.'));

@@ -197,3 +197,4 @@ ra/tests/board-plain-promptup-changes.test.ts
 ra/tests/board-plain-shared-chrome.test.ts
 ra/tests/board-workflow-plain-cost.test.ts
 ra/tests/board-workflow-plain-commands.test.ts
+ra/tests/board-workflow-plain-warnings.test.ts

@@ -592,8 +592,8 @@ describe("starter workflow plan plain-words (hostile)", () => {
       expect(plain).not.toContain(leak);
     }
     expect(p.privateFile).toBe(true);
-    expect(p.plainWarnings.join(" ")).toContain("a private file");
-    expect(p.plainWarnings.join(" ")).toContain("and 2 more places");
+    expect(p.plainWarnings.join(" ")).toContain("2 private files");
+    expect(p.plainWarnings.join(" ")).toContain("1 more place");
     expect(p.plainCommands.join(" ")).toContain("deploy.ts in scripts");
     expect(p.steps.find((x) => x.id === "key")!.plain).toBe("Check that a file exists: a private file");
     expect(p.steps.find((x) => x.id === "each")!.note).toContain("forEach over input.items");
@@ -610,7 +610,7 @@ describe("starter workflow plan plain-words (hostile)", () => {
     expect(p.privateFile).toBeUndefined();
     expect(p.plainCommands).toContain("Run the project's automatic checks");
     expect(p.plainCommands.join(" ")).not.toContain("bun test");
-    expect(p.plainWarnings.join(" ")).toContain("can change files in: src");
+    expect(p.plainWarnings.join(" ")).toContain("can change files: 1 code folder");
   });
 
   test("broken-file list: plain file + plain errors, raw kept", async () => {

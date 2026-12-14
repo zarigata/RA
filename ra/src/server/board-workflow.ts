@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainPlanCommand, plainProgressLine, plainQuotedSlugs, plainStepRole, plainStepTitle, plainStepTool, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainPlanCommand, plainProgressLine, plainQuotedSlugs, plainStepRole, plainStepTitle, plainStepTool, plainWriteScope, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -232,7 +232,7 @@ export interface WorkflowPlanPreview {
   /** Starter commands: what each command does, in plain words. */
   plainCommands: string[];
   warnings: string[];
-  /** Starter warnings: write scopes as plain file/folder labels. */
+  /** Starter warnings: write scope as kind + count, never names. */
   plainWarnings: string[];
   inputs: Array<{ name: string; value: string }>;
   /** Starter inputs: path-like values in plain words. */
@@ -412,13 +412,9 @@ export function shapeWorkflowPreview(
         : "Some steps can change files (in isolated worktrees where the workflow declares it).",
     );
     if (writes.length) {
-      const labels = writes.map((w) => plainPathLabel(w));
-      if (labels.includes("a private file")) privateFile = true;
-      const shown = labels.slice(0, 4);
-      const rest = labels.length - shown.length;
-      plainWarnings.push(
-        `Some steps can change files in: ${shown.join(", ")}${rest > 0 ? `, and ${rest} more place${rest === 1 ? "" : "s"}` : ""}.`,
-      );
+      const scope = plainWriteScope(writes);
+      if (scope.privateFile) privateFile = true;
+      plainWarnings.push(`Some steps can change files: ${scope.text}.`);
     } else {
       plainWarnings.push("Some steps can change files (in separate copies of your project where the workflow declares it).");
     }

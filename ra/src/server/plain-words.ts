@@ -271,6 +271,155 @@ export function plainPathLabel(file: unknown, home: string = homedir()): string 
   return `${name} in ${folder}`;
 }
 
+export interface PlainWriteScope {
+  text: string;
+  /** True when a secret-looking place is in scope — UI must warn. */
+  privateFile: boolean;
+}
+
+// Starter write-scope kinds: [singular, plural]. A scope is only
+// ever described by what kind of thing it is — never its file or
+// folder name, extension, placeholder or path.
+const WRITE_KINDS: Record<string, [string, string]> = {
+  private: ["private file", "private files"],
+  decided: ["place decided when it runs", "places decided when they run"],
+  code: ["code file", "code files"],
+  check: ["automatic-check file", "automatic-check files"],
+  web: ["web page file", "web page files"],
+  picture: ["picture file", "picture files"],
+  media: ["sound or video file", "sound or video files"],
+  text: ["text file", "text files"],
+  data: ["data file", "data files"],
+  settings: ["settings file", "settings files"],
+  file: ["file", "files"],
+  "code-folder": ["code folder", "code folders"],
+  "check-folder": ["automatic-check folder", "automatic-check folders"],
+  "text-folder": ["writing folder", "writing folders"],
+  "assets-folder": ["pictures-and-sounds folder", "pictures-and-sounds folders"],
+  "helpers-folder": ["saved-helpers folder", "saved-helpers folders"],
+  "workflows-folder": ["saved-workflows folder", "saved-workflows folders"],
+  "settings-folder": ["settings folder", "settings folders"],
+  "data-folder": ["data folder", "data folders"],
+  folder: ["folder in your project", "folders in your project"],
+  "outside-folder": ["folder outside your project", "folders outside your project"],
+  "home-folder": ["your home folder", "your home folder"],
+  "project-folder": ["your whole project folder", "your whole project folder"],
+  "whole-computer": ["a folder covering the whole computer", "a folder covering the whole computer"],
+};
+
+const WRITE_EXT_KIND: Record<string, string> = {};
+for (const [kind, exts] of Object.entries({
+  code: "ts tsx js jsx mjs cjs py rb go rs java c h cpp hpp cc cs php swift kt kts sh bash zsh ps1 lua gd pl r scala hs ex erl clj vue svelte",
+  web: "html htm css scss sass less",
+  picture: "png jpg jpeg gif svg webp ico bmp avif",
+  media: "mp3 wav ogg flac m4a mp4 webm mov mkv",
+  text: "md mdx txt rst doc docx pdf rtf tex",
+  data: "json jsonl csv tsv xml sql db sqlite parquet",
+  settings: "toml yaml yml ini cfg conf properties lock",
+})) {
+  for (const ext of exts.split(" ")) WRITE_EXT_KIND[ext] = kind;
+}
+
+const WRITE_FOLDER_KIND: Record<string, string> = {
+  src: "code-folder", source: "code-folder", lib: "code-folder",
+  tests: "check-folder", test: "check-folder", __tests__: "check-folder", spec: "check-folder",
+  docs: "text-folder", doc: "text-folder", documentation: "text-folder",
+  assets: "assets-folder", public: "assets-folder", static: "assets-folder",
+  images: "assets-folder", media: "assets-folder",
+  scripts: "helpers-folder", tools: "helpers-folder", bin: "helpers-folder",
+  workflows: "workflows-folder",
+  config: "settings-folder", configs: "settings-folder", ".config": "settings-folder",
+  data: "data-folder",
+};
+
+const EXTENSIONLESS_FILES = new Set([
+  "makefile", "dockerfile", "license", "licence", "readme", "changelog",
+  "gemfile", "rakefile", "justfile", "procfile", "vagrantfile", "brewfile",
+  ".gitignore", ".gitattributes", ".editorconfig",
+]);
+
+/** Classify one declared write scope into a starter kind key. */
+function writeScopeKind(scope: string, home: string): string {
+  const raw = scope.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!raw) return "folder";
+  if (raw === "." || raw === "./") return "project-folder";
+  if (raw === "~" || raw === "~/") return "home-folder";
+  if (raw === "/" || /^[A-Za-z]:[\\/]?$/.test(raw)) return "whole-computer";
+  const segs = segmentsOf(raw);
+  if (!segs.length) return "folder";
+  // Secret-looking anywhere in the scope (a private folder counts):
+  // the warning must flag it, never name it.
+  const secret = segs.some((s) =>
+    looksSecret(s) || PRIVATE_FILE.test(s) ||
+    [".ssh", ".aws", ".gnupg"].includes(s.toLowerCase()));
+  if (secret) return "private";
+  // A placeholder ({index}, {input.fixFile}, ${…}) means the exact
+  // place is only named when the plan runs — say exactly that.
+  if (/\{[^}]*\}/.test(raw)) return "decided";
+  const last = segs[segs.length - 1]!;
+  const outside =
+    segs.includes("..") || raw.startsWith("/") || raw.startsWith("~/") ||
+    raw.startsWith("~\\") || /^[A-Za-z]:[\\/]/.test(raw);
+  const homeSegs = segmentsOf(home);
+  if (homeSegs.length && segs.length === homeSegs.length &&
+      segs.every((s, i) => s === homeSegs[i])) return "home-folder";
+  const lower = last.toLowerCase();
+  const isFolder =
+    /[\\/]$/.test(raw) || last.includes("*") || last === ".." ||
+    (!last.includes(".") && !EXTENSIONLESS_FILES.has(lower));
+  if (isFolder) {
+    const roleSeg = last.includes("*")
+      ? [...segs.slice(0, -1)].reverse().find((s) => !s.includes("*"))
+      : last;
+    const role = roleSeg ? WRITE_FOLDER_KIND[roleSeg.toLowerCase()] : undefined;
+    if (role) return role;
+    return outside ? "outside-folder" : "folder";
+  }
+  if (/\.(test|spec)\.[^.]+$/i.test(last) || /_test\.[^.]+$/i.test(last)) return "check";
+  if (EXTENSIONLESS_FILES.has(lower)) return lower.startsWith(".") ? "settings" : "file";
+  const ext = lower.split(".").pop()!.replace(/[^a-z0-9]/g, "");
+  return WRITE_EXT_KIND[ext] ?? "file";
+}
+
+/**
+ * Starter write scope: what kind of places a plan may change and
+ * how many ("1 code file, 1 automatic-check file, and 1 place
+ * decided when it runs") — never a raw file/folder name, extension,
+ * placeholder, path, username or secret value. Private places are
+ * named first and flag `privateFile`. Duplicates count once; at
+ * most four kinds are listed, the rest is an honest "and N more
+ * places". Non-array/empty input reads as no places.
+ */
+export function plainWriteScope(writes: unknown, home: string = homedir()): PlainWriteScope {
+  if (!Array.isArray(writes)) return { text: "", privateFile: false };
+  const unique = [...new Set(writes.filter((w): w is string => typeof w === "string"))];
+  if (!unique.length) return { text: "", privateFile: false };
+  const counts = new Map<string, number>();
+  for (const scope of unique.slice(0, 500)) {
+    const kind = writeScopeKind(scope, home);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
+  const overflow = unique.length - Math.min(unique.length, 500);
+  // Private first (the decision-relevant fact), then first-seen.
+  const kinds = [...counts.keys()].sort((a, b) =>
+    a === "private" ? -1 : b === "private" ? 1 : 0);
+  const shown = kinds.slice(0, 4);
+  const restPlaces =
+    kinds.slice(4).reduce((n, k) => n + counts.get(k)!, 0) + overflow;
+  const parts = shown.map((kind) => {
+    const n = counts.get(kind)!;
+    const [one, many] = WRITE_KINDS[kind]!;
+    return n === 1 && (one.startsWith("your ") || one.startsWith("a folder covering"))
+      ? one
+      : `${n} ${n === 1 ? one : many}`;
+  });
+  if (restPlaces > 0) parts.push(`${restPlaces} more place${restPlaces === 1 ? "" : "s"}`);
+  const text = parts.length === 1
+    ? parts[0]!
+    : `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+  return { text, privateFile: counts.has("private") };
+}
+
 export interface PlainApprovalText {
   text: string;
   /** True when a secret-looking file is named — UI must warn. */

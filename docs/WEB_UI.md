@@ -160,7 +160,11 @@ parameter = starter.
   secret-looking folder names read "a private folder", root/missing
   reads "no project folder". Advanced keeps the raw cwd + ISO
   timestamps. Starter Recent work follows the same rule (path-like
-  task titles become "Work in <name>").
+  task titles become "Work in <name>"). Starter message heads are
+  plain too: "yesterday at 2:49 am · 9 words" (plain time + real
+  word count, server-precomputed per message; "no time saved" /
+  "empty message" when honest); advanced heads keep the ISO
+  timestamp + char count.
   `GET /api/session-transcript?id=` shapes the record in
   `ra/src/server/transcript.ts`: vibeguard redaction (counted, shown),
   newest 200 messages / 20k chars per message / 400k total, every cap

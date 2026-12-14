@@ -449,6 +449,16 @@ const SECRET_NAME_WORDS: Array<[RegExp, string]> = [
   [/(?<![\w/\\-])\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN)\b(?![\w/\\-])(?!\.[A-Za-z0-9])/g, "private pass"],
   [/(?<![\w/\\-])\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:CLIENT_SECRET|SECRET)\b(?![\w/\\-])(?!\.[A-Za-z0-9])/g, "private key"],
   [/(?<![\w/\\-])\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:PASSWORD|PASSWD)\b(?![\w/\\-])(?!\.[A-Za-z0-9])/g, "password"],
+  // Plurals first, so "api keys" reads "private keys" whole.
+  // Bare "tokens"/"passwords" stay: counts and plain English.
+  [/(?<![\w/\\-])\bapi[-_ ]?keys\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private keys"],
+  [/(?<![\w/\\-])\bprivate[-_ ]?keys\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private keys"],
+  [/(?<![\w/\\-])\bsecret[-_ ]?keys\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private keys"],
+  [/(?<![\w/\\-])\bclient[-_ ]?secrets\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private keys"],
+  [/(?<![\w/\\-])\baccess[-_ ]?tokens\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private passes"],
+  [/(?<![\w/\\-])\bauth[-_ ]?tokens\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private passes"],
+  [/(?<![\w/\\-])\brefresh[-_ ]?tokens\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private passes"],
+  [/(?<![\w/\\-])\bbearer tokens\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private passes"],
   [/(?<![\w/\\-])(?:\bapi[-_ ]?key\b|\bapiKey\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private key"],
   [/(?<![\w/\\-])(?:\bprivate[-_ ]?key\b|\bprivateKey\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private key"],
   [/(?<![\w/\\-])(?:\bsecret[-_ ]?key\b|\bsecretKey\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private key"],
@@ -465,8 +475,10 @@ const SECRET_NAME_WORDS: Array<[RegExp, string]> = [
 // A value written after a secret name: "password: …", "api_key=…",
 // quoted or bare. Status words after the colon are prose, not a
 // value ("password: required" stays readable).
+// Plural compound names assign too ("api keys: …"); bare
+// "tokens:" is a usage count, so it is left out on purpose.
 const SECRET_ASSIGNMENT =
-  /\b(api[-_ ]?key|apiKey|private[-_ ]?key|privateKey|secret[-_ ]?key|secretKey|client[-_ ]?secret|clientSecret|access[-_ ]?token|accessToken|auth[-_ ]?token|authToken|refresh[-_ ]?token|refreshToken|authorization|credentials?|password|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*[:=]\s*)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
+  /\b(api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*[:=]\s*)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
 const SECRET_STATUS_WORDS =
   /^(?:required|missing|expired|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden)$/i;
 // A secret value stated in plain prose: "the password is hunter2",
@@ -491,10 +503,49 @@ const SECRET_PROSE_ADJACENT = new RegExp(
   `\\b(${SECRET_NAME_PROSE})(\\s+)${SECRET_VALUE_PROSE}`,
   "gi",
 );
+// Value separated from its name by other words: "the password
+// for the bakery is hunter2", "the token that we use is …".
+// The between-words are a short prepositional/relative phrase
+// (never swallowing the copula); status values stay readable
+// via the same prose-word guard as the plain copula.
+const SECRET_PROSE_SEPARATED = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(\\s+(?:(?:for|of|on|to)\\s+(?:(?:the|your|my|our|this|that)\\s+)?|(?:that|which)\\s+)` +
+  `(?:(?!(?:is|are|was|were)\\b)[\\w'\\u2019-]+\\s+){0,3}` +
+  `(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+)?)` +
+  SECRET_VALUE_PROSE,
+  "gi",
+);
+// Reversed statement: "hunter2 is my password", quoted
+// passphrase first. Only a secret-looking or quoted value
+// hides, and a compound follower ("token limit", "password
+// manager") means the name is not stating a value at all.
+const SECRET_PROSE_REVERSED = new RegExp(
+  `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
+  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their)\\s+)?)` +
+  `(${SECRET_NAME_PROSE})` +
+  `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
+  "gi",
+);
+// Appositive value: "the password, hunter2, was rejected",
+// "your api key (abc123xyz) expired". Secret-looking or
+// quoted only, so ordinary appositives stay readable.
+const SECRET_PROSE_APPOSITIVE = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(\\s*,\\s*)${SECRET_VALUE_PROSE}(\\s*,)`,
+  "gi",
+);
+const SECRET_PROSE_PARENTHETICAL = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(\\s*\\()${SECRET_VALUE_PROSE}(\\))`,
+  "gi",
+);
+// List continuation after a hidden value: "the api keys are
+// (hidden) and correcthorse9". Only secret-looking or quoted
+// items join the list; ordinary following words stop it.
+const SECRET_LIST_NEXT =
+  /(\(hidden\))(\s*(?:,|and|&)\s*)(?!\(hidden\))("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
 // Words after a secret name that describe it, never state its
 // value. Anything else after a copula is treated as the value.
 const SECRET_PROSE_WORDS =
-  /^(?:required|missing|expired|expiring|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden|safe|protected|encrypted|stored|saved|shared|changed|reset|forgotten|lost|strong|weak|long|short|longer|shorter|same|different|new|old|correct|incorrect|valid|accepted|rejected|locked|unlocked|disabled|enabled|active|inactive|available|unavailable|private|public|personal|mine|yours|his|hers|ours|theirs|the|a|an|this|that|it|not|never|always|now|still|already|very|too|more|less|about|for|from|with|without|in|on|at|to|of|and|or|but|if|when|working|failing|coming|going)$/i;
+  /^(?:required|missing|expired|expiring|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden|safe|protected|encrypted|stored|saved|shared|changed|reset|forgotten|lost|strong|weak|long|short|longer|shorter|same|different|new|old|correct|incorrect|valid|accepted|rejected|locked|unlocked|disabled|enabled|active|inactive|available|unavailable|private|public|personal|mine|yours|his|hers|ours|theirs|the|a|an|this|that|it|not|never|always|now|still|already|very|too|more|less|about|for|from|with|without|in|on|at|to|of|and|or|but|if|when|working|failing|coming|going|important|essential|confidential|sensitive|necessary|mandatory|optional|temporary|permanent|unique|random|generated|chosen|typed|entered|provided|given|known|visible|masked|shown|displayed|rotated|revoked|refreshed|renewed|updated|created|deleted|removed|added|issued|granted|denied|checked|verified|tested|used|listed|leaked|exposed|compromised|stolen|published|documented|mentioned|described|explained|included|excluded|supported|allowed|blocked|limited|counted|measured|reported|logged|audited)$/i;
 
 /** True when a bare token reads as a written secret value. */
 function secretLookingValue(core: string): boolean {
@@ -535,6 +586,42 @@ function plainSecretWords(text: string): PlainApprovalText {
       hideProse(whole, `${name}${sep}`, value));
   out = out.replace(SECRET_PROSE_VERB,
     (whole, head: string, value: string) => hideProse(whole, head, value));
+  out = out.replace(SECRET_PROSE_SEPARATED,
+    (whole, name: string, sep: string, value: string) =>
+      hideProse(whole, `${name}${sep}`, value));
+  // Reversed/appositive hide only secret-looking or quoted
+  // values — ordinary words in those slots are prose.
+  const valueCore = (value: string): { core: string; trail: string; quoted: boolean } => {
+    const quoted = /^["'`]/.test(value);
+    const trail = quoted ? "" : value.match(/[.!?;:]+$/)?.[0] ?? "";
+    const core = (trail ? value.slice(0, -trail.length) : value)
+      .replace(/^["'`]|["'`]$/g, "");
+    return { core, trail, quoted };
+  };
+  const statedValue = (value: string): boolean => {
+    const { core, quoted } = valueCore(value);
+    if (!core || core.startsWith("(hidden")) return false;
+    if (!quoted && SECRET_PROSE_WORDS.test(core)) return false;
+    return quoted || secretLookingValue(core);
+  };
+  out = out.replace(SECRET_PROSE_REVERSED,
+    (whole, value: string, sep: string, name: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `(hidden)${sep}${name}`;
+    });
+  out = out.replace(SECRET_PROSE_APPOSITIVE,
+    (whole, name: string, open: string, value: string, close: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `${name}${open}(hidden)${close}`;
+    });
+  out = out.replace(SECRET_PROSE_PARENTHETICAL,
+    (whole, name: string, open: string, value: string, close: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `${name}${open}(hidden)${close}`;
+    });
   // Direct adjacency only hides a secret-looking value, so
   // ordinary compounds ("password manager", "token budget") and
   // usage counts ("token 5000") stay readable.
@@ -547,6 +634,18 @@ function plainSecretWords(text: string): PlainApprovalText {
       if (!quoted && !secretLookingValue(core)) return whole;
       return hideProse(whole, `${name}${sep}`, value);
     });
+  // Further list items after a hidden value hide too; loop
+  // because each pass reveals the next "(hidden) and …" joint.
+  for (let i = 0; i < 16; i++) {
+    const next = out.replace(SECRET_LIST_NEXT,
+      (whole, hidden: string, joint: string, value: string) => {
+        if (!statedValue(value)) return whole;
+        privateFile = true;
+        return `${hidden}${joint}(hidden)${valueCore(value).trail}`;
+      });
+    if (next === out) break;
+    out = next;
+  }
   out = out.replace(SECRET_VALUE_SHAPE, () => {
     privateFile = true;
     return "(hidden)";

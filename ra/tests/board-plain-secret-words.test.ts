@@ -209,3 +209,90 @@ describe("secret values stated in plain prose", () => {
     expect(huge.privateFile).toBe(true);
   });
 });
+
+describe("secret values separated, reversed, appositive, plural", () => {
+  test("separated from the name by other words hides and flags", () => {
+    expect(plainMessageText("the password for the bakery is hunter2"))
+      .toEqual({ text: "the password for the bakery is (hidden)", privateFile: true });
+    expect(plainMessageText("the api key for production was abc123xyz").text)
+      .toBe("the private key for production was (hidden)");
+    expect(plainMessageText("the token that we use is tok999").text)
+      .toBe("the private pass that we use is (hidden)");
+    const approval = plainApprovalText("note: the password for wifi is hunter2");
+    expect(approval.text).not.toContain("hunter2");
+    expect(approval.privateFile).toBe(true);
+  });
+
+  test("reversed statement hides a secret-looking or quoted value", () => {
+    expect(plainMessageText("hunter2 is my password"))
+      .toEqual({ text: "(hidden) is my password", privateFile: true });
+    expect(plainMessageText("'correct horse' is the api key").text)
+      .toBe("(hidden) is the private key");
+    expect(plainMessageText("abc123xyz was your access token").text)
+      .toBe("(hidden) was your private pass");
+  });
+
+  test("appositive and parenthetical values hide", () => {
+    expect(plainMessageText("the password, hunter2, was rejected"))
+      .toEqual({ text: "the password, (hidden), was rejected", privateFile: true });
+    expect(plainMessageText("your api key (abc123xyz) expired").text)
+      .toBe("your private key ((hidden)) expired");
+  });
+
+  test("plural names read plain; plural assignment and lists hide every value", () => {
+    expect(plainMessageText("set your api keys before running"))
+      .toEqual({ text: "set your private keys before running", privateFile: false });
+    expect(plainMessageText("the access tokens were rotated"))
+      .toEqual({ text: "the private passes were rotated", privateFile: false });
+    expect(plainMessageText("api keys: hunter2"))
+      .toEqual({ text: "private keys: (hidden)", privateFile: true });
+    expect(plainMessageText("the api keys are hunter2 and correcthorse9").text)
+      .toBe("the private keys are (hidden) and (hidden)");
+    expect(plainMessageText("the api keys are hunter2, correcthorse9 and thirdpass7").text)
+      .toBe("the private keys are (hidden), (hidden) and (hidden)");
+    expect(plainMessageText("api keys: hunter2, correcthorse9").text)
+      .toBe("private keys: (hidden), (hidden)");
+  });
+
+  test("status and ordinary prose stays readable, no warning", () => {
+    for (const raw of [
+      "the password is required",
+      "the password is wrong",
+      "the password for the bakery is required",
+      "the password for security is important",
+      "the password, as noted, was rejected",
+      "happiness is my password",
+      "5000 is the token limit",
+      "john is my password manager",
+      "open the password manager",
+      "the token limit is 5000",
+      "used 500 tokens in total",
+      "tokens: 5000 used",
+    ]) {
+      expect(plainMessageText(raw)).toEqual({ text: raw, privateFile: false });
+    }
+    expect(plainMessageText("the token is expired"))
+      .toEqual({ text: "the private pass is expired", privateFile: false });
+    expect(plainMessageText("the token (expired) was refreshed"))
+      .toEqual({ text: "the private pass (expired) was refreshed", privateFile: false });
+    // A hidden value does not swallow the ordinary words after it.
+    expect(plainMessageText("the password is hunter2 and the file was saved").text)
+      .toBe("the password is (hidden) and the file was saved");
+  });
+
+  test("hostile input never leaks the value or a path", () => {
+    const plain = plainMessageText(
+      "see /home/nick/.env — hunter2 is my password, the api keys are abc123xyz and tok999");
+    expect(plain.text).not.toContain("/home/nick");
+    expect(plain.text).not.toContain("hunter2");
+    expect(plain.text).not.toContain("abc123xyz");
+    expect(plain.text).not.toContain("tok999");
+    expect(plain.privateFile).toBe(true);
+    const huge = plainMessageText(
+      `${"word ".repeat(2000)}the password for the bakery is hunter2`);
+    expect(huge.text).not.toContain("hunter2");
+    expect(huge.privateFile).toBe(true);
+    expect(plainMessageText("")).toEqual({ text: "", privateFile: false });
+    expect(plainMessageText(null)).toEqual({ text: "", privateFile: false });
+  });
+});

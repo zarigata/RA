@@ -3315,7 +3315,7 @@ function renderStarterResult(state: BoardState): string {
     if (latest.costUsd > 0) lines.push(`<p>Cost so far for this piece of work: ${fmtUsd(latest.costUsd)}.</p>`);
   }
   if (undoPoint) {
-    lines.push(`<p>Undo point saved: a copy of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} from before the last change (${escapeHtml(undoPoint.files.slice(0, 4).join(", "))}${undoPoint.files.length > 4 ? ", …" : ""}). Press <strong>Undo</strong> below to see how to go back.</p>`);
+    lines.push(`<p>Undo point saved: a copy of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} from before the last change (${escapeHtml(undoPoint.files.slice(0, 4).join(", "))}${undoPoint.files.length > 4 ? ", …" : ""}). Press <strong>Undo</strong> above to see exactly what going back would do.</p>`);
   }
   return `<div class="result-card"><h3>Latest result</h3>${lines.join("")}</div>`;
 }

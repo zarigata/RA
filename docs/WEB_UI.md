@@ -43,6 +43,9 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ├── POST /api/workflows/launch   launch exactly the previewed plan {token}
 ├── POST /api/workflows/deny     deny a previewed plan {token} — nothing runs
 ├── GET  /api/workflows/run      workflow run snapshot (progress + approvals)
+├── POST /api/undo/preview  latest undo point, per-file plain preview + token
+├── POST /api/undo          confirm exactly the previewed undo {token}
+├── POST /api/undo/deny     "Keep everything" {token} — nothing restored
 ├── POST /api/workflows/stop     stop the workflow run (deny pending + cancel)
 ├── POST /api/workflows/approval decide a parked per-tool approval {id, decision}
 ├── GET  /health · /sessions · /session?cwd= · POST /session · DELETE /session
@@ -101,8 +104,40 @@ parameter = starter.
   Say no; diff preview shown for edits). Undecided approvals deny
   after 15 minutes. `POST /api/run/stop` denies pending approvals and
   cancels the agent run; idle stop is a named `409 nothing_running`.
-  Snapshots are secret-redacted and size-capped. Undo still lists the
-  real saved checkpoint files and names `ra undo`.
+  Snapshots are secret-redacted and size-capped.
+- **Undo (P9 queue, 2026-12-13):** the starter **Undo** button (and
+  Ctrl+K "Undo the last change") opens a live preview of the latest
+  undo point — per file in plain words (will go back / already
+  matches / created after the save, will be removed / saved copy
+  missing / will not be touched, with the reason), real +/− line
+  counts from the actual diff, the save time, and a clear warning
+  that edits since the save to those files will be lost and the undo
+  point is used up. **Yes, undo it** / **Keep everything** decide;
+  the result reports restored/removed/already-matching by name and
+  offers the next undo point. Advanced mode's Checkpoints section
+  gives the latest checkpoint the same affordance with its raw id;
+  older checkpoints stay view/diff-only (undo goes newest-first,
+  same as `ra undo` — PROVISIONAL). Safety contract, mirroring the
+  workflow launcher: preview mutates nothing and issues a one-time
+  token (10-minute expiry) bound to the checkpoint id plus hashes of
+  the current files and saved copies; confirm takes the token only
+  (the client can never name a path, cwd or checkpoint — daemon cwd
+  only) and restores nothing if the token is unknown/expired/
+  replayed, a newer undo point appeared, or any file changed since
+  the preview — each refusal named with its status. While a Board
+  run or workflow is active, preview and confirm refuse `409`
+  (approval kept for retry). The checkpoint manifest is on-disk
+  data, so `checkpoint.ts` validates every entry for Board and CLI
+  alike: traversal/absolute/backslash paths, hostile checkpoint ids,
+  snapshot-store escapes and any symlinked component refuse by name
+  and are never written or deleted (PROVISIONAL: even links pointing
+  back inside refuse — undo never follows links). Files absent at
+  save time are deleted on restore (CLI `ra undo` gained this too,
+  and now reports restored/removed/refused/remaining); snapshots are
+  raw bytes, so binary files round-trip and are labelled in preview
+  instead of line-counted. Display cap 100 files (totals honest),
+  inspect cap 2,000 entries (beyond that the preview refuses by name
+  and points at terminal `ra undo`).
 - **Transcript viewer (P9 queue, 2026-12-13):** starter mode gains
   **Your past conversations** (what you asked first, when, message
   count, **Read it**); advanced sessions table gains a **Read** button
@@ -232,7 +267,10 @@ parameter = starter.
 - **Swarm** — swarm manifests for the daemon's project: status,
   task/result counts, worktrees.
 - **Checkpoints** — checkpoint list for the project; click a file
-  for its checkpoint → current diff (`/api/diff`).
+  for its checkpoint → current diff (`/api/diff`). The latest
+  checkpoint carries **Undo this checkpoint…** (same preview +
+  one-time-token contract as starter Undo, raw id shown); older
+  checkpoints are view/diff-only, labelled with why.
 - **Providers** — configured providers, per-model usage tokens/cost
   from the ledger (`~/.ra/usage.json`), mean MoA card latency.
 - **Intelligence** (P7 M5) — adaptive-hybrid observability from

@@ -313,4 +313,65 @@ describe("starter approval + run-result plain-words (snapshot)", () => {
     expect(done.filesWritten[0]).toContain("/home/someone");
     expect(done.plainFilesWritten).toEqual(["index.html", "a private file"]);
   });
+
+  test("plain summary: no home/windows path, signed URL, or secret name; raw kept", async () => {
+    const { m } = manager(async () => ({
+      summary: "Updated /home/someone/bakery/src/app.ts and C:\\Users\\someone\\notes.txt; fetched https://files.example.com/dl?sig=SECRETTOKEN and/or 1/2 done. Key at ~/.ssh/id_rsa, settings in .env.",
+      filesWritten: [],
+    }));
+    m.start("build");
+    await until(() => m.snapshot().status === "done");
+    const done = m.snapshot();
+    expect(done.summary).toContain("/home/someone"); // advanced/API raw
+    const plain = done.plainSummary ?? "";
+    for (const leak of ["/home/someone", "someone", "sig=", "SECRETTOKEN", "id_rsa", ".env", "C:", "\\Users"]) {
+      expect(plain).not.toContain(leak);
+    }
+    expect(plain).toContain("app.ts in src");
+    expect(plain).toContain("a web page at files.example.com");
+    expect(plain).toContain("and/or 1/2"); // prose slashes untouched
+    expect(plain).toContain("a private file");
+    expect(done.privateFile).toBe(true);
+    expect(done.plainError).toBeNull();
+  });
+
+  test("plain error: exception paths/URLs/secret names hidden; huge + control chars capped", async () => {
+    const { m } = manager(async () => {
+      throw new Error("ENOENT /home/someone/bakery/.env via https://api.example.com/v1?key=SECRETTOKEN \u0007" + "x".repeat(5000));
+    });
+    m.start("build");
+    await until(() => m.snapshot().status === "failed");
+    const done = m.snapshot();
+    expect(done.error).toContain("/home/someone"); // advanced/API raw
+    const plain = done.plainError ?? "";
+    for (const leak of ["/home/someone", "someone", "key=", "SECRETTOKEN", ".env", "\u0007"]) {
+      expect(plain).not.toContain(leak);
+    }
+    expect(plain).toContain("a private file");
+    expect(plain.length).toBeLessThanOrEqual(1001);
+    expect(done.privateFile).toBe(true);
+    expect(done.plainSummary).toBeNull();
+  });
+
+  test("clean summary/error: plain equals words, no private flag; idle nulls", async () => {
+    const { m } = manager(async () => ({ summary: "Built the page and/or menu.", filesWritten: [] }));
+    expect(m.snapshot().plainSummary).toBeNull();
+    expect(m.snapshot().plainError).toBeNull();
+    expect(m.snapshot().privateFile).toBe(false);
+    m.start("build");
+    await until(() => m.snapshot().status === "done");
+    expect(m.snapshot().plainSummary).toBe("Built the page and/or menu.");
+    expect(m.snapshot().privateFile).toBe(false);
+  });
+
+  test("starter client renders plain summary/error only + private warning", () => {
+    const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"), { mode: "starter" });
+    const result = html.slice(html.indexOf("function renderRunResult"), html.indexOf("function applyRunSnapshot"));
+    expect(result).toContain("run.plainSummary");
+    expect(result).toContain("run.plainError");
+    expect(result).toContain("run.privateFile");
+    expect(result).toContain("mention a private file");
+    expect(result).not.toContain("run.summary");
+    expect(result).not.toContain("run.error");
+  });
 });

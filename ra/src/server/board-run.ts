@@ -19,7 +19,7 @@ import { ANUBIS_HOME } from "../paths.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
-import { plainApprovalText, plainFileName } from "./plain-words.ts";
+import { plainApprovalText, plainFileName, plainMessageText } from "./plain-words.ts";
 
 export type BoardRunStatus = "idle" | "running" | "waiting-approval" | "done" | "failed" | "stopped";
 
@@ -82,12 +82,18 @@ export interface BoardRunSnapshot {
   /** Plain-language status line for starter mode. */
   message: string;
   summary: string | null;
+  /** Starter plain summary (plain-words.ts): no raw path/URL/secret name. */
+  plainSummary: string | null;
   filesWritten: string[];
   /** Starter plain changed-file names (never raw paths/secret names). */
   plainFilesWritten: string[];
   pendingApprovals: PendingApproval[];
   approvalsDecided: number;
   error: string | null;
+  /** Starter plain error (plain-words.ts): no raw path/URL/secret name. */
+  plainError: string | null;
+  /** Summary/error named a secret-looking file — starter must warn. */
+  privateFile: boolean;
 }
 
 export interface BoardRunResult {
@@ -129,7 +135,7 @@ const DIFF_MAX = 8_000;
 const TITLE_MAX = 200;
 
 function clean(text: string, max: number): string {
-  const safe = redact(text).text;
+  const safe = redact(text).text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
   return safe.length > max ? `${safe.slice(0, max - 1)}…` : safe;
 }
 
@@ -175,6 +181,11 @@ export class BoardRunManager {
   }
 
   snapshot(): BoardRunSnapshot {
+    // Starter plain words precomputed here: summary is model-authored
+    // and error is exception text — both can carry raw home/windows
+    // paths, signed-query URLs, secret file names past redact().
+    const plainSummary = this.summary ? plainMessageText(this.summary) : null;
+    const plainError = this.error ? plainMessageText(this.error) : null;
     return {
       status: this.status,
       runId: this.runId,
@@ -183,11 +194,14 @@ export class BoardRunManager {
       finishedAt: this.finishedAt,
       message: this.message,
       summary: this.summary,
+      plainSummary: plainSummary?.text ?? null,
       filesWritten: [...this.filesWritten],
       plainFilesWritten: this.filesWritten.map(plainFileName),
       pendingApprovals: [...this.parked.values()].map((p) => ({ ...p.pending })),
       approvalsDecided: this.approvalsDecided,
       error: this.error,
+      plainError: plainError?.text ?? null,
+      privateFile: !!plainSummary?.privateFile || !!plainError?.privateFile,
     };
   }
 

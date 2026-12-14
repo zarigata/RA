@@ -93,7 +93,7 @@ describe("workflow list + plan preview (nothing runs)", () => {
     const list = await m.list();
     expect(list.workflows).toHaveLength(1);
     expect(list.workflows[0]).toMatchObject({ name: "review-thing", steps: 3, budgetTokens: 100_000, packInventory: false });
-    expect(list.workflows[0]!.inputs[0]).toMatchObject({ name: "range", defaultValue: "HEAD~1..HEAD", required: false });
+    expect(list.workflows[0]!.inputs[0]).toMatchObject({ name: "range", defaultValue: "HEAD~1..HEAD", required: false, plainDescription: "Git range to review", descriptionPrivateFile: false });
     expect(list.failures[0]!.errors[0]).not.toContain(secret);
   });
 
@@ -565,7 +565,7 @@ describe("starter workflow plan plain-words (hostile)", () => {
     name: "hostile-plan",
     description: "Tidy /home/someone/bakery and C:\\Users\\someone\\notes.txt",
     budgetTokens: 10_000,
-    inputs: { target: { type: "string", default: "/home/someone/bakery/.env" } },
+    inputs: { target: { type: "string", default: "/home/someone/bakery/.env", description: "Folder like /home/someone/bakery or C:\\Users\\someone\\notes.txt; link https://files.example.com/dl?sig=SECRETTOKEN and/or the .env beside ~/.ssh/id_rsa" } },
     tools: { deploy: { command: ["bun", "run", "/home/someone/bakery/scripts/deploy.ts"] } },
     steps: [
       {
@@ -635,6 +635,16 @@ describe("starter workflow plan plain-words (hostile)", () => {
     expect(list.workflows[0]!.plainDescription).not.toContain("someone");
     expect(list.workflows[0]!.inputs[0]!.plainDefaultValue).toBe("a private file");
     expect(list.workflows[0]!.inputs[0]!.defaultValue).toBe("/home/someone/bakery/.env");
+    // Input help: plain for starter, raw kept for advanced.
+    const help = list.workflows[0]!.inputs[0]!.plainDescription;
+    for (const leak of ["/home/someone", "someone", "sig=", "SECRETTOKEN", ".env", "id_rsa", "C:", "\\Users"]) {
+      expect(help).not.toContain(leak);
+    }
+    expect(help).toContain("a web page at files.example.com");
+    expect(help).toContain("and/or");
+    expect(help).toContain("a private file");
+    expect(list.workflows[0]!.inputs[0]!.descriptionPrivateFile).toBe(true);
+    expect(list.workflows[0]!.inputs[0]!.description).toContain("/home/someone/bakery");
     expect(list.workflows[0]!.description).toContain("/home/someone/bakery");
     const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"));
     const slice = html.slice(html.indexOf("function wfRenderList"), html.indexOf("function wfRenderRun"));
@@ -649,6 +659,10 @@ describe("starter workflow plan plain-words (hostile)", () => {
     expect(slice).toContain("needs a project pack first");
     expect(slice).toContain("input.plainDefaultValue");
     expect(slice).toContain("field.dataset.rawValue");
+    // Input help: starter plain + private warning, raw only via detail.
+    expect(slice).toContain("detail ? input.description : input.plainDescription");
+    expect(slice).toContain("input.descriptionPrivateFile");
+    expect(slice).not.toContain("el('span', 'input-help', input.description)");
     // Raw fields only behind the detail (advanced) branch.
     expect(slice).not.toContain("preview.commands.join");
     expect(slice).not.toContain("for (const w of preview.warnings)");

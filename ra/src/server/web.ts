@@ -2330,8 +2330,12 @@ function renderRunResult(run) {
   if (!run || (run.status !== 'done' && run.status !== 'failed' && run.status !== 'stopped')) { host.hidden = true; return; }
   host.hidden = false;
   host.appendChild(el('h3', null, run.status === 'done' ? 'Here is what RA did' : run.status === 'stopped' ? 'Stopped' : 'That did not finish'));
-  if (run.error) host.appendChild(el('p', 'run-error', run.error));
-  if (run.summary) host.appendChild(el('p', 'run-summary', run.summary));
+  // Starter plain words only (server-precomputed): summary is
+  // model-authored and error is exception text — raw paths, signed
+  // links and secret file names never render here.
+  if (run.plainError) host.appendChild(el('p', 'run-error', run.plainError));
+  if (run.plainSummary) host.appendChild(el('p', 'run-summary', run.plainSummary));
+  if (run.privateFile) host.appendChild(el('p', 'approval-warning', 'Careful: the words above mention a private file — settings or secrets. Advanced mode shows the exact words.'));
   if (Array.isArray(run.plainFilesWritten) && run.plainFilesWritten.length) {
     const ul = el('ul', 'run-files');
     for (const f of run.plainFilesWritten.slice(0, 20)) ul.appendChild(el('li', null, 'Changed: ' + f));
@@ -3097,7 +3101,9 @@ function wfRenderPlan() {
     const fields = {};
     for (const input of summary.inputs || []) {
       const label = el('label', null, input.name + (input.required ? ' (needed)' : ''));
-      if (input.description) label.appendChild(el('span', 'input-help', input.description));
+      const help = detail ? input.description : input.plainDescription;
+      if (help) label.appendChild(el('span', 'input-help', help));
+      if (!detail && input.descriptionPrivateFile) label.appendChild(el('span', 'input-help skill-warn', 'Careful: this help mentions a private file — settings or secrets. Advanced mode shows the exact words.'));
       let field;
       if (input.type === 'boolean') {
         field = el('select');

@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainPathLabel, plainProgressLine } from "./plain-words.ts";
+import { plainApprovalText, plainMessageText, plainPathLabel, plainProgressLine } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -54,7 +54,7 @@ const PROGRESS_MAX = 30;
 const RESULT_MAX = 8_000;
 
 function clean(text: string, max: number): string {
-  const safe = redact(String(text)).text;
+  const safe = redact(String(text)).text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
   return safe.length > max ? `${safe.slice(0, max - 1)}…` : safe;
 }
 
@@ -73,6 +73,10 @@ export interface WorkflowInputSummary {
   type: string;
   required: boolean;
   description: string;
+  /** Starter input help: path/URL tokens in plain words. */
+  plainDescription: string;
+  /** Help named a secret-looking file — starter must warn. */
+  descriptionPrivateFile: boolean;
   /** Default rendered for the form, capped; absent when none. */
   defaultValue?: string;
   /** Starter form display of the default (plain words); the raw
@@ -106,18 +110,24 @@ export interface WorkflowListResult {
 }
 
 function summarizeInputs(def: WorkflowDef): WorkflowInputSummary[] {
-  return Object.entries(def.inputs ?? {}).map(([name, field]) => ({
+  return Object.entries(def.inputs ?? {}).map(([name, field]) => {
+    const description = clean(field.description ?? "", 300);
+    const plain = plainMessageText(description);
+    return {
     name,
     type: field.type,
     required: Boolean(field.required && field.default === undefined),
-    description: clean(field.description ?? "", 300),
+    description,
+    plainDescription: plain.text,
+    descriptionPrivateFile: plain.privateFile,
     ...(field.default !== undefined
       ? (() => {
           const raw = clean(typeof field.default === "string" ? field.default : JSON.stringify(field.default), 500);
           return { defaultValue: raw, plainDefaultValue: plainApprovalText(raw).text };
         })()
       : {}),
-  }));
+    };
+  });
 }
 
 export function summarizeWorkflow(loaded: LoadedWorkflow): WorkflowSummary {

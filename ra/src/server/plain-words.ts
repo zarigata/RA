@@ -1177,17 +1177,25 @@ function plainSecretWords(text: string): PlainApprovalText {
   // Joiner/see/stating-verb forms run before assignment
   // and copula, so a tail word ("see", "read") is never
   // hidden in the value's place while the value leaks.
+  // A period joiner bridging a sentence ("Morning check
+  // for the bakery. password sunshine day.") is not a
+  // stated compound: a single hidden word with ordinary
+  // words still following it in the capture stays.
+  const sentenceJoiner = (sep: string, hide: PhraseHide): boolean =>
+    sep.includes(".") && hide.words === 1 &&
+    /^[.!?;:]?\s+(?!(?:today|yesterday|tonight|now|again|please|thanks)\b)[A-Za-z]/
+      .test(hide.rest);
   out = out.replace(SECRET_PROSE_JOINER,
     (whole, name: string, sep: string, value: string) => {
       const hide = phraseHide(value, { joined: true });
-      if (!hide) return whole;
+      if (!hide || sentenceJoiner(sep, hide)) return whole;
       privateFile = true;
       return `${name}${sep}${hide.text}`;
     });
   out = out.replace(SECRET_PROSE_REVERSED_JOINER,
     (whole, value: string, sep: string, name: string, follower?: string) => {
       const hide = phraseHide(value, { joined: true, keepArticle: true });
-      if (!hide) return whole;
+      if (!hide || sentenceJoiner(sep, hide)) return whole;
       // A space compound follower blocks every joiner
       // except the underscore compound, whose stated
       // value hides ("correcthorse_password manager");

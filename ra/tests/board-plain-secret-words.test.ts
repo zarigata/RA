@@ -1553,6 +1553,12 @@ describe("adjacent/no-separator/long-phrase/numeric/guard-first/env forms", () =
     ] as const) {
       expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
     }
+    expect(plainMessageText(
+      "Morning check for the bakery. password sunshine day. see hello moonlight my password."))
+      .toEqual({
+        text: "Morning check for the bakery. password (hidden). see (hidden) my password.",
+        privateFile: true,
+      });
     expect(plainApprovalText("password correcthorse, see sunshine day my password"))
       .toEqual({ text: "password (hidden), see (hidden) my password", privateFile: true });
   });

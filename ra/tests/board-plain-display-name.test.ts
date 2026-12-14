@@ -29,7 +29,7 @@ describe("plainDisplayName: bundled names read as words", () => {
     expect(plainDisplayName("perf-hunt", "A saved skill")).toBe("Speed hunt");
     expect(plainDisplayName("promptup", "A saved skill")).toBe("PromptUp");
     expect(plainDisplayName("refactor-safe", "A saved skill")).toBe("Refactor safe");
-    expect(plainDisplayName("test-first", "A saved skill")).toBe("Test first");
+    expect(plainDisplayName("test-first", "A saved skill")).toBe("Automatic check first");
     expect(plainDisplayName("docs-writer", "A saved skill")).toBe("Docs writer");
   });
 

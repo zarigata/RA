@@ -49,6 +49,9 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ├── POST /api/skills/import/preview  paste/link preview + one-time token (P9 queue)
 ├── POST /api/skills/import/confirm  install exactly the previewed bytes {token}
 ├── POST /api/skills/import/deny     cancel a previewed import {token} — nothing added
+├── POST /api/skills/remove/preview  name+origin preview (shadow/reveal) + one-time token
+├── POST /api/skills/remove/confirm  delete exactly the previewed folder {token}
+├── POST /api/skills/remove/deny     cancel a previewed removal {token} — nothing removed
 ├── POST /api/workflows/stop     stop the workflow run (deny pending + cancel)
 ├── POST /api/workflows/approval decide a parked per-tool approval {id, decision}
 ├── GET  /health · /sessions · /session?cwd= · POST /session · DELETE /session
@@ -297,7 +300,15 @@ parameter = starter.
   from … — RA treats it as untrusted") and "Used N times so far". Both
   modes carry the **Add a skill** import panel (paste/link → preview →
   one-time confirm; Ctrl+K entry; starter plain words with short
-  fingerprint, advanced raw sha256/target/provenance).
+  fingerprint, advanced raw sha256/target/provenance) and **Remove…**
+  on each user/project skill (starter card, advanced registry column;
+  Ctrl+K "Remove a skill"): preview states in plain words what would
+  go, what copy is underneath and would be revealed, provenance and
+  real usage (history kept, labelled); one-time confirm deletes
+  exactly that folder; bundled cards say "Built into RA — it cannot be
+  removed", and bundled/compat/symlink copies are refused by name.
+  Advanced preview adds raw path/origin/sha256/files. The client names
+  a skill + origin only, never a path.
 - **Harness** — all matrix profiles with tier, budget, edit format,
   repair strategy, eval status, per-profile smoke results, latest
   bench pass@1, and a **trend** column (P5.5): hand-computed SVG

@@ -111,6 +111,7 @@ ra skills show <name> [--cwd DIR] [--json] # frontmatter + body, with provenance
 ra skills run <name> [args...] [--json]    # body with $ARGUMENTS substituted, labelled source + path
 ra skills new <name> [--json]              # scaffold ~/.ra/skills/<name>/SKILL.md
 ra skills import <path|https-url> [--project] [--force] [--yes] [--json] # validate-then-install a skill dir, lone SKILL.md, or fetched SKILL.md
+ra skills remove <name> [--project] [--yes] [--json] # plan-then-delete one user/project copy (bundled refused)
 ```
 
 `run` is the injection surface: it prints exactly what would be handed
@@ -268,6 +269,57 @@ applies unchanged. Provenance source is `pasted in the Board` or the
 redacted URL (`sourceKind: "paste" | "url"` in `.ra-import.json`).
 While a Board run/workflow is active, preview and confirm refuse 409.
 (PROVISIONAL: paste provenance label; force via checkbox + re-preview.)
+
+## Removing a skill (plan-then-delete, shadow reveal stated)
+
+`ra skills remove <name>` deletes exactly one skill folder — the
+visible copy by default, or the project copy with `--project` — after
+printing a plan and asking for confirmation (`--yes` skips the prompt;
+a non-terminal without `--yes` removes nothing, exit 2). The Board
+carries the same contract: **Remove…** on a starter skill card or in
+the advanced registry (Ctrl+K "Remove a skill") previews in plain
+words — "Remove this skill? RA will forget how to do this. You can add
+it again later." — and confirm uses a one-time approval (10-minute
+expiry) bound to name + origin + folder + content identity. Cancel,
+expiry, changed content, or a replayed approval remove nothing, each
+named. Advanced shows the raw fields (path, origin, sha256, files).
+While a Board run/workflow is active, preview and confirm refuse 409
+(confirm keeps the approval until expiry). The browser can never name
+a path; path-like fields are refused by name.
+
+The plan names every other copy before anything is deleted. Removing
+the visible copy **reveals** the copy underneath (project → user →
+bundled) and RA starts using that one — stated before confirm, never
+a surprise. Removing a hidden copy says plainly that the visible copy
+is unchanged. Provenance (imported from where/when, tamper flags,
+inert scripts) and real usage counts ride the plan so removal is
+informed; **usage history is kept and labelled** with the skill's
+name after removal — real counts stay real. A broken (refused-by-
+discovery) RA-owned copy is removable, with its problem named:
+cleaning up a broken skill is the point.
+
+Refusals are by name and delete nothing:
+
+- **Bundled** skills are built into RA and cannot be removed; add your
+  own copy with the same name to shadow one instead.
+- **Compat folders** (`~/.agents`, `~/.claude`, `~/.codex`, `~/.cursor`,
+  project `.agents`) are read but never deleted from — RA only removes
+  skills from its own folders (`~/.ra/skills`, `<project>/.ra/skills`);
+  the refusal names the exact folder for hand deletion.
+  (PROVISIONAL, 2026-12-13.)
+- **Symlinked** skill folders (or a symlinked `SKILL.md`) are refused
+  and never followed; nested symlinks are inventoried as links and
+  deleted as links, never chased to their targets.
+- **Hostile names** (`../`, absolute paths, backslashes) are never
+  treated as paths: the name must match an installed folder name
+  exactly, or it matches nothing.
+- Folders past the inventory caps (2,000 files / 256 MiB) are refused
+  with the caps named — delete that one folder by hand.
+
+Execution re-checks the folder's content identity (inventory hash of
+every file and link) against the plan; anything changed since the
+preview removes nothing. Exactly the one skill folder is deleted —
+siblings, parent folders, and the usage store are untouched.
 
 ## Usage counts (real only)
 

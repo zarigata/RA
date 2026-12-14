@@ -209,7 +209,7 @@ export class BoardSkillRemoveManager {
       ...(copy.problem ? { problem: clean(copy.problem) } : {}),
       plain: copy.problem
         ? `${sourcePlain(copy.source)} that is currently broken (${clean(copy.problem)})`
-        : `${sourcePlain(copy.source)}${copy.description ? ` — ${clean(copy.description)}` : ""}`,
+        : `${sourcePlain(copy.source)}${copy.description ? ` — ${clean(copy.description).replace(/\.+$/, "")}` : ""}`,
     };
   }
 

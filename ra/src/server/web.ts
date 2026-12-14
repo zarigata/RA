@@ -2912,7 +2912,7 @@ function initSkillImport(sfx, detail) {
       const body = await r.json().catch(() => ({}));
       if (!r.ok || !body.result) { showError(body, 'That skill was not added. Nothing was changed.'); return; }
       out.textContent = '';
-      const done = el('p', 'skill-import-result', body.result.message);
+      const done = el('p', 'skill-import-result', detail ? body.result.message : (body.result.plainMessage || body.result.message));
       done.tabIndex = -1;
       out.appendChild(done);
       if (detail) out.appendChild(el('p', 'skill-import-meta', 'Installed: ' + body.result.installedPath + ' · source: ' + body.result.source));
@@ -3062,7 +3062,7 @@ async function confirmSkillRemove(detail) {
       return;
     }
     out.textContent = '';
-    const done = el('p', 'skill-import-result', body.result.message);
+    const done = el('p', 'skill-import-result', detail ? body.result.message : (body.result.plainMessage || body.result.message));
     done.tabIndex = -1;
     out.appendChild(done);
     if (detail) out.appendChild(el('p', 'skill-import-meta', 'Removed: ' + body.result.removedDir + (body.result.revealed ? ' · now visible: ' + body.result.revealed.source + ' copy at ' + body.result.revealed.dir : ' · no copy remains')));
@@ -3089,7 +3089,7 @@ document.addEventListener('keydown', (e) => {
 // Nothing launches without the preview's one-time approval token;
 // deny/expiry/changed plan run nothing (server-enforced). Starter
 // shows plain words; advanced adds lanes/budgets/scopes/file.
-const wfState = { workflows: [], failures: [], selected: null, preview: null, token: null, snapshot: null, note: '' };
+const wfState = { workflows: [], failures: [], selected: null, preview: null, token: null, snapshot: null, note: '', plainNote: '' };
 let wfPollTimer = null;
 function wfHosts() {
   return [
@@ -3293,7 +3293,7 @@ function wfRenderPlan() {
           wfState.note = '';
         } else {
           wfState.preview = null; wfState.token = null;
-          wfState.note = body.message || 'RA could not build that plan. Nothing was run.';
+          wfState.note = body.message || 'RA could not build that plan. Nothing was run.'; wfState.plainNote = body.plainMessage || wfState.note;
         }
       } catch {
         wfState.note = 'Could not reach RA on this computer. Nothing was run.';
@@ -3304,7 +3304,8 @@ function wfRenderPlan() {
     });
     actions.appendChild(previewBtn);
     panel.appendChild(actions);
-    if (wfState.note) panel.appendChild(el('p', 'workflow-note', wfState.note));
+    const shownNote = !wfState.note ? '' : detail ? wfState.note : (wfState.plainNote || wfState.note);
+    if (shownNote) panel.appendChild(el('p', 'workflow-note', shownNote));
     const preview = wfState.preview;
     if (preview && preview.name === summary.name) {
       panel.appendChild(el('p', 'plan-cost', preview.modeLabel + '. ' + preview.costClass));
@@ -3352,7 +3353,7 @@ function wfRenderPlan() {
           const body = await r.json().catch(() => ({}));
           if (body.run) wfApplySnapshot(body.run);
           if (r.ok) { wfState.preview = null; wfState.token = null; wfState.note = ''; }
-          else wfState.note = body.message || 'RA could not start that. Nothing was run.';
+          else { wfState.note = body.message || 'RA could not start that. Nothing was run.'; wfState.plainNote = body.plainMessage || wfState.note; }
         } catch {
           wfState.note = 'Could not reach RA on this computer. Nothing was started.';
         }
@@ -3397,7 +3398,7 @@ function wfRenderRun() {
     const heads = { running: 'Running: ' + shownName, 'waiting-approval': 'Your call: ' + shownName, done: 'Finished: ' + shownName, failed: 'Did not finish: ' + shownName, stopped: 'Stopped: ' + shownName };
     panel.appendChild(el('h4', null, heads[run.status] || shownName || 'Workflow'));
     if (run.modeLabel) panel.appendChild(el('p', null, run.modeLabel + '.'));
-    panel.appendChild(el('p', null, run.message || ''));
+    panel.appendChild(el('p', null, (detail ? run.message : (run.plainMessage || run.message)) || ''));
     const shownProgress = detail ? run.progress : run.plainProgress;
     if (shownProgress && shownProgress.length) {
       const ul = el('ul', 'run-progress');
@@ -4638,7 +4639,7 @@ export async function handleWorkflowPreviewApi(req: Request, deps: BoardApiDeps 
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
   const outcome = await boardWorkflowManager(deps).preview(body.name, body.inputs, body.mode);
-  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message }, outcome.status);
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, ...(outcome.plainMessage ? { plainMessage: outcome.plainMessage } : {}) }, outcome.status);
   return apiJson({ ok: true, preview: outcome.preview, approval: { token: outcome.token, expiresAt: outcome.expiresAt } });
 }
 
@@ -4646,7 +4647,7 @@ export async function handleWorkflowLaunchApi(req: Request, deps: BoardApiDeps =
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was run." }, 400);
   const outcome = await boardWorkflowManager(deps).launch(body.token);
-  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, run: outcome.snapshot }, outcome.status);
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, ...(outcome.plainMessage ? { plainMessage: outcome.plainMessage } : {}), run: outcome.snapshot }, outcome.status);
   return apiJson({ ok: true, message: outcome.snapshot.message, run: outcome.snapshot }, 202);
 }
 

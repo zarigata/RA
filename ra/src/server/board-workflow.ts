@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainQuotedSlugs, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -481,6 +481,8 @@ export interface BoardWorkflowSnapshot {
   mode: WorkflowLaunchMode | null;
   modeLabel: string | null;
   message: string;
+  /** Starter run sentence: workflow name in plain words. */
+  plainMessage: string;
   startedAt: number | null;
   finishedAt: number | null;
   progress: string[];
@@ -508,11 +510,11 @@ export interface BoardWorkflowSnapshot {
 
 export type PreviewOutcome =
   | { ok: true; preview: WorkflowPlanPreview; token: string; expiresAt: number }
-  | { ok: false; status: number; error: string; message: string };
+  | { ok: false; status: number; error: string; message: string; plainMessage?: string };
 
 export type LaunchOutcome =
   | { ok: true; snapshot: BoardWorkflowSnapshot }
-  | { ok: false; status: number; error: string; message: string; snapshot: BoardWorkflowSnapshot };
+  | { ok: false; status: number; error: string; message: string; plainMessage?: string; snapshot: BoardWorkflowSnapshot };
 
 export interface BoardWorkflowManagerOptions {
   cwd: string;
@@ -584,6 +586,7 @@ export class BoardWorkflowManager {
   private workflow: string | null = null;
   private mode: WorkflowLaunchMode | null = null;
   private message = "No workflow is running from this page yet.";
+  private plainMessage = this.message;
   private startedAt: number | null = null;
   private finishedAt: number | null = null;
   private progress: string[] = [];
@@ -623,6 +626,7 @@ export class BoardWorkflowManager {
       mode: this.mode,
       modeLabel: this.mode ? modeLabel(this.mode) : null,
       message: this.message,
+      plainMessage: this.plainMessage,
       startedAt: this.startedAt,
       finishedAt: this.finishedAt,
       progress: [...this.progress],
@@ -681,6 +685,7 @@ export class BoardWorkflowManager {
           status: 404,
           error: "workflow_unknown",
           message: `No workflow named '${clean(String(name ?? ""), 120)}'. Pick one from the list — names are matched exactly, never as file paths.`,
+          plainMessage: `RA cannot find a workflow called \u201c${plainDisplayName(clean(String(name ?? ""), 120), "that")}\u201d. Pick one from the list below — nothing was run.`,
         },
       };
     }
@@ -695,16 +700,19 @@ export class BoardWorkflowManager {
           status: 422,
           error: "workflow_invalid",
           message: clean(`Workflow '${name}' is broken and cannot run: ${invalid.errors.join("; ")}`, 1000),
+          plainMessage: clean(`The \u201c${plainDisplayName(name, "saved workflow")}\u201d workflow is broken and cannot run. Advanced mode shows the exact problem. Nothing was run.`, 1000),
         },
       };
     }
     const known = workflows.map((w) => w.def.name).join(", ") || "none yet";
+    const plainKnown = workflows.map((w) => plainDisplayName(w.def.name, "a saved workflow")).join(", ") || "none yet";
     return {
       failure: {
         ok: false,
         status: 404,
         error: "workflow_unknown",
         message: `No workflow named '${name}'. Available: ${known}.`,
+        plainMessage: `RA cannot find a workflow called \u201c${plainDisplayName(name, "that")}\u201d. Workflows you can pick: ${plainKnown}. Nothing was run.`,
       },
     };
   }
@@ -726,7 +734,7 @@ export class BoardWorkflowManager {
         return { failure: { ok: false, status: 400, error: "input_name_too_long", message: "An input name is too long to be a workflow input." } };
       }
       if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
-        return { failure: { ok: false, status: 400, error: "input_value_invalid", message: `Input '${clean(key, 64)}' must be text, a number, or true/false.` } };
+        return { failure: { ok: false, status: 400, error: "input_value_invalid", message: `Input '${clean(key, 64)}' must be text, a number, or true/false.`, plainMessage: `The \u201c${plainInputName(clean(key, 64))}\u201d setting must be words, a number, or yes/no. Nothing was run.` } };
       }
       const text = String(value);
       if (text.length > INPUT_VALUE_MAX) {
@@ -736,6 +744,7 @@ export class BoardWorkflowManager {
             status: 400,
             error: "input_too_large",
             message: `Input '${clean(key, 64)}' is ${text.length.toLocaleString()} characters; the limit is ${INPUT_VALUE_MAX.toLocaleString()}.`,
+            plainMessage: `The \u201c${plainInputName(clean(key, 64))}\u201d setting is ${text.length.toLocaleString()} characters long; the limit is ${INPUT_VALUE_MAX.toLocaleString()}. Shorten it and try again — nothing was run.`,
           },
         };
       }
@@ -787,7 +796,8 @@ export class BoardWorkflowManager {
     try {
       inputs = resolveInputs(def, rawInputs);
     } catch (e) {
-      return { failure: { ok: false, status: 400, error: "inputs_invalid", message: clean(e instanceof Error ? e.message : String(e), 1000) } };
+      const rawMsg = clean(e instanceof Error ? e.message : String(e), 1000);
+      return { failure: { ok: false, status: 400, error: "inputs_invalid", message: rawMsg, plainMessage: plainQuotedSlugs(plainMessageText(rawMsg).text, "a saved setting") } };
     }
     let planDef = def;
     let packName: string | undefined;
@@ -801,6 +811,7 @@ export class BoardWorkflowManager {
               status: 400,
               error: "pack_required",
               message: `Workflow '${def.name}' builds its plan from a project pack — set its 'pack' input first.`,
+              plainMessage: `The \u201c${plainDisplayName(def.name, "saved workflow")}\u201d workflow needs a project pack chosen first — fill in its Pack setting, then preview again. Nothing was run.`,
             },
           };
         }
@@ -809,7 +820,8 @@ export class BoardWorkflowManager {
         packName = def.requiresPack;
       }
     } catch (e) {
-      return { failure: { ok: false, status: 400, error: "pack_invalid", message: clean(e instanceof Error ? e.message : String(e), 1000) } };
+      const rawMsg = clean(e instanceof Error ? e.message : String(e), 1000);
+      return { failure: { ok: false, status: 400, error: "pack_invalid", message: rawMsg, plainMessage: plainQuotedSlugs(plainMessageText(rawMsg).text, "a saved pack") } };
     }
     return { preview: shapeWorkflowPreview(planDef, file, inputs, mode, packName), def, inputs, packName };
   }
@@ -824,11 +836,12 @@ export class BoardWorkflowManager {
    * re-shaped; if the plan changed since preview, refuse by name.
    */
   async launch(token: unknown): Promise<LaunchOutcome> {
-    const fail = (status: number, error: string, message: string): LaunchOutcome => ({
+    const fail = (status: number, error: string, message: string, plainMessage?: string): LaunchOutcome => ({
       ok: false,
       status,
       error,
       message,
+      ...(plainMessage ? { plainMessage } : {}),
       snapshot: this.snapshot(),
     });
     if (typeof token !== "string" || !token) {
@@ -848,12 +861,12 @@ export class BoardWorkflowManager {
     const resolved = await this.resolve(pending.name);
     if ("failure" in resolved) {
       this.previews.delete(token);
-      return fail(resolved.failure.status, resolved.failure.error, `Nothing was run: ${resolved.failure.message}`);
+      return fail(resolved.failure.status, resolved.failure.error, `Nothing was run: ${resolved.failure.message}`, resolved.failure.plainMessage ? `Nothing was run. ${resolved.failure.plainMessage}` : undefined);
     }
     const shaped = await this.shape(resolved.loaded, pending.rawInputs, pending.mode);
     if ("failure" in shaped) {
       this.previews.delete(token);
-      return fail(shaped.failure.status, shaped.failure.error, `Nothing was run: ${shaped.failure.message}`);
+      return fail(shaped.failure.status, shaped.failure.error, `Nothing was run: ${shaped.failure.message}`, shaped.failure.plainMessage ? `Nothing was run. ${shaped.failure.plainMessage}` : undefined);
     }
     if (planHash(shaped.preview) !== pending.hash) {
       this.previews.delete(token);
@@ -879,14 +892,24 @@ export class BoardWorkflowManager {
       this.refreshWaiting();
     });
 
+  /** Raw sentence for advanced + plain-name sentence for starter. */
+  private setMessage(raw: string, plain: string = raw): void {
+    this.message = raw;
+    this.plainMessage = plain;
+  }
+
   private refreshWaiting(): void {
     if (!this.busy) return;
     if (this.parked.size > 0) {
       this.status = "waiting-approval";
-      this.message = "A helper in this workflow needs your okay before it goes on. Nothing happens until you decide below.";
+      this.setMessage("A helper in this workflow needs your okay before it goes on. Nothing happens until you decide below.");
     } else {
       this.status = "running";
-      this.message = `Running ${this.workflow} (${this.mode ? modeLabel(this.mode).toLowerCase() : ""}). This page updates itself — you can stop it any time.`;
+      const modeWords = this.mode ? modeLabel(this.mode).toLowerCase() : "";
+      this.setMessage(
+        `Running ${this.workflow} (${modeWords}). This page updates itself — you can stop it any time.`,
+        `Running \u201c${plainDisplayName(this.workflow, "a saved workflow")}\u201d (${modeWords}). This page updates itself — you can stop it any time.`,
+      );
     }
   }
 
@@ -931,7 +954,10 @@ export class BoardWorkflowManager {
     this.error = null;
     this.approvalsDecided = 0;
     this.stopRequested = false;
-    this.message = `Running ${def.name} (${modeLabel(mode).toLowerCase()}). This page updates itself — you can stop it any time.`;
+    this.setMessage(
+      `Running ${def.name} (${modeLabel(mode).toLowerCase()}). This page updates itself — you can stop it any time.`,
+      `Running \u201c${plainDisplayName(def.name, "a saved workflow")}\u201d (${modeLabel(mode).toLowerCase()}). This page updates itself — you can stop it any time.`,
+    );
     this.record("user", `Run workflow ${def.name} (${mode})`);
     const executor = this.opts.executor ?? defaultExecutor;
     void (async () => {
@@ -964,29 +990,29 @@ export class BoardWorkflowManager {
         }
         if (this.stopRequested) {
           this.status = "stopped";
-          this.message = "Stopped. Steps that already finished stay finished — the result below says what actually happened.";
+          this.setMessage("Stopped. Steps that already finished stay finished — the result below says what actually happened.");
         } else if (outcome.status === "completed") {
           this.status = "done";
-          this.message = `Done — ${outcome.stepsDone} of ${outcome.stepsTotal} steps finished. Read the result below.`;
+          this.setMessage(`Done — ${outcome.stepsDone} of ${outcome.stepsTotal} steps finished. Read the result below.`);
         } else {
           this.status = "failed";
           this.error = `The workflow ended as '${clean(outcome.status, 60)}' (${outcome.stepsDone} of ${outcome.stepsTotal} steps finished). The run record${this.recordId ? ` ${this.recordId}` : ""} has the per-step detail.`;
           this.plainError = `It stopped before finishing (${outcome.stepsDone} of ${outcome.stepsTotal} steps finished). Advanced mode shows the exact record.`;
-          this.message = "That did not finish cleanly.";
+          this.setMessage("That did not finish cleanly.");
         }
         if (this.result) this.record("assistant", this.result);
       } catch (e) {
         const text = clean(e instanceof Error ? e.message : String(e), 1000);
         if (this.stopRequested) {
           this.status = "stopped";
-          this.message = "Stopped. Steps that already finished stay finished.";
+          this.setMessage("Stopped. Steps that already finished stay finished.");
         } else {
           this.status = "failed";
           this.error = text;
           const plain = plainApprovalText(text);
           this.plainError = plain.text;
           if (plain.privateFile) this.runPrivateFile = true;
-          this.message = "That did not finish cleanly. The reason is below — nothing was hidden.";
+          this.setMessage("That did not finish cleanly. The reason is below — nothing was hidden.");
         }
       } finally {
         for (const [id, parked] of this.parked) {
@@ -1022,7 +1048,7 @@ export class BoardWorkflowManager {
       this.parked.delete(id);
     }
     (this.opts.cancelActive ?? cancelRuns)();
-    this.message = "Stopping… RA cancels the helpers it can; a step already running a command may finish first. The result will say what actually happened.";
+    this.setMessage("Stopping… RA cancels the helpers it can; a step already running a command may finish first. The result will say what actually happened.");
     return true;
   }
 }

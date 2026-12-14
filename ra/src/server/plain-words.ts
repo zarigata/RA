@@ -783,6 +783,23 @@ export function plainDisplayName(name: unknown, fallback = "A saved item"): stri
   return label === "Setting" ? fallback : label;
 }
 
+/**
+ * Starter version of a sentence that quotes slug names ('perf-hunt',
+ * "meta-watch", `max_tokens`, 'fetchTimeout'): quoted slugs become
+ * their plain display name in curly quotes, so a server/CLI sentence
+ * can be shown in starter without raw slug jargon. Single plain
+ * words ('recorded', 'pack') and unquoted text are left exactly as
+ * written; a secret-looking slug reads as the fallback, never raw.
+ * Display only — advanced keeps the exact sentence.
+ */
+export function plainQuotedSlugs(text: unknown, fallback = "a saved item"): string {
+  if (typeof text !== "string") return "";
+  return text.replace(/["'\u201c\u2018`]([A-Za-z0-9][A-Za-z0-9_-]{0,999})["'\u201d\u2019`]/g, (whole, token: string) => {
+    const slugLike = /[-_]/.test(token) || /[a-z][A-Z]/.test(token) || looksSecret(token);
+    return slugLike ? `\u201c${plainDisplayName(token, fallback)}\u201d` : whole;
+  });
+}
+
 /** Longest starter structured-default display before an ellipsis. */
 export const PLAIN_STRUCTURED_DEFAULT_CAP = 220;
 

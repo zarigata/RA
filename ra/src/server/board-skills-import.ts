@@ -43,7 +43,7 @@ import {
   type SkillFetcher,
 } from "../skills-import.ts";
 import { sha256Hex } from "../skills-provenance.ts";
-import { plainApprovalText, plainDisplayName, plainImportedSource, plainMessageText } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainImportedSource, plainMessageText, plainQuotedSlugs } from "./plain-words.ts";
 
 export const SKILL_IMPORT_TOKEN_TTL_MS = 10 * 60_000;
 /** Body text shown in a preview (redacted); the rest is counted. */
@@ -125,6 +125,8 @@ export interface SkillImportBoardResult {
   /** True when plain words replaced a secret-looking file name. */
   privateFile?: boolean;
   message: string;
+  /** Starter result sentence: skill name in plain words. */
+  plainMessage: string;
 }
 
 export type SkillImportOutcome<T> =
@@ -146,7 +148,7 @@ function plainRefusal(e: SkillImportError): { status: number; message: string; d
     .replace(/Re-run with --force if that is what you mean/, "Check it again and tick the replace box if that is what you mean")
     .replace(/\bra skills import <https-url> \[--yes\]/, "the link check above")
     .replace(/\bra skills import <folder>/, "the folder check in your terminal");
-  plain = plainMessageText(plain).text;
+  plain = plainQuotedSlugs(plainMessageText(plain).text, "a saved skill");
   plain = plain.charAt(0).toUpperCase() + plain.slice(1);
   if (!/[.!?]$/.test(plain)) plain += ".";
   plain += " Nothing was added.";
@@ -524,7 +526,10 @@ export class BoardSkillImportManager {
           ...(result.warnings.some((w) => plainMessageText(stripSecrets(w).text, this.home).privateFile)
             ? { privateFile: true }
             : {}),
-          message: `Added “${result.name}” to ${pending.target === "project" ? "this project" : "your personal skills"}. It is in the list ${pending.target === "project" ? "for this project" : "above"} now, labelled with where it came from. RA treats it as untrusted and never runs scripts for it.`,
+          ...(() => {
+            const sentence = (shown: string) => `Added \u201c${shown}\u201d to ${pending.target === "project" ? "this project" : "your personal skills"}. It is in the list ${pending.target === "project" ? "for this project" : "above"} now, labelled with where it came from. RA treats it as untrusted and never runs scripts for it.`;
+            return { message: sentence(result.name), plainMessage: sentence(plainDisplayName(result.name, "a saved skill")) };
+          })(),
         },
       };
     } catch (e) {

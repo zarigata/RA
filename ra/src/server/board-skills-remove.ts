@@ -106,6 +106,8 @@ export interface SkillRemoveBoardResult {
   revealed: { source: SkillSource; dir: string; description?: string } | null;
   usageKept: { total: number; lastAt: string } | null;
   message: string;
+  /** Starter result sentence: skill name in plain words. */
+  plainMessage: string;
 }
 
 export type SkillRemoveOutcome<T> =
@@ -129,7 +131,7 @@ function sourcePlain(source: SkillSource): string {
 /** CLI refusal → plain words for starter + raw detail for advanced. */
 function plainRefusal(e: SkillRemoveError, name: string): { status: number; message: string; detail: string } {
   const detail = clean(e.message);
-  const shown = name && name.length <= 80 ? `“${clean(name)}”` : "that skill";
+  const shown = name && name.length <= 80 ? `\u201c${plainDisplayName(clean(name), "that skill")}\u201d` : "that skill";
   let plain: string;
   switch (e.kind) {
     case "bundled":
@@ -379,7 +381,7 @@ export class BoardSkillRemoveManager {
       return fail(500, "skill_remove_failed", "Removing that skill failed on this computer. Preview again to see what exists now.");
     }
     if (plan.target.dir !== pending.dir || plan.identity !== pending.identity) {
-      return fail(409, "skill_remove_changed", `“${pending.name}” changed since the preview, so removing now would not match what you approved. Nothing was removed. Preview again to see a fresh check.`);
+      return fail(409, "skill_remove_changed", `\u201c${plainDisplayName(pending.name, "that skill")}\u201d changed since the preview, so removing now would not match what you approved. Nothing was removed. Preview again to see a fresh check.`);
     }
     try {
       const result = executeSkillRemoval(plan, this.removeOpts(pending.origin));
@@ -387,12 +389,14 @@ export class BoardSkillRemoveManager {
         ? { source: result.revealed.source, dir: result.revealed.dir, ...(result.revealed.description ? { description: clean(result.revealed.description) } : {}) }
         : null;
       const usageKept = result.usageKept ? { total: result.usageKept.total, lastAt: result.usageKept.lastAt } : null;
-      const message = !result.wasVisible
-        ? `Removed the hidden ${result.origin === "project" ? "project" : "personal"} copy of “${result.name}”. The copy RA uses is unchanged.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
+      const sentence = (shown: string) => !result.wasVisible
+        ? `Removed the hidden ${result.origin === "project" ? "project" : "personal"} copy of \u201c${shown}\u201d. The copy RA uses is unchanged.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
         : revealed
-          ? `Removed “${result.name}” from ${result.origin === "project" ? "this project" : "your personal skills"}. The copy underneath — ${sourcePlain(revealed.source)} — is now the one RA uses.${usageKept ? ` Usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
-          : `Removed “${result.name}”. RA has forgotten how to do this; you can add the skill again any time.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`;
-      return { ok: true, value: { name: result.name, origin: result.origin, removedDir: result.removedDir, wasVisible: result.wasVisible, revealed, usageKept, message } };
+          ? `Removed \u201c${shown}\u201d from ${result.origin === "project" ? "this project" : "your personal skills"}. The copy underneath — ${sourcePlain(revealed.source)} — is now the one RA uses.${usageKept ? ` Usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
+          : `Removed \u201c${shown}\u201d. RA has forgotten how to do this; you can add the skill again any time.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`;
+      const message = sentence(result.name);
+      const plainMessage = sentence(plainDisplayName(result.name, "a saved skill"));
+      return { ok: true, value: { name: result.name, origin: result.origin, removedDir: result.removedDir, wasVisible: result.wasVisible, revealed, usageKept, message, plainMessage } };
     } catch (e) {
       if (e instanceof SkillRemoveError) {
         const r = plainRefusal(e, pending.name);

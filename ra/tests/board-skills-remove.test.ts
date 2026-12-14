@@ -138,7 +138,7 @@ describe("board skill remove: happy paths", () => {
     importSkill(join(src, "gamma"), { cwd: f.proj, home: f.home, bundledDir: f.bundled });
     writeFileSync(join(userDir(f, "gamma"), "SKILL.md"), skillMd("gamma", "Edited after import."));
     const { preview } = previewOk(manager(f), { name: "gamma", origin: "user" });
-    expect(preview.provenancePlain).toContain("You added this skill from");
+    expect(preview.provenancePlain).toContain("You added this skill — gamma in src on this computer");
     expect(preview.imported?.source).toBe(join(src, "gamma"));
     expect(preview.warnings.join(" ")).toContain("changed since import");
   });
@@ -393,5 +393,125 @@ describe("board skill remove: API + render", () => {
     expect(() => new Function(client)).not.toThrow();
     expect(html).toContain(".skill-card .skill-remove-btn{margin-top:var(--s3)}");
     expect(html).toContain("@media (prefers-reduced-motion: reduce)");
+  });
+});
+
+describe("board skill remove: starter plain-words completion", () => {
+  const NOW = Date.parse("2026-12-14T12:00:00Z");
+  function writeImported(f: ReturnType<typeof fixture>, source: string, extra: Record<string, unknown> = {}) {
+    const dir = writeSkill(join(f.home, ".ra", "skills"), "gamma",
+      skillMd("gamma", "Reads /home/someone/.env and/or C:\\Users\\someone\\notes.txt for you."));
+    writeFileSync(join(dir, ".env"), "x=1\n");
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    writeFileSync(join(dir, "scripts", "api-token.sh"), "echo hi\n");
+    writeFileSync(join(dir, ".ra-import.json"), JSON.stringify({
+      kind: "ra-skill-import", version: 1, name: "gamma", source, sourceKind: "url",
+      importedAt: "2026-12-11T12:00:00Z", untrusted: true,
+      scripts: ["scripts/run.sh", "scripts/id_rsa", "scripts/api-token.sh"],
+      files: [
+        { path: "SKILL.md", sha256: sha256Hex(readFileSync(join(dir, "SKILL.md"))), bytes: 1 },
+        { path: ".env", sha256: "0".repeat(64), bytes: 1 },
+        { path: "id_rsa", sha256: "0".repeat(64), bytes: 1 },
+      ],
+      ...extra,
+    }));
+    return dir;
+  }
+  const plainOf = (p: Record<string, any>) => JSON.stringify([
+    p.summary, p.plainDescription, p.livesPlain, p.shadowPlain,
+    p.provenancePlain, p.usagePlain, p.plainWarnings,
+  ]);
+
+  test("hostile imported preview: starter plain leaks nothing, advanced raw kept", () => {
+    const f = fixture();
+    writeImported(f, "https://example.com/skills/gamma.md?token=sekrit123&sig=abc");
+    recordSkillUse("gamma", "cli", { home: f.home, now: () => new Date("2026-12-13T12:00:00Z") });
+    const { preview } = previewOk(manager(f, { now: () => NOW }), { name: "gamma", origin: "user" });
+    const plain = plainOf(preview as unknown as Record<string, any>);
+    for (const leak of ["someone", ".env", "id_rsa", "api-token", "sekrit123", "sig=abc", "C:", "\\Users", "/home/", "2026-12-11", "2026-12-13"]) {
+      expect(plain).not.toContain(leak);
+    }
+    expect(preview.provenancePlain).toContain("a web page at example.com");
+    expect(preview.provenancePlain).toContain("3 days ago");
+    expect(preview.usagePlain).toContain("last used yesterday");
+    expect(preview.plainWarnings.join(" ")).toContain("a private file changed since you imported it");
+    expect(preview.plainWarnings.join(" ")).toContain("a private file is missing since you imported it");
+    expect(preview.plainWarnings.join(" ")).toContain("a private file was added after you imported it");
+    expect(preview.plainWarnings.join(" ")).toContain("script files (run.sh, a private file, a private file)");
+    expect(preview.plainDescription).toContain("and/or");
+    expect(preview.privateFile).toBe(true);
+    // Advanced raw fields unchanged.
+    expect(preview.imported?.source).toContain("example.com/skills/gamma.md");
+    expect(preview.imported?.source).not.toContain("sekrit123");
+    expect(preview.imported?.importedAt).toBe("2026-12-11T12:00:00Z");
+    expect(preview.warnings.join(" ")).toContain(".env (changed since import)");
+    expect(preview.warnings.join(" ")).toContain("scripts/id_rsa");
+    expect(preview.description).toContain("/home/someone/.env");
+    expect(preview.usage?.lastAt).toContain("2026-12-13");
+  });
+
+  test("home-path and private-file sources read plain; huge/control source capped", () => {
+    const f = fixture();
+    writeImported(f, "/home/someone/downloads/gamma");
+    const a = previewOk(manager(f, { now: () => NOW }), { name: "gamma", origin: "user" }).preview;
+    expect(a.provenancePlain).toContain("gamma in downloads on this computer");
+    expect(a.provenancePlain).not.toContain("someone");
+
+    const g = fixture();
+    writeImported(g, "C:\\Users\\someone\\api-token.txt");
+    const b = previewOk(manager(g, { now: () => NOW }), { name: "gamma", origin: "user" }).preview;
+    expect(b.provenancePlain).toContain("a private file on this computer");
+    expect(b.provenancePlain).not.toContain("someone");
+    expect(b.privateFile).toBe(true);
+
+    const h = fixture();
+    writeImported(h, `/home/someone/${"x".repeat(500)}\u0007dir/gamma`);
+    const c = previewOk(manager(h, { now: () => NOW }), { name: "gamma", origin: "user" }).preview;
+    expect(c.provenancePlain).not.toContain("someone");
+    expect(c.provenancePlain).not.toContain("\u0007");
+    expect(c.provenancePlain!.length).toBeLessThan(220);
+  });
+
+  test("shadow copy problem/description paths never reach starter; broken warning plain", () => {
+    const f = fixture();
+    writeSkill(join(f.proj, ".ra", "skills"), "alpha", skillMd("alpha", "Project alpha."));
+    // Underneath user copy is broken: problem text is discovery's own.
+    writeSkill(join(f.home, ".ra", "skills"), "alpha", "no frontmatter\n");
+    const { preview } = previewOk(manager(f), { name: "alpha", origin: "project" });
+    expect(preview.shadowPlain).toContain("currently broken and RA cannot use it");
+    expect(preview.shadowPlain).not.toContain("frontmatter");
+    expect(preview.underneath[0]?.problem).toContain("frontmatter");
+
+    const g = fixture();
+    writeSkill(join(g.proj, ".ra", "skills"), "alpha", skillMd("alpha", "Project alpha."));
+    writeSkill(join(g.home, ".ra", "skills"), "alpha",
+      skillMd("alpha", "Uses /home/someone/.env daily."));
+    const p2 = previewOk(manager(g), { name: "alpha", origin: "project" }).preview;
+    expect(p2.shadowPlain).not.toContain("someone");
+    expect(p2.shadowPlain).not.toContain(".env");
+    expect(p2.shadowPlain).toContain("a private file");
+    expect(p2.privateFile).toBe(true);
+    expect(p2.underneath[0]?.description).toContain("/home/someone/.env");
+
+    const h = fixture();
+    writeSkill(join(h.home, ".ra", "skills"), "broken", "no frontmatter\n");
+    const p3 = previewOk(manager(h), { name: "broken", origin: "user" }).preview;
+    expect(p3.plainWarnings.join(" ")).toContain("currently broken and RA cannot use it");
+    expect(p3.plainWarnings.join(" ")).not.toContain("frontmatter");
+    expect(p3.warnings.join(" ")).toContain("frontmatter");
+  });
+
+  test("client slice: starter reads plain only, private warning both modes, result detail advanced-only", () => {
+    const state = buildBoardState(new AgentTreeStore(), Date.now(), "/tmp");
+    const html = renderBoard(state);
+    const slice = html.slice(html.indexOf("function renderSkillRemovePreview"), html.indexOf("// Workflow launcher"));
+    expect(slice).toContain("p.plainWarnings");
+    expect(slice).toContain("p.plainDescription");
+    expect(slice).toContain("detail ? (p.warnings || []) : (p.plainWarnings || [])");
+    expect(slice).toContain("a private file — settings or secrets — is named in this check");
+    expect(slice).not.toContain("for (const w of (p.warnings || []))");
+    expect(slice).toContain("detail && p.imported ? 'imported (untrusted) from ' + p.imported.source");
+    expect(slice).toContain("if (detail) out.appendChild(el('p', 'skill-import-meta', 'Removed: ' + body.result.removedDir");
+    expect(slice).toContain("if (detail && body.detail)");
   });
 });

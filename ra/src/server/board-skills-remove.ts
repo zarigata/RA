@@ -35,6 +35,7 @@ import {
   type SkillRemoveOrigin,
 } from "../skills-remove.ts";
 import type { SkillSource } from "../skills.ts";
+import { plainApprovalText, plainFileList, plainFileName, plainImportedSource, plainTampered, plainWhen } from "./plain-words.ts";
 
 export const SKILL_REMOVE_TOKEN_TTL_MS = 10 * 60_000;
 const MAX_PENDING_TOKENS = 8;
@@ -47,8 +48,10 @@ export interface SkillRemoveCopyView {
   path: string;
   description?: string;
   problem?: string;
-  /** Plain words for starter. */
+  /** Plain words for starter (path-safe; never raw problem/description). */
   plain: string;
+  /** True when the plain words replaced a secret-looking file name. */
+  plainPrivateFile?: boolean;
 }
 
 export interface SkillRemovePreview {
@@ -56,6 +59,9 @@ export interface SkillRemovePreview {
   origin: SkillRemoveOrigin;
   /** What it does, secret-redacted; absent when the copy is broken. */
   description?: string;
+  /** Starter description: path tokens in plain words, secret-looking
+   *  names replaced (see privateFile). Advanced keeps `description`. */
+  plainDescription?: string;
   /** Why discovery refuses this copy, when it does (broken skill). */
   problem?: string;
   /** Plain words: where this copy lives. */
@@ -81,7 +87,12 @@ export interface SkillRemovePreview {
   /** Real usage counts, kept after removal; null = never used. */
   usage: { total: number; lastAt: string } | null;
   usagePlain: string;
+  /** Raw warnings (advanced). */
   warnings: string[];
+  /** Starter warnings: plain file names, no raw problem text. */
+  plainWarnings: string[];
+  /** True when a secret-looking file is named — UI warns both modes. */
+  privateFile?: boolean;
   summary: string;
 }
 
@@ -201,6 +212,9 @@ export class BoardSkillRemoveManager {
   }
 
   private copyView(copy: SkillCopy): SkillRemoveCopyView {
+    // Starter plain never carries raw problem text (it can embed a
+    // filesystem path) or raw description paths — advanced keeps both.
+    const desc = copy.description ? plainApprovalText(clean(copy.description), this.home) : null;
     return {
       source: copy.source,
       dir: copy.dir,
@@ -208,8 +222,9 @@ export class BoardSkillRemoveManager {
       ...(copy.description ? { description: clean(copy.description) } : {}),
       ...(copy.problem ? { problem: clean(copy.problem) } : {}),
       plain: copy.problem
-        ? `${sourcePlain(copy.source)} that is currently broken (${clean(copy.problem)})`
-        : `${sourcePlain(copy.source)}${copy.description ? ` — ${clean(copy.description).replace(/\.+$/, "")}` : ""}`,
+        ? `${sourcePlain(copy.source)} that is currently broken and RA cannot use it right now`
+        : `${sourcePlain(copy.source)}${desc?.text ? ` — ${desc.text.replace(/\.+$/, "")}` : ""}`,
+      ...(desc?.privateFile ? { plainPrivateFile: true } : {}),
     };
   }
 
@@ -226,21 +241,40 @@ export class BoardSkillRemoveManager {
       shadowPlain = `There is no other copy underneath. Removing this one means RA forgets “${plan.name}” entirely until you add it again.`;
     }
     const warnings: string[] = [];
+    const plainWarnings: string[] = [];
+    let privateFile = false;
+    const descPlain = target.description ? plainApprovalText(clean(target.description), this.home) : null;
+    if (descPlain?.privateFile) privateFile = true;
+    const shadowCopy = !plan.visible && hiddenBy.length ? hiddenBy[0] : underneath[0];
+    if (shadowCopy?.plainPrivateFile) privateFile = true;
     if (target.problem) {
       warnings.push(`This copy is currently broken and RA refuses to use it: ${clean(target.problem)}. Removing it clears the name${underneath.length ? " and reveals the copy underneath" : ""}.`);
+      plainWarnings.push(`This copy is currently broken and RA cannot use it right now. Removing it clears the name${underneath.length ? " and reveals the copy underneath" : ""}.`);
     }
     if (target.imported) {
-      for (const t of target.imported.tampered) warnings.push(`Heads up: ${clean(t)}.`);
+      for (const t of target.imported.tampered) {
+        warnings.push(`Heads up: ${clean(t)}.`);
+        const plain = plainTampered(clean(t), this.home);
+        if (plain.privateFile) privateFile = true;
+        plainWarnings.push(`Heads up: ${plain.text}.`);
+      }
       if (target.imported.scripts.length) {
         warnings.push(`It carries script files (${target.imported.scripts.join(", ")}). RA never ran them; removing the skill deletes them with the folder.`);
+        if (target.imported.scripts.some((f) => plainFileName(f) === "a private file")) privateFile = true;
+        plainWarnings.push(`It carries script files (${plainFileList(target.imported.scripts)}). RA never ran them; removing the skill deletes them with the folder.`);
       }
     }
     warnings.push("Only this one skill folder is deleted. Nothing else on this computer is touched, and you can add the skill again later.");
+    plainWarnings.push("Only this one skill folder is deleted. Nothing else on this computer is touched, and you can add the skill again later.");
+    const sourcePlainWords = target.imported ? plainImportedSource(clean(target.imported.source), this.home) : null;
+    if (sourcePlainWords?.privateFile) privateFile = true;
+    const importedWhen = target.imported ? plainWhen(Date.parse(target.imported.importedAt), this.nowFn()) : "";
+    const usageWhen = plan.usage ? plainWhen(Date.parse(plan.usage.lastAt), this.nowFn()) : "";
     const usage = plan.usage ? { total: plan.usage.total, lastAt: plan.usage.lastAt } : null;
     return {
       name: plan.name,
       origin: plan.origin,
-      ...(target.description ? { description: clean(target.description) } : {}),
+      ...(target.description ? { description: clean(target.description), plainDescription: descPlain!.text } : {}),
       ...(target.problem ? { problem: clean(target.problem) } : {}),
       livesPlain: plan.origin === "project" ? "in this project only" : "in your personal skills, for every project",
       dir: target.dir,
@@ -255,7 +289,7 @@ export class BoardSkillRemoveManager {
       shadowPlain,
       ...(target.imported
         ? {
-            provenancePlain: `You added this skill from ${clean(target.imported.source)} on ${target.imported.importedAt.slice(0, 10)}. RA treats added skills as untrusted and never ran any scripts for it.`,
+            provenancePlain: `You added this skill — ${sourcePlainWords!.text}${importedWhen === "no date saved" ? "" : `, ${importedWhen}`}. RA treats added skills as untrusted and never ran any scripts for it.`,
             imported: {
               source: clean(target.imported.source),
               ...(target.imported.finalUrl ? { finalUrl: clean(target.imported.finalUrl) } : {}),
@@ -267,9 +301,11 @@ export class BoardSkillRemoveManager {
         : {}),
       usage,
       usagePlain: usage
-        ? `Used ${usage.total} time${usage.total === 1 ? "" : "s"} so far (last ${usage.lastAt.slice(0, 10)}). That history is kept, labelled with this skill's name, even after removal — real counts stay real.`
+        ? `Used ${usage.total} time${usage.total === 1 ? "" : "s"} so far${usageWhen === "no date saved" ? "" : ` (last used ${usageWhen})`}. That history is kept, labelled with this skill's name, even after removal — real counts stay real.`
         : "Never used yet, so there is no usage history to keep.",
       warnings,
+      plainWarnings,
+      ...(privateFile ? { privateFile: true } : {}),
       summary: `Remove this skill? RA will forget how to do this${plan.visible && underneath.length ? " — and start using the copy underneath instead" : ""}. You can add it again later. Nothing is removed until you press the remove button below.`,
     };
   }

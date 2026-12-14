@@ -1603,7 +1603,7 @@ body[data-mode="advanced"] #starter-mode{display:none}
 #approval-panel h3{margin:0 0 var(--s2);font-family:var(--font-display);font-size:var(--fs-lg)}
 #approval-panel .approval-plain{color:var(--text);font-weight:600;margin:0 0 var(--s2)}
 #approval-panel .approval-detail,#approval-panel .approval-diff{background:var(--panel2);border:1px solid var(--line-soft);border-radius:var(--radius);padding:var(--s3);font-family:var(--font-mono);font-size:var(--fs-sm);white-space:pre-wrap;word-break:break-word;max-height:16rem;overflow:auto;margin:0 0 var(--s3)}
-#approval-panel .approval-warning,.workflow-run .approval-warning,#undo-panel .approval-warning,#undo-advanced-panel .approval-warning{color:var(--brass2);font-weight:700;border:1px solid var(--brass);border-radius:var(--radius);padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
+#approval-panel .approval-warning,.workflow-run .approval-warning,#undo-panel .approval-warning,#undo-advanced-panel .approval-warning,.skill-import-warnings .approval-warning{color:var(--brass2);font-weight:700;border:1px solid var(--brass);border-radius:var(--radius);padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
 #approval-panel .approval-note{color:var(--dim);font-size:var(--fs-sm);margin:var(--s3) 0 0}
 #run-result{margin-top:var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s4)}
 #run-result[hidden]{display:none}
@@ -2910,7 +2910,7 @@ function renderSkillRemovePreview(p, expiresAt, detail) {
   card.appendChild(el('p', 'skill-import-summary', p.summary));
   const facts = el('ul', 'skill-import-facts');
   skillRemoveFact(facts, detail ? 'Name' : 'Skill name', p.name, detail);
-  if (p.description) skillRemoveFact(facts, detail ? 'Description' : 'What it does', p.description);
+  if (detail ? p.description : p.plainDescription) skillRemoveFact(facts, detail ? 'Description' : 'What it does', detail ? p.description : p.plainDescription);
   if (p.problem) skillRemoveFact(facts, detail ? 'Problem' : 'Heads up', detail ? p.problem : 'This copy is broken and RA cannot use it right now.');
   skillRemoveFact(facts, detail ? 'Origin' : 'Lives', detail ? p.origin + ' · ' + p.dir : p.livesPlain, detail);
   if (detail) skillRemoveFact(facts, 'Path', p.path, true);
@@ -2927,7 +2927,8 @@ function renderSkillRemovePreview(p, expiresAt, detail) {
     for (const c of (p.hiddenBy || [])) warn.appendChild(el('p', null, 'Hidden by: ' + c.source + ' copy at ' + c.dir));
     for (const c of (p.underneath || [])) warn.appendChild(el('p', null, 'Underneath: ' + c.source + ' copy at ' + c.dir + (c.problem ? ' (broken: ' + c.problem + ')' : '')));
   }
-  for (const w of (p.warnings || [])) warn.appendChild(el('p', null, w));
+  for (const w of (detail ? (p.warnings || []) : (p.plainWarnings || []))) warn.appendChild(el('p', null, w));
+  if (p.privateFile) warn.appendChild(el('p', 'approval-warning', 'Careful: a private file — settings or secrets — is named in this check. Advanced mode shows the exact name. Only remove it if you meant RA to delete that with the skill folder.'));
   card.appendChild(warn);
   const actions = el('div', 'composer-actions');
   const yes = el('button', 'btn btn-primary', detail ? 'Confirm remove' : 'Yes, remove this skill');

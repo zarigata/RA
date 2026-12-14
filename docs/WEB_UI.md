@@ -227,7 +227,12 @@ parameter = starter.
      file" with a brass warning in both modes, write scopes are
      plain file/folder labels, step notes lose their forEach jargon,
      input defaults display in plain words (an untouched field still
-     submits the real default), broken-file rows are plain, and
+     submits the real default), workflow card/plan descriptions and
+     input labels/help read in plain words (operator jargon swapped
+     server-side — "Fetch timeout (milliseconds)", "Ranking page web
+     addresses…"; mostly-jargon help falls back to an honest
+     stand-in, boolean inputs read Yes/No), broken-file rows are
+     plain, and
      budget/pack totals are advanced-only; the starter client never
      reads raw commands/scopes/notes/errors (test-pinned), advanced
      keeps them all raw. Names match exactly against the loaded list,

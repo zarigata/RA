@@ -437,6 +437,66 @@ const PATH_TOKEN =
 const BARE_PRIVATE =
   /(?<![\w./\\-])(\.env(?:\.[\w-]+)?|id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?|[\w.-]+\.(?:pem|key|p12|pfx))(?![\w-])/gi;
 
+// Bare secret-name words in prose ("api_key", "access_token",
+// "OPENAI_API_KEY") and any value written after one. Starter reads
+// plain words ("private key", "private pass"; "password" is already
+// plain) and a written value is hidden — author/model text reaching
+// plain surfaces is not always redacted upstream, so this is the
+// last line. PROVISIONAL phrasing — director eyeball is the craft
+// gate. Advanced keeps the exact raw text.
+const SECRET_NAME_WORDS: Array<[RegExp, string]> = [
+  [/(?<![\w/\\-])\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY)\b(?![\w/\\-])(?!\.[A-Za-z0-9])/g, "private key"],
+  [/(?<![\w/\\-])\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN)\b(?![\w/\\-])(?!\.[A-Za-z0-9])/g, "private pass"],
+  [/(?<![\w/\\-])\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:CLIENT_SECRET|SECRET)\b(?![\w/\\-])(?!\.[A-Za-z0-9])/g, "private key"],
+  [/(?<![\w/\\-])\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:PASSWORD|PASSWD)\b(?![\w/\\-])(?!\.[A-Za-z0-9])/g, "password"],
+  [/(?<![\w/\\-])(?:\bapi[-_ ]?key\b|\bapiKey\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private key"],
+  [/(?<![\w/\\-])(?:\bprivate[-_ ]?key\b|\bprivateKey\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private key"],
+  [/(?<![\w/\\-])(?:\bsecret[-_ ]?key\b|\bsecretKey\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private key"],
+  [/(?<![\w/\\-])(?:\bclient[-_ ]?secret\b|\bclientSecret\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private key"],
+  [/(?<![\w/\\-])(?:\baccess[-_ ]?token\b|\baccessToken\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private pass"],
+  [/(?<![\w/\\-])(?:\bauth[-_ ]?token\b|\bauthToken\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private pass"],
+  [/(?<![\w/\\-])(?:\brefresh[-_ ]?token\b|\brefreshToken\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private pass"],
+  [/(?<![\w/\\-])\bbearer token\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private pass"],
+  [/(?<![\w/\\-])\bcredentials?\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private details"],
+  [/(?<![\w/\\-])\bauthorization\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private pass"],
+  [/(?<![\w/\\-])\bpasswd\b(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "password"],
+  [/(?<![\w/\\-])(?<!\bbudget )\btoken\b(?!\s+(?:budget|limit|count|usage)\b)(?![\w/\\-])(?!\.[A-Za-z0-9])/gi, "private pass"],
+];
+// A value written after a secret name: "password: …", "api_key=…",
+// quoted or bare. Status words after the colon are prose, not a
+// value ("password: required" stays readable).
+const SECRET_ASSIGNMENT =
+  /\b(api[-_ ]?key|apiKey|private[-_ ]?key|privateKey|secret[-_ ]?key|secretKey|client[-_ ]?secret|clientSecret|access[-_ ]?token|accessToken|auth[-_ ]?token|authToken|refresh[-_ ]?token|refreshToken|authorization|credentials?|password|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*[:=]\s*)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
+const SECRET_STATUS_WORDS =
+  /^(?:required|missing|expired|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden)$/i;
+// Known key shapes and redaction placeholders, wherever they sit.
+const SECRET_VALUE_SHAPE =
+  /\b(?:sk-ant-|sk-|ghp_|gho_|github_pat_|xox[bap]-)[A-Za-z0-9_-]{8,}\b|\bAKIA[A-Z0-9]{16}\b|__VIBEGUARD_\d+__|-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+
+function plainSecretWords(text: string): PlainApprovalText {
+  let privateFile = false;
+  let out = text.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{4,}/gi, () => {
+    privateFile = true;
+    return "(hidden)";
+  });
+  out = out.replace(SECRET_ASSIGNMENT, (whole, name: string, sep: string, value: string) => {
+    const bare = value.replace(/^["'`]|["'`]$/g, "");
+    if (!bare || SECRET_STATUS_WORDS.test(bare) || bare.startsWith("(hidden")) return whole;
+    privateFile = true;
+    return `${name}${sep}(hidden)`;
+  });
+  out = out.replace(SECRET_VALUE_SHAPE, () => {
+    privateFile = true;
+    return "(hidden)";
+  });
+  for (const [re, words] of SECRET_NAME_WORDS) out = out.replace(re, words);
+  // Operator check vocabulary, same rule as the workflow swaps.
+  out = out
+    .replace(/\bsmoke tests?\b/gi, (m) => (/s$/i.test(m) ? "quick automatic checks" : "quick automatic check"))
+    .replace(/\bsmoke[- ](?:checks?|gates?)\b/gi, (m) => (/s$/i.test(m) ? "quick checks" : "quick check"));
+  return { text: out, privateFile };
+}
+
 /**
  * Starter approval text: every path token becomes its plain label
  * (plainPathLabel), bare secret file names become "a private
@@ -464,7 +524,9 @@ export function plainApprovalText(text: unknown, home: string = homedir()): Plai
     if (plain === "a private file") privateFile = true;
     return plain + trail;
   };
-  const noPaths = text.replace(PATH_TOKEN, label);
+  const secretPlain = plainSecretWords(text);
+  if (secretPlain.privateFile) privateFile = true;
+  const noPaths = secretPlain.text.replace(PATH_TOKEN, label);
   const out = noPaths.replace(BARE_PRIVATE, () => {
     privateFile = true;
     return "a private file";
@@ -1056,6 +1118,7 @@ const PLAIN_INPUT_NAME_WORDS: Record<string, string> = {
   test: "automatic check",
   tests: "automatic checks",
   testing: "automatic checking",
+  smoke: "quick",
   id: "name",
 };
 

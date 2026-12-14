@@ -141,7 +141,7 @@ describe("plainStepTitle", () => {
     // Real bundled titles (workflows/matrix-refresh.ts).
     expect(plainStepTitle("grep existing profile ids").text)
       .toBe("Search files for existing AI model setup names");
-    expect(plainStepTitle("harness smoke gate").text).toBe("AI model setup smoke check");
+    expect(plainStepTitle("harness smoke gate").text).toBe("AI model setup quick check");
     expect(plainStepTitle("insert drafted profiles into matrix.ts").text)
       .toBe("Insert drafted AI model setups into table");
   });

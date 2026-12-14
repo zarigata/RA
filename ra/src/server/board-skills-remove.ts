@@ -238,11 +238,11 @@ export class BoardSkillRemoveManager {
     const underneath = plan.underneath.map((c) => this.copyView(c));
     let shadowPlain: string;
     if (!plan.visible && hiddenBy.length) {
-      shadowPlain = `This copy is currently hidden behind ${hiddenBy[0]!.plain}. Removing it will not change which “${plan.name}” RA uses — that stays the hidden-behind copy.`;
+      shadowPlain = `This copy is currently hidden behind ${hiddenBy[0]!.plain}. Removing it will not change which “${plainDisplayName(plan.name, "a saved skill")}” RA uses — that stays the hidden-behind copy.`;
     } else if (underneath.length) {
-      shadowPlain = `Underneath this copy is ${underneath[0]!.plain}. Removing this one reveals it: RA will start using that copy of “${plan.name}” instead${underneath.length > 1 ? `, and ${underneath.length - 1} more cop${underneath.length === 2 ? "y sits" : "ies sit"} below that` : ""}.`;
+      shadowPlain = `Underneath this copy is ${underneath[0]!.plain}. Removing this one reveals it: RA will start using that copy of “${plainDisplayName(plan.name, "a saved skill")}” instead${underneath.length > 1 ? `, and ${underneath.length - 1} more cop${underneath.length === 2 ? "y sits" : "ies sit"} below that` : ""}.`;
     } else {
-      shadowPlain = `There is no other copy underneath. Removing this one means RA forgets “${plan.name}” entirely until you add it again.`;
+      shadowPlain = `There is no other copy underneath. Removing this one means RA forgets “${plainDisplayName(plan.name, "a saved skill")}” entirely until you add it again.`;
     }
     const warnings: string[] = [];
     const plainWarnings: string[] = [];
@@ -376,7 +376,7 @@ export class BoardSkillRemoveManager {
     } catch (e) {
       if (e instanceof SkillRemoveError) {
         const r = plainRefusal(e, pending.name);
-        return fail(r.status === 404 ? 409 : r.status, "skill_remove_changed", `“${pending.name}” is no longer there as previewed, so RA removed nothing. Preview again to see what exists now.`, r.detail);
+        return fail(r.status === 404 ? 409 : r.status, "skill_remove_changed", `\u201c${plainDisplayName(pending.name, "that skill")}\u201d is no longer there as previewed, so RA removed nothing. Preview again to see what exists now.`, r.detail);
       }
       return fail(500, "skill_remove_failed", "Removing that skill failed on this computer. Preview again to see what exists now.");
     }

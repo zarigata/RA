@@ -188,8 +188,8 @@ describe("board skill import: collision + explicit force", () => {
     expect(first.token).toBeUndefined();
     expect(first.preview.requiresForce).toBe(true);
     expect(first.preview.collision?.kind).toBe("existing");
-    expect(first.preview.collision?.plain).toContain("already have a skill called “alpha”");
-    expect(first.preview.collision?.replacesPlain).toContain("replace the existing “alpha”");
+    expect(first.preview.collision?.plain).toContain("already have a skill called “Alpha”");
+    expect(first.preview.collision?.replacesPlain).toContain("replace the existing “Alpha”");
     expect(readFileSync(userSkill(f, "alpha"), "utf-8")).toContain("Old alpha.");
 
     const second = await previewOk(mgr, { kind: "paste", text: skillMd("alpha", "New alpha."), force: true });

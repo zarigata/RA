@@ -111,6 +111,8 @@ export interface SkillImportPreview {
   /** Single-file import carries no scripts, ever. */
   scripts: string[];
   summary: string;
+  /** Starter preview sentence: skill name in plain words. */
+  plainSummary: string;
 }
 
 export interface SkillImportBoardResult {
@@ -264,11 +266,11 @@ export class BoardSkillImportManager {
           source: probe.existing.source,
           path: probe.existing.path,
           plain: samePlace
-            ? `You already have a skill called “${name}” in ${targetWord}. Adding this one would replace it.`
-            : `A skill called “${name}” already exists (${probe.existing.source}). Adding this one to ${targetWord} would ${target === "project" || probe.existing.source === "bundled" ? "hide the existing one behind the new one" : "be hidden behind the existing one"} — RA never does that silently.`,
+            ? `You already have a skill called “${plainDisplayName(name, "a saved skill")}” in ${targetWord}. Adding this one would replace it.`
+            : `A skill called “${plainDisplayName(name, "a saved skill")}” already exists (${probe.existing.source}). Adding this one to ${targetWord} would ${target === "project" || probe.existing.source === "bundled" ? "hide the existing one behind the new one" : "be hidden behind the existing one"} — RA never does that silently.`,
           replacesPlain: samePlace
-            ? `replace the existing “${name}” skill in ${targetWord}`
-            : `add “${name}” to ${targetWord} even though a ${probe.existing.source} skill with that name exists`,
+            ? `replace the existing “${plainDisplayName(name, "a saved skill")}” skill in ${targetWord}`
+            : `add “${plainDisplayName(name, "a saved skill")}” to ${targetWord} even though a ${probe.existing.source} skill with that name exists`,
         },
       };
     }
@@ -280,8 +282,8 @@ export class BoardSkillImportManager {
           source: probe.refused.source,
           path: probe.refused.path,
           problem: stripSecrets(probe.refused.problem).text,
-          plain: `A broken skill folder already claims the name “${name}”. Adding this one may stay unreachable until that folder is fixed or removed.`,
-          replacesPlain: `add “${name}” to ${targetWord} even though a broken folder claims that name`,
+          plain: `A broken skill folder already claims the name “${plainDisplayName(name, "a saved skill")}”. Adding this one may stay unreachable until that folder is fixed or removed.`,
+          replacesPlain: `add “${plainDisplayName(name, "a saved skill")}” to ${targetWord} even though a broken folder claims that name`,
         },
       };
     }
@@ -290,8 +292,8 @@ export class BoardSkillImportManager {
       collision: {
         kind: "target",
         path: probe.targetDir,
-        plain: `A folder for “${name}” already exists in ${targetWord}. Adding this one would replace what is in it.`,
-        replacesPlain: `replace the existing “${name}” folder in ${targetWord}`,
+        plain: `A folder for “${plainDisplayName(name, "a saved skill")}” already exists in ${targetWord}. Adding this one would replace what is in it.`,
+        replacesPlain: `replace the existing “${plainDisplayName(name, "a saved skill")}” folder in ${targetWord}`,
       },
     };
   }
@@ -450,9 +452,12 @@ export class BoardSkillImportManager {
       plainBodyPreview: bodyPlain.text,
       bodyTruncated: bodyText.length > SKILL_IMPORT_BODY_PREVIEW_CHARS,
       scripts: [],
-      summary: requiresForce
-        ? `“${validated.name}” is ready to check, but the name is already taken — read the warning below and tick the box only if replacing is what you mean. Nothing is added yet.`
-        : `Adding “${validated.name}” to ${target === "project" ? "this project" : "your personal skills"} — nothing is added until you press the add button below.`,
+      ...(() => {
+        const sentence = (shown: string) => requiresForce
+          ? `\u201c${shown}\u201d is ready to check, but the name is already taken — read the warning below and tick the box only if replacing is what you mean. Nothing is added yet.`
+          : `Adding \u201c${shown}\u201d to ${target === "project" ? "this project" : "your personal skills"} — nothing is added until you press the add button below.`;
+        return { summary: sentence(validated.name), plainSummary: sentence(plainDisplayName(validated.name, "a saved skill")) };
+      })(),
     };
 
     if (requiresForce) return { ok: true, value: { preview } };

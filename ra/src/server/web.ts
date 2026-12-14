@@ -2836,7 +2836,7 @@ function initSkillImport(sfx, detail) {
     const head = el('h5', null, detail ? 'Import preview — ' + p.name : 'Here is what would be added');
     head.tabIndex = -1;
     card.appendChild(head);
-    card.appendChild(el('p', 'skill-import-summary', p.summary));
+    card.appendChild(el('p', 'skill-import-summary', detail ? p.summary : (p.plainSummary || p.summary)));
     const facts = el('ul', 'skill-import-facts');
     fact(facts, detail ? 'Name' : 'Skill name', detail ? p.name : (p.plainName || p.name), detail);
     fact(facts, detail ? 'Description' : 'What it does', (detail ? p.description : p.plainDescription) || '—');
@@ -2997,7 +2997,7 @@ function renderSkillRemovePreview(p, expiresAt, detail) {
   const head = el('h5', null, detail ? 'Remove preview — ' + p.name : 'Remove this skill?');
   head.tabIndex = -1;
   card.appendChild(head);
-  card.appendChild(el('p', 'skill-import-summary', p.summary));
+  card.appendChild(el('p', 'skill-import-summary', detail ? p.summary : (p.plainSummary || p.summary)));
   const facts = el('ul', 'skill-import-facts');
   skillRemoveFact(facts, detail ? 'Name' : 'Skill name', detail ? p.name : (p.plainName || p.name), detail);
   if (detail ? p.description : p.plainDescription) skillRemoveFact(facts, detail ? 'Description' : 'What it does', detail ? p.description : p.plainDescription);

@@ -201,6 +201,37 @@ describe("skill import/remove plainMessage", () => {
   });
 });
 
+  test("import preview summary + collision plain, advanced exact", async () => {
+    const f = fixture();
+    const mgr = new BoardSkillImportManager({ cwd: f.proj, home: f.home, bundledDir: f.bundled });
+    const first = await mgr.preview({ kind: "paste", text: skillMd("perf-hunt") });
+    if (!first.ok) throw new Error(first.message);
+    expect(first.value.preview.summary).toContain("Adding \u201cperf-hunt\u201d");
+    expect(first.value.preview.plainSummary).toContain("Adding \u201cSpeed hunt\u201d");
+    expect(first.value.preview.plainSummary).not.toContain("perf-hunt");
+    const done = mgr.confirm(first.value.token);
+    expect(done.ok).toBe(true);
+    const again = await mgr.preview({ kind: "paste", text: skillMd("perf-hunt") });
+    if (!again.ok) throw new Error(again.message);
+    expect(again.value.preview.plainSummary).toContain("\u201cSpeed hunt\u201d is ready to check");
+    expect(again.value.preview.collision?.plain).toContain("called \u201cSpeed hunt\u201d");
+    expect(again.value.preview.collision?.plain).not.toContain("perf-hunt");
+    expect(again.value.preview.collision?.replacesPlain).not.toContain("perf-hunt");
+    expect(again.value.preview.plainWarnings.join(" ")).not.toContain("perf-hunt");
+  });
+
+  test("remove shadow sentence plain name", () => {
+    const f = fixture();
+    const dir = join(f.home, ".ra", "skills", "de-slop");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), skillMd("de-slop"));
+    const mgr = new BoardSkillRemoveManager({ cwd: f.proj, home: f.home, bundledDir: f.bundled });
+    const prev = mgr.preview({ name: "de-slop", origin: "user" });
+    if (!prev.ok) throw new Error(prev.message);
+    expect(prev.value.preview.shadowPlain).toContain("\u201cDe-slop\u201d");
+    expect(prev.value.preview.shadowPlain).not.toContain("de-slop");
+  });
+
 describe("client wiring pins", () => {
   const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"));
 
@@ -209,5 +240,6 @@ describe("client wiring pins", () => {
     expect(html).toContain("wfState.plainNote = body.plainMessage || wfState.note");
     expect(html).toContain("detail ? wfState.note : (wfState.plainNote || wfState.note)");
     expect(html).toContain("detail ? body.result.message : (body.result.plainMessage || body.result.message)");
+    expect(html).toContain("detail ? p.summary : (p.plainSummary || p.summary)");
   });
 });

@@ -1559,6 +1559,12 @@ describe("adjacent/no-separator/long-phrase/numeric/guard-first/env forms", () =
         text: "Morning check for the bakery. password (hidden). see (hidden) my password.",
         privateFile: true,
       });
+    expect(plainMessageText(
+      "Morning check for the bakery. password sunshine day. see hello moonlight my password. password: alpha bravo charlie delta echo. correcthorse_password manager is open. openai_api_key is required."))
+      .toEqual({
+        text: "Morning check for the bakery. password (hidden). see (hidden) my password. password: (hidden). (hidden)_password manager is open. private key is required.",
+        privateFile: true,
+      });
     expect(plainApprovalText("password correcthorse, see sunshine day my password"))
       .toEqual({ text: "password (hidden), see (hidden) my password", privateFile: true });
   });
@@ -1670,6 +1676,8 @@ describe("adjacent/no-separator/long-phrase/numeric/guard-first/env forms", () =
       ["openai_api_key correcthorse", "private key (hidden)"],
       ["correcthorse_api_key", "(hidden)_api_key"],
       ["sunshine_password was rejected", "(hidden)_password was rejected"],
+      ["correcthorse_password is sunshine day",
+        "(hidden)_password is (hidden)"],
     ] as const) {
       expect(plainMessageText(raw)).toEqual({ text: plain, privateFile: true });
     }

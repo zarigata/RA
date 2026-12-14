@@ -217,7 +217,16 @@ parameter = starter.
      PROVISIONAL; **Real run** = live, may cost money, budget cap
      labelled a limit not a price quote), then the exact plan in
      plain words: every step, write scopes, commands the plan can
-     run, warnings. Names match exactly against the loaded list,
+     run, warnings. Starter plan words are server-precomputed plain
+     fields (2026-12-14): command lines and check paths read
+     "deploy.ts in scripts", secret-looking files read "a private
+     file" with a brass warning in both modes, write scopes are
+     plain file/folder labels, step notes lose their forEach jargon,
+     input defaults display in plain words (an untouched field still
+     submits the real default), broken-file rows are plain, and
+     budget/pack totals are advanced-only; the starter client never
+     reads raw commands/scopes/notes/errors (test-pinned), advanced
+     keeps them all raw. Names match exactly against the loaded list,
      never as paths (hostile names 404 by name); inputs are capped
      and re-validated server-side. The preview issues a one-time
      approval token (10-minute expiry) bound to a hash of that plan.

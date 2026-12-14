@@ -19,6 +19,7 @@ import { ANUBIS_HOME } from "../paths.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
+import { plainApprovalText, plainFileName } from "./plain-words.ts";
 
 export type BoardRunStatus = "idle" | "running" | "waiting-approval" | "done" | "failed" | "stopped";
 
@@ -31,6 +32,44 @@ export interface PendingApproval {
   bashPrefix?: string;
   reason: ApprovalRequest["reason"];
   requestedAt: number;
+  /** Starter plain-words summary (plain-words.ts): no raw path/username. */
+  plainSummary: string;
+  plainDetail?: string;
+  plainDiffPreview?: string;
+  /** A secret-looking file is involved — starter must warn plainly. */
+  privateFile: boolean;
+  /** Starter plain "always allow" label (bashPrefix can be a path). */
+  plainBashPrefix?: string;
+}
+
+/**
+ * Build the pending-approval snapshot entry shared by the composer
+ * run and the workflow launcher: raw fields redacted+capped for
+ * advanced, plain fields precomputed for starter (starter render
+ * never reads the raw ones, test-pinned).
+ */
+export function makePendingApproval(id: string, req: ApprovalRequest): PendingApproval {
+  const summary = clean(req.summary, 500);
+  const detail = req.detail ? clean(req.detail, DETAIL_MAX) : undefined;
+  const diffPreview = req.diffPreview ? clean(req.diffPreview, DIFF_MAX) : undefined;
+  const plainSummary = plainApprovalText(summary);
+  const plainDetail = detail ? plainApprovalText(detail) : undefined;
+  const plainDiff = diffPreview ? plainApprovalText(diffPreview) : undefined;
+  return {
+    id,
+    tool: req.tool,
+    summary,
+    ...(detail ? { detail } : {}),
+    ...(diffPreview ? { diffPreview } : {}),
+    ...(req.bashPrefix ? { bashPrefix: req.bashPrefix } : {}),
+    reason: req.reason,
+    requestedAt: Date.now(),
+    plainSummary: plainSummary.text,
+    ...(plainDetail ? { plainDetail: plainDetail.text } : {}),
+    ...(plainDiff ? { plainDiffPreview: plainDiff.text } : {}),
+    privateFile: plainSummary.privateFile || !!plainDetail?.privateFile || !!plainDiff?.privateFile,
+    ...(req.bashPrefix ? { plainBashPrefix: plainApprovalText(req.bashPrefix).text } : {}),
+  };
 }
 
 export interface BoardRunSnapshot {
@@ -44,6 +83,8 @@ export interface BoardRunSnapshot {
   message: string;
   summary: string | null;
   filesWritten: string[];
+  /** Starter plain changed-file names (never raw paths/secret names). */
+  plainFilesWritten: string[];
   pendingApprovals: PendingApproval[];
   approvalsDecided: number;
   error: string | null;
@@ -143,6 +184,7 @@ export class BoardRunManager {
       message: this.message,
       summary: this.summary,
       filesWritten: [...this.filesWritten],
+      plainFilesWritten: this.filesWritten.map(plainFileName),
       pendingApprovals: [...this.parked.values()].map((p) => ({ ...p.pending })),
       approvalsDecided: this.approvalsDecided,
       error: this.error,
@@ -162,20 +204,7 @@ export class BoardRunManager {
         }
       }, timeoutMs);
       timer.unref?.();
-      this.parked.set(id, {
-        pending: {
-          id,
-          tool: req.tool,
-          summary: clean(req.summary, 500),
-          ...(req.detail ? { detail: clean(req.detail, DETAIL_MAX) } : {}),
-          ...(req.diffPreview ? { diffPreview: clean(req.diffPreview, DIFF_MAX) } : {}),
-          ...(req.bashPrefix ? { bashPrefix: req.bashPrefix } : {}),
-          reason: req.reason,
-          requestedAt: Date.now(),
-        },
-        resolve,
-        timer,
-      });
+      this.parked.set(id, { pending: makePendingApproval(id, req), resolve, timer });
       this.refreshWaiting();
     });
 

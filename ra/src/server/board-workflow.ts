@@ -35,7 +35,7 @@ import { redact } from "../../../anubis/src/redact.ts";
 import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadResult } from "../workflows/load.ts";
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
-import type { PendingApproval } from "./board-run.ts";
+import { makePendingApproval, type PendingApproval } from "./board-run.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -700,20 +700,7 @@ export class BoardWorkflowManager {
         }
       }, this.opts.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS);
       timer.unref?.();
-      this.parked.set(id, {
-        pending: {
-          id,
-          tool: req.tool,
-          summary: clean(req.summary, 500),
-          ...(req.detail ? { detail: clean(req.detail, 4_000) } : {}),
-          ...(req.diffPreview ? { diffPreview: clean(req.diffPreview, 8_000) } : {}),
-          ...(req.bashPrefix ? { bashPrefix: req.bashPrefix } : {}),
-          reason: req.reason,
-          requestedAt: Date.now(),
-        },
-        resolve,
-        timer,
-      });
+      this.parked.set(id, { pending: makePendingApproval(id, req), resolve, timer });
       this.refreshWaiting();
     });
 

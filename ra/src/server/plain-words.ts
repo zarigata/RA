@@ -236,3 +236,89 @@ export function plainFileList(files: unknown, max = 4): string {
   const rest = files.length - shown.length;
   return rest > 0 ? `${shown.join(", ")}, and ${rest} more` : shown.join(", ");
 }
+
+/**
+ * Starter label for one path inside an approval request: the file
+ * name plus its plain folder ("index.html in bakery"), so the
+ * decision stays informed without the full path or username.
+ * Secret-looking files read "a private file" — the caller adds an
+ * explicit warning (see plainApprovalText). A file directly in a
+ * home folder says so; a root-level file is just its name.
+ */
+export function plainPathLabel(file: unknown, home: string = homedir()): string {
+  if (typeof file !== "string") return "a file";
+  const segs = segmentsOf(file.trim());
+  if (!segs.length) return "a file";
+  const name = plainFileName(file);
+  if (name === "a private file" || name === "a file") return name;
+  if (segs.length < 2) return name;
+  const parent = segs[segs.length - 2]!;
+  // Directly inside a home folder: never show the username segment.
+  const homeSegs = segmentsOf(home);
+  const parentPath = segs.slice(0, -1);
+  const inHome =
+    (homeSegs.length > 0 && parentPath.length === homeSegs.length &&
+      parentPath.every((s, i) => s === homeSegs[i])) ||
+    (parentPath.length === 2 && (parentPath[0] === "home" || parentPath[0] === "Users")) ||
+    (parentPath.length === 3 && /^[A-Za-z]:$/.test(parentPath[0]!) && parentPath[1] === "Users") ||
+    parent === "~";
+  if (inHome) return `${name} in your home folder`;
+  // Root / drive / system parents add no decision value.
+  if (/^[A-Za-z]:$/.test(parent) || parent === "home" || parent === "Users" || parent === ".") return name;
+  const folder = cleanName(parent);
+  if (!folder || folder === "..") return name;
+  if (looksSecret(folder)) return `${name} in a private folder`;
+  return `${name} in ${folder}`;
+}
+
+export interface PlainApprovalText {
+  text: string;
+  /** True when a secret-looking file is named — UI must warn. */
+  privateFile: boolean;
+}
+
+// Path-like tokens inside approval summary/detail/diff text:
+// windows (C:\...), home (~/...), absolute unix (/a/b), and
+// relative paths with a slash (src/app.ts). URLs are left alone
+// (the lookbehind refuses a preceding word char, dot, or slash,
+// so "https://host/x" never matches from its second slash).
+const PATH_TOKEN =
+  /(?<![\w./\\-])(?:[A-Za-z]:[\\/][^\s"'`<>()[\]{}]+|~[\\/][^\s"'`<>()[\]{}]+|\/(?:[\w.@+~-]+\/)+[\w.@+~-]*|(?:[\w.@+~-]+\/)+[\w.@+~-]+)/g;
+// Bare secret-looking file names with no folder part.
+const BARE_PRIVATE =
+  /(?<![\w./\\-])(\.env(?:\.[\w-]+)?|id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?|[\w.-]+\.(?:pem|key|p12|pfx))(?![\w-])/gi;
+
+/**
+ * Starter approval text: every path token becomes its plain label
+ * (plainPathLabel), bare secret file names become "a private
+ * file", and privateFile flags that a warning must be shown.
+ * Commands and diff content otherwise stay verbatim (redacted
+ * upstream) — the starter decision must stay informed; advanced
+ * keeps the raw text.
+ */
+export function plainApprovalText(text: unknown, home: string = homedir()): PlainApprovalText {
+  if (typeof text !== "string") return { text: "", privateFile: false };
+  let privateFile = false;
+  const label = (token: string): string => {
+    // Keep trailing sentence punctuation outside the label.
+    const trail = token.match(/[.,;:!?]+$/)?.[0] ?? "";
+    const core = trail ? token.slice(0, -trail.length) : token;
+    if (!core) return token;
+    // A lone relative "a/b" with no file extension is usually
+    // prose or code ("and/or", "1/2"), not a path — leave it.
+    const relative = !/^(?:[A-Za-z]:[\\/]|~[\\/]|\/)/.test(core);
+    if (relative) {
+      const parts = core.split(/[\\/]+/).filter(Boolean);
+      if (parts.length < 3 && !parts[parts.length - 1]!.includes(".")) return token;
+    }
+    const plain = plainPathLabel(core, home);
+    if (plain === "a private file") privateFile = true;
+    return plain + trail;
+  };
+  const noPaths = text.replace(PATH_TOKEN, label);
+  const out = noPaths.replace(BARE_PRIVATE, () => {
+    privateFile = true;
+    return "a private file";
+  });
+  return { text: out, privateFile };
+}

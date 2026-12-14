@@ -276,3 +276,41 @@ describe("starter surface carries the approval UI", () => {
     expect(html).not.toContain("Stopping from this page is not wired up yet");
   });
 });
+
+describe("starter approval + run-result plain-words (snapshot)", () => {
+  test("pending approval carries plain text + private flag; raw kept for advanced", async () => {
+    const { m } = manager(async ({ approvals }) => {
+      await approvals.ask({
+        tool: "edit",
+        summary: "edit /home/someone/bakery/.env",
+        detail: "Review edit to /home/someone/bakery/.env before it applies",
+        diffPreview: "- PORT=1\n+ PORT=2",
+        reason: "edit-review",
+      });
+      return { summary: "done", filesWritten: [] };
+    });
+    m.start("change the port");
+    await until(() => m.snapshot().status === "waiting-approval");
+    const a = m.snapshot().pendingApprovals[0]!;
+    expect(a.summary).toContain("/home/someone/bakery/.env"); // advanced raw
+    expect(a.plainSummary).toBe("edit a private file");
+    expect(a.plainDetail).toBe("Review edit to a private file before it applies");
+    expect(a.plainDiffPreview).toContain("PORT=2");
+    expect(a.privateFile).toBe(true);
+    expect(JSON.stringify([a.plainSummary, a.plainDetail])).not.toContain("someone");
+    m.decide(a.id, "deny");
+    await until(() => m.snapshot().status === "done");
+  });
+
+  test("plain changed-file names beside raw filesWritten", async () => {
+    const { m } = manager(async () => ({
+      summary: "Built it.",
+      filesWritten: ["/home/someone/bakery/index.html", "/home/someone/bakery/.env"],
+    }));
+    m.start("build");
+    await until(() => m.snapshot().status === "done");
+    const done = m.snapshot();
+    expect(done.filesWritten[0]).toContain("/home/someone");
+    expect(done.plainFilesWritten).toEqual(["index.html", "a private file"]);
+  });
+});

@@ -26,6 +26,8 @@ import {
 } from "../src/server/web.ts";
 import {
   plainProjectLabel,
+  plainApprovalText,
+  plainPathLabel,
   plainFileList,
   plainFileName,
   plainTaskTitle,
@@ -627,5 +629,72 @@ describe("plain words: starter file names (result/status/undo)", () => {
     expect(plainFileList([])).toBe("");
     expect(plainFileList("index.html")).toBe("");
     expect(plainFileList([null, "/home/nick/.env"])).toBe("a file, a private file");
+  });
+});
+
+describe("plain words: starter approval text (approval + run-result)", () => {
+  const home = "/home/nick";
+  test("paths become file + plain folder; username/full path never shown", () => {
+    expect(plainApprovalText("edit /home/nick/bakery/index.html", home))
+      .toEqual({ text: "edit index.html in bakery", privateFile: false });
+    expect(plainApprovalText("WRITE /home/nick/notes.txt", home).text)
+      .toBe("WRITE notes.txt in your home folder");
+    expect(plainApprovalText("edit C:\\Users\\nick\\bakery\\app.ts", home).text)
+      .toBe("edit app.ts in bakery");
+    expect(plainApprovalText("BASH rm -rf /home/nick/old-site", home).text)
+      .toBe("BASH rm -rf old-site in your home folder");
+    expect(plainPathLabel("/index.html", home)).toBe("index.html");
+    expect(plainPathLabel("index.html", home)).toBe("index.html");
+  });
+
+  test("secret-looking files become a private file + warning flag", () => {
+    for (const t of [
+      "edit /home/nick/bakery/.env",
+      "cat ~/.ssh/id_rsa",
+      "Review edit to /srv/app/config/secret.key before it applies",
+      "then .env.local.",
+      "edit config/api-token.json",
+    ]) {
+      const r = plainApprovalText(t, home);
+      expect(r.privateFile).toBe(true);
+      expect(r.text).toContain("a private file");
+      expect(r.text).not.toContain("nick");
+      expect(r.text).not.toContain(".env");
+      expect(r.text).not.toContain("id_rsa");
+    }
+  });
+
+  test("commands, diff content, URLs and prose slashes stay verbatim", () => {
+    expect(plainApprovalText("BASH bun test && git status", home))
+      .toEqual({ text: "BASH bun test && git status", privateFile: false });
+    expect(plainApprovalText("see https://example.com/a/b and/or 1/2", home).text)
+      .toBe("see https://example.com/a/b and/or 1/2");
+    expect(plainApprovalText("- const x = 1;\n+ const x = 2;", home).text)
+      .toBe("- const x = 1;\n+ const x = 2;");
+    expect(plainApprovalText(undefined, home)).toEqual({ text: "", privateFile: false });
+    expect(plainApprovalText(42, home)).toEqual({ text: "", privateFile: false });
+  });
+
+  test("starter client renders plain approval/result only; advanced keeps raw", () => {
+    const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"), { mode: "starter" });
+    // Starter approval renderer: plain fields + private warning, never raw.
+    const starter = html.slice(html.indexOf("function renderApprovals"), html.indexOf("function renderRunResult"));
+    expect(starter).toContain("appendApprovalText(block, a, false)");
+    expect(starter).toContain("a.plainBashPrefix");
+    expect(starter).not.toContain("a.summary");
+    expect(starter).not.toContain("a.diffPreview");
+    expect(starter).not.toContain("a.bashPrefix");
+    // Run result: plain changed files only.
+    const result = html.slice(html.indexOf("function renderRunResult"), html.indexOf("function applyRunSnapshot"));
+    expect(result).toContain("run.plainFilesWritten");
+    expect(result).not.toContain("run.filesWritten");
+    // Shared helper: detail (advanced) raw, starter plain, warning both.
+    const helper = html.slice(html.indexOf("function appendApprovalText"), html.indexOf("function renderApprovals"));
+    expect(helper).toContain("a.plainSummary");
+    expect(helper).toContain("a.plainDiffPreview");
+    expect(helper).toContain("a.privateFile");
+    expect(helper).toContain("touches a private file");
+    // Workflow approvals pass their host detail flag through.
+    expect(html).toContain("appendApprovalText(block, a, detail)");
   });
 });

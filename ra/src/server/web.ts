@@ -1603,6 +1603,7 @@ body[data-mode="advanced"] #starter-mode{display:none}
 #approval-panel h3{margin:0 0 var(--s2);font-family:var(--font-display);font-size:var(--fs-lg)}
 #approval-panel .approval-plain{color:var(--text);font-weight:600;margin:0 0 var(--s2)}
 #approval-panel .approval-detail,#approval-panel .approval-diff{background:var(--panel2);border:1px solid var(--line-soft);border-radius:var(--radius);padding:var(--s3);font-family:var(--font-mono);font-size:var(--fs-sm);white-space:pre-wrap;word-break:break-word;max-height:16rem;overflow:auto;margin:0 0 var(--s3)}
+#approval-panel .approval-warning,.workflow-run .approval-warning{color:var(--brass2);font-weight:700;border:1px solid var(--brass);border-radius:var(--radius);padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
 #approval-panel .approval-note{color:var(--dim);font-size:var(--fs-sm);margin:var(--s3) 0 0}
 #run-result{margin-top:var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s4)}
 #run-result[hidden]{display:none}
@@ -2278,6 +2279,18 @@ function plainApprovalWhat(a) {
   if (a.tool === 'check') return 'RA could not run one of its safety checks and asks whether to go on';
   return 'RA wants to use its ' + a.tool + ' tool';
 }
+// Starter approval text is server-precomputed plain words (no raw
+// path/username/secret name); advanced (detail) keeps the raw text.
+// A private-file warning shows in both — the decision must be informed.
+function appendApprovalText(block, a, detail) {
+  const summary = detail ? (a.summary || '') : (a.plainSummary || '');
+  block.appendChild(el('p', 'approval-plain', plainApprovalWhat(a) + ': ' + summary));
+  if (a.privateFile) block.appendChild(el('p', 'approval-warning', 'Careful: this touches a private file — settings or secrets. Only allow it if you meant RA to touch that.'));
+  const diff = detail ? a.diffPreview : a.plainDiffPreview;
+  const det = detail ? a.detail : a.plainDetail;
+  if (diff) block.appendChild(el('pre', 'approval-diff', diff));
+  else if (det && det !== summary) block.appendChild(el('pre', 'approval-detail', det));
+}
 function renderApprovals(pending) {
   const panel = document.getElementById('approval-panel');
   panel.textContent = '';
@@ -2286,14 +2299,12 @@ function renderApprovals(pending) {
   panel.appendChild(el('h3', null, 'RA needs your okay'));
   for (const a of pending) {
     const block = el('div', 'approval-block');
-    block.appendChild(el('p', 'approval-plain', plainApprovalWhat(a) + ': ' + (a.summary || '')));
-    if (a.diffPreview) block.appendChild(el('pre', 'approval-diff', a.diffPreview));
-    else if (a.detail && a.detail !== a.summary) block.appendChild(el('pre', 'approval-detail', a.detail));
+    appendApprovalText(block, a, false);
     const actions = el('div', 'composer-actions');
     const choices = [
       ['allow-once', 'Allow this once', true],
       ['allow-session', 'Allow for this run', false],
-      ['allow-always', a.bashPrefix ? 'Always allow ' + a.bashPrefix : 'Always allow this', false],
+      ['allow-always', a.plainBashPrefix ? 'Always allow ' + a.plainBashPrefix : 'Always allow this', false],
       ['deny', 'Say no', false],
     ];
     for (const [decision, label, primary] of choices) {
@@ -2321,9 +2332,10 @@ function renderRunResult(run) {
   host.appendChild(el('h3', null, run.status === 'done' ? 'Here is what RA did' : run.status === 'stopped' ? 'Stopped' : 'That did not finish'));
   if (run.error) host.appendChild(el('p', 'run-error', run.error));
   if (run.summary) host.appendChild(el('p', 'run-summary', run.summary));
-  if (Array.isArray(run.filesWritten) && run.filesWritten.length) {
+  if (Array.isArray(run.plainFilesWritten) && run.plainFilesWritten.length) {
     const ul = el('ul', 'run-files');
-    for (const f of run.filesWritten) ul.appendChild(el('li', null, 'Changed: ' + f));
+    for (const f of run.plainFilesWritten.slice(0, 20)) ul.appendChild(el('li', null, 'Changed: ' + f));
+    if (run.plainFilesWritten.length > 20) ul.appendChild(el('li', null, '…and ' + (run.plainFilesWritten.length - 20) + ' more files'));
     host.appendChild(ul);
   }
 }
@@ -3216,7 +3228,7 @@ function wfRenderPlan() {
 }
 function wfRenderRun() {
   const run = wfState.snapshot;
-  for (const { host } of wfHosts()) {
+  for (const { host, detail } of wfHosts()) {
     wfSkeleton(host);
     const runHost = host.querySelector('.workflow-run-host');
     runHost.textContent = '';
@@ -3236,9 +3248,7 @@ function wfRenderRun() {
     }
     for (const a of run.pendingApprovals || []) {
       const block = el('div', 'approval-block');
-      block.appendChild(el('p', 'approval-plain', plainApprovalWhat(a) + ': ' + (a.summary || '')));
-      if (a.diffPreview) block.appendChild(el('pre', 'approval-diff', a.diffPreview));
-      else if (a.detail && a.detail !== a.summary) block.appendChild(el('pre', 'approval-detail', a.detail));
+      appendApprovalText(block, a, detail);
       const actions = el('div', 'composer-actions');
       for (const [decision, label, primary] of [['allow-once', 'Allow this once', true], ['allow-session', 'Allow for this run', false], ['deny', 'Say no', false]]) {
         const btn = el('button', primary ? 'btn btn-primary' : 'btn', label);

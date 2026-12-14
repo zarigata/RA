@@ -833,6 +833,12 @@ const SECRET_LIST_NEXT =
 const SECRET_PROSE_WORDS =
   /^(?:required|missing|expired|expiring|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden|safe|protected|encrypted|stored|saved|shared|changed|reset|forgotten|lost|strong|weak|long|short|longer|shorter|same|different|new|old|correct|incorrect|valid|accepted|rejected|locked|unlocked|disabled|enabled|active|inactive|available|unavailable|private|public|personal|mine|yours|his|hers|ours|theirs|the|a|an|this|that|it|not|never|always|now|still|already|very|too|more|less|about|for|from|with|without|in|on|at|to|of|and|or|but|if|when|working|failing|coming|going|important|essential|confidential|sensitive|necessary|mandatory|optional|temporary|permanent|unique|random|generated|chosen|typed|entered|provided|given|known|visible|masked|shown|displayed|rotated|revoked|refreshed|renewed|updated|created|deleted|removed|added|issued|granted|denied|checked|verified|tested|used|listed|leaked|exposed|compromised|stolen|published|documented|mentioned|described|explained|included|excluded|supported|allowed|blocked|limited|counted|measured|reported|logged|audited|called|named|read|reads|see|says|said|shows|spells|contains|holds)$/i;
 
+// Adverbs that describe a secret, never state its value
+// ("reads clearly"). Explicit list, not "-ly": a plain
+// password can end in -ly ("dragonfly", "butterfly").
+const SECRET_ADVERB_WORDS =
+  /^(?:clearly|correctly|directly|early|only|sadly|securely|properly|safely|slowly|quickly|easily|really|truly|fully|partly|mostly|mainly|exactly|simply|finally|normally|usually|wrongly|strongly|weakly|privately|publicly|recently|currently|previously|happily|probably|possibly|certainly|definitely|actually|basically|generally|typically|specifically|automatically|manually|carefully|quietly|loudly|softly|hardly|nearly|barely|merely|likely|unlikely|friendly|lovely|lonely)$/i;
+
 /** True when a bare token reads as a written secret value. */
 function secretLookingValue(core: string): boolean {
   if (/[A-Za-z]/.test(core) && /[0-9]/.test(core)) return true;
@@ -902,7 +908,7 @@ function plainSecretWords(text: string): PlainApprovalText {
     if (joined ? joinedValue(value) : statedValue(value)) return true;
     const { core, quoted } = valueCore(value);
     if (quoted || core.length < 2 || !/^[A-Za-z]+(?:[-'_][A-Za-z]+)*$/.test(core)) return false;
-    if (SECRET_PROSE_WORDS.test(core) || /^[a-z]+ly$/i.test(core)) return false;
+    if (SECRET_PROSE_WORDS.test(core) || SECRET_ADVERB_WORDS.test(core)) return false;
     // An env-style name ("OPENAI_API_KEY") is a name, not
     // a plain value, wherever it sits in the slot.
     if (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(core)) return false;
@@ -972,7 +978,7 @@ function plainSecretWords(text: string): PlainApprovalText {
     const core = (trail ? value.slice(0, -trail.length) : value)
       .replace(/^["'`]|["'`]$/g, "");
     if (!core || core.startsWith("(hidden")) return whole;
-    if (!quoted && (SECRET_PROSE_WORDS.test(core) || /^[a-z]+ly$/i.test(core))) {
+    if (!quoted && (SECRET_PROSE_WORDS.test(core) || SECRET_ADVERB_WORDS.test(core))) {
       return whole;
     }
     privateFile = true;
@@ -1006,7 +1012,7 @@ function plainSecretWords(text: string): PlainApprovalText {
         const innerCore = (trail ? inner.slice(0, -trail.length) : inner)
           .replace(/^["'`]|["'`]$/g, "");
         if (!quoted && (SECRET_PROSE_WORDS.test(innerCore) ||
-            /^[a-z]+ly$/i.test(innerCore))) {
+            SECRET_ADVERB_WORDS.test(innerCore))) {
           innerStatus = true;
           return m;
         }

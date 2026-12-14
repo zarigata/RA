@@ -351,8 +351,8 @@ describe("de-slop craft (P9.2)", () => {
       'aria-label="Run what I wrote"',
       'aria-label="Improve my words with PromptUp"',
       'aria-label="Stop the current work"',
-      'aria-label="Open the command palette"',
-      'aria-label="Search commands"',
+      'aria-label="Open quick actions"',
+      'aria-label="Search quick actions"',
       'aria-label="Filter tasks"',
       'aria-label="Starter ideas"',
     ]) expect(html).toContain(label);

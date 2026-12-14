@@ -1855,7 +1855,7 @@ footer .footer-starter,footer .footer-advanced{display:none}
 body[data-mode="starter"] footer .footer-starter{display:inline}
 body[data-mode="advanced"] footer .footer-advanced{display:inline}
 code{font-family:var(--font-mono);color:var(--brass2)}
-/* ---- command palette ---- */
+/* ---- quick actions ---- */
 #palette-backdrop{position:fixed;inset:0;background:rgba(5,6,8,.72);z-index:50}
 #palette-backdrop[hidden]{display:none}
 #palette{position:fixed;top:12vh;left:50%;margin-left:-17rem;width:34rem;max-width:calc(100vw - 2rem);background:var(--panel);border:1px solid var(--brass);border-radius:var(--radius-lg);z-index:51;box-shadow:0 1.2rem 3rem rgba(0,0,0,.55)}
@@ -3118,7 +3118,9 @@ function wfRenderList() {
     if (!wfState.workflows.length && !wfState.failures.length) {
       const empty = el('div', 'teaching-empty');
       empty.appendChild(el('strong', null, 'No saved workflows yet — that is normal. '));
-      empty.appendChild(document.createTextNode('Workflows are saved multi-step plans. Create one from the terminal with ra workflow new <name>, and it will appear here with its plan ready to preview. Everything above works without them.'));
+      empty.appendChild(document.createTextNode(detail
+        ? 'Workflows are saved multi-step plans. Create one from the terminal with ra workflow new <name>, and it will appear here with its plan ready to preview. Everything above works without them.'
+        : 'Workflows are saved multi-step plans. None are saved yet — that is normal, and everything above works without them. If one is set up for you, it will appear here with its plan ready to preview before anything runs.'));
       list.appendChild(empty);
       continue;
     }
@@ -4123,9 +4125,9 @@ ${renderSkillImportPanel(true)}`;
 const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string; mode: "both" | "advanced" }> = [
   { action: "mode-starter", label: "Switch to Starter mode", hint: "plain words" , mode: "both" },
   { action: "mode-advanced", label: "Switch to Advanced mode", hint: "full Board" , mode: "both" },
-  { action: "focus-composer", label: "Write a request (composer)", hint: "starter" , mode: "both" },
-  { action: "promptup", label: "Improve my words (PromptUp)", hint: "starter" , mode: "both" },
-  { action: "run", label: "Run what I wrote", hint: "starter" , mode: "both" },
+  { action: "focus-composer", label: "Write a request", hint: "plain words" , mode: "both" },
+  { action: "promptup", label: "Improve my words (PromptUp)", hint: "plain words" , mode: "both" },
+  { action: "run", label: "Run what I wrote", hint: "plain words" , mode: "both" },
   { action: "jump-board-section", label: "Jump: Past tasks", hint: "advanced" , mode: "advanced" },
   { action: "jump-tree-section", label: "Jump: Agent tree", hint: "advanced" , mode: "advanced" },
   { action: "jump-intelligence-section", label: "Jump: Intelligence", hint: "advanced" , mode: "advanced" },
@@ -4136,11 +4138,11 @@ const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string; mod
   { action: "jump-harness-section", label: "Jump: Harness matrix and gate", hint: "advanced" , mode: "advanced" },
   { action: "jump-skills-section", label: "Jump: Skills registry", hint: "advanced" , mode: "advanced" },
   { action: "jump-sessions-section", label: "Jump: Sessions", hint: "advanced" , mode: "advanced" },
-  { action: "read-conversation", label: "Read a past conversation", hint: "starter" , mode: "both" },
-  { action: "run-workflow", label: "Run a saved workflow", hint: "starter · plan preview first" , mode: "both" },
-  { action: "undo", label: "Undo the last change", hint: "starter · preview first" , mode: "both" },
-  { action: "add-skill", label: "Add a skill", hint: "starter · check first, then add" , mode: "both" },
-  { action: "remove-skill", label: "Remove a skill", hint: "starter · preview first, then remove" , mode: "both" },
+  { action: "read-conversation", label: "Read a past conversation", hint: "plain words" , mode: "both" },
+  { action: "run-workflow", label: "Run a saved workflow", hint: "plain words · plan preview first" , mode: "both" },
+  { action: "undo", label: "Undo the last change", hint: "plain words · preview first" , mode: "both" },
+  { action: "add-skill", label: "Add a skill", hint: "plain words · check first, then add" , mode: "both" },
+  { action: "remove-skill", label: "Remove a skill", hint: "plain words · preview first, then remove" , mode: "both" },
 ];
 
 export function renderPalette(): string {
@@ -4148,9 +4150,9 @@ export function renderPalette(): string {
     `<li role="option" id="palette-opt-${i}" data-action="${escapeHtml(c.action)}" data-palette-mode="${c.mode}" aria-selected="${i === 0 ? "true" : "false"}"><span>${escapeHtml(c.label)}</span><span class="palette-hint">${escapeHtml(c.hint)}</span></li>`,
   ).join("");
   return `<div id="palette-backdrop" hidden></div>
-<div id="palette" hidden role="dialog" aria-modal="true" aria-label="Command palette">
-<input id="palette-input" type="text" placeholder="Type a command or a section name…" aria-label="Search commands" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant="palette-opt-0" autocomplete="off">
-<ul id="palette-list" role="listbox" aria-label="Commands">${items}</ul>
+<div id="palette" hidden role="dialog" aria-modal="true" aria-label="Quick actions">
+<input id="palette-input" type="text" placeholder="Type what you want to do…" aria-label="Search quick actions" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant="palette-opt-0" autocomplete="off">
+<ul id="palette-list" role="listbox" aria-label="Quick actions">${items}</ul>
 <div class="palette-foot">Arrow keys to choose · Enter to go · Esc to close · Ctrl+K anywhere opens this</div>
 </div>`;
 }
@@ -4163,13 +4165,13 @@ export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}):
 <title>RA Board — Relic Agent</title>
 <style>${BOARD_CSS}</style></head>
 <body data-mode="${mode}">
-<a class="skip-link" href="#composer-input">Skip to the composer</a>
+<a class="skip-link" href="#composer-input">Skip to writing your request</a>
 <header><h1><span class="eye" aria-hidden="true">𓂀</span> RA Board</h1><span class="sub">Relic Agent — build in plain words, or open every dial</span>
 <div class="mode-toggle" role="group" aria-label="Board mode: Starter for plain words, Advanced for every detail">
 <button type="button" id="mode-starter" aria-pressed="${mode === "starter" ? "true" : "false"}">Starter</button>
 <button type="button" id="mode-advanced" aria-pressed="${mode === "advanced" ? "true" : "false"}">Advanced</button>
 </div>
-<button type="button" id="palette-btn" aria-haspopup="dialog" aria-label="Open the command palette">Commands<kbd>Ctrl K</kbd></button>
+<button type="button" id="palette-btn" aria-haspopup="dialog" aria-label="Open quick actions">Quick actions<kbd>Ctrl K</kbd></button>
 <span id="health">${mode === "advanced" ? `daemon pid ${state.health.pid}` : "Connected to RA on this computer"}</span></header>
 <div id="connection-notice" hidden role="status" aria-live="polite" data-connection="retrying"><strong>Connection lost.</strong> <span class="conn-text conn-starter-retrying">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. Trying to reconnect…</span><span class="conn-text conn-starter-closed">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. RA is not answering, so this page will not update — check that RA is still running, then reload this page.</span><span class="conn-text conn-advanced-retrying">SSE link to the daemon dropped (<code>/api/events</code>); shown state may be stale. EventSource is retrying automatically…</span><span class="conn-text conn-advanced-closed">SSE link to the daemon is closed (<code>/api/events</code>, readyState CLOSED); shown state is stale and will not update. Restart the daemon, then reload.</span></div>
 <div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>

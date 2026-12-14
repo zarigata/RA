@@ -43,7 +43,7 @@ import {
   type SkillFetcher,
 } from "../skills-import.ts";
 import { sha256Hex } from "../skills-provenance.ts";
-import { plainApprovalText, plainDisplayName, plainImportedSource, plainMessageText, plainQuotedSlugs, plainSkillDescription, plainSkillSource } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainImportedSource, plainMessageText, plainQuotedSlugs, plainSkillDescription, plainSkillSource, plainSkillWhenToUse } from "./plain-words.ts";
 
 export const SKILL_IMPORT_TOKEN_TTL_MS = 10 * 60_000;
 /** Body text shown in a preview (redacted); the rest is counted. */
@@ -419,7 +419,7 @@ export class BoardSkillImportManager {
       collision && w.startsWith(collision.plain) ? collision.plain : plainMessageText(w, this.home).text,
     );
     const descPlain = plainSkillDescription(validated.name, description, this.home);
-    const whenPlain = whenToUse ? plainApprovalText(whenToUse, this.home) : null;
+    const whenPlain = whenToUse ? plainSkillWhenToUse(validated.name, whenToUse, this.home) : null;
     const bodyPreview = bodyText.slice(0, SKILL_IMPORT_BODY_PREVIEW_CHARS);
     const bodyPlain = plainApprovalText(bodyPreview, this.home);
     const privateFile = descPlain.privateFile || Boolean(whenPlain?.privateFile) || bodyPlain.privateFile;

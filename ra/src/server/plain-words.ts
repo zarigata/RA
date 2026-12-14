@@ -691,42 +691,51 @@ const SKILL_PLAIN_SWAPS: Array<[RegExp, string]> = [
   [/\bdeploying\b/gi, "publishing"],
   [/\bdeploy\b/gi, "publish"],
   [/\bmarkdown\b/gi, "formatted text"],
+  [/\bcodebase\b/gi, "code"],
+  [/\bregressions\b/gi, "breakages"],
+  [/\bregression\b/gi, "breakage"],
+  [/\bchangelog\b/gi, "list of changes"],
+  [/\bflake\b/gi, "on-off failure"],
+  [/\bcommitted\b/gi, "saved"],
   [/\bui\b/gi, "screen"],
 ];
 
 const SKILL_JARGON =
-  /\b(?:refactor(?:ing)?|frontmatter|regex|lint(?:ing)?|commits?|markdown)\b/i;
+  /\b(?:refactor(?:ing)?|frontmatter|regex|lint(?:ing)?|commits?|markdown|codebase|regressions?|changelog|flake)\b/i;
 
 /**
- * Starter skill-card description (also the starter import/remove
- * preview description). Bundled skills use the hand-written copy
- * above; an unknown skill's own description is translated (paths,
- * URLs and secret names via plainMessageText — a signed URL never
- * reaches starter whole — then the shared jargon swaps plus
- * skill-author vocabulary, emoji/control stripped, capped).
- * Missing, empty, short, mostly-jargon, or still-jargon text falls
- * back to an honest stand-in rather than leaking author jargon or
- * inventing a purpose. Advanced keeps the raw description exactly.
+ * Shared starter translation for skill-author text (description,
+ * when-to-use): bundled hand copy when the signature matches,
+ * otherwise the author's words translated (paths, URLs and secret
+ * names via plainMessageText — a signed URL never reaches starter
+ * whole — then the shared jargon swaps plus skill-author
+ * vocabulary, emoji/control stripped, capped). Missing, empty,
+ * short, mostly-jargon, or still-jargon text falls back to an
+ * honest stand-in rather than leaking author jargon or inventing
+ * a purpose. Advanced keeps the raw text exactly.
  */
-export function plainSkillDescription(
+function plainSkillAuthorText(
   name: unknown,
-  description: unknown,
-  home: string = homedir(),
+  rawText: unknown,
+  home: string,
+  knownCopy: Record<string, { signature: RegExp; text: string }>,
+  fallback: string,
+  cap: number,
 ): PlainApprovalText {
-  const raw = typeof description === "string" ? description : "";
+  const raw = typeof rawText === "string" ? rawText : "";
   // Path/secret scan runs even for known copy so the private-file
-  // warning still fires when the file description names one.
+  // warning still fires when the file text names one.
   const scanned = plainMessageText(raw, home);
-  const known = typeof name === "string" ? KNOWN_SKILL_PLAIN[name] : undefined;
+  const known = typeof name === "string" ? knownCopy[name] : undefined;
   if (known && known.signature.test(raw)) {
     return { text: known.text, privateFile: scanned.privateFile };
   }
 
   const words = raw.trim().split(/\s+/).filter(Boolean);
-  if (words.length < 3) return { text: PLAIN_SKILL_FALLBACK, privateFile: scanned.privateFile };
+  if (words.length < 3) return { text: fallback, privateFile: scanned.privateFile };
   const jargonHits = words.filter((w) => WORKFLOW_JARGON.test(w) || SKILL_JARGON.test(w)).length;
   if (jargonHits / words.length > 0.35) {
-    return { text: PLAIN_SKILL_FALLBACK, privateFile: scanned.privateFile };
+    return { text: fallback, privateFile: scanned.privateFile };
   }
 
   const swapped = applyPlainSwaps(scanned.text);
@@ -735,12 +744,85 @@ export function plainSkillDescription(
   text = text.replace(/\s+/g, " ").trim();
   const privateFile = scanned.privateFile || swapped.privateFile;
   if (!text || WORKFLOW_JARGON.test(text) || SKILL_JARGON.test(text)) {
-    return { text: PLAIN_SKILL_FALLBACK, privateFile };
+    return { text: fallback, privateFile };
   }
-  text = capPlainText(text, PLAIN_SKILL_DESCRIPTION_CAP);
+  text = capPlainText(text, cap);
   text = text.charAt(0).toUpperCase() + text.slice(1);
   if (!/[.!?…]$/.test(text)) text += ".";
   return { text, privateFile };
+}
+
+/**
+ * Starter skill-card description (also the starter import/remove
+ * preview description). See plainSkillAuthorText.
+ */
+export function plainSkillDescription(
+  name: unknown,
+  description: unknown,
+  home: string = homedir(),
+): PlainApprovalText {
+  return plainSkillAuthorText(
+    name, description, home, KNOWN_SKILL_PLAIN,
+    PLAIN_SKILL_FALLBACK, PLAIN_SKILL_DESCRIPTION_CAP,
+  );
+}
+
+/** Honest starter stand-in when a skill's when-to-use cannot be
+ *  said in plain words without inventing a trigger. */
+export const PLAIN_SKILL_WHEN_FALLBACK =
+  "The skill file explains this in technical words — Advanced mode shows the exact words.";
+
+/** Longest starter skill when-to-use before an ellipsis. */
+export const PLAIN_SKILL_WHEN_CAP = 240;
+
+// Bundled skills' when-to-use lines get hand-written starter copy,
+// same rule as their descriptions: the file lines are written for
+// the operator ("touching code whose regressions would be
+// silent", "not already proven by a profile"). Keyed by skill
+// name, each guarded by a signature fragment so a user/project
+// skill reusing a bundled name for a different job never inherits
+// copy that would misdescribe it. PROVISIONAL wording — director
+// eyeball is the craft gate.
+const KNOWN_SKILL_WHEN_PLAIN: Record<string, { signature: RegExp; text: string }> = {
+  "de-slop": { signature: /machine-generated|before showing any ui/i, text:
+    "A screen or page looks machine-made, or before you show screen work to anyone." },
+  "debug-loop": { signature: /cause is not already proven: a crash/i, text:
+    "Something fails — a crash, a wrong result, an on-off failure — and the cause is not proven yet." },
+  "docs-writer": { signature: /docs now lie/i, text:
+    "You are writing or fixing help pages, or the help pages no longer match how things work." },
+  "perf-hunt": { signature: /not already proven by a profile/i, text:
+    "Something is slow or heavy and the cause is not proven by measuring yet." },
+  "plan-first": { signature: /more than one plausible approach|expensive to undo/i, text:
+    "A job touches several files, could be done more than one way, or would be hard to undo." },
+  promptup: { signature: /vague|missing the details an agent/i, text:
+    "Your request is rough or missing details RA would otherwise have to guess." },
+  "refactor-safe": { signature: /must keep doing exactly/i, text:
+    "You are tidying or renaming code that must keep doing exactly what it does today." },
+  "release-notes": { signature: /what changed between two versions/i, text:
+    "You are telling people what changed between two versions." },
+  "review-diff": { signature: /did not write line by line/i, text:
+    "Before you trust changes you did not write line by line yourself — including your own earlier work." },
+  "ship-it": { signature: /believed finished/i, text:
+    "Work looks finished and is about to be saved, backed up, or handed over." },
+  "test-first": { signature: /regressions would be silent/i, text:
+    "You are fixing a bug or adding something with a result you can check." },
+};
+
+/**
+ * Starter skill-import "use it when" line. See
+ * plainSkillAuthorText. The import body preview deliberately does
+ * NOT go through this: it is the trust-decision evidence, shown
+ * verbatim with only paths/secret names plain.
+ */
+export function plainSkillWhenToUse(
+  name: unknown,
+  whenToUse: unknown,
+  home: string = homedir(),
+): PlainApprovalText {
+  return plainSkillAuthorText(
+    name, whenToUse, home, KNOWN_SKILL_WHEN_PLAIN,
+    PLAIN_SKILL_WHEN_FALLBACK, PLAIN_SKILL_WHEN_CAP,
+  );
 }
 
 /** Honest starter stand-in when input help cannot be said in

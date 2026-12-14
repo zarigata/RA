@@ -3029,8 +3029,8 @@ function wfRenderList() {
     for (const w of wfState.workflows) {
       const li = el('li', 'skill-card workflow-card');
       li.appendChild(el('h4', null, w.name));
-      li.appendChild(el('p', null, w.description || 'A saved multi-step plan.'));
-      const meta = (w.packInventory ? 'steps built from a project pack' : w.steps + ' step' + (w.steps === 1 ? '' : 's')) + (detail ? ' · budget cap ' + fmtTokens(w.budgetTokens) + ' tokens' : '') + (w.requiresPack ? ' · needs pack ' + w.requiresPack : '');
+      li.appendChild(el('p', null, detail ? (w.description || 'A saved multi-step plan.') : (w.plainDescription || 'A saved multi-step plan.')));
+      const meta = (w.packInventory ? 'steps built from a project pack' : w.steps + ' step' + (w.steps === 1 ? '' : 's')) + (detail ? ' · budget cap ' + fmtTokens(w.budgetTokens) + ' tokens' : '') + (w.requiresPack ? (detail ? ' · needs pack ' + w.requiresPack : ' · needs a project pack first') : '');
       li.appendChild(el('p', 'workflow-meta', meta));
       if (detail) li.appendChild(el('p', 'workflow-meta', w.file));
       const btn = el('button', 'btn btn-small', wfState.selected === w.name ? 'Plan open below' : 'See the plan');
@@ -3045,7 +3045,9 @@ function wfRenderList() {
       const box = el('div', 'workflow-failures');
       box.appendChild(el('strong', null, 'Some workflow files are broken and cannot run:'));
       const ul = el('ul');
-      for (const f of wfState.failures) ul.appendChild(el('li', null, f.file + ' — ' + (f.errors || []).join('; ')));
+      for (const f of wfState.failures) ul.appendChild(el('li', null, detail
+        ? f.file + ' — ' + (f.errors || []).join('; ')
+        : (f.plainFile || 'A workflow file') + ' — ' + ((f.plainErrors && f.plainErrors.length) ? f.plainErrors.join('; ') : 'RA could not read it. Advanced mode shows the exact reason.')));
       box.appendChild(ul);
       list.appendChild(box);
     }
@@ -3081,7 +3083,7 @@ function wfRenderPlan() {
     panel.setAttribute('role', 'region');
     panel.setAttribute('aria-label', 'Plan preview for workflow ' + summary.name);
     panel.appendChild(el('h4', null, 'Plan: ' + summary.name));
-    panel.appendChild(el('p', 'plan-lede', summary.description || 'A saved multi-step plan.'));
+    panel.appendChild(el('p', 'plan-lede', detail ? (summary.description || 'A saved multi-step plan.') : (summary.plainDescription || 'A saved multi-step plan.')));
     // Inputs form (declared inputs only; server re-validates).
     const inputsWrap = el('div', 'workflow-inputs');
     const fields = {};
@@ -3164,10 +3166,11 @@ function wfRenderPlan() {
     if (preview && preview.name === summary.name) {
       panel.appendChild(el('p', 'plan-cost', preview.modeLabel + '. ' + preview.costClass));
       const otherSteps = preview.stepCount - preview.aiSteps - preview.toolSteps - preview.checkSteps;
-      const totals = preview.stepCount + ' steps: ' + preview.aiSteps + ' helper, ' + preview.toolSteps + ' tool, ' + preview.checkSteps + ' check' + (otherSteps > 0 ? ', ' + otherSteps + ' routing' : '') + ' · budget cap ' + fmtTokens(preview.budgetTokens) + ' tokens' + (preview.pack ? ' · pack ' + preview.pack : '');
+      const totals = preview.stepCount + ' steps: ' + preview.aiSteps + ' helper, ' + preview.toolSteps + ' tool, ' + preview.checkSteps + ' check' + (otherSteps > 0 ? ', ' + otherSteps + ' routing' : '') + (detail ? ' · budget cap ' + fmtTokens(preview.budgetTokens) + ' tokens' + (preview.pack ? ' · pack ' + preview.pack : '') : '');
       panel.appendChild(el('p', 'plan-lede', totals));
-      if (preview.inputs && preview.inputs.length) {
-        panel.appendChild(el('p', 'plan-lede', 'Inputs: ' + preview.inputs.map((i) => i.name + ' = ' + i.value).join(' · ')));
+      const shownInputs = detail ? preview.inputs : preview.plainInputs;
+      if (shownInputs && shownInputs.length) {
+        panel.appendChild(el('p', 'plan-lede', (detail ? 'Inputs: ' : 'You gave it: ') + shownInputs.map((i) => i.name + ' = ' + i.value).join(' · ')));
       }
       const ol = el('ol', 'plan-steps');
       const addStep = (parent, step) => {
@@ -3175,7 +3178,8 @@ function wfRenderPlan() {
         li.appendChild(el('span', 'step-title', step.title));
         li.appendChild(document.createTextNode(' — ' + step.plain));
         if (detail) li.appendChild(el('span', 'step-raw', step.id + ' [' + step.kind + '] lane ' + step.lane + ' · budget ' + step.budgetTokens + ' tok' + (step.scopes && step.scopes.length ? ' · scopes ' + step.scopes.join(', ') : '') + (step.deps && step.deps.length ? ' · after ' + step.deps.join(', ') : '')));
-        if (step.note) li.appendChild(el('span', 'step-raw', 'note: ' + step.note));
+        if (detail && step.note) li.appendChild(el('span', 'step-raw', 'note: ' + step.note));
+        else if (!detail && step.plainNote) li.appendChild(el('span', 'step-raw', 'Note: ' + step.plainNote));
         if (step.children && step.children.length) {
           const sub = el('ol');
           for (const child of step.children) addStep(sub, child);
@@ -3185,12 +3189,14 @@ function wfRenderPlan() {
       };
       for (const step of preview.steps) addStep(ol, step);
       panel.appendChild(ol);
-      if (preview.commands && preview.commands.length) {
-        panel.appendChild(el('p', 'plan-lede', 'Commands this plan can run: ' + preview.commands.join(' · ')));
+      const shownCommands = detail ? preview.commands : preview.plainCommands;
+      if (shownCommands && shownCommands.length) {
+        panel.appendChild(el('p', 'plan-lede', 'Commands this plan can run: ' + shownCommands.join(' · ')));
       }
       const warn = el('div', 'plan-warnings');
       warn.appendChild(el('strong', null, 'Before you approve'));
-      for (const w of preview.warnings) warn.appendChild(el('p', null, w));
+      for (const w of (detail ? preview.warnings : (preview.plainWarnings || []))) warn.appendChild(el('p', null, w));
+      if (preview.privateFile) warn.appendChild(el('p', 'approval-warning', 'Careful: this plan touches a private file — settings or secrets. Only approve it if you meant RA to touch that.'));
       panel.appendChild(warn);
       const decide = el('div', 'composer-actions');
       const approveBtn = el('button', 'btn btn-primary', 'Approve and run this plan');

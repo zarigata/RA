@@ -117,7 +117,7 @@ describe("workflow list + plan preview (nothing runs)", () => {
     expect(p.steps.map((s) => s.plain)).toEqual([
       "Run a tool on this computer: glob",
       "Ask a practice helper (scout) — no AI model is called",
-      "Check by running a command: bun test tests/x.test.ts",
+      "Check by running a command: bun test x.test.ts in tests",
     ]);
     expect(p.writes).toEqual(["src"]);
     expect(p.commands).toContain("bun test tests/x.test.ts");
@@ -557,5 +557,97 @@ describe("Board render: launcher surface", () => {
     expect(html).toContain(".workflow-card .btn{width:100%}");
     expect(html).toContain("prefers-reduced-motion: reduce");
     expect(html).toContain(":focus-visible{outline:2px solid var(--brass2)");
+  });
+});
+
+describe("starter workflow plan plain-words (hostile)", () => {
+  const hostileDef: WorkflowDef = {
+    name: "hostile-plan",
+    description: "Tidy /home/someone/bakery and C:\\Users\\someone\\notes.txt",
+    budgetTokens: 10_000,
+    inputs: { target: { type: "string", default: "/home/someone/bakery/.env" } },
+    tools: { deploy: { command: ["bun", "run", "/home/someone/bakery/scripts/deploy.ts"] } },
+    steps: [
+      {
+        kind: "agent", id: "edit", title: "edit", role: "scout", prompt: "x", budgetTokens: 1_000,
+        write: true,
+        scopes: ["/home/someone/bakery/.env", "C:\\Users\\someone\\api-token.txt", "src", "docs", "tests", "assets"],
+      },
+      { kind: "gate", id: "check", title: "check", check: { kind: "command", argv: ["bun", "run", "/home/someone/bakery/scripts/deploy.ts", "--config", "C:\\Users\\someone\\.env"] }, inputs: ["edit"] },
+      { kind: "gate", id: "key", title: "key", check: { kind: "file-exists", path: "/home/someone/.ssh/id_rsa" }, inputs: ["check"] },
+      {
+        kind: "parallel", id: "each",
+        forEach: { over: "input.items", maxItems: 10, step: { kind: "agent", id: "work", role: "scout", prompt: "handle {item}", budgetTokens: 100 } },
+      },
+    ],
+  };
+
+  test("plain fields carry no home path, username, or secret-looking name; raw kept for advanced", () => {
+    const p = shapeWorkflowPreview(hostileDef, "/home/someone/workflows/hostile-plan.ts", { target: "/home/someone/bakery/.env" }, "recorded");
+    const plain = JSON.stringify({
+      d: p.plainDescription, steps: p.steps.map((x) => [x.plain, x.plainNote ?? ""]),
+      c: p.plainCommands, w: p.plainWarnings, i: p.plainInputs,
+    });
+    for (const leak of ["/home/someone", "someone", ".env", "api-token", "id_rsa", "C:", "\\Users"]) {
+      expect(plain).not.toContain(leak);
+    }
+    expect(p.privateFile).toBe(true);
+    expect(p.plainWarnings.join(" ")).toContain("a private file");
+    expect(p.plainWarnings.join(" ")).toContain("and 2 more places");
+    expect(p.plainCommands.join(" ")).toContain("deploy.ts in scripts");
+    expect(p.steps.find((x) => x.id === "key")!.plain).toBe("Check that a file exists: a private file");
+    expect(p.steps.find((x) => x.id === "each")!.note).toContain("forEach over input.items");
+    expect(p.steps.find((x) => x.id === "each")!.plainNote).toContain("Repeats for each item in");
+    expect(p.steps.find((x) => x.id === "each")!.plainNote).not.toContain("forEach");
+    // Advanced raw fields unchanged.
+    expect(p.commands.join(" ")).toContain("/home/someone/bakery/scripts/deploy.ts");
+    expect(p.warnings.join(" ")).toContain("/home/someone/bakery/.env");
+    expect(p.writes).toContain("C:\\Users\\someone\\api-token.txt");
+  });
+
+  test("clean plan has no private-file flag; plain commands stay readable", () => {
+    const p = shapeWorkflowPreview(reviewDef, "/w/review-thing.ts", { range: "HEAD" }, "recorded");
+    expect(p.privateFile).toBeUndefined();
+    expect(p.plainCommands).toContain("bun test x.test.ts in tests");
+    expect(p.plainWarnings.join(" ")).toContain("can change files in: src");
+  });
+
+  test("broken-file list: plain file + plain errors, raw kept", async () => {
+    const { m } = manager(undefined, {
+      loadWorkflows: async () => loadResult([], [{
+        file: "/home/someone/workflows/broken.ts",
+        errors: ["cannot read /home/someone/.env in C:\\Users\\someone\\x.ts", "steps: empty"],
+      }]),
+    });
+    const list = await m.list();
+    const f = list.failures[0]!;
+    expect(f.file).toBe("/home/someone/workflows/broken.ts");
+    expect(f.plainFile).toBe("broken.ts in workflows");
+    expect(f.plainErrors.join(" ")).not.toContain("someone");
+    expect(f.plainErrors.join(" ")).not.toContain(".env");
+    expect(f.plainErrors.join(" ")).toContain("a private file");
+    expect(list.workflows).toHaveLength(0);
+  });
+
+  test("summary plain description hides paths; client starter reads plain only", async () => {
+    const { m } = manager(undefined, { loadWorkflows: async () => loadResult([hostileDef]) });
+    const list = await m.list();
+    expect(list.workflows[0]!.plainDescription).not.toContain("someone");
+    expect(list.workflows[0]!.description).toContain("/home/someone/bakery");
+    const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"));
+    const slice = html.slice(html.indexOf("function wfRenderList"), html.indexOf("function wfRenderRun"));
+    expect(slice).toContain("w.plainDescription");
+    expect(slice).toContain("f.plainFile");
+    expect(slice).toContain("f.plainErrors");
+    expect(slice).toContain("preview.plainCommands");
+    expect(slice).toContain("preview.plainWarnings");
+    expect(slice).toContain("preview.plainInputs");
+    expect(slice).toContain("step.plainNote");
+    expect(slice).toContain("Careful: this plan touches a private file");
+    expect(slice).toContain("needs a project pack first");
+    // Raw fields only behind the detail (advanced) branch.
+    expect(slice).not.toContain("preview.commands.join");
+    expect(slice).not.toContain("for (const w of preview.warnings)");
+    expect(slice).not.toContain("'note: ' + step.note));\n        if (step.children");
   });
 });

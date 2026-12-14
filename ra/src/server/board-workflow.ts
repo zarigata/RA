@@ -36,6 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
+import { plainApprovalText, plainPathLabel } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -79,6 +80,8 @@ export interface WorkflowInputSummary {
 export interface WorkflowSummary {
   name: string;
   description: string;
+  /** Starter description: path tokens in plain words. */
+  plainDescription: string;
   steps: number;
   budgetTokens: number;
   inputs: WorkflowInputSummary[];
@@ -89,7 +92,14 @@ export interface WorkflowSummary {
 
 export interface WorkflowListResult {
   workflows: WorkflowSummary[];
-  failures: Array<{ file: string; errors: string[] }>;
+  failures: Array<{
+    file: string;
+    errors: string[];
+    /** Starter broken-file label: file name + plain folder. */
+    plainFile: string;
+    /** Starter loader errors: path tokens in plain words. */
+    plainErrors: string[];
+  }>;
 }
 
 function summarizeInputs(def: WorkflowDef): WorkflowInputSummary[] {
@@ -109,6 +119,7 @@ export function summarizeWorkflow(loaded: LoadedWorkflow): WorkflowSummary {
   return {
     name: def.name,
     description: clean(def.description ?? "", 500),
+    plainDescription: plainApprovalText(clean(def.description ?? "", 500)).text,
     steps: def.steps.length,
     budgetTokens: def.budgetTokens,
     inputs: summarizeInputs(def),
@@ -132,11 +143,15 @@ export interface PreviewStep {
   deps: string[];
   children?: PreviewStep[];
   note?: string;
+  /** Starter note: path tokens in plain words. */
+  plainNote?: string;
 }
 
 export interface WorkflowPlanPreview {
   name: string;
   description: string;
+  /** Starter description: path tokens in plain words. */
+  plainDescription: string;
   file: string;
   mode: WorkflowLaunchMode;
   modeLabel: string;
@@ -153,37 +168,73 @@ export interface WorkflowPlanPreview {
   writes: string[];
   /** Commands the plan can run (gate argv + workflow-declared tools). */
   commands: string[];
+  /** Starter commands: paths in plain words, command kept readable. */
+  plainCommands: string[];
   warnings: string[];
+  /** Starter warnings: write scopes as plain file/folder labels. */
+  plainWarnings: string[];
   inputs: Array<{ name: string; value: string }>;
+  /** Starter inputs: path-like values in plain words. */
+  plainInputs: Array<{ name: string; value: string }>;
+  /** True when the plan touches a secret-looking file — UI warns. */
+  privateFile?: boolean;
 }
 
-function plainStep(step: WorkflowStep | ChildStep, mode: WorkflowLaunchMode): string {
+function plainStep(
+  step: WorkflowStep | ChildStep,
+  mode: WorkflowLaunchMode,
+): { text: string; privateFile: boolean } {
+  const say = (text: string) => ({ text, privateFile: false });
   switch (step.kind) {
     case "agent":
-      return mode === "live"
+      return say(mode === "live"
         ? `Ask an AI helper (${step.role})`
-        : `Ask a practice helper (${step.role}) — no AI model is called`;
+        : `Ask a practice helper (${step.role}) — no AI model is called`);
     case "moa":
-      return mode === "live"
+      return say(mode === "live"
         ? "Ask several AI helpers and compare their answers"
-        : "Ask several practice helpers and compare their answers — no AI models are called";
+        : "Ask several practice helpers and compare their answers — no AI models are called");
     case "tool":
-      return `Run a tool on this computer: ${step.tool}${step.write ? " (can change files)" : ""}`;
+      return say(`Run a tool on this computer: ${step.tool}${step.write ? " (can change files)" : ""}`);
     case "gate": {
       const check = step.check;
-      if (check.kind === "command") return `Check by running a command: ${check.argv.join(" ")}`;
-      if (check.kind === "test") return "Check by running tests";
-      if (check.kind === "file-exists") return `Check that a file exists: ${check.path}`;
-      if (check.kind === "file-contains") return `Check that ${check.path} contains expected text`;
-      return "Check an earlier step's result";
+      if (check.kind === "command") {
+        const plain = plainApprovalText(check.argv.join(" "));
+        return { text: `Check by running a command: ${plain.text}`, privateFile: plain.privateFile };
+      }
+      if (check.kind === "test") return say("Check by running tests");
+      if (check.kind === "file-exists") {
+        const label = plainPathLabel(check.path);
+        return { text: `Check that a file exists: ${label}`, privateFile: label === "a private file" };
+      }
+      if (check.kind === "file-contains") {
+        const label = plainPathLabel(check.path);
+        return { text: `Check that ${label} contains expected text`, privateFile: label === "a private file" };
+      }
+      return say("Check an earlier step's result");
     }
     case "branch":
-      return "Choose what happens next based on an earlier step";
+      return say("Choose what happens next based on an earlier step");
     case "parallel":
-      return step.forEach
+      return say(step.forEach
         ? "Repeat a step for each item in a list, several at a time"
-        : "Do several steps at the same time";
+        : "Do several steps at the same time");
   }
+}
+
+/** Starter step note: forEach budget jargon in plain words. */
+function plainNoteText(note: string): { text: string; privateFile: boolean } {
+  const unknown = note.match(/^forEach over (.+): item count known at run time/);
+  if (unknown) {
+    const over = plainApprovalText(unknown[1]!);
+    return { text: `Repeats for each item in ${over.text} — how many there are is only known when it runs.`, privateFile: over.privateFile };
+  }
+  const counted = note.match(/^forEach over (.+): (\d+) instance\(s\)$/);
+  if (counted) {
+    const over = plainApprovalText(counted[1]!);
+    return { text: `Repeats ${counted[2]} time${counted[2] === "1" ? "" : "s"}, once for each item in ${over.text}.`, privateFile: over.privateFile };
+  }
+  return plainApprovalText(note);
 }
 
 function stepWrites(step: WorkflowStep | ChildStep): boolean {
@@ -200,17 +251,22 @@ export function shapeWorkflowPreview(
 ): WorkflowPlanPreview {
   const plan = buildPlan(def, inputs);
   const byId = new Map<string, WorkflowStep>(def.steps.map((s) => [s.id, s]));
-  const shapeChild = (child: ChildStep, planned: { lane: string; budgetTokens: number; scopes: string[] }): PreviewStep => ({
+  let privateFile = false;
+  const shapeChild = (child: ChildStep, planned: { lane: string; budgetTokens: number; scopes: string[] }): PreviewStep => {
+    const plain = plainStep(child, mode);
+    if (plain.privateFile) privateFile = true;
+    return {
     id: child.id,
     title: clean(child.title ?? child.id, 200),
     kind: child.kind,
-    plain: clean(plainStep(child, mode), 500),
+    plain: clean(plain.text, 500),
     lane: planned.lane,
     budgetTokens: planned.budgetTokens,
     scopes: planned.scopes.map((s) => clean(s, 300)),
     writes: stepWrites(child),
     deps: [],
-  });
+    };
+  };
   const steps: PreviewStep[] = [];
   for (const wave of plan.waves) {
     for (const planned of wave) {
@@ -222,18 +278,22 @@ export function shapeWorkflowPreview(
           : step.kind === "parallel" && step.forEach
             ? [shapeChild(step.forEach.step, planned.children?.[0] ?? { lane: "", budgetTokens: 0, scopes: step.forEach.step.scopes ?? [] })]
             : undefined;
+      const plain = plainStep(step, mode);
+      if (plain.privateFile) privateFile = true;
+      const notePlain = planned.note ? plainNoteText(clean(planned.note, 300)) : null;
+      if (notePlain?.privateFile) privateFile = true;
       steps.push({
         id: step.id,
         title: clean(step.title ?? step.id, 200),
         kind: step.kind,
-        plain: clean(plainStep(step, mode), 500),
+        plain: clean(plain.text, 500),
         lane: planned.lane,
         budgetTokens: planned.budgetTokens,
         scopes: planned.scopes.map((s) => clean(s, 300)),
         writes: stepWrites(step) || Boolean(children?.some((c) => c.writes)),
         deps: planned.deps,
         ...(children ? { children } : {}),
-        ...(planned.note ? { note: clean(planned.note, 300) } : {}),
+        ...(planned.note ? { note: clean(planned.note, 300), plainNote: notePlain!.text } : {}),
       });
     }
   }
@@ -254,17 +314,46 @@ export function shapeWorkflowPreview(
   const warnings = [
     "A workflow is a program on your computer. Approving runs its steps for real — tool and check steps run commands even in a practice run.",
   ];
+  const plainWarnings = [...warnings];
   if (flat.some((s) => s.writes)) {
     warnings.push(
       writes.length
         ? `Some steps can change files in: ${writes.join(", ")}.`
         : "Some steps can change files (in isolated worktrees where the workflow declares it).",
     );
+    if (writes.length) {
+      const labels = writes.map((w) => plainPathLabel(w));
+      if (labels.includes("a private file")) privateFile = true;
+      const shown = labels.slice(0, 4);
+      const rest = labels.length - shown.length;
+      plainWarnings.push(
+        `Some steps can change files in: ${shown.join(", ")}${rest > 0 ? `, and ${rest} more place${rest === 1 ? "" : "s"}` : ""}.`,
+      );
+    } else {
+      plainWarnings.push("Some steps can change files (in separate copies of your project where the workflow declares it).");
+    }
   }
-  if (mode === "live") warnings.push("Real run: AI helpers may ask you here before changing files or running commands. Nothing is auto-approved from this page.");
+  if (mode === "live") {
+    const live = "Real run: AI helpers may ask you here before changing files or running commands. Nothing is auto-approved from this page.";
+    warnings.push(live);
+    plainWarnings.push(live);
+  }
+  const plainCommands = [...new Set(commands)].map((c) => {
+    const plain = plainApprovalText(c);
+    if (plain.privateFile) privateFile = true;
+    return plain.text;
+  });
+  const plainDescription = plainApprovalText(clean(def.description ?? "", 500));
+  if (plainDescription.privateFile) privateFile = true;
+  const plainInputs = Object.entries(inputs).map(([name, value]) => {
+    const plain = plainApprovalText(clean(typeof value === "string" ? value : JSON.stringify(value) ?? "", 500));
+    if (plain.privateFile) privateFile = true;
+    return { name, value: plain.text };
+  });
   return {
     name: def.name,
     description: clean(def.description ?? "", 500),
+    plainDescription: plainDescription.text,
     file: clean(file, 500),
     mode,
     modeLabel: modeLabel(mode),
@@ -279,7 +368,11 @@ export function shapeWorkflowPreview(
     totalStepBudget: plan.totalStepBudget,
     writes,
     commands: [...new Set(commands)],
+    plainCommands,
     warnings,
+    plainWarnings,
+    plainInputs,
+    ...(privateFile ? { privateFile: true } : {}),
     inputs: Object.entries(inputs).map(([name, value]) => ({
       name,
       value: clean(typeof value === "string" ? value : JSON.stringify(value) ?? "", 500),
@@ -491,6 +584,8 @@ export class BoardWorkflowManager {
       failures: failures.map((f) => ({
         file: clean(f.file, 500),
         errors: f.errors.slice(0, 5).map((e) => clean(e, 500)),
+        plainFile: plainPathLabel(clean(f.file, 500)),
+        plainErrors: f.errors.slice(0, 5).map((e) => plainApprovalText(clean(e, 500)).text),
       })),
     };
   }

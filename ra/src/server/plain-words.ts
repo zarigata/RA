@@ -515,13 +515,14 @@ const SECRET_PROSE_SEPARATED = new RegExp(
   SECRET_VALUE_PROSE,
   "gi",
 );
-// Reversed statement: "hunter2 is my password", quoted
-// passphrase first. Only a secret-looking or quoted value
+// Reversed statement: "hunter2 is my password", with
+// adjective(s) too ("hunter2 is my old backup api key"),
+// quoted passphrase first. Only a secret-looking or quoted value
 // hides, and a compound follower ("token limit", "password
 // manager") means the name is not stating a value at all.
 const SECRET_PROSE_REVERSED = new RegExp(
   `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
-  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their)\\s+)?)` +
+  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,2}?)` +
   `(${SECRET_NAME_PROSE})` +
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
   "gi",
@@ -535,6 +536,38 @@ const SECRET_PROSE_APPOSITIVE = new RegExp(
 );
 const SECRET_PROSE_PARENTHETICAL = new RegExp(
   `\\b(${SECRET_NAME_PROSE})(\\s*\\()${SECRET_VALUE_PROSE}(\\))`,
+  "gi",
+);
+// Longer/bare relative separation: "the password we agreed
+// on yesterday is hunter2", "the token you gave me last
+// week is …", comma-relative too. A compound follower
+// ("token limit we set is 5000", "password policy … is
+// strict") is not stating a value; status values stay
+// readable via the prose-word guard.
+const SECRET_PROSE_RELATIVE = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})` +
+  `((?:\\s*,\\s*|\\s+)` +
+  `(?!(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)` +
+  `(?:(?!(?:is|are|was|were)\\b)[\\w'\\u2019-]+(?:\\s+|,\\s*)){1,7}?` +
+  `(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)` +
+  SECRET_VALUE_PROSE,
+  "gi",
+);
+// Dash appositive: "the password — hunter2 — was rejected"
+// (en/hyphen dash and an unclosed dash too). Secret-looking
+// or quoted only, so ordinary dash asides stay readable.
+const SECRET_PROSE_DASH = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(\\s*[\\u2014\\u2013]\\s*|\\s+-\\s+)` +
+  `("[^"]*"|'[^']*'|` + "`[^`]*`" + `|[^\\s,;)\\]}\\u2014\\u2013]+)` +
+  `(\\s*[\\u2014\\u2013-](?![\\w]))?`,
+  "gi",
+);
+// Question form: "my password? hunter2", "my password?
+// It's hunter2". Secret-looking or quoted only, so
+// ordinary questions ("my password? I forgot it") stay.
+const SECRET_PROSE_QUESTION = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(\\?+\\s+(?:it['\\u2019]s\\s+|it is\\s+)?)` +
+  SECRET_VALUE_PROSE,
   "gi",
 );
 // List continuation after a hidden value: "the api keys are
@@ -589,6 +622,16 @@ function plainSecretWords(text: string): PlainApprovalText {
   out = out.replace(SECRET_PROSE_SEPARATED,
     (whole, name: string, sep: string, value: string) =>
       hideProse(whole, `${name}${sep}`, value));
+  out = out.replace(SECRET_PROSE_RELATIVE,
+    (whole, name: string, sep: string, value: string) => {
+      // A bare plural with a plain number is a count
+      // ("the tokens we used this month are 5000").
+      const core = value.replace(/[.!?;:]+$/, "");
+      if (/^(?:tokens|passwords)$/i.test(name) && /^\d+$/.test(core)) {
+        return whole;
+      }
+      return hideProse(whole, `${name}${sep}`, value);
+    });
   // Reversed/appositive hide only secret-looking or quoted
   // values — ordinary words in those slots are prose.
   const valueCore = (value: string): { core: string; trail: string; quoted: boolean } => {
@@ -621,6 +664,18 @@ function plainSecretWords(text: string): PlainApprovalText {
       if (!statedValue(value)) return whole;
       privateFile = true;
       return `${name}${open}(hidden)${close}`;
+    });
+  out = out.replace(SECRET_PROSE_DASH,
+    (whole, name: string, open: string, value: string, close?: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `${name}${open}(hidden)${valueCore(value).trail}${close ?? ""}`;
+    });
+  out = out.replace(SECRET_PROSE_QUESTION,
+    (whole, name: string, open: string, value: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `${name}${open}(hidden)${valueCore(value).trail}`;
     });
   // Direct adjacency only hides a secret-looking value, so
   // ordinary compounds ("password manager", "token budget") and

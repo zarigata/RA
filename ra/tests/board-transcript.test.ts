@@ -21,10 +21,12 @@ import {
   handleTranscriptApi,
   renderBoard,
   renderStarterConversations,
+  renderStarterRecent,
   type BoardState,
 } from "../src/server/web.ts";
 import {
   plainProjectLabel,
+  plainTaskTitle,
   plainProjectName,
   plainWhen,
   starterConversationMeta,
@@ -480,5 +482,43 @@ describe("plain words: starter render path-absence, advanced raw", () => {
     // Panel meta: plain branch reads projectLabel/whenWords.
     expect(html).toContain("t.projectLabel");
     expect(html).toContain("t.whenWords");
+  });
+});
+
+describe("plain words: starter recent work", () => {
+  const now = new Date(2026, 11, 13, 12).getTime();
+
+  test("path-like task titles become plain project words", () => {
+    expect(plainTaskTitle("/home/nick/projects/bakery", "/home/nick")).toBe("Work in bakery");
+    expect(plainTaskTitle("/home/nick", "/home/nick")).toBe("Work in your home folder");
+    expect(plainTaskTitle("/", "/home/nick")).toBe("Saved work");
+    expect(plainTaskTitle("fix the header and/or footer", "/home/nick"))
+      .toBe("fix the header and/or footer");
+    expect(plainTaskTitle("", "/home/nick")).toBe("Saved work");
+  });
+
+  test("recent list shows date words and no raw path (server render)", () => {
+    const state = controlledState(true);
+    state.tasks = [{
+      id: "t1", title: "/home/someone/private-tree/bakery", status: "done",
+      startedAt: new Date(2026, 11, 12, 18).getTime(), durationMs: 1000,
+      nodes: 1, tokensIn: 0, tokensOut: 0, costUsd: 0, reuse: 0, tests: "pass",
+    }];
+    const html = renderStarterRecent(state, now);
+    expect(html).toContain("Work in bakery");
+    expect(html).toContain("yesterday");
+    expect(html).not.toContain("/home/someone");
+    expect(html).not.toContain("private-tree");
+    expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  test("client recent render uses precomputed plain words only", () => {
+    const html = renderBoard(controlledState(true));
+    const start = html.indexOf("const recent = document.getElementById('starter-recent')");
+    const slice = html.slice(start, html.indexOf("// PromptUp:", start));
+    expect(slice).toContain("t.starterTitle");
+    expect(slice).toContain("t.starterWhen");
+    expect(slice).not.toContain("t.title");
+    expect(slice).not.toContain("toISOString");
   });
 });

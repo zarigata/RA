@@ -26,7 +26,7 @@ import { effortFor, profileSummary, providerEffortParams, providerKindForProfile
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessions, type Session } from "./session.ts";
 import { buildTranscript, sessionPreview } from "./transcript.ts";
-import { starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
+import { plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
 import { listWorkflowRuns } from "../workflows/runs.ts";
@@ -381,6 +381,9 @@ export interface TaskRow {
   tests: TestStatus;
   /** Workflow name when this row is a workflow run record (P5.5 compare). */
   workflow?: string;
+  /** Starter plain-words title/when (never a raw path/ISO date). */
+  starterTitle?: string;
+  starterWhen?: string;
 }
 
 export interface MoaBoardView {
@@ -1046,7 +1049,9 @@ export function buildBoardState(
     tasks: (() => {
       const live = buildTasks(base.tree);
       const liveIds = new Set(live.map((t) => t.id));
-      return [...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id)), ...legionRunTasks().filter((t) => !liveIds.has(t.id))];
+      const now = Date.now();
+      return [...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id)), ...legionRunTasks().filter((t) => !liveIds.has(t.id))]
+        .map((t) => ({ ...t, starterTitle: plainTaskTitle(t.title), starterWhen: plainWhen(t.startedAt, now) }));
     })(),
     moa,
     swarm: readSwarms(cwd),
@@ -2199,8 +2204,8 @@ function renderStarterStatus(s) {
       const li = el('li');
       const cls = { running: 'working', done: 'finished', error: 'attention', cancelled: 'stopped', saved: 'saved' }[t.status] || 'saved';
       li.appendChild(el('span', 'plain-pill plain-pill-' + cls, plainWord(t.status)));
-      li.appendChild(el('span', 'recent-title', t.title));
-      li.appendChild(el('span', 'recent-when', t.startedAt ? new Date(t.startedAt).toISOString().slice(0, 10) : ''));
+      li.appendChild(el('span', 'recent-title', t.starterTitle || 'Saved work'));
+      li.appendChild(el('span', 'recent-when', t.starterWhen || ''));
       ul.appendChild(li);
     }
     recent.appendChild(ul);
@@ -3745,15 +3750,16 @@ function renderStarterResult(state: BoardState): string {
   return `<div class="result-card"><h3>Latest result</h3>${lines.join("")}</div>`;
 }
 
-function renderStarterRecent(state: BoardState): string {
+export function renderStarterRecent(state: BoardState, now: number = Date.now()): string {
   const rows = state.tasks.slice(0, 6);
   if (!rows.length) {
     return `<div class="teaching-empty"><strong>Nothing here yet — that is normal.</strong> Your first request will appear in this list so you can see what happened and when.</div>`;
   }
   return `<ul class="recent-list">${rows.map((t) => {
     const st = plainStatus(t.status);
-    const when = t.startedAt ? new Date(t.startedAt).toISOString().slice(0, 10) : "";
-    return `<li><span class="plain-pill plain-pill-${st.cls}">${st.word}</span><span class="recent-title">${escapeHtml(t.title)}</span><span class="recent-when">${escapeHtml(when)}</span></li>`;
+    const when = t.starterWhen || plainWhen(t.startedAt, now);
+    const title = t.starterTitle || plainTaskTitle(t.title);
+    return `<li><span class="plain-pill plain-pill-${st.cls}">${st.word}</span><span class="recent-title">${escapeHtml(title)}</span><span class="recent-when">${escapeHtml(when)}</span></li>`;
   }).join("")}</ul>`;
 }
 

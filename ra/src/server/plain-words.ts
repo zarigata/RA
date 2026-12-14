@@ -155,3 +155,19 @@ export function starterConversationTitle(
   const label = plainProjectLabel(s.cwd, home);
   return label === "no project folder" ? "A past conversation" : `Conversation ${label}`;
 }
+
+/**
+ * Starter "Recent work" title: a real task title verbatim, but a
+ * path-like title (session-seeded rows carry the cwd) becomes
+ * plain project words — starter never shows a raw path.
+ */
+export function plainTaskTitle(title: unknown, home: string = homedir()): string {
+  if (typeof title !== "string" || !title.trim()) return "Saved work";
+  const t = title.trim();
+  const pathLike =
+    t.startsWith("/") || t.startsWith("~/") || t.startsWith("~\\") ||
+    /^[A-Za-z]:[\\/]/.test(t) || (!/\s/.test(t) && t.includes("/"));
+  if (!pathLike) return t;
+  const label = plainProjectLabel(t, home);
+  return label === "no project folder" ? "Saved work" : `Work ${label}`;
+}

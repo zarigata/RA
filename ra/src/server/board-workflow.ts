@@ -263,7 +263,7 @@ function plainStep(
         const plain = plainPlanCommand(check.argv);
         return { text: `Check the work — ${plain.text.charAt(0).toLowerCase()}${plain.text.slice(1)}`, privateFile: plain.privateFile };
       }
-      if (check.kind === "test") return say("Check by running tests");
+      if (check.kind === "test") return say("Check the work — run the project's automatic checks");
       if (check.kind === "file-exists") {
         const label = plainPathLabel(check.path);
         return { text: `Check that a file exists: ${label}`, privateFile: label === "a private file" };

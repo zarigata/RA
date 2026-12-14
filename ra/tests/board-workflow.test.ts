@@ -614,6 +614,40 @@ describe("starter workflow plan plain-words (hostile)", () => {
     expect(p.plainWarnings.join(" ")).toContain("can change files: 1 code folder");
   });
 
+  test("test gate plain line says automatic checks; hostile files/cwd never leak", () => {
+    const secret = "sk-" + "b".repeat(30);
+    const def: WorkflowDef = {
+      name: "gate-thing", description: "Check it", budgetTokens: 1_000,
+      steps: [
+        { kind: "gate", id: "plain", title: "tests pass", check: { kind: "test" } },
+        {
+          kind: "gate", id: "hostile", title: "tests pass",
+          check: {
+            kind: "test",
+            files: [`/home/someone/bakery/tests/${secret}.test.ts`, "C:\\Users\\someone\\.env", "x".repeat(5_000)],
+            cwd: "/home/someone/bakery",
+          },
+          inputs: ["plain"],
+        },
+        { kind: "gate", id: "empty", title: "tests pass", check: { kind: "test", files: [], cwd: "" }, inputs: ["hostile"] },
+      ],
+    };
+    const p = shapeWorkflowPreview(def, "/w/gate-thing.ts", {}, "recorded");
+    for (const step of p.steps) {
+      expect(step.plain).toBe("Check the work — run the project's automatic checks");
+      expect(step.plain).not.toContain("tests");
+      // Advanced keeps the raw title/kind.
+      expect(step.title).toBe("tests pass");
+      expect(step.kind).toBe("gate");
+    }
+    const plain = JSON.stringify(p.steps.map((x) => x.plain));
+    for (const leak of ["someone", secret, ".env", ".test.ts", "C:", "xxxx"]) {
+      expect(plain).not.toContain(leak);
+    }
+    expect(p.privateFile).toBeUndefined();
+    expect(p.checkSteps).toBe(3);
+  });
+
   test("broken-file list: plain file + plain errors, raw kept", async () => {
     const { m } = manager(undefined, {
       loadWorkflows: async () => loadResult([], [{

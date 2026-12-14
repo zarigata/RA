@@ -3321,7 +3321,7 @@ function wfRenderPlan() {
       const otherSteps = preview.stepCount - preview.aiSteps - preview.toolSteps - preview.checkSteps;
       const totals = detail
         ? preview.stepCount + ' steps: ' + preview.aiSteps + ' helper, ' + preview.toolSteps + ' tool, ' + preview.checkSteps + ' check' + (otherSteps > 0 ? ', ' + otherSteps + ' routing' : '') + ' · budget cap ' + fmtTokens(preview.budgetTokens) + ' tokens' + (preview.pack ? ' · pack ' + preview.pack : '')
-        : preview.stepCount + (preview.stepCount === 1 ? ' step' : ' steps') + ' in all: ' + preview.aiSteps + ' where a helper thinks, ' + preview.toolSteps + ' that use tools, ' + preview.checkSteps + ' that check the work' + (otherSteps > 0 ? ', ' + otherSteps + ' that choose what happens next' : '') + '.';
+        : preview.stepCount + (preview.stepCount === 1 ? ' step' : ' steps') + ' in all: ' + preview.aiSteps + ' where a helper thinks, ' + preview.toolSteps + ' that use tools, ' + preview.checkSteps + ' that check the work' + (otherSteps > 0 ? ', ' + otherSteps + (otherSteps === 1 ? ' that chooses what happens next' : ' that choose what happens next') : '') + '.';
       panel.appendChild(el('p', 'plan-lede', totals));
       const shownInputs = detail ? preview.inputs : preview.plainInputs;
       if (shownInputs && shownInputs.length) {

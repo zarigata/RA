@@ -76,6 +76,7 @@ describe("client picks cost + totals by mode", () => {
 
   test("starter totals are plain; routing/token-cap stay advanced-only", () => {
     expect(slice).toContain("where a helper thinks");
+    expect(slice).toContain("that chooses what happens next");
     expect(slice).toContain("that choose what happens next");
     // The jargon counts exist exactly once, in the detail arm.
     expect(slice.split("' routing'").length - 1).toBe(1);

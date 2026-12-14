@@ -283,16 +283,27 @@ function plainStep(
   }
 }
 
+/** Starter words for a forEach source: "input.candidates" is the
+ *  list the user gave the plan, never the raw expression. */
+function plainNoteSource(expr: string): { text: string; privateFile: boolean } {
+  const input = expr.trim().match(/^input\.([A-Za-z0-9_-]+)$/);
+  if (input) {
+    const name = plainInputName(input[1]!);
+    return { text: name === "Setting" ? "the list you gave it" : `the ${name.toLowerCase()} you gave it`, privateFile: false };
+  }
+  return plainApprovalText(expr);
+}
+
 /** Starter step note: forEach budget jargon in plain words. */
 function plainNoteText(note: string): { text: string; privateFile: boolean } {
   const unknown = note.match(/^forEach over (.+): item count known at run time/);
   if (unknown) {
-    const over = plainApprovalText(unknown[1]!);
+    const over = plainNoteSource(unknown[1]!);
     return { text: `Repeats for each item in ${over.text} — how many there are is only known when it runs.`, privateFile: over.privateFile };
   }
   const counted = note.match(/^forEach over (.+): (\d+) instance\(s\)$/);
   if (counted) {
-    const over = plainApprovalText(counted[1]!);
+    const over = plainNoteSource(counted[1]!);
     return { text: `Repeats ${counted[2]} time${counted[2] === "1" ? "" : "s"}, once for each item in ${over.text}.`, privateFile: over.privateFile };
   }
   return plainApprovalText(note);

@@ -157,6 +157,20 @@ describe("workflow plan preview plain commands/titles, raw kept", () => {
     expect(p.steps[0]!.title).toBe("grep harness matrix.ts");
   });
 
+  test("forEach note names the given list, never input.<name>", () => {
+    const each = {
+      name: "each-thing", description: "x", budgetTokens: 1000,
+      inputs: { candidates: { type: "json", default: [1, 2] } },
+      steps: [{ id: "each", kind: "parallel", title: "Together",
+        forEach: { over: "input.candidates", maxItems: 10,
+          step: { id: "work", kind: "agent", role: "scout", prompt: "x", budgetTokens: 100 } } }],
+    } as unknown as WorkflowDef;
+    const p = shapeWorkflowPreview(each, "/w/each.ts", { candidates: [1, 2] }, "recorded");
+    expect(p.steps[0]!.plainNote).toContain("once for each item in the suggestions you gave it");
+    expect(p.steps[0]!.plainNote).not.toContain("input.candidates");
+    expect(p.steps[0]!.note).toContain("forEach over input.candidates");
+  });
+
   test("client heading splits by mode; starter reads plainCommands only", () => {
     const html = renderBoard(buildBoardState(new AgentTreeStore(), Date.now(), "/tmp"));
     const slice = html.slice(html.indexOf("function wfRenderList"), html.indexOf("function wfRenderRun"));

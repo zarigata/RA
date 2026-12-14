@@ -94,7 +94,11 @@ parameter = starter.
 - **Advanced** — every existing Board surface below, reorganised
   behind section nav, plus the full skills registry and a keyboard-first
   **Ctrl+K command palette** (jump to section, switch mode, composer /
-  PromptUp / Run actions; arrows + Enter, Esc closes).
+  PromptUp / Run actions; arrows + Enter, Esc closes). In Starter the
+  palette lists only plain-words commands — Advanced section jumps
+  (MoA/harness/worktrees) stay hidden until Advanced; the footer is
+  plain words in Starter and the full API reference in Advanced
+  (2026-12-14 starter jargon audit, test-pinned).
 - **Run / Stop / approvals (P9 queue #1, 2026-12-13):** `POST /api/run`
   starts the real `ra run` pipeline (`runFullDevTask`) through
   `BoardRunManager` (`ra/src/server/board-run.ts`): one Board run at a

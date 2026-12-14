@@ -483,7 +483,7 @@ const SECRET_NAME_WORDS: Array<[RegExp, string]> = [
 // "the value is …") so the pronoun is not hidden in the
 // value's place while the value leaks.
 const SECRET_ASSIGNMENT =
-  /\b(api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*(?:=>|->|\u2192|[:=])\s*(?:(?:it['\u2019]s|it is|the value is|value)\s+)?)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
+  /\b(api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*(?:=>|->|\u2192|[:=])\s*(?:(?:it['\u2019]s|it is|the value is|value|see(?: also)?|reads?|says?)\s*:?\s+)?)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
 const SECRET_STATUS_WORDS =
   /^(?:required|missing|expired|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden)$/i;
 // A secret value stated in plain prose: "the password is hunter2",
@@ -497,7 +497,7 @@ const SECRET_NAME_PROSE =
   "(?:api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|tokens?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))";
 const SECRET_VALUE_PROSE = "(\"[^\"]*\"|'[^']*'|`[^`]*`|[^\\s,;)\\]}]+)";
 const SECRET_PROSE_COPULA = new RegExp(
-  `\\b(${SECRET_NAME_PROSE})(\\s+(?:is|are|was|were|equals)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+)?)${SECRET_VALUE_PROSE}`,
+  `\\b(${SECRET_NAME_PROSE})(\\s+(?:is|are|was|were|equals)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+|see(?: also)?\\s+)?)${SECRET_VALUE_PROSE}`,
   "gi",
 );
 // Markdown-wrapped name: "**password**: hunter2",
@@ -718,6 +718,59 @@ const SECRET_PROSE_REVERSED_BRACKET = new RegExp(
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
   "gi",
 );
+// Punctuation-joined value: "password.hunter2 was
+// rejected", "#"/"@"/"+"/"~"/"*"/"%"/"&"/"!"/"?"/"$"/
+// "^"/"<…>"/"\"/"_"/"-" joiners, spaced joiners too,
+// and reversed "hunter2.password". Secret-looking,
+// quoted or PIN (three digits or more, so an ordinal
+// like "password#1" stays) only, and a counting number
+// stays, so compounds and files ("password.manager",
+// "password@home", "password.txt", "password-manager")
+// stay readable.
+const SECRET_JOINER_VALUE =
+  "(\"[^\"]*\"|'[^']*'|`[^`]*`|[^\\s,;)\\]}<>]+)";
+const SECRET_COUNT_GUARD =
+  "(?![A-Za-z0-9])(?!\\s+(?:attempts?|tries|times?|days?|weeks?|months?|years?|characters?|letters?|digits?|users?|accounts?|failures?|errors?|requests?|tokens?|passwords?|keys?)\\b)";
+const SECRET_PROSE_JOINER = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(\\s*[.#@+~*%&!$^<>?\\\\_-]+\\s*)` +
+  SECRET_JOINER_VALUE + SECRET_COUNT_GUARD,
+  "gi",
+);
+const SECRET_PROSE_REVERSED_JOINER = new RegExp(
+  `(?<![\\w/\\\\-])${SECRET_JOINER_VALUE}` +
+  `(\\s*[.#@+~*%&!$^<>?\\\\_-]+\\s*)` +
+  `(${SECRET_NAME_PROSE})` +
+  `(?![\\w/\\\\-])(?![-_.](?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)` +
+  `(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?|attempts?|tries|times?)\\b)`,
+  "gi",
+);
+// See form: "password see hunter2", "the password (see
+// hunter2) was rejected", bracket/dash/comma asides and
+// "see also" too. Secret-looking, quoted or PIN only,
+// and a counting number stays, so "password see the
+// policy" and "see the password policy" stay readable.
+const SECRET_PROSE_SEE = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})` +
+  `((?:\\s*\\(\\s*|\\s*\\[\\s*|\\s*\\{\\s*|\\s*[\\u2014\\u2013]\\s*|\\s+-\\s+|\\s*,\\s*|\\s+)` +
+  `see(?: also)?\\s*:?\\s+(?:it['\\u2019]s\\s+|it is\\s+)?)` +
+  SECRET_VALUE_PROSE + SECRET_COUNT_GUARD,
+  "gi",
+);
+// Stating-verb form: "the password reads hunter2", "my
+// password says hunter2", "reads as", "says:", past and
+// plural, "is read/shown as", shows/displays/spells too.
+// Secret-looking, quoted or PIN only, and a counting
+// number stays, so "the password reads clearly", "my
+// password says hello" and "says it is required" stay
+// readable.
+const SECRET_PROSE_STATING = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})` +
+  `(\\s+(?:(?:is|are|was|were)\\s+(?:read|shown|displayed|spelled|said)\\s+(?:as\\s+|:?\\s*)` +
+  `|(?:reads?|says?|said|shows?|showed|shown|displays?|displayed|spells?|spelled|contains?|holds?)(?:\\s+as\\s+|\\s*:\\s*|\\s+))` +
+  `(?:it['\\u2019]s\\s+|it is\\s+)?)` +
+  SECRET_VALUE_PROSE + SECRET_COUNT_GUARD,
+  "gi",
+);
 // Parenthetical/dash relative: "the password (the one we
 // agreed on yesterday) is hunter2", long form too ("the
 // password (the one we agreed on together at the bakery
@@ -757,7 +810,7 @@ const SECRET_LIST_NEXT =
 // Words after a secret name that describe it, never state its
 // value. Anything else after a copula is treated as the value.
 const SECRET_PROSE_WORDS =
-  /^(?:required|missing|expired|expiring|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden|safe|protected|encrypted|stored|saved|shared|changed|reset|forgotten|lost|strong|weak|long|short|longer|shorter|same|different|new|old|correct|incorrect|valid|accepted|rejected|locked|unlocked|disabled|enabled|active|inactive|available|unavailable|private|public|personal|mine|yours|his|hers|ours|theirs|the|a|an|this|that|it|not|never|always|now|still|already|very|too|more|less|about|for|from|with|without|in|on|at|to|of|and|or|but|if|when|working|failing|coming|going|important|essential|confidential|sensitive|necessary|mandatory|optional|temporary|permanent|unique|random|generated|chosen|typed|entered|provided|given|known|visible|masked|shown|displayed|rotated|revoked|refreshed|renewed|updated|created|deleted|removed|added|issued|granted|denied|checked|verified|tested|used|listed|leaked|exposed|compromised|stolen|published|documented|mentioned|described|explained|included|excluded|supported|allowed|blocked|limited|counted|measured|reported|logged|audited|called|named)$/i;
+  /^(?:required|missing|expired|expiring|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden|safe|protected|encrypted|stored|saved|shared|changed|reset|forgotten|lost|strong|weak|long|short|longer|shorter|same|different|new|old|correct|incorrect|valid|accepted|rejected|locked|unlocked|disabled|enabled|active|inactive|available|unavailable|private|public|personal|mine|yours|his|hers|ours|theirs|the|a|an|this|that|it|not|never|always|now|still|already|very|too|more|less|about|for|from|with|without|in|on|at|to|of|and|or|but|if|when|working|failing|coming|going|important|essential|confidential|sensitive|necessary|mandatory|optional|temporary|permanent|unique|random|generated|chosen|typed|entered|provided|given|known|visible|masked|shown|displayed|rotated|revoked|refreshed|renewed|updated|created|deleted|removed|added|issued|granted|denied|checked|verified|tested|used|listed|leaked|exposed|compromised|stolen|published|documented|mentioned|described|explained|included|excluded|supported|allowed|blocked|limited|counted|measured|reported|logged|audited|called|named|read|reads|see|says|said|shows|spells|contains|holds)$/i;
 
 /** True when a bare token reads as a written secret value. */
 function secretLookingValue(core: string): boolean {
@@ -778,6 +831,63 @@ function plainSecretWords(text: string): PlainApprovalText {
     privateFile = true;
     return "(hidden)";
   });
+  // Stated-value slots (joiner/see/stating-verb and the
+  // reversed/appositive family below) hide only
+  // secret-looking, quoted or PIN values — ordinary words
+  // in those slots are prose.
+  const valueCore = (value: string): { core: string; trail: string; quoted: boolean } => {
+    const quoted = /^["'`]/.test(value);
+    const trail = quoted ? "" : value.match(/[.!?;:]+$/)?.[0] ?? "";
+    const core = (trail ? value.slice(0, -trail.length) : value)
+      .replace(/^["'`]|["'`]$/g, "");
+    return { core, trail, quoted };
+  };
+  const statedValue = (value: string): boolean => {
+    const { core, quoted } = valueCore(value);
+    if (!core || core.startsWith("(hidden")) return false;
+    if (!quoted && SECRET_PROSE_WORDS.test(core)) return false;
+    // A bare number in a stated-value slot (dash/question/
+    // exclamation/reversed/appositive/list) is a PIN, not a
+    // count — counting numbers are guarded at the dash and
+    // question forms, compound followers at the reversed
+    // form ("5000 is my token limit" stays readable).
+    return quoted || secretLookingValue(core) || /^\d+$/.test(core);
+  };
+  // A joined PIN needs three digits or more, so an ordinal
+  // or version ("password#1", "password.12") stays.
+  const joinedValue = (value: string): boolean => {
+    const { core, quoted } = valueCore(value);
+    if (!core || core.startsWith("(hidden")) return false;
+    if (!quoted && SECRET_PROSE_WORDS.test(core)) return false;
+    return quoted || secretLookingValue(core) || /^\d{3,}$/.test(core);
+  };
+  // Joiner/see/stating-verb forms run before assignment
+  // and copula, so a tail word ("see", "read") is never
+  // hidden in the value's place while the value leaks.
+  out = out.replace(SECRET_PROSE_JOINER,
+    (whole, name: string, sep: string, value: string) => {
+      if (!joinedValue(value)) return whole;
+      privateFile = true;
+      return `${name}${sep}(hidden)${valueCore(value).trail}`;
+    });
+  out = out.replace(SECRET_PROSE_REVERSED_JOINER,
+    (whole, value: string, sep: string, name: string) => {
+      if (!joinedValue(value)) return whole;
+      privateFile = true;
+      return `(hidden)${sep}${name}`;
+    });
+  out = out.replace(SECRET_PROSE_SEE,
+    (whole, name: string, sep: string, value: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `${name}${sep}(hidden)${valueCore(value).trail}`;
+    });
+  out = out.replace(SECRET_PROSE_STATING,
+    (whole, name: string, sep: string, value: string) => {
+      if (!statedValue(value)) return whole;
+      privateFile = true;
+      return `${name}${sep}(hidden)${valueCore(value).trail}`;
+    });
   out = out.replace(SECRET_ASSIGNMENT, (whole, name: string, sep: string, value: string) => {
     const bare = value.replace(/^["'`]|["'`]$/g, "");
     if (!bare || SECRET_STATUS_WORDS.test(bare) || bare.startsWith("(hidden")) return whole;
@@ -849,26 +959,6 @@ function plainSecretWords(text: string): PlainApprovalText {
 };
   out = out.replace(SECRET_PROSE_RELATIVE_STATED, hideRelative);
   out = out.replace(SECRET_PROSE_RELATIVE, hideRelative);
-  // Reversed/appositive hide only secret-looking or quoted
-  // values — ordinary words in those slots are prose.
-  const valueCore = (value: string): { core: string; trail: string; quoted: boolean } => {
-    const quoted = /^["'`]/.test(value);
-    const trail = quoted ? "" : value.match(/[.!?;:]+$/)?.[0] ?? "";
-    const core = (trail ? value.slice(0, -trail.length) : value)
-      .replace(/^["'`]|["'`]$/g, "");
-    return { core, trail, quoted };
-  };
-  const statedValue = (value: string): boolean => {
-    const { core, quoted } = valueCore(value);
-    if (!core || core.startsWith("(hidden")) return false;
-    if (!quoted && SECRET_PROSE_WORDS.test(core)) return false;
-    // A bare number in a stated-value slot (dash/question/
-    // exclamation/reversed/appositive/list) is a PIN, not a
-    // count — counting numbers are guarded at the dash and
-    // question forms, compound followers at the reversed
-    // form ("5000 is my token limit" stays readable).
-    return quoted || secretLookingValue(core) || /^\d+$/.test(core);
-  };
   out = out.replace(SECRET_PROSE_REVERSED,
     (whole, value: string, sep: string, name: string) => {
       if (!statedValue(value)) return whole;

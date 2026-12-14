@@ -24,9 +24,9 @@ describe("plainPlanCommand", () => {
     expect(plainPlanCommand(["pytest", "-q"]).text)
       .toBe("Run the project's automatic checks");
     expect(plainPlanCommand(["bun", "run", "{cwd}/scripts/deploy.ts"]).text)
-      .toBe("Run a saved script (deploy.ts in scripts)");
+      .toBe("Run the saved \u201cPublish\u201d script");
     expect(plainPlanCommand(["node", "/home/someone/bakery/tools/tidy.js"]).text)
-      .toBe("Run a saved script (tidy.js in tools)");
+      .toBe("Run the saved \u201cTidy\u201d script");
     expect(plainPlanCommand(["bun", "run", "deploy-prod"]).text)
       .toBe("Run the project's saved \u201cDeploy prod\u201d job");
     expect(plainPlanCommand(["python3", "-m", "bakery.tidy"]).text)
@@ -35,6 +35,49 @@ describe("plainPlanCommand", () => {
       .toBe("Download or update the extra parts this project uses");
     expect(plainPlanCommand(["npx", "some-tool"]).text)
       .toBe("Download and run a tool from the internet");
+  });
+
+test("saved scripts read by purpose words, never file/folder labels", () => {
+    // Real bundled commands (workflows/matrix-refresh.ts).
+    expect(plainPlanCommand(["bun", "{cwd}/ra/src/cli.ts"]).text)
+      .toBe("Run a saved script on this computer");
+    expect(plainPlanCommand(["bun", "{cwd}/ra/src/legion/apply-profiles-cli.ts",
+      "{cwd}/ra/src/harness/matrix.ts"]).text)
+      .toBe("Run the saved \u201cApply AI model setups\u201d script");
+    expect(plainPlanCommand(["bun", "run", "scripts/deploy-v2.ts"]).text)
+      .toBe("Run the saved \u201cPublish\u201d script");
+    expect(plainPlanCommand(["python3", "tools/fetchPrices.py"]).text)
+      .toBe("Run the saved \u201cBring in prices\u201d script");
+    expect(plainPlanCommand(["bun", "run", "{cwd}/scripts/backup.2026.ts"]).text)
+      .toBe("Run the saved \u201cBackup\u201d script");
+    // Generic, placeholder, secret and tiny stems invent no purpose.
+    for (const argv of [
+      ["bun", "run", "scripts/index.ts"],
+      ["bun", "run", "scripts/{input.name}.ts"],
+      ["bun", "run", "scripts/api-token-helper.ts"],
+      ["bun", "x.ts"],
+      ["deno", "run", "--allow-all", "main.ts"],
+    ]) {
+      const plain = plainPlanCommand(argv);
+      expect(plain.text).toBe("Run a saved script on this computer");
+      expect(plain.text).not.toMatch(/\.(ts|js|py)\b|\b(src|scripts|tools|legion)\b/);
+    }
+    expect(plainPlanCommand(["bun", "run", "scripts/api-token-helper.ts"]).privateFile).toBe(true);
+  });
+
+  test("reading a file names its kind only, never its label", () => {
+    expect(plainPlanCommand(["cat", "src/matrix.ts"]).text)
+      .toBe("Read a code file on this computer");
+    expect(plainPlanCommand(["cat", "docs/guide.md"]).text)
+      .toBe("Read a text file on this computer");
+    expect(plainPlanCommand(["cat", "tests/till.test.ts"]).text)
+      .toBe("Read an automatic-check file on this computer");
+    expect(plainPlanCommand(["cat", "{cwd}/{input.file}"]).text)
+      .toBe("Read a file (which file is decided when it runs) on this computer");
+    const secret = plainPlanCommand(["cat", "/home/someone/.env"]);
+    expect(secret.text).toBe("Read a private file on this computer");
+    expect(secret.privateFile).toBe(true);
+    expect(plainPlanCommand(["cat"]).text).toBe("Read a file on this computer");
   });
 
   test("decision-relevant effects are named, never softened away", () => {
@@ -138,7 +181,7 @@ describe("workflow plan preview plain commands/titles, raw kept", () => {
   test("starter reads descriptions + translated titles; advanced exact", () => {
     const p = shapeWorkflowPreview(def, "/w/tidy.ts", {}, "recorded");
     expect(p.plainCommands).toContain("Run the project's automatic checks");
-    expect(p.plainCommands).toContain("Saved copy fetch — run a saved script (snapshot.ts in scripts)");
+    expect(p.plainCommands).toContain("Saved copy fetch — run the saved \u201cSaved copy\u201d script");
     const plain = JSON.stringify({
       c: p.plainCommands,
       t: p.steps.map((s) => [s.plainTitle, s.plain, ...(s.children ?? []).map((k) => k.plainTitle)]),

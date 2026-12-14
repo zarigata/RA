@@ -1311,7 +1311,7 @@ export function plainStepTool(tool: unknown): string {
  * its argv. Starter never reads shell text: no program flags, no
  * `{cwd}`-style placeholders, no paths, no secret values. What it
  * reads is what the command does in human words — automatic
- * checks, a saved script (named by its plain file label), the
+ * checks, a saved script (named by its purpose words), the
  * project's saved history, deleting files, fetching from the
  * internet (site words only) — because approving the plan is the
  * decision. Anything unrecognised, and any command the author
@@ -1350,12 +1350,68 @@ function programWord(token: string): string {
   return base.toLowerCase().replace(/\.(exe|cmd|bat|com)$/, "").replace(/[\d.]+$/, "");
 }
 
-/** Plain label for a script/file argument, placeholders resolved. */
-function scriptLabel(arg: string, home: string): string {
-  const resolved = arg.replace(/^\{cwd\}[\\/]?/, "").replace(/\{cwd\}/g, "project");
-  if (!resolved || resolved === "project") return "";
-  const label = plainPathLabel(resolved, home);
-  return label === "a file" ? "" : label;
+// Script-stem words that say nothing about purpose on their own,
+// and entrypoint markers dropped from the end of a longer name
+// ("apply-profiles-cli" is about applying setups, not about "cli").
+const GENERIC_SCRIPT_STEMS = new Set([
+  "index", "main", "app", "run", "start", "script", "mod", "__main__",
+  "util", "utils", "helper", "helpers", "common", "shared", "lib",
+  "core", "entry", "cli", "cmd", "runner", "tool", "tools",
+]);
+const SCRIPT_STEM_WORDS: Record<string, string> = {
+  deploy: "publish",
+  fetch: "bring-in",
+  config: "settings",
+  auth: "sign-in",
+  db: "saved-information",
+  sync: "update",
+  init: "set-up",
+};
+
+/**
+ * Purpose words for a script argument ("{cwd}/scripts/deploy.ts"
+ * -> "Publish", "apply-profiles-cli.ts" -> "Apply AI model
+ * setups"): the file stem split and translated, extension, folder,
+ * version and entrypoint markers dropped. A generic, secret-looking
+ * or placeholder stem returns "" — the caller reads a plain saved
+ * script instead of inventing a purpose or leaking a file label.
+ */
+function scriptLabel(arg: string): string {
+  const resolved = arg.replace(/^\{cwd\}[\\/]?/, "");
+  const last = segmentsOf(resolved).pop() ?? "";
+  if (!last || /\{[^}]*\}/.test(last)) return "";
+  if (looksSecret(last) || PRIVATE_FILE.test(last)) return "";
+  let stem = last;
+  while (/\.[a-z0-9]{1,8}$/i.test(stem) && !stem.startsWith(".")) {
+    stem = stem.replace(/\.[a-z0-9]{1,8}$/i, "");
+  }
+  const words = stem
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .split(/[-_.\s]+/)
+    .filter(Boolean)
+    .map((w) => w.toLowerCase());
+  while (words.length && /^v?\d+(\.\d+)*$/.test(words[words.length - 1]!)) words.pop();
+  while (words.length > 1 && GENERIC_SCRIPT_STEMS.has(words[words.length - 1]!)) words.pop();
+  if (!words.length || words.every((w) => GENERIC_SCRIPT_STEMS.has(w))) return "";
+  if (words.join("").length < 2) return "";
+  const slug = words.map((w) => SCRIPT_STEM_WORDS[w] ?? w).join("-");
+  const name = plainDisplayName(slug, "");
+  return name && !/\./.test(name) ? name : "";
+}
+
+/** Starter kind words for a file a command reads ("a code file"). */
+function readFileKind(arg: string, home: string): string {
+  const resolved = arg.replace(/^\{cwd\}[\\/]?/, "");
+  const kind = writeScopeKind(resolved, home);
+  if (kind === "private") return "a private file";
+  if (kind === "decided") return "a file (which file is decided when it runs)";
+  const singular = WRITE_KINDS[kind]?.[0];
+  if (!singular || kind.endsWith("-folder") || kind === "folder" ||
+      kind === "outside-folder" || kind === "home-folder" ||
+      kind === "project-folder" || kind === "whole-computer") {
+    return "a file";
+  }
+  return `${/^[aeiou]/i.test(singular) ? "an" : "a"} ${singular}`;
 }
 
 const CHECK_PROGRAMS = new Set(["pytest", "jest", "vitest", "mocha", "phpunit", "rspec"]);
@@ -1373,7 +1429,7 @@ export function plainPlanCommand(argv: unknown, home: string = homedir()): Plain
   const words = args.filter((a) => !a.startsWith("-"));
   const first = (words[0] ?? "").toLowerCase();
   const scriptArg = words.find((a) => /[\\/]/.test(a) || /\.[a-z0-9]{1,8}$/i.test(a));
-  const script = scriptArg ? scriptLabel(scriptArg, home) : "";
+  const script = scriptArg ? scriptLabel(scriptArg) : "";
   const isCheckScript = scriptArg !== undefined &&
     /(^|[\\/._-])(test|tests|spec|check|verify)([\\/._-]|$)/i.test(scriptArg);
 
@@ -1395,7 +1451,10 @@ export function plainPlanCommand(argv: unknown, home: string = homedir()): Plain
     }
     return say("Run a command the workflow author wrote out in full — switch to Advanced to read it exactly before approving");
   }
-  if (CHECK_PROGRAMS.has(program) || isCheckScript ||
+  // A check-looking file only means checks when a runtime runs it;
+  // reading one ("cat tests/till.test.ts") is still just reading.
+  if (CHECK_PROGRAMS.has(program) ||
+      (isCheckScript && (RUNTIME_PROGRAMS.has(program) || PACKAGE_PROGRAMS.has(program))) ||
       (first === "test" && (RUNTIME_PROGRAMS.has(program) || PACKAGE_PROGRAMS.has(program)))) {
     return say("Run the project's automatic checks");
   }
@@ -1416,7 +1475,9 @@ export function plainPlanCommand(argv: unknown, home: string = homedir()): Plain
   }
   if (["find", "fd", "ls", "dir", "tree"].includes(program)) return say("List files on this computer");
   if (["cat", "head", "tail", "less", "more", "type"].includes(program)) {
-    return say(script ? `Read a file on this computer (${script})` : "Read a file on this computer");
+    return say(scriptArg
+      ? `Read ${readFileKind(scriptArg, home)} on this computer`
+      : "Read a file on this computer");
   }
   if (["cp", "copy", "xcopy", "robocopy"].includes(program)) return say("Copy files on this computer");
   if (["mv", "move", "ren", "rename"].includes(program)) return say("Move or rename files on this computer");
@@ -1475,13 +1536,14 @@ export function plainPlanCommand(argv: unknown, home: string = homedir()): Plain
   }
   if (RUNTIME_PROGRAMS.has(program)) {
     if (first === "run" || first === "exec") {
-      if (script) return say(`Run a saved script (${script})`);
+      if (script) return say(`Run the saved \u201c${script}\u201d script`);
+      if (scriptArg) return say("Run a saved script on this computer");
       const job = words[1] ? plainDisplayName(words[1], "") : "";
       if (words[1] && /^(test|check|verify)/i.test(words[1])) return say("Run the project's automatic checks");
       return say(job ? `Run the project's saved \u201c${job}\u201d job` : "Run one of this project's saved jobs");
     }
     if (args.includes("-m")) return say("Run a saved part of this project");
-    return say(script ? `Run a saved script (${script})` : "Run a saved script on this computer");
+    return say(script ? `Run the saved \u201c${script}\u201d script` : "Run a saved script on this computer");
   }
   const name = plainDisplayName(program, "");
   return say(name

@@ -594,7 +594,8 @@ describe("starter workflow plan plain-words (hostile)", () => {
     expect(p.privateFile).toBe(true);
     expect(p.plainWarnings.join(" ")).toContain("2 private files");
     expect(p.plainWarnings.join(" ")).toContain("1 more place");
-    expect(p.plainCommands.join(" ")).toContain("deploy.ts in scripts");
+    expect(p.plainCommands.join(" ")).toContain("Run the saved \u201cPublish\u201d script");
+    expect(p.plainCommands.join(" ")).not.toContain("deploy.ts");
     expect(p.steps.find((x) => x.id === "key")!.plain).toBe("Check that a file exists: a private file");
     expect(p.steps.find((x) => x.id === "each")!.note).toContain("forEach over input.items");
     expect(p.steps.find((x) => x.id === "each")!.plainNote).toContain("Repeats for each item in");

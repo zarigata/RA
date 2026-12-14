@@ -222,10 +222,11 @@ parameter = starter.
      labelled a limit not a price quote), then the exact plan in
      plain words: every step, write scopes, commands the plan can
      run, warnings. Starter plan words are server-precomputed plain
-     fields (2026-12-14): command lines and check paths read
-     "deploy.ts in scripts", secret-looking files read "a private
-     file" with a brass warning in both modes, write scopes are
-     plain file/folder labels, step notes lose their forEach jargon,
+     fields (2026-12-14): command lines read as what they do
+     ("Run the saved \u201cPublish\u201d script", "Read a code file"),
+     secret-looking files read "a private file" with a brass warning
+     in both modes, write scopes read by kind and count, step notes
+     lose their forEach jargon,
      input defaults display in plain words (an untouched field still
      submits the real default), workflow card/plan descriptions and
      input labels/help read in plain words (operator jargon swapped

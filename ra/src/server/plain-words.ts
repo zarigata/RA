@@ -469,6 +469,38 @@ const SECRET_ASSIGNMENT =
   /\b(api[-_ ]?key|apiKey|private[-_ ]?key|privateKey|secret[-_ ]?key|secretKey|client[-_ ]?secret|clientSecret|access[-_ ]?token|accessToken|auth[-_ ]?token|authToken|refresh[-_ ]?token|refreshToken|authorization|credentials?|password|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*[:=]\s*)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
 const SECRET_STATUS_WORDS =
   /^(?:required|missing|expired|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden)$/i;
+// A secret value stated in plain prose: "the password is hunter2",
+// "your api key was …", quoted passphrase, negated/plural copula,
+// "password is set to …", "set the api key to …", or a
+// secret-looking value directly after the name ("password
+// hunter2"). Status prose ("the password is required/wrong", "the
+// token is expired", "password manager") is not a value and stays
+// readable — the prose-word list below is that guard.
+const SECRET_NAME_PROSE =
+  "(?:api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|tokens?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))";
+const SECRET_VALUE_PROSE = "(\"[^\"]*\"|'[^']*'|`[^`]*`|[^\\s,;)\\]}]+)";
+const SECRET_PROSE_COPULA = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+)?)${SECRET_VALUE_PROSE}`,
+  "gi",
+);
+const SECRET_PROSE_VERB = new RegExp(
+  `\\b((?:set|change|reset|update)\\s+(?:the\\s+|your\\s+|my\\s+)?${SECRET_NAME_PROSE}\\s+to\\s+)${SECRET_VALUE_PROSE}`,
+  "gi",
+);
+const SECRET_PROSE_ADJACENT = new RegExp(
+  `\\b(${SECRET_NAME_PROSE})(\\s+)${SECRET_VALUE_PROSE}`,
+  "gi",
+);
+// Words after a secret name that describe it, never state its
+// value. Anything else after a copula is treated as the value.
+const SECRET_PROSE_WORDS =
+  /^(?:required|missing|expired|expiring|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden|safe|protected|encrypted|stored|saved|shared|changed|reset|forgotten|lost|strong|weak|long|short|longer|shorter|same|different|new|old|correct|incorrect|valid|accepted|rejected|locked|unlocked|disabled|enabled|active|inactive|available|unavailable|private|public|personal|mine|yours|his|hers|ours|theirs|the|a|an|this|that|it|not|never|always|now|still|already|very|too|more|less|about|for|from|with|without|in|on|at|to|of|and|or|but|if|when|working|failing|coming|going)$/i;
+
+/** True when a bare token reads as a written secret value. */
+function secretLookingValue(core: string): boolean {
+  if (/[A-Za-z]/.test(core) && /[0-9]/.test(core)) return true;
+  return core.length >= 16 && /^[A-Za-z0-9._~+/=-]+$/.test(core);
+}
 // Known key shapes and redaction placeholders, wherever they sit.
 const SECRET_VALUE_SHAPE =
   /\b(?:sk-ant-|sk-|ghp_|gho_|github_pat_|xox[bap]-)[A-Za-z0-9_-]{8,}\b|\bAKIA[A-Z0-9]{16}\b|__VIBEGUARD_\d+__|-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
@@ -485,6 +517,36 @@ function plainSecretWords(text: string): PlainApprovalText {
     privateFile = true;
     return `${name}${sep}(hidden)`;
   });
+  // Prose-stated values hide the same way; status prose stays.
+  const hideProse = (whole: string, head: string, value: string): string => {
+    const quoted = /^["'`]/.test(value);
+    const trail = quoted ? "" : value.match(/[.!?;:]+$/)?.[0] ?? "";
+    const core = (trail ? value.slice(0, -trail.length) : value)
+      .replace(/^["'`]|["'`]$/g, "");
+    if (!core || core.startsWith("(hidden")) return whole;
+    if (!quoted && (SECRET_PROSE_WORDS.test(core) || /^[a-z]+ly$/i.test(core))) {
+      return whole;
+    }
+    privateFile = true;
+    return `${head}(hidden)${trail}`;
+  };
+  out = out.replace(SECRET_PROSE_COPULA,
+    (whole, name: string, sep: string, value: string) =>
+      hideProse(whole, `${name}${sep}`, value));
+  out = out.replace(SECRET_PROSE_VERB,
+    (whole, head: string, value: string) => hideProse(whole, head, value));
+  // Direct adjacency only hides a secret-looking value, so
+  // ordinary compounds ("password manager", "token budget") and
+  // usage counts ("token 5000") stay readable.
+  out = out.replace(SECRET_PROSE_ADJACENT,
+    (whole, name: string, sep: string, value: string) => {
+      const quoted = /^["'`]/.test(value);
+      const trail = quoted ? "" : value.match(/[.!?;:]+$/)?.[0] ?? "";
+      const core = (trail ? value.slice(0, -trail.length) : value)
+        .replace(/^["'`]|["'`]$/g, "");
+      if (!quoted && !secretLookingValue(core)) return whole;
+      return hideProse(whole, `${name}${sep}`, value);
+    });
   out = out.replace(SECRET_VALUE_SHAPE, () => {
     privateFile = true;
     return "(hidden)";

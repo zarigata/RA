@@ -482,8 +482,20 @@ const SECRET_NAME_WORDS: Array<[RegExp, string]> = [
 // pronoun tail ("password: it is hunter2", "it's …",
 // "the value is …") so the pronoun is not hidden in the
 // value's place while the value leaks.
+// A stated value may be an unquoted multi-word passphrase:
+// up to four plain words in the stated slot ("password see
+// sunshine day", "see correct horse, my password"). The tail
+// is captured with the value; the callback decides how many
+// leading words form the phrase and re-emits the rest, so
+// following prose ("... sunshine day today") stays readable.
+// PROVISIONAL bound — director eyeball is the craft gate.
+const SECRET_PHRASE_TAIL =
+  "(?:\\s+(?!(?:and|or|is|are|was|were|equals)\\b)" +
+  "[A-Za-z]+(?:[-'][A-Za-z]+)*){0,3}";
+const SECRET_VALUE_PHRASE =
+  "(\"[^\"]*\"|'[^']*'|`[^`]*`|[^\\s,;)\\]}]+" + SECRET_PHRASE_TAIL + ")";
 const SECRET_ASSIGNMENT =
-  /\b(api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*(?:=>|->|\u2192|[:=])\s*(?:(?:it['\u2019]s|it is|the value is|value|see(?: also)?|reads?|says?)\s*:?\s+)?)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
+  /\b(api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|token|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))(\s*(?:=>|->|\u2192|[:=])\s*(?:(?:it['\u2019]s|it is|the value is|value|see(?: also)?|reads?|says?)\s*:?\s+)?)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+(?:\s+(?!(?:and|or|is|are|was|were|equals)\b)[A-Za-z]+(?:[-'][A-Za-z]+)*){0,3})/gi;
 const SECRET_STATUS_WORDS =
   /^(?:required|missing|expired|invalid|wrong|empty|none|null|true|false|yes|no|set|unset|present|absent|needed|unknown|redacted|hidden)$/i;
 // A secret value stated in plain prose: "the password is hunter2",
@@ -495,7 +507,7 @@ const SECRET_STATUS_WORDS =
 // readable — the prose-word list below is that guard.
 const SECRET_NAME_PROSE =
   "(?:api[-_ ]?keys?|apiKey|private[-_ ]?keys?|privateKey|secret[-_ ]?keys?|secretKey|client[-_ ]?secrets?|clientSecret|access[-_ ]?tokens?|accessToken|auth[-_ ]?tokens?|authToken|refresh[-_ ]?tokens?|refreshToken|authorization|credentials?|passwords?|passwd|tokens?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:API_KEY|PRIVATE_KEY|SECRET_KEY|CLIENT_SECRET|SECRET|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|TOKEN|PASSWORD|PASSWD))";
-const SECRET_VALUE_PROSE = "(\"[^\"]*\"|'[^']*'|`[^`]*`|[^\\s,;)\\]}]+)";
+const SECRET_VALUE_PROSE = SECRET_VALUE_PHRASE;
 const SECRET_PROSE_COPULA = new RegExp(
   `\\b(${SECRET_NAME_PROSE})(\\s+(?:is|are|was|were|equals)(?:\\s+not|n['\\u2019]t)?\\s*:?\\s+(?:(?:set|changed|reset)\\s+to\\s+|called\\s+|named\\s+|see(?: also)?\\s+)?)${SECRET_VALUE_PROSE}`,
   "gi",
@@ -506,8 +518,10 @@ const SECRET_PROSE_COPULA = new RegExp(
 // ("**password:** hunter2"). The wrap is unwrapped first
 // so every form below sees the bare name; only an exact
 // secret name unwraps, ordinary emphasis is untouched.
+// A flanked underscore is a compound joiner, not emphasis
+// ("correcthorse_password_manager" must not unwrap).
 const SECRET_NAME_MARKDOWN = new RegExp(
-  `(\\*\\*|__|\`|_)(${SECRET_NAME_PROSE})(:?)\\1`,
+  `(\\*\\*|(?<![\\w])__|\`|(?<![\\w])_)(${SECRET_NAME_PROSE})(:?)\\1`,
   "gi",
 );
 const SECRET_PROSE_VERB = new RegExp(
@@ -532,20 +546,20 @@ const SECRET_PROSE_SEPARATED = new RegExp(
 );
 // Reversed statement: "hunter2 is my password", with
 // adjective(s) too ("hunter2 is my very very very very very
-// very old backup password", up to twelve between-words),
+// very old backup password", up to twenty-four between-words),
 // quoted passphrase first. Only a secret-looking or quoted value
 // hides, and a compound follower ("token limit", "password
 // manager") means the name is not stating a value at all.
 const SECRET_PROSE_REVERSED = new RegExp(
   `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
-  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,12}?)` +
+  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,24}?)` +
   `(${SECRET_NAME_PROSE})` +
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
   "gi",
 );
 // Appositive value: "the password, hunter2, was rejected",
-// "your api key (abc123xyz) expired". Secret-looking or
-// quoted only, so ordinary appositives stay readable.
+// "your api key (abc123xyz) expired". Secret-looking, quoted or
+// plain-word/phrase, so ordinary appositives stay readable.
 const SECRET_PROSE_APPOSITIVE = new RegExp(
   `\\b(${SECRET_NAME_PROSE})(\\s*,\\s*)${SECRET_VALUE_PROSE}(\\s*,)`,
   "gi",
@@ -584,10 +598,10 @@ const SECRET_PROSE_RELATIVE = new RegExp(
 // and leaking the real value; the general pass above
 // then handles plain-word values ("…is correcthorse").
 const SECRET_STATED_VALUE =
-  "(\"[^\"]*\"|'[^']*'|`[^`]*`" +
+  "((?:\"[^\"]*\"|'[^']*'|`[^`]*`" +
   "|[^\\s,;)\\]}]*[A-Za-z][^\\s,;)\\]}]*[0-9][^\\s,;)\\]}]*" +
   "|[^\\s,;)\\]}]*[0-9][^\\s,;)\\]}]*[A-Za-z][^\\s,;)\\]}]*" +
-  "|[A-Za-z0-9._~+/=-]{16,}|\\d+)";
+  "|[A-Za-z0-9._~+/=-]{16,}|\\d+)" + SECRET_PHRASE_TAIL + ")";
 const SECRET_PROSE_RELATIVE_STATED = new RegExp(
   `\\b(${SECRET_NAME_PROSE})` +
   `((?:\\s*,\\s*|\\s+)` +
@@ -605,14 +619,14 @@ const SECRET_PROSE_RELATIVE_STATED = new RegExp(
 // count, so ordinary dash asides stay readable.
 const SECRET_PROSE_DASH = new RegExp(
   `\\b(${SECRET_NAME_PROSE})(\\s*[\\u2014\\u2013]\\s*|\\s+-\\s+)` +
-  `("[^"]*"|'[^']*'|` + "`[^`]*`" + `|[^\\s,;)\\]}\\u2014\\u2013]+)` +
+  `("[^"]*"|'[^']*'|` + "`[^`]*`" + `|[^\\s,;)\\]}\\u2014\\u2013]+` + SECRET_PHRASE_TAIL + `)` +
   `(?![A-Za-z0-9])(?!\\s+(?:attempts?|tries|times?|days?|weeks?|months?|years?|characters?|letters?|digits?|users?|accounts?|failures?|errors?|requests?|tokens?|passwords?|keys?)\\b)` +
   `(\\s*[\\u2014\\u2013-](?![\\w]))?`,
   "gi",
 );
 // Question/exclamation form: "my password? hunter2",
 // "my password! hunter2", "my password? It's 1234".
-// Secret-looking, quoted or PIN only, and a counting
+// Secret-looking, quoted, PIN or plain-word/phrase, and a counting
 // number stays, so ordinary questions/exclamations
 // ("my password? I forgot it", "my password! I forgot
 // it again") stay readable.
@@ -624,7 +638,7 @@ const SECRET_PROSE_QUESTION = new RegExp(
 );
 // Semicolon form: "my password; hunter2", "my password;
 // it's 1234", and reversed "hunter2; my password".
-// Secret-looking, quoted or PIN only, and a counting
+// Secret-looking, quoted, PIN or plain-word/phrase, and a counting
 // number stays, so ordinary semicolons ("my password;
 // I forgot it", "my password; 1234 tokens were used")
 // stay readable.
@@ -636,7 +650,7 @@ const SECRET_PROSE_SEMICOLON = new RegExp(
 );
 const SECRET_PROSE_REVERSED_SEMICOLON = new RegExp(
   `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
-  `(;\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,12}?)` +
+  `(;\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,24}?)` +
   `(${SECRET_NAME_PROSE})` +
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
   "gi",
@@ -644,7 +658,7 @@ const SECRET_PROSE_REVERSED_SEMICOLON = new RegExp(
 // Slash/pipe/ellipsis form: "my password / hunter2",
 // "my password | hunter2", "my password... hunter2",
 // no-space slash too, and reversed "hunter2 / my
-// password". Secret-looking, quoted or PIN only, and a
+// password". Secret-looking, quoted, PIN or plain-word/phrase, and a
 // counting number stays, so ordinary separators ("the
 // password / token screen", "my password... I forgot
 // it", "my password / 1234 tokens were used") stay
@@ -657,14 +671,14 @@ const SECRET_PROSE_SEPARATOR = new RegExp(
 );
 const SECRET_PROSE_REVERSED_SEPARATOR = new RegExp(
   `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
-  `((?:\\s*/{1,2}(?!/)\\s*|\\s*\\|\\s*|\\s*(?:\\.{3,}|\\u2026)\\s*)(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,12}?)` +
+  `((?:\\s*/{1,2}(?!/)\\s*|\\s*\\|\\s*|\\s*(?:\\.{3,}|\\u2026)\\s*)(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,24}?)` +
   `(${SECRET_NAME_PROSE})` +
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
   "gi",
 );
 // Unclosed appositive: "the password, hunter2 was
 // rejected", "the password, hunter2" at end of text.
-// Secret-looking, quoted or PIN only, and the value must
+// Secret-looking, quoted, PIN or plain-word/phrase, and the value must
 // be followed by a copula/verb or the end, so ordinary
 // asides ("the password, sadly, was rejected", "the
 // password, 1234 attempts in, was rejected") stay
@@ -703,7 +717,7 @@ const SECRET_PROSE_BRACKET = new RegExp(
 // attempts") mean no value is being stated.
 const SECRET_PROSE_REVERSED_ASSIGN = new RegExp(
   `(?<![\\w/\\\\-])${SECRET_VALUE_PROSE}` +
-  `(\\s*[:=]\\s*(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,12}?)` +
+  `(\\s*[:=]\\s*(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,24}?)` +
   `(${SECRET_NAME_PROSE})` +
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?|attempts?|tries|times?)\\b)`,
   "gi",
@@ -713,7 +727,7 @@ const SECRET_PROSE_REVERSED_ASSIGN = new RegExp(
 // the plain reversed form.
 const SECRET_PROSE_REVERSED_BRACKET = new RegExp(
   `([\\(\\[{])${SECRET_VALUE_PROSE}([\\)\\]}])` +
-  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,12}?)` +
+  `(\\s+(?:is|are|was|were)(?:\\s+not|n['\\u2019]t)?\\s+(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,24}?)` +
   `(${SECRET_NAME_PROSE})` +
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)`,
   "gi",
@@ -728,7 +742,7 @@ const SECRET_PROSE_REVERSED_BRACKET = new RegExp(
 // "password@home", "password.txt", "password-manager")
 // stay readable.
 const SECRET_JOINER_VALUE =
-  "(\"[^\"]*\"|'[^']*'|`[^`]*`|[^\\s,;)\\]}<>]+)";
+  "(\"[^\"]*\"|'[^']*'|`[^`]*`|[^\\s,;)\\]}<>]+" + SECRET_PHRASE_TAIL + ")";
 const SECRET_COUNT_GUARD =
   "(?![A-Za-z0-9])(?!\\s+(?:attempts?|tries|times?|days?|weeks?|months?|years?|characters?|letters?|digits?|users?|accounts?|failures?|errors?|requests?|tokens?|passwords?|keys?)\\b)";
 const SECRET_PROSE_JOINER = new RegExp(
@@ -740,13 +754,13 @@ const SECRET_PROSE_REVERSED_JOINER = new RegExp(
   `(?<![\\w/\\\\-])${SECRET_JOINER_VALUE}` +
   `(\\s*[.#@+~*%&!$^<>?\\\\_-]+\\s*)` +
   `(${SECRET_NAME_PROSE})` +
-  `(?![\\w/\\\\-])(?![-_.](?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b)` +
+  `(?:(?![\\w/\\\\-])|(?=_(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?)\\b))` +
   `(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?|attempts?|tries|times?)\\b)`,
   "gi",
 );
 // See form: "password see hunter2", "the password (see
 // hunter2) was rejected", bracket/dash/comma asides and
-// "see also" too. Secret-looking, quoted or PIN only,
+// "see also" too. Secret-looking, quoted, PIN or plain-word/phrase,
 // and a counting number stays, so "password see the
 // policy" and "see the password policy" stay readable.
 const SECRET_PROSE_SEE = new RegExp(
@@ -759,7 +773,7 @@ const SECRET_PROSE_SEE = new RegExp(
 // Stating-verb form: "the password reads hunter2", "my
 // password says hunter2", "reads as", "says:", past and
 // plural, "is read/shown as", shows/displays/spells too.
-// Secret-looking, quoted or PIN only, and a counting
+// Secret-looking, quoted, PIN or plain-word/phrase, and a counting
 // number stays, so "the password reads clearly", "my
 // password says hello" and "says it is required" stay
 // readable.
@@ -783,11 +797,11 @@ const SECRET_PROSE_STATING = new RegExp(
 // separators already hide via the reversed forms above.)
 const SECRET_PROSE_REVERSED_SEE = new RegExp(
   `(\\(?\\bsee(?: also)?\\s*:?\\s+)` +
-  `("[^"]*"|'[^']*'|` + "`[^`]*`" + `|[^\\s,;)\\]}?!]+)` +
+  `("[^"]*"|'[^']*'|` + "`[^`]*`" + `|[^\\s,;)\\]}?!]+` + SECRET_PHRASE_TAIL + `)` +
   `((?:(?:\\s+(?:and|&)\\s+|\\s*,\\s*)` +
-  `(?:(?:"[^"]*"|'[^']*'|` + "`[^`]*`" + `|[^\\s,;)\\]}?!]+)))*)` +
+  `(?:(?:"[^"]*"|'[^']*'|` + "`[^`]*`" + `|[^\\s,;)\\]}?!]+` + SECRET_PHRASE_TAIL + `)))*)` +
   `((?:\\)\\s+|\\]\\s+|\\}\\s+|\\s*,\\s*|\\s*[\\u2014\\u2013]\\s*|\\s+-\\s+|\\s*[?!]+\\s+|\\s*\\(\\s*|\\s*\\[\\s*|\\s*\\{\\s*)` +
-  `(?:that['\\u2019]s\\s+|that is\\s+)?(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,12}?)` +
+  `(?:that['\\u2019]s\\s+|that is\\s+)?(?:(?:my|your|the|our|his|her|their|a|an)\\s+)?(?:[A-Za-z][\\w'\\u2019-]*\\s+){0,24}?)` +
   `(${SECRET_NAME_PROSE})` +
   `(?![\\w/\\\\-])(?!\\s+(?:manager|limit|budget|count|usage|policy|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?|attempts?|tries|times?)\\b)(\\s*[\)\\]}])?`,
   "gi",
@@ -826,8 +840,8 @@ const SECRET_PROSE_DASH_RELATIVE = new RegExp(
 // List continuation after a hidden value: "the api keys are
 // (hidden) and correcthorse9". Only secret-looking or quoted
 // items join the list; ordinary following words stop it.
-const SECRET_LIST_NEXT =
-  /(\(hidden\))(\s*(?:,|;|\/|\||and|&)\s*)(?!\(hidden\))("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi;
+const SECRET_LIST_NEXT = new RegExp(
+  "(\\(hidden\\))(\\s*(?:,|;|\\/|\\||and|&)\\s*)(?!\\(hidden\\))" + SECRET_VALUE_PHRASE, "gi");
 // Words after a secret name that describe it, never state its
 // value. Anything else after a copula is treated as the value.
 const SECRET_PROSE_WORDS =
@@ -903,7 +917,7 @@ function plainSecretWords(text: string): PlainApprovalText {
   // extensions ("password.txt") and discourse openers
   // ("password. The next step", "password# heading").
   const SECRET_PLAIN_GUARD =
-    /^(?:my|your|our|his|her|their|its|it|that|this|me|you|he|she|we|they|him|them|us|hello|hi|hey|nothing|something|anything|everything|well|fine|good|bad|okay|ok|below|above|here|there|docs|documentation|guide|help|manual|notes?|details?|info|information|examples?|heading|home|manager|policy|limit|budget|count|usage|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?|settings?|options?|next|then|please|note|check|try|open|click|enter|type|use|first|finally|however|also|like|as|was|were|is|are|be|been|being|has|have|had|will|would|can|could|should|must|may|might|txt|md|json|ya?ml|toml|env|key|pem|html?|jsx?|tsx?|css|log|cfg|ini|xml|csv|pdf|png|jpe?g|gif|svg|zip|gz|sh|py|rb|go|rs|java|cpp|lock|bak|tmp|com|org|net|io|dev|app|site)$/i;
+    /^(?:my|your|our|his|her|their|its|it|that|this|me|you|he|she|we|they|him|them|us|hello|hi|hey|nothing|something|anything|everything|well|fine|good|bad|okay|ok|below|above|here|there|docs|documentation|guide|help|manual|notes?|details?|info|information|examples?|heading|home|manager|policy|limit|budget|count|usage|reset|field|input|box|screen|page|strength|length|expiry|expiration|requirements?|rules?|settings?|options?|next|then|which|please|thanks|thank|sorry|welcome|goodbye|bye|reminder|warning|status|username|user|login|email|account|today|yesterday|tomorrow|tokens?|passwords?|passwd|secrets?|credentials?|authorization|keys|note|check|try|open|click|enter|type|use|first|finally|however|also|like|as|was|were|is|are|be|been|being|has|have|had|will|would|can|could|should|must|may|might|txt|md|json|ya?ml|toml|env|key|pem|html?|jsx?|tsx?|css|log|cfg|ini|xml|csv|pdf|png|jpe?g|gif|svg|zip|gz|sh|py|rb|go|rs|java|cpp|lock|bak|tmp|com|org|net|io|dev|app|site)$/i;
   const plainWordValue = (value: string, joined = false): boolean => {
     if (joined ? joinedValue(value) : statedValue(value)) return true;
     const { core, quoted } = valueCore(value);
@@ -915,74 +929,184 @@ function plainSecretWords(text: string): PlainApprovalText {
     const head = core.split(/[-'_]/)[0]!;
     return !SECRET_PLAIN_GUARD.test(core) && !SECRET_PLAIN_GUARD.test(head);
   };
+
+  // Multi-word passphrase in a stated slot: bounded rule
+  // (PROVISIONAL) — 2-4 plain words, none prose/status/
+  // adverb/guard/counting, except a descriptive soft word
+  // ("correct horse", "old backup") in non-final position.
+  // Trailing prose/time/count words are not part of the
+  // phrase and stay readable ("sunshine day today" hides
+  // two words, "today" stays). A single plain word in the
+  // other stated slots (dash/appositive/bracket/reversed/
+  // semicolon/separator) hides under the same guard.
+  const SECRET_PHRASE_SOFT =
+    /^(?:correct|new|old|strong|weak|long|short|same|different|private|public|personal|random|unique|temporary|permanent|safe)$/i;
+  const SECRET_PHRASE_STOP =
+    /^(?:today|yesterday|tomorrow|tonight|now|then|again|still|already|please|thanks|thank|sorry|attempts|tries|times|days|weeks|months|years|characters|letters|digits|users|accounts|failures|errors|requests|tokens|passwords|keys|failed|worked|expired|rejected|accepted)$/i;
+  const SECRET_COMPOUND_PREFIX =
+    /^(?:my|the|your|our|his|her|their|its|old|new|backup|current|previous|admin|user|login|account|system|default|master|primary|secondary|initial|temp|temporary|personal|private|public|shared|stored|saved|entered|typed|chosen|generated|random|strong|weak|correct|incorrect|valid|invalid|required|missing|expired|forgotten|lost|known|unknown|visible|hidden|masked|encrypted|protected|safe|secure)$/i;
+  interface PhraseHide { text: string; words: number; first: string }
+  const splitPhraseValue = (value: string): { first: string; tail: string } => {
+    if (/^["'`]/.test(value)) return { first: value, tail: "" };
+    const m = value.match(/^(\S+)(\s+[\s\S]*)?$/);
+    return { first: m?.[1] ?? value, tail: m?.[2] ?? "" };
+  };
+  const phraseHide = (
+    value: string,
+    opts: { joined?: boolean; aggressive?: boolean; keepArticle?: boolean } = {},
+  ): PhraseHide | null => {
+    const { first, tail } = splitPhraseValue(value);
+    const { core, trail, quoted } = valueCore(first);
+    if (!core || core.startsWith("(hidden")) return null;
+    const tailWords = [...tail.matchAll(/[A-Za-z]+(?:[-'][A-Za-z]+)*/g)];
+    const restFrom = (consumedTail: number): string => {
+      if (consumedTail >= tailWords.length) return "";
+      let at = tailWords[consumedTail]!.index;
+      while (at > 0 && /\s/.test(tail[at - 1]!)) at--;
+      return tail.slice(at);
+    };
+    // Quoted / secret-looking / PIN: single value, tail is
+    // following prose — unless it counts the value
+    // ("1234 attempts" stays readable).
+    if (quoted || secretLookingValue(core) || /^\d+$/.test(core)) {
+      const ok = opts.joined ? joinedValue(first) : statedValue(first);
+      if (!ok) return null;
+      const next = tailWords[0]?.[0];
+      if (next && /^(?:attempts|tries|times|days|weeks|months|years|characters|letters|digits|users|accounts|failures|errors|requests|tokens|passwords|keys)$/i
+        .test(next)) {
+        return null;
+      }
+      return { text: `(hidden)${trail}${tail}`, words: 1, first: core };
+    }
+    const words = [core, ...tailWords.map((m) => m[0])];
+    const strict = (w: string) => plainWordValue(w);
+    const soft = (w: string) => SECRET_PHRASE_SOFT.test(w);
+    const stopWord = (w: string) =>
+      SECRET_PHRASE_STOP.test(w) || SECRET_ADVERB_WORDS.test(w) ||
+      SECRET_PLAIN_GUARD.test(w) ||
+      (SECRET_PROSE_WORDS.test(w) && !soft(w));
+    const phraseLength = (from: number): number => {
+      let length = 1;
+      if (trail) return length; // punctuation ends the phrase
+      for (let i = from + 1; i < words.length; i++) {
+        const w = words[i]!;
+        if (stopWord(w)) break;
+        if (soft(w)) {
+          const next = words[i + 1];
+          if (!next || stopWord(next) || (!strict(next) && !soft(next))) break;
+        } else if (!strict(w)) break;
+        length = i - from + 1;
+      }
+      return length;
+    };
+    const build = (prefix: string, from: number, length: number): PhraseHide => ({
+      text: `${prefix}(hidden)${trail}${restFrom(from + length - 1)}`,
+      words: length,
+      first: words[from]!,
+    });
+    // Reversed slots: "the sunshine day is my password"
+    // hides the phrase, keeps the article. Ordinary
+    // pointing ("see the docs, my password policy") has
+    // no strict word after the article and stays.
+    if (opts.keepArticle && /^(?:the|a|an)$/i.test(core) && words.length > 1) {
+      const length = phraseLength(1);
+      if (strict(words[1]!) || (soft(words[1]!) && length >= 2)) {
+        return build(`${core} `, 1, length);
+      }
+      return null;
+    }
+    const length = phraseLength(0);
+    if (length >= 2 && (strict(core) || soft(core))) {
+      return build("", 0, length);
+    }
+    if (strict(core)) return build("", 0, 1);
+    // Copula/assignment slots are aggressive: any
+    // non-status word states the value ("password is
+    // hello"), but status/prose/adverb words stay.
+    if (opts.aggressive && !quoted &&
+        !SECRET_PROSE_WORDS.test(core) && !SECRET_ADVERB_WORDS.test(core)) {
+      return build("", 0, 1);
+    }
+    return null;
+  };
   // Joiner/see/stating-verb forms run before assignment
   // and copula, so a tail word ("see", "read") is never
   // hidden in the value's place while the value leaks.
   out = out.replace(SECRET_PROSE_JOINER,
     (whole, name: string, sep: string, value: string) => {
-      if (!plainWordValue(value, true)) return whole;
+      const hide = phraseHide(value, { joined: true });
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${sep}(hidden)${valueCore(value).trail}`;
+      return `${name}${sep}${hide.text}`;
     });
   out = out.replace(SECRET_PROSE_REVERSED_JOINER,
     (whole, value: string, sep: string, name: string) => {
-      if (!plainWordValue(value, true)) return whole;
+      const hide = phraseHide(value, { joined: true, keepArticle: true });
+      if (!hide) return whole;
       // A compound name is not a reversed plain value:
-      // "OPENAI_API_KEY.correcthorse" / "… reads …" and
-      // "access_token" / "access-token" must keep the
-      // name whole for the plain-words swap (an underscore
-      // reversed plain word is a compound/var name, e.g.
-      // "correcthorse_password" stays — residual).
+      // "access_token" / "access-token" and an underscore
+      // compound prefix ("my_password", "old_password",
+      // "backup_password") keep the name whole for the
+      // plain-words swap. A stated plain compound hides
+      // ("correcthorse_password", "correcthorse_api_key",
+      // even with a compound follower:
+      // "correcthorse_password_manager").
       // Secret-looking values ("hunter2_api_key") hide.
-      if (!joinedValue(value) &&
-          (sep.trim() === "_" ||
-           /^(?:access|auth|refresh|client|secret|private|api|bearer)$/i
-             .test(valueCore(value).core))) {
+      if (hide.words === 1 &&
+          !joinedValue(splitPhraseValue(value).first) &&
+          (/^(?:access|auth|refresh|client|secret|private|api|bearer)$/i
+             .test(hide.first) ||
+           (sep.trim() === "_" &&
+            (SECRET_COMPOUND_PREFIX.test(hide.first) ||
+             /^[A-Z][A-Z0-9]*$/.test(hide.first))))) {
         return whole;
       }
       privateFile = true;
-      return `(hidden)${sep}${name}`;
+      return `${hide.text}${sep}${name}`;
     });
   out = out.replace(SECRET_PROSE_SEE,
     (whole, name: string, sep: string, value: string) => {
-      if (!plainWordValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${sep}(hidden)${valueCore(value).trail}`;
+      return `${name}${sep}${hide.text}`;
     });
   out = out.replace(SECRET_PROSE_STATING,
     (whole, name: string, sep: string, value: string) => {
-      if (!plainWordValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${sep}(hidden)${valueCore(value).trail}`;
+      return `${name}${sep}${hide.text}`;
     });
   out = out.replace(SECRET_PROSE_REVERSED_SEE,
     (whole, head: string, value: string, list: string, sep: string, name: string, close?: string) => {
-      if (!plainWordValue(value)) return whole;
+      const hide = phraseHide(value, { keepArticle: true });
+      if (!hide) return whole;
       privateFile = true;
       const hiddenList = list.replace(
-        /(\s+(?:and|&)\s+|\s*,\s*)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}?!]+)/g,
-        (m, joint: string, item: string) =>
-          plainWordValue(item) ? `${joint}(hidden)${valueCore(item).trail}` : m);
-      return `${head}(hidden)${valueCore(value).trail}${hiddenList}${sep}${name}${close ?? ""}`;
+        /(\s+(?:and|&)\s+|\s*,\s*)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}?!]+(?:\s+(?!(?:and|or|is|are|was|were|equals)\b)[A-Za-z]+(?:[-'][A-Za-z]+)*){0,3})/g,
+        (m, joint: string, item: string) => {
+          const itemHide = phraseHide(item);
+          if (!itemHide || /^(?:api|private|secret|client|access|auth|refresh|bearer)$/i
+            .test(itemHide.first)) return m;
+          return `${joint}${itemHide.text}`;
+        });
+      return `${head}${hide.text}${hiddenList}${sep}${name}${close ?? ""}`;
     });
   out = out.replace(SECRET_ASSIGNMENT, (whole, name: string, sep: string, value: string) => {
-    const bare = value.replace(/^["'`]|["'`]$/g, "");
+    const bare = splitPhraseValue(value).first.replace(/^["'`]|["'`]$/g, "");
     if (!bare || SECRET_STATUS_WORDS.test(bare) || bare.startsWith("(hidden")) return whole;
+    const hide = phraseHide(value, { aggressive: true });
+    if (!hide) return whole;
     privateFile = true;
-    return `${name}${sep}(hidden)`;
+    return `${name}${sep}${hide.text}`;
   });
   // Prose-stated values hide the same way; status prose stays.
   const hideProse = (whole: string, head: string, value: string): string => {
-    const quoted = /^["'`]/.test(value);
-    const trail = quoted ? "" : value.match(/[.!?;:]+$/)?.[0] ?? "";
-    const core = (trail ? value.slice(0, -trail.length) : value)
-      .replace(/^["'`]|["'`]$/g, "");
-    if (!core || core.startsWith("(hidden")) return whole;
-    if (!quoted && (SECRET_PROSE_WORDS.test(core) || SECRET_ADVERB_WORDS.test(core))) {
-      return whole;
-    }
+    const hide = phraseHide(value, { aggressive: true });
+    if (!hide) return whole;
     privateFile = true;
-    return `${head}(hidden)${trail}`;
+    return `${head}${hide.text}`;
   };
   out = out.replace(SECRET_PROSE_COPULA,
     (whole, name: string, sep: string, value: string) =>
@@ -1005,20 +1129,20 @@ function plainSecretWords(text: string): PlainApprovalText {
     // to that later clause, not to this name.
     let innerStatus = false;
     const innerSep = sep.replace(
-      /\b(is|are|was|were)((?:\s+not|n['\u2019]t)?\s*:?\s+(?:(?:set|changed|reset)\s+to\s+|called\s+|named\s+)?)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+)/gi,
+      /\b(is|are|was|were)((?:\s+not|n['\u2019]t)?\s*:?\s+(?:(?:set|changed|reset)\s+to\s+|called\s+|named\s+)?)("[^"]*"|'[^']*'|`[^`]*`|[^\s,;)\]}]+(?:\s+(?!(?:and|or|is|are|was|were|equals)\b)[A-Za-z]+(?:[-'][A-Za-z]+)*){0,3})/gi,
       (m, cop: string, mid: string, inner: string) => {
         const quoted = /^["'`]/.test(inner);
-        const trail = quoted ? "" : inner.match(/[.!?;:]+$/)?.[0] ?? "";
-        const innerCore = (trail ? inner.slice(0, -trail.length) : inner)
-          .replace(/^["'`]|["'`]$/g, "");
+        const innerCore = valueCore(splitPhraseValue(inner).first).core;
+        const hide = phraseHide(inner);
+        if (hide && ((hide.words >= 2 && SECRET_PHRASE_SOFT.test(hide.first)) ||
+            quoted ||
+            secretLookingValue(innerCore) || /^\d+$/.test(innerCore))) {
+          privateFile = true;
+          return `${cop}${mid}${hide.text}`;
+        }
         if (!quoted && (SECRET_PROSE_WORDS.test(innerCore) ||
             SECRET_ADVERB_WORDS.test(innerCore))) {
           innerStatus = true;
-          return m;
-        }
-        if (quoted || secretLookingValue(innerCore) || /^\d+$/.test(innerCore)) {
-          privateFile = true;
-          return `${cop}${mid}(hidden)${trail}`;
         }
         return m;
       });
@@ -1038,81 +1162,94 @@ function plainSecretWords(text: string): PlainApprovalText {
   out = out.replace(SECRET_PROSE_RELATIVE, hideRelative);
   out = out.replace(SECRET_PROSE_REVERSED,
     (whole, value: string, sep: string, name: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value, { keepArticle: true });
+      if (!hide) return whole;
       privateFile = true;
-      return `(hidden)${sep}${name}`;
+      return `${hide.text}${sep}${name}`;
     });
   out = out.replace(SECRET_PROSE_APPOSITIVE,
     (whole, name: string, open: string, value: string, close: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${open}(hidden)${close}`;
+      return `${name}${open}${hide.text}${close}`;
     });
   out = out.replace(SECRET_PROSE_PARENTHETICAL,
     (whole, name: string, open: string, value: string, close: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${open}(hidden)${close}`;
+      return `${name}${open}${hide.text}${close}`;
     });
   out = out.replace(SECRET_PROSE_DASH,
     (whole, name: string, open: string, value: string, close?: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${open}(hidden)${valueCore(value).trail}${close ?? ""}`;
+      return `${name}${open}${hide.text}${close ?? ""}`;
     });
   out = out.replace(SECRET_PROSE_QUESTION,
     (whole, name: string, open: string, value: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${open}(hidden)${valueCore(value).trail}`;
+      return `${name}${open}${hide.text}`;
     });
   out = out.replace(SECRET_PROSE_SEMICOLON,
     (whole, name: string, open: string, value: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${open}(hidden)${valueCore(value).trail}`;
+      return `${name}${open}${hide.text}`;
     });
   out = out.replace(SECRET_PROSE_REVERSED_SEMICOLON,
     (whole, value: string, sep: string, name: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value, { keepArticle: true });
+      if (!hide) return whole;
       privateFile = true;
-      return `(hidden)${sep}${name}`;
+      return `${hide.text}${sep}${name}`;
     });
   out = out.replace(SECRET_PROSE_SEPARATOR,
     (whole, name: string, open: string, value: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${open}(hidden)${valueCore(value).trail}`;
+      return `${name}${open}${hide.text}`;
     });
   out = out.replace(SECRET_PROSE_REVERSED_SEPARATOR,
     (whole, value: string, sep: string, name: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value, { keepArticle: true });
+      if (!hide) return whole;
       privateFile = true;
-      return `(hidden)${sep}${name}`;
+      return `${hide.text}${sep}${name}`;
     });
   out = out.replace(SECRET_PROSE_UNCLOSED_APPOSITIVE,
     (whole, name: string, open: string, value: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${open}(hidden)${valueCore(value).trail}`;
+      return `${name}${open}${hide.text}`;
     });
   out = out.replace(SECRET_PROSE_BRACKET,
     (whole, name: string, open: string, value: string, close: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value);
+      if (!hide) return whole;
       privateFile = true;
-      return `${name}${open}(hidden)${close}`;
+      return `${name}${open}${hide.text}${close}`;
     });
   out = out.replace(SECRET_PROSE_REVERSED_ASSIGN,
     (whole, value: string, sep: string, name: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value, { keepArticle: true });
+      if (!hide) return whole;
       privateFile = true;
-      return `(hidden)${sep}${name}`;
+      return `${hide.text}${sep}${name}`;
     });
   out = out.replace(SECRET_PROSE_REVERSED_BRACKET,
     (whole, open: string, value: string, close: string, sep: string, name: string) => {
-      if (!statedValue(value)) return whole;
+      const hide = phraseHide(value, { keepArticle: true });
+      if (!hide) return whole;
       privateFile = true;
-      return `${open}(hidden)${close}${sep}${name}`;
+      return `${open}${hide.text}${close}${sep}${name}`;
     });
   // Parenthetical/dash relative: a copula tail states the
   // value in prose (status words stay), a punctuation tail
@@ -1129,9 +1266,10 @@ function plainSecretWords(text: string): PlainApprovalText {
       .test(sep)) {
       return hideProse(whole, `${name}${sep}`, value);
     }
-    if (!statedValue(value)) return whole;
+    const hide = phraseHide(value);
+    if (!hide) return whole;
     privateFile = true;
-    return `${name}${sep}(hidden)${valueCore(value).trail}`;
+    return `${name}${sep}${hide.text}`;
   };
   out = out.replace(SECRET_PROSE_PAREN_RELATIVE, hideRelativeTail);
   out = out.replace(SECRET_PROSE_DASH_RELATIVE, hideRelativeTail);
@@ -1152,9 +1290,13 @@ function plainSecretWords(text: string): PlainApprovalText {
   for (let i = 0; i < 16; i++) {
     const next = out.replace(SECRET_LIST_NEXT,
       (whole, hidden: string, joint: string, value: string) => {
-        if (!plainWordValue(value)) return whole;
+        const hide = phraseHide(value);
+        // A following secret name ("(hidden), api key: ...")
+        // is the next label, not another list value.
+        if (!hide || /^(?:api|private|secret|client|access|auth|refresh|bearer)$/i
+          .test(hide.first)) return whole;
         privateFile = true;
-        return `${hidden}${joint}(hidden)${valueCore(value).trail}`;
+        return `${hidden}${joint}${hide.text}`;
       });
     if (next === out) break;
     out = next;

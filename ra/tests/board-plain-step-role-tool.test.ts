@@ -129,7 +129,8 @@ describe("workflow plan preview plain step lines, raw kept for advanced", () => 
     } as unknown as WorkflowDef;
     const p = shapeWorkflowPreview(withTool, "/w/x.ts", {}, "recorded");
     expect(p.commands).toContain("snapshot-fetch: bun snapshot.ts");
-    expect(p.plainCommands).toContain("Saved copy fetch — run a saved script (snapshot.ts)");
+    expect(p.plainCommands).toContain("Saved copy fetch — run the saved \u201cSaved copy\u201d script");
+    expect(p.plainCommands.join(" ")).not.toContain("snapshot.ts");
     expect(p.plainCommands.join(" ")).not.toContain("snapshot-fetch");
     expect(p.plainCommands.join(" ")).not.toContain("api-key-helper");
     expect(p.plainCommands.join(" ")).not.toContain("bun ");

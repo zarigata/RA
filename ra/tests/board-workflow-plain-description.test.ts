@@ -11,6 +11,8 @@ import { shapeWorkflowPreview, summarizeWorkflow } from "../src/server/board-wor
 import {
   PLAIN_WORKFLOW_DESCRIPTION_CAP,
   PLAIN_WORKFLOW_FALLBACK,
+  plainSkillDescription,
+  plainStepTitle,
   plainWorkflowDescription,
 } from "../src/server/plain-words.ts";
 import { AgentTreeStore, buildBoardState, renderBoard } from "../src/server/web.ts";
@@ -68,7 +70,7 @@ describe("unknown workflows are translated, not leaked", () => {
     expect(JARGON.test(out.text)).toBe(false);
     expect(out.text).toContain("a team of AI helpers");
     expect(out.text).toContain("separate copy of your project");
-    expect(out.text).toContain("test success rate");
+    expect(out.text).toContain("automatic check success rate");
     const infra = plainWorkflowDescription(
       "watcher",
       "Watch the daemon over SSE and the API, note the pid and lane token use for the shop page",
@@ -147,5 +149,82 @@ describe("client wiring: starter reads plain, advanced reads raw", () => {
     expect(html).toContain(
       "detail ? (summary.description || 'A saved multi-step plan.') : (summary.plainDescription || 'A saved multi-step plan.')",
     );
+  });
+});
+
+describe("automatic-checks wording: starter never says test(s)", () => {
+  const TEST_WORD = /\btests?\b|\btesting\b/i;
+
+  test("bundled workflow hand copy says automatic checks", () => {
+    const known: Array<[string, string]> = [
+      ["review-change", "MoA review of a git diff, gated by scoped tests"],
+      ["pilot-fix", "Fleet pilot fix with a failing test first"],
+      ["matrix-refresh", "Draft + apply harness profile candidates, gated by smoke and matrix tests"],
+      ["pack-inventory", "Read-only test-suite inventory for a fleet pack"],
+      ["profile-iterate", "One profile iteration from bench evidence"],
+    ];
+    for (const [name, raw] of known) {
+      const out = plainWorkflowDescription(name, raw);
+      expect(TEST_WORD.test(out.text)).toBe(false);
+      expect(out.text).toContain("automatic check");
+    }
+    expect(plainWorkflowDescription("matrix-refresh", known[2]![1]).text).toBe(
+      "Draft updates to how RA talks to each AI model, run quick automatic checks on them, then apply only the ones that pass.",
+    );
+  });
+
+  test("bundled skill hand copy says automatic checks", () => {
+    const known: Array<[string, string]> = [
+      ["debug-loop", "Debug by evidence, one test at a time"],
+      ["refactor-safe", "Refactor without changing behaviour, tests after each step"],
+      ["review-diff", "Review a diff for mistakes and missing tests"],
+      ["ship-it", "Verify-commit-push finishing checklist, tests pass"],
+      ["test-first", "Write a failing test before the change"],
+    ];
+    for (const [name, raw] of known) {
+      const out = plainSkillDescription(name, raw);
+      expect(TEST_WORD.test(out.text)).toBe(false);
+    }
+  });
+
+  test("generic swaps translate test words, a-test grammar included", () => {
+    const out = plainWorkflowDescription(
+      "my-job",
+      "Run smoke tests and scoped tests, write a test for the till, keep testing the change, then read the bench summary",
+    );
+    expect(TEST_WORD.test(out.text)).toBe(false);
+    expect(out.text).toContain("quick automatic checks");
+    expect(out.text).toContain("automatic checks for the changed part");
+    expect(out.text).toContain("an automatic check for the till");
+    expect(out.text).toContain("automatic checking the change");
+    expect(out.text).toContain("automatic check summary");
+  });
+
+  test("step title translates tests; hostile titles never leak", () => {
+    expect(plainStepTitle("harness matrix tests").text)
+      .toBe("AI model setup table automatic checks");
+    expect(plainStepTitle("run the test suite").text)
+      .toBe("Run the automatic check suite");
+    const secret = plainStepTitle("tests for /home/someone/.env and sk-live-1234567890abcdef");
+    expect(secret.privateFile).toBe(true);
+    expect(secret.text).not.toContain(".env");
+    expect(secret.text).not.toContain("sk-live");
+    expect(plainStepTitle("").text).toBe("A step");
+    expect(plainStepTitle("tests ".repeat(500)).text.length).toBeLessThanOrEqual(80);
+  });
+
+  test("hostile description with test words leaks no path or secret", () => {
+    const out = plainWorkflowDescription(
+      "my-job",
+      "Run the tests in /home/someone/project with the key from .env before shipping the change",
+    );
+    expect(TEST_WORD.test(out.text)).toBe(false);
+    expect(out.text).not.toContain("/home/someone");
+    expect(out.text).not.toContain("someone");
+    expect(out.text).not.toContain(".env");
+    expect(out.privateFile).toBe(true);
+    const huge = plainWorkflowDescription("my-job", "run the tests ".repeat(500));
+    expect(huge.text.length).toBeLessThanOrEqual(PLAIN_WORKFLOW_DESCRIPTION_CAP);
+    expect(TEST_WORD.test(huge.text)).toBe(false);
   });
 });

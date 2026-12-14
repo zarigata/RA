@@ -54,8 +54,8 @@ describe("bundled workflows: real input help is starter-plain, advanced raw", ()
     const byName = (def: WorkflowDef, name: string) =>
       summarizeWorkflow({ def, file: "/w/x.ts" }).inputs.find((i) => i.name === name)!;
     expect(byName(reviewChange, "range").plainDescription).toBe("Git range to review");
-    expect(byName(reviewChange, "testFiles").plainDescription).toBe("Test files for the check (inside ra/)");
-    expect(byName(reviewChange, "testFiles").plainName).toBe("Test files");
+    expect(byName(reviewChange, "testFiles").plainDescription).toBe("Automatic check files for the changed part (inside ra/)");
+    expect(byName(reviewChange, "testFiles").plainName).toBe("Automatic check files");
     expect(byName(packInventory, "pack").plainDescription)
       .toBe("Project guide to list (the input is the usual choice)");
     expect(byName(metaWatch, "fetchTimeoutMs").plainName).toBe("Fetch timeout (milliseconds)");
@@ -66,7 +66,7 @@ describe("bundled workflows: real input help is starter-plain, advanced raw", ()
     expect(byName(profileIterate, "profile").plainName).toBe("AI model setup");
     expect(byName(profileIterate, "runId").plainName).toBe("Run name");
     expect(byName(profileIterate, "runId").plainDescription)
-      .toBe("Source test summary run name (run name-summary.json in runs).");
+      .toBe("Source automatic check summary run name (run name-summary.json in runs).");
     expect(byName(matrixRefresh, "candidates").plainDescription)
       .toBe("Suggested AI model setups to draft: list");
     expect(byName(pilotFix, "fence").plainName).toBe("Agreed file list");
@@ -177,7 +177,7 @@ describe("hostile input help fails safe", () => {
 describe("plain input names", () => {
   test("camelCase and units become words", () => {
     expect(plainInputName("fetchTimeoutMs")).toBe("Fetch timeout (milliseconds)");
-    expect(plainInputName("testFiles")).toBe("Test files");
+    expect(plainInputName("testFiles")).toBe("Automatic check files");
     expect(plainInputName("runId")).toBe("Run name");
     expect(plainInputName("snapshotFile")).toBe("Saved copy file");
     expect(plainInputName("range")).toBe("Range");

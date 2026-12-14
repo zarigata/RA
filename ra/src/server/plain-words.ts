@@ -581,17 +581,17 @@ export const PLAIN_WORKFLOW_DESCRIPTION_CAP = 240;
 // wording — director eyeball is the craft gate.
 const KNOWN_WORKFLOW_PLAIN: Record<string, { signature: RegExp; text: string }> = {
   "review-change": { signature: /moa review/i, text:
-    "Ask several AI helpers to review your latest changes, run the tests for the changed part, and give you a clear verdict." },
+    "Ask several AI helpers to review your latest changes, run the automatic checks for the changed part, and give you a clear verdict." },
   "pilot-fix": { signature: /fleet pilot/i, text:
-    "Look into a problem, write a test that shows it, fix only the agreed files, run the tests again, and have another AI helper check the result." },
+    "Look into a problem, write an automatic check that shows it, fix only the agreed files, run the automatic checks again, and have another AI helper check the result." },
   "matrix-refresh": { signature: /harness profile/i, text:
-    "Draft updates to how RA talks to each AI model, check them with quick tests, then apply only the ones that pass." },
+    "Draft updates to how RA talks to each AI model, run quick automatic checks on them, then apply only the ones that pass." },
   "meta-watch": { signature: /meta watch/i, text:
     "Once a day, check how AI models are ranking, compare with yesterday, and note anything that moved a lot." },
   "pack-inventory": { signature: /test-suite inventory/i, text:
-    "List the tests for one of your projects. It only looks — it changes nothing." },
+    "List the automatic checks for one of your projects. It only looks — it changes nothing." },
   "profile-iterate": { signature: /profile iteration/i, text:
-    "Look at how one AI model did in tests, suggest one improvement to how RA talks to it, and check the idea safely. It never applies the change for you." },
+    "Look at how one AI model did in automatic checks, suggest one improvement to how RA talks to it, and check the idea safely. It never applies the change for you." },
 };
 
 // Jargon that must never reach a starter workflow card or input
@@ -610,7 +610,7 @@ const WORKFLOW_PLAIN_SWAPS: Array<[RegExp, string]> = [
   // the sentence carries the meaning.
   [/\bbind with --[a-z][\w-]*;?\s*/gi, ""],
   [/\bgit diff\b/gi, "latest changes"],
-  [/\bscoped test files for the gate\b/gi, "test files for the check"],
+  [/\bscoped test files for the gate\b/gi, "automatic check files for the changed part"],
   [/\bscoped tests\b/gi, "tests for the changed part"],
   [/\bscoped test files\b/gi, "test files for the changed part"],
   [/\bscoped\b/gi, "narrowed"],
@@ -689,6 +689,14 @@ const WORKFLOW_PLAIN_SWAPS: Array<[RegExp, string]> = [
   [/(?<!\.)\bjson\b/gi, "saved data"],
   [/(?<!\.)\bhtml\b/gi, "web page"],
   [/\bid\b/gi, "name"],
+  // Starter says "automatic checks" everywhere (plan commands,
+  // gate line, results teaching) — never the operator word.
+  // Phrase swaps above chain into these ("smoke tests" -> "quick
+  // automatic checks", "bench" -> "automatic check").
+  [/\ba test\b/gi, "an automatic check"],
+  [/\btests\b/gi, "automatic checks"],
+  [/\btesting\b/gi, "automatic checking"],
+  [/\btest\b/gi, "automatic check"],
   // Any other typed option is an instruction starter cannot use.
   [/--[a-z][\w-]*/gi, "a typed option"],
 ];
@@ -806,7 +814,7 @@ const KNOWN_SKILL_PLAIN: Record<string, { signature: RegExp; text: string }> = {
   "de-slop": { signature: /ai-slop|glassmorphism/i, text:
     "Check a screen or piece of code for generic, AI-made-looking design and replace it with real design choices." },
   "debug-loop": { signature: /debug by evidence/i, text:
-    "Find a bug by evidence: make it happen again, narrow it down, and test one change at a time instead of guessing." },
+    "Find a bug by evidence: make it happen again, narrow it down, and check one change at a time instead of guessing." },
   "docs-writer": { signature: /docs that match/i, text:
     "Write help pages that match how the thing really works, with examples that actually run, and update them when the code changes." },
   "perf-hunt": { signature: /performance problems by measurement/i, text:
@@ -816,15 +824,15 @@ const KNOWN_SKILL_PLAIN: Record<string, { signature: RegExp; text: string }> = {
   promptup: { signature: /rough request into a clear/i, text:
     "Turn a rough request into a clear one, and show what changed and why." },
   "refactor-safe": { signature: /refactor without changing/i, text:
-    "Tidy up code without changing what it does, in small safe steps, checking the tests after each one." },
+    "Tidy up code without changing what it does, in small safe steps, running the automatic checks after each one." },
   "release-notes": { signature: /range of commits/i, text:
     "Turn a set of saved changes into honest notes about what is new, with anything that might break things listed first." },
   "review-diff": { signature: /review a diff/i, text:
-    "Read the latest changes like a critic — mistakes, missing tests, secrets, error cases — with each finding tied to an exact place." },
+    "Read the latest changes like a critic — mistakes, missing automatic checks, secrets, error cases — with each finding tied to an exact place." },
   "ship-it": { signature: /verify-commit-push/i, text:
-    "The finishing checklist: tests pass with real numbers, changes reviewed, help pages current, and everything saved and backed up." },
+    "The finishing checklist: automatic checks pass with real numbers, changes reviewed, help pages current, and everything saved and backed up." },
   "test-first": { signature: /failing test before/i, text:
-    "Write a test that fails first, then make the change, so the test proves the new behaviour really works." },
+    "Write an automatic check that fails first, then make the change, so the check proves the new behaviour really works." },
 };
 
 // Skill-author vocabulary on top of the shared workflow swaps.
@@ -1045,13 +1053,16 @@ const PLAIN_INPUT_NAME_WORDS: Record<string, string> = {
   perf: "speed",
   candidate: "suggestion",
   candidates: "suggestions",
+  test: "automatic check",
+  tests: "automatic checks",
+  testing: "automatic checking",
   id: "name",
 };
 
 /**
  * Starter workflow input label: the input's own name in plain
  * words ("fetchTimeoutMs" → "Fetch timeout (milliseconds)",
- * "testFiles" → "Test files", "runId" → "Run name"). A path-like
+ * "testFiles" → "Automatic check files", "runId" → "Run name"). A path-like
  * or secret-looking name reads "Setting" instead of leaking; the
  * raw name is still what the form submits, and advanced shows it.
  */

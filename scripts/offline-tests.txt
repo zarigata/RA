@@ -28,6 +28,7 @@ ra/tests/board-p9.test.ts
 ra/tests/board-run.test.ts
 ra/tests/board-transcript.test.ts
 ra/tests/board-workflow.test.ts
+ra/tests/board-workflow-plain-description.test.ts
 ra/tests/board-undo.test.ts
 ra/tests/board-skills-import.test.ts
 ra/tests/board-skills-remove.test.ts

@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainMessageText, plainPathLabel, plainProgressLine } from "./plain-words.ts";
+import { plainApprovalText, plainMessageText, plainPathLabel, plainProgressLine, plainWorkflowDescription } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -87,7 +87,7 @@ export interface WorkflowInputSummary {
 export interface WorkflowSummary {
   name: string;
   description: string;
-  /** Starter description: path tokens in plain words. */
+  /** Starter card description: plain words, no operator jargon. */
   plainDescription: string;
   steps: number;
   budgetTokens: number;
@@ -135,7 +135,7 @@ export function summarizeWorkflow(loaded: LoadedWorkflow): WorkflowSummary {
   return {
     name: def.name,
     description: clean(def.description ?? "", 500),
-    plainDescription: plainApprovalText(clean(def.description ?? "", 500)).text,
+    plainDescription: plainWorkflowDescription(def.name, clean(def.description ?? "", 500)).text,
     steps: def.steps.length,
     budgetTokens: def.budgetTokens,
     inputs: summarizeInputs(def),
@@ -166,7 +166,7 @@ export interface PreviewStep {
 export interface WorkflowPlanPreview {
   name: string;
   description: string;
-  /** Starter description: path tokens in plain words. */
+  /** Starter plan description: plain words, no operator jargon. */
   plainDescription: string;
   file: string;
   mode: WorkflowLaunchMode;
@@ -359,7 +359,7 @@ export function shapeWorkflowPreview(
     if (plain.privateFile) privateFile = true;
     return plain.text;
   });
-  const plainDescription = plainApprovalText(clean(def.description ?? "", 500));
+  const plainDescription = plainWorkflowDescription(def.name, clean(def.description ?? "", 500));
   if (plainDescription.privateFile) privateFile = true;
   const plainInputs = Object.entries(inputs).map(([name, value]) => {
     const plain = plainApprovalText(clean(typeof value === "string" ? value : JSON.stringify(value) ?? "", 500));

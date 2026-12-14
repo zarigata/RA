@@ -412,3 +412,143 @@ export function plainTampered(entry: unknown, home: string = homedir()): PlainAp
   }
   return plainApprovalText(raw, home);
 }
+
+/** Honest starter stand-in when a workflow description cannot be
+ *  said in plain words without inventing what it does. */
+export const PLAIN_WORKFLOW_FALLBACK =
+  "A saved multi-step plan. Open it to see each step in plain words before anything runs.";
+
+/** Longest starter workflow-card description before an ellipsis. */
+export const PLAIN_WORKFLOW_DESCRIPTION_CAP = 240;
+
+// Bundled workflows get hand-written starter copy: their file
+// descriptions are written for the operator ("MoA review of a git
+// diff, gated by scoped tests…"), and no word swap makes that read
+// like plain English. Keyed by workflow name; an unknown name
+// falls through to the generic translation below. Each entry also
+// carries a signature fragment of the bundled description: a user
+// workflow that merely reuses a bundled name for a different job
+// must not inherit copy that would misdescribe it. PROVISIONAL
+// wording — director eyeball is the craft gate.
+const KNOWN_WORKFLOW_PLAIN: Record<string, { signature: RegExp; text: string }> = {
+  "review-change": { signature: /moa review/i, text:
+    "Ask several AI helpers to review your latest changes, run the tests for the changed part, and give you a clear verdict." },
+  "pilot-fix": { signature: /fleet pilot/i, text:
+    "Look into a problem, write a test that shows it, fix only the agreed files, run the tests again, and have another AI helper check the result." },
+  "matrix-refresh": { signature: /harness profile/i, text:
+    "Draft updates to how RA talks to each AI model, check them with quick tests, then apply only the ones that pass." },
+  "meta-watch": { signature: /meta watch/i, text:
+    "Once a day, check how AI models are ranking, compare with yesterday, and note anything that moved a lot." },
+  "pack-inventory": { signature: /test-suite inventory/i, text:
+    "List the tests for one of your projects. It only looks — it changes nothing." },
+  "profile-iterate": { signature: /profile iteration/i, text:
+    "Look at how one AI model did in tests, suggest one improvement to how RA talks to it, and check the idea safely. It never applies the change for you." },
+};
+
+// Jargon that must never reach a starter workflow card, however the
+// workflow file was written. Checked after translation; anything
+// still matching falls back instead of leaking.
+const WORKFLOW_JARGON =
+  /\b(?:moa|legion|harness|worktrees?|lanes?|tokens?|daemon|sse|apis?|pid|terminal|endpoint)\b|pass@/i;
+
+// Phrase-first plain-words swaps for unknown workflows. Order
+// matters: longer phrases before the single words inside them.
+const WORKFLOW_PLAIN_SWAPS: Array<[RegExp, string]> = [
+  [/pass@\d+(?:\.\d+)?/gi, "test success rate"],
+  [/\bgit diff\b/gi, "latest changes"],
+  [/\bscoped tests\b/gi, "tests for the changed part"],
+  [/\bsmoke tests?\b/gi, "quick tests"],
+  [/\bharness profiles?\b/gi, "AI model setups"],
+  [/\bprofile candidates?\b/gi, "suggested AI model setups"],
+  [/\bmoa\b/gi, "several AI helpers together"],
+  [/\blegion\b/gi, "a team of AI helpers"],
+  [/\bharness\b/gi, "AI model setup"],
+  [/\bworktrees\b/gi, "separate copies of your project"],
+  [/\bworktree\b/gi, "separate copy of your project"],
+  [/\blanes\b/gi, "AI choices"],
+  [/\blane\b/gi, "AI choice"],
+  [/\bbudget ?tokens?\b/gi, "AI usage limit"],
+  [/\btokens\b/gi, "AI usage"],
+  [/\btoken\b/gi, "AI usage"],
+  [/\bdaemon\b/gi, "RA on this computer"],
+  [/\bsse\b/gi, "live updates"],
+  [/\bapis\b/gi, "connections"],
+  [/\bapi\b/gi, "connection"],
+  [/\bpid\b/gi, "process number"],
+  [/\bterminal\b/gi, "typed commands"],
+  [/\bendpoint\b/gi, "connection"],
+  [/\bgated by\b/gi, "checked by"],
+  [/\bgates\b/gi, "checks"],
+  [/\bgate\b/gi, "check"],
+  [/\bfleet\b/gi, "your projects"],
+  [/\bpack\b/gi, "project guide"],
+  [/\bsynthesis\b/gi, "summary"],
+  [/\bcandidates\b/gi, "suggestions"],
+  [/\bcandidate\b/gi, "suggestion"],
+  [/\bdeterministic\b/gi, "repeatable"],
+  [/\bsnapshot\b/gi, "saved copy"],
+  [/\bthreshold\b/gi, "agreed limit"],
+  [/\binventory\b/gi, "list"],
+  [/\brepositor(?:y|ies)\b/gi, "project"],
+  [/\brepo\b/gi, "project"],
+  [/\bdiff\b/gi, "changes"],
+  [/\bcwd\b/gi, "project folder"],
+  [/\bargv\b/gi, "command details"],
+  [/\bcli\b/gi, "RA"],
+];
+
+/**
+ * Starter workflow-card description. Bundled workflows use the
+ * hand-written copy above; an unknown workflow's own description is
+ * translated (paths/URLs/secret names via plainMessageText, then
+ * jargon swaps, phase tags like "(P5.3)" dropped). Missing, empty,
+ * jargon-only, or still-jargon text falls back to an honest
+ * stand-in rather than leaking operator words or inventing a
+ * purpose. Advanced keeps the raw file description untouched.
+ */
+export function plainWorkflowDescription(
+  name: unknown,
+  description: unknown,
+  home: string = homedir(),
+): PlainApprovalText {
+  const raw = typeof description === "string" ? description : "";
+  // Path/secret scan runs even for known copy so the private-file
+  // warning still fires when the file description names one.
+  const scanned = plainMessageText(raw, home);
+  const known = typeof name === "string" ? KNOWN_WORKFLOW_PLAIN[name] : undefined;
+  if (known && known.signature.test(raw)) {
+    return { text: known.text, privateFile: scanned.privateFile };
+  }
+
+  const words = raw.trim().split(/\s+/).filter(Boolean);
+  if (words.length < 3) return { text: PLAIN_WORKFLOW_FALLBACK, privateFile: scanned.privateFile };
+  // Mostly-jargon text cannot be rescued by swaps — it would read
+  // as nonsense. Say less, honestly.
+  const jargonHits = words.filter((w) => WORKFLOW_JARGON.test(w)).length;
+  if (jargonHits / words.length > 0.35) {
+    return { text: PLAIN_WORKFLOW_FALLBACK, privateFile: scanned.privateFile };
+  }
+
+  let text = scanned.text
+    // Phase tags are programme bookkeeping, not meaning.
+    .replace(/\(\s*P\d+(?:\.\d+)*[^)]*\)/gi, "")
+    // No emoji on starter cards, whatever the file says.
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (const [re, words_] of WORKFLOW_PLAIN_SWAPS) text = text.replace(re, words_);
+  text = text.replace(/\s+([,.;:!?])/g, "$1").replace(/\s+/g, " ").trim();
+  if (!text || WORKFLOW_JARGON.test(text)) {
+    return { text: PLAIN_WORKFLOW_FALLBACK, privateFile: scanned.privateFile };
+  }
+  if (text.length > PLAIN_WORKFLOW_DESCRIPTION_CAP) {
+    const cut = text.slice(0, PLAIN_WORKFLOW_DESCRIPTION_CAP - 1);
+    const sentence = cut.lastIndexOf(". ");
+    text = sentence > PLAIN_WORKFLOW_DESCRIPTION_CAP / 2
+      ? cut.slice(0, sentence + 1)
+      : `${cut.trimEnd()}…`;
+  }
+  text = text.charAt(0).toUpperCase() + text.slice(1);
+  if (!/[.!?…]$/.test(text)) text += ".";
+  return { text, privateFile: scanned.privateFile };
+}

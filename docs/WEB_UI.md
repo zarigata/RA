@@ -110,7 +110,13 @@ parameter = starter.
   Say no; diff preview shown for edits). Undecided approvals deny
   after 15 minutes. `POST /api/run/stop` denies pending approvals and
   cancels the agent run; idle stop is a named `409 nothing_running`.
-  Snapshots are secret-redacted and size-capped.
+  Snapshots are secret-redacted and size-capped. Starter approval
+  text is server-precomputed plain words (`plainApprovalText`:
+  "index.html in bakery", secret-looking files read "a private
+  file" with an explicit private-file warning; commands and diff
+  content stay verbatim so the decision stays informed) and the
+  starter result lists plain changed-file names; advanced keeps
+  the raw summary/diff/paths.
 - **Undo (P9 queue, 2026-12-13):** the starter **Undo** button (and
   Ctrl+K "Undo the last change") opens a live preview of the latest
   undo point — per file in plain words (will go back / already

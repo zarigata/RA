@@ -84,7 +84,7 @@ export interface SkillImportResult {
   name: string;
   installedPath: string;
   source: string;
-  sourceKind: "dir" | "file" | "url";
+  sourceKind: "dir" | "file" | "url" | "paste";
   files: string[];
   scripts: string[];
   warnings: string[];
@@ -280,9 +280,9 @@ export function importSkill(sourceArg: string, opts: SkillImportOptions = {}): S
 interface InstallArgs {
   name: string;
   files: StagedFile[];
-  /** Provenance source (path as typed, or redacted URL). */
+  /** Provenance source (path as typed, redacted URL, or paste label). */
   source: string;
-  sourceKind: "dir" | "file" | "url";
+  sourceKind: "dir" | "file" | "url" | "paste";
   finalUrl?: string;
   warnings: string[];
   cwd: string;
@@ -295,6 +295,46 @@ function targetParentFor(cwd: string, opts: SkillImportOptions): string {
     : join(opts.home ?? userHome(), ".ra", "skills");
 }
 
+/** Directory a skill named `name` would land in (user or project target). */
+export function skillImportTargetDir(name: string, cwd: string, opts: SkillImportOptions = {}): string {
+  return join(targetParentFor(cwd, opts), name);
+}
+
+/** What already claims a skill name — the collision rule, as data. */
+export interface SkillCollisionProbe {
+  name: string;
+  targetDir: string;
+  targetExists: boolean;
+  existing?: { source: string; path: string };
+  refused?: { source: string; path: string; problem: string };
+  /** True when importing needs explicit force (never silent shadow). */
+  collision: boolean;
+}
+
+/**
+ * Probe the collision rule without writing anything (Board preview).
+ * Same rule `checkCollision` enforces at install: any visible same-name
+ * skill, a refused diagnostic claiming the name, or an existing target
+ * directory counts.
+ */
+export function probeSkillCollision(name: string, cwd: string, opts: SkillImportOptions = {}): SkillCollisionProbe {
+  const targetDir = skillImportTargetDir(name, cwd, opts);
+  const { skills, diagnostics } = discoverSkills(cwd, opts);
+  const existing = skills.find((s) => s.name === name);
+  const refusedExisting = diagnostics.find((d) => d.name === name);
+  const targetExists = existsSync(targetDir);
+  return {
+    name,
+    targetDir,
+    targetExists,
+    ...(existing ? { existing: { source: existing.source, path: existing.path } } : {}),
+    ...(refusedExisting
+      ? { refused: { source: refusedExisting.source, path: refusedExisting.path, problem: refusedExisting.problem } }
+      : {}),
+    collision: Boolean(existing || refusedExisting || targetExists),
+  };
+}
+
 /**
  * Collision rule shared by local + URL import: never silently shadow.
  * Any visible same-name skill (or a refused diagnostic claiming the
@@ -302,11 +342,11 @@ function targetParentFor(cwd: string, opts: SkillImportOptions): string {
  */
 function checkCollision(name: string, cwd: string, opts: SkillImportOptions): string[] {
   const warnings: string[] = [];
-  const targetDir = join(targetParentFor(cwd, opts), name);
-  const { skills, diagnostics } = discoverSkills(cwd, opts);
-  const existing = skills.find((s) => s.name === name);
-  const refusedExisting = diagnostics.find((d) => d.name === name);
-  const targetExists = existsSync(targetDir);
+  const probe = probeSkillCollision(name, cwd, opts);
+  const targetDir = probe.targetDir;
+  const existing = probe.existing;
+  const refusedExisting = probe.refused;
+  const targetExists = probe.targetExists;
   if (!opts.force && (existing || refusedExisting || targetExists)) {
     const what = existing
       ? `a ${existing.source} skill '${name}' already exists (${existing.path})`
@@ -395,6 +435,86 @@ function installValidated(args: InstallArgs): SkillImportResult {
   };
 }
 
+/** A validated lone SKILL.md held in memory (paste / fetched bytes). */
+export interface ValidatedSkillMd {
+  name: string;
+  description: string;
+  whenToUse?: string;
+  bytes: number;
+  sha256: string;
+}
+
+/**
+ * Validate lone SKILL.md bytes under the exact import contract (cap,
+ * archive magic, UTF-8, NUL, frontmatter name/description/body, name
+ * charset) without writing anything. `sourceLabel` names the source in
+ * refusals and must already be safe to echo (redacted URL, paste label).
+ * Board preview and URL fetch share this — no weaker second validator.
+ */
+export function validateSkillMdBytes(data: Buffer, sourceLabel: string): ValidatedSkillMd {
+  if (data.length > IMPORT_CAPS.skillMdBytes) {
+    refuse("invalid", `ra skills import: ${sourceLabel} is ${data.length} bytes, over the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap — refusing (nothing installed)`);
+  }
+  const magic = archiveMagic(data);
+  if (magic) {
+    refuse("invalid", `ra skills import: ${sourceLabel} sent ${magic} archive bytes, not a SKILL.md — a single SKILL.md only; download, review, then import the folder from disk (nothing installed)`);
+  }
+  let raw: string;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    refuse("invalid", `ra skills import: ${sourceLabel} is not valid UTF-8 text — binary junk, not a SKILL.md (nothing installed)`);
+  }
+  if (raw!.includes("\0")) {
+    refuse("invalid", `ra skills import: ${sourceLabel} contains NUL bytes — binary junk, not a SKILL.md (nothing installed)`);
+  }
+  const fm = parseSkillFrontmatter(raw!);
+  if (!fm.name) {
+    refuse("invalid", `ra skills import: ${sourceLabel} has no frontmatter \`name:\` — a lone SKILL.md must name itself (nothing installed)`);
+  }
+  const name = fm.name!;
+  validateName(name);
+  validateSkillMd(name, raw!, sourceLabel);
+  return {
+    name,
+    description: fm.description!,
+    ...(fm.whenToUse ? { whenToUse: fm.whenToUse } : {}),
+    bytes: data.length,
+    sha256: sha256Hex(data),
+  };
+}
+
+/**
+ * Install already-held SKILL.md bytes (Board paste / previewed URL
+ * bytes): re-validates, then the shared collision + atomic-install
+ * core. Installing exactly the previewed bytes is the caller's
+ * contract — this never re-fetches or re-reads a source.
+ */
+export function installSkillMdBytes(args: {
+  data: Buffer;
+  /** Provenance source, safe to persist (redacted URL or paste label). */
+  source: string;
+  sourceKind: "file" | "url" | "paste";
+  finalUrl?: string;
+  warnings?: string[];
+  cwd?: string;
+  opts?: SkillImportOptions;
+}): SkillImportResult {
+  const cwd = args.cwd ?? process.cwd();
+  const opts = args.opts ?? {};
+  const validated = validateSkillMdBytes(args.data, args.sourceKind === "url" && args.finalUrl ? args.finalUrl : args.source);
+  return installValidated({
+    name: validated.name,
+    files: [{ rel: "SKILL.md", data: args.data }],
+    source: args.source,
+    sourceKind: args.sourceKind,
+    ...(args.finalUrl ? { finalUrl: args.finalUrl } : {}),
+    warnings: args.warnings ?? [],
+    cwd,
+    opts,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // URL import: fetch ONE SKILL.md, hash-before-install, same contract.
 
@@ -466,18 +586,28 @@ const defaultFetcher: SkillFetcher = async (url, init) => {
   return { status: res.status, headers: res.headers, body: res.body as AsyncIterable<Uint8Array> | null };
 };
 
+/** One fetched + validated SKILL.md, bytes held for exact install. */
+export interface FetchedSkill extends ValidatedSkillMd {
+  data: Buffer;
+  /** Source URL as given, query string + fragment redacted. */
+  sourceUrl: string;
+  /** Final URL after redirects, query string + fragment redacted. */
+  finalUrl: string;
+  redirects: number;
+}
+
 /**
- * Import one SKILL.md from an https URL (http only to loopback).
- * Fetch → validate full contract → plan via onPlan (hash before
- * install) → collision rule → confirmation (TTY prompt via confirm,
- * or --yes; non-TTY without --yes installs nothing) → atomic install
- * with provenance (source + final URL, query redacted).
+ * Fetch ONE SKILL.md from an https URL (http only to loopback) and
+ * validate the full contract — writes nothing. Manual redirects with
+ * policy re-checked per hop, streaming cap, archive/binary refusals;
+ * query/fragment redacted from every message. Board preview caches
+ * these exact bytes so confirm installs what was previewed, never a
+ * re-fetch; the CLI import below is fetch + plan + confirm + install.
  */
-export async function importSkillFromUrl(
+export async function fetchSkillFromUrl(
   urlArg: string,
-  opts: SkillUrlImportOptions = {},
-): Promise<SkillUrlImportResult> {
-  const cwd = opts.cwd ?? process.cwd();
+  opts: Pick<SkillUrlImportOptions, "fetcher" | "timeoutMs"> = {},
+): Promise<FetchedSkill> {
   let start: URL;
   try {
     start = new URL(urlArg);
@@ -583,69 +713,72 @@ export async function importSkillFromUrl(
       chunks.push(chunk);
     }
     const data = Buffer.concat(chunks);
-
-    const magic = archiveMagic(data);
-    if (magic) {
-      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent ${magic} archive bytes, not a SKILL.md — URL import is single-file only; download, review, then import the folder from disk (nothing installed)`);
-    }
-    let raw: string;
-    try {
-      raw = new TextDecoder("utf-8", { fatal: true }).decode(data);
-    } catch {
-      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} is not valid UTF-8 text — binary junk, not a SKILL.md (nothing installed)`);
-    }
     // Content-Type is never trusted; the body must pass the contract.
-    if (raw!.includes("\0")) {
-      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} contains NUL bytes — binary junk, not a SKILL.md (nothing installed)`);
-    }
-    const fm = parseSkillFrontmatter(raw!);
-    if (!fm.name) {
-      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} has no frontmatter \`name:\` — a fetched SKILL.md must name itself (nothing installed)`);
-    }
-    const name = fm.name!;
-    validateName(name);
-    validateSkillMd(name, raw!, redactSkillUrl(current));
-
-    const plan: SkillUrlImportPlan = {
-      name,
-      description: fm.description!,
+    const validated = validateSkillMdBytes(data, redactSkillUrl(current));
+    return {
+      ...validated,
+      data,
       sourceUrl: redactSkillUrl(start!),
       finalUrl: redactSkillUrl(current),
       redirects,
-      bytes: data.length,
-      sha256: sha256Hex(data),
-      targetDir: join(targetParentFor(cwd, opts), name),
     };
-    opts.onPlan?.(plan);
-
-    // Collision before confirmation: never ask, then refuse.
-    checkCollision(name, cwd, opts);
-
-    if (!opts.yes) {
-      const isTTY = opts.isTTY ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
-      if (!isTTY) {
-        refuse("declined", `ra skills import: not a terminal, so RA will not install '${name}' from ${plan.finalUrl} without explicit consent — re-run with --yes after checking the plan and sha256 above (nothing installed)`);
-      }
-      const ok = opts.confirm ? await opts.confirm(plan) : false;
-      if (!ok) {
-        refuse("declined", `ra skills import: declined — '${name}' from ${plan.finalUrl} was not installed`);
-      }
-    }
-
-    const result = installValidated({
-      name,
-      files: [{ rel: "SKILL.md", data }],
-      source: plan.sourceUrl,
-      sourceKind: "url",
-      finalUrl: plan.finalUrl,
-      warnings: redirects
-        ? [`followed ${redirects} redirect${redirects === 1 ? "" : "s"}; final URL ${plan.finalUrl}`]
-        : [],
-      cwd,
-      opts,
-    });
-    return { ...result, sourceKind: "url" as const, plan };
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/**
+ * Import one SKILL.md from an https URL (http only to loopback).
+ * Fetch → validate full contract → plan via onPlan (hash before
+ * install) → collision rule → confirmation (TTY prompt via confirm,
+ * or --yes; non-TTY without --yes installs nothing) → atomic install
+ * of exactly the fetched bytes, provenance (source + final URL,
+ * query redacted).
+ */
+export async function importSkillFromUrl(
+  urlArg: string,
+  opts: SkillUrlImportOptions = {},
+): Promise<SkillUrlImportResult> {
+  const cwd = opts.cwd ?? process.cwd();
+  const fetched = await fetchSkillFromUrl(urlArg, opts);
+  const { name } = fetched;
+  const plan: SkillUrlImportPlan = {
+    name,
+    description: fetched.description,
+    sourceUrl: fetched.sourceUrl,
+    finalUrl: fetched.finalUrl,
+    redirects: fetched.redirects,
+    bytes: fetched.bytes,
+    sha256: fetched.sha256,
+    targetDir: join(targetParentFor(cwd, opts), name),
+  };
+  opts.onPlan?.(plan);
+
+  // Collision before confirmation: never ask, then refuse.
+  checkCollision(name, cwd, opts);
+
+  if (!opts.yes) {
+    const isTTY = opts.isTTY ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
+    if (!isTTY) {
+      refuse("declined", `ra skills import: not a terminal, so RA will not install '${name}' from ${plan.finalUrl} without explicit consent — re-run with --yes after checking the plan and sha256 above (nothing installed)`);
+    }
+    const ok = opts.confirm ? await opts.confirm(plan) : false;
+    if (!ok) {
+      refuse("declined", `ra skills import: declined — '${name}' from ${plan.finalUrl} was not installed`);
+    }
+  }
+
+  const result = installValidated({
+    name,
+    files: [{ rel: "SKILL.md", data: fetched.data }],
+    source: plan.sourceUrl,
+    sourceKind: "url",
+    finalUrl: plan.finalUrl,
+    warnings: fetched.redirects
+      ? [`followed ${fetched.redirects} redirect${fetched.redirects === 1 ? "" : "s"}; final URL ${plan.finalUrl}`]
+      : [],
+    cwd,
+    opts,
+  });
+  return { ...result, sourceKind: "url" as const, plan };
 }

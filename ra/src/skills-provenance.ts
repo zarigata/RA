@@ -32,7 +32,7 @@ export interface SkillImportManifest {
    * carry secrets — they never enter provenance).
    */
   source: string;
-  sourceKind: "dir" | "file" | "url";
+  sourceKind: "dir" | "file" | "url" | "paste";
   /** URL import only: final URL after redirects, query/fragment redacted. */
   finalUrl?: string;
   importedAt: string;

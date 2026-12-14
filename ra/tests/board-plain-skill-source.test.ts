@@ -1,0 +1,117 @@
+// tests/board-plain-skill-source.test.ts — P9 queue 2026-12-14:
+// starter skill-collision sentences name where the existing copy
+// lives in plain words, never the raw source ("bundled"/"user"/
+// "project"). Advanced keeps raw source + path exactly. No network,
+// no models — temp dirs only.
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BoardSkillImportManager } from "../src/server/board-skills-import.ts";
+import { plainSkillSource } from "../src/server/plain-words.ts";
+
+const tmpDirs: string[] = [];
+afterEach(() => {
+  while (tmpDirs.length) rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+});
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "ra-plain-skill-source-"));
+  tmpDirs.push(root);
+  const home = join(root, "home");
+  const proj = join(root, "proj");
+  const bundled = join(root, "bundled");
+  for (const d of [home, proj, bundled]) mkdirSync(d, { recursive: true });
+  return { root, home, proj, bundled };
+}
+
+function skillMd(name: string): string {
+  return `---\nname: ${name}\ndescription: Does ${name} things.\nwhen-to-use: When ${name} applies.\n---\n\n# ${name}\n\nBody of ${name}.\n`;
+}
+
+function writeSkill(dir: string, name: string): void {
+  const skillDir = join(dir, name);
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, "SKILL.md"), skillMd(name));
+}
+
+async function collisionPreview(
+  f: ReturnType<typeof fixture>,
+  input: Record<string, unknown>,
+) {
+  const mgr = new BoardSkillImportManager({ cwd: f.proj, home: f.home, bundledDir: f.bundled });
+  const out = await mgr.preview({ kind: "paste", text: skillMd("alpha"), ...input });
+  if (!out.ok) throw new Error(`preview failed: ${out.error} ${out.message}`);
+  const { preview, token } = out.value;
+  expect(token).toBeUndefined();
+  expect(preview.requiresForce).toBe(true);
+  expect(preview.collision?.kind).toBe("existing");
+  return preview;
+}
+
+describe("plainSkillSource", () => {
+  test("known sources read as where the copy lives", () => {
+    expect(plainSkillSource("bundled")).toBe("the copy built into RA");
+    expect(plainSkillSource("user")).toBe("a copy in your personal skills");
+    expect(plainSkillSource("project")).toBe("a copy that lives in this project");
+  });
+
+  test("unknown/hostile sources never leak raw", () => {
+    const hostile = [
+      "", " ", "BUNDLED", "compat", "x".repeat(5000),
+      "sk-live-secret-value", "/home/someone/.ssh/id_rsa",
+      "https://example.com/skill?token=abc", "user\u0000project",
+      "\u{1F600} bundled", null, undefined, 42, {}, ["bundled"],
+    ];
+    for (const source of hostile) {
+      expect(plainSkillSource(source)).toBe("a copy RA already has");
+    }
+  });
+});
+
+describe("starter collision source plain-words", () => {
+  test("bundled existing: plain + replacesPlain + plainWarnings, raw source kept", async () => {
+    const f = fixture();
+    writeSkill(f.bundled, "alpha");
+    const preview = await collisionPreview(f, {});
+    expect(preview.collision?.source).toBe("bundled");
+    expect(preview.collision?.path).toBe(join(f.bundled, "alpha", "SKILL.md"));
+    expect(preview.collision?.plain).toContain("already exists — the copy built into RA");
+    expect(preview.collision?.plain).not.toContain("bundled");
+    expect(preview.collision?.replacesPlain).toContain(
+      "even though the copy built into RA with that name exists",
+    );
+    expect(preview.collision?.replacesPlain).not.toContain("bundled");
+    expect(preview.plainWarnings.join(" ")).not.toContain("bundled");
+    expect(preview.warnings.join(" ")).toContain("the copy built into RA");
+  });
+
+  test("user existing, project target: personal-skills words, no raw source", async () => {
+    const f = fixture();
+    writeSkill(join(f.home, ".ra", "skills"), "alpha");
+    const preview = await collisionPreview(f, { target: "project" });
+    expect(preview.collision?.source).toBe("user");
+    expect(preview.collision?.plain).toContain("already exists — a copy in your personal skills");
+    expect(preview.collision?.plain).not.toContain("(user)");
+    expect(preview.collision?.replacesPlain).toContain(
+      "even though a copy in your personal skills with that name exists",
+    );
+    expect(preview.collision?.replacesPlain).not.toContain("a user skill");
+    expect(preview.plainWarnings.join(" ")).not.toContain("(user)");
+  });
+
+  test("project existing, user target: this-project words, no raw source label", async () => {
+    const f = fixture();
+    writeSkill(join(f.proj, ".ra", "skills"), "alpha");
+    const preview = await collisionPreview(f, {});
+    expect(preview.collision?.source).toBe("project");
+    expect(preview.collision?.plain).toContain("already exists — a copy that lives in this project");
+    expect(preview.collision?.plain).not.toContain("(project)");
+    expect(preview.collision?.replacesPlain).toContain(
+      "even though a copy that lives in this project with that name exists",
+    );
+    expect(preview.collision?.replacesPlain).not.toContain("a project skill");
+    expect(preview.plainWarnings.join(" ")).not.toContain("(project)");
+  });
+});

@@ -890,3 +890,25 @@ export function plainStructuredDefault(
   }
   return { text, privateFile };
 }
+
+/**
+ * Starter words for where a skill copy lives, from its raw source
+ * ("bundled" / "user" / "project"). One shared phrasing for skill
+ * cards, import-collision sentences, and remove copy labels, so
+ * starter never reads the raw source word. Anything unrecognised —
+ * including a hostile or future source string — reads as a generic
+ * copy RA already has, never the raw value. Display only: the raw
+ * source still drives precedence/removal, advanced shows it exactly.
+ */
+export function plainSkillSource(source: unknown): string {
+  switch (source) {
+    case "project":
+      return "a copy that lives in this project";
+    case "user":
+      return "a copy in your personal skills";
+    case "bundled":
+      return "the copy built into RA";
+    default:
+      return "a copy RA already has";
+  }
+}

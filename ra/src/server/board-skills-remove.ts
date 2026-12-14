@@ -35,7 +35,7 @@ import {
   type SkillRemoveOrigin,
 } from "../skills-remove.ts";
 import type { SkillSource } from "../skills.ts";
-import { plainApprovalText, plainDisplayName, plainFileList, plainFileName, plainImportedSource, plainTampered, plainWhen } from "./plain-words.ts";
+import { plainApprovalText, plainDisplayName, plainFileList, plainFileName, plainImportedSource, plainSkillSource, plainTampered, plainWhen } from "./plain-words.ts";
 
 export const SKILL_REMOVE_TOKEN_TTL_MS = 10 * 60_000;
 const MAX_PENDING_TOKENS = 8;
@@ -120,13 +120,8 @@ function fail<T>(status: number, error: string, message: string, detail?: string
 
 const clean = (s: string): string => stripSecrets(s).text;
 
-function sourcePlain(source: SkillSource): string {
-  return source === "project"
-    ? "a copy that lives in this project"
-    : source === "user"
-      ? "a copy in your personal skills"
-      : "the copy built into RA";
-}
+/** Where a copy lives, in starter words (shared with import collisions). */
+const sourcePlain = plainSkillSource;
 
 /** CLI refusal → plain words for starter + raw detail for advanced. */
 function plainRefusal(e: SkillRemoveError, name: string): { status: number; message: string; detail: string } {

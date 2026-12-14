@@ -188,3 +188,4 @@ ra/tests/board-starter-jargon.test.ts
 ra/tests/board-workflow-plain-structured-default.test.ts
 ra/tests/board-plain-display-name.test.ts
 ra/tests/board-plain-message.test.ts
+ra/tests/board-plain-skill-source.test.ts

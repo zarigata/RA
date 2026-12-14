@@ -36,7 +36,7 @@ import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadRes
 import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
-import { plainApprovalText, plainMessageText, plainPathLabel, plainProgressLine, plainWorkflowDescription } from "./plain-words.ts";
+import { plainApprovalText, plainInputName, plainMessageText, plainPathLabel, plainProgressLine, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -70,10 +70,12 @@ function costClass(mode: WorkflowLaunchMode, budgetTokens: number): string {
 
 export interface WorkflowInputSummary {
   name: string;
+  /** Starter input label: the name in plain words. */
+  plainName: string;
   type: string;
   required: boolean;
   description: string;
-  /** Starter input help: path/URL tokens in plain words. */
+  /** Starter input help: plain words, no operator jargon. */
   plainDescription: string;
   /** Help named a secret-looking file — starter must warn. */
   descriptionPrivateFile: boolean;
@@ -112,9 +114,10 @@ export interface WorkflowListResult {
 function summarizeInputs(def: WorkflowDef): WorkflowInputSummary[] {
   return Object.entries(def.inputs ?? {}).map(([name, field]) => {
     const description = clean(field.description ?? "", 300);
-    const plain = plainMessageText(description);
+    const plain = plainWorkflowInputHelp(description);
     return {
     name,
+    plainName: plainInputName(name),
     type: field.type,
     required: Boolean(field.required && field.default === undefined),
     description,

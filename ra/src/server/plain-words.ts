@@ -445,24 +445,65 @@ const KNOWN_WORKFLOW_PLAIN: Record<string, { signature: RegExp; text: string }> 
     "Look at how one AI model did in tests, suggest one improvement to how RA talks to it, and check the idea safely. It never applies the change for you." },
 };
 
-// Jargon that must never reach a starter workflow card, however the
-// workflow file was written. Checked after translation; anything
-// still matching falls back instead of leaking.
+// Jargon that must never reach a starter workflow card or input
+// help, however the workflow file was written. Checked after
+// translation; anything still matching falls back instead of
+// leaking.
 const WORKFLOW_JARGON =
-  /\b(?:moa|legion|harness|worktrees?|lanes?|tokens?|daemon|sse|apis?|pid|terminal|endpoint)\b|pass@/i;
+  /\b(?:moa|legion|harness|worktrees?|lanes?|tokens?|daemon|sse|apis?|pid|terminal|endpoint|urls?|cwd|argv)\b|(?<!\.)\b(?:json|html)\b|pass@/i;
 
-// Phrase-first plain-words swaps for unknown workflows. Order
-// matters: longer phrases before the single words inside them.
+// Phrase-first plain-words swaps for unknown workflows and input
+// help. Order matters: longer phrases before the single words
+// inside them.
 const WORKFLOW_PLAIN_SWAPS: Array<[RegExp, string]> = [
   [/pass@\d+(?:\.\d+)?/gi, "test success rate"],
+  // A typed-option instruction starter cannot act on; the rest of
+  // the sentence carries the meaning.
+  [/\bbind with --[a-z][\w-]*;?\s*/gi, ""],
   [/\bgit diff\b/gi, "latest changes"],
+  [/\bscoped test files for the gate\b/gi, "test files for the check"],
   [/\bscoped tests\b/gi, "tests for the changed part"],
+  [/\bscoped test files\b/gi, "test files for the changed part"],
+  [/\bscoped\b/gi, "narrowed"],
   [/\bsmoke tests?\b/gi, "quick tests"],
-  [/\bharness profiles?\b/gi, "AI model setups"],
+  [/\bharness profiles\b/gi, "AI model setups"],
+  [/\bharness profile\b/gi, "AI model setup"],
   [/\bprofile candidates?\b/gi, "suggested AI model setups"],
+  [/\bcandidate profiles\b/gi, "suggested AI model setups"],
+  [/\bsnapshot-fetch\b/gi, "ranking fetch"],
+  [/\bsnapshot-scout\b/gi, "ranking check"],
+  [/\bjson array\b/gi, "list"],
+  [/\bhtml table\b/gi, "web table"],
+  [/\burls\b/gi, "web addresses"],
+  [/\burl\b/gi, "web address"],
+  [/\byyyy-mm-dd\b/gi, "year-month-day"],
+  [/\brecorded mode\b/gi, "practice run"],
+  [/\brecorded runs\b/gi, "practice runs"],
+  [/\brecorded run\b/gi, "practice run"],
+  [/\brecorded\b/gi, "practice"],
+  [/\bcaller-fetched\b/gi, "already-fetched"],
+  [/\bcaller-supplied\b/gi, "supplied by you"],
+  [/\bfetch live\b/gi, "fetch now"],
+  [/\bscope fence\b/gi, "agreed file list"],
+  [/\bfence file\b/gi, "agreed file"],
+  [/\bfence\b/gi, "agreed file list"],
+  [/\brepo-relative\b/gi, "inside-the-project"],
+  [/\brelative to\b/gi, "inside"],
+  [/\bdefault binding\b/gi, "usual choice"],
+  [/\bbinding\b/gi, "choice"],
+  [/\bbind\b/gi, "choose"],
+  [/\bbench summary\b/gi, "test summary"],
+  [/\bbench\b/gi, "test"],
+  [/\bmeta_log\b/gi, "log"],
+  [/\btool worker\b/gi, "helper"],
+  [/\bcompressed\b/gi, "shortened"],
+  [/\bchars\b/gi, "characters"],
+  [/\brunid\b/gi, "run name"],
   [/\bmoa\b/gi, "several AI helpers together"],
   [/\blegion\b/gi, "a team of AI helpers"],
   [/\bharness\b/gi, "AI model setup"],
+  [/\bprofiles\b/gi, "AI model setups"],
+  [/\bprofile\b/gi, "AI model setup"],
   [/\bworktrees\b/gi, "separate copies of your project"],
   [/\bworktree\b/gi, "separate copy of your project"],
   [/\blanes\b/gi, "AI choices"],
@@ -486,6 +527,7 @@ const WORKFLOW_PLAIN_SWAPS: Array<[RegExp, string]> = [
   [/\bcandidates\b/gi, "suggestions"],
   [/\bcandidate\b/gi, "suggestion"],
   [/\bdeterministic\b/gi, "repeatable"],
+  [/\bsnapshots\b/gi, "saved copies"],
   [/\bsnapshot\b/gi, "saved copy"],
   [/\bthreshold\b/gi, "agreed limit"],
   [/\binventory\b/gi, "list"],
@@ -495,7 +537,61 @@ const WORKFLOW_PLAIN_SWAPS: Array<[RegExp, string]> = [
   [/\bcwd\b/gi, "project folder"],
   [/\bargv\b/gi, "command details"],
   [/\bcli\b/gi, "RA"],
+  [/(?<!\.)\bjson\b/gi, "saved data"],
+  [/(?<!\.)\bhtml\b/gi, "web page"],
+  [/\bid\b/gi, "name"],
+  // Any other typed option is an instruction starter cannot use.
+  [/--[a-z][\w-]*/gi, "a typed option"],
 ];
+
+/**
+ * Shared starter translation for workflow text that already went
+ * through plainMessageText (paths/URLs/secret names plain): phase
+ * tags dropped, emoji and control characters stripped, schema
+ * shapes ("[{id, model}]") read as "list", backticks dropped,
+ * slash tokens with a file extension that the path pass missed
+ * (angle-bracket placeholders) become plain labels — prose
+ * slashes (and/or, 1/2) have no extension and stay — then the
+ * phrase-first jargon swaps.
+ */
+function applyPlainSwaps(scanned: string): PlainApprovalText {
+  let privateFile = false;
+  let text = scanned
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    // Phase tags are programme bookkeeping, not meaning.
+    .replace(/\(\s*P\d+(?:\.\d+)*[^)]*\)/gi, "")
+    // No emoji on starter surfaces, whatever the file says.
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "")
+    .replace(/\[\{[^{}]*\}\]/g, "list")
+    .replace(/`/g, "");
+  text = text.replace(/[^\s"'`()[\]{};]+/g, (token) => {
+    const trail = token.match(/[.,;:!?]+$/)?.[0] ?? "";
+    const core = trail ? token.slice(0, -trail.length) : token;
+    if (!core.includes("/") || !/\.[A-Za-z0-9]{1,8}$/.test(core)) return token;
+    const label = plainPathLabel(core.replace(/[<>]/g, ""));
+    if (label === "a private file") privateFile = true;
+    return label + trail;
+  });
+  text = text.replace(/<([^>\s]{1,40})>/g, "$1");
+  for (const [re, words] of WORKFLOW_PLAIN_SWAPS) text = text.replace(re, words);
+  text = text
+    .replace(/\(\s*\)/g, "")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    .replace(/\s+/g, " ")
+    .trim();
+  return { text, privateFile };
+}
+
+/** Cap plain text at a sentence end or an ellipsis, never mid-word. */
+function capPlainText(text: string, cap: number): string {
+  if (text.length <= cap) return text;
+  const cut = text.slice(0, cap - 1);
+  const sentence = cut.lastIndexOf(". ");
+  return sentence > cap / 2 ? cut.slice(0, sentence + 1) : `${cut.trimEnd()}…`;
+}
 
 /**
  * Starter workflow-card description. Bundled workflows use the
@@ -529,26 +625,121 @@ export function plainWorkflowDescription(
     return { text: PLAIN_WORKFLOW_FALLBACK, privateFile: scanned.privateFile };
   }
 
-  let text = scanned.text
-    // Phase tags are programme bookkeeping, not meaning.
-    .replace(/\(\s*P\d+(?:\.\d+)*[^)]*\)/gi, "")
-    // No emoji on starter cards, whatever the file says.
-    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  for (const [re, words_] of WORKFLOW_PLAIN_SWAPS) text = text.replace(re, words_);
-  text = text.replace(/\s+([,.;:!?])/g, "$1").replace(/\s+/g, " ").trim();
+  const swapped = applyPlainSwaps(scanned.text);
+  const privateFile = scanned.privateFile || swapped.privateFile;
+  let text = swapped.text;
   if (!text || WORKFLOW_JARGON.test(text)) {
-    return { text: PLAIN_WORKFLOW_FALLBACK, privateFile: scanned.privateFile };
+    return { text: PLAIN_WORKFLOW_FALLBACK, privateFile };
   }
-  if (text.length > PLAIN_WORKFLOW_DESCRIPTION_CAP) {
-    const cut = text.slice(0, PLAIN_WORKFLOW_DESCRIPTION_CAP - 1);
-    const sentence = cut.lastIndexOf(". ");
-    text = sentence > PLAIN_WORKFLOW_DESCRIPTION_CAP / 2
-      ? cut.slice(0, sentence + 1)
-      : `${cut.trimEnd()}…`;
-  }
+  text = capPlainText(text, PLAIN_WORKFLOW_DESCRIPTION_CAP);
   text = text.charAt(0).toUpperCase() + text.slice(1);
   if (!/[.!?…]$/.test(text)) text += ".";
-  return { text, privateFile: scanned.privateFile };
+  return { text, privateFile };
+}
+
+/** Honest starter stand-in when input help cannot be said in
+ *  plain words without inventing what the input is for. */
+export const PLAIN_WORKFLOW_INPUT_HELP_FALLBACK =
+  "The workflow file explains this in technical words — Advanced mode shows the exact words.";
+
+/** Longest starter workflow input help before an ellipsis. */
+export const PLAIN_WORKFLOW_INPUT_HELP_CAP = 300;
+
+/**
+ * Starter workflow input help: the workflow file's own words with
+ * paths/URLs/secret names plain (plainMessageText) and operator
+ * jargon swapped for plain words (same machinery as the card
+ * description). Unlike the card, short plain help passes through
+ * as written ("Replacement text") and no full stop is invented;
+ * missing/empty help stays empty so the form shows no help line.
+ * Mostly-jargon or still-jargon help falls back to an honest
+ * stand-in rather than leaking or inventing a purpose. Advanced
+ * keeps the raw file words untouched.
+ */
+export function plainWorkflowInputHelp(
+  description: unknown,
+  home: string = homedir(),
+): PlainApprovalText {
+  if (typeof description !== "string" || !description.trim()) {
+    return { text: "", privateFile: false };
+  }
+  const scanned = plainMessageText(description, home);
+  const words = description.trim().split(/\s+/).filter(Boolean);
+  // Mostly-jargon help cannot be rescued by swaps — it would read
+  // as nonsense. Say less, honestly (same bar as the card).
+  const jargonHits = words.filter((w) => WORKFLOW_JARGON.test(w)).length;
+  if (jargonHits / words.length > 0.35) {
+    return { text: PLAIN_WORKFLOW_INPUT_HELP_FALLBACK, privateFile: scanned.privateFile };
+  }
+  const swapped = applyPlainSwaps(scanned.text);
+  const privateFile = scanned.privateFile || swapped.privateFile;
+  let text = swapped.text;
+  if (!text || WORKFLOW_JARGON.test(text)) {
+    return { text: PLAIN_WORKFLOW_INPUT_HELP_FALLBACK, privateFile };
+  }
+  text = capPlainText(text, PLAIN_WORKFLOW_INPUT_HELP_CAP);
+  text = text.charAt(0).toUpperCase() + text.slice(1);
+  return { text, privateFile };
+}
+
+// Input-name words that are operator jargon on their own.
+const PLAIN_INPUT_NAME_WORDS: Record<string, string> = {
+  snapshot: "saved copy",
+  profile: "AI model setup",
+  profiles: "AI model setups",
+  harness: "AI model setup",
+  lane: "AI choice",
+  token: "AI usage",
+  daemon: "RA",
+  worktree: "separate copy",
+  moa: "several AI helpers",
+  legion: "AI team",
+  endpoint: "connection",
+  pid: "process number",
+  sse: "live updates",
+  api: "connection",
+  terminal: "typed commands",
+  json: "saved data",
+  cwd: "project folder",
+  argv: "command details",
+  cli: "RA",
+  fence: "agreed file list",
+  pack: "project guide",
+  candidate: "suggestion",
+  candidates: "suggestions",
+  id: "name",
+};
+
+/**
+ * Starter workflow input label: the input's own name in plain
+ * words ("fetchTimeoutMs" → "Fetch timeout (milliseconds)",
+ * "testFiles" → "Test files", "runId" → "Run name"). A path-like
+ * or secret-looking name reads "Setting" instead of leaking; the
+ * raw name is still what the form submits, and advanced shows it.
+ */
+export function plainInputName(name: unknown): string {
+  if (typeof name !== "string") return "Setting";
+  const raw = name.trim();
+  if (!raw || /[\\/]/.test(raw) || looksSecret(raw)) return "Setting";
+  let unit = "";
+  let base = raw;
+  if (/Ms$/.test(base) && base.length > 2) {
+    unit = " (milliseconds)";
+    base = base.slice(0, -2);
+  }
+  const words = base
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((w) => PLAIN_INPUT_NAME_WORDS[w.toLowerCase()] ?? w.toLowerCase());
+  if (!words.length) return "Setting";
+  const label = words.join(" ");
+  const capped = label.length > PLAIN_PROJECT_NAME_CAP
+    ? `${label.slice(0, PLAIN_PROJECT_NAME_CAP - 1).trimEnd()}…`
+    : label;
+  return capped.charAt(0).toUpperCase() + capped.slice(1) + unit;
 }

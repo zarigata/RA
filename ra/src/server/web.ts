@@ -3181,14 +3181,14 @@ function wfRenderPlan() {
     const inputsWrap = el('div', 'workflow-inputs');
     const fields = {};
     for (const input of summary.inputs || []) {
-      const label = el('label', null, input.name + (input.required ? ' (needed)' : ''));
+      const label = el('label', null, (detail ? input.name : (input.plainName || input.name)) + (input.required ? ' (needed)' : ''));
       const help = detail ? input.description : input.plainDescription;
       if (help) label.appendChild(el('span', 'input-help', help));
       if (!detail && input.descriptionPrivateFile) label.appendChild(el('span', 'input-help skill-warn', 'Careful: this help mentions a private file — settings or secrets. Advanced mode shows the exact words.'));
       let field;
       if (input.type === 'boolean') {
         field = el('select');
-        for (const v of ['', 'true', 'false']) { const o = el('option', null, v === '' ? 'Default' : v); o.value = v; field.appendChild(o); }
+        for (const v of ['', 'true', 'false']) { const o = el('option', null, v === '' ? 'Default' : detail ? v : v === 'true' ? 'Yes' : 'No'); o.value = v; field.appendChild(o); }
         if (input.defaultValue === 'true' || input.defaultValue === 'false') field.value = input.defaultValue;
       } else {
         field = el('input');
@@ -3205,7 +3205,7 @@ function wfRenderPlan() {
         field.placeholder = input.required ? 'Needed before preview' : 'Optional';
       }
       field.dataset.inputName = input.name;
-      field.setAttribute('aria-label', 'Workflow input ' + input.name);
+      field.setAttribute('aria-label', 'Workflow input ' + (detail ? input.name : (input.plainName || input.name)));
       field.addEventListener('input', () => { if (wfState.preview) wfClearPreview('You changed an input, so the old preview no longer applies. Show the plan again to approve the new one.'); });
       fields[input.name] = field;
       label.appendChild(field);

@@ -10,7 +10,7 @@
 // (classify / compress / error-classify) ride the same journal with
 // token-free / duty markers — the seam M3 escalation records extend.
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Level } from "./intelligence-config.ts";
@@ -158,12 +158,47 @@ function readTailText(path: string, maxBytes: number): string {
   }
 }
 
+/** P9 performance (2026-12-14): parsed-record cache for read().
+ * The Board rebuilds intelligence state on every SSE state event
+ * and every 5 s telemetry tick; re-parsing the 4 MB journal tail
+ * (~25 ms measured, 2,383 records) each time was the single
+ * largest slice. Exact invalidation, mirroring the session-summary
+ * cache: every read stats the file, so an external append/rewrite
+ * (mtime or size change) is seen on the next read; same-process
+ * append() invalidates explicitly, covering a rewrite that
+ * preserves both. Returned records are deep-frozen, so caller
+ * mutation can never poison the cache. Bounded by path count —
+ * tests point journals at many temp files. */
+export const JOURNAL_READ_CACHE_MAX = 8;
+
+interface JournalReadCacheEntry {
+  mtimeMs: number;
+  size: number;
+  records: RoutingJournalRecord[];
+}
+
+const journalReadCache = new Map<string, JournalReadCacheEntry>();
+
+/** Test/ops visibility: how many journal paths the read cache holds. */
+export function routingJournalCacheSize(): number {
+  return journalReadCache.size;
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 export class RoutingJournal {
   private appendWarned = false;
 
   constructor(private readonly path: string = routingJournalPath()) {}
 
   append(record: RoutingJournalRecord): RoutingJournalRecord {
+    journalReadCache.delete(this.path);
     // Best-effort (W2): the journal is evidence, not the run — a
     // read-only ~/.ra must not kill a task. Warn once by name.
     try {
@@ -188,30 +223,66 @@ export class RoutingJournal {
     renameSync(tmp, this.path);
   }
 
-  /** Read records (newest last), optionally filtered. Corrupt lines are skipped, never fatal. */
+  /** Read records (newest last), optionally filtered. Corrupt lines
+   * are skipped, never fatal. Records are deep-frozen (shared with
+   * the read cache — treat as read-only evidence). */
   read(filter: { kind?: RoutingJournalRecord["kind"]; model?: string; limit?: number } = {}): RoutingJournalRecord[] {
-    if (!existsSync(this.path)) return [];
+    const all = this.readAll();
+    const out = all.filter(
+      (rec) =>
+        (!filter.kind || rec.kind === filter.kind) &&
+        (!filter.model || rec.model === filter.model || rec.chosen === filter.model),
+    );
+    // limit 0 (or negative) means no records — slice(-0) would lie.
+    return filter.limit != null ? (filter.limit > 0 ? out.slice(-filter.limit) : []) : out;
+  }
+
+  private readAll(): RoutingJournalRecord[] {
+    let st: { mtimeMs: number; size: number };
+    try {
+      st = statSync(this.path);
+    } catch {
+      journalReadCache.delete(this.path);
+      return [];
+    }
+    const hit = journalReadCache.get(this.path);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.records;
     let text: string;
     try {
       text = readTailText(this.path, JOURNAL_READ_TAIL_BYTES);
     } catch (e) {
+      journalReadCache.delete(this.path);
       console.warn(`RA routing journal: cannot read ${this.path} (${e instanceof Error ? e.message : String(e)}) — treating the journal as empty.`);
       return [];
     }
-    const out: RoutingJournalRecord[] = [];
+    const records: RoutingJournalRecord[] = [];
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       try {
         const rec: unknown = JSON.parse(line);
-        if (!isJournalRecordShape(rec)) continue;
-        if (filter.kind && rec.kind !== filter.kind) continue;
-        if (filter.model && rec.model !== filter.model && rec.chosen !== filter.model) continue;
-        out.push(rec);
+        if (isJournalRecordShape(rec)) records.push(deepFreeze(rec));
       } catch {
         continue;
       }
     }
-    return filter.limit != null ? out.slice(-filter.limit) : out;
+    // Cache only if the file held still while we read it; a mid-read
+    // change means the stat no longer describes these bytes.
+    try {
+      const after = statSync(this.path);
+      if (after.mtimeMs === st.mtimeMs && after.size === st.size) {
+        journalReadCache.delete(this.path);
+        journalReadCache.set(this.path, { mtimeMs: st.mtimeMs, size: st.size, records });
+        while (journalReadCache.size > JOURNAL_READ_CACHE_MAX) {
+          const oldest = journalReadCache.keys().next().value as string;
+          journalReadCache.delete(oldest);
+        }
+      } else {
+        journalReadCache.delete(this.path);
+      }
+    } catch {
+      journalReadCache.delete(this.path);
+    }
+    return records;
   }
 }
 

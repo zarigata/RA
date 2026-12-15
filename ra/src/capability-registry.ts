@@ -11,7 +11,7 @@
 // interchangeable through the registry: routing asks for records, not
 // vendor names.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { priceFor } from "../../anubis/src/cost.ts";
 import { FAILURE_CLASSES, isFailureClass, isInfraFailureClass, type FailureClass } from "./harness/failures.ts";
@@ -185,7 +185,70 @@ function ensureRecord(map: Map<string, ModelCapability>, model: string, profileI
  * yield an empty registry, never an error — routing then falls back to
  * tier order and says so in the journal.
  */
+/** P9 performance (2026-12-14): signature-keyed registry cache.
+ * The Board rebuilds intelligence state on every SSE state event
+ * and every 5 s telemetry tick; re-reading every bench summary/row
+ * file (~7–18 ms measured, 104 files) each time was pure repeat
+ * work — bench artifacts change only when a bench run lands.
+ * Exact invalidation, mirroring the session-summary cache: every
+ * build stats the input files (eval-status + runs summaries/rows),
+ * so a changed, new, or deleted artifact is seen on the next
+ * build; a mid-read change is returned fresh but not cached.
+ * Callers get fresh cloned records, so add()/mutation can never
+ * poison the cache. Bounded by bench-dir count. */
+export const CAPABILITY_REGISTRY_CACHE_MAX = 8;
+
+const registryCache = new Map<string, { signature: string; records: ModelCapability[] }>();
+
+/** Test/ops visibility: how many bench dirs the registry cache holds. */
+export function capabilityRegistryCacheSize(): number {
+  return registryCache.size;
+}
+
+function registryInputSignature(benchDir: string): string {
+  const parts: string[] = [];
+  const stamp = (path: string, name: string) => {
+    try {
+      const st = statSync(path);
+      parts.push(`${name}:${st.mtimeMs}:${st.size}`);
+    } catch {
+      parts.push(`${name}:-`);
+    }
+  };
+  stamp(join(benchDir, "eval-status.json"), "eval-status.json");
+  const runsDir = join(benchDir, "runs");
+  let names: string[] = [];
+  try {
+    names = readdirSync(runsDir).filter((f) => f.endsWith("-summary.json") || f.endsWith(".jsonl")).sort();
+  } catch {
+    names = [];
+  }
+  for (const name of names) stamp(join(runsDir, name), `runs/${name}`);
+  return parts.join("|");
+}
+
 export function buildCapabilityRegistry(benchDir: string = join(import.meta.dir, "..", "..", "benchmarks")): CapabilityRegistry {
+  const signature = registryInputSignature(benchDir);
+  const hit = registryCache.get(benchDir);
+  if (hit && hit.signature === signature) {
+    return new CapabilityRegistry(structuredClone(hit.records));
+  }
+  const built = buildCapabilityRegistryUncached(benchDir);
+  // Cache only if the inputs held still while we read them.
+  if (registryInputSignature(benchDir) === signature) {
+    registryCache.delete(benchDir);
+    registryCache.set(benchDir, { signature, records: built.all() });
+    while (registryCache.size > CAPABILITY_REGISTRY_CACHE_MAX) {
+      const oldest = registryCache.keys().next().value as string;
+      registryCache.delete(oldest);
+    }
+    return new CapabilityRegistry(structuredClone(built.all()));
+  }
+  registryCache.delete(benchDir);
+  return built;
+}
+
+function buildCapabilityRegistryUncached(benchDir: string): CapabilityRegistry {
   const map = new Map<string, ModelCapability>();
 
   // 1) eval-status.json — tuned/live-eval entries (the gate's own record).

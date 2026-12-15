@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessions, deleteSession, type Session } from "./session.ts";
-import { AgentTreeStore, buildBoardState, buildWebState, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
+import { AgentTreeStore, buildBoardState, buildBoardTelemetry, buildWebState, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
 import { isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
@@ -89,8 +89,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
   // state rebuild; heartbeat comments keep proxies from idling the stream.
   const tick = setInterval(() => {
     if (!subscribers.size) return;
-    const state = buildBoardState(treeStore, startedAt, cwd);
-    broadcast("telemetry", { band: state.band, health: state.health });
+    broadcast("telemetry", buildBoardTelemetry(treeStore, startedAt));
   }, 5000);
   const heartbeat = setInterval(() => {
     for (const c of subscribers) {

@@ -115,6 +115,35 @@ function nonNeg(n: number | undefined, fallback: number): number {
 export const TREE_MAX_NODES = 1024;
 export const TREE_MAX_DEPTH = 128;
 
+/** P9 performance caps (2026-12-14, PROVISIONAL): the state payload
+ * carries the newest sessions/tasks only, with honest totals beside
+ * them. Measured uncapped on a real store: 3,512 sessions + 1,079
+ * tasks = 1.6 MB per SSE state event and a 3,512-row DOM rebuild,
+ * while Starter shows 6 + 6. Advanced labels the cap, never hides it. */
+export const BOARD_SESSIONS_CAP = 100;
+export const BOARD_TASKS_CAP = 100;
+
+/** Newest-first cap with the true total kept for honest labelling. */
+export function capNewest<T>(rows: readonly T[], cap: number): { rows: T[]; total: number } {
+  const total = rows.length;
+  return { rows: total > cap ? rows.slice(0, cap) : [...rows], total };
+}
+
+/** Tasks newest-first (stable for equal starts), then capped. */
+export function capTasks(tasks: readonly TaskRow[], cap = BOARD_TASKS_CAP): { rows: TaskRow[]; total: number } {
+  const start = (t: TaskRow) => (Number.isFinite(t.startedAt) ? t.startedAt : Number.NEGATIVE_INFINITY);
+  const sorted = tasks
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => (start(b.t) - start(a.t)) || (a.i - b.i))
+    .map(({ t }) => t);
+  return capNewest(sorted, cap);
+}
+
+/** Honest Advanced count label: the cap is stated, never silent. */
+export function cappedCountLabel(shown: number, total: number, noun: string): string {
+  return total > shown ? `showing newest ${shown} of ${total} ${noun}` : `${total} ${noun}`;
+}
+
 function capStr(v: string | undefined, max: number): string | undefined {
   return typeof v === "string" ? v.slice(0, max) : undefined;
 }
@@ -285,6 +314,8 @@ export interface WebState {
       contextBudget: number;
     } | null;
   }>;
+  /** True session count when `sessions` is capped to the newest. */
+  sessionsTotal: number;
   tree: TreeNode[];
   harness: {
     profiles: number;
@@ -466,6 +497,8 @@ export interface BenchBoardInfo {
 export interface BoardState extends WebState {
   band: BandState;
   tasks: TaskRow[];
+  /** True task count when `tasks` is capped to the newest. */
+  tasksTotal: number;
   moa: MoaBoardView[];
   swarm: SwarmView[];
   checkpoints: Array<{ id: string; ts: number; files: string[] }>;
@@ -508,7 +541,8 @@ export function buildWebState(store: AgentTreeStore, startedAt: number): WebStat
     ok: true,
     generatedAt: new Date().toISOString(),
     health: { pid: process.pid, uptimeMs: Date.now() - startedAt },
-    sessions: sessions.map((s) => {
+    sessionsTotal: sessions.length,
+    sessions: sessions.slice(0, BOARD_SESSIONS_CAP).map((s) => {
       // P4.4: the Board shows the RESOLVED profile in force, through the
       // same validated resolver the runner uses — never a re-derivation.
       const resolved = s.modelOverride ? resolveRunHarness(s.modelOverride) : null;
@@ -999,6 +1033,24 @@ export function loadHybridBenchBoardInfo(): HybridBenchBoardInfo | null {
   }
 }
 
+/** Band with the same inputs buildBoardState uses (intelligence +
+ * effort config), shared so the telemetry tick cannot drift. */
+function boardBand(tree: TreeNode[], intelligence: IntelligenceSnapshot | null): BandState {
+  return buildBand(tree, Date.now(), undefined, bandIntelligenceOf(intelligence), (() => { try { return loadRaConfig(join(RA_ROOT, "anubis")).effort; } catch { return undefined; } })(), (() => { try { return resolveIntelligence(loadRaConfig(join(RA_ROOT, "anubis"))).effortCeiling; } catch { return undefined; } })());
+}
+
+/** P9 performance: the 5 s telemetry tick needs band+health only.
+ * Building full Board state for it cost ~250 ms CPU and read every
+ * store (sessions/profiles/bench/intelligence/checkpoints) to send
+ * ~1 KB. This reads the tree + intelligence + effort config only;
+ * it does not seed sessions into the tree (state builds do that). */
+export function buildBoardTelemetry(store: AgentTreeStore, startedAt: number): { band: BandState; health: { pid: number; uptimeMs: number } } {
+  return {
+    band: boardBand(store.tree(), loadIntelligenceSnapshot()),
+    health: { pid: process.pid, uptimeMs: Date.now() - startedAt },
+  };
+}
+
 export function buildBoardState(
   store: AgentTreeStore,
   startedAt: number,
@@ -1048,13 +1100,16 @@ export function buildBoardState(
     ...base,
     intelligence,
     hybridBench,
-    band: buildBand(base.tree, Date.now(), undefined, bandIntelligenceOf(intelligence), (() => { try { return loadRaConfig(join(RA_ROOT, "anubis")).effort; } catch { return undefined; } })(), (() => { try { return resolveIntelligence(loadRaConfig(join(RA_ROOT, "anubis"))).effortCeiling; } catch { return undefined; } })()),
-    tasks: (() => {
+    band: boardBand(base.tree, intelligence),
+    ...(() => {
       const live = buildTasks(base.tree);
       const liveIds = new Set(live.map((t) => t.id));
       const now = Date.now();
-      return [...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id)), ...legionRunTasks().filter((t) => !liveIds.has(t.id))]
-        .map((t) => ({ ...t, starterTitle: plainTaskTitle(t.title), starterWhen: plainWhen(t.startedAt, now) }));
+      const capped = capTasks([...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id)), ...legionRunTasks().filter((t) => !liveIds.has(t.id))]);
+      return {
+        tasks: capped.rows.map((t) => ({ ...t, starterTitle: plainTaskTitle(t.title), starterWhen: plainWhen(t.startedAt, now) })),
+        tasksTotal: capped.total,
+      };
     })(),
     moa,
     swarm: readSwarms(cwd),
@@ -1261,7 +1316,7 @@ function renderBand(band: BandState): string {
   );
 }
 
-function renderTasks(tasks: TaskRow[]): string {
+function renderTasks(tasks: TaskRow[], total = tasks.length): string {
   if (!tasks.length) return `<p class="empty">No tasks recorded yet.</p>`;
   const rows = tasks
     .map(
@@ -1274,7 +1329,7 @@ function renderTasks(tasks: TaskRow[]): string {
     )
     .join("");
   return `<table id="board-table"><thead><tr><th>Task</th><th>Status</th><th class="num">Cost</th><th class="num">Tokens</th><th class="num">Time</th><th class="num">Reuse*</th><th>Tests</th><th class="num">Nodes</th></tr></thead><tbody>${rows}</tbody></table>
-<p class="note">*Reuse = share of the task's nodes executed by zero-token tool workers (deterministic work that never touched a model).</p>`;
+<p class="note">*Reuse = share of the task's nodes executed by zero-token tool workers (deterministic work that never touched a model).${total > tasks.length ? ` Showing the newest ${tasks.length} of ${total} tasks.` : ""}</p>`;
 }
 
 function fmtDelta(n: number, fmt: (v: number) => string): string {
@@ -2162,7 +2217,7 @@ function applyBoardFilter() {
     tr.style.display = okQ && okS ? '' : 'none';
   }
 }
-function renderTasksInto(container, tasks) {
+function renderTasksInto(container, tasks, total) {
   container.textContent = '';
   if (!tasks.length) { container.appendChild(el('p', 'empty', 'No tasks recorded yet.')); return; }
   const table = el('table'); table.id = 'board-table';
@@ -2183,7 +2238,7 @@ function renderTasksInto(container, tasks) {
     tbody.appendChild(tr);
   }
   table.appendChild(tbody); container.appendChild(table);
-  container.appendChild(el('p', 'note', '*Reuse = share of the task nodes executed by zero-token tool workers.'));
+  container.appendChild(el('p', 'note', '*Reuse = share of the task nodes executed by zero-token tool workers.' + (total > tasks.length ? ' Showing the newest ' + tasks.length + ' of ' + total + ' tasks.' : '')));
   applyBoardFilter();
 }
 function renderSessionsInto(container, sessions) {
@@ -2217,9 +2272,9 @@ function render(s) {
   const savedFocus = captureFocus();
   state = s;
   lastHealth = s.health; lastHealthSuffix = s.generatedAt; refreshConnectionChrome();
-  document.getElementById('session-count').textContent = s.sessions.length + ' session(s)';
+  document.getElementById('session-count').textContent = (s.sessionsTotal > s.sessions.length ? 'showing newest ' + s.sessions.length + ' of ' + s.sessionsTotal : s.sessions.length) + ' session(s)';
   renderBand(s.band);
-  renderTasksInto(document.getElementById('board'), s.tasks);
+  renderTasksInto(document.getElementById('board'), s.tasks, s.tasksTotal);
   renderTreeInto(document.getElementById('tree'), s.tree);
   renderSessionsInto(document.getElementById('sessions'), s.sessions);
   if (typeof renderStarterStatus === 'function') renderStarterStatus(s);
@@ -4269,7 +4324,7 @@ ${renderStarter(state)}
 <section class="wide" id="board-section"><h2><span class="kicker">Board</span>Past tasks</h2>
 <div class="controls"><input id="board-filter" type="search" placeholder="Filter tasks…" aria-label="Filter tasks">
 <select id="board-status" aria-label="Filter by status"><option value="">all statuses</option><option>running</option><option>done</option><option>error</option><option>cancelled</option><option>saved</option></select></div>
-<div id="board">${renderTasks(state.tasks)}</div>
+<div id="board">${renderTasks(state.tasks, state.tasksTotal)}</div>
 ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</div></section>
 <section id="tree-section"><h2><span class="kicker">Legion</span>Agent tree (live)</h2><div id="tree">${renderTreeNodes(state.tree)}</div></section>
 <section id="node-panel"><h2><span class="kicker">Node</span>Detail</h2><div id="node-panel-body"><p class="empty">Select a node in the tree. Finished branches stay collapsed; running branches stay open.</p></div></section>
@@ -4283,7 +4338,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="workflows-section"><h2><span class="kicker">Workflows</span>Saved workflow launcher</h2>
 <p class="note">Same launcher as Starter, with raw detail (lanes, budgets, scopes, file). Plan preview + one-time approval token; launch re-checks the plan, deny/expiry runs nothing. <code>GET /api/workflows</code> · <code>POST /api/workflows/preview|launch|deny|stop|approval</code> · <code>GET /api/workflows/run</code>.</p>
 <div id="workflow-launcher-advanced"><p class="empty">Loading workflows…</p></div></section>
-<section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${state.sessions.length} session(s)</span></h2><div id="sessions">${renderSessions(state)}</div></section>
+<section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${cappedCountLabel(state.sessions.length, state.sessionsTotal, "session(s)")}</span></h2><div id="sessions">${renderSessions(state)}</div></section>
 </main>
 </div>
 <footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token)</span></footer>

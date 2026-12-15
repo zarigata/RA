@@ -2037,6 +2037,9 @@ code{font-family:var(--font-mono);color:var(--brass2)}
 .transcript-body{margin:0;white-space:pre-wrap;word-break:break-word;font-size:var(--fs-md)}
 .transcript-note{color:var(--dim);font-size:var(--fs-sm);margin:var(--s2) 0 0}
 .transcript-msg .btn-small{margin-top:var(--s2)}
+.transcript-msg-actions{display:flex;gap:var(--s2);flex-wrap:wrap}
+.copy-btn[aria-live]{min-width:7.5rem}
+.result-card .copy-btn{margin-top:var(--s3)}
 @media(max-width:640px){
   #transcript-panel{padding:0 var(--s4)}
   .conversation-list .btn-small{flex:1 1 100%}
@@ -4125,6 +4128,51 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Escape' && !palette.hidden) closePalette();
 });
 
+// ---- Copy buttons (P9 queue): copy only what is already shown.
+// Transcript content arrives redacted server-side and the result card
+// copies its own rendered plain words, so secrets never re-enter via
+// the clipboard. Clipboard API first; textarea fallback for
+// non-secure contexts (plain http on a LAN address, older browsers).
+async function copyBoardText(text, btn, plain) {
+  const original = btn.dataset.copyLabel || btn.textContent;
+  btn.dataset.copyLabel = original;
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch { ok = false; }
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      ta.remove();
+      if (btn.focus) btn.focus();
+    } catch { ok = false; }
+  }
+  btn.textContent = ok
+    ? (plain ? 'Copied — ready to paste' : 'Copied')
+    : (plain ? 'Copy did not work — select the text by hand' : 'Copy failed');
+  setTimeout(() => { btn.textContent = original; }, 2400);
+  return ok;
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('[data-copy-result]') : null;
+  if (!btn) return;
+  const card = btn.closest('.result-card');
+  if (!card) return;
+  const lines = (card.innerText || '').split('\\n').map((l) => l.trim()).filter((l) =>
+    l && l !== 'Latest result' && l !== 'Copy result' && l.indexOf('Copied') !== 0 && l.indexOf('Copy did not work') !== 0);
+  copyBoardText(lines.join('\\n'), btn, true);
+});
+
 // ---- Transcript viewer (P9 queue): one panel, both modes. Content
 // arrives redacted + capped from /api/session-transcript and is only
 // ever inserted via textContent — a hostile transcript stays text.
@@ -4222,12 +4270,20 @@ function renderTranscriptMessages() {
       ? 'This message was very long, so only the first part is shown here. The full text is still saved on this computer.'
       : 'Truncated at the Board cap — full text remains in the session file.'));
     if (m.redactions) card.appendChild(el('p', 'transcript-note', m.redactions + ' secret-looking value' + (m.redactions === 1 ? ' was' : 's were') + ' hidden in this message.'));
+    const copyBtn = el('button', 'btn btn-small copy-btn', m.truncated ? (plain ? 'Copy shown part' : 'Copy shown part') : (plain ? 'Copy this message' : 'Copy message'));
+    copyBtn.type = 'button';
+    copyBtn.setAttribute('aria-live', 'polite');
+    copyBtn.setAttribute('aria-label', (plain ? 'Copy this message from ' : 'Copy message from ') + (plain ? m.plainRole : m.role));
+    copyBtn.addEventListener('click', () => copyBoardText(m.content, copyBtn, plain));
+    card.appendChild(copyBtn);
     host.appendChild(card);
   }
   if (!shown) host.appendChild(el('p', 'empty', transcriptData.messages.length
     ? 'No messages match that search. Clear the search to see the whole conversation.'
     : 'This conversation has no messages yet.'));
   showing.textContent = 'Showing ' + shown + ' of ' + transcriptData.messages.length + ' message' + (transcriptData.messages.length === 1 ? '' : 's') + '.';
+  const copyShown = document.getElementById('transcript-copy-shown');
+  if (copyShown) copyShown.disabled = shown === 0;
 }
 async function openTranscript(sessionId, opener) {
   const panel = document.getElementById('transcript-panel');
@@ -4298,6 +4354,23 @@ async function openTranscript(sessionId, opener) {
     }
     roleSel.addEventListener('change', renderTranscriptMessages);
     controls.appendChild(roleSel);
+    const copyShown = el('button', 'btn btn-small copy-btn', plain ? 'Copy shown messages' : 'Copy shown');
+    copyShown.type = 'button';
+    copyShown.id = 'transcript-copy-shown';
+    copyShown.setAttribute('aria-live', 'polite');
+    copyShown.addEventListener('click', () => {
+      if (!transcriptData) return;
+      const q = document.getElementById('transcript-search').value.trim().toLowerCase();
+      const role = document.getElementById('transcript-role').value;
+      const parts = [];
+      for (const m of transcriptData.messages) {
+        if (role && m.role !== role) continue;
+        if (q && m.content.toLowerCase().indexOf(q) === -1) continue;
+        parts.push((plain ? m.plainRole : m.role) + ':\\n' + m.content);
+      }
+      if (parts.length) copyBoardText(parts.join('\\n\\n'), copyShown, plain);
+    });
+    controls.appendChild(copyShown);
     card.appendChild(controls);
     const showing = el('p', 'transcript-showing');
     showing.id = 'transcript-showing';
@@ -4472,7 +4545,7 @@ function renderStarterResult(state: BoardState): string {
   if (undoPoint) {
     lines.push(`<p>Undo point saved: a copy of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} from before the last change (${escapeHtml(plainFileList(undoPoint.files))}). Press <strong>Undo</strong> above to see exactly what going back would do.</p>`);
   }
-  return `<div class="result-card"><h3>Latest result</h3>${lines.join("")}</div>`;
+  return `<div class="result-card"><h3>Latest result</h3>${lines.join("")}<button type="button" class="btn btn-small copy-btn" data-copy-result aria-live="polite">Copy result</button></div>`;
 }
 
 export function renderStarterRecent(state: BoardState, now: number = Date.now()): string {

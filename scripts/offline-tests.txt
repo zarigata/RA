@@ -206,3 +206,4 @@ ra/tests/board-workflow-plain-warnings.test.ts
 ra/tests/board-state-caps.test.ts
 ra/tests/board-intelligence-cache.test.ts
 ra/tests/session-summary-cache.test.ts
+ra/tests/tmp-leak.test.ts

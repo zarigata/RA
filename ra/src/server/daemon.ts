@@ -71,7 +71,7 @@ export function acceptsGzip(header: string | null): boolean {
  *  already-encoded responses. Headers (incl. Set-Cookie) preserved;
  *  `Vary: Accept-Encoding` added so caches key on it. */
 export async function maybeGzip(req: Request, res: Response): Promise<Response> {
-  if (req.method !== "GET" || res.status !== 200) return res;
+  if ((req.method !== "GET" && req.method !== "HEAD") || res.status !== 200) return res;
   if (res.headers.has("Content-Encoding")) return res;
   const type = res.headers.get("Content-Type") ?? "";
   if (!type.startsWith("text/html") && !type.startsWith("application/json")) return res;
@@ -126,7 +126,7 @@ export function ifNoneMatchMatches(header: string | null, etag: string): boolean
  *  the token cookie), and handler-declared `no-store`. A handler-set
  *  ETag is respected, not overwritten. */
 export async function maybeNotModified(req: Request, res: Response): Promise<Response> {
-  if (req.method !== "GET" || res.status !== 200) return res;
+  if ((req.method !== "GET" && req.method !== "HEAD") || res.status !== 200) return res;
   if (res.headers.has("Content-Encoding") || res.headers.has("Set-Cookie")) return res;
   const type = res.headers.get("Content-Type") ?? "";
   if (!type.startsWith("text/html") && !type.startsWith("application/json")) return res;
@@ -144,6 +144,31 @@ export async function maybeNotModified(req: Request, res: Response): Promise<Res
     return new Response(null, { status: 304, headers });
   }
   return new Response(body, { status: res.status, headers });
+}
+
+/** HEAD mirrors GET (RFC 9110): same status and headers — ETag,
+ *  Cache-Control, negotiated gzip — with an empty body, and
+ *  Content-Length naming the body GET would have sent, so
+ *  health-checkers/monitors/caches can probe the Board/daemon
+ *  without a full transfer (HEAD 404'd on every route before
+ *  2026-12-15). Runs last in the chain, after conditional + gzip,
+ *  so parity is by construction. 304/204 stay as-is; an SSE
+ *  response is cancelled, never read (it would hang). */
+export async function stripBodyForHead(req: Request, res: Response): Promise<Response> {
+  if (req.method !== "HEAD") return res;
+  const headers = new Headers(res.headers);
+  const type = headers.get("Content-Type") ?? "";
+  if (type.startsWith("text/event-stream")) {
+    try { await res.body?.cancel(); } catch { /* already closed */ }
+    headers.delete("Content-Length");
+    return new Response(null, { status: res.status, headers });
+  }
+  if (res.status === 204 || res.status === 304 || !res.body) {
+    return new Response(null, { status: res.status, headers });
+  }
+  const body = new Uint8Array(await res.arrayBuffer());
+  headers.set("Content-Length", String(body.byteLength));
+  return new Response(null, { status: res.status, headers });
 }
 
 type SseController = ReadableStreamDefaultController<Uint8Array>;
@@ -214,6 +239,9 @@ export function startDaemon(opts: DaemonOptions = {}) {
   async function handleRequest(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
+    // HEAD routes exactly like GET (headers parity, body stripped
+    // last by stripBodyForHead); POST/DELETE routes stay unreachable.
+    const method = req.method === "HEAD" ? "GET" : req.method;
 
     // Drive-by guard before every route (health included): Host/Origin/
     // Sec-Fetch checks so a visited website cannot reach the loopback
@@ -222,7 +250,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
     if (driveBy) return json({ ok: false, error: driveBy }, 403);
 
     // GET /health — liveness only (pid), safe without a token.
-    if (req.method === "GET" && path === "/health") {
+    if (method === "GET" && path === "/health") {
       return json({ ok: true, pid: process.pid });
     }
 
@@ -237,7 +265,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
 
     // GET / — the Board (P4.6 v2): server-rendered first paint, SSE after.
     // ?compare=<runA>,<runB> server-renders a workflow run comparison (P5.5).
-    if (req.method === "GET" && (path === "/" || path === "/dashboard")) {
+    if (method === "GET" && (path === "/" || path === "/dashboard")) {
       const cmp = (url.searchParams.get("compare") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       const pair = cmp.length === 2 ? ([cmp[0]!, cmp[1]!] as const) : null;
       const mode = url.searchParams.get("mode") === "advanced" ? "advanced" : "starter";
@@ -247,7 +275,17 @@ export function startDaemon(opts: DaemonOptions = {}) {
     }
 
     // GET /api/events — SSE live push (state + telemetry).
-    if (req.method === "GET" && path === "/api/events") {
+    if (method === "GET" && path === "/api/events") {
+      if (req.method === "HEAD") {
+        return new Response(null, {
+          headers: {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            Connection: "keep-alive",
+            ...cookieHeaders,
+          },
+        });
+      }
       let controllerRef: SseController | null = null;
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -270,17 +308,17 @@ export function startDaemon(opts: DaemonOptions = {}) {
     }
 
     // GET /api/state — slice-1 state contract (kept for API clients).
-    if (req.method === "GET" && path === "/api/state") {
+    if (method === "GET" && path === "/api/state") {
       return json(buildWebState(treeStore, startedAt), 200, cookieHeaders);
     }
 
     // GET /api/board — full Board state (band, tasks, views).
-    if (req.method === "GET" && path === "/api/board") {
+    if (method === "GET" && path === "/api/board") {
       return json(buildBoardState(treeStore, startedAt, cwd), 200, cookieHeaders);
     }
 
     // GET /api/diff?file=REL[&cwd=DIR] — checkpoint → current line diff.
-    if (req.method === "GET" && path === "/api/diff") {
+    if (method === "GET" && path === "/api/diff") {
       const file = url.searchParams.get("file") ?? "";
       const dir = url.searchParams.get("cwd") ?? cwd;
       if (!file || file.includes("..")) return json({ ok: false, error: "file is required" }, 400);
@@ -292,12 +330,12 @@ export function startDaemon(opts: DaemonOptions = {}) {
     }
 
     // GET /api/workflow-runs — workflow run summaries (P5.5 compare picker).
-    if (req.method === "GET" && path === "/api/workflow-runs") {
+    if (method === "GET" && path === "/api/workflow-runs") {
       return json({ runs: listWorkflowRuns().map(summarizeWorkflowRun) }, 200, cookieHeaders);
     }
 
     // GET /api/workflow-compare?a=<id>&b=<id> — per-step run diff (P5.5).
-    if (req.method === "GET" && path === "/api/workflow-compare") {
+    if (method === "GET" && path === "/api/workflow-compare") {
       const aId = url.searchParams.get("a") ?? "";
       const bId = url.searchParams.get("b") ?? "";
       if (!aId || !bId) return json({ ok: false, error: "a and b run ids are required" }, 400);
@@ -313,14 +351,14 @@ export function startDaemon(opts: DaemonOptions = {}) {
     }
 
     // GET /api/tree — nested agent/subagent tree.
-    if (req.method === "GET" && path === "/api/tree") {
+    if (method === "GET" && path === "/api/tree") {
       treeStore.seedFromSessions(listSessionSummaries());
       return json({ tree: treeStore.tree() }, 200, cookieHeaders);
     }
 
     // POST /api/tree/event — upsert one agent-tree node (live subagent
     // feed; Legion posts spawn/finish here). Broadcasts fresh state.
-    if (req.method === "POST" && path === "/api/tree/event") {
+    if (method === "POST" && path === "/api/tree/event") {
       const body = await readBody(req);
       const role = typeof body.role === "string" ? body.role.trim() : "";
       const task = typeof body.task === "string" ? body.task.trim() : "";
@@ -348,7 +386,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
     }
 
     // GET /api/harness[?model=] — matrix summary, or one resolved profile.
-    if (req.method === "GET" && path === "/api/harness") {
+    if (method === "GET" && path === "/api/harness") {
       const model = url.searchParams.get("model");
       if (model) {
         const resolved = resolveRunHarness(model);
@@ -374,7 +412,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
 
     // GET /sessions — metadata only. Full transcripts stay behind
     // GET /session?cwd=; the list never embeds message bodies.
-    if (req.method === "GET" && path === "/sessions") {
+    if (method === "GET" && path === "/sessions") {
       const sessions = listSessionSummaries().map((s) => ({
         id: s.id,
         cwd: s.cwd,
@@ -387,13 +425,13 @@ export function startDaemon(opts: DaemonOptions = {}) {
     }
 
     // GET /session?cwd=...
-    if (req.method === "GET" && path === "/session") {
+    if (method === "GET" && path === "/session") {
       const dir = url.searchParams.get("cwd") ?? process.cwd();
       return json({ session: loadSession(dir) }, 200, cookieHeaders);
     }
 
     // POST /session  { cwd, role, content }  → append a message
-    if (req.method === "POST" && path === "/session") {
+    if (method === "POST" && path === "/session") {
       const body = await readBody(req);
       const dir = String(body.cwd ?? process.cwd());
       const session = loadSession(dir);
@@ -405,7 +443,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
     }
 
     // DELETE /session?id=...
-    if (req.method === "DELETE" && path === "/session") {
+    if (method === "DELETE" && path === "/session") {
       const id = url.searchParams.get("id");
       if (id) {
         const ok = deleteSession(id);
@@ -416,7 +454,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
     }
 
     // P9 Board APIs: /api/skills, /api/promptup, /api/run (+stop/approval; auth already checked).
-    const p9 = await handleBoardApi(req, url, { cwd, boardRun, boardWorkflow });
+    const p9 = await handleBoardApi(req.method === "HEAD" ? new Request(req.url, { method: "GET", headers: req.headers }) : req, url, { cwd, boardRun, boardWorkflow });
     if (p9) return p9;
 
     return json({ error: "not found" }, 404);
@@ -427,7 +465,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
     hostname: host,
     // Conditional first: a 304 is bodyless, so maybeGzip passes it
     // through; a 200 keeps its ETag through compression (weak tag).
-    fetch: async (req) => maybeGzip(req, await maybeNotModified(req, await handleRequest(req))),
+    fetch: async (req) => stripBodyForHead(req, await maybeGzip(req, await maybeNotModified(req, await handleRequest(req)))),
   });
 
   return Object.assign(server, { raAuth: auth, raHost: host, raLoopback: isLoopbackHost(host) });

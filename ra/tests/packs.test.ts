@@ -3,7 +3,10 @@
 // surface. Negative controls pin that malformed packs and smuggled
 // args fail before anything spawns.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -153,7 +156,7 @@ describe("substituteArgs", () => {
 
 describe("runPackTool + read-only enforcement", () => {
   function tmpPack(): ProjectPack {
-    const dir = mkdtempSync(join(tmpdir(), "ra-pack-"));
+    const dir = tmpTracker.dir("ra-pack-");
     writeFileSync(join(dir, "marker.txt"), "x");
     const raw = validPackRaw();
     raw.root = dir;
@@ -224,8 +227,8 @@ describe("CLI surface", () => {
   });
 
   test("ra pack init scaffolds a detected TS pack + RA.md and refuses overwrite", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-init-ts-"));
-    const packsDir = mkdtempSync(join(tmpdir(), "ra-init-packs-"));
+    const dir = tmpTracker.dir("ra-init-ts-");
+    const packsDir = tmpTracker.dir("ra-init-packs-");
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "saas", scripts: { test: "bun test", typecheck: "tsc --noEmit" }, devDependencies: { typescript: "^5", eslint: "^9" } }));
     writeFileSync(join(dir, "bun.lockb"), "");
     writeFileSync(join(dir, "tsconfig.json"), "{}");
@@ -269,7 +272,7 @@ describe("CLI surface", () => {
 
 describe("pack init detectors", () => {
   test("godot layout: game dir + tests detected, battery loops suites", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-init-godot-"));
+    const dir = tmpTracker.dir("ra-init-godot-");
     mkdirSync(join(dir, "godot", "game", "tests"), { recursive: true });
     writeFileSync(join(dir, "godot", "game", "project.godot"), "[application]\n");
     writeFileSync(join(dir, "godot", "game", "tests", "test_a.gd"), "extends SceneTree\n");
@@ -282,7 +285,7 @@ describe("pack init detectors", () => {
   });
 
   test("luau/rojo layout: rojo validation + luau suites detected", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-init-luau-"));
+    const dir = tmpTracker.dir("ra-init-luau-");
     mkdirSync(join(dir, "src", "shared"), { recursive: true });
     mkdirSync(join(dir, "tests"), { recursive: true });
     writeFileSync(join(dir, "default.project.json"), JSON.stringify({ name: "x", tree: { $path: "src" } }));
@@ -296,7 +299,7 @@ describe("pack init detectors", () => {
   });
 
   test("go + python layouts combine into one pack", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-init-go-"));
+    const dir = tmpTracker.dir("ra-init-go-");
     mkdirSync(join(dir, "server"), { recursive: true });
     writeFileSync(join(dir, "server", "go.mod"), "module x\n");
     writeFileSync(join(dir, "server", "test_a.py"), "def test_a():\n    pass\n");
@@ -310,8 +313,8 @@ describe("pack init detectors", () => {
   });
 
   test("initPack refuses an existing RA.md even when the pack file is new", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-init-refuse-"));
-    const packsDir = mkdtempSync(join(tmpdir(), "ra-init-refuse-packs-"));
+    const dir = tmpTracker.dir("ra-init-refuse-");
+    const packsDir = tmpTracker.dir("ra-init-refuse-packs-");
     writeFileSync(join(dir, "RA.md"), "# mine\n");
     expect(() => initPack({ dir, packsDir })).toThrow(/refusing to overwrite the project brief/);
   });
@@ -365,7 +368,7 @@ describe("fleet proof (P4.7, generalised)", () => {
   });
 
   test("bridge executes arg-taking and subdir-cwd pack tools with allowlists intact", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-bridge-"));
+    const dir = tmpTracker.dir("ra-bridge-");
     mkdirSync(join(dir, "sub"), { recursive: true });
     writeFileSync(join(dir, "sub", "a.txt"), "hello\n");
     writeFileSync(join(dir, "sub", "b.txt"), "world\n");
@@ -394,7 +397,7 @@ describe("fleet proof (P4.7, generalised)", () => {
   });
 
   test("end-to-end generalised proof on a fixture tree: inventory exact, tree untouched, Legion cheaper", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-proof-"));
+    const dir = tmpTracker.dir("ra-proof-");
     mkdirSync(join(dir, "server"), { recursive: true });
     mkdirSync(join(dir, "godot"), { recursive: true });
     // Representative scale: glob evidence must be large enough that

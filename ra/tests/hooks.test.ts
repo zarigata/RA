@@ -1,7 +1,10 @@
 // P4.8 lifecycle hooks: config validation, decision protocol,
 // fail-closed/fail-open split, Stop loop guard, secret scrub, runner
 // integration (block/modify/annotate), Legion payloads, Board nodes.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +16,7 @@ import { execToolBlock, validateUpdatedInput } from "../src/agent.ts";
 import { newRepairRunState, resolveRunHarness } from "../src/harness/wiring.ts";
 
 function tmpProject(): string {
-  return mkdtempSync(join(tmpdir(), "ra-hooks-"));
+  return tmpTracker.dir("ra-hooks-");
 }
 
 /** Write a bun hook script into the project and return its argv. */

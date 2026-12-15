@@ -5,7 +5,10 @@
 // (exit 4), wrong token 401 (exit 4), unconfigured provider (exit 3),
 // unreachable host (exit 4). All against the fake gateway, offline.
 
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +26,7 @@ function configFor(baseURL: string) {
 describe("probe mapping", () => {
   test("maps served ids exact/alias/inferred, leverage first, writes the map", async () => {
     const gw = startFakeGateway({ models: ["minimax-m2.5", "opus-5", "claude-opus-5", "brand-new-9b"], now: () => T0 });
-    const dir = mkdtempSync(join(tmpdir(), "ra-probe-"));
+    const dir = tmpTracker.dir("ra-probe-");
     const mapPath = join(dir, "feverdream-model-map.json");
     try {
       const r = await probeProvider("feverdream", configFor(gw.baseURL), { FEVERDREAM_TOKEN: FAKE_TOKEN }, { mapPath, now: () => T0 });
@@ -55,7 +58,7 @@ describe("probe mapping", () => {
 
   test("gateway limit headers fold into the ledger as gateway caps", async () => {
     const gw = startFakeGateway({ tokenCap: 777_000, requestCap: 222, now: () => T0 });
-    const dir = mkdtempSync(join(tmpdir(), "ra-probe-"));
+    const dir = tmpTracker.dir("ra-probe-");
     const ledger = new LaneLedger(join(dir, "usage-lanes.json"), structuredClone(DEFAULT_LANE_WINDOWS), () => T0);
     try {
       const r = await probeProvider("feverdream", configFor(gw.baseURL), { FEVERDREAM_TOKEN: FAKE_TOKEN }, { writeMap: false, ledger, now: () => T0 });

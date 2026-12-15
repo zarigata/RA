@@ -3,7 +3,10 @@
 // fixed inside the fence; fence-violation fixture caught by the
 // gate; packRootOverride keeps writes in the pilot worktree.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +16,7 @@ import type { ProjectPack } from "../src/packs/pack.ts";
 import { resolveInputs, runWorkflow, validateWorkflow } from "../src/workflows/index.ts";
 
 function fixtureRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ra-pilot-fix-"));
+  const dir = tmpTracker.dir("ra-pilot-fix-");
   writeFileSync(join(dir, "calc.ts"), "export function add(a: number, b: number): number {\n  return a - b;\n}\n");
   writeFileSync(join(dir, "outside.ts"), "export const label = \"a - b\";\n");
   writeFileSync(
@@ -70,7 +73,7 @@ describe("pilot-fix workflow", () => {
       inputs: inputs(),
       mode: "recorded",
       pack: fixturePack(repo),
-      runsDir: mkdtempSync(join(tmpdir(), "ra-pilot-runs-")),
+      runsDir: tmpTracker.dir("ra-pilot-runs-"),
     });
     expect(record.status).toBe("completed");
     const byId = new Map(record.steps.map((s) => [s.stepId, s]));
@@ -93,7 +96,7 @@ describe("pilot-fix workflow", () => {
       inputs: inputs({ fixFile: "outside.ts" }), // fence stays ["calc.ts"]
       mode: "recorded",
       pack: fixturePack(repo),
-      runsDir: mkdtempSync(join(tmpdir(), "ra-pilot-runs-")),
+      runsDir: tmpTracker.dir("ra-pilot-runs-"),
     });
     expect(record.status).toBe("failed");
     const byId = new Map(record.steps.map((s) => [s.stepId, s]));
@@ -112,7 +115,7 @@ describe("pilot-fix workflow", () => {
       mode: "recorded",
       pack: fixturePack(packTree),
       packRootOverride: worktree,
-      runsDir: mkdtempSync(join(tmpdir(), "ra-pilot-runs-")),
+      runsDir: tmpTracker.dir("ra-pilot-runs-"),
     });
     expect(record.status).toBe("completed");
     expect(readFileSync(join(worktree, "calc.ts"), "utf-8")).toContain("a + b");

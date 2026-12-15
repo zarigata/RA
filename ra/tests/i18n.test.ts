@@ -3,6 +3,9 @@
 // t() interpolation, agent output-language directive, and the /lang + ra lang UX.
 
 import { describe, expect, test, beforeEach, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -137,7 +140,7 @@ describe("detection matrix", () => {
 
 describe("lock persistence (tmp home)", () => {
   let home = "";
-  beforeEach(() => { home = mkdtempSync(join(tmpdir(), "ra-i18n-")); });
+  beforeEach(() => { home = tmpTracker.dir("ra-i18n-"); });
   test("lockLocale writes ~/.ra/locale.json and loadLockedLocale reads it back", () => {
     lockLocale("ja", home);
     const raw = JSON.parse(readFileSync(localePath(home), "utf-8")) as { locale: string };
@@ -152,7 +155,7 @@ describe("lock persistence (tmp home)", () => {
     expect(initLocale({ home })).toBe("de"); // lock wins over env/Intl
     expect(initLocale({ env: { LC_ALL: "ja_JP.UTF-8" }, home })).toBe("de");
     // first run: nothing locked → detect (env) and lock
-    const fresh = mkdtempSync(join(tmpdir(), "ra-i18n-"));
+    const fresh = tmpTracker.dir("ra-i18n-");
     expect(initLocale({ env: { LANG: "pl_PL.UTF-8" }, home: fresh })).toBe("pl");
     expect(loadLockedLocale(fresh)).toBe("pl");
     rmSync(fresh, { recursive: true, force: true });
@@ -221,7 +224,7 @@ describe("ra lang / /lang UX contract", () => {
   });
 
   test("ra lang <code> + /lang <code> lock the same way (module level)", () => {
-    const home = mkdtempSync(join(tmpdir(), "ra-i18n-"));
+    const home = tmpTracker.dir("ra-i18n-");
     lockLocale("pt-BR", home);
     expect(loadLockedLocale(home)).toBe("pt-BR");
     lockLocale("de", home);

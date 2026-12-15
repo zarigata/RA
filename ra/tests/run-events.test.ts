@@ -4,7 +4,10 @@
 // lines, run.end.exit equals the process exit code, human output is
 // unchanged by default, and bad formats are usage errors.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,7 +66,7 @@ function startFakeOllama(script: Array<string | { status: number; error: string 
 // Async spawn is load-bearing: spawnSync would block this process's
 // event loop and starve the fake Ollama server the child talks to.
 async function spawnRun(url: string, extraArgs: string[]): Promise<{ code: number; out: string; err: string; cwd: string }> {
-  const cwd = mkdtempSync(join(tmpdir(), "ra-ndjson-"));
+  const cwd = tmpTracker.dir("ra-ndjson-");
   const cfgPath = join(cwd, "ra.json");
   writeFileSync(cfgPath, JSON.stringify({
     model: "fakelan/tiny",

@@ -4,6 +4,9 @@
 // tests pin the contracts underneath it.
 
 import { describe, expect, test, beforeAll, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -22,7 +25,7 @@ let loopServer: ReturnType<typeof startDaemon> | null = null;
 let diffCwd = "";
 
 beforeAll(() => {
-  diffCwd = mkdtempSync(join(tmpdir(), "ra-board-"));
+  diffCwd = tmpTracker.dir("ra-board-");
   writeFileSync(join(diffCwd, "a.txt"), "one\ntwo\n", "utf-8");
   snapshotFile(diffCwd, "a.txt");
   writeFileSync(join(diffCwd, "a.txt"), "one\nTWO\nthree\n", "utf-8");
@@ -33,7 +36,7 @@ beforeAll(() => {
 afterAll(() => {
   authServer?.stop(true);
   loopServer?.stop(true);
-  if (diffCwd) rmSync(diffCwd, { recursive: true });
+  if (diffCwd) rmSync(diffCwd, { recursive: true, force: true });
 });
 
 describe("auth posture", () => {
@@ -154,7 +157,7 @@ describe("band + board derivation", () => {
   });
 
   test("band carries the lane strip from the ledger (P5.1-prep)", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-band-lanes-"));
+    const dir = tmpTracker.dir("ra-band-lanes-");
     const T0 = Date.parse("2026-12-04T12:00:00Z");
     const ledger = new LaneLedger(join(dir, "usage-lanes.json"), structuredClone(DEFAULT_LANE_WINDOWS), () => T0);
     ledger.record("feverdream/claude-opus-5", { tokensIn: 1_240_000, tokensOut: 0, estimated: false }, T0); // 62% of 2M

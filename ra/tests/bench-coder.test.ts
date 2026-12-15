@@ -3,7 +3,10 @@
 // fire ordering, plan reconciliation with the full 88-cell plan,
 // recorded execution in fire order, pacing refusal.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -121,7 +124,7 @@ describe("coder plan", () => {
 
 describe("runCoderFirst", () => {
   test("recorded execution: TB groups first, profile+generic legs together, all rows pass", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-coder-first-"));
+    const dir = tmpTracker.dir("ra-coder-first-");
     const groups: string[] = [];
     const result = await runCoderFirst({
       runs: 1,
@@ -151,7 +154,7 @@ describe("runCoderFirst", () => {
   }, 180_000);
 
   test("live pacing refusal: exhausted volume window stops the wave (exit 5 class)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-coder-pace-"));
+    const dir = tmpTracker.dir("ra-coder-pace-");
     const ledger = new LaneLedger(join(dir, "usage-lanes.json"));
     ledger.record("qwen3-coder-30b", { tokensIn: 6_000_000, tokensOut: 0 });
     await expect(

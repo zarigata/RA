@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { configuredModels, formatEvalResults, EVAL_TASKS } from "../src/eval.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -63,11 +66,11 @@ describe("eval harness", () => {
   test("sum-function verify checks add.py and prompt names it", () => {
     const t = EVAL_TASKS.find((t) => t.name === "sum-function")!;
     expect(t.prompt).toContain("add.py");
-    const dir = mkdtempSync(join(tmpdir(), "ra-evaltest-"));
+    const dir = tmpTracker.dir("ra-evaltest-");
     try {
       writeFileSync(join(dir, "add.py"), "def add(a, b):\n    return a + b\n");
       expect(t.verify(dir)).toBe(true);
-      expect(t.verify(mkdtempSync(join(tmpdir(), "ra-evaltest-")))).toBe(false);
+      expect(t.verify(tmpTracker.dir("ra-evaltest-"))).toBe(false);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -75,7 +78,7 @@ describe("eval harness", () => {
     for (const name of ["fix-missing-print", "fix-off-by-one"]) {
       const t = EVAL_TASKS.find((t) => t.name === name)!;
       expect(Object.keys(t.seed ?? {}).length).toBeGreaterThan(0);
-      const dir = mkdtempSync(join(tmpdir(), "ra-evaltest-"));
+      const dir = tmpTracker.dir("ra-evaltest-");
       try {
         for (const [f, body] of Object.entries(t.seed!)) writeFileSync(join(dir, f), body);
         // the buggy seed itself must NOT pass verify (pre-fix state)

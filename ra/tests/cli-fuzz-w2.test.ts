@@ -7,7 +7,10 @@
 // ignored flags, NaN budgets, stack traces, servers started on
 // garbage ports) — these pins fail on the old behaviour.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,8 +27,8 @@ import { runExperienceCommand } from "../src/experience-cli.ts";
 import { ExperienceStore } from "../src/experience-store.ts";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
-const HOME = mkdtempSync(join(tmpdir(), "ra-w2-home-"));
-const CWD = mkdtempSync(join(tmpdir(), "ra-w2-cwd-"));
+const HOME = tmpTracker.dir("ra-w2-home-");
+const CWD = tmpTracker.dir("ra-w2-cwd-");
 
 function run(...argv: string[]) {
   const r = spawnSync(process.execPath, [CLI, ...argv], {

@@ -9,7 +9,10 @@
 // messages, session message cap. Each is a budget assertion, not
 // just "does not crash".
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +24,7 @@ import { assembleStructuredSummary, extractErrorsAndFixes, extractFilesTouched, 
 import { appendMessage, loadSession } from "../src/server/session.ts";
 
 function tmp(prefix: string): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+  return tmpTracker.dir(prefix);
 }
 
 function countNodes(roots: TreeNode[]): { count: number; maxDepth: number } {

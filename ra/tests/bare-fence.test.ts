@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { execToolBlock, splitToolBlocks } from "../src/agent.ts";
 import { resolveCapabilities } from "../src/permission.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
@@ -14,7 +17,7 @@ const ctx = (cwd: string) => ({
 
 describe("bare-fence recovery", () => {
   test("glm-style unlabeled fence with a filename in prose writes the file", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bare-fence-"));
+    const dir = tmpTracker.dir("bare-fence-");
     const content = "Here is hello.py:\n```python\ndef hello():\n    print(\"hello world\")\n```\n";
     const r = await execToolBlock(ctx(dir), content, undefined, null, undefined, [], undefined);
     expect(r.note).toContain("wrote hello.py");
@@ -24,7 +27,7 @@ describe("bare-fence recovery", () => {
   });
 
   test("WRITE verb nested inside the fence is honored, not written literally", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bare-fence-"));
+    const dir = tmpTracker.dir("bare-fence-");
     const content = "```python\nWRITE hello.py\n\ndef hello():\n    return \"hello\"\n```\n";
     const r = await execToolBlock(ctx(dir), content, undefined, null, undefined, [], undefined);
     expect(r.note).toContain("wrote hello.py");
@@ -34,14 +37,14 @@ describe("bare-fence recovery", () => {
   });
 
   test("bare fence with no filename anywhere does not write", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bare-fence-"));
+    const dir = tmpTracker.dir("bare-fence-");
     const content = "```python\nprint('x')\n```";
     const r = await execToolBlock(ctx(dir), content, undefined, null, undefined, [], undefined);
     expect(r.note).not.toContain("wrote");
   });
 
   test("batched tool calls all execute in order", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bare-fence-"));
+    const dir = tmpTracker.dir("bare-fence-");
     const batched = [
       "WRITE hello.py",
       "```",

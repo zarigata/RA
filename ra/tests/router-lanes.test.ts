@@ -4,7 +4,10 @@
 // leverage denial), bench pacing refusal, and the fake-gateway
 // end-to-end: probe → pace → degrade → deny, all offline.
 
-import { describe, test, expect, beforeEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +31,7 @@ function windows(over: Partial<Record<string, Partial<LaneWindowConfig>>> = {}):
 
 let path: string;
 beforeEach(() => {
-  path = join(mkdtempSync(join(tmpdir(), "ra-router-")), "usage-lanes.json");
+  path = join(tmpTracker.dir("ra-router-"), "usage-lanes.json");
 });
 
 function ledger(over: Partial<Record<string, Partial<LaneWindowConfig>>> = {}, clock: () => number = () => T0): LaneLedger {

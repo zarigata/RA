@@ -4,7 +4,10 @@
 // estimated accounting, gateway-cap override, config validation,
 // persistence + corrupt-file tolerance, and the `ra usage` CLI.
 
-import { describe, test, expect, beforeEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +28,7 @@ function windows(over: Partial<Record<string, Partial<LaneWindowConfig>>> = {}):
 let dir: string;
 let path: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "ra-lanes-"));
+  dir = tmpTracker.dir("ra-lanes-");
   path = join(dir, "usage-lanes.json");
 });
 
@@ -181,7 +184,7 @@ describe("persistence + config", () => {
 
 describe("ra usage CLI", () => {
   test("prints per-lane windows and JSON; bad lane exits 2", async () => {
-    const home = mkdtempSync(join(tmpdir(), "ra-usage-home-"));
+    const home = tmpTracker.dir("ra-usage-home-");
     const cli = join(import.meta.dir, "..", "src", "cli.ts");
     const run = async (args: string[]) => {
       const proc = Bun.spawn(["bun", "run", cli, ...args], { env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });

@@ -4,7 +4,10 @@
 // routing, parallel scope-claim serialisation, run-record
 // persistence, and Board tree emission.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,14 +28,14 @@ import {
 } from "../src/workflows/index.ts";
 
 function tmpProject(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ra-workflow-"));
+  const dir = tmpTracker.dir("ra-workflow-");
   writeFileSync(join(dir, "a.ts"), "export const needle = 1;\n");
   writeFileSync(join(dir, "b.ts"), "export const other = 2;\n");
   return dir;
 }
 
 function runsDir(): string {
-  return mkdtempSync(join(tmpdir(), "ra-workflow-runs-"));
+  return tmpTracker.dir("ra-workflow-runs-");
 }
 
 const base = (over: Partial<WorkflowDef> = {}): WorkflowDef =>
@@ -359,7 +362,7 @@ describe("recorded end-to-end runs", () => {
   test("moa step recorded: synthesis flows to the next step, board artifact recorded", async () => {
     const cwd = tmpProject();
     const runs = runsDir();
-    const boards = mkdtempSync(join(tmpdir(), "ra-workflow-boards-"));
+    const boards = tmpTracker.dir("ra-workflow-boards-");
     const def = defineWorkflow({
       name: "moa-mini",
       description: "moa step",
@@ -388,7 +391,7 @@ describe("recorded end-to-end runs", () => {
 
 describe("discovery + shipped workflows", () => {
   test("scaffold passes validation and loads", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-workflow-scaffold-"));
+    const dir = tmpTracker.dir("ra-workflow-scaffold-");
     process.env.RA_WORKFLOWS_DIR = dir;
     try {
       const file = scaffoldWorkflow("my-flow", dir);

@@ -7,7 +7,10 @@
 // pre-sweep code (unguarded JSON.parse, formatter crashes on
 // wrong-shape records, NaN pacing math, raw ENOENT stacks).
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +30,7 @@ const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 const STACK_RE = /^\s+at\s+\S+.*:\d+:\d+/m;
 
 function tmp(prefix: string): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+  return tmpTracker.dir(prefix);
 }
 
 function runCli(home: string, cwd: string, ...argv: string[]) {

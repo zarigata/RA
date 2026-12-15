@@ -2,7 +2,10 @@
 // (unparseable hook verdict, unsegmentable shell command, malformed
 // rule glob) stops by name — never a silent allow. RA_CHECK_FAILURE
 // selects stop (default) | ask | proceed, labelled either way.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,7 +104,7 @@ describe("assertBash segment policy", () => {
 });
 
 function tmpProject(): string {
-  return mkdtempSync(join(tmpdir(), "ra-checkfail-"));
+  return tmpTracker.dir("ra-checkfail-");
 }
 
 function hookScript(dir: string, name: string, body: string): string[] {

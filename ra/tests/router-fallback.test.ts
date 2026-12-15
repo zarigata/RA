@@ -5,7 +5,10 @@
 // cooldown lifecycle. The auth-error-no-fallback invariant is the security
 // property: a bad key must fail loudly, never silently downgrade.
 
-import { describe, expect, test, beforeEach } from "bun:test";
+import { describe, expect, test, beforeEach, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -139,7 +142,7 @@ describe("fallback chain composition permutations", () => {
 
 describe("quota cooldown lifecycle (RA_QUOTA_PATH isolated)", () => {
   // os.tmpdir(): CI matrix runs on Windows where /tmp does not exist.
-  const QUOTA_DIR = mkdtempSync(join(tmpdir(), "ra-quota-"));
+  const QUOTA_DIR = tmpTracker.dir("ra-quota-");
   const PATH = join(QUOTA_DIR, `ra-w3a-quota-${process.pid}.json`);
   beforeEach(() => {
     process.env.RA_QUOTA_PATH = PATH;

@@ -14,7 +14,10 @@
 //   (6) the LIVE lane resumes against the fake gateway without
 //       re-running checkpointed seed/eval cells.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +41,7 @@ const TASK_IDS = ["tb-config-repair", "tb-csv-transform", "tb-dedupe", "tb-env-m
 const SEED_IDS = ["tb-config-repair", "tb-env-merge"];
 
 function tempRuns(): string {
-  return mkdtempSync(join(tmpdir(), "ra-hybrid-resume-"));
+  return tmpTracker.dir("ra-hybrid-resume-");
 }
 
 describe("hybrid checkpoint/resume (recorded lane)", () => {

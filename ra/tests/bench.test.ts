@@ -2,7 +2,10 @@
 // (solution passes / fixture fails), fixture isolation, constant-scaffold
 // invariance, scoring math, and tuned-labelling transition rules.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +41,7 @@ describe("bench task sets (P4.10)", () => {
   });
 
   test("malformed task fails loudly with a named error", () => {
-    const root = mkdtempSync(join(tmpdir(), "ra-bench-bad-"));
+    const root = tmpTracker.dir("ra-bench-bad-");
     try {
       const dir = join(root, "tb", "tb-broken");
       mkdirSync(join(dir, "fixture"), { recursive: true });
@@ -261,7 +264,7 @@ describe("tuned-labelling transitions (P4.10)", () => {
 
 describe("recorded bench run end-to-end (P4.10)", () => {
   test("recorded run: rows, scores, controls recorded, no tuning from recorded lanes", async () => {
-    const statusPath = join(mkdtempSync(join(tmpdir(), "ra-bench-status-")), "eval-status.json");
+    const statusPath = join(tmpTracker.dir("ra-bench-status-"), "eval-status.json");
     const { summary, rows } = await runBench({
       suite: "tb",
       model: "recorded/qwen3-coder-30b",
@@ -341,7 +344,7 @@ describe("recorded bench run end-to-end (P4.10)", () => {
 
 describe("Board bench surface (P4.10)", () => {
   test("harness rows show bench scores + earned live-eval status; bench runs merge as tasks", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ra-bench-board-"));
+    const cwd = tmpTracker.dir("ra-bench-board-");
     try {
       mkdirSync(join(cwd, "benchmarks", "runs"), { recursive: true });
       writeFileSync(join(cwd, "benchmarks", "runs", "bench-summary-latest.json"), JSON.stringify({
@@ -372,7 +375,7 @@ describe("Board bench surface (P4.10)", () => {
   });
 
   test("benchRunTasks reads run records; unreadable records are skipped", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-bench-runs-"));
+    const dir = tmpTracker.dir("ra-bench-runs-");
     try {
       writeFileSync(join(dir, "bench-1.json"), JSON.stringify({
         id: "bench-1", suite: "tb", model: "m", live: false, startedAt: "2026-12-04T00:00:00Z",

@@ -1,7 +1,10 @@
 // tui-p9.test.ts — P9 Crew D: onboarding persistence, /skills, /promptup,
 // palette entries, theme contrast. Pure modules + tmp-home prefs round-trips;
 // engines are mocked through the dynamic-import seams in tui/native.ts.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +18,7 @@ import { paletteItems, searchPalette, groupRows, nativeCommandEntries, skillPale
 import { renderSkillsOverlay, renderPromptUpOverlay } from "../src/tui/overlays.ts";
 import { getPalette, listPalettes } from "../../anubis/src/ui.ts";
 
-const tmpPrefs = () => join(mkdtempSync(join(tmpdir(), "ra-tui-p9-")), ".ra", "tui.json");
+const tmpPrefs = () => join(tmpTracker.dir("ra-tui-p9-"), ".ra", "tui.json");
 const style = { accent: (s: string) => s, strong: (s: string) => s, muted: (s: string) => s, bar: (s: string) => s };
 
 describe("onboarding persistence (P9 root-cause fix)", () => {
@@ -78,7 +81,7 @@ describe("onboarding persistence (P9 root-cause fix)", () => {
   });
 
   test("save failure is named in the result, never thrown or silent", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-tui-p9-"));
+    const dir = tmpTracker.dir("ra-tui-p9-");
     const blocker = join(dir, "file-not-dir");
     writeFileSync(blocker, "x");
     const r = savePrefs({ onboarded: true }, join(blocker, "tui.json"));

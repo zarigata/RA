@@ -3,7 +3,10 @@
 // live-mode provider gate (exit 4 naming the missing env), NDJSON
 // event shape, and the CLI spawn contract.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +22,7 @@ import { LaneLedger } from "../src/usage-lanes.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 function tempRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ra-legion-run-"));
+  const dir = tmpTracker.dir("ra-legion-run-");
   writeFileSync(join(dir, "main.ts"), "export const answer = 42;\n");
   writeFileSync(join(dir, "README.md"), "# fixture\n");
   spawnSync("git", ["init", "-q"], { cwd: dir });
@@ -157,7 +160,7 @@ describe("ra legion run (CLI spawn)", () => {
 
   test("recorded NDJSON spawn: parseable lines, run.end.exit == process exit", () => {
     const repo = tempRepo();
-    const home = mkdtempSync(join(tmpdir(), "ra-legion-home-"));
+    const home = tmpTracker.dir("ra-legion-home-");
     const r = spawnLegion(["describe the repo", "--format", "ndjson"], repo, home);
     expect(r.status).toBe(0);
     const lines = r.stdout.trim().split("\n").filter(Boolean);
@@ -172,7 +175,7 @@ describe("ra legion run (CLI spawn)", () => {
 
   test("live spawn without token: exit 4 naming FEVERDREAM_TOKEN", () => {
     const repo = tempRepo();
-    const home = mkdtempSync(join(tmpdir(), "ra-legion-home-"));
+    const home = tmpTracker.dir("ra-legion-home-");
     mkdirSync(join(home, ".ra"), { recursive: true });
     const r = spawnLegion(["do a thing", "--live"], repo, home);
     expect(r.status).toBe(EXIT.PROVIDER);
@@ -181,7 +184,7 @@ describe("ra legion run (CLI spawn)", () => {
 
   test("usage errors: missing task and bad format exit 2", () => {
     const repo = tempRepo();
-    const home = mkdtempSync(join(tmpdir(), "ra-legion-home-"));
+    const home = tmpTracker.dir("ra-legion-home-");
     expect(spawnLegion([], repo, home).status).toBe(EXIT.USAGE);
     expect(spawnLegion(["t", "--format", "yaml"], repo, home).status).toBe(EXIT.USAGE);
     expect(spawnLegion(["t", "--json", "--format", "ndjson"], repo, home).status).toBe(EXIT.USAGE);

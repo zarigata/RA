@@ -2,7 +2,10 @@
 // Board's every-state-build read path. Filesystem discovery answers
 // for ordinary repos/worktrees/submodules; bare/malformed/env-override
 // shapes fall back to git so their behaviour (incl. errors) is exact.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, afterAll } from "bun:test";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +18,7 @@ function git(cwd: string, ...args: string[]): string {
   return r.stdout.trim();
 }
 function initRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ra-swarm-disc-"));
+  const dir = tmpTracker.dir("ra-swarm-disc-");
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "test@example.com");
   git(dir, "config", "user.name", "Test");
@@ -69,7 +72,7 @@ describe("swarm filesystem discovery", () => {
 
   test("linked worktree resolves to the common dir store", () => {
     const repo = initRepo();
-    const wt = join(mkdtempSync(join(tmpdir(), "ra-swarm-wt-")), "wt");
+    const wt = join(tmpTracker.dir("ra-swarm-wt-"), "wt");
     try {
       git(repo, "worktree", "add", "-q", "-b", "wt-branch", wt);
       // Manifest repo is the main toplevel, as startSwarm records it;
@@ -88,7 +91,7 @@ describe("swarm filesystem discovery", () => {
   });
 
   test("submodule-shaped .git file without commondir uses the gitdir store", () => {
-    const root = mkdtempSync(join(tmpdir(), "ra-swarm-sub-"));
+    const root = tmpTracker.dir("ra-swarm-sub-");
     try {
       const work = join(root, "sub");
       const gitDir = join(root, "modules", "sub");
@@ -104,7 +107,7 @@ describe("swarm filesystem discovery", () => {
 
   test("symlinked repo path canonicalises like git", () => {
     const repo = initRepo();
-    const linkParent = mkdtempSync(join(tmpdir(), "ra-swarm-link-"));
+    const linkParent = tmpTracker.dir("ra-swarm-link-");
     const link = join(linkParent, "link");
     try {
       symlinkSync(repo, link, "dir");
@@ -117,10 +120,10 @@ describe("swarm filesystem discovery", () => {
   });
 
   test("non-repo and bare repo keep the exact git error; malformed .git too", () => {
-    const plain = mkdtempSync(join(tmpdir(), "ra-swarm-plain-"));
-    const bareParent = mkdtempSync(join(tmpdir(), "ra-swarm-bare-"));
+    const plain = tmpTracker.dir("ra-swarm-plain-");
+    const bareParent = tmpTracker.dir("ra-swarm-bare-");
     const bare = join(bareParent, "bare.git");
-    const broken = mkdtempSync(join(tmpdir(), "ra-swarm-broken-"));
+    const broken = tmpTracker.dir("ra-swarm-broken-");
     try {
       expect(() => listSwarms(plain)).toThrow(/git rev-parse failed/);
       git(bareParent, "init", "-q", "--bare", bare);
@@ -137,7 +140,7 @@ describe("swarm filesystem discovery", () => {
 
   test("GIT_DIR env override falls back to git semantics", () => {
     const repo = initRepo();
-    const elsewhere = mkdtempSync(join(tmpdir(), "ra-swarm-env-"));
+    const elsewhere = tmpTracker.dir("ra-swarm-env-");
     const prev = process.env.GIT_DIR;
     try {
       writeManifest(join(repo, ".git"), realpathSync(repo), "swarm-env", 8000);

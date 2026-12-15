@@ -117,7 +117,7 @@ describe("starter mode render (P9.1)", () => {
     expect(starter).toContain('id="promptup-edit"');
     expect(starter).toContain('id="promptup-keep"');
     expect(starter).toContain("never replaced without you pressing a button");
-    expect(html).toContain("fetch('/api/promptup'");
+    expect(html).toContain("apiFetch('/api/promptup'");
   });
 
   test("one-click Run, obvious Stop and Undo, honest stop note", () => {
@@ -126,7 +126,7 @@ describe("starter mode render (P9.1)", () => {
     expect(starter).toContain('id="undo-btn"');
     expect(starter).toContain('aria-controls="undo-panel"');
     expect(starter).toContain("it asks you here first");
-    expect(html).toContain("fetch('/api/run'");
+    expect(html).toContain("apiFetch('/api/run'");
   });
 
   test("plain-language status and teaching empty states", () => {
@@ -142,7 +142,7 @@ describe("starter mode render (P9.1)", () => {
   test("skills as friendly cards, loaded from /api/skills", () => {
     expect(starter).toContain("Skills — ready-made recipes");
     expect(starter).toContain('id="skills-cards"');
-    expect(html).toContain("fetch('/api/skills')");
+    expect(html).toContain("apiFetch('/api/skills')");
     expect(html).toContain("skill-card");
   });
 

@@ -2212,6 +2212,46 @@ function connectionEvent(event, readyState) {
 }
 const openBranches = new Set();
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+// ---- bounded Board requests (starter/advanced reliability, 2026-12-15) ----
+// Every Board request is time-bounded: a wedged daemon that accepts
+// the connection but never answers used to leave starter buttons
+// disabled forever — the plain-words catch/finally paths below were
+// unreachable — and the 2 s status polls overlapped without limit.
+// The default bound sits ABOVE the daemon's 45 s slow-handler
+// deadline (HANDLER_TIMEOUT_MS in daemon.ts) so the server's honest
+// plain-words 504 is never pre-empted by the page giving up first;
+// if that deadline is ever retuned upward, this must move with it.
+// Status polls answer instantly when healthy, so they get a short
+// bound and an in-flight guard; a timed-out poll keeps the last
+// honest state and the next tick retries. Values PROVISIONAL.
+// api-fetch:start (hostile-tested by extraction in
+// tests/board-api-timeout.test.ts — keep it dependency-free)
+var API_TIMEOUT_MS = 60000;
+var API_POLL_TIMEOUT_MS = 10000;
+var API_TIMEOUT_CEILING_MS = 240000;
+function resolveApiTimeoutMs(value, fallback) {
+  var fb = (typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0)
+    ? Math.min(Math.floor(fallback), API_TIMEOUT_CEILING_MS) : API_TIMEOUT_MS;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return fb;
+  return Math.min(Math.floor(value), API_TIMEOUT_CEILING_MS);
+}
+function apiFetch(url, init, timeoutMs) {
+  var ms = resolveApiTimeoutMs(timeoutMs, API_TIMEOUT_MS);
+  var opts = {};
+  if (init) for (var k in init) opts[k] = init[k];
+  // The signal covers headers AND body read: a response whose body
+  // stalls mid-JSON still rejects at the bound instead of hanging
+  // the handler that awaits r.json().
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    opts.signal = AbortSignal.timeout(ms);
+  } else {
+    var ctrl = new AbortController();
+    opts.signal = ctrl.signal;
+    setTimeout(function () { try { ctrl.abort(); } catch {} }, ms);
+  }
+  return fetch(url, opts);
+}
+// api-fetch:end
 // ---- keyboard focus integrity (a11y, 2026-12-14) ----
 // The palette is aria-modal, so Tab must stay inside it; SSE state
 // re-renders rebuild lists, so focus on a rebuilt control must land
@@ -2653,7 +2693,7 @@ for (const btn of document.querySelectorAll('.diff-btn')) btn.addEventListener('
   const out = document.getElementById('diff-out');
   out.textContent = 'loading…';
   try {
-    const r = await fetch('/api/diff?file=' + encodeURIComponent(btn.dataset.file));
+    const r = await apiFetch('/api/diff?file=' + encodeURIComponent(btn.dataset.file));
     const body = await r.json();
     out.textContent = '';
     if (!r.ok) { out.appendChild(el('p', 'empty', body.error || 'no diff')); return; }
@@ -2708,7 +2748,7 @@ if (compareBtn) compareBtn.addEventListener('click', async () => {
   const b = document.getElementById('compare-b').value;
   out.textContent = 'comparing…';
   try {
-    const r = await fetch('/api/workflow-compare?a=' + encodeURIComponent(a) + '&b=' + encodeURIComponent(b));
+    const r = await apiFetch('/api/workflow-compare?a=' + encodeURIComponent(a) + '&b=' + encodeURIComponent(b));
     const body = await r.json();
     if (!r.ok) { out.textContent = ''; out.appendChild(el('p', 'empty', 'Comparison unavailable: ' + (body.error || 'failed'))); return; }
     renderCompareInto(out, body.compare);
@@ -2804,7 +2844,7 @@ async function runPromptUp() {
   const btn = document.getElementById('promptup-btn');
   btn.disabled = true;
   try {
-    const r = await fetch('/api/promptup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: composer.value }) });
+    const r = await apiFetch('/api/promptup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: composer.value }) });
     const body = await r.json().catch(() => ({}));
     if (!r.ok || typeof body.improved !== 'string') {
       starterSay('Improve my words is not available right now', (body.message || 'Something went wrong on this computer.') + ' Your words are unchanged — you can still press Run exactly as written.');
@@ -2897,7 +2937,7 @@ function renderApprovals(pending) {
       btn.addEventListener('click', async () => {
         for (const b of actions.querySelectorAll('button')) b.disabled = true;
         try {
-          await fetch('/api/run/approval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, decision }) });
+          await apiFetch('/api/run/approval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, decision }) });
         } catch { /* poll below shows the truth either way */ }
         pollRun();
       });
@@ -2942,12 +2982,16 @@ function applyRunSnapshot(run) {
   if (busy && !runPollTimer) runPollTimer = setInterval(pollRun, 2000);
   if (!busy && runPollTimer) { clearInterval(runPollTimer); runPollTimer = null; }
 }
+let runPollInFlight = false;
 async function pollRun() {
+  if (runPollInFlight) return; // never overlap polls against a slow/wedged daemon
+  runPollInFlight = true;
   try {
-    const r = await fetch('/api/run');
+    const r = await apiFetch('/api/run', null, API_POLL_TIMEOUT_MS);
     const body = await r.json().catch(() => ({}));
     if (body.run) applyRunSnapshot(body.run);
   } catch { /* page keeps last honest state; next poll retries */ }
+  finally { runPollInFlight = false; }
 }
 async function runComposer() {
   const text = composer.value.trim();
@@ -2957,7 +3001,7 @@ async function runComposer() {
   document.getElementById('starter-status').dataset.userMessage = '1';
   starterSay('Sending your request…', 'Handing your words to RA on this computer.');
   try {
-    const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: composer.value }) });
+    const r = await apiFetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: composer.value }) });
     const body = await r.json().catch(() => ({}));
     if (body.run) applyRunSnapshot(body.run);
     // Accepted run: the words now live in RA's saved conversation,
@@ -2980,7 +3024,7 @@ document.getElementById('stop-btn').addEventListener('click', async () => {
   const btn = document.getElementById('stop-btn');
   btn.disabled = true;
   try {
-    const r = await fetch('/api/run/stop', { method: 'POST' });
+    const r = await apiFetch('/api/run/stop', { method: 'POST' });
     const body = await r.json().catch(() => ({}));
     if (body.run) applyRunSnapshot(body.run);
     else starterSay('Nothing to stop', body.message || 'Nothing you started here is running.');
@@ -3017,7 +3061,7 @@ async function loadUndoPreview(panel, opener, advanced) {
   let data = null;
   let status = 0;
   try {
-    const r = await fetch('/api/undo/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const r = await apiFetch('/api/undo/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     status = r.status;
     data = await r.json().catch(() => ({}));
   } catch {
@@ -3069,7 +3113,7 @@ async function loadUndoPreview(panel, opener, advanced) {
     keep.disabled = true;
     yes.textContent = 'Undoing…';
     try {
-      const r = await fetch('/api/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token }) });
+      const r = await apiFetch('/api/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token }) });
       const out = await r.json().catch(() => ({}));
       body.textContent = '';
       if (r.ok && out.ok && out.result) {
@@ -3108,7 +3152,7 @@ async function loadUndoPreview(panel, opener, advanced) {
   keep.addEventListener('click', async () => {
     yes.disabled = true;
     keep.disabled = true;
-    try { await fetch('/api/undo/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token }) }); } catch { /* token expires on its own */ }
+    try { await apiFetch('/api/undo/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token }) }); } catch { /* token expires on its own */ }
     body.textContent = '';
     body.appendChild(el('p', 'undo-result', 'Okay — everything stays as it is. Nothing was changed.'));
     const again = el('button', 'btn', 'Check undo again');
@@ -3320,7 +3364,7 @@ async function loadSkills() {
   const cards = document.getElementById('skills-cards');
   const registry = document.getElementById('skills-registry');
   try {
-    const r = await fetch('/api/skills');
+    const r = await apiFetch('/api/skills');
     const body = await r.json().catch(() => ({}));
     const skills = Array.isArray(body.skills) ? body.skills : [];
     if (!skills.length) {
@@ -3463,7 +3507,7 @@ function initSkillImport(sfx, detail) {
   function denyQuiet() {
     if (!token) return;
     const t = token; token = null;
-    fetch('/api/skills/import/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }).catch(() => {});
+    apiFetch('/api/skills/import/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }).catch(() => {});
   }
   // Editing after a preview cancels that preview: what you add must
   // always be what the preview showed.
@@ -3506,7 +3550,7 @@ function initSkillImport(sfx, detail) {
     previewBtn.disabled = true;
     clearOut(detail ? 'Validating and hashing…' : 'Checking it over…', 'skill-import-meta');
     try {
-      const r = await fetch('/api/skills/import/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+      const r = await apiFetch('/api/skills/import/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
       const body = await r.json().catch(() => ({}));
       if (!r.ok || !body.preview) { showError(body, 'That skill could not be checked. Nothing was added.'); return; }
       lastInput = input;
@@ -3582,7 +3626,7 @@ function initSkillImport(sfx, detail) {
       cancel.type = 'button';
       cancel.addEventListener('click', async () => {
         const t = token; token = null;
-        if (t) { try { await fetch('/api/skills/import/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }); } catch { /* approval expires on its own */ } }
+        if (t) { try { await apiFetch('/api/skills/import/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }); } catch { /* approval expires on its own */ } }
         clearOut('Okay — nothing was added.');
         previewBtn.focus();
       });
@@ -3598,7 +3642,7 @@ function initSkillImport(sfx, detail) {
     if (!t) { showError(null, 'That check is no longer waiting. Press Check it first again — nothing was added.'); return; }
     clearOut(detail ? 'Installing the previewed bytes…' : 'Adding it…', 'skill-import-meta');
     try {
-      const r = await fetch('/api/skills/import/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) });
+      const r = await apiFetch('/api/skills/import/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) });
       const body = await r.json().catch(() => ({}));
       if (!r.ok || !body.result) { showError(body, 'That skill was not added. Nothing was changed.'); return; }
       // Installed: the pasted words/link are saved as the skill, so
@@ -3647,7 +3691,7 @@ function skillRemoveFocusBack() {
 function skillRemoveDenyQuiet() {
   if (!skillRemoveState.token) return;
   const t = skillRemoveState.token; skillRemoveState.token = null;
-  fetch('/api/skills/remove/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }).catch(() => {});
+  apiFetch('/api/skills/remove/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }).catch(() => {});
 }
 function skillRemoveFact(list, label, value, mono) {
   const li = el('li');
@@ -3665,7 +3709,7 @@ async function openSkillRemove(name, origin, detail, opener) {
   out.appendChild(el('p', 'skill-import-meta', detail ? 'Checking copies, provenance and usage…' : 'Checking what would be removed…'));
   out.scrollIntoView();
   try {
-    const r = await fetch('/api/skills/remove/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, origin: origin }) });
+    const r = await apiFetch('/api/skills/remove/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, origin: origin }) });
     const body = await r.json().catch(() => ({}));
     if (!r.ok || !body.preview) {
       out.textContent = '';
@@ -3723,7 +3767,7 @@ function renderSkillRemovePreview(p, expiresAt, detail) {
   cancel.type = 'button';
   cancel.addEventListener('click', async () => {
     const t = skillRemoveState.token; skillRemoveState.token = null;
-    if (t) { try { await fetch('/api/skills/remove/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }); } catch { /* approval expires on its own */ } }
+    if (t) { try { await apiFetch('/api/skills/remove/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }); } catch { /* approval expires on its own */ } }
     out.textContent = '';
     out.appendChild(el('p', 'skill-import-result', detail ? 'Okay — nothing was removed.' : 'Okay — the skill stays exactly as it is. Nothing was removed.'));
     skillRemoveFocusBack();
@@ -3746,7 +3790,7 @@ async function confirmSkillRemove(detail) {
   out.textContent = '';
   out.appendChild(el('p', 'skill-import-meta', detail ? 'Removing the previewed folder…' : 'Removing it…'));
   try {
-    const r = await fetch('/api/skills/remove/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) });
+    const r = await apiFetch('/api/skills/remove/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) });
     const body = await r.json().catch(() => ({}));
     if (!r.ok || !body.result) {
       out.textContent = '';
@@ -3984,7 +4028,7 @@ function wfRenderPlan() {
       const mode = modeRadios.live.checked ? 'live' : 'recorded';
       previewBtn.disabled = true;
       try {
-        const r = await fetch('/api/workflows/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: summary.name, inputs, mode }) });
+        const r = await apiFetch('/api/workflows/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: summary.name, inputs, mode }) });
         const body = await r.json().catch(() => ({}));
         if (r.ok && body.preview && body.approval) {
           wfState.preview = body.preview;
@@ -4050,7 +4094,7 @@ function wfRenderPlan() {
       approveBtn.addEventListener('click', async () => {
         approveBtn.disabled = true;
         try {
-          const r = await fetch('/api/workflows/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: wfState.token }) });
+          const r = await apiFetch('/api/workflows/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: wfState.token }) });
           const body = await r.json().catch(() => ({}));
           if (body.run) wfApplySnapshot(body.run);
           if (r.ok) {
@@ -4072,7 +4116,7 @@ function wfRenderPlan() {
         const token = wfState.token;
         wfState.preview = null; wfState.token = null;
         try {
-          const r = await fetch('/api/workflows/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+          const r = await apiFetch('/api/workflows/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
           const body = await r.json().catch(() => ({}));
           wfState.note = body.message || 'Okay — nothing was run.';
         } catch {
@@ -4121,7 +4165,7 @@ function wfRenderRun() {
         btn.addEventListener('click', async () => {
           for (const b of actions.querySelectorAll('button')) b.disabled = true;
           try {
-            await fetch('/api/workflows/approval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, decision }) });
+            await apiFetch('/api/workflows/approval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, decision }) });
           } catch { /* poll shows the truth either way */ }
           wfPoll();
         });
@@ -4138,7 +4182,7 @@ function wfRenderRun() {
       stopBtn.addEventListener('click', async () => {
         stopBtn.disabled = true;
         try {
-          const r = await fetch('/api/workflows/stop', { method: 'POST' });
+          const r = await apiFetch('/api/workflows/stop', { method: 'POST' });
           const body = await r.json().catch(() => ({}));
           if (body.run) wfApplySnapshot(body.run);
         } catch { /* poll shows the truth either way */ }
@@ -4170,16 +4214,20 @@ function wfApplySnapshot(run) {
   if (busy && !wfPollTimer) wfPollTimer = setInterval(wfPoll, 2000);
   if (!busy && wfPollTimer) { clearInterval(wfPollTimer); wfPollTimer = null; }
 }
+let wfPollInFlight = false;
 async function wfPoll() {
+  if (wfPollInFlight) return; // never overlap polls against a slow/wedged daemon
+  wfPollInFlight = true;
   try {
-    const r = await fetch('/api/workflows/run');
+    const r = await apiFetch('/api/workflows/run', null, API_POLL_TIMEOUT_MS);
     const body = await r.json().catch(() => ({}));
     if (body.run) wfApplySnapshot(body.run);
   } catch { /* page keeps last honest state; next poll retries */ }
+  finally { wfPollInFlight = false; }
 }
 async function loadWorkflows() {
   try {
-    const r = await fetch('/api/workflows');
+    const r = await apiFetch('/api/workflows');
     const body = await r.json().catch(() => ({}));
     wfState.workflows = Array.isArray(body.workflows) ? body.workflows : [];
     wfState.failures = Array.isArray(body.failures) ? body.failures : [];
@@ -4491,7 +4539,7 @@ async function openTranscript(sessionId, opener) {
   panel.scrollIntoView();
   title.focus();
   try {
-    const r = await fetch('/api/session-transcript?id=' + encodeURIComponent(sessionId));
+    const r = await apiFetch('/api/session-transcript?id=' + encodeURIComponent(sessionId));
     const body = await r.json().catch(() => ({}));
     if (!r.ok || !body.transcript) {
       const plainErr = transcriptPlain();

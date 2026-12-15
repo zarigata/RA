@@ -643,9 +643,9 @@ describe("board undo render", () => {
     expect(starter).toContain("nothing changes until you say yes");
     expect(starter.toLowerCase()).not.toContain("checkpoint");
     // Client contract: preview → Yes/Keep, token-only confirm, Esc.
-    expect(html).toContain("fetch('/api/undo/preview'");
-    expect(html).toContain("fetch('/api/undo'");
-    expect(html).toContain("fetch('/api/undo/deny'");
+    expect(html).toContain("apiFetch('/api/undo/preview'");
+    expect(html).toContain("apiFetch('/api/undo'");
+    expect(html).toContain("apiFetch('/api/undo/deny'");
     expect(html).toContain("Yes, undo it");
     expect(html).toContain("Keep everything");
     expect(html).toContain("Could not reach RA on this computer");

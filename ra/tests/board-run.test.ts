@@ -266,8 +266,8 @@ describe("starter surface carries the approval UI", () => {
     expect(html).toContain("Allow this once");
     expect(html).toContain("Allow for this run");
     expect(html).toContain("Say no");
-    expect(html).toContain("fetch('/api/run/approval'");
-    expect(html).toContain("fetch('/api/run/stop'");
+    expect(html).toContain("apiFetch('/api/run/approval'");
+    expect(html).toContain("apiFetch('/api/run/stop'");
     expect(html).toContain("pollRun()");
   });
 

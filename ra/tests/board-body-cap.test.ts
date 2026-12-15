@@ -13,7 +13,7 @@ import { request } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_REQUEST_BODY_BYTES, readBodyCapped, startDaemon } from "../src/server/daemon.ts";
+import { MAX_REQUEST_BODY_BYTES, ROUTE_BODY_CAPS, readBodyCapped, requestBodyCap, startDaemon } from "../src/server/daemon.ts";
 
 const enc = new TextEncoder();
 
@@ -169,7 +169,7 @@ describe("daemon body cap (live)", () => {
       const parsed = JSON.parse(res.body);
       expect(parsed.ok).toBe(false);
       expect(parsed.error).toBe("body_too_large");
-      expect(parsed.limit).toBe(MAX_REQUEST_BODY_BYTES);
+      expect(parsed.limit).toBe(requestBodyCap(path, "POST"));
       expect(typeof parsed.message).toBe("string");
       expect(typeof parsed.plainMessage).toBe("string");
       expect(parsed.plainMessage).not.toContain("413");
@@ -196,9 +196,10 @@ describe("daemon body cap (live)", () => {
   });
 
   test("exact-cap body reaches the handler (prompt char limit, not 413); cap+1 is 413", async () => {
+    const cap = requestBodyCap("/api/promptup", "POST");
     const frame = JSON.stringify({ prompt: "" });
-    const exactBody = JSON.stringify({ prompt: "x".repeat(MAX_REQUEST_BODY_BYTES - frame.length) });
-    expect(Buffer.byteLength(exactBody)).toBe(MAX_REQUEST_BODY_BYTES);
+    const exactBody = JSON.stringify({ prompt: "x".repeat(cap - frame.length) });
+    expect(Buffer.byteLength(exactBody)).toBe(cap);
     const exact = await raw("POST", "/api/promptup", { body: exactBody, headers: { "Content-Type": "application/json" } });
     expect(exact.status).toBe(400);
     expect(JSON.parse(exact.body).error).toBe("prompt_too_large");
@@ -247,5 +248,94 @@ describe("daemon body cap (live)", () => {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
     });
     expect(res.status).toBe(413);
+  });
+});
+
+describe("per-route body caps (2026-12-15)", () => {
+  test("cap table: control < tree < prompt < skill-import < workflow < global; fallback is global, never uncapped", () => {
+    for (const p of ["/api/run/stop", "/api/run/approval", "/api/undo", "/api/skills/import/confirm", "/api/skills/remove/confirm", "/api/workflows/approval"]) {
+      expect(requestBodyCap(p, "POST"), p).toBe(16_384);
+    }
+    expect(requestBodyCap("/api/tree/event", "POST")).toBe(65_536);
+    expect(requestBodyCap("/api/run", "POST")).toBe(393_216);
+    expect(requestBodyCap("/api/promptup", "POST")).toBe(393_216);
+    expect(requestBodyCap("/api/skills/import/preview", "POST")).toBe(655_360);
+    expect(requestBodyCap("/api/workflows/launch", "POST")).toBe(819_200);
+    expect(requestBodyCap("/session", "POST")).toBe(MAX_REQUEST_BODY_BYTES);
+    expect(requestBodyCap("/session", "DELETE")).toBe(16_384);
+    expect(requestBodyCap("/no-such-route", "POST")).toBe(MAX_REQUEST_BODY_BYTES);
+    expect(requestBodyCap("", "POST")).toBe(MAX_REQUEST_BODY_BYTES);
+    for (const cap of Object.values(ROUTE_BODY_CAPS)) {
+      expect(cap).toBeGreaterThan(0);
+      expect(cap).toBeLessThan(MAX_REQUEST_BODY_BYTES);
+    }
+  });
+
+  test("worst legitimate payloads fit their route caps", () => {
+    // 50k-char prompt, worst JSON: control chars escape to 6 bytes each.
+    const promptBody = JSON.stringify({ prompt: "\u0001".repeat(50_000) });
+    expect(Buffer.byteLength(promptBody)).toBeLessThanOrEqual(requestBodyCap("/api/run", "POST"));
+    // 32 workflow inputs x 4,000 chars, same worst-case escaping.
+    const inputs: Record<string, string> = {};
+    for (let i = 0; i < 32; i++) inputs[`input_${i}`] = "\u0001".repeat(4_000);
+    const wfBody = JSON.stringify({ name: "x".repeat(120), inputs });
+    expect(Buffer.byteLength(wfBody)).toBeLessThanOrEqual(requestBodyCap("/api/workflows/launch", "POST"));
+    // 256 KiB skill paste of pure quotes doubles under JSON escaping.
+    const skillBody = JSON.stringify({ text: '"'.repeat(256 * 1024) });
+    expect(Buffer.byteLength(skillBody)).toBeLessThanOrEqual(requestBodyCap("/api/skills/import/preview", "POST"));
+  });
+
+  test("control routes 413 at 16 KiB + 1 and name their own limit; exact cap reaches handler", async () => {
+    for (const path of ["/api/run/approval", "/api/undo", "/api/skills/remove/confirm", "/api/workflows/stop"]) {
+      const res = await raw("POST", path, { body: "x".repeat(16_385), headers: { "Content-Type": "application/json" } });
+      expect(res.status, path).toBe(413);
+      const parsed = JSON.parse(res.body);
+      expect(parsed.limit, path).toBe(16_384);
+      expect(parsed.message, path).toContain(path);
+      expect(parsed.plainMessage, path).not.toContain("16");
+    }
+    // Exact-cap junk JSON reaches the approval handler's own 400.
+    const exact = await raw("POST", "/api/run/approval", { body: "x".repeat(16_384), headers: { "Content-Type": "application/json" } });
+    expect(exact.status).toBe(400);
+    expect(JSON.parse(exact.body).error).not.toBe("body_too_large");
+  });
+
+  test("chunked body crossing a small route cap is 413 (streaming cut-off, not just Content-Length)", async () => {
+    const res = await raw("POST", "/api/run/stop", { body: "x".repeat(100_000), chunked: true, headers: { "Content-Type": "application/json" } });
+    expect(res.status).toBe(413);
+    expect(JSON.parse(res.body).limit).toBe(16_384);
+  });
+
+  test("prompt route: body between route cap and global cap is 413; max-size legit prompt still reaches handler", async () => {
+    const between = await raw("POST", "/api/promptup", { body: "x".repeat(500_000), headers: { "Content-Type": "application/json" } });
+    expect(between.status).toBe(413);
+    expect(JSON.parse(between.body).limit).toBe(393_216);
+    const legit = await raw("POST", "/api/promptup", {
+      body: JSON.stringify({ prompt: "word ".repeat(10_000) }), // 50,000 chars = the char limit
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(legit.status).not.toBe(413);
+  });
+
+  test("tree event cap 64 KiB; /session POST keeps 1 MiB; DELETE /session is control-capped", async () => {
+    const tree = await raw("POST", "/api/tree/event", { body: "x".repeat(65_537), headers: { "Content-Type": "application/json" } });
+    expect(tree.status).toBe(413);
+    expect(JSON.parse(tree.body).limit).toBe(65_536);
+    const session = await raw("POST", "/session", {
+      body: JSON.stringify({ cwd: workDir, role: "user", content: "y".repeat(500_000) }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(session.status).toBe(200);
+    const del = await raw("DELETE", "/session?id=nope", { body: "x".repeat(16_385), headers: { "Content-Type": "application/json" } });
+    expect(del.status).toBe(413);
+    expect(JSON.parse(del.body).limit).toBe(16_384);
+  });
+
+  test("oversized control POST has no side effect (approval never decided, run still stoppable state unchanged)", async () => {
+    const res = await raw("POST", "/api/run/stop", { body: "x".repeat(16_385), headers: { "Content-Type": "application/json" } });
+    expect(res.status).toBe(413);
+    const status = await raw("GET", "/api/run");
+    expect(status.status).toBe(200);
+    expect(JSON.parse(status.body).ok).toBe(true);
   });
 });

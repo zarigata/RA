@@ -271,6 +271,52 @@ export function withSecurityHeaders(res: Response): Response {
  *  worst-case UTF-8, skill-import paste keeps headroom. */
 export const MAX_REQUEST_BODY_BYTES = 1_048_576;
 
+/** Per-route body caps (P9 security, 2026-12-15; residual of the
+ *  global cap above): size each route to its real contract so a
+ *  token/approval route no longer buffers 1 MiB of junk before its
+ *  own 400. All values PROVISIONAL for director retune, each with
+ *  headroom over the worst legitimate payload:
+ *  - control (stop/deny/approval/undo/skills confirm+remove):
+ *    ids, tokens, names only — 16 KiB.
+ *  - prompt (/api/run, /api/promptup): 50,000-char limit; worst
+ *    JSON is control-char escapes at 6 bytes/char = 300 KB — 384 KiB.
+ *  - workflow preview/launch: 32 inputs x 4,000 chars; worst JSON
+ *    escapes 768 KB — 768 KiB + frame headroom via 800 KiB.
+ *  - skills import preview: 256 KiB SKILL.md paste; quote/backslash
+ *    doubling worst ~512 KB — 640 KiB (a paste of pure control
+ *    chars escapes larger and 413s; it is not a valid SKILL.md).
+ *  - tree event: role/task/result (result sliced to 2,000) — 64 KiB.
+ *  - /session POST keeps the global 1 MiB (message content from
+ *    the TUI); DELETE /session is control-sized. Unknown/future
+ *    routes fall back to the global cap, never uncapped. */
+export const ROUTE_BODY_CAPS: Readonly<Record<string, number>> = {
+  "/api/run/stop": 16_384,
+  "/api/run/approval": 16_384,
+  "/api/workflows/deny": 16_384,
+  "/api/workflows/stop": 16_384,
+  "/api/workflows/approval": 16_384,
+  "/api/undo/preview": 16_384,
+  "/api/undo": 16_384,
+  "/api/undo/deny": 16_384,
+  "/api/skills/import/confirm": 16_384,
+  "/api/skills/import/deny": 16_384,
+  "/api/skills/remove/preview": 16_384,
+  "/api/skills/remove/confirm": 16_384,
+  "/api/skills/remove/deny": 16_384,
+  "/api/run": 393_216,
+  "/api/promptup": 393_216,
+  "/api/workflows/preview": 819_200,
+  "/api/workflows/launch": 819_200,
+  "/api/skills/import/preview": 655_360,
+  "/api/tree/event": 65_536,
+};
+
+/** Body cap for one route+method; global cap as the fallback. */
+export function requestBodyCap(path: string, method: string): number {
+  if (path === "/session" && method === "DELETE") return 16_384;
+  return ROUTE_BODY_CAPS[path] ?? MAX_REQUEST_BODY_BYTES;
+}
+
 export type CappedBody =
   | { ok: true; bytes: Uint8Array }
   | { ok: false; reason: "too_large" | "read_error" };
@@ -434,20 +480,21 @@ export function startDaemon(opts: DaemonOptions = {}) {
     // Body-size cap (after drive-by/auth/method gates, so 403/401/
     // 405/OPTIONS precedence is unchanged; known routes only, so an
     // unknown path stays an honest 404): buffer the body under
-    // MAX_REQUEST_BODY_BYTES and hand handlers a byte-identical
+    // the route's requestBodyCap and hand handlers a byte-identical
     // request, or refuse 413 without invoking any handler — no
     // side effects from an oversized POST. GET/HEAD bodies are
     // never read by any handler, so they are not buffered here.
     if (allowed && method !== "GET" && req.body) {
-      const capped = await readBodyCapped(req);
+      const cap = requestBodyCap(path, req.method);
+      const capped = await readBodyCapped(req, cap);
       if (!capped.ok && capped.reason === "too_large") {
         return json(
           {
             ok: false,
             error: "body_too_large",
-            message: `Request body exceeds the ${MAX_REQUEST_BODY_BYTES.toLocaleString()}-byte limit; nothing was run or changed.`,
+            message: `Request body exceeds the ${cap.toLocaleString()}-byte limit for ${path}; nothing was run or changed.`,
             plainMessage: "That was too much to send at once, so RA did not read it and nothing changed. Send a shorter version, or split it into smaller pieces.",
-            limit: MAX_REQUEST_BODY_BYTES,
+            limit: cap,
           },
           413,
           cookieHeaders,

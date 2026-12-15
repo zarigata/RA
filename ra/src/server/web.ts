@@ -2399,6 +2399,43 @@ function renderSignature(parts) {
   }
   return out;
 }
+// approvalSignature: identity of a pending-approval list as the
+// starter panel renders it (plain words) or the advanced workflow
+// panel does (raw). Identical signature = identical buttons, so the
+// 2 s poll must not rebuild them under the user's keyboard focus.
+// Hostile shapes sign as empty; fields are capped by renderSignature.
+function approvalSignature(pending, detail) {
+  if (!Array.isArray(pending)) return '';
+  const parts = [detail ? 'detail' : 'plain', String(Math.min(pending.length, 16))];
+  for (const a of pending.slice(0, 16)) {
+    if (!a || typeof a !== 'object') { parts.push('?'); continue; }
+    parts.push(
+      typeof a.id === 'string' ? a.id : '',
+      typeof a.tool === 'string' ? a.tool : '',
+      detail ? (a.summary || '') : (a.plainSummary || ''),
+      a.privateFile ? 'private' : '',
+      detail ? (a.diffPreview || a.detail || '') : (a.plainDiffPreview || a.plainDetail || ''),
+      detail ? '' : (a.plainBashPrefix || ''),
+    );
+  }
+  return renderSignature(parts);
+}
+// newApprovalIds: ids in pending that previousIds has not seen, in
+// order, deduped and capped — the announcer speaks only for these,
+// so a parked approval is announced once, not on every poll.
+function newApprovalIds(previousIds, pending) {
+  if (!Array.isArray(pending)) return [];
+  const seen = new Set(Array.isArray(previousIds) ? previousIds.filter((id) => typeof id === 'string') : []);
+  const fresh = [];
+  for (const a of pending.slice(0, 64)) {
+    if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !a.id || a.id.length > 256) continue;
+    if (seen.has(a.id)) continue;
+    seen.add(a.id);
+    fresh.push(a.id);
+    if (fresh.length >= 16) break;
+  }
+  return fresh;
+}
 // focus-integrity:end
 // ---- unsaved-work guard (starter craft/reliability, 2026-12-15) ----
 // The composer, skill-import fields and workflow inputs hold the only
@@ -2549,7 +2586,16 @@ document.addEventListener('click', (e) => {
     setTimeout(resyncTableScrollEdges, 0);
   }
 });
-const FOCUS_SCOPES = ['tree', 'sessions', 'starter-conversations', 'board', 'band'];
+const FOCUS_SCOPES = ['tree', 'sessions', 'starter-conversations', 'board', 'band', 'approval-panel', 'workflow-launcher', 'workflow-launcher-advanced'];
+// announceApproval: one polite sr-only live region speaks only when
+// a genuinely new approval parks (plain words, capped) — the panel
+// itself is not a live region, so polls never re-announce it.
+function announceApproval(a) {
+  const host = document.getElementById('approval-announcer');
+  if (!host || !a) return;
+  const words = ('RA needs your okay. ' + plainApprovalWhat(a) + ': ' + (a.plainSummary || '') + ' The Allow and Say no buttons are in the approval panel.').slice(0, 320);
+  if (host.textContent !== words) host.textContent = words;
+}
 function captureFocus() {
   const a = document.activeElement;
   if (!a || !a.dataset || !a.dataset.focusKey) return null;
@@ -3027,13 +3073,26 @@ function appendApprovalText(block, a, detail) {
   if (diff) block.appendChild(el('pre', 'approval-diff', diff));
   else if (det && det !== summary) block.appendChild(el('pre', 'approval-detail', det));
 }
+let seenApprovalIds = [];
+const decidedApprovalIds = new Set();
 function renderApprovals(pending) {
   const panel = document.getElementById('approval-panel');
+  const list = Array.isArray(pending) ? pending : [];
+  // Announce only genuinely new approvals, once each; prune the
+  // seen set to what is still parked so a resolved id can speak
+  // again if it ever returns.
+  const fresh = newApprovalIds(seenApprovalIds, list);
+  seenApprovalIds = list.map((a) => a && a.id).filter((id) => typeof id === 'string');
+  for (const id of fresh) announceApproval(list.find((a) => a && a.id === id));
+  const sig = approvalSignature(list, false);
+  if (panel.dataset.renderSig === sig) return; // identical buttons: keep DOM + focus as they are
+  panel.dataset.renderSig = sig;
+  const savedFocus = captureFocus();
   panel.textContent = '';
-  if (!pending || !pending.length) { panel.hidden = true; return; }
+  if (!list.length) { panel.hidden = true; return; }
   panel.hidden = false;
   panel.appendChild(el('h3', null, 'RA needs your okay'));
-  for (const a of pending) {
+  for (const a of list) {
     const block = el('div', 'approval-block');
     appendApprovalText(block, a, false);
     const actions = el('div', 'composer-actions');
@@ -3046,11 +3105,21 @@ function renderApprovals(pending) {
     for (const [decision, label, primary] of choices) {
       const btn = el('button', primary ? 'btn btn-primary' : 'btn', label);
       btn.type = 'button';
+      const key = focusKeyFor('approval', a.id + ':' + decision); if (key) btn.dataset.focusKey = key;
+      // A decision already sent stays sent: rebuilds must not
+      // re-enable its buttons while the server still lists it.
+      if (decidedApprovalIds.has(a.id)) btn.disabled = true;
       btn.addEventListener('click', async () => {
+        decidedApprovalIds.add(a.id);
         for (const b of actions.querySelectorAll('button')) b.disabled = true;
         try {
           await apiFetch('/api/run/approval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, decision }) });
-        } catch { /* poll below shows the truth either way */ }
+        } catch {
+          // The decision may never have arrived; the server refuses
+          // a second decision on a resolved id, so retry is safe.
+          decidedApprovalIds.delete(a.id);
+          for (const b of actions.querySelectorAll('button')) b.disabled = false;
+        }
         pollRun();
       });
       actions.appendChild(btn);
@@ -3059,9 +3128,19 @@ function renderApprovals(pending) {
     panel.appendChild(block);
   }
   panel.appendChild(el('p', 'approval-note', 'Saying no is safe — RA will find another way or explain what it cannot do. If you walk away, the request is refused after 15 minutes.'));
+  restoreFocus(savedFocus);
 }
 function renderRunResult(run) {
   const host = document.getElementById('run-result');
+  const sig = renderSignature([
+    run ? run.status : '',
+    run ? (run.plainError || '') : '',
+    run ? (run.plainSummary || '') : '',
+    run && run.privateFile ? 'private' : '',
+    run && Array.isArray(run.plainFilesWritten) ? run.plainFilesWritten.slice(0, 21).join('\\n') : '',
+  ]);
+  if (host.dataset.renderSig === sig) return; // identical result: keep DOM + focus as they are
+  host.dataset.renderSig = sig;
   host.textContent = '';
   if (!run || (run.status !== 'done' && run.status !== 'failed' && run.status !== 'stopped')) { host.hidden = true; return; }
   host.hidden = false;
@@ -4244,16 +4323,45 @@ function wfRenderPlan() {
     planHost.appendChild(panel);
   }
 }
+let seenWfApprovalIds = [];
+const decidedWfApprovalIds = new Set();
 function wfRenderRun() {
   const run = wfState.snapshot;
+  // Announce only genuinely new workflow approvals, once each
+  // (shared announcer with run approvals; plain words always).
+  const wfPending = run && Array.isArray(run.pendingApprovals) ? run.pendingApprovals : [];
+  const wfFresh = newApprovalIds(seenWfApprovalIds, wfPending);
+  seenWfApprovalIds = wfPending.map((a) => a && a.id).filter((id) => typeof id === 'string');
+  for (const id of wfFresh) announceApproval(wfPending.find((a) => a && a.id === id));
+  const savedFocus = captureFocus();
   for (const { host, detail } of wfHosts()) {
     wfSkeleton(host);
     const runHost = host.querySelector('.workflow-run-host');
+    const sig = !run || run.status === 'idle' ? 'idle' : renderSignature([
+      detail ? 'detail' : 'plain', run.status,
+      detail ? run.workflow : (run.plainWorkflow || run.workflow),
+      run.modeLabel || '',
+      detail ? run.message : (run.plainMessage || run.message),
+      ((detail ? run.progress : run.plainProgress) || []).join('\\n'),
+      run.privateFile ? 'private' : '',
+      approvalSignature(run.pendingApprovals, detail),
+      detail ? (run.error || '') : (run.plainError || ''),
+      detail ? (run.result || '') : (run.plainResult || ''),
+      run.resultTruncated ? 'truncated' : '',
+      detail ? (run.recordId || '') : '',
+      run.stepsTotal == null ? '' : run.stepsDone + '/' + run.stepsTotal,
+      detail && run.tokensIn != null ? String(run.tokensIn + run.tokensOut) : '',
+      run.costUsd != null && run.mode === 'live' ? String(run.costUsd) : '',
+      run.costLabel || '',
+    ]);
+    if (runHost.dataset.renderSig === sig) continue; // identical panel: keep DOM + focus as they are
+    runHost.dataset.renderSig = sig;
     runHost.textContent = '';
     if (!run || run.status === 'idle') continue;
     const panel = el('div', 'workflow-run');
-    panel.setAttribute('role', 'status');
-    panel.setAttribute('aria-live', 'polite');
+    // Not a live region: progress polls would re-announce the whole
+    // panel. New approvals speak via #approval-announcer instead.
+    panel.setAttribute('role', 'region');
     panel.setAttribute('aria-label', 'Workflow run status');
     const shownName = detail ? run.workflow : (run.plainWorkflow || run.workflow);
     const heads = { running: 'Running: ' + shownName, 'waiting-approval': 'Your call: ' + shownName, done: 'Finished: ' + shownName, failed: 'Did not finish: ' + shownName, stopped: 'Stopped: ' + shownName };
@@ -4274,11 +4382,17 @@ function wfRenderRun() {
       for (const [decision, label, primary] of [['allow-once', 'Allow this once', true], ['allow-session', 'Allow for this run', false], ['deny', 'Say no', false]]) {
         const btn = el('button', primary ? 'btn btn-primary' : 'btn', label);
         btn.type = 'button';
+        const key = focusKeyFor('wf-approval', a.id + ':' + decision); if (key) btn.dataset.focusKey = key;
+        if (decidedWfApprovalIds.has(a.id)) btn.disabled = true;
         btn.addEventListener('click', async () => {
+          decidedWfApprovalIds.add(a.id);
           for (const b of actions.querySelectorAll('button')) b.disabled = true;
           try {
             await apiFetch('/api/workflows/approval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id, decision }) });
-          } catch { /* poll shows the truth either way */ }
+          } catch {
+            decidedWfApprovalIds.delete(a.id);
+            for (const b of actions.querySelectorAll('button')) b.disabled = false;
+          }
           wfPoll();
         });
         actions.appendChild(btn);
@@ -4290,6 +4404,7 @@ function wfRenderRun() {
     if (busy) {
       const stopBtn = el('button', 'btn', 'Stop this workflow');
       stopBtn.type = 'button';
+      stopBtn.dataset.focusKey = 'wf-stop:current';
       stopBtn.setAttribute('aria-label', 'Stop the running workflow');
       stopBtn.addEventListener('click', async () => {
         stopBtn.disabled = true;
@@ -4317,6 +4432,7 @@ function wfRenderRun() {
     if (run.costLabel) panel.appendChild(el('p', 'workflow-note', run.costLabel));
     runHost.appendChild(panel);
   }
+  restoreFocus(savedFocus);
 }
 function wfApplySnapshot(run) {
   if (!run) return;
@@ -4967,6 +5083,7 @@ export function renderStarter(state: BoardState): string {
 </div>
 <div id="starter-status" role="status" aria-live="polite">${renderStarterStatus(state)}</div>
 <div id="approval-panel" hidden role="region" aria-label="RA needs your okay"></div>
+<p id="approval-announcer" class="sr-only" role="status" aria-live="polite"></p>
 <div id="run-result" hidden role="region" aria-label="Result of your last run"></div>
 <div id="starter-result">${renderStarterResult(state)}</div>
 <div class="starter-section" aria-labelledby="how-heading">

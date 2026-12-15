@@ -232,3 +232,4 @@ ra/tests/board-daemon-shutdown.test.ts
 ra/tests/board-live-state.test.ts
 ra/tests/board-favicon.test.ts
 ra/tests/board-cookie-renewal.test.ts
+ra/tests/board-approval-focus.test.ts

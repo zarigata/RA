@@ -179,9 +179,9 @@ describe("skill search controls (served HTML)", () => {
   });
 
   test("search CSS: narrow-friendly flex, visible focus, hidden wins", () => {
-    expect(starterHtml).toContain(".skill-search{display:flex;flex-wrap:wrap;");
-    expect(starterHtml).toContain(".skill-search[hidden]{display:none}");
-    expect(starterHtml).toContain('.skill-search input[type="search"]:focus{border-color:var(--brass);outline:2px solid var(--brass2);');
+    expect(starterHtml).toContain(".skill-search,.conversation-search{display:flex;flex-wrap:wrap;");
+    expect(starterHtml).toContain(".skill-search[hidden],.conversation-search[hidden]{display:none}");
+    expect(starterHtml).toContain('.skill-search input[type="search"]:focus,.conversation-search input[type="search"]:focus{border-color:var(--brass);outline:2px solid var(--brass2);');
     expect(starterHtml).toContain("min-height:2.75rem");
   });
 });

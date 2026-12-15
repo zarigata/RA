@@ -121,6 +121,9 @@ export const TREE_MAX_DEPTH = 128;
  * tasks = 1.6 MB per SSE state event and a 3,512-row DOM rebuild,
  * while Starter shows 6 + 6. Advanced labels the cap, never hides it. */
 export const BOARD_SESSIONS_CAP = 100;
+
+/** Starter conversations shown before a search query (newest first). */
+export const STARTER_CONVERSATIONS_SHOWN = 6;
 export const BOARD_TASKS_CAP = 100;
 /** Tree roots in the state payload (2026-12-14, PROVISIONAL, mirrors
  * sessions/tasks): measured on a real store the tree slice was
@@ -351,6 +354,10 @@ export interface WebState {
     /** Starter plain-words title/meta (never the raw path/ISO date). */
     starterTitle: string;
     starterMeta: string;
+    /** Conversations filter haystacks (server-built): advanced raw
+     * preview/id/cwd/date/model; starter plain title/meta words only. */
+    searchText: string;
+    plainSearchText: string;
     model: string | null;
     harness: {
       profileId: string;
@@ -607,6 +614,11 @@ function buildWebStateFull(store: AgentTreeStore, startedAt: number): { state: W
       // same validated resolver the runner uses — never a re-derivation.
       const resolved = s.modelOverride ? resolveRunHarness(s.modelOverride) : null;
       const preview = s.preview;
+      const starterTitle = starterConversationTitle({ cwd: s.cwd, preview });
+      const starterMeta = starterConversationMeta(
+        { cwd: s.cwd, created: s.created, updated: s.updated, messages: s.messageCount },
+        now,
+      );
       return {
         id: s.id,
         cwd: s.cwd,
@@ -614,11 +626,12 @@ function buildWebStateFull(store: AgentTreeStore, startedAt: number): { state: W
         updated: s.updated,
         messages: s.messageCount,
         preview,
-        starterTitle: starterConversationTitle({ cwd: s.cwd, preview }),
-        starterMeta: starterConversationMeta(
-          { cwd: s.cwd, created: s.created, updated: s.updated, messages: s.messageCount },
-          now,
-        ),
+        starterTitle,
+        starterMeta,
+        ...buildConversationSearchTexts({
+          id: s.id, cwd: s.cwd, preview, model: s.modelOverride,
+          created: s.created, starterTitle, starterMeta,
+        }),
         model: s.modelOverride,
         harness: resolved ? profileSummary(resolved) : null,
       };
@@ -1309,7 +1322,7 @@ function renderSessions(state: WebState): string {
   const rows = state.sessions
     .map(
       (s) =>
-        `<tr><td class="mono">${escapeHtml(s.id)}</td><td class="num">${s.messages}</td>` +
+        `<tr data-search="${escapeHtml(s.searchText || "")}"><td class="mono">${escapeHtml(s.id)}</td><td class="num">${s.messages}</td>` +
         `<td>${escapeHtml(new Date(s.created || 0).toISOString().slice(0, 19).replace("T", " "))}</td>` +
         `<td class="mono">${escapeHtml(s.cwd)}</td>` +
         `<td>${s.harness ? `${escapeHtml(s.harness.profileId)} <span class="tier">${escapeHtml(s.harness.tier)} · ${escapeHtml(s.harness.source)} · edits ${escapeHtml(s.harness.editFormat)} · repair ${escapeHtml(s.harness.repair)}</span>` : '<span class="dim">default lane</span>'}</td>` +
@@ -1326,7 +1339,10 @@ function renderSessions(state: WebState): string {
  * transcript panel. Teaching empty state, never a bare blank.
  */
 export function renderStarterConversations(state: BoardState, now: number = Date.now()): string {
-  const rows = state.sessions.slice(0, 6);
+  // All loaded conversations render (capped newest BOARD_SESSIONS_CAP);
+  // only the newest STARTER_CONVERSATIONS_SHOWN show until a search
+  // query filters the whole loaded set client-side.
+  const rows = state.sessions;
   if (!rows.length) {
     return `<div class="teaching-empty"><strong>No conversations yet — that is normal.</strong> After your first Run, the conversation will be saved here so you can re-read exactly what you asked and what RA answered.</div>`;
   }
@@ -1334,11 +1350,12 @@ export function renderStarterConversations(state: BoardState, now: number = Date
   // or an ISO date (advanced keeps both). Precomputed fields come
   // from buildWebState; the fallback recomputes from the same
   // helpers so no render path can leak the path.
-  return `<ul class="conversation-list">${rows.map((s) => {
+  return `<ul class="conversation-list">${rows.map((s, i) => {
     const title = s.starterTitle || starterConversationTitle(s);
     const meta = s.starterMeta || starterConversationMeta(s, now);
-    return `<li><span class="conversation-title">${escapeHtml(title)}</span><span class="conversation-meta">${escapeHtml(meta)}</span><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" data-focus-key="read:${escapeHtml(s.id)}" aria-label="Read this conversation: ${escapeHtml(title)}">Read it</button></li>`;
-  }).join("")}</ul>`;
+    const plainSearchText = s.plainSearchText || buildConversationSearchTexts({ starterTitle: title, starterMeta: meta }).plainSearchText;
+    return `<li data-search="${escapeHtml(plainSearchText)}"${i >= STARTER_CONVERSATIONS_SHOWN ? " hidden" : ""}><span class="conversation-title">${escapeHtml(title)}</span><span class="conversation-meta">${escapeHtml(meta)}</span><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" data-focus-key="read:${escapeHtml(s.id)}" aria-label="Read this conversation: ${escapeHtml(title)}">Read it</button></li>`;
+  }).join("")}<li class="teaching-empty" id="conversations-no-match" hidden></li></ul>`;
 }
 
 function renderBand(band: BandState): string {
@@ -1746,14 +1763,14 @@ body[data-mode="advanced"] #starter-mode{display:none}
 .how-steps li{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s4);color:var(--dim)}
 .how-steps li::before{counter-increment:step;content:counter(step);display:block;font-family:var(--font-display);font-size:var(--fs-xl);color:var(--brass2);margin-bottom:var(--s2)}
 .how-steps strong{color:var(--text);display:block;margin-bottom:var(--s1)}
-.skill-search{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:flex-end;margin:0 0 var(--s4)}
-.skill-search[hidden]{display:none}
-.skill-search-field{flex:1 1 16rem}
-.skill-search-field label{display:block;font-weight:600;font-size:var(--fs-sm);color:var(--text);margin-bottom:var(--s1)}
-.skill-search input[type="search"]{width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:var(--fs-md);padding:.55rem .8rem;border-radius:var(--radius);min-height:2.75rem}
-.skill-search input[type="search"]:focus{border-color:var(--brass);outline:2px solid var(--brass2);outline-offset:1px}
-.skill-search .btn{min-height:2.75rem}
-.skill-search-count{flex:1 1 100%;margin:0;color:var(--dim);font-size:var(--fs-sm)}
+.skill-search,.conversation-search{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:flex-end;margin:0 0 var(--s4)}
+.skill-search[hidden],.conversation-search[hidden]{display:none}
+.skill-search-field,.conversation-search-field{flex:1 1 16rem}
+.skill-search-field label,.conversation-search-field label{display:block;font-weight:600;font-size:var(--fs-sm);color:var(--text);margin-bottom:var(--s1)}
+.skill-search input[type="search"],.conversation-search input[type="search"]{width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:var(--fs-md);padding:.55rem .8rem;border-radius:var(--radius);min-height:2.75rem}
+.skill-search input[type="search"]:focus,.conversation-search input[type="search"]:focus{border-color:var(--brass);outline:2px solid var(--brass2);outline-offset:1px}
+.skill-search .btn,.conversation-search .btn{min-height:2.75rem}
+.skill-search-count,.conversation-search-count{flex:1 1 100%;margin:0;color:var(--dim);font-size:var(--fs-sm)}
 .skill-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:var(--s4);margin:0;padding:0;list-style:none}
 .skill-card{background:var(--panel);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s4)}
 .skill-card h4{margin:0 0 var(--s1);font-size:var(--fs-md);text-transform:none;letter-spacing:0;color:var(--text)}
@@ -2011,6 +2028,7 @@ code{font-family:var(--font-mono);color:var(--brass2)}
 /* ---- transcript viewer (P9 queue; shared starter + advanced) ---- */
 .btn-small{padding:.35rem .9rem;min-height:2.5rem;font-size:var(--fs-sm)}
 .conversation-list{margin:0;padding:0;list-style:none}
+.conversation-list li[hidden]{display:none}
 .conversation-list li{display:flex;gap:var(--s3);align-items:center;padding:var(--s2) 0;border-bottom:1px solid var(--line-soft);flex-wrap:wrap}
 .conversation-list .conversation-title{font-weight:600;flex:1 1 16rem;min-width:0;overflow-wrap:break-word}
 .conversation-list .conversation-meta{color:var(--dim);font-size:var(--fs-sm);white-space:nowrap}
@@ -2529,6 +2547,7 @@ function renderSessionsInto(container, sessions) {
   const tbody = el('tbody');
   for (const s of sessions) {
     const tr = el('tr');
+    tr.dataset.search = s.searchText || '';
     tr.appendChild(el('td', 'mono', s.id));
     tr.appendChild(el('td', 'num', String(s.messages)));
     tr.appendChild(el('td', null, new Date(s.created || 0).toISOString().slice(0, 19).replace('T', ' ')));
@@ -2559,6 +2578,10 @@ function render(s) {
   renderSessionsInto(document.getElementById('sessions'), s.sessions);
   if (typeof renderStarterStatus === 'function') renderStarterStatus(s);
   if (typeof renderStarterConversations === 'function') renderStarterConversations(s);
+  if (typeof applyConversationFilter === 'function') {
+    conversationTotals = { loaded: s.sessions.length, total: s.sessionsTotal || s.sessions.length };
+    applyConversationFilter();
+  }
   restoreFocus(savedFocus);
 }
 document.getElementById('board-filter').addEventListener('input', applyBoardFilter);
@@ -3129,6 +3152,103 @@ for (const sfx of ['', '-adv']) {
   if (clear) clear.addEventListener('click', () => {
     skillSearchQuery = '';
     applySkillFilter();
+    input.focus();
+  });
+}
+
+// Conversations search/filter: one shared query for the starter
+// list and the advanced sessions table, matched client-side against
+// the server-built search text (plain words only on starter rows).
+// Revealed only when at least CONVERSATION_SEARCH_MIN conversations
+// are loaded (PROVISIONAL, mirrors skills). Without a query the
+// starter list shows the newest STARTER_CONVERSATIONS_SHOWN; a query
+// searches every loaded conversation. Filtering covers the loaded
+// (capped) set only — older conversations are labelled, not hidden
+// silently.
+const CONVERSATION_SEARCH_MIN = 7;
+const STARTER_CONVERSATIONS_SHOWN = 6;
+let conversationSearchQuery = '';
+let conversationTotals = { loaded: 0, total: 0 };
+function applyConversationFilter() {
+  const terms = skillQueryTerms(conversationSearchQuery);
+  const items = Array.from(document.querySelectorAll('#starter-conversations .conversation-list li[data-search]'));
+  const rows = Array.from(document.querySelectorAll('#sessions tbody tr[data-search]'));
+  const total = Math.max(items.length, rows.length, conversationTotals.loaded);
+  const capped = conversationTotals.total > total;
+  items.forEach((item, i) => {
+    const hay = item.dataset.search || '';
+    item.hidden = terms.length
+      ? !terms.every((t) => hay.includes(t))
+      : i >= STARTER_CONVERSATIONS_SHOWN;
+  });
+  for (const row of rows) {
+    const hay = row.dataset.search || '';
+    row.hidden = terms.length > 0 && !terms.every((t) => hay.includes(t));
+  }
+  const shown = items.filter((c) => !c.hidden).length;
+  const shownRows = rows.filter((r) => !r.hidden).length;
+  const echo = conversationSearchQuery.trim().slice(0, 40);
+  const noMatch = document.getElementById('conversations-no-match');
+  if (noMatch) {
+    noMatch.hidden = !(terms.length && shown === 0);
+    noMatch.textContent = '';
+    if (terms.length && shown === 0) {
+      noMatch.appendChild(el('strong', null, 'No conversations match \u201c' + echo + '\u201d. '));
+      noMatch.appendChild(document.createTextNode('Try a shorter word, or clear the search to see your newest conversations again. Nothing was removed \u2014 they are only hidden by the search.'));
+    }
+  }
+  const noMatchAdv = document.getElementById('conversations-no-match-adv');
+  if (noMatchAdv) {
+    noMatchAdv.hidden = !(terms.length && shownRows === 0);
+    noMatchAdv.textContent = terms.length && shownRows === 0
+      ? 'No sessions match the filter \u201c' + echo + '\u201d. Clear it to see every loaded session.'
+      : '';
+  }
+  // If filtering hid the focused Read button, land focus on the
+  // visible mode's search box instead of dropping it to the body.
+  const active = document.activeElement;
+  if (active && active !== document.body) {
+    const hostItem = active.closest ? active.closest('li[data-search], tr[data-search]') : null;
+    if (hostItem && hostItem.hidden) {
+      const sfx = document.body.dataset.mode === 'advanced' ? '-adv' : '';
+      const input = document.getElementById('conversations-search' + sfx);
+      if (input) input.focus();
+    }
+  }
+  for (const sfx of ['', '-adv']) {
+    const wrap = document.getElementById('conversations-search-wrap' + sfx);
+    if (wrap) wrap.hidden = total < CONVERSATION_SEARCH_MIN;
+    const input = document.getElementById('conversations-search' + sfx);
+    if (input && input.value !== conversationSearchQuery) input.value = conversationSearchQuery;
+    const clear = document.getElementById('conversations-search-clear' + sfx);
+    if (clear) clear.hidden = !conversationSearchQuery;
+    const count = document.getElementById('conversations-search-count' + sfx);
+    if (!count) continue;
+    if (total < CONVERSATION_SEARCH_MIN) { count.textContent = ''; continue; }
+    if (sfx) {
+      count.textContent = (terms.length
+        ? 'Showing ' + shownRows + ' of ' + total + ' loaded sessions.'
+        : total + ' sessions loaded.')
+        + (capped ? ' Search covers the newest ' + total + ' of ' + conversationTotals.total + ' sessions; older sessions are not searched.' : '');
+    } else {
+      count.textContent = (terms.length
+        ? 'Showing ' + shown + ' of ' + total + (total === 1 ? ' conversation.' : ' conversations.')
+        : 'Showing the newest ' + Math.min(STARTER_CONVERSATIONS_SHOWN, total) + ' of ' + total + ' conversations. Search looks through all ' + total + '.')
+        + (capped ? ' There are older conversations too \u2014 search only looks through the newest ' + total + ' shown here.' : '');
+    }
+  }
+}
+for (const sfx of ['', '-adv']) {
+  const input = document.getElementById('conversations-search' + sfx);
+  if (!input) continue;
+  input.addEventListener('input', () => { conversationSearchQuery = input.value.slice(0, 200); applyConversationFilter(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && conversationSearchQuery) { conversationSearchQuery = ''; applyConversationFilter(); }
+  });
+  const clear = document.getElementById('conversations-search-clear' + sfx);
+  if (clear) clear.addEventListener('click', () => {
+    conversationSearchQuery = '';
+    applyConversationFilter();
     input.focus();
   });
 }
@@ -4179,8 +4299,8 @@ document.addEventListener('click', (e) => {
 function renderStarterConversations(s) {
   const host = document.getElementById('starter-conversations');
   if (!host || !s.sessions) return;
-  const rows = s.sessions.slice(0, 6);
-  const sig = renderSignature(rows.map((sess) => (sess.id || '') + '|' + (sess.starterTitle || sess.preview || '') + '|' + (sess.starterMeta || '') + '|' + (sess.messages || 0)));
+  const rows = s.sessions;
+  const sig = renderSignature(rows.map((sess) => (sess.id || '') + '|' + (sess.starterTitle || sess.preview || '') + '|' + (sess.starterMeta || '') + '|' + (sess.messages || 0) + '|' + (sess.plainSearchText || '')));
   if (host.dataset.renderSig === sig) return; // identical list: keep DOM + focus as they are
   host.dataset.renderSig = sig;
   host.textContent = '';
@@ -4194,6 +4314,7 @@ function renderStarterConversations(s) {
   const ul = el('ul', 'conversation-list');
   for (const sess of rows) {
     const li = el('li');
+    li.dataset.search = sess.plainSearchText || '';
     // Plain words precomputed server-side (plain-words.ts): starter
     // never shows the raw path or an ISO date; advanced keeps both.
     const title = sess.starterTitle || sess.preview || 'A past conversation';
@@ -4207,6 +4328,10 @@ function renderStarterConversations(s) {
     li.appendChild(btn);
     ul.appendChild(li);
   }
+  const noMatch = el('li', 'teaching-empty');
+  noMatch.id = 'conversations-no-match';
+  noMatch.hidden = true;
+  ul.appendChild(noMatch);
   host.appendChild(ul);
 }
 let transcriptReturnFocus = null;
@@ -4646,6 +4771,7 @@ ${renderSkillImportPanel(false)}
 <div class="starter-section" aria-labelledby="conversations-heading">
 <h3 id="conversations-heading">Your past conversations</h3>
 <p class="lede">Every conversation is saved on this computer. Read one back any time to see exactly what you asked and what RA answered.</p>
+${renderConversationSearch(false)}
 <div id="starter-conversations">${renderStarterConversations(state)}</div>
 <p class="lede">Want every dial and number? <button type="button" class="btn" id="starter-to-advanced">Open Advanced mode</button></p>
 </div>
@@ -4674,6 +4800,30 @@ export function renderSkillSearch(detail: boolean): string {
 <input type="search" id="skills-search${sfx}" maxlength="200" autocomplete="off" spellcheck="false" placeholder="${placeholder}" aria-describedby="skills-search-count${sfx}"></div>
 <button type="button" class="btn" id="skills-search-clear${sfx}" aria-label="${clearLabel}" hidden>Clear</button>
 <p class="skill-search-count" id="skills-search-count${sfx}" aria-live="polite"></p>
+</div>`;
+}
+
+/**
+ * Conversations search/filter (P9 queue): one shared query drives
+ * the starter list and the advanced sessions table. Server-rendered
+ * hidden; the client reveals it only once enough conversations are
+ * loaded for filtering to help (CONVERSATION_SEARCH_MIN, mirroring
+ * skills), so no-JS and small lists stay uncluttered and whole.
+ */
+export function renderConversationSearch(detail: boolean): string {
+  const sfx = detail ? "-adv" : "";
+  const label = detail ? "Filter sessions" : "Find a past conversation";
+  const placeholder = detail
+    ? "Preview, session id, cwd, date, or model"
+    : "Try a word from what you asked, or the project name";
+  const clearLabel = detail
+    ? "Clear the session filter and show every loaded session"
+    : "Clear the search and show your newest conversations again";
+  return `<div class="conversation-search" id="conversations-search-wrap${sfx}" hidden>
+<div class="conversation-search-field"><label for="conversations-search${sfx}">${label}</label>
+<input type="search" id="conversations-search${sfx}" maxlength="200" autocomplete="off" spellcheck="false" placeholder="${placeholder}" aria-describedby="conversations-search-count${sfx}"></div>
+<button type="button" class="btn" id="conversations-search-clear${sfx}" aria-label="${clearLabel}" hidden>Clear</button>
+<p class="conversation-search-count" id="conversations-search-count${sfx}" aria-live="polite"></p>
 </div>`;
 }
 
@@ -4815,7 +4965,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="workflows-section"><h2><span class="kicker">Workflows</span>Saved workflow launcher</h2>
 <p class="note">Same launcher as Starter, with raw detail (lanes, budgets, scopes, file). Plan preview + one-time approval token; launch re-checks the plan, deny/expiry runs nothing. <code>GET /api/workflows</code> · <code>POST /api/workflows/preview|launch|deny|stop|approval</code> · <code>GET /api/workflows/run</code>.</p>
 <div id="workflow-launcher-advanced"><p class="empty">Loading workflows…</p></div></section>
-<section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${cappedCountLabel(state.sessions.length, state.sessionsTotal, "session(s)")}</span></h2><div id="sessions">${renderSessions(state)}</div></section>
+<section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${cappedCountLabel(state.sessions.length, state.sessionsTotal, "session(s)")}</span></h2>${renderConversationSearch(true)}<div id="sessions">${renderSessions(state)}</div><p class="empty" id="conversations-no-match-adv" hidden></p></section>
 </main>
 </div>
 <footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token)</span></footer>
@@ -4975,6 +5125,34 @@ export function buildSkillSearchTexts(s: {
       s.plainDescription,
       s.source ? PLAIN_SKILL_SOURCE_WORDS[s.source] : undefined,
     ]),
+  };
+}
+
+/**
+ * Conversations filter haystacks. Advanced matches the raw fields
+ * the sessions table shows (preview/id/cwd/ISO date/model). Starter
+ * is built from the plain title/meta ONLY — the raw path, session
+ * id, and username segments never enter it, so Starter search can
+ * never act as an oracle for them (same rule as skills). The plain
+ * title is the redacted first-words preview already shown on the
+ * starter row, so the haystack reveals nothing the row does not.
+ */
+export function buildConversationSearchTexts(s: {
+  id?: string;
+  cwd?: string;
+  preview?: string;
+  model?: string | null;
+  created?: number;
+  starterTitle: string;
+  starterMeta: string;
+}): { searchText: string; plainSearchText: string } {
+  const date =
+    typeof s.created === "number" && Number.isFinite(s.created) && s.created > 0
+      ? new Date(s.created).toISOString().slice(0, 19).replace("T", " ")
+      : undefined;
+  return {
+    searchText: normalizeSkillSearchText([s.preview, s.id, s.cwd, date, s.model ?? undefined]),
+    plainSearchText: normalizeSkillSearchText([s.starterTitle, s.starterMeta]),
   };
 }
 

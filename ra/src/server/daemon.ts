@@ -49,6 +49,12 @@ export interface DaemonOptions {
   /** Sliding window for authFailureLimit, ms. Default
    *  AUTH_FAILURE_WINDOW_MS; invalid fall back, oversized clamp. */
   authFailureWindowMs?: number;
+  /** Slow-handler deadline in ms for non-SSE routes (504 past it).
+   *  Default HANDLER_TIMEOUT_MS; invalid values fall back and
+   *  oversized clamp. Bun's idleTimeout is pinned above it so a
+   *  slow-but-legitimate handler (skill URL import fetches up to
+   *  15 s) is never silently socket-dropped at Bun's 10 s default. */
+  handlerTimeoutMs?: number;
 }
 
 const DEFAULT_PORT = 8080;
@@ -418,6 +424,94 @@ export async function readBodyCapped(
     offset += chunk.byteLength;
   }
   return { ok: true, bytes };
+}
+
+/** Slow-handler deadline (P9 native-skills/starter reliability,
+ *  2026-12-15): Bun.serve's default idleTimeout is 10 s, so any
+ *  handler that sends nothing for 10 s had its socket silently
+ *  dropped (measured: curl exit 52, empty reply, no JSON) — but
+ *  skill URL import legitimately fetches with a 15 s timeout
+ *  (URL_IMPORT_CAPS in skills-import.ts), so a starter user
+ *  importing from a slow-but-working link got a generic fetch
+ *  failure instead of RA's plain-words answer, and the fetch's
+ *  own honest 15 s failure was unreachable. Non-SSE handlers now
+ *  get an honest deadline: 45 s PROVISIONAL (3x the longest
+ *  legitimate handler wait), answered as 504 JSON, never a
+ *  silent drop. SSE is long-lived by design and excluded — it is
+ *  bounded by the subscriber cap + queued-byte budget below and
+ *  kept warm by telemetry (5 s) + heartbeat (15 s). */
+export const HANDLER_TIMEOUT_MS = 45_000;
+/** Ceiling for an injected handler deadline: stays under Bun's
+ *  255 s idleTimeout maximum with headroom, so an operator value
+ *  cannot re-open the silent-drop hole. PROVISIONAL. */
+export const HANDLER_TIMEOUT_CEILING_MS = 240_000;
+
+/** Resolve an injected handler deadline: invalid values fall back
+ *  to the default and oversized values clamp, so the guard cannot
+ *  be disabled by accident (same pattern as the SSE caps). */
+export function resolveHandlerTimeoutMs(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return HANDLER_TIMEOUT_MS;
+  return Math.min(Math.floor(value), HANDLER_TIMEOUT_CEILING_MS);
+}
+
+/** Bun idleTimeout (seconds) for a handler deadline: always above
+ *  the deadline so Bun never pre-empts the honest 504 with a
+ *  silent socket drop, and above the SSE heartbeat cadence.
+ *  Clamped to Bun's 255 s maximum. */
+export function daemonIdleTimeoutSeconds(handlerTimeoutMs: number): number {
+  const deadline = resolveHandlerTimeoutMs(handlerTimeoutMs);
+  return Math.min(255, Math.ceil(deadline / 1000) + 15);
+}
+
+/** True for the long-lived SSE route, which the handler deadline
+ *  must never cut (HEAD mirrors GET there and returns headers
+ *  immediately, but is excluded by the same rule for symmetry). */
+export function isSseRoute(req: Request): boolean {
+  if (req.method !== "GET" && req.method !== "HEAD") return false;
+  try {
+    return new URL(req.url).pathname === "/api/events";
+  } catch {
+    return false;
+  }
+}
+
+/** Race a handler against the slow-handler deadline. Fast
+ *  handlers pass through untouched; a handler still running at
+ *  the deadline answers 504 `handler_timeout` (advanced message
+ *  + starter plainMessage + numeric timeoutMs). The handler is
+ *  not cancelled — JS promises cannot be — so it may still finish
+ *  in the background; the generous deadline keeps that to
+ *  pathological cases, and a late rejection is swallowed so it
+ *  can never crash the daemon as an unhandled rejection. */
+export async function withHandlerDeadline(
+  req: Request,
+  handler: Promise<Response>,
+  timeoutMs: number = HANDLER_TIMEOUT_MS,
+): Promise<Response> {
+  if (isSseRoute(req)) return handler;
+  const deadlineMs = resolveHandlerTimeoutMs(timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), deadlineMs);
+  });
+  try {
+    const winner = await Promise.race([handler, expired]);
+    if (winner !== "timeout") return winner;
+    handler.catch(() => { /* late failure after 504: already answered */ });
+    const seconds = Math.round(deadlineMs / 1000);
+    return json(
+      {
+        ok: false,
+        error: "handler_timeout",
+        message: `Request handler did not answer within ${deadlineMs} ms; the daemon is still running and the request may still complete in the background.`,
+        plainMessage: `That took longer than ${seconds} seconds, so RA stopped waiting for an answer. RA itself is still running — check the page again in a moment, and try once more if nothing changed.`,
+        timeoutMs: deadlineMs,
+      },
+      504,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 type SseController = ReadableStreamDefaultController<Uint8Array>;
@@ -1018,16 +1112,28 @@ export function startDaemon(opts: DaemonOptions = {}) {
     return json({ error: "not found" }, 404);
   }
 
+  const handlerTimeoutMs = resolveHandlerTimeoutMs(opts.handlerTimeoutMs);
   const server = Bun.serve({
     port,
     hostname: host,
+    // Pinned above the handler deadline (and the SSE heartbeat):
+    // Bun's 10 s default silently dropped slow-but-legitimate
+    // handlers — skill URL import fetches up to 15 s — with an
+    // empty reply instead of RA's plain-words answer.
+    idleTimeout: daemonIdleTimeoutSeconds(handlerTimeoutMs),
     // Conditional first: a 304 is bodyless, so maybeGzip passes it
     // through; a 200 keeps its ETag through compression (weak tag).
     fetch: async (req, server) =>
       withSecurityHeaders(
         await stripBodyForHead(
           req,
-          await maybeGzip(req, await maybeNotModified(req, await handleRequest(req, server.requestIP(req)?.address ?? null))),
+          await maybeGzip(
+            req,
+            await maybeNotModified(
+              req,
+              await withHandlerDeadline(req, handleRequest(req, server.requestIP(req)?.address ?? null), handlerTimeoutMs),
+            ),
+          ),
         ),
       ),
   });

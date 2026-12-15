@@ -1179,17 +1179,7 @@ export function buildBoardState(
     intelligence,
     hybridBench,
     authAudit,
-    band: boardBand(fullTree, intelligence),
-    ...(() => {
-      const live = buildTasks(fullTree);
-      const liveIds = new Set(live.map((t) => t.id));
-      const now = Date.now();
-      const capped = capTasks([...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id)), ...legionRunTasks().filter((t) => !liveIds.has(t.id))]);
-      return {
-        tasks: capped.rows.map((t) => ({ ...t, starterTitle: plainTaskTitle(t.title), starterWhen: plainWhen(t.startedAt, now) })),
-        tasksTotal: capped.total,
-      };
-    })(),
+    ...liveBandAndTasks(fullTree, intelligence),
     moa,
     swarm: readSwarms(cwd),
     checkpoints,
@@ -1229,6 +1219,97 @@ export function buildBoardState(
           tuned: Object.keys(benchBoard.store.tuned),
         }
       : null,
+  };
+}
+
+/** Band + tasks exactly as buildBoardState derives them: band from
+ * the full tree + intelligence snapshot, tasks from the full tree
+ * merged with recorded run tasks, capped with an honest total.
+ * Shared by the full and live builders so the two can never drift. */
+function liveBandAndTasks(
+  fullTree: TreeNode[],
+  intelligence: IntelligenceSnapshot | null,
+): { band: BandState; tasks: BoardState["tasks"]; tasksTotal: number } {
+  const live = buildTasks(fullTree);
+  const liveIds = new Set(live.map((t) => t.id));
+  const now = Date.now();
+  const capped = capTasks([...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id)), ...legionRunTasks().filter((t) => !liveIds.has(t.id))]);
+  return {
+    band: boardBand(fullTree, intelligence),
+    tasks: capped.rows.map((t) => ({ ...t, starterTitle: plainTaskTitle(t.title), starterWhen: plainWhen(t.startedAt, now) })),
+    tasksTotal: capped.total,
+  };
+}
+
+/** The slice of BoardState the browser client actually renders from
+ * a state payload (render + starter status/conversations + node
+ * detail). Everything else in BoardState — harnessRows, intelligence,
+ * moa, swarm, checkpoints, providers, bench, workflowRuns, compare,
+ * hybridBench, smoke — is server-rendered once into the page and
+ * never re-rendered by the client, so shipping it in every SSE frame
+ * and in the embedded JSON was pure dead bytes (measured 2026-12-15:
+ * harnessRows alone 39,569 of a 45,111 B empty-store frame).
+ * `/api/board` stays the documented full state. The client-read
+ * drift pin in tests/board-live-state.test.ts keeps this key set
+ * honest: a new `s.<field>` read in the render path fails there
+ * until the field joins this list. */
+export interface BoardLiveState {
+  ok: boolean;
+  generatedAt: string;
+  health: WebState["health"];
+  sessionsTotal: number;
+  sessions: WebState["sessions"];
+  tree: WebState["tree"];
+  treeTotal: number;
+  band: BandState;
+  tasks: BoardState["tasks"];
+  tasksTotal: number;
+  authAudit: AuthAuditSnapshot | null;
+}
+
+export const BOARD_LIVE_STATE_KEYS = [
+  "ok", "generatedAt", "health", "sessionsTotal", "sessions",
+  "tree", "treeTotal", "band", "tasks", "tasksTotal", "authAudit",
+] as const;
+
+/** Pick the live slice out of a full BoardState (embedded JSON). */
+export function liveBoardState(state: BoardState): BoardLiveState {
+  return {
+    ok: state.ok,
+    generatedAt: state.generatedAt,
+    health: state.health,
+    sessionsTotal: state.sessionsTotal,
+    sessions: state.sessions,
+    tree: state.tree,
+    treeTotal: state.treeTotal,
+    band: state.band,
+    tasks: state.tasks,
+    tasksTotal: state.tasksTotal,
+    authAudit: state.authAudit ?? null,
+  };
+}
+
+/** Build only the live slice (SSE initial frame + broadcasts):
+ * skips reading/shaping every static section per tree event. The
+ * intelligence snapshot still loads — the Band derives from it —
+ * but is never serialized into the frame. */
+export function buildBoardLiveState(
+  store: AgentTreeStore,
+  startedAt: number,
+  authAudit: AuthAuditSnapshot | null = null,
+): BoardLiveState {
+  const { state: base, fullTree } = buildWebStateFull(store, startedAt);
+  const intelligence = loadIntelligenceSnapshot();
+  return {
+    ok: base.ok,
+    generatedAt: base.generatedAt,
+    health: base.health,
+    sessionsTotal: base.sessionsTotal,
+    sessions: base.sessions,
+    tree: base.tree,
+    treeTotal: base.treeTotal,
+    ...liveBandAndTasks(fullTree, intelligence),
+    authAudit,
   };
 }
 
@@ -5052,7 +5133,10 @@ export function renderPalette(): string {
 
 export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}): string {
   const mode: BoardMode = opts.mode === "advanced" ? "advanced" : "starter";
-  const embedded = JSON.stringify(state).replace(/</g, "\\u003c");
+  // Embedded JSON is the live slice only: the client render path
+  // reads nothing else, and the static sections are already
+  // server-rendered into the page above.
+  const embedded = JSON.stringify(liveBoardState(state)).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RA Board — Relic Agent</title>

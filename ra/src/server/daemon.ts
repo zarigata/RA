@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
-import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
+import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
 import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
@@ -943,7 +943,9 @@ export function startDaemon(opts: DaemonOptions = {}) {
 
   function broadcastState(): void {
     if (!sseHub.size) return;
-    sseHub.broadcast("state", buildBoardState(treeStore, startedAt, cwd, null, authAudit.snapshot()));
+    // Live slice only: static sections are server-rendered once and
+    // never re-rendered by the client (see BoardLiveState in web.ts).
+    sseHub.broadcast("state", buildBoardLiveState(treeStore, startedAt, authAudit.snapshot()));
   }
 
   // Telemetry tick keeps the Band's elapsed clock honest without a full
@@ -1165,7 +1167,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
               try { controller.error(new Error("too_many_streams")); } catch { /* already closed */ }
               return;
             }
-            sseHub.send(controller, "state", buildBoardState(treeStore, startedAt, cwd, null, authAudit.snapshot()));
+            sseHub.send(controller, "state", buildBoardLiveState(treeStore, startedAt, authAudit.snapshot()));
           },
           cancel() {
             if (controllerRef) sseHub.remove(controllerRef);

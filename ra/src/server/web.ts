@@ -1388,7 +1388,12 @@ function renderBand(band: BandState): string {
       const cap = l.capTokens != null ? fmtTokens(l.capTokens) : "uncapped";
       const value = `${l.capped ? "CAPPED · " : ""}${pct}% · ${fmtTokens(l.usedTokens)}/${cap}`;
       const sub = `resets in ${fmtResetIn(l.resetInMs)} · ${l.requests} req${l.provisional ? " · provisional cap" : ""}`;
-      const bar = `<span class="lane-bar${hot ? " hot" : ""}"><i style="width:${Math.min(100, pct)}%"></i></span>`;
+      // No style attribute (CSP hash migration): the fill width rides
+      // as data and the client sets it via CSSOM on hydration — CSP
+      // blocks parsed style attributes but never CSSOM. Clamped both
+      // ends + NaN-safe: a hostile fraction must not paint nonsense.
+      const fillPct = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+      const bar = `<span class="lane-bar${hot ? " hot" : ""}"><i data-pct="${fillPct}"></i></span>`;
       return `<div class="stat stat-lane"><span class="stat-label"><span class="lbl-full">lane · ${escapeHtml(l.lane)}</span><span class="lbl-short">${escapeHtml(l.lane)}</span></span><span class="stat-value" title="${escapeHtml(`${value} — ${sub}`)}">${escapeHtml(value)}</span><span class="stat-sub">${escapeHtml(sub)}</span>${bar}</div>`;
     }).join("")
   );
@@ -1629,7 +1634,7 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
 <table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th><th class="num">Bench pass@1</th><th>Trend</th><th>Gate</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
-const BOARD_CSS = `
+export const BOARD_CSS = `
 :root{
   /* ink / stone / brass (director-approved 2026-12-04), elevated P9:
      body + secondary text lifted well past 4.5:1 on every surface
@@ -2111,9 +2116,15 @@ code{font-family:var(--font-mono);color:var(--brass2)}
 }
 `;
 
-const CLIENT_JS = `
+export const CLIENT_JS = `
 const stateEl = document.getElementById('ra-state');
 let state = JSON.parse(stateEl.textContent);
+// Lane-bar fills: server sends data-pct (no style attributes under
+// the hash CSP); paint widths via CSSOM before first render.
+for (const fill of document.querySelectorAll('.lane-bar>i[data-pct]')) {
+  const pct = parseFloat(fill.dataset.pct);
+  fill.style.width = (Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0) + '%';
+}
 // ---- connection-loss notice ----
 // The Board is only honest while its event link is up: if the daemon
 // dies/restarts, say so instead of silently showing stale state.

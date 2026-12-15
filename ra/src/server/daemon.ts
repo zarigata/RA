@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
-import { AgentTreeStore, BOARD_API_ROUTES, buildBoardState, buildBoardTelemetry, buildWebState, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
+import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
 import { driveByRefusal, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
@@ -206,6 +206,14 @@ export function allowedMethods(path: string): string[] | null {
   return METHOD_ORDER.filter((m) => allowed.has(m));
 }
 
+/** sha256 CSP hash source for one inline block, computed from the
+ *  exact constant renderBoard embeds — drift is impossible without
+ *  the header following, and tests recompute from rendered HTML. */
+function cspHashSource(inlineBlock: string): string {
+  const digest = new Bun.CryptoHasher("sha256").update(inlineBlock).digest("base64");
+  return `'sha256-${digest}'`;
+}
+
 /** Browser-enforced security headers stamped on EVERY daemon
  *  response (P9 security, 2026-12-15; extends the drive-by guard in
  *  auth.ts, which is server-side): the Board's Run/approval buttons
@@ -214,19 +222,25 @@ export function allowedMethods(path: string): string[] | null {
  *  `?token=` URL (auth.ts) must never leak via Referer. Static
  *  values only — nothing request-derived is ever reflected into a
  *  header, so header injection is impossible by construction.
- *  CSP is the tightest policy that keeps the Board working: it is
- *  one inline <script> + inline <style> + style attributes
- *  (web.ts), so script-src/style-src honestly need
- *  'unsafe-inline'; everything else is locked down (default-src
- *  'none', connect-src 'self' for fetch + EventSource SSE,
- *  img-src 'self', no objects/forms/base hijack, no framing).
+ *  CSP hash migration (2026-12-15, follow-on residual): the Board
+ *  is one inline <script> + one inline <style> whose contents are
+ *  compile-time constants with no interpolation, so script-src /
+ *  style-src carry their sha256 hashes instead of 'unsafe-inline'
+ *  — any other inline script/style, inline event handler, or
+ *  style attribute is refused by the browser. Hashes (not a
+ *  per-response nonce) keep the header static and the Board body
+ *  byte-stable, so ETag/304 + gzip behaviour is unchanged. The
+ *  application/json state block is a non-executable data block,
+ *  outside script-src. Everything else stays locked down
+ *  (default-src 'none', connect-src 'self' for fetch + EventSource
+ *  SSE, img-src 'self', no objects/forms/base hijack, no framing).
  *  No HSTS: the daemon is loopback http by design — HSTS there is
  *  ignored at best and harmful if host:port is ever reused;
  *  revisit only if RA terminates TLS itself. No CORS headers:
  *  same-origin only (OPTIONS slice). */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "Content-Security-Policy":
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+    `default-src 'none'; script-src ${cspHashSource(CLIENT_JS)}; style-src ${cspHashSource(BOARD_CSS)}; ` +
     "connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; " +
     "form-action 'self'; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",

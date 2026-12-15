@@ -1929,6 +1929,21 @@ table{border-collapse:collapse;width:100%;font-size:.82rem}
 th,td{border-bottom:1px solid var(--line);padding:.35rem .45rem;text-align:left;vertical-align:top}
 th{color:var(--dim);font-weight:600;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em}
 td.num,th.num{text-align:right;font-family:var(--font-mono)}
+/* ---- table scroll regions (narrow a11y/craft) ----
+   Client enhancer wraps each Board table: heading/controls stay put,
+   only the table scrolls, region is keyboard-focusable + labelled.
+   Chevron tab = more columns to the right (real scroll state). */
+.table-scroll{position:relative;max-width:100%}
+.table-scroll-inner{overflow-x:auto;max-width:100%;scrollbar-width:thin;scrollbar-color:var(--brass) var(--panel2)}
+.table-scroll-inner:focus-visible{outline:2px solid var(--brass2);outline-offset:-2px}
+.table-scroll[data-more-right="true"]::after{content:"›";position:absolute;top:0;right:0;bottom:0;width:1.35rem;display:flex;align-items:center;justify-content:center;color:var(--brass2);background:var(--panel);border-left:1px solid var(--brass);pointer-events:none;font-size:1.05rem}
+@media(max-width:900px){
+  /* row identity stays visible while columns scroll under it */
+  .table-scroll th:first-child,.table-scroll td:first-child{position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:inset -1px 0 0 var(--brass);max-width:10rem;overflow:hidden;text-overflow:ellipsis}
+  /* prose/path cells wrap with caps instead of one 3,389px column */
+  #skills-section td:nth-child(2){white-space:normal;overflow-wrap:break-word;min-width:13rem;max-width:20rem}
+  #skills-section td:nth-child(6){white-space:normal;overflow-wrap:anywhere;max-width:14rem}
+}
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}
 .pill{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.05rem .4rem;border-radius:2px;color:var(--dim)}
@@ -2127,6 +2142,85 @@ function renderSignature(parts) {
   return out;
 }
 // focus-integrity:end
+// table-scroll:start (pure; hostile-tested by extraction in
+// tests/board-table-scroll.test.ts — keep it dependency-free)
+// tableScrollLabel: accessible name for a table scroll region.
+// Heading text is normalised + capped; index disambiguates the
+// several tables one section can hold; never empty.
+function tableScrollLabel(heading, index) {
+  const clean = typeof heading === 'string' ? heading.replace(/\\s+/g, ' ').trim().slice(0, 80) : '';
+  const n = typeof index === 'number' && Number.isFinite(index) ? Math.floor(index) : 0;
+  const base = clean ? clean + ' table' : 'Data table';
+  return n > 0 ? base + ' ' + (n + 1) : base;
+}
+// scrollEdgeState: is there more table hidden left/right? Hostile
+// numbers (NaN, negative, huge) collapse to "nothing hidden".
+function scrollEdgeState(scrollLeft, scrollWidth, clientWidth) {
+  const ok = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  if (!ok(scrollLeft) || !ok(scrollWidth) || !ok(clientWidth) || clientWidth === 0) {
+    return { moreLeft: false, moreRight: false };
+  }
+  return {
+    moreLeft: scrollLeft > 1,
+    moreRight: scrollLeft + clientWidth < scrollWidth - 1,
+  };
+}
+// table-scroll:end
+// Wrap every Board table in a labelled, keyboard-focusable scroll
+// region so narrow viewports scroll the table — not the heading —
+// and keyboard users can reach clipped columns. Idempotent; runs
+// again on DOM mutations (SSE re-renders, skills fetch). Focus
+// inside a wrapped table is preserved across the move.
+function enhanceTableScrollRegions() {
+  const main = document.querySelector('main');
+  if (!main) return;
+  for (const table of main.querySelectorAll('section table')) {
+    if (table.parentElement && table.parentElement.classList.contains('table-scroll-inner')) continue;
+    const section = table.closest('section');
+    const heading = section ? section.querySelector('h2') : null;
+    const index = section ? section.querySelectorAll('.table-scroll').length : 0;
+    const outer = el('div', 'table-scroll');
+    const inner = el('div', 'table-scroll-inner');
+    inner.tabIndex = 0;
+    inner.setAttribute('role', 'region');
+    inner.setAttribute('aria-label', tableScrollLabel(heading ? heading.textContent : '', index));
+    const active = document.activeElement;
+    const refocus = active && table.contains(active) ? active : null;
+    table.parentElement.insertBefore(outer, table);
+    inner.appendChild(table);
+    outer.appendChild(inner);
+    const syncEdges = () => {
+      const edges = scrollEdgeState(inner.scrollLeft, inner.scrollWidth, inner.clientWidth);
+      outer.dataset.moreRight = edges.moreRight ? 'true' : 'false';
+      outer.dataset.moreLeft = edges.moreLeft ? 'true' : 'false';
+    };
+    inner.addEventListener('scroll', syncEdges, { passive: true });
+    syncEdges();
+    if (refocus) refocus.focus({ preventScroll: true });
+  }
+}
+function resyncTableScrollEdges() {
+  for (const inner of document.querySelectorAll('.table-scroll-inner')) {
+    const outer = inner.parentElement;
+    if (!outer) continue;
+    const edges = scrollEdgeState(inner.scrollLeft, inner.scrollWidth, inner.clientWidth);
+    const right = edges.moreRight ? 'true' : 'false';
+    const left = edges.moreLeft ? 'true' : 'false';
+    if (outer.dataset.moreRight !== right) outer.dataset.moreRight = right;
+    if (outer.dataset.moreLeft !== left) outer.dataset.moreLeft = left;
+  }
+}
+enhanceTableScrollRegions();
+new MutationObserver(() => enhanceTableScrollRegions())
+  .observe(document.querySelector('main'), { childList: true, subtree: true });
+// Tables wrapped while hidden (other mode) measure 0 wide; re-sync
+// the chevron state when geometry can change without a mutation.
+window.addEventListener('resize', resyncTableScrollEdges);
+document.addEventListener('click', (e) => {
+  if (e.target && e.target.closest && e.target.closest('.mode-toggle')) {
+    setTimeout(resyncTableScrollEdges, 0);
+  }
+});
 const FOCUS_SCOPES = ['tree', 'sessions', 'starter-conversations', 'board', 'band'];
 function captureFocus() {
   const a = document.activeElement;

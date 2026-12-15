@@ -16,7 +16,9 @@ export const TOKEN_COOKIE = "ra_token";
 
 export function isLoopbackHost(host: string): boolean {
   const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
-  return h === "127.0.0.1" || h === "::1" || h === "localhost" || h.startsWith("127.");
+  // Numeric 127/8 only: "127.0.0.1.evil.example" is an attacker hostname,
+  // not loopback (drive-by guard, 2026-12-15).
+  return h === "::1" || h === "localhost" || /^127(?:\.\d{1,3}){3}$/.test(h);
 }
 
 export function tokenFilePath(): string {
@@ -92,4 +94,74 @@ export function presentedToken(req: Request, url: URL): string | null {
 
 export function tokenCookieHeader(token: string): string {
   return `${TOKEN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`;
+}
+
+// Drive-by guard (P6.4 audit, 2026-12-15): token auth covers non-loopback
+// binds, but the default loopback bind is unauthenticated by design — so a
+// website the operator merely visits must not reach it. Two browser attacks:
+//   1. Cross-origin simple POSTs (text/plain, no CORS preflight) to
+//      state-changing routes (/api/run, /session, /api/tree/event, …).
+//   2. DNS rebinding: an attacker hostname resolving to 127.0.0.1 makes the
+//      daemon same-origin to the attacker page — full read/write.
+// Defence, applied before every route (health included): the Host header
+// must name this daemon (loopback names on a loopback bind; the bind host or
+// a loopback name on a specific non-loopback bind; a wildcard bind relies on
+// its enforced token — PROVISIONAL), a present Origin must be same-host, and
+// Sec-Fetch-Site: cross-site is refused on non-GET/HEAD. No CORS headers are
+// ever emitted, so cross-origin reads stay opaque. CLI clients send no
+// Origin/Sec-Fetch headers and are unaffected; the Board is same-origin.
+
+function hostnameOf(hostHeader: string): string {
+  const h = hostHeader.trim().toLowerCase();
+  if (h.startsWith("[")) {
+    const end = h.indexOf("]");
+    return end > 0 ? h.slice(1, end) : h;
+  }
+  // Bare IPv6 (no brackets, several colons) has no port to strip.
+  if ((h.match(/:/g) ?? []).length > 1) return h;
+  return h.split(":")[0] ?? h;
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  return isLoopbackHost(hostname) || hostname.endsWith(".localhost");
+}
+
+function shown(value: string): string {
+  return value.replace(/[^\w.\-:[\]]/g, "?").slice(0, 100);
+}
+
+/**
+ * Named refusal for a drive-by-shaped request, or null when the request may
+ * proceed to the token check / routing. Pure: headers + bind host only.
+ */
+export function driveByRefusal(req: Request, url: URL, bindHost: string): string | null {
+  const hostHeader = (req.headers.get("host") ?? url.host).trim().toLowerCase();
+  const hostname = hostnameOf(hostHeader);
+  const bind = bindHost.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const wildcard = bind === "0.0.0.0" || bind === "::" || bind === "*";
+  if (!wildcard) {
+    const hostOk = isLoopbackHostname(bind)
+      ? isLoopbackHostname(hostname)
+      : hostname === bind || isLoopbackHostname(hostname);
+    if (!hostOk) {
+      return `drive-by refused: untrusted Host "${shown(hostHeader)}" for this daemon (DNS-rebinding guard)`;
+    }
+  }
+  const origin = req.headers.get("origin");
+  if (origin !== null) {
+    let originHost: string | null = null;
+    try {
+      originHost = new URL(origin).host.toLowerCase();
+    } catch {
+      originHost = null;
+    }
+    if (!originHost || originHost !== hostHeader) {
+      return `drive-by refused: cross-origin request from "${shown(origin)}" (the Board is same-origin only)`;
+    }
+  }
+  const fetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (fetchSite === "cross-site" && req.method !== "GET" && req.method !== "HEAD") {
+    return "drive-by refused: cross-site request to a state-changing route (Sec-Fetch-Site guard)";
+  }
+  return null;
 }

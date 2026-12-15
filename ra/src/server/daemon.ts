@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
 import { AgentTreeStore, buildBoardState, buildBoardTelemetry, buildWebState, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
-import { isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
+import { driveByRefusal, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
 import { listHarnessProfiles } from "../harness/matrix.ts";
@@ -114,6 +114,12 @@ export function startDaemon(opts: DaemonOptions = {}) {
     async fetch(req) {
       const url = new URL(req.url);
       const path = url.pathname;
+
+      // Drive-by guard before every route (health included): Host/Origin/
+      // Sec-Fetch checks so a visited website cannot reach the loopback
+      // daemon by simple POST or DNS rebinding (see auth.ts).
+      const driveBy = driveByRefusal(req, url, host);
+      if (driveBy) return json({ ok: false, error: driveBy }, 403);
 
       // GET /health — liveness only (pid), safe without a token.
       if (req.method === "GET" && path === "/health") {

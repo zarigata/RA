@@ -396,6 +396,17 @@ Comparison is constant-time. `/health` stays public (pid only).
 This closes the slice-1 auth gap: the daemon no longer defaults to
 `0.0.0.0`.
 
+Drive-by guard (2026-12-15): because the loopback bind needs no token,
+every route (health included) first checks the request is not a website
+drive-by — the `Host` header must name this daemon (loopback names on a
+loopback bind, so DNS rebinding is refused by name; bind host or loopback
+on a specific non-loopback bind; a wildcard bind relies on its enforced
+token), a present `Origin` must be same-host (cross-origin simple POSTs
+to `/api/run` and friends are refused before any side effect), and
+`Sec-Fetch-Site: cross-site` is refused on state-changing methods. No
+CORS headers are ever emitted. CLI clients (no `Origin`) and the
+same-origin Board are unaffected.
+
 ## Craft law
 
 Hand-written CSS, ink/stone/brass (director-approved 2026-12-04),

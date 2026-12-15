@@ -57,6 +57,7 @@ ra/tests/config-edit.test.ts
 ra/tests/context-watermark.test.ts
 ra/tests/crlf-frontmatter.test.ts
 ra/tests/custom-commands.test.ts
+ra/tests/daemon-driveby.test.ts
 ra/tests/daemon.test.ts
 ra/tests/diagnostics.test.ts
 ra/tests/diff.test.ts

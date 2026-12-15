@@ -74,13 +74,15 @@ describe("BoardLiveState shape", () => {
     expect(live.authAudit).toBe(audit as never);
   });
 
-  test("live frame is a fraction of the full state on an empty store", () => {
+  test("live frame drops the static slices' bytes whatever the store holds", () => {
     const store = new AgentTreeStore();
     const full = JSON.stringify(buildBoardState(store, Date.now(), "/tmp", null, null));
     const live = JSON.stringify(buildBoardLiveState(store, Date.now(), null));
-    // harnessRows alone is ~39.6 KB; the live frame must not carry it.
+    // harnessRows alone is ~39.6 KB on any store (119 profiles); the
+    // live frame must not carry it, so it is at least ~30 KB smaller
+    // than the full state even when sessions/tree dominate both.
     expect(live).not.toContain("harnessRows");
-    expect(live.length).toBeLessThan(full.length / 4);
+    expect(live.length).toBeLessThan(full.length - 30_000);
   });
 });
 

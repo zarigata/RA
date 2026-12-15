@@ -2436,6 +2436,34 @@ function newApprovalIds(previousIds, pending) {
   }
   return fresh;
 }
+// saySignature: identity of one starter-status announcement over
+// the FULL title+words (renderSignature caps parts at 512 chars,
+// which could skip a genuinely changed long message). Lengths are
+// part of the signature; the hash walks every character.
+function saySignature(title, text) {
+  const t = typeof title === 'string' ? title : '';
+  const x = typeof text === 'string' ? text : '';
+  const joined = t.length + ':' + t + x;
+  let h = 5381;
+  for (let i = 0; i < joined.length; i++) h = ((h << 5) + h + joined.charCodeAt(i)) >>> 0;
+  return t.length + ':' + x.length + ':' + h.toString(36);
+}
+// workflowCompletionWords: plain words to announce when a workflow
+// is OBSERVED finishing (busy on the previous poll, terminal now),
+// or '' for every other case — page load onto an already-finished
+// workflow, repeated terminal polls, still-busy, hostile shapes.
+// Plain name only: the announcer is shared by starter and advanced,
+// so the raw workflow name never speaks here.
+function workflowCompletionWords(previousStatus, run) {
+  if (!run || typeof run !== 'object') return '';
+  if (previousStatus !== 'running' && previousStatus !== 'waiting-approval') return '';
+  const raw = typeof run.plainWorkflow === 'string' ? run.plainWorkflow : '';
+  const name = raw.replace(/\\s+/g, ' ').trim().slice(0, 120) || 'A saved workflow';
+  if (run.status === 'done') return ('Finished: ' + name + '. The result is in the saved workflows panel.').slice(0, 320);
+  if (run.status === 'failed') return ('Did not finish: ' + name + '. The saved workflows panel says what happened.').slice(0, 320);
+  if (run.status === 'stopped') return ('Stopped: ' + name + '.').slice(0, 320);
+  return '';
+}
 // focus-integrity:end
 // ---- unsaved-work guard (starter craft/reliability, 2026-12-15) ----
 // The composer, skill-import fields and workflow inputs hold the only
@@ -2594,6 +2622,14 @@ function announceApproval(a) {
   const host = document.getElementById('approval-announcer');
   if (!host || !a) return;
   const words = ('RA needs your okay. ' + plainApprovalWhat(a) + ': ' + (a.plainSummary || '') + ' The Allow and Say no buttons are in the approval panel.').slice(0, 320);
+  if (host.textContent !== words) host.textContent = words;
+}
+// announceCompletion: separate sr-only live region from approvals,
+// so a workflow finishing and an approval parking in the same poll
+// cannot clobber each other's announcement.
+function announceCompletion(words) {
+  const host = document.getElementById('completion-announcer');
+  if (!host || !words) return;
   if (host.textContent !== words) host.textContent = words;
 }
 function captureFocus() {
@@ -2953,6 +2989,14 @@ for (const chip of document.querySelectorAll('.template-chip')) {
 
 function starterSay(title, text) {
   const host = document.getElementById('starter-status');
+  if (!host) return;
+  // #starter-status is a polite live region and applyRunSnapshot
+  // re-says the run status on every 2 s poll: identical words must
+  // not rebuild or re-announce. Changed words still speak.
+  const sig = saySignature(title, text);
+  if (host.dataset.saySig === sig) return;
+  host.dataset.saySig = sig;
+  host.dataset.renderSig = '';
   host.textContent = '';
   host.appendChild(el('h3', null, title));
   host.appendChild(el('p', 'status-live', text));
@@ -2970,6 +3014,7 @@ function renderStarterStatus(s) {
   ]);
   if (host.dataset.renderSig === sig) return; // identical words: no rebuild, no re-announce
   host.dataset.renderSig = sig;
+  host.dataset.saySig = ''; // these words replaced any starterSay text
   host.textContent = '';
   if (s.band && s.band.runningNodes > 0) {
     host.appendChild(el('h3', null, 'Working now'));
@@ -4324,6 +4369,7 @@ function wfRenderPlan() {
   }
 }
 let seenWfApprovalIds = [];
+let prevWfStatus = null;
 const decidedWfApprovalIds = new Set();
 function wfRenderRun() {
   const run = wfState.snapshot;
@@ -4436,6 +4482,9 @@ function wfRenderRun() {
 }
 function wfApplySnapshot(run) {
   if (!run) return;
+  const completion = workflowCompletionWords(prevWfStatus, run);
+  prevWfStatus = typeof run.status === 'string' ? run.status : null;
+  if (completion) announceCompletion(completion);
   wfState.snapshot = run;
   wfRenderRun();
   const busy = run.status === 'running' || run.status === 'waiting-approval';
@@ -5084,6 +5133,7 @@ export function renderStarter(state: BoardState): string {
 <div id="starter-status" role="status" aria-live="polite">${renderStarterStatus(state)}</div>
 <div id="approval-panel" hidden role="region" aria-label="RA needs your okay"></div>
 <p id="approval-announcer" class="sr-only" role="status" aria-live="polite"></p>
+<p id="completion-announcer" class="sr-only" role="status" aria-live="polite"></p>
 <div id="run-result" hidden role="region" aria-label="Result of your last run"></div>
 <div id="starter-result">${renderStarterResult(state)}</div>
 <div class="starter-section" aria-labelledby="how-heading">

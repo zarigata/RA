@@ -122,7 +122,13 @@ parameter = starter.
   file" with an explicit private-file warning; commands and diff
   content stay verbatim so the decision stays informed) and the
   starter result lists plain changed-file names; advanced keeps
-  the raw summary/diff/paths.
+  the raw summary/diff/paths. Approval panels (run + workflow) are
+  focus-safe under the 2s poll (2026-12-15): identical polls skip
+  the rebuild, changed rebuilds restore keyboard focus to the same
+  decision button, a sent decision stays disabled across rebuilds
+  (a failed POST re-enables for retry — the server refuses a second
+  decision on a resolved id), and a polite sr-only announcer speaks
+  plain words once when a new approval parks.
 - **Undo (P9 queue, 2026-12-13):** the starter **Undo** button (and
   Ctrl+K "Undo the last change") opens a live preview of the latest
   undo point — per file in plain words (will go back / already

@@ -1,0 +1,12 @@
+# Muse implementation directive — RA daily-driver readiness
+
+Read HARNESS-REGRESSION-P0.md first, then RA-BENCHMARK-PROTOCOL.md and RA-SECURITY-AND-UX.md. Implement code and tests, not another roadmap. Work on a separate branch and do not merge without review.
+
+Baseline: Bun/TypeScript, ra/src/cli.ts, ra/package.json, install-ra.sh, ./install, ra setup, ra doctor, ra run, ra web, scripts/verify-release.sh, ra/src/server/web.ts and board-run.ts. Reuse ra/src/bench, existing external adapter and hybrid arms. README claims offline and install coverage; latest verify was in progress at audit, linux-acceptance succeeded; owner endpoint not tested. Do not present claims as live proof.
+
+P0: fix harness promotion gate and selection, then instrument and ablate per HARNESS-REGRESSION-P0.md. Security scan and rotate suspected real credentials via owner dashboard. No history rewrite without approval.
+P1: clean install/update/idempotency matrix macOS ARM64, Linux x64/ARM64, supported Windows Git Bash; temporary homes/disposable VMs, pinned SHA, paths with spaces, PATH, version, doctor, correct installed source, clean uninstall preserving user data. Ensure custom install location works. Test fresh config and upgrade config. Run release gate.
+P2: endpoint acceptance: health and actual model/tool roundtrip separately. Distinguish not configured, DNS/TLS, 401/403, 404 model, 429, 503, timeout, malformed SSE/JSON, mid-tool disconnect, context overflow, quota and cancellation. Mock failure matrix then authorized live endpoint smoke. Never expose keys or private hostnames. No silent fallback. Preserve checkpoints; terminate child process trees on cancel.
+P3: single primary coding loop inspect → plan proportionately → edit → run tests → review diff → finish with evidence. Escalate to cloud only under existing policy and budget on repeated failure or genuine capability gap; send sanitized context. No automatic agent fan-out. Use specialists on demand.
+P4: implement comparison protocol and UX spec. Target >=90% of Claude Code success on same held-out tasks with lower median measured cost or latency as initial release goal, parity or better aspirational. Report uncertainty. A ten-day real daily-driver trial is required before calling it a replacement. No paid runs without owner-approved budget.
+Final output: exact commit SHA, commands, versions, OS/arch, test counts, live vs mock results, benchmark report, screenshots, blockers. No invented scores, no direct main edits.

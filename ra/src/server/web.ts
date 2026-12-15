@@ -3005,7 +3005,7 @@ const SKILL_SEARCH_MIN = 7;
 let skillSearchQuery = '';
 function skillQueryTerms(q) {
   const norm = String(q || '').slice(0, 200).toLowerCase().normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    .replace(/[\\u0300-\\u036f]/g, '').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
   return norm ? norm.split(' ').slice(0, 12) : [];
 }
 function applySkillFilter() {

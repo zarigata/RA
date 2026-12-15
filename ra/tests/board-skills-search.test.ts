@@ -153,6 +153,9 @@ describe("skill search controls (served HTML)", () => {
     expect(html).toContain("tr.dataset.search = s.searchText || '';");
     // Multi-term AND over the normalised haystack; query capped both ends.
     expect(html).toContain("terms.every((t) => hay.includes(t))");
+    // Client regex escapes survive the TS template literal intact
+    // (a lone \p in source would serve as plain p and match nothing).
+    expect(html).toContain(String.raw`.replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ')`);
     expect(html).toContain("skillSearchQuery = input.value.slice(0, 200);");
     expect(html).toContain(".slice(0, 12)");
     // Both inputs synced to the one query (mode toggle keeps filter).

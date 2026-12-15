@@ -101,6 +101,7 @@ ra/tests/plugins-import.test.ts
 ra/tests/plugins.test.ts
 ra/tests/regression-pins.test.ts
 ra/tests/remote.test.ts
+ra/tests/remote-timeout.test.ts
 ra/tests/replay.test.ts
 ra/tests/router-fallback.test.ts
 ra/tests/run-command.test.ts

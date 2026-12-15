@@ -263,6 +263,58 @@ export function withSecurityHeaders(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
+/** Hard cap on request bodies (P9 security, 2026-12-15): every POST
+ *  handler used to `req.json()` unbounded, so the 50,000-char prompt
+ *  limit was only checked after the whole body was buffered+parsed
+ *  and a huge POST was a memory DoS against the daemon that owns
+ *  sessions. 1 MiB PROVISIONAL: prompt max 50k chars ≈ 200 KB
+ *  worst-case UTF-8, skill-import paste keeps headroom. */
+export const MAX_REQUEST_BODY_BYTES = 1_048_576;
+
+export type CappedBody =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; reason: "too_large" | "read_error" };
+
+/** Read a request body with a hard byte cap, streaming: a declared
+ *  Content-Length over the cap refuses without reading a byte, and
+ *  a chunked / lying-length body is cut off (reader cancelled) the
+ *  moment it crosses the cap — memory stays bounded by cap + one
+ *  chunk either way. No body reads as empty. A stream error is its
+ *  own outcome, never misreported as too-large. */
+export async function readBodyCapped(req: Request, cap = MAX_REQUEST_BODY_BYTES): Promise<CappedBody> {
+  const declared = Number(req.headers.get("Content-Length"));
+  if (Number.isFinite(declared) && declared > cap) {
+    try { await req.body?.cancel(); } catch { /* already closed */ }
+    return { ok: false, reason: "too_large" };
+  }
+  if (!req.body) return { ok: true, bytes: new Uint8Array(0) };
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > cap) {
+        try { await reader.cancel(); } catch { /* already closed */ }
+        return { ok: false, reason: "too_large" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, reason: "read_error" };
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, bytes };
+}
+
 type SseController = ReadableStreamDefaultController<Uint8Array>;
 
 /** Start the daemon HTTP server. Returns the server handle (with `raAuth`). */
@@ -377,6 +429,43 @@ export function startDaemon(opts: DaemonOptions = {}) {
           { Allow: allow, ...cookieHeaders },
         );
       }
+    }
+
+    // Body-size cap (after drive-by/auth/method gates, so 403/401/
+    // 405/OPTIONS precedence is unchanged; known routes only, so an
+    // unknown path stays an honest 404): buffer the body under
+    // MAX_REQUEST_BODY_BYTES and hand handlers a byte-identical
+    // request, or refuse 413 without invoking any handler — no
+    // side effects from an oversized POST. GET/HEAD bodies are
+    // never read by any handler, so they are not buffered here.
+    if (allowed && method !== "GET" && req.body) {
+      const capped = await readBodyCapped(req);
+      if (!capped.ok && capped.reason === "too_large") {
+        return json(
+          {
+            ok: false,
+            error: "body_too_large",
+            message: `Request body exceeds the ${MAX_REQUEST_BODY_BYTES.toLocaleString()}-byte limit; nothing was run or changed.`,
+            plainMessage: "That was too much to send at once, so RA did not read it and nothing changed. Send a shorter version, or split it into smaller pieces.",
+            limit: MAX_REQUEST_BODY_BYTES,
+          },
+          413,
+          cookieHeaders,
+        );
+      }
+      if (!capped.ok) {
+        return json(
+          {
+            ok: false,
+            error: "body_unreadable",
+            message: "Request body could not be read; nothing was run or changed.",
+            plainMessage: "RA could not read what was sent, so nothing changed. Try sending it again.",
+          },
+          400,
+          cookieHeaders,
+        );
+      }
+      req = new Request(req.url, { method: req.method, headers: req.headers, body: capped.bytes });
     }
 
     // GET / — the Board (P4.6 v2): server-rendered first paint, SSE after.

@@ -218,3 +218,4 @@ ra/tests/board-head.test.ts
 ra/tests/board-options.test.ts
 ra/tests/board-security-headers.test.ts
 ra/tests/board-csp-hash.test.ts
+ra/tests/board-body-cap.test.ts

@@ -206,6 +206,49 @@ export function allowedMethods(path: string): string[] | null {
   return METHOD_ORDER.filter((m) => allowed.has(m));
 }
 
+/** Browser-enforced security headers stamped on EVERY daemon
+ *  response (P9 security, 2026-12-15; extends the drive-by guard in
+ *  auth.ts, which is server-side): the Board's Run/approval buttons
+ *  must not be frameable (clickjacking), bodies must not be
+ *  MIME-sniffed into something executable, and the token-bearing
+ *  `?token=` URL (auth.ts) must never leak via Referer. Static
+ *  values only — nothing request-derived is ever reflected into a
+ *  header, so header injection is impossible by construction.
+ *  CSP is the tightest policy that keeps the Board working: it is
+ *  one inline <script> + inline <style> + style attributes
+ *  (web.ts), so script-src/style-src honestly need
+ *  'unsafe-inline'; everything else is locked down (default-src
+ *  'none', connect-src 'self' for fetch + EventSource SSE,
+ *  img-src 'self', no objects/forms/base hijack, no framing).
+ *  No HSTS: the daemon is loopback http by design — HSTS there is
+ *  ignored at best and harmful if host:port is ever reused;
+ *  revisit only if RA terminates TLS itself. No CORS headers:
+ *  same-origin only (OPTIONS slice). */
+export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+    "connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; " +
+    "form-action 'self'; frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy":
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=(), " +
+    "accelerometer=(), gyroscope=(), magnetometer=()",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
+
+/** Stamp SECURITY_HEADERS onto a response, overwriting any
+ *  handler-set values (the set is static and non-negotiable).
+ *  Runs outermost in the fetch chain so errors (401/403/404/405),
+ *  HEAD/OPTIONS/304, gzip variants, and the SSE stream all carry
+ *  it — no route can bypass. Body stream passes through unread. */
+export function withSecurityHeaders(res: Response): Response {
+  const headers = new Headers(res.headers);
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 type SseController = ReadableStreamDefaultController<Uint8Array>;
 
 /** Start the daemon HTTP server. Returns the server handle (with `raAuth`). */
@@ -524,7 +567,8 @@ export function startDaemon(opts: DaemonOptions = {}) {
     hostname: host,
     // Conditional first: a 304 is bodyless, so maybeGzip passes it
     // through; a 200 keeps its ETag through compression (weak tag).
-    fetch: async (req) => stripBodyForHead(req, await maybeGzip(req, await maybeNotModified(req, await handleRequest(req)))),
+    fetch: async (req) =>
+      withSecurityHeaders(await stripBodyForHead(req, await maybeGzip(req, await maybeNotModified(req, await handleRequest(req))))),
   });
 
   return Object.assign(server, { raAuth: auth, raHost: host, raLoopback: isLoopbackHost(host) });

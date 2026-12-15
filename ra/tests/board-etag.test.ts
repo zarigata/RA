@@ -107,6 +107,7 @@ describe("maybeNotModified", () => {
     const r = req({ "Accept-Encoding": "gzip" });
     const out = await maybeGzip(r, await maybeNotModified(r, res(html)));
     expect(out.headers.get("Content-Encoding")).toBe("gzip");
+    expect(out.headers.get("Vary")).toBe("Accept-Encoding"); // never duplicated by the chain
     const etag = out.headers.get("ETag")!;
     expect(etag).toMatch(/^W\//);
     const r2 = req({ "Accept-Encoding": "gzip", "If-None-Match": etag });

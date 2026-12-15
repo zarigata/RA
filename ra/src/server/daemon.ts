@@ -86,7 +86,8 @@ export async function maybeGzip(req: Request, res: Response): Promise<Response> 
   }
   headers.set("Content-Encoding", "gzip");
   const vary = headers.get("Vary");
-  headers.set("Vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
+  if (!vary) headers.set("Vary", "Accept-Encoding");
+  else if (!vary.toLowerCase().includes("accept-encoding")) headers.set("Vary", `${vary}, Accept-Encoding`);
   return new Response(Bun.gzipSync(body), { status: res.status, headers });
 }
 

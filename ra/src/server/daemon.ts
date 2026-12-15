@@ -43,6 +43,53 @@ function readBody(req: Request): Promise<Record<string, unknown>> {
   return req.json().catch(() => ({}));
 }
 
+/** Bodies below this stay identity: gzip framing would eat the saving. */
+export const GZIP_MIN_BYTES = 1024;
+
+/** True when Accept-Encoding allows gzip: explicit `gzip` or `*` with
+ *  q > 0; an explicit `gzip;q=0` refusal always wins. */
+export function acceptsGzip(header: string | null): boolean {
+  if (!header) return false;
+  let star = false;
+  for (const part of header.split(",")) {
+    const [token, ...params] = part.split(";").map((s) => s.trim().toLowerCase());
+    if (token !== "gzip" && token !== "*") continue;
+    let q = 1;
+    for (const p of params) {
+      if (p.startsWith("q=")) q = Number(p.slice(2));
+    }
+    if (token === "gzip") return q > 0;
+    star = q > 0;
+  }
+  return star;
+}
+
+/** Gzip a GET 200 HTML/JSON response when the client accepts it
+ *  (P9 performance: Board HTML ~313 KB -> ~61 KB measured 2026-12-15,
+ *  worst on the remote Board). Everything else passes through
+ *  untouched: SSE streams, small bodies, errors, non-GET, and
+ *  already-encoded responses. Headers (incl. Set-Cookie) preserved;
+ *  `Vary: Accept-Encoding` added so caches key on it. */
+export async function maybeGzip(req: Request, res: Response): Promise<Response> {
+  if (req.method !== "GET" || res.status !== 200) return res;
+  if (res.headers.has("Content-Encoding")) return res;
+  const type = res.headers.get("Content-Type") ?? "";
+  if (!type.startsWith("text/html") && !type.startsWith("application/json")) return res;
+  if (!acceptsGzip(req.headers.get("Accept-Encoding"))) return res;
+  const declared = Number(res.headers.get("Content-Length"));
+  if (Number.isFinite(declared) && declared > 0 && declared < GZIP_MIN_BYTES) return res;
+  const body = new Uint8Array(await res.arrayBuffer());
+  const headers = new Headers(res.headers);
+  headers.delete("Content-Length");
+  if (body.byteLength < GZIP_MIN_BYTES) {
+    return new Response(body, { status: res.status, headers });
+  }
+  headers.set("Content-Encoding", "gzip");
+  const vary = headers.get("Vary");
+  headers.set("Vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
+  return new Response(Bun.gzipSync(body), { status: res.status, headers });
+}
+
 type SseController = ReadableStreamDefaultController<Uint8Array>;
 
 /** Start the daemon HTTP server. Returns the server handle (with `raAuth`). */
@@ -108,219 +155,221 @@ export function startDaemon(opts: DaemonOptions = {}) {
     return tokenMatches(auth.token, presentedToken(req, url));
   }
 
+  async function handleRequest(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    const path = url.pathname;
+
+    // Drive-by guard before every route (health included): Host/Origin/
+    // Sec-Fetch checks so a visited website cannot reach the loopback
+    // daemon by simple POST or DNS rebinding (see auth.ts).
+    const driveBy = driveByRefusal(req, url, host);
+    if (driveBy) return json({ ok: false, error: driveBy }, 403);
+
+    // GET /health — liveness only (pid), safe without a token.
+    if (req.method === "GET" && path === "/health") {
+      return json({ ok: true, pid: process.pid });
+    }
+
+    if (!authorized(req, url)) {
+      return json({ ok: false, error: "unauthorized: web token required" }, 401);
+    }
+    // A valid ?token= earns the browser a cookie so assets/SSE just work.
+    const cookieHeaders: Record<string, string> =
+      auth.enforced && auth.token && url.searchParams.get("token") === auth.token
+        ? { "Set-Cookie": tokenCookieHeader(auth.token) }
+        : {};
+
+    // GET / — the Board (P4.6 v2): server-rendered first paint, SSE after.
+    // ?compare=<runA>,<runB> server-renders a workflow run comparison (P5.5).
+    if (req.method === "GET" && (path === "/" || path === "/dashboard")) {
+      const cmp = (url.searchParams.get("compare") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      const pair = cmp.length === 2 ? ([cmp[0]!, cmp[1]!] as const) : null;
+      const mode = url.searchParams.get("mode") === "advanced" ? "advanced" : "starter";
+      return new Response(renderBoard(buildBoardState(treeStore, startedAt, cwd, pair), { mode }), {
+        headers: { "Content-Type": "text/html; charset=utf-8", ...cookieHeaders },
+      });
+    }
+
+    // GET /api/events — SSE live push (state + telemetry).
+    if (req.method === "GET" && path === "/api/events") {
+      let controllerRef: SseController | null = null;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controllerRef = controller;
+          subscribers.add(controller);
+          sseSend(controller, "state", buildBoardState(treeStore, startedAt, cwd));
+        },
+        cancel() {
+          if (controllerRef) subscribers.delete(controllerRef);
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+          ...cookieHeaders,
+        },
+      });
+    }
+
+    // GET /api/state — slice-1 state contract (kept for API clients).
+    if (req.method === "GET" && path === "/api/state") {
+      return json(buildWebState(treeStore, startedAt), 200, cookieHeaders);
+    }
+
+    // GET /api/board — full Board state (band, tasks, views).
+    if (req.method === "GET" && path === "/api/board") {
+      return json(buildBoardState(treeStore, startedAt, cwd), 200, cookieHeaders);
+    }
+
+    // GET /api/diff?file=REL[&cwd=DIR] — checkpoint → current line diff.
+    if (req.method === "GET" && path === "/api/diff") {
+      const file = url.searchParams.get("file") ?? "";
+      const dir = url.searchParams.get("cwd") ?? cwd;
+      if (!file || file.includes("..")) return json({ ok: false, error: "file is required" }, 400);
+      const before = checkpointContent(dir, file);
+      if (before === null) return json({ ok: false, error: "no checkpoint for this file" }, 404);
+      const abs = join(dir, file);
+      const after = existsSync(abs) ? readFileSync(abs, "utf-8") : "";
+      return json({ ok: true, file, diff: diffLines(before, after) }, 200, cookieHeaders);
+    }
+
+    // GET /api/workflow-runs — workflow run summaries (P5.5 compare picker).
+    if (req.method === "GET" && path === "/api/workflow-runs") {
+      return json({ runs: listWorkflowRuns().map(summarizeWorkflowRun) }, 200, cookieHeaders);
+    }
+
+    // GET /api/workflow-compare?a=<id>&b=<id> — per-step run diff (P5.5).
+    if (req.method === "GET" && path === "/api/workflow-compare") {
+      const aId = url.searchParams.get("a") ?? "";
+      const bId = url.searchParams.get("b") ?? "";
+      if (!aId || !bId) return json({ ok: false, error: "a and b run ids are required" }, 400);
+      const records = listWorkflowRuns();
+      const ra = records.find((r) => r.id === aId);
+      const rb = records.find((r) => r.id === bId);
+      if (!ra || !rb) return json({ ok: false, error: `unknown workflow run: ${!ra ? aId : bId}` }, 404);
+      try {
+        return json({ ok: true, compare: compareWorkflowRuns(ra, rb) }, 200, cookieHeaders);
+      } catch (e) {
+        return json({ ok: false, error: e instanceof WorkflowCompareError ? e.message : "comparison failed" }, 400);
+      }
+    }
+
+    // GET /api/tree — nested agent/subagent tree.
+    if (req.method === "GET" && path === "/api/tree") {
+      treeStore.seedFromSessions(listSessionSummaries());
+      return json({ tree: treeStore.tree() }, 200, cookieHeaders);
+    }
+
+    // POST /api/tree/event — upsert one agent-tree node (live subagent
+    // feed; Legion posts spawn/finish here). Broadcasts fresh state.
+    if (req.method === "POST" && path === "/api/tree/event") {
+      const body = await readBody(req);
+      const role = typeof body.role === "string" ? body.role.trim() : "";
+      const task = typeof body.task === "string" ? body.task.trim() : "";
+      if (!role || !task) return json({ ok: false, error: "role and task are required strings" }, 400);
+      const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+      const event: TreeEvent = {
+        role,
+        task,
+        ...(typeof body.id === "string" ? { id: body.id } : {}),
+        ...(typeof body.sessionId === "string" ? { sessionId: body.sessionId } : {}),
+        ...(typeof body.parentId === "string" ? { parentId: body.parentId } : {}),
+        ...(typeof body.model === "string" ? { model: body.model } : {}),
+        ...(typeof body.status === "string" ? { status: body.status as TreeEvent["status"] } : {}),
+        ...(typeof body.kind === "string" ? { kind: body.kind as TreeEvent["kind"] } : {}),
+        ...(num(body.tokensIn) !== undefined ? { tokensIn: num(body.tokensIn) } : {}),
+        ...(num(body.tokensOut) !== undefined ? { tokensOut: num(body.tokensOut) } : {}),
+        ...(num(body.costUsd) !== undefined ? { costUsd: num(body.costUsd) } : {}),
+        ...(num(body.budgetTokens) !== undefined ? { budgetTokens: num(body.budgetTokens) } : {}),
+        ...(typeof body.result === "string" ? { result: body.result.slice(0, 2000) } : {}),
+        ...(typeof body.testStatus === "string" ? { testStatus: body.testStatus as TreeEvent["testStatus"] } : {}),
+      };
+      const node = treeStore.upsert(event);
+      broadcastState();
+      return json({ ok: true, node }, 200, cookieHeaders);
+    }
+
+    // GET /api/harness[?model=] — matrix summary, or one resolved profile.
+    if (req.method === "GET" && path === "/api/harness") {
+      const model = url.searchParams.get("model");
+      if (model) {
+        const resolved = resolveRunHarness(model);
+        return json({ model, profile: resolved.profile, source: resolved.source }, 200, cookieHeaders);
+      }
+      return json(
+        {
+          profiles: listHarnessProfiles().map((p) => ({
+            id: p.id,
+            model: p.model,
+            family: p.family,
+            tier: p.tier,
+            evalStatus: p.evalStatus,
+            contextBudget: p.contextBudget,
+            editFormat: p.editFormat,
+            repair: p.toolCall.repair,
+          })),
+        },
+        200,
+        cookieHeaders,
+      );
+    }
+
+    // GET /sessions — metadata only. Full transcripts stay behind
+    // GET /session?cwd=; the list never embeds message bodies.
+    if (req.method === "GET" && path === "/sessions") {
+      const sessions = listSessionSummaries().map((s) => ({
+        id: s.id,
+        cwd: s.cwd,
+        created: s.created,
+        messages: s.messageCount,
+        model: s.modelOverride,
+        status: "saved",
+      }));
+      return json({ sessions }, 200, cookieHeaders);
+    }
+
+    // GET /session?cwd=...
+    if (req.method === "GET" && path === "/session") {
+      const dir = url.searchParams.get("cwd") ?? process.cwd();
+      return json({ session: loadSession(dir) }, 200, cookieHeaders);
+    }
+
+    // POST /session  { cwd, role, content }  → append a message
+    if (req.method === "POST" && path === "/session") {
+      const body = await readBody(req);
+      const dir = String(body.cwd ?? process.cwd());
+      const session = loadSession(dir);
+      const role = (body.role as Session["messages"][number]["role"]) ?? "user";
+      const content = String(body.content ?? "");
+      appendMessage(session, role, content);
+      broadcastState();
+      return json({ session }, 200, cookieHeaders);
+    }
+
+    // DELETE /session?id=...
+    if (req.method === "DELETE" && path === "/session") {
+      const id = url.searchParams.get("id");
+      if (id) {
+        const ok = deleteSession(id);
+        if (ok) broadcastState();
+        return json({ ok }, ok ? 200 : 404, cookieHeaders);
+      }
+      return json({ ok: false, error: "missing id" }, 400);
+    }
+
+    // P9 Board APIs: /api/skills, /api/promptup, /api/run (+stop/approval; auth already checked).
+    const p9 = await handleBoardApi(req, url, { cwd, boardRun, boardWorkflow });
+    if (p9) return p9;
+
+    return json({ error: "not found" }, 404);
+  }
+
   const server = Bun.serve({
     port,
     hostname: host,
-    async fetch(req) {
-      const url = new URL(req.url);
-      const path = url.pathname;
-
-      // Drive-by guard before every route (health included): Host/Origin/
-      // Sec-Fetch checks so a visited website cannot reach the loopback
-      // daemon by simple POST or DNS rebinding (see auth.ts).
-      const driveBy = driveByRefusal(req, url, host);
-      if (driveBy) return json({ ok: false, error: driveBy }, 403);
-
-      // GET /health — liveness only (pid), safe without a token.
-      if (req.method === "GET" && path === "/health") {
-        return json({ ok: true, pid: process.pid });
-      }
-
-      if (!authorized(req, url)) {
-        return json({ ok: false, error: "unauthorized: web token required" }, 401);
-      }
-      // A valid ?token= earns the browser a cookie so assets/SSE just work.
-      const cookieHeaders: Record<string, string> =
-        auth.enforced && auth.token && url.searchParams.get("token") === auth.token
-          ? { "Set-Cookie": tokenCookieHeader(auth.token) }
-          : {};
-
-      // GET / — the Board (P4.6 v2): server-rendered first paint, SSE after.
-      // ?compare=<runA>,<runB> server-renders a workflow run comparison (P5.5).
-      if (req.method === "GET" && (path === "/" || path === "/dashboard")) {
-        const cmp = (url.searchParams.get("compare") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-        const pair = cmp.length === 2 ? ([cmp[0]!, cmp[1]!] as const) : null;
-        const mode = url.searchParams.get("mode") === "advanced" ? "advanced" : "starter";
-        return new Response(renderBoard(buildBoardState(treeStore, startedAt, cwd, pair), { mode }), {
-          headers: { "Content-Type": "text/html; charset=utf-8", ...cookieHeaders },
-        });
-      }
-
-      // GET /api/events — SSE live push (state + telemetry).
-      if (req.method === "GET" && path === "/api/events") {
-        let controllerRef: SseController | null = null;
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            controllerRef = controller;
-            subscribers.add(controller);
-            sseSend(controller, "state", buildBoardState(treeStore, startedAt, cwd));
-          },
-          cancel() {
-            if (controllerRef) subscribers.delete(controllerRef);
-          },
-        });
-        return new Response(stream, {
-          headers: {
-            "Content-Type": "text/event-stream",
-            "Cache-Control": "no-cache",
-            Connection: "keep-alive",
-            ...cookieHeaders,
-          },
-        });
-      }
-
-      // GET /api/state — slice-1 state contract (kept for API clients).
-      if (req.method === "GET" && path === "/api/state") {
-        return json(buildWebState(treeStore, startedAt), 200, cookieHeaders);
-      }
-
-      // GET /api/board — full Board state (band, tasks, views).
-      if (req.method === "GET" && path === "/api/board") {
-        return json(buildBoardState(treeStore, startedAt, cwd), 200, cookieHeaders);
-      }
-
-      // GET /api/diff?file=REL[&cwd=DIR] — checkpoint → current line diff.
-      if (req.method === "GET" && path === "/api/diff") {
-        const file = url.searchParams.get("file") ?? "";
-        const dir = url.searchParams.get("cwd") ?? cwd;
-        if (!file || file.includes("..")) return json({ ok: false, error: "file is required" }, 400);
-        const before = checkpointContent(dir, file);
-        if (before === null) return json({ ok: false, error: "no checkpoint for this file" }, 404);
-        const abs = join(dir, file);
-        const after = existsSync(abs) ? readFileSync(abs, "utf-8") : "";
-        return json({ ok: true, file, diff: diffLines(before, after) }, 200, cookieHeaders);
-      }
-
-      // GET /api/workflow-runs — workflow run summaries (P5.5 compare picker).
-      if (req.method === "GET" && path === "/api/workflow-runs") {
-        return json({ runs: listWorkflowRuns().map(summarizeWorkflowRun) }, 200, cookieHeaders);
-      }
-
-      // GET /api/workflow-compare?a=<id>&b=<id> — per-step run diff (P5.5).
-      if (req.method === "GET" && path === "/api/workflow-compare") {
-        const aId = url.searchParams.get("a") ?? "";
-        const bId = url.searchParams.get("b") ?? "";
-        if (!aId || !bId) return json({ ok: false, error: "a and b run ids are required" }, 400);
-        const records = listWorkflowRuns();
-        const ra = records.find((r) => r.id === aId);
-        const rb = records.find((r) => r.id === bId);
-        if (!ra || !rb) return json({ ok: false, error: `unknown workflow run: ${!ra ? aId : bId}` }, 404);
-        try {
-          return json({ ok: true, compare: compareWorkflowRuns(ra, rb) }, 200, cookieHeaders);
-        } catch (e) {
-          return json({ ok: false, error: e instanceof WorkflowCompareError ? e.message : "comparison failed" }, 400);
-        }
-      }
-
-      // GET /api/tree — nested agent/subagent tree.
-      if (req.method === "GET" && path === "/api/tree") {
-        treeStore.seedFromSessions(listSessionSummaries());
-        return json({ tree: treeStore.tree() }, 200, cookieHeaders);
-      }
-
-      // POST /api/tree/event — upsert one agent-tree node (live subagent
-      // feed; Legion posts spawn/finish here). Broadcasts fresh state.
-      if (req.method === "POST" && path === "/api/tree/event") {
-        const body = await readBody(req);
-        const role = typeof body.role === "string" ? body.role.trim() : "";
-        const task = typeof body.task === "string" ? body.task.trim() : "";
-        if (!role || !task) return json({ ok: false, error: "role and task are required strings" }, 400);
-        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
-        const event: TreeEvent = {
-          role,
-          task,
-          ...(typeof body.id === "string" ? { id: body.id } : {}),
-          ...(typeof body.sessionId === "string" ? { sessionId: body.sessionId } : {}),
-          ...(typeof body.parentId === "string" ? { parentId: body.parentId } : {}),
-          ...(typeof body.model === "string" ? { model: body.model } : {}),
-          ...(typeof body.status === "string" ? { status: body.status as TreeEvent["status"] } : {}),
-          ...(typeof body.kind === "string" ? { kind: body.kind as TreeEvent["kind"] } : {}),
-          ...(num(body.tokensIn) !== undefined ? { tokensIn: num(body.tokensIn) } : {}),
-          ...(num(body.tokensOut) !== undefined ? { tokensOut: num(body.tokensOut) } : {}),
-          ...(num(body.costUsd) !== undefined ? { costUsd: num(body.costUsd) } : {}),
-          ...(num(body.budgetTokens) !== undefined ? { budgetTokens: num(body.budgetTokens) } : {}),
-          ...(typeof body.result === "string" ? { result: body.result.slice(0, 2000) } : {}),
-          ...(typeof body.testStatus === "string" ? { testStatus: body.testStatus as TreeEvent["testStatus"] } : {}),
-        };
-        const node = treeStore.upsert(event);
-        broadcastState();
-        return json({ ok: true, node }, 200, cookieHeaders);
-      }
-
-      // GET /api/harness[?model=] — matrix summary, or one resolved profile.
-      if (req.method === "GET" && path === "/api/harness") {
-        const model = url.searchParams.get("model");
-        if (model) {
-          const resolved = resolveRunHarness(model);
-          return json({ model, profile: resolved.profile, source: resolved.source }, 200, cookieHeaders);
-        }
-        return json(
-          {
-            profiles: listHarnessProfiles().map((p) => ({
-              id: p.id,
-              model: p.model,
-              family: p.family,
-              tier: p.tier,
-              evalStatus: p.evalStatus,
-              contextBudget: p.contextBudget,
-              editFormat: p.editFormat,
-              repair: p.toolCall.repair,
-            })),
-          },
-          200,
-          cookieHeaders,
-        );
-      }
-
-      // GET /sessions — metadata only. Full transcripts stay behind
-      // GET /session?cwd=; the list never embeds message bodies.
-      if (req.method === "GET" && path === "/sessions") {
-        const sessions = listSessionSummaries().map((s) => ({
-          id: s.id,
-          cwd: s.cwd,
-          created: s.created,
-          messages: s.messageCount,
-          model: s.modelOverride,
-          status: "saved",
-        }));
-        return json({ sessions }, 200, cookieHeaders);
-      }
-
-      // GET /session?cwd=...
-      if (req.method === "GET" && path === "/session") {
-        const dir = url.searchParams.get("cwd") ?? process.cwd();
-        return json({ session: loadSession(dir) }, 200, cookieHeaders);
-      }
-
-      // POST /session  { cwd, role, content }  → append a message
-      if (req.method === "POST" && path === "/session") {
-        const body = await readBody(req);
-        const dir = String(body.cwd ?? process.cwd());
-        const session = loadSession(dir);
-        const role = (body.role as Session["messages"][number]["role"]) ?? "user";
-        const content = String(body.content ?? "");
-        appendMessage(session, role, content);
-        broadcastState();
-        return json({ session }, 200, cookieHeaders);
-      }
-
-      // DELETE /session?id=...
-      if (req.method === "DELETE" && path === "/session") {
-        const id = url.searchParams.get("id");
-        if (id) {
-          const ok = deleteSession(id);
-          if (ok) broadcastState();
-          return json({ ok }, ok ? 200 : 404, cookieHeaders);
-        }
-        return json({ ok: false, error: "missing id" }, 400);
-      }
-
-      // P9 Board APIs: /api/skills, /api/promptup, /api/run (+stop/approval; auth already checked).
-      const p9 = await handleBoardApi(req, url, { cwd, boardRun, boardWorkflow });
-      if (p9) return p9;
-
-      return json({ error: "not found" }, 404);
-    },
+    fetch: async (req) => maybeGzip(req, await handleRequest(req)),
   });
 
   return Object.assign(server, { raAuth: auth, raHost: host, raLoopback: isLoopbackHost(host) });

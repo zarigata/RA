@@ -31,6 +31,11 @@ export interface DaemonOptions {
    *  Default REQUEST_BODY_READ_TIMEOUT_MS; invalid values fall back
    *  to the default so the guard cannot be disabled by accident. */
   bodyReadTimeoutMs?: number;
+  /** Max concurrent SSE subscribers on GET /api/events.
+   *  Default MAX_SSE_SUBSCRIBERS; invalid values fall back to the
+   *  default and oversized values clamp, so the guard cannot be
+   *  disabled by accident. */
+  maxSseSubscribers?: number;
 }
 
 const DEFAULT_PORT = 8080;
@@ -403,6 +408,123 @@ export async function readBodyCapped(
 
 type SseController = ReadableStreamDefaultController<Uint8Array>;
 
+/** Cap on concurrent SSE subscribers (P9 security/performance,
+ *  2026-12-15; response-stream residual of the request-body caps
+ *  above): the subscriber set was unbounded and every broadcast
+ *  enqueued a full state/telemetry frame per connection, so N
+ *  idle connections amplified memory + CPU against the daemon
+ *  that owns sessions. 64 PROVISIONAL: legit use is a few Board
+ *  tabs; the headroom covers many windows/monitors, not a flood. */
+export const MAX_SSE_SUBSCRIBERS = 64;
+
+/** Hard ceiling for an operator-injected cap: a value past this
+ *  is a typo that would silently disable the guard, so it clamps
+ *  instead of applying. PROVISIONAL. */
+export const MAX_SSE_SUBSCRIBERS_CEILING = 1024;
+
+/** Frames one subscriber stream may queue undelivered before it
+ *  counts as a slow consumer (the stream's highWaterMark, so
+ *  `desiredSize <= 0` means this many frames are backed up).
+ *  16 PROVISIONAL: state + telemetry + heartbeat bursts for a
+ *  healthy tab are a handful of frames; a client 16 frames
+ *  behind is not reading. */
+export const SSE_MAX_QUEUED_FRAMES = 16;
+
+/** Resolve an injected subscriber cap: a finite value >= 1 floors
+ *  to an integer and clamps to the ceiling; anything else
+ *  (undefined, 0, negative, NaN, Infinity) falls back to the
+ *  default so the guard cannot be disabled by accident. */
+export function resolveSseSubscriberCap(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value < 1) return MAX_SSE_SUBSCRIBERS;
+  return Math.min(Math.floor(value), MAX_SSE_SUBSCRIBERS_CEILING);
+}
+
+/** SSE subscriber registry with the cap + slow-consumer
+ *  backpressure in one place (unit-testable with fake
+ *  controllers, where live sockets cannot prove queueing).
+ *  Send path: a controller whose `desiredSize` is <= 0 already
+ *  holds SSE_MAX_QUEUED_FRAMES undelivered frames — it is not
+ *  draining, so instead of buffering forever it is dropped:
+ *  removed from the registry (slot freed) and errored, which
+ *  discards its queued frames immediately (`close()` would keep
+ *  them buffered for a reader that may never come, so churned
+ *  dropped streams could still pile up memory). EventSource
+ *  treats the error as a disconnect and auto-reconnects for
+ *  fresh state. A null desiredSize (stream already closed/
+ *  errored) drops the same way. Healthy subscribers are never
+ *  affected by a neighbour's drop. */
+export class SseHub {
+  readonly cap: number;
+  private readonly subscribers = new Set<SseController>();
+  private readonly encoder = new TextEncoder();
+
+  constructor(cap: number | undefined = undefined) {
+    this.cap = resolveSseSubscriberCap(cap);
+  }
+
+  get size(): number {
+    return this.subscribers.size;
+  }
+
+  get full(): boolean {
+    return this.subscribers.size >= this.cap;
+  }
+
+  /** Register a subscriber; false (not registered) at the cap. */
+  add(controller: SseController): boolean {
+    if (this.full) return false;
+    this.subscribers.add(controller);
+    return true;
+  }
+
+  /** Free a subscriber's slot (cancel/disconnect). Idempotent. */
+  remove(controller: SseController): void {
+    this.subscribers.delete(controller);
+  }
+
+  /** Enqueue one raw frame, dropping slow/dead consumers.
+   *  Returns true when the frame was queued. */
+  sendRaw(controller: SseController, frame: Uint8Array): boolean {
+    const desired = controller.desiredSize;
+    if (desired === null || desired <= 0) {
+      this.drop(controller);
+      return false;
+    }
+    try {
+      controller.enqueue(frame);
+      return true;
+    } catch {
+      this.subscribers.delete(controller);
+      return false;
+    }
+  }
+
+  send(controller: SseController, event: string, data: unknown): boolean {
+    return this.sendRaw(controller, this.encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+  }
+
+  broadcast(event: string, data: unknown): void {
+    if (!this.subscribers.size) return;
+    const frame = this.encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    // Snapshot: sendRaw may drop (mutate) during iteration.
+    for (const c of [...this.subscribers]) this.sendRaw(c, frame);
+  }
+
+  heartbeat(): void {
+    const frame = this.encoder.encode(`: heartbeat\n\n`);
+    for (const c of [...this.subscribers]) this.sendRaw(c, frame);
+  }
+
+  private drop(controller: SseController): void {
+    this.subscribers.delete(controller);
+    try {
+      controller.error(new Error("sse_slow_consumer"));
+    } catch {
+      try { controller.close(); } catch { /* already closed */ }
+    }
+  }
+}
+
 /** Start the daemon HTTP server. Returns the server handle (with `raAuth`). */
 export function startDaemon(opts: DaemonOptions = {}) {
   const envPort = process.env.RA_DAEMON_PORT ? Number(process.env.RA_DAEMON_PORT) : NaN;
@@ -427,41 +549,22 @@ export function startDaemon(opts: DaemonOptions = {}) {
     cwd,
     busyElsewhere: () => boardWorkflow.busy,
   });
-  const encoder = new TextEncoder();
-  const subscribers = new Set<SseController>();
-
-  function sseSend(controller: SseController, event: string, data: unknown): void {
-    try {
-      controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-    } catch {
-      subscribers.delete(controller);
-    }
-  }
-
-  function broadcast(event: string, data: unknown): void {
-    for (const c of subscribers) sseSend(c, event, data);
-  }
+  const sseHub = new SseHub(opts.maxSseSubscribers);
 
   function broadcastState(): void {
-    if (!subscribers.size) return;
-    broadcast("state", buildBoardState(treeStore, startedAt, cwd));
+    if (!sseHub.size) return;
+    sseHub.broadcast("state", buildBoardState(treeStore, startedAt, cwd));
   }
 
   // Telemetry tick keeps the Band's elapsed clock honest without a full
   // state rebuild; heartbeat comments keep proxies from idling the stream.
+  // Both go through the hub, so a non-draining subscriber is dropped
+  // by backpressure instead of buffering frames forever.
   const tick = setInterval(() => {
-    if (!subscribers.size) return;
-    broadcast("telemetry", buildBoardTelemetry(treeStore, startedAt));
+    if (!sseHub.size) return;
+    sseHub.broadcast("telemetry", buildBoardTelemetry(treeStore, startedAt));
   }, 5000);
-  const heartbeat = setInterval(() => {
-    for (const c of subscribers) {
-      try {
-        c.enqueue(encoder.encode(`: heartbeat\n\n`));
-      } catch {
-        subscribers.delete(c);
-      }
-    }
-  }, 15000);
+  const heartbeat = setInterval(() => sseHub.heartbeat(), 15000);
   tick.unref?.();
   heartbeat.unref?.();
 
@@ -595,17 +698,46 @@ export function startDaemon(opts: DaemonOptions = {}) {
           },
         });
       }
+      // Subscriber cap (after drive-by/auth/method gates, so
+      // 403/401/405/OPTIONS precedence is unchanged; HEAD above
+      // never reaches here and never consumes a slot): over cap
+      // is a retryable 503, not a silently queued stream.
+      if (sseHub.full) {
+        return json(
+          {
+            ok: false,
+            error: "too_many_streams",
+            message: `Too many live Board streams: the limit is ${sseHub.cap} concurrent subscribers; close another Board tab and retry.`,
+            plainMessage: "RA already has as many live Board windows open as it can handle, so this one could not connect. Close another RA Board window, then try again.",
+            limit: sseHub.cap,
+          },
+          503,
+          { "Retry-After": "5", ...cookieHeaders },
+        );
+      }
       let controllerRef: SseController | null = null;
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controllerRef = controller;
-          subscribers.add(controller);
-          sseSend(controller, "state", buildBoardState(treeStore, startedAt, cwd));
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          start(controller) {
+            controllerRef = controller;
+            // Synchronous check-then-construct above means the
+            // slot is still free; if that ever changes, refuse
+            // the stream rather than exceeding the cap.
+            if (!sseHub.add(controller)) {
+              try { controller.error(new Error("too_many_streams")); } catch { /* already closed */ }
+              return;
+            }
+            sseHub.send(controller, "state", buildBoardState(treeStore, startedAt, cwd));
+          },
+          cancel() {
+            if (controllerRef) sseHub.remove(controllerRef);
+          },
         },
-        cancel() {
-          if (controllerRef) subscribers.delete(controllerRef);
-        },
-      });
+        // highWaterMark is the slow-consumer bound: desiredSize
+        // hits 0 once this many frames sit undelivered, and the
+        // hub drops the subscriber instead of queueing more.
+        { highWaterMark: SSE_MAX_QUEUED_FRAMES },
+      );
       return new Response(stream, {
         headers: {
           "Content-Type": "text/event-stream",

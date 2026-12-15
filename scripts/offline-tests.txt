@@ -220,3 +220,4 @@ ra/tests/board-security-headers.test.ts
 ra/tests/board-csp-hash.test.ts
 ra/tests/board-body-cap.test.ts
 ra/tests/board-body-timeout.test.ts
+ra/tests/board-sse-cap.test.ts

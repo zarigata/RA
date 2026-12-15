@@ -78,22 +78,114 @@ export function tokenMatches(expected: string, presented: string | null | undefi
   return timingSafeEqual(a, b);
 }
 
-/** Pull the presented token from header, cookie, or query — in that order. */
-export function presentedToken(req: Request, url: URL): string | null {
+// Pairing-cookie sliding renewal (P9, 2026-12-15): the cookie used
+// to be issued once on `?token=` pairing with a fixed 30-day
+// Max-Age and never renewed, so an actively-used Board silently
+// unpaired 30 days after first pairing. The value now stamps its
+// issue time (`ra1.<issuedMs>.<url-encoded token>`); a
+// cookie-authenticated request older than the renewal age earns a
+// fresh 30 days, so active browsers stay paired and idle ones
+// still expire. At most one Set-Cookie per browser per renewal
+// window keeps ETag/gzip behaviour untouched on ordinary
+// responses. Legacy raw-token cookies (pre-stamp) still
+// authenticate and are renewed into the stamped form on first
+// use; the stamp is a renewal hint only — the token inside is
+// still compared constant-time, and a forged stamp gains nothing
+// (a future stamp just triggers an honest re-issue). Renewal age
+// PROVISIONAL for director retune.
+
+export const TOKEN_COOKIE_MAX_AGE_SECONDS = 2_592_000; // 30 days
+export const TOKEN_COOKIE_RENEW_AFTER_MS = 86_400_000; // 1 day
+const TOKEN_COOKIE_STAMP_PREFIX = "ra1.";
+/** Stamps further than this ahead of the daemon clock are not trusted. */
+export const TOKEN_COOKIE_CLOCK_SKEW_MS = 300_000; // 5 minutes
+
+export interface ParsedTokenCookie {
+  token: string;
+  /** Issue time (epoch ms); null for a legacy raw-token cookie. */
+  issuedAt: number | null;
+}
+
+/** Parse a presented `ra_token` cookie value (already URL-decoded
+ *  once by the caller is NOT assumed — values we issue carry the
+ *  token URL-encoded after the stamp). Hostile shapes degrade to
+ *  a legacy parse, never throw. */
+export function parseTokenCookie(value: string): ParsedTokenCookie {
+  if (value.startsWith(TOKEN_COOKIE_STAMP_PREFIX)) {
+    const rest = value.slice(TOKEN_COOKIE_STAMP_PREFIX.length);
+    const dot = rest.indexOf(".");
+    if (dot > 0) {
+      const stamp = rest.slice(0, dot);
+      if (/^\d{1,15}$/.test(stamp)) {
+        try {
+          return { token: decodeURIComponent(rest.slice(dot + 1)), issuedAt: Number(stamp) };
+        } catch {
+          // Malformed encoding: fall through to the legacy parse,
+          // which will simply not match the real token.
+        }
+      }
+    }
+  }
+  try {
+    return { token: decodeURIComponent(value), issuedAt: null };
+  } catch {
+    return { token: value, issuedAt: null };
+  }
+}
+
+export type PresentedTokenSource = "header" | "cookie" | "query";
+
+export interface PresentedToken {
+  token: string | null;
+  source: PresentedTokenSource | null;
+  /** Cookie issue stamp when source is "cookie" (null = legacy). */
+  cookieIssuedAt: number | null;
+  /** Raw cookie value, so a legacy token that happens to look
+   *  stamped can still match whole (see daemon auth check). */
+  rawCookie: string | null;
+}
+
+/** Pull the presented token from header, cookie, or query — in
+ *  that order — with its source, for cookie renewal decisions. */
+export function presentedTokenDetail(req: Request, url: URL): PresentedToken {
   const auth = req.headers.get("authorization");
-  if (auth?.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  if (auth?.toLowerCase().startsWith("bearer ")) {
+    return { token: auth.slice(7).trim(), source: "header", cookieIssuedAt: null, rawCookie: null };
+  }
   const header = req.headers.get("x-ra-token");
-  if (header) return header.trim();
+  if (header) return { token: header.trim(), source: "header", cookieIssuedAt: null, rawCookie: null };
   const cookie = req.headers.get("cookie") ?? "";
   for (const part of cookie.split(";")) {
     const [k, ...rest] = part.trim().split("=");
-    if (k === TOKEN_COOKIE) return decodeURIComponent(rest.join("="));
+    if (k === TOKEN_COOKIE) {
+      const raw = rest.join("=");
+      const parsed = parseTokenCookie(raw);
+      return { token: parsed.token, source: "cookie", cookieIssuedAt: parsed.issuedAt, rawCookie: raw };
+    }
   }
-  return url.searchParams.get("token");
+  const query = url.searchParams.get("token");
+  return { token: query, source: query === null ? null : "query", cookieIssuedAt: null, rawCookie: null };
 }
 
-export function tokenCookieHeader(token: string): string {
-  return `${TOKEN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`;
+/** Pull the presented token from header, cookie, or query — in that order. */
+export function presentedToken(req: Request, url: URL): string | null {
+  return presentedTokenDetail(req, url).token;
+}
+
+/** Should this (already authenticated) request earn a fresh
+ *  pairing cookie? Only cookie auth renews; legacy unstamped and
+ *  future-dated cookies renew immediately into honest form. */
+export function shouldRenewTokenCookie(detail: PresentedToken, now: number = Date.now()): boolean {
+  if (detail.source !== "cookie" || detail.token === null) return false;
+  if (detail.cookieIssuedAt === null) return true;
+  if (detail.cookieIssuedAt > now + TOKEN_COOKIE_CLOCK_SKEW_MS) return true;
+  return now - detail.cookieIssuedAt >= TOKEN_COOKIE_RENEW_AFTER_MS;
+}
+
+export function tokenCookieHeader(token: string, now: number = Date.now()): string {
+  const issuedAt = Number.isFinite(now) && now > 0 ? Math.floor(now) : Date.now();
+  const value = `${TOKEN_COOKIE_STAMP_PREFIX}${issuedAt}.${encodeURIComponent(token)}`;
+  return `${TOKEN_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${TOKEN_COOKIE_MAX_AGE_SECONDS}`;
 }
 
 // Drive-by guard (P6.4 audit, 2026-12-15): token auth covers non-loopback

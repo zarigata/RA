@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
 import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, BOARD_FAVICON_SVG, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
-import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
+import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, presentedTokenDetail, resolveAuth, shouldRenewTokenCookie, tokenCookieHeader, tokenMatches, type PresentedToken, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
 import { listHarnessProfiles } from "../harness/matrix.ts";
@@ -1011,8 +1011,10 @@ export function startDaemon(opts: DaemonOptions = {}) {
     // missing token is a first visit, never counted; a correct
     // token clears the bucket. Client key is the socket address
     // only — never a spoofable forwarded-for header.
+    let presentedDetail: PresentedToken | null = null;
     if (auth.enforced && auth.token) {
-      const presented = presentedToken(req, url);
+      presentedDetail = presentedTokenDetail(req, url);
+      const presented = presentedDetail.token;
       if (presented !== null) {
         const gate = authFailures.check(clientAddress);
         if (gate.limited) {
@@ -1031,18 +1033,45 @@ export function startDaemon(opts: DaemonOptions = {}) {
           );
         }
       }
-      if (!tokenMatches(auth.token, presented)) {
+      let authed = tokenMatches(auth.token, presented);
+      if (!authed && presentedDetail.rawCookie !== null) {
+        // Legacy cookie whose raw token happens to look stamped
+        // (`ra1.<digits>.…`): the whole decoded value is the token.
+        // It authenticates, then renews into stamped form below.
+        try {
+          const legacy = decodeURIComponent(presentedDetail.rawCookie);
+          if (tokenMatches(auth.token, legacy)) {
+            authed = true;
+            presentedDetail = { ...presentedDetail, token: legacy, cookieIssuedAt: null };
+          }
+        } catch { /* malformed encoding: stays unauthenticated */ }
+      }
+      if (!authed) {
         if (presented !== null) {
           authFailures.recordFailure(clientAddress);
           authAudit.record({ kind: "wrong-token", method: req.method, path, client: clientAddress });
         }
-        return json({ ok: false, error: "unauthorized: web token required" }, 401);
+        return json(
+          {
+            ok: false,
+            error: "unauthorized: web token required",
+            plainMessage:
+              "This browser is not paired with RA yet, or its pairing has expired. Open the Board link RA printed when it started — it carries the sign-in code — and RA will pair this browser again.",
+          },
+          401,
+        );
       }
       authFailures.recordSuccess(clientAddress);
     }
-    // A valid ?token= earns the browser a cookie so assets/SSE just work.
+    // A valid ?token= earns the browser a cookie so assets/SSE just
+    // work; a cookie-authenticated request renews it once it is a
+    // day old (sliding renewal, auth.ts), so an active Board never
+    // silently unpairs at the fixed 30-day mark.
     const cookieHeaders: Record<string, string> =
-      auth.enforced && auth.token && url.searchParams.get("token") === auth.token
+      auth.enforced &&
+      auth.token &&
+      (url.searchParams.get("token") === auth.token ||
+        (presentedDetail !== null && shouldRenewTokenCookie(presentedDetail)))
         ? { "Set-Cookie": tokenCookieHeader(auth.token) }
         : {};
 

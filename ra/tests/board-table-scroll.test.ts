@@ -140,7 +140,8 @@ describe("served Board carries the scroll-region surface", () => {
       expect(js).toContain("function enhanceTableScrollRegions()");
       expect(js).toContain("inner.tabIndex = 0");
       expect(js).toContain("inner.setAttribute('role', 'region')");
-      expect(js).toContain("tableScrollLabel(heading ? heading.textContent : '', index)");
+      expect(js).toContain("tableScrollLabel(heading, index)");
+      expect(js).toContain("clone.querySelectorAll('.kicker, [id$=\"-count\"]')");
       // already-wrapped tables are skipped (SSE re-renders, observer)
       expect(js).toContain("classList.contains('table-scroll-inner')");
       // focus inside a wrapped table survives the move

@@ -2177,13 +2177,21 @@ function enhanceTableScrollRegions() {
   for (const table of main.querySelectorAll('section table')) {
     if (table.parentElement && table.parentElement.classList.contains('table-scroll-inner')) continue;
     const section = table.closest('section');
-    const heading = section ? section.querySelector('h2') : null;
+    const headingEl = section ? section.querySelector('h2') : null;
+    // Label from the title words only: drop the kicker chip and any
+    // live count span, whose text concatenates without spaces.
+    let heading = '';
+    if (headingEl) {
+      const clone = headingEl.cloneNode(true);
+      for (const junk of clone.querySelectorAll('.kicker, [id$="-count"]')) junk.remove();
+      heading = clone.textContent;
+    }
     const index = section ? section.querySelectorAll('.table-scroll').length : 0;
     const outer = el('div', 'table-scroll');
     const inner = el('div', 'table-scroll-inner');
     inner.tabIndex = 0;
     inner.setAttribute('role', 'region');
-    inner.setAttribute('aria-label', tableScrollLabel(heading ? heading.textContent : '', index));
+    inner.setAttribute('aria-label', tableScrollLabel(heading, index));
     const active = document.activeElement;
     const refocus = active && table.contains(active) ? active : null;
     table.parentElement.insertBefore(outer, table);

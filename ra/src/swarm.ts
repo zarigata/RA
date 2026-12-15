@@ -1,7 +1,7 @@
 // Coding teams work on isolated branches. Applying results is an explicit, atomic fast-forward.
 import { runGitCommand } from "./sandbox.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync } from "node:fs";
-import { join, resolve, relative, isAbsolute } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, statSync, realpathSync } from "node:fs";
+import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { settledPool, checkRun, runSignal } from "./execution.ts";
 import { redact } from "../../anubis/src/redact.ts";
@@ -52,8 +52,62 @@ function mustGit(args: string[], cwd: string, raw = false): string {
   if (!result.ok) throw new Error(`git ${args[0]} failed: ${result.out.trim()}`);
   return raw ? result.out : result.out.trim();
 }
-function repository(cwd: string): string { return resolve(mustGit(["rev-parse", "--show-toplevel"], cwd)); }
-function storeRoot(repo: string): string { return join(resolve(repo, mustGit(["rev-parse", "--git-common-dir"], repo)), "ra-swarms"); }
+/**
+ * Filesystem repository discovery (P9 performance): the Board reads
+ * swarms on every state build, and two `git rev-parse` subprocesses
+ * cost ~66 ms here even when no swarm exists. Walking up to `.git`
+ * (dir, or file with `gitdir:` + `commondir` for linked worktrees and
+ * submodules) answers the same question with stat calls. Anything
+ * exotic — bare repo, malformed `.git`, GIT_DIR/GIT_WORK_TREE/
+ * GIT_COMMON_DIR env overrides — returns null and the caller falls
+ * back to the exact git subprocess path, so behaviour there is
+ * unchanged. Paths are realpath'd to match git's canonical toplevel
+ * (manifest.repo comparison in loadSwarm depends on it).
+ */
+function discoverRepository(cwd: string): { repo: string; commonDir: string } | null {
+  if (process.env.GIT_DIR || process.env.GIT_WORK_TREE || process.env.GIT_COMMON_DIR) return null;
+  let dir = resolve(cwd);
+  for (;;) {
+    const dotGit = join(dir, ".git");
+    let st: ReturnType<typeof statSync> | null = null;
+    try { st = statSync(dotGit); } catch { /* keep walking */ }
+    if (st?.isDirectory()) {
+      if (!existsSync(join(dotGit, "HEAD"))) return null; // corrupt: git gives the exact error
+      return { repo: canonical(dir), commonDir: canonical(dotGit) };
+    }
+    if (st?.isFile()) {
+      let gitDir: string;
+      try {
+        const m = readFileSync(dotGit, "utf-8").match(/^gitdir:\s*(.+?)\s*$/m);
+        if (!m) return null;
+        gitDir = resolve(dir, m[1]);
+        if (!statSync(gitDir).isDirectory()) return null;
+      } catch { return null; }
+      let commonDir = gitDir;
+      try {
+        const common = readFileSync(join(gitDir, "commondir"), "utf-8").trim();
+        if (common) commonDir = resolve(gitDir, common);
+      } catch { /* no commondir: gitDir is the common dir (submodule) */ }
+      return { repo: canonical(dir), commonDir: canonical(commonDir) };
+    }
+    // Bare repository (or a git dir itself): git --show-toplevel
+    // refuses there even nested inside a work tree — do not walk past.
+    if (existsSync(join(dir, "HEAD")) && existsSync(join(dir, "objects")) && existsSync(join(dir, "refs"))) return null;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+function canonical(p: string): string {
+  try { return realpathSync(p); } catch { return resolve(p); }
+}
+function repository(cwd: string): string {
+  return discoverRepository(cwd)?.repo ?? resolve(mustGit(["rev-parse", "--show-toplevel"], cwd));
+}
+function storeRoot(repo: string): string {
+  const found = discoverRepository(repo);
+  return join(found?.commonDir ?? resolve(repo, mustGit(["rev-parse", "--git-common-dir"], repo)), "ra-swarms");
+}
 function clean(repo: string): void {
   if (mustGit(["status", "--porcelain", "--untracked-files=all"], repo)) throw new Error("Working tree is not clean. Commit or stash your changes before swarm work; RA will not stash them for you.");
 }
@@ -68,19 +122,23 @@ function save(manifest: SwarmManifest): void {
   writeFileSync(path + ".tmp", redact(JSON.stringify(manifest, null, 2)).text + "\n", "utf-8");
   renameSync(path + ".tmp", path);
 }
-export function loadSwarm(cwd: string, id: string): SwarmManifest {
-  const repo = repository(cwd);
-  const path = manifestPath(repo, id);
+function readManifest(repo: string, root: string, id: string): SwarmManifest {
+  const path = join(root, id, "manifest.json");
   if (!existsSync(path)) throw new Error(`Swarm not found: ${id}`);
   const manifest = JSON.parse(readFileSync(path, "utf-8")) as SwarmManifest;
   if (manifest.id !== id || manifest.repo !== repo || !Array.isArray(manifest.results)) throw new Error("Invalid swarm manifest");
   return manifest;
 }
+export function loadSwarm(cwd: string, id: string): SwarmManifest {
+  if (!validId(id)) throw new Error("Invalid swarm ID");
+  const repo = repository(cwd);
+  return readManifest(repo, storeRoot(repo), id);
+}
 export function listSwarms(cwd: string): SwarmManifest[] {
   const repo = repository(cwd), root = storeRoot(repo);
   if (!existsSync(root)) return [];
   return readdirSync(root).filter(validId).flatMap(id => {
-    try { return [loadSwarm(repo, id)]; } catch { return []; }
+    try { return [readManifest(repo, root, id)]; } catch { return []; }
   }).sort((a, b) => b.created - a.created);
 }
 export function validateTasks(value: unknown): SwarmTask[] {

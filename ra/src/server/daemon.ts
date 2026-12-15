@@ -55,6 +55,12 @@ export interface DaemonOptions {
    *  slow-but-legitimate handler (skill URL import fetches up to
    *  15 s) is never silently socket-dropped at Bun's 10 s default. */
   handlerTimeoutMs?: number;
+  /** Max concurrent in-flight non-SSE requests (503 + Retry-After
+   *  past it). Default MAX_IN_FLIGHT_REQUESTS; invalid values fall
+   *  back and oversized clamp, so the guard cannot be disabled by
+   *  accident. SSE (/api/events, subscriber-capped) and /health
+   *  (cheap liveness) are exempt — see withInFlightCap. */
+  maxInFlightRequests?: number;
 }
 
 const DEFAULT_PORT = 8080;
@@ -514,6 +520,143 @@ export async function withHandlerDeadline(
   }
 }
 
+/** Global in-flight request cap (P9 starter/advanced reliability,
+ *  2026-12-15): the handler deadline above bounds how LONG one
+ *  non-SSE request may run, but concurrency was unbounded — a
+ *  burst of slow requests (skill URL-import fetches up to 15 s,
+ *  wedged handlers, slow bodies) piled up sockets/memory without
+ *  limit and the starter user got hangs instead of an honest
+ *  "busy, try again in a moment". 64 PROVISIONAL: legit use is a
+ *  few Board tabs (each load is a handful of fetches, polls are
+ *  in-flight-guarded client-side) plus CLI/TUI clients; the
+ *  headroom covers many windows/monitors, not a flood. Past the
+ *  cap the answer is an immediate retryable 503 — never a silent
+ *  queue, which would just move the hang. */
+export const MAX_IN_FLIGHT_REQUESTS = 64;
+
+/** Hard ceiling for an operator-injected cap: a value past this
+ *  is a typo that would silently disable the guard, so it clamps
+ *  instead of applying. PROVISIONAL. */
+export const MAX_IN_FLIGHT_REQUESTS_CEILING = 1024;
+
+/** Retry-After seconds on the busy 503 (matches the SSE
+ *  subscriber-cap 503). PROVISIONAL: long enough for a wedged
+ *  handler burst to drain, short enough to feel responsive. */
+export const IN_FLIGHT_RETRY_AFTER_SECONDS = 5;
+
+/** Resolve an injected in-flight cap: a finite value >= 1 floors
+ *  to an integer and clamps to the ceiling; anything else
+ *  (undefined, 0, negative, NaN, Infinity) falls back to the
+ *  default so the guard cannot be disabled by accident (same
+ *  pattern as the SSE caps). */
+export function resolveMaxInFlightRequests(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value < 1) return MAX_IN_FLIGHT_REQUESTS;
+  return Math.min(Math.floor(value), MAX_IN_FLIGHT_REQUESTS_CEILING);
+}
+
+/** Routes exempt from the in-flight cap. SSE is long-lived by
+ *  design and already bounded by the subscriber cap + queued-byte
+ *  budget. /health is exempt PROVISIONAL: it is a trivial
+ *  synchronous liveness answer (pid only, no state, no body read;
+ *  its 405/OPTIONS answers are equally cheap), and exempting it
+ *  lets the Board/monitors distinguish "busy" from "dead" while
+ *  saturated instead of reporting the daemon down. The drive-by
+ *  guard still runs inside handleRequest for /health. */
+export function isInFlightExemptRoute(req: Request): boolean {
+  if (isSseRoute(req)) return true;
+  try {
+    return new URL(req.url).pathname === "/health";
+  } catch {
+    return false;
+  }
+}
+
+/** In-flight counter with the cap in one place (unit-testable
+ *  without live sockets). Release is idempotent and floored at
+ *  zero, so a double-release can never mint extra slots. */
+export class InFlightRequestLimiter {
+  readonly cap: number;
+  private activeCount = 0;
+
+  constructor(cap: number | undefined = undefined) {
+    this.cap = resolveMaxInFlightRequests(cap);
+  }
+
+  get active(): number {
+    return this.activeCount;
+  }
+
+  get full(): boolean {
+    return this.activeCount >= this.cap;
+  }
+
+  /** Take a slot; false (nothing taken) at the cap. */
+  tryAcquire(): boolean {
+    if (this.full) return false;
+    this.activeCount += 1;
+    return true;
+  }
+
+  /** Free a slot. Idempotent; never below zero. */
+  release(): void {
+    if (this.activeCount > 0) this.activeCount -= 1;
+  }
+}
+
+/** Run `produce` under the in-flight cap. Exempt routes (SSE,
+ *  /health) pass straight through. Over cap, `produce` is never
+ *  invoked — no handler side effects, no token comparison (the
+ *  guessing oracle stays shut), no cookie — and the answer is an
+ *  immediate 503 `too_many_requests` in the same shape as the
+ *  429/504 refusals (advanced message + starter plainMessage +
+ *  numeric limit/retryAfterSeconds) with Retry-After. That the
+ *  busy answer precedes drive-by/auth checks only while
+ *  saturated is safe: it reveals nothing /health does not, and
+ *  carries no CORS headers for a drive-by page to read.
+ *  The slot is freed on EVERY exit path — normal return, handler
+ *  throw, deadline 504 (produce resolves with it), and client
+ *  disconnect (req.signal abort frees the slot even if the
+ *  handler keeps running in the background, mirroring the 504
+ *  semantics; release is idempotent so the later finally is a
+ *  no-op). A leak here would be a permanent 503, so the tests
+ *  pin each path. */
+export async function withInFlightCap(
+  req: Request,
+  limiter: InFlightRequestLimiter,
+  produce: () => Promise<Response>,
+): Promise<Response> {
+  if (isInFlightExemptRoute(req)) return produce();
+  if (!limiter.tryAcquire()) {
+    return json(
+      {
+        ok: false,
+        error: "too_many_requests",
+        message: `Too many requests already in flight: the limit is ${limiter.cap} concurrent requests; retry after ${IN_FLIGHT_RETRY_AFTER_SECONDS} seconds.`,
+        plainMessage: `RA is busy answering a lot of requests at once, so it could not take this one. Nothing was run or changed — wait a moment, then try again.`,
+        limit: limiter.cap,
+        retryAfterSeconds: IN_FLIGHT_RETRY_AFTER_SECONDS,
+      },
+      503,
+      { "Retry-After": String(IN_FLIGHT_RETRY_AFTER_SECONDS) },
+    );
+  }
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    limiter.release();
+  };
+  const signal = req.signal;
+  if (signal.aborted) release();
+  else signal.addEventListener("abort", release, { once: true });
+  try {
+    return await produce();
+  } finally {
+    signal.removeEventListener("abort", release);
+    release();
+  }
+}
+
 type SseController = ReadableStreamDefaultController<Uint8Array>;
 
 /** Cap on concurrent SSE subscribers (P9 security/performance,
@@ -722,6 +865,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
   // Secret-free refusal audit (auth.ts): wrong-token / rate-limited /
   // drive-by, bounded ring + totals since daemon start.
   const authAudit = new AuthAuditLog();
+  const inFlight = new InFlightRequestLimiter(opts.maxInFlightRequests);
 
   function broadcastState(): void {
     if (!sseHub.size) return;
@@ -1123,15 +1267,20 @@ export function startDaemon(opts: DaemonOptions = {}) {
     idleTimeout: daemonIdleTimeoutSeconds(handlerTimeoutMs),
     // Conditional first: a 304 is bodyless, so maybeGzip passes it
     // through; a 200 keeps its ETag through compression (weak tag).
+    // In-flight cap outermost (inside security headers, so the
+    // busy 503 is stamped too): the slot covers body read,
+    // handler, deadline race, and gzip; SSE + /health exempt.
     fetch: async (req, server) =>
       withSecurityHeaders(
-        await stripBodyForHead(
-          req,
-          await maybeGzip(
+        await withInFlightCap(req, inFlight, async () =>
+          stripBodyForHead(
             req,
-            await maybeNotModified(
+            await maybeGzip(
               req,
-              await withHandlerDeadline(req, handleRequest(req, server.requestIP(req)?.address ?? null), handlerTimeoutMs),
+              await maybeNotModified(
+                req,
+                await withHandlerDeadline(req, handleRequest(req, server.requestIP(req)?.address ?? null), handlerTimeoutMs),
+              ),
             ),
           ),
         ),

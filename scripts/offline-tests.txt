@@ -227,3 +227,4 @@ ra/tests/board-sse-cap.test.ts
 ra/tests/board-sse-byte-bound.test.ts
 ra/tests/board-auth-rate-limit.test.ts
 ra/tests/board-auth-audit.test.ts
+ra/tests/board-inflight-cap.test.ts

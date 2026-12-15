@@ -90,6 +90,61 @@ export async function maybeGzip(req: Request, res: Response): Promise<Response> 
   return new Response(Bun.gzipSync(body), { status: res.status, headers });
 }
 
+/** Weak ETag for a body: length + sha256 prefix. Weak on purpose —
+ *  gzip and identity encodings of the same body share it under weak
+ *  comparison (RFC 9110), so maybeGzip needs no ETag rewriting. */
+export function weakEtag(body: Uint8Array): string {
+  const hash = new Bun.CryptoHasher("sha256").update(body).digest("hex");
+  return `W/"${body.byteLength}-${hash.slice(0, 32)}"`;
+}
+
+/** True when an If-None-Match header matches `etag` under weak
+ *  comparison: `*`, a comma list, and optional `W/` prefixes all
+ *  count. Junk never matches; oversized headers are ignored whole
+ *  (hostile input must not turn parsing into work). */
+export function ifNoneMatchMatches(header: string | null, etag: string): boolean {
+  if (!header || header.length > 8192) return false;
+  const bare = (tag: string) => tag.trim().replace(/^W\//, "");
+  const target = bare(etag);
+  for (const part of header.split(",")) {
+    const candidate = part.trim();
+    if (candidate === "*") return true;
+    if (candidate && bare(candidate) === target) return true;
+  }
+  return false;
+}
+
+/** Conditional requests for GET 200 HTML/JSON (P9 performance,
+ *  follow-on to gzip): stamp a weak ETag + `Cache-Control: private,
+ *  no-cache` (browser may store, must revalidate; shared caches never
+ *  hold an authed Board) and answer a matching If-None-Match with a
+ *  bodyless 304. Saves transfer on reload/revalidation, not render
+ *  CPU — the handler still builds the body to hash it. Everything
+ *  else passes through untouched: SSE, errors (a 304 must never mask
+ *  a 401), non-GET, pre-encoded, Set-Cookie-bearing (never swallow
+ *  the token cookie), and handler-declared `no-store`. A handler-set
+ *  ETag is respected, not overwritten. */
+export async function maybeNotModified(req: Request, res: Response): Promise<Response> {
+  if (req.method !== "GET" || res.status !== 200) return res;
+  if (res.headers.has("Content-Encoding") || res.headers.has("Set-Cookie")) return res;
+  const type = res.headers.get("Content-Type") ?? "";
+  if (!type.startsWith("text/html") && !type.startsWith("application/json")) return res;
+  if ((res.headers.get("Cache-Control") ?? "").toLowerCase().includes("no-store")) return res;
+  const body = new Uint8Array(await res.arrayBuffer());
+  const headers = new Headers(res.headers);
+  headers.delete("Content-Length");
+  const etag = headers.get("ETag") ?? weakEtag(body);
+  headers.set("ETag", etag);
+  if (!headers.has("Cache-Control")) headers.set("Cache-Control", "private, no-cache");
+  const vary = headers.get("Vary");
+  if (!vary) headers.set("Vary", "Accept-Encoding");
+  else if (!vary.toLowerCase().includes("accept-encoding")) headers.set("Vary", `${vary}, Accept-Encoding`);
+  if (ifNoneMatchMatches(req.headers.get("If-None-Match"), etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(body, { status: res.status, headers });
+}
+
 type SseController = ReadableStreamDefaultController<Uint8Array>;
 
 /** Start the daemon HTTP server. Returns the server handle (with `raAuth`). */
@@ -369,7 +424,9 @@ export function startDaemon(opts: DaemonOptions = {}) {
   const server = Bun.serve({
     port,
     hostname: host,
-    fetch: async (req) => maybeGzip(req, await handleRequest(req)),
+    // Conditional first: a 304 is bodyless, so maybeGzip passes it
+    // through; a 200 keeps its ETag through compression (weak tag).
+    fetch: async (req) => maybeGzip(req, await maybeNotModified(req, await handleRequest(req))),
   });
 
   return Object.assign(server, { raAuth: auth, raHost: host, raLoopback: isLoopbackHost(host) });

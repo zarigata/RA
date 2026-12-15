@@ -213,3 +213,4 @@ ra/tests/session-summary-cache.test.ts
 ra/tests/tmp-leak.test.ts
 ra/tests/board-unsaved-work.test.ts
 ra/tests/board-gzip.test.ts
+ra/tests/board-etag.test.ts

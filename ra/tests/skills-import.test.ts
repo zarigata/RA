@@ -367,8 +367,11 @@ describe("usage telemetry: real counts only", () => {
     expect(existsSync(skillUsagePath({ home: f.home }))).toBe(false);
     delete process.env.RA_NO_TELEMETRY;
     recordSkillUse("../evil", "cli", { home: f.home });
-    recordSkillUse("alpha", "board" as never, { home: f.home });
+    recordSkillUse("alpha", "web" as never, { home: f.home });
     expect(existsSync(skillUsagePath({ home: f.home }))).toBe(false);
+    // "board" became a real surface with Use this skill (2026-12-15).
+    recordSkillUse("alpha", "board", { home: f.home });
+    expect(skillUsageCounts({ home: f.home }).counts.get("alpha")?.bySurface).toEqual({ board: 1 });
   });
 
   test("toolSkill records agent use; listing does not count", () => {

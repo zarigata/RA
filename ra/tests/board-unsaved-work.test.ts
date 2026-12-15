@@ -133,7 +133,8 @@ describe("served Board guard wiring", () => {
 
   test("accepted submits mark saved; rejected submits do not", () => {
     // Run: only on r.ok with a run snapshot (busy/rejected stays dirty).
-    expect(js).toContain("if (r.ok && body.run) markGuardSaved(composer)");
+    expect(js).toContain("if (r.ok && body.run) {");
+    expect(js).toContain("markGuardSaved(composer);");
     // Skill import: only after a confirmed install result.
     expect(js).toContain("markGuardSaved(textEl)");
     expect(js).toContain("markGuardSaved(urlEl)");

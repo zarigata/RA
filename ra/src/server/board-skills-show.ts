@@ -1,0 +1,167 @@
+// Board "Read this skill" (P9 queue, 2026-12-15) — skill detail
+// viewer in the web UI. The Board could already use, import, remove
+// and make skills, but not READ one: `ra skills show` was CLI-only
+// and cards showed a one-line description, so a starter user —
+// especially with an imported, untrusted skill — had to trust the
+// card or leave the Board to see the exact instructions RA would
+// follow.
+//
+//   show → the client sends a skill NAME only (never a path; path
+//          fields refuse by name). RA resolves the winning copy
+//          through the same discovery precedence as run/import/
+//          remove, and returns description / when-to-use / source /
+//          provenance plus the instruction body. Starter fields are
+//          plain words (secret values, path tokens and signed URLs
+//          hidden, private-file warning flagged); advanced fields
+//          are exact. The body is capped at the 8,000-char
+//          injection cap (`loadSkillBody`) with honest truncation
+//          and the real total size/word count — what you read is
+//          what RA would follow, never a silent excerpt.
+//   Reading is not a use: nothing is counted, nothing runs, no
+//   model calls, no network, scripts stay inert and are only named.
+
+import { homedir } from "node:os";
+import { getSkill, type SkillSource } from "../skills.ts";
+import {
+  countWords,
+  plainDisplayName,
+  plainImportedSource,
+  plainMessageText,
+  plainSkillDescription,
+  plainSkillSource,
+  plainSkillWhenToUse,
+  plainTampered,
+} from "./plain-words.ts";
+
+/** Matches the skill-body injection cap (`loadSkillBody` 8,000). */
+export const SKILL_SHOW_BODY_CAP = 8_000;
+/** Skill names are capped at 64 chars by discovery/scaffold. */
+export const SKILL_SHOW_NAME_CAP = 64;
+/** Fields a client may never use to name a filesystem location. */
+const PATH_FIELDS = ["path", "targetDir", "dir", "directory", "cwd", "home", "destination", "folder", "target", "file"];
+const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
+
+export interface SkillShowDetail {
+  name: string;
+  plainName: string;
+  description: string;
+  plainDescription: string;
+  whenToUse?: string;
+  plainWhenToUse?: string;
+  source: SkillSource;
+  /** Plain words: which copy this is. */
+  sourcePlain: string;
+  /** Raw SKILL.md path (advanced detail; never client-supplied). */
+  path: string;
+  /** Exact instruction body, capped at the injection cap. */
+  body: string;
+  /** Starter body: secret values / paths / signed URLs in plain words. */
+  plainBody: string;
+  /** True when any starter field named a private file — warn both modes. */
+  privateFile?: boolean;
+  /** Real body size before the cap, and whether the cap cut it. */
+  bodyChars: number;
+  bodyWords: number;
+  bodyTruncated: boolean;
+  imported?: {
+    source: string;
+    plainSource: string;
+    finalUrl?: string;
+    importedAt: string;
+    scripts: string[];
+    tampered: string[];
+    plainTampered: string[];
+  };
+  summary: string;
+  plainSummary: string;
+}
+
+export type SkillShowOutcome =
+  | { ok: true; value: SkillShowDetail }
+  | { ok: false; status: number; error: string; message: string; plainMessage: string };
+
+function fail(status: number, error: string, message: string, plainMessage: string): SkillShowOutcome {
+  return { ok: false, status, error, message, plainMessage };
+}
+
+export interface BoardSkillShowOptions {
+  cwd?: string;
+  home?: string;
+  bundledDir?: string;
+}
+
+/** Resolve one skill by name for the Board viewer. Pure read. */
+export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {}): SkillShowOutcome {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return fail(400, "skill_show_invalid", "skill show needs a JSON object {name}", "RA could not tell which skill to open. Pick Read this skill on a card and try again.");
+  }
+  const body = input as Record<string, unknown>;
+  for (const field of PATH_FIELDS) {
+    if (field in body) {
+      return fail(400, "skill_show_path_refused", `skill show takes a skill name only — '${field}' is never accepted`, "RA opens skills by name only, never by file location. Pick Read this skill on a card.");
+    }
+  }
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name) {
+    return fail(400, "skill_show_name_required", "skill show needs {name}", "RA could not tell which skill to open. Pick Read this skill on a card and try again.");
+  }
+  if (name.length > SKILL_SHOW_NAME_CAP || !NAME_RE.test(name)) {
+    return fail(400, "skill_show_name_invalid", `'${name.slice(0, 80)}' is not a skill name RA can open`, "That is not a skill name RA can open. Pick Read this skill on a card.");
+  }
+  const home = opts.home ?? homedir();
+  const skill = getSkill(name, opts.cwd ?? process.cwd(), {
+    ...(opts.home ? { home: opts.home } : {}),
+    ...(opts.bundledDir ? { bundledDir: opts.bundledDir } : {}),
+  });
+  if (!skill) {
+    return fail(404, "skill_show_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, "RA could not find that skill — it may have been removed. Reload the page to see the current list.");
+  }
+  const rawBody = skill.body;
+  const capped = rawBody.length > SKILL_SHOW_BODY_CAP ? rawBody.slice(0, SKILL_SHOW_BODY_CAP) : rawBody;
+  const descPlain = plainSkillDescription(skill.name, skill.description, home);
+  const whenPlain = skill.whenToUse ? plainSkillWhenToUse(skill.name, skill.whenToUse, home) : undefined;
+  const bodyPlain = plainMessageText(capped, home);
+  let privateFile = descPlain.privateFile || (whenPlain?.privateFile ?? false) || bodyPlain.privateFile;
+  const imported = skill.imported
+    ? (() => {
+        const srcPlain = plainImportedSource(skill.imported!.source, home);
+        const tamperPlain = skill.imported!.tampered.map((t) => plainTampered(t, home));
+        if (srcPlain.privateFile || tamperPlain.some((t) => t.privateFile)) privateFile = true;
+        return {
+          source: skill.imported!.source,
+          plainSource: srcPlain.text,
+          ...(skill.imported!.finalUrl ? { finalUrl: skill.imported!.finalUrl } : {}),
+          importedAt: skill.imported!.importedAt,
+          scripts: [...skill.imported!.scripts],
+          tampered: [...skill.imported!.tampered],
+          plainTampered: tamperPlain.map((t) => t.text),
+        };
+      })()
+    : undefined;
+  const words = countWords(rawBody);
+  const plainName = plainDisplayName(skill.name, "A saved skill");
+  const sourcePlain = plainSkillSource(skill.source);
+  return {
+    ok: true,
+    value: {
+      name: skill.name,
+      plainName,
+      description: skill.description,
+      plainDescription: descPlain.text,
+      ...(skill.whenToUse ? { whenToUse: skill.whenToUse } : {}),
+      ...(whenPlain ? { plainWhenToUse: whenPlain.text } : {}),
+      source: skill.source,
+      sourcePlain,
+      path: skill.path,
+      body: capped,
+      plainBody: bodyPlain.text,
+      ...(privateFile ? { privateFile: true } : {}),
+      bodyChars: rawBody.length,
+      bodyWords: words,
+      bodyTruncated: rawBody.length > SKILL_SHOW_BODY_CAP,
+      ...(imported ? { imported } : {}),
+      summary: `${skill.name} (${skill.source}) — ${words} word${words === 1 ? "" : "s"} of instructions${rawBody.length > SKILL_SHOW_BODY_CAP ? `, shown to the ${SKILL_SHOW_BODY_CAP}-char injection cap` : ""}. Reading is not a use.`,
+      plainSummary: `${plainName} is ${sourcePlain}. Its instructions are ${words} word${words === 1 ? "" : "s"}${rawBody.length > SKILL_SHOW_BODY_CAP ? " — only the first part is shown, exactly as much as RA would follow" : ""}. Reading it runs nothing and counts as no use.`,
+    },
+  };
+}

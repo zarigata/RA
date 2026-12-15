@@ -353,6 +353,20 @@ Creating a skill runs nothing and counts as no use; the result offers
 one. Personal skills only for now — project-target creation stays
 import/CLI. (PROVISIONAL, 2026-12-15.)
 
+## Reading a skill from the Board
+
+**Read this skill** (starter card, advanced registry **Read…**, Ctrl+K
+"Read a skill", 2026-12-15) opens the exact instructions RA would
+follow — the Board twin of `ra skills show`. The client sends a skill
+name only (`POST /api/skills/show`, path fields refused); RA resolves
+the winning copy (project > user > bundled) and shows description,
+when-to-use, source and import provenance plus the body, capped at
+the 8,000-char injection cap with honest truncation and real totals.
+Starter reads plain words (secret values, path tokens and signed
+URLs hidden, private-file warning flagged); Advanced reads the exact
+body, path and source. Reading runs nothing and counts as no use;
+**Use this skill** in the viewer only arms the composer chip.
+
 ## Usage counts (real only)
 
 Actual invocations are counted in `~/.ra/skill-usage.jsonl` — one

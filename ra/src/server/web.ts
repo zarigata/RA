@@ -51,6 +51,7 @@ import { BoardUndoManager } from "./board-undo.ts";
 import { BoardSkillImportManager } from "./board-skills-import.ts";
 import { BoardSkillRemoveManager } from "./board-skills-remove.ts";
 import { BoardSkillNewManager } from "./board-skills-new.ts";
+import { showBoardSkill } from "./board-skills-show.ts";
 import type { SkillFetcher } from "../skills-import.ts";
 import type { ApprovalDecision } from "../approvals.ts";
 import type { AuthAuditSnapshot } from "./auth.ts";
@@ -1940,6 +1941,16 @@ body[data-mode="advanced"] #starter-mode{display:none}
 .skill-import-error{color:var(--err);margin:var(--s4) 0 var(--s2)}
 .skill-import-meta{font-size:var(--fs-sm);color:var(--dim);margin:0 0 var(--s3)}
 .skill-card .skill-remove-btn{margin-top:var(--s3)}
+.skill-card .skill-read-btn{margin-top:var(--s3);margin-right:var(--s2)}
+#skills-registry .skill-read-btn{white-space:nowrap}
+.skill-show-out{margin-top:var(--s4)}
+.skill-show-out:empty{margin-top:0}
+.skill-show{border:1px solid var(--brass);border-top:3px solid var(--brass);border-radius:var(--radius-lg);background:var(--panel);padding:var(--s4)}
+.skill-show h4{font-family:var(--font-display);font-size:var(--fs-lg);text-transform:none;letter-spacing:0;color:var(--text);margin:0 0 var(--s2)}
+.skill-show .skill-show-lede{color:var(--dim);margin:0 0 var(--s3)}
+.skill-show-body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel2);border:1px solid var(--line-soft);border-radius:var(--radius);padding:var(--s3);color:var(--text);font-size:var(--fs-sm);max-height:22rem;overflow:auto;margin:0 0 var(--s3)}
+.skill-show-body.mono{font-family:var(--font-mono)}
+.skill-show-actions{display:flex;gap:var(--s2);flex-wrap:wrap}
 .skill-card .skill-use-btn{margin-top:var(--s3);margin-right:var(--s2)}
 #skills-registry .skill-use-btn{white-space:nowrap}
 .composer-skill{display:flex;gap:var(--s3);align-items:center;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--brass);border-left:3px solid var(--brass2);border-radius:var(--radius);padding:var(--s2) var(--s3);margin-bottom:var(--s3)}
@@ -3642,6 +3653,97 @@ for (const sfx of ['', '-adv']) {
   });
 }
 
+
+// Read this skill: one shared viewer (starter plain words / advanced
+// exact). Reading runs nothing and counts as no use; every server
+// string lands via textContent — skill words are never HTML.
+let skillShowReturnFocus = null;
+async function openSkillShow(name, detail, opener) {
+  const out = document.getElementById(detail ? 'skill-show-out-adv' : 'skill-show-out');
+  if (!out) return;
+  skillShowReturnFocus = opener || null;
+  out.textContent = '';
+  const panel = el('div', 'skill-show');
+  panel.setAttribute('role', 'region');
+  panel.setAttribute('aria-label', detail ? 'Skill detail' : 'Read this skill');
+  panel.appendChild(el('p', 'skill-show-lede', detail ? 'Loading skill…' : 'Opening the skill…'));
+  out.appendChild(panel);
+  panel.scrollIntoView({ block: 'nearest' });
+  let body = null;
+  try {
+    const r = await apiFetch('/api/skills/show', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name }) });
+    body = await r.json().catch(() => null);
+    if (!r.ok || !body || !body.ok) throw new Error('show failed');
+  } catch {
+    panel.textContent = '';
+    panel.appendChild(el('p', 'skill-import-error', detail
+      ? ((body && body.message) || 'Skill could not be loaded — RA on this computer did not answer.')
+      : ((body && body.plainMessage) || 'RA could not open that skill. Nothing ran — try again, or reload the page.')));
+    const close = el('button', 'btn btn-small', detail ? 'Close' : 'Close this');
+    close.type = 'button';
+    close.addEventListener('click', () => closeSkillShow(detail));
+    panel.appendChild(close);
+    close.focus();
+    return;
+  }
+  panel.textContent = '';
+  const heading = el('h4', null, detail ? body.name : ('Read: ' + (body.plainName || body.name)));
+  heading.tabIndex = -1;
+  panel.appendChild(heading);
+  panel.appendChild(el('p', 'skill-show-lede', detail ? body.summary : body.plainSummary));
+  const facts = el('ul', 'skill-import-facts');
+  function fact(label, value, mono) {
+    const li = el('li');
+    li.appendChild(el('span', 'skill-import-fact-label', label));
+    li.appendChild(el('span', 'skill-import-fact-value' + (mono ? ' mono' : ''), value));
+    facts.appendChild(li);
+  }
+  if (detail) {
+    fact('Description', body.description || '—');
+    if (body.whenToUse) fact('When to use', body.whenToUse);
+    fact('Source', body.source || '—');
+    fact('Path', body.path || '—', true);
+    fact('Body', body.bodyChars + ' chars · ' + body.bodyWords + ' words' + (body.bodyTruncated ? ' · shown to the 8,000-char injection cap' : ''));
+    if (body.imported) fact('Provenance', 'imported (untrusted) from ' + body.imported.source + ' on ' + String(body.imported.importedAt || '').slice(0, 10) + ((body.imported.scripts || []).length ? '; scripts inert: ' + body.imported.scripts.join(', ') : ''));
+    for (const t of ((body.imported && body.imported.tampered) || [])) fact('Tamper', t);
+  } else {
+    fact('What it does', body.plainDescription || 'A saved recipe RA can follow.');
+    if (body.plainWhenToUse) fact('Use it when', body.plainWhenToUse);
+    fact('Where it lives', body.sourcePlain || 'a copy RA already has');
+    if (body.imported) fact('Where it came from', 'Imported by you from ' + (body.imported.plainSource || 'somewhere on this computer') + ' — RA treats it as untrusted and never runs its scripts.');
+    for (const t of ((body.imported && body.imported.plainTampered) || [])) fact('Heads up', t);
+  }
+  panel.appendChild(facts);
+  if (body.privateFile) panel.appendChild(el('p', 'skill-warn', 'Careful: these instructions name a private file — settings or secrets. ' + (detail ? 'The exact words are below.' : 'Starter hides the exact place; Advanced mode shows the exact words.')));
+  panel.appendChild(el('p', 'skill-import-meta', detail ? 'Exact SKILL.md body (what RA follows when this skill is used):' : 'The instructions RA would follow, in plain words:'));
+  const pre = el('pre', 'skill-show-body' + (detail ? ' mono' : ''));
+  pre.textContent = (detail ? body.body : body.plainBody) || (detail ? '(empty body)' : 'This skill has no instructions written yet.');
+  pre.tabIndex = 0;
+  pre.setAttribute('aria-label', detail ? 'Exact skill instructions' : 'Skill instructions in plain words');
+  panel.appendChild(pre);
+  if (body.bodyTruncated) panel.appendChild(el('p', 'skill-import-meta', detail
+    ? 'Truncated at the 8,000-char injection cap — RA follows this much and no more.'
+    : 'Only the first part is shown — exactly as much as RA would follow. The rest stays in the skill file.'));
+  const actions = el('div', 'skill-show-actions');
+  const use = el('button', 'btn btn-small btn-primary skill-use-btn', detail ? 'Use…' : 'Use this skill');
+  use.type = 'button';
+  use.setAttribute('aria-label', 'Use the ' + (body.plainName || body.name) + ' skill for your next request — nothing runs until you press Run');
+  use.addEventListener('click', () => useSkill(body.name, body.plainName || body.name));
+  actions.appendChild(use);
+  const close = el('button', 'btn btn-small', detail ? 'Close' : 'Close this');
+  close.type = 'button';
+  close.addEventListener('click', () => closeSkillShow(detail));
+  actions.appendChild(close);
+  panel.appendChild(actions);
+  heading.focus();
+}
+function closeSkillShow(detail) {
+  const out = document.getElementById(detail ? 'skill-show-out-adv' : 'skill-show-out');
+  if (out) out.textContent = '';
+  if (skillShowReturnFocus && skillShowReturnFocus.focus) skillShowReturnFocus.focus();
+  skillShowReturnFocus = null;
+}
+
 // Skills: friendly cards in starter, full registry in advanced.
 async function loadSkills() {
   const cards = document.getElementById('skills-cards');
@@ -3680,6 +3782,11 @@ async function loadSkills() {
         anyUsed = true;
         li.appendChild(el('p', 'skill-meta', 'Used ' + s.usage.total + (s.usage.total === 1 ? ' time' : ' times') + ' so far.'));
       }
+      const read = el('button', 'btn btn-small skill-read-btn', 'Read this skill');
+      read.type = 'button';
+      read.setAttribute('aria-label', 'Read the ' + (s.plainName || s.name) + ' skill — see the exact instructions RA would follow, nothing runs');
+      read.addEventListener('click', () => openSkillShow(s.name, false, read));
+      li.appendChild(read);
       const use = el('button', 'btn btn-small skill-use-btn', 'Use this skill');
       use.type = 'button';
       use.setAttribute('aria-label', 'Use the ' + (s.plainName || s.name) + ' skill for your next request — nothing runs until you press Run');
@@ -3709,7 +3816,7 @@ async function loadSkills() {
     registry.textContent = '';
     const table = el('table');
     const thead = el('thead'); const htr = el('tr');
-    for (const h of ['Skill', 'What it does', 'Source', 'Uses', 'Provenance', 'Path', 'Use', 'Remove']) htr.appendChild(el('th', null, h));
+    for (const h of ['Skill', 'What it does', 'Source', 'Uses', 'Provenance', 'Path', 'Read', 'Use', 'Remove']) htr.appendChild(el('th', null, h));
     thead.appendChild(htr); table.appendChild(thead);
     const tbody = el('tbody');
     for (const s of skills) {
@@ -3731,6 +3838,13 @@ async function loadSkills() {
       }
       tr.appendChild(prov);
       tr.appendChild(el('td', 'mono', s.path || '—'));
+      const readCell = el('td');
+      const readBtn = el('button', 'btn btn-small skill-read-btn', 'Read…');
+      readBtn.type = 'button';
+      readBtn.setAttribute('aria-label', 'Read the ' + s.name + ' skill — exact SKILL.md body, provenance and path, nothing runs');
+      readBtn.addEventListener('click', () => openSkillShow(s.name, true, readBtn));
+      readCell.appendChild(readBtn);
+      tr.appendChild(readCell);
       const useCell = el('td');
       const useBtn = el('button', 'btn btn-small skill-use-btn', 'Use…');
       useBtn.type = 'button';
@@ -4820,6 +4934,15 @@ function runPaletteAction(action) {
     else if (section) { section.tabIndex = -1; section.focus(); }
     return;
   }
+  if (action === 'read-skill') {
+    setMode('starter', true);
+    const section = document.getElementById('skills-heading');
+    if (section) section.scrollIntoView();
+    const first = document.querySelector('#skills-cards .skill-read-btn');
+    if (first) first.focus();
+    else if (section) { section.tabIndex = -1; section.focus(); }
+    return;
+  }
   if (action === 'make-skill') {
     setMode('starter', true);
     const panel = document.getElementById('skill-new');
@@ -5384,9 +5507,10 @@ export function renderStarter(state: BoardState): string {
 </div>
 <div class="starter-section" aria-labelledby="skills-heading">
 <h3 id="skills-heading">Skills — ready-made recipes</h3>
-<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Press Use this skill on a card and RA will follow that recipe for your next request — or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted. Want RA to remember your own recipe? Make your own skill below — plain words, checked first, saved to your personal skills.</p>
+<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Press Read this skill to see the exact instructions first, or Use this skill and RA will follow that recipe for your next request — or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted. Want RA to remember your own recipe? Make your own skill below — plain words, checked first, saved to your personal skills.</p>
 ${renderSkillSearch(false)}
 <ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
+<div class="skill-show-out" id="skill-show-out" aria-live="polite"></div>
 <div class="skill-remove-out" id="skill-remove-out" aria-live="polite"></div>
 ${renderSkillImportPanel(false)}
 ${renderSkillNewPanel(false)}
@@ -5555,9 +5679,10 @@ export function renderSkillNewPanel(detail: boolean): string {
 
 /** Advanced skills registry shell (P9.2); rows fill from /api/skills. */
 export function renderSkillsRegistry(): string {
-  return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards. Remove… previews the exact folder, shadow/reveal state, provenance and usage before a one-time confirm token deletes anything (<code>POST /api/skills/remove/preview|confirm|deny</code>); bundled and compat copies are refused by name, the client never names a path. Make your own skill (<code>POST /api/skills/new/preview|confirm|deny</code>) derives the kebab name from plain words, refuses secret-looking text and overwrites, states shadow/hidden state, and writes exactly the previewed SKILL.md to <code>~/.ra/skills</code>.</p>
+  return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards. Read… opens the exact SKILL.md body, provenance and path (<code>POST /api/skills/show</code>, name only, capped at the injection cap; reading is not a use). Remove… previews the exact folder, shadow/reveal state, provenance and usage before a one-time confirm token deletes anything (<code>POST /api/skills/remove/preview|confirm|deny</code>); bundled and compat copies are refused by name, the client never names a path. Make your own skill (<code>POST /api/skills/new/preview|confirm|deny</code>) derives the kebab name from plain words, refuses secret-looking text and overwrites, states shadow/hidden state, and writes exactly the previewed SKILL.md to <code>~/.ra/skills</code>.</p>
 ${renderSkillSearch(true)}
 <div id="skills-registry"><p class="empty">Loading skills…</p></div>
+<div class="skill-show-out" id="skill-show-out-adv" aria-live="polite"></div>
 <div class="skill-remove-out" id="skill-remove-out-adv" aria-live="polite"></div>
 ${renderSkillImportPanel(true)}
 ${renderSkillNewPanel(true)}`;
@@ -5589,6 +5714,7 @@ const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string; mod
   { action: "undo", label: "Undo the last change", hint: "plain words · preview first" , mode: "both" },
   { action: "add-skill", label: "Add a skill", hint: "plain words · check first, then add" , mode: "both" },
   { action: "remove-skill", label: "Remove a skill", hint: "plain words · preview first, then remove" , mode: "both" },
+  { action: "read-skill", label: "Read a skill", hint: "plain words · exact instructions, nothing runs" , mode: "both" },
   { action: "use-skill", label: "Use a skill", hint: "plain words · recipe for your next request" , mode: "both" },
   { action: "make-skill", label: "Make your own skill", hint: "plain words · your recipe, saved" , mode: "both" },
 ];
@@ -5655,7 +5781,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${cappedCountLabel(state.sessions.length, state.sessionsTotal, "session(s)")}</span></h2>${renderConversationSearch(true)}<div id="sessions">${renderSessions(state)}</div><p class="empty" id="conversations-no-match-adv" hidden></p></section>
 </main>
 </div>
-<footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · run <code>POST /api/run {prompt, skill?}</code> (Use this skill resolves server-side) · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token) · make a skill <code>POST /api/skills/new/preview|confirm|deny</code> (plain words, shadow preview, one-time token)</span></footer>
+<footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · run <code>POST /api/run {prompt, skill?}</code> (Use this skill resolves server-side) · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token) · make a skill <code>POST /api/skills/new/preview|confirm|deny</code> (plain words, shadow preview, one-time token) · read a skill <code>POST /api/skills/show</code> (name only, exact body, reading counts nothing)</span></footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
@@ -6639,6 +6765,15 @@ export async function handleSkillNewDenyApi(req: Request, deps: BoardApiDeps = {
   return apiJson({ ok: true, message: "Okay — nothing was created." });
 }
 
+/** POST /api/skills/show {name} — read one skill, name only, never a path. */
+export async function handleSkillShowApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable.", plainMessage: "RA could not tell which skill to open. Pick Read this skill on a card and try again." }, 400);
+  const outcome = showBoardSkill(body, { cwd: deps.cwd ?? process.cwd(), ...(deps.home ? { home: deps.home } : {}) });
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, plainMessage: outcome.plainMessage }, outcome.status);
+  return apiJson({ ok: true, ...outcome.value });
+}
+
 /** Board API route table: path -> verbs handleBoardApi answers.
  *  The daemon reads this for OPTIONS/405 Allow headers; a test pins
  *  it against handleBoardApi's null contract so the two cannot drift
@@ -6670,6 +6805,7 @@ export const BOARD_API_ROUTES: Readonly<Record<string, readonly string[]>> = {
   "/api/skills/new/preview": ["POST"],
   "/api/skills/new/confirm": ["POST"],
   "/api/skills/new/deny": ["POST"],
+  "/api/skills/show": ["POST"],
 };
 
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
@@ -6699,5 +6835,6 @@ export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps 
   if (req.method === "POST" && url.pathname === "/api/skills/new/preview") return handleSkillNewPreviewApi(req, deps);
   if (req.method === "POST" && url.pathname === "/api/skills/new/confirm") return handleSkillNewConfirmApi(req, deps);
   if (req.method === "POST" && url.pathname === "/api/skills/new/deny") return handleSkillNewDenyApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/skills/show") return handleSkillShowApi(req, deps);
   return null;
 }

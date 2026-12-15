@@ -255,7 +255,7 @@ describe("Board surface", () => {
   });
 
   test("starter lede teaches Use this skill; palette carries it in both modes", () => {
-    expect(starterHtml).toContain("Press Use this skill on a card");
+    expect(starterHtml).toContain("Press Read this skill to see the exact instructions first, or Use this skill");
     expect(starterHtml).toContain("Use a skill");
     expect(advancedHtml).toContain("Use a skill");
     expect(starterHtml).toContain('data-action="use-skill"');

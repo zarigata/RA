@@ -10,7 +10,7 @@
 
 import { describe, expect, test, beforeAll, afterAll } from "bun:test";
 import { request } from "node:http";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_REQUEST_BODY_BYTES, readBodyCapped, startDaemon } from "../src/server/daemon.ts";
@@ -122,6 +122,7 @@ beforeAll(() => {
 afterAll(() => {
   server?.stop(true);
   tokenServer?.stop(true);
+  rmSync(workDir, { recursive: true, force: true });
 });
 
 function raw(

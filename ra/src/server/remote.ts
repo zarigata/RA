@@ -64,9 +64,9 @@ export class RemoteClient {
     } catch {
       // fall through
     }
-    // Fallback: import and use local listSessions
-    const { listSessions } = await import("./session.ts");
-    return listSessions().map((s) => ({ id: s.id, cwd: s.cwd, created: s.created ?? 0, messages: s.messages.length, model: s.modelOverride ?? null, status: "saved" }));
+    // Fallback: import and use local session summaries
+    const { listSessionSummaries } = await import("./session.ts");
+    return listSessionSummaries().map((s) => ({ id: s.id, cwd: s.cwd, created: s.created ?? 0, messages: s.messageCount, model: s.modelOverride, status: "saved" }));
   }
 
   /** Delete a session on the daemon. */

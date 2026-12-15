@@ -7,7 +7,7 @@
 // Every count here is computed from the real session file.
 
 import { redact } from "../../../anubis/src/redact.ts";
-import type { Message, Session } from "./session.ts";
+import { previewFromMessages, SESSION_PREVIEW_CHARS, type Message, type Session } from "./session.ts";
 import { countWords, plainMessageLength, plainMessageWhen, plainProjectLabel, plainWhen } from "./plain-words.ts";
 
 /** Newest messages kept in one transcript payload. */
@@ -16,8 +16,7 @@ export const TRANSCRIPT_MESSAGE_CAP = 200;
 export const TRANSCRIPT_CHAR_CAP = 20_000;
 /** Total content budget across the payload; oldest drop first. */
 export const TRANSCRIPT_TOTAL_CHAR_CAP = 400_000;
-/** Session-list preview length (first user words). */
-export const SESSION_PREVIEW_CHARS = 120;
+export { SESSION_PREVIEW_CHARS };
 
 export type TranscriptRole = Message["role"];
 
@@ -150,9 +149,5 @@ export function buildTranscript(session: Session, now: number = Date.now()): Tra
  * collapsed, capped. Empty session → "" (the UI teaches instead).
  */
 export function sessionPreview(session: Pick<Session, "messages">): string {
-  const first = session.messages.find((m) => m.role === "user") ?? session.messages[0];
-  if (!first) return "";
-  const flat = redact(first.content).text.replace(/\s+/g, " ").trim();
-  if (flat.length <= SESSION_PREVIEW_CHARS) return flat;
-  return `${flat.slice(0, SESSION_PREVIEW_CHARS - 1).trimEnd()}…`;
+  return previewFromMessages(session.messages);
 }

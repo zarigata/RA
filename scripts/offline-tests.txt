@@ -201,3 +201,4 @@ ra/tests/board-workflow-plain-cost.test.ts
 ra/tests/board-workflow-plain-commands.test.ts
 ra/tests/board-workflow-plain-warnings.test.ts
 ra/tests/board-state-caps.test.ts
+ra/tests/session-summary-cache.test.ts

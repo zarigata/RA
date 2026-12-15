@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync, mkdirSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { sessionPath, RA_GLOBAL, type RaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
@@ -186,6 +186,7 @@ export function saveSession(session: Session): void {
     try { renameSync(p, `${p}.bak`); } catch { /* best effort */ }
   }
   renameSync(tmp, p);
+  summaryCache.delete(p);
 }
 
 export function appendMessage(session: Session, role: Message["role"], content: string): void {
@@ -207,6 +208,139 @@ export function listSessions(): Session[] {
     } catch {
       /* skip corrupt session files */
     }
+  }
+  return out.sort((a, b) => (b.updated ?? b.created ?? 0) - (a.updated ?? a.created ?? 0));
+}
+
+/** Session-list preview length (first user words, redacted). */
+export const SESSION_PREVIEW_CHARS = 120;
+
+/** Redacted one-line preview: first user message, else first message. */
+export function previewFromMessages(messages: Message[]): string {
+  const first = messages.find((m) => m.role === "user") ?? messages[0];
+  if (!first) return "";
+  const flat = redact(first.content).text.replace(/\s+/g, " ").trim();
+  if (flat.length <= SESSION_PREVIEW_CHARS) return flat;
+  return `${flat.slice(0, SESSION_PREVIEW_CHARS - 1).trimEnd()}…`;
+}
+
+/**
+ * Everything list surfaces (Board, daemon /sessions, remote list)
+ * show about a session — no message bodies. Summaries are small, so
+ * they can be cached and copied cheaply; full Session objects cannot
+ * (measured 2026-12-14 on a 3,530-session store: listSessions warm
+ * 153–183 ms, structuredClone of all sessions 122 ms, stat of all
+ * files ~15 ms).
+ */
+export interface SessionSummary {
+  id: string;
+  cwd: string;
+  created: number;
+  updated: number | null;
+  modelOverride: string | null;
+  parentId: string | null;
+  messageCount: number;
+  checkpointCount: number;
+  /** Redacted preview (previewFromMessages), computed once per file version. */
+  preview: string;
+}
+
+export function summarizeSession(s: Session): SessionSummary {
+  return {
+    id: s.id,
+    cwd: s.cwd,
+    created: s.created,
+    updated: s.updated ?? null,
+    modelOverride: s.modelOverride ?? null,
+    parentId: s.parentId ?? null,
+    messageCount: s.messages.length,
+    checkpointCount: (s.checkpoints ?? []).length,
+    preview: previewFromMessages(s.messages),
+  };
+}
+
+/** Bound on cached summaries (PROVISIONAL); oldest entries evict first. */
+export const SESSION_SUMMARY_CACHE_MAX = 8192;
+
+interface SummaryCacheEntry {
+  mtimeMs: number;
+  size: number;
+  /** null = corrupt/unusable file at this version (skip, as listSessions does). */
+  summary: SessionSummary | null;
+}
+
+const summaryCache = new Map<string, SummaryCacheEntry>();
+
+/** Test/ops visibility: how many file versions the summary cache holds. */
+export function sessionSummaryCacheSize(): number {
+  return summaryCache.size;
+}
+
+/**
+ * Session summaries, newest first — the cached twin of listSessions
+ * for hot list surfaces. Honesty rules: every call readdir+stats the
+ * store, so changed (mtime or size), new, and deleted files are seen
+ * on the next call; a file that changes mid-read is returned fresh
+ * but not cached; corrupt files are skipped exactly as listSessions
+ * skips them; returned summaries are copies, so caller mutation can
+ * never poison the cache. The one inherent bound: a rewrite that
+ * preserves both mtime and size is indistinguishable from no change
+ * (same-process saves/deletes invalidate explicitly to cover that).
+ */
+export function listSessionSummaries(
+  dir: string = join(RA_GLOBAL, "sessions"),
+  maxEntries: number = SESSION_SUMMARY_CACHE_MAX,
+): SessionSummary[] {
+  const prefix = dir.endsWith("/") ? dir : `${dir}/`;
+  if (!existsSync(dir)) {
+    for (const key of summaryCache.keys()) if (key.startsWith(prefix)) summaryCache.delete(key);
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: SessionSummary[] = [];
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith(".json")) continue;
+    const path = join(dir, f);
+    let st: { mtimeMs: number; size: number };
+    try {
+      st = statSync(path);
+    } catch {
+      summaryCache.delete(path);
+      continue;
+    }
+    seen.add(path);
+    const hit = summaryCache.get(path);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+      if (hit.summary) out.push({ ...hit.summary });
+      continue;
+    }
+    let summary: SessionSummary | null = null;
+    try {
+      const s = normalizeSession(JSON.parse(readFileSync(path, "utf-8")), "");
+      if (s && s.cwd) summary = summarizeSession(s);
+    } catch {
+      /* corrupt session file — skipped, same as listSessions */
+    }
+    // Cache only if the file held still while we read it; a mid-read
+    // change means the stat no longer describes these bytes.
+    try {
+      const after = statSync(path);
+      if (after.mtimeMs === st.mtimeMs && after.size === st.size) {
+        summaryCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, summary });
+      } else {
+        summaryCache.delete(path);
+      }
+    } catch {
+      summaryCache.delete(path);
+    }
+    if (summary) out.push({ ...summary });
+  }
+  for (const key of summaryCache.keys()) {
+    if (key.startsWith(prefix) && !seen.has(key)) summaryCache.delete(key);
+  }
+  while (summaryCache.size > maxEntries) {
+    const oldest = summaryCache.keys().next().value as string;
+    summaryCache.delete(oldest);
   }
   return out.sort((a, b) => (b.updated ?? b.created ?? 0) - (a.updated ?? a.created ?? 0));
 }
@@ -380,6 +514,7 @@ export function deleteSession(id: string): boolean {
       const s = normalizeSession(JSON.parse(readFileSync(join(dir, f), "utf-8")), "");
       if (s && s.id === id) {
         unlinkSync(join(dir, f));
+        summaryCache.delete(join(dir, f));
         return true;
       }
     } catch {

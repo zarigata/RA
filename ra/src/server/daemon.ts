@@ -6,7 +6,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadSession, appendMessage, listSessions, deleteSession, type Session } from "./session.ts";
+import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
 import { AgentTreeStore, buildBoardState, buildBoardTelemetry, buildWebState, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
 import { isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
@@ -208,7 +208,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
 
       // GET /api/tree — nested agent/subagent tree.
       if (req.method === "GET" && path === "/api/tree") {
-        treeStore.seedFromSessions(listSessions());
+        treeStore.seedFromSessions(listSessionSummaries());
         return json({ tree: treeStore.tree() }, 200, cookieHeaders);
       }
 
@@ -269,12 +269,12 @@ export function startDaemon(opts: DaemonOptions = {}) {
       // GET /sessions — metadata only. Full transcripts stay behind
       // GET /session?cwd=; the list never embeds message bodies.
       if (req.method === "GET" && path === "/sessions") {
-        const sessions = listSessions().map((s) => ({
+        const sessions = listSessionSummaries().map((s) => ({
           id: s.id,
           cwd: s.cwd,
           created: s.created,
-          messages: s.messages.length,
-          model: s.modelOverride ?? null,
+          messages: s.messageCount,
+          model: s.modelOverride,
           status: "saved",
         }));
         return json({ sessions }, 200, cookieHeaders);

@@ -24,8 +24,8 @@ import { join } from "node:path";
 import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
 import { effortFor, profileSummary, providerEffortParams, providerKindForProfile, resolveRunHarness } from "../harness/wiring.ts";
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
-import { findSession, listSessions, type Session } from "./session.ts";
-import { buildTranscript, sessionPreview } from "./transcript.ts";
+import { findSession, listSessionSummaries, type Session } from "./session.ts";
+import { buildTranscript } from "./transcript.ts";
 import { plainApprovalText, plainDisplayName, plainFileList, plainImportedSource, plainPromptUpChange, plainSkillDescription, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
@@ -204,7 +204,7 @@ export class AgentTreeStore {
   }
 
   /** Seed one root per persisted session so the tree is never empty theatre. */
-  seedFromSessions(sessions: Session[]): void {
+  seedFromSessions(sessions: Array<{ id: string; cwd: string; created: number; modelOverride?: string | null }>): void {
     for (const s of sessions) {
       // Seeding fills an empty tree; it must never push live nodes
       // out of a full one (W2: 1000+ persisted sessions exist).
@@ -217,7 +217,7 @@ export class AgentTreeStore {
         task: s.cwd,
         status: "saved",
         kind: "session",
-        model: s.modelOverride,
+        model: s.modelOverride ?? undefined,
         tokensIn: 0,
         tokensOut: 0,
         costUsd: 0,
@@ -531,7 +531,7 @@ export interface HybridBenchBoardInfo {
 }
 
 export function buildWebState(store: AgentTreeStore, startedAt: number): WebState {
-  const sessions = listSessions();
+  const sessions = listSessionSummaries();
   const now = Date.now();
   store.seedFromSessions(sessions);
   const profiles = listHarnessProfiles();
@@ -546,20 +546,20 @@ export function buildWebState(store: AgentTreeStore, startedAt: number): WebStat
       // P4.4: the Board shows the RESOLVED profile in force, through the
       // same validated resolver the runner uses — never a re-derivation.
       const resolved = s.modelOverride ? resolveRunHarness(s.modelOverride) : null;
-      const preview = sessionPreview(s);
+      const preview = s.preview;
       return {
         id: s.id,
         cwd: s.cwd,
         created: s.created,
-        updated: s.updated ?? null,
-        messages: s.messages.length,
+        updated: s.updated,
+        messages: s.messageCount,
         preview,
         starterTitle: starterConversationTitle({ cwd: s.cwd, preview }),
         starterMeta: starterConversationMeta(
-          { cwd: s.cwd, created: s.created, updated: s.updated ?? null, messages: s.messages.length },
+          { cwd: s.cwd, created: s.created, updated: s.updated, messages: s.messageCount },
           now,
         ),
-        model: s.modelOverride ?? null,
+        model: s.modelOverride,
         harness: resolved ? profileSummary(resolved) : null,
       };
     }),

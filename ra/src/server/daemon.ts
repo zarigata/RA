@@ -36,6 +36,12 @@ export interface DaemonOptions {
    *  default and oversized values clamp, so the guard cannot be
    *  disabled by accident. */
   maxSseSubscribers?: number;
+  /** Max queued (undelivered) SSE bytes per subscriber before it
+   *  counts as a slow consumer and is dropped. Default
+   *  SSE_MAX_QUEUED_BYTES; invalid values fall back to the default
+   *  and oversized values clamp, so the guard cannot be disabled
+   *  by accident. */
+  maxSseQueuedBytes?: number;
 }
 
 const DEFAULT_PORT = 8080;
@@ -423,12 +429,58 @@ export const MAX_SSE_SUBSCRIBERS = 64;
 export const MAX_SSE_SUBSCRIBERS_CEILING = 1024;
 
 /** Frames one subscriber stream may queue undelivered before it
- *  counts as a slow consumer (the stream's highWaterMark, so
- *  `desiredSize <= 0` means this many frames are backed up).
+ *  counts as a slow consumer. Kept as a count bound alongside
+ *  the byte bound below (via the per-frame cost floor in
+ *  `sseFrameQueueCost`), so a flood of tiny heartbeat frames
+ *  cannot queue unbounded frame objects under the byte budget.
  *  16 PROVISIONAL: state + telemetry + heartbeat bursts for a
  *  healthy tab are a handful of frames; a client 16 frames
  *  behind is not reading. */
 export const SSE_MAX_QUEUED_FRAMES = 16;
+
+/** Queued (undelivered) bytes one subscriber stream may hold
+ *  before it counts as a slow consumer (P9, 2026-12-15; the
+ *  frame-count bound alone let 16 large state frames queue:
+ *  measured state frame 45,140 B empty-tree, ~576 KB with 128
+ *  maxed tree nodes, telemetry ~1-2.5 KB, heartbeat 13 B — so
+ *  ~9.2 MB per non-draining subscriber, ~590 MB at the 64 cap).
+ *  1 MiB PROVISIONAL: holds one maxed state frame plus telemetry
+ *  headroom; worst case at the subscriber cap is ~64 MiB. */
+export const SSE_MAX_QUEUED_BYTES = 1024 * 1024;
+
+/** Hard ceiling for an operator-injected byte budget: a value
+ *  past this is a typo that would silently disable the guard,
+ *  so it clamps instead of applying. PROVISIONAL. */
+export const SSE_MAX_QUEUED_BYTES_CEILING = 16 * 1024 * 1024;
+
+/** Resolve an injected byte budget: a finite value >= 1 floors
+ *  to an integer and clamps to the ceiling; anything else
+ *  (undefined, 0, negative, NaN, Infinity) falls back to the
+ *  default so the guard cannot be disabled by accident. */
+export function resolveSseQueuedBytes(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value < 1) return SSE_MAX_QUEUED_BYTES;
+  return Math.min(Math.floor(value), SSE_MAX_QUEUED_BYTES_CEILING);
+}
+
+/** What one queued frame costs against the byte budget: its
+ *  real byte length, floored at budget/SSE_MAX_QUEUED_FRAMES so
+ *  the frame-count bound survives for tiny frames (16 queued
+ *  heartbeats exhaust the budget exactly like 16 state frames
+ *  did under the count-only bound). */
+export function sseFrameQueueCost(frameBytes: number, budget: number): number {
+  return Math.max(frameBytes, Math.ceil(budget / SSE_MAX_QUEUED_FRAMES));
+}
+
+/** Queuing strategy for a subscriber stream: highWaterMark is
+ *  the byte budget and `size()` charges each frame its
+ *  `sseFrameQueueCost`, so `desiredSize` reads as remaining
+ *  queued-byte budget. */
+export function sseQueuingStrategy(budget: number): QueuingStrategy<Uint8Array> {
+  return {
+    highWaterMark: budget,
+    size: (frame) => sseFrameQueueCost(frame.byteLength, budget),
+  };
+}
 
 /** Resolve an injected subscriber cap: a finite value >= 1 floors
  *  to an integer and clamps to the ceiling; anything else
@@ -442,24 +494,33 @@ export function resolveSseSubscriberCap(value: number | undefined): number {
 /** SSE subscriber registry with the cap + slow-consumer
  *  backpressure in one place (unit-testable with fake
  *  controllers, where live sockets cannot prove queueing).
- *  Send path: a controller whose `desiredSize` is <= 0 already
- *  holds SSE_MAX_QUEUED_FRAMES undelivered frames — it is not
- *  draining, so instead of buffering forever it is dropped:
- *  removed from the registry (slot freed) and errored, which
- *  discards its queued frames immediately (`close()` would keep
- *  them buffered for a reader that may never come, so churned
- *  dropped streams could still pile up memory). EventSource
- *  treats the error as a disconnect and auto-reconnects for
- *  fresh state. A null desiredSize (stream already closed/
+ *  Send path: `desiredSize` is the subscriber's remaining
+ *  queued-byte budget (see `sseQueuingStrategy`). A frame that
+ *  does not fit the remaining budget means the queue is not
+ *  draining — instead of buffering forever the subscriber is
+ *  dropped: removed from the registry (slot freed) and
+ *  errored, which discards its queued frames immediately
+ *  (`close()` would keep them buffered for a reader that may
+ *  never come, so churned dropped streams could still pile up
+ *  memory). EventSource treats the error as a disconnect and
+ *  auto-reconnects for fresh state. One exception: a single
+ *  frame larger than the whole budget on an empty queue
+ *  (desiredSize still at the full budget) is delivered — a
+ *  healthy tab must always be able to receive one state frame,
+ *  so the true bound is max(budget, largest single frame), and
+ *  the next frame drops the subscriber if that frame is still
+ *  undrained. A null desiredSize (stream already closed/
  *  errored) drops the same way. Healthy subscribers are never
  *  affected by a neighbour's drop. */
 export class SseHub {
   readonly cap: number;
+  readonly maxQueuedBytes: number;
   private readonly subscribers = new Set<SseController>();
   private readonly encoder = new TextEncoder();
 
-  constructor(cap: number | undefined = undefined) {
+  constructor(cap: number | undefined = undefined, maxQueuedBytes: number | undefined = undefined) {
     this.cap = resolveSseSubscriberCap(cap);
+    this.maxQueuedBytes = resolveSseQueuedBytes(maxQueuedBytes);
   }
 
   get size(): number {
@@ -486,7 +547,12 @@ export class SseHub {
    *  Returns true when the frame was queued. */
   sendRaw(controller: SseController, frame: Uint8Array): boolean {
     const desired = controller.desiredSize;
-    if (desired === null || desired <= 0) {
+    const cost = sseFrameQueueCost(frame.byteLength, this.maxQueuedBytes);
+    // Drop when the frame does not fit the remaining budget,
+    // unless the queue is empty (desiredSize at the full
+    // budget): one oversized frame is delivered to a healthy
+    // reader rather than making state undeliverable.
+    if (desired === null || (desired < cost && desired < this.maxQueuedBytes)) {
       this.drop(controller);
       return false;
     }
@@ -549,7 +615,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
     cwd,
     busyElsewhere: () => boardWorkflow.busy,
   });
-  const sseHub = new SseHub(opts.maxSseSubscribers);
+  const sseHub = new SseHub(opts.maxSseSubscribers, opts.maxSseQueuedBytes);
 
   function broadcastState(): void {
     if (!sseHub.size) return;
@@ -733,10 +799,11 @@ export function startDaemon(opts: DaemonOptions = {}) {
             if (controllerRef) sseHub.remove(controllerRef);
           },
         },
-        // highWaterMark is the slow-consumer bound: desiredSize
-        // hits 0 once this many frames sit undelivered, and the
-        // hub drops the subscriber instead of queueing more.
-        { highWaterMark: SSE_MAX_QUEUED_FRAMES },
+        // Byte-budget queuing strategy is the slow-consumer
+        // bound: desiredSize is the remaining queued-byte
+        // budget, and the hub drops a subscriber whose next
+        // frame does not fit instead of queueing more.
+        sseQueuingStrategy(sseHub.maxQueuedBytes),
       );
       return new Response(stream, {
         headers: {

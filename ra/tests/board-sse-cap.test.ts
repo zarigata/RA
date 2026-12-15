@@ -7,7 +7,8 @@
 // subscribers are capped (503 too_many_streams + Retry-After over
 // cap, HEAD never consumes a slot, 401/403/405/OPTIONS precedence
 // unchanged) and a controller whose queue is not draining
-// (desiredSize <= 0 at the stream highWaterMark) is dropped and
+// (frame does not fit the remaining queued-byte budget — see
+// board-sse-byte-bound.test.ts) is dropped and
 // errored — queue discarded, slot freed — instead of buffering
 // forever. Healthy subscribers are unaffected.
 
@@ -18,9 +19,13 @@ import { join } from "node:path";
 import {
   MAX_SSE_SUBSCRIBERS,
   MAX_SSE_SUBSCRIBERS_CEILING,
+  SSE_MAX_QUEUED_BYTES,
   SSE_MAX_QUEUED_FRAMES,
   SseHub,
   resolveSseSubscriberCap,
+  resolveSseQueuedBytes,
+  sseFrameQueueCost,
+  sseQueuingStrategy,
   startDaemon,
 } from "../src/server/daemon.ts";
 
@@ -37,7 +42,7 @@ type FakeController = {
   close(): void;
 };
 
-function fake(desiredSize: number | null = SSE_MAX_QUEUED_FRAMES): FakeController {
+function fake(desiredSize: number | null = SSE_MAX_QUEUED_BYTES): FakeController {
   return {
     desiredSize,
     frames: [],
@@ -45,7 +50,7 @@ function fake(desiredSize: number | null = SSE_MAX_QUEUED_FRAMES): FakeControlle
     closed: false,
     enqueue(frame) {
       this.frames.push(frame);
-      if (this.desiredSize !== null) this.desiredSize -= 1;
+      if (this.desiredSize !== null) this.desiredSize -= sseFrameQueueCost(frame.byteLength, SSE_MAX_QUEUED_BYTES);
     },
     error(e) {
       this.errored = e;
@@ -61,6 +66,8 @@ describe("resolveSseSubscriberCap (unit)", () => {
   test("defaults: 64 subscribers, 16 queued frames, 1024 ceiling", () => {
     expect(MAX_SSE_SUBSCRIBERS).toBe(64);
     expect(SSE_MAX_QUEUED_FRAMES).toBe(16);
+    expect(SSE_MAX_QUEUED_BYTES).toBe(1024 * 1024);
+    expect(resolveSseQueuedBytes(undefined)).toBe(SSE_MAX_QUEUED_BYTES);
     expect(MAX_SSE_SUBSCRIBERS_CEILING).toBe(1024);
   });
 
@@ -188,9 +195,9 @@ describe("SseHub slow-consumer backpressure (unit, fake controllers)", () => {
           controller = c;
         },
       },
-      { highWaterMark: SSE_MAX_QUEUED_FRAMES },
+      sseQueuingStrategy(SSE_MAX_QUEUED_BYTES),
     );
-    expect(controller.desiredSize).toBe(SSE_MAX_QUEUED_FRAMES);
+    expect(controller.desiredSize).toBe(SSE_MAX_QUEUED_BYTES);
     hub.add(controller);
     // Nobody reads: exactly HWM frames queue, desiredSize drains to 0.
     for (let i = 0; i < SSE_MAX_QUEUED_FRAMES; i++) {
@@ -213,7 +220,7 @@ describe("SseHub slow-consumer backpressure (unit, fake controllers)", () => {
           controller = c;
         },
       },
-      { highWaterMark: SSE_MAX_QUEUED_FRAMES },
+      sseQueuingStrategy(SSE_MAX_QUEUED_BYTES),
     );
     hub.add(controller);
     const reader = stream.getReader();

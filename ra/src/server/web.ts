@@ -2184,7 +2184,13 @@ function enhanceTableScrollRegions() {
     if (headingEl) {
       const clone = headingEl.cloneNode(true);
       for (const junk of clone.querySelectorAll('.kicker, [id$="-count"]')) junk.remove();
-      heading = clone.textContent;
+      heading = clone.textContent.trim();
+      if (!heading) {
+        // Some headings are kicker + live count only (Sessions):
+        // the kicker word is the title there.
+        const kicker = headingEl.querySelector('.kicker');
+        heading = kicker ? kicker.textContent : '';
+      }
     }
     const index = section ? section.querySelectorAll('.table-scroll').length : 0;
     const outer = el('div', 'table-scroll');

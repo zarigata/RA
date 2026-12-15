@@ -122,6 +122,14 @@ export const TREE_MAX_DEPTH = 128;
  * while Starter shows 6 + 6. Advanced labels the cap, never hides it. */
 export const BOARD_SESSIONS_CAP = 100;
 export const BOARD_TASKS_CAP = 100;
+/** Tree roots in the state payload (2026-12-14, PROVISIONAL, mirrors
+ * sessions/tasks): measured on a real store the tree slice was
+ * 278,944 B of a 388,607 B payload — 1,024 seeded "saved" session
+ * roots re-sent on every SSE state event and rebuilt as DOM, while
+ * sessions/tasks already capped at 100. Live roots are never dropped
+ * to meet the cap (see capTreeRoots); the true root total rides
+ * beside the slice as `treeTotal` and Advanced labels it. */
+export const BOARD_TREE_CAP = 100;
 
 /** Newest-first cap with the true total kept for honest labelling. */
 export function capNewest<T>(rows: readonly T[], cap: number): { rows: T[]; total: number } {
@@ -137,6 +145,47 @@ export function capTasks(tasks: readonly TaskRow[], cap = BOARD_TASKS_CAP): { ro
     .sort((a, b) => (start(b.t) - start(a.t)) || (a.i - b.i))
     .map(({ t }) => t);
   return capNewest(sorted, cap);
+}
+
+/** True when any node in the subtree is running (iterative: hostile
+ * depth must not overflow the stack on a state build). */
+function containsRunning(root: TreeNode): boolean {
+  const stack: TreeNode[] = [root];
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (n.status === "running") return true;
+    for (const c of n.children ?? []) stack.push(c);
+  }
+  return false;
+}
+
+/**
+ * Cap serialized tree roots without ever hiding live work: roots
+ * containing a running node are always kept (even past the cap),
+ * then non-"saved" roots, then newest seeded "saved" session roots;
+ * ties keep input order. Returned rows preserve the tree's own
+ * (startedAt-ascending) order so renders stay stable. Band/tasks are
+ * computed from the full tree elsewhere — only the payload/DOM slice
+ * shrinks, and `total` keeps the label honest.
+ */
+export function capTreeRoots(roots: readonly TreeNode[], cap = BOARD_TREE_CAP): { rows: TreeNode[]; total: number } {
+  const total = roots.length;
+  if (total <= cap) return { rows: [...roots], total };
+  const rank = (n: TreeNode) => (containsRunning(n) ? 0 : n.status !== "saved" ? 1 : 2);
+  const start = (n: TreeNode) => (Number.isFinite(n.startedAt) ? n.startedAt : Number.NEGATIVE_INFINITY);
+  const ranked = roots
+    .map((n, i) => ({ n, i, r: rank(n) }))
+    .sort((a, b) => (a.r - b.r) || (start(b.n) - start(a.n)) || (a.i - b.i));
+  const liveRoots = ranked.filter((x) => x.r === 0).length;
+  const keep = new Set(ranked.slice(0, Math.max(cap, liveRoots)).map((x) => x.n));
+  return { rows: roots.filter((n) => keep.has(n)), total };
+}
+
+/** Honest Advanced tree label: the cap is stated, never silent. */
+export function treeCountLabel(shown: number, total: number): string {
+  return total > shown
+    ? `showing ${shown} of ${total} root(s) — live roots always kept, then newest`
+    : `${total} root(s)`;
 }
 
 /** Honest Advanced count label: the cap is stated, never silent. */
@@ -317,6 +366,8 @@ export interface WebState {
   /** True session count when `sessions` is capped to the newest. */
   sessionsTotal: number;
   tree: TreeNode[];
+  /** True tree-root count when `tree` is capped (live roots always kept). */
+  treeTotal: number;
   harness: {
     profiles: number;
     tiers: Record<string, number>;
@@ -531,13 +582,22 @@ export interface HybridBenchBoardInfo {
 }
 
 export function buildWebState(store: AgentTreeStore, startedAt: number): WebState {
+  return buildWebStateFull(store, startedAt).state;
+}
+
+/** State plus the uncapped tree: buildBoardState derives band/tasks
+ * from the full tree so capping the payload slice never shrinks
+ * totals or hides active work from the numbers. */
+function buildWebStateFull(store: AgentTreeStore, startedAt: number): { state: WebState; fullTree: TreeNode[] } {
   const sessions = listSessionSummaries();
   const now = Date.now();
   store.seedFromSessions(sessions);
+  const fullTree = store.tree();
+  const cappedTree = capTreeRoots(fullTree);
   const profiles = listHarnessProfiles();
   const tiers: Record<string, number> = {};
   for (const p of profiles) tiers[p.tier] = (tiers[p.tier] ?? 0) + 1;
-  return {
+  return { fullTree, state: {
     ok: true,
     generatedAt: new Date().toISOString(),
     health: { pid: process.pid, uptimeMs: Date.now() - startedAt },
@@ -563,13 +623,14 @@ export function buildWebState(store: AgentTreeStore, startedAt: number): WebStat
         harness: resolved ? profileSummary(resolved) : null,
       };
     }),
-    tree: store.tree(),
+    tree: cappedTree.rows,
+    treeTotal: cappedTree.total,
     harness: {
       profiles: profiles.length,
       tiers,
       smokePassed: profiles.filter((p) => p.evalStatus === "smoke-passed").length,
     },
-  };
+  } };
 }
 
 function flatten(nodes: TreeNode[], out: TreeNode[] = []): TreeNode[] {
@@ -1057,7 +1118,7 @@ export function buildBoardState(
   cwd = process.cwd(),
   comparePair?: readonly [string, string] | null,
 ): BoardState {
-  const base = buildWebState(store, startedAt);
+  const { state: base, fullTree } = buildWebStateFull(store, startedAt);
   const profiles = listHarnessProfiles();
   const smoke = cachedSmoke(profiles);
   const smokeById = new Map(smoke.profiles.map((p) => [p.id, p]));
@@ -1100,9 +1161,9 @@ export function buildBoardState(
     ...base,
     intelligence,
     hybridBench,
-    band: boardBand(base.tree, intelligence),
+    band: boardBand(fullTree, intelligence),
     ...(() => {
-      const live = buildTasks(base.tree);
+      const live = buildTasks(fullTree);
       const liveIds = new Set(live.map((t) => t.id));
       const now = Date.now();
       const capped = capTasks([...live, ...workflowRunTasks().filter((t) => !liveIds.has(t.id)), ...benchRunTasks().filter((t) => !liveIds.has(t.id)), ...legionRunTasks().filter((t) => !liveIds.has(t.id))]);
@@ -2275,6 +2336,8 @@ function render(s) {
   document.getElementById('session-count').textContent = (s.sessionsTotal > s.sessions.length ? 'showing newest ' + s.sessions.length + ' of ' + s.sessionsTotal : s.sessions.length) + ' session(s)';
   renderBand(s.band);
   renderTasksInto(document.getElementById('board'), s.tasks, s.tasksTotal);
+  var treeCount = document.getElementById('tree-count');
+  if (treeCount) treeCount.textContent = (s.treeTotal > s.tree.length ? 'showing ' + s.tree.length + ' of ' + s.treeTotal + ' root(s) — live roots always kept, then newest' : s.tree.length + ' root(s)');
   renderTreeInto(document.getElementById('tree'), s.tree);
   renderSessionsInto(document.getElementById('sessions'), s.sessions);
   if (typeof renderStarterStatus === 'function') renderStarterStatus(s);
@@ -4326,7 +4389,7 @@ ${renderStarter(state)}
 <select id="board-status" aria-label="Filter by status"><option value="">all statuses</option><option>running</option><option>done</option><option>error</option><option>cancelled</option><option>saved</option></select></div>
 <div id="board">${renderTasks(state.tasks, state.tasksTotal)}</div>
 ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</div></section>
-<section id="tree-section"><h2><span class="kicker">Legion</span>Agent tree (live)</h2><div id="tree">${renderTreeNodes(state.tree)}</div></section>
+<section id="tree-section"><h2><span class="kicker">Legion</span>Agent tree (live) <span id="tree-count">${treeCountLabel(state.tree.length, state.treeTotal ?? state.tree.length)}</span></h2><div id="tree">${renderTreeNodes(state.tree)}</div></section>
 <section id="node-panel"><h2><span class="kicker">Node</span>Detail</h2><div id="node-panel-body"><p class="empty">Select a node in the tree. Finished branches stay collapsed; running branches stay open.</p></div></section>
 <section id="moa-section"><h2><span class="kicker">MoA</span>Proposals · critics · synthesis</h2>${renderMoa(state.moa)}</section>
 <section id="swarm-section"><h2><span class="kicker">Swarm</span>Worktrees</h2>${renderSwarm(state.swarm)}</section>

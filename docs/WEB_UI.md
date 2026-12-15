@@ -409,6 +409,22 @@ to `/api/run` and friends are refused before any side effect), and
 CORS headers are ever emitted. CLI clients (no `Origin`) and the
 same-origin Board are unaffected.
 
+Auth-failure rate limit (2026-12-15): presented-but-wrong tokens are
+counted per socket address (never a forwarded-for header); over 20 in
+60 s the daemon answers 429 + `Retry-After` without comparing the token
+at all. A missing token is a first visit and is never counted; a
+correct token clears the bucket.
+
+Auth-refusal audit (2026-12-15): wrong-token 401s, rate-limit 429s, and
+drive-by 403s are recorded in a bounded in-memory ring (newest 200) with
+per-kind totals since daemon start — restart clears it. Entries are
+secret-free by construction: kind, time, whitelisted method, pathname
+only (never the query string, where `?token=` lives), socket client
+address, and drive-by category. Presented tokens, headers, cookies,
+bodies, and user agents are never recorded. Read it auth-gated at
+`GET /api/auth-audit` or in the Advanced Board **Sign-in guard**
+section; Starter mode does not surface it.
+
 ## Craft law
 
 Hand-written CSS, ink/stone/brass (director-approved 2026-12-04),

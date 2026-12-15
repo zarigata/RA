@@ -134,7 +134,16 @@ function shown(value: string): string {
  * Named refusal for a drive-by-shaped request, or null when the request may
  * proceed to the token check / routing. Pure: headers + bind host only.
  */
-export function driveByRefusal(req: Request, url: URL, bindHost: string): string | null {
+export type DriveByCategory = "untrusted-host" | "cross-origin" | "cross-site";
+
+export interface DriveByRefusal {
+  category: DriveByCategory;
+  message: string;
+}
+
+/** Refusal with its audit category (category only is ever logged —
+ *  raw Host/Origin header values never enter the audit ring). */
+export function driveByRefusalDetail(req: Request, url: URL, bindHost: string): DriveByRefusal | null {
   const hostHeader = (req.headers.get("host") ?? url.host).trim().toLowerCase();
   const hostname = hostnameOf(hostHeader);
   const bind = bindHost.trim().toLowerCase().replace(/^\[|\]$/g, "");
@@ -144,7 +153,7 @@ export function driveByRefusal(req: Request, url: URL, bindHost: string): string
       ? isLoopbackHostname(hostname)
       : hostname === bind || isLoopbackHostname(hostname);
     if (!hostOk) {
-      return `drive-by refused: untrusted Host "${shown(hostHeader)}" for this daemon (DNS-rebinding guard)`;
+      return { category: "untrusted-host", message: `drive-by refused: untrusted Host "${shown(hostHeader)}" for this daemon (DNS-rebinding guard)` };
     }
   }
   const origin = req.headers.get("origin");
@@ -156,14 +165,18 @@ export function driveByRefusal(req: Request, url: URL, bindHost: string): string
       originHost = null;
     }
     if (!originHost || originHost !== hostHeader) {
-      return `drive-by refused: cross-origin request from "${shown(origin)}" (the Board is same-origin only)`;
+      return { category: "cross-origin", message: `drive-by refused: cross-origin request from "${shown(origin)}" (the Board is same-origin only)` };
     }
   }
   const fetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
   if (fetchSite === "cross-site" && req.method !== "GET" && req.method !== "HEAD") {
-    return "drive-by refused: cross-site request to a state-changing route (Sec-Fetch-Site guard)";
+    return { category: "cross-site", message: "drive-by refused: cross-site request to a state-changing route (Sec-Fetch-Site guard)" };
   }
   return null;
+}
+
+export function driveByRefusal(req: Request, url: URL, bindHost: string): string | null {
+  return driveByRefusalDetail(req, url, bindHost)?.message ?? null;
 }
 
 // Auth-failure rate limit (P9, 2026-12-15): token auth was enforced
@@ -253,5 +266,121 @@ export class AuthFailureLimiter {
 
   recordSuccess(client: string | null | undefined): void {
     this.failures.delete(this.key(client));
+  }
+}
+
+// Auth-refusal audit log (P9, 2026-12-15): refusals used to be
+// answered and forgotten — an operator could not tell token
+// guessing or a DNS-rebinding attempt from a typo, nor when it
+// happened. Bounded in-memory ring + monotonic per-kind totals
+// since daemon start (restart clears it; the Board says so).
+// Secret-free by construction: kind, time, method, pathname only
+// (never the query string, where ?token= lives), socket client
+// address, drive-by category. Presented tokens, headers, cookies,
+// bodies, and user agents are never recorded — record() accepts
+// no field that could carry them, and every string it does accept
+// is sanitised and capped so hostile input cannot bloat or break
+// out of the ring. Missing-token first visits and correct tokens
+// are not audited. Cap PROVISIONAL for director retune.
+
+export const AUTH_AUDIT_CAP = 200;
+export const AUTH_AUDIT_CAP_CEILING = 5000;
+
+export type AuthAuditKind = "wrong-token" | "rate-limited" | "drive-by";
+
+export interface AuthAuditEntry {
+  /** Epoch ms of the refusal. */
+  at: number;
+  kind: AuthAuditKind;
+  /** Drive-by category; null for token refusals. */
+  category: DriveByCategory | null;
+  method: string;
+  /** Pathname only — query/fragment stripped defensively. */
+  path: string;
+  /** Socket client address (capped), or "unknown". */
+  client: string;
+}
+
+export interface AuthAuditSnapshot {
+  cap: number;
+  /** All refusals since daemon start (survives ring eviction). */
+  total: number;
+  totals: Record<AuthAuditKind, number>;
+  /** Newest first, at most `cap` entries. */
+  entries: AuthAuditEntry[];
+}
+
+const AUDIT_CATEGORIES: ReadonlySet<string> = new Set(["untrusted-host", "cross-origin", "cross-site"]);
+
+const AUDIT_METHODS: ReadonlySet<string> = new Set([
+  "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS",
+]);
+
+function auditMethod(method: string | null | undefined): string {
+  // Whitelist only: a method string is attacker-controlled and must
+  // never become a channel for smuggling secret fragments into the log.
+  const m = (method ?? "").trim().toUpperCase();
+  return AUDIT_METHODS.has(m) ? m : "?";
+}
+
+function auditPath(path: string | null | undefined): string {
+  // Pathname only: cut any query/fragment even if a caller passes a
+  // full URL path, then neutralise controls and cap the length.
+  const raw = (path ?? "").split(/[?#]/)[0] ?? "";
+  const clean = raw.replace(/[^\x21-\x7e]/g, "?").slice(0, 200);
+  return clean || "/";
+}
+
+function auditClient(client: string | null | undefined): string {
+  const c = (client ?? "").trim().toLowerCase().replace(/[^\x21-\x7e]/g, "?").slice(0, 64);
+  return c || "unknown";
+}
+
+export class AuthAuditLog {
+  readonly cap: number;
+  private ring: AuthAuditEntry[] = [];
+  private totals: Record<AuthAuditKind, number> = { "wrong-token": 0, "rate-limited": 0, "drive-by": 0 };
+
+  constructor(cap: number = AUTH_AUDIT_CAP) {
+    this.cap =
+      Number.isFinite(cap) && cap >= 1 ? Math.min(Math.floor(cap), AUTH_AUDIT_CAP_CEILING) : AUTH_AUDIT_CAP;
+  }
+
+  record(
+    input: {
+      kind: AuthAuditKind;
+      category?: DriveByCategory | null;
+      method?: string | null;
+      path?: string | null;
+      client?: string | null;
+    },
+    now: number = Date.now(),
+  ): void {
+    const kind: AuthAuditKind =
+      input.kind === "rate-limited" || input.kind === "drive-by" ? input.kind : "wrong-token";
+    this.totals[kind]++;
+    this.ring.push({
+      at: Number.isFinite(now) ? now : Date.now(),
+      kind,
+      category:
+        kind === "drive-by" && input.category && AUDIT_CATEGORIES.has(input.category)
+          ? input.category
+          : null,
+      method: auditMethod(input.method),
+      path: auditPath(input.path),
+      client: auditClient(input.client),
+    });
+    if (this.ring.length > this.cap) this.ring.splice(0, this.ring.length - this.cap);
+  }
+
+  /** Copy-out snapshot, newest first; mutating it cannot reach the ring. */
+  snapshot(): AuthAuditSnapshot {
+    const totals = { ...this.totals };
+    return {
+      cap: this.cap,
+      total: totals["wrong-token"] + totals["rate-limited"] + totals["drive-by"],
+      totals,
+      entries: this.ring.slice().reverse().map((e) => ({ ...e })),
+    };
   }
 }

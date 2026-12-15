@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
 import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
-import { AuthFailureLimiter, driveByRefusal, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
+import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
 import { listHarnessProfiles } from "../harness/matrix.ts";
@@ -203,6 +203,7 @@ const DAEMON_ROUTES: Readonly<Record<string, readonly string[]>> = {
   "/api/events": ["GET"],
   "/api/state": ["GET"],
   "/api/board": ["GET"],
+  "/api/auth-audit": ["GET"],
   "/api/diff": ["GET"],
   "/api/workflow-runs": ["GET"],
   "/api/workflow-compare": ["GET"],
@@ -624,10 +625,13 @@ export function startDaemon(opts: DaemonOptions = {}) {
   });
   const sseHub = new SseHub(opts.maxSseSubscribers, opts.maxSseQueuedBytes);
   const authFailures = new AuthFailureLimiter(opts.authFailureLimit, opts.authFailureWindowMs);
+  // Secret-free refusal audit (auth.ts): wrong-token / rate-limited /
+  // drive-by, bounded ring + totals since daemon start.
+  const authAudit = new AuthAuditLog();
 
   function broadcastState(): void {
     if (!sseHub.size) return;
-    sseHub.broadcast("state", buildBoardState(treeStore, startedAt, cwd));
+    sseHub.broadcast("state", buildBoardState(treeStore, startedAt, cwd, null, authAudit.snapshot()));
   }
 
   // Telemetry tick keeps the Band's elapsed clock honest without a full
@@ -652,8 +656,11 @@ export function startDaemon(opts: DaemonOptions = {}) {
     // Drive-by guard before every route (health included): Host/Origin/
     // Sec-Fetch checks so a visited website cannot reach the loopback
     // daemon by simple POST or DNS rebinding (see auth.ts).
-    const driveBy = driveByRefusal(req, url, host);
-    if (driveBy) return json({ ok: false, error: driveBy }, 403);
+    const driveBy = driveByRefusalDetail(req, url, host);
+    if (driveBy) {
+      authAudit.record({ kind: "drive-by", category: driveBy.category, method: req.method, path, client: clientAddress });
+      return json({ ok: false, error: driveBy.message }, 403);
+    }
 
     // GET /health — liveness only (pid), safe without a token.
     // Its OPTIONS/405 answers are equally public (Allow only).
@@ -676,6 +683,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
       if (presented !== null) {
         const gate = authFailures.check(clientAddress);
         if (gate.limited) {
+          authAudit.record({ kind: "rate-limited", method: req.method, path, client: clientAddress });
           const retryAfterSeconds = Math.max(1, Math.ceil(gate.retryAfterMs / 1000));
           return json(
             {
@@ -691,7 +699,10 @@ export function startDaemon(opts: DaemonOptions = {}) {
         }
       }
       if (!tokenMatches(auth.token, presented)) {
-        if (presented !== null) authFailures.recordFailure(clientAddress);
+        if (presented !== null) {
+          authFailures.recordFailure(clientAddress);
+          authAudit.record({ kind: "wrong-token", method: req.method, path, client: clientAddress });
+        }
         return json({ ok: false, error: "unauthorized: web token required" }, 401);
       }
       authFailures.recordSuccess(clientAddress);
@@ -779,7 +790,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
       const cmp = (url.searchParams.get("compare") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       const pair = cmp.length === 2 ? ([cmp[0]!, cmp[1]!] as const) : null;
       const mode = url.searchParams.get("mode") === "advanced" ? "advanced" : "starter";
-      return new Response(renderBoard(buildBoardState(treeStore, startedAt, cwd, pair), { mode }), {
+      return new Response(renderBoard(buildBoardState(treeStore, startedAt, cwd, pair, authAudit.snapshot()), { mode }), {
         headers: { "Content-Type": "text/html; charset=utf-8", ...cookieHeaders },
       });
     }
@@ -825,7 +836,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
               try { controller.error(new Error("too_many_streams")); } catch { /* already closed */ }
               return;
             }
-            sseHub.send(controller, "state", buildBoardState(treeStore, startedAt, cwd));
+            sseHub.send(controller, "state", buildBoardState(treeStore, startedAt, cwd, null, authAudit.snapshot()));
           },
           cancel() {
             if (controllerRef) sseHub.remove(controllerRef);
@@ -854,7 +865,14 @@ export function startDaemon(opts: DaemonOptions = {}) {
 
     // GET /api/board — full Board state (band, tasks, views).
     if (method === "GET" && path === "/api/board") {
-      return json(buildBoardState(treeStore, startedAt, cwd), 200, cookieHeaders);
+      return json(buildBoardState(treeStore, startedAt, cwd, null, authAudit.snapshot()), 200, cookieHeaders);
+    }
+
+    // GET /api/auth-audit — secret-free refusal audit (auth-gated
+    // like every non-health route; the ring never holds tokens,
+    // headers, or query strings — see auth.ts).
+    if (method === "GET" && path === "/api/auth-audit") {
+      return json({ ok: true, audit: authAudit.snapshot() }, 200, cookieHeaders);
     }
 
     // GET /api/diff?file=REL[&cwd=DIR] — checkpoint → current line diff.

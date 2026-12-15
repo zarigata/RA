@@ -52,6 +52,7 @@ import { BoardSkillImportManager } from "./board-skills-import.ts";
 import { BoardSkillRemoveManager } from "./board-skills-remove.ts";
 import type { SkillFetcher } from "../skills-import.ts";
 import type { ApprovalDecision } from "../approvals.ts";
+import type { AuthAuditSnapshot } from "./auth.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
 /** "hook" nodes annotate lifecycle-hook firings (P4.8): role `hook:<name>`, task = event, result = decision. */
@@ -575,6 +576,8 @@ export interface BoardState extends WebState {
   intelligence: IntelligenceSnapshot | null;
   /** §18 hybrid bench: newest measurable run; provider-dead runs named as skipped, never as scores. */
   hybridBench: HybridBenchBoardInfo | null;
+  /** Secret-free auth-refusal audit since daemon start (advanced only); null when built without a daemon. */
+  authAudit?: AuthAuditSnapshot | null;
 }
 
 export interface HybridBenchBoardInfo {
@@ -1130,6 +1133,7 @@ export function buildBoardState(
   startedAt: number,
   cwd = process.cwd(),
   comparePair?: readonly [string, string] | null,
+  authAudit: AuthAuditSnapshot | null = null,
 ): BoardState {
   const { state: base, fullTree } = buildWebStateFull(store, startedAt);
   const profiles = listHarnessProfiles();
@@ -1174,6 +1178,7 @@ export function buildBoardState(
     ...base,
     intelligence,
     hybridBench,
+    authAudit,
     band: boardBand(fullTree, intelligence),
     ...(() => {
       const live = buildTasks(fullTree);
@@ -1237,6 +1242,25 @@ export function escapeHtml(s: string): string {
 }
 
 // ---------------------------------------------------------------- render
+
+const AUTH_AUDIT_LABELS: Record<string, string> = {
+  "wrong-token": "Wrong web token",
+  "rate-limited": "Rate-limited (429)",
+  "drive-by": "Drive-by refused",
+};
+
+/** Advanced "Sign-in guard": secret-free refusal audit (auth.ts).
+ *  Real counts only; entries capped for display, totals honest. */
+export function renderAuthAudit(audit: AuthAuditSnapshot | null | undefined): string {
+  if (!audit) return `<p class="empty">Audit unavailable (state built without a daemon).</p>`;
+  const shown = audit.entries.slice(0, 25);
+  const rows = shown.length
+    ? shown.map((e) => `<tr><td class="mono">${escapeHtml(new Date(e.at).toISOString().slice(0, 19).replace("T", " "))}Z</td><td>${escapeHtml(AUTH_AUDIT_LABELS[e.kind] ?? e.kind)}${e.category ? ` <span class="dim">(${escapeHtml(e.category)})</span>` : ""}</td><td class="mono">${escapeHtml(e.method)} ${escapeHtml(e.path)}</td><td class="mono">${escapeHtml(e.client)}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="dim">No refusals recorded.</td></tr>`;
+  const more = audit.entries.length > shown.length ? ` · showing newest ${shown.length} of ${audit.entries.length} kept` : "";
+  return `<p>${audit.total} refusal(s) since this daemon started — wrong token ${audit.totals["wrong-token"]} · rate-limited ${audit.totals["rate-limited"]} · drive-by ${audit.totals["drive-by"]}. Newest ${audit.cap} kept in memory; restart clears it. Tokens, headers and query strings are never recorded.${more}</p>
+<table><thead><tr><th>At (UTC)</th><th>Refusal</th><th>Request</th><th>Client</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
 
 function fmtMs(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -2576,6 +2600,32 @@ function renderSessionsInto(container, sessions) {
   }
   table.appendChild(tbody); container.appendChild(table);
 }
+function renderAuthAuditInto(container, audit) {
+  if (!container) return;
+  container.textContent = '';
+  if (!audit) { container.appendChild(el('p', 'empty', 'Audit unavailable (state built without a daemon).')); return; }
+  var labels = { 'wrong-token': 'Wrong web token', 'rate-limited': 'Rate-limited (429)', 'drive-by': 'Drive-by refused' };
+  var shown = audit.entries.slice(0, 25);
+  var more = audit.entries.length > shown.length ? ' · showing newest ' + shown.length + ' of ' + audit.entries.length + ' kept' : '';
+  container.appendChild(el('p', null, audit.total + ' refusal(s) since this daemon started — wrong token ' + audit.totals['wrong-token'] + ' · rate-limited ' + audit.totals['rate-limited'] + ' · drive-by ' + audit.totals['drive-by'] + '. Newest ' + audit.cap + ' kept in memory; restart clears it. Tokens, headers and query strings are never recorded.' + more));
+  var table = el('table');
+  var thead = el('thead'); var htr = el('tr');
+  for (const h of ['At (UTC)', 'Refusal', 'Request', 'Client']) htr.appendChild(el('th', null, h));
+  thead.appendChild(htr); table.appendChild(thead);
+  var tbody = el('tbody');
+  if (!shown.length) {
+    var tr0 = el('tr'); var td0 = el('td', 'dim', 'No refusals recorded.'); td0.colSpan = 4; tr0.appendChild(td0); tbody.appendChild(tr0);
+  }
+  for (const e of shown) {
+    var tr = el('tr');
+    tr.appendChild(el('td', 'mono', new Date(e.at).toISOString().slice(0, 19).replace('T', ' ') + 'Z'));
+    tr.appendChild(el('td', null, (labels[e.kind] || e.kind) + (e.category ? ' (' + e.category + ')' : '')));
+    tr.appendChild(el('td', 'mono', e.method + ' ' + e.path));
+    tr.appendChild(el('td', 'mono', e.client));
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody); container.appendChild(table);
+}
 function render(s) {
   const savedFocus = captureFocus();
   state = s;
@@ -2587,6 +2637,7 @@ function render(s) {
   if (treeCount) treeCount.textContent = (s.treeTotal > s.tree.length ? 'showing ' + s.tree.length + ' of ' + s.treeTotal + ' root(s) — live roots always kept, then newest' : s.tree.length + ' root(s)');
   renderTreeInto(document.getElementById('tree'), s.tree);
   renderSessionsInto(document.getElementById('sessions'), s.sessions);
+  renderAuthAuditInto(document.getElementById('auth-audit'), s.authAudit);
   if (typeof renderStarterStatus === 'function') renderStarterStatus(s);
   if (typeof renderStarterConversations === 'function') renderStarterConversations(s);
   if (typeof applyConversationFilter === 'function') {
@@ -4956,7 +5007,7 @@ export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}):
 <div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>
 ${renderStarter(state)}
 <div id="band" role="region" aria-label="Live telemetry band">${renderBand(state.band)}</div>
-<nav id="advanced-nav" aria-label="Advanced Board sections"><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#harness-section">Harness</a><a href="#skills-section">Skills</a><a href="#workflows-section">Workflows</a><a href="#sessions-section">Sessions</a></nav>
+<nav id="advanced-nav" aria-label="Advanced Board sections"><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#auth-audit-section">Sign-in guard</a><a href="#harness-section">Harness</a><a href="#skills-section">Skills</a><a href="#workflows-section">Workflows</a><a href="#sessions-section">Sessions</a></nav>
 <div id="advanced-mode">
 <main>
 <section class="wide" id="board-section"><h2><span class="kicker">Board</span>Past tasks</h2>
@@ -4971,6 +5022,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section id="diff-section"><h2><span class="kicker">Checkpoints</span>Diff viewer</h2>${renderCheckpoints(state.checkpoints)}<div id="undo-advanced-panel" hidden role="region" aria-label="Undo the latest checkpoint"><h3>Undo the latest checkpoint</h3><div class="undo-body" aria-live="polite"><p class="note">Preview loads when opened — nothing is restored until the one-time confirm.</p></div></div><div id="diff-out"></div></section>
 <section class="wide" id="intelligence-section"><h2><span class="kicker">Intelligence</span>Adaptive hybrid — ladder · routing · tribunal</h2>${renderIntelligence(state.intelligence, state.hybridBench)}</section>
 <section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers)}</section>
+<section class="wide" id="auth-audit-section"><h2><span class="kicker">Security</span>Sign-in guard</h2><div id="auth-audit">${renderAuthAudit(state.authAudit)}</div></section>
 <section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke, state.bench)}</section>
 <section class="wide" id="skills-section"><h2><span class="kicker">Skills</span>Native skills registry</h2>${renderSkillsRegistry()}</section>
 <section class="wide" id="workflows-section"><h2><span class="kicker">Workflows</span>Saved workflow launcher</h2>

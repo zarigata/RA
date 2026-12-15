@@ -6,9 +6,10 @@
 //
 // Coverage, honestly: "cli" (`ra skills run`), "agent" (the SKILL tool
 // loading a body mid-run), "slash" (`/<skill>` dispatch — the TUI injects
-// through this same path, so TUI use counts here). The Board displays
-// counts; it has no skill-run surface yet, so Board use is not counted
-// because it does not exist. Listing/showing a skill is not a use.
+// through this same path, so TUI use counts here), "board" (Board
+// "Use this skill" + Run — recorded only when the run actually starts,
+// never on a busy/validation refusal). Listing/showing a skill is not
+// a use, and neither is merely arming the Board composer chip.
 // Opt out with RA_NO_TELEMETRY=1. Recording never throws: telemetry must
 // not break the run it is counting.
 
@@ -19,7 +20,7 @@ import { join } from "node:path";
 // ponytail: RA_PLUGIN_HOME seam shared with skills.ts — prod callers never set it.
 const userHome = () => process.env.RA_PLUGIN_HOME ?? homedir();
 
-export type SkillUseSurface = "cli" | "agent" | "slash";
+export type SkillUseSurface = "cli" | "agent" | "slash" | "board";
 
 export interface SkillUsageOptions {
   /** Home directory (default: RA_PLUGIN_HOME or ~). Tests pass a temp dir. */
@@ -41,7 +42,7 @@ export interface SkillUsageReport {
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
-const SURFACES = new Set<string>(["cli", "agent", "slash"]);
+const SURFACES = new Set<string>(["cli", "agent", "slash", "board"]);
 /** Rotate (keep one .old) past this size so the store stays bounded. */
 export const USAGE_ROTATE_BYTES = 8 * 1024 * 1024;
 

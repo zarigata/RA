@@ -234,3 +234,4 @@ ra/tests/board-favicon.test.ts
 ra/tests/board-cookie-renewal.test.ts
 ra/tests/board-approval-focus.test.ts
 ra/tests/board-status-announcement.test.ts
+ra/tests/board-skill-run.test.ts

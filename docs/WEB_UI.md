@@ -33,7 +33,7 @@ ra daemon (Bun.serve, ra/src/server/daemon.ts)
 ├── GET  /api/workflow-compare?a=&b=  per-step run diff (P5.5)
 ├── GET  /api/skills        native skills registry (P9; web.ts handler)
 ├── POST /api/promptup      PromptUp before/after (P9; web.ts handler)
-├── POST /api/run           starter composer run (P9 queue #1, below)
+├── POST /api/run           starter composer run {prompt, skill?} (P9 queue #1, below)
 ├── GET  /api/run           Board run snapshot (status + pending approvals)
 ├── POST /api/run/stop      stop the Board run (deny pending + cancel)
 ├── POST /api/run/approval  decide a parked approval {id, decision}
@@ -89,7 +89,14 @@ parameter = starter.
   **Run**, obvious **Stop** and **Undo**, plain-language live status
   (human words only — no lanes/harness/pass@1 jargon; test-pinned),
   readable latest-result + undo-point summary, skills as friendly
-  cards with a plain-words **Find a skill** search (shared query with
+  cards with **Use this skill** (2026-12-15: arms a removable
+  plain-words chip in the composer — nothing runs and no use counts
+  until **Run** posts `{prompt, skill}`; the server resolves the
+  name from the daemon-cwd registry, caps the body at 8,000 chars
+  labelled in-prompt, renders the task into `$ARGUMENTS`, and runs
+  through the same ask-mode manager; Advanced registry **Use…** and
+  Ctrl+K **Use a skill** arm the same chip; usage surface `board`
+  recorded only on a started run) and a plain-words **Find a skill** search (shared query with
   Advanced **Filter skills**; starter matches plain words only,
   revealed at ≥7 skills, live count, 2026-12-15), teaching empty
   states, errors in plain language with the next step.

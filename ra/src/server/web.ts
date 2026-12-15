@@ -1939,6 +1939,12 @@ body[data-mode="advanced"] #starter-mode{display:none}
 .skill-import-error{color:var(--err);margin:var(--s4) 0 var(--s2)}
 .skill-import-meta{font-size:var(--fs-sm);color:var(--dim);margin:0 0 var(--s3)}
 .skill-card .skill-remove-btn{margin-top:var(--s3)}
+.skill-card .skill-use-btn{margin-top:var(--s3);margin-right:var(--s2)}
+#skills-registry .skill-use-btn{white-space:nowrap}
+.composer-skill{display:flex;gap:var(--s3);align-items:center;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--brass);border-left:3px solid var(--brass2);border-radius:var(--radius);padding:var(--s2) var(--s3);margin-bottom:var(--s3)}
+.composer-skill[hidden]{display:none}
+.composer-skill-text{color:var(--text);font-size:var(--fs-sm);flex:1 1 16rem}
+.composer-skill-text strong{color:var(--brass2)}
 .skill-remove-out{margin-top:var(--s4)}
 .skill-remove-out:empty{margin-top:0}
 #skills-registry .skill-remove-btn{white-space:nowrap}
@@ -3096,6 +3102,42 @@ document.getElementById('promptup-keep').addEventListener('click', () => {
   composer.focus();
 });
 
+// "Use this skill" (P9 native skills): arming a skill puts a removable
+// chip in the composer; nothing runs and no use is counted until Run
+// posts {prompt, skill} and the server resolves + starts it. The chip
+// is plain words only — the skill body never enters this page.
+let composerSkill = null;
+function renderComposerSkill() {
+  const host = document.getElementById('composer-skill');
+  const text = document.getElementById('composer-skill-text');
+  if (!host || !text) return;
+  host.hidden = !composerSkill;
+  text.textContent = '';
+  if (!composerSkill) return;
+  text.appendChild(document.createTextNode('Using the '));
+  text.appendChild(el('strong', null, composerSkill.plainName));
+  text.appendChild(document.createTextNode(' skill for your next request. Write what you want below, then press Run — RA follows the recipe and still asks before it changes anything.'));
+}
+function useSkill(name, plainName) {
+  composerSkill = { name: String(name || ''), plainName: String(plainName || name || 'saved') };
+  renderComposerSkill();
+  setMode('starter', true);
+  composer.focus();
+  composer.scrollIntoView();
+  starterSay('Skill ready: ' + composerSkill.plainName, 'Write what you want in the box, then press Run. RA will follow this recipe for that request. Remove skill in the composer cancels it — nothing has run yet.');
+}
+function clearComposerSkill() {
+  composerSkill = null;
+  renderComposerSkill();
+}
+const composerSkillRemove = document.getElementById('composer-skill-remove');
+if (composerSkillRemove) composerSkillRemove.addEventListener('click', () => {
+  const was = composerSkill ? composerSkill.plainName : 'skill';
+  clearComposerSkill();
+  starterSay('Skill removed', 'RA will not use the ' + was + ' skill for your next request. Your words are unchanged.');
+  composer.focus();
+});
+
 // Run: posts to /api/run, then polls /api/run for honest status.
 // Approvals park server-side; this page is the approval surface —
 // nothing is allowed until a button here says so.
@@ -3237,13 +3279,17 @@ async function runComposer() {
   document.getElementById('starter-status').dataset.userMessage = '1';
   starterSay('Sending your request…', 'Handing your words to RA on this computer.');
   try {
-    const r = await apiFetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: composer.value }) });
+    const r = await apiFetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(composerSkill ? { prompt: composer.value, skill: composerSkill.name } : { prompt: composer.value }) });
     const body = await r.json().catch(() => ({}));
     if (body.run) applyRunSnapshot(body.run);
     // Accepted run: the words now live in RA's saved conversation,
     // so leaving no longer loses them. A rejected/busy submit keeps
     // the guard armed — those words went nowhere.
-    if (r.ok && body.run) markGuardSaved(composer);
+    if (r.ok && body.run) {
+      markGuardSaved(composer);
+      if (composerSkill) { clearComposerSkill(); loadSkills(); }
+    }
+    if (!r.ok && typeof body.error === 'string' && body.error.indexOf('skill_') === 0) clearComposerSkill();
     if (!r.ok && !body.run) {
       starterSay('RA could not start that', body.message || 'Something went wrong on this computer. Nothing was started.');
       btn.disabled = false;
@@ -3633,6 +3679,11 @@ async function loadSkills() {
         anyUsed = true;
         li.appendChild(el('p', 'skill-meta', 'Used ' + s.usage.total + (s.usage.total === 1 ? ' time' : ' times') + ' so far.'));
       }
+      const use = el('button', 'btn btn-small skill-use-btn', 'Use this skill');
+      use.type = 'button';
+      use.setAttribute('aria-label', 'Use the ' + (s.plainName || s.name) + ' skill for your next request — nothing runs until you press Run');
+      use.addEventListener('click', () => useSkill(s.name, s.plainName || s.name));
+      li.appendChild(use);
       if (s.source === 'user' || s.source === 'project') {
         const rm = el('button', 'btn btn-small skill-remove-btn', 'Remove…');
         rm.type = 'button';
@@ -3657,7 +3708,7 @@ async function loadSkills() {
     registry.textContent = '';
     const table = el('table');
     const thead = el('thead'); const htr = el('tr');
-    for (const h of ['Skill', 'What it does', 'Source', 'Uses', 'Provenance', 'Path', 'Remove']) htr.appendChild(el('th', null, h));
+    for (const h of ['Skill', 'What it does', 'Source', 'Uses', 'Provenance', 'Path', 'Use', 'Remove']) htr.appendChild(el('th', null, h));
     thead.appendChild(htr); table.appendChild(thead);
     const tbody = el('tbody');
     for (const s of skills) {
@@ -3679,6 +3730,13 @@ async function loadSkills() {
       }
       tr.appendChild(prov);
       tr.appendChild(el('td', 'mono', s.path || '—'));
+      const useCell = el('td');
+      const useBtn = el('button', 'btn btn-small skill-use-btn', 'Use…');
+      useBtn.type = 'button';
+      useBtn.setAttribute('aria-label', 'Use the ' + s.name + ' skill — arms it in the Starter composer, nothing runs until Run');
+      useBtn.addEventListener('click', () => useSkill(s.name, s.plainName || s.name));
+      useCell.appendChild(useBtn);
+      tr.appendChild(useCell);
       const rmCell = el('td');
       if (s.source === 'user' || s.source === 'project') {
         const rm = el('button', 'btn btn-small skill-remove-btn', 'Remove…');
@@ -3698,7 +3756,7 @@ async function loadSkills() {
     noMatchAdv.id = 'skills-no-match-adv';
     noMatchAdv.hidden = true;
     registry.appendChild(noMatchAdv);
-    registry.appendChild(el('p', 'note', 'Uses are real counts from ~/.ra/skill-usage.jsonl (CLI run, agent SKILL tool, slash/TUI invocation; listing is not a use, and the Board has no skill-run surface to count). Imported skills are untrusted: scripts install inert and RA never runs them.'));
+    registry.appendChild(el('p', 'note', 'Uses are real counts from ~/.ra/skill-usage.jsonl (CLI run, agent SKILL tool, slash/TUI invocation, Board Use this skill + Run; listing or arming the composer chip is not a use). Imported skills are untrusted: scripts install inert and RA never runs them.'));
     applySkillFilter();
   } catch {
     cards.textContent = '';
@@ -4591,6 +4649,15 @@ function runPaletteAction(action) {
     else if (section) { section.tabIndex = -1; section.focus(); }
     return;
   }
+  if (action === 'use-skill') {
+    setMode('starter', true);
+    const section = document.getElementById('skills-heading');
+    if (section) section.scrollIntoView();
+    const first = document.querySelector('#skills-cards .skill-use-btn');
+    if (first) first.focus();
+    else if (section) { section.tabIndex = -1; section.focus(); }
+    return;
+  }
   if (action === 'undo') { setMode('starter', true); const panel = document.getElementById('undo-panel'); if (panel && panel.hidden) openUndoPanel('undo-panel', undoBtn, false); else if (panel) panel.scrollIntoView(); return; }
   if (action === 'run-workflow') {
     setMode('starter', true);
@@ -5103,6 +5170,7 @@ export function renderStarter(state: BoardState): string {
 </div>
 <div class="composer">
 <label for="composer-input">Describe it like you would to a helpful colleague</label>
+<div class="composer-skill" id="composer-skill" hidden aria-live="polite"><span class="composer-skill-text" id="composer-skill-text"></span><button type="button" class="btn btn-small" id="composer-skill-remove" aria-label="Do not use this skill for the next run">Remove skill</button></div>
 <textarea id="composer-input" rows="5" maxlength="50000" placeholder="For example: a one-page website for my bakery, with opening hours and a big photo at the top" aria-describedby="composer-hint composer-count"></textarea>
 <div class="composer-meta"><span id="composer-hint">Tip: say what it is for, who will use it, and what “done” looks like. Or press Improve my words and RA will help you sharpen it. While words here are unsent, this page will warn you before a reload or close can lose them.</span><span id="composer-count">0 / 50,000</span></div>
 <ul class="template-chips" aria-label="Starter ideas">${chips}</ul>
@@ -5146,7 +5214,7 @@ export function renderStarter(state: BoardState): string {
 </div>
 <div class="starter-section" aria-labelledby="skills-heading">
 <h3 id="skills-heading">Skills — ready-made recipes</h3>
-<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted.</p>
+<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Press Use this skill on a card and RA will follow that recipe for your next request — or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted.</p>
 ${renderSkillSearch(false)}
 <ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
 <div class="skill-remove-out" id="skill-remove-out" aria-live="polite"></div>
@@ -5304,6 +5372,7 @@ const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string; mod
   { action: "undo", label: "Undo the last change", hint: "plain words · preview first" , mode: "both" },
   { action: "add-skill", label: "Add a skill", hint: "plain words · check first, then add" , mode: "both" },
   { action: "remove-skill", label: "Remove a skill", hint: "plain words · preview first, then remove" , mode: "both" },
+  { action: "use-skill", label: "Use a skill", hint: "plain words · recipe for your next request" , mode: "both" },
 ];
 
 export function renderPalette(): string {
@@ -5368,7 +5437,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${cappedCountLabel(state.sessions.length, state.sessionsTotal, "session(s)")}</span></h2>${renderConversationSearch(true)}<div id="sessions">${renderSessions(state)}</div><p class="empty" id="conversations-no-match-adv" hidden></p></section>
 </main>
 </div>
-<footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token)</span></footer>
+<footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · run <code>POST /api/run {prompt, skill?}</code> (Use this skill resolves server-side) · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token)</span></footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
@@ -5643,7 +5712,7 @@ export async function handleSkillsApi(deps: BoardApiDeps = {}): Promise<Response
 }
 
 type PromptValidation =
-  | { ok: true; prompt: string }
+  | { ok: true; prompt: string; skill?: unknown }
   | { ok: false; response: Response };
 
 async function readPromptBody(req: Request): Promise<PromptValidation> {
@@ -5693,7 +5762,79 @@ async function readPromptBody(req: Request): Promise<PromptValidation> {
       ),
     };
   }
-  return { ok: true, prompt };
+  const skill = body && typeof body === "object" ? (body as { skill?: unknown }).skill : undefined;
+  return { ok: true, prompt, ...(skill !== undefined ? { skill } : {}) };
+}
+
+/**
+ * Board "Use this skill" (P9 native skills): the client names a skill,
+ * never a body or a path. The server resolves it against the daemon-cwd
+ * registry, caps the body like `loadSkillBody` (8,000 chars, truncation
+ * labelled in the prompt itself), and renders the task into
+ * `$ARGUMENTS`/`$1..$N` with the same semantics as CLI/slash — args
+ * with no placeholder are appended under a label, never dropped.
+ * Pure + exported for hostile tests; the caller records the real use
+ * only after the run actually starts.
+ */
+export const BOARD_SKILL_BODY_MAX_CHARS = 8_000;
+export const BOARD_SKILL_NAME_MAX_CHARS = 64;
+const BOARD_SKILL_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
+
+export type BoardSkillRunResolution =
+  | {
+      ok: true;
+      /** Executor prompt: rendered skill body + task. */
+      prompt: string;
+      skill: { name: string; source: string; plainName: string };
+      truncated: boolean;
+    }
+  | { ok: false; status: number; error: string; message: string };
+
+export function resolveBoardSkillRun(
+  rawName: unknown,
+  task: string,
+  registry: {
+    skills: Array<{ name: string; source: string; body: string }>;
+    diagnostics: Array<{ name: string; problem: string }>;
+  },
+  substitute: (body: string, args: string) => string,
+): BoardSkillRunResolution {
+  if (typeof rawName !== "string" || !rawName.trim()) {
+    return {
+      ok: false, status: 400, error: "skill_required",
+      message: "Which skill should RA follow? Pick one with Use this skill, or remove the skill and press Run again. Nothing was started.",
+    };
+  }
+  const name = rawName.trim();
+  if (name.length > BOARD_SKILL_NAME_MAX_CHARS || !BOARD_SKILL_NAME_RE.test(name)) {
+    return {
+      ok: false, status: 400, error: "skill_invalid",
+      message: "That skill name is not one RA can use. Pick a skill from the list below, or remove it and press Run again. Nothing was started.",
+    };
+  }
+  const refused = registry.diagnostics.find((d) => d.name === name);
+  if (refused) {
+    return {
+      ok: false, status: 422, error: "skill_refused",
+      message: `The ${plainDisplayName(name, "saved")} skill has a problem RA cannot follow (${refused.problem}). Fix it, pick another skill, or remove it and press Run again. Nothing was started.`,
+    };
+  }
+  const skill = registry.skills.find((x) => x.name === name);
+  if (!skill) {
+    return {
+      ok: false, status: 404, error: "skill_unknown",
+      message: `RA cannot find the ${plainDisplayName(name, "saved")} skill any more — it may have been removed. Pick another skill, or remove it and press Run again. Nothing was started.`,
+    };
+  }
+  const body = typeof skill.body === "string" ? skill.body : "";
+  const truncated = body.length > BOARD_SKILL_BODY_MAX_CHARS;
+  const capped = truncated ? `${body.slice(0, BOARD_SKILL_BODY_MAX_CHARS)}\n… (skill truncated)` : body;
+  return {
+    ok: true,
+    prompt: substitute(capped, task),
+    skill: { name: skill.name, source: skill.source, plainName: plainDisplayName(skill.name, "A saved skill") },
+    truncated,
+  };
 }
 
 function normalizePromptUp(raw: unknown, original: string): PromptUpResult | null {
@@ -5792,7 +5933,8 @@ function boardWorkflowManager(deps: BoardApiDeps): BoardWorkflowManager {
 }
 
 /**
- * POST /api/run {prompt} — starter composer Run (P9 queue #1).
+ * POST /api/run {prompt, skill?} — starter composer Run (P9 queue #1;
+ * optional skill name from "Use this skill", resolved server-side).
  * Starts the real pipeline through the session/permission machinery:
  * ApprovalBroker in "ask" mode with this page as the surface. 202 on
  * start, 409 while a Board run is already going (never queued).
@@ -5801,7 +5943,66 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
   const validated = await readPromptBody(req);
   if (!validated.ok) return validated.response;
   const manager = boardRunManager(deps);
-  const snapshot = manager.start(validated.prompt);
+  let executorPrompt = validated.prompt;
+  let skillRun: { name: string; source: string; plainName: string } | null = null;
+  if (validated.skill !== undefined) {
+    // "Use this skill": resolve server-side from the daemon-cwd
+    // registry. Any refusal starts nothing and records no use.
+    try {
+      const load = deps.loadSkillsModule ?? (() => import("../skills.ts"));
+      const mod = (await load()) as {
+        discoverSkills?: unknown;
+        getSkill?: unknown;
+        substituteSkillArguments?: unknown;
+      };
+      if (
+        !mod ||
+        typeof mod.discoverSkills !== "function" ||
+        typeof mod.getSkill !== "function" ||
+        typeof mod.substituteSkillArguments !== "function"
+      ) {
+        return apiJson(
+          { ok: false, error: "skill_unavailable", message: "Skills are not available in this build yet. Remove the skill and press Run again — your words still work without one. Nothing was started." },
+          503,
+        );
+      }
+      const opts = deps.home ? { home: deps.home } : {};
+      const registry = (mod.discoverSkills as (cwd?: string, o?: object) => {
+        skills: Array<{ name: string; source: string }>;
+        diagnostics: Array<{ name: string; problem: string }>;
+      })(deps.cwd, opts);
+      const withBodies = registry.skills.map((entry) => {
+        const full = (mod.getSkill as (n: string, cwd?: string, o?: object) => { body: string } | null)(entry.name, deps.cwd, opts);
+        return { name: entry.name, source: entry.source, body: full?.body ?? "" };
+      });
+      const resolved = resolveBoardSkillRun(
+        validated.skill,
+        validated.prompt,
+        { skills: withBodies, diagnostics: registry.diagnostics },
+        mod.substituteSkillArguments as (body: string, args: string) => string,
+      );
+      if (!resolved.ok) {
+        return apiJson({ ok: false, error: resolved.error, message: resolved.message }, resolved.status);
+      }
+      executorPrompt = resolved.prompt;
+      skillRun = resolved.skill;
+    } catch {
+      return apiJson(
+        { ok: false, error: "skill_unavailable", message: "RA could not read its skills just now. Remove the skill and press Run again — your words still work without one. Nothing was started." },
+        503,
+      );
+    }
+  }
+  const snapshot = manager.start(
+    executorPrompt,
+    skillRun
+      ? {
+          title: validated.prompt,
+          skill: skillRun,
+          recordPrompt: `Using the ${skillRun.name} skill: ${validated.prompt}`,
+        }
+      : {},
+  );
   if (!snapshot) {
     return apiJson(
       {
@@ -5812,6 +6013,14 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
       },
       409,
     );
+  }
+  if (skillRun) {
+    // Real use, recorded only now that the run actually started —
+    // a busy/validation refusal above never counts (skills-usage.ts).
+    try {
+      const { recordSkillUse } = await import("../skills-usage.ts");
+      recordSkillUse(skillRun.name, "board", deps.home ? { home: deps.home } : {});
+    } catch { /* telemetry never breaks the run it counts */ }
   }
   return apiJson({ ok: true, message: snapshot.message, run: snapshot }, 202);
 }

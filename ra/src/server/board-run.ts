@@ -94,6 +94,8 @@ export interface BoardRunSnapshot {
   plainError: string | null;
   /** Summary/error named a secret-looking file — starter must warn. */
   privateFile: boolean;
+  /** Skill this run follows (Board "Use this skill"), else null. */
+  skill: { name: string; source: string; plainName: string } | null;
 }
 
 export interface BoardRunResult {
@@ -170,6 +172,7 @@ export class BoardRunManager {
   private filesWritten: string[] = [];
   private error: string | null = null;
   private approvalsDecided = 0;
+  private skill: { name: string; source: string; plainName: string } | null = null;
   private parked = new Map<string, ParkedApproval>();
   private stopRequested = false;
   private approvalSeq = 0;
@@ -202,6 +205,7 @@ export class BoardRunManager {
       error: this.error,
       plainError: plainError?.text ?? null,
       privateFile: !!plainSummary?.privateFile || !!plainError?.privateFile,
+      skill: this.skill ? { ...this.skill } : null,
     };
   }
 
@@ -263,10 +267,21 @@ export class BoardRunManager {
    * Start a run. Returns the snapshot, or null when one is already
    * running (caller answers 409 — never queue silently).
    */
-  start(prompt: string): BoardRunSnapshot | null {
+  start(
+    prompt: string,
+    opts: {
+      /** Display title when the executor prompt is not the user's words (skill body). */
+      title?: string;
+      /** Skill this run follows, named in the snapshot (never the body). */
+      skill?: { name: string; source: string; plainName: string };
+      /** Session-record words when they differ from the executor prompt. */
+      recordPrompt?: string;
+    } = {},
+  ): BoardRunSnapshot | null {
     if (this.busy || this.opts.busyElsewhere?.()) return null;
     this.runId = `board-${Date.now().toString(36)}-${++runSeq}`;
-    this.title = clean(prompt.trim().replace(/\s+/g, " "), TITLE_MAX);
+    this.title = clean((opts.title ?? prompt).trim().replace(/\s+/g, " "), TITLE_MAX);
+    this.skill = opts.skill ? { ...opts.skill } : null;
     this.startedAt = Date.now();
     this.finishedAt = null;
     this.summary = null;
@@ -276,7 +291,7 @@ export class BoardRunManager {
     this.stopRequested = false;
     this.status = "running";
     this.message = "RA is working on it. This page updates itself — you can stop it any time.";
-    this.record("user", prompt);
+    this.record("user", opts.recordPrompt ?? prompt);
 
     const executor = this.opts.executor ?? defaultExecutor;
     void (async () => {

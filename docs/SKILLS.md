@@ -326,10 +326,16 @@ siblings, parent folders, and the usage store are untouched.
 Actual invocations are counted in `~/.ra/skill-usage.jsonl` — one
 append-only line per use carrying skill name, surface, and timestamp
 only; no prompt content, nothing leaves the machine. Surfaces counted:
-`cli` (`ra skills run`), `agent` (the SKILL tool loading a body), and
+`cli` (`ra skills run`), `agent` (the SKILL tool loading a body),
 `slash` (`/<skill>` dispatch — the TUI injects through this path, so
-TUI use counts here). Listing or showing a skill is not a use, and the
-Board displays counts but has no skill-run surface to count yet.
+TUI use counts here), and `board` (Board **Use this skill** + Run,
+2026-12-15: the client names the skill only, the server resolves it
+from the daemon-cwd registry, caps the body at 8,000 chars with the
+truncation labelled in-prompt, renders the task into `$ARGUMENTS`,
+and runs through the ask-mode Board run manager — approvals gate
+every change exactly as a plain Run). Listing or showing a skill is
+not a use, and neither is arming the Board composer chip; a busy or
+validation-refused Board start records nothing.
 Never-used skills show a teaching empty / `usage: null`, never a fake
 zero dressed as data; malformed store lines are skipped and counted
 (`usageSkippedLines`). Opt out with `RA_NO_TELEMETRY=1`. The store

@@ -50,6 +50,7 @@ import { BoardWorkflowManager } from "./board-workflow.ts";
 import { BoardUndoManager } from "./board-undo.ts";
 import { BoardSkillImportManager } from "./board-skills-import.ts";
 import { BoardSkillRemoveManager } from "./board-skills-remove.ts";
+import { BoardSkillNewManager } from "./board-skills-new.ts";
 import type { SkillFetcher } from "../skills-import.ts";
 import type { ApprovalDecision } from "../approvals.ts";
 import type { AuthAuditSnapshot } from "./auth.ts";
@@ -1918,9 +1919,9 @@ body[data-mode="advanced"] #starter-mode{display:none}
 .skill-import-lede{color:var(--dim);margin:0 0 var(--s4);max-width:42rem}
 .skill-import-field{display:block;font-weight:600;font-size:var(--fs-sm);color:var(--text);margin:0 0 var(--s3)}
 .skill-import-field .input-help{display:block;font-weight:400;color:var(--dim);font-size:var(--fs-xs);margin-top:.15rem}
-.skill-import textarea,.skill-import input[type="url"],.skill-import select{width:100%;margin-top:var(--s1);background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:var(--fs-md);padding:.55rem .7rem;border-radius:var(--radius);min-height:2.75rem;box-sizing:border-box}
+.skill-import textarea,.skill-import input[type="url"],.skill-import input[type="text"],.skill-import select{width:100%;margin-top:var(--s1);background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:var(--fs-md);padding:.55rem .7rem;border-radius:var(--radius);min-height:2.75rem;box-sizing:border-box}
 .skill-import textarea{font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.45;resize:vertical}
-.skill-import textarea:focus,.skill-import input[type="url"]:focus,.skill-import select:focus{border-color:var(--brass);outline:2px solid var(--brass2);outline-offset:1px}
+.skill-import textarea:focus,.skill-import input[type="url"]:focus,.skill-import input[type="text"]:focus,.skill-import select:focus{border-color:var(--brass);outline:2px solid var(--brass2);outline-offset:1px}
 .skill-import-preview{margin-top:var(--s4);background:var(--panel2);border:1px solid var(--brass);border-radius:var(--radius);padding:var(--s4)}
 .skill-import-preview h5{font-family:var(--font-display);font-size:var(--fs-lg);color:var(--text);margin:0 0 var(--s2)}
 .skill-import-preview h5:focus{outline:2px solid var(--brass2);outline-offset:2px}
@@ -2524,7 +2525,7 @@ window.addEventListener('beforeunload', (event) => {
     event.returnValue = '';
   }
 });
-for (const id of ['composer-input', 'skill-import-text', 'skill-import-url', 'skill-import-text-adv', 'skill-import-url-adv']) {
+for (const id of ['composer-input', 'skill-import-text', 'skill-import-url', 'skill-import-text-adv', 'skill-import-url-adv', 'skill-new-title', 'skill-new-description', 'skill-new-when', 'skill-new-instructions', 'skill-new-title-adv', 'skill-new-description-adv', 'skill-new-when-adv', 'skill-new-instructions-adv']) {
   guardField(document.getElementById(id));
 }
 // table-scroll:start (pure; hostile-tested by extraction in
@@ -3968,6 +3969,167 @@ function initSkillImport(sfx, detail) {
 initSkillImport('', false);
 initSkillImport('-adv', true);
 
+
+// Make your own skill: plain-words form -> preview (derived name,
+// shadow/hidden stated, secrets refused) -> one-time approval writes
+// exactly the previewed SKILL.md to personal skills. Starter and
+// advanced share this factory; advanced adds raw fields. All server
+// text lands via textContent — typed words are never injected as HTML.
+function initSkillNew(sfx, detail) {
+  const panel = document.getElementById('skill-new' + sfx);
+  if (!panel) return;
+  const titleEl = document.getElementById('skill-new-title' + sfx);
+  const descEl = document.getElementById('skill-new-description' + sfx);
+  const whenEl = document.getElementById('skill-new-when' + sfx);
+  const instrEl = document.getElementById('skill-new-instructions' + sfx);
+  const previewBtn = document.getElementById('skill-new-preview-btn' + sfx);
+  const out = document.getElementById('skill-new-out' + sfx);
+  let token = null;
+  function clearOut(message, cls) {
+    out.textContent = '';
+    if (message) out.appendChild(el('p', cls || 'skill-import-result', message));
+  }
+  function denyQuiet() {
+    if (!token) return;
+    const t = token; token = null;
+    apiFetch('/api/skills/new/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }).catch(() => {});
+  }
+  // Editing after a preview cancels that preview: what you create
+  // must always be what the preview showed.
+  function invalidate() {
+    if (!token && !out.firstChild) return;
+    denyQuiet();
+    clearOut(detail ? 'Input changed — preview again before confirming. Nothing was created.' : 'You changed the words, so that check no longer counts. Press Check it first again when you are ready — nothing was created.', 'skill-import-meta');
+  }
+  for (const field of [titleEl, descEl, whenEl, instrEl]) field.addEventListener('input', invalidate);
+  function fact(list, label, value, mono) {
+    const li = el('li');
+    li.appendChild(el('span', 'skill-import-fact-label', label));
+    li.appendChild(el('span', 'skill-import-fact-value' + (mono ? ' mono' : ''), value));
+    list.appendChild(li);
+  }
+  function showError(body, fallback) {
+    out.textContent = '';
+    out.appendChild(el('p', 'skill-import-error', (body && body.message) || fallback));
+    if (detail && body && body.detail) out.appendChild(el('p', 'skill-import-meta', body.detail));
+    previewBtn.focus();
+  }
+  async function preview() {
+    const input = {
+      title: titleEl.value.trim(),
+      description: descEl.value.trim(),
+      whenToUse: whenEl.value.trim(),
+      instructions: instrEl.value.trim(),
+    };
+    if (!input.title) { clearOut('Give the skill a name first — a few plain words. Nothing was created.', 'skill-import-error'); titleEl.focus(); return; }
+    if (!input.description) { clearOut('Say what the skill does in one line — that line goes on its card. Nothing was created.', 'skill-import-error'); descEl.focus(); return; }
+    if (!input.instructions) { clearOut('Write the instructions RA should follow — the steps, in your own words. Nothing was created.', 'skill-import-error'); instrEl.focus(); return; }
+    denyQuiet();
+    previewBtn.disabled = true;
+    clearOut(detail ? 'Validating and hashing…' : 'Checking it over…', 'skill-import-meta');
+    try {
+      const r = await apiFetch('/api/skills/new/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok || !body.preview) { showError(body, 'That skill could not be checked. Nothing was created.'); return; }
+      token = body.token;
+      renderPreview(body.preview, body.expiresAt);
+    } catch {
+      showError(null, 'Could not reach RA on this computer, so nothing was checked and nothing was created. Check that RA is still running, then try again.');
+    } finally {
+      previewBtn.disabled = false;
+    }
+  }
+  function renderPreview(p, expiresAt) {
+    out.textContent = '';
+    const card = el('div', 'skill-import-preview');
+    card.setAttribute('role', 'region');
+    card.setAttribute('aria-label', detail ? 'New skill preview' : 'What would be created');
+    const head = el('h5', null, detail ? 'New skill preview — ' + p.name : 'Here is what would be created');
+    head.tabIndex = -1;
+    card.appendChild(head);
+    card.appendChild(el('p', 'skill-import-summary', detail ? p.summary : (p.plainSummary || p.summary)));
+    const facts = el('ul', 'skill-import-facts');
+    fact(facts, detail ? 'Name' : 'Skill name', detail ? p.name : (p.plainName || p.name), detail);
+    fact(facts, detail ? 'Description' : 'What it does', p.description || '—');
+    if (p.whenToUse) fact(facts, detail ? 'When to use' : 'Use it when', p.whenToUse);
+    fact(facts, detail ? 'Target' : 'Lives', detail ? p.targetPath : p.livesPlain, detail);
+    if (detail) fact(facts, 'sha256', p.sha256, true);
+    else fact(facts, 'Fingerprint', p.sha256Short + ' — a short code for the exact words checked');
+    if (detail) fact(facts, 'Bytes', String(p.bytes), true);
+    if (detail && expiresAt) fact(facts, 'Token expires', new Date(expiresAt).toLocaleTimeString(), true);
+    card.appendChild(facts);
+    card.appendChild(el('p', 'skill-import-summary', p.shadowPlain));
+    if (p.bodyPreview) {
+      card.appendChild(el('p', 'skill-import-meta', detail ? 'Body preview (capped):' : 'The instructions themselves start like this:'));
+      card.appendChild(el('pre', 'skill-import-body', p.bodyPreview + (p.bodyTruncated ? '\\n… (more below the fold — the whole file was checked)' : '')));
+    }
+    if (p.privateFile) card.appendChild(el('p', 'skill-warn', 'Careful: the one line names a private file — settings or secrets. Think before creating it.'));
+    const warningsShown = detail ? p.warnings : p.plainWarnings;
+    if (warningsShown && warningsShown.length) {
+      const warn = el('div', 'skill-import-warnings');
+      for (const w of warningsShown) warn.appendChild(el('p', null, w));
+      card.appendChild(warn);
+    }
+    const actions = el('div', 'composer-actions');
+    const yes = el('button', 'btn btn-primary', detail ? 'Confirm create' : 'Yes, make this skill');
+    yes.type = 'button';
+    yes.setAttribute('aria-label', detail ? 'Confirm create of ' + p.name : 'Yes, make the skill ' + (p.plainName || p.name));
+    yes.addEventListener('click', confirmCreate);
+    const cancel = el('button', 'btn', detail ? 'Deny' : 'Cancel — create nothing');
+    cancel.type = 'button';
+    cancel.addEventListener('click', async () => {
+      const t = token; token = null;
+      if (t) { try { await apiFetch('/api/skills/new/deny', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) }); } catch { /* approval expires on its own */ } }
+      clearOut('Okay — nothing was created. Your words are still in the form above.');
+      previewBtn.focus();
+    });
+    actions.appendChild(yes);
+    actions.appendChild(cancel);
+    card.appendChild(actions);
+    out.appendChild(card);
+    head.focus();
+  }
+  async function confirmCreate() {
+    const t = token; token = null;
+    if (!t) { showError(null, 'That check is no longer waiting. Press Check it first again — nothing was created.'); return; }
+    clearOut(detail ? 'Writing the previewed bytes…' : 'Making it…', 'skill-import-meta');
+    try {
+      const r = await apiFetch('/api/skills/new/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok || !body.result) { showError(body, 'That skill was not created. Nothing was changed.'); return; }
+      // Created: the typed words are saved as the skill, so the
+      // leave-guard stands down for these fields.
+      for (const field of [titleEl, descEl, whenEl, instrEl]) markGuardSaved(field);
+      out.textContent = '';
+      const done = el('p', 'skill-import-result', detail ? body.result.message : (body.result.plainMessage || body.result.message));
+      done.tabIndex = -1;
+      out.appendChild(done);
+      if (detail) out.appendChild(el('p', 'skill-import-meta', 'Created: ' + body.result.path + ' · visible now: ' + (body.result.visible ? 'yes' : 'no — a project copy still wins here')));
+      if (body.result.visible) {
+        const use = el('button', 'btn btn-primary', detail ? 'Use… (arm in Starter composer)' : 'Use this skill now');
+        use.type = 'button';
+        use.setAttribute('aria-label', 'Use the ' + (body.result.plainName || body.result.name) + ' skill for your next request — nothing runs until you press Run');
+        use.addEventListener('click', () => useSkill(body.result.name, body.result.plainName || body.result.name));
+        out.appendChild(use);
+      }
+      loadSkills();
+      done.focus();
+    } catch {
+      showError(null, 'The connection to RA on this computer dropped while creating, so this page cannot say whether it finished. Look at the skill list above — if it is there, it was created; if not, check it again.');
+    }
+  }
+  previewBtn.addEventListener('click', preview);
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && token) {
+      denyQuiet();
+      clearOut('Okay — nothing was created. Your words are still in the form above.');
+      previewBtn.focus();
+    }
+  });
+}
+initSkillNew('', false);
+initSkillNew('-adv', true);
+
 // Remove a skill: card/registry button -> preview in plain words
 // (shadow/reveal stated before confirm) -> one-time approval deletes
 // exactly that folder. Starter and advanced share this factory;
@@ -4658,6 +4820,14 @@ function runPaletteAction(action) {
     else if (section) { section.tabIndex = -1; section.focus(); }
     return;
   }
+  if (action === 'make-skill') {
+    setMode('starter', true);
+    const panel = document.getElementById('skill-new');
+    if (panel) panel.scrollIntoView();
+    const title = document.getElementById('skill-new-title');
+    if (title) title.focus();
+    return;
+  }
   if (action === 'undo') { setMode('starter', true); const panel = document.getElementById('undo-panel'); if (panel && panel.hidden) openUndoPanel('undo-panel', undoBtn, false); else if (panel) panel.scrollIntoView(); return; }
   if (action === 'run-workflow') {
     setMode('starter', true);
@@ -5214,11 +5384,12 @@ export function renderStarter(state: BoardState): string {
 </div>
 <div class="starter-section" aria-labelledby="skills-heading">
 <h3 id="skills-heading">Skills — ready-made recipes</h3>
-<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Press Use this skill on a card and RA will follow that recipe for your next request — or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted.</p>
+<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Press Use this skill on a card and RA will follow that recipe for your next request — or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted. Want RA to remember your own recipe? Make your own skill below — plain words, checked first, saved to your personal skills.</p>
 ${renderSkillSearch(false)}
 <ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
 <div class="skill-remove-out" id="skill-remove-out" aria-live="polite"></div>
 ${renderSkillImportPanel(false)}
+${renderSkillNewPanel(false)}
 </div>
 <div class="starter-section" aria-labelledby="workflows-heading">
 <h3 id="workflows-heading">Saved workflows — ready-made multi-step jobs</h3>
@@ -5337,13 +5508,59 @@ export function renderSkillImportPanel(detail: boolean): string {
 </div>`;
 }
 
+/**
+ * Board "Make your own skill" panel (P9 queue): plain-words form →
+ * preview (derived name, shadow/hidden state, secrets refused) →
+ * one-time confirm writes exactly the previewed SKILL.md to personal
+ * skills. Starter and advanced share the markup; advanced adds the
+ * raw contract. See board-skills-new.ts.
+ */
+export function renderSkillNewPanel(detail: boolean): string {
+  const sfx = detail ? "-adv" : "";
+  const heading = detail ? "Make a skill (new SKILL.md)" : "Make your own skill";
+  const lede = detail
+    ? `Plain words in, one <code>SKILL.md</code> out: preview derives the kebab-case name, refuses secret-looking text and existing personal folders, states shadow/hidden state against project/bundled copies, and hashes the exact bytes (<code>POST /api/skills/new/preview</code>); confirm writes exactly those bytes to <code>~/.ra/skills/&lt;name&gt;/SKILL.md</code> with the one-time token (<code>POST /api/skills/new/confirm</code>), deny creates nothing (<code>POST /api/skills/new/deny</code>). The client never names a path; project-target creation stays import/CLI.`
+    : `Teach RA your own recipe: name it in plain words, say what it does, and write the steps RA should follow. RA checks it first and shows you exactly what would be saved — and whether another copy would still win — before anything is created. It lives in your personal skills, for every project, and you can remove it any time.`;
+  const titleHelp = detail
+    ? "Plain words; the kebab-case skill name is derived at preview (max 64 chars)."
+    : "A few plain words, like Check my spelling. RA turns it into the skill's name.";
+  const descHelp = detail
+    ? "One line, max 240 chars; becomes the frontmatter description shown in the registry."
+    : "One line. This is what you will see on its card.";
+  const whenHelp = detail
+    ? "Optional; becomes the when-to-use frontmatter hint, max 240 chars."
+    : "Optional. The situation where RA should reach for this recipe.";
+  const instrHelp = detail
+    ? "Markdown body, max 8,000 chars (the injection cap). $ARGUMENTS marks where the task lands; without it the task is appended. Secret-looking text is refused — the body is shown to the model when used."
+    : "The steps RA should follow, in your own words. Write $ARGUMENTS where the job you type later should land — or leave it out and RA adds your job at the end. Never paste passwords or keys: RA shows these words to the AI when the skill is used, and will refuse secret-looking text.";
+  const checkLabel = detail ? "Preview new skill" : "Check it first";
+  return `<div class="skill-import skill-new" id="skill-new${sfx}" aria-labelledby="skill-new-heading${sfx}">
+<h4 id="skill-new-heading${sfx}">${heading}</h4>
+<p class="skill-import-lede">${lede}</p>
+<label class="skill-import-field" for="skill-new-title${sfx}">${detail ? "Name (plain words)" : "Name your skill"}<span class="input-help">${titleHelp}</span></label>
+<input id="skill-new-title${sfx}" type="text" maxlength="120" autocomplete="off" placeholder="${detail ? "Check my spelling" : "Check my spelling"}" aria-label="${detail ? "New skill name in plain words" : "Name your skill"}">
+<label class="skill-import-field" for="skill-new-description${sfx}">${detail ? "Description" : "What does it do?"}<span class="input-help">${descHelp}</span></label>
+<input id="skill-new-description${sfx}" type="text" maxlength="240" autocomplete="off" placeholder="Proofreads words and lists every fix" aria-label="${detail ? "New skill description" : "What the skill does, in one line"}">
+<label class="skill-import-field" for="skill-new-when${sfx}">${detail ? "When to use (optional)" : "When should RA use it? (optional)"}<span class="input-help">${whenHelp}</span></label>
+<input id="skill-new-when${sfx}" type="text" maxlength="240" autocomplete="off" placeholder="Before anything is published" aria-label="${detail ? "New skill when-to-use hint" : "When RA should use this skill"}">
+<label class="skill-import-field" for="skill-new-instructions${sfx}">${detail ? "Instructions (SKILL.md body)" : "Instructions for RA"}<span class="input-help">${instrHelp}</span></label>
+<textarea id="skill-new-instructions${sfx}" rows="7" maxlength="8000" spellcheck="false" placeholder="1. Read the text I give you: $ARGUMENTS&#10;2. List every spelling fix, one per line.&#10;3. Ask before changing any file." aria-label="${detail ? "New skill instructions" : "Instructions RA should follow"}"></textarea>
+<div class="composer-actions">
+<button type="button" class="btn btn-primary" id="skill-new-preview-btn${sfx}" aria-label="${detail ? "Preview this new skill" : "Check this skill before creating it"}">${checkLabel}</button>
+<p class="action-note">${detail ? "Preview mutates nothing. Deny, expiry, changed shadow state, or a replayed token create nothing; an existing personal folder is never overwritten." : "Checking creates nothing. You will see the name, where it lives, and whether another copy would still win, then decide."}</p>
+</div>
+<div class="skill-import-out" id="skill-new-out${sfx}" aria-live="polite"></div>
+</div>`;
+}
+
 /** Advanced skills registry shell (P9.2); rows fill from /api/skills. */
 export function renderSkillsRegistry(): string {
-  return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards. Remove… previews the exact folder, shadow/reveal state, provenance and usage before a one-time confirm token deletes anything (<code>POST /api/skills/remove/preview|confirm|deny</code>); bundled and compat copies are refused by name, the client never names a path.</p>
+  return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards. Remove… previews the exact folder, shadow/reveal state, provenance and usage before a one-time confirm token deletes anything (<code>POST /api/skills/remove/preview|confirm|deny</code>); bundled and compat copies are refused by name, the client never names a path. Make your own skill (<code>POST /api/skills/new/preview|confirm|deny</code>) derives the kebab name from plain words, refuses secret-looking text and overwrites, states shadow/hidden state, and writes exactly the previewed SKILL.md to <code>~/.ra/skills</code>.</p>
 ${renderSkillSearch(true)}
 <div id="skills-registry"><p class="empty">Loading skills…</p></div>
 <div class="skill-remove-out" id="skill-remove-out-adv" aria-live="polite"></div>
-${renderSkillImportPanel(true)}`;
+${renderSkillImportPanel(true)}
+${renderSkillNewPanel(true)}`;
 }
 
 // mode "advanced" commands (section jumps into the full Board) are
@@ -5373,6 +5590,7 @@ const PALETTE_COMMANDS: Array<{ action: string; label: string; hint: string; mod
   { action: "add-skill", label: "Add a skill", hint: "plain words · check first, then add" , mode: "both" },
   { action: "remove-skill", label: "Remove a skill", hint: "plain words · preview first, then remove" , mode: "both" },
   { action: "use-skill", label: "Use a skill", hint: "plain words · recipe for your next request" , mode: "both" },
+  { action: "make-skill", label: "Make your own skill", hint: "plain words · your recipe, saved" , mode: "both" },
 ];
 
 export function renderPalette(): string {
@@ -5437,7 +5655,7 @@ ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</di
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${cappedCountLabel(state.sessions.length, state.sessionsTotal, "session(s)")}</span></h2>${renderConversationSearch(true)}<div id="sessions">${renderSessions(state)}</div><p class="empty" id="conversations-no-match-adv" hidden></p></section>
 </main>
 </div>
-<footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · run <code>POST /api/run {prompt, skill?}</code> (Use this skill resolves server-side) · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token)</span></footer>
+<footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · run <code>POST /api/run {prompt, skill?}</code> (Use this skill resolves server-side) · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token) · make a skill <code>POST /api/skills/new/preview|confirm|deny</code> (plain words, shadow preview, one-time token)</span></footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
@@ -5534,6 +5752,8 @@ export interface BoardApiDeps {
   boardSkillImport?: BoardSkillImportManager;
   /** Board skill-remove manager (daemon cwd); default cached per cwd+home. */
   boardSkillRemove?: BoardSkillRemoveManager;
+  /** Board skill-creation manager (daemon cwd); default cached per cwd+home. */
+  boardSkillNew?: BoardSkillNewManager;
   /** Injectable URL fetcher for skill-import preview (tests: recorded/loopback). */
   skillImportFetcher?: SkillFetcher;
   /** Injectable for tests; default scans the session store by id. */
@@ -6361,6 +6581,64 @@ export async function handleSkillRemoveDenyApi(req: Request, deps: BoardApiDeps 
   return apiJson({ ok: true, message: "Okay — the skill stays exactly as it is. Nothing was removed." });
 }
 
+/**
+ * Board "Make your own skill" (P9 queue): plain words → preview
+ * (derived name, shadow/hidden, secrets refused) → one-time confirm
+ * writes exactly the previewed SKILL.md to personal skills. See
+ * board-skills-new.ts for the contract. Cached per daemon cwd+home
+ * so tokens survive preview/confirm; busy reads the run/workflow
+ * managers already in deps (one busy source of truth).
+ */
+const skillNewManagers = new Map<string, { manager: BoardSkillNewManager; run?: BoardRunManager; workflow?: BoardWorkflowManager }>();
+function boardSkillNewManager(deps: BoardApiDeps): BoardSkillNewManager {
+  if (deps.boardSkillNew) return deps.boardSkillNew;
+  const cwd = deps.cwd ?? process.cwd();
+  const key = cwd + "\n" + (deps.home ?? "");
+  let entry = skillNewManagers.get(key);
+  if (!entry) {
+    if (skillNewManagers.size >= 8) skillNewManagers.clear();
+    entry = {
+      manager: new BoardSkillNewManager({
+        cwd,
+        ...(deps.home ? { home: deps.home } : {}),
+        busy: () => Boolean(entry?.run?.busy || entry?.workflow?.busy || defaultBoardRun?.busy || defaultBoardWorkflow?.busy),
+      }),
+    };
+    skillNewManagers.set(key, entry);
+  }
+  if (deps.boardRun) entry.run = deps.boardRun;
+  if (deps.boardWorkflow) entry.workflow = deps.boardWorkflow;
+  return entry.manager;
+}
+
+/** POST /api/skills/new/preview {title, description, whenToUse?, instructions} — plain words, never a path. */
+export async function handleSkillNewPreviewApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was created." }, 400);
+  const outcome = boardSkillNewManager(deps).preview(body);
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, ...(outcome.detail ? { detail: outcome.detail } : {}) }, outcome.status);
+  return apiJson({ ok: true, ...outcome.value });
+}
+
+/** POST /api/skills/new/confirm {token} — token only, never a path. */
+export async function handleSkillNewConfirmApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was created." }, 400);
+  const outcome = boardSkillNewManager(deps).confirm(body.token);
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, ...(outcome.detail ? { detail: outcome.detail } : {}) }, outcome.status);
+  return apiJson({ ok: true, result: outcome.value });
+}
+
+/** POST /api/skills/new/deny {token} — "Cancel — create nothing". */
+export async function handleSkillNewDenyApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
+  if (!boardSkillNewManager(deps).deny(body.token)) {
+    return apiJson({ ok: false, error: "skill_new_unknown", message: "That create approval is no longer waiting — nothing was created either way." }, 404);
+  }
+  return apiJson({ ok: true, message: "Okay — nothing was created." });
+}
+
 /** Board API route table: path -> verbs handleBoardApi answers.
  *  The daemon reads this for OPTIONS/405 Allow headers; a test pins
  *  it against handleBoardApi's null contract so the two cannot drift
@@ -6389,6 +6667,9 @@ export const BOARD_API_ROUTES: Readonly<Record<string, readonly string[]>> = {
   "/api/skills/remove/preview": ["POST"],
   "/api/skills/remove/confirm": ["POST"],
   "/api/skills/remove/deny": ["POST"],
+  "/api/skills/new/preview": ["POST"],
+  "/api/skills/new/confirm": ["POST"],
+  "/api/skills/new/deny": ["POST"],
 };
 
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
@@ -6415,5 +6696,8 @@ export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps 
   if (req.method === "POST" && url.pathname === "/api/skills/remove/preview") return handleSkillRemovePreviewApi(req, deps);
   if (req.method === "POST" && url.pathname === "/api/skills/remove/confirm") return handleSkillRemoveConfirmApi(req, deps);
   if (req.method === "POST" && url.pathname === "/api/skills/remove/deny") return handleSkillRemoveDenyApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/skills/new/preview") return handleSkillNewPreviewApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/skills/new/confirm") return handleSkillNewConfirmApi(req, deps);
+  if (req.method === "POST" && url.pathname === "/api/skills/new/deny") return handleSkillNewDenyApi(req, deps);
   return null;
 }

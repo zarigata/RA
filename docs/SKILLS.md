@@ -321,6 +321,38 @@ every file and link) against the plan; anything changed since the
 preview removes nothing. Exactly the one skill folder is deleted —
 siblings, parent folders, and the usage store are untouched.
 
+## Making your own skill from the Board (plain words in, SKILL.md out)
+
+`ra skills new <name>` scaffolds a template in `~/.ra/skills/<name>/`
+for hand-editing. The Board carries the starter-friendly version:
+**Make your own skill** (starter skills section, advanced registry,
+Ctrl+K "Make your own skill") takes a name in plain words, a one-line
+"what it does", an optional "when to use it", and the instructions.
+Preview derives the kebab-case name, builds the exact `SKILL.md`, and
+states in plain words where it would live and what it would cover up
+or hide behind — a project copy still wins (the new personal copy is
+saved but covered here), a bundled/compat copy is shadowed (not
+deleted; remove yours and it comes back). Confirm uses a one-time
+approval (10-minute expiry) bound to name + content hash + shadow
+state and writes exactly the previewed bytes; cancel, expiry, changed
+shadow state, or a replayed approval create nothing, each named.
+Advanced shows the raw fields (name, path, sha256, bytes). While a
+Board run/workflow is active, preview and confirm refuse 409 (confirm
+keeps the approval until expiry). The browser can never name a path;
+path-like fields are refused by name.
+
+Refusals are by name and create nothing: an existing personal folder
+of that name is never overwritten (remove it first or pick another
+name); secret-looking text in any field is refused — a skill body is
+shown to the model when the skill is used, so secrets must never be
+saved into one; instructions cap at 8,000 chars (the injection cap),
+one-line fields at 240. Without a `$ARGUMENTS` placeholder the task is
+appended under an "Arguments:" label when used, stated at preview.
+Creating a skill runs nothing and counts as no use; the result offers
+**Use this skill now** (arming only) when the new copy is the visible
+one. Personal skills only for now — project-target creation stays
+import/CLI. (PROVISIONAL, 2026-12-15.)
+
 ## Usage counts (real only)
 
 Actual invocations are counted in `~/.ra/skill-usage.jsonl` — one

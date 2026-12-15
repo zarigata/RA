@@ -168,7 +168,11 @@ describe("skill search controls (served HTML)", () => {
     expect(html).toContain("noMatch.textContent = '';");
     expect(html).not.toContain("noMatch.innerHTML");
     // Honest live count; filtering hides, never removes.
-    expect(html).toContain("'Showing ' + shown + ' of ' + total");
+    expect(html).toContain("'Showing ' + shownHere + ' of ' + total");
+    // Count is per-mode: advanced rows match raw text, starter cards
+    // plain text, so each count reads its own surface's shown number.
+    expect(html).toContain("const shownHere = sfx ? shownRows : shown;");
+    expect(html).toContain("noMatchAdv.hidden = !(terms.length && shownRows === 0);");
     expect(html).toContain("item.hidden = !match;");
     // Filter re-applies after every skills load outcome.
     expect(html.split("applySkillFilter();").length - 1).toBeGreaterThanOrEqual(5);

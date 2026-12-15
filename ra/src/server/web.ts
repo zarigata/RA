@@ -3020,6 +3020,7 @@ function applySkillFilter() {
     item.hidden = !match;
   }
   shown = cards.filter((c) => !c.hidden).length;
+  const shownRows = rows.filter((r) => !r.hidden).length;
   const noneUsed = document.querySelector('#skills-cards .skill-none-used');
   if (noneUsed) noneUsed.hidden = terms.length > 0;
   const echo = skillSearchQuery.trim().slice(0, 40);
@@ -3034,8 +3035,8 @@ function applySkillFilter() {
   }
   const noMatchAdv = document.getElementById('skills-no-match-adv');
   if (noMatchAdv) {
-    noMatchAdv.hidden = !(terms.length && shown === 0);
-    noMatchAdv.textContent = terms.length && shown === 0
+    noMatchAdv.hidden = !(terms.length && shownRows === 0);
+    noMatchAdv.textContent = terms.length && shownRows === 0
       ? 'No skills match the filter \u201c' + echo + '\u201d. Clear it to see the full registry.'
       : '';
   }
@@ -3047,9 +3048,10 @@ function applySkillFilter() {
     const clear = document.getElementById('skills-search-clear' + sfx);
     if (clear) clear.hidden = !skillSearchQuery;
     const count = document.getElementById('skills-search-count' + sfx);
+    const shownHere = sfx ? shownRows : shown;
     if (count) count.textContent = total < SKILL_SEARCH_MIN ? ''
       : terms.length
-        ? 'Showing ' + shown + ' of ' + total + (total === 1 ? ' skill.' : ' skills.')
+        ? 'Showing ' + shownHere + ' of ' + total + (total === 1 ? ' skill.' : ' skills.')
         : total + (total === 1 ? ' skill.' : ' skills.');
   }
 }

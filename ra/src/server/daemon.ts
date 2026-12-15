@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
-import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
+import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, BOARD_FAVICON_SVG, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
 import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
@@ -155,7 +155,7 @@ export function ifNoneMatchMatches(header: string | null, etag: string): boolean
   return false;
 }
 
-/** Conditional requests for GET 200 HTML/JSON (P9 performance,
+/** Conditional requests for GET 200 HTML/JSON/SVG (P9 performance,
  *  follow-on to gzip): stamp a weak ETag + `Cache-Control: private,
  *  no-cache` (browser may store, must revalidate; shared caches never
  *  hold an authed Board) and answer a matching If-None-Match with a
@@ -169,7 +169,7 @@ export async function maybeNotModified(req: Request, res: Response): Promise<Res
   if ((req.method !== "GET" && req.method !== "HEAD") || res.status !== 200) return res;
   if (res.headers.has("Content-Encoding") || res.headers.has("Set-Cookie")) return res;
   const type = res.headers.get("Content-Type") ?? "";
-  if (!type.startsWith("text/html") && !type.startsWith("application/json")) return res;
+  if (!type.startsWith("text/html") && !type.startsWith("application/json") && !type.startsWith("image/svg+xml")) return res;
   if ((res.headers.get("Cache-Control") ?? "").toLowerCase().includes("no-store")) return res;
   const body = new Uint8Array(await res.arrayBuffer());
   const headers = new Headers(res.headers);
@@ -218,6 +218,8 @@ const DAEMON_ROUTES: Readonly<Record<string, readonly string[]>> = {
   "/health": ["GET"],
   "/": ["GET"],
   "/dashboard": ["GET"],
+  "/favicon.svg": ["GET"],
+  "/favicon.ico": ["GET"],
   "/api/events": ["GET"],
   "/api/state": ["GET"],
   "/api/board": ["GET"],
@@ -1123,6 +1125,29 @@ export function startDaemon(opts: DaemonOptions = {}) {
       const mode = url.searchParams.get("mode") === "advanced" ? "advanced" : "starter";
       return new Response(renderBoard(buildBoardState(treeStore, startedAt, cwd, pair, authAudit.snapshot()), { mode }), {
         headers: { "Content-Type": "text/html; charset=utf-8", ...cookieHeaders },
+      });
+    }
+
+    // GET /favicon.svg — crafted Eye tab icon (P9 starter craft):
+    // constant bytes, day-long private cache + ETag revalidation
+    // via maybeNotModified. Auth posture unchanged: on a
+    // non-loopback bind the paired cookie carries it, and an
+    // unpaired probe learns nothing the 401 page didn't say.
+    // /favicon.ico (the path browsers/tools guess) redirects to
+    // the one real icon instead of 404ing every load.
+    if (method === "GET" && path === "/favicon.ico") {
+      return new Response(null, {
+        status: 301,
+        headers: { Location: "/favicon.svg", "Cache-Control": "private, max-age=86400", ...cookieHeaders },
+      });
+    }
+    if (method === "GET" && path === "/favicon.svg") {
+      return new Response(BOARD_FAVICON_SVG, {
+        headers: {
+          "Content-Type": "image/svg+xml",
+          "Cache-Control": "private, max-age=86400",
+          ...cookieHeaders,
+        },
       });
     }
 

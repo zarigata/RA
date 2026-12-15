@@ -1739,6 +1739,26 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
 <table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th><th class="num">Bench pass@1</th><th>Trend</th><th>Gate</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
+/** Browser-chrome colour for the Board head; must stay equal to
+ *  --bg in BOARD_CSS below (pinned by test) so mobile chrome and
+ *  the ink Board meet without a seam. */
+export const BOARD_THEME_COLOR = "#0f1116";
+
+/** Crafted tab icon (P9 starter craft, 2026-12-15): the Eye from
+ *  the Board header drawn as plain SVG paths in ink/stone/brass —
+ *  no emoji, no external asset, legible at 16px (thick strokes,
+ *  one almond, one pupil). Served same-origin at /favicon.svg so
+ *  CSP img-src 'self' covers it; constant bytes, cacheable. */
+export const BOARD_FAVICON_SVG =
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
+  `<rect width="64" height="64" rx="12" fill="#0f1116"/>` +
+  `<path d="M13 19Q32 8 51 19" fill="none" stroke="#f2ecdc" stroke-width="4" stroke-linecap="round"/>` +
+  `<path d="M7 33Q32 13 57 33Q32 51 7 33Z" fill="#161a21" stroke="#e6c15c" stroke-width="4" stroke-linejoin="round"/>` +
+  `<circle cx="32" cy="33" r="9" fill="#c9a227"/>` +
+  `<circle cx="32" cy="33" r="4" fill="#0f1116"/>` +
+  `<path d="M24 46v9M41 45q5 6 12 3" fill="none" stroke="#e6c15c" stroke-width="4" stroke-linecap="round"/>` +
+  `</svg>`;
+
 export const BOARD_CSS = `
 :root{
   /* ink / stone / brass (director-approved 2026-12-04), elevated P9:
@@ -5139,6 +5159,9 @@ export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}):
   const embedded = JSON.stringify(liveBoardState(state)).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="${BOARD_THEME_COLOR}">
+<meta name="description" content="RA Board — build in plain words, or open every dial.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>RA Board — Relic Agent</title>
 <style>${BOARD_CSS}</style></head>
 <body data-mode="${mode}">

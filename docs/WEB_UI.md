@@ -395,6 +395,12 @@ non-loopback bind requires the web token: `RA_WEB_TOKEN` env,
 non-loopback start). Clients present it as `Authorization: Bearer`,
 `x-ra-token`, the `ra_token` cookie, or `?token=` (sets the cookie).
 Comparison is constant-time. `/health` stays public (pid only).
+The pairing cookie lasts 30 days and renews itself: its value stamps
+the issue time, and a cookie-authenticated request with a day-old (or
+legacy unstamped) cookie earns a fresh 30 days, so an actively-used
+Board never silently unpairs — an idle browser still expires. A 401
+carries a plain-words recovery note (re-open the Board link RA printed
+at start to pair again).
 This closes the slice-1 auth gap: the daemon no longer defaults to
 `0.0.0.0`.
 

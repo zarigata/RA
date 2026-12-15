@@ -1746,6 +1746,14 @@ body[data-mode="advanced"] #starter-mode{display:none}
 .how-steps li{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s4);color:var(--dim)}
 .how-steps li::before{counter-increment:step;content:counter(step);display:block;font-family:var(--font-display);font-size:var(--fs-xl);color:var(--brass2);margin-bottom:var(--s2)}
 .how-steps strong{color:var(--text);display:block;margin-bottom:var(--s1)}
+.skill-search{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:flex-end;margin:0 0 var(--s4)}
+.skill-search[hidden]{display:none}
+.skill-search-field{flex:1 1 16rem}
+.skill-search-field label{display:block;font-weight:600;font-size:var(--fs-sm);color:var(--text);margin-bottom:var(--s1)}
+.skill-search input[type="search"]{width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:var(--fs-md);padding:.55rem .8rem;border-radius:var(--radius);min-height:2.75rem}
+.skill-search input[type="search"]:focus{border-color:var(--brass);outline:2px solid var(--brass2);outline-offset:1px}
+.skill-search .btn{min-height:2.75rem}
+.skill-search-count{flex:1 1 100%;margin:0;color:var(--dim);font-size:var(--fs-sm)}
 .skill-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:var(--s4);margin:0;padding:0;list-style:none}
 .skill-card{background:var(--panel);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s4)}
 .skill-card h4{margin:0 0 var(--s1);font-size:var(--fs-md);text-transform:none;letter-spacing:0;color:var(--text)}
@@ -2989,6 +2997,77 @@ document.addEventListener('keydown', (e) => {
   else if (starter && !starter.hidden) closeUndoPanel(starter, undoBtn);
 });
 
+// Skills search/filter: one shared query for starter cards and the
+// advanced registry, matched client-side against the server-built
+// search text (plain words only on starter cards). Revealed only
+// when at least SKILL_SEARCH_MIN skills are loaded.
+const SKILL_SEARCH_MIN = 7;
+let skillSearchQuery = '';
+function skillQueryTerms(q) {
+  const norm = String(q || '').slice(0, 200).toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return norm ? norm.split(' ').slice(0, 12) : [];
+}
+function applySkillFilter() {
+  const terms = skillQueryTerms(skillSearchQuery);
+  const cards = Array.from(document.querySelectorAll('#skills-cards .skill-card'));
+  const rows = Array.from(document.querySelectorAll('#skills-registry tbody tr[data-search]'));
+  const total = Math.max(cards.length, rows.length);
+  let shown = 0;
+  for (const item of cards.concat(rows)) {
+    const hay = item.dataset.search || '';
+    const match = terms.every((t) => hay.includes(t));
+    item.hidden = !match;
+  }
+  shown = cards.filter((c) => !c.hidden).length;
+  const noneUsed = document.querySelector('#skills-cards .skill-none-used');
+  if (noneUsed) noneUsed.hidden = terms.length > 0;
+  const echo = skillSearchQuery.trim().slice(0, 40);
+  const noMatch = document.getElementById('skills-no-match');
+  if (noMatch) {
+    noMatch.hidden = !(terms.length && shown === 0);
+    noMatch.textContent = '';
+    if (terms.length && shown === 0) {
+      noMatch.appendChild(el('strong', null, 'No skills match \u201c' + echo + '\u201d. '));
+      noMatch.appendChild(document.createTextNode('Try a shorter word, or clear the search to see every skill again. Nothing was removed \u2014 they are only hidden by the search.'));
+    }
+  }
+  const noMatchAdv = document.getElementById('skills-no-match-adv');
+  if (noMatchAdv) {
+    noMatchAdv.hidden = !(terms.length && shown === 0);
+    noMatchAdv.textContent = terms.length && shown === 0
+      ? 'No skills match the filter \u201c' + echo + '\u201d. Clear it to see the full registry.'
+      : '';
+  }
+  for (const sfx of ['', '-adv']) {
+    const wrap = document.getElementById('skills-search-wrap' + sfx);
+    if (wrap) wrap.hidden = total < SKILL_SEARCH_MIN;
+    const input = document.getElementById('skills-search' + sfx);
+    if (input && input.value !== skillSearchQuery) input.value = skillSearchQuery;
+    const clear = document.getElementById('skills-search-clear' + sfx);
+    if (clear) clear.hidden = !skillSearchQuery;
+    const count = document.getElementById('skills-search-count' + sfx);
+    if (count) count.textContent = total < SKILL_SEARCH_MIN ? ''
+      : terms.length
+        ? 'Showing ' + shown + ' of ' + total + (total === 1 ? ' skill.' : ' skills.')
+        : total + (total === 1 ? ' skill.' : ' skills.');
+  }
+}
+for (const sfx of ['', '-adv']) {
+  const input = document.getElementById('skills-search' + sfx);
+  if (!input) continue;
+  input.addEventListener('input', () => { skillSearchQuery = input.value.slice(0, 200); applySkillFilter(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && skillSearchQuery) { skillSearchQuery = ''; applySkillFilter(); }
+  });
+  const clear = document.getElementById('skills-search-clear' + sfx);
+  if (clear) clear.addEventListener('click', () => {
+    skillSearchQuery = '';
+    applySkillFilter();
+    input.focus();
+  });
+}
+
 // Skills: friendly cards in starter, full registry in advanced.
 async function loadSkills() {
   const cards = document.getElementById('skills-cards');
@@ -3005,12 +3084,14 @@ async function loadSkills() {
       cards.appendChild(li);
       registry.textContent = '';
       registry.appendChild(el('p', 'empty', body.error ? 'Skills unavailable: ' + body.error : 'No skills found (bundled, user, or project).'));
+      applySkillFilter();
       return;
     }
     cards.textContent = '';
     let anyUsed = false;
     for (const s of skills) {
       const li = el('li', 'skill-card');
+      li.dataset.search = s.plainSearchText || '';
       li.appendChild(el('h4', null, s.plainName || s.name));
       li.appendChild(el('p', null, s.plainDescription || s.description || 'A saved recipe RA can follow.'));
       if (s.privateFile) li.appendChild(el('p', 'skill-warn', 'Careful: its description names a private file — settings or secrets. Advanced mode shows the exact words.'));
@@ -3037,11 +3118,15 @@ async function loadSkills() {
       cards.appendChild(li);
     }
     if (!anyUsed) {
-      const li = el('li', 'teaching-empty');
+      const li = el('li', 'teaching-empty skill-none-used');
       li.appendChild(el('strong', null, 'None used yet — that is normal. '));
       li.appendChild(document.createTextNode('When you or RA actually run a skill, its real count appears on its card. RA counts only real runs, never guesses.'));
       cards.appendChild(li);
     }
+    const noMatch = el('li', 'teaching-empty');
+    noMatch.id = 'skills-no-match';
+    noMatch.hidden = true;
+    cards.appendChild(noMatch);
     registry.textContent = '';
     const table = el('table');
     const thead = el('thead'); const htr = el('tr');
@@ -3050,6 +3135,7 @@ async function loadSkills() {
     const tbody = el('tbody');
     for (const s of skills) {
       const tr = el('tr');
+      tr.dataset.search = s.searchText || '';
       tr.appendChild(el('td', 'mono', s.name));
       tr.appendChild(el('td', null, s.description || '—'));
       tr.appendChild(el('td', null, s.source || '—'));
@@ -3081,7 +3167,12 @@ async function loadSkills() {
     }
     table.appendChild(tbody);
     registry.appendChild(table);
-    registry.appendChild(el('p', 'note', 'Uses are real counts from ~/.ra/skill-usage.jsonl (CLI run, agent SKILL tool, slash/TUI invocation; listing is not a use, and the Board has no skill-run surface to count). Imported skills are untrusted: scripts install inert and RA never runs them.')); 
+    const noMatchAdv = el('p', 'empty');
+    noMatchAdv.id = 'skills-no-match-adv';
+    noMatchAdv.hidden = true;
+    registry.appendChild(noMatchAdv);
+    registry.appendChild(el('p', 'note', 'Uses are real counts from ~/.ra/skill-usage.jsonl (CLI run, agent SKILL tool, slash/TUI invocation; listing is not a use, and the Board has no skill-run surface to count). Imported skills are untrusted: scripts install inert and RA never runs them.'));
+    applySkillFilter();
   } catch {
     cards.textContent = '';
     const li = el('li', 'teaching-empty');
@@ -3090,6 +3181,7 @@ async function loadSkills() {
     cards.appendChild(li);
     registry.textContent = '';
     registry.appendChild(el('p', 'empty', 'Skills unavailable (request failed).'));
+    applySkillFilter();
   }
 }
 loadSkills();
@@ -4391,6 +4483,7 @@ export function renderStarter(state: BoardState): string {
 <div class="starter-section" aria-labelledby="skills-heading">
 <h3 id="skills-heading">Skills — ready-made recipes</h3>
 <p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Pick one by name in your description, or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted.</p>
+${renderSkillSearch(false)}
 <ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
 <div class="skill-remove-out" id="skill-remove-out" aria-live="polite"></div>
 ${renderSkillImportPanel(false)}
@@ -4413,6 +4506,30 @@ ${renderSkillImportPanel(false)}
 </div>`;
 }
 
+
+/**
+ * Skills search/filter (P9 queue): one shared query drives the
+ * starter cards and the advanced registry. Server-rendered hidden;
+ * the client reveals it only once enough skills are loaded for
+ * filtering to help (SKILL_SEARCH_MIN), so no-JS and small lists
+ * stay uncluttered and whole.
+ */
+export function renderSkillSearch(detail: boolean): string {
+  const sfx = detail ? "-adv" : "";
+  const label = detail ? "Filter skills" : "Find a skill";
+  const placeholder = detail
+    ? "Name, description, source, or path"
+    : "Try a word like tidy, checks, or ship";
+  const clearLabel = detail
+    ? "Clear the skill filter and show every skill"
+    : "Clear the search and show every skill";
+  return `<div class="skill-search" id="skills-search-wrap${sfx}" hidden>
+<div class="skill-search-field"><label for="skills-search${sfx}">${label}</label>
+<input type="search" id="skills-search${sfx}" maxlength="200" autocomplete="off" spellcheck="false" placeholder="${placeholder}" aria-describedby="skills-search-count${sfx}"></div>
+<button type="button" class="btn" id="skills-search-clear${sfx}" aria-label="${clearLabel}" hidden>Clear</button>
+<p class="skill-search-count" id="skills-search-count${sfx}" aria-live="polite"></p>
+</div>`;
+}
 
 /**
  * "Add a skill" panel (P9 queue): paste a SKILL.md or give a link,
@@ -4466,6 +4583,7 @@ export function renderSkillImportPanel(detail: boolean): string {
 /** Advanced skills registry shell (P9.2); rows fill from /api/skills. */
 export function renderSkillsRegistry(): string {
   return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards. Remove… previews the exact folder, shadow/reveal state, provenance and usage before a one-time confirm token deletes anything (<code>POST /api/skills/remove/preview|confirm|deny</code>); bundled and compat copies are refused by name, the client never names a path.</p>
+${renderSkillSearch(true)}
 <div id="skills-registry"><p class="empty">Loading skills…</p></div>
 <div class="skill-remove-out" id="skill-remove-out-adv" aria-live="polite"></div>
 ${renderSkillImportPanel(true)}`;
@@ -4603,6 +4721,10 @@ export interface BoardSkill {
   plainDescription: string;
   /** True when the plain description replaced a secret-looking name. */
   privateFile?: boolean;
+  /** Advanced filter haystack: name/description/source/path, normalised. */
+  searchText: string;
+  /** Starter filter haystack: plain words ONLY (never raw path/description). */
+  plainSearchText: string;
   source?: string;
   path?: string;
   whenToUse?: string;
@@ -4662,6 +4784,54 @@ function apiJson(body: unknown, status = 200): Response {
   });
 }
 
+const SKILL_SEARCH_CAP = 600;
+
+/**
+ * Normalise filter text the same way the client normalises the
+ * query: lowercase, diacritic-folded, punctuation to spaces, capped.
+ */
+export function normalizeSkillSearchText(parts: Array<string | undefined>): string {
+  return parts
+    .filter((x): x is string => typeof x === "string" && x.length > 0)
+    .join(" ")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .slice(0, SKILL_SEARCH_CAP)
+    .trim();
+}
+
+const PLAIN_SKILL_SOURCE_WORDS: Record<string, string> = {
+  bundled: "built into RA",
+  user: "your skill",
+  project: "this project's skill",
+};
+
+/**
+ * Build both filter haystacks. The starter one is constructed from
+ * plain fields only, so typing a secret-looking path or raw
+ * description word into Starter search can never match (no oracle).
+ */
+export function buildSkillSearchTexts(s: {
+  name: string;
+  plainName: string;
+  description: string;
+  plainDescription: string;
+  source?: string;
+  path?: string;
+}): { searchText: string; plainSearchText: string } {
+  return {
+    searchText: normalizeSkillSearchText([s.name, s.description, s.source, s.path]),
+    plainSearchText: normalizeSkillSearchText([
+      s.plainName,
+      s.plainDescription,
+      s.source ? PLAIN_SKILL_SOURCE_WORDS[s.source] : undefined,
+    ]),
+  };
+}
+
 function normalizeSkills(raw: unknown): BoardSkill[] | null {
   const list = Array.isArray(raw)
     ? raw
@@ -4676,11 +4846,21 @@ function normalizeSkills(raw: unknown): BoardSkill[] | null {
     if (typeof s.name !== "string" || !s.name.trim()) continue;
     const imp = s.imported && typeof s.imported === "object" ? (s.imported as Record<string, unknown>) : null;
     const descPlain = plainSkillDescription(s.name, typeof s.description === "string" ? s.description : "");
+    const plainName = plainDisplayName(s.name, "A saved skill");
+    const description = typeof s.description === "string" ? s.description : "";
     out.push({
       name: s.name,
-      plainName: plainDisplayName(s.name, "A saved skill"),
-      description: typeof s.description === "string" ? s.description : "",
+      plainName,
+      description,
       plainDescription: descPlain.text,
+      ...buildSkillSearchTexts({
+        name: s.name,
+        plainName,
+        description,
+        plainDescription: descPlain.text,
+        ...(typeof s.source === "string" ? { source: s.source } : {}),
+        ...(typeof s.path === "string" ? { path: s.path } : {}),
+      }),
       ...(descPlain.privateFile ? { privateFile: true } : {}),
       ...(typeof s.source === "string" ? { source: s.source } : {}),
       ...(typeof s.path === "string" ? { path: s.path } : {}),

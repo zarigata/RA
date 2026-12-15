@@ -189,6 +189,7 @@ ra/tests/board-connection.test.ts
 ra/tests/board-focus-integrity.test.ts
 ra/tests/board-table-scroll.test.ts
 ra/tests/board-forced-colors.test.ts
+ra/tests/board-skills-search.test.ts
 ra/tests/board-starter-jargon.test.ts
 ra/tests/board-workflow-plain-structured-default.test.ts
 ra/tests/board-plain-display-name.test.ts

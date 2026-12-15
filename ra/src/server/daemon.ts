@@ -27,6 +27,10 @@ export interface DaemonOptions {
   token?: string;
   /** Project directory for Board data (swarms, checkpoints). Default: cwd. */
   cwd?: string;
+  /** Total request-body read deadline in ms (slowloris guard).
+   *  Default REQUEST_BODY_READ_TIMEOUT_MS; invalid values fall back
+   *  to the default so the guard cannot be disabled by accident. */
+  bodyReadTimeoutMs?: number;
 }
 
 const DEFAULT_PORT = 8080;
@@ -317,29 +321,63 @@ export function requestBodyCap(path: string, method: string): number {
   return ROUTE_BODY_CAPS[path] ?? MAX_REQUEST_BODY_BYTES;
 }
 
+/** Total request-body read deadline (P9 security, 2026-12-15;
+ *  residual of the size caps above): bodies were size-capped but
+ *  not time-capped, so a client dripping bytes slowly — or stalled
+ *  mid-body — held the handler/connection indefinitely (slowloris
+ *  against the daemon that owns sessions). 10 s PROVISIONAL: the
+ *  worst legitimate body is 1 MiB, so the floor is ~100 KB/s,
+ *  generous on loopback and slow links alike. Total, not idle:
+ *  drip-fed chunks do not reset the clock. */
+export const REQUEST_BODY_READ_TIMEOUT_MS = 10_000;
+
 export type CappedBody =
   | { ok: true; bytes: Uint8Array }
-  | { ok: false; reason: "too_large" | "read_error" };
+  | { ok: false; reason: "too_large" | "read_error" | "timeout" };
 
-/** Read a request body with a hard byte cap, streaming: a declared
- *  Content-Length over the cap refuses without reading a byte, and
- *  a chunked / lying-length body is cut off (reader cancelled) the
- *  moment it crosses the cap — memory stays bounded by cap + one
- *  chunk either way. No body reads as empty. A stream error is its
- *  own outcome, never misreported as too-large. */
-export async function readBodyCapped(req: Request, cap = MAX_REQUEST_BODY_BYTES): Promise<CappedBody> {
+/** Read a request body with a hard byte cap and a total read
+ *  deadline, streaming: a declared Content-Length over the cap
+ *  refuses without reading a byte, a chunked / lying-length body
+ *  is cut off (reader cancelled) the moment it crosses the cap —
+ *  memory stays bounded by cap + one chunk either way — and a
+ *  body that has not finished within `timeoutMs` is cancelled
+ *  and reported as its own outcome. No body reads as empty. A
+ *  stream error is never misreported as too-large or timeout.
+ *  An invalid timeout (non-finite / <= 0) falls back to the
+ *  default so the deadline cannot be disabled by accident. */
+export async function readBodyCapped(
+  req: Request,
+  cap = MAX_REQUEST_BODY_BYTES,
+  timeoutMs = REQUEST_BODY_READ_TIMEOUT_MS,
+): Promise<CappedBody> {
   const declared = Number(req.headers.get("Content-Length"));
   if (Number.isFinite(declared) && declared > cap) {
     try { await req.body?.cancel(); } catch { /* already closed */ }
     return { ok: false, reason: "too_large" };
   }
   if (!req.body) return { ok: true, bytes: new Uint8Array(0) };
+  const deadlineMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : REQUEST_BODY_READ_TIMEOUT_MS;
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), deadlineMs);
+  });
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const next = await Promise.race([reader.read(), expired]);
+      if (next === "timeout") {
+        // Cancel without letting cleanup extend the deadline
+        // unboundedly: a hostile stream whose cancel() never
+        // settles gets a short grace, then we answer anyway.
+        await Promise.race([
+          reader.cancel().catch(() => { /* already closed */ }),
+          new Promise((resolve) => setTimeout(resolve, 250)),
+        ]);
+        return { ok: false, reason: "timeout" };
+      }
+      const { done, value } = next;
       if (done) break;
       if (!value) continue;
       total += value.byteLength;
@@ -351,6 +389,8 @@ export async function readBodyCapped(req: Request, cap = MAX_REQUEST_BODY_BYTES)
     }
   } catch {
     return { ok: false, reason: "read_error" };
+  } finally {
+    clearTimeout(timer);
   }
   const bytes = new Uint8Array(total);
   let offset = 0;
@@ -369,6 +409,10 @@ export function startDaemon(opts: DaemonOptions = {}) {
   const port = opts.port ?? (Number.isFinite(envPort) && envPort > 0 ? envPort : DEFAULT_PORT);
   const host = opts.host ?? process.env.RA_DAEMON_HOST ?? DEFAULT_HOST;
   const cwd = opts.cwd ?? process.cwd();
+  const bodyReadTimeoutMs =
+    opts.bodyReadTimeoutMs !== undefined && Number.isFinite(opts.bodyReadTimeoutMs) && opts.bodyReadTimeoutMs > 0
+      ? opts.bodyReadTimeoutMs
+      : REQUEST_BODY_READ_TIMEOUT_MS;
   const auth: ResolvedAuth = resolveAuth(host, opts.token);
 
   const startedAt = Date.now();
@@ -486,7 +530,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
     // never read by any handler, so they are not buffered here.
     if (allowed && method !== "GET" && req.body) {
       const cap = requestBodyCap(path, req.method);
-      const capped = await readBodyCapped(req, cap);
+      const capped = await readBodyCapped(req, cap, bodyReadTimeoutMs);
       if (!capped.ok && capped.reason === "too_large") {
         return json(
           {
@@ -497,6 +541,19 @@ export function startDaemon(opts: DaemonOptions = {}) {
             limit: cap,
           },
           413,
+          cookieHeaders,
+        );
+      }
+      if (!capped.ok && capped.reason === "timeout") {
+        return json(
+          {
+            ok: false,
+            error: "body_timeout",
+            message: `Request body did not finish arriving within ${bodyReadTimeoutMs.toLocaleString()} ms; nothing was run or changed.`,
+            plainMessage: "That took too long to arrive, so RA stopped waiting and nothing changed. Check your connection and try sending it again.",
+            timeoutMs: bodyReadTimeoutMs,
+          },
+          408,
           cookieHeaders,
         );
       }

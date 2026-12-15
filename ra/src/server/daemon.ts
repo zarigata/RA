@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
 import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
-import { driveByRefusal, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
+import { AuthFailureLimiter, driveByRefusal, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
 import { listHarnessProfiles } from "../harness/matrix.ts";
@@ -42,6 +42,13 @@ export interface DaemonOptions {
    *  and oversized values clamp, so the guard cannot be disabled
    *  by accident. */
   maxSseQueuedBytes?: number;
+  /** Presented-but-wrong tokens allowed per client address inside
+   *  authFailureWindowMs before 429. Default AUTH_FAILURE_LIMIT;
+   *  invalid values fall back, oversized clamp (auth.ts). */
+  authFailureLimit?: number;
+  /** Sliding window for authFailureLimit, ms. Default
+   *  AUTH_FAILURE_WINDOW_MS; invalid fall back, oversized clamp. */
+  authFailureWindowMs?: number;
 }
 
 const DEFAULT_PORT = 8080;
@@ -616,6 +623,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
     busyElsewhere: () => boardWorkflow.busy,
   });
   const sseHub = new SseHub(opts.maxSseSubscribers, opts.maxSseQueuedBytes);
+  const authFailures = new AuthFailureLimiter(opts.authFailureLimit, opts.authFailureWindowMs);
 
   function broadcastState(): void {
     if (!sseHub.size) return;
@@ -634,12 +642,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
   tick.unref?.();
   heartbeat.unref?.();
 
-  function authorized(req: Request, url: URL): boolean {
-    if (!auth.enforced || !auth.token) return true;
-    return tokenMatches(auth.token, presentedToken(req, url));
-  }
-
-  async function handleRequest(req: Request): Promise<Response> {
+  async function handleRequest(req: Request, clientAddress: string | null = null): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     // HEAD routes exactly like GET (headers parity, body stripped
@@ -661,8 +664,37 @@ export function startDaemon(opts: DaemonOptions = {}) {
       return json({ ok: false, error: `method ${req.method.slice(0, 32)} not allowed on /health; allowed: ${allow}` }, 405, { Allow: allow });
     }
 
-    if (!authorized(req, url)) {
-      return json({ ok: false, error: "unauthorized: web token required" }, 401);
+    // Auth-failure rate limit (auth.ts): a client that keeps
+    // presenting wrong tokens gets 429 + Retry-After, and the
+    // token is not even compared while limited (comparing anyway
+    // would keep the guessing oracle open at full speed). A
+    // missing token is a first visit, never counted; a correct
+    // token clears the bucket. Client key is the socket address
+    // only — never a spoofable forwarded-for header.
+    if (auth.enforced && auth.token) {
+      const presented = presentedToken(req, url);
+      if (presented !== null) {
+        const gate = authFailures.check(clientAddress);
+        if (gate.limited) {
+          const retryAfterSeconds = Math.max(1, Math.ceil(gate.retryAfterMs / 1000));
+          return json(
+            {
+              ok: false,
+              error: "too_many_auth_failures",
+              message: `Too many wrong web tokens from this address; retry after ${retryAfterSeconds} seconds.`,
+              plainMessage: `Too many wrong sign-in codes were tried from here, so RA is pausing sign-in attempts for a bit. Wait ${retryAfterSeconds} seconds, then try again with the right code.`,
+              retryAfterSeconds,
+            },
+            429,
+            { "Retry-After": String(retryAfterSeconds) },
+          );
+        }
+      }
+      if (!tokenMatches(auth.token, presented)) {
+        if (presented !== null) authFailures.recordFailure(clientAddress);
+        return json({ ok: false, error: "unauthorized: web token required" }, 401);
+      }
+      authFailures.recordSuccess(clientAddress);
     }
     // A valid ?token= earns the browser a cookie so assets/SSE just work.
     const cookieHeaders: Record<string, string> =
@@ -973,8 +1005,13 @@ export function startDaemon(opts: DaemonOptions = {}) {
     hostname: host,
     // Conditional first: a 304 is bodyless, so maybeGzip passes it
     // through; a 200 keeps its ETag through compression (weak tag).
-    fetch: async (req) =>
-      withSecurityHeaders(await stripBodyForHead(req, await maybeGzip(req, await maybeNotModified(req, await handleRequest(req))))),
+    fetch: async (req, server) =>
+      withSecurityHeaders(
+        await stripBodyForHead(
+          req,
+          await maybeGzip(req, await maybeNotModified(req, await handleRequest(req, server.requestIP(req)?.address ?? null))),
+        ),
+      ),
   });
 
   return Object.assign(server, { raAuth: auth, raHost: host, raLoopback: isLoopbackHost(host) });

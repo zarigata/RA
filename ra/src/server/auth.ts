@@ -165,3 +165,93 @@ export function driveByRefusal(req: Request, url: URL, bindHost: string): string
   }
   return null;
 }
+
+// Auth-failure rate limit (P9, 2026-12-15): token auth was enforced
+// but a wrong token could be guessed online without limit. Minted
+// tokens are high-entropy; an operator-set RA_WEB_TOKEN may not be.
+// Per-client sliding window over presented-but-wrong tokens only —
+// a missing token is a first visit and is never counted, a correct
+// token clears the bucket. Over the limit the daemon answers 429
+// without comparing the token at all (comparing anyway would keep
+// the guessing oracle open at full speed); the trade-off is that a
+// legitimate client sharing the attacker's address (same NAT) waits
+// out the window too — bounded and self-healing. The bucket map is
+// itself capped (oldest client evicted) so many-source guessing
+// cannot grow memory unboundedly. Limits PROVISIONAL for director
+// retune; invalid options fall back to defaults, oversized clamp,
+// so the guard cannot be disabled by accident.
+
+export const AUTH_FAILURE_LIMIT = 20;
+export const AUTH_FAILURE_LIMIT_CEILING = 1000;
+export const AUTH_FAILURE_WINDOW_MS = 60_000;
+export const AUTH_FAILURE_WINDOW_CEILING_MS = 3_600_000;
+export const AUTH_FAILURE_MAX_CLIENTS = 1024;
+
+export function resolveAuthFailureLimit(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value < 1) return AUTH_FAILURE_LIMIT;
+  return Math.min(Math.floor(value), AUTH_FAILURE_LIMIT_CEILING);
+}
+
+export function resolveAuthFailureWindowMs(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value < 1) return AUTH_FAILURE_WINDOW_MS;
+  return Math.min(Math.floor(value), AUTH_FAILURE_WINDOW_CEILING_MS);
+}
+
+export class AuthFailureLimiter {
+  readonly limit: number;
+  readonly windowMs: number;
+  readonly maxClients: number;
+  private failures = new Map<string, number[]>();
+
+  constructor(limit?: number, windowMs?: number, maxClients: number = AUTH_FAILURE_MAX_CLIENTS) {
+    this.limit = resolveAuthFailureLimit(limit);
+    this.windowMs = resolveAuthFailureWindowMs(windowMs);
+    this.maxClients =
+      Number.isFinite(maxClients) && maxClients >= 1 ? Math.floor(maxClients) : AUTH_FAILURE_MAX_CLIENTS;
+  }
+
+  /** Tracked client buckets (test/observability surface). */
+  get size(): number {
+    return this.failures.size;
+  }
+
+  private key(client: string | null | undefined): string {
+    // Unknown address shares one conservative bucket; cap the key so
+    // a hostile address string cannot bloat the map entry.
+    const k = (client ?? "").trim().toLowerCase().slice(0, 64);
+    return k || "unknown";
+  }
+
+  private prune(key: string, now: number): number[] {
+    const kept = (this.failures.get(key) ?? []).filter((t) => now - t < this.windowMs);
+    if (kept.length) this.failures.set(key, kept);
+    else this.failures.delete(key);
+    return kept;
+  }
+
+  /** Is this client over the failure limit right now? */
+  check(client: string | null | undefined, now: number = Date.now()): { limited: boolean; retryAfterMs: number } {
+    const kept = this.prune(this.key(client), now);
+    if (kept.length < this.limit) return { limited: false, retryAfterMs: 0 };
+    // Retry once the oldest in-window failure ages out.
+    return { limited: true, retryAfterMs: Math.max(1, kept[0]! + this.windowMs - now) };
+  }
+
+  recordFailure(client: string | null | undefined, now: number = Date.now()): void {
+    const key = this.key(client);
+    const kept = this.prune(key, now);
+    kept.push(now);
+    // Refresh insertion order (most-recently-active last) and cap
+    // the map: evict least-recently-active clients beyond the cap.
+    this.failures.delete(key);
+    this.failures.set(key, kept);
+    while (this.failures.size > this.maxClients) {
+      const oldest = this.failures.keys().next().value as string;
+      this.failures.delete(oldest);
+    }
+  }
+
+  recordSuccess(client: string | null | undefined): void {
+    this.failures.delete(this.key(client));
+  }
+}

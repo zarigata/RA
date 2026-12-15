@@ -61,6 +61,12 @@ export interface DaemonOptions {
    *  accident. SSE (/api/events, subscriber-capped) and /health
    *  (cheap liveness) are exempt — see withInFlightCap. */
   maxInFlightRequests?: number;
+  /** Graceful-shutdown drain deadline in ms: how long raShutdown
+   *  waits for in-flight requests to finish before force-closing
+   *  connections. Default SHUTDOWN_DRAIN_MS; 0 means no drain
+   *  (explicit operator choice); invalid values fall back and
+   *  oversized clamp, so a typo cannot hang shutdown forever. */
+  shutdownDrainMs?: number;
 }
 
 const DEFAULT_PORT = 8080;
@@ -826,6 +832,20 @@ export class SseHub {
     for (const c of [...this.subscribers]) this.sendRaw(c, frame);
   }
 
+  /** Close every subscriber (graceful shutdown): queued frames
+   *  stay deliverable (`close()`, unlike the slow-consumer
+   *  `error()` drop), so a final `shutdown` frame broadcast just
+   *  before this still reaches healthy tabs. Clears the registry;
+   *  returns how many subscribers were closed. Idempotent. */
+  closeAll(): number {
+    const count = this.subscribers.size;
+    for (const c of [...this.subscribers]) {
+      this.subscribers.delete(c);
+      try { c.close(); } catch { /* already closed */ }
+    }
+    return count;
+  }
+
   private drop(controller: SseController): void {
     this.subscribers.delete(controller);
     try {
@@ -834,6 +854,58 @@ export class SseHub {
       try { controller.close(); } catch { /* already closed */ }
     }
   }
+}
+
+/** Graceful-shutdown drain deadline (P9 daemon robustness,
+ *  2026-12-15): `ra daemon`/`ra web` used to die abruptly on
+ *  SIGTERM/SIGINT (measured exit 143, no wind-down) — Board
+ *  runs never stopped, in-flight answers cut, SSE tabs dropped
+ *  wordlessly. raShutdown now drains in-flight requests for up
+ *  to this long before force-closing. 5 s PROVISIONAL: long
+ *  enough for ordinary Board answers to land, short enough
+ *  that Ctrl+C never feels hung (a second signal forces exit
+ *  at the CLI layer). */
+export const SHUTDOWN_DRAIN_MS = 5_000;
+
+/** Hard ceiling for an operator-injected drain deadline: past
+ *  this a typo would hang every shutdown, so it clamps instead
+ *  of applying. PROVISIONAL. */
+export const SHUTDOWN_DRAIN_CEILING_MS = 30_000;
+
+/** Resolve an injected drain deadline: 0 is an explicit
+ *  no-drain choice and applies; a finite value > 0 floors and
+ *  clamps to the ceiling; anything else (undefined, negative,
+ *  NaN, Infinity) falls back to the default. */
+export function resolveShutdownDrainMs(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value < 0) return SHUTDOWN_DRAIN_MS;
+  return Math.min(Math.floor(value), SHUTDOWN_DRAIN_CEILING_MS);
+}
+
+/** What one graceful shutdown actually did — evidence, not a
+ *  promise: the CLI logs it and tests pin it. */
+export interface DaemonShutdownReport {
+  /** Sanitised shutdown reason (e.g. "SIGTERM"). */
+  reason: string;
+  /** A Board run was busy and was asked to stop. */
+  stoppedRun: boolean;
+  /** A Board workflow was busy and was asked to stop. */
+  stoppedWorkflow: boolean;
+  /** SSE subscribers that got the final shutdown frame + close. */
+  sseSubscribersClosed: number;
+  /** In-flight requests reached zero inside the drain deadline. */
+  drained: boolean;
+  /** In-flight requests still open when force-close happened. */
+  inFlightRemaining: number;
+  /** Drain deadline that applied, ms. */
+  drainMs: number;
+}
+
+/** Reasons reach the SSE shutdown frame and the CLI log, so
+ *  keep them to a short printable label — never echo arbitrary
+ *  caller text (control chars, newlines, secrets) to tabs. */
+export function sanitizeShutdownReason(reason: string | undefined): string {
+  const clean = String(reason ?? "").replace(/[^\w .:-]/g, "").trim().slice(0, 64);
+  return clean || "shutdown";
 }
 
 /** Start the daemon HTTP server. Returns the server handle (with `raAuth`). */
@@ -866,6 +938,8 @@ export function startDaemon(opts: DaemonOptions = {}) {
   // drive-by, bounded ring + totals since daemon start.
   const authAudit = new AuthAuditLog();
   const inFlight = new InFlightRequestLimiter(opts.maxInFlightRequests);
+  const shutdownDrainMs = resolveShutdownDrainMs(opts.shutdownDrainMs);
+  let shuttingDown = false;
 
   function broadcastState(): void {
     if (!sseHub.size) return;
@@ -898,6 +972,23 @@ export function startDaemon(opts: DaemonOptions = {}) {
     if (driveBy) {
       authAudit.record({ kind: "drive-by", category: driveBy.category, method: req.method, path, client: clientAddress });
       return json({ ok: false, error: driveBy.message }, 403);
+    }
+
+    // Graceful shutdown in progress: refuse new work honestly
+    // (keep-alive connections can still present requests after
+    // the listener stops). /health 503s too, so monitors and
+    // `ra web`'s already-up probe see "going away", not "up".
+    // Requests already past this guard drain normally.
+    if (shuttingDown) {
+      return json(
+        {
+          ok: false,
+          error: "shutting_down",
+          message: "RA daemon is shutting down; restart it and retry.",
+          plainMessage: "RA is stopping on this computer, so it cannot take this request. Your saved work is safe — start RA again, then try once more.",
+        },
+        503,
+      );
     }
 
     // GET /health — liveness only (pid), safe without a token.
@@ -1287,5 +1378,64 @@ export function startDaemon(opts: DaemonOptions = {}) {
       ),
   });
 
-  return Object.assign(server, { raAuth: auth, raHost: host, raLoopback: isLoopbackHost(host) });
+  // Graceful shutdown (see SHUTDOWN_DRAIN_MS): idempotent — the
+  // first call winds down, later calls return the same report
+  // promise. Order matters: stop timers and Board work first,
+  // tell SSE tabs the truth before closing their streams, stop
+  // accepting, drain in-flight answers to the deadline, then
+  // force-close whatever is left. Never throws: a shutdown that
+  // crashes halfway is the abrupt death this replaces.
+  let shutdownPromise: Promise<DaemonShutdownReport> | null = null;
+  function raShutdown(reason?: string): Promise<DaemonShutdownReport> {
+    if (shutdownPromise) return shutdownPromise;
+    const cleanReason = sanitizeShutdownReason(reason);
+    shutdownPromise = (async (): Promise<DaemonShutdownReport> => {
+      shuttingDown = true;
+      clearInterval(tick);
+      clearInterval(heartbeat);
+      let stoppedRun = false;
+      let stoppedWorkflow = false;
+      try { stoppedRun = boardRun.stop(); } catch { /* wind-down continues */ }
+      try { stoppedWorkflow = boardWorkflow.stop(); } catch { /* wind-down continues */ }
+      sseHub.broadcast("shutdown", {
+        reason: cleanReason,
+        message: "RA daemon is shutting down.",
+        plainMessage: "RA stopped on this computer.",
+      });
+      const sseSubscribersClosed = sseHub.closeAll();
+      // Drain with the listener still up: new work hits the
+      // shutting_down 503 guard above (honest plain words)
+      // instead of a refused/reset socket, and in-flight
+      // answers land. (Measured: Bun's stop(false) closes idle
+      // keep-alive connections immediately, which would make
+      // the 503 unreachable and reset SSE tabs before the
+      // shutdown frame flushes.)
+      const deadline = Date.now() + shutdownDrainMs;
+      let sawZero = inFlight.active === 0;
+      while (inFlight.active > 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+        if (inFlight.active === 0) sawZero = true;
+      }
+      const inFlightRemaining = sawZero ? 0 : inFlight.active;
+      // Stop accepting, give final frames/answers a brief flush
+      // grace, then force-close whatever is left. Every wait is
+      // bounded so shutdown itself can never hang.
+      const stopped = Promise.resolve(server.stop(false)).catch(() => {});
+      await Promise.race([stopped, new Promise((r) => setTimeout(r, 500))]);
+      try { await server.stop(true); } catch { /* already stopped */ }
+      await Promise.race([stopped, new Promise((r) => setTimeout(r, 2_000))]);
+      return {
+        reason: cleanReason,
+        stoppedRun,
+        stoppedWorkflow,
+        sseSubscribersClosed,
+        drained: inFlightRemaining === 0,
+        inFlightRemaining,
+        drainMs: shutdownDrainMs,
+      };
+    })();
+    return shutdownPromise;
+  }
+
+  return Object.assign(server, { raAuth: auth, raHost: host, raLoopback: isLoopbackHost(host), raShutdown });
 }

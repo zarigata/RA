@@ -122,6 +122,44 @@ function daemonPort(usage: string): number {
   return 8080;
 }
 
+/**
+ * Graceful SIGINT/SIGTERM for `ra daemon` / `ra web` (P9): first
+ * signal winds the daemon down (Board run/workflow stopped, SSE
+ * tabs told, in-flight drained — see raShutdown in daemon.ts),
+ * logs what actually happened, and exits 130 for SIGINT (per
+ * EXIT_CODES) / 0 for SIGTERM. A second signal forces exit
+ * immediately, so an impatient Ctrl+C is never trapped.
+ */
+function installDaemonSignalHandlers(
+  server: { raShutdown?: (reason: string) => Promise<{ stoppedRun: boolean; stoppedWorkflow: boolean; sseSubscribersClosed: number; drained: boolean; inFlightRemaining: number }> },
+  label: string,
+): void {
+  let windingDown = false;
+  const onSignal = (signal: "SIGINT" | "SIGTERM") => {
+    const code = signal === "SIGINT" ? EXIT.SIGINT : 0;
+    if (windingDown) process.exit(code);
+    windingDown = true;
+    console.log(`RA ${label} stopping (${signal}) — winding down…`);
+    void (async () => {
+      try {
+        const report = await server.raShutdown?.(signal);
+        if (report) {
+          const stopped = [report.stoppedRun ? "run stopped" : null, report.stoppedWorkflow ? "workflow stopped" : null].filter(Boolean).join(", ");
+          console.log(
+            `RA ${label} stopped${stopped ? ` (${stopped})` : ""}; ${report.sseSubscribersClosed} live page(s) told, ` +
+            (report.drained ? "in-flight requests finished." : `${report.inFlightRemaining} in-flight request(s) force-closed at the drain deadline.`),
+          );
+        }
+      } catch {
+        console.log(`RA ${label} stopped (wind-down hit an error; exiting anyway).`);
+      }
+      process.exit(code);
+    })();
+  };
+  process.on("SIGINT", () => onSignal("SIGINT"));
+  process.on("SIGTERM", () => onSignal("SIGTERM"));
+}
+
 /** Validated TCP port from a --flag, or undefined when absent. */
 function portFlag(flag: string, usage: string): number | undefined {
   const v = flagValue(flag);
@@ -2547,8 +2585,9 @@ if (args[0] === "web") {
     console.log("  auth: loopback only, no token needed");
   }
   openBrowser(url);
+  installDaemonSignalHandlers(server, "Board");
+  // Park until SIGINT/SIGTERM winds the daemon down (handler exits).
   await new Promise(() => {});
-  server.stop(true);
 }
 
 if (args[0] === "daemon") {
@@ -2571,9 +2610,9 @@ if (args[0] === "daemon") {
   console.log("  POST /api/tree/event  upsert an agent-tree node");
   console.log("  GET  /api/harness[?model=]  harness matrix / resolved profile");
   console.log("  GET  /health · /sessions · /session?cwd=... · POST /session · DELETE /session?id=...");
-  // Keep the process alive until interrupted.
+  installDaemonSignalHandlers(server, "daemon");
+  // Park until SIGINT/SIGTERM winds the daemon down (handler exits).
   await new Promise(() => {});
-  server.stop(true);
 }
 
 if (args[0] === "undo") {

@@ -1699,8 +1699,10 @@ body[data-mode="starter"] #health{font-family:var(--font);font-size:var(--fs-sm)
 #connection-notice .conn-text{display:none}
 body[data-mode="starter"] #connection-notice[data-connection="retrying"] .conn-starter-retrying,
 body[data-mode="starter"] #connection-notice[data-connection="closed"] .conn-starter-closed,
+body[data-mode="starter"] #connection-notice[data-connection="stopped"] .conn-starter-stopped,
 body[data-mode="advanced"] #connection-notice[data-connection="retrying"] .conn-advanced-retrying,
-body[data-mode="advanced"] #connection-notice[data-connection="closed"] .conn-advanced-closed{display:inline}
+body[data-mode="advanced"] #connection-notice[data-connection="closed"] .conn-advanced-closed,
+body[data-mode="advanced"] #connection-notice[data-connection="stopped"] .conn-advanced-stopped{display:inline}
 .mode-toggle{display:inline-flex;border:1px solid var(--brass);border-radius:var(--radius);overflow:hidden}
 .mode-toggle button{background:var(--panel);color:var(--dim);border:none;font:inherit;font-size:var(--fs-sm);font-weight:600;padding:.45rem 1rem;cursor:pointer;min-height:2.5rem}
 .mode-toggle button[aria-pressed="true"]{background:var(--brass2);color:var(--on-brass)}
@@ -2156,9 +2158,14 @@ for (const fill of document.querySelectorAll('.lane-bar>i[data-pct]')) {
 // tested in tests/board-connection.test.ts — keep it dependency-free)
 // States: connected | grace (error seen, blip window, notice hidden)
 // | retrying (notice shown, EventSource auto-reconnecting) | closed
-// (notice shown, readyState CLOSED — no retry is coming).
-// Events: error | open | message | grace-elapsed.
+// (notice shown, readyState CLOSED — no retry is coming) | stopped
+// (notice shown, daemon sent its shutdown event — terminal: the
+// truth is "RA stopped", not "connection lost", and no reconnect
+// is coming; only a reload after restarting RA revives the page).
+// Events: error | open | message | grace-elapsed | shutdown.
 function connectionNoticeStep(current, event, readyState) {
+  if (current === 'stopped') return 'stopped';
+  if (event === 'shutdown') return 'stopped';
   if (event === 'open' || event === 'message') return 'connected';
   if (event === 'error') {
     if (readyState === 2) return 'closed';
@@ -2180,18 +2187,22 @@ let lastHealth = state.health;
 let lastHealthSuffix = '';
 function refreshConnectionChrome() {
   const notice = document.getElementById('connection-notice');
-  const shown = connectionState === 'retrying' || connectionState === 'closed';
+  const shown = connectionState === 'retrying' || connectionState === 'closed' || connectionState === 'stopped';
   if (notice) {
     notice.hidden = !shown;
     notice.dataset.connection = shown ? connectionState : 'retrying';
+    const title = notice.querySelector('strong');
+    if (title) title.textContent = connectionState === 'stopped' ? 'RA stopped.' : 'Connection lost.';
   }
   const health = document.getElementById('health');
   if (!health) return;
   const starter = document.body.dataset.mode !== 'advanced';
   if (shown) {
     health.textContent = starter
-      ? 'Not connected right now'
-      : 'daemon unreachable · SSE ' + (connectionState === 'closed' ? 'closed' : 'retrying');
+      ? (connectionState === 'stopped' ? 'RA stopped on this computer' : 'Not connected right now')
+      : connectionState === 'stopped'
+        ? 'daemon stopped · SSE closed by shutdown notice'
+        : 'daemon unreachable · SSE ' + (connectionState === 'closed' ? 'closed' : 'retrying');
   } else if (starter) {
     health.textContent = 'Connected to RA on this computer';
   } else {
@@ -4633,6 +4644,10 @@ render(state);
 const source = new EventSource('/api/events');
 source.addEventListener('open', () => connectionEvent('open', source.readyState));
 source.addEventListener('error', () => connectionEvent('error', source.readyState));
+// Daemon wind-down: say "RA stopped" (terminal state) and close
+// the EventSource so it does not hammer a dead port forever or
+// silently reconnect to a different daemon later.
+source.addEventListener('shutdown', () => { connectionEvent('shutdown', source.readyState); source.close(); });
 source.addEventListener('state', (e) => { connectionEvent('message', source.readyState); try { render(JSON.parse(e.data)); } catch {} });
 source.addEventListener('telemetry', (e) => { connectionEvent('message', source.readyState); try { const t = JSON.parse(e.data); renderBand(t.band); lastHealth = t.health; lastHealthSuffix = 'live'; refreshConnectionChrome(); } catch {} });
 `;
@@ -5051,7 +5066,7 @@ export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}):
 </div>
 <button type="button" id="palette-btn" aria-haspopup="dialog" aria-label="Open quick actions">Quick actions<kbd>Ctrl K</kbd></button>
 <span id="health">${mode === "advanced" ? `daemon pid ${state.health.pid}` : "Connected to RA on this computer"}</span></header>
-<div id="connection-notice" hidden role="status" aria-live="polite" data-connection="retrying"><strong>Connection lost.</strong> <span class="conn-text conn-starter-retrying">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. Trying to reconnect…</span><span class="conn-text conn-starter-closed">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. RA is not answering, so this page will not update — check that RA is still running, then reload this page.</span><span class="conn-text conn-advanced-retrying">SSE link to the daemon dropped (<code>/api/events</code>); shown state may be stale. EventSource is retrying automatically…</span><span class="conn-text conn-advanced-closed">SSE link to the daemon is closed (<code>/api/events</code>, readyState CLOSED); shown state is stale and will not update. Restart the daemon, then reload.</span></div>
+<div id="connection-notice" hidden role="status" aria-live="polite" data-connection="retrying"><strong>Connection lost.</strong> <span class="conn-text conn-starter-retrying">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. Trying to reconnect…</span><span class="conn-text conn-starter-closed">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. RA is not answering, so this page will not update — check that RA is still running, then reload this page.</span><span class="conn-text conn-advanced-retrying">SSE link to the daemon dropped (<code>/api/events</code>); shown state may be stale. EventSource is retrying automatically…</span><span class="conn-text conn-advanced-closed">SSE link to the daemon is closed (<code>/api/events</code>, readyState CLOSED); shown state is stale and will not update. Restart the daemon, then reload.</span><span class="conn-text conn-starter-stopped">RA stopped on this computer, so this page will not update and cannot start new work. Your saved work is safe, and anything you have typed stays on this page. Start RA again, then reload this page.</span><span class="conn-text conn-advanced-stopped">Daemon sent its shutdown event (<code>/api/events</code>) and closed the stream; shown state is final. Restart the daemon, then reload.</span></div>
 <div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>
 ${renderStarter(state)}
 <div id="band" role="region" aria-label="Live telemetry band">${renderBand(state.band)}</div>

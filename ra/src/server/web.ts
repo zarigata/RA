@@ -2192,6 +2192,62 @@ function renderSignature(parts) {
   return out;
 }
 // focus-integrity:end
+// ---- unsaved-work guard (starter craft/reliability, 2026-12-15) ----
+// The composer, skill-import fields and workflow inputs hold the only
+// copy of unsent words; an accidental reload/close used to lose them
+// silently. Warn with the browser's native leave-confirmation ONLY
+// while a guarded field differs from its last submitted/initial
+// value. Deliberately NO draft persistence: typed secrets must not
+// be stored (P7). Search/palette/filter fields are transient.
+// unsaved-work:start (pure; hostile-tested by extraction in
+// tests/board-unsaved-work.test.ts — keep it dependency-free)
+// unsavedWorkCount: pairs are [current, baseline]. Whitespace-only
+// current is clean (nothing to lose, even after clearing a submitted
+// prompt); exact return to the baseline is clean; anything else with
+// real words in it is unsaved. Hostile shapes count as clean, never
+// throw — a broken guard must not trap the user on the page.
+function unsavedWorkCount(pairs) {
+  if (!Array.isArray(pairs)) return 0;
+  let count = 0;
+  for (const pair of pairs.slice(0, 256)) {
+    if (!Array.isArray(pair)) continue;
+    const current = typeof pair[0] === 'string' ? pair[0] : '';
+    const baseline = typeof pair[1] === 'string' ? pair[1] : '';
+    if (!current.trim()) continue;
+    if (current !== baseline) count += 1;
+  }
+  return count;
+}
+// unsaved-work:end
+const guardedFields = new Set();
+const guardBaselines = new WeakMap();
+function guardField(field) {
+  if (!field || guardedFields.has(field)) return;
+  guardedFields.add(field);
+  guardBaselines.set(field, typeof field.value === 'string' ? field.value : '');
+}
+function markGuardSaved(field) {
+  if (!field) return;
+  guardField(field);
+  guardBaselines.set(field, typeof field.value === 'string' ? field.value : '');
+}
+function unsavedGuardCount() {
+  const pairs = [];
+  for (const field of Array.from(guardedFields)) {
+    if (!field.isConnected) { guardedFields.delete(field); continue; }
+    pairs.push([field.value, guardBaselines.get(field) || '']);
+  }
+  return unsavedWorkCount(pairs);
+}
+window.addEventListener('beforeunload', (event) => {
+  if (unsavedGuardCount() > 0) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
+for (const id of ['composer-input', 'skill-import-text', 'skill-import-url', 'skill-import-text-adv', 'skill-import-url-adv']) {
+  guardField(document.getElementById(id));
+}
 // table-scroll:start (pure; hostile-tested by extraction in
 // tests/board-table-scroll.test.ts — keep it dependency-free)
 // tableScrollLabel: accessible name for a table scroll region.
@@ -2816,6 +2872,10 @@ async function runComposer() {
     const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: composer.value }) });
     const body = await r.json().catch(() => ({}));
     if (body.run) applyRunSnapshot(body.run);
+    // Accepted run: the words now live in RA's saved conversation,
+    // so leaving no longer loses them. A rejected/busy submit keeps
+    // the guard armed — those words went nowhere.
+    if (r.ok && body.run) markGuardSaved(composer);
     if (!r.ok && !body.run) {
       starterSay('RA could not start that', body.message || 'Something went wrong on this computer. Nothing was started.');
       btn.disabled = false;
@@ -3356,6 +3416,10 @@ function initSkillImport(sfx, detail) {
       const r = await fetch('/api/skills/import/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) });
       const body = await r.json().catch(() => ({}));
       if (!r.ok || !body.result) { showError(body, 'That skill was not added. Nothing was changed.'); return; }
+      // Installed: the pasted words/link are saved as the skill, so
+      // the leave-guard stands down for these fields.
+      markGuardSaved(textEl);
+      markGuardSaved(urlEl);
       out.textContent = '';
       const done = el('p', 'skill-import-result', detail ? body.result.message : (body.result.plainMessage || body.result.message));
       done.tabIndex = -1;
@@ -3663,6 +3727,9 @@ function wfRenderPlan() {
         field.placeholder = input.required ? 'Needed before preview' : 'Optional';
       }
       field.dataset.inputName = input.name;
+      // Guarded from its initial (default) value: edits are unsent
+      // words until a launch is accepted.
+      guardField(field);
       field.setAttribute('aria-label', 'Workflow input ' + (detail ? input.name : (input.plainName || input.name)));
       field.addEventListener('input', () => { if (wfState.preview) wfClearPreview('You changed an input, so the old preview no longer applies. Show the plan again to approve the new one.'); });
       fields[input.name] = field;
@@ -3801,7 +3868,11 @@ function wfRenderPlan() {
           const r = await fetch('/api/workflows/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: wfState.token }) });
           const body = await r.json().catch(() => ({}));
           if (body.run) wfApplySnapshot(body.run);
-          if (r.ok) { wfState.preview = null; wfState.token = null; wfState.note = ''; }
+          if (r.ok) {
+            wfState.preview = null; wfState.token = null; wfState.note = '';
+            // Launched with these inputs: leaving loses nothing.
+            for (const f of Object.values(fields)) markGuardSaved(f);
+          }
           else { wfState.note = body.message || 'RA could not start that. Nothing was run.'; wfState.plainNote = body.plainMessage || wfState.note; }
         } catch {
           wfState.note = 'Could not reach RA on this computer. Nothing was started.';
@@ -4444,7 +4515,7 @@ export function renderStarter(state: BoardState): string {
 <div class="composer">
 <label for="composer-input">Describe it like you would to a helpful colleague</label>
 <textarea id="composer-input" rows="5" maxlength="50000" placeholder="For example: a one-page website for my bakery, with opening hours and a big photo at the top" aria-describedby="composer-hint composer-count"></textarea>
-<div class="composer-meta"><span id="composer-hint">Tip: say what it is for, who will use it, and what “done” looks like. Or press Improve my words and RA will help you sharpen it.</span><span id="composer-count">0 / 50,000</span></div>
+<div class="composer-meta"><span id="composer-hint">Tip: say what it is for, who will use it, and what “done” looks like. Or press Improve my words and RA will help you sharpen it. While words here are unsent, this page will warn you before a reload or close can lose them.</span><span id="composer-count">0 / 50,000</span></div>
 <ul class="template-chips" aria-label="Starter ideas">${chips}</ul>
 <div class="composer-actions">
 <button type="button" class="btn btn-primary" id="run-btn" aria-label="Run what I wrote">${ICON_PLAY}Run</button>

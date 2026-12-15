@@ -2038,6 +2038,48 @@ code{font-family:var(--font-mono);color:var(--brass2)}
   html{scroll-behavior:auto}
   *,*::before,*::after{transition:none!important;animation:none!important}
 }
+/* ---- forced colors (Windows High Contrast) ----
+   The OS palette replaces every author colour, so any state the
+   Board conveys by background/colour alone (pressed mode, palette
+   selection, primary action, status dots, lane fill, diff tint)
+   would vanish. Restate those states in system colours + non-colour
+   cues (outline, underline, border weight). No
+   forced-color-adjust:none — the user's palette wins, always. */
+@media (forced-colors: active){
+  :focus-visible{outline:3px solid Highlight;outline-offset:2px}
+  .skip-link:focus{outline:3px solid Highlight;outline-offset:-3px;text-decoration:underline}
+  .mode-toggle{border-color:ButtonText}
+  /* pressed/selected: Highlight outline + weight + underline, not a
+     Highlight fill — Chromium's forced-colors backplate paints
+     HighlightText glyphs as solid bars (measured 2026-12-15), and
+     the outline cue survives every HC palette regardless. */
+  .mode-toggle button[aria-pressed="true"]{outline:3px solid Highlight;outline-offset:-3px;font-weight:700;text-decoration:underline}
+  #palette-backdrop{background:transparent}
+  #palette-list li[aria-selected="true"]{outline:2px solid Highlight;outline-offset:-2px;font-weight:700;text-decoration:underline}
+  .btn-primary{border:2px solid ButtonText;outline:1px solid ButtonText;outline-offset:2px}
+  .btn[disabled]{color:GrayText;border-color:GrayText}
+  .dot{border:1px solid CanvasText;background:Canvas}
+  .dot-running{background:Highlight}
+  .dot-done{background:CanvasText}
+  .dot-error,.dot-cancelled{border-width:2px;border-radius:0}
+  .lane-bar{border-color:CanvasText}
+  .lane-bar>i{background:Highlight}
+  .lane-bar.hot>i{background:CanvasText}
+  .diff-add{text-decoration:underline}
+  .diff-remove{text-decoration:underline dotted}
+  tr.row-changed{outline:1px solid Highlight;outline-offset:-1px}
+  .pill,.plain-pill,.gate,.hook-decision{border-color:CanvasText;color:CanvasText}
+  .table-scroll[data-more-right="true"]::after{color:CanvasText;background:Canvas;border-left-color:CanvasText}
+  .table-scroll-inner:focus-visible{outline:3px solid Highlight;outline-offset:-3px}
+  .spark-live{stroke:Highlight}
+  .spark-rec{stroke:GrayText}
+  .spark-live-dot{fill:Highlight}
+  .spark-rec-dot{fill:GrayText}
+  .pareto-star{color:CanvasText}
+  .transcript-msg-user{border-left:3px solid Highlight}
+  #palette-btn kbd{border-color:CanvasText;color:CanvasText}
+  .node-btn:hover .task{text-decoration:underline}
+}
 `;
 
 const CLIENT_JS = `

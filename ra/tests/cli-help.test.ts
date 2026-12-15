@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { COMMAND_GROUPS, COMMAND_HELP, COMMAND_NAMES, commandsByGroup, didYouMean, formatCommandHelp } from "../src/cli-help.ts";
+import { COMMAND_GROUPS, COMMAND_HELP, COMMAND_NAMES, COMMAND_SUBCOMMANDS, commandsByGroup, didYouMean, formatCommandHelp, subcommandsFor } from "../src/cli-help.ts";
 import { forceNoColor, noColorForced, stripAnsi } from "../src/cli-output.ts";
 import { generateCompletions } from "../src/completions.ts";
 
@@ -204,5 +204,73 @@ describe("doctor --no-color (P5.4)", () => {
 
   test("doctor help documents --no-color", () => {
     expect(run("help", "doctor").out).toContain("--no-color");
+  });
+});
+
+describe("subcommand registry + completions (P9 onboarding)", () => {
+  test("registry keys are real commands; values are unique shell-safe words named in usage", () => {
+    for (const [name, subs] of Object.entries(COMMAND_SUBCOMMANDS)) {
+      expect(COMMAND_NAMES).toContain(name);
+      expect(subs.length).toBeGreaterThan(0);
+      expect(new Set(subs).size).toBe(subs.length);
+      const usage = COMMAND_HELP.find((c) => c.name === name)!.usage;
+      for (const sub of subs) {
+        expect(sub).toMatch(/^[a-z][a-z0-9-]*$/);
+        expect(usage).toMatch(new RegExp(`(^|[| ])${sub}($|[| <\\[])`));
+      }
+    }
+    expect(subcommandsFor("no-such-command")).toEqual([]);
+    expect(subcommandsFor("daemon")).toEqual([]);
+  });
+
+  test("usage pipe-lists and registry name exactly the same subcommands", () => {
+    // Parse `ra <cmd> a|b <x>|c [--flag]` usage forms (bracket/angle
+    // groups stripped so `<path|https-url>` cannot fake a subcommand).
+    // Repeat forms (`ra auth login … | ra auth list`) are covered by
+    // the usage-contains pin above plus explicit pins below.
+    for (const c of COMMAND_HELP) {
+      if (c.usage.includes(" | ra ")) continue;
+      const stripped = c.usage.replace(/\[[^\]]*\]/g, " ").replace(/<[^>]*>/g, " ").replace(/\([^)]*\)/g, " ")
+        .replace(/--[a-z-]+ [a-z-]+(\|[a-z-]+)+/g, " "); // flag value lists (--suite tb|pro) are not subcommands
+      const rest = stripped.replace(new RegExp(`^ra ${c.name} ?`), "");
+      if (!rest.includes("|")) continue;
+      const parsed = new Set(
+        rest.split("|").map((seg) => seg.trim().split(/\s+/)[0] ?? "").filter((w) => /^[a-z][a-z0-9-]*$/.test(w)),
+      );
+      expect({ name: c.name, subs: [...parsed].sort() }).toEqual({ name: c.name, subs: [...subcommandsFor(c.name)].sort() });
+    }
+  });
+
+  test("skills help documents the full lifecycle incl. import/remove", () => {
+    expect(subcommandsFor("skills")).toEqual(["list", "show", "run", "new", "import", "remove"]);
+    const help = formatCommandHelp(COMMAND_HELP.find((c) => c.name === "skills")!);
+    for (const needle of ["import <path|https-url>", "remove <name>", "--project", "--force", "--yes", "ra skills import", "ra skills remove"]) {
+      expect(help).toContain(needle);
+    }
+    expect(run("help", "skills").out).toContain("import");
+    expect(subcommandsFor("swarm")).toEqual(["run", "list", "status", "apply", "help"]);
+    expect(subcommandsFor("auth")).toEqual(["login", "list"]);
+    expect(subcommandsFor("workflow")).toContain("runs");
+  });
+
+  test("every shell script offers every registered subcommand", () => {
+    const bash = generateCompletions("bash")!;
+    const zsh = generateCompletions("zsh")!;
+    const fish = generateCompletions("fish")!;
+    const ps = generateCompletions("powershell")!;
+    for (const [name, subs] of Object.entries(COMMAND_SUBCOMMANDS)) {
+      for (const sub of subs) {
+        expect(fish).toContain(`-a ${sub} -d "${name} ${sub}"`);
+        expect(ps).toContain(`'${name}' = @(`);
+        expect(ps).toContain(`'${sub}'`);
+      }
+      expect(bash).toContain(subs.join(" "));
+      expect(zsh).toContain(`1:subcommand:(${subs.join(" ")})`);
+    }
+    // Second word only: bash gates subcommands on COMP_CWORD 2.
+    expect(bash).toContain('if [ "$COMP_CWORD" -eq 2 ]');
+    expect(ps).toContain("$subcommands");
+    expect(generateCompletions("tcsh")).toBeNull();
+    expect(generateCompletions("")).toBeNull();
   });
 });

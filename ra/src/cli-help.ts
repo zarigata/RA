@@ -103,7 +103,7 @@ export const COMMAND_HELP: CommandHelp[] = [
     notes: "Exit codes (docs/EXIT_CODES.md): 0 completed · 1 partial/failed · 3 config · 4 provider/auth · 5 budget exceeded · 130 cancelled.",
   },
   { name: "team", group: "Run", summary: "Persistent team boards (~/.ra/teams)", usage: "ra team list | ra team status NAME | ra team mail NAME [--json]", flags: [{ flag: "--json", description: "Machine-readable board/mail" }] },
-  { name: "swarm", group: "Run", summary: "Isolated git-worktree teams with explicit apply", usage: "ra swarm help", notes: "Run `ra swarm help` for the swarm subcommands (start/status/apply/…). Worktrees never merge without an explicit apply." },
+  { name: "swarm", group: "Run", summary: "Isolated git-worktree teams with explicit apply", usage: "ra swarm run <tasks.json> [--concurrency N] [--merge]|list|status <id>|apply <id>|help [--json]", notes: "Run `ra swarm help` for the swarm subcommands (start/status/apply/…). Worktrees never merge without an explicit apply." },
   { name: "sandbox", group: "Inspect", summary: "Inspect or use the command sandbox", usage: "ra sandbox status|exec [--json]", flags: [{ flag: "--json", description: "Machine-readable result" }] },
   {
     name: "harness", group: "Inspect",
@@ -198,14 +198,17 @@ export const COMMAND_HELP: CommandHelp[] = [
   },
   {
     name: "skills", group: "Extend",
-    summary: "Native skills (P9.4): bundled + user + project SKILL.md registry — list, show, run (print body for injection), scaffold new",
-    usage: "ra skills list|show <name>|run <name> [args...]|new <name> [--cwd DIR] [--json]",
+    summary: "Native skills (P9.4): bundled + user + project SKILL.md registry — list, show, run (print body for injection), scaffold new, import, remove",
+    usage: "ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes]|remove <name> [--project] [--yes] [--cwd DIR] [--json]",
     flags: [
       { flag: "--cwd DIR", description: "Project directory for .ra/skills + .agents/skills discovery (default: cwd)" },
+      { flag: "--project", description: "import/remove: target the project skills dir instead of the user skills dir" },
+      { flag: "--force", description: "import: replace an existing skill of the same name (never applies to remove)" },
+      { flag: "--yes", description: "import/remove: confirm without the interactive prompt" },
       { flag: "--json", description: "Machine-readable skills/diagnostics/body" },
     ],
-    examples: ["ra skills list", "ra skills show de-slop", "ra skills run plan-first migrate the config loader", "ra skills new review-diff"],
-    notes: "Sources in precedence order: project (.ra/skills, .agents/skills walking up) > user (~/.ra/skills, then compat dirs) > bundled (ra/skills: promptup, de-slop, plan-first, test-first, debug-loop, ship-it, refactor-safe, review-diff, docs-writer, release-notes, perf-hunt). Malformed skills are refused by name in the diagnostics, never silently skipped. run prints the body with $ARGUMENTS/$1..$N substituted, labelled with source + path. new scaffolds ~/.ra/skills/<name>/SKILL.md and refuses to overwrite. Exit codes: 0 ok · 2 usage/unknown skill · 3 named skill file malformed (docs/EXIT_CODES.md). Design: docs/SKILLS.md.",
+    examples: ["ra skills list", "ra skills show de-slop", "ra skills run plan-first migrate the config loader", "ra skills new review-diff", "ra skills import ./my-skill", "ra skills remove review-diff"],
+    notes: "Sources in precedence order: project (.ra/skills, .agents/skills walking up) > user (~/.ra/skills, then compat dirs) > bundled (ra/skills: promptup, de-slop, plan-first, test-first, debug-loop, ship-it, refactor-safe, review-diff, docs-writer, release-notes, perf-hunt). Malformed skills are refused by name in the diagnostics, never silently skipped. run prints the body with $ARGUMENTS/$1..$N substituted, labelled with source + path. new scaffolds ~/.ra/skills/<name>/SKILL.md and refuses to overwrite. import validates a local folder/file or https URL, then installs with provenance (scripts and secret-looking files refused or named; --force replaces a same-name skill). remove deletes one user/project copy after confirmation — bundled skills are refused, removal is never forced. Exit codes: 0 ok · 2 usage/unknown skill · 3 named skill file malformed (docs/EXIT_CODES.md). Design: docs/SKILLS.md.",
   },
   {
     name: "promptup", group: "Extend",
@@ -280,6 +283,42 @@ export function commandsByGroup(): Array<{ group: CommandGroup; commands: Comman
 
 export function commandHelp(name: string): CommandHelp | undefined {
   return COMMAND_HELP.find((c) => c.name === name);
+}
+
+
+/**
+ * Subcommand surface per command (P9 onboarding): the second word a
+ * starter discovers via `ra help <cmd>` usage and shell completion.
+ * Drift-tested against each entry's usage string (tests/cli-help.test.ts)
+ * so a new subcommand cannot land undocumented or uncompletable.
+ */
+export const COMMAND_SUBCOMMANDS: Record<string, string[]> = {
+  session: ["list", "show", "fork", "rewind", "redo", "import", "export", "delete"],
+  mcp: ["list", "status", "add", "remove", "debug", "auth"],
+  github: ["install"],
+  auth: ["login", "list"],
+  plugin: ["validate", "list"],
+  agents: ["new"],
+  team: ["list", "status", "mail"],
+  swarm: ["run", "list", "status", "apply", "help"],
+  sandbox: ["status", "exec"],
+  harness: ["list", "show", "resolve", "smoke", "gate", "iterate", "apply-proposal", "revert-proposal", "deltas", "defaults-diff", "defaults-snapshot", "audit"],
+  config: ["show", "path", "validate", "edit"],
+  intelligence: ["show", "mode", "route", "registry", "journal", "observe", "tribunal", "providers", "hardware"],
+  experience: ["list", "show", "search", "export"],
+  provider: ["probe"],
+  legion: ["run", "pilot", "tools"],
+  pack: ["list", "show", "validate", "proof", "init"],
+  hooks: ["list", "validate", "test"],
+  skills: ["list", "show", "run", "new", "import", "remove"],
+  workflow: ["list", "show", "validate", "new", "run", "runs"],
+  benchmark: ["init", "smoke", "run"],
+  bench: ["external", "list", "controls", "plan", "summary", "harvest", "run", "hybrid"],
+  completions: ["bash", "zsh", "fish", "powershell"],
+};
+
+export function subcommandsFor(name: string): string[] {
+  return COMMAND_SUBCOMMANDS[name] ?? [];
 }
 
 export function formatCommandHelp(c: CommandHelp): string {

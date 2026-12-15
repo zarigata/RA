@@ -89,8 +89,10 @@ parameter = starter.
   **Run**, obvious **Stop** and **Undo**, plain-language live status
   (human words only — no lanes/harness/pass@1 jargon; test-pinned),
   readable latest-result + undo-point summary, skills as friendly
-  cards, teaching empty states, errors in plain language with the
-  next step.
+  cards with a plain-words **Find a skill** search (shared query with
+  Advanced **Filter skills**; starter matches plain words only,
+  revealed at ≥7 skills, live count, 2026-12-15), teaching empty
+  states, errors in plain language with the next step.
 - **Advanced** — every existing Board surface below, reorganised
   behind section nav, plus the full skills registry and a keyboard-first
   **Ctrl+K command palette** (jump to section, switch mode, composer /

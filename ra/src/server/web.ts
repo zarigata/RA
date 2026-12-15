@@ -1176,7 +1176,7 @@ function renderTreeNodes(nodes: TreeNode[]): string {
         const hookDecision = n.kind === "hook" ? (n.result ?? "").split(/[:\s]/)[0] ?? "" : "";
         return (
           `<li data-node-id="${escapeHtml(n.id)}"${n.kind === "hook" ? ' class="node-hook"' : n.kind === "compaction" ? ' class="node-compaction"' : ""}>${statusDot(n.status)}` +
-          `<button type="button" class="node-btn" data-node="${escapeHtml(n.id)}">` +
+          `<button type="button" class="node-btn" data-node="${escapeHtml(n.id)}" data-focus-key="node:${escapeHtml(n.id)}">` +
           `<span class="role">${escapeHtml(n.role)}</span> <span class="task">${escapeHtml(n.task)}</span></button>` +
           (n.model ? ` <span class="model">${escapeHtml(n.model)}</span>` : "") +
           ` <span class="status">${escapeHtml(n.status)}</span>` +
@@ -1197,7 +1197,7 @@ function renderSessions(state: WebState): string {
         `<td>${escapeHtml(new Date(s.created || 0).toISOString().slice(0, 19).replace("T", " "))}</td>` +
         `<td class="mono">${escapeHtml(s.cwd)}</td>` +
         `<td>${s.harness ? `${escapeHtml(s.harness.profileId)} <span class="tier">${escapeHtml(s.harness.tier)} · ${escapeHtml(s.harness.source)} · edits ${escapeHtml(s.harness.editFormat)} · repair ${escapeHtml(s.harness.repair)}</span>` : '<span class="dim">default lane</span>'}</td>` +
-        `<td><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" aria-label="Read transcript of session ${escapeHtml(s.id)}">Read</button></td></tr>`,
+        `<td><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" data-focus-key="read:${escapeHtml(s.id)}" aria-label="Read transcript of session ${escapeHtml(s.id)}">Read</button></td></tr>`,
     )
     .join("");
   return `<table><thead><tr><th>Session</th><th class="num">Msgs</th><th>Created</th><th>cwd</th><th>Harness profile</th><th>Transcript</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -1221,7 +1221,7 @@ export function renderStarterConversations(state: BoardState, now: number = Date
   return `<ul class="conversation-list">${rows.map((s) => {
     const title = s.starterTitle || starterConversationTitle(s);
     const meta = s.starterMeta || starterConversationMeta(s, now);
-    return `<li><span class="conversation-title">${escapeHtml(title)}</span><span class="conversation-meta">${escapeHtml(meta)}</span><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" aria-label="Read this conversation: ${escapeHtml(title)}">Read it</button></li>`;
+    return `<li><span class="conversation-title">${escapeHtml(title)}</span><span class="conversation-meta">${escapeHtml(meta)}</span><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" data-focus-key="read:${escapeHtml(s.id)}" aria-label="Read this conversation: ${escapeHtml(title)}">Read it</button></li>`;
   }).join("")}</ul>`;
 }
 
@@ -1975,6 +1975,71 @@ function connectionEvent(event, readyState) {
 }
 const openBranches = new Set();
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+// ---- keyboard focus integrity (a11y, 2026-12-14) ----
+// The palette is aria-modal, so Tab must stay inside it; SSE state
+// re-renders rebuild lists, so focus on a rebuilt control must land
+// back on its replacement instead of dropping to <body>; identical
+// starter live-region renders are skipped so screen readers are not
+// re-announced the same words on every state event.
+// focus-integrity:start (pure; hostile-tested by extraction in
+// tests/board-focus-integrity.test.ts — keep it dependency-free)
+// trapTargetIndex: where Tab/Shift+Tab lands inside a modal trap.
+// focusedIndex outside [0,total) means focus escaped — pull it back.
+function trapTargetIndex(focusedIndex, total, backwards) {
+  const n = typeof total === 'number' ? Math.floor(total) : 0;
+  if (!Number.isFinite(n) || n <= 0) return -1;
+  const i = typeof focusedIndex === 'number' ? Math.floor(focusedIndex) : -1;
+  if (!Number.isFinite(i) || i < 0 || i >= n) return backwards ? n - 1 : 0;
+  return backwards ? (i - 1 + n) % n : (i + 1) % n;
+}
+// focusKeyFor: stable identity for a rebuilt control, or null when
+// the id cannot identify anything (empty / non-string / huge).
+function focusKeyFor(kind, id) {
+  if (typeof kind !== 'string' || !kind || kind.length > 32) return null;
+  if (typeof id !== 'string' || !id || id.length > 256) return null;
+  return kind + ':' + id;
+}
+// renderSignature: length-prefixed join, so different part lists
+// cannot collide into the same signature ('ab'+'c' vs 'a'+'bc').
+function renderSignature(parts) {
+  if (!Array.isArray(parts)) return '';
+  let out = '';
+  for (const part of parts.slice(0, 64)) {
+    const text = part == null ? '' : String(part).slice(0, 512);
+    out += text.length + ':' + text + ';';
+  }
+  return out;
+}
+// focus-integrity:end
+const FOCUS_SCOPES = ['tree', 'sessions', 'starter-conversations', 'board', 'band'];
+function captureFocus() {
+  const a = document.activeElement;
+  if (!a || !a.dataset || !a.dataset.focusKey) return null;
+  let node = a;
+  while (node && node !== document.body) {
+    if (node.id && FOCUS_SCOPES.indexOf(node.id) !== -1) return { scope: node.id, key: a.dataset.focusKey };
+    node = node.parentElement;
+  }
+  return null;
+}
+function restoreFocus(saved) {
+  if (!saved) return;
+  const a = document.activeElement;
+  if (a && a !== document.body) return; // user moved focus; never steal it back
+  const host = document.getElementById(saved.scope);
+  if (!host) return;
+  for (const c of host.querySelectorAll('[data-focus-key]')) {
+    if (c.dataset.focusKey === saved.key) { c.focus({ preventScroll: true }); return; }
+  }
+}
+function trapTab(container, backwards) {
+  const items = Array.from(container.querySelectorAll('button, input, select, textarea, a[href], [tabindex]'))
+    .filter((n) => !n.disabled && n.tabIndex >= 0);
+  const idx = trapTargetIndex(items.indexOf(document.activeElement), items.length, backwards);
+  if (idx < 0) return false;
+  items[idx].focus();
+  return true;
+}
 function fmtMs(ms) { if (ms < 1000) return Math.round(ms) + 'ms'; const s = ms / 1000; if (s < 60) return s.toFixed(1) + 's'; const m = Math.floor(s / 60); return m + 'm ' + Math.round(s - m * 60) + 's'; }
 function fmtTokens(n) { if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M'; if (n >= 1000) return (n / 1000).toFixed(1) + 'k'; return String(n); }
 function fmtUsd(n) { return '$' + n.toFixed(n >= 1 ? 2 : 4); }
@@ -2049,6 +2114,7 @@ function renderTreeInto(container, nodes) {
       const li = el('li'); li.dataset.nodeId = n.id;
       const dot = el('span', 'dot dot-' + n.status); dot.title = n.status; li.appendChild(dot);
       const btn = el('button', 'node-btn'); btn.type = 'button'; btn.dataset.node = n.id;
+      const nodeKey = focusKeyFor('node', n.id); if (nodeKey) btn.dataset.focusKey = nodeKey;
       btn.appendChild(el('span', 'role', n.role));
       btn.appendChild(el('span', 'task', ' ' + n.task));
       btn.addEventListener('click', () => showNode(n.id));
@@ -2139,6 +2205,7 @@ function renderSessionsInto(container, sessions) {
     const readBtn = el('button', 'btn btn-small transcript-btn', 'Read');
     readBtn.type = 'button';
     readBtn.dataset.sessionId = s.id;
+    const readKey = focusKeyFor('read', s.id); if (readKey) readBtn.dataset.focusKey = readKey;
     readBtn.setAttribute('aria-label', 'Read transcript of session ' + s.id);
     readCell.appendChild(readBtn);
     tr.appendChild(readCell);
@@ -2147,6 +2214,7 @@ function renderSessionsInto(container, sessions) {
   table.appendChild(tbody); container.appendChild(table);
 }
 function render(s) {
+  const savedFocus = captureFocus();
   state = s;
   lastHealth = s.health; lastHealthSuffix = s.generatedAt; refreshConnectionChrome();
   document.getElementById('session-count').textContent = s.sessions.length + ' session(s)';
@@ -2156,6 +2224,7 @@ function render(s) {
   renderSessionsInto(document.getElementById('sessions'), s.sessions);
   if (typeof renderStarterStatus === 'function') renderStarterStatus(s);
   if (typeof renderStarterConversations === 'function') renderStarterConversations(s);
+  restoreFocus(savedFocus);
 }
 document.getElementById('board-filter').addEventListener('input', applyBoardFilter);
 document.getElementById('board-status').addEventListener('change', applyBoardFilter);
@@ -2276,6 +2345,13 @@ function plainWord(status) {
 function renderStarterStatus(s) {
   const host = document.getElementById('starter-status');
   if (!host || host.dataset.userMessage === '1') return;
+  const sig = renderSignature([
+    s.band && s.band.runningNodes > 0 ? 'working' : 'ready',
+    s.band && s.band.runningNodes > 0 ? (s.band.starterActiveTask || '') : '',
+    (s.tasks || []).slice(0, 6).map((t) => t.status + '|' + (t.starterTitle || '') + '|' + (t.starterWhen || '')).join(' '),
+  ]);
+  if (host.dataset.renderSig === sig) return; // identical words: no rebuild, no re-announce
+  host.dataset.renderSig = sig;
   host.textContent = '';
   if (s.band && s.band.runningNodes > 0) {
     host.appendChild(el('h3', null, 'Working now'));
@@ -3609,6 +3685,7 @@ paletteInput.addEventListener('keydown', (e) => {
 });
 for (const li of paletteItems) li.addEventListener('click', () => runPaletteAction(li.dataset.action));
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && !palette.hidden) { e.preventDefault(); trapTab(palette, e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (palette.hidden) openPalette(); else closePalette();
@@ -3621,8 +3698,11 @@ document.addEventListener('keydown', (e) => {
 function renderStarterConversations(s) {
   const host = document.getElementById('starter-conversations');
   if (!host || !s.sessions) return;
-  host.textContent = '';
   const rows = s.sessions.slice(0, 6);
+  const sig = renderSignature(rows.map((sess) => (sess.id || '') + '|' + (sess.starterTitle || sess.preview || '') + '|' + (sess.starterMeta || '') + '|' + (sess.messages || 0)));
+  if (host.dataset.renderSig === sig) return; // identical list: keep DOM + focus as they are
+  host.dataset.renderSig = sig;
+  host.textContent = '';
   if (!rows.length) {
     const empty = el('div', 'teaching-empty');
     empty.appendChild(el('strong', null, 'No conversations yet — that is normal.'));
@@ -3641,6 +3721,7 @@ function renderStarterConversations(s) {
     const btn = el('button', 'btn btn-small transcript-btn', 'Read it');
     btn.type = 'button';
     btn.dataset.sessionId = sess.id;
+    const sessKey = focusKeyFor('read', sess.id); if (sessKey) btn.dataset.focusKey = sessKey;
     btn.setAttribute('aria-label', 'Read this conversation: ' + title);
     li.appendChild(btn);
     ul.appendChild(li);

@@ -184,6 +184,7 @@ ra/tests/model-effort.test.ts
 ra/tests/init-trust-mcp.test.ts
 ra/tests/front-door-misc.test.ts
 ra/tests/board-connection.test.ts
+ra/tests/board-focus-integrity.test.ts
 ra/tests/board-starter-jargon.test.ts
 ra/tests/board-workflow-plain-structured-default.test.ts
 ra/tests/board-plain-display-name.test.ts

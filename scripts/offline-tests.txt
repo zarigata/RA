@@ -215,3 +215,4 @@ ra/tests/board-unsaved-work.test.ts
 ra/tests/board-gzip.test.ts
 ra/tests/board-etag.test.ts
 ra/tests/board-head.test.ts
+ra/tests/board-options.test.ts

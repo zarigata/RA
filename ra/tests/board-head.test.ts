@@ -151,9 +151,11 @@ describe("daemon HEAD (live)", () => {
     const runStatus = await raw("HEAD", "/api/run");
     expect(runStatus.status).toBe(200);
     expect(runStatus.body.length).toBe(0);
-    // PromptUp is POST-only: HEAD must not invoke it.
+    // PromptUp is POST-only: HEAD must not invoke it (405 + Allow
+    // since the OPTIONS/405 slice; was a false 404 before).
     const promptup = await raw("HEAD", "/api/promptup");
-    expect(promptup.status).toBe(404);
+    expect(promptup.status).toBe(405);
+    expect(promptup.headers["allow"]).toBe("POST, OPTIONS");
     expect(promptup.body.length).toBe(0);
   });
   test("HEAD /api/events returns SSE headers promptly, no subscription hang", async () => {

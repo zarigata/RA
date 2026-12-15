@@ -5752,6 +5752,36 @@ export async function handleSkillRemoveDenyApi(req: Request, deps: BoardApiDeps 
   return apiJson({ ok: true, message: "Okay — the skill stays exactly as it is. Nothing was removed." });
 }
 
+/** Board API route table: path -> verbs handleBoardApi answers.
+ *  The daemon reads this for OPTIONS/405 Allow headers; a test pins
+ *  it against handleBoardApi's null contract so the two cannot drift
+ *  silently. GET routes also answer HEAD (daemon alias) and every
+ *  known route answers OPTIONS — neither is listed here. */
+export const BOARD_API_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  "/api/skills": ["GET"],
+  "/api/session-transcript": ["GET"],
+  "/api/promptup": ["POST"],
+  "/api/run": ["GET", "POST"],
+  "/api/run/stop": ["POST"],
+  "/api/run/approval": ["POST"],
+  "/api/workflows": ["GET"],
+  "/api/workflows/preview": ["POST"],
+  "/api/workflows/launch": ["POST"],
+  "/api/workflows/deny": ["POST"],
+  "/api/workflows/run": ["GET"],
+  "/api/workflows/stop": ["POST"],
+  "/api/workflows/approval": ["POST"],
+  "/api/undo/preview": ["POST"],
+  "/api/undo": ["POST"],
+  "/api/undo/deny": ["POST"],
+  "/api/skills/import/preview": ["POST"],
+  "/api/skills/import/confirm": ["POST"],
+  "/api/skills/import/deny": ["POST"],
+  "/api/skills/remove/preview": ["POST"],
+  "/api/skills/remove/confirm": ["POST"],
+  "/api/skills/remove/deny": ["POST"],
+};
+
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
   if (req.method === "GET" && url.pathname === "/api/skills") return handleSkillsApi(deps);
   if (req.method === "GET" && url.pathname === "/api/session-transcript") return handleTranscriptApi(url, deps);

@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
-import { AgentTreeStore, buildBoardState, buildBoardTelemetry, buildWebState, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
+import { AgentTreeStore, BOARD_API_ROUTES, buildBoardState, buildBoardTelemetry, buildWebState, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
 import { driveByRefusal, isLoopbackHost, presentedToken, resolveAuth, tokenCookieHeader, tokenMatches, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { diffLines } from "../diff.ts";
@@ -171,6 +171,41 @@ export async function stripBodyForHead(req: Request, res: Response): Promise<Res
   return new Response(null, { status: res.status, headers });
 }
 
+/** Daemon-owned routes: path -> verbs answered (Board API routes
+ *  live in BOARD_API_ROUTES beside their handler). GET implies HEAD
+ *  (alias above) and every known route answers OPTIONS. */
+const DAEMON_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  "/health": ["GET"],
+  "/": ["GET"],
+  "/dashboard": ["GET"],
+  "/api/events": ["GET"],
+  "/api/state": ["GET"],
+  "/api/board": ["GET"],
+  "/api/diff": ["GET"],
+  "/api/workflow-runs": ["GET"],
+  "/api/workflow-compare": ["GET"],
+  "/api/tree": ["GET"],
+  "/api/tree/event": ["POST"],
+  "/api/harness": ["GET"],
+  "/sessions": ["GET"],
+  "/session": ["GET", "POST", "DELETE"],
+};
+
+const METHOD_ORDER = ["GET", "HEAD", "POST", "DELETE", "OPTIONS"] as const;
+
+/** Verbs a known route answers, canonical order, for Allow headers
+ *  (OPTIONS + 405, P9 HTTP correctness: wrong-verb requests used to
+ *  get a false 404 "not found" with no hint of the right verb).
+ *  Null for unknown paths — those stay 404 for every method. */
+export function allowedMethods(path: string): string[] | null {
+  const verbs = DAEMON_ROUTES[path] ?? BOARD_API_ROUTES[path];
+  if (!verbs) return null;
+  const allowed = new Set(verbs);
+  if (allowed.has("GET")) allowed.add("HEAD");
+  allowed.add("OPTIONS");
+  return METHOD_ORDER.filter((m) => allowed.has(m));
+}
+
 type SseController = ReadableStreamDefaultController<Uint8Array>;
 
 /** Start the daemon HTTP server. Returns the server handle (with `raAuth`). */
@@ -250,8 +285,12 @@ export function startDaemon(opts: DaemonOptions = {}) {
     if (driveBy) return json({ ok: false, error: driveBy }, 403);
 
     // GET /health — liveness only (pid), safe without a token.
-    if (method === "GET" && path === "/health") {
-      return json({ ok: true, pid: process.pid });
+    // Its OPTIONS/405 answers are equally public (Allow only).
+    if (path === "/health") {
+      if (method === "GET") return json({ ok: true, pid: process.pid });
+      const allow = allowedMethods(path)!.join(", ");
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { Allow: allow, "Content-Length": "0" } });
+      return json({ ok: false, error: `method ${req.method.slice(0, 32)} not allowed on /health; allowed: ${allow}` }, 405, { Allow: allow });
     }
 
     if (!authorized(req, url)) {
@@ -262,6 +301,26 @@ export function startDaemon(opts: DaemonOptions = {}) {
       auth.enforced && auth.token && url.searchParams.get("token") === auth.token
         ? { "Set-Cookie": tokenCookieHeader(auth.token) }
         : {};
+
+    // Method gate (after auth, so no route map leaks unauthenticated;
+    // drive-by guard already ran): OPTIONS on a known route answers
+    // 204 + Allow with no CORS headers (Board is same-origin only),
+    // a wrong verb answers 405 + Allow without invoking any handler,
+    // unknown paths fall through to the honest 404 below.
+    const allowed = allowedMethods(path);
+    if (allowed) {
+      const allow = allowed.join(", ");
+      if (req.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: { Allow: allow, "Content-Length": "0", ...cookieHeaders } });
+      }
+      if (!allowed.includes(req.method)) {
+        return json(
+          { ok: false, error: `method ${req.method.slice(0, 32)} not allowed on ${path}; allowed: ${allow}` },
+          405,
+          { Allow: allow, ...cookieHeaders },
+        );
+      }
+    }
 
     // GET / — the Board (P4.6 v2): server-rendered first paint, SSE after.
     // ?compare=<runA>,<runB> server-renders a workflow run comparison (P5.5).

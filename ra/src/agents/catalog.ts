@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { UsageError } from "../exit-codes.ts";
 import { AGENTS_DIR } from "../paths.ts";
+import { roleDisplayName } from "../../../anubis/src/ui.ts";
 
 export type AgentScope = "project" | "user" | "builtin";
 export type AgentMode = "primary" | "subagent" | "hidden" | "all";
@@ -146,7 +147,7 @@ export function taskCatalogHint(cwd = process.cwd(), budgetTokens = 1200): strin
 }
 
 /** Human-readable grouped listing for `ra agents` and the /agents command. */
-export function formatCatalog(cwd = process.cwd()): string {
+export function formatCatalog(cwd = process.cwd(), env: Record<string, string | undefined> = process.env): string {
   const entries = visibleCatalog(cwd);
   const groups = new Map<string, CatalogEntry[]>();
   for (const e of entries) {
@@ -158,7 +159,7 @@ export function formatCatalog(cwd = process.cwd()): string {
     out.push("", `${category} (${list.length})`);
     for (const e of list) {
       const scope = e.scope === "builtin" ? "" : ` · ${e.scope}`;
-      out.push(`  ${e.role}${scope} — ${e.description}`);
+      out.push(`  ${roleDisplayName(e.role, env)}${scope} — ${e.description}`);
     }
   }
   return out.join("\n");

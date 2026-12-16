@@ -3,6 +3,7 @@ import { PLUGINS_DIR } from "../paths.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { truncate } from "../../../anubis/src/truncate.ts";
 import { enhancePrompt } from "../tier.ts";
+import { roleDisplayName } from "../../../anubis/src/ui.ts";
 
 type HookFn = (input: Record<string, unknown>, output: Record<string, unknown>) => Promise<void>;
 
@@ -65,12 +66,12 @@ export class PluginHost {
     this.on("agent.turn.start", async (input, _output) => {
       const role = String((input as { role?: string }).role ?? "");
       const task = String((input as { task?: string }).task ?? "");
-      if (role) console.error(`\x1b[2m[plugin] agent ${role} starting: ${task.slice(0, 60)}\x1b[0m`);
+      if (role) console.error(`\x1b[2m[plugin] agent ${roleDisplayName(role)} starting: ${task.slice(0, 60)}\x1b[0m`);
     });
     this.on("agent.turn.end", async (input, _output) => {
       const role = String((input as { role?: string }).role ?? "");
       const model = String((input as { model?: string }).model ?? "");
-      if (role) console.error(`\x1b[2m[plugin] agent ${role} done (${model})\x1b[0m`);
+      if (role) console.error(`\x1b[2m[plugin] agent ${roleDisplayName(role)} done (${model})\x1b[0m`);
     });
     // Hook: before file write — allows plugins to validate or transform content
     this.on("tool.write.before", async (input, output) => {

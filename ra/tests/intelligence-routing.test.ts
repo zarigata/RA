@@ -300,7 +300,7 @@ describe("ra intelligence CLI", () => {
       const show = runIntelligenceCommand(["show"], { root });
       expect(show.code).toBe(0);
       expect(show.text).toContain("mode: offline");
-      expect(show.text).toContain("L2 horus");
+      expect(show.text).toContain("L2 standard"); // P10.5 plain label, key unchanged
       expect((show.data as { mode: string }).mode).toBe("offline");
 
       const mode = runIntelligenceCommand(["mode"], { root });

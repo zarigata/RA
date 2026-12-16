@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { roleDisplayName } from "./ui.ts";
 
 export interface StageTiming {
   stage: string;
@@ -170,8 +171,8 @@ export function formatResultLine(run: LastRun): string {
 export function formatLaneLine(run: LastRun): string {
   const small = run.timings?.find((t) => t.stage === "thoth");
   const big = run.timings?.find((t) => t.stage === "ptah");
-  const a = small ? `${small.stage}@${small.host}` : "small@?";
-  const b = big ? `${big.stage}@${big.host}` : run.hosts?.includes("cloud") ? "ptah@cloud" : "big@?";
+  const a = small ? `${roleDisplayName(small.stage)}@${small.host}` : "small@?";
+  const b = big ? `${roleDisplayName(big.stage)}@${big.host}` : run.hosts?.includes("cloud") ? `${roleDisplayName("ptah")}@cloud` : "big@?";
   return `RA lane ${a} → ${b}`;
 }
 

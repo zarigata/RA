@@ -18,6 +18,7 @@ import { detectHardware, formatHardware, type HardwareInfo } from "./hardware.ts
 import { endpointClassForModel, LEVELS, LEVEL_INDEX, type ResolvedIntelligence } from "./intelligence-config.ts";
 import { formatProviderHealth, latestProviderHealth, providerHealthPath, type ProviderHealthRow } from "./provider-health.ts";
 import { formatJournalRecord, type RoutingJournal, type RoutingJournalRecord } from "./routing-journal.ts";
+import { levelDisplayName } from "../../anubis/src/ui.ts";
 
 export interface LaneBurn {
   lane: string;
@@ -187,11 +188,11 @@ export function formatIntelligenceSnapshot(s: IntelligenceSnapshot): string {
   lines.push("");
   lines.push("ladder:");
   for (const t of s.tiers) {
-    lines.push(`  L${t.index} ${t.level.padEnd(7)} ${t.model ?? "(deterministic — no model)"} [${t.endpointClass}] (${t.source})${t.allowCloud != null ? ` allow_cloud=${t.allowCloud}` : ""}`);
+    lines.push(`  L${t.index} ${levelDisplayName(t.level).padEnd(11)} ${t.model ?? "(deterministic — no model)"} [${t.endpointClass}] (${t.source})${t.allowCloud != null ? ` allow_cloud=${t.allowCloud}` : ""}`);
   }
   lines.push("");
   if (s.active) {
-    lines.push(`active: L${LEVEL_INDEX[s.active.level as keyof typeof LEVEL_INDEX] ?? "?"} ${s.active.level} · ${s.active.model ?? "—"} (${s.active.localOrCloud}) · objective: ${s.active.objective} · at ${s.active.at}`);
+    lines.push(`active: L${LEVEL_INDEX[s.active.level as keyof typeof LEVEL_INDEX] ?? "?"} ${levelDisplayName(s.active.level)} · ${s.active.model ?? "—"} (${s.active.localOrCloud}) · objective: ${s.active.objective} · at ${s.active.at}`);
   } else {
     lines.push("active: no routing decision recorded yet");
   }
@@ -203,7 +204,7 @@ export function formatIntelligenceSnapshot(s: IntelligenceSnapshot): string {
   lines.push("");
   lines.push(`retries: ${s.retries.completionRejections} completion rejection(s) · escalations ${s.retries.escalations} (${s.retries.escalationsResolved} resolved, ${s.retries.escalationsDenied} denied)`);
   for (const e of s.escalations) {
-    lines.push(`  escalation ${e.at}: ${e.trigger} ${e.from}${e.to ? ` → ${e.to}` : ""}${e.resolved != null ? ` resolved=${e.resolved}` : ""}${e.deniedBy ? ` denied: ${e.deniedBy}` : ""} — ${e.reason}`);
+    lines.push(`  escalation ${e.at}: ${e.trigger} ${levelDisplayName(e.from)}${e.to ? ` → ${levelDisplayName(e.to)}` : ""}${e.resolved != null ? ` resolved=${e.resolved}` : ""}${e.deniedBy ? ` denied: ${e.deniedBy}` : ""} — ${e.reason}`);
   }
   lines.push("");
   const caps = Object.entries(s.budgets.caps);

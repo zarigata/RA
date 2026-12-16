@@ -9,6 +9,7 @@ import { visibleWidth, truncateVisible } from "./markdown.ts";
 import { outlineSymbols } from "../symbols.ts";
 import { t } from "../i18n.ts";
 import type { CatalogEntry } from "../agents/catalog.ts";
+import { roleDisplayName } from "../../../anubis/src/ui.ts";
 
 export interface TreeNode {
   name: string;
@@ -160,19 +161,19 @@ export function renderRightPane(right: RightPane, agents: CatalogEntry[], width:
   if (right.kind === "agent") {
     if (right.card) {
       const c = right.card;
-      out.push({ text: st.strong(`agent:${c.role}`) });
+      out.push({ text: st.strong(roleDisplayName(c.role)) });
       out.push({ text: st.muted(`${c.category} ${dot} ${c.scope}`) });
       out.push({ text: "" });
       for (const l of wrap(c.description || t("(no description)"), w - 4)) out.push({ text: `  ${l}` });
       out.push({ text: "" });
-      out.push({ text: st.muted(t("delegate: agent:{0} <task> in the prompt", c.role)) });
+      out.push({ text: st.muted(t("delegate: agent:{0} <task> in the prompt", roleDisplayName(c.role).replace(/ /g, "-"))) });
       out.push({ text: st.muted(t("esc/back: back to the catalog")) });
       return out;
     }
     out.push({ text: st.muted(t(ascii ? "agent catalog - click one for its card" : "agent catalog — click one for its card")) });
     out.push({ text: "" });
     agents.slice(0, 300).forEach((a, i) => {
-      out.push({ text: `${st.strong(a.role)}${st.muted(` ${dot} ${a.category}`)}`, entry: i });
+      out.push({ text: `${st.strong(roleDisplayName(a.role))}${st.muted(` ${dot} ${a.category}`)}`, entry: i });
       out.push({ text: st.muted(`  ${truncateVisible(a.description || "(no description)", w - 4)}`), entry: i });
     });
     return out;

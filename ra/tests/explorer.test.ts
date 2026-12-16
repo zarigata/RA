@@ -93,13 +93,13 @@ describe("explorer render", () => {
   test("agent catalog + agent card panes", () => {
     const catalog = renderRightPane({ kind: "agent" }, agents, 60, st);
     const joined = catalog.map((l) => l.text).join("\n");
-    expect(joined).toContain("ptah · core");
+    expect(joined).toContain("builder · core"); // P10.5 plain label, key unchanged
     expect(joined).toContain("the coder agent");
     // clicking entry 0 maps to the first agent's card
     const card = renderRightPane({ kind: "agent", card: { role: agents[0]!.role, category: agents[0]!.category, description: agents[0]!.description, scope: agents[0]!.scope } }, agents, 60, st);
     const cardJoined = card.map((l) => l.text).join("\n");
-    expect(cardJoined).toContain("agent:ptah");
-    expect(cardJoined).toContain("agent:ptah <task>");
+    expect(cardJoined).toContain("builder");
+    expect(cardJoined).toContain("agent:builder <task>");
   });
 
   test("sessions pane marks the current session", () => {

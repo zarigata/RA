@@ -37,7 +37,7 @@ import { defaultGateStatePath, loadGateState, type GateStateEntry } from "../har
 import { RA_ROOT } from "../paths.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
-import { egyptianStylingEnabled } from "../../../anubis/src/ui.ts";
+import { egyptianStylingEnabled, levelDisplayName, roleDisplayName } from "../../../anubis/src/ui.ts";
 import { LaneLedger, laneLedgerPath, laneWindowsFromConfig, fmtResetIn, type LaneState } from "../usage-lanes.ts";
 import { buildCapabilityRegistry } from "../capability-registry.ts";
 import { ExperienceStore, experienceStorePath } from "../experience-store.ts";
@@ -69,6 +69,8 @@ export interface TreeNode {
   sessionId?: string;
   parentId?: string;
   role: string;
+  /** Plain functional display label for `role` (P10.5; key unchanged). */
+  displayRole?: string;
   task: string;
   status: TreeStatus;
   kind: NodeKind;
@@ -289,7 +291,7 @@ export class AgentTreeStore {
   tree(): TreeNode[] {
     const byId = new Map<string, TreeNode>();
     for (const n of this.nodes.values()) {
-      const copy: TreeNode = { ...n, children: [] };
+      const copy: TreeNode = { ...n, displayRole: roleDisplayName(n.role), children: [] };
       // P4.4: stamp the resolved harness for the node's model (shared
       // resolver — the client panel must not re-derive it).
       if (copy.model) {
@@ -690,17 +692,18 @@ function priceKnown(model: string): boolean {
   return p.in > 0 || p.out > 0;
 }
 
-export function bandIntelligenceOf(snapshot: IntelligenceSnapshot | null): BandIntelligence | null {
+export function bandIntelligenceOf(snapshot: IntelligenceSnapshot | null, env: Record<string, string | undefined> = process.env): BandIntelligence | null {
   if (!snapshot) return null;
   const lastEsc = snapshot.escalations.at(-1);
   const lastTrib = snapshot.tribunal.recent.at(-1);
   return {
     mode: snapshot.mode,
-    level: snapshot.active?.level ?? null,
+    // Display label only (plain by default); persisted level key unchanged.
+    level: snapshot.active?.level ? levelDisplayName(snapshot.active.level, env) : null,
     model: snapshot.active?.model ?? null,
     localOrCloud: snapshot.active?.localOrCloud ?? null,
     escalations: snapshot.retries.escalations,
-    lastEscalation: lastEsc ? `${lastEsc.trigger}${lastEsc.to ? ` → ${lastEsc.to}` : ""}` : null,
+    lastEscalation: lastEsc ? `${lastEsc.trigger}${lastEsc.to ? ` → ${levelDisplayName(lastEsc.to, env)}` : ""}` : null,
     tribunal: lastTrib ? lastTrib.verdict.toUpperCase() : snapshot.tribunal.independentReview ? "armed" : "off",
     memories: snapshot.memories.retrieved,
   };
@@ -733,7 +736,7 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
       : null,
     testStatus: tests,
     testDetail: testNode
-      ? `${testNode.role}: ${testNode.task}`
+      ? `${roleDisplayName(testNode.role)}: ${testNode.task}`
       : tests === "unknown"
         ? "no test result recorded yet"
         : "from verify node",
@@ -1394,7 +1397,7 @@ function nodeDetail(n: TreeNode): string {
       : null;
   const spent = n.tokensIn + n.tokensOut;
   const rows: Array<[string, string]> = [
-    ["role", n.role],
+    ["role", roleDisplayName(n.role)],
     ["kind", n.kind === "tool" ? "tool worker (zero tokens)" : n.kind === "hook" ? "lifecycle hook" : n.kind === "compaction" ? "compaction (survival contract)" : n.kind],
     ["status", n.status],
     ["model", n.model ?? "—"],
@@ -1424,7 +1427,7 @@ function renderTreeNodes(nodes: TreeNode[]): string {
         return (
           `<li data-node-id="${escapeHtml(n.id)}"${n.kind === "hook" ? ' class="node-hook"' : n.kind === "compaction" ? ' class="node-compaction"' : ""}>${statusDot(n.status)}` +
           `<button type="button" class="node-btn" data-node="${escapeHtml(n.id)}" data-focus-key="node:${escapeHtml(n.id)}">` +
-          `<span class="role">${escapeHtml(n.role)}</span> <span class="task">${escapeHtml(n.task)}</span></button>` +
+          `<span class="role">${escapeHtml(roleDisplayName(n.role))}</span> <span class="task">${escapeHtml(n.task)}</span></button>` +
           (n.model ? ` <span class="model">${escapeHtml(n.model)}</span>` : "") +
           ` <span class="status">${escapeHtml(n.status)}</span>` +
           (hookDecision ? ` <span class="hook-decision hook-decision-${escapeHtml(hookDecision)}">${escapeHtml(hookDecision)}</span>` : "") +
@@ -3205,7 +3208,7 @@ function renderTreeInto(container, nodes) {
       const dot = el('span', 'dot dot-' + n.status); dot.title = n.status; li.appendChild(dot);
       const btn = el('button', 'node-btn'); btn.type = 'button'; btn.dataset.node = n.id;
       const nodeKey = focusKeyFor('node', n.id); if (nodeKey) btn.dataset.focusKey = nodeKey;
-      btn.appendChild(el('span', 'role', n.role));
+      btn.appendChild(el('span', 'role', n.displayRole || n.role));
       btn.appendChild(el('span', 'task', ' ' + n.task));
       btn.addEventListener('click', () => showNode(n.id));
       li.appendChild(btn);
@@ -3237,7 +3240,7 @@ function showNode(id) {
   const panel = document.getElementById('node-panel-body');
   panel.textContent = '';
   if (!n) { panel.appendChild(el('p', 'empty', 'Node not found.')); return; }
-  panel.appendChild(el('h3', null, n.role + ' — ' + n.task));
+  panel.appendChild(el('h3', null, (n.displayRole || n.role) + ' — ' + n.task));
   const dl = el('dl', 'detail');
   const rows = [['kind', n.kind === 'compaction' ? 'compaction (survival contract)' : n.kind], ['status', n.status], ['model', n.model || '—'], ['harness', n.harness ? n.harness.profileId + ' (' + n.harness.tier + ', ' + n.harness.source + ' match · edits ' + n.harness.editFormat + ' · repair ' + n.harness.repair + ')' : '—'], ['tokens', fmtTokens(n.tokensIn) + ' in · ' + fmtTokens(n.tokensOut) + ' out'], ['budget', n.budgetTokens ? fmtTokens(n.tokensIn + n.tokensOut) + ' / ' + fmtTokens(n.budgetTokens) : '—'], ['cost', fmtUsd(n.costUsd)], ['tests', n.testStatus || '—'], ['result', n.result || '—']];
   for (const [k, v] of rows) { const d = el('div'); d.appendChild(el('dt', null, k)); d.appendChild(el('dd', null, String(v))); dl.appendChild(d); }

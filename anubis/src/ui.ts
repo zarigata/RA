@@ -261,3 +261,73 @@ export function roleDisplayName(
   if (egyptianStylingEnabled(env)) return role;
   return ROLE_DISPLAY_NAMES[role.toLowerCase()] ?? role;
 }
+
+/**
+ * Reverse of ROLE_DISPLAY_NAMES for user input: a plain functional name
+ * typed by the user ("agent:planner", MoA --roles builder) resolves to
+ * the persisted god-name key. Old god-names keep working (returned
+ * as-is, lowercased); an exact known role always wins over the alias
+ * map so a custom agent literally named "planner" is never shadowed.
+ * Multi-word display names accept hyphen/underscore/space separators.
+ */
+export function roleKeyFromDisplayName(
+  name: string,
+  knownRoles?: Iterable<string>,
+): string {
+  const key = name.trim().toLowerCase();
+  if (!key) return key;
+  if (knownRoles) {
+    for (const known of knownRoles) {
+      if (known.toLowerCase() === key) return known;
+    }
+  }
+  if (ROLE_DISPLAY_NAMES[key]) return key; // old god-name input
+  const normalized = key.replace(/[-_]+/g, " ");
+  for (const [role, display] of Object.entries(ROLE_DISPLAY_NAMES)) {
+    if (display === normalized) return role;
+  }
+  return key;
+}
+
+/**
+ * Plain functional labels for the five intelligence levels (P10.5
+ * small slice 2, PROVISIONAL wording — director eyeball is the craft
+ * gate). Level keys (scarab/anubis/horus/thoth/ra) remain the config
+ * keys in ra.json `intelligence.tiers` and in every persisted record;
+ * this is display layer only, RA_EGYPTIAN=1 restores god-name display.
+ * Note level "anubis" (small model) is a different axis from role
+ * "anubis" (orchestrator) — hence separate maps.
+ */
+export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
+  scarab: "tools only",
+  anubis: "small model",
+  horus: "standard",
+  thoth: "strong",
+  ra: "frontier",
+};
+
+export function levelDisplayName(
+  level: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  if (egyptianStylingEnabled(env)) return level;
+  return LEVEL_DISPLAY_NAMES[level.toLowerCase()] ?? level;
+}
+
+/**
+ * Parse a user-typed intelligence level: old god-names, plain labels,
+ * and L0–L4 all resolve to the canonical config key; anything else is
+ * null (never guess). Case/space/hyphen-insensitive.
+ */
+export function parseLevelName(input: string): string | null {
+  const key = input.trim().toLowerCase().replace(/[-_]+/g, " ");
+  if (!key) return null;
+  if (LEVEL_DISPLAY_NAMES[key]) return key; // old god-name input
+  const byIndex = ["scarab", "anubis", "horus", "thoth", "ra"];
+  const indexMatch = /^l\s*([0-4])$/.exec(key);
+  if (indexMatch) return byIndex[Number(indexMatch[1])];
+  for (const [level, display] of Object.entries(LEVEL_DISPLAY_NAMES)) {
+    if (display === key) return level;
+  }
+  return null;
+}

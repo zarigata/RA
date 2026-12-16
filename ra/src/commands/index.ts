@@ -12,6 +12,7 @@ import type { ToolContext } from "../tools/index.ts";
 import { classifyTier, tierModel } from "../tier.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
 import { ANUBIS_HOME } from "../paths.ts";
+import { roleDisplayName } from "../../../anubis/src/ui.ts";
 import { listDir } from "../tools/index.ts";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -697,11 +698,11 @@ async function runRole(role: string, task: string, c: CommandContext): Promise<b
   if (!task) { c.reply(`Usage: /${role} <task>`); return true; }
   const tier = classifyTier(task, role === "ptah" ? "code" : role === "thoth" ? "plan" : undefined);
   const tierModels = (c.config as RaConfig & { tier_models?: Record<string, string> }).tier_models;
-  c.reply(`${c.session.simpleMode ? "Working on it…" : `[${role}] tier=${tier} model=${tierModels ? tierModel(tier, tierModels) : resolveRoleModel(role, c.config).model}`}`);
+  c.reply(`${c.session.simpleMode ? "Working on it…" : `[${roleDisplayName(role)}] tier=${tier} model=${tierModels ? tierModel(tier, tierModels) : resolveRoleModel(role, c.config).model}`}`);
   const env = loadEnv(ANUBIS_HOME);
   const result = await runTaskAgent(role, task, c.config, c.ctx, env, c.runOpts);
   const fbNote = (result.fallbacks ?? []).map((f) => `↪ fallback: ${f.from} unavailable → ${f.to}`).join("\n");
-  c.reply(`## ${result.role} (${result.model})\n${result.output}${fbNote ? `\n\n${fbNote}` : ""}`);
+  c.reply(`## ${roleDisplayName(result.role)} (${result.model})\n${result.output}${fbNote ? `\n\n${fbNote}` : ""}`);
   return true;
 }
 
@@ -732,7 +733,7 @@ async function runFullDev(task: string, stages: string[], c: CommandContext): Pr
 
 async function runMoa(task: string, c: CommandContext): Promise<boolean> {
   if (!task) {
-    c.reply("Usage: /moa <task> [--layers N] [--models a,b] [--budget USD] [--team NAME] [--roles A,B]\n  default: layered mixture across the small+BIG lanes (2 layers)\n  --roles: classic role fan-out (thoth, ptah, …)\n  --team: named preset from ra.json (research-pack, security-sweep, refactor-squad, ship-it)");
+    c.reply("Usage: /moa <task> [--layers N] [--models a,b] [--budget USD] [--team NAME] [--roles A,B]\n  default: layered mixture across the small+BIG lanes (2 layers)\n  --roles: classic role fan-out (planner, builder, …)\n  --team: named preset from ra.json (research-pack, security-sweep, refactor-squad, ship-it)");
     return true;
   }
   const flags: Record<string, string | undefined> = {};

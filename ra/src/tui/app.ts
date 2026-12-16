@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { execSync } from "node:child_process";
 import { APP_NAME } from "../../../anubis/src/tui.ts";
 import { RA_VERSION } from "../../../anubis/src/version.ts";
-import { getPalette, listPalettes, splashEnabled, type ColorPalette } from "../../../anubis/src/ui.ts";
+import { getPalette, listPalettes, roleDisplayName, roleKeyFromDisplayName, splashEnabled, type ColorPalette } from "../../../anubis/src/ui.ts";
 import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides } from "../../../anubis/src/config.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
@@ -64,7 +64,7 @@ const TIPS = [
   "press / to search EVERYTHING — commands, files, agents, models, themes",
   "right-click anywhere for the context menu",
   "? shows every shortcut",
-  "agent:ptah <task> delegates straight to the coder agent",
+  "agent:builder <task> delegates straight to the coder agent",
   "@src/app.ts attaches a file to your prompt",
   "/theme re-skins RA instantly — it stays after restart",
   "/moa asks several agents and synthesizes one answer",
@@ -492,17 +492,17 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       custom = loadCustomCommands(customCommandDirs(opts.cwd)).map((cc) => ({
         label: `/${cc.name}`,
         category: "custom" as const,
-        detail: (cc as { description?: string }).description ?? t("custom command · agent: {0}", (cc as { agent?: string }).agent ?? "anubis"),
+        detail: (cc as { description?: string }).description ?? t("custom command · agent: {0}", roleDisplayName((cc as { agent?: string }).agent ?? "anubis")),
         action: { type: "command" as const, command: `/${cc.name}` },
       }));
     } catch { /* no custom dirs */ }
     return [...builtIn, ...custom];
   };
   const agentEntries = (): PaletteEntry[] => visibleCatalog(opts.cwd).map((e) => ({
-    label: `agent:${e.role}`,
+    label: `agent:${roleDisplayName(e.role).replace(/ /g, "-")}`,
     category: "agent" as const,
     detail: `${e.category} · ${e.description || t("delegate a task")}`,
-    action: { type: "insert" as const, text: `agent:${e.role} ` },
+    action: { type: "insert" as const, text: `agent:${roleDisplayName(e.role).replace(/ /g, "-")} ` },
   }));
   const themeEntries = (): PaletteEntry[] => listPalettes().map((p) => ({
     label: `theme:${p.name.toLowerCase()}`,
@@ -1290,8 +1290,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     try {
       const agentM = /^agent:([a-z0-9_-]+)\s*([\s\S]*)$/i.exec(input);
       if (agentM) {
-        const role = agentM[1].toLowerCase();
-        statusText = t("{0} working…", role);
+        // Plain functional aliases (agent:planner) resolve to the
+        // persisted role key; old god-names keep working; an exact
+        // catalog role always wins over the alias map.
+        const role = roleKeyFromDisplayName(agentM[1], visibleCatalog(opts.cwd).map((e) => e.role));
+        statusText = t("{0} working…", roleDisplayName(role));
         scheduleRender();
         const result = await runTaskAgent(role, agentM[2].trim() || t("Introduce yourself as the {0} agent in one short paragraph.", role), config, { cwd: opts.cwd, filesWritten: [] }, loadEnv(ANUBIS_HOME), runOpts);
         streamedThisTurn = "";

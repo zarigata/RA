@@ -13,6 +13,7 @@ import type { ToolContext } from "../tools/index.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
 import { candidateModels } from "../../../anubis/src/capability.ts";
 import { ANUBIS_HOME } from "../paths.ts";
+import { roleDisplayName } from "../../../anubis/src/ui.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { TeamBoard } from "../teams/board.ts";
 import { orderModelsByRoleFit, pickModelByRoleFit, resolveRunHarness } from "../harness/wiring.ts";
@@ -349,7 +350,7 @@ export async function runLayeredMoa(
     const settled = await settledPool(proposerModels, concurrency, async model => {
       // Card agent id must match track()'s source id, or completeCard
       // never finds the running card (pre-P5.6 bug: cards stuck running).
-      board?.addCard(`${plan.role}@${model.split("/").pop()}`, `propose on ${model}`, model, 1);
+      board?.addCard(`${roleDisplayName(plan.role)}@${model.split("/").pop()}`, `propose on ${model}`, model, 1);
       board?.postMail("coordinator", plan.role, `Propose an answer for: ${task.slice(0, 200)} (running on ${model})`);
       return track(1, `${plan.role}@${model.split("/").pop()}`, model, () =>
         run(plan.role, `Provide an independent proposal for this goal. This is read-only; do not implement it.\n\nGoal: ${task}`, forceModel(config, plan.role, model), ctx, env));
@@ -432,19 +433,19 @@ export async function runLayeredMoa(
   });
 }
 
-export function formatLayered(result: LayeredMoaResult): string {
+export function formatLayered(result: LayeredMoaResult, env: Record<string, string | undefined> = process.env): string {
   const cards = result.results.map((r) =>
-    `  ${r.status === "completed" ? "✓" : "✗"} L${r.layer} ${r.role} [${r.model}] ${(r.ms / 1000).toFixed(1)}s · ${r.estimated ? "~" : ""}${r.tokensIn + r.tokensOut} tok${r.estimated ? " (estimated)" : ""}${r.estCostUsd ? ` · ~$${r.estCostUsd.toFixed(4)}` : " · free"}${r.error ? `: ${r.error.slice(0, 140)}` : ""}`);
+    `  ${r.status === "completed" ? "✓" : "✗"} L${r.layer} ${roleDisplayName(r.role, env)} [${r.model}] ${(r.ms / 1000).toFixed(1)}s · ${r.estimated ? "~" : ""}${r.tokensIn + r.tokensOut} tok${r.estimated ? " (estimated)" : ""}${r.estCostUsd ? ` · ~$${r.estCostUsd.toFixed(4)}` : " · free"}${r.error ? `: ${r.error.slice(0, 140)}` : ""}`);
   return [
     `MOA ${result.status} · ${result.layers} layers · ${result.results.length} runs · ${result.stats.calls} model calls`,
-    `  models: ${result.models.join(", ")}${result.critics.length && result.layers >= 2 ? ` · critics: ${result.critics.join(", ")}` : ""}`,
+    `  models: ${result.models.join(", ")}${result.critics.length && result.layers >= 2 ? ` · critics: ${result.critics.map((c) => roleDisplayName(c, env)).join(", ")}` : ""}`,
     `  est $${result.estimatedCostUsd.toFixed(4)} · actual ~$${result.actualCostUsd.toFixed(4)} · consensus ${(result.agreement.consensus * 100).toFixed(0)}%`,
     `  tokens: ${result.usage.tokensIn + result.usage.tokensOut} measured · ${result.usage.estimatedTokensIn + result.usage.estimatedTokensOut} estimated`,
     `  lanes: leverage ${result.usage.byLane.leverage.tokensIn + result.usage.byLane.leverage.tokensOut + result.usage.byLane.leverage.estimatedTokensIn + result.usage.byLane.leverage.estimatedTokensOut} tok · volume ${result.usage.byLane.volume.tokensIn + result.usage.byLane.volume.tokensOut + result.usage.byLane.volume.estimatedTokensIn + result.usage.byLane.volume.estimatedTokensOut} tok · local ${result.usage.byLane.local.tokensIn + result.usage.byLane.local.tokensOut + result.usage.byLane.local.estimatedTokensIn + result.usage.byLane.local.estimatedTokensOut} tok`,
     ...cards,
     ...result.agreement.notes.length ? ["Disagreements:", ...result.agreement.notes.map((n) => `- ${n}`)] : [],
     result.synthesis || "No synthesis available. Successful proposals are retained below.",
-    ...(!result.synthesis ? result.results.filter((r) => r.status === "completed").map((r) => `## ${r.role}\n${r.output}`) : []),
+    ...(!result.synthesis ? result.results.filter((r) => r.status === "completed").map((r) => `## ${roleDisplayName(r.role, env)}\n${r.output}`) : []),
     result.error ? `Synthesis error: ${result.error}` : "",
     result.boardPath ? `board: ${result.boardPath} (/board ${result.task ? "" : ""}· ra team status)` : "",
     "Proposals are read-only. Use /code to implement or /swarm for isolated coding tasks.",

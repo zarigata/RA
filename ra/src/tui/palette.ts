@@ -3,6 +3,7 @@
 // sessions, models, and themes. Every item carries an action the app executes.
 
 import { fuzzyFilter, type FuzzyItem } from "./fuzzy.ts";
+import { roleDisplayName } from "../../../anubis/src/ui.ts";
 
 export type PaletteAction =
   | { type: "command"; command: string }
@@ -46,11 +47,14 @@ export function paletteItems(sources: {
     items.push({ label: c.label, category: "command", detail: c.detail, action: { type: "command", command: c.command } });
   }
   for (const a of sources.agents) {
+    // Plain functional label by default; the inserted agent:<name>
+    // resolves back to the persisted role key at parse time.
+    const display = roleDisplayName(a.name).replace(/ /g, "-");
     items.push({
-      label: `agent:${a.name}`,
+      label: `agent:${display}`,
       category: "agent",
-      detail: a.model ? `delegate a task to ${a.name} (${a.model})` : `delegate a task to ${a.name}`,
-      action: { type: "insert", text: `agent:${a.name} ` },
+      detail: a.model ? `delegate a task to ${roleDisplayName(a.name)} (${a.model})` : `delegate a task to ${roleDisplayName(a.name)}`,
+      action: { type: "insert", text: `agent:${display} ` },
     });
   }
   for (const f of sources.files) {

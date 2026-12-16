@@ -52,9 +52,14 @@ describe("subagent tree", () => {
     tree.complete("tests written");
     tree.complete("app built");
     
-    const rendered = tree.render();
+    const rendered = tree.render({});
     expect(rendered).toContain("subagents");
-    expect(rendered).toContain("ptah");
+    // P10.5: plain functional label by default; god-name opt-in only,
+    // persisted role key unchanged.
+    expect(rendered).toContain("builder");
+    expect(rendered).not.toContain("ptah");
+    expect(tree.render({ RA_EGYPTIAN: "1" })).toContain("ptah");
+    expect(tree.flatten()[0].role).toBe("ptah");
     expect(rendered).toContain("explore");
     expect(rendered).toContain("general");
     expect(rendered).toContain("✓");

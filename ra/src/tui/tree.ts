@@ -3,6 +3,7 @@
 // relationship and can render it as an indented tree.
 
 import { t } from "../i18n.ts";
+import { roleDisplayName } from "../../../anubis/src/ui.ts";
 
 export interface SubagentNode {
   role: string;
@@ -79,22 +80,22 @@ export class SubagentTree {
   }
 
   /** Render the tree as a string with indentation and status indicators. */
-  render(): string {
+  render(env: Record<string, string | undefined> = process.env): string {
     if (!this.root) return "";
     const lines: string[] = [t("╭ subagents ──────────────")];
-    this.renderNode(this.root, lines, "");
+    this.renderNode(this.root, lines, "", env);
     lines.push("╰─");
     return lines.join("\n");
   }
 
-  private renderNode(node: SubagentNode, lines: string[], prefix: string): void {
+  private renderNode(node: SubagentNode, lines: string[], prefix: string, env: Record<string, string | undefined>): void {
     const icon = node.status === "running" ? "⏳" : node.status === "error" ? "✗" : node.status === "cancelled" ? "⏹" : "✓";
     const task = node.task.length > 60 ? node.task.slice(0, 57) + "…" : node.task;
-    lines.push(`${prefix}${icon} ${node.role}${node.model ? ` [${node.model}]` : ""}: ${task}`);
+    lines.push(`${prefix}${icon} ${roleDisplayName(node.role, env)}${node.model ? ` [${node.model}]` : ""}: ${task}`);
     for (let i = 0; i < node.children.length; i++) {
       const isLast = i === node.children.length - 1;
       const childPrefix = prefix + (isLast ? "  " : "  ");
-      this.renderNode(node.children[i], lines, childPrefix);
+      this.renderNode(node.children[i], lines, childPrefix, env);
     }
   }
 

@@ -442,9 +442,9 @@ export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
       case "horus":
         return primaryModel ? { model: primaryModel, source: "model" } : { source: "unset" };
       case "thoth":
-        return primaryModel ? { model: primaryModel, source: "model (no thoth slot set)" } : { source: "unset" };
+        return primaryModel ? { model: primaryModel, source: "model (no strong slot set)" } : { source: "unset" };
       case "ra":
-        return primaryModel ? { model: primaryModel, source: "model (no ra slot set)" } : { source: "unset" };
+        return primaryModel ? { model: primaryModel, source: "model (no frontier slot set)" } : { source: "unset" };
       default:
         return { source: "deterministic (no model)" };
     }

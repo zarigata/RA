@@ -133,3 +133,184 @@ describe("god-names: plain functional display, keys unchanged", () => {
     expect(formatAssignments([], {})).toContain("ROLE");
   });
 });
+
+// ── P10.5 small slice 2 (2026-12-16): catalog / subagent-tree / MoA
+// role labels + intelligence level labels plain by default. ──
+import {
+  LEVEL_DISPLAY_NAMES,
+  levelDisplayName,
+  parseLevelName,
+  roleKeyFromDisplayName,
+} from "../../anubis/src/ui.ts";
+import { formatCatalog, visibleCatalog } from "../src/agents/catalog.ts";
+import { SubagentTree } from "../src/tui/tree.ts";
+import { formatTeam, type TeamResult } from "../src/team.ts";
+import { formatLayered, type LayeredMoaResult } from "../src/moa/layers.ts";
+import { AgentTreeStore, bandIntelligenceOf } from "../src/server/web.ts";
+import { paletteItems } from "../src/tui/palette.ts";
+import { renderRightPane } from "../src/tui/explorer.ts";
+import { LEVELS } from "../src/intelligence-config.ts";
+
+describe("intelligence level labels: plain display, keys unchanged", () => {
+  test("plain labels by default, god-names opt-in, unknown passthrough", () => {
+    const plain: Record<string, string> = {
+      scarab: "tools only", anubis: "small model", horus: "standard",
+      thoth: "strong", ra: "frontier",
+    };
+    for (const [level, name] of Object.entries(plain)) {
+      expect(levelDisplayName(level, {})).toBe(name);
+      expect(levelDisplayName(level, { RA_EGYPTIAN: "1" })).toBe(level);
+      expect(levelDisplayName(level, { RA_EGYPTIAN: "yes" })).toBe(name); // hostile
+    }
+    expect(levelDisplayName("bogus", {})).toBe("bogus");
+    expect(levelDisplayName("", {})).toBe("");
+    // Display map covers exactly the config level keys — no drift.
+    expect(Object.keys(LEVEL_DISPLAY_NAMES).sort()).toEqual([...LEVELS].sort());
+  });
+  test("parseLevelName: old god-names, plain labels, L0-L4 all resolve", () => {
+    expect(parseLevelName("scarab")).toBe("scarab");
+    expect(parseLevelName("RA")).toBe("ra");
+    expect(parseLevelName("tools only")).toBe("scarab");
+    expect(parseLevelName("small-model")).toBe("anubis");
+    expect(parseLevelName("Standard")).toBe("horus");
+    expect(parseLevelName("strong")).toBe("thoth");
+    expect(parseLevelName("frontier")).toBe("ra");
+    expect(parseLevelName("L0")).toBe("scarab");
+    expect(parseLevelName("l4")).toBe("ra");
+    expect(parseLevelName("L5")).toBeNull();
+    expect(parseLevelName("")).toBeNull();
+    expect(parseLevelName("x".repeat(10_000))).toBeNull();
+    expect(parseLevelName("thoth; rm -rf /")).toBeNull();
+  });
+  test("Board band intelligence: plain level + escalation by default", () => {
+    const snap = {
+      mode: "hybrid",
+      active: { level: "horus", model: "m", localOrCloud: "local", objective: "x", at: "t" },
+      escalations: [{ trigger: "repeated-failure", to: "ra" }],
+      tribunal: { recent: [], independentReview: true },
+      retries: { escalations: 1 },
+      memories: { retrieved: 0 },
+    } as never;
+    const band = bandIntelligenceOf(snap, {});
+    expect(band?.level).toBe("standard");
+    expect(band?.lastEscalation).toContain("→ frontier");
+    const egyptian = bandIntelligenceOf(snap, { RA_EGYPTIAN: "1" });
+    expect(egyptian?.level).toBe("horus");
+    expect(egyptian?.lastEscalation).toContain("→ ra");
+    expect(bandIntelligenceOf(null, {})).toBeNull();
+  });
+  test("intelligence CLI + observability route through levelDisplayName (pins)", () => {
+    expect(src("src/intelligence-cli.ts")).toContain("levelDisplayName(level)");
+    expect(src("src/observability.ts")).toContain("levelDisplayName(t.level)");
+    expect(src("src/cli-help.ts")).toContain("L0 tools only");
+    expect(src("src/cli-help.ts")).not.toContain("L0 Scarab");
+  });
+});
+
+describe("role labels on catalog/tree/MoA surfaces", () => {
+  test("roleKeyFromDisplayName: plain aliases + old god-names, exact role wins", () => {
+    expect(roleKeyFromDisplayName("planner")).toBe("thoth");
+    expect(roleKeyFromDisplayName("adversarial-reviewer")).toBe("sekhmet");
+    expect(roleKeyFromDisplayName("quick tasks")).toBe("horus");
+    expect(roleKeyFromDisplayName("thoth")).toBe("thoth"); // old input
+    expect(roleKeyFromDisplayName("PTAH")).toBe("ptah");
+    expect(roleKeyFromDisplayName("planner", ["planner"])).toBe("planner"); // custom agent not shadowed
+    expect(roleKeyFromDisplayName("custom-agent")).toBe("custom-agent");
+    expect(roleKeyFromDisplayName("")).toBe("");
+    expect(roleKeyFromDisplayName("x".repeat(10_000)).length).toBe(10_000);
+  });
+  test("agent catalog: functional names by default, keys unchanged in entries", () => {
+    const text = formatCatalog(process.cwd(), {});
+    // Core god-name roles display functionally (if present in catalog).
+    const roles = visibleCatalog(process.cwd()).map((e) => e.role);
+    if (roles.includes("thoth")) {
+      expect(text).toContain("planner");
+      expect(text).not.toMatch(/^ {2}thoth\b/m);
+    }
+    expect(formatCatalog(process.cwd(), { RA_EGYPTIAN: "1" })).toContain("thoth");
+    expect(roles).toContain("thoth"); // persisted key untouched
+  });
+  test("subagent tree: functional labels, node keys unchanged", () => {
+    const tree = new SubagentTree();
+    tree.startRoot("anubis", "coordinate");
+    tree.spawn("sekhmet", "attack the design");
+    tree.complete("done");
+    const plain = tree.render({});
+    expect(plain).toContain("orchestrator");
+    expect(plain).toContain("adversarial reviewer");
+    expect(plain).not.toContain("sekhmet");
+    expect(tree.render({ RA_EGYPTIAN: "1" })).toContain("sekhmet");
+    expect(tree.flatten().map((n) => n.role)).toEqual(["anubis", "sekhmet"]);
+  });
+  test("MoA team format: functional labels by default, god opt-in", () => {
+    const result = {
+      status: "completed", task: "t", synthesis: "",
+      results: [
+        { role: "thoth", model: "m1", output: "plan", status: "completed" },
+        { role: "maat", model: "m2", output: "review", status: "completed" },
+      ],
+      stats: { calls: 2, agents: 2 },
+    } as unknown as TeamResult;
+    const plain = formatTeam(result, {});
+    expect(plain).toContain("planner [m1]");
+    expect(plain).toContain("## reviewer");
+    expect(plain).not.toContain("thoth");
+    expect(formatTeam(result, { RA_EGYPTIAN: "1" })).toContain("thoth [m1]");
+    expect(result.results[0].role).toBe("thoth"); // key unchanged
+  });
+  test("layered MoA format: functional role + critics by default", () => {
+    const result = {
+      status: "completed", task: "t", layers: 2, models: ["m1"],
+      critics: ["maat", "sekhmet"], synthesis: "",
+      results: [{ role: "ptah", model: "m1", output: "built", status: "completed", layer: 1, ms: 100, tokensIn: 1, tokensOut: 1, estimated: false, estCostUsd: 0 }],
+      agreement: { consensus: 1, notes: [] },
+      estimatedCostUsd: 0, actualCostUsd: 0,
+      usage: { tokensIn: 1, tokensOut: 1, estimatedTokensIn: 0, estimatedTokensOut: 0, byLane: { leverage: { tokensIn: 0, tokensOut: 0, estimatedTokensIn: 0, estimatedTokensOut: 0 }, volume: { tokensIn: 0, tokensOut: 0, estimatedTokensIn: 0, estimatedTokensOut: 0 }, local: { tokensIn: 0, tokensOut: 0, estimatedTokensIn: 0, estimatedTokensOut: 0 } } },
+      stats: { calls: 1, agents: 1 },
+    } as unknown as LayeredMoaResult;
+    const plain = formatLayered(result, {});
+    expect(plain).toContain("builder [m1]");
+    expect(plain).toContain("critics: reviewer, adversarial reviewer");
+    expect(plain).not.toContain("sekhmet");
+    expect(formatLayered(result, { RA_EGYPTIAN: "1" })).toContain("critics: maat, sekhmet");
+  });
+  test("Board tree payload: displayRole plain, role key unchanged", () => {
+    const store = new AgentTreeStore();
+    store.upsert({ id: "n1", role: "ptah", task: "build", status: "running" });
+    const [node] = store.tree();
+    const expected = process.env.RA_EGYPTIAN === "1" ? "ptah" : "builder";
+    expect(node.displayRole).toBe(expected);
+    expect(node.role).toBe("ptah");
+    // Client renderers consume displayRole (wiring pins).
+    const web = src("src/server/web.ts");
+    expect(web).toContain("n.displayRole || n.role");
+    expect(web).toContain("roleDisplayName(n.role)");
+  });
+  test("palette + explorer agent labels plain by default", () => {
+    const saved = process.env.RA_EGYPTIAN;
+    delete process.env.RA_EGYPTIAN;
+    try {
+      const items = paletteItems({
+        commands: [], agents: [{ name: "thoth", model: "m" }, { name: "scout" }],
+        files: [], sessions: [], models: [], themes: [],
+      });
+      expect(items[0].label).toBe("agent:planner");
+      expect(items[0].action).toEqual({ type: "insert", text: "agent:planner " });
+      expect(items[1].label).toBe("agent:scout"); // custom names untouched
+      const st = { strong: (s: string) => s, muted: (s: string) => s, accent: (s: string) => s } as never;
+      const lines = renderRightPane(
+        { kind: "agent" } as never,
+        [{ role: "sekhmet", category: "core", description: "attacks", scope: "builtin", mode: "subagent" } as never],
+        60, st,
+      ).map((l) => l.text).join("\n");
+      expect(lines).toContain("adversarial reviewer");
+      expect(lines).not.toContain("sekhmet");
+    } finally {
+      if (saved !== undefined) process.env.RA_EGYPTIAN = saved;
+    }
+  });
+  test("agent: parser + MoA roles resolve plain aliases (pins)", () => {
+    expect(src("src/tui/app.ts")).toContain("roleKeyFromDisplayName(agentM[1]");
+    expect(src("src/team.ts")).toContain("roleKeyFromDisplayName(r,");
+  });
+});

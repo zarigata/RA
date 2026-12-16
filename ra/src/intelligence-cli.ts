@@ -32,6 +32,7 @@ import {
 } from "./intelligence-config.ts";
 import { buildIntelligenceSnapshot, formatIntelligenceSnapshot } from "./observability.ts";
 import { ANUBIS_HOME } from "./paths.ts";
+import { levelDisplayName } from "../../anubis/src/ui.ts";
 import { formatCompatMatrix, PROVIDER_COMPAT } from "./provider-compat.ts";
 import { formatProviderHealth, latestProviderHealth } from "./provider-health.ts";
 import { routeIntelligence } from "./routing-engine.ts";
@@ -81,7 +82,7 @@ function showText(config: RaConfig, resolved: ResolvedIntelligence): string {
   lines.push("levels:");
   for (const level of LEVELS) {
     const slot = resolved.tiers[level];
-    lines.push(`  L${LEVEL_INDEX[level]} ${level.padEnd(7)} ${slot.model ?? "(deterministic — no model)"}  [${slot.source}]${slot.allowCloud != null ? ` allow_cloud=${slot.allowCloud}` : ""}${slot.endpointClass ? ` endpoint_class=${slot.endpointClass}${slot.endpointClass === "local" ? " (local-class-via-gateway when the URL is remote — not true-local)" : ""}` : ""}`);
+    lines.push(`  L${LEVEL_INDEX[level]} ${levelDisplayName(level).padEnd(11)} ${slot.model ?? "(deterministic — no model)"}  [${slot.source}]${slot.allowCloud != null ? ` allow_cloud=${slot.allowCloud}` : ""}${slot.endpointClass ? ` endpoint_class=${slot.endpointClass}${slot.endpointClass === "local" ? " (local-class-via-gateway when the URL is remote — not true-local)" : ""}` : ""}`);
   }
   lines.push("");
   const caps = resolved.budgets;
@@ -306,8 +307,8 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
         const model = resolved.tiers[level].model;
         if (!model) continue;
         const m = model.match(/(\d+(?:\.\d+)?)\s*b\b/i);
-        if (m) targets.push({ label: `${level} ${model}`, paramsB: Number(m[1]) });
-        else fits.push(`${level} ${model}: parameter count not parseable from model id — use --params <B> for a fit estimate`);
+        if (m) targets.push({ label: `${levelDisplayName(level)} ${model}`, paramsB: Number(m[1]) });
+        else fits.push(`${levelDisplayName(level)} ${model}: parameter count not parseable from model id — use --params <B> for a fit estimate`);
       }
     }
     for (const t of targets) {

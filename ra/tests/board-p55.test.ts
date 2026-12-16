@@ -257,7 +257,9 @@ describe("narrow Band + MoA columns (P5.5)", () => {
       updatedAt: "2026-12-04",
     }];
     const html = renderBoard(state);
-    expect(html).toContain('class="mono model-cell" title="ollama-lan/qwen3-coder-30b-with-a-very-long-name"');
+    // data-label added by ROADMAP 631 (narrow stacked rows); the
+    // desktop single-line ellipsis + full-model title contract stands.
+    expect(html).toContain('class="mono model-cell" data-label="Model" title="ollama-lan/qwen3-coder-30b-with-a-very-long-name"');
     expect(html).toContain(".model-cell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:11.5rem;word-break:normal}");
   });
 });

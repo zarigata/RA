@@ -1583,12 +1583,16 @@ function renderMoa(boards: MoaBoardView[]): string {
   if (!boards.length) return `<p class="empty">No team boards yet. Run a MoA team to populate this view.</p>`;
   return boards
     .map((b) => {
+      // data-label names each field in the narrow stacked-card
+      // layout (<=900px), where the header row is visually hidden.
+      // MoA is server-rendered only (no client re-render), so these
+      // labels are the single source.
       const cards = (list: MoaBoardView["proposals"]) =>
         list.length
           ? `<table><thead><tr><th>Agent</th><th>Model</th><th>Status</th><th class="num">ms</th><th class="num">Tokens</th><th>Lane</th><th>Note</th></tr></thead><tbody>${list
               .map(
                 (c) =>
-                  `<tr><td class="agent-cell">${escapeHtml(c.agent)}</td><td class="mono model-cell" title="${escapeHtml(c.model ?? "")}">${escapeHtml(c.model ?? "—")}</td><td>${escapeHtml(c.status)}</td><td class="num">${c.ms ?? "—"}</td><td class="num">${c.tokensIn == null ? "—" : `${c.tokensEstimated ? "~" : ""}${fmtTokens(c.tokensIn + (c.tokensOut ?? 0))}${c.tokensEstimated ? " est" : ""}`}</td><td>${escapeHtml(c.lane ?? "—")}</td><td>${escapeHtml(c.note ?? "")}</td></tr>`,
+                  `<tr><td class="agent-cell" data-label="Agent">${escapeHtml(c.agent)}</td><td class="mono model-cell" data-label="Model" title="${escapeHtml(c.model ?? "")}">${escapeHtml(c.model ?? "—")}</td><td data-label="Status">${escapeHtml(c.status)}</td><td class="num" data-label="ms">${c.ms ?? "—"}</td><td class="num" data-label="Tokens">${c.tokensIn == null ? "—" : `${c.tokensEstimated ? "~" : ""}${fmtTokens(c.tokensIn + (c.tokensOut ?? 0))}${c.tokensEstimated ? " est" : ""}`}</td><td data-label="Lane">${escapeHtml(c.lane ?? "—")}</td><td data-label="Note">${escapeHtml(c.note ?? "")}</td></tr>`,
               )
               .join("")}</tbody></table>`
           : `<p class="empty">none</p>`;
@@ -2230,6 +2234,30 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #board-section #board td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
   #board-section #board td:first-child::before{display:none}
   #board-section #board .pill{white-space:normal;overflow-wrap:anywhere}
+}
+/* ---- MoA stacked rows (narrow, P9) ----
+   The 7-column MoA proposals/critics tables become one card per
+   card at <=900px, same pattern as the skills registry, harness
+   profiles, sessions and past-tasks: same DOM, same exact fields,
+   keyboard order = visual order; column names ride on data-label
+   so Lane/Note keep their names when the header row is visually
+   hidden. Scoped to #moa-section so no other table moves. The
+   mission line and synthesis note stay with their board; the
+   agent leads its card, the model un-ellipsises and wraps. */
+@media(max-width:900px){
+  #moa-section .table-scroll-inner{overflow-x:visible}
+  #moa-section .table-scroll[data-more-right="true"]::after{display:none}
+  #moa-section table{display:block;min-width:0;width:100%}
+  #moa-section thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #moa-section tbody{display:block}
+  #moa-section tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #moa-section tbody tr[hidden]{display:none}
+  #moa-section td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #moa-section td:last-child{border-bottom:none}
+  #moa-section td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #moa-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #moa-section td:first-child::before{display:none}
+  #moa-section .pill{white-space:normal;overflow-wrap:anywhere}
 }
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}

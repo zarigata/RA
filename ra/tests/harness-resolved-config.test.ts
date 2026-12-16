@@ -405,3 +405,44 @@ describe("bench stamping (P10.3 consumer)", () => {
     expect(waits.every((ms) => ms >= 0)).toBe(true);
   });
 });
+
+import { spawnSync } from "node:child_process";
+
+describe("CLI ra harness config / config-diff (P10.3 consumer)", () => {
+  const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+  function run(...argv: string[]) {
+    const r = spawnSync(process.execPath, [CLI, ...argv], { encoding: "utf-8", timeout: 60_000 });
+    return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  }
+
+  test("config prints the resolved redacted config; --json parses", () => {
+    const text = run("harness", "config", "qwen4-35b-a3b");
+    expect(text.code).toBe(0);
+    expect(text.out).toContain("resolved config: qwen4-35b-a3b");
+    expect(text.out).toContain("system prompt (tool-hint):");
+    expect(text.out).toContain("fingerprint:");
+    expect(text.out).not.toMatch(/https?:\/\//);
+    const json = run("harness", "config", "qwen4-35b-a3b", "--json");
+    expect(json.code).toBe(0);
+    const parsed = JSON.parse(json.out);
+    expect(parsed.config.profileId).toBe("qwen4-35b-a3b");
+    expect(parsed.config.limits.maxOutputTokens).toBeNull();
+  }, 60_000);
+
+  test("config-diff shows generic → candidate behaviour differences", () => {
+    const r = run("harness", "config-diff", "qwen4-35b-a3b");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("config diff: generic → qwen4-35b-a3b");
+    expect(r.out).toContain("behaviour fields differing:");
+    const json = run("harness", "config-diff", "qwen4-35b-a3b", "--profile", "generic", "--json");
+    const parsed = JSON.parse(json.out);
+    expect(parsed.behaviourChanges).toEqual([]);
+  }, 60_000);
+
+  test("usage errors exit 2 by name", () => {
+    expect(run("harness", "config").code).toBe(2);
+    const bad = run("harness", "config", "qwen4-35b-a3b", "--profile", "nope-not-real");
+    expect(bad.code).toBe(2);
+    expect(bad.err).toContain("unknown harness profile");
+  }, 60_000);
+});

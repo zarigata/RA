@@ -107,8 +107,8 @@ export const COMMAND_HELP: CommandHelp[] = [
   { name: "sandbox", group: "Inspect", summary: "Inspect or use the command sandbox", usage: "ra sandbox status|exec [--json]", flags: [{ flag: "--json", description: "Machine-readable result" }] },
   {
     name: "harness", group: "Inspect",
-    summary: "Per-model harness profiles (P4 matrix): list, show, resolve, smoke gate, P5.2 iteration loop (gate/iterate/apply/revert/deltas), P6.4 defaults discipline (defaults-diff/defaults-snapshot)",
-    usage: "ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-diff|defaults-snapshot|audit [--rationale TEXT] [--json]",
+    summary: "Per-model harness profiles (P4 matrix): list, show, resolve, resolved config + generic-vs-profile diff (P10.3), smoke gate, P5.2 iteration loop (gate/iterate/apply/revert/deltas), P6.4 defaults discipline (defaults-diff/defaults-snapshot)",
+    usage: "ra harness list|show <model>|resolve <model>|config <model> [--profile <id>]|config-diff <model> [--profile <id>]|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-diff|defaults-snapshot|audit [--rationale TEXT] [--json]",
     flags: [
       { flag: "--suite tb|pro", description: "gate/iterate: pin the bench suite" },
       { flag: "--served-file FILE", description: "audit: JSON served-id list (array of ids or {models:[...]}) to check profiles against" },
@@ -122,8 +122,8 @@ export const COMMAND_HELP: CommandHelp[] = [
     ],
     notes: "P5.2 iteration loop: `gate` compares the profile's latest LIVE bench summary vs its previous live summary (same suite/scaffold/runs; recorded summaries refused, exit 3; pass@1 drop beyond tolerance fails, exit 1, flipped tasks named; >20% median-token growth at equal pass@1 warns). `iterate` builds a field-level edit proposal from failure classes (tool-call-malformed→repair, edit-format-reject→editFormat, context-overflow→budget/pressure, timeout→retry/reasoning, wrong-answer→temperature/selfReview) under benchmarks/proposals/. `apply-proposal` smoke-gates the candidate in the full matrix, rewrites its profile() call, records provenance in docs/HARNESS_MATRIX.md, and never touches evalStatus (only live bench tunes); synthetic proposals refuse without --allow-synthetic. `revert-proposal` restores the prior call byte-identical. `deltas` renders profile-vs-generic pass@1/token/time deltas; ≤0 on both suites flags REWORK.",
     flags: [{ flag: "--json", description: "Machine-readable profiles/report" }],
-    examples: ["ra harness resolve ollama-lan/qwen3.8:latest", "ra harness smoke"],
-    notes: "smoke exits 1 when any profile fails the offline gate; usage errors exit 2. `audit` names evidence-bearing profiles whose model moved under them (stale live evidence past --max-age-days, superseded or retired served ids, served ids with no profile) and exits 1 on findings; fresh served profiles stay silent. Design: docs/HARNESS_MATRIX.md.",
+    examples: ["ra harness resolve ollama-lan/qwen3.8:latest", "ra harness config qwen4-35b-a3b", "ra harness config-diff qwen4-35b-a3b", "ra harness smoke"],
+    notes: "config prints the fully resolved, redacted harness config at a served model (system-prompt tool-hint size, context allocation, tools/edit dialect, effort as applied, sampling, review/retry, limits, routing, completion criteria; secrets/endpoints never shown, unknown limits stay null); config-diff diffs generic vs the candidate (or --profile) at the same served model from those snapshots. smoke exits 1 when any profile fails the offline gate; usage errors exit 2. `audit` names evidence-bearing profiles whose model moved under them (stale live evidence past --max-age-days, superseded or retired served ids, served ids with no profile) and exits 1 on findings; fresh served profiles stay silent. Design: docs/HARNESS_MATRIX.md.",
   },
   {
     name: "eval", group: "Bench",
@@ -302,7 +302,7 @@ export const COMMAND_SUBCOMMANDS: Record<string, string[]> = {
   team: ["list", "status", "mail"],
   swarm: ["run", "list", "status", "apply", "help"],
   sandbox: ["status", "exec"],
-  harness: ["list", "show", "resolve", "smoke", "gate", "iterate", "apply-proposal", "revert-proposal", "deltas", "defaults-diff", "defaults-snapshot", "audit"],
+  harness: ["list", "show", "resolve", "config", "config-diff", "smoke", "gate", "iterate", "apply-proposal", "revert-proposal", "deltas", "defaults-diff", "defaults-snapshot", "audit"],
   config: ["show", "path", "validate", "edit"],
   intelligence: ["show", "mode", "route", "registry", "journal", "observe", "tribunal", "providers", "hardware"],
   experience: ["list", "show", "search", "export"],

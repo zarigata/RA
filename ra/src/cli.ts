@@ -1466,10 +1466,10 @@ if (args[0] === "eval") {
 
 if (args[0] === "harness") {
   validateFlags({
-    value: ["--assume-model", "--owned-by", "--context-window", "--cwd", "--rationale", "--suite", "--tolerance", "--from", "--served-file", "--provider", "--max-age-days"],
+    value: ["--assume-model", "--owned-by", "--context-window", "--cwd", "--rationale", "--suite", "--tolerance", "--from", "--served-file", "--provider", "--max-age-days", "--profile"],
     bool: ["--json", "--dry-run", "--allow-synthetic"],
     maxPositional: 2,
-    usage: "ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]",
+    usage: "ra harness list|show <model>|resolve <model>|config <model> [--profile <id>]|config-diff <model> [--profile <id>]|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]",
   });
   const { listHarnessProfiles, resolveHarnessDetailed, formatProfile, formatProfileList } = await import("./harness/matrix.ts");
   const asJson = args.includes("--json");
@@ -1514,6 +1514,66 @@ if (args[0] === "harness") {
       console.log(formatProfile(profile));
     }
     process.exit(0);
+  }
+  // P10.3 resolved-config instrumentation: the fully resolved,
+  // redacted config at a served model, and the generic-vs-profile
+  // diff read from snapshots (traces), not assumptions. The measured
+  // system-prompt section is the profile-derived tool hint; the full
+  // run prompt also carries role/project sections, and role subsets
+  // can narrow the verb list — both named in the output.
+  if (sub === "config" || sub === "config-diff") {
+    if (!target) {
+      console.error(`ra harness ${sub}: usage: ra harness ${sub} <model> [--profile <id>] [--assume-model <real-id>] [--json]`);
+      process.exit(EXIT.USAGE);
+    }
+    const assumeModel = flagValue("--assume-model");
+    const profileFlag = flagValue("--profile");
+    const { resolveRunHarness, resolveForcedHarness } = await import("./harness/wiring.ts");
+    const { buildResolvedConfig, diffResolvedConfigs, behaviourChanges, formatResolvedConfig, formatConfigDiff } = await import("./harness/resolved-config.ts");
+    const { buildToolHint } = await import("./agent.ts");
+    const { TOOL_VERBS } = await import("./permission.ts");
+    const { genericProfile } = await import("./harness/matrix.ts");
+    const snapshot = (profile: import("./harness/matrix.ts").HarnessProfile, selection?: import("./harness/selector.ts").HarnessSelection) =>
+      buildResolvedConfig({
+        servedModel: target,
+        profile,
+        selection,
+        systemPromptText: buildToolHint([...TOOL_VERBS], [], profile),
+        systemPromptSource: "tool-hint",
+        toolVerbs: [...TOOL_VERBS],
+      });
+    try {
+      if (sub === "config") {
+        const resolved = profileFlag
+          ? resolveForcedHarness(profileFlag)
+          : resolveRunHarness(target, undefined, assumeModel ? { assumeModel } : undefined);
+        const config = snapshot(resolved.profile, resolved.selection);
+        if (asJson) console.log(JSON.stringify({ model: target, config }, null, 2));
+        else {
+          console.log(formatResolvedConfig(config));
+          console.log("  note: system-prompt size is the profile-derived tool-hint section; a run prompt also carries role/project sections and role subsets can narrow verbs. Secrets/endpoints are never shown.");
+        }
+        process.exit(0);
+      }
+      const candidate = profileFlag
+        ? resolveForcedHarness(profileFlag)
+        : (() => { const r = resolveRunHarness(target, undefined, assumeModel ? { assumeModel } : undefined); return { profile: r.selection.candidate, selection: r.selection }; })();
+      const from = snapshot(genericProfile());
+      const to = snapshot(candidate.profile, candidate.selection);
+      const changes = diffResolvedConfigs(from, to);
+      const behaviour = behaviourChanges(changes);
+      if (asJson) {
+        console.log(JSON.stringify({ model: target, from, to, changes, behaviourChanges: behaviour }, null, 2));
+      } else {
+        console.log(formatConfigDiff(from, to, changes));
+        console.log(`  behaviour fields differing: ${behaviour.length} (identity/selection fields excluded)`);
+        console.log("  note: system-prompt size is the profile-derived tool-hint section; secrets/endpoints are never shown.");
+      }
+      process.exit(0);
+    } catch (e) {
+      console.error(`ra harness ${sub}: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(EXIT.USAGE);
+    }
   }
   if (sub === "smoke") {
     const { runHarnessSmoke, formatSmokeReport } = await import("./harness/smoke.ts");
@@ -1671,7 +1731,7 @@ if (args[0] === "harness") {
       throw e;
     }
   }
-  console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas [--json]`);
+  console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|config <model>|config-diff <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]`);
   process.exit(EXIT.USAGE);
 }
 

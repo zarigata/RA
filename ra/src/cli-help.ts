@@ -194,7 +194,7 @@ export const COMMAND_HELP: CommandHelp[] = [
       { flag: "--json", description: "Machine-readable hooks/firings" },
     ],
     examples: ["ra hooks list", "ra hooks validate", "ra hooks test PreToolUse --tool bash", "ra hooks test PreEdit --tool write --pack mmorpg"],
-    notes: "Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreEdit, Stop, SubagentStart, SubagentStop, PreCompact, TaskComplete. Exit codes: 0 ok/allowed · 2 usage · 3 invalid hook config · 5 test firing blocked by a hook (docs/EXIT_CODES.md). Design + trust model: docs/HOOKS.md.",
+    notes: "Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreEdit, Stop, SubagentStart, SubagentStop, PreCompact, TaskComplete. A hook may declare mode: \"shadow\" to record would-block verdicts (shadow-block in the audit + Board) without blocking — the trust ramp before mode: \"enforce\". Exit codes: 0 ok/allowed · 2 usage · 3 invalid hook config · 5 test firing blocked by a hook (docs/EXIT_CODES.md). Design + trust model: docs/HOOKS.md.",
   },
   {
     name: "skills", group: "Extend",

@@ -102,6 +102,32 @@ export async function runHook(
   projectRoot: string,
   opts: { env?: Record<string, string | undefined>; checkFailure?: CheckFailureOptions } = {},
 ): Promise<HookRunResult> {
+  if (def.mode !== "shadow") return runHookEnforcing(def, payload, projectRoot, opts);
+  // Shadow (P9 638): compute the blocking verdict exactly as enforce
+  // would — including cannot-check, which must record a would-block
+  // rather than prompt the human or proceed under RA_CHECK_FAILURE —
+  // then convert: block/failed-closed become shadow-block, modify
+  // becomes shadow-modify with the replacement dropped. The hook ran
+  // for real; only its power over the call is withheld.
+  const { firing } = await runHookEnforcing(def, payload, projectRoot, {
+    ...opts,
+    checkFailure: { env: { RA_CHECK_FAILURE: "stop" } },
+  });
+  const action =
+    firing.action === "block" || firing.action === "failed-closed"
+      ? "shadow-block"
+      : firing.action === "modify"
+        ? "shadow-modify"
+        : firing.action;
+  return { firing: { ...firing, action, mode: "shadow" } };
+}
+
+async function runHookEnforcing(
+  def: HookDef,
+  payload: HookPayload,
+  projectRoot: string,
+  opts: { env?: Record<string, string | undefined>; checkFailure?: CheckFailureOptions } = {},
+): Promise<HookRunResult> {
   const t0 = Date.now();
   const base = { hook: def.name, source: def.source, event: def.event };
   const fail = (why: string, exitCode: number | null, timedOut = false): HookRunResult => ({

@@ -2427,6 +2427,7 @@ li.node-compaction .role{color:var(--saved)}
 .hook-decision{font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.02rem .35rem;border-radius:2px;color:var(--dim)}
 .hook-decision-block,.hook-decision-failed-closed{color:var(--err);border-color:var(--err)}
 .hook-decision-allow,.hook-decision-annotate,.hook-decision-modify{color:var(--ok);border-color:var(--ok)}
+.hook-decision-shadow-block,.hook-decision-shadow-modify{color:var(--brass);border-color:var(--brass)}
 details.branch>summary,details.node-detail-wrap>summary{cursor:pointer;color:var(--dim);font-size:.76rem}
 dl.detail{display:grid;grid-template-columns:1fr 1fr;gap:.2rem .8rem;margin:.4rem 0 .4rem 1rem;font-size:.8rem}
 dl.detail dt{color:var(--dim);font-size:.7rem;text-transform:uppercase;letter-spacing:.05em}

@@ -51,7 +51,8 @@ may return a replacement.
     "matcher": "write|edit|multiedit",  // tool-name glob (tool events only)
     "command": ["bun", "hooks/protect-env.ts"],  // argv — never a shell string
     "timeoutMs": 5000,                  // default 5000, max 60000
-    "blocking": true                    // default: gates block, observers watch
+    "blocking": true,                   // default: gates block, observers watch
+    "mode": "enforce"                   // or "shadow": record would-block, never block
   }
 ]
 ```
@@ -63,6 +64,24 @@ may return a replacement.
 - **command**: argv array, spawned directly (no shell, no string
   interpolation). A relative `command[0]` containing `/` resolves
   against the project root (pack root for pack hooks).
+- **mode**: `"enforce"` (default) or `"shadow"` — the trust ramp.
+  A shadow hook runs and its verdict is computed exactly as a
+  blocking hook's (exit 2, JSON block, timeout, crash, and
+  unparseable output all count as would-block; cannot-check never
+  prompts or proceeds in shadow), but nothing is blocked and a
+  `updatedInput` modify is recorded, never applied. Would-block /
+  would-modify firings land in the audit JSONL, the Board node
+  (brass `shadow-block` / `shadow-modify` badge, status done), the
+  TUI hook strip, and an annotation on the result
+  (`[hook:<name>] shadow: would block … (call proceeded; …)`), and
+  later hooks still fire so every rule's verdict is on the record.
+  Shadow needs a blockable event and cannot combine with
+  `blocking: false` (both named config errors); on
+  observer-default gates (`SessionStart`, `PreCompact`) shadow
+  still computes the blocking verdict, so the ramp previews the
+  real gate. Flip `mode` to `"enforce"` when the recorded verdicts
+  look right. `ra hooks list` shows `shadow`; `ra hooks test`
+  prints the verdict and exits 0.
 - **blocking**: defaults to `true` for `UserPromptSubmit`,
   `PreToolUse`, `PreEdit`, `Stop`, `SubagentStart`; `false` for
   `SessionStart`, `PreCompact`, and the after-the-fact observers.

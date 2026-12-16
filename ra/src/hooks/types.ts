@@ -71,6 +71,12 @@ export interface HookDef {
   timeoutMs: number;
   /** Blocking hooks fail closed; observers fail open. */
   blocking: boolean;
+  /**
+   * Trust ramp (P9 638): "enforce" (default) blocks for real;
+   * "shadow" computes the blocking verdict and records it
+   * (shadow-block / shadow-modify) but never blocks or modifies.
+   */
+  mode?: HookMode;
   /** Where the def came from ("ra.json" | "pack:<name>") — audit provenance. */
   source: string;
 }
@@ -98,7 +104,14 @@ export interface HookPayload {
   compact?: { summarizeCount: number; reinject: string[]; thresholdTokens: number };
 }
 
-export type HookDecisionAction = "allow" | "block" | "annotate" | "modify" | "failed-open" | "failed-closed";
+export type HookMode = "enforce" | "shadow";
+
+export type HookDecisionAction =
+  | "allow" | "block" | "annotate" | "modify" | "failed-open" | "failed-closed"
+  /** Shadow mode: the hook would have blocked; the call proceeded. */
+  | "shadow-block"
+  /** Shadow mode: the hook would have replaced the tool input; not applied. */
+  | "shadow-modify";
 
 /** Audit record for one hook firing — every firing leaves one. */
 export interface HookFiring {
@@ -112,6 +125,8 @@ export interface HookFiring {
   timedOut?: boolean;
   /** PostToolUse-style annotation text the hook produced (capped). */
   annotation?: string;
+  /** Present only on shadow-mode firings, so audit readers can tell at a glance. */
+  mode?: "shadow";
 }
 
 /** Aggregated outcome of firing every matching hook for one event. */

@@ -2007,6 +2007,7 @@ if (args[0] === "hooks") {
       event: h.event,
       matcher: h.matcher ?? "*",
       blocking: h.blocking,
+      mode: h.mode ?? "enforce",
       timeoutMs: h.timeoutMs,
       command: h.command.join(" "),
       source: h.source,
@@ -2015,7 +2016,7 @@ if (args[0] === "hooks") {
       asJson
         ? JSON.stringify({ hooks: rows, errors: allErrors }, null, 2)
         : rows.length
-          ? rows.map((r) => `${r.name}  ${r.event}  [${r.matcher}]  ${r.blocking ? "blocking" : "observer"}  ${r.timeoutMs}ms  ${r.command}  (${r.source})`).join("\n")
+          ? rows.map((r) => `${r.name}  ${r.event}  [${r.matcher}]  ${r.mode === "shadow" ? "shadow" : r.blocking ? "blocking" : "observer"}  ${r.timeoutMs}ms  ${r.command}  (${r.source})`).join("\n")
           : "no hooks declared (add a `hooks` array to ra.json — see docs/HOOKS.md)",
     );
     if (allErrors.length && !asJson) console.error(`invalid: ${allErrors.join("; ")}`);

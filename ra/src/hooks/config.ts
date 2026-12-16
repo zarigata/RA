@@ -13,6 +13,7 @@ import {
   defaultBlocking,
   type HookDef,
   type HookEventName,
+  type HookMode,
 } from "./types.ts";
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -52,7 +53,7 @@ export function validateHooksConfig(
   raw.forEach((entry, i) => {
     const at = `${path}[${i}]`;
     if (entry == null || typeof entry !== "object" || Array.isArray(entry)) {
-      errors.push(`${at}: must be an object { name, event, command, matcher?, timeoutMs?, blocking? }`);
+      errors.push(`${at}: must be an object { name, event, command, matcher?, timeoutMs?, blocking?, mode? }`);
       return;
     }
     const h = entry as Record<string, unknown>;
@@ -111,8 +112,25 @@ export function validateHooksConfig(
       }
     }
 
+    let mode: HookMode = "enforce";
+    if (h.mode !== undefined) {
+      if (h.mode !== "enforce" && h.mode !== "shadow") {
+        errors.push(`${at}.mode: must be "enforce" or "shadow" (shadow records would-block verdicts without blocking)`);
+      } else if (h.mode === "shadow" && knownEvent && !BLOCKABLE_EVENTS.has(ev)) {
+        errors.push(`${at}.mode: shadow needs a blockable event — ${ev} fires after the fact, so there is no verdict to shadow (blocking events: ${[...BLOCKABLE_EVENTS].join(", ")})`);
+      } else if (h.mode === "shadow" && h.blocking === false) {
+        errors.push(`${at}.mode: shadow computes a blocking verdict, so it cannot combine with blocking: false — drop one`);
+      } else {
+        mode = h.mode;
+        // Shadow verdicts are computed exactly as a blocking hook's,
+        // even on events whose default is observer (SessionStart,
+        // PreCompact): the ramp must preview the real gate.
+        if (mode === "shadow") blocking = true;
+      }
+    }
+
     if (knownEvent && NAME_RE.test(name)) {
-      hooks.push({ name, event: ev, matcher, command: argv, timeoutMs, blocking, source });
+      hooks.push({ name, event: ev, matcher, command: argv, timeoutMs, blocking, mode, source });
     }
   });
   return { hooks, errors };

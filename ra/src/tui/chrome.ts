@@ -200,6 +200,9 @@ const HOOK_KIND: Record<string, StatusKind> = {
   "failed-open": "warn",
   annotate: "info",
   modify: "info",
+  // Shadow verdicts warn, never error: the call proceeded (P9 638).
+  "shadow-block": "warn",
+  "shadow-modify": "warn",
 };
 
 /**
@@ -224,9 +227,10 @@ export function buildHookStrip(
   });
   if (firings.length > max) {
     const blocked = firings.filter((f) => f.action === "block" || f.action === "failed-closed").length;
+    const shadow = firings.filter((f) => f.action === "shadow-block" || f.action === "shadow-modify").length;
     lines.unshift({
-      text: truncateVisible(`hooks: ${firings.length} firings${blocked ? ` · ${blocked} blocked` : ""} (latest ${max})`, Math.max(0, opts.width - 2)),
-      kind: blocked ? "warn" : "info",
+      text: truncateVisible(`hooks: ${firings.length} firings${blocked ? ` · ${blocked} blocked` : ""}${shadow ? ` · ${shadow} shadow` : ""} (latest ${max})`, Math.max(0, opts.width - 2)),
+      kind: blocked || shadow ? "warn" : "info",
     });
   }
   return lines;

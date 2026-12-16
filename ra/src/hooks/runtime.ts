@@ -167,6 +167,14 @@ export class HookRuntime {
       this.record(firing, partial.nodeId);
       outcome.firings.push(firing);
       if (firing.annotation) outcome.annotations.push(`[hook:${def.name}] ${firing.annotation}`);
+      // Shadow verdicts are visible but powerless (P9 638): annotate
+      // what would have happened, then keep firing later hooks so
+      // every rule's verdict is on the record, not just the first.
+      if (firing.action === "shadow-block") {
+        outcome.annotations.push(`[hook:${def.name}] shadow: would block ${event} — ${firing.reason ?? "no reason given"} (call proceeded; set mode: "enforce" to gate)`);
+      } else if (firing.action === "shadow-modify") {
+        outcome.annotations.push(`[hook:${def.name}] shadow: would modify the tool input — not applied (set mode: "enforce" to apply)`);
+      }
       if (firing.action === "block" || firing.action === "failed-closed") {
         outcome.blocked = true;
         outcome.blockedBy = def.name;

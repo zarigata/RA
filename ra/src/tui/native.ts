@@ -277,15 +277,16 @@ export async function loadSkillForTui(
   }
 }
 
-export type SkillViewDecision = "inject" | "back" | "edit" | null;
+export type SkillViewDecision = "inject" | "back" | "edit" | "remove" | null;
 
-/** Viewer keys: enter uses the skill, e edits it, esc/q goes back. */
+/** Viewer keys: enter uses the skill, e edits it, d removes it (preview first), esc/q goes back. */
 export function skillViewDecision(key: { type: string; text?: string; name?: string }): SkillViewDecision {
   if (key.type === "enter") return "inject";
   if (key.type === "escape") return "back";
   if (key.type === "ctrl" && key.name === "c") return "back";
   if (key.type === "text" && (key.text ?? "").trim().toLowerCase() === "q") return "back";
   if (key.type === "text" && (key.text ?? "").trim().toLowerCase() === "e") return "edit";
+  if (key.type === "text" && (key.text ?? "").trim().toLowerCase() === "d") return "remove";
   return null;
 }
 
@@ -736,4 +737,153 @@ export async function createSkillForTui(fields: SkillNewFields, cwd: string, dep
       ? `Made the “${view.plainName}” skill (/${name}). It lives in your personal skills, for every project — /skills lists it, enter uses it.`
       : `Made the “${view.plainName}” skill (/${name}) in your personal skills. This project has its own copy with that name, so RA keeps using the project one here; yours takes over in other projects, or if the project copy is removed.`,
   };
+}
+
+// ---------- TUI "remove this skill" (P9 TUI parity, 2026-12-16) ----------
+//
+// Board (Remove…) and CLI (`ra skills remove`) could remove a skill
+// with a preview of exactly what goes and what is underneath; the TUI
+// could list/read/edit/make but not remove. `d` in the skills browser
+// + read viewer and `/skills remove <name> [project|user]` close that
+// gap through the EXACT Board remove core (BoardSkillRemoveManager
+// preview → one-time token → confirm/deny): plain-words preview
+// (what it does, where it lives, shadow/reveal underneath, usage
+// history kept, warnings, exact folder), bundled/compat/symlink
+// refuse by name, identity-bound confirm (changed since preview
+// removes nothing), busy turn refuses, cancel burns the token.
+// PROVISIONAL destructive-confirm rule: `y` only — enter never
+// removes, so muscle-memory enter after `d` cannot delete. Removing
+// runs nothing; usage history is kept by the core.
+
+export type SkillRemovePreviewDecision = "remove" | "cancel" | null;
+
+/** Preview keys: y removes; esc/n/ctrl+c keeps. Enter deliberately
+ *  does nothing (destructive muscle-memory guard). */
+export function skillRemovePreviewDecision(key: { type: string; text?: string; name?: string }): SkillRemovePreviewDecision {
+  if (key.type === "escape") return "cancel";
+  if (key.type === "ctrl" && key.name === "c") return "cancel";
+  if (key.type === "text") {
+    const t = (key.text ?? "").trim().toLowerCase();
+    if (t === "y") return "remove";
+    if (t === "n") return "cancel";
+  }
+  return null;
+}
+
+/** The core preview, terminal-sanitised for the TUI confirm step. */
+export interface SkillRemovePreviewView {
+  name: string;
+  plainName: string;
+  origin: string;
+  summary: string;
+  plainDescription?: string;
+  livesPlain: string;
+  shadowPlain: string;
+  usagePlain: string;
+  provenancePlain?: string;
+  plainWarnings: string[];
+  privateFile: boolean;
+  visible: boolean;
+  dir: string;
+  fileCount: number;
+  totalBytes: number;
+}
+
+type SkillRemoveOutcome<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; error: string; message: string };
+
+interface SkillRemoveManagerShape {
+  preview(input: unknown): SkillRemoveOutcome<{ preview: Record<string, unknown>; token: string }>;
+  confirm(token: unknown): SkillRemoveOutcome<{ name: string; message: string; revealed: unknown }>;
+  deny(token: unknown): boolean;
+}
+
+type SkillRemoveModule = {
+  BoardSkillRemoveManager?: new (opts: Record<string, unknown>) => SkillRemoveManagerShape;
+};
+
+export interface SkillRemoveDeps {
+  /** Shows the plain-words preview; true = remove, false = keep. */
+  decide: (preview: SkillRemovePreviewView) => Promise<boolean>;
+  /** Refuse while a turn is running (same rule as Board busy). */
+  busy?: () => boolean;
+  /** Injectable core for tests; production loads board-skills-remove. */
+  importer?: () => Promise<SkillRemoveModule>;
+  home?: string;
+  bundledDir?: string;
+  /** Which copy: the selected row's source, or the CLI arg. */
+  origin?: string;
+}
+
+export type SkillRemoveRun =
+  | { ok: true; removed: boolean; name?: string; message: string }
+  | { ok: false; message: string };
+
+/**
+ * One TUI remove round-trip: name (+origin) → Board core preview →
+ * explicit `y` → core confirm. Every refusal/cancel message is
+ * terminal-sanitised, never echoes a hostile name back, and removes
+ * nothing — preview mutates nothing and deny() burns the token.
+ */
+export async function removeSkillForTui(name: string, cwd: string, deps: SkillRemoveDeps): Promise<SkillRemoveRun> {
+  const fail = (message: string): SkillRemoveRun => ({ ok: false, message: sanitizeTerminalText(message) });
+  if (!SKILL_NAME_RE.test(name) || name.length > 64) {
+    return fail("That is not a skill name RA can match — /skills lists them. Nothing was removed.");
+  }
+  if (deps.origin !== undefined && deps.origin !== "user" && deps.origin !== "project") {
+    return fail("A skill copy lives either in this project or in your personal skills — pick project or user. Nothing was removed.");
+  }
+  if (deps.busy?.()) {
+    return fail("RA is working on something right now. Let it finish, or stop it first, then remove the skill. Nothing was removed.");
+  }
+  let mod: SkillRemoveModule;
+  try {
+    mod = await (deps.importer ?? (() => import("../server/board-skills-remove.ts") as Promise<SkillRemoveModule>))();
+  } catch (e) {
+    return fail(`skills remover unavailable: ${e instanceof Error ? e.message : String(e)}. Nothing was removed.`);
+  }
+  if (typeof mod.BoardSkillRemoveManager !== "function") {
+    return fail("skills remover unavailable: ra/src/server/board-skills-remove.ts has no BoardSkillRemoveManager export. Nothing was removed.");
+  }
+  const manager = new mod.BoardSkillRemoveManager({
+    cwd,
+    ...(deps.home ? { home: deps.home } : {}),
+    ...(deps.bundledDir ? { bundledDir: deps.bundledDir } : {}),
+    ...(deps.busy ? { busy: deps.busy } : {}),
+  });
+  const previewed = manager.preview({ name, ...(deps.origin ? { origin: deps.origin } : {}) });
+  if (!previewed.ok) return fail(previewed.message);
+  const p = previewed.value.preview;
+  const clean = (v: unknown) => sanitizeTerminalText(String(v ?? ""));
+  const view: SkillRemovePreviewView = {
+    name: clean(p.name),
+    plainName: clean(p.plainName),
+    origin: clean(p.origin),
+    summary: clean(p.summary).replace("press the remove button below", "press y"),
+    ...(p.plainDescription ? { plainDescription: clean(p.plainDescription) } : {}),
+    livesPlain: clean(p.livesPlain),
+    shadowPlain: clean(p.shadowPlain),
+    usagePlain: clean(p.usagePlain),
+    ...(p.provenancePlain ? { provenancePlain: clean(p.provenancePlain) } : {}),
+    plainWarnings: Array.isArray(p.plainWarnings) ? p.plainWarnings.map(clean) : [],
+    privateFile: p.privateFile === true,
+    visible: p.visible === true,
+    dir: clean(p.dir),
+    fileCount: typeof p.fileCount === "number" ? p.fileCount : 0,
+    totalBytes: typeof p.totalBytes === "number" ? p.totalBytes : 0,
+  };
+  let yes = false;
+  try {
+    yes = await deps.decide(view);
+  } catch {
+    yes = false;
+  }
+  if (!yes) {
+    manager.deny(previewed.value.token);
+    return { ok: true, removed: false, message: `kept — “${view.plainName}” stays exactly as it is. Nothing was removed.` };
+  }
+  const confirmed = manager.confirm(previewed.value.token);
+  if (!confirmed.ok) return fail(confirmed.message);
+  return { ok: true, removed: true, name: confirmed.value.name, message: sanitizeTerminalText(confirmed.value.message) };
 }

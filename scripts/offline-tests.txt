@@ -47,6 +47,7 @@ ra/tests/tui-p9.test.ts
 ra/tests/tui-skill-view.test.ts
 ra/tests/tui-skill-edit.test.ts
 ra/tests/tui-skill-new.test.ts
+ra/tests/tui-skill-remove.test.ts
 ra/tests/check-failure.test.ts
 ra/tests/checkpoint.test.ts
 ra/tests/cli-help.test.ts

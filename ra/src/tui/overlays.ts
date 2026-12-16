@@ -103,7 +103,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ["agent:<name> <task>", t("delegate directly to one agent")],
   ["@file", t("attach a project file to the prompt")],
   ["!shell", t("run a shell command (standard tools apply)")],
-  ["/skills", t("browse native skills — enter injects /<name>, v reads it, e edits it, n makes your own")],
+  ["/skills", t("browse native skills — enter injects /<name>, v reads it, e edits it, n makes your own, d removes it")],
   ["/promptup", t("improve the current draft — before/after, you accept or keep")],
 ];
 
@@ -305,7 +305,7 @@ export function renderSkillsOverlay(opts: {
   const st = opts.style;
   const lines: string[] = [];
   const hit = new Map<number, number>();
-  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, n makes your own, esc closes  "))));
+  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, n makes your own, d removes it, esc closes  "))));
   lines.push("");
   if (opts.unavailable) {
     lines.push(st.muted(fit(W, `  ${opts.unavailable}`)));
@@ -336,9 +336,9 @@ export function renderSkillsOverlay(opts: {
     lines.push(...detail.slice(0, Math.max(0, H - 1 - lines.length)));
   }
   while (lines.length < H - 1) lines.push("");
-  lines.push(st.muted(fit(W, W >= 56
-    ? t("  ↑↓ select · enter inject · v read · e edit · n new skill · esc close  ")
-    : t("  ↑↓ · enter · v read · e edit · n new · esc  "))));
+  lines.push(st.muted(fit(W, W >= 72
+    ? t("  ↑↓ select · enter inject · v read · e edit · n new skill · d remove · esc close  ")
+    : t("  ↑↓ · enter · v read · e edit · n new · d remove · esc  "))));
   return { lines, hit };
 }
 
@@ -406,9 +406,9 @@ export function renderSkillViewOverlay(opts: {
     body.push("");
     body.push(st.muted(fit(W, t("  … showing the first 8,000 of {0} characters — RA follows at most 8,000 when the skill runs", sk.bodyChars.toLocaleString("en-US")))));
   }
-  const footer = st.muted(fit(W, W >= 72
-    ? t("  ↑↓ / pgup pgdn scroll · enter use this skill · e edit · esc back to skills  ")
-    : t("  ↑↓ scroll · enter use · e edit · esc back  ")));
+  const footer = st.muted(fit(W, W >= 78
+    ? t("  ↑↓ scroll · enter use this skill · e edit · d remove · esc back to skills  ")
+    : t("  ↑↓ scroll · enter use · e edit · d remove · esc back  ")));
   const viewH = Math.max(1, H - header.length - 2); // scroll-hint row + footer
   const maxScroll = Math.max(0, body.length - viewH);
   const scroll = Math.max(0, Math.min(opts.scroll ?? 0, maxScroll));
@@ -507,6 +507,64 @@ export function renderSkillNewPreviewOverlay(opts: {
     ? t("  enter make the skill · esc cancel (creates nothing)  ")
     : t("  enter make it · esc cancel  "))));
   return lines.slice(0, H);
+}
+
+/**
+ * Remove preview (P9 TUI parity): the Board core's plain-words
+ * summary — what goes, what is underneath and would be revealed,
+ * usage kept — before anything is deleted. `y` removes exactly
+ * that; esc/n keeps it. Enter deliberately does nothing here.
+ */
+export function renderSkillRemovePreviewOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  preview: {
+    plainName: string; summary: string; plainDescription?: string;
+    livesPlain: string; shadowPlain: string; usagePlain: string;
+    provenancePlain?: string; plainWarnings: string[]; privateFile: boolean;
+    dir: string; fileCount: number; totalBytes: number;
+  };
+}): string[] {
+  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const st = opts.style;
+  const p = opts.preview;
+  const inner = Math.max(20, W - 4);
+  const lines: string[] = [
+    st.bar(fit(W, W >= 56 ? t("  Remove this skill? — nothing is removed yet  ") : t("  Remove this skill?  "))),
+    "",
+    st.strong(fit(W, `  “${p.plainName}” — ${p.livesPlain}`)),
+  ];
+  if (p.plainDescription) {
+    for (const l of wrapPlain(p.plainDescription, inner).slice(0, 2)) lines.push(st.muted(fit(W, `  ${l}`)));
+  }
+  lines.push("");
+  for (const l of wrapPlain(p.summary, inner)) lines.push(fit(W, `  ${l}`));
+  lines.push("");
+  for (const l of wrapPlain(p.shadowPlain, inner)) lines.push(fit(W, `  ${l}`));
+  lines.push("");
+  for (const l of wrapPlain(p.usagePlain, inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  if (p.provenancePlain) {
+    lines.push("");
+    for (const l of wrapPlain(p.provenancePlain, inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  }
+  if (p.privateFile) {
+    lines.push("");
+    for (const l of wrapPlain(t("Careful: this skill names a private-looking file. Removing it deletes that file with the folder."), inner)) lines.push(fit(W, `  ${l}`));
+  }
+  for (const w of p.plainWarnings) {
+    lines.push("");
+    for (const l of wrapPlain(w, inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  }
+  lines.push("");
+  for (const l of wrapPlain(t("Exactly this folder goes ({0} files, {1} bytes):", p.fileCount, p.totalBytes.toLocaleString("en-US")), inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  for (const l of wrapBodyLine(p.dir, inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  const body = lines.slice(0, Math.max(0, H - 1));
+  while (body.length < H - 1) body.push("");
+  body.push(st.muted(fit(W, W >= 56
+    ? t("  y remove the skill · esc keep it (removes nothing)  ")
+    : t("  y remove · esc keep  "))));
+  return body.slice(0, H);
 }
 
 export interface PromptUpFrame {

@@ -126,7 +126,7 @@ describe("renderSkillViewOverlay", () => {
     expect(text).toContain("Helps run the bakery rota.");
     expect(text).toContain("when: when planning shifts");
     expect(text).toContain("Step one: check the oven.");
-    expect(text).toContain("enter use this skill · e edit · esc back to skills");
+    expect(text).toContain("enter use this skill · e edit · d remove · esc back to skills");
     expect(f.lines.length).toBeLessThanOrEqual(30);
     expect(f.maxScroll).toBe(0);
   });

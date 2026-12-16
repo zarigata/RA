@@ -29,12 +29,12 @@ import { highlightMatches } from "./fuzzy.ts";
 import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
 import { readablePalette } from "./theme.ts";
-import { loadSkillsForTui, loadSkillForTui, editSkillForTui, createSkillForTui, emptySkillNewForm, skillNewFormKey, skillNewPreviewDecision, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, type SkillSummary, type SkillView, type SkillNewForm, type SkillNewPreviewView, type PromptUpResult } from "./native.ts";
+import { loadSkillsForTui, loadSkillForTui, editSkillForTui, createSkillForTui, removeSkillForTui, emptySkillNewForm, skillNewFormKey, skillNewPreviewDecision, skillRemovePreviewDecision, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, type SkillSummary, type SkillView, type SkillNewForm, type SkillNewPreviewView, type SkillRemovePreviewView, type PromptUpResult } from "./native.ts";
 import { renderMarkdown, visibleWidth, truncateVisible } from "./markdown.ts";
 import { decodeKeys, type Key } from "./keys.ts";
 import { MOUSE_ENTER, MOUSE_EXIT, ALT_ENTER, ALT_EXIT, PASTE_ENTER, PASTE_EXIT, SYNC_BEGIN, SYNC_END, CURSOR_HIDE, CURSOR_SHOW, fg as hexFg, bg as hexBg } from "./mouse.ts";
 import { renderSplashFrame, parseOscColorReply, luminance, OSC_TITLE, OSC_QUERY_BG } from "./splash.ts";
-import { renderMenuOverlay, renderShortcutsOverlay, renderOnboardingOverlay, renderSetupOverlay, renderSkillsOverlay, renderSkillViewOverlay, renderSkillNewOverlay, renderSkillNewPreviewOverlay, renderPromptUpOverlay, type MenuEntry, type SetupPhase } from "./overlays.ts";
+import { renderMenuOverlay, renderShortcutsOverlay, renderOnboardingOverlay, renderSetupOverlay, renderSkillsOverlay, renderSkillViewOverlay, renderSkillNewOverlay, renderSkillNewPreviewOverlay, renderSkillRemovePreviewOverlay, renderPromptUpOverlay, type MenuEntry, type SetupPhase } from "./overlays.ts";
 import { buildHeader, buildStatusLine, buildInputLabel, buildHookStrip, footerHints, getTuiGlyphs, useAsciiGlyphs, spinnerFrame, workspaceLabel, contextPctFromLive } from "./chrome.ts";
 import { setHookFiringListener } from "../hooks/runtime.ts";
 import type { HookFiring } from "../hooks/types.ts";
@@ -264,6 +264,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     | { kind: "skillview"; skill: SkillView; scroll: number; maxScroll: number; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } }
     | { kind: "skillnew"; form: SkillNewForm; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } }
     | { kind: "skillnewpreview"; preview: SkillNewPreviewView; resolve: (yes: boolean) => void }
+    | { kind: "skillremovepreview"; preview: SkillRemovePreviewView; resolve: (yes: boolean) => void }
     | { kind: "promptup"; result: PromptUpResult; draft: string; scroll: number; maxScroll: number } = null;
   let menuHitbox = new Map<number, number>();
   let onboardHit = { theme: new Map<number, string>(), action: new Map<number, string>() };
@@ -790,6 +791,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     } else if (modal?.kind === "skillnewpreview") {
       out.length = 0;
       out.push(...renderSkillNewPreviewOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, preview: modal.preview }));
+    } else if (modal?.kind === "skillremovepreview") {
+      out.length = 0;
+      out.push(...renderSkillRemovePreviewOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, preview: modal.preview }));
     } else if (modal?.kind === "promptup") {
       const frame = renderPromptUpOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar, add: sty.ok, remove: sty.err }, original: modal.result.original, improved: modal.result.improved, changes: modal.result.changes, source: modal.result.source, scroll: modal.scroll });
       promptUpHit = frame.hit;
@@ -1158,6 +1162,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         else { push("activity", t("usage: /skills show <name> — /skills lists them")); scheduleRender(); }
         return;
       }
+      if (parts[0] === "remove") {
+        if (parts[1] && (!parts[2] || parts[2] === "project" || parts[2] === "user")) void removeSkill(parts[1], parts[2]);
+        else { push("activity", t("usage: /skills remove <name> [project|user] — /skills lists them; a preview asks first, nothing is removed yet")); scheduleRender(); }
+        return;
+      }
       if (parts[0] === "edit") {
         if (parts[1]) void editSkill(parts[1]);
         else { push("activity", t("usage: /skills edit <name> — /skills lists them")); scheduleRender(); }
@@ -1513,6 +1522,40 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     scheduleRender();
   };
 
+  /** Remove this skill: Board-core preview → y-only confirm → core
+   *  confirm. Lands on the refreshed list (selection clamped) when
+   *  it came from one; cancel/enter removes nothing. */
+  const removeSkill = async (
+    name: string,
+    origin?: string,
+    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+  ): Promise<void> => {
+    modal = null;
+    scheduleRender();
+    const r = await removeSkillForTui(name, opts.cwd, {
+      busy: () => busy,
+      ...(origin === "project" || origin === "user" ? { origin } : {}),
+      decide: (preview) => new Promise<boolean>((resolve) => {
+        modal = { kind: "skillremovepreview", preview, resolve };
+        scheduleRender();
+      }),
+    });
+    modal = null;
+    push(r.ok ? "info" : "activity", r.message);
+    if (back) {
+      const list = await loadSkillsForTui(opts.cwd);
+      if (list.ok) cachedSkills = list.skills;
+      const at = list.skills.findIndex((sk) => sk.name === name);
+      modal = {
+        kind: "skills",
+        skills: list.skills,
+        selected: at >= 0 ? at : Math.min(back.selected, Math.max(0, list.skills.length - 1)),
+        unavailable: list.ok ? undefined : list.unavailable,
+      };
+    }
+    scheduleRender();
+  };
+
   function handleKey(k: Key): void {
     // P8 W1-B1/B3: approval + plan modals own the keyboard first.
     if (modal?.kind === "approval") {
@@ -1579,6 +1622,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       if (d) { const resolve = modal.resolve; modal = null; resolve(d === "create"); }
       return;
     }
+    if (modal?.kind === "skillremovepreview") {
+      const d = skillRemovePreviewDecision(k as { type: string; text?: string; name?: string });
+      if (d) { const resolve = modal.resolve; modal = null; resolve(d === "remove"); }
+      return;
+    }
     if (modal?.kind === "skills") {
       if (k.type === "escape" || (k.type === "ctrl" && k.name === "c")) { modal = null; scheduleRender(); return; }
       if (k.type === "up") { modal.selected = Math.max(0, modal.selected - 1); render(); return; }
@@ -1592,6 +1640,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "e") {
         const sk = modal.skills[modal.selected];
         if (sk) void editSkill(sk.name, { kind: "list", selected: modal.selected });
+        return;
+      }
+      if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "d") {
+        const sk = modal.skills[modal.selected];
+        if (sk) void removeSkill(sk.name, sk.source, { skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
         return;
       }
       if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "n") {
@@ -1608,6 +1661,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       if (k.type === "pgdn") { modal.scroll = Math.min(modal.maxScroll, modal.scroll + page); render(); return; }
       const d = skillViewDecision(k as { type: string; text?: string; name?: string });
       if (d === "edit") void editSkill(modal.skill.name, { kind: "view", back: modal.back });
+      else if (d === "remove") void removeSkill(modal.skill.name, modal.skill.source, modal.back);
       else if (d === "inject") injectSkill(modal.skill.name);
       else if (d === "back") {
         modal = modal.back ? { kind: "skills", ...modal.back } : null;

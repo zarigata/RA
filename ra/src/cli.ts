@@ -344,6 +344,7 @@ Inspect:
   ra sandbox status|exec     Inspect or use the command sandbox
   ra doctor [--fix] [--json] [--summary] [--category <name>] [--no-color] Health check (--fix repairs a stale model config)
   ra selfcheck               Splash + ping + lanes + models (no LLM)
+  ra security scan-history [--cwd DIR] [--json]  Full-history secret scan, redacted output only (P10.6b)
 
 Configure:
   ra lang [code]             Show or set the UI/agent language (en, pt-BR, ja, de, pl); locks ~/.ra/locale.json
@@ -578,6 +579,30 @@ if (args[0] === "selfcheck") {
   const { ok, text } = await formatSelfcheck(cfg, process.env as Record<string, string | undefined>);
   console.log(text);
   process.exit(ok ? 0 : 1);
+}
+
+if (args[0] === "security") {
+  const positionals = validateFlags({ bool: ["--json"], value: ["--cwd", "--max-blob-bytes"], maxPositional: 1, usage: "ra security scan-history [--cwd DIR] [--json] [--max-blob-bytes N]" });
+  if (positionals[0] !== "scan-history") {
+    console.error(`ra security: unknown subcommand '${positionals[0] ?? ""}'. Usage: ra security scan-history [--cwd DIR] [--json] [--max-blob-bytes N]`);
+    process.exit(EXIT.USAGE);
+  }
+  const maxBlobFlag = flagValue("--max-blob-bytes");
+  if (maxBlobFlag !== undefined && !/^\d+$/.test(maxBlobFlag)) {
+    console.error("ra security scan-history: --max-blob-bytes needs a non-negative integer");
+    process.exit(EXIT.USAGE);
+  }
+  const { scanHistory, formatScanReport, SecretScanError } = await import("./security/secret-scan.ts");
+  try {
+    const report = scanHistory(flagValue("--cwd") ? resolve(flagValue("--cwd")!) : process.cwd(), {
+      ...(maxBlobFlag !== undefined ? { maxBlobBytes: Number(maxBlobFlag) } : {}),
+    });
+    console.log(args.includes("--json") ? JSON.stringify(report, null, 2) : formatScanReport(report));
+    process.exit(report.suspected > 0 ? EXIT.RUNTIME : EXIT.OK);
+  } catch (e) {
+    if (e instanceof SecretScanError) { console.error(`ra security scan-history: ${e.message}`); process.exit(EXIT.RUNTIME); }
+    throw e;
+  }
 }
 
 if (args[0] === "benchmark" || args[0] === "bench") {

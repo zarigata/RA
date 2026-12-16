@@ -266,3 +266,4 @@ ra/tests/board-approval-focus.test.ts
 ra/tests/board-status-announcement.test.ts
 ra/tests/board-skill-run.test.ts
 ra/tests/harness-resolved-config.test.ts
+ra/tests/security-secret-scan.test.ts

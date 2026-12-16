@@ -146,6 +146,7 @@ export const COMMAND_HELP: CommandHelp[] = [
     notes: "Exit code = worst check severity (docs/EXIT_CODES.md): 0 healthy · 3 config check failed · 4 provider/auth check failed · 1 other check failed. --category filters display only, never the exit code.",
   },
   { name: "selfcheck", group: "Inspect", summary: "Splash + ping + lanes + models (no LLM)", usage: "ra selfcheck" },
+  { name: "security", group: "Inspect", summary: "Security scans (redacted output only)", usage: "ra security scan-history [--cwd DIR] [--json] [--max-blob-bytes N]", flags: [{ flag: "--cwd DIR", description: "Git checkout to scan (default: current directory)" }, { flag: "--json", description: "Machine-readable redacted report" }, { flag: "--max-blob-bytes N", description: "Skip blobs larger than N bytes (counted, default 2097152)" }], examples: ["ra security scan-history", "ra security scan-history --json"], notes: "P10.6b: scans every reachable git blob (deduped) for credential-shaped patterns. Output is redacted by construction — class, path, introducing commits, line, length bucket, truncated one-way fingerprint; values are never printed. Fixture/placeholder matches are classified with a reason, not hidden. Exit 1 when suspected-real findings exist (director rotation), 0 otherwise, 2 usage. Limits: split/obfuscated/encoded secrets, binary/oversized blobs (counted), non-git copies, and host-side state are not proven clean." },
   {
     name: "setup", group: "Configure",
     summary: "First-run model setup: find local AI servers, pick small + big",
@@ -315,6 +316,7 @@ export const COMMAND_SUBCOMMANDS: Record<string, string[]> = {
   benchmark: ["init", "smoke", "run"],
   bench: ["external", "list", "controls", "plan", "summary", "harvest", "run", "hybrid"],
   completions: ["bash", "zsh", "fish", "powershell"],
+  security: ["scan-history"],
 };
 
 export function subcommandsFor(name: string): string[] {

@@ -575,7 +575,7 @@ export class AnthropicClient extends OllamaClient {
     if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
       return providerTimeoutError(`anthropic ${what}`, timeoutMs, model, "anthropic");
     }
-    const wrapped = wrapTransportError(e, `anthropic ${what}`, "anthropic");
+    const wrapped = wrapTransportError(e, `anthropic ${what}`, "anthropic", /stream/i.test(what) ? "stream" : "connect");
     return wrapped instanceof Error ? wrapped : new Error(msg);
   }
 }

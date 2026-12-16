@@ -538,12 +538,12 @@ export class OllamaClient {
       }
       if (buf.trim()) applyLine(buf);
       if (malformed > 0) {
-        throw new ProviderError("server", `nativeChatStream: provider sent ${malformed} malformed stream line(s) for ${model} — reply refused rather than guessed at`);
+        throw new ProviderError("server", `nativeChatStream: provider sent ${malformed} malformed stream line(s) for ${model} — reply refused rather than guessed at`, { endpointClass: "malformed-sse" });
       }
       const output = collectedToolText(calls) || content;
       if (!sawDone) {
         if (!output.trim()) throw providerEmptyError(`nativeChatStream: empty response from ${model} (stream ended with no content and no completion marker)`);
-        throw new ProviderError("server", `nativeChatStream: stream ended before completion for ${model} (no done marker; ${output.length} chars received) — truncated reply refused`);
+        throw new ProviderError("server", `nativeChatStream: stream ended before completion for ${model} (no done marker; ${output.length} chars received) — truncated reply refused`, { endpointClass: "mid-stream-disconnect" });
       }
       return { content: output, model, ...(reportedModel ? { reportedModel } : {}), usage };
     } catch (e) {
@@ -553,7 +553,7 @@ export class OllamaClient {
       if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
         throw providerTimeoutError("nativeChatStream", timeoutMs, model);
       }
-      throw wrapTransportError(e, "nativeChatStream");
+      throw wrapTransportError(e, "nativeChatStream", undefined, "stream");
     } finally {
       clearTimeout(timer);
     }
@@ -651,12 +651,12 @@ export class OllamaClient {
         else if (line.trim().startsWith("{")) handlePayload(line); // bare-JSON tail tolerance
       }
       if (malformed > 0) {
-        throw new ProviderError("server", `chatStream: provider sent ${malformed} malformed SSE frame(s) for ${model} — reply refused rather than guessed at`);
+        throw new ProviderError("server", `chatStream: provider sent ${malformed} malformed SSE frame(s) for ${model} — reply refused rather than guessed at`, { endpointClass: "malformed-sse" });
       }
       const output = collectedToolText(calls) || content;
       if (!output.trim()) throw providerEmptyError(`Empty response from ${model}; type=${res.headers.get("content-type")}; pending=${buf.length}; frames=${[...frameShapes].join(";")}`);
       if (!sawDone) {
-        throw new ProviderError("server", `chatStream: stream ended before completion for ${model} (no [DONE] marker; ${output.length} chars received) — truncated reply refused`);
+        throw new ProviderError("server", `chatStream: stream ended before completion for ${model} (no [DONE] marker; ${output.length} chars received) — truncated reply refused`, { endpointClass: "mid-stream-disconnect" });
       }
       return { content: output, model, ...(reportedModel ? { reportedModel } : {}), usage };
     } catch (e) {
@@ -666,7 +666,7 @@ export class OllamaClient {
       if (msg.includes("abort") || msg.includes("Timeout") || (e as { name?: string })?.name === "TimeoutError") {
         throw providerTimeoutError("chatStream", timeoutMs, model);
       }
-      throw wrapTransportError(e, "chatStream");
+      throw wrapTransportError(e, "chatStream", undefined, "stream");
     } finally {
       clearTimeout(timer);
     }

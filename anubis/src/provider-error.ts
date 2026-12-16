@@ -16,6 +16,16 @@
 //                fail over / stop by name (P6.4 blank-reply guard)
 //   bad-request  other 4xx (incl. context overflow) — not retryable as-is
 
+import {
+  classifyEndpointFailure,
+  parseRetryHints,
+  scrubEndpointText,
+  type EndpointFailureClass,
+  type EndpointPhase,
+} from "./endpoint-errors.ts";
+
+export type { EndpointFailureClass, EndpointPhase } from "./endpoint-errors.ts";
+
 /**
  * Browser-like User-Agent sent on every provider HTTP call.
  * Captain-verified 2026-12-04: the feverdream gateway sits behind
@@ -50,11 +60,15 @@ export class ProviderError extends Error {
    *  reached — the error is no longer retryable on this route; the
    *  runner must fail over or stop by name (P6.4). */
   readonly blankBoundExceeded?: boolean;
+  /** Fine-grained endpoint failure class (P10.6c taxonomy,
+   *  endpoint-errors.ts) for user surfacing. Advisory only: kind
+   *  above still drives retry/fallback/exit decisions. */
+  readonly endpointClass?: EndpointFailureClass;
 
   constructor(
     kind: ProviderErrorKind,
     message: string,
-    opts: { status?: number; provider?: string; cause?: unknown; retryAfterMs?: number; resetAt?: string; blankBoundExceeded?: boolean } = {},
+    opts: { status?: number; provider?: string; cause?: unknown; retryAfterMs?: number; resetAt?: string; blankBoundExceeded?: boolean; endpointClass?: EndpointFailureClass } = {},
   ) {
     super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined);
     this.name = "ProviderError";
@@ -64,6 +78,7 @@ export class ProviderError extends Error {
     this.retryAfterMs = opts.retryAfterMs;
     this.resetAt = opts.resetAt;
     this.blankBoundExceeded = opts.blankBoundExceeded;
+    this.endpointClass = opts.endpointClass;
     this.retryable =
       (kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server" || kind === "blank-reply") &&
       !opts.blankBoundExceeded;
@@ -73,53 +88,11 @@ export class ProviderError extends Error {
 /** Header bag accepted by the hint parsers (fetch Headers or a record). */
 export type HeaderBag = { get(name: string): string | null } | Record<string, string | undefined>;
 
-function headerValue(headers: HeaderBag | undefined, name: string): string | undefined {
-  if (!headers) return undefined;
-  if (typeof (headers as { get?: unknown }).get === "function") {
-    return (headers as { get(n: string): string | null }).get(name) ?? undefined;
-  }
-  const rec = headers as Record<string, string | undefined>;
-  return rec[name] ?? rec[name.toLowerCase()] ?? rec[name.toUpperCase()];
-}
-
 /** Parse rate-limit pacing hints from response headers: `retry-after`
  *  (seconds or HTTP-date), `retry-after-ms`, and `x-ratelimit-reset`
  *  (epoch seconds/ms or ISO). Unknown/absent headers yield {}. */
 export function rateLimitHints(headers?: HeaderBag): { retryAfterMs?: number; resetAt?: string } {
-  const hints: { retryAfterMs?: number; resetAt?: string } = {};
-  const retryAfter = headerValue(headers, "retry-after");
-  if (retryAfter) {
-    const secs = Number(retryAfter);
-    if (Number.isFinite(secs) && secs >= 0) hints.retryAfterMs = Math.round(secs * 1000);
-    else {
-      const when = Date.parse(retryAfter);
-      if (Number.isFinite(when)) {
-        hints.resetAt = new Date(when).toISOString();
-        hints.retryAfterMs = Math.max(0, when - Date.now());
-      }
-    }
-  }
-  const retryAfterMs = headerValue(headers, "retry-after-ms");
-  if (retryAfterMs && hints.retryAfterMs == null) {
-    const ms = Number(retryAfterMs);
-    if (Number.isFinite(ms) && ms >= 0) hints.retryAfterMs = Math.round(ms);
-  }
-  const reset = headerValue(headers, "x-ratelimit-reset") ?? headerValue(headers, "x-ratelimit-reset-requests");
-  if (reset && !hints.resetAt) {
-    const n = Number(reset);
-    if (Number.isFinite(n) && n > 0) {
-      const epochMs = n > 1e12 ? n : n * 1000;
-      hints.resetAt = new Date(epochMs).toISOString();
-      hints.retryAfterMs ??= Math.max(0, epochMs - Date.now());
-    } else {
-      const when = Date.parse(reset);
-      if (Number.isFinite(when)) {
-        hints.resetAt = new Date(when).toISOString();
-        hints.retryAfterMs ??= Math.max(0, when - Date.now());
-      }
-    }
-  }
-  return hints;
+  return parseRetryHints(headers);
 }
 
 /** Duck-typed check (robust across module copies / serialised errors). */
@@ -152,22 +125,31 @@ export function providerErrorFromStatus(
 ): ProviderError {
   const kind = KIND_BY_STATUS(status);
   const hints = kind === "rate-limit" ? rateLimitHints(headers) : {};
-  return new ProviderError(kind, `${context} ${status}: ${bodyText}`, { status, provider, ...hints });
+  // P10.6c: fine class for surfacing + body scrubbed/capped before it
+  // can reach a user/log/bench row (keys/hosts/URLs never echoed).
+  // Legacy `context status: detail` shape and kind are unchanged.
+  const failure = classifyEndpointFailure({ status, headers, body: bodyText, phase: "request" });
+  return new ProviderError(kind, `${context} ${status}: ${scrubEndpointText(bodyText)}`, {
+    status, provider, ...hints, endpointClass: failure.class,
+  });
 }
 
 /** Missing credential — auth class, fails loudly, never falls back. */
 export function providerAuthError(message: string, provider?: string): ProviderError {
-  return new ProviderError("auth", message, { provider });
+  const endpointClass: EndpointFailureClass =
+    /not set|no usable key|not configured|missing/i.test(message) ? "not-configured" : "auth-401";
+  return new ProviderError("auth", message, { provider, endpointClass });
 }
 
 /** Client-side deadline abort. */
 export function providerTimeoutError(context: string, timeoutMs: number, model: string, provider?: string): ProviderError {
-  return new ProviderError("timeout", `${context} timeout after ${timeoutMs}ms model=${model}`, { provider });
+  return new ProviderError("timeout", `${context} timeout after ${timeoutMs}ms model=${model}`, { provider, endpointClass: "timeout" });
 }
 
 /** Empty/malformed provider payload — server class (transient retry applies). */
 export function providerEmptyError(message: string, provider?: string): ProviderError {
-  return new ProviderError("server", message, { provider });
+  const endpointClass: EndpointFailureClass = /malformed/i.test(message) ? "malformed-json" : "unknown";
+  return new ProviderError("server", message, { provider, endpointClass });
 }
 
 /**
@@ -207,21 +189,27 @@ export function isBlankReplyError(e: unknown): boolean {
  * connection refused / DNS / socket reset → unreachable; abort on our
  * deadline → timeout. Already-typed errors pass through untouched.
  */
-export function wrapTransportError(e: unknown, context: string, provider?: string): unknown {
+export function wrapTransportError(e: unknown, context: string, provider?: string, phase: EndpointPhase = "connect"): unknown {
   if (isProviderError(e)) return e;
   const msg = e instanceof Error ? e.message : String(e);
   const name = e instanceof Error ? e.name : "";
   const code = (e as { code?: unknown })?.code;
   const causeCode = (e as { cause?: { code?: unknown } })?.cause?.code;
   const codes = [code, causeCode].filter((c): c is string => typeof c === "string");
+  const failure = classifyEndpointFailure({
+    errorName: name, errorCode: codes[0], message: msg, phase,
+  });
   if (name === "TimeoutError" || /\btimeout\b/i.test(msg)) {
-    return new ProviderError("timeout", `${context}: ${msg}`, { provider, cause: e });
+    return new ProviderError("timeout", `${context}: ${scrubEndpointText(msg)}`, { provider, cause: e, endpointClass: "timeout" });
   }
   if (
     codes.some((c) => /ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPIPE|UND_ERR/.test(c)) ||
     /fetch failed|socket hang up|connection (?:refused|reset|closed)|network/i.test(msg)
   ) {
-    return new ProviderError("unreachable", `${context}: ${msg}`, { provider, cause: e });
+    return new ProviderError("unreachable", `${context}: ${scrubEndpointText(msg)}`, { provider, cause: e, endpointClass: failure.class });
+  }
+  if (failure.class === "tls") {
+    return new ProviderError("bad-request", `${context}: ${scrubEndpointText(msg)}`, { provider, cause: e, endpointClass: "tls" });
   }
   return e;
 }

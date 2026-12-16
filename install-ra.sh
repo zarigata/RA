@@ -61,6 +61,18 @@ REPO_URL="${RA_REPO_URL:-$REPO_URL}"
 if [[ -d "$DEST_DIR/.git" ]]; then
   say "updating existing clone at $DEST_DIR"
   git -C "$DEST_DIR" fetch -q origin "${RA_REPO_REF:-main}" || die "git fetch failed (offline?)"
+  # P10.6c: never silently destroy local work on update. A dirty tree
+  # or local commits ahead of the fetched ref stop the update unless
+  # the user explicitly forces it (RA_INSTALL_FORCE=1).
+  if [[ "${RA_INSTALL_FORCE:-}" != "1" ]]; then
+    if [[ -n "$(git -C "$DEST_DIR" status --porcelain)" ]]; then
+      die "existing clone at $DEST_DIR has uncommitted changes — commit/stash them, or re-run with RA_INSTALL_FORCE=1 to discard"
+    fi
+    AHEAD="$(git -C "$DEST_DIR" rev-list --count FETCH_HEAD..HEAD 2>/dev/null || echo 0)"
+    if [[ "$AHEAD" != "0" ]]; then
+      die "existing clone at $DEST_DIR has $AHEAD local commit(s) not on the fetched ref — push/branch them, or re-run with RA_INSTALL_FORCE=1 to discard"
+    fi
+  fi
   git -C "$DEST_DIR" reset -q --hard FETCH_HEAD
 else
   say "cloning RA → $DEST_DIR"
@@ -83,8 +95,8 @@ add_path() { # add_path <shell-file> <export-line> — no-op when file absent
 BIN_DIR="${RA_INSTALL_DIR:-$HOME/.local/bin}"
 if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
   say "adding $BIN_DIR to PATH"
-  add_path "$HOME/.zshrc"  "export PATH=\"\$HOME/.local/bin:\$PATH\""
-  add_path "$HOME/.bashrc" "export PATH=\"\$HOME/.local/bin:\$PATH\""
+  add_path "$HOME/.zshrc"  "export PATH=\"$BIN_DIR:\$PATH\""
+  add_path "$HOME/.bashrc" "export PATH=\"$BIN_DIR:\$PATH\""
   export PATH="$BIN_DIR:$PATH"
 fi
 BUN_BIN="${BUN_INSTALL:-$HOME/.bun}/bin"

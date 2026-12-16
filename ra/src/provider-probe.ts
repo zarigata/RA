@@ -14,7 +14,8 @@
 
 import { join } from "node:path";
 import { writeJsonAtomic } from "../../anubis/src/cost.ts";
-import { providerErrorFromStatus, RA_USER_AGENT, rateLimitHints, wrapTransportError } from "../../anubis/src/provider-error.ts";
+import { providerErrorFromStatus, RA_USER_AGENT, rateLimitHints } from "../../anubis/src/provider-error.ts";
+import { classifyEndpointFailure, formatEndpointFailure, type EndpointFailureClass } from "../../anubis/src/endpoint-errors.ts";
 import { resolveRunHarness, type HarnessResolutionSource } from "./harness/wiring.ts";
 import { assumedModelFor, suspectIdentity, type IdentityConfig } from "./harness/identity.ts";
 import { laneForModel, LANES, type Lane } from "./lanes.ts";
@@ -24,10 +25,13 @@ import type { LaneLedger } from "./usage-lanes.ts";
 /** Probe failure with its contract exit code (3 config, 4 provider). */
 export class ProbeError extends Error {
   readonly exitCode: 3 | 4;
-  constructor(message: string, exitCode: 3 | 4) {
+  /** P10.6c endpoint failure class for surfacing (advisory). */
+  readonly endpointClass?: EndpointFailureClass;
+  constructor(message: string, exitCode: 3 | 4, endpointClass?: EndpointFailureClass) {
     super(message);
     this.name = "ProbeError";
     this.exitCode = exitCode;
+    this.endpointClass = endpointClass;
   }
 }
 
@@ -102,11 +106,12 @@ async function probeProviderInner(
     throw new ProbeError(
       `provider '${name}' is not configured (no provider.${name}.options.baseURL in ra.json) — add the block first (docs/PROVIDERS.md)`,
       3,
+      "not-configured",
     );
   }
   const base = expandEnv(def.options.baseURL, env);
   if ("missing" in base) {
-    throw new ProbeError(`provider '${name}': baseURL references {env:${base.missing}} which is not set`, 4);
+    throw new ProbeError(`provider '${name}': baseURL references {env:${base.missing}} which is not set`, 4, "not-configured");
   }
   const keyRaw = def.options.apiKey ?? "";
   const key = expandEnv(keyRaw, env);
@@ -114,6 +119,7 @@ async function probeProviderInner(
     throw new ProbeError(
       `provider '${name}': apiKey references {env:${key.missing}} which is not set — enter the gateway token via Secure Vault, then export ${key.missing} for RA`,
       4,
+      "not-configured",
     );
   }
   const baseURL = base.value.replace(/\/$/, "");
@@ -128,23 +134,33 @@ async function probeProviderInner(
       headers: { "User-Agent": RA_USER_AGENT, ...(key.value ? { Authorization: `Bearer ${key.value}` } : {}) },
     });
   } catch (e) {
-    const wrapped = wrapTransportError(e, `provider probe ${name}`, name);
-    throw new ProbeError(`provider '${name}' unreachable at ${host}: ${wrapped instanceof Error ? wrapped.message : String(wrapped)}`, 4);
+    // P10.6c: classified, host-free surfacing (no exposed hosts/keys).
+    const failure = classifyEndpointFailure({
+      errorName: e instanceof Error ? e.name : undefined,
+      errorCode: String((e as { code?: unknown })?.code ?? (e as { cause?: { code?: unknown } })?.cause?.code ?? "") || undefined,
+      message: e instanceof Error ? e.message : String(e),
+      phase: "connect",
+    });
+    throw new ProbeError(
+      `provider '${name}' probe failed: ${formatEndpointFailure(failure)}`,
+      4,
+      failure.class,
+    );
   }
   if (!res.ok) {
     const body = (await res.text().catch(() => "")).slice(0, 200);
     const err = providerErrorFromStatus(`provider probe ${name}`, res.status, body, name, res.headers);
-    throw new ProbeError(err.message, 4);
+    throw new ProbeError(err.message, 4, err.endpointClass);
   }
   let payload: unknown;
   try {
     payload = await res.json();
   } catch {
-    throw new ProbeError(`provider '${name}' returned non-JSON from /models`, 4);
+    throw new ProbeError(`provider '${name}' returned non-JSON from /models`, 4, "malformed-json");
   }
   const data = (payload as { data?: Array<{ id?: unknown; owned_by?: unknown; context_length?: unknown; context_window?: unknown; max_context_length?: unknown }> })?.data;
   if (!Array.isArray(data)) {
-    throw new ProbeError(`provider '${name}' /models response has no data[] model list`, 4);
+    throw new ProbeError(`provider '${name}' /models response has no data[] model list`, 4, "malformed-json");
   }
 
   const hints = rateLimitHints(res.headers);
@@ -253,6 +269,7 @@ export async function probeProvider(
         ok: false,
         latencyMs: Date.now() - t0,
         source: "probe",
+        ...((e as { endpointClass?: string })?.endpointClass ? { errorKind: (e as { endpointClass?: string }).endpointClass } : {}),
         detail: e instanceof Error ? e.message.slice(0, 200) : String(e),
       });
     } catch { /* health recording never breaks a probe */ }

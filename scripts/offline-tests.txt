@@ -86,6 +86,7 @@ ra/tests/harness-iterate.test.ts
 ra/tests/harness-matrix.test.ts
 ra/tests/harness-selector.test.ts
 ra/tests/bench-validity.test.ts
+ra/tests/bench-protocol.test.ts
 ra/tests/harness-wiring.test.ts
 ra/tests/help-drift.test.ts
 ra/tests/hook-matrix.test.ts

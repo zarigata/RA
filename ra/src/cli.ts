@@ -379,6 +379,8 @@ Bench:
                              Constant-scaffold harness bench (P4.10; recorded lanes unless --live)
   ra bench hybrid plan|run|summary [--suite tb|pro|ownwork|all] [--live --local-model <id> --cloud-model <id> [--local-endpoint-class local|external]] [--json]
                              §18 hybrid bench (P7): local-only vs cloud-only vs hybrid vs hybrid+experience, held-out seeded
+  ra bench protocol plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal] [--model <id>] [--seed N] [--runs K] [--budget USD] [--json]
+                             P10.6a comparison protocol: pinned manifest + seeded paired order, dry-run/mock only (never live)
 
 Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
 BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run ./install)"; } })()})
@@ -580,7 +582,7 @@ if (args[0] === "selfcheck") {
 
 if (args[0] === "benchmark" || args[0] === "bench") {
   validateFlags({
-    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles"],
+    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles", "--arms", "--seed", "--deadline-ms"],
     bool: ["--json", "--live", "--generic", "--coder", "--coder-first", "--ownwork", "--controls", "--no-pace", "--keep-scratch"],
     maxPositional: 2,
     usage: "ra bench list|controls|plan|summary|run --suite tb|pro|ownwork --model <id>|external <suite> --model <id>|hybrid plan|run|summary [--json]",
@@ -660,6 +662,75 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       process.exit(EXIT.USAGE);
     } catch (e) {
       console.error(`ra bench hybrid: ${String(e instanceof Error ? e.message : e)}`);
+      process.exit(EXIT.RUNTIME);
+    }
+  }
+  // P10.6a benchmark protocol adapter: pinned manifest + seeded paired
+  // order, dry-run/mock only. Live protocol runs need director budget
+  // and a live adapter (queued in ROADMAP P10.6) — --live refuses here.
+  if (sub === "protocol") {
+    const psub = args[2] ?? "plan";
+    const asJson = args.includes("--json");
+    if (args.includes("--live")) { console.error("ra bench protocol: live protocol runs are not authorized here (director budget + live adapter queued, ROADMAP P10.6); dry-run/mock only"); process.exit(EXIT.USAGE); }
+    if (psub !== "plan" && psub !== "dry-run") { console.error(`ra bench protocol: unknown subcommand '${psub}'. Usage: ra bench protocol plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal] [--model <id>] [--seed N] [--runs K] [--budget USD] [--json]`); process.exit(EXIT.USAGE); }
+    const benchCwd = flagValue("--cwd") ? resolve(flagValue("--cwd")!) : RA_ROOT;
+    const suiteFlag = flagValue("--suite") ?? "tb";
+    if (suiteFlag !== "tb" && suiteFlag !== "pro") { console.error("ra bench protocol: --suite must be tb or pro"); process.exit(EXIT.USAGE); }
+    const seedFlag = flagValue("--seed");
+    if (seedFlag != null && !/^-?\d+$/.test(seedFlag)) { console.error("ra bench protocol: --seed needs an integer"); process.exit(EXIT.USAGE); }
+    const runsFlag = flagValue("--runs");
+    if (runsFlag != null && !/^\d+$/.test(runsFlag)) { console.error("ra bench protocol: --runs needs a positive integer"); process.exit(EXIT.USAGE); }
+    const budgetFlag = flagValue("--budget");
+    if (budgetFlag != null && !(Number.isFinite(Number(budgetFlag)) && Number(budgetFlag) >= 0)) { console.error("ra bench protocol: --budget needs a finite non-negative USD amount"); process.exit(EXIT.USAGE); }
+    const deadlineFlag = flagValue("--deadline-ms");
+    if (deadlineFlag != null && !/^\d+$/.test(deadlineFlag)) { console.error("ra bench protocol: --deadline-ms needs a positive integer"); process.exit(EXIT.USAGE); }
+    try {
+      const protocol = await import("./bench/protocol.ts");
+      const tasksMod = await import("./bench/tasks.ts");
+      const { armProfile, isArmId } = await import("./harness/arms.ts");
+      const { profileFingerprint } = await import("./harness/selector.ts");
+      const suiteTasks = tasksMod.loadSuite(suiteFlag, tasksMod.defaultTasksRoot(benchCwd));
+      const pins = suiteTasks.map((t) => protocol.pinTask(t));
+      const armIds = (flagValue("--arms") ?? "generic,bare,minimal").split(",").map((s) => s.trim()).filter(Boolean);
+      for (const id of armIds) {
+        if (!isArmId(id)) { console.error(`ra bench protocol: unknown arm '${id}' (expected generic, bare or minimal; external/hybrid arms need a live adapter, queued)`); process.exit(EXIT.USAGE); }
+      }
+      const manifest = protocol.buildProtocolManifest({
+        runId: `protocol-${psub}-${suiteFlag}-seed${seedFlag ?? "1"}`,
+        lane: psub === "dry-run" ? "dry-run" : "mock",
+        seed: seedFlag != null ? Number(seedFlag) : 1,
+        repeats: runsFlag != null ? Number(runsFlag) : 3,
+        deadlineMs: deadlineFlag != null ? Number(deadlineFlag) : Math.max(...pins.map((p) => p.timeoutMs)),
+        platform: `${process.platform}/${process.arch}`,
+        tasks: pins,
+        arms: armIds.map((id) => ({
+          id: `E-${id}`,
+          kind: "ra-arm" as const,
+          armId: id as "generic" | "bare" | "minimal",
+          agentVersion: `ra ${RA_VERSION}`,
+          modelRequested: flagValue("--model") ?? "none (dry-run, no model called)",
+          profileFingerprint: profileFingerprint(armProfile(id as "generic" | "bare" | "minimal")),
+          permissions: "accept-edits" as const,
+          budgetUsd: budgetFlag != null ? Number(budgetFlag) : null,
+        })),
+      });
+      const drift = protocol.verifyManifestPins(manifest, suiteTasks.map((t) => protocol.pinTask(t)));
+      if (drift.length) { console.error(`ra bench protocol: pin drift: ${drift.join("; ")}`); process.exit(EXIT.RUNTIME); }
+      const cells = protocol.planPairedOrder(manifest);
+      if (psub === "plan") {
+        if (asJson) { console.log(JSON.stringify({ manifest, cells }, null, 2)); process.exit(EXIT.OK); }
+        console.log(`Protocol plan ${manifest.runId} · lane ${manifest.lane} (NOT live) · seed ${manifest.seed} · manifest ${manifest.manifestSha.slice(0, 12)}…`);
+        console.log(`${manifest.tasks.length} tasks × ${manifest.arms.length} arms (${manifest.arms.map((a) => a.id).join(", ")}) × ${manifest.repeats} repeats = ${cells.length} cells · deadline ${manifest.deadlineMs}ms · budget ${manifest.arms[0]!.budgetUsd === null ? "none authorized (dry-run)" : `$${manifest.arms[0]!.budgetUsd}/arm hard stop`}`);
+        console.log(`paired order (first 12): ${cells.slice(0, 12).map((c) => `${c.armId}@${c.taskId}#${c.trial}`).join(" → ")}${cells.length > 12 ? " → …" : ""}`);
+        console.log("dry-run: ra bench protocol dry-run (mock adapter, not-run rows, promotion refused)");
+        process.exit(EXIT.OK);
+      }
+      const rows = await protocol.runProtocol(manifest, protocol.mockAdapter());
+      const report = protocol.buildProtocolReport(manifest, rows);
+      console.log(asJson ? JSON.stringify({ manifest, rows, report }, null, 2) : protocol.formatProtocolReport(report));
+      process.exit(EXIT.OK);
+    } catch (e) {
+      console.error(`ra bench protocol: ${String(e instanceof Error ? e.message : e)}`);
       process.exit(EXIT.RUNTIME);
     }
   }

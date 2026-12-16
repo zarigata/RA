@@ -327,18 +327,19 @@ describe("mock execution + report", () => {
 
 describe("failure taxonomy", () => {
   test("protocol classes cover bench classes + setup/auth/budget/cancel/permission/not-run", () => {
-    for (const cls of ["tool-call-malformed", "edit-format-reject", "context-overflow", "timeout", "wrong-answer", "provider-error", "check-unavailable", "setup-error", "auth-error", "budget-exceeded", "cancelled", "permission-denied", "not-run"]) {
+    for (const cls of ["tool-call-malformed", "edit-format-reject", "context-overflow", "timeout", "wrong-answer", "provider-error", "check-unavailable", "setup-error", "auth-error", "budget-exceeded", "cancelled", "permission-denied", "not-run", "cheating", "effort-drift"]) {
       expect(isProtocolFailureClass(cls)).toBe(true);
     }
     expect(isProtocolFailureClass("bogus")).toBe(false);
-    expect(PROTOCOL_FAILURE_CLASSES.length).toBe(13);
+    expect(PROTOCOL_FAILURE_CLASSES.length).toBe(15);
   });
 
   test("infra classes are never capability verdicts; wrong-answer is", () => {
-    for (const cls of ["provider-error", "check-unavailable", "setup-error", "auth-error", "budget-exceeded", "cancelled", "not-run"]) {
+    for (const cls of ["provider-error", "check-unavailable", "setup-error", "auth-error", "budget-exceeded", "cancelled", "not-run", "effort-drift"]) {
       expect(isProtocolInfraClass(cls)).toBe(true);
     }
-    for (const cls of ["wrong-answer", "timeout", "permission-denied", "tool-call-malformed"]) {
+    // Cheating is a scored fail, never infra.
+    for (const cls of ["wrong-answer", "timeout", "permission-denied", "tool-call-malformed", "cheating"]) {
       expect(isProtocolInfraClass(cls)).toBe(false);
     }
   });

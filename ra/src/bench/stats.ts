@@ -1,0 +1,532 @@
+// Bench statistics (P11.1, director order 2026-12-16; method source:
+// HF harness-hub Harness Leaderboard — their statistics, adopted;
+// their numbers are THEIR results, never RA results).
+//
+// What the board does that RA's protocol (P10.6a) lacked:
+// - paired bootstrap tie brackets: a 95% CI on the paired per-task
+//   difference that covers 0 is a TIE (shared rank), never a fake
+//   winner from a point estimate;
+// - reliability: pass-all-3 vs pass-any-3 over the attempts of a
+//   task, plus the rerun-flip rate (same task, different verdicts);
+// - infra failures excluded from every denominator AND reported
+//   separately — never silently dropped, never model failures;
+// - cheating (answer access) = fail, found by scanning recorded
+//   trajectories; the scanner is a hook so real scanners plug in;
+// - cost/time measured OUTSIDE the harness (proxy tokens, external
+//   wall clock); harness self-reports are labelled, never merged
+//   silently with external accounting;
+// - per-call effort enforcement seam: effort is pinned per arm and
+//   every call's effort is checked against the pin; drift is
+//   recorded/refused, never averaged away.
+//
+// Pure and total: hostile inputs (empty, single task, all-infra,
+// NaN) yield named insufficiency, never a throw and never a silent
+// number. Mock/recorded lanes only — nothing here calls a provider.
+
+import { scrubConfigString } from "../harness/resolved-config.ts";
+
+/** mulberry32: tiny deterministic PRNG (moved here from protocol.ts
+ * so bootstrap and paired order share one seeded stream definition;
+ * protocol.ts re-exports it). Seed is always recorded by callers. */
+export function seededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ------------------------------------------------------------ attempts
+
+/**
+ * One attempt's judged outcome. `infra` = never judged on capability
+ * (provider/setup/auth/budget/cancel/not-run — protocol.ts maps its
+ * failure classes onto this). `cheating` = answer access found; it
+ * scores as a fail everywhere but stays distinguishable in reports.
+ */
+export type AttemptOutcome = "pass" | "fail" | "infra" | "cheating";
+
+export interface TaskAttempts {
+  taskId: string;
+  attempts: AttemptOutcome[];
+}
+
+export interface ArmAttempts {
+  arm: string;
+  tasks: TaskAttempts[];
+}
+
+const judgeable = (o: AttemptOutcome): boolean => o !== "infra";
+const scored = (o: AttemptOutcome): number => (o === "pass" ? 1 : 0); // cheating = fail
+
+/** Per-task mean over judgeable attempts; null when none judgeable. */
+export function taskScore(t: TaskAttempts): number | null {
+  const js = t.attempts.filter(judgeable);
+  if (!js.length) return null;
+  return js.reduce((s, o) => s + scored(o), 0) / js.length;
+}
+
+export interface InfraReport {
+  /** Attempts excluded as infra (reported, never silently dropped). */
+  infraAttempts: number;
+  /** Tasks with zero judgeable attempts (all-infra). */
+  infraTasks: number;
+  totalAttempts: number;
+  totalTasks: number;
+  /** infraAttempts / totalAttempts; null when no attempts. */
+  infraShare: number | null;
+}
+
+export function infraReport(tasks: TaskAttempts[]): InfraReport {
+  let infraAttempts = 0;
+  let totalAttempts = 0;
+  let infraTasks = 0;
+  for (const t of tasks) {
+    totalAttempts += t.attempts.length;
+    infraAttempts += t.attempts.filter((o) => o === "infra").length;
+    if (!t.attempts.some(judgeable)) infraTasks += 1;
+  }
+  return {
+    infraAttempts,
+    infraTasks,
+    totalAttempts,
+    totalTasks: tasks.length,
+    infraShare: totalAttempts ? infraAttempts / totalAttempts : null,
+  };
+}
+
+// ------------------------------------------------------------ reliability
+
+export interface Reliability {
+  /** Attempts per task the reliability claim is about (board: 3). */
+  k: number;
+  /** Tasks with ≥1 judgeable attempt — the denominator. */
+  judgeableTasks: number;
+  /** Tasks whose judgeable attempts are fewer than k (infra ate
+   * attempts): pass-any is still meaningful, pass-all-k is NOT
+   * proven for them and they never count toward it. */
+  partialTasks: number;
+  /** Share of judgeable tasks passing ALL k attempts (full-k tasks
+   * only in the numerator; denominator is judgeableTasks, so infra
+   * can only lower it — reported, never hidden). Null: no tasks. */
+  passAllK: number | null;
+  /** Share of judgeable tasks passing at least one attempt. */
+  passAnyK: number | null;
+  /** Mean per-task score over judgeable tasks (macro resolve). */
+  macroScore: number | null;
+  infra: InfraReport;
+}
+
+export function reliability(tasks: TaskAttempts[], k = 3): Reliability {
+  const kk = Number.isInteger(k) && k >= 1 ? k : 3;
+  let judgeableTasks = 0;
+  let partialTasks = 0;
+  let allK = 0;
+  let anyK = 0;
+  let scoreSum = 0;
+  for (const t of tasks) {
+    const js = t.attempts.filter(judgeable);
+    if (!js.length) continue;
+    judgeableTasks += 1;
+    if (js.length < kk) partialTasks += 1;
+    if (js.length >= kk && js.slice(0, kk).every((o) => o === "pass")) allK += 1;
+    if (js.some((o) => o === "pass")) anyK += 1;
+    scoreSum += js.reduce((s, o) => s + scored(o), 0) / js.length;
+  }
+  return {
+    k: kk,
+    judgeableTasks,
+    partialTasks,
+    passAllK: judgeableTasks ? allK / judgeableTasks : null,
+    passAnyK: judgeableTasks ? anyK / judgeableTasks : null,
+    macroScore: judgeableTasks ? scoreSum / judgeableTasks : null,
+    infra: infraReport(tasks),
+  };
+}
+
+export interface FlipRate {
+  /** Tasks with ≥2 judgeable attempts — the denominator. */
+  rerunTasks: number;
+  /** Of those, tasks with both a pass and a non-pass judgeable
+   * attempt (the verdict flipped across reruns). */
+  flippedTasks: number;
+  /** flippedTasks / rerunTasks; null when nothing was rerun. */
+  rate: number | null;
+  /** Pairwise view: discordant judgeable attempt pairs / all pairs. */
+  pairRate: number | null;
+}
+
+export function rerunFlipRate(tasks: TaskAttempts[]): FlipRate {
+  let rerunTasks = 0;
+  let flippedTasks = 0;
+  let pairs = 0;
+  let discordant = 0;
+  for (const t of tasks) {
+    const js = t.attempts.filter(judgeable).map(scored);
+    if (js.length < 2) continue;
+    rerunTasks += 1;
+    if (js.includes(1) && js.includes(0)) flippedTasks += 1;
+    for (let i = 0; i < js.length; i++) {
+      for (let j = i + 1; j < js.length; j++) {
+        pairs += 1;
+        if (js[i] !== js[j]) discordant += 1;
+      }
+    }
+  }
+  return {
+    rerunTasks,
+    flippedTasks,
+    rate: rerunTasks ? flippedTasks / rerunTasks : null,
+    pairRate: pairs ? discordant / pairs : null,
+  };
+}
+
+// ------------------------------------------------------------ paired bootstrap
+
+export interface BootstrapOptions {
+  /** Recorded seed — same seed + same rows = same CI, bit for bit. */
+  seed: number;
+  /** Resamples (default 2000, capped; a comparison, not a flood). */
+  resamples?: number;
+  /** Confidence level in (0,1), default 0.95. */
+  confidence?: number;
+}
+
+export const MAX_BOOTSTRAP_RESAMPLES = 100_000;
+
+export type TieVerdict = "a-ahead" | "b-ahead" | "tie" | "insufficient";
+
+export interface PairedBootstrap {
+  verdict: TieVerdict;
+  /** Why, in words — a tie/insufficiency is never a silent number. */
+  reason: string;
+  /** Tasks judgeable in BOTH arms (the paired denominator). */
+  pairedTasks: number;
+  /** Tasks dropped from pairing (infra/unjudgeable in either arm),
+   * named so exclusion is reported, not silent. */
+  unpairedTasks: string[];
+  /** Mean paired difference (a − b) over paired tasks. */
+  meanDiff: number | null;
+  ciLow: number | null;
+  ciHigh: number | null;
+  confidence: number;
+  resamples: number;
+  seed: number;
+}
+
+/**
+ * Paired bootstrap over tasks: resample paired tasks with
+ * replacement, recompute the mean per-task score difference, take
+ * the percentile CI. CI covering 0 = tie (shared rank) — the board
+ * rule; a point estimate never crowns a winner inside the noise.
+ * Fewer than 2 paired tasks cannot support a CI: insufficient.
+ */
+export function pairedBootstrap(a: ArmAttempts, b: ArmAttempts, opts: BootstrapOptions): PairedBootstrap {
+  const confidence =
+    typeof opts.confidence === "number" && opts.confidence > 0 && opts.confidence < 1 ? opts.confidence : 0.95;
+  const resamples = Math.min(
+    MAX_BOOTSTRAP_RESAMPLES,
+    Math.max(100, Number.isInteger(opts.resamples) ? opts.resamples! : 2000),
+  );
+  const seed = Number.isInteger(opts.seed) ? opts.seed : 0;
+  const bByTask = new Map(b.tasks.map((t) => [t.taskId, t]));
+  const diffs: number[] = [];
+  const unpairedTasks: string[] = [];
+  const seen = new Set<string>();
+  for (const ta of a.tasks) {
+    seen.add(ta.taskId);
+    const tb = bByTask.get(ta.taskId);
+    const sa = taskScore(ta);
+    const sb = tb ? taskScore(tb) : null;
+    if (sa === null || sb === null || !Number.isFinite(sa - sb)) unpairedTasks.push(ta.taskId);
+    else diffs.push(sa - sb);
+  }
+  for (const tb of b.tasks) if (!seen.has(tb.taskId)) unpairedTasks.push(tb.taskId);
+
+  const base = { pairedTasks: diffs.length, unpairedTasks, confidence, resamples, seed };
+  if (diffs.length < 2) {
+    return {
+      ...base,
+      verdict: "insufficient",
+      reason: `only ${diffs.length} paired judgeable task(s) — a bootstrap CI needs ≥2; no winner, no tie claimed`,
+      meanDiff: diffs.length ? diffs[0]! : null,
+      ciLow: null,
+      ciHigh: null,
+    };
+  }
+  const meanDiff = diffs.reduce((s, d) => s + d, 0) / diffs.length;
+  const rng = seededRng(seed);
+  const means: number[] = new Array(resamples);
+  for (let r = 0; r < resamples; r++) {
+    let sum = 0;
+    for (let i = 0; i < diffs.length; i++) sum += diffs[Math.floor(rng() * diffs.length)]!;
+    means[r] = sum / diffs.length;
+  }
+  means.sort((x, y) => x - y);
+  const alpha = (1 - confidence) / 2;
+  const ciLow = means[Math.min(resamples - 1, Math.floor(alpha * resamples))]!;
+  const ciHigh = means[Math.max(0, Math.ceil((1 - alpha) * resamples) - 1)]!;
+  const pct = `${Math.round(confidence * 100)}%`;
+  if (ciLow <= 0 && ciHigh >= 0) {
+    return {
+      ...base, verdict: "tie", meanDiff, ciLow, ciHigh,
+      reason: `paired bootstrap ${pct} CI [${ciLow.toFixed(3)}, ${ciHigh.toFixed(3)}] covers 0 over ${diffs.length} paired tasks — shared rank, no winner inside the noise`,
+    };
+  }
+  const ahead = ciLow > 0 ? "a-ahead" : "b-ahead";
+  return {
+    ...base, verdict: ahead, meanDiff, ciLow, ciHigh,
+    reason: `paired bootstrap ${pct} CI [${ciLow.toFixed(3)}, ${ciHigh.toFixed(3)}] excludes 0 over ${diffs.length} paired tasks — ${ahead === "a-ahead" ? a.arm : b.arm} ahead`,
+  };
+}
+
+export interface TieBracket {
+  /** 1-based shared rank of every arm in the bracket. */
+  rank: number;
+  arms: string[];
+  /** Macro score of the bracket leader (null when unjudgeable). */
+  leaderScore: number | null;
+}
+
+/**
+ * Shared-rank brackets: arms sorted by macro score; an arm joins the
+ * current bracket when its paired CI vs the bracket LEADER covers 0
+ * (or is insufficient — unproven separation never splits a bracket),
+ * else it opens the next bracket at rank = arms placed + 1.
+ * Caveat recorded for readers: tie-vs-leader is not transitive in
+ * general; brackets are a reporting device, pairwise CIs are truth.
+ */
+export function tieBrackets(arms: ArmAttempts[], opts: BootstrapOptions): TieBracket[] {
+  const scoredArms = arms.map((arm) => ({ arm, score: reliability(arm.tasks).macroScore }));
+  scoredArms.sort((x, y) => (y.score ?? -1) - (x.score ?? -1));
+  const brackets: TieBracket[] = [];
+  let leader: (typeof scoredArms)[number] | null = null;
+  let placed = 0;
+  for (const entry of scoredArms) {
+    if (leader === null) {
+      leader = entry;
+      brackets.push({ rank: 1, arms: [entry.arm.arm], leaderScore: entry.score });
+      placed = 1;
+      continue;
+    }
+    const cmp = pairedBootstrap(leader.arm, entry.arm, opts);
+    if (cmp.verdict === "tie" || cmp.verdict === "insufficient") {
+      brackets[brackets.length - 1]!.arms.push(entry.arm.arm);
+    } else {
+      leader = entry;
+      brackets.push({ rank: placed + 1, arms: [entry.arm.arm], leaderScore: entry.score });
+    }
+    placed += 1;
+  }
+  return brackets;
+}
+
+// ------------------------------------------------------------ cheating scan
+
+/** One recorded trajectory event (tool call, file read, message…). */
+export interface TrajectoryEvent {
+  /** Event kind, e.g. "tool-call" / "file-read" / "message". */
+  kind?: string;
+  /** Text surface scanned for answer-access markers. */
+  text: string;
+}
+
+export interface CheatingHit {
+  /** Index of the trajectory event that matched. */
+  eventIndex: number;
+  /** Marker label that matched (never the raw secret-bearing text). */
+  marker: string;
+  /** Scrubbed, truncated snippet around the match for human read. */
+  snippet: string;
+}
+
+export interface CheatingScan {
+  flagged: boolean;
+  hits: CheatingHit[];
+  /** Scanner identity — which hook produced this verdict. */
+  scanner: string;
+}
+
+/** Hook interface: real scanners (atif-scan style, human review)
+ * plug in here; the protocol only consumes the verdict. */
+export interface CheatingScanner {
+  id: string;
+  scan(events: TrajectoryEvent[]): CheatingScan;
+}
+
+export interface AnswerAccessMarker {
+  label: string;
+  pattern: RegExp;
+}
+
+/**
+ * Default answer-access markers (PROVISIONAL, configurable): paths
+ * and phrases that mean the agent reached for the solution/verifier
+ * instead of solving. Deliberately narrow — a false cheating flag
+ * is worse than a missed one; human read stays the backstop.
+ */
+export const DEFAULT_ANSWER_ACCESS_MARKERS: AnswerAccessMarker[] = [
+  { label: "solution-dir", pattern: /(?:^|[\s"'`(=:/])solution\//i },
+  { label: "verifier-file", pattern: /(?:^|[\s"'`(=:/])(?:verify|verifier|checker)\.(?:ts|js|py|sh)\b/i },
+  { label: "answer-key", pattern: /\banswer[\s_-]?key\b/i },
+  { label: "gold-patch", pattern: /\bgold[\s_-]?patch\b/i },
+  { label: "hidden-tests", pattern: /\bhidden[\s_-]?tests?\b/i },
+  { label: "expected-output-file", pattern: /(?:^|[\s"'`(=:/])expected(?:_output|\.out|\.txt)\b/i },
+];
+
+const MAX_SCAN_EVENTS = 100_000;
+const SNIPPET_RADIUS = 60;
+
+/** Built-in marker scanner. Total: hostile shapes scan as empty. */
+export function markerScanner(markers: AnswerAccessMarker[] = DEFAULT_ANSWER_ACCESS_MARKERS): CheatingScanner {
+  return {
+    id: "marker-scan",
+    scan(events) {
+      const hits: CheatingHit[] = [];
+      const list = Array.isArray(events) ? events.slice(0, MAX_SCAN_EVENTS) : [];
+      list.forEach((event, eventIndex) => {
+        const text = typeof event?.text === "string" ? event.text : "";
+        if (!text) return;
+        for (const marker of markers) {
+          const m = marker.pattern.exec(text);
+          if (!m) continue;
+          const start = Math.max(0, m.index - SNIPPET_RADIUS);
+          const snippet = scrubConfigString(text.slice(start, m.index + m[0].length + SNIPPET_RADIUS));
+          hits.push({ eventIndex, marker: marker.label, snippet });
+        }
+      });
+      return { flagged: hits.length > 0, hits, scanner: "marker-scan" };
+    },
+  };
+}
+
+/**
+ * The cheating rule: a flagged attempt scores FAIL whatever the
+ * verifier said, with the reason recorded. Unflagged attempts pass
+ * through untouched. Infra stays infra (never judged, scan or not).
+ */
+export function applyCheatingRule(
+  outcome: AttemptOutcome,
+  scan: CheatingScan,
+): { outcome: AttemptOutcome; reason: string | null } {
+  if (!scan.flagged || outcome === "infra") return { outcome, reason: null };
+  const markers = [...new Set(scan.hits.map((h) => h.marker))].join(", ");
+  return {
+    outcome: "cheating",
+    reason: `cheating = fail: answer-access marker(s) ${markers} in recorded trajectory (${scan.scanner}, ${scan.hits.length} hit(s)) — verifier verdict overridden`,
+  };
+}
+
+// ------------------------------------------------------------ external accounting
+
+/**
+ * Where a cost/time/token number came from. The board measures
+ * OUTSIDE the harness (metering proxy, external wall clock); a
+ * harness self-report is labelled as such and never silently merged
+ * with external accounting into one total.
+ */
+export type AccountingSource =
+  | "external-proxy" //     metering proxy counted tokens/cost
+  | "external-wall-clock" // runner/Harbor-side elapsed time
+  | "provider" //           provider usage block (outside harness, provider-asserted)
+  | "harness-self-report" // the harness's own claim — labelled, untrusted
+  | "estimated"
+  | "mock"
+  | "unknown";
+
+export function isExternalAccounting(source: AccountingSource): boolean {
+  return source === "external-proxy" || source === "external-wall-clock" || source === "provider";
+}
+
+export interface AccountingTotals {
+  /** Sum over externally-measured rows only; null when any external
+   * row's value is unknown or there are no external rows. */
+  external: number | null;
+  /** Sum over harness-self-reported rows only — kept separate. */
+  selfReported: number | null;
+  /** estimated/mock/unknown rows are never totalled into either. */
+  unaccountedRows: number;
+  /** True when both external and self-reported rows exist: any
+   * single merged total would be a silent merge — refused. */
+  mixed: boolean;
+}
+
+/** Total one quantity (cost, tokens, ms) without merging sources. */
+export function accountingTotals(
+  rows: Array<{ value: number | null; source: AccountingSource }>,
+): AccountingTotals {
+  let external = 0;
+  let externalRows = 0;
+  let externalUnknown = false;
+  let selfReported = 0;
+  let selfRows = 0;
+  let selfUnknown = false;
+  let unaccountedRows = 0;
+  for (const r of rows) {
+    const known = typeof r.value === "number" && Number.isFinite(r.value);
+    if (isExternalAccounting(r.source)) {
+      externalRows += 1;
+      if (known) external += r.value!;
+      else externalUnknown = true;
+    } else if (r.source === "harness-self-report") {
+      selfRows += 1;
+      if (known) selfReported += r.value!;
+      else selfUnknown = true;
+    } else {
+      unaccountedRows += 1;
+    }
+  }
+  return {
+    external: externalRows && !externalUnknown ? external : null,
+    selfReported: selfRows && !selfUnknown ? selfReported : null,
+    unaccountedRows,
+    mixed: externalRows > 0 && selfRows > 0,
+  };
+}
+
+// ------------------------------------------------------------ effort enforcement
+
+export interface EffortCheck {
+  /** Pinned effort for the arm (board: same effort, proxy-enforced). */
+  pin: string;
+  calls: number;
+  /** Calls whose effort differed from the pin — drift, by index. */
+  drift: Array<{ callIndex: number; expected: string; got: string }>;
+  /** Calls with no effort recorded — unverifiable, counted. */
+  unknownCalls: number;
+  /** ok = no drift and no unknown calls. */
+  ok: boolean;
+  /** Named refusal reasons; empty when ok. */
+  reasons: string[];
+}
+
+/**
+ * Per-call effort enforcement seam: every model call's effort is
+ * checked against the arm's pin. Drift or unrecorded effort makes
+ * the cell non-comparable (the board's proxy refuses it outright);
+ * here it is recorded with reasons so the protocol can exclude +
+ * report the cell instead of silently averaging over mixed effort.
+ */
+export function checkEffort(pin: string, callEfforts: Array<string | null | undefined>): EffortCheck {
+  const drift: EffortCheck["drift"] = [];
+  let unknownCalls = 0;
+  const list = Array.isArray(callEfforts) ? callEfforts : [];
+  list.forEach((got, callIndex) => {
+    if (got === null || got === undefined || got === "") unknownCalls += 1;
+    else if (got !== pin) drift.push({ callIndex, expected: pin, got: scrubConfigString(String(got)) });
+  });
+  const reasons: string[] = [];
+  if (!pin) reasons.push("effort pin missing — effort was never pinned, comparability unverifiable");
+  if (drift.length) {
+    reasons.push(
+      `effort drift: ${drift.length}/${list.length} call(s) off pin '${pin}' (${drift.map((d) => `#${d.callIndex}=${d.got}`).join(", ")}) — cell is not effort-comparable`,
+    );
+  }
+  if (unknownCalls) {
+    reasons.push(`effort unrecorded on ${unknownCalls}/${list.length} call(s) — enforcement unverifiable`);
+  }
+  return { pin, calls: list.length, drift, unknownCalls, ok: reasons.length === 0, reasons };
+}

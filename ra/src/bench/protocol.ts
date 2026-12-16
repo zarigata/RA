@@ -23,6 +23,13 @@
 // Reuse, not duplication: arms come from harness/arms.ts (generic /
 // bare / minimal), failure classes from harness/failures.ts, row/leg
 // validity from bench/validity.ts, tasks from bench/tasks.ts.
+//
+// P11.1 (HF Harness Leaderboard statistics, director order
+// 2026-12-16): bench/stats.ts supplies paired bootstrap tie
+// brackets, pass-all/any-k reliability, rerun-flip, infra
+// excluded+reported, cheating = fail with a trajectory scan hook,
+// external-vs-self-reported accounting, and the per-call effort
+// enforcement seam. This module wires them into rows + report.
 
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
@@ -30,8 +37,18 @@ import { join } from "node:path";
 import { isArmId, type ArmId } from "../harness/arms.ts";
 import { FAILURE_CLASSES, isFailureClass, isInfraFailureClass, type FailureClass } from "../harness/failures.ts";
 import { scrubConfigString } from "../harness/resolved-config.ts";
+import {
+  accountingTotals, applyCheatingRule, checkEffort, markerScanner, pairedBootstrap,
+  reliability, rerunFlipRate, seededRng, tieBrackets,
+  type AccountingSource, type AccountingTotals, type ArmAttempts, type AttemptOutcome,
+  type CheatingScan, type CheatingScanner, type EffortCheck, type FlipRate,
+  type PairedBootstrap, type Reliability, type TieBracket, type TrajectoryEvent,
+} from "./stats.ts";
 import type { BenchTask } from "./tasks.ts";
 import { judgeLeg, judgeRow, type LegVerdict } from "./validity.ts";
+
+export { seededRng };
+export type { AccountingSource, CheatingScanner, TrajectoryEvent };
 
 export const PROTOCOL_SCHEMA = 1;
 
@@ -83,6 +100,11 @@ export interface ProtocolArmInput {
   localNote?: string;
   /** Profile behaviour fingerprint (selector.ts) when applicable. */
   profileFingerprint?: string;
+  /** P11.1: pinned per-call effort for this arm (board: same effort,
+   * metering-proxy enforced). When set, every model call's effort
+   * is checked against it; drift/unrecorded = effort-drift cell
+   * (excluded + reported, never averaged over mixed effort). */
+  effortPin?: string;
   permissions: PermissionPolicy;
   /** Hard per-arm budget stop (USD). null = no paid spend authorized
    * (dry-run/mock); a live lane must pin a finite budget. */
@@ -202,6 +224,7 @@ function scrubArm(a: ProtocolArmInput): ProtocolArmInput {
     providerRevision: a.providerRevision == null ? null : scrubConfigString(a.providerRevision),
     ...(a.localNote !== undefined ? { localNote: scrubConfigString(a.localNote) } : {}),
     ...(a.profileFingerprint !== undefined ? { profileFingerprint: scrubConfigString(a.profileFingerprint) } : {}),
+    ...(a.effortPin !== undefined ? { effortPin: scrubConfigString(a.effortPin) } : {}),
   };
 }
 
@@ -325,18 +348,6 @@ export function verifyManifestPins(manifest: ProtocolManifest, fresh: ProtocolTa
 
 // ------------------------------------------------------------ paired order
 
-/** mulberry32: tiny deterministic PRNG; seed recorded in manifest. */
-export function seededRng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 export interface ProtocolCell {
   /** Execution sequence (0-based) in the paired order. */
   seq: number;
@@ -392,6 +403,11 @@ export const PROTOCOL_FAILURE_CLASSES = [
   "cancelled", //        parent timeout / operator cancel killed the cell
   "permission-denied", // policy denied a required action
   "not-run", //          dry-run cell: planned, never executed
+  // P11.1 (Harness Leaderboard rules): answer access found in the
+  // recorded trajectory scores fail whatever the verifier said;
+  // effort drift makes a cell non-comparable (infra, see below).
+  "cheating", //         answer-access marker in trajectory = fail
+  "effort-drift", //     per-call effort off pin / unrecorded
 ] as const;
 export type ProtocolFailureClass = (typeof PROTOCOL_FAILURE_CLASSES)[number];
 
@@ -408,6 +424,10 @@ export const PROTOCOL_INFRA_CLASSES: readonly ProtocolFailureClass[] = [
   "budget-exceeded",
   "cancelled",
   "not-run",
+  // Effort drift: the cell ran under non-comparable effort, so the
+  // agent was never fairly judged — excluded + reported like infra.
+  // Cheating is deliberately NOT infra: it is a scored fail.
+  "effort-drift",
 ];
 
 export function isProtocolInfraClass(v: unknown): boolean {
@@ -439,16 +459,28 @@ export interface AdapterRunInput {
 export interface AdapterOutcome {
   exitCode: number | null;
   elapsedMs: number;
+  /** P11.1: where elapsedMs was measured. Board rule: time is
+   * measured OUTSIDE the harness (external-wall-clock); a harness
+   * self-report is labelled and never merged with external totals.
+   * Unset = harness-self-report (the adapter's own claim). */
+  elapsedSource?: AccountingSource;
   ttftMs?: number | null;
   toolCalls?: number | null;
   retries?: number | null;
   cloudCalls?: number | null;
   inputTokens?: number | null;
   outputTokens?: number | null;
-  tokensSource?: "provider" | "estimated" | "mock" | "unknown";
+  tokensSource?: AccountingSource;
   /** null = unknown cost (never reported as zero). */
   actualCostUsd?: number | null;
-  costSource?: "provider" | "estimated" | "mock" | "unknown";
+  costSource?: AccountingSource;
+  /** P11.1: recorded trajectory events for the cheating scan hook.
+   * Plain strings are accepted as message events. Absent = no
+   * trajectory recorded (scan not run, row says so). */
+  trajectory?: Array<TrajectoryEvent | string>;
+  /** P11.1: per-model-call effort as metered outside the harness,
+   * checked against the arm's effortPin when one is pinned. */
+  effortCalls?: Array<string | null>;
   peakMemoryBytes?: number | null;
   approvalCount?: number | null;
   diffStats?: { files: number; insertions: number; deletions: number } | null;
@@ -496,6 +528,7 @@ export function mockAdapter(script: Record<string, Partial<AdapterOutcome>> = {}
       return {
         exitCode: 0,
         elapsedMs: 1,
+        elapsedSource: "mock",
         inputTokens: 0,
         outputTokens: 0,
         tokensSource: "mock",
@@ -552,6 +585,14 @@ export interface ProtocolRow {
   peak_memory_bytes: number | null;
   approval_count: number | null;
   diff_stats: AdapterOutcome["diffStats"];
+  /** P11.1 accounting provenance: where elapsed/tokens/cost were
+   * measured. External (proxy/wall-clock/provider) vs harness
+   * self-report are never silently merged in report totals. */
+  elapsed_source: AccountingSource;
+  /** P11.1 cheating scan verdict; null = no trajectory recorded. */
+  cheating_scan: CheatingScan | null;
+  /** P11.1 effort enforcement verdict; null = arm has no effort pin. */
+  effort: EffortCheck | null;
   /** validity.ts verdict reasons; non-empty = row is not evidence. */
   invalid_reasons: string[];
   detail?: string;
@@ -573,8 +614,9 @@ function finiteOrNull(v: unknown): number | null {
 export async function runProtocol(
   manifest: ProtocolManifest,
   adapter: ProtocolAdapter,
-  opts: { now?: () => Date; signal?: AbortSignal } = {},
+  opts: { now?: () => Date; signal?: AbortSignal; scanner?: CheatingScanner } = {},
 ): Promise<ProtocolRow[]> {
+  const scanner = opts.scanner ?? markerScanner();
   const now = opts.now ?? (() => new Date());
   const cells = planPairedOrder(manifest);
   const armById = new Map(manifest.arms.map((a) => [a.id, a]));
@@ -625,12 +667,48 @@ export async function runProtocol(
       failureClass = "timeout";
       if (verifierStatus === "pass") verifierStatus = "fail";
     }
-    const claimedPass = verifierStatus === "pass" && !failureClass;
+    let claimedPass = verifierStatus === "pass" && !failureClass;
     if (!claimedPass && !failureClass) {
       failureClass = verifierStatus === "unavailable" || verifierStatus === "missing" ? "check-unavailable" : "wrong-answer";
     }
     if (failureClass !== null && !isProtocolFailureClass(failureClass)) {
       failureClass = "wrong-answer";
+    }
+    // P11.1 cheating = fail: scan the recorded trajectory (hook —
+    // marker scanner by default). A flagged cell scores fail
+    // whatever the verifier said; infra cells stay infra (never
+    // judged). Reason lands in detail, hits on the row.
+    let detail = outcome.detail;
+    const cheatingScan: CheatingScan | null = outcome.trajectory
+      ? scanner.scan(outcome.trajectory.map((e) => (typeof e === "string" ? { text: e } : e)))
+      : null;
+    if (cheatingScan?.flagged && !isProtocolInfraClass(failureClass)) {
+      const ruled = applyCheatingRule(claimedPass ? "pass" : "fail", cheatingScan);
+      if (ruled.outcome === "cheating") {
+        claimedPass = false;
+        failureClass = "cheating";
+        detail = [detail, ruled.reason].filter(Boolean).join("; ");
+      }
+    }
+    // P11.1 effort enforcement seam: pinned effort, per-call check.
+    // Drift or unrecorded effort on a cell that ran = effort-drift
+    // (infra: excluded + reported, never averaged over mixed
+    // effort). Cells that never ran keep their infra class.
+    let effort: EffortCheck | null = null;
+    if (arm.effortPin !== undefined) {
+      effort = checkEffort(arm.effortPin, outcome.effortCalls ?? []);
+      const ran = verifierStatus !== "not-run" && failureClass !== "cancelled" && failureClass !== "budget-exceeded";
+      if (ran && (!outcome.effortCalls?.length || !effort.ok)) {
+        if (!outcome.effortCalls?.length) {
+          effort = {
+            ...effort, ok: false,
+            reasons: [...effort.reasons, `effort pin '${arm.effortPin}' set but no per-call effort recorded — enforcement unverifiable`],
+          };
+        }
+        claimedPass = false;
+        failureClass = "effort-drift";
+        detail = [detail, effort.reasons.join("; ")].filter(Boolean).join("; ");
+      }
     }
     const verdict = judgeRow({
       pass: claimedPass,
@@ -677,8 +755,11 @@ export async function runProtocol(
       peak_memory_bytes: finiteOrNull(outcome.peakMemoryBytes),
       approval_count: finiteOrNull(outcome.approvalCount),
       diff_stats: outcome.diffStats ?? null,
+      elapsed_source: outcome.elapsedSource ?? "harness-self-report",
+      cheating_scan: cheatingScan,
+      effort,
       invalid_reasons: verdict.reasons,
-      ...(outcome.detail ? { detail: scrubConfigString(outcome.detail) } : {}),
+      ...(detail ? { detail: scrubConfigString(detail) } : {}),
     });
   }
   return rows;
@@ -696,10 +777,29 @@ export interface ArmReport {
   pairedCleanRate: number | null;
   pairedCleanCells: number;
   failureTaxonomy: Partial<Record<ProtocolFailureClass, number>>;
+  /** P11.1: infra attempts excluded from judgeable denominators AND
+   * reported here (count, by class, share) — never silently dropped,
+   * never counted as model failures. */
+  infra: { attempts: number; byClass: Partial<Record<ProtocolFailureClass, number>>; share: number | null };
+  /** Passes / judgeable attempts (infra excluded). Null: none judgeable. */
+  judgeableRate: number | null;
+  judgeableAttempts: number;
+  /** P11.1 reliability over manifest repeats (pass-all-k/pass-any-k). */
+  reliability: Reliability;
+  /** P11.1 rerun-flip rate across repeats. */
+  flipRate: FlipRate;
+  /** Cells flagged cheating (scored fail, counted in taxonomy too). */
+  cheatingCells: number;
   p50ElapsedMs: number | null;
   p95ElapsedMs: number | null;
-  /** Known spend; null when any row's cost is unknown. */
+  /** Known spend; null when any row's cost is unknown OR external
+   * and harness-self-reported costs would have to merge (P11.1:
+   * never silently merged — see costAccounting for the split). */
   knownCostUsd: number | null;
+  /** P11.1 cost split by accounting source class. */
+  costAccounting: AccountingTotals;
+  /** P11.1 elapsed split: external wall-clock vs self-report. */
+  elapsedAccounting: AccountingTotals;
   costPerVerifiedSolveUsd: number | null;
   /** validity.ts leg verdict — mock/dry-run legs are never valid
    * promotion evidence (non-live), reasons named. */
@@ -723,6 +823,13 @@ export interface ProtocolReport {
   pairedExclusions: Array<{ taskId: string; trial: number; dirtyArms: string[] }>;
   /** Per-task paired delta vs the first arm (paired-clean blocks). */
   perTaskDeltas: Array<{ taskId: string; arm: string; delta: number; blocks: number }>;
+  /** P11.1 shared-rank tie brackets (paired bootstrap CI covering 0
+   * = tie, never a fake winner). Seed recorded for reproducibility. */
+  tieBrackets: TieBracket[];
+  /** P11.1 paired bootstrap of each non-reference arm vs reference
+   * (a = reference, b = arm; meanDiff = reference − arm). */
+  pairwiseVsReference: Array<{ arm: string; bootstrap: PairedBootstrap }>;
+  bootstrapSeed: number;
 }
 
 function percentile(xs: number[], q: number): number | null {
@@ -731,8 +838,36 @@ function percentile(xs: number[], q: number): number | null {
   return s[Math.min(s.length - 1, Math.floor(q * s.length))]!;
 }
 
+/** Map a row onto a stats attempt: infra/invalid rows are excluded
+ * from judgeable denominators (and reported via the infra counts);
+ * cheating scores fail but stays distinguishable. */
+function rowAttempt(r: ProtocolRow): AttemptOutcome {
+  if (r.verified_pass) return "pass";
+  if (r.failure_class === "cheating") return "cheating";
+  if (r.invalid_reasons.length > 0 || isProtocolInfraClass(r.failure_class)) return "infra";
+  return "fail";
+}
+
+function armAttempts(manifest: ProtocolManifest, rows: ProtocolRow[], armId: string): ArmAttempts {
+  return {
+    arm: armId,
+    tasks: manifest.tasks.map((t) => ({
+      taskId: t.taskId,
+      attempts: rows
+        .filter((r) => r.arm === armId && r.task_id === t.taskId)
+        .sort((x, y) => x.trial - y.trial)
+        .map(rowAttempt),
+    })),
+  };
+}
+
 /** Build the report from rows. Pure; rows are the source of truth. */
-export function buildProtocolReport(manifest: ProtocolManifest, rows: ProtocolRow[]): ProtocolReport {
+export function buildProtocolReport(
+  manifest: ProtocolManifest,
+  rows: ProtocolRow[],
+  opts: { bootstrapSeed?: number; bootstrapResamples?: number } = {},
+): ProtocolReport {
+  const bootstrapSeed = opts.bootstrapSeed ?? manifest.seed;
   const judgeable = (r: ProtocolRow): boolean =>
     r.invalid_reasons.length === 0 && !isProtocolInfraClass(r.failure_class);
   // Paired-clean blocks: (task,trial) where every arm is judgeable.
@@ -766,8 +901,23 @@ export function buildProtocolReport(manifest: ProtocolManifest, rows: ProtocolRo
     for (const r of mine) {
       if (r.failure_class) taxonomy[r.failure_class] = (taxonomy[r.failure_class] ?? 0) + 1;
     }
+    const costAccounting = accountingTotals(mine.map((r) => ({ value: r.actual_cost_usd, source: r.cost_source as AccountingSource })));
+    const elapsedAccounting = accountingTotals(mine.map((r) => ({ value: r.elapsed_ms, source: r.elapsed_source })));
     const costsKnown = mine.length > 0 && mine.every((r) => r.actual_cost_usd !== null);
-    const knownCostUsd = costsKnown ? mine.reduce((s, r) => s + (r.actual_cost_usd ?? 0), 0) : null;
+    // P11.1: external + self-reported cost never silently merge
+    // into one total; the split lives in costAccounting.
+    const knownCostUsd = costsKnown && !costAccounting.mixed
+      ? mine.reduce((s, r) => s + (r.actual_cost_usd ?? 0), 0)
+      : null;
+    const attempts = armAttempts(manifest, rows, arm.id);
+    const infraByClass: Partial<Record<ProtocolFailureClass, number>> = {};
+    for (const r of mine) {
+      if (rowAttempt(r) === "infra" && r.failure_class) {
+        infraByClass[r.failure_class] = (infraByClass[r.failure_class] ?? 0) + 1;
+      }
+    }
+    const infraAttempts = attempts.tasks.reduce((s, t) => s + t.attempts.filter((o) => o === "infra").length, 0);
+    const judgeableAttempts = mine.length - infraAttempts;
     const perTask: Record<string, { n: number; c: number }> = {};
     for (const r of mine) {
       const e = perTask[r.task_id] ?? { n: 0, c: 0 };
@@ -800,9 +950,21 @@ export function buildProtocolReport(manifest: ProtocolManifest, rows: ProtocolRo
       pairedCleanRate: clean.length ? clean.filter((r) => r.verified_pass).length / clean.length : null,
       pairedCleanCells: clean.length,
       failureTaxonomy: taxonomy,
+      infra: {
+        attempts: infraAttempts,
+        byClass: infraByClass,
+        share: mine.length ? infraAttempts / mine.length : null,
+      },
+      judgeableRate: judgeableAttempts ? passes / judgeableAttempts : null,
+      judgeableAttempts,
+      reliability: reliability(attempts.tasks, manifest.repeats),
+      flipRate: rerunFlipRate(attempts.tasks),
+      cheatingCells: mine.filter((r) => r.failure_class === "cheating").length,
       p50ElapsedMs: percentile(mine.map((r) => r.elapsed_ms), 0.5),
       p95ElapsedMs: percentile(mine.map((r) => r.elapsed_ms), 0.95),
       knownCostUsd,
+      costAccounting,
+      elapsedAccounting,
       costPerVerifiedSolveUsd: knownCostUsd !== null && passes > 0 ? knownCostUsd / passes : null,
       legVerdict,
     };
@@ -839,6 +1001,19 @@ export function buildProtocolReport(manifest: ProtocolManifest, rows: ProtocolRo
     arms,
     pairedExclusions,
     perTaskDeltas,
+    tieBrackets: tieBrackets(
+      manifest.arms.map((a) => armAttempts(manifest, rows, a.id)),
+      { seed: bootstrapSeed, resamples: opts.bootstrapResamples },
+    ),
+    pairwiseVsReference: manifest.arms.slice(1).map((arm) => ({
+      arm: arm.id,
+      bootstrap: pairedBootstrap(
+        armAttempts(manifest, rows, reference),
+        armAttempts(manifest, rows, arm.id),
+        { seed: bootstrapSeed, resamples: opts.bootstrapResamples },
+      ),
+    })),
+    bootstrapSeed,
   };
 }
 
@@ -856,6 +1031,24 @@ export function formatProtocolReport(report: ProtocolReport): string {
     lines.push(
       `  ${a.arm.padEnd(24)} all-started ${a.verifiedPasses}/${a.started} (${pct(a.allStartedRate)}) · paired-clean ${pct(a.pairedCleanRate)} over ${a.pairedCleanCells} cells · p50 ${a.p50ElapsedMs ?? "n/a"}ms p95 ${a.p95ElapsedMs ?? "n/a"}ms · cost/solve ${a.costPerVerifiedSolveUsd === null ? "unknown" : `$${a.costPerVerifiedSolveUsd.toFixed(4)}`} · failures: ${tax}`,
     );
+    const infraTax = Object.entries(a.infra.byClass).map(([k, v]) => `${k}=${v}`).join(" ") || "none";
+    const rel = a.reliability;
+    lines.push(
+      `  ${"".padEnd(24)} judgeable ${pct(a.judgeableRate)} over ${a.judgeableAttempts} attempts · infra excluded+reported ${a.infra.attempts} (${pct(a.infra.share)}: ${infraTax}) · pass-all-${rel.k} ${pct(rel.passAllK)} pass-any-${rel.k} ${pct(rel.passAnyK)}${rel.partialTasks ? ` (${rel.partialTasks} partial task(s))` : ""} · rerun-flip ${pct(a.flipRate.rate)} over ${a.flipRate.rerunTasks} rerun task(s)${a.cheatingCells ? ` · CHEATING cells ${a.cheatingCells} (scored fail)` : ""}`,
+    );
+    if (a.costAccounting.mixed) {
+      lines.push(
+        `  ${"".padEnd(24)} cost accounting MIXED sources — external $${a.costAccounting.external?.toFixed(4) ?? "unknown"} vs harness-self-reported $${a.costAccounting.selfReported?.toFixed(4) ?? "unknown"} (never merged into one total)`,
+      );
+    }
+  }
+  if (report.tieBrackets.length) {
+    lines.push(
+      `tie brackets (paired bootstrap, seed ${report.bootstrapSeed}; CI covering 0 = shared rank): ${report.tieBrackets.map((b) => `#${b.rank} [${b.arms.join(", ")}]`).join(" · ")}`,
+    );
+  }
+  for (const p of report.pairwiseVsReference) {
+    lines.push(`  vs reference ${p.arm}: ${p.bootstrap.verdict} — ${p.bootstrap.reason}`);
   }
   if (report.pairedExclusions.length) {
     lines.push(`paired-clean exclusions: ${report.pairedExclusions.length} block(s) — ${report.pairedExclusions.map((e) => `${e.taskId}#${e.trial} dirty:${e.dirtyArms.join("+")}`).join("; ")}`);

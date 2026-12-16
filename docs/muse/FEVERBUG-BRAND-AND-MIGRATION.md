@@ -2,6 +2,12 @@
 
 Owner direction: abandon RA's Egyptian mythology and existing visual identity. Use the owner's EZpenguin as the sibling-product style reference. Preserve Ponytail's usability and the harness repair mandates. This is a proposed name and visual system for owner sign-off, not permission to rename the repository, delete data, or publish a release. Existing RA repository remains the engineering source of truth until approval.
 
+## Proposed visual reference
+
+![Original FEVERBUG Y2K weirdcore visual concept](assets/feverbug-brand-concept.webp)
+
+Concept generated for the owner's review; optimized WebP in this branch. This is an original mood board, not a final standalone logo or production screenshot. Use its mascot silhouette, CRT head, violet/lime split and retro ink treatment as guide; produce separate approved brand assets before rollout.
+
 ## Name and character
 - Working name: FEVERBUG (display wordmark FEVERBUG; prose FeverBug; command `feverbug`, optionally `fb` only after collision checking). By FeverDream.dev. Before promotion check GitHub/npm/PyPI/brew/binary conflicts, domain and trademark availability; search is not a clearance opinion.
 - Positioning: local-first, provider-agnostic AI coding agent, with evidence-driven cloud escalation and verification. Not a malware/virus tool.

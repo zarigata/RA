@@ -835,7 +835,7 @@ stays unmerged.
   format risk named for director); provider-error asymmetry and
   clean-rate denominators unchecked until P10.2; evidence cache is
   per-process.
-- [ ] **P10.2 — Gate fix: invalid baseline can never promote.**
+- [x] **P10.2 — Gate fix: invalid baseline can never promote.**
   An invalid, zero-token, zero-call, provider-dead, or non-live
   baseline/comparator can never earn `tuned`/promotion, even if the
   new score increases; provider-degraded cells cannot promote.
@@ -846,6 +846,44 @@ stays unmerged.
   omitted timeout, impossible token usage, missing verifier, hidden
   routing changes (profile silently selecting a different model or
   hidden retry budget).
+  *Landed 2026-12-16 (a5964f4 + 9048ff8):* audit found promotion
+  computed in four places; all now consume one judge
+  (`ra/src/bench/validity.ts` judgeLeg/judgeRow): regression gate
+  (iterate.ts — the old zero-token PASS path, no leg validity at
+  all), tuned transition (status.ts — 5/6 provider-error leg tuned),
+  selector evidence (P10.1 residual closed: provider-degraded share
+  >25% PROVISIONAL cap + full clean-rate denominator required both
+  arms; legacy cleanTasks derived from raw JSONL rows, summary-vs-
+  rows pass@1 mismatch voids evidence), delta report (INVALID
+  flagged, never rework-counted), capability registry (invalid legs
+  never feed bestPassAt1). Gate also refuses hidden model swap +
+  unmatched task set; summaries record profile fingerprints + retry
+  budgets (fingerprint binds selector evidence to exact config);
+  rows stamp verifierStatus/timeoutMs/usageUnknown; scoreRows fake
+  passes never count, impossible usage (>10M tokens/row PROVISIONAL)
+  marked unknown + excluded from medians, outcome retained;
+  runVerify: headline pass with zero/failing checks is not a pass,
+  missing verifier + omitted timeout named, never pass.
+  *Negative control:* pre-fix replay — zero-token baseline gate
+  PASSed 0%→50%, provider-degraded transition tuned, hidden model
+  swap PASSed; all refused post-fix.
+  *Proof:* +30 tests `ra/tests/bench-validity.test.ts` (all named
+  regressions); scoped 121/0; full ra offline 3,460 pass / 5 fail
+  across 227 files under multi-crew load — all 5 contention/TLS
+  flakes outside touched areas, each passes solo (webfetch TLS,
+  session/repomap/board/sessions-v2 timeouts; earlier run 3,462/3
+  with 2 gate-fixture pins since fixed + same webfetch flake);
+  anubis 385 pass / 2 skip / 0 fail across 40 files. Live survey:
+  4 profiles kept on evidence (kimi-k3.1-pro, nemotron-3-ultra,
+  glm-5.3, qwen4-35b-a3b); minimax-m3.1-flash evidence now invalid
+  (66.7% infra, clean 5/8 tasks) → generic default, was 5 kept.
+  No visible UI surface changed (CLI/Board reason text only), no
+  captures. Residuals: pre-P10.2 tuned records in eval-status.json
+  not re-audited/revoked (selector already generic-defaults them
+  without valid evidence; revocation is a director call); legacy
+  rows without verifierStatus still score as before (new rows
+  always stamped); degraded-share + plausible-token caps
+  PROVISIONAL. Next: P10.3.
 - [ ] **P10.3 — Resolved-config instrumentation + stage timings.**
   Instrument the fully resolved generic/profile configs at the same
   served model (system-prompt tokens, context allocation, tools +

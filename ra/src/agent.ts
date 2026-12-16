@@ -74,6 +74,7 @@ import {
   type RepairRunState,
   type ResolvedHarness,
 } from "./harness/wiring.ts";
+import { StageTimer, type StageTimings } from "./harness/resolved-config.ts";
 import {
   assembleStructuredSummary,
   buildReinjectionSet,
@@ -162,6 +163,10 @@ export interface TaskResult {
   /** P6.4 (2026-12-09): attempted tool calls across the run (exact
    * unexecutable-rate denominator). Absent when no repair pass ran. */
   toolCallAttempts?: number;
+  /** P10.3: measured stage timings (generation/ttft/tool/retry/
+   * verification). Only stages that actually ran appear — an absent
+   * stage was never measured, never a simulated 0. */
+  stageTimings?: StageTimings;
   /** Attempted calls repair could not make executable (numerator). */
   toolCallFailures?: number;
   /** P7: the routing decision that selected this run's level+model
@@ -1174,7 +1179,7 @@ function recordSpend(
 }
 
 /** One retry with backoff on transient errors; permanent errors pass through. */
-export async function withRetry<T>(fn: () => Promise<T>, retries = 1, delayMs = 600): Promise<T> {
+export async function withRetry<T>(fn: () => Promise<T>, retries = 1, delayMs = 600, opts?: { onWait?: (ms: number) => void }): Promise<T> {
   try {
     return await fn();
   } catch (e) {
@@ -1186,8 +1191,11 @@ export async function withRetry<T>(fn: () => Promise<T>, retries = 1, delayMs = 
       // over to the next lane instead of stalling the run.
       const hint = providerKindOf(e) === "rate-limit" ? (e as { retryAfterMs?: number }).retryAfterMs : undefined;
       const wait = hint != null ? Math.min(Math.max(delayMs, hint), 120_000) : delayMs;
+      // P10.3: the retry stage is the backoff wait itself, measured.
+      const waitStart = Date.now();
       await new Promise((r) => setTimeout(r, wait));
-      return withRetry(fn, retries - 1, delayMs * 2);
+      opts?.onWait?.(Date.now() - waitStart);
+      return withRetry(fn, retries - 1, delayMs * 2, opts);
     }
     throw e;
   }
@@ -1363,6 +1371,11 @@ export interface RunTaskAgentOptions {
   /** P6.4 bench seam: caller-owned repair counters (attempted/failed
    * tool calls), accumulated across the run incl. failure paths. */
   repairTotals?: { attempts: number; failures: number };
+  /** P10.3 bench seam: caller-owned stage timer (generation/ttft/
+   * tool/retry/verification), accumulated across continuations and
+   * readable even when the run throws. Absent = internal timer,
+   * snapshot attached to the result. */
+  stageTimings?: StageTimer;
 }
 
 export async function runTaskAgent(
@@ -1397,19 +1410,20 @@ async function runAdaptive(
   // Bench seam: a caller-owned totals object accumulates even when the
   // run throws mid-cell (dead cells still attempted tool calls).
   const repairTotals = runOpts.repairTotals ?? { attempts: 0, failures: 0 };
-  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated, toolCallAttempts: repairTotals.attempts, toolCallFailures: repairTotals.failures });
+  const stageTimer = runOpts.stageTimings ?? new StageTimer();
+  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated, toolCallAttempts: repairTotals.attempts, toolCallFailures: repairTotals.failures, ...(stageTimer.measured ? { stageTimings: stageTimer.snapshot() } : {}) });
   const stats: ContextStats = { windowTokens: 0, usedTokens: 0, source: "", resumes: 0, compactions: 0, escalations: 0 };
   const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
   // P6.4: stats ride both paths — legacy compaction events must land
   // in the run record too, never vanish with the non-adaptive branch.
-  if (!adaptive) return attachStats(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals, repairTotals }));
-  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals, repairTotals });
+  if (!adaptive) return attachStats(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals, repairTotals, stageTimings: stageTimer }));
+  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals, repairTotals, stageTimings: stageTimer });
   let resumes = 0;
   while (result.status === "resumable" && resumes < policy.resumeLimit) {
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride });
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1424,7 +1438,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1447,7 +1461,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[] } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[] } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -2074,6 +2088,20 @@ async function executeTaskAgent(
     const thinkingBudget = (effortParams.params.thinking as { budget_tokens?: number } | undefined)?.budget_tokens;
     const chat = async () => {
       const signal = reserveCall();
+      // P10.3: generation = wall time in the model call (failed
+      // attempts included — the time was spent in that stage); TTFT =
+      // call start → first streamed token, recorded only when the
+      // stream actually delivers one. Backoff waits are the separate
+      // retry stage (withRetry onWait below).
+      const genStart = Date.now();
+      let ttftRecorded = false;
+      const onToken = (token: string) => {
+        if (!ttftRecorded) {
+          ttftRecorded = true;
+          opts.stageTimings?.add("ttft", Date.now() - genStart);
+        }
+        renderer?.(token);
+      };
       // Anthropic thinking: the profile effort budget rides the
       // per-call seam; AnthropicClient still honours explicit
       // provider config (thinkingBudgetFor) when no budget is passed.
@@ -2086,7 +2114,7 @@ async function executeTaskAgent(
         // P6.1: slow/cold gateway-local models need a longer leash
         // than the 180s client default; bench live sets this.
         ...(Number(env.RA_CHAT_TIMEOUT_MS) > 0 ? { timeoutMs: Number(env.RA_CHAT_TIMEOUT_MS) } : {}),
-        onToken: renderer,
+        onToken,
         // Anthropic requires budget_tokens < max_tokens: raise the
         // output cap with the budget or high effort crashes the call.
         ...(thinkingBudget != null ? { thinkingBudget, maxTokens: thinkingBudget + 8192 } : {}),
@@ -2097,6 +2125,7 @@ async function executeTaskAgent(
         ...(adaptive && ledger ? { contextTokens: ledger.windowTokens } : {}),
         });
       } catch (e) {
+        opts.stageTimings?.add("generation", Date.now() - genStart);
         // Client-layer blank: the stream produced no content and the
         // client threw its empty-payload error before a response
         // object existed. Same provider-side class, same guard.
@@ -2112,6 +2141,7 @@ async function executeTaskAgent(
       // non-retryable and chatWithFallback fails over (or the run
       // stops) with the class named — never blind-retry to the wall
       // clock. A healthy completion resets the streak.
+      opts.stageTimings?.add("generation", Date.now() - genStart);
       if (!response.content.trim()) {
         recordBlankReply(usedModel);
         throw blankReplyError(usedModel, blankStreak, BLANK_REPLY_BOUND);
@@ -2124,7 +2154,7 @@ async function executeTaskAgent(
     // exhausted (cooldown) and keep failing over — never silently abort work.
     const chatWithFallback = async () => {
       try {
-        return await withRetry(chat, transientRetriesFor(harness.profile));
+        return await withRetry(chat, transientRetriesFor(harness.profile), 600, { onWait: (ms) => opts.stageTimings?.add("retry", ms) });
       } catch (e) {
         // Context overflow is not an outage and the fallback chain can't fix
         // an unsendable prompt — checkpoint + resume instead (ra.78).
@@ -2178,7 +2208,7 @@ async function executeTaskAgent(
               hintProfileId = harness.profile.id;
               hintRefreshed = true;
             }
-            const r = await withRetry(chat, transientRetriesFor(harness.profile));
+            const r = await withRetry(chat, transientRetriesFor(harness.profile), 600, { onWait: (ms) => opts.stageTimings?.add("retry", ms) });
             fallbackEvents.push({ from: primary, to: candidate, reason, ms: Date.now() - t0, profile: harness.profile.id, ...(hintRefreshed ? { hintRefreshed } : {}) });
             // P7 §17 F: failure classified (L1), approved alternative
             // named, run state (messages) preserved across the fallback.
@@ -2283,7 +2313,8 @@ async function executeTaskAgent(
     }
 
     const filesBefore = ctx.filesWritten?.length ?? 0;
-    const tool = await execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel }, toolSubset, approvals, editReview: opts.editReview ?? config.edit_review ?? "auto", questionSurface: opts.questionSurface, steerPoll: opts.steerPoll });
+    const execTool = () => execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel }, toolSubset, approvals, editReview: opts.editReview ?? config.edit_review ?? "auto", questionSurface: opts.questionSurface, steerPoll: opts.steerPoll });
+    const tool = await (opts.stageTimings ? opts.stageTimings.time("tool", execTool) : execTool());
     // P5.4 NDJSON events: one step.tool per executed tool call, plus a
     // step.edit when the call mutated files. DONE is stage completion
     // (the runner's step.done), not a tool event.
@@ -2429,7 +2460,7 @@ async function executeTaskAgent(
       // loop continues within limits; exhausting rejections ends the
       // run partial — never fake-done.
       if (p7Active) {
-        lastVerification = runIndependentVerification({ cwd: ctx.cwd, resolved: intelligence, lastFailingTests });
+        lastVerification = opts.stageTimings ? opts.stageTimings.timeSync("verification", () => runIndependentVerification({ cwd: ctx.cwd, resolved: intelligence, lastFailingTests })) : runIndependentVerification({ cwd: ctx.cwd, resolved: intelligence, lastFailingTests });
         // P7 M5 quality tribunal (§9): independent code/testing/
         // security/visual reviewers judge the run's diff — the
         // builder never judges its own work. Completion requires a

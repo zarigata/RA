@@ -295,3 +295,113 @@ describe("usage provenance + final test result", () => {
     expect(buildFinalTestResult({ status: "not-run" })).toEqual({ status: "not-run", checksPassed: 0, checksTotal: 0, failedChecks: [] });
   });
 });
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadBenchMeta, recordedLane, runBench, type BenchLane } from "../src/bench/run.ts";
+import { withRetry } from "../src/agent.ts";
+
+const TASKS_ROOT = join(import.meta.dir, "..", "..", "benchmarks", "tasks");
+
+describe("bench stamping (P10.3 consumer)", () => {
+  test("recorded run stamps resolved configs, stage timings, provenance, final test", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ra-p103-bench-"));
+    try {
+      const { summary, rows } = await runBench({
+        suite: "tb",
+        model: "recorded/qwen3-coder-30b",
+        profileIds: ["qwen3-coder-30b", "generic"],
+        runs: 1,
+        taskIds: ["tb-dedupe"],
+        lane: recordedLane(),
+        cwd,
+        tasksRoot: TASKS_ROOT,
+        statusPath: join(cwd, "eval-status.json"),
+        now: () => new Date("2026-12-16T13:40:00Z"),
+      });
+      expect(rows.length).toBe(2);
+      // Resolved configs for both legs at the same served model.
+      const configs = summary.resolvedConfigs!;
+      expect(Object.keys(configs).sort()).toEqual(["generic", "qwen3-coder-30b"]);
+      expect(configs.generic!.servedModel).toBe("recorded/qwen3-coder-30b");
+      expect(configs["qwen3-coder-30b"]!.servedModel).toBe("recorded/qwen3-coder-30b");
+      expect(configs.generic!.systemPrompt.source).toBe("tool-hint");
+      expect(configs.generic!.routing).toEqual({ pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass: "recorded" });
+      expect(configs.generic!.limits.maxSteps).toBe(24);
+      expect(configs.generic!.limits.chatTimeoutMs).toBeNull();
+      // Meta sidecar carries the same snapshots (resume truth).
+      const meta = loadBenchMeta(summary.runId, join(cwd, "benchmarks", "runs"));
+      expect(meta?.resolvedConfigs?.generic?.fingerprint).toBe(configs.generic!.fingerprint);
+      // Rows: measured stages only — recorded lane has no generation/ttft.
+      for (const row of rows) {
+        expect(row.stageTimings?.queue?.calls).toBe(1);
+        expect(row.stageTimings?.verification?.calls).toBe(1);
+        expect(row.stageTimings?.tool?.calls).toBe(1);
+        expect(row.stageTimings?.generation).toBeUndefined();
+        expect(row.stageTimings?.ttft).toBeUndefined();
+        expect(row.usageProvenance?.source).toBe("recorded-estimate");
+        expect(row.usageProvenance?.tokensIn).toBe(row.tokensIn);
+        expect(row.finalTest?.status).toBe(row.verifierStatus);
+        expect(row.finalTest!.checksTotal).toBeGreaterThan(0);
+        expect(row.finalTest!.checksPassed).toBe(row.finalTest!.checksTotal);
+      }
+      // Summary medians: measured stages present, generation absent.
+      expect(summary.stageTimingMedians?.generic?.queue).toBeGreaterThanOrEqual(0);
+      expect(summary.stageTimingMedians?.generic?.generation).toBeUndefined();
+      // No endpoint/secret shapes anywhere in the stamped summary.
+      expect(JSON.stringify(summary)).not.toMatch(/https?:\/\//);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("lane stage timings merge with queue + bench verification (verification sums)", async () => {
+    const lane: BenchLane = async () => ({
+      tokensIn: 10, tokensOut: 5, costUsd: 0, wallMs: 7, tokensEstimated: false,
+      stageTimings: { generation: { ms: 100, calls: 2 }, ttft: { ms: 40, calls: 2 }, verification: { ms: 3, calls: 1 } },
+      usageProvenance: { source: "provider", tokensIn: 10, tokensOut: 5, calls: 2 },
+    });
+    const cwd = mkdtempSync(join(tmpdir(), "ra-p103-merge-"));
+    try {
+      const { rows } = await runBench({
+        suite: "tb",
+        model: "recorded/qwen3-coder-30b",
+        profileIds: ["generic"],
+        runs: 1,
+        taskIds: ["tb-dedupe"],
+        lane,
+        cwd,
+        tasksRoot: TASKS_ROOT,
+        statusPath: join(cwd, "eval-status.json"),
+        now: () => new Date("2026-12-16T13:41:00Z"),
+      });
+      const row = rows[0]!;
+      expect(row.stageTimings?.generation).toEqual({ ms: 100, calls: 2 });
+      expect(row.stageTimings?.ttft).toEqual({ ms: 40, calls: 2 });
+      // Agent-internal verification (3ms×1) + bench verifier span sum.
+      expect(row.stageTimings?.verification?.calls).toBe(2);
+      expect(row.stageTimings!.verification!.ms).toBeGreaterThanOrEqual(3);
+      expect(row.usageProvenance?.source).toBe("provider");
+      // Lane did no work: verifier fails the untouched fixture, honestly.
+      expect(row.finalTest?.status).toBe("fail");
+      expect(row.finalTest!.failedChecks.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("withRetry reports measured backoff waits (retry stage source)", async () => {
+    const waits: number[] = [];
+    let attempts = 0;
+    const transient = Object.assign(new Error("503 upstream"), { status: 503 });
+    const out = await withRetry(async () => {
+      attempts++;
+      if (attempts < 3) throw transient;
+      return "ok";
+    }, 3, 5, { onWait: (ms) => waits.push(ms) });
+    expect(out).toBe("ok");
+    expect(waits.length).toBe(2);
+    expect(waits.every((ms) => ms >= 0)).toBe(true);
+  });
+});

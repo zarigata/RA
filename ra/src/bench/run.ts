@@ -35,6 +35,17 @@ import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
 import { applyTransition, evaluateTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
 import { judgeRow, rowPassCounts } from "./validity.ts";
 import { profileFingerprint } from "../harness/selector.ts";
+import {
+  buildFinalTestResult,
+  buildResolvedConfig,
+  buildUsageProvenance,
+  medianStageTimings,
+  StageTimer,
+  type FinalTestResult,
+  type ResolvedConfig,
+  type StageTimings,
+  type UsageProvenance,
+} from "../harness/resolved-config.ts";
 import { paretoReport } from "./pareto.ts";
 import {
   cleanupWorktree,
@@ -127,6 +138,13 @@ export interface LaneResult {
   toolCallAttempts?: number;
   /** Attempted calls repair could not make executable. */
   toolCallFailures?: number;
+  /** P10.3: measured stage timings from the lane (generation/ttft/
+   * tool/retry/verification). Absent stage = not measured in this
+   * lane (recorded lane has no generation — no model ran). Queue +
+   * bench verification stages are added by the runner. */
+  stageTimings?: StageTimings;
+  /** P10.3: where the token numbers came from. */
+  usageProvenance?: UsageProvenance;
 }
 
 export type BenchLane = (input: LaneInput) => Promise<LaneResult>;
@@ -151,11 +169,17 @@ export function recordedLane(opts: { skipTasks?: string[] } = {}): BenchLane {
     const t0 = Date.now();
     const promptChars = scaffold.system.length + scaffold.user.length;
     let outChars = 0;
+    // P10.3: the tool stage is the real replay file work. The stated
+    // latency sleep below is a simulation model, never stamped as a
+    // measured stage; generation/ttft stay absent (no model ran).
+    const timer = new StageTimer();
     if (!opts.skipTasks?.includes(task.meta.id)) {
+      const done = timer.start("tool");
       // Replace worktree contents with the reference solved state.
       for (const e of readdirSync(worktree)) rmSync(join(worktree, e), { recursive: true, force: true });
       copyTree(join(task.dir, "solution"), worktree);
       outChars = treeBytes(join(task.dir, "solution"));
+      done();
     }
     const tokensIn = Math.ceil(promptChars / 4);
     const tokensOut = Math.ceil(outChars / 4);
@@ -166,6 +190,8 @@ export function recordedLane(opts: { skipTasks?: string[] } = {}): BenchLane {
       costUsd: estimateCost(model, tokensIn, tokensOut),
       wallMs: Date.now() - t0,
       tokensEstimated: true,
+      ...(timer.measured ? { stageTimings: timer.snapshot() } : {}),
+      usageProvenance: buildUsageProvenance({ source: "recorded-estimate", tokensIn, tokensOut }),
     };
   };
 }
@@ -197,6 +223,8 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
     // P6.4: repair counters ride the cell like usage does — the error
     // path below must carry them too (a dead cell still attempted calls).
     const repairTotals = { attempts: 0, failures: 0 };
+    // P10.3: caller-owned stage timer, readable on the error path too.
+    const stageTimer = new StageTimer();
     const usageDelta = (): LaneResult => {
       const after = loadUsage();
       let tokensIn = 0;
@@ -212,7 +240,15 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
           costUsd += estimateCost(m, inD, outD);
         }
       }
-      return { tokensIn, tokensOut, costUsd, wallMs: Date.now() - t0, tokensEstimated: false, toolCallAttempts: repairTotals.attempts, toolCallFailures: repairTotals.failures };
+      return {
+        tokensIn, tokensOut, costUsd, wallMs: Date.now() - t0, tokensEstimated: false,
+        toolCallAttempts: repairTotals.attempts, toolCallFailures: repairTotals.failures,
+        ...(stageTimer.measured ? { stageTimings: stageTimer.snapshot() } : {}),
+        // Ledger delta: provider-reported usage where the provider
+        // sent it, chars/4 where it did not — labelled mixed, never
+        // upgraded to pure provider provenance.
+        usageProvenance: buildUsageProvenance({ source: "mixed-ledger", tokensIn, tokensOut }),
+      };
     };
     try {
       await runTaskAgent(
@@ -226,7 +262,7 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
       // Slow/cold gateway-local models: 10-minute chat leash unless
       // the captain set one. 429s retry via typed-error backoff.
       { RA_CHAT_TIMEOUT_MS: "600000", ...env },
-      { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id, pinModel: true, repairTotals },
+      { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id, pinModel: true, repairTotals, stageTimings: stageTimer },
       );
     } catch (e) {
       // P5.2: a failed cell still consumed tokens and wall-clock —
@@ -278,6 +314,15 @@ export interface BenchRow {
   /** P10.2: token usage impossible (validity.ts) — outcome retained,
    * usage unknown, excluded from medians. */
   usageUnknown?: boolean;
+  /** P10.3: measured stage timings for this cell (queue = wait from
+   * run start to cell start in the sequential cell queue;
+   * verification = independent verifier wall time). Only measured
+   * stages appear. */
+  stageTimings?: StageTimings;
+  /** P10.3: raw usage provenance for this cell's token numbers. */
+  usageProvenance?: UsageProvenance;
+  /** P10.3: final independent test result (verifier checks). */
+  finalTest?: FinalTestResult;
 }
 
 export interface ProfileScore {
@@ -479,6 +524,13 @@ export interface BenchSummary {
   /** P10.2: retry budget (maxAttempts) per profile leg, recorded so
    * a hidden retry-budget change is visible in the summary. */
   retryBudgets?: Record<string, number>;
+  /** P10.3: fully resolved, redacted config per profile leg at the
+   * served model — generic-vs-profile differences are read from
+   * these snapshots, not assumed. */
+  resolvedConfigs?: Record<string, ResolvedConfig>;
+  /** P10.3: median measured stage ms per profile leg (stages no row
+   * measured are absent). */
+  stageTimingMedians?: Record<string, Partial<Record<string, number>>>;
 }
 
 // ------------------------------------------------------------ checkpointing
@@ -530,6 +582,8 @@ export interface BenchRunMeta {
   /** P10.2: profile fingerprints + retry budgets at fire time. */
   profileFingerprints?: Record<string, string>;
   retryBudgets?: Record<string, number>;
+  /** P10.3: resolved redacted configs at fire time. */
+  resolvedConfigs?: Record<string, ResolvedConfig>;
 }
 
 export function benchCellKey(profileId: string, taskId: string, runIndex: number): string {
@@ -660,6 +714,17 @@ export function buildBenchSummary(
     ...(opts.resumed ? { resumed: true } : {}),
     ...(meta.profileFingerprints ? { profileFingerprints: meta.profileFingerprints } : {}),
     ...(meta.retryBudgets ? { retryBudgets: meta.retryBudgets } : {}),
+    ...(meta.resolvedConfigs ? { resolvedConfigs: meta.resolvedConfigs } : {}),
+    ...(() => {
+      // P10.3: median measured stage ms per leg; legs/stages with no
+      // measured row stay absent rather than reporting 0.
+      const medians: Record<string, Partial<Record<string, number>>> = {};
+      for (const profileId of meta.profileIds) {
+        const m = medianStageTimings(rows.filter((r) => r.profileId === profileId));
+        if (Object.keys(m).length) medians[profileId] = m;
+      }
+      return Object.keys(medians).length ? { stageTimingMedians: medians } : {};
+    })(),
     ...(() => {
       const checkpoint = isCheckpointTag(meta.checkpoint)
         ? meta.checkpoint
@@ -711,6 +776,16 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       mismatch("profileIds", meta.profileIds.join(","), opts.profileIds.join(","));
     }
     if (meta.scaffoldVersion !== SCAFFOLD_VERSION) mismatch("scaffoldVersion", meta.scaffoldVersion, SCAFFOLD_VERSION);
+    // P10.3: a profile edited between fire and resume is a different
+    // measurement — refuse by name instead of mixing configs in one run.
+    if (meta.profileFingerprints) {
+      for (const id of meta.profileIds) {
+        const nowFp = profileFingerprint(resolveForcedHarness(id).profile);
+        if (meta.profileFingerprints[id] && meta.profileFingerprints[id] !== nowFp) {
+          mismatch(`profileFingerprint[${id}]`, meta.profileFingerprints[id], nowFp);
+        }
+      }
+    }
   }
 
   const now = meta ? new Date(meta.startedAt) : (opts.now ?? (() => new Date()))();
@@ -787,6 +862,26 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       cwd,
       profileFingerprints: Object.fromEntries(profiles.map((pr) => [pr.id, profileFingerprint(pr)])),
       retryBudgets: Object.fromEntries(profiles.map((pr) => [pr.id, pr.retry.maxAttempts])),
+      // P10.3: fully resolved redacted config per leg at the served
+      // model. System-prompt measurement is the profile-derived
+      // tool-hint section the runner injects (the full live prompt
+      // also carries role/project sections, not profile-derived);
+      // time budgets the bench does not itself set stay null.
+      resolvedConfigs: Object.fromEntries(profiles.map((pr) => [pr.id, buildResolvedConfig({
+        servedModel: opts.model,
+        profile: pr,
+        selection: resolveForcedHarness(pr.id).selection,
+        systemPromptText: buildToolHint([...BENCH_TOOLS], [], pr),
+        systemPromptSource: "tool-hint",
+        toolVerbs: [...BENCH_TOOLS],
+        maxSteps: BENCH_MAX_STEPS,
+        routing: { pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass: opts.live ? "unknown" : "recorded" },
+        completionCriteria: [
+          "DONE verb with summary ends the cell",
+          "independent verifier checks pass (finalTest)",
+          `completion-repair nudges bounded by profile retry budget`,
+        ],
+      })])),
     };
     if (writeArtifacts) {
       mkdirSync(runsDir, { recursive: true });
@@ -811,6 +906,9 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     model: opts.model,
   };
   await opts.emitTree?.(rootEvent);
+  // P10.3: cells run sequentially; a cell's queue stage is its real
+  // wait from run start until its lane starts.
+  const runStartMs = Date.now();
 
   outer: for (const profile of profiles) {
     for (const task of tasks) {
@@ -833,6 +931,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
           kind: "llm",
           model: opts.model,
         });
+        const cellQueueMs = Date.now() - runStartMs;
         try {
           // P6.1: a provider failure fails the CELL, never the wave —
           // slow/cold gateway-local models time out and 429; the row
@@ -848,7 +947,12 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             laneResult = (e as { laneResult?: LaneResult }).laneResult
               ?? { tokensIn: 0, tokensOut: 0, costUsd: 0, wallMs: 0, tokensEstimated: false };
           }
-          const verify = laneError ? { pass: false, checks: [] as { name: string; pass: boolean }[], error: laneError } : await runVerify(task, worktree);
+          // P10.3: verification stage = independent verifier wall
+          // time (absent when the lane died and no verifier ran).
+          const verifyTimer = new StageTimer();
+          const verify = laneError
+            ? { pass: false, checks: [] as { name: string; pass: boolean }[], error: laneError }
+            : await verifyTimer.time("verification", () => runVerify(task, worktree));
           spent += laneResult.costUsd;
           const failedChecks = verify.checks.filter((c) => !c.pass).map((c) => c.name);
           const row: BenchRow = {
@@ -869,6 +973,28 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             costUsd: laneResult.costUsd,
             verifierStatus: laneError ? "not-run" : verify.error ? "unavailable" : verify.pass ? "pass" : "fail",
             timeoutMs: task.meta.timeoutMs,
+            // P10.3 stamps: measured stages (lane + queue + verifier),
+            // raw usage provenance, final independent test result.
+            stageTimings: (() => {
+              const merged: StageTimings = { ...(laneResult.stageTimings ?? {}), queue: { ms: cellQueueMs, calls: 1 } };
+              const benchVerify = verifyTimer.snapshot().verification;
+              if (benchVerify) {
+                const prior = merged.verification;
+                merged.verification = prior
+                  ? { ms: prior.ms + benchVerify.ms, calls: prior.calls + benchVerify.calls }
+                  : benchVerify;
+              }
+              return merged;
+            })(),
+            usageProvenance: laneResult.usageProvenance ?? buildUsageProvenance({
+              source: laneResult.tokensEstimated ? (opts.live ? "estimated-chars4" : "recorded-estimate") : "provider",
+              tokensIn: laneResult.tokensIn,
+              tokensOut: laneResult.tokensOut,
+            }),
+            finalTest: buildFinalTestResult({
+              status: laneError ? "not-run" : verify.error ? "unavailable" : verify.pass ? "pass" : "fail",
+              checks: verify.checks,
+            }),
             ...(judgeRow({ tokensIn: laneResult.tokensIn, tokensOut: laneResult.tokensOut }).usageKnown
               ? {}
               : { usageUnknown: true }),

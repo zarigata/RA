@@ -367,6 +367,19 @@ URLs hidden, private-file warning flagged); Advanced reads the exact
 body, path and source. Reading runs nothing and counts as no use;
 **Use this skill** in the viewer only arms the composer chip.
 
+## Reading a skill from the TUI
+
+In the TUI skills browser (`/skills`), **v** (or →) on a skill — or
+`/skills show <name>` anywhere — opens the same read-only viewer
+(2026-12-15): exact instructions RA would follow, capped at the
+8,000-char injection cap with honest truncation and the real total,
+scrollable with ↑↓/pgup/pgdn/wheel. Enter uses the skill, Esc returns
+to the list with your place kept. The TUI is a local advanced surface,
+so the body is exact like Board Advanced/`ra skills show` — but
+terminal control/escape sequences in skill text are stripped before
+rendering, so a hostile imported skill cannot paint over the TUI or
+retitle the window. Reading runs nothing and counts as no use.
+
 ## Editing a skill from the Board
 
 **Edit this skill** (starter card + viewer, advanced registry

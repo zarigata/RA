@@ -219,6 +219,8 @@ describe("one-variable ablation planner (P10.4)", () => {
     ["review-loop", "always"],
     ["retry-backoff", 5],
     ["delegation", true],
+    ["compaction", 0.8],
+    ["tool-set", "minimal"],
   ];
 
   test("every variable kind plans from generic with only its declared fields moved", () => {
@@ -237,7 +239,9 @@ describe("one-variable ablation planner (P10.4)", () => {
 
   test("single-field variables move exactly one behaviour field", () => {
     for (const [variable, value] of cases) {
-      if (["prompt", "reasoning-effort", "review-loop", "retry-backoff"].includes(variable)) continue;
+      // delegation also moves settings.disabledFeatures (P11.4 derived
+      // record), so it is a declared group like review-loop.
+      if (["prompt", "reasoning-effort", "review-loop", "retry-backoff", "delegation"].includes(variable)) continue;
       const plan = planAblation(armRunConfig("generic"), variable, value);
       if (!plan.ok) throw new Error(plan.errors.join("; "));
       expect(plan.changedFields).toHaveLength(1);

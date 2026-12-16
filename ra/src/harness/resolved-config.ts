@@ -178,6 +178,57 @@ export interface ResolvedConfig {
   completion: {
     criteria: string[];
   };
+  /**
+   * Settings-record parity (P11.4, HF Harness Leaderboard
+   * docs/harness-settings.md shape): the fields a board settings
+   * record carries that the sections above did not name — whether
+   * context/output limits were GIVEN to the harness or assumed by
+   * it, compaction policy kind, sampling beyond temperature,
+   * disabled features, permissions, and loop caps. Only NEW facts
+   * live here (no value duplicates an existing section, so a
+   * one-variable diff still moves exactly its declared fields);
+   * unknown facts stay null/"unknown"/"not-recorded", never
+   * invented. External board numbers are theirs, never RA results.
+   */
+  settings: {
+    contextLimits: {
+      /** "given" = caller/board told the harness the real window;
+       * "profile-assumed" = profile default, nobody verified it. */
+      windowSource: "given" | "profile-assumed";
+      givenWindowTokens: number | null;
+      /** "given" = an output cap was actually set/sent;
+       * "not-sent-provider-default" = provider default decides. */
+      outputSource: "given" | "not-sent-provider-default";
+      givenOutputTokens: number | null;
+    };
+    compactionPolicy: {
+      /** Derived from the profile threshold; numbers stay in
+       * context.compaction (not duplicated here). */
+      kind: "auto-threshold" | "none-recorded";
+      trigger: "fraction-of-context-budget" | "unknown";
+      /** Model that summarises, when recorded; null = not recorded. */
+      summaryModel: string | null;
+    };
+    samplingExtra: {
+      topP: number | null;
+      topK: number | null;
+      seed: number | null;
+    };
+    /** Features known OFF for this run (derived only from known
+     * facts + caller list; unknown verb list derives nothing). */
+    disabledFeatures: string[];
+    permissions: {
+      approval: string;
+      sandbox: string;
+      network: string;
+    };
+    loopBounds: {
+      maxStepsSource: "given" | "not-recorded";
+      tokenCapTokens: number | null;
+      costCapUsd: number | null;
+      capsSource: "given" | "not-recorded";
+    };
+  };
 }
 
 export interface ResolvedConfigInput {
@@ -207,6 +258,24 @@ export interface ResolvedConfigInput {
   taskTimeoutMs?: number;
   routing?: Partial<ResolvedConfig["routing"]>;
   completionCriteria?: readonly string[];
+  // P11.4 settings-record inputs. All optional; absent = not
+  // recorded (null/unknown in the snapshot), never assumed.
+  /** Real context window given to the harness (board/caller). */
+  givenContextTokens?: number;
+  /** Longest reply given to the harness (board/caller). */
+  givenOutputTokens?: number;
+  compactionSummaryModel?: string;
+  topP?: number;
+  topK?: number;
+  seed?: number;
+  disabledFeatures?: readonly string[];
+  permissions?: { approval?: string; sandbox?: string; network?: string };
+  tokenCapTokens?: number;
+  costCapUsd?: number;
+}
+
+function positiveOrNull(n: unknown): number | null {
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
 }
 
 /**
@@ -297,6 +366,54 @@ export function buildResolvedConfig(input: ResolvedConfigInput): ResolvedConfig 
       endpointClass: input.routing?.endpointClass ?? "unknown",
     },
     completion: { criteria: scrubList(criteria, 16) },
+    settings: buildSettingsRecord(input, p),
+  };
+}
+
+/** P11.4 settings record: derived only from known facts. Invalid
+ * numeric inputs (NaN/Infinity/negative/out-of-range) become null —
+ * a hostile caller cannot stamp a plausible-looking limit. */
+function buildSettingsRecord(input: ResolvedConfigInput, p: HarnessProfile): ResolvedConfig["settings"] {
+  const givenWindow = positiveOrNull(input.givenContextTokens) ?? positiveOrNull(input.usableWindowTokens);
+  const givenOutput = positiveOrNull(input.givenOutputTokens) ?? positiveOrNull(input.maxOutputTokens);
+  const disabled = new Set<string>(scrubList(input.disabledFeatures, 32).filter(Boolean));
+  if (p.retry.selfReview === "none") disabled.add("self-review");
+  if (input.toolVerbs !== undefined && !input.toolVerbs.includes("task")) disabled.add("delegation");
+  const perm = (v: string | undefined) => {
+    const s = v === undefined ? "" : scrubConfigString(v).trim();
+    return s ? s : "unknown";
+  };
+  const tokenCap = positiveOrNull(input.tokenCapTokens);
+  const costCap = positiveOrNull(input.costCapUsd);
+  return {
+    contextLimits: {
+      windowSource: givenWindow !== null ? "given" : "profile-assumed",
+      givenWindowTokens: givenWindow,
+      outputSource: givenOutput !== null ? "given" : "not-sent-provider-default",
+      givenOutputTokens: givenOutput,
+    },
+    compactionPolicy: {
+      kind: p.compaction.thresholdFrac > 0 ? "auto-threshold" : "none-recorded",
+      trigger: p.compaction.thresholdFrac > 0 ? "fraction-of-context-budget" : "unknown",
+      summaryModel: input.compactionSummaryModel ? scrubConfigString(input.compactionSummaryModel) : null,
+    },
+    samplingExtra: {
+      topP: typeof input.topP === "number" && Number.isFinite(input.topP) && input.topP >= 0 && input.topP <= 1 ? input.topP : null,
+      topK: typeof input.topK === "number" && Number.isInteger(input.topK) && input.topK > 0 ? input.topK : null,
+      seed: typeof input.seed === "number" && Number.isInteger(input.seed) ? input.seed : null,
+    },
+    disabledFeatures: [...disabled].sort().slice(0, 32),
+    permissions: {
+      approval: perm(input.permissions?.approval),
+      sandbox: perm(input.permissions?.sandbox),
+      network: perm(input.permissions?.network),
+    },
+    loopBounds: {
+      maxStepsSource: finiteOrNull(input.maxSteps) !== null ? "given" : "not-recorded",
+      tokenCapTokens: tokenCap,
+      costCapUsd: costCap,
+      capsSource: tokenCap !== null || costCap !== null ? "given" : "not-recorded",
+    },
   };
 }
 
@@ -534,6 +651,9 @@ export function formatResolvedConfig(c: ResolvedConfig): string {
     `  limits: max steps ${fmtVal(c.limits.maxSteps)} · max output tokens ${fmtVal(c.limits.maxOutputTokens)} · chat timeout ${fmtVal(c.limits.chatTimeoutMs)}ms · run timeout ${fmtVal(c.limits.runTimeoutMs)}ms · task timeout ${fmtVal(c.limits.taskTimeoutMs)}ms`,
     `  routing: pinned ${c.routing.pinned} · fallback ${c.routing.fallbackAllowed ? "allowed" : "off"} · capability router ${c.routing.capabilityRouter ? "on" : "off"} · endpoint class ${c.routing.endpointClass}`,
     `  completion: ${c.completion.criteria.join("; ")}`,
+    `  settings: window ${c.settings.contextLimits.windowSource}${c.settings.contextLimits.givenWindowTokens !== null ? ` (${c.settings.contextLimits.givenWindowTokens})` : ""} · output ${c.settings.contextLimits.outputSource}${c.settings.contextLimits.givenOutputTokens !== null ? ` (${c.settings.contextLimits.givenOutputTokens})` : ""} · compaction ${c.settings.compactionPolicy.kind}/${c.settings.compactionPolicy.trigger} · summary model ${fmtVal(c.settings.compactionPolicy.summaryModel)}`,
+    `  settings: sampling top_p ${fmtVal(c.settings.samplingExtra.topP)} · top_k ${fmtVal(c.settings.samplingExtra.topK)} · seed ${fmtVal(c.settings.samplingExtra.seed)} · disabled ${fmtVal(c.settings.disabledFeatures)}`,
+    `  settings: permissions approval ${c.settings.permissions.approval} · sandbox ${c.settings.permissions.sandbox} · network ${c.settings.permissions.network} · loop max-steps ${c.settings.loopBounds.maxStepsSource} · caps ${c.settings.loopBounds.capsSource} (tokens ${fmtVal(c.settings.loopBounds.tokenCapTokens)}, cost $${fmtVal(c.settings.loopBounds.costCapUsd)})`,
   ];
   return lines.join("\n");
 }

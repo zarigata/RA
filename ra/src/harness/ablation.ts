@@ -136,7 +136,7 @@ export const ABLATION_VARIABLES = {
   },
   "review-loop": {
     describe: "review/verification loop (self-review policy)",
-    fields: ["reviewRetry.selfReview", "completion.criteria"],
+    fields: ["reviewRetry.selfReview", "completion.criteria", "settings.disabledFeatures"],
   },
   "retry-backoff": {
     describe: "retry/backoff budget (max attempts; transient + completion bounds and the criteria naming them derive)",
@@ -144,7 +144,18 @@ export const ABLATION_VARIABLES = {
   },
   delegation: {
     describe: "delegation (task verb on/off)",
-    fields: ["tools.verbs"],
+    fields: ["tools.verbs", "settings.disabledFeatures"],
+  },
+  // P11.3 Lens-audit deltas: top-pack harnesses differ most visibly
+  // in compaction policy and tool-set size (docs/HARNESS_LENS_AUDIT.md);
+  // these kinds make those deltas one-variable ablatable.
+  compaction: {
+    describe: "compaction threshold (fraction of context budget at which history compacts)",
+    fields: ["context.compaction.thresholdFrac"],
+  },
+  "tool-set": {
+    describe: "tool-set size (generic typed tool set vs minimal read/search/edit/execute/test preset)",
+    fields: ["tools.verbs", "settings.disabledFeatures"],
   },
 } as const;
 
@@ -244,6 +255,23 @@ function applyVariable(
       variant.tools = value
         ? [...variant.tools.filter((t) => t !== "task"), "task"]
         : variant.tools.filter((t) => t !== "task");
+      return { variant };
+    }
+    case "compaction": {
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0.05 || value > 1) {
+        return { errors: ["compaction value must be a threshold fraction in (0.05, 1]"] };
+      }
+      variant.profile.compaction.thresholdFrac = value;
+      return { variant };
+    }
+    case "tool-set": {
+      if (value !== "generic" && value !== "minimal") {
+        return { errors: ["tool-set value must be one of generic|minimal"] };
+      }
+      if (value === "generic" && (base.armId === "minimal" || base.armId === "bare")) {
+        return { errors: [`${base.armId} arm tool set is invariant; ablate tool-set from generic or a profile`] };
+      }
+      variant.tools = value === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...GENERIC_ARM_TOOLS];
       return { variant };
     }
   }
@@ -353,6 +381,8 @@ export function parseAblationValue(variable: AblationVariable, raw: string): Abl
     case "truncation":
     case "retry-backoff":
       return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : null;
+    case "compaction":
+      return /^\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : null;
     case "delegation":
       if (raw === "true" || raw === "on") return true;
       if (raw === "false" || raw === "off") return false;

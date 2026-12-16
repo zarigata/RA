@@ -1239,7 +1239,7 @@ caution); weak models amplify harness spread, strong models
 compress it; minimal mini-swe-agent top/tied-top (validates P10.4
 minimal arm); token hunger ≠ score. Queue, in order:
 
-- [ ] **P11.1 — Adopt their statistics in the bench protocol**
+- [x] **P11.1 — Adopt their statistics in the bench protocol**
   (extends P10.6a `ra/src/bench/protocol.ts`): paired bootstrap
   tie brackets (CI covering 0 = shared rank, never a fake winner),
   pass-all-3 / pass-any-3 reliability, rerun-flip rate, infra
@@ -1251,6 +1251,36 @@ minimal arm); token hunger ≠ score. Queue, in order:
   self-reports are labelled as such), per-call effort enforcement
   (metering seam refuses/records effort drift). Mock/recorded
   lanes first; no live runs without director budget.
+  *Done 2026-12-16 (`969b22a` + registration): new pure
+  `ra/src/bench/stats.ts` (seeded paired bootstrap — same seed+rows
+  = identical CI, <2 paired tasks = insufficient, never a fake tie;
+  shared-rank brackets vs bracket leader, non-transitivity caveat
+  recorded; pass-all/any-k with partial tasks unable to prove
+  pass-all-k; rerun-flip task+pairwise; infra excluded from
+  denominators AND reported by class/share; cheating = fail via
+  configurable marker scanner behind a `CheatingScanner` hook,
+  infra untouched; accounting split external-proxy/wall-clock/
+  provider vs harness-self-report, mixed cost totals refused;
+  per-call effort check vs arm pin, drift/unrecorded =
+  `effort-drift` infra cell) wired into protocol rows/report/CLI
+  format (new failure classes `cheating` + `effort-drift`, taxonomy
+  15). 26 new tests (known tie vs separation, seed reproducibility,
+  infra exclusion, flip math, scan hits/misses, drift refusal,
+  hostile empty/single/all-infra/NaN). Proof: scoped
+  bench-stats+protocol+validity **80/0**; full ra/tests **3,615/0**
+  across 234 files effective (run under MMORPG-battery contention:
+  3,612/3 with timeouts, settled re-run 3,614/1 — the 1 was the new
+  file missing from `scripts/offline-tests.txt`, registered and
+  scoped-verified 29/0); anubis **394 pass / 5 skip / 0 fail**
+  across 42 files. CLI dry-run report captured: all-infra arms read
+  judgeable n/a, infra 100% reported, bootstrap insufficient — no
+  fake tie. No web UI changed, no captures. *Residuals (queued):*
+  live metering-proxy enforcement + external accounting producers
+  (seams only until a live adapter exists, director budget);
+  trajectory recording in real adapters (scan consumes recorded
+  events; nothing records them yet); atif-scan-grade scanner +
+  human-read workflow behind the hook; bootstrap over recorded
+  historical legs once rows carry trajectories/effort.
 - [ ] **P11.2 — Community-manifest readiness (submission gated).**
   RA headless run contract matching their manifest shape: task
   file in, ATIF trajectory export out (from RA sessions), env

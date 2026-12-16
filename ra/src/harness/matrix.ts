@@ -36,6 +36,22 @@ export interface RoleFit {
   scout: number;
 }
 
+/**
+ * Dated-checkpoint pin (meta-watch 2026-12-16): DeepSeek swapped the
+ * checkpoint behind the stable `deepseek-flash` id on Dec 14 (1214)
+ * with no id/price change, so a profile keyed to a floating alias
+ * silently re-tunes. `tag` records the dated checkpoint verbatim as
+ * the vendor writes it (MMDD / YYMM / YYYYMMDD / YYYY-MM-DD) where
+ * known — never an invented date. `floating: true` marks an alias
+ * known to move under its id. Absent = checkpoint unknown, named as
+ * unknown by `ra harness audit`, never guessed.
+ */
+export interface ProfileCheckpoint {
+  tag?: string;
+  floating?: boolean;
+  note?: string;
+}
+
 export interface HarnessProfile {
   /** Canonical profile id, e.g. "claude-opus-5.5". */
   id: string;
@@ -82,6 +98,8 @@ export interface HarnessProfile {
    * retrievable session-side (tool-output.ts).
    */
   toolOutput: { headTailChars: number; errorContextLines: number };
+  /** Dated-checkpoint pin / known-floating mark; absent = unknown. */
+  checkpoint?: ProfileCheckpoint;
 }
 
 type ProfilePatch = Partial<Omit<HarnessProfile, "id" | "model" | "family" | "tier" | "aliases">>;
@@ -322,6 +340,7 @@ function profile(
     notes: merged.notes ?? "",
     compaction: merged.compaction!,
     toolOutput: merged.toolOutput!,
+    ...(merged.checkpoint ? { checkpoint: merged.checkpoint } : {}),
   };
 }
 
@@ -575,6 +594,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
   }),
   profile("codestral-2508", "Codestral 25.08", "mistral", "code-specialized", ["codestral"], {
     contextWindow: 256_000,
+    checkpoint: { tag: "2508" },
     notes: "Mistral dedicated code model (256K, fill-in-the-middle; Apache 2.0 since Apr 2026). Completion-shaped: diff edits, aggressive repair.",
   }),
   profile("deepseek-v3.2", "DeepSeek V3.2", "deepseek", "code-specialized", ["deepseek-v3.2", "deepseek-v3"], {
@@ -669,11 +689,13 @@ profile("ergo-1.0", "Amazon Ergo 1.0", "generic", "mid-cloud", ["ergo-1.0", "ama
   profile("deepseek-v4-flash-0731", "DeepSeek V4 Flash 0731", "deepseek", "mid-cloud", ["deepseek-v4-flash-0731", "v4-flash-0731"], {
     costTier: "low",
     roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    checkpoint: { tag: "0731" },
     notes: "P4.3 slice 2 (2026-12-04): OpenRouter #22, 1.00%; dated snapshot lane distinct from V4.1 Flash. Smoke-passed only — not tuned until live evals land.",
   }),
   profile("deepseek-v4-flash-0423", "DeepSeek V4 Flash 0423", "deepseek", "mid-cloud", ["deepseek-v4-flash-0423", "v4-flash-0423"], {
     costTier: "low",
     roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    checkpoint: { tag: "0423" },
     notes: "P4.3 slice 2 (2026-12-04): OpenRouter #26, 0.66%; earlier snapshot still routed at scale. Smoke-passed only — not tuned until live evals land.",
   }),
   profile("glm-5.2", "GLM 5.2", "zhipu-glm", "mid-cloud", ["glm-5.2"], {
@@ -684,6 +706,7 @@ profile("ergo-1.0", "Amazon Ergo 1.0", "generic", "mid-cloud", ["ergo-1.0", "ama
   }),
   profile("deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813", "deepseek", "mid-cloud", ["deepseek-v4-pro-0813", "v4-pro-0813"], {
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    checkpoint: { tag: "0813" },
     notes: "P4.3 slice 2 (2026-12-04): OpenRouter #36, 0.32%; dated Pro snapshot lane. Smoke-passed only — not tuned until live evals land.",
   }),
 profile("kimi-k3", "Kimi K3", "moonshot-kimi", "mid-cloud", ["kimi-k3"], {
@@ -738,16 +761,19 @@ profile("gemini-4-hydrogen", "Gemini 4 Hydrogen", "google", "mid-cloud", ["gemin
 profile("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", "deepseek", "mid-cloud", ["deepseek-v4.1-flash-1017", "v4.1-flash-1017"], {
     costTier: "low",
     roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
+    checkpoint: { tag: "1017" },
     notes: "P4.3 slice 3 (2026-12-04): usage tier: OpenRouter #1, 36.94% daily share (Tidelines 2026-12-03), BenchLeader weekly 43.0%; Oct-17 checkpoint lane distinct from base V4.1 Flash. Smoke-passed only — not tuned until live evals land.",
   }),
   profile("deepseek-v4-flash", "DeepSeek V4 Flash", "deepseek", "mid-cloud", ["deepseek-v4-flash"], {
     costTier: "low",
     roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    checkpoint: { floating: true, note: "undated alias; vendor swapped checkpoint behind stable deepseek-flash id 2026-12-14 (1214, vendor TB 4.1 39.2 to 61.1, vendor numbers) with no id/price change — evidence predating a swap may describe other weights" },
     notes: "P4.3 slice 3 (2026-12-04): usage tier: BenchLeader weekly #19 (0.99%), 30d #16 (1.3%); Aider Polyglot 70.2%; base V4 Flash lane (0731/0423 snapshots profiled in slice 2). Smoke-passed only — not tuned until live evals land.",
   }),
   profile("deepseek-v4-flash-0420", "DeepSeek V4 Flash 0420", "deepseek", "mid-cloud", ["deepseek-v4-flash-0420", "v4-flash-0420"], {
     costTier: "low",
     roles: { planner: 3, builder: 4, critic: 2, scout: 4 },
+    checkpoint: { tag: "0420" },
     notes: "P4.3 slice 3 (2026-12-04): usage tier: BenchLeader 30d #20, 0.93% (8.62T tokens); dated snapshot lane still routed at scale. Smoke-passed only — not tuned until live evals land.",
   }),
   profile("step-5", "Step 5", "stepfun", "mid-cloud", ["step-5", "stepfun/step-5"], {
@@ -1095,6 +1121,46 @@ export function listHarnessProfiles(): HarnessProfile[] {
 }
 
 /** Schema/budget sanity. Returns error strings (empty = valid). */
+/** A vendor dated-checkpoint tag, verbatim: MMDD, YYMM, YYYYMMDD, or YYYY-MM-DD. */
+export function isCheckpointTag(tag: unknown): tag is string {
+  if (typeof tag !== "string" || tag.length > 10) return false;
+  const iso = tag.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return validMonthDay(Number(iso[2]), Number(iso[3]));
+  if (/^\d{8}$/.test(tag)) return validMonthDay(Number(tag.slice(4, 6)), Number(tag.slice(6, 8)));
+  if (/^\d{4}$/.test(tag)) {
+    // MMDD (deepseek 0731) or YYMM (codestral 2508) — either reading
+    // must be a real month; the tag itself stays verbatim.
+    return validMonthDay(Number(tag.slice(0, 2)), Number(tag.slice(2, 4))) ||
+      (Number(tag.slice(2, 4)) >= 1 && Number(tag.slice(2, 4)) <= 12);
+  }
+  return false;
+}
+
+function validMonthDay(month: number, day: number): boolean {
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
+
+/**
+ * Dated checkpoint tag carried by a served model id's trailing
+ * `-MMDD` / `-YYYYMMDD` / `-YYYY-MM-DD` suffix, or null when the id
+ * carries none (checkpoint unknown — never invented). Provider
+ * prefixes (`vendor/model-0731`) are stripped first.
+ */
+export function checkpointTagFromModelId(modelId: string): string | null {
+  if (typeof modelId !== "string" || !modelId || modelId.length > 256) return null;
+  const bare = modelId.includes("/") ? modelId.slice(modelId.lastIndexOf("/") + 1) : modelId;
+  const m = bare.match(/-(\d{4}-\d{2}-\d{2}|\d{8}|\d{4})$/);
+  if (!m || !isCheckpointTag(m[1])) return null;
+  return m[1]!;
+}
+
+/** Human checkpoint state: pinned tag, known-floating, or unknown. */
+export function describeCheckpoint(p: HarnessProfile): string {
+  if (p.checkpoint?.tag) return `pinned ${p.checkpoint.tag}`;
+  if (p.checkpoint?.floating) return "floating alias (checkpoint moves under this id)";
+  return "unknown";
+}
+
 export function validateProfile(p: HarnessProfile): string[] {
   const errors: string[] = [];
   if (!p.id) errors.push("id is empty");
@@ -1129,6 +1195,21 @@ export function validateProfile(p: HarnessProfile): string[] {
   if (!p.toolOutput || p.toolOutput.errorContextLines < 0 || p.toolOutput.errorContextLines > 5) {
     errors.push("toolOutput.errorContextLines must be in 0..5");
   }
+  if (p.checkpoint) {
+    const c = p.checkpoint;
+    if (c.tag !== undefined && !isCheckpointTag(c.tag)) {
+      errors.push("checkpoint.tag must be a dated tag (MMDD, YYMM, YYYYMMDD, or YYYY-MM-DD)");
+    }
+    if (c.floating && c.tag) {
+      errors.push("checkpoint cannot be both floating and pinned to a dated tag");
+    }
+    if (!c.floating && !c.tag) {
+      errors.push("checkpoint must pin a dated tag or mark the alias floating (absent = unknown)");
+    }
+    if (c.note !== undefined && (typeof c.note !== "string" || c.note.length > 500)) {
+      errors.push("checkpoint.note must be a string of at most 500 chars");
+    }
+  }
   return errors;
 }
 
@@ -1158,6 +1239,7 @@ export function formatProfile(p: HarnessProfile): string {
     `  compaction @${Math.round(p.compaction.thresholdFrac * 100)}% window · verbatim tail ${p.compaction.verbatimTail} · re-inject ≤${p.compaction.reinjectFiles} files · tool output ${p.toolOutput.headTailChars} chars head+tail`,
     `  roles planner ${p.roles.planner} builder ${p.roles.builder} critic ${p.roles.critic} scout ${p.roles.scout} (best: ${bestRole(p)})`,
     `  cost ${p.costTier} · latency ${p.latencyTier}`,
+    `  checkpoint ${describeCheckpoint(p)}${p.checkpoint?.note ? ` — ${p.checkpoint.note}` : ""}`,
     ...(p.notes ? [`  notes: ${p.notes}`] : []),
   ].join("\n");
 }
@@ -1192,6 +1274,7 @@ const PATCH_KEYS = [
   "notes",
   "compaction",
   "toolOutput",
+  "checkpoint",
 ] as const;
 
 /** Fields of `p` that differ from its merged defaults — its patch. */

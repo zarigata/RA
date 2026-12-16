@@ -15,6 +15,18 @@
 //                    longer serves any id resolving to it (retirement)
 //   unmapped-served  a served id resolves only by inference (no
 //                    exact/alias profile) — named, never silently bound
+//   floating-alias   evidence-bearing profile keyed to an alias known
+//                    to move under its id (DeepSeek swapped the
+//                    checkpoint behind `deepseek-flash` 2026-12-14,
+//                    vendor numbers) — evidence may describe other
+//                    weights than the id serves today
+//   checkpoint-moved pinned dated checkpoint differs from the tag on
+//                    the latest live evidence or on a served id
+//                    resolving to the profile
+//
+// Known-floating profiles without live evidence and audited profiles
+// whose checkpoint is unknown are named in the report (warnings /
+// unknown list), never silently dropped and never invented.
 //
 // Scope discipline: staleness is judged only for profiles carrying
 // live evidence (or a live-eval claim). The matrix holds 119
@@ -25,6 +37,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  checkpointTagFromModelId,
+  isCheckpointTag,
   listHarnessProfiles,
   resolveHarnessDetailed,
   type HarnessProfile,
@@ -36,6 +50,8 @@ export interface ProfileEvidence {
   latestLiveDate: string;
   /** Live summaries naming this profile. */
   runs: number;
+  /** Checkpoint tag stamped on the latest live summary, when reported. */
+  checkpoint?: string;
 }
 
 export type AuditFindingKind =
@@ -43,7 +59,9 @@ export type AuditFindingKind =
   | "evidence-missing"
   | "superseded-id"
   | "not-served"
-  | "unmapped-served";
+  | "unmapped-served"
+  | "floating-alias"
+  | "checkpoint-moved";
 
 export interface AuditFinding {
   kind: AuditFindingKind;
@@ -60,6 +78,10 @@ export interface AuditReport {
   /** Served ids checked, or null when no served list was supplied. */
   servedChecked: number | null;
   findings: AuditFinding[];
+  /** Profiles known-floating (named even without live evidence). */
+  floatingAliases: string[];
+  /** Audited profiles with no checkpoint pin/floating mark — unknown, named. */
+  checkpointUnknown: string[];
 }
 
 /** PROVISIONAL: live evidence older than this is stale (meta-watch 2026-12-11). */
@@ -73,9 +95,9 @@ export const DEFAULT_MAX_AGE_DAYS = 14;
 export function collectLiveEvidence(runsDir: string): Map<string, ProfileEvidence> {
   const out = new Map<string, ProfileEvidence>();
   if (!existsSync(runsDir)) return out;
-  for (const name of readdirSync(runsDir)) {
+  for (const name of readdirSync(runsDir).sort()) {
     if (!name.endsWith("-summary.json")) continue;
-    let summary: { live?: unknown; date?: unknown; scores?: unknown };
+    let summary: { live?: unknown; date?: unknown; scores?: unknown; checkpoint?: unknown };
     try {
       summary = JSON.parse(readFileSync(join(runsDir, name), "utf8"));
     } catch {
@@ -86,12 +108,28 @@ export function collectLiveEvidence(runsDir: string): Map<string, ProfileEvidenc
     for (const score of summary.scores) {
       const profileId = (score as { profileId?: unknown }).profileId;
       if (typeof profileId !== "string" || profileId === "generic") continue;
+      // Only a well-formed dated tag counts; a malformed stamp is
+      // not evidence and is never guessed at.
+      const checkpoint = isCheckpointTag(summary.checkpoint) ? summary.checkpoint : undefined;
       const prev = out.get(profileId);
       if (!prev) {
-        out.set(profileId, { profileId, latestLiveDate: summary.date, runs: 1 });
+        out.set(profileId, {
+          profileId,
+          latestLiveDate: summary.date,
+          runs: 1,
+          ...(checkpoint ? { checkpoint } : {}),
+        });
       } else {
         prev.runs++;
-        if (summary.date > prev.latestLiveDate) prev.latestLiveDate = summary.date;
+        if (summary.date > prev.latestLiveDate) {
+          // Newer evidence supersedes: its stamp (or absence = unknown)
+          // replaces the older one, never carried forward silently.
+          prev.latestLiveDate = summary.date;
+          if (checkpoint) prev.checkpoint = checkpoint;
+          else delete prev.checkpoint;
+        } else if (summary.date === prev.latestLiveDate && checkpoint) {
+          prev.checkpoint = checkpoint;
+        }
       }
     }
   }
@@ -162,6 +200,29 @@ export function auditHarness(input: AuditInput): AuditReport {
     }
   }
 
+  // Checkpoint pinning (meta-watch 2026-12-16).
+  const floatingAliases = profiles.filter((p) => p.checkpoint?.floating).map((p) => p.id);
+  const checkpointUnknown = audited
+    .filter((p) => !p.checkpoint?.tag && !p.checkpoint?.floating)
+    .map((p) => p.id);
+  for (const p of audited) {
+    if (p.checkpoint?.floating) {
+      findings.push({
+        kind: "floating-alias",
+        subject: p.id,
+        detail: `known-floating alias${p.checkpoint.note ? ` (${p.checkpoint.note})` : ""} — live evidence may describe a checkpoint the id no longer serves; pin a dated checkpoint or re-bench`,
+      });
+    }
+    const evCheckpoint = input.evidence.get(p.id)?.checkpoint;
+    if (p.checkpoint?.tag && evCheckpoint && evCheckpoint !== p.checkpoint.tag) {
+      findings.push({
+        kind: "checkpoint-moved",
+        subject: p.id,
+        detail: `pinned checkpoint ${p.checkpoint.tag} but latest live evidence is stamped ${evCheckpoint} — evidence describes different weights than the pin`,
+      });
+    }
+  }
+
   // Served-id checks.
   let servedChecked: number | null = null;
   if (input.servedIds) {
@@ -177,6 +238,14 @@ export function auditHarness(input: AuditInput): AuditReport {
         });
       } else {
         servedProfileIds.add(profile.id);
+        const servedTag = checkpointTagFromModelId(servedId);
+        if (profile.checkpoint?.tag && servedTag && servedTag !== profile.checkpoint.tag) {
+          findings.push({
+            kind: "checkpoint-moved",
+            subject: profile.id,
+            detail: `pinned checkpoint ${profile.checkpoint.tag} but served id ${servedId} carries checkpoint ${servedTag} — the alias moved under the pin`,
+          });
+        }
       }
     }
     for (const p of audited) {
@@ -211,6 +280,8 @@ export function auditHarness(input: AuditInput): AuditReport {
     auditedProfiles: audited.length,
     servedChecked,
     findings,
+    floatingAliases,
+    checkpointUnknown,
   };
 }
 
@@ -226,6 +297,19 @@ export function formatAuditReport(r: AuditReport): string {
   } else {
     for (const f of r.findings) lines.push(`  ${f.kind} ${f.subject}: ${f.detail}`);
     lines.push(`${r.findings.length} finding(s) — re-bench, re-map, or retire each named profile`);
+  }
+  // Named even when clean: known-floating aliases without live
+  // evidence, and audited profiles whose checkpoint is unknown.
+  const findingSubjects = new Set(r.findings.filter((f) => f.kind === "floating-alias").map((f) => f.subject));
+  for (const id of r.floatingAliases) {
+    if (!findingSubjects.has(id)) {
+      lines.push(`  warning floating-alias ${id}: known-floating alias, no live evidence yet — pin a dated checkpoint before tuning against it`);
+    }
+  }
+  if (r.checkpointUnknown.length) {
+    const named = r.checkpointUnknown.slice(0, 12).join(", ");
+    const more = r.checkpointUnknown.length > 12 ? ` (+${r.checkpointUnknown.length - 12} more)` : "";
+    lines.push(`  checkpoint unknown for ${r.checkpointUnknown.length} audited profile(s): ${named}${more} — unknown, not assumed pinned`);
   }
   return lines.join("\n");
 }

@@ -321,7 +321,7 @@ Inspect:
   ra export [--cwd DIR] [--out FILE]  Export sanitized session transcript
   ra checkpoints [--cwd DIR] List pending edit checkpoints
   ra diff <file> [--cwd DIR] Show checkpoint → current diff
-  ra harness list|show <model>|resolve <model>|smoke|gate|iterate|deltas|defaults-diff|defaults-snapshot|audit [--json]  Per-model harness profiles (P4 matrix + P5.2 loop + P6.4 defaults + staleness audit)
+  ra harness list|show <model>|resolve <model>|smoke|gate|iterate|deltas|defaults-diff|defaults-snapshot|audit [--json]  Per-model harness profiles (P4 matrix + P5.2 loop + P6.4 defaults + staleness/checkpoint audit)
   ra catalog [--json]        Fetch models.dev provider catalog
   ra result                  One-line RA RESULT (bash greppable)
   ra lane                    One-line RA lane (thoth@LAN → ptah@cloud)

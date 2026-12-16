@@ -28,7 +28,7 @@ import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
 import { RA_ROOT } from "../paths.ts";
-import { genericProfile, type HarnessProfile } from "../harness/matrix.ts";
+import { checkpointTagFromModelId, genericProfile, isCheckpointTag, type HarnessProfile } from "../harness/matrix.ts";
 import { classifyFailure, isInfraFailureClass, legUnexecutableRate, legExactUnexecutableRate, type FailureClass } from "../harness/failures.ts";
 import { resolveForcedHarness } from "../harness/wiring.ts";
 import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
@@ -440,6 +440,12 @@ export interface BenchSummary {
   totalCells?: number;
   /** True when this run was completed via --resume after an interruption. */
   resumed?: boolean;
+  /**
+   * Dated checkpoint tag the served model reported/carried
+   * (meta-watch 2026-12-16). Absent = checkpoint unknown, never
+   * invented — a floating alias may have swapped weights since.
+   */
+  checkpoint?: string;
 }
 
 // ------------------------------------------------------------ checkpointing
@@ -486,6 +492,8 @@ export interface BenchRunMeta {
   controls: ControlResult[];
   startedAt: string;
   cwd: string;
+  /** Provider-reported dated checkpoint tag, when the provider reports one. */
+  checkpoint?: string;
 }
 
 export function benchCellKey(profileId: string, taskId: string, runIndex: number): string {
@@ -612,6 +620,12 @@ export function buildBenchSummary(
     completedCells: rows.length,
     totalCells,
     ...(opts.resumed ? { resumed: true } : {}),
+    ...(() => {
+      const checkpoint = isCheckpointTag(meta.checkpoint)
+        ? meta.checkpoint
+        : checkpointTagFromModelId(meta.model);
+      return checkpoint ? { checkpoint } : {};
+    })(),
   };
 }
 

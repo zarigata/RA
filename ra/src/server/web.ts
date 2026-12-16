@@ -1568,9 +1568,11 @@ export function renderCompare(state: BoardState): string {
   const rows = d.steps
     .map((s) => {
       const outcome = s.outcomeChanged ? ` <span class="pill pill-error">${escapeHtml(s.statusA)} → ${escapeHtml(s.statusB)}</span>` : ` <span class="dim">${escapeHtml(s.statusB)}</span>`;
-      return `<tr${s.outcomeChanged ? ' class="row-changed"' : ""}><td class="mono">${escapeHtml(s.key)}</td><td>${escapeHtml(s.kind)}</td>` +
-        `<td>${outcome}</td><td class="num">${fmtDelta(s.tokensDelta, fmtTokens)}</td>` +
-        `<td class="num">${fmtDelta(s.msDelta, fmtMs)}</td><td class="num">${fmtDelta(s.costDelta, fmtUsd)}</td></tr>`;
+      // data-label names each field in the narrow stacked-card
+      // layout (<=900px); client renderCompareInto mirrors these.
+      return `<tr${s.outcomeChanged ? ' class="row-changed"' : ""}><td class="mono" data-label="Step">${escapeHtml(s.key)}</td><td data-label="Kind">${escapeHtml(s.kind)}</td>` +
+        `<td data-label="Outcome">${outcome}</td><td class="num" data-label="Δ tokens">${fmtDelta(s.tokensDelta, fmtTokens)}</td>` +
+        `<td class="num" data-label="Δ time">${fmtDelta(s.msDelta, fmtMs)}</td><td class="num" data-label="Δ cost">${fmtDelta(s.costDelta, fmtUsd)}</td></tr>`;
     })
     .join("");
   const only = [
@@ -2371,6 +2373,39 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #intelligence-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
   #intelligence-section td:first-child::before{display:none}
   #intelligence-section .pill{white-space:normal;overflow-wrap:anywhere}
+}
+/* Remaining sections narrow audit (ROADMAP 636): the workflow
+   compare table was the last unstacked wide table (in board-section,
+   outside #board, so 630 never reached it); tree/checkpoints/
+   workflows are lists/cards, but deep tree indent, unbroken
+   task/model/file labels and the 2-col node detail could still
+   sideways-scroll at 390px. Same stacked pattern as 627-635. */
+@media(max-width:900px){
+  #compare-out .table-scroll-inner{overflow-x:visible}
+  #compare-out .table-scroll[data-more-right="true"]::after{display:none}
+  #compare-out table{display:block;min-width:0;width:100%}
+  #compare-out thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #compare-out tbody{display:block}
+  #compare-out tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #compare-out tbody tr[hidden]{display:none}
+  #compare-out td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #compare-out td:last-child{border-bottom:none}
+  #compare-out td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #compare-out td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #compare-out td:first-child::before{display:none}
+  #compare-out .pill{white-space:normal;overflow-wrap:anywhere}
+  #compare-out .compare-totals,#compare-out .note{overflow-wrap:anywhere}
+  #tree-section ul.tree{padding-left:.55rem}
+  #tree-section li,#node-panel li{overflow-wrap:anywhere}
+  #tree-section .node-btn{max-width:100%;overflow-wrap:anywhere}
+  #tree-section .model,#tree-section .status{overflow-wrap:anywhere}
+  dl.detail{grid-template-columns:1fr;margin-left:0}
+  #diff-section .board-card h3,#diff-section .note{overflow-wrap:anywhere}
+  #diff-section ul.files li{min-width:0}
+  #diff-section .diff-btn{max-width:100%;text-align:left;overflow-wrap:anywhere;word-break:break-all}
+  #diff-section pre.diff{max-width:100%}
+  #workflows-section .workflow-card h3,#workflows-section .workflow-meta,.plan-steps li,.plan-steps .step-raw{overflow-wrap:anywhere}
+  .compare-controls select{max-width:100%;min-width:0}
 }
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}
@@ -3208,14 +3243,15 @@ function renderCompareInto(container, d) {
   const tbody = el('tbody');
   for (const s of d.steps) {
     const tr = el('tr', s.outcomeChanged ? 'row-changed' : '');
-    tr.appendChild(el('td', 'mono', s.key));
-    tr.appendChild(el('td', null, s.kind));
-    const oc = el('td');
+    const cell = (cls, label, text) => { const c = el('td', cls, text); c.dataset.label = label; return c; };
+    tr.appendChild(cell('mono', 'Step', s.key));
+    tr.appendChild(cell(null, 'Kind', s.kind));
+    const oc = cell(null, 'Outcome');
     oc.appendChild(el('span', s.outcomeChanged ? 'pill pill-error' : 'dim', s.outcomeChanged ? s.statusA + ' → ' + s.statusB : s.statusB));
     tr.appendChild(oc);
-    tr.appendChild(el('td', 'num', fmtDelta(s.tokensDelta, fmtTokens)));
-    tr.appendChild(el('td', 'num', fmtDelta(s.msDelta, fmtMs)));
-    tr.appendChild(el('td', 'num', fmtDelta(s.costDelta, fmtUsd)));
+    tr.appendChild(cell('num', 'Δ tokens', fmtDelta(s.tokensDelta, fmtTokens)));
+    tr.appendChild(cell('num', 'Δ time', fmtDelta(s.msDelta, fmtMs)));
+    tr.appendChild(cell('num', 'Δ cost', fmtDelta(s.costDelta, fmtUsd)));
     tbody.appendChild(tr);
   }
   table.appendChild(tbody); card.appendChild(table);

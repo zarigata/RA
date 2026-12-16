@@ -247,6 +247,7 @@ ra/tests/board-auth-rate-limit.test.ts
 ra/tests/board-auth-audit.test.ts
 ra/tests/board-auth-audit-narrow.test.ts
 ra/tests/board-intelligence-narrow.test.ts
+ra/tests/board-remaining-narrow.test.ts
 ra/tests/board-inflight-cap.test.ts
 ra/tests/board-daemon-shutdown.test.ts
 ra/tests/board-live-state.test.ts

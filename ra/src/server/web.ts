@@ -1727,7 +1727,9 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
       const benchCell = r.bench
         ? `${(r.bench.passAt1 * 100).toFixed(0)}% <span class="dim">${escapeHtml(r.bench.suite)}${r.bench.live ? "" : " recorded"}</span>`
         : '<span class="dim">—</span>';
-      return `<tr><td class="mono">${escapeHtml(r.id)}</td><td class="mono">${escapeHtml(r.model)}</td><td>${escapeHtml(r.tier)}</td><td class="num">${fmtTokens(r.contextBudget)}</td><td>${escapeHtml(r.editFormat)}</td><td>${escapeHtml(r.repair)}</td><td>${escapeHtml(r.evalStatus)}</td><td class="num">${r.smokePassed}/${r.smokeChecks}</td><td class="num">${benchCell}</td><td>${trendCell(r.trend, paretoSet.has(r.id))}</td><td>${gateCell(r.gate)}</td></tr>`;
+      // data-label names each field in the narrow stacked-card
+      // layout (header row visually hidden there); desktop ignores it.
+      return `<tr><td class="mono" data-label="Profile">${escapeHtml(r.id)}</td><td class="mono" data-label="Model">${escapeHtml(r.model)}</td><td data-label="Tier">${escapeHtml(r.tier)}</td><td class="num" data-label="Budget">${fmtTokens(r.contextBudget)}</td><td data-label="Edit">${escapeHtml(r.editFormat)}</td><td data-label="Repair">${escapeHtml(r.repair)}</td><td data-label="Eval">${escapeHtml(r.evalStatus)}</td><td class="num" data-label="Smoke">${r.smokePassed}/${r.smokeChecks}</td><td class="num" data-label="Bench pass@1">${benchCell}</td><td data-label="Trend">${trendCell(r.trend, paretoSet.has(r.id))}</td><td data-label="Gate">${gateCell(r.gate)}</td></tr>`;
     })
     .join("");
   const benchLine = bench
@@ -2149,6 +2151,29 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #skills-registry td.skill-action-cell::before{display:none}
   #skills-registry td.skill-action-cell .btn{min-height:2.75rem}
   #skills-registry td.skill-action-cell .skill-meta{display:inline-block;padding:.65rem 0;color:var(--dim)}
+}
+/* ---- harness profiles stacked rows (narrow, P9) ----
+   The 11-column advanced profiles table becomes one card per
+   profile at <=900px, same pattern as the skills registry: same
+   DOM, same exact fields, keyboard order = visual order; column
+   names ride on data-label so Gate/Trend keep their names when
+   the header row is visually hidden. No sideways scroll to reach
+   the gate verdict, and row identity (profile id) leads its card. */
+@media(max-width:900px){
+  #harness-section .table-scroll-inner{overflow-x:visible}
+  #harness-section .table-scroll[data-more-right="true"]::after{display:none}
+  #harness-section table{display:block;min-width:0;width:100%}
+  #harness-section thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #harness-section tbody{display:block}
+  #harness-section tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #harness-section td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #harness-section td:last-child{border-bottom:none}
+  #harness-section td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #harness-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #harness-section td:first-child::before{display:none}
+  #harness-section .gate{white-space:normal;overflow-wrap:anywhere}
+  #harness-section .trend-cell{max-width:100%}
+  #harness-section svg.spark{max-width:100%}
 }
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}

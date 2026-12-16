@@ -270,6 +270,6 @@ describe("seed freshness (P5.5)", () => {
     expect(state.harness.profiles).toBe(profiles.length);
     const html = renderBoard(state);
     expect(html).toContain(`${profiles.length} harness profiles`);
-    for (const p of profiles) expect(html).toContain(`<td class="mono">${p.id}</td>`);
+    for (const p of profiles) expect(html).toContain(`<td class="mono" data-label="Profile">${p.id}</td>`);
   });
 });

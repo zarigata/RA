@@ -277,13 +277,185 @@ export async function loadSkillForTui(
   }
 }
 
-export type SkillViewDecision = "inject" | "back" | null;
+export type SkillViewDecision = "inject" | "back" | "edit" | null;
 
-/** Viewer keys: enter uses the skill, esc/q goes back to the list. */
+/** Viewer keys: enter uses the skill, e edits it, esc/q goes back. */
 export function skillViewDecision(key: { type: string; text?: string; name?: string }): SkillViewDecision {
   if (key.type === "enter") return "inject";
   if (key.type === "escape") return "back";
   if (key.type === "ctrl" && key.name === "c") return "back";
   if (key.type === "text" && (key.text ?? "").trim().toLowerCase() === "q") return "back";
+  if (key.type === "text" && (key.text ?? "").trim().toLowerCase() === "e") return "edit";
   return null;
+}
+
+// ---------- TUI "edit this skill" (P9 TUI parity, 2026-12-15) ----------
+//
+// Board (Edit this skill) could fix a skill's words in place; the TUI
+// could only read/inject. `e` in the skills browser/viewer and
+// `/skills edit <name>` open the winning RA-owned copy in $EDITOR as a
+// labelled doc, saved through the SAME core as Board
+// (loadBoardSkillEdit/saveBoardSkillEdit, advanced mode — the TUI is a
+// local advanced surface, exact text like the read viewer): bundled /
+// compat / symlink copies refuse by name, the save is bound to the
+// load-time hash (changed on disk refuses, nothing overwritten),
+// unknown frontmatter is preserved, a NEW secret value refuses and is
+// never echoed back, imported edits stay annotated user-modified, and
+// a busy turn refuses. Cancel / unchanged / malformed doc changes
+// nothing and says so. Editing runs nothing and counts as no use.
+
+/** Hard cap on the edited doc we will even parse (instructions cap is 8,000). */
+export const SKILL_EDIT_DOC_CAP = 65_536;
+
+export interface SkillEditFields {
+  description: string;
+  whenToUse: string;
+  instructions: string;
+}
+
+/** Labelled editor doc for one skill. Name is fixed (rename = remove + make). */
+export function serializeSkillEditDoc(name: string, fields: SkillEditFields): string {
+  return [
+    `# Editing skill: ${name}`,
+    "# The name stays the same. Edit the two lines below and the",
+    "# instructions under the --- line, then save and quit your editor.",
+    "# Quit without saving (or change nothing) to cancel — RA changes",
+    "# nothing either way until a changed doc comes back.",
+    `Description: ${fields.description}`,
+    `When to use: ${fields.whenToUse}`,
+    "---",
+    fields.instructions,
+    "",
+  ].join("\n");
+}
+
+export type SkillEditParse =
+  | { ok: true; fields: SkillEditFields }
+  | { ok: false; message: string };
+
+/**
+ * Parse the edited doc back. The FIRST `---` line separates the two
+ * labelled lines from the instructions (later `---` lines are body).
+ * Comment lines above the separator are ignored; anything else
+ * unlabelled there is a named refusal, never a guess.
+ */
+export function parseSkillEditDoc(text: string): SkillEditParse {
+  if (text.length > SKILL_EDIT_DOC_CAP) {
+    return { ok: false, message: `that edited doc is ${text.length} characters; ${SKILL_EDIT_DOC_CAP} is the most RA will read back. Nothing was changed.` };
+  }
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const sep = lines.findIndex((l) => l.trim() === "---");
+  if (sep < 0) {
+    return { ok: false, message: "the edited doc has no --- line between the description lines and the instructions, so RA cannot tell them apart. Nothing was changed — open the editor again and keep the --- line." };
+  }
+  let description: string | undefined;
+  let whenToUse = "";
+  for (const raw of lines.slice(0, sep)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const desc = line.match(/^Description:\s*(.*)$/i);
+    const when = line.match(/^When to use:\s*(.*)$/i);
+    if (desc) { description = desc[1]!.trim(); continue; }
+    if (when) { whenToUse = when[1]!.trim(); continue; }
+    return { ok: false, message: "a line above the --- separator is not a Description:/When to use: line or a # comment, so RA will not guess where it belongs. Nothing was changed." };
+  }
+  if (description === undefined) {
+    return { ok: false, message: "the edited doc has no Description: line above the --- separator. Nothing was changed." };
+  }
+  return { ok: true, fields: { description, whenToUse, instructions: lines.slice(sep + 1).join("\n").trim() } };
+}
+
+type SkillEditOutcome<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; error: string; message: string; plainMessage: string };
+
+interface SkillEditLoadShape {
+  name: string;
+  editable: boolean;
+  lockReason?: string;
+  description?: string;
+  whenToUse?: string;
+  instructions?: string;
+  baseSha256?: string;
+  hasSecret?: boolean;
+}
+
+type SkillEditModule = {
+  loadBoardSkillEdit?: (input: unknown, opts: Record<string, unknown>) => SkillEditOutcome<SkillEditLoadShape>;
+  saveBoardSkillEdit?: (input: unknown, opts: Record<string, unknown>) => SkillEditOutcome<{ message: string }>;
+};
+
+export interface SkillEditDeps {
+  /** Opens $EDITOR on the doc; null = cancelled/failed. */
+  editor: (initial: string) => Promise<string | null>;
+  /** Refuse the save while a turn is running (same rule as Board busy). */
+  busy?: () => boolean;
+  /** Injectable core for tests; production loads board-skills-edit. */
+  importer?: () => Promise<SkillEditModule>;
+  home?: string;
+  bundledDir?: string;
+}
+
+export type SkillEditRun =
+  | { ok: true; changed: boolean; message: string }
+  | { ok: false; message: string };
+
+/**
+ * One TUI edit round-trip: load (name only) → $EDITOR → parse → save.
+ * Every refusal message is terminal-sanitised and never echoes the
+ * edited text (a refused secret stays unprinted).
+ */
+export async function editSkillForTui(name: string, cwd: string, deps: SkillEditDeps): Promise<SkillEditRun> {
+  const fail = (message: string): SkillEditRun => ({ ok: false, message: sanitizeTerminalText(message) });
+  if (!SKILL_NAME_RE.test(name) || name.length > 64) {
+    return fail(`skill '${name}' not found — /skills lists them. Nothing was changed.`);
+  }
+  let mod: SkillEditModule;
+  try {
+    mod = await (deps.importer ?? (() => import("../server/board-skills-edit.ts") as Promise<SkillEditModule>))();
+  } catch (e) {
+    return fail(`skills editor unavailable: ${e instanceof Error ? e.message : String(e)}. Nothing was changed.`);
+  }
+  if (typeof mod.loadBoardSkillEdit !== "function" || typeof mod.saveBoardSkillEdit !== "function") {
+    return fail("skills editor unavailable: ra/src/server/board-skills-edit.ts has no load/save export. Nothing was changed.");
+  }
+  const opts: Record<string, unknown> = {
+    cwd,
+    ...(deps.home ? { home: deps.home } : {}),
+    ...(deps.bundledDir ? { bundledDir: deps.bundledDir } : {}),
+    ...(deps.busy ? { busy: deps.busy } : {}),
+    editedBy: "tui",
+  };
+  const loaded = mod.loadBoardSkillEdit({ name, mode: "advanced" }, opts);
+  if (!loaded.ok) return fail(loaded.message);
+  const skill = loaded.value;
+  if (!skill.editable) return fail(skill.lockReason ?? `'${name}' cannot be edited here. Nothing was changed.`);
+  const initial = serializeSkillEditDoc(skill.name, {
+    description: skill.description ?? "",
+    whenToUse: skill.whenToUse ?? "",
+    instructions: skill.instructions ?? "",
+  });
+  let edited: string | null;
+  try {
+    edited = await deps.editor(initial);
+  } catch {
+    edited = null;
+  }
+  if (edited === null) return { ok: true, changed: false, message: `$EDITOR failed or was cancelled — '${name}' is unchanged.` };
+  if (edited === initial) return { ok: true, changed: false, message: `no changes — '${name}' is unchanged.` };
+  const parsed = parseSkillEditDoc(edited);
+  if (!parsed.ok) return fail(parsed.message);
+  if (
+    parsed.fields.description === (skill.description ?? "") &&
+    parsed.fields.whenToUse === (skill.whenToUse ?? "") &&
+    parsed.fields.instructions === (skill.instructions ?? "").trim()
+  ) {
+    return { ok: true, changed: false, message: `no changes — '${name}' is unchanged.` };
+  }
+  const saved = mod.saveBoardSkillEdit(
+    { name, mode: "advanced", baseSha256: skill.baseSha256, ...parsed.fields },
+    opts,
+  );
+  if (!saved.ok) return fail(saved.message);
+  return { ok: true, changed: true, message: sanitizeTerminalText(saved.value.message) };
 }

@@ -29,7 +29,7 @@ import { highlightMatches } from "./fuzzy.ts";
 import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
 import { readablePalette } from "./theme.ts";
-import { loadSkillsForTui, loadSkillForTui, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, type SkillSummary, type SkillView, type PromptUpResult } from "./native.ts";
+import { loadSkillsForTui, loadSkillForTui, editSkillForTui, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, type SkillSummary, type SkillView, type PromptUpResult } from "./native.ts";
 import { renderMarkdown, visibleWidth, truncateVisible } from "./markdown.ts";
 import { decodeKeys, type Key } from "./keys.ts";
 import { MOUSE_ENTER, MOUSE_EXIT, ALT_ENTER, ALT_EXIT, PASTE_ENTER, PASTE_EXIT, SYNC_BEGIN, SYNC_END, CURSOR_HIDE, CURSOR_SHOW, fg as hexFg, bg as hexBg } from "./mouse.ts";
@@ -1148,6 +1148,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         else { push("activity", t("usage: /skills show <name> — /skills lists them")); scheduleRender(); }
         return;
       }
+      if (parts[0] === "edit") {
+        if (parts[1]) void editSkill(parts[1]);
+        else { push("activity", t("usage: /skills edit <name> — /skills lists them")); scheduleRender(); }
+        return;
+      }
       const name = parts[0] ?? "";
       const r = await loadSkillsForTui(opts.cwd);
       if (!r.ok) { push("activity", r.unavailable); scheduleRender(); return; }
@@ -1422,6 +1427,37 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (edited === null || !edited.trim()) return { action: "reject" };
     return { action: "approve-edited", body: edited, steps: parsePlanSteps(edited) };
   };
+  /** Edit this skill: $EDITOR round-trip through the Board edit core
+   *  (hash-bound save, bundled/compat refusal, new secrets refuse).
+   *  Returns to the list/viewer it came from, refreshed. */
+  const editSkill = async (
+    name: string,
+    ret?: { kind: "list"; selected: number } | { kind: "view"; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } },
+  ): Promise<void> => {
+    modal = null;
+    scheduleRender();
+    const r = await editSkillForTui(name, opts.cwd, {
+      editor: (doc) => editInExternalEditor(doc),
+      busy: () => busy,
+    });
+    push(r.ok ? "info" : "activity", r.message);
+    if (ret?.kind === "list") {
+      const list = await loadSkillsForTui(opts.cwd);
+      if (list.ok) cachedSkills = list.skills;
+      const at = list.skills.findIndex((sk) => sk.name === name);
+      modal = {
+        kind: "skills",
+        skills: list.skills,
+        selected: at >= 0 ? at : Math.min(ret.selected, Math.max(0, list.skills.length - 1)),
+        unavailable: list.ok ? undefined : list.unavailable,
+      };
+      scheduleRender();
+    } else if (ret?.kind === "view") {
+      await openSkillView(name, ret.back);
+    } else {
+      scheduleRender();
+    }
+  };
 
   function handleKey(k: Key): void {
     // P8 W1-B1/B3: approval + plan modals own the keyboard first.
@@ -1481,6 +1517,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         if (sk) void openSkillView(sk.name, { skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
         return;
       }
+      if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "e") {
+        const sk = modal.skills[modal.selected];
+        if (sk) void editSkill(sk.name, { kind: "list", selected: modal.selected });
+        return;
+      }
       return;
     }
     if (modal?.kind === "skillview") {
@@ -1490,7 +1531,8 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       if (k.type === "pgup") { modal.scroll = Math.max(0, modal.scroll - page); render(); return; }
       if (k.type === "pgdn") { modal.scroll = Math.min(modal.maxScroll, modal.scroll + page); render(); return; }
       const d = skillViewDecision(k as { type: string; text?: string; name?: string });
-      if (d === "inject") injectSkill(modal.skill.name);
+      if (d === "edit") void editSkill(modal.skill.name, { kind: "view", back: modal.back });
+      else if (d === "inject") injectSkill(modal.skill.name);
       else if (d === "back") {
         modal = modal.back ? { kind: "skills", ...modal.back } : null;
         scheduleRender();

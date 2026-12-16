@@ -305,7 +305,7 @@ export function renderSkillsOverlay(opts: {
   const st = opts.style;
   const lines: string[] = [];
   const hit = new Map<number, number>();
-  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, esc closes  "))));
+  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, esc closes  "))));
   lines.push("");
   if (opts.unavailable) {
     lines.push(st.muted(fit(W, `  ${opts.unavailable}`)));
@@ -336,7 +336,9 @@ export function renderSkillsOverlay(opts: {
     lines.push(...detail.slice(0, Math.max(0, H - 1 - lines.length)));
   }
   while (lines.length < H - 1) lines.push("");
-  lines.push(st.muted(fit(W, t("  ↑↓ select · enter inject · v read · esc close  "))));
+  lines.push(st.muted(fit(W, W >= 56
+    ? t("  ↑↓ select · enter inject · v read · e edit · esc close  ")
+    : t("  ↑↓ · enter use · v read · e edit · esc  "))));
   return { lines, hit };
 }
 
@@ -404,7 +406,9 @@ export function renderSkillViewOverlay(opts: {
     body.push("");
     body.push(st.muted(fit(W, t("  … showing the first 8,000 of {0} characters — RA follows at most 8,000 when the skill runs", sk.bodyChars.toLocaleString("en-US")))));
   }
-  const footer = st.muted(fit(W, t("  ↑↓ / pgup pgdn scroll · enter use this skill · esc back to skills  ")));
+  const footer = st.muted(fit(W, W >= 72
+    ? t("  ↑↓ / pgup pgdn scroll · enter use this skill · e edit · esc back to skills  ")
+    : t("  ↑↓ scroll · enter use · e edit · esc back  ")));
   const viewH = Math.max(1, H - header.length - 2); // scroll-hint row + footer
   const maxScroll = Math.max(0, body.length - viewH);
   const scroll = Math.max(0, Math.min(opts.scroll ?? 0, maxScroll));

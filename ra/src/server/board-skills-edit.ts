@@ -178,6 +178,8 @@ export interface BoardSkillEditOptions {
   bundledDir?: string;
   busy?: () => boolean;
   now?: () => number;
+  /** Provenance annotation for imported edits (Board default; TUI passes "tui"). */
+  editedBy?: string;
 }
 
 interface Resolved {
@@ -482,7 +484,7 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
       atomicWrite(join(skillDir, IMPORT_MANIFEST), `${JSON.stringify({
         ...manifest,
         editedAt: now,
-        editedBy: "board",
+        editedBy: opts.editedBy ?? "board",
         editCount: (manifest.editCount ?? 0) + 1,
       }, null, 2)}\n`);
       importedEdited = true;

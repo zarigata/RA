@@ -12,6 +12,29 @@ export interface ColorPalette {
 }
 
 const PALETTES: Record<string, ColorPalette> = {
+  // P10.5 plain default (2026-12-16): ink/stone/brass, no gold-on-black
+  // ornament. Pharaonic stays selectable; Egyptian styling is opt-in
+  // (RA_EGYPTIAN=1), never the default surface.
+  stone: {
+    name: "Stone",
+    foreground: "#e8e2d6",
+    background: "#171512",
+    accent: "#c89b4b",
+    muted: "#a89c86",
+    success: "#84cf96",
+    warning: "#e6c15c",
+    error: "#ef9a86",
+  },
+  papyrus: {
+    name: "Papyrus",
+    foreground: "#26221a",
+    background: "#f4efe4",
+    accent: "#8a6414",
+    muted: "#5d5546",
+    success: "#1e6b34",
+    warning: "#8a5a00",
+    error: "#a8321f",
+  },
   obsidian: {
     name: "Obsidian",
     foreground: "#e2e8f0",
@@ -132,8 +155,8 @@ export interface UiConfig {
 }
 
 export const DEFAULT_UI_CONFIG: UiConfig = {
-  palette: "pharaonic",
-  unicodeBanners: true,
+  palette: "stone",
+  unicodeBanners: false,
   compactLogs: false,
   borderStyle: "rounded",
 };
@@ -163,7 +186,7 @@ export function statusColor(palette: ColorPalette, kind: StatusKind): string {
 }
 
 export function getPalette(name: string): ColorPalette {
-  return PALETTES[name.toLowerCase()] ?? PALETTES["pharaonic"];
+  return PALETTES[name.toLowerCase()] ?? PALETTES["stone"];
 }
 
 export function listPalettes(): ColorPalette[] {
@@ -185,4 +208,56 @@ export function formatBox(title: string, content: string, style: UiConfig["borde
   const body = lines.map((l) => `${v} ${l.padEnd(maxLen)} ${v}`).join("\n");
   const bottom = `${bl} ` + h.repeat(maxLen + 2) + ` ${br}`;
   return [top, body, bottom].join("\n");
+}
+
+/**
+ * P10.5 plain-by-default switches (director order 2026-12-16, source
+ * docs/muse/RA-DAILY-DRIVER-UX-V2.md): no default splash, hieroglyphs,
+ * or theatrical god-names on default surfaces; Egyptian styling is
+ * opt-in only. Pure + env-injected so every surface tests the same gate.
+ */
+const truthy = (v: string | undefined) => v === "1" || v === "true";
+
+/** Egyptian styling (hieroglyphs, god-name display) — opt-in only. */
+export function egyptianStylingEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return truthy(env.RA_EGYPTIAN);
+}
+
+/**
+ * Startup splash — OFF by default (no startup delay/animation).
+ * Opt in with RA_SPLASH=1; RA_NO_SPLASH (any value) always force-off,
+ * preserving the pre-P10.5 escape hatch.
+ */
+export function splashEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (env.RA_NO_SPLASH !== undefined && env.RA_NO_SPLASH !== "") return false;
+  return truthy(env.RA_SPLASH);
+}
+
+/**
+ * Plain functional display names for the pipeline roles. The god-names
+ * remain the persisted keys (agent files, config, stage records) —
+ * this is display layer only; RA_EGYPTIAN=1 restores god-name display.
+ */
+export const ROLE_DISPLAY_NAMES: Record<string, string> = {
+  thoth: "planner",
+  ptah: "builder",
+  maat: "reviewer",
+  sekhmet: "adversarial reviewer",
+  seshat: "documenter",
+  osiris: "fixer",
+  anubis: "orchestrator",
+  isis: "researcher",
+  horus: "quick tasks",
+};
+
+export function roleDisplayName(
+  role: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  if (egyptianStylingEnabled(env)) return role;
+  return ROLE_DISPLAY_NAMES[role.toLowerCase()] ?? role;
 }

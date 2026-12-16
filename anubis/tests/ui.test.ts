@@ -13,7 +13,7 @@ describe("ui customization", () => {
   });
 
   test("falls back to default palette", () => {
-    expect(getPalette("missing").name).toBe("Pharaonic");
+    expect(getPalette("missing").name).toBe("Stone"); // P10.5 plain default
   });
 
   test("formats box with rounded border by default", () => {
@@ -24,7 +24,7 @@ describe("ui customization", () => {
   });
 
   test("default ui config matches theme defaults", () => {
-    expect(DEFAULT_UI_CONFIG.palette).toBe("pharaonic");
+    expect(DEFAULT_UI_CONFIG.palette).toBe("stone"); // P10.5 plain default
     expect(DEFAULT_UI_CONFIG.borderStyle).toBe("rounded");
   });
 });

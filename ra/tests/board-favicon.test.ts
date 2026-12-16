@@ -40,7 +40,7 @@ afterAll(() => {
 });
 
 describe("favicon asset", () => {
-  test("crafted Eye SVG: ink/stone/brass, no script, no external refs, small", () => {
+  test("crafted plain diamond SVG: ink/stone/brass, no script, no external refs, small (P10.5)", () => {
     expect(BOARD_FAVICON_SVG.startsWith("<svg ")).toBe(true);
     expect(BOARD_FAVICON_SVG).toContain('viewBox="0 0 64 64"');
     for (const colour of ["#0f1116", "#f2ecdc", "#e6c15c", "#c9a227"]) {

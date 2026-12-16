@@ -381,7 +381,7 @@ Force portable ASCII chrome and splash art when needed:
 RA_ASCII=1 ra
 ~~~
 
-<code>TERM=dumb</code> also enables the ASCII glyph set automatically. Set <code>RA_NO_SPLASH=1</code> to skip the startup splash, or <code>RA_LEGACY_TUI=1</code> to use the readline fallback.
+<code>TERM=dumb</code> also enables the ASCII glyph set automatically. The startup splash is off by default (P10.5); set <code>RA_SPLASH=1</code> to opt in (<code>RA_NO_SPLASH=1</code> always force-off). Egyptian styling (hieroglyph brand, god-name role display) is likewise opt-in via <code>RA_EGYPTIAN=1</code>; default surfaces are plain ink/stone/brass with functional role names (planner, builder, reviewer…). Set <code>RA_LEGACY_TUI=1</code> to use the readline fallback.
 
 Useful TUI controls:
 

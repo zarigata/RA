@@ -37,6 +37,7 @@ import { defaultGateStatePath, loadGateState, type GateStateEntry } from "../har
 import { RA_ROOT } from "../paths.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
+import { egyptianStylingEnabled } from "../../../anubis/src/ui.ts";
 import { LaneLedger, laneLedgerPath, laneWindowsFromConfig, fmtResetIn, type LaneState } from "../usage-lanes.ts";
 import { buildCapabilityRegistry } from "../capability-registry.ts";
 import { ExperienceStore, experienceStorePath } from "../experience-store.ts";
@@ -1862,19 +1863,18 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
  *  the ink Board meet without a seam. */
 export const BOARD_THEME_COLOR = "#0f1116";
 
-/** Crafted tab icon (P9 starter craft, 2026-12-15): the Eye from
- *  the Board header drawn as plain SVG paths in ink/stone/brass —
- *  no emoji, no external asset, legible at 16px (thick strokes,
- *  one almond, one pupil). Served same-origin at /favicon.svg so
- *  CSP img-src 'self' covers it; constant bytes, cacheable. */
+/** Crafted tab icon (P9 starter craft, 2026-12-15; P10.5 plain
+ *  default 2026-12-16): a brass diamond mark in ink/stone/brass —
+ *  no hieroglyph/Eye ornament, no emoji, no external asset, legible
+ *  at 16px (thick strokes, one diamond, one stone core). Served
+ *  same-origin at /favicon.svg so CSP img-src 'self' covers it;
+ *  constant bytes, cacheable. */
 export const BOARD_FAVICON_SVG =
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
   `<rect width="64" height="64" rx="12" fill="#0f1116"/>` +
-  `<path d="M13 19Q32 8 51 19" fill="none" stroke="#f2ecdc" stroke-width="4" stroke-linecap="round"/>` +
-  `<path d="M7 33Q32 13 57 33Q32 51 7 33Z" fill="#161a21" stroke="#e6c15c" stroke-width="4" stroke-linejoin="round"/>` +
-  `<circle cx="32" cy="33" r="9" fill="#c9a227"/>` +
-  `<circle cx="32" cy="33" r="4" fill="#0f1116"/>` +
-  `<path d="M24 46v9M41 45q5 6 12 3" fill="none" stroke="#e6c15c" stroke-width="4" stroke-linecap="round"/>` +
+  `<path d="M32 8 54 32 32 56 10 32Z" fill="#161a21" stroke="#e6c15c" stroke-width="5" stroke-linejoin="round"/>` +
+  `<path d="M32 20 44 32 32 44 20 32Z" fill="#c9a227"/>` +
+  `<circle cx="32" cy="32" r="4" fill="#f2ecdc"/>` +
   `</svg>`;
 
 export const BOARD_CSS = `
@@ -6437,7 +6437,14 @@ export function renderPalette(): string {
 </div>`;
 }
 
-export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}): string {
+export function renderBoard(
+  state: BoardState,
+  opts: { mode?: BoardMode; egyptian?: boolean } = {},
+): string {
+  // P10.5: hieroglyph brand only under explicit RA_EGYPTIAN opt-in.
+  const eye = (opts.egyptian ?? egyptianStylingEnabled())
+    ? `<span class="eye" aria-hidden="true">𓂀</span> `
+    : "";
   const mode: BoardMode = opts.mode === "advanced" ? "advanced" : "starter";
   // Embedded JSON is the live slice only: the client render path
   // reads nothing else, and the static sections are already
@@ -6452,7 +6459,7 @@ export function renderBoard(state: BoardState, opts: { mode?: BoardMode } = {}):
 <style>${BOARD_CSS}</style></head>
 <body data-mode="${mode}">
 <a class="skip-link" href="#composer-input">Skip to writing your request</a>
-<header><h1><span class="eye" aria-hidden="true">𓂀</span> RA Board</h1><span class="sub">Relic Agent — build in plain words, or open every dial</span>
+<header><h1>${eye}RA Board</h1><span class="sub">Relic Agent — build in plain words, or open every dial</span>
 <div class="mode-toggle" role="group" aria-label="Board mode: Starter for plain words, Advanced for every detail">
 <button type="button" id="mode-starter" aria-pressed="${mode === "starter" ? "true" : "false"}">Starter</button>
 <button type="button" id="mode-advanced" aria-pressed="${mode === "advanced" ? "true" : "false"}">Advanced</button>

@@ -1,6 +1,6 @@
 // src/tui.ts — RA-branded terminal UI (pure render + task display)
 
-import { formatBox, HIEROGLYPHS, getPalette, DEFAULT_UI_CONFIG } from "./ui.ts";
+import { formatBox, HIEROGLYPHS, getPalette, DEFAULT_UI_CONFIG, egyptianStylingEnabled, roleDisplayName } from "./ui.ts";
 import { RA_VERSION } from "./version.ts";
 
 export const APP_NAME = "RA";
@@ -33,10 +33,17 @@ export function preferLine(env: Record<string, string | undefined> = process.env
   return `RA prefer small@${lanTagFromEnv(env)} ${arrow} big@cloud  (localhost fallback)`;
 }
 
-export function renderSplash(themeOverride?: string): string {
+export function renderSplash(
+  themeOverride?: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
   const palette = getPalette(themeOverride ?? DEFAULT_UI_CONFIG.palette);
+  // P10.5: hieroglyphs only under explicit RA_EGYPTIAN opt-in.
+  const title = egyptianStylingEnabled(env)
+    ? `${HIEROGLYPHS.ANUBIS}  ${APP_NAME}  ${HIEROGLYPHS.ANUBIS}`
+    : APP_NAME;
   const banner = [
-    `${HIEROGLYPHS.ANUBIS}  ${APP_NAME}  ${HIEROGLYPHS.ANUBIS}`,
+    title,
     APP_TAGLINE,
     `v${RA_VERSION}  ·  theme: ${palette.name}`,
     preferLine(),
@@ -52,7 +59,7 @@ export function renderStageProgress(
   stage: string,
   model: string,
   preview: string,
-  opts?: { host?: string; ms?: number },
+  opts?: { host?: string; ms?: number; env?: Record<string, string | undefined> },
 ): string {
   const lane =
     /glm-|cloud/i.test(model) || model.startsWith("ollama-cloud/")
@@ -63,7 +70,7 @@ export function renderStageProgress(
   const host = opts?.host ? ` @${opts.host}` : "";
   const took = opts?.ms != null ? `  took ${opts.ms}ms` : "";
   const body = [
-    `stage: ${stage}`,
+    `stage: ${roleDisplayName(stage, opts?.env)}`,
     `model: ${model}  [${lane}${host}]${took}`,
     "",
     preview.slice(0, 200),
@@ -75,11 +82,11 @@ export function renderTaskComplete(
   task: string,
   stages: string[],
   summary: string,
-  meta?: { lane?: string; prefer?: string; intent?: string; elapsed?: string; files?: string },
+  meta?: { lane?: string; prefer?: string; intent?: string; elapsed?: string; files?: string; env?: Record<string, string | undefined> },
 ): string {
   const body = [
     `task: ${task}`,
-    `stages: ${stages.join(" → ")}`,
+    `stages: ${stages.map((st) => roleDisplayName(st, meta?.env)).join(" → ")}`,
     meta?.lane,
     meta?.intent,
     meta?.prefer,

@@ -144,11 +144,12 @@ describe("unified palette", () => {
 
 
 describe("responsive TUI chrome", () => {
-  test("uses Egyptian Unicode chrome by default and portable ASCII on demand", () => {
+  test("plain Unicode chrome by default, Egyptian opt-in, portable ASCII on demand (P10.5)", () => {
     expect(useAsciiGlyphs({ TERM: "xterm-256color" })).toBe(false);
     expect(useAsciiGlyphs({ RA_ASCII: "1" })).toBe(true);
     expect(useAsciiGlyphs({ TERM: "dumb" })).toBe(true);
-    expect(getTuiGlyphs(false).brand).toBe("𓂀");
+    expect(getTuiGlyphs(false, {}).brand).toBe("◆");
+    expect(getTuiGlyphs(false, { RA_EGYPTIAN: "1" }).brand).toBe("𓂀");
     expect(getTuiGlyphs(true).brand).toBe("RA");
   });
 
@@ -163,7 +164,7 @@ describe("responsive TUI chrome", () => {
       bigModel: "provider/very-long-big-model-name",
       glyphs,
     });
-    expect(narrow).toContain("𓂀 RA");
+    expect(narrow).toContain("◆ RA");
     expect(narrow).not.toContain("small ");
     expect(narrow).not.toContain("big ");
 

@@ -19,7 +19,9 @@ export interface TuiGlyphs {
 }
 
 export const UNICODE_GLYPHS: TuiGlyphs = {
-  brand: "𓂀",
+  // P10.5: plain brand mark by default; hieroglyph only under
+  // RA_EGYPTIAN=1 (see getTuiGlyphs).
+  brand: "◆",
   user: "›",
   assistant: "◆",
   warning: "▲",
@@ -52,8 +54,15 @@ export function useAsciiGlyphs(env: Record<string, string | undefined> = process
   return env.RA_ASCII === "1" || env.RA_ASCII === "true" || env.TERM === "dumb";
 }
 
-export function getTuiGlyphs(ascii = false): TuiGlyphs {
-  return ascii ? ASCII_GLYPHS : UNICODE_GLYPHS;
+export function getTuiGlyphs(
+  ascii = false,
+  env: Record<string, string | undefined> = process.env,
+): TuiGlyphs {
+  if (ascii) return ASCII_GLYPHS;
+  if (env.RA_EGYPTIAN === "1" || env.RA_EGYPTIAN === "true") {
+    return { ...UNICODE_GLYPHS, brand: "𓂀" };
+  }
+  return UNICODE_GLYPHS;
 }
 
 export function shortModel(model?: string, max = 24): string {

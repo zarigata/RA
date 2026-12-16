@@ -1,6 +1,6 @@
 import * as readline from "node:readline";
 import { renderSplash, APP_NAME } from "../../../anubis/src/tui.ts";
-import { getPalette, DEFAULT_UI_CONFIG, type UiConfig } from "../../../anubis/src/ui.ts";
+import { getPalette, DEFAULT_UI_CONFIG, splashEnabled, type UiConfig } from "../../../anubis/src/ui.ts";
 import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides } from "../../../anubis/src/config.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
@@ -119,8 +119,11 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
   };
 
   if (!opts.headless) {
-    console.clear();
-    console.log(renderSplash(config.theme));
+    // P10.5: no splash/clear by default; RA_SPLASH=1 opts in.
+    if (splashEnabled()) {
+      console.clear();
+      console.log(renderSplash(config.theme));
+    }
     const remoteTag = remoteOk ? ` · connected to ${opts.remoteUrl}` : "";
     console.log(
       `\x1b[2mProject: ${opts.cwd} | Profile: ${config.profile ?? "default"} | Ctrl+P palette | /help${remoteTag}\x1b[0m\n`,

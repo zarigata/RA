@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { loadRaConfig, applyProjectOverride, applyEnvOverrides, type RaConfig } from "./config.ts";
 import { resolveRoleModel, resolveAll, formatAssignments, type RouterConfig } from "./router.ts";
 import { DEFAULT_PIPELINE_STAGES, planPipeline } from "./pipeline.ts";
+import { splashEnabled } from "./ui.ts";
 import { renderSplash, renderStageProgress, renderTaskComplete, renderRolesTable } from "./tui.ts";
 import { loadEnv } from "./env.ts";
 import { formatReport, buildReport, loadUsage } from "./cost.ts";
@@ -206,7 +207,7 @@ export async function runFullDevTask(
   const perStageMs = config.agent_limits?.timeout_ms ?? 180_000;
   return withAgentRun({ label: "pipeline", task, limits: { ...config.agent_limits, timeout_ms: perStageMs * plan.stages.length }, tree: getActiveSubagentTracker(), renderer: getActiveStreamRenderer() }, async () => {
 
-  if (!opts.quiet) console.log(renderSplash());
+  if (!opts.quiet && splashEnabled()) console.log(renderSplash()); // P10.5: splash opt-in (RA_SPLASH=1)
 
   const t0 = Date.now();
   const outputs: RunResult["outputs"] = [];

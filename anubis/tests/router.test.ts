@@ -57,8 +57,13 @@ describe("formatAssignments", () => {
     const text = formatAssignments(resolveAll(cfg));
     expect(text).toContain("ROLE");
     expect(text).toContain("SOURCE");
+    // P10.5: plain functional names by default, god-names opt-in.
+    for (const name of ["orchestrator", "planner", "builder", "reviewer", "adversarial reviewer", "researcher", "documenter", "quick tasks"]) {
+      expect(text).toContain(name);
+    }
+    const egyptian = formatAssignments(resolveAll(cfg), { RA_EGYPTIAN: "1" });
     for (const role of ROLES) {
-      expect(text).toContain(role);
+      expect(egyptian).toContain(role);
     }
   });
 });

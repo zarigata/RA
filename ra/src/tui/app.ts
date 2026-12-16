@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { execSync } from "node:child_process";
 import { APP_NAME } from "../../../anubis/src/tui.ts";
 import { RA_VERSION } from "../../../anubis/src/version.ts";
-import { getPalette, listPalettes, type ColorPalette } from "../../../anubis/src/ui.ts";
+import { getPalette, listPalettes, splashEnabled, type ColorPalette } from "../../../anubis/src/ui.ts";
 import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides } from "../../../anubis/src/config.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
@@ -174,14 +174,14 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         if (hexColor) {
           clearTimeout(timer);
           stdin.removeListener("data", onBg);
-          resolve(luminance(hexColor) > 0.55 ? "papyrus" : "pharaonic");
+          resolve(luminance(hexColor) > 0.55 ? "papyrus" : "stone"); // P10.5 plain default
         }
       };
       stdin.on("data", onBg);
     });
   }
 
-  const themeId = { current: savedTheme ?? config.theme ?? "pharaonic" };
+  const themeId = { current: savedTheme ?? config.theme ?? "stone" }; // P10.5 plain default; saved/config theme preserved
   let palette: ColorPalette = readablePalette(getPalette(themeId.current));
   let previewing = false;
   const scrollSpeed = Math.max(1, prefs.scrollSpeed ?? 3);
@@ -2340,7 +2340,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     });
     process.stdout.write(SYNC_BEGIN + "\x1b[H" + lines.map((l) => fit(screenWidth, l ?? "") + "\x1b[K").join("\n") + SYNC_END);
   };
-  if (!process.env.RA_NO_SPLASH) {
+  if (splashEnabled(process.env)) { // P10.5: splash OFF by default, RA_SPLASH=1 opts in, RA_NO_SPLASH force-off
     try { drawSplash(); } catch (e) { stdout.write(t("\r\nsplash error: {0}\r\n", String(e))); }
     void (async () => {
       const skipped = await Promise.race([

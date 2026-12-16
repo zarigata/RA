@@ -1,5 +1,7 @@
 // src/router.ts — role→model resolution (pure, testable). No model is ever locked.
 
+import { roleDisplayName } from "./ui.ts";
+
 export interface AgentConfig {
   model?: string;
 }
@@ -47,11 +49,18 @@ export function resolveAll(
   return ROLES.map((r) => resolveRoleModel(r, config, flagModel));
 }
 
-export function formatAssignments(assignments: RoleAssignment[]): string {
-  const header = "ROLE        MODEL                          SOURCE";
+export function formatAssignments(
+  assignments: RoleAssignment[],
+  env: Record<string, string | undefined> = process.env,
+): string {
+  // P10.5: plain functional role names by default (keys unchanged);
+  // column sized to the longest display name so rows stay aligned.
+  const names = assignments.map((a) => roleDisplayName(a.role, env));
+  const roleW = Math.max("ROLE".length, ...names.map((n) => n.length)) + 2;
+  const header = `${"ROLE".padEnd(roleW)}${"MODEL".padEnd(31)}SOURCE`;
   const sep = "-".repeat(header.length);
-  const rows = assignments.map((a) => {
-    const role = a.role.padEnd(12);
+  const rows = assignments.map((a, i) => {
+    const role = names[i]!.padEnd(roleW);
     const model = a.model.padEnd(30);
     return `${role}${model}${a.source}`;
   });

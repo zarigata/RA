@@ -1083,6 +1083,48 @@ stays unmerged.
   (pin fixture hash, tool version, model/provider revision,
   permissions, budget, deadline, task set; randomized paired arm
   order; all-started + paired-clean reporting, failure taxonomy).
+  **(a) CORE DONE 2026-12-16 (loop iteration, `e3002e6`):**
+  `ra/src/bench/protocol.ts` — frozen manifest (fixture-tree +
+  prompt sha256 pins via `pinTask`, agent version, model
+  requested/served + provider revision, permission policy, budget
+  hard stop, deadline, task set, platform, seed; canonical-JSON
+  manifest hash; pin-drift verifier; hostile/huge refusals by name;
+  live lane NOT constructible), seeded randomized paired order
+  (mulberry32, seed in manifest, (task,trial) blocks contiguous,
+  arm+block order shuffled, exactly reproducible), adapter contract
+  `preflight/run/cancel/normalizeResult` with scripted mock adapter
+  only (no provider calls), executor with budget hard stop
+  (remaining cells `budget-exceeded`, never skipped) + deadline
+  reclassification (late verdict = timeout, pass revoked), JSONL
+  row schema per protocol doc (redacted, unknown cost null never
+  zero), report with all-started primary + paired-clean secondary +
+  transparent exclusions + per-task paired deltas + failure
+  taxonomy (bench classes + setup/auth/budget-exceeded/cancelled/
+  permission-denied/not-run) + promotion REFUSED (validity.ts leg
+  verdict; mock/dry-run numbers never live) + scaffold inference
+  refused across unmatched models. CLI `ra bench protocol
+  plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal]
+  [--model] [--seed] [--runs] [--budget] [--json]`; `--live`
+  refused by name. PROVISIONAL caps: 500 tasks / 16 arms / 10
+  repeats / 20k cells; CLI seed default 1, repeats default 3.
+  *Proof:* `ra/tests/bench-protocol.test.ts` **24/0** (registered
+  in `scripts/offline-tests.txt`; manifest hostile matrix, pin
+  drift, paired-order reproducibility/contiguity, budget/deadline/
+  fake-pass/missing-verifier/cancel/throw-scrub, taxonomy,
+  unmatched-model refusal); scoped neighbours 107/2 (both
+  cli-help sessions timeouts, pre-existing on clean tree, proven);
+  full offline list in 2 chunks **3,946 pass / 6 fail / 2 skip**
+  across 272 file-runs — all 6 fails session-listing timeouts
+  (10–23 s) proven solo green (daemon/sessions-v2/web-ui/session/
+  board-transcript), contention on 1.5 CPU, none in this slice;
+  anubis **385 pass / 2 skip / 0 fail** across 40 files. No UI
+  surface changed, no captures. *Residuals (queued, in order):*
+  live adapters (external-cli A / ra-cloud B / ra-local C /
+  ra-hybrid D) behind director budget + disposable-workspace
+  runner + parent-timeout process-tree kill; ≥30 held-out task set
+  + hidden-test verifier wiring; confidence intervals / time-to-
+  green / intervention count in report; JSONL row persistence under
+  benchmarks/runs/; then (b) and (c) below.
   (b) Security full-history secret scan, redacted output only;
   suspected real credentials rotated via director dashboard; no
   history rewrite without director approval. (c) Installer/endpoint

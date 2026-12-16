@@ -887,3 +887,252 @@ export async function removeSkillForTui(name: string, cwd: string, deps: SkillRe
   if (!confirmed.ok) return fail(confirmed.message);
   return { ok: true, removed: true, name: confirmed.value.name, message: sanitizeTerminalText(confirmed.value.message) };
 }
+
+// ---------- TUI "add a skill from a link" (P9 TUI parity, 2026-12-16) ----------
+//
+// Board ("Add a skill") and CLI (`ra skills import <https-url>`) could
+// add a skill from a link with a plain-words preview; the TUI could
+// list/read/edit/make/remove but not add. `i` in the skills browser
+// (link form; tab picks personal-vs-project) and
+// `/skills import <https-url> [project|user]` close that gap through
+// the EXACT Board import core (BoardSkillImportManager preview →
+// one-time token → confirm/deny): the fetched bytes are validated,
+// hashed and cached by the core before install, confirm never
+// re-fetches, collision issues no token until an explicit second
+// replace preview (force re-preview), credential links refuse
+// un-echoed, busy turn refuses, cancel installs nothing and burns
+// the token. PROVISIONAL confirm rule: `y` only — enter never adds
+// an untrusted skill (same muscle-memory guard as remove).
+// Single-file link only; folder/multi-file import stays CLI.
+
+/** Link cap mirrors the Board import core. */
+export const SKILL_IMPORT_URL_CAP = 2048;
+
+export interface SkillImportForm {
+  url: string;
+  target: "user" | "project";
+  error?: string;
+}
+
+export function emptySkillImportForm(prefillUrl = ""): SkillImportForm {
+  return { url: prefillUrl.replace(/\s+/g, "").slice(0, SKILL_IMPORT_URL_CAP), target: "user" };
+}
+
+/**
+ * One key in the link form. Pure reducer: text/paste append (single
+ * line, whitespace dropped — links carry none — capped at the core's
+ * link cap with a plain error), backspace deletes, tab flips where
+ * the skill would live, enter hands the link to the preview step
+ * (empty link refuses by name), esc/ctrl+c cancels. The form itself
+ * fetches and installs nothing.
+ */
+export function skillImportFormKey(
+  form: SkillImportForm,
+  key: { type: string; text?: string; name?: string },
+): { form: SkillImportForm; action: "none" | "cancel" | "done" } {
+  if (key.type === "escape" || (key.type === "ctrl" && key.name === "c")) {
+    return { form, action: "cancel" };
+  }
+  if (key.type === "tab") {
+    return { form: { ...form, target: form.target === "user" ? "project" : "user", error: undefined }, action: "none" };
+  }
+  if (key.type === "backspace") {
+    return { form: { ...form, url: form.url.slice(0, -1), error: undefined }, action: "none" };
+  }
+  if (key.type === "text" || key.type === "paste") {
+    const add = (key.text ?? "").replace(/[\x00-\x20\x7f]+/g, "");
+    if (!add) return { form, action: "none" };
+    const next = (form.url + add).slice(0, SKILL_IMPORT_URL_CAP);
+    const overflow = form.url.length + add.length > SKILL_IMPORT_URL_CAP;
+    return {
+      form: {
+        ...form,
+        url: next,
+        error: overflow ? `That link is longer than RA will follow (${SKILL_IMPORT_URL_CAP} characters) — check you pasted only the link.` : undefined,
+      },
+      action: "none",
+    };
+  }
+  if (key.type === "enter") {
+    if (!form.url.trim()) {
+      return { form: { ...form, error: "Paste a link to a SKILL.md file first — RA checks it and shows you a preview before adding anything." }, action: "none" };
+    }
+    return { form: { ...form, error: undefined }, action: "done" };
+  }
+  return { form, action: "none" };
+}
+
+export type SkillImportPreviewDecision = "add" | "cancel" | null;
+
+/** Preview keys: y adds (or, on a collision preview, agrees to the
+ *  replace re-preview); esc/n/ctrl+c cancels. Enter deliberately
+ *  does nothing (untrusted-skill muscle-memory guard). */
+export function skillImportPreviewDecision(key: { type: string; text?: string; name?: string }): SkillImportPreviewDecision {
+  if (key.type === "escape") return "cancel";
+  if (key.type === "ctrl" && key.name === "c") return "cancel";
+  if (key.type === "text") {
+    const t = (key.text ?? "").trim().toLowerCase();
+    if (t === "y") return "add";
+    if (t === "n") return "cancel";
+  }
+  return null;
+}
+
+/** The core preview, terminal-sanitised for the TUI confirm step. */
+export interface SkillImportPreviewView {
+  name: string;
+  plainName: string;
+  plainSummary: string;
+  plainDescription: string;
+  plainWhenToUse?: string;
+  sourcePlain: string;
+  targetPlain: string;
+  target: string;
+  plainWarnings: string[];
+  privateFile: boolean;
+  secretCount: number;
+  requiresForce: boolean;
+  collisionPlain?: string;
+  replacesPlain?: string;
+  sha256Short: string;
+  bytes: number;
+  plainBodyPreview: string;
+  bodyTruncated: boolean;
+  targetDir: string;
+}
+
+type SkillImportOutcome<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; error: string; message: string };
+
+interface SkillImportManagerShape {
+  preview(input: unknown): Promise<SkillImportOutcome<{ preview: Record<string, unknown>; token?: string }>>;
+  confirm(token: unknown): SkillImportOutcome<{ name: string; message: string; plainMessage: string }>;
+  deny(token: unknown): boolean;
+}
+
+type SkillImportModule = {
+  BoardSkillImportManager?: new (opts: Record<string, unknown>) => SkillImportManagerShape;
+};
+
+export interface SkillImportDeps {
+  /** Shows the plain-words preview; true = add (or agree to replace
+   *  re-preview on a collision), false = cancel. Called twice on the
+   *  collision path: collision preview, then force preview. */
+  decide: (preview: SkillImportPreviewView) => Promise<boolean>;
+  /** Refuse while a turn is running (same rule as Board busy). */
+  busy?: () => boolean;
+  /** Injectable core for tests; production loads board-skills-import. */
+  importer?: () => Promise<SkillImportModule>;
+  home?: string;
+  bundledDir?: string;
+  target?: "user" | "project";
+  /** Injectable fetcher (tests: recorded only; production: core default). */
+  fetcher?: unknown;
+}
+
+export type SkillImportRun =
+  | { ok: true; added: boolean; name?: string; message: string }
+  | { ok: false; message: string };
+
+function importPreviewView(p: Record<string, unknown>): SkillImportPreviewView {
+  const clean = (v: unknown) => sanitizeTerminalText(String(v ?? ""));
+  const collision = asRecord(p.collision);
+  return {
+    name: clean(p.name),
+    plainName: clean(p.plainName),
+    plainSummary: clean(p.plainSummary)
+      .replace("press the add button below", "press y")
+      .replace("tick the box only if replacing is what you mean", "press y only if replacing is what you mean"),
+    plainDescription: clean(p.plainDescription),
+    ...(p.plainWhenToUse ? { plainWhenToUse: clean(p.plainWhenToUse) } : {}),
+    sourcePlain: clean(p.sourcePlain).replace(" (advanced mode shows the exact address)", ""),
+    targetPlain: clean(p.targetPlain),
+    target: clean(p.target),
+    plainWarnings: Array.isArray(p.plainWarnings)
+      ? p.plainWarnings.map((w) => clean(w).replace("tick the replace box", "press y on the replace preview"))
+      : [],
+    privateFile: p.privateFile === true,
+    secretCount: typeof p.secretCount === "number" ? p.secretCount : 0,
+    requiresForce: p.requiresForce === true,
+    ...(collision ? { collisionPlain: clean(collision.plain), replacesPlain: clean(collision.replacesPlain) } : {}),
+    sha256Short: clean(p.sha256Short),
+    bytes: typeof p.bytes === "number" ? p.bytes : 0,
+    plainBodyPreview: clean(p.plainBodyPreview),
+    bodyTruncated: p.bodyTruncated === true,
+    targetDir: clean(p.targetDir),
+  };
+}
+
+/**
+ * One TUI import round-trip: link → Board core preview → explicit
+ * `y` → core confirm (collision: `y` → force re-preview → `y` again
+ * → confirm). Every refusal/cancel message is terminal-sanitised,
+ * never echoes the link back (a credential link stays unprinted),
+ * and installs nothing — preview mutates nothing and deny() burns
+ * the one-time token on cancel.
+ */
+export async function importSkillForTui(url: string, cwd: string, deps: SkillImportDeps): Promise<SkillImportRun> {
+  const fail = (message: string): SkillImportRun => ({ ok: false, message: sanitizeTerminalText(message) });
+  const link = url.trim();
+  if (!link) {
+    return fail("Paste a link to a SKILL.md file first — RA checks it and shows you a preview before adding anything. Nothing was added.");
+  }
+  if (link.length > SKILL_IMPORT_URL_CAP) {
+    return fail(`That link is longer than RA will follow (${SKILL_IMPORT_URL_CAP} characters) — check you pasted only the link. Nothing was added.`);
+  }
+  if (deps.target !== undefined && deps.target !== "user" && deps.target !== "project") {
+    return fail("A skill can be added for you in every project, or only for this project — pick user or project. Nothing was added.");
+  }
+  if (deps.busy?.()) {
+    return fail("RA is working on something right now. Let it finish, or stop it first, then add the skill. Nothing was added.");
+  }
+  let mod: SkillImportModule;
+  try {
+    mod = await (deps.importer ?? (() => import("../server/board-skills-import.ts") as Promise<SkillImportModule>))();
+  } catch (e) {
+    return fail(`skills importer unavailable: ${e instanceof Error ? e.message : String(e)}. Nothing was added.`);
+  }
+  if (typeof mod.BoardSkillImportManager !== "function") {
+    return fail("skills importer unavailable: ra/src/server/board-skills-import.ts has no BoardSkillImportManager export. Nothing was added.");
+  }
+  const manager = new mod.BoardSkillImportManager({
+    cwd,
+    ...(deps.home ? { home: deps.home } : {}),
+    ...(deps.bundledDir ? { bundledDir: deps.bundledDir } : {}),
+    ...(deps.busy ? { busy: deps.busy } : {}),
+    ...(deps.fetcher ? { fetcher: deps.fetcher } : {}),
+  });
+  const target = deps.target ?? "user";
+  let previewed = await manager.preview({ kind: "url", url: link, target });
+  if (!previewed.ok) return fail(previewed.message);
+  let view = importPreviewView(previewed.value.preview);
+  const ask = async (v: SkillImportPreviewView): Promise<boolean> => {
+    try { return await deps.decide(v); } catch { return false; }
+  };
+  if (view.requiresForce) {
+    // Collision: no token exists yet. `y` here only agrees to see the
+    // replace preview; the second `y` is the one that installs.
+    if (!(await ask(view))) {
+      return { ok: true, added: false, message: `kept — nothing was added, and the existing “${view.plainName}” is untouched.` };
+    }
+    previewed = await manager.preview({ kind: "url", url: link, target, force: true });
+    if (!previewed.ok) return fail(previewed.message);
+    view = importPreviewView(previewed.value.preview);
+  }
+  if (!previewed.value.token) {
+    return fail("RA could not prepare that add for confirmation, so nothing was added. Check the link and try again.");
+  }
+  if (!(await ask(view))) {
+    manager.deny(previewed.value.token);
+    return { ok: true, added: false, message: "cancelled — nothing was added." };
+  }
+  const confirmed = manager.confirm(previewed.value.token);
+  if (!confirmed.ok) return fail(confirmed.message);
+  return {
+    ok: true,
+    added: true,
+    name: confirmed.value.name,
+    message: sanitizeTerminalText(confirmed.value.message),
+  };
+}

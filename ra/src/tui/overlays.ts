@@ -305,12 +305,12 @@ export function renderSkillsOverlay(opts: {
   const st = opts.style;
   const lines: string[] = [];
   const hit = new Map<number, number>();
-  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, n makes your own, d removes it, esc closes  "))));
+  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, n makes your own, i adds from a link, d removes it, esc closes  "))));
   lines.push("");
   if (opts.unavailable) {
     lines.push(st.muted(fit(W, `  ${opts.unavailable}`)));
   } else if (!opts.skills.length) {
-    lines.push(st.muted(fit(W, t("  No skills found. Press n to make your own skill, or add ~/.ra/skills/<name>/SKILL.md."))));
+    lines.push(st.muted(fit(W, t("  No skills found. Press n to make your own skill, i to add one from a link, or add ~/.ra/skills/<name>/SKILL.md."))));
   } else {
     // Selected-skill detail pane pinned above the footer (Board-card parity:
     // full description + when-to-use, wrapped — never silently truncated).
@@ -337,8 +337,8 @@ export function renderSkillsOverlay(opts: {
   }
   while (lines.length < H - 1) lines.push("");
   lines.push(st.muted(fit(W, W >= 72
-    ? t("  ↑↓ select · enter inject · v read · e edit · n new skill · d remove · esc close  ")
-    : t("  ↑↓ · enter · v read · e edit · n new · d remove · esc  "))));
+    ? t("  ↑↓ select · enter inject · v read · e edit · n new · i add from link · d remove · esc close  ")
+    : t("  ↑↓ · enter · v read · e edit · n new · i add · d remove · esc  "))));
   return { lines, hit };
 }
 
@@ -564,6 +564,130 @@ export function renderSkillRemovePreviewOverlay(opts: {
   body.push(st.muted(fit(W, W >= 56
     ? t("  y remove the skill · esc keep it (removes nothing)  ")
     : t("  y remove · esc keep  "))));
+  return body.slice(0, H);
+}
+
+/**
+ * "Add a skill from a link" form (P9 TUI parity): paste a SKILL.md
+ * link, tab picks where it would live, enter checks it — RA fetches,
+ * validates and shows a plain-words preview before anything is
+ * added. Esc cancels; the form itself installs nothing.
+ */
+export function renderSkillImportOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  form: { url: string; target: "user" | "project"; error?: string };
+}): string[] {
+  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const st = opts.style;
+  const f = opts.form;
+  const inner = Math.max(20, W - 4);
+  const lines: string[] = [
+    st.bar(fit(W, W >= 56 ? t("  Add a skill from a link — nothing is added yet  ") : t("  Add a skill from a link  "))),
+    "",
+    ...wrapPlain(t("Paste a link to a SKILL.md file. RA checks it first and shows you exactly what would be added — where it came from, what it does, and any warnings — before you decide."), inner).map((l) => st.muted(fit(W, `  ${l}`))),
+    "",
+    fit(W, ` ${st.accent("▌")}${st.strong(t("Link to the skill file"))}`),
+  ];
+  if (f.url) {
+    for (const l of wrapBodyLine(f.url, inner).slice(0, 3)) lines.push(fit(W, `    ${l}`));
+  } else {
+    lines.push(st.muted(fit(W, `    ${t("https://…/SKILL.md")}`)));
+    lines.push(fit(W, `    ${st.accent("▌")}`));
+  }
+  lines.push("");
+  lines.push(fit(W, `  ${t("It would live in:")} ${st.strong(f.target === "project" ? t("only this project") : t("your personal skills, for every project"))}`));
+  lines.push(st.muted(fit(W, `    ${t("tab switches between personal and this project")}`)));
+  if (f.error) {
+    lines.push("");
+    for (const l of wrapPlain(f.error, inner).slice(0, 3)) lines.push(fit(W, `  ${l}`));
+  }
+  while (lines.length < H - 1) lines.push("");
+  lines.push(st.muted(fit(W, W >= 56
+    ? t("  paste link · tab where it lives · enter check it · esc cancel (adds nothing)  ")
+    : t("  enter check it · tab target · esc cancel  "))));
+  return lines.slice(0, H);
+}
+
+/**
+ * Import preview (P9 TUI parity): the Board core's plain-words
+ * summary — what it does, where it came from, untrusted/secret
+ * warnings, collision/replace named — before anything is installed.
+ * `y` adds exactly that (on a collision preview, `y` only agrees to
+ * see the replace preview); esc/n cancels. Enter does nothing here.
+ */
+export function renderSkillImportPreviewOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  preview: {
+    name: string; plainName: string; plainSummary: string; plainDescription: string;
+    plainWhenToUse?: string; sourcePlain: string; targetPlain: string;
+    plainWarnings: string[]; privateFile: boolean; secretCount: number;
+    requiresForce: boolean; replacesPlain?: string;
+    sha256Short: string; bytes: number; plainBodyPreview: string; bodyTruncated: boolean;
+    targetDir: string;
+  };
+}): string[] {
+  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const st = opts.style;
+  const p = opts.preview;
+  const inner = Math.max(20, W - 4);
+  const lines: string[] = [
+    st.bar(fit(W, W >= 56
+      ? (p.requiresForce ? t("  That name is taken — replace it? Nothing is added yet  ") : t("  Add this skill? — nothing is added yet  "))
+      : t("  Add this skill?  "))),
+    "",
+  ];
+  for (const l of wrapPlain(`“${p.plainName}” — ${p.targetPlain}`, inner)) lines.push(st.strong(fit(W, `  ${l}`)));
+  for (const l of wrapPlain(p.plainDescription, inner).slice(0, 2)) lines.push(st.muted(fit(W, `  ${l}`)));
+  if (p.plainWhenToUse) {
+    for (const l of wrapPlain(t("when: {0}", p.plainWhenToUse), inner).slice(0, 2)) lines.push(fit(W, `  ${l}`));
+  }
+  lines.push("");
+  for (const l of wrapPlain(p.plainSummary, inner)) lines.push(fit(W, `  ${l}`));
+  lines.push("");
+  for (const l of wrapPlain(t("Came from: {0}.", p.sourcePlain), inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  if (p.requiresForce && p.replacesPlain) {
+    lines.push("");
+    for (const l of wrapPlain(t("Pressing y agrees to {0} — you will see one more preview before anything changes.", p.replacesPlain), inner)) lines.push(fit(W, `  ${l}`));
+  }
+  if (p.privateFile) {
+    lines.push("");
+    for (const l of wrapPlain(t("Careful: this skill names a private-looking file. Read it closely before adding."), inner)) lines.push(fit(W, `  ${l}`));
+  }
+  for (const w of p.plainWarnings) {
+    lines.push("");
+    for (const l of wrapPlain(w, inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  }
+  if (p.plainBodyPreview.trim()) {
+    lines.push("");
+    lines.push(st.muted(fit(W, t("  First words of its instructions:"))));
+    const bodyLines = p.plainBodyPreview.split("\n").flatMap((raw) => wrapBodyLine(raw, inner));
+    for (const l of bodyLines.slice(0, 4)) lines.push(st.muted(fit(W, `    ${l}`)));
+    if (p.bodyTruncated || bodyLines.length > 4) {
+      lines.push(st.muted(fit(W, t("    … (read the whole skill after adding — enter on it in the list shows it)"))));
+    }
+  }
+  lines.push("");
+  for (const l of wrapPlain(t("It will be saved as /{0} ({1} bytes, fingerprint {2}) in:", p.name, p.bytes.toLocaleString("en-US"), p.sha256Short), inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  for (const l of wrapBodyLine(p.targetDir, inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  // Short terminal: drop the body-preview block before ever cutting
+  // the fingerprint/path tail — the decision facts outrank the sample.
+  if (lines.length > H - 1) {
+    const at = lines.findIndex((l) => l.includes(t("First words of its instructions:")));
+    if (at > 0) {
+      let end = at;
+      while (end < lines.length && !lines[end]!.includes(t("It will be saved as"))) end++;
+      lines.splice(at - 1, end - (at - 1));
+    }
+  }
+  const body = lines.slice(0, Math.max(0, H - 1));
+  while (body.length < H - 1) body.push("");
+  body.push(st.muted(fit(W, W >= 56
+    ? (p.requiresForce ? t("  y see the replace preview · esc keep what you have (adds nothing)  ") : t("  y add the skill · esc cancel (adds nothing)  "))
+    : t("  y add · esc cancel  "))));
   return body.slice(0, H);
 }
 

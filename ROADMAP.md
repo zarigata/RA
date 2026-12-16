@@ -1172,9 +1172,104 @@ stays unmerged.
   commit messages/tags (blobs only), and placeholder-classified
   values are classified, not verified fake (director can audit by
   path+line; test-mode provider keys deliberately stay suspected).
-  (c) Installer/endpoint
-  acceptance: clean install/update/idempotency matrix + endpoint
-  failure taxonomy (not-configured, DNS/TLS, 401/403, 404, 429,
-  503, timeout, malformed SSE/JSON, mid-tool disconnect, context
-  overflow, quota, cancellation), mock matrix first, live smoke
-  only when authorized; no silent fallback, no exposed keys/hosts.
+  (c) **CORE DONE 2026-12-16 (loop iteration, `b23599c`):**
+  installer/endpoint acceptance, mock matrix first.
+  `anubis/src/endpoint-errors.ts` — pure classifier, 17 named
+  classes (not-configured, dns, tls, unreachable, auth-401,
+  forbidden-403, not-found-404, rate-limited-429 with retry-after
+  parsing, server-5xx with 503 named, timeout, malformed-json,
+  malformed-sse, mid-stream-disconnect, context-overflow,
+  quota-exhausted, cancelled, unknown), each with advisory
+  retryable + plain static message + suggested action (no
+  keys/hosts/URLs ever interpolated); provider detail scrubbed
+  (key shapes, bearer, credential assignments, URLs, IPv4/host:port/
+  localhost/bare domains, control chars) and capped at 240 chars.
+  Wired into the real funnel: `providerErrorFromStatus` (all
+  ollama/anthropic/probe HTTP errors now carry `endpointClass` and
+  a scrubbed body; legacy `context status: detail` shape kept),
+  `wrapTransportError` (dns/tls/stream-disconnect; TLS now typed
+  non-retryable instead of raw passthrough), stream malformed/
+  truncated throws, auth/timeout/empty constructors, and
+  `ra provider probe` (ProbeError.endpointClass, host-free failure
+  message, health record errorKind). Coarse ProviderError kind +
+  retry/fallback behaviour UNCHANGED — class is surfacing only, no
+  silent provider/model fallback (quota class advisory-retryable
+  false even though rate-limit kind may fail over; 402 keeps its
+  existing bad-request kind). Installer: `install-ra.sh` update
+  path now REFUSES to `reset --hard` a dirty tree or a clone with
+  local commits ahead of the fetched ref unless
+  `RA_INSTALL_FORCE=1` (was silent destruction of local work), and
+  shell-rc PATH line writes the real `RA_INSTALL_DIR` (was
+  hardcoded ~/.local/bin). *Proof:*
+  `ra/tests/endpoint-errors.test.ts` **13/0** (registered in
+  `scripts/offline-tests.txt`; every class in the matrix, hostile
+  huge/key/host bodies leak-checked, kind+retry pins, probe fake-
+  fetch classes, installer static pins — scripts read, never
+  executed); full ra offline **3,587 pass / 2 fail** across 233
+  files (both known 5 s contention timeouts — daemon sessions,
+  sessions-v2 fork — settled rerun **16/0**, effective 3,589/0);
+  anubis offline **385 pass / 2 skip / 0 fail** across 40 files.
+  No UI surface changed, no captures. *Residuals (queued):*
+  dynamic installer matrix (clean install / update / idempotency
+  in a disposable HOME against a local fake remote — static pins
+  only this slice; scripts were not executed), bun bootstrap
+  `curl|bash` pinning/verification (exactly one pipe-to-shell,
+  pinned by test so no new ones appear silently), release/commit
+  pinning + artifact checksum for the one-liner, doctor endpoint-
+  health surfacing of endpointClass, live endpoint smoke only
+  when authorized.
+
+## P11 — HF Harness Leaderboard adoption (director order 2026-12-16 15:48 -03)
+
+Source: harness-hub Harness Leaderboard (HF space; brief
+`hidden_files/HARNESS_LEADERBOARD_BRIEF_2026-12-16.md` in the goal
+workspace). Their method: same model+weights, same effort enforced
+by a metering proxy, 3 attempts/task, 95% CIs, every trajectory
+public; Terminal-Bench 2.1 + DeepSWE v1.1 via Harbor; infra
+failures retried then excluded+reported; cheating (answer access)
+= fail. **External evidence below is THEIR results, not RA
+results** (macro resolve rate): all-models top pack mini-swe
+0.525 / opencode 0.524 / copilot 0.523 with heavily overlapping
+CIs (top harness differences small vs noise); Qwen4-35B-A3B high —
+claude-code harness 0.619 ($0.053, pass-all-3 0.447), openhands
+0.615, pi 0.536 at $0.019 (cheapest), 13.8pt spread same model;
+GLM-5.3-Flash harness×model interaction is real (codex weak on
+GLM, strong elsewhere — validates RA matrix + generic-default
+caution); weak models amplify harness spread, strong models
+compress it; minimal mini-swe-agent top/tied-top (validates P10.4
+minimal arm); token hunger ≠ score. Queue, in order:
+
+- [ ] **P11.1 — Adopt their statistics in the bench protocol**
+  (extends P10.6a `ra/src/bench/protocol.ts`): paired bootstrap
+  tie brackets (CI covering 0 = shared rank, never a fake winner),
+  pass-all-3 / pass-any-3 reliability, rerun-flip rate, infra
+  failures excluded AND reported separately (never silently
+  dropped, never counted as model failures), cheating = fail rule
+  + trajectory scan hook (answer-access detection over recorded
+  trajectories), cost/time measured OUTSIDE the harness
+  (proxy-side token accounting, external wall clock — harness
+  self-reports are labelled as such), per-call effort enforcement
+  (metering seam refuses/records effort drift). Mock/recorded
+  lanes first; no live runs without director budget.
+- [ ] **P11.2 — Community-manifest readiness (submission gated).**
+  RA headless run contract matching their manifest shape: task
+  file in, ATIF trajectory export out (from RA sessions), env
+  placeholders (base_url/model/effort/context/output), `key_env`,
+  version command, sha256-pinned release artifact. Readiness only
+  — actual board submission is public and needs the director's
+  word; do not submit.
+- [ ] **P11.3 — Harness Lens audit.** Read top-pack entries
+  (mini-swe, opencode, claude-code, pi, grok-build) prompts /
+  tools / compaction vs RA generic; queue each delta as a P10.4
+  one-variable ablation candidate. Never copy wholesale; language
+  and measurements only.
+- [ ] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
+  gains their settings-record fields where missing:
+  context/output given-vs-assumed, compaction policy, sampling,
+  disabled features, permissions, loop bounds — so an RA run
+  record is comparable to a board settings record.
+- [ ] **P11.5 — Qwen4 external bar recorded.** Target for the
+  Qwen4 profile: match/beat claude-code-harness 0.619 macro
+  (TB2.1+DeepSWE-style tasks) with pi's $0.019 as the efficiency
+  bar — external numbers, labelled theirs, never cited as RA
+  results. No live runs without director budget.

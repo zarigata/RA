@@ -6,6 +6,73 @@
 
 ---
 
+## 2026-12-16 — DeepSeek Flash checkpoint swap, Astra lands on TB board, decision models spread
+
+Web sweep Dec 14-16 (sources linked; vendor numbers labelled).
+Headline: **the model behind a stable id changed under users**
+(DeepSeek), Astra's vendor TB claim reached the official board,
+and decision models gained Google/NVIDIA entries. No new
+Ollama/llama.cpp release found Dec 14-16 (latest Dec 4-6) —
+local scene quiet this window, stated plainly.
+
+### 1. DeepSeek V4.1-Flash-1214 — NEW, silent checkpoint swap
+
+- Dec 14: web/app/API switched to 1214 behind the same
+  `deepseek-flash` id, same price; legacy ids route to it.
+  MIT weights, 1M context, parallel tool calls, trained
+  computer use (off by default in DeepSeek Harness).
+  Vendor/model-card TB 4.1 **61.1** (was 39.2), TB Science
+  46.5, SWE-sweep 13.1 — self-reported, Claude Code harness.
+  Artificial Analysis (Dec 16): Coding Agent Index 49
+  (+12), level with Kimi K3.1 Pro, $0.43/task vs $2.94.
+  OpenRouter: 1214 already #1 by tokens (~22-31% share,
+  trackers disagree on window — direction only).
+  [lainyzine 2026-12-14](https://www.lainyzine.com/en/@lznews/deepseek-v4-1-flash-1214-release/) ·
+  [AA via tracker 2026-12-16](https://ai-tracker.rootstudio.io/news/2026-12-15-aa-deepseek-v4-1-flash-1214-coding-agent-index) ·
+  [BenchLeader usage 2026-12-16](https://www.benchleader.com/usage)
+- RA lesson: a profile keyed to a floating alias silently
+  re-tunes itself. `deepseek-v4.1-flash` profile predates
+  1214 → queue: dated-checkpoint pinning + alias-swap warning
+  in `ra harness audit` (extends Dec 13 removal-warning item).
+
+### 2. GPT-6.3 Astra — CONFIRMED on official board
+
+- Dec 13 said vendor 67.3% "would slot #2 if it holds".
+  Board read Dec 16: **Astra/Codex max 68.18% ±2.10, #2**
+  behind Copilot Fusion 71.21%, ahead of Fable 5.2 / Opus
+  5.5 65.76%. CONFIRMED + CORRECTED upward; still vendor-
+  harness system row, not same-harness model proof.
+  Codex 0.178.0 (Dec 15) defaults new chats to Astra;
+  Claude Code 2.1.348 (Dec 15) hook prompt attachments,
+  voice/SSH sessions. SWE-bench Pro / Verified / Aider /
+  LiveCodeBench: no board move found — still frozen/stale
+  per Dec 13, do not cite as current.
+  [Terminal-Bench 4.1 read 2026-12-16](https://themodelpress.com/explainers/terminal-bench-explained) ·
+  [releases Dec 2026](https://tesseract.dev/reports/coding-agents/month/2026-12/)
+
+### 3. Decision models + lifecycle — EXTENDED
+
+- Dec 15-16: Google Gemini Decision 2 and NVIDIA Nemotron
+  3.5 Decision 8B (free listing) join Copilot/Clef/aiXcoder
+  from Dec 13 — category is real, queue item 526 stands,
+  now with free-tier candidates for the recorded-lane proof.
+- Copilot Dec 14 deprecations happened as scheduled
+  (Haiku 4.5 kept for individuals); Kimi K3.1 Pro GA in
+  Copilot Dec 15. Kilo Code 7.9.0 + Gemini CLI 0.74.0
+  Dec 15; Crush 1.0.0 in December sweep. Aider still
+  paused (no PyPI since Feb 2026) — CONFIRMED.
+  [aiticker 2026-12-16](https://aiticker.site/) ·
+  [alternatives checked 2026-12-15](https://agentscamp.com/guides/comparisons/best-claude-code-alternatives-2026)
+
+### Queue added today
+
+- Dated-checkpoint pinning + floating-alias swap warning
+  (DeepSeek 1214 lesson) → ROADMAP P4.
+- Decision-lane item extended with free candidates
+  (Nemotron 3.5 Decision 8B, Gemini Decision 2 pricing).
+
+---
+
 ## 2026-12-13 — Quiet Sunday; decision models become a category, local-UI RCE lesson
 
 Web sweep (sources linked; vendor numbers labelled). Headline:

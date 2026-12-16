@@ -1030,11 +1030,45 @@ stays unmerged.
     `docs/assets/ra-board-plain-header{,-narrow}-2026-12-16.png`
     (live daemon, temp HOME; h1 "RA Board", no hieroglyph in body,
     narrow overflow 0, no console errors; crew eyeball provisional).
-    Residuals: intelligence level names (scarab/anubis/horus/thoth/
-    ra) still display in Board band/effort lines (config keys);
-    agent-catalog/subagent-tree/MoA-team role labels still show
-    god-name keys; no config-file opt-in (env only); director
-    eyeball = craft gate. Large front-end (Workspace/Board split,
+    Residuals (slice 1, closed by slice 2 below): intelligence
+    level names + catalog/tree/MoA role labels; no config-file
+    opt-in (env only); director eyeball = craft gate.
+  - [x] Small slice 2 2026-12-16: plain role/level labels on the
+    remaining surfaces. Agent catalog (`ra agents`, /agents),
+    subagent tree, MoA team + layered formats/progress/board
+    cards, Board agent tree (SSR + client `displayRole`, role key
+    unchanged in payload), palette/explorer agent entries, lane/
+    timings lines, plugin stderr, command role headings: functional
+    names by default, god-names under `RA_EGYPTIAN=1`. Intelligence
+    levels display plain (PROVISIONAL wording: L0 tools only, L1
+    small model, L2 standard, L3 strong, L4 frontier) in Board
+    band + escalation line, `ra intelligence show`/hardware,
+    observe ladder/active/escalations, routing reason strings,
+    CLI help; config keys (scarab/anubis/horus/thoth/ra) and all
+    persisted records unchanged. Input: plain aliases accepted
+    (`agent:planner`, MoA `--roles builder`, `parseLevelName`
+    plain/L0-L4) and old god-names keep working; an exact custom
+    role always wins over the alias map. *Proof:* plain-defaults
+    +11 tests (level map = config keys, parse matrix incl.
+    hostile, band, catalog, tree, MoA team/layered, Board
+    displayRole, palette/explorer, alias pins); scoped catalog/
+    MoA/intelligence/explorer/board/help **201 pass** (2 pins
+    updated to plain labels, rerun green); full offline battery
+    (ra+anubis, 270 files) **3,916 pass / 7 fail / 2 skip** —
+    5 fails were stale god-name pins (fixed, settled rerun
+    **56/0**), 2 were 6.5-7.3 s contention timeouts (daemon/
+    session, settled rerun **13/0**) — effective **3,923/0/2**.
+    Captures `docs/assets/ra-board-plain-labels{,-narrow}-
+    2026-12-16.png` (live daemon, temp HOME, seeded ptah/sekhmet
+    nodes render builder/adversarial reviewer, no god-name in
+    body, narrow overflow 0, no console errors; crew eyeball
+    provisional). Residuals: model-facing text keeps keys by
+    design (TASK catalog hint, MoA synthesis prompt headings,
+    legion subagent prompt); machine lines keep keys
+    (`RA RESULT stages=`, --json payloads, config-validation
+    role list); historical journal reasons keep old wording;
+    no config-file opt-in (env only); director eyeball = craft
+    gate. Large front-end (Workspace/Board split,
     native Band, conversation-first TUI) NOT started — craft
     checkpoint owed: (1) Workspace vs Board: one page two modes
     (current) or separate routes/apps? (2) Band: always-on strip

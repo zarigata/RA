@@ -26,6 +26,6 @@ describe("formatRaStatus", () => {
     expect(s).toContain("qwen3.8:latest");
     expect(s).toContain("glm-5.2");
     expect(s).toContain("cwd: /tmp/w");
-    expect(s).toContain("RA lane thoth@251 → ptah@cloud");
+    expect(s).toContain("RA lane planner@251 → builder@cloud");
   });
 });

@@ -137,8 +137,8 @@ describe("unified palette", () => {
   });
 
   test("actions carry runnable semantics", () => {
-    const rows = searchPalette("agent:ptah", entries, 40);
-    expect(rows[0].entry.action).toEqual({ type: "insert", text: "agent:ptah " });
+    const rows = searchPalette("agent:builder", entries, 40);
+    expect(rows[0].entry.action).toEqual({ type: "insert", text: "agent:builder " });
   });
 });
 

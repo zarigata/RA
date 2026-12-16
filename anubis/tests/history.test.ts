@@ -29,8 +29,8 @@ describe("history formatting", () => {
     expect(text).toContain("251");
     expect(text).toContain("thoth→ptah");
     expect(text).toContain("{code}");
-    expect(text).toContain("thoth@251");
-    expect(text).toContain("RA lane thoth@251");
+    expect(text).toContain("planner@251");
+    expect(text).toContain("RA lane planner@251");
     expect(text).toContain("RA prefer small@251");
   });
 });

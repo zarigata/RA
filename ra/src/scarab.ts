@@ -60,7 +60,7 @@ export function recordScarabEvidence(
     model: null,
     tools: input.tools,
     tokenFree: true,
-    reason: input.reason ?? "deterministic tool execution (L0 Scarab) — no LLM call, no tokens",
+    reason: input.reason ?? "deterministic tool execution (L0 tools only) — no LLM call, no tokens",
     ...(input.outcome ? { outcome: input.outcome } : {}),
   });
 }

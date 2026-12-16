@@ -137,7 +137,7 @@ export function formatLastRun(run: LastRun | null): string {
 
 export function formatTimings(timings: StageTiming[]): string {
   return timings
-    .map((t) => `${t.stage}@${t.host}=${(t.ms / 1000).toFixed(1)}s`)
+    .map((t) => `${roleDisplayName(t.stage)}@${t.host}=${(t.ms / 1000).toFixed(1)}s`)
     .join(" → ");
 }
 
@@ -148,7 +148,7 @@ export function formatRaTimings(run: LastRun | null): string {
     "RA timings",
     formatTimings(run.timings),
     ...run.timings.map(
-      (t) => `  ${t.stage}: ${t.model} @${t.host} ${t.ms}ms`,
+      (t) => `  ${roleDisplayName(t.stage)}: ${t.model} @${t.host} ${t.ms}ms`,
     ),
     formatLaneLine(run),
     formatIntentLine(run),

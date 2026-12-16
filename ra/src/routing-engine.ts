@@ -135,7 +135,7 @@ export function candidatePolicyRejection(
   if (endpoint === "external") {
     if (resolved.mode === "offline") return "mode offline: external endpoints denied";
     if (resolved.mode === "local-first" && !resolved.cloudAuthorized) return "mode local-first: cloud not authorized";
-    if (level === "thoth" && resolved.tiers.thoth.allowCloud === false) return "thoth slot: allow_cloud=false";
+    if (level === "thoth" && resolved.tiers.thoth.allowCloud === false) return "strong slot: allow_cloud=false";
     const ledger = currentBudgetLedger();
     if (ledger) {
       try {
@@ -231,7 +231,7 @@ export function routeIntelligence(input: RouteIntelligenceInput): IntelligenceDe
   // L0: deterministic tasks never reach an LLM.
   if (input.allowScarab !== false && scarab.deterministic) {
     return finish(
-      { action: "route", level: "scarab", model: null, reason: `L0 Scarab: deterministic task (signals: ${scarab.signals.join(", ")}) — tools answer exactly, zero tokens` },
+      { action: "route", level: "scarab", model: null, reason: `L0 tools only: deterministic task (signals: ${scarab.signals.join(", ")}) — tools answer exactly, zero tokens` },
       [],
       inputs,
     );

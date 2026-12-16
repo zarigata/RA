@@ -64,7 +64,7 @@ describe("last-run formatting", () => {
     });
     expect(s.startsWith("RA files")).toBe(true);
     expect(s).toContain("hello.py");
-    expect(s).toContain("RA lane thoth@251");
+    expect(s).toContain("RA lane planner@251");
     expect(s).toContain("RA prefer small@251");
   });
 
@@ -74,8 +74,8 @@ describe("last-run formatting", () => {
       { stage: "thoth", model: "qwen3.8:latest", host: "251", ms: 5200 },
       { stage: "ptah", model: "glm-5.2", host: "cloud", ms: 1300 },
     ]);
-    expect(s).toContain("thoth@251=5.2s");
-    expect(s).toContain("ptah@cloud=1.3s");
+    expect(s).toContain("planner@251=5.2s");
+    expect(s).toContain("builder@cloud=1.3s");
   });
 
   test("formatRaSummary after full-dev", async () => {
@@ -95,9 +95,9 @@ describe("last-run formatting", () => {
     });
     expect(s.startsWith("RA summary")).toBe(true);
     expect(s).toContain("RA RESULT");
-    expect(s).toContain("thoth@251");
-    expect(s).toContain("ptah@cloud");
-    expect(s).toContain("RA lane thoth@251 → ptah@cloud");
+    expect(s).toContain("planner@251");
+    expect(s).toContain("builder@cloud");
+    expect(s).toContain("RA lane planner@251 → builder@cloud");
     expect(s).toContain("again: ra again --quick --verify");
     expect(s).toContain("RA prefer small@251");
   });

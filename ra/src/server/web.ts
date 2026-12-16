@@ -2394,7 +2394,7 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #compare-out td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
   #compare-out td:first-child::before{display:none}
   #compare-out .pill{white-space:normal;overflow-wrap:anywhere}
-  #compare-out .compare-totals,#compare-out .note{overflow-wrap:anywhere}
+  #compare-out h3,#compare-out .compare-totals,#compare-out .note{overflow-wrap:anywhere}
   #tree-section ul.tree{padding-left:.55rem}
   #tree-section li,#node-panel li{overflow-wrap:anywhere}
   #tree-section .node-btn{max-width:100%;overflow-wrap:anywhere}

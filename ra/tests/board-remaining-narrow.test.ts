@@ -72,6 +72,7 @@ describe("Remaining sections narrow audit (CSS)", () => {
     expect(css).toContain("#compare-out td:first-child::before{display:none}");
     expect(css).toContain("#compare-out thead{position:absolute");
     expect(css).toContain("#compare-out .table-scroll-inner{overflow-x:visible}");
+    expect(css).toContain("#compare-out h3");
   });
   test("tree/checkpoint/workflow labels wrap, detail single column", () => {
     expect(css).toContain("#tree-section ul.tree{padding-left:.55rem}");

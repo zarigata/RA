@@ -1330,9 +1330,28 @@ minimal arm); token hunger ≠ score. Queue, in order:
   study, directional only; grok-build prompt/tools/compaction
   unverified). Deltas queued as ablation candidates; two missing
   kinds landed (`compaction` threshold, `tool-set` preset).
-  *Residuals:* full per-entry Lens read (live browser or export);
-  bash-only preset, compaction policy kinds (none/prune),
-  reasoning-in-history knob, max-steps variable.
+  *Residual kinds landed 2026-12-16 (`12fa85f`):* bash-only
+  tool-set preset (`bash`+`done`, mini-swe delta; moves exactly
+  `tools.verbs`), `compaction-policy` kinds
+  (`auto-threshold|none|prune`; none moves kind+trigger+
+  disabledFeatures declared group, prune moves kind only),
+  `reasoning-in-history` variable (`keep|strip`, moves exactly
+  `settings.reasoningInHistory`), `max-steps` variable (integer
+  1..256, moves exactly `limits.maxSteps`; uncapped deliberately
+  not represented). Hostile/unknown/no-op values refused by name;
+  CLI `ra harness ablate` plans all four (exit 2 on refusals).
+  Scaffolding/record only — recorded/mocked lane, no live run.
+  *Proof:* +18 tests `ra/tests/harness-ablation-kinds.test.ts`
+  (registered; harness-arms kind census updated); scoped
+  kinds+arms+settings+resolved **78/0**; full ra offline
+  **4,059 pass / 2 skip / 2 fail** across 278 files under fleet
+  contention (both 5 s daemon/sessions-v2 timeouts, solo re-run
+  **16/0** → effective **4,061/0**, 2 skip); anubis **394 pass /
+  5 skip / 0 fail** across 42 files. No UI changed, no captures.
+  *Residuals:* full per-entry Lens read (live browser or export)
+  — P11.3 stays partial until then; grok-build unverified; live
+  enforcement of bash-only scaffold / compaction none+prune /
+  reasoning keep+strip / uncapped bound not implemented.
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,
@@ -1362,7 +1381,10 @@ minimal arm); token hunger ≠ score. Queue, in order:
   changed, no captures.
   *Residuals:* bench/CLI callers do not yet pass given
   limits/permissions/caps (fields record not-recorded until a
-  caller knows them); reasoning-in-history field (P11.3 queue).
+  caller knows them). Reasoning-in-history field landed
+  2026-12-16 (`12fa85f`, P11.3 kinds slice):
+  `settings.reasoningInHistory` keep|strip|not-recorded
+  (default not-recorded, hostile input never stamps).
 - [x] **P11.5 — Qwen4 external bar recorded.** Target for the
   Qwen4 profile: match/beat claude-code-harness 0.619 macro
   (TB2.1+DeepSWE-style tasks) with pi's $0.019 as the efficiency

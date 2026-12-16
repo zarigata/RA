@@ -3712,12 +3712,23 @@ async function openSkillShow(name, detail, opener) {
     fact('Source', body.source || '—');
     fact('Path', body.path || '—', true);
     fact('Body', body.bodyChars + ' chars · ' + body.bodyWords + ' words' + (body.bodyTruncated ? ' · shown to the 8,000-char injection cap' : ''));
+    // Usage parity: exact total/last/surfaces, known surfaces only,
+    // date only when ISO-shaped — hostile payload text never echoes.
+    if (body.usageAvailable === false) fact('Usage', 'counts unavailable');
+    else if (body.usage && Number.isSafeInteger(body.usage.total) && body.usage.total > 0) {
+      const surfaces = ['cli', 'agent', 'slash', 'board']
+        .filter((k) => body.usage.bySurface && Number.isSafeInteger(body.usage.bySurface[k]) && body.usage.bySurface[k] > 0)
+        .map((k) => k + ' ' + body.usage.bySurface[k]).join(', ');
+      const last = /^\\d{4}-\\d{2}-\\d{2}/.test(String(body.usage.lastAt || '')) ? String(body.usage.lastAt).slice(0, 10) : '';
+      fact('Usage', body.usage.total + (last ? ' (last ' + last + (surfaces ? '; ' + surfaces : '') + ')' : (surfaces ? ' (' + surfaces + ')' : '')));
+    } else fact('Usage', 'never yet — reading does not count');
     if (body.imported) fact('Provenance', 'imported (untrusted) from ' + body.imported.source + ' on ' + String(body.imported.importedAt || '').slice(0, 10) + (body.imported.editedAt ? '; edited by you on the Board ' + String(body.imported.editedAt).slice(0, 10) + ' (user-modified, not pristine)' : '') + ((body.imported.scripts || []).length ? '; scripts inert: ' + body.imported.scripts.join(', ') : ''));
     for (const t of ((body.imported && body.imported.tampered) || [])) fact('Tamper', t);
   } else {
     fact('What it does', body.plainDescription || 'A saved recipe RA can follow.');
     if (body.plainWhenToUse) fact('Use it when', body.plainWhenToUse);
     fact('Where it lives', body.sourcePlain || 'a copy RA already has');
+    fact('Used so far', body.usagePlain || 'Usage counts are unavailable right now.');
     if (body.imported) fact('Where it came from', 'Imported by you from ' + (body.imported.plainSource || 'somewhere on this computer') + ' — RA treats it as untrusted and never runs its scripts.');
     for (const t of ((body.imported && body.imported.plainTampered) || [])) fact('Heads up', t);
   }

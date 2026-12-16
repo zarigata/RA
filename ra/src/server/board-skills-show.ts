@@ -17,11 +17,17 @@
 //          injection cap (`loadSkillBody`) with honest truncation
 //          and the real total size/word count — what you read is
 //          what RA would follow, never a silent excerpt.
-//   Reading is not a use: nothing is counted, nothing runs, no
-//   model calls, no network, scripts stay inert and are only named.
+//   Usage parity (2026-12-16): the payload also carries the real
+//   usage count (skills-usage core) the cards/registry/TUI already
+//   state — starter plain words, advanced exact total/last/surfaces,
+//   never-used teaches, counts-unavailable said plainly and never
+//   faked as never-used. Reading is not a use: nothing is counted,
+//   nothing runs, no model calls, no network, scripts stay inert
+//   and are only named.
 
 import { homedir } from "node:os";
 import { getSkill, type SkillSource } from "../skills.ts";
+import { skillUsageCounts, type SkillUsageCount } from "../skills-usage.ts";
 import {
   countWords,
   plainDisplayName,
@@ -31,6 +37,7 @@ import {
   plainSkillSource,
   plainSkillWhenToUse,
   plainTampered,
+  plainWhen,
 } from "./plain-words.ts";
 
 /** Matches the skill-body injection cap (`loadSkillBody` 8,000). */
@@ -73,8 +80,67 @@ export interface SkillShowDetail {
     tampered: string[];
     plainTampered: string[];
   };
+  /** Real usage counts (skills-usage core); null = never used, or
+   *  counts unavailable — `usageAvailable` tells the two apart. */
+  usage: SkillUsageCount | null;
+  /** False when the usage store could not be read/shaped; the UI
+   *  must say unavailable, never dress it up as never-used. */
+  usageAvailable: boolean;
+  /** Starter usage line (plain words, no ISO date). */
+  usagePlain: string;
   summary: string;
   plainSummary: string;
+}
+
+const USAGE_SURFACES = ["cli", "agent", "slash", "board"] as const;
+/** An exact last-used stamp worth echoing in Advanced (ISO-ish). */
+const USAGE_STAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:?\d{2})?$/;
+
+/**
+ * Shape one raw usage count for the viewer. The skills-usage core
+ * already validates store lines, but the payload boundary re-checks:
+ * a huge/non-integer total, control-char or oversized last-used
+ * stamp, or unknown surface names are never echoed — a malformed
+ * count reads unavailable, not as a fabricated number. `raw ===
+ * null` is the honest never-used; `raw === undefined` unavailable.
+ */
+export function shapeSkillShowUsage(
+  raw: unknown,
+  now: number,
+): { usage: SkillUsageCount | null; usageAvailable: boolean; usagePlain: string } {
+  if (raw === undefined) {
+    return { usage: null, usageAvailable: false, usagePlain: "Usage counts are unavailable right now." };
+  }
+  if (raw === null) {
+    return {
+      usage: null,
+      usageAvailable: true,
+      usagePlain: "Never used yet — reading it here does not count as a use.",
+    };
+  }
+  const rec = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+  const total = rec?.total;
+  if (!rec || typeof total !== "number" || !Number.isSafeInteger(total) || total <= 0) {
+    return { usage: null, usageAvailable: false, usagePlain: "Usage counts are unavailable right now." };
+  }
+  const stamp = typeof rec.lastAt === "string" && rec.lastAt.length <= 40 && USAGE_STAMP_RE.test(rec.lastAt)
+    && Number.isFinite(Date.parse(rec.lastAt))
+    ? rec.lastAt
+    : "";
+  const bySurface: SkillUsageCount["bySurface"] = {};
+  const rawSurfaces = rec.bySurface && typeof rec.bySurface === "object" && !Array.isArray(rec.bySurface)
+    ? (rec.bySurface as Record<string, unknown>)
+    : {};
+  for (const surface of USAGE_SURFACES) {
+    const n = rawSurfaces[surface];
+    if (typeof n === "number" && Number.isSafeInteger(n) && n > 0) bySurface[surface] = n;
+  }
+  const when = stamp ? plainWhen(Date.parse(stamp), now) : "no date saved";
+  return {
+    usage: { total, lastAt: stamp, bySurface },
+    usageAvailable: true,
+    usagePlain: `Used ${total} time${total === 1 ? "" : "s"} so far${when === "no date saved" ? "" : ` (last used ${when})`}.`,
+  };
 }
 
 export type SkillShowOutcome =
@@ -89,6 +155,10 @@ export interface BoardSkillShowOptions {
   cwd?: string;
   home?: string;
   bundledDir?: string;
+  /** Clock override for plain-words dates (tests). */
+  now?: () => number;
+  /** Injectable usage counts (tests); null/throw = unavailable. */
+  usageCounts?: () => Map<string, unknown> | null;
 }
 
 /** Resolve one skill by name for the Board viewer. Pure read. */
@@ -140,6 +210,16 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
         };
       })()
     : undefined;
+  let usageRaw: unknown;
+  try {
+    const counts = opts.usageCounts
+      ? opts.usageCounts()
+      : skillUsageCounts(opts.home ? { home: opts.home } : {}).counts;
+    usageRaw = counts === null ? undefined : (counts.get(skill.name) ?? null);
+  } catch {
+    usageRaw = undefined; // unavailable, never faked as never-used
+  }
+  const usageShape = shapeSkillShowUsage(usageRaw, opts.now?.() ?? Date.now());
   const words = countWords(rawBody);
   const plainName = plainDisplayName(skill.name, "A saved skill");
   const sourcePlain = plainSkillSource(skill.source);
@@ -162,6 +242,7 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
       bodyWords: words,
       bodyTruncated: rawBody.length > SKILL_SHOW_BODY_CAP,
       ...(imported ? { imported } : {}),
+      ...usageShape,
       summary: `${skill.name} (${skill.source}) — ${words} word${words === 1 ? "" : "s"} of instructions${rawBody.length > SKILL_SHOW_BODY_CAP ? `, shown to the ${SKILL_SHOW_BODY_CAP}-char injection cap` : ""}. Reading is not a use.`,
       plainSummary: `${plainName} is ${sourcePlain}. Its instructions are ${words} word${words === 1 ? "" : "s"}${rawBody.length > SKILL_SHOW_BODY_CAP ? " — only the first part is shown, exactly as much as RA would follow" : ""}. Reading it runs nothing and counts as no use.`,
     },

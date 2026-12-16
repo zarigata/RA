@@ -500,7 +500,15 @@ when-to-use, source and import provenance plus the body, capped at
 the 8,000-char injection cap with honest truncation and real totals.
 Starter reads plain words (secret values, path tokens and signed
 URLs hidden, private-file warning flagged); Advanced reads the exact
-body, path and source. Reading runs nothing and counts as no use;
+body, path and source. The viewer also states the real usage count
+(2026-12-16, parity with the cards/registry and TUI): Starter
+"Used so far — Used 3 times so far (last used yesterday).",
+Advanced the exact total/last date/surfaces; never-used teaches
+that reading does not count, and unavailable counts say so instead
+of faking a zero (`usage` + `usageAvailable` + `usagePlain` in the
+show payload, shaped at the boundary so hostile totals/stamps/
+surface names are never echoed). Reading runs nothing and counts
+as no use;
 **Use this skill** in the viewer only arms the composer chip.
 
 ## Reading a skill from the TUI

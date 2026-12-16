@@ -210,6 +210,7 @@ ra/tests/board-sessions-narrow.test.ts
 ra/tests/board-past-tasks-narrow.test.ts
 ra/tests/board-moa-narrow.test.ts
 ra/tests/board-swarm-narrow.test.ts
+ra/tests/board-providers-narrow.test.ts
 ra/tests/board-conversations-search.test.ts
 ra/tests/board-starter-jargon.test.ts
 ra/tests/board-workflow-plain-structured-default.test.ts

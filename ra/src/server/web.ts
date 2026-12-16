@@ -1648,10 +1648,14 @@ function renderProviders(p: BoardState["providers"]): string {
     ? `<p class="note">Configured providers: ${p.configured.map(escapeHtml).join(", ")}</p>`
     : `<p class="note">No custom providers configured (built-in lanes only).</p>`;
   if (!p.rows.length) return configured + `<p class="empty">No usage recorded yet.</p>`;
+  // data-label names each field in the narrow stacked-card
+  // layout (<=900px), where the header row is visually hidden.
+  // Providers is server-rendered only (no client re-render), so
+  // these labels are the single source.
   const rows = p.rows
     .map(
       (r) =>
-        `<tr><td class="mono">${escapeHtml(r.model)}</td><td class="num">${fmtTokens(r.tokensIn)}</td><td class="num">${fmtTokens(r.tokensOut)}</td><td class="num">${r.priced ? fmtUsd(r.costUsd) : "unpriced"}</td><td class="num">${r.avgMs == null ? "—" : fmtMs(r.avgMs)}</td></tr>`,
+        `<tr><td class="mono" data-label="Model">${escapeHtml(r.model)}</td><td class="num" data-label="Tokens in">${fmtTokens(r.tokensIn)}</td><td class="num" data-label="Tokens out">${fmtTokens(r.tokensOut)}</td><td class="num" data-label="Cost">${r.priced ? fmtUsd(r.costUsd) : "unpriced"}</td><td class="num" data-label="Avg latency">${r.avgMs == null ? "—" : fmtMs(r.avgMs)}</td></tr>`,
     )
     .join("");
   return `${configured}<table><thead><tr><th>Model</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">Cost</th><th class="num">Avg latency</th></tr></thead><tbody>${rows}</tbody></table>
@@ -2286,6 +2290,31 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #swarm-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
   #swarm-section td:first-child::before{display:none}
   #swarm-section .pill{white-space:normal;overflow-wrap:anywhere}
+}
+/* ---- Providers stacked rows (narrow, P9) ----
+   The 5-column providers table becomes one card per model at
+   <=900px, same pattern as the skills registry, harness
+   profiles, sessions, past-tasks, MoA and swarm: same DOM, same
+   exact fields (incl. unpriced / dash honesty), keyboard order
+   = visual order; column names ride on data-label so Cost/Avg
+   latency keep their names when the header row is visually
+   hidden. Scoped to #providers-section so no other table
+   moves. The model leads its card; a huge model name wraps
+   un-clipped. */
+@media(max-width:900px){
+  #providers-section .table-scroll-inner{overflow-x:visible}
+  #providers-section .table-scroll[data-more-right="true"]::after{display:none}
+  #providers-section table{display:block;min-width:0;width:100%}
+  #providers-section thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #providers-section tbody{display:block}
+  #providers-section tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #providers-section tbody tr[hidden]{display:none}
+  #providers-section td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #providers-section td:last-child{border-bottom:none}
+  #providers-section td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #providers-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #providers-section td:first-child::before{display:none}
+  #providers-section .pill{white-space:normal;overflow-wrap:anywhere}
 }
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}

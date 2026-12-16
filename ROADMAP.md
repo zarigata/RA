@@ -884,7 +884,7 @@ stays unmerged.
   rows without verifierStatus still score as before (new rows
   always stamped); degraded-share + plausible-token caps
   PROVISIONAL. Next: P10.3.
-- [ ] **P10.3 — Resolved-config instrumentation + stage timings.**
+- [x] **P10.3 — Resolved-config instrumentation + stage timings.**
   Instrument the fully resolved generic/profile configs at the same
   served model (system-prompt tokens, context allocation, tools +
   edit dialect, reasoning effort, sampling, review/retry policy,
@@ -893,6 +893,47 @@ stays unmerged.
   generation, tool, verification, retry), raw usage provenance, and
   the final independent test result. Identify differences from
   traces, not assumptions.
+  *Landed 2026-12-16 (1b8c969 + eb3b084 + 468a4af + acf275a):*
+  core `ra/src/harness/resolved-config.ts` — redacted ResolvedConfig
+  snapshot built from the same wiring functions the runner enforces
+  (effortFor/providerEffortParams/effectiveWindowTokens/retry bounds;
+  unknown limits stay null, endpoint class only, planted
+  secret/endpoint strings scrubbed from every free-text field),
+  field-level diff + behaviour-only view (one-variable ablation
+  shows exactly one behaviour change), measured-only StageTimer
+  (absent stage ≠ 0; broken clocks/hostile spans refused), usage
+  provenance + final-test records. Consumers: CLI `ra harness
+  config <model> [--profile id]` + `config-diff` (generic vs
+  candidate at the same served model; live check qwen4-35b-a3b:
+  28 fields / 21 behaviour differ); bench meta+summary stamp
+  `resolvedConfigs` per leg + `stageTimingMedians`, rows stamp
+  `stageTimings`/`usageProvenance`/`finalTest`; agent seam
+  (caller-owned StageTimer like repairTotals) measures generation,
+  TTFT (first streamed token), tool, retry backoff waits
+  (withRetry onWait), independent verification — snapshot on
+  TaskResult. Recorded lane measures replay work only (simulated
+  latency never stamped, no generation stage — no model ran);
+  live-lane provenance labelled mixed-ledger, never upgraded.
+  Resume refuses profile fingerprint drift. Trace fact recorded:
+  live bench system prompt is agent-built (role+memory+hint), so
+  snapshots measure the profile-derived tool-hint section and label
+  it — full-prompt size is not claimed.
+  *Proof:* +25 tests `ra/tests/harness-resolved-config.test.ts`
+  (redaction matrix, hostile/huge/empty, fingerprint stability,
+  diff antisymmetry + one-variable, bench stamping, CLI);
+  scoped bench/selector/help 116/0 + 53/0; full ra offline
+  **3,467 pass / 2 fail** across 225 files under multi-crew load —
+  1 was the new suite's offline-tests.txt registration (fixed
+  acf275a, solo green), 1 sessions-v2 timeout outside touched
+  areas (solo green 12/0 with registration suite); anubis
+  **394 pass / 5 skip / 0 fail** across 42 files. CLI-only surface
+  change, no captures owed.
+  Residuals: Board/daemon profileSummary not stamped with resolved
+  config; tribunal + compaction model time not staged; chat/run
+  timeouts + max-output-tokens null in bench/CLI snapshots (bench
+  does not set them — live-lane floors not stamped as budgets);
+  hybrid bench rows unstamped; TTFT only when the stream delivers
+  tokens. Next: P10.4.
 - [ ] **P10.4 — Minimal harness arm + one-variable ablation
   scaffolding.** Minimal arm: one system instruction, one model,
   read/search/edit/execute/test tools, bounded loop, deterministic

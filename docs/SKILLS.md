@@ -353,6 +353,30 @@ Creating a skill runs nothing and counts as no use; the result offers
 one. Personal skills only for now — project-target creation stays
 import/CLI. (PROVISIONAL, 2026-12-15.)
 
+## Making your own skill from the TUI
+
+In the TUI skills browser (`/skills`), **n** — or `/skills new`
+(optionally `/skills new <plain-words name>`) anywhere, or the palette
+entry — makes a skill without leaving the terminal (2026-12-15).
+Plain-words steps first (name → what it does → when to use it,
+optional), then the instructions open in `$EDITOR` as a labelled doc
+(Name / Description / When to use / `---` / instructions; the three
+lines stay editable there). Saving the doc shows the same plain-words
+preview as the Board — where it would live, what it covers up or
+hides behind — because it runs the exact Board create core
+(`BoardSkillNewManager` preview → one-time token → confirm): an
+existing personal folder is never overwritten, a bundled/compat copy
+is shadowed (not deleted), a project copy still wins and the result
+says so, secret-looking text in any field is refused un-echoed,
+instructions cap at 8,000 chars, and a busy turn refuses before the
+editor opens. Cancel at any step (form Esc, editor quit/failure,
+preview Esc — which burns the preview token) creates nothing and
+leaves no partial file; saving the untouched template refuses on
+empty instructions. On confirm the new skill opens in the read
+viewer (Esc returns to the refreshed list) — PROVISIONAL landing.
+Personal skills only, like the Board. Creating runs nothing and
+counts as no use.
+
 ## Reading a skill from the Board
 
 **Read this skill** (starter card, advanced registry **Read…**, Ctrl+K

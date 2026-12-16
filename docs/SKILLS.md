@@ -466,6 +466,29 @@ fetched, counted, or changed — and hostile filter text is capped
 (200 characters, mirroring Board search) with terminal control
 sequences stripped, never echoed raw.
 
+## Where a skill came from, and how often it was used (TUI)
+
+The TUI skills browser detail pane and the read viewer header state
+provenance and real usage in plain words (2026-12-16) — the same
+lines family as Board cards and the remove preview, through the
+plain-words and skills-usage cores. An imported skill says where it
+came from and when ("You added this skill — a web page at
+example.com, 3 days ago. Added skills are untrusted; RA never ran
+its scripts."), flags files changed/missing/added since import
+("Heads up: …", first three named, the rest counted), names inert
+script files, and notes a Board/TUI edit without clearing the
+changed-since-import flag. A bundled skill reads "Built into RA";
+a hand-written copy honestly says there is no import record.
+Usage is the real count from `~/.ra/skill-usage.jsonl` ("Used 2
+times so far (last used today)."); never-used teaches that
+browsing/reading does not count as a use, and unavailable counts
+say so instead of faking a zero. Hostile provenance text is
+terminal-sanitised and capped before shaping — signed-URL queries,
+full paths and secret-looking names are never echoed raw, and a
+private-looking file earns a "Careful:" line. Narrow terminals
+wrap the same lines (warnings in the accent colour); tiny heights
+trim trust lines before body or footer.
+
 ## Reading a skill from the Board
 
 **Read this skill** (starter card, advanced registry **Read…**, Ctrl+K

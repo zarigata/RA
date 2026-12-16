@@ -313,7 +313,7 @@ export function renderSkillsOverlay(opts: {
   screenW: number;
   screenH: number;
   style: MenuStyle;
-  skills: Array<{ name: string; description: string; whenToUse?: string; source: string }>;
+  skills: Array<{ name: string; description: string; whenToUse?: string; source: string; trustLines?: string[] }>;
   selected: number;
   unavailable?: string;
   filter?: string;
@@ -361,6 +361,14 @@ export function renderSkillsOverlay(opts: {
     for (const l of cap2(wrapPlain(sel.description, inner))) detail.push(st.muted(fit(W, `    ${l}`)));
     if (sel.whenToUse) {
       for (const l of cap2(wrapPlain(t("when: {0}", sel.whenToUse), inner))) detail.push(fit(W, `    ${l}`));
+    }
+    // Provenance + real usage (Board-card parity): where it came
+    // from, tamper/script flags, used-count — plain words arrive
+    // pre-shaped from tui/native.ts; warnings take the accent.
+    for (const line of sel.trustLines ?? []) {
+      const warn = line.startsWith("Heads up:") || line.startsWith("Careful:");
+      const wrapped = wrapPlain(line, inner);
+      for (const l of wrapped.length > 3 ? [wrapped[0]!, wrapped[1]!, `${wrapped[2]!} …`] : wrapped) detail.push(warn ? st.accent(fit(W, `    ${l}`)) : st.muted(fit(W, `    ${l}`)));
     }
     const maxRows = Math.max(3, H - 4 - detail.length);
     const start = Math.max(0, Math.min(opts.selected - Math.floor(maxRows / 2), opts.skills.length - maxRows));
@@ -427,7 +435,7 @@ export function renderSkillViewOverlay(opts: {
   screenW: number;
   screenH: number;
   style: MenuStyle;
-  skill: { name: string; description: string; whenToUse?: string; source: string; body: string; bodyChars: number; bodyTruncated: boolean };
+  skill: { name: string; description: string; whenToUse?: string; source: string; body: string; bodyChars: number; bodyTruncated: boolean; trustLines?: string[] };
   scroll?: number;
 }): SkillViewFrame {
   const W = opts.screenW, H = Math.max(8, opts.screenH);
@@ -438,6 +446,14 @@ export function renderSkillViewOverlay(opts: {
     st.bar(fit(W, t("  /{0}  [{1}] — read only, nothing runs  ", sk.name, sk.source))),
     ...wrapPlain(sk.description, inner).slice(0, 2).map((l) => st.muted(fit(W, `  ${l}`))),
     ...(sk.whenToUse ? wrapPlain(t("when: {0}", sk.whenToUse), inner).slice(0, 2).map((l) => fit(W, `  ${l}`)) : []),
+    // Provenance + real usage under the description (same plain
+    // lines as the browser detail pane; tiny heights keep the
+    // first two so body + footer stay pinned).
+    ...(sk.trustLines ?? []).slice(0, H >= 16 ? undefined : 2).flatMap((line) => {
+      const warn = line.startsWith("Heads up:") || line.startsWith("Careful:");
+      const wrapped = wrapPlain(line, inner);
+      return (wrapped.length > 3 ? [wrapped[0]!, wrapped[1]!, `${wrapped[2]!} …`] : wrapped).map((l) => warn ? st.accent(fit(W, `  ${l}`)) : st.muted(fit(W, `  ${l}`)));
+    }),
     "",
   ];
   const body: string[] = [];
@@ -454,7 +470,9 @@ export function renderSkillViewOverlay(opts: {
   }
   const footer = st.muted(fit(W, W >= 78
     ? t("  ↑↓ scroll · enter use this skill · e edit · d remove · esc back to skills  ")
-    : t("  ↑↓ scroll · enter use · e edit · d remove · esc back  ")));
+    : W >= 56
+      ? t("  ↑↓ scroll · enter use · e edit · d remove · esc back  ")
+      : t("  ↑↓ · enter use · e edit · d · esc back  ")));
   const viewH = Math.max(1, H - header.length - 2); // scroll-hint row + footer
   const maxScroll = Math.max(0, body.length - viewH);
   const scroll = Math.max(0, Math.min(opts.scroll ?? 0, maxScroll));

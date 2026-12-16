@@ -8,12 +8,19 @@
 // drift between the pre-P9 skills runtime ({name,description,source:
 // project|user}) and the P9 registry (adds bundled + when-to-use).
 
+import { homedir } from "node:os";
+import { plainFileList, plainImportedSource, plainTampered, plainWhen } from "../server/plain-words.ts";
+
 export interface SkillSummary {
   name: string;
   description: string;
   /** Plain-language trigger ("when to use"), when the registry provides it. */
   whenToUse?: string;
   source: "bundled" | "user" | "project" | string;
+  /** Plain-words provenance + real usage lines (skillTrustLines):
+   *  where it came from, tamper/script flags, used-count. Same
+   *  wording family as Board cards / remove preview. */
+  trustLines: string[];
 }
 
 export type SkillsLoad =
@@ -46,8 +53,14 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.trim() ? v.trim() : undefined;
 }
 
-/** Normalize any registry shape (array, {skills:[…]}, field aliases) to summaries. */
-export function normalizeSkills(raw: unknown): SkillSummary[] {
+/** Normalize any registry shape (array, {skills:[…]}, field aliases) to summaries.
+ *  `usageCounts` (skills-usage core) attaches real counts; omit it and
+ *  usage reads "unavailable", never a fabricated never-used. */
+export function normalizeSkills(
+  raw: unknown,
+  usageCounts?: Map<string, { total: number; lastAt: string }> | null,
+  opts: { home?: string; now?: number } = {},
+): SkillSummary[] {
   const list = Array.isArray(raw) ? raw : Array.isArray(asRecord(raw)?.skills) ? (asRecord(raw)!.skills as unknown[]) : [];
   const out: SkillSummary[] = [];
   const seen = new Set<string>();
@@ -57,11 +70,16 @@ export function normalizeSkills(raw: unknown): SkillSummary[] {
     const name = str(rec.name) ?? str(rec.id);
     if (!name || !SKILL_NAME_RE.test(name) || seen.has(name)) continue;
     seen.add(name);
+    const source = str(rec.source) ?? str(rec.origin) ?? "user";
     out.push({
       name,
       description: str(rec.description) ?? str(rec.summary) ?? "(no description)",
       whenToUse: (() => { const w = str(rec.whenToUse) ?? str(rec.when_to_use) ?? str(rec.when) ?? str(rec.trigger); return w ? sanitizeTerminalText(w) : undefined; })(),
-      source: str(rec.source) ?? str(rec.origin) ?? "user",
+      source,
+      trustLines: skillTrustLines(
+        { source, imported: rec.imported, usage: usageCounts ? (usageCounts.get(name) ?? null) : undefined },
+        opts,
+      ),
     });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -106,7 +124,7 @@ export async function loadSkillsForTui(
     if (typeof mod.listSkills !== "function") {
       return { ok: false, skills: [], unavailable: "skills registry unavailable: ra/src/skills.ts has no listSkills export" };
     }
-    return { ok: true, skills: normalizeSkills(await mod.listSkills(cwd)) };
+    return { ok: true, skills: normalizeSkills(await mod.listSkills(cwd), await loadUsageCounts()) };
   } catch (e) {
     return { ok: false, skills: [], unavailable: `skills registry unavailable: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -213,6 +231,8 @@ export interface SkillView {
   /** Real body size before the cap, and whether the cap cut it. */
   bodyChars: number;
   bodyTruncated: boolean;
+  /** Plain-words provenance + real usage lines (skillTrustLines). */
+  trustLines: string[];
 }
 
 export type SkillViewLoad =
@@ -234,6 +254,94 @@ export function sanitizeTerminalText(text: string): string {
     .replace(/\r\n?/g, "\n")
     .replace(/\t/g, "  ")
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "");
+}
+
+// ---------- TUI skill provenance + usage (P9 TUI parity, 2026-12-16) ----------
+//
+// Board cards/registry and the TUI remove preview state where a skill
+// came from (imported from where/when, tamper flags, inert scripts)
+// and its real usage count; the TUI browser detail pane and read
+// viewer showed only name/source/description/when, so trust/usage
+// needed a removal preview to see. These lines reuse the exact
+// plain-words cores (plainImportedSource/plainTampered/plainFileList/
+// plainWhen) and skills-usage counts — hostile provenance text is
+// terminal-sanitised, capped, and never echoed raw (signed-URL query,
+// full paths, secret-looking names stay hidden like Board starter).
+// Real counts only: `usage: null` = store read, never used (teaches);
+// `usage: undefined` = counts unavailable, said plainly, never faked.
+
+/** Cap one hostile provenance string before plain-words shaping. */
+const TRUST_TEXT_CAP = 2_048;
+/** Tamper lines named individually before the honest remainder count. */
+const TRUST_TAMPER_SHOWN = 3;
+
+export function skillTrustLines(
+  input: { source?: unknown; imported?: unknown; usage?: { total: number; lastAt?: string } | null | undefined },
+  opts: { home?: string; now?: number } = {},
+): string[] {
+  const home = opts.home ?? process.env.RA_PLUGIN_HOME ?? homedir();
+  const now = opts.now ?? Date.now();
+  const clean = (v: unknown): string =>
+    typeof v === "string" ? sanitizeTerminalText(v.slice(0, TRUST_TEXT_CAP)) : "";
+  const lines: string[] = [];
+  let privateFile = false;
+  const imp = asRecord(input.imported);
+  if (imp && (typeof imp.source === "string" || typeof imp.importedAt === "string")) {
+    const src = plainImportedSource(clean(imp.source), home);
+    if (src.privateFile) privateFile = true;
+    const when = plainWhen(Date.parse(clean(imp.importedAt)), now);
+    lines.push(
+      `You added this skill — ${src.text}${when === "no date saved" ? "" : `, ${when}`}. ` +
+      "Added skills are untrusted; RA never ran its scripts.",
+    );
+    const editedWhen = plainWhen(Date.parse(clean(imp.editedAt)), now);
+    if (editedWhen !== "no date saved") {
+      lines.push(`You edited it ${editedWhen} — the changed-since-import flag stays on purpose.`);
+    }
+    const tampered = Array.isArray(imp.tampered) ? imp.tampered.slice(0, 64) : [];
+    for (const entry of tampered.slice(0, TRUST_TAMPER_SHOWN)) {
+      const plain = plainTampered(clean(entry), home);
+      if (plain.privateFile) privateFile = true;
+      lines.push(`Heads up: ${plain.text}.`);
+    }
+    if (tampered.length > TRUST_TAMPER_SHOWN) {
+      lines.push(`Heads up: ${tampered.length - TRUST_TAMPER_SHOWN} more file${tampered.length - TRUST_TAMPER_SHOWN === 1 ? "" : "s"} changed since you imported it.`);
+    }
+    const scripts = Array.isArray(imp.scripts) ? imp.scripts.filter((f) => typeof f === "string").slice(0, 64) : [];
+    if (scripts.length) {
+      const list = plainFileList(scripts.map(clean));
+      if (list.includes("a private file")) privateFile = true;
+      lines.push(`It carries script files (${list}). RA never ran them — they stay inert.`);
+    }
+  } else if (input.source === "bundled") {
+    lines.push("Built into RA — it shipped with RA, not added from outside.");
+  } else {
+    lines.push("No import record for this copy — it was not added through RA's import, so there is no provenance note to show.");
+  }
+  if (privateFile) {
+    lines.push("Careful: this skill names a private-looking file. Read it closely before using it.");
+  }
+  const usage = input.usage;
+  if (usage === undefined) {
+    lines.push("Usage counts are unavailable right now.");
+  } else if (!usage || !Number.isFinite(usage.total) || usage.total <= 0) {
+    lines.push("Never used yet — browsing or reading it here does not count as a use.");
+  } else {
+    const total = Math.floor(usage.total);
+    const when = plainWhen(Date.parse(clean(usage.lastAt)), now);
+    lines.push(`Used ${total} time${total === 1 ? "" : "s"} so far${when === "no date saved" ? "" : ` (last used ${when})`}.`);
+  }
+  return lines;
+}
+
+/** Real usage counts via the skills-usage core; null = unavailable. */
+async function loadUsageCounts(): Promise<Map<string, { total: number; lastAt: string }> | null> {
+  try {
+    const mod = await import("../skills-usage.ts");
+    return mod.skillUsageCounts().counts;
+  } catch {
+    return null;
+  }
 }
 
 type SkillViewModule = { getSkill?: (name: string, cwd: string) => unknown };
@@ -270,6 +378,11 @@ export async function loadSkillForTui(
         body: sanitizeTerminalText(rawBody.slice(0, SKILL_VIEW_BODY_CAP)),
         bodyChars: rawBody.length,
         bodyTruncated: rawBody.length > SKILL_VIEW_BODY_CAP,
+        trustLines: skillTrustLines({
+          source: str(rec.source) ?? str(rec.origin) ?? "user",
+          imported: rec.imported,
+          usage: await loadUsageCounts().then((m) => (m ? (m.get(str(rec.name) ?? name) ?? null) : undefined)),
+        }),
       },
     };
   } catch (e) {

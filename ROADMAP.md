@@ -1125,9 +1125,54 @@ stays unmerged.
   + hidden-test verifier wiring; confidence intervals / time-to-
   green / intervention count in report; JSONL row persistence under
   benchmarks/runs/; then (b) and (c) below.
-  (b) Security full-history secret scan, redacted output only;
-  suspected real credentials rotated via director dashboard; no
-  history rewrite without director approval. (c) Installer/endpoint
+  (b) **DONE 2026-12-16 (loop iteration, `e7183b7`+`3f695b3`):**
+  `ra/src/security/secret-scan.ts` + CLI `ra security scan-history
+  [--cwd DIR] [--json] [--max-blob-bytes N]` (exit 1 suspected /
+  0 clean / 2 usage; help + completions registered). Scans every
+  reachable git blob deduped by OID (paths + introducing commits
+  from one `log --raw --no-abbrev` pass, contents via
+  `cat-file --batch`) for provider keys (sk-/sk-proj-/sk-ant-),
+  GitHub (ghp_/github_pat_), AWS AKIA/ASIA, Slack xox[baprs]-,
+  Google AIza, NVIDIA nvapi-, bearer tokens, private keys
+  (header+base64 body; bare header classified), generic quoted/env
+  assignments (entropy-gated), URL credentials, JWTs. REDACTION
+  LAW: findings carry only class, paths, commits, lines, length
+  bucket, truncated sha256 fingerprint — values never printed,
+  substring-proof in tests. Fixture/placeholder matches classified
+  with reasons, never hidden (strong markers downgrade any class;
+  weak test/mock markers never downgrade provider-shaped keys, so
+  test-mode keys stay suspected; allowlist by fingerprint/path with
+  reason). Binary/oversized blobs skipped + counted; malformed git
+  output counted, never guessed; empty/non-repo named.
+  *Repo verdict (this repo's git history only — keys exposed in
+  chat historically are a separate director rotation matter, not
+  evidence about the repo):* at `3f695b3`, 704 commits, 3,304 blobs
+  scanned, 341 binary skipped, 0 oversized, 0 malformed —
+  **66 findings, 0 suspected-real, 66 fixture/placeholder**
+  (generic-assignment 35, provider-key 17, github-token 5,
+  url-credentials 4, bearer-token 3, aws-access-key 1,
+  private-key 1), exit 0. No rotation/history-rewrite action
+  arises from the repo scan.
+  *Proof:* `ra/tests/security-secret-scan.test.ts` **14/0**
+  (registered in `scripts/offline-tests.txt`; all classes,
+  redaction substring proof, classification, allowlist, temp-repo
+  history incl. removed secret, binary/oversized, empty/non-repo,
+  malformed git, CLI exit codes; planted values synthesised, never
+  literal); neighbours cli-help/help-drift/offline-drift/exit-codes
+  39/1 (sessions timeout, solo green); full ra offline single run
+  **3,573 pass / 3 fail** across 232 files — all 3 fails proven
+  solo green (daemon sessions + cli-help sessions timeouts under
+  box contention; runtime webfetch TLS under systemd service env
+  lacking egress proxy, green in shell), none in this slice;
+  anubis **385 pass / 0 fail / 2 skip** across 40 files. No UI
+  surface changed, no captures.
+  *Residuals:* scanner cannot prove clean — split/obfuscated/
+  encoded secrets, secrets inside binary/oversized blobs (counted
+  above: 341 binary), non-git copies, host-side (GitHub) state,
+  commit messages/tags (blobs only), and placeholder-classified
+  values are classified, not verified fake (director can audit by
+  path+line; test-mode provider keys deliberately stay suspected).
+  (c) Installer/endpoint
   acceptance: clean install/update/idempotency matrix + endpoint
   failure taxonomy (not-configured, DNS/TLS, 401/403, 404, 429,
   503, timeout, malformed SSE/JSON, mid-tool disconnect, context

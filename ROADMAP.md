@@ -1363,8 +1363,38 @@ minimal arm); token hunger ≠ score. Queue, in order:
   *Residuals:* bench/CLI callers do not yet pass given
   limits/permissions/caps (fields record not-recorded until a
   caller knows them); reasoning-in-history field (P11.3 queue).
-- [ ] **P11.5 — Qwen4 external bar recorded.** Target for the
+- [x] **P11.5 — Qwen4 external bar recorded.** Target for the
   Qwen4 profile: match/beat claude-code-harness 0.619 macro
   (TB2.1+DeepSWE-style tasks) with pi's $0.019 as the efficiency
   bar — external numbers, labelled theirs, never cited as RA
   results. No live runs without director budget.
+  *Done 2026-12-16 (`21478d0`):* new pure
+  `ra/src/bench/external-bar.ts` — structured record of the
+  Qwen4-35B-A3B high bar (board data generated 2026-12-16,
+  Terminal-Bench 2.1 + DeepSWE v1.1 via Harbor, 3 attempts/task,
+  macro resolve; claude-code 0.619/$0.053/11.9M tok/pass-all-3
+  0.447 score bar, pi 0.536/$0.019/4.3M efficiency bar, openhands
+  0.615, deepseek-harness 0.601, mistral-vibe 0.481 context),
+  `external: true` + provenance on every record, formatter prints
+  the external/theirs label with every number. Comparability-
+  guarded evaluator: beat/match/below (match = equal at board
+  3-decimal precision) ONLY for live lane + Qwen4-35B-A3B family +
+  high effort + declared TB2.1+DeepSWE-equivalent task set + 3
+  attempts/task + sane numbers; mock/recorded/dry-run can never
+  earn beat/match, every refusal reason named; unknown/invalid
+  cost stays null (never zero, never an efficiency win vs pi);
+  hostile NaN/>1/negative/huge inputs refused or nulled by name,
+  secrets scrubbed from echoes. CLI `ra bench external-bar
+  [--candidate FILE] [--json]` (+ help/completions; `--live`
+  refuses by name). 18 new tests
+  `ra/tests/bench-external-bar.test.ts` (registered). Proof:
+  scoped bench files **112/0**; full ra offline **3,657/1**
+  across 237 files (the 1 a 5 s sessions-v2 timeout under fleet
+  contention, solo re-run **9/0** → effective **3,658/0**);
+  anubis **394 pass / 5 skip / 0 fail** across 42 files. CLI
+  captured: bar table + recorded-lane candidate refused
+  not-comparable. No web UI changed, no captures.
+  *Residuals:* live attempt gated on director budget;
+  suite-equivalence is declared, not verified; board numbers are
+  a 2026-12-16 snapshot and may drift; cost basis is as reported
+  by the board, not re-derived.

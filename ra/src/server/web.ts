@@ -1339,7 +1339,12 @@ export function renderAuthAudit(audit: AuthAuditSnapshot | null | undefined): st
   if (!audit) return `<p class="empty">Audit unavailable (state built without a daemon).</p>`;
   const shown = audit.entries.slice(0, 25);
   const rows = shown.length
-    ? shown.map((e) => `<tr><td class="mono">${escapeHtml(new Date(e.at).toISOString().slice(0, 19).replace("T", " "))}Z</td><td>${escapeHtml(AUTH_AUDIT_LABELS[e.kind] ?? e.kind)}${e.category ? ` <span class="dim">(${escapeHtml(e.category)})</span>` : ""}</td><td class="mono">${escapeHtml(e.method)} ${escapeHtml(e.path)}</td><td class="mono">${escapeHtml(e.client)}</td></tr>`).join("")
+    // data-label names each field in the narrow stacked-card
+    // layout (<=900px), where the header row is visually hidden.
+    // The client re-render (renderAuthAuditInto) sets the same
+    // labels; the empty row carries none (its single cell leads
+    // its card, so no label is shown for it).
+    ? shown.map((e) => `<tr><td class="mono" data-label="At (UTC)">${escapeHtml(new Date(e.at).toISOString().slice(0, 19).replace("T", " "))}Z</td><td data-label="Refusal">${escapeHtml(AUTH_AUDIT_LABELS[e.kind] ?? e.kind)}${e.category ? ` <span class="dim">(${escapeHtml(e.category)})</span>` : ""}</td><td class="mono" data-label="Request">${escapeHtml(e.method)} ${escapeHtml(e.path)}</td><td class="mono" data-label="Client">${escapeHtml(e.client)}</td></tr>`).join("")
     : `<tr><td colspan="4" class="dim">No refusals recorded.</td></tr>`;
   const more = audit.entries.length > shown.length ? ` · showing newest ${shown.length} of ${audit.entries.length} kept` : "";
   return `<p>${audit.total} refusal(s) since this daemon started — wrong token ${audit.totals["wrong-token"]} · rate-limited ${audit.totals["rate-limited"]} · drive-by ${audit.totals["drive-by"]}. Newest ${audit.cap} kept in memory; restart clears it. Tokens, headers and query strings are never recorded.${more}</p>
@@ -2316,6 +2321,32 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #providers-section td:first-child::before{display:none}
   #providers-section .pill{white-space:normal;overflow-wrap:anywhere}
 }
+/* ---- Sign-in guard stacked rows (narrow, P9) ----
+   The 4-column auth-audit refusals table becomes one card per
+   refusal at <=900px, same pattern as the skills registry,
+   harness profiles, sessions, past-tasks, MoA, swarm and
+   providers: same DOM, same exact fields (incl. the colspan
+   empty row, which leads its card unlabelled), keyboard order
+   = visual order; column names ride on data-label so Request
+   and Client keep their names when the header row is visually
+   hidden. Scoped to #auth-audit-section so no other table
+   moves. The timestamp leads its card; a huge path/client
+   wraps un-clipped. */
+@media(max-width:900px){
+  #auth-audit-section .table-scroll-inner{overflow-x:visible}
+  #auth-audit-section .table-scroll[data-more-right="true"]::after{display:none}
+  #auth-audit-section table{display:block;min-width:0;width:100%}
+  #auth-audit-section thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #auth-audit-section tbody{display:block}
+  #auth-audit-section tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #auth-audit-section tbody tr[hidden]{display:none}
+  #auth-audit-section td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #auth-audit-section td:last-child{border-bottom:none}
+  #auth-audit-section td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #auth-audit-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #auth-audit-section td:first-child::before{display:none}
+  #auth-audit-section .pill{white-space:normal;overflow-wrap:anywhere}
+}
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}
 .pill{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.05rem .4rem;border-radius:2px;color:var(--dim)}
@@ -3084,6 +3115,12 @@ function renderAuthAuditInto(container, audit) {
     tr.appendChild(el('td', null, (labels[e.kind] || e.kind) + (e.category ? ' (' + e.category + ')' : '')));
     tr.appendChild(el('td', 'mono', e.method + ' ' + e.path));
     tr.appendChild(el('td', 'mono', e.client));
+    // Narrow stacked rows name each field from data-label (the
+    // header row is visually hidden there); Request/Client wrap
+    // under their own refusal instead of scrolling off-screen.
+    // Same labels as the server render; empty row gets none.
+    var auditCellLabels = ['At (UTC)', 'Refusal', 'Request', 'Client'];
+    Array.from(tr.children).forEach((td, i) => { td.dataset.label = auditCellLabels[i] || ''; });
     tbody.appendChild(tr);
   }
   table.appendChild(tbody); container.appendChild(table);

@@ -997,6 +997,52 @@ stays unmerged.
   De-slop standard stands (ink/stone/brass, no emoji icons,
   reduced-motion, narrow first-class); director eyeball is the
   craft gate.
+  - [x] Small slice 2026-12-16: plain defaults (splash/hieroglyphs/
+    god-names opt-in only). Splash OFF by default on every default
+    surface (fullscreen TUI — kills the 1,600 ms startup wait —
+    legacy TUI, pipeline runner); opt-in `RA_SPLASH=1`,
+    `RA_NO_SPLASH` force-off preserved (wins over opt-in). One gate:
+    `splashEnabled`/`egyptianStylingEnabled`/`roleDisplayName` in
+    `anubis/src/ui.ts`. Hieroglyphs off default surfaces: TUI brand
+    `◆` (was 𓂀), Board header plain "RA Board", favicon plain brass
+    diamond (was Eye), anubis banner plain; all return under
+    `RA_EGYPTIAN=1`. Default palette gold-on-black `pharaonic` →
+    new ink/stone/brass `stone` (light terminals get new `papyrus`,
+    previously a missing palette falling back to pharaonic);
+    pharaonic stays selectable, saved/config themes honoured.
+    God-names display-only: planner/builder/reviewer/adversarial
+    reviewer/documenter/fixer/orchestrator/researcher/quick tasks
+    in stage progress, task-complete, roles table; persisted keys
+    (agent files, config, stage records) unchanged, god-name display
+    under `RA_EGYPTIAN=1`. PROVISIONAL: env-var opt-in (no config
+    surface yet); `ra splash`/`ra selfcheck` explicit commands keep
+    their banner (plain by default). *Proof:*
+    `ra/tests/plain-defaults.test.ts` +12 (gate matrix incl.
+    force-off/hostile values, hieroglyph default/opt-in, palette
+    default, functional names + keys unchanged, wiring pins)
+    registered in `scripts/offline-tests.txt`; scoped plain+tui+
+    board-p9+favicon **110/0**, anubis ui/tui/router/selfcheck
+    **29/0**, tui-p9/explorer/drift **47/0**; full ra offline
+    **3,524 pass / 2 fail** across 230 files (both 5 s+ contention
+    timeouts — daemon sessions, sessions-v2 fork — settled rerun
+    **16/0**, effective 3,526/0); anubis offline **385 pass /
+    2 skip / 0 fail** across 40 files. Captures
+    `docs/assets/ra-board-plain-header{,-narrow}-2026-12-16.png`
+    (live daemon, temp HOME; h1 "RA Board", no hieroglyph in body,
+    narrow overflow 0, no console errors; crew eyeball provisional).
+    Residuals: intelligence level names (scarab/anubis/horus/thoth/
+    ra) still display in Board band/effort lines (config keys);
+    agent-catalog/subagent-tree/MoA-team role labels still show
+    god-name keys; no config-file opt-in (env only); director
+    eyeball = craft gate. Large front-end (Workspace/Board split,
+    native Band, conversation-first TUI) NOT started — craft
+    checkpoint owed: (1) Workspace vs Board: one page two modes
+    (current) or separate routes/apps? (2) Band: always-on strip
+    vs collapsible, and which 3-5 signals earn permanent space?
+    (3) Conversation-first TUI: transcript-first with panels on
+    demand, or keep header/status chrome? (4) Plain brand mark
+    `◆`/diamond favicon acceptable, or commission a real mark?
+    (5) Egyptian opt-in env-only fine, or a settings toggle?
 - [ ] **P10.6 — Benchmark protocol adapter, security scan,
   installer/endpoint acceptance.** (a) Benchmark protocol adapter
   per `docs/muse/RA-BENCHMARK-PROTOCOL.md`, dry-run/mock first

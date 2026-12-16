@@ -2347,6 +2347,31 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #auth-audit-section td:first-child::before{display:none}
   #auth-audit-section .pill{white-space:normal;overflow-wrap:anywhere}
 }
+/* ---- Intelligence stacked rows (narrow, P9) ----
+   The eight intelligence tables (ladder, escalations, tribunal,
+   budget lanes, memories, success rates, provider health, hybrid
+   bench) become one card per row at <=900px, same pattern as
+   627-634: same DOM, same exact fields incl. colspan empty rows
+   (unlabelled, leading their card) and dash/unrecorded honesty,
+   keyboard order = visual order; column names ride on data-label.
+   Server-rendered only — no client re-render of this section, so
+   labels cannot be lost on SSE. Scoped to #intelligence-section;
+   huge model/lane names wrap un-clipped. */
+@media(max-width:900px){
+  #intelligence-section .table-scroll-inner{overflow-x:visible}
+  #intelligence-section .table-scroll[data-more-right="true"]::after{display:none}
+  #intelligence-section table{display:block;min-width:0;width:100%}
+  #intelligence-section thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #intelligence-section tbody{display:block}
+  #intelligence-section tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #intelligence-section tbody tr[hidden]{display:none}
+  #intelligence-section td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #intelligence-section td:last-child{border-bottom:none}
+  #intelligence-section td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #intelligence-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #intelligence-section td:first-child::before{display:none}
+  #intelligence-section .pill{white-space:normal;overflow-wrap:anywhere}
+}
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}
 .pill{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.05rem .4rem;border-radius:2px;color:var(--dim)}
@@ -5758,7 +5783,7 @@ source.addEventListener('telemetry', (e) => { connectionEvent('message', source.
 export function renderHybridBench(info: HybridBenchBoardInfo | null): string {
   if (!info) return `<h3>Hybrid bench (§18)</h3><p class="empty">No hybrid bench run yet — <code>ra bench hybrid run --suite all</code>.</p>`;
   const rows = info.arms.map((a) =>
-    `<tr><td class="mono">${escapeHtml(a.arm)}</td><td class="num">${a.verified.toFixed(3)}</td><td class="num">${a.localExecShare.toFixed(3)}</td><td class="num">${a.cloudCallsPerCompleted?.toFixed(2) ?? "—"}</td><td class="num">${a.costPerCompletedUsd != null ? `$${a.costPerCompletedUsd.toFixed(4)}` : "—"}</td><td class="dim">${escapeHtml(a.cellErrors)}</td></tr>`,
+    `<tr><td class="mono" data-label="Arm">${escapeHtml(a.arm)}</td><td class="num" data-label="Verified">${a.verified.toFixed(3)}</td><td class="num" data-label="Local-exec share">${a.localExecShare.toFixed(3)}</td><td class="num" data-label="Cloud calls/done">${a.cloudCallsPerCompleted?.toFixed(2) ?? "—"}</td><td class="num" data-label="Cost/done">${a.costPerCompletedUsd != null ? `$${a.costPerCompletedUsd.toFixed(4)}` : "—"}</td><td class="dim" data-label="Cell errors">${escapeHtml(a.cellErrors)}</td></tr>`,
   ).join("");
   const skipped = info.skipped.map((s) =>
     `<p class="dim">skipped newer run <span class="mono">${escapeHtml(s.runId)}</span>: ${escapeHtml(s.reason)}</p>`,
@@ -5775,7 +5800,7 @@ ${skipped}`;
 export function renderIntelligence(snap: IntelligenceSnapshot | null, hybridBench: HybridBenchBoardInfo | null = null): string {
   if (!snap) return `<p class="empty">Intelligence snapshot unavailable (config or journal unreadable). Run <code>ra intelligence observe</code> for the same surface on the CLI.</p>${renderHybridBench(hybridBench)}`;
   const ladderRows = snap.tiers.map((t) =>
-    `<tr><td class="mono">L${t.index} ${escapeHtml(t.level)}</td><td class="mono">${escapeHtml(t.model ?? "(deterministic)")}</td><td>${escapeHtml(t.endpointClass)}</td><td class="dim">${escapeHtml(t.source)}${t.allowCloud != null ? ` · allow_cloud=${t.allowCloud}` : ""}</td></tr>`,
+    `<tr><td class="mono" data-label="Level">L${t.index} ${escapeHtml(t.level)}</td><td class="mono" data-label="Model">${escapeHtml(t.model ?? "(deterministic)")}</td><td data-label="Route">${escapeHtml(t.endpointClass)}</td><td class="dim" data-label="Source">${escapeHtml(t.source)}${t.allowCloud != null ? ` · allow_cloud=${t.allowCloud}` : ""}</td></tr>`,
   ).join("");
   const activeLine = snap.active
     ? `<p id="intel-active">Active: <strong>${escapeHtml(snap.active.level)}</strong> · <span class="mono">${escapeHtml(snap.active.model ?? "—")}</span> (${escapeHtml(snap.active.localOrCloud)}) · objective: ${escapeHtml(snap.active.objective)} · <span class="dim">${escapeHtml(snap.active.at)}</span></p>`
@@ -5784,22 +5809,22 @@ export function renderIntelligence(snap: IntelligenceSnapshot | null, hybridBenc
     ? `<details class="intel-why" open><summary>Why this model (latest routing decision)</summary><pre class="diff">${escapeHtml(snap.whyThisModel)}</pre></details>`
     : "";
   const escRows = snap.escalations.length
-    ? snap.escalations.map((e) => `<tr><td class="mono">${escapeHtml(e.at)}</td><td>${escapeHtml(e.trigger)}</td><td class="mono">${escapeHtml(e.from)}${e.to ? ` → ${escapeHtml(e.to)}` : ""}</td><td>${e.resolved != null ? `resolved=${e.resolved}` : e.deniedBy ? `denied: ${escapeHtml(e.deniedBy)}` : "open"}</td><td class="dim">${escapeHtml(e.reason)}</td></tr>`).join("")
+    ? snap.escalations.map((e) => `<tr><td class="mono" data-label="At">${escapeHtml(e.at)}</td><td data-label="Trigger">${escapeHtml(e.trigger)}</td><td class="mono" data-label="Route">${escapeHtml(e.from)}${e.to ? ` → ${escapeHtml(e.to)}` : ""}</td><td data-label="Outcome">${e.resolved != null ? `resolved=${e.resolved}` : e.deniedBy ? `denied: ${escapeHtml(e.deniedBy)}` : "open"}</td><td class="dim" data-label="Reason">${escapeHtml(e.reason)}</td></tr>`).join("")
     : `<tr><td colspan="5" class="dim">No escalations recorded.</td></tr>`;
   const tribRows = snap.tribunal.recent.length
-    ? snap.tribunal.recent.map((t) => `<tr><td class="mono">${escapeHtml(t.at)}</td><td><span class="gate ${t.verdict === "pass" ? "gate-pass" : "gate-fail"}">${escapeHtml(t.verdict.toUpperCase())}</span></td><td class="mono">${escapeHtml(t.builderModel)}</td><td class="dim">${escapeHtml(t.roles)}</td></tr>`).join("")
+    ? snap.tribunal.recent.map((t) => `<tr><td class="mono" data-label="At">${escapeHtml(t.at)}</td><td data-label="Verdict"><span class="gate ${t.verdict === "pass" ? "gate-pass" : "gate-fail"}">${escapeHtml(t.verdict.toUpperCase())}</span></td><td class="mono" data-label="Builder">${escapeHtml(t.builderModel)}</td><td class="dim" data-label="Roles">${escapeHtml(t.roles)}</td></tr>`).join("")
     : `<tr><td colspan="4" class="dim">No tribunal verdicts yet.</td></tr>`;
   const memRows = snap.memories.recent.length
-    ? snap.memories.recent.map((m) => `<tr><td class="mono">${escapeHtml(m.at)}</td><td class="mono">${escapeHtml(m.experienceId)}</td><td class="num">${m.score.toFixed(2)}</td><td>${m.applied ? "applied" : "not applied"}</td><td class="dim">${escapeHtml(m.strategy ?? "")}</td></tr>`).join("")
+    ? snap.memories.recent.map((m) => `<tr><td class="mono" data-label="At">${escapeHtml(m.at)}</td><td class="mono" data-label="Experience">${escapeHtml(m.experienceId)}</td><td class="num" data-label="Score">${m.score.toFixed(2)}</td><td data-label="Applied">${m.applied ? "applied" : "not applied"}</td><td class="dim" data-label="Strategy">${escapeHtml(m.strategy ?? "")}</td></tr>`).join("")
     : `<tr><td colspan="5" class="dim">No memories retrieved yet.</td></tr>`;
   const rateRows = snap.successRates.length
-    ? snap.successRates.map((r) => `<tr><td class="mono">${escapeHtml(r.model)}</td><td class="num">${r.bestPassAt1?.toFixed(3) ?? "—"}</td><td>${escapeHtml(r.health)}</td><td>${escapeHtml(r.costClass)}</td><td class="num">${r.toolReliability == null ? "unrecorded" : r.toolReliability.toFixed(3)}</td></tr>`).join("")
+    ? snap.successRates.map((r) => `<tr><td class="mono" data-label="Model">${escapeHtml(r.model)}</td><td class="num" data-label="pass@1">${r.bestPassAt1?.toFixed(3) ?? "—"}</td><td data-label="Health">${escapeHtml(r.health)}</td><td data-label="Cost">${escapeHtml(r.costClass)}</td><td class="num" data-label="Tool reliability">${r.toolReliability == null ? "unrecorded" : r.toolReliability.toFixed(3)}</td></tr>`).join("")
     : `<tr><td colspan="5" class="dim">No measured models in the capability registry yet.</td></tr>`;
   const healthRows = snap.providerHealth.length
-    ? snap.providerHealth.map((h) => `<tr><td class="mono">${escapeHtml(h.provider)}${h.model ? `/${escapeHtml(h.model)}` : ""}</td><td>${h.ok ? "OK" : `DOWN${h.errorKind ? ` (${escapeHtml(h.errorKind)})` : ""}`}</td><td class="mono">${escapeHtml(h.at)}${h.stale ? " · STALE" : ""}</td><td class="dim">${escapeHtml(h.detail ?? "")}</td></tr>`).join("")
+    ? snap.providerHealth.map((h) => `<tr><td class="mono" data-label="Provider">${escapeHtml(h.provider)}${h.model ? `/${escapeHtml(h.model)}` : ""}</td><td data-label="Status">${h.ok ? "OK" : `DOWN${h.errorKind ? ` (${escapeHtml(h.errorKind)})` : ""}`}</td><td class="mono" data-label="Probed">${escapeHtml(h.at)}${h.stale ? " · STALE" : ""}</td><td class="dim" data-label="Detail">${escapeHtml(h.detail ?? "")}</td></tr>`).join("")
     : `<tr><td colspan="4" class="dim">No probe records yet — run <code>ra provider probe &lt;name&gt;</code>.</td></tr>`;
   const laneRows = snap.budgets.lanes.map((l) =>
-    `<tr><td>${escapeHtml(l.lane)}</td><td class="num">${Math.round(l.fraction * 100)}%</td><td class="num">${fmtTokens(l.usedTokens)}/${l.capTokens != null ? fmtTokens(l.capTokens) : "uncapped"}</td><td class="num">${l.requests} req</td></tr>`,
+    `<tr><td data-label="Lane">${escapeHtml(l.lane)}</td><td class="num" data-label="Used">${Math.round(l.fraction * 100)}%</td><td class="num" data-label="Tokens">${fmtTokens(l.usedTokens)}/${l.capTokens != null ? fmtTokens(l.capTokens) : "uncapped"}</td><td class="num" data-label="Requests">${l.requests} req</td></tr>`,
   ).join("");
   const caps = Object.entries(snap.budgets.caps).map(([k, v]) => `${k}=${v}`).join(" · ") || "none configured";
   const hw = snap.hardware;

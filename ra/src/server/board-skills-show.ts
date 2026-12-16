@@ -68,6 +68,7 @@ export interface SkillShowDetail {
     plainSource: string;
     finalUrl?: string;
     importedAt: string;
+    editedAt?: string;
     scripts: string[];
     tampered: string[];
     plainTampered: string[];
@@ -132,6 +133,7 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
           plainSource: srcPlain.text,
           ...(skill.imported!.finalUrl ? { finalUrl: skill.imported!.finalUrl } : {}),
           importedAt: skill.imported!.importedAt,
+          ...(skill.imported!.editedAt ? { editedAt: skill.imported!.editedAt } : {}),
           scripts: [...skill.imported!.scripts],
           tampered: [...skill.imported!.tampered],
           plainTampered: tamperPlain.map((t) => t.text),

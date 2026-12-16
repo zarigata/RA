@@ -35,6 +35,7 @@ ra/tests/board-skills-import.test.ts
 ra/tests/board-skills-remove.test.ts
 ra/tests/board-skills-new.test.ts
 ra/tests/board-skills-show.test.ts
+ra/tests/board-skills-edit.test.ts
 ra/tests/promptup.test.ts
 ra/tests/promptup-cli.test.ts
 ra/tests/promptup-project.test.ts

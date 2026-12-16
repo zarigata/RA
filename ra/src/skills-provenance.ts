@@ -39,6 +39,12 @@ export interface SkillImportManifest {
   untrusted: true;
   /** Relative paths under scripts/ (installed inert, never run by RA). */
   scripts: string[];
+  /** Board edit annotation (2026-12-15): an edited import is
+   *  user-modified. Recorded file hashes are deliberately NOT
+   *  refreshed on edit, so the changed-since-import flag stays. */
+  editedAt?: string;
+  editedBy?: string;
+  editCount?: number;
   files: ImportedFileRecord[];
 }
 
@@ -52,6 +58,8 @@ export interface SkillProvenance {
   scripts: string[];
   /** Files changed/missing since import, plus scripts added after import. */
   tampered: string[];
+  /** When the user last edited this imported skill on the Board. */
+  editedAt?: string;
 }
 
 export function sha256Hex(data: Buffer | string): string {
@@ -110,5 +118,6 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
     untrusted: true,
     scripts: m.scripts,
     tampered,
+    ...(typeof m.editedAt === "string" ? { editedAt: m.editedAt } : {}),
   };
 }

@@ -330,6 +330,8 @@ export const MAX_REQUEST_BODY_BYTES = 1_048_576;
  *    chars escapes larger and 413s; it is not a valid SKILL.md).
  *  - skills new preview: 8,000-char instructions + one-line fields;
  *    worst JSON escapes ~48 KB — 64 KiB.
+ *  - skills edit save: same 8,000-char instructions cap + one-line
+ *    fields + base hash — 64 KiB; edit load is name+mode — 16 KiB.
  *  - tree event: role/task/result (result sliced to 2,000) — 64 KiB.
  *  - /session POST keeps the global 1 MiB (message content from
  *    the TUI); DELETE /session is control-sized. Unknown/future
@@ -352,6 +354,8 @@ export const ROUTE_BODY_CAPS: Readonly<Record<string, number>> = {
   "/api/skills/new/deny": 16_384,
   "/api/skills/new/preview": 65_536,
   "/api/skills/show": 16_384,
+  "/api/skills/edit/load": 16_384,
+  "/api/skills/edit": 65_536,
   "/api/run": 393_216,
   "/api/promptup": 393_216,
   "/api/workflows/preview": 819_200,

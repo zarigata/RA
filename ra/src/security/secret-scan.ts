@@ -119,10 +119,10 @@ export function entropy(value: string): number {
 const STRONG_MARKERS = [
   "example", "placeholder", "dummy", "fake", "redacted", "changeme",
   "wrong", "invalid", "hunter", "plaintext", "lorem", "deadbeef",
-  "cafebabe", "qwerty", "letmein", "notareal",
+  "cafebabe", "qwerty", "letmein", "notareal", "password",
 ];
 const WEAK_MARKERS = ["sample", "your", "insert", "replace", "test", "mock", "stub", "fixture"];
-const SUBSTRING_MARKERS = ["xxxxxxxx", "00000000", "1234567890", "abcdefghij", "abcdef", "012345"];
+const SUBSTRING_MARKERS = ["xxxxxxxx", "00000000", "1234567890", "abcdefghij", "abcdef", "012345", "example"];
 
 /**
  * Classify a matched value. Returns a reason when the value is

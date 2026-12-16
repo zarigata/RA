@@ -204,6 +204,7 @@ describe("tuned-labelling transitions (P4.10)", () => {
     profileId: "qwen3-coder-30b", suite: "tb", live: true, model: "qwen3-coder-30b",
     endpoint: "ia.feverdream.cloud", scaffoldVersion: "ra-bench-scaffold-v1",
     suiteTaskIds: ["t1", "t2"], coveredTaskIds: ["t1", "t2"], passAt1: 0.9, runsPerTask: 3, date: "2026-12-05",
+    medianTokens: 5000, cleanPassAt1: 0.9, cleanTasks: 2, totalRows: 6, providerErrors: 0, checkUnavailable: 0,
   };
 
   test("live full-suite summary tunes with provenance", () => {
@@ -257,7 +258,7 @@ describe("tuned-labelling transitions (P4.10)", () => {
   });
 
   test("partial provider errors with clean rows still tune", () => {
-    const d = evaluateTransition({ ...base, providerErrors: 1, totalRows: 6, cleanPassAt1: 1 });
+    const d = evaluateTransition({ ...base, providerErrors: 1, totalRows: 6, cleanPassAt1: 1, cleanTasks: 2 });
     expect(d.tuned).toBe(true);
   });
 });

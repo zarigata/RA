@@ -31,6 +31,7 @@ import {
   type HarnessProfile,
 } from "./matrix.ts";
 import { runHarnessSmoke } from "./smoke.ts";
+import { judgeLeg } from "../bench/validity.ts";
 
 export class IterateError extends Error {
   readonly exitCode: number;
@@ -207,6 +208,64 @@ export function evaluateGate(profileId: string, summaries: BenchSummary[], opts:
     };
   }
 
+  // P10.2 gate fix: comparability includes the served model and the
+  // exact task set — a profile silently riding a different model
+  // (hidden routing) or a different fixture set is not a regression
+  // signal in either direction.
+  if (latest.summary.model !== previous.summary.model) {
+    return {
+      ...base,
+      suite,
+      latestRunId: latest.summary.runId,
+      previousRunId: previous.summary.runId,
+      reason: `model changed (${previous.summary.model} → ${latest.summary.model}): hidden routing — summaries are incomparable, re-baseline on one served model`,
+    };
+  }
+  const latestTasks = Object.keys(latest.score.perTask).sort();
+  const previousTasks = Object.keys(previous.score.perTask).sort();
+  if (latestTasks.join(",") !== previousTasks.join(",")) {
+    return {
+      ...base,
+      suite,
+      latestRunId: latest.summary.runId,
+      previousRunId: previous.summary.runId,
+      reason: `task set changed (baseline [${previousTasks.join(", ")}] vs latest [${latestTasks.join(", ")}]): unmatched fixtures — summaries are incomparable`,
+    };
+  }
+  // P10.2: both legs must be valid evidence before any verdict. The
+  // historical bug: a zero-token provider-dead baseline at 0% made
+  // every later score an improvement and the gate PASSed (qwen4
+  // Dec-5 void PASSes). An invalid baseline can never earn a pass,
+  // and an invalid latest leg can never earn one either — refused,
+  // never fail (a dead provider is not a quality verdict).
+  for (const [label, leg] of [["baseline", previous], ["latest", latest]] as const) {
+    const verdict = judgeLeg(
+      {
+        live: leg.summary.live,
+        passAt1: leg.score.passAt1,
+        cleanPassAt1: leg.score.cleanPassAt1,
+        medianTokens: leg.score.medianTokens,
+        providerErrors: leg.score.providerErrors,
+        checkUnavailable: leg.score.checkUnavailable,
+        totalRows: leg.score.tasks * leg.score.runsPerTask,
+        tasks: leg.score.tasks,
+        runsPerTask: leg.score.runsPerTask,
+        cleanTasks: leg.score.cleanTasks,
+        perTask: leg.score.perTask,
+      },
+      `${label} leg (${leg.summary.runId})`,
+    );
+    if (!verdict.valid) {
+      return {
+        ...base,
+        suite,
+        latestRunId: latest.summary.runId,
+        previousRunId: previous.summary.runId,
+        reason: `invalid ${label} can never earn a gate pass: ${verdict.reasons.join("; ")} — re-fire both arms provider-clean`,
+      };
+    }
+  }
+
   const delta = latest.score.passAt1 - previous.score.passAt1;
   const flipped: string[] = [];
   const degraded: string[] = [];
@@ -337,6 +396,10 @@ export interface DeltaRow {
   deltaMedianWallMs: number;
   /** True when delta ≤ 0 on BOTH suites (latest paired summaries). */
   reworkFlag: boolean;
+  /** P10.2: both legs valid evidence (judgeLeg). Invalid deltas are
+   * shown for provenance, never counted toward rework/promotion. */
+  valid: boolean;
+  invalidReason?: string;
 }
 
 /**
@@ -372,6 +435,25 @@ export function deltaReport(summaries: BenchSummary[]): DeltaRow[] {
         deltaMedianTokens: score.medianTokens - generic.medianTokens,
         deltaMedianWallMs: score.medianWallMs - generic.medianWallMs,
         reworkFlag: false,
+        ...(() => {
+          const legFacts = (sc: ProfileScore) => ({
+            live: latest.live,
+            passAt1: sc.passAt1,
+            cleanPassAt1: sc.cleanPassAt1,
+            medianTokens: sc.medianTokens,
+            providerErrors: sc.providerErrors,
+            checkUnavailable: sc.checkUnavailable,
+            totalRows: sc.tasks * sc.runsPerTask,
+            tasks: sc.tasks,
+            runsPerTask: sc.runsPerTask,
+            cleanTasks: sc.cleanTasks,
+            perTask: sc.perTask,
+          });
+          const pv = judgeLeg(legFacts(score), "profile leg");
+          const gv = judgeLeg(legFacts(generic), "generic leg");
+          const reasons = [...pv.reasons, ...gv.reasons];
+          return reasons.length ? { valid: false, invalidReason: reasons.join("; ") } : { valid: true };
+        })(),
       });
     }
   }
@@ -382,7 +464,7 @@ export function deltaReport(summaries: BenchSummary[]): DeltaRow[] {
     byProfile.set(r.profileId, list);
   }
   for (const list of byProfile.values()) {
-    if (list.length >= 2 && list.every((r) => r.deltaPassAt1 <= 0)) {
+    if (list.length >= 2 && list.every((r) => r.valid && r.deltaPassAt1 <= 0)) {
       for (const r of list) r.reworkFlag = true;
     }
   }
@@ -394,7 +476,7 @@ export function formatDeltaReport(rows: DeltaRow[]): string {
   const lines = ["profile · suite · pass@1 (profile vs generic) · Δpass@1 · Δmedian-tokens · Δmedian-ms"];
   for (const r of rows) {
     lines.push(
-      `${r.profileId} · ${r.suite}${r.live ? "" : " (recorded)"} · ${(r.profilePassAt1 * 100).toFixed(1)}% vs ${(r.genericPassAt1 * 100).toFixed(1)}% · Δ${r.deltaPassAt1 >= 0 ? "+" : ""}${(r.deltaPassAt1 * 100).toFixed(1)}% · Δtok ${r.deltaMedianTokens >= 0 ? "+" : ""}${r.deltaMedianTokens} · Δms ${r.deltaMedianWallMs >= 0 ? "+" : ""}${r.deltaMedianWallMs}${r.reworkFlag ? " · REWORK (≤0 on both suites)" : ""}`,
+      `${r.profileId} · ${r.suite}${r.live ? "" : " (recorded)"} · ${(r.profilePassAt1 * 100).toFixed(1)}% vs ${(r.genericPassAt1 * 100).toFixed(1)}% · Δ${r.deltaPassAt1 >= 0 ? "+" : ""}${(r.deltaPassAt1 * 100).toFixed(1)}% · Δtok ${r.deltaMedianTokens >= 0 ? "+" : ""}${r.deltaMedianTokens} · Δms ${r.deltaMedianWallMs >= 0 ? "+" : ""}${r.deltaMedianWallMs}${r.reworkFlag ? " · REWORK (≤0 on both suites)" : ""}${r.valid ? "" : ` · INVALID (${r.invalidReason})`}`,
     );
   }
   return lines.join("\n");

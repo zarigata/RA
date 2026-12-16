@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { priceFor } from "../../anubis/src/cost.ts";
 import { FAILURE_CLASSES, isFailureClass, isInfraFailureClass, type FailureClass } from "./harness/failures.ts";
 import { resolveRunHarness } from "./harness/wiring.ts";
+import { judgeLeg } from "./bench/validity.ts";
 import { laneForModel } from "./lanes.ts";
 
 export interface SuiteEvidence {
@@ -27,6 +28,12 @@ export interface SuiteEvidence {
   date: string;
   live: boolean;
   source: string;
+  /** P10.2: leg passed judgeLeg (live, nonzero tokens, not
+   * provider-degraded, complete clean denominator). Invalid legs
+   * stay visible for provenance but never feed bestPassAt1/routing.
+   * Eval-status entries are the transition gate's own record. */
+  valid?: boolean;
+  invalidReason?: string;
 }
 
 export interface ToolCallReliability {
@@ -78,10 +85,13 @@ interface SummaryScore {
   passAt1?: number;
   cleanPassAt1?: number | null;
   providerErrors?: number;
+  checkUnavailable?: number;
+  cleanTasks?: number;
   medianTokens?: number;
   medianWallMs?: number;
   runsPerTask?: number;
   tasks?: number;
+  perTask?: Record<string, { n: number; c: number }>;
 }
 
 interface SummaryFile {
@@ -283,6 +293,22 @@ function buildCapabilityRegistryUncached(benchDir: string): CapabilityRegistry {
       const prev = rec.suites[summary.suite];
       const isProfileLeg = score.profileId != null && score.profileId !== "generic";
       if (prev && !isProfileLeg && prev.source.includes("-summary.json")) continue;
+      const leg = judgeLeg(
+        {
+          live: summary.live === true,
+          passAt1: score.passAt1,
+          cleanPassAt1: score.cleanPassAt1 ?? null,
+          medianTokens: score.medianTokens,
+          providerErrors: score.providerErrors,
+          checkUnavailable: score.checkUnavailable,
+          totalRows: (score.tasks ?? 0) * (score.runsPerTask ?? 0) || undefined,
+          tasks: score.tasks,
+          runsPerTask: score.runsPerTask,
+          cleanTasks: score.cleanTasks,
+          perTask: score.perTask,
+        },
+        `${score.profileId ?? "profile"} leg`,
+      );
       rec.suites[summary.suite] = {
         passAt1: score.passAt1,
         cleanPassAt1: score.cleanPassAt1 ?? null,
@@ -291,6 +317,8 @@ function buildCapabilityRegistryUncached(benchDir: string): CapabilityRegistry {
         date: summary.date ?? "",
         live: summary.live === true,
         source: `benchmarks/runs/${file}`,
+        valid: leg.valid,
+        ...(leg.valid ? {} : { invalidReason: leg.reasons.join("; ") }),
       };
       if (score.medianTokens != null && score.medianTokens > 0) rec.medianTokens = score.medianTokens;
       if (score.medianWallMs != null && score.medianWallMs > 0) rec.medianWallMs = score.medianWallMs;
@@ -353,6 +381,7 @@ function buildCapabilityRegistryUncached(benchDir: string): CapabilityRegistry {
   for (const rec of map.values()) {
     let best: number | null = null;
     for (const s of Object.values(rec.suites)) {
+      if (s.valid === false) continue; // P10.2: invalid legs never route
       const v = s.cleanPassAt1 ?? s.passAt1;
       if (best == null || v > best) best = v;
     }

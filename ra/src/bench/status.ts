@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 import type { EvalStatus, HarnessProfile } from "../harness/matrix.ts";
 import type { BenchSuite } from "./tasks.ts";
+import { judgeLeg } from "./validity.ts";
 
 export interface TunedRecord {
   profileId: string;
@@ -98,6 +99,10 @@ export interface TransitionInput {
   totalRows?: number;
   /** Pass@1 over judged (non-infra) rows; null when no clean rows exist. */
   cleanPassAt1?: number | null;
+  /** P10.2: median tokens of the leg; zero/absent = never ran, never tunes. */
+  medianTokens?: number;
+  /** P10.2: tasks with judgeable rows (clean-rate denominator). */
+  cleanTasks?: number;
 }
 
 export interface TransitionDecision {
@@ -134,6 +139,31 @@ export function evaluateTransition(input: TransitionInput): TransitionDecision {
   // errors with clean rows remaining still count as live evidence.
   if (input.cleanPassAt1 === null || (input.totalRows !== undefined && input.totalRows > 0 && (input.providerErrors ?? 0) + (input.checkUnavailable ?? 0) >= input.totalRows)) {
     return { tuned: false, reason: "all rows are infra errors (provider death / verifier unavailable) — unjudged rows prove nothing about the harness (re-fire when the route/checker recovers)" };
+  }
+  // P10.2 gate fix: the shared leg judge — zero-token/zero-call,
+  // provider-degraded, incomplete clean denominator, or impossible
+  // numbers can never earn tuned, however high the score. A leg that
+  // does not name its model is hidden routing, not evidence.
+  if (!input.model) {
+    return { tuned: false, reason: "summary names no model — hidden routing can never tune" };
+  }
+  const leg = judgeLeg(
+    {
+      live: input.live,
+      passAt1: input.passAt1,
+      cleanPassAt1: input.cleanPassAt1,
+      medianTokens: input.medianTokens,
+      providerErrors: input.providerErrors,
+      checkUnavailable: input.checkUnavailable,
+      totalRows: input.totalRows ?? input.suiteTaskIds.length * input.runsPerTask,
+      tasks: input.suiteTaskIds.length,
+      runsPerTask: input.runsPerTask,
+      cleanTasks: input.cleanTasks,
+    },
+    `profile '${input.profileId}' leg`,
+  );
+  if (!leg.valid) {
+    return { tuned: false, reason: `invalid leg can never tune: ${leg.reasons.join("; ")}` };
   }
   return { tuned: true, reason: `live ${input.suite} suite complete under scaffold ${input.scaffoldVersion}` };
 }

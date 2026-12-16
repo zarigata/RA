@@ -218,7 +218,7 @@ function writeSummary(dir: string, name: string, model: string, passAt1: number)
       model,
       live: true,
       date: "2026-12-14",
-      scores: [{ profileId: "glm-5.3", tasks: 12, runsPerTask: 3, passAt1, medianTokens: 42000 }],
+      scores: [{ profileId: "glm-5.3", tasks: 12, runsPerTask: 3, passAt1, cleanPassAt1: passAt1, providerErrors: 0, checkUnavailable: 0, cleanTasks: 12, medianTokens: 42000 }],
     }),
     "utf-8",
   );

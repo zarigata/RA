@@ -37,6 +37,7 @@ import { join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 import type { BenchSummary } from "../bench/run.ts";
 import { genericProfile, type HarnessProfile } from "./matrix.ts";
+import { judgeLeg } from "../bench/validity.ts";
 
 /** PROVISIONAL (director may retune): evidence older than this is stale. */
 export const EVIDENCE_FRESHNESS_DAYS = 90;
@@ -58,6 +59,22 @@ export interface ProfileEvidence {
   genericCleanPassAt1: number | null;
   /** Fingerprint of the profile config that earned this, when recorded. */
   fingerprint?: string;
+  /** P10.2 leg-validity facts (provider-degraded share + clean
+   * denominators — the P10.1 residual). Absent on hand-built legacy
+   * evidence: judgeLeg then treats infra as 0 only when the fields
+   * are absent AND cleanTasks is absent (see judgeEvidence). */
+  profileProviderErrors?: number;
+  genericProviderErrors?: number;
+  profileCheckUnavailable?: number;
+  genericCheckUnavailable?: number;
+  profileTotalRows?: number;
+  genericTotalRows?: number;
+  profileTasks?: number;
+  genericTasks?: number;
+  profileCleanTasks?: number;
+  genericCleanTasks?: number;
+  /** P10.2: summary disagrees with its raw rows — rows win, evidence void. */
+  rowsMismatch?: string;
 }
 
 export interface HarnessSelection {
@@ -129,6 +146,35 @@ export function judgeEvidence(
   if (ev.genericCleanPassAt1 === null || ev.profileCleanPassAt1 === null) {
     return { valid: false, why: `run ${ev.runId} has a provider-dead leg (no judgeable clean rows)` };
   }
+  if (ev.rowsMismatch) {
+    return { valid: false, why: `run ${ev.runId} summary disagrees with raw rows (${ev.rowsMismatch}) — raw rows are the source of truth` };
+  }
+  // P10.2: shared leg judge for both arms — provider-degraded share
+  // and clean-rate denominators (P10.1 residual). Evidence carrying
+  // no infra facts at all (hand-built/legacy) is judged on the facts
+  // it does carry; evidence from summaries always carries them.
+  const hasInfraFacts =
+    ev.profileTotalRows !== undefined || ev.genericTotalRows !== undefined ||
+    ev.profileProviderErrors !== undefined || ev.genericProviderErrors !== undefined;
+  if (hasInfraFacts) {
+    for (const [label, leg] of [
+      ["profile", {
+        live: ev.live, passAt1: ev.profilePassAt1, cleanPassAt1: ev.profileCleanPassAt1,
+        medianTokens: ev.profileMedianTokens, providerErrors: ev.profileProviderErrors,
+        checkUnavailable: ev.profileCheckUnavailable, totalRows: ev.profileTotalRows,
+        tasks: ev.profileTasks, cleanTasks: ev.profileCleanTasks,
+      }],
+      ["generic", {
+        live: ev.live, passAt1: ev.genericPassAt1, cleanPassAt1: ev.genericCleanPassAt1,
+        medianTokens: ev.genericMedianTokens, providerErrors: ev.genericProviderErrors,
+        checkUnavailable: ev.genericCheckUnavailable, totalRows: ev.genericTotalRows,
+        tasks: ev.genericTasks, cleanTasks: ev.genericCleanTasks,
+      }],
+    ] as const) {
+      const verdict = judgeLeg(leg, `${label} leg`);
+      if (!verdict.valid) return { valid: false, why: `run ${ev.runId} ${verdict.reasons.join("; ")}` };
+    }
+  }
   if (!Number.isFinite(ev.profilePassAt1) || !Number.isFinite(ev.genericPassAt1)) {
     return { valid: false, why: `run ${ev.runId} has non-finite pass@1` };
   }
@@ -177,6 +223,17 @@ export function evidenceFromSummaries(summaries: BenchSummary[]): ProfileEvidenc
         genericMedianTokens: generic.medianTokens,
         profileCleanPassAt1: score.cleanPassAt1 ?? null,
         genericCleanPassAt1: generic.cleanPassAt1 ?? null,
+        fingerprint: s.profileFingerprints?.[score.profileId],
+        profileProviderErrors: score.providerErrors,
+        genericProviderErrors: generic.providerErrors,
+        profileCheckUnavailable: score.checkUnavailable,
+        genericCheckUnavailable: generic.checkUnavailable,
+        profileTotalRows: score.tasks * score.runsPerTask,
+        genericTotalRows: generic.tasks * generic.runsPerTask,
+        profileTasks: score.tasks,
+        genericTasks: generic.tasks,
+        profileCleanTasks: score.cleanTasks,
+        genericCleanTasks: generic.cleanTasks,
       });
     }
   }
@@ -211,6 +268,48 @@ export function loadProfileEvidence(root = RA_ROOT): ProfileEvidence[] {
     // Unreadable runs dir = no evidence.
   }
   const evidence = evidenceFromSummaries(summaries);
+  // P10.2 raw-rows truth: legacy summaries predate cleanTasks, so
+  // derive clean-task coverage from the run's JSONL rows when they
+  // exist, and void evidence whose summary pass@1 disagrees with
+  // the rows it claims to summarize.
+  for (const ev of evidence) {
+    if (ev.profileCleanTasks !== undefined && ev.genericCleanTasks !== undefined) continue;
+    try {
+      const rowsPath = join(dir, `${ev.runId}.jsonl`);
+      if (!existsSync(rowsPath)) continue;
+      const cleanTasks = new Map<string, Set<string>>();
+      const perTask = new Map<string, Map<string, { n: number; c: number }>>();
+      for (const line of readFileSync(rowsPath, "utf-8").split("\n")) {
+        if (!line.trim()) continue;
+        let row: { profileId?: string; taskId?: string; pass?: boolean; failureClass?: string };
+        try { row = JSON.parse(line); } catch { continue; }
+        if (!row.profileId || !row.taskId) continue;
+        const tasks = perTask.get(row.profileId) ?? new Map();
+        const t = tasks.get(row.taskId) ?? { n: 0, c: 0 };
+        t.n++; if (row.pass) t.c++;
+        tasks.set(row.taskId, t);
+        perTask.set(row.profileId, tasks);
+        if (row.failureClass !== "provider-error" && row.failureClass !== "check-unavailable") {
+          const set = cleanTasks.get(row.profileId) ?? new Set<string>();
+          set.add(row.taskId);
+          cleanTasks.set(row.profileId, set);
+        }
+      }
+      if (ev.profileCleanTasks === undefined) ev.profileCleanTasks = cleanTasks.get(ev.profileId)?.size;
+      if (ev.genericCleanTasks === undefined) ev.genericCleanTasks = cleanTasks.get("generic")?.size;
+      for (const [pid, claimed] of [[ev.profileId, ev.profilePassAt1], ["generic", ev.genericPassAt1]] as const) {
+        const tasks = perTask.get(pid);
+        if (!tasks || !tasks.size) continue;
+        const recomputed = [...tasks.values()].reduce((sum, t) => sum + t.c / t.n, 0) / tasks.size;
+        if (Math.abs(recomputed - claimed) > 0.0005) {
+          ev.rowsMismatch = `${pid} summary pass@1 ${(claimed * 100).toFixed(1)}% vs rows ${(recomputed * 100).toFixed(1)}%`;
+        }
+      }
+    } catch {
+      // Unreadable rows = denominator stays unverifiable (judgeLeg
+      // refuses when infra rows exist); never a crash.
+    }
+  }
   if (root === RA_ROOT) cachedEvidence = evidence;
   return evidence;
 }

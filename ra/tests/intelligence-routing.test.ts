@@ -38,7 +38,7 @@ function fixtureBench(): string {
   }));
   writeFileSync(join(dir, "runs", "bench-fix-summary.json"), JSON.stringify({
     runId: "bench-fix", suite: "tb", model: "feverdream/glm-coding-plan", live: true, date: "2026-12-06",
-    scores: [{ profileId: "glm-5.3", tasks: 12, runsPerTask: 3, passAt1: 0.444, cleanPassAt1: 0.5, providerErrors: 2, medianTokens: 42000, medianWallMs: 91000 }],
+    scores: [{ profileId: "glm-5.3", tasks: 12, runsPerTask: 3, passAt1: 0.444, cleanPassAt1: 0.5, providerErrors: 2, checkUnavailable: 0, cleanTasks: 12, medianTokens: 42000, medianWallMs: 91000 }],
   }));
   const rows = [
     { model: "feverdream/glm-coding-plan", profileId: "glm-5.3", pass: true },

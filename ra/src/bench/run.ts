@@ -33,6 +33,8 @@ import { classifyFailure, isInfraFailureClass, legUnexecutableRate, legExactUnex
 import { resolveForcedHarness } from "../harness/wiring.ts";
 import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
 import { applyTransition, evaluateTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
+import { judgeRow, rowPassCounts } from "./validity.ts";
+import { profileFingerprint } from "../harness/selector.ts";
 import { paretoReport } from "./pareto.ts";
 import {
   cleanupWorktree,
@@ -267,6 +269,15 @@ export interface BenchRow {
   toolCallAttempts?: number;
   /** Attempted calls repair could not make executable. */
   toolCallFailures?: number;
+  /** P10.2: independent verifier verdict for this cell. Only "pass"
+   * can pass a row; absent = legacy row before the stamp existed. */
+  verifierStatus?: "pass" | "fail" | "unavailable" | "not-run" | "missing";
+  /** P10.2: task timeout (ms) the cell ran under — omitted/invalid
+   * deadlines are invalid rows, never silently unbounded. */
+  timeoutMs?: number;
+  /** P10.2: token usage impossible (validity.ts) — outcome retained,
+   * usage unknown, excluded from medians. */
+  usageUnknown?: boolean;
 }
 
 export interface ProfileScore {
@@ -297,6 +308,12 @@ export interface ProfileScore {
   unexecutableExact: { total: number; failed: number; rate: number | null };
   medianTokens: number;
   medianWallMs: number;
+  /** P10.2: tasks with judgeable (non-infra) rows — clean denominator. */
+  cleanTasks: number;
+  /** P10.2: rows failing judgeRow (fake pass, missing verifier, …). */
+  invalidRows: number;
+  /** P10.2: rows whose token usage is impossible/unknown. */
+  unknownUsageRows: number;
   totalCostUsd: number;
   perTask: Record<string, { n: number; c: number }>;
 }
@@ -334,7 +351,10 @@ export function scoreRows(rows: BenchRow[]): ProfileScore[] {
     for (const r of rs) {
       const t = (perTask[r.taskId] ??= { n: 0, c: 0 });
       t.n++;
-      if (r.pass) t.c++;
+      // P10.2: only a verifier-granted pass counts — a claimed pass
+      // with a verifier error/failure class/non-pass stamp is a fake
+      // pass and scores as not-pass (row retained, invalidRows++).
+      if (rowPassCounts(r)) t.c++;
     }
     const taskIds = Object.keys(perTask);
     const runsPerTask = taskIds.length ? Math.max(...taskIds.map((id) => perTask[id]!.n)) : 0;
@@ -349,7 +369,7 @@ export function scoreRows(rows: BenchRow[]): ProfileScore[] {
       if (isInfraFailureClass(r.failureClass)) continue;
       const t = (cleanPerTask[r.taskId] ??= { n: 0, c: 0 });
       t.n++;
-      if (r.pass) t.c++;
+      if (rowPassCounts(r)) t.c++;
     }
     const cleanIds = Object.keys(cleanPerTask);
     const cleanPassAt1 = cleanIds.length
@@ -366,8 +386,14 @@ export function scoreRows(rows: BenchRow[]): ProfileScore[] {
       cleanPassAt1,
       unexecutable: legUnexecutableRate(rs),
       unexecutableExact: legExactUnexecutableRate(rs),
-      medianTokens: median(rs.map((r) => r.tokensIn + r.tokensOut)),
+      // P10.2: impossible usage is unknown — excluded from the
+      // median (a 60M-token accounting artifact must not become the
+      // leg's token claim); the row outcome above is retained.
+      medianTokens: median(rs.filter((r) => judgeRow(r).usageKnown).map((r) => r.tokensIn + r.tokensOut)),
       medianWallMs: median(rs.map((r) => r.wallMs)),
+      cleanTasks: cleanIds.length,
+      invalidRows: rs.filter((r) => !judgeRow(r).valid).length,
+      unknownUsageRows: rs.filter((r) => !judgeRow(r).usageKnown).length,
       totalCostUsd: rs.reduce((s, r) => s + r.costUsd, 0),
       perTask,
     };
@@ -446,6 +472,13 @@ export interface BenchSummary {
    * invented — a floating alias may have swapped weights since.
    */
   checkpoint?: string;
+  /** P10.2: behaviour fingerprint per profile leg (selector.ts) —
+   * evidence binds to the exact config that earned it; a silently
+   * changed retry budget/model route changes the fingerprint. */
+  profileFingerprints?: Record<string, string>;
+  /** P10.2: retry budget (maxAttempts) per profile leg, recorded so
+   * a hidden retry-budget change is visible in the summary. */
+  retryBudgets?: Record<string, number>;
 }
 
 // ------------------------------------------------------------ checkpointing
@@ -494,6 +527,9 @@ export interface BenchRunMeta {
   cwd: string;
   /** Provider-reported dated checkpoint tag, when the provider reports one. */
   checkpoint?: string;
+  /** P10.2: profile fingerprints + retry budgets at fire time. */
+  profileFingerprints?: Record<string, string>;
+  retryBudgets?: Record<string, number>;
 }
 
 export function benchCellKey(profileId: string, taskId: string, runIndex: number): string {
@@ -587,6 +623,8 @@ export function buildBenchSummary(
       checkUnavailable: score.checkUnavailable,
       totalRows: score.tasks * score.runsPerTask,
       cleanPassAt1: score.cleanPassAt1,
+      medianTokens: score.medianTokens,
+      cleanTasks: score.cleanTasks,
     };
     if (opts.finalize) {
       const decision: TransitionDecision = applyTransition(opts.store ?? loadEvalStatusStore(), input);
@@ -620,6 +658,8 @@ export function buildBenchSummary(
     completedCells: rows.length,
     totalCells,
     ...(opts.resumed ? { resumed: true } : {}),
+    ...(meta.profileFingerprints ? { profileFingerprints: meta.profileFingerprints } : {}),
+    ...(meta.retryBudgets ? { retryBudgets: meta.retryBudgets } : {}),
     ...(() => {
       const checkpoint = isCheckpointTag(meta.checkpoint)
         ? meta.checkpoint
@@ -745,6 +785,8 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       controls,
       startedAt: now.toISOString(),
       cwd,
+      profileFingerprints: Object.fromEntries(profiles.map((pr) => [pr.id, profileFingerprint(pr)])),
+      retryBudgets: Object.fromEntries(profiles.map((pr) => [pr.id, pr.retry.maxAttempts])),
     };
     if (writeArtifacts) {
       mkdirSync(runsDir, { recursive: true });
@@ -825,6 +867,11 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             tokensEstimated: laneResult.tokensEstimated,
             wallMs: laneResult.wallMs,
             costUsd: laneResult.costUsd,
+            verifierStatus: laneError ? "not-run" : verify.error ? "unavailable" : verify.pass ? "pass" : "fail",
+            timeoutMs: task.meta.timeoutMs,
+            ...(judgeRow({ tokensIn: laneResult.tokensIn, tokensOut: laneResult.tokensOut }).usageKnown
+              ? {}
+              : { usageUnknown: true }),
             ...(laneResult.toolCallAttempts !== undefined
               ? { toolCallAttempts: laneResult.toolCallAttempts, toolCallFailures: laneResult.toolCallFailures ?? 0 }
               : {}),

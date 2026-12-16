@@ -118,6 +118,15 @@ export interface VerifyResult {
 
 /** Run a task's verify.ts against a worktree directory. */
 export async function runVerify(task: BenchTask, worktree: string): Promise<VerifyResult> {
+  // P10.2: an omitted/invalid timeout is a task defect named here —
+  // never an unbounded verifier and never a NaN timer that kills it
+  // instantly. A missing verifier likewise can never pass.
+  if (!(typeof task.meta.timeoutMs === "number" && Number.isFinite(task.meta.timeoutMs) && task.meta.timeoutMs > 0)) {
+    return { pass: false, checks: [], exitCode: 2, error: `verifier timeout omitted/invalid (meta.timeoutMs=${String(task.meta.timeoutMs)}) — task defect, row unjudged` };
+  }
+  if (!existsSync(join(task.dir, "verify.ts"))) {
+    return { pass: false, checks: [], exitCode: 2, error: "verifier missing (verify.ts absent) — row unjudged, never a pass" };
+  }
   const proc = Bun.spawn(["bun", join(task.dir, "verify.ts"), resolve(worktree)], {
     stdout: "pipe",
     stderr: "pipe",
@@ -130,7 +139,16 @@ export async function runVerify(task: BenchTask, worktree: string): Promise<Veri
     try {
       const parsed = JSON.parse(line) as { pass: boolean; checks: VerifyCheck[] };
       if (typeof parsed.pass !== "boolean" || !Array.isArray(parsed.checks)) throw new Error("bad shape");
-      return { pass: parsed.pass && exitCode === 0, checks: parsed.checks, exitCode };
+      // P10.2 fake-pass guard: only the independent verifier's own
+      // checks can pass — a headline pass with zero checks, malformed
+      // checks, or any failing check is not a pass, whatever the
+      // exit code claims.
+      const checksWellFormed = parsed.checks.every(
+        (c) => c && typeof c.name === "string" && typeof c.pass === "boolean",
+      );
+      if (!checksWellFormed) throw new Error("malformed checks");
+      const pass = parsed.pass && exitCode === 0 && parsed.checks.length > 0 && parsed.checks.every((c) => c.pass);
+      return { pass, checks: parsed.checks, exitCode };
     } catch {
       return { pass: false, checks: [], exitCode, error: `verifier output unparseable: ${line.slice(0, 200)} ${err.slice(0, 200)}`.trim() };
     }

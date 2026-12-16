@@ -3108,7 +3108,7 @@ function hookCounts(nodes) {
     if (Array.isArray(n.children)) for (var i = 0; i < n.children.length; i++) stack.push(n.children[i]);
     if (n.kind !== 'hook') continue;
     out.firings++;
-    var decision = (n.result || '').split(/[:\s]/)[0] || '';
+    var decision = (n.result || '').split(/[:\\s]/)[0] || '';
     if (decision === 'block' || decision === 'failed-closed') out.blocked++;
     else if (decision === 'shadow-block') { out.shadowBlock++; out.shadow++; }
     else if (decision === 'shadow-modify') { out.shadowModify++; out.shadow++; }
@@ -3124,7 +3124,7 @@ function renderHookSummaryInto(s) {
       var parts = [h.firings + ' firing' + (h.firings === 1 ? '' : 's')];
       if (h.blocked) parts.push(h.blocked + ' blocked');
       if (h.shadow) parts.push(h.shadow + ' shadow (' + h.shadowBlock + ' would-block, ' + h.shadowModify + ' would-modify)');
-      var teach = h.shadow ? ' Shadow verdicts never block or change anything — when a shadow rule\'s would-block count looks right, promote it to mode: "enforce" (docs/HOOKS.md).' : '';
+      var teach = h.shadow ? ' Shadow verdicts never block or change anything — when the would-block count for a shadow rule looks right, promote it to mode: "enforce" (docs/HOOKS.md).' : '';
       host.appendChild(el('p', 'hook-summary', 'Hooks in this live tree: ' + parts.join(' · ') + '.' + teach));
     }
   }
@@ -3161,7 +3161,7 @@ function renderTreeInto(container, nodes) {
       li.appendChild(el('span', 'status', ' ' + n.status));
       if (n.kind === 'hook') {
         li.className = 'node-hook';
-        const decision = (n.result || '').split(/[:\s]/)[0] || '';
+        const decision = (n.result || '').split(/[:\\s]/)[0] || '';
         if (decision) li.appendChild(el('span', 'hook-decision hook-decision-' + decision, decision));
       }
       if (n.kind === 'compaction') li.className = 'node-compaction';

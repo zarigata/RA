@@ -2,12 +2,14 @@
 // same hook nodes the tree renders; names/reasons never enter the
 // summary. Starter plain-words practice card + advanced exact line,
 // both hidden when nothing fired.
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // buildBoardState scans $HOME sessions — isolate from the real home.
-process.env.HOME = mkdtempSync(join(tmpdir(), "ra-hook-summary-home-"));
+const tmpHome = mkdtempSync(join(tmpdir(), "ra-hook-summary-home-"));
+process.env.HOME = tmpHome;
+afterAll(() => rmSync(tmpHome, { recursive: true, force: true }));
 import {
   AgentTreeStore,
   buildBoardState,
@@ -159,6 +161,22 @@ describe("Board wiring", () => {
     expect(CLIENT_JS).toContain("function hookCounts");
     expect(CLIENT_JS).toContain("renderHookSummaryInto(s)");
     expect(CLIENT_JS).toContain("Safety checks in practice mode");
+  });
+
+  test("served client JS parses and its hookCounts mirror counts identically", () => {
+    // Template-literal escape pin: a cooked \' or \s in the client
+    // mirror breaks the whole Board script / miscounts shadow-block.
+    expect(() => new Function(CLIENT_JS)).not.toThrow();
+    const start = CLIENT_JS.indexOf("function hookCounts");
+    const end = CLIENT_JS.indexOf("function renderHookSummaryInto", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const hookCounts = new Function(`${CLIENT_JS.slice(start, end)}; return hookCounts;`)() as (
+      nodes: unknown,
+    ) => ReturnType<typeof hookVerdictSummary>;
+    const tree = [hook("shadow-block: x"), hook("shadow-modify"), hook("block"), hook("allow")];
+    expect(hookCounts(tree)).toEqual(hookVerdictSummary(tree));
+    expect(hookCounts([])).toEqual(hookVerdictSummary([]));
   });
 
   test("no firings: hosts present but empty (live update can fill them)", () => {

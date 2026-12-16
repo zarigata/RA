@@ -787,7 +787,7 @@ to main" — superseded by the director's 2026-12-16 order (copy docs
 into main authorized) and standing mirror-push law; PR #8 itself
 stays unmerged.
 
-- [ ] **P10.1 — P0 generic-default selector.** Default to the
+- [x] **P10.1 — P0 generic-default selector.** Default to the
   generic harness for any profile/task-family combination without
   current valid live evidence of benefit (evidence: profile beats
   generic control in a valid live paired run — valid baseline,
@@ -804,6 +804,37 @@ stays unmerged.
   history before changing. Tests: unknown profile, stale evidence,
   invalid/zero-token evidence, override paths, fingerprint/reason
   logging, proven-profile preservation.
+  *Landed 2026-12-16:* `ra/src/harness/selector.ts` wired into
+  `resolveRunHarness` (the one selection point); evidence = paired
+  profile-vs-generic bench summaries, valid only when live, both legs
+  medianTokens > 0, cleanPassAt1 judgeable, delta pass@1 > 0, dated
+  within 90d (PROVISIONAL freshness), fingerprint match when
+  recorded (legacy summaries unfingerprinted, named in reason;
+  P10.3 closes). Explicit override: opts + `RA_HARNESS_EXPERIMENTAL=1`,
+  labelled EXPERIMENTAL; forced-by-id (bench) is the explicit
+  override. Reason + candidate fingerprint (sha256 of behaviour
+  fields) in `ResolvedHarness.selection`, `profileSummary`, doctor,
+  `ra harness resolve`, `/api/harness`, Board stamp (candidateId).
+  Role-fit ordering scores the candidate (capability), not the
+  selected harness; probe/capability/bench-default key on candidate.
+  Live survey at land: 114/119 profiles generic-default, 5 kept on
+  evidence (kimi-k3.1-pro, nemotron-3-ultra, minimax-m3.1-flash,
+  glm-5.3, qwen4-35b-a3b — 47.2% vs generic 38.9% pass@1,
+  bench-2026-12-11T16-58-00, legacy unfingerprinted; docs/muse
+  clean-count/provider-error confounds not yet checked — P10.2).
+  *Proof:* +30 tests `ra/tests/harness-selector.test.ts` (hostile
+  evidence matrix incl. zero-token baseline); full ra offline
+  **3,820 pass / 2 skip / 0 fail** across 266 files (first run
+  3,801/19: 17 legitimate pin updates + 2 contention timeouts,
+  rerun settled); anubis **394 pass / 5 skip / 0 fail** across 42
+  files; Board captures
+  `docs/assets/ra-p10-selector-board-{desktop,narrow}-2026-12-16.png`
+  (overflow 0, zero console, crew eyeball provisional).
+  Residuals: local/inferred candidates also generic-default
+  (mid-cloud settings; runtime context clamp mitigates budget, tool
+  format risk named for director); provider-error asymmetry and
+  clean-rate denominators unchecked until P10.2; evidence cache is
+  per-process.
 - [ ] **P10.2 — Gate fix: invalid baseline can never promote.**
   An invalid, zero-token, zero-call, provider-dead, or non-live
   baseline/comparator can never earn `tuned`/promotion, even if the

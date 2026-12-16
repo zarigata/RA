@@ -384,6 +384,8 @@ Bench:
                              P10.6a comparison protocol: pinned manifest + seeded paired order, dry-run/mock only (never live)
   ra bench manifest [show|validate|dry-run|atif] [--artifact PATH] [--file PATH] [--task-file PATH] [--session-file PATH] [--json]
                              P11.2 community-manifest readiness: manifest gen/validate, headless task dry-run, ATIF export (submission + live gated)
+  ra bench external-bar [--candidate FILE] [--json]
+                             P11.5 Qwen4 external bar (harness-hub board, THEIR numbers, labelled external — never RA results); --candidate judges a summary JSON comparability-guarded (live only can beat/match)
 
 Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
 BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run ./install)"; } })()})
@@ -609,7 +611,7 @@ if (args[0] === "security") {
 
 if (args[0] === "benchmark" || args[0] === "bench") {
   validateFlags({
-    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles", "--arms", "--seed", "--deadline-ms", "--artifact", "--file", "--task-file", "--trajectory-file", "--session-file"],
+    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles", "--arms", "--seed", "--deadline-ms", "--artifact", "--file", "--task-file", "--trajectory-file", "--session-file", "--candidate"],
     bool: ["--json", "--live", "--generic", "--coder", "--coder-first", "--ownwork", "--controls", "--no-pace", "--keep-scratch"],
     maxPositional: 2,
     usage: "ra bench list|controls|plan|summary|run --suite tb|pro|ownwork --model <id>|external <suite> --model <id>|hybrid plan|run|summary [--json]",
@@ -762,6 +764,35 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       process.exit(EXIT.OK);
     } catch (e) {
       console.error(`ra bench manifest: ${String(e instanceof Error ? e.message : e)}`);
+      process.exit(EXIT.RUNTIME);
+    }
+  }
+  // P11.5 Qwen4 external bar: their board numbers, labelled
+  // external in every output; --candidate judges an RA summary
+  // comparability-guarded (mock/recorded can never beat/match).
+  // No live runs here — attempting the bar needs director budget.
+  if (sub === "external-bar") {
+    const asJson = args.includes("--json");
+    if (args.includes("--live")) { console.error("ra bench external-bar: no live runs here (attempting the bar needs director budget, ROADMAP P11.5); recorded bar + candidate judging only"); process.exit(EXIT.USAGE); }
+    try {
+      const barMod = await import("./bench/external-bar.ts");
+      const candidateFile = flagValue("--candidate");
+      if (!candidateFile) {
+        const bar = barMod.qwen4ExternalBar();
+        console.log(asJson ? JSON.stringify(bar, null, 2) : barMod.formatExternalBar(bar));
+        process.exit(EXIT.OK);
+      }
+      const { readFileSync } = await import("node:fs");
+      const text = readFileSync(candidateFile, "utf8");
+      if (new TextEncoder().encode(text).length > 256 * 1024) { console.error("ra bench external-bar: candidate file exceeds 262144 bytes — refused"); process.exit(EXIT.USAGE); }
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); }
+      catch { console.error("ra bench external-bar: candidate file is not valid JSON"); process.exit(EXIT.RUNTIME); }
+      const ev = barMod.evaluateExternalBar(parsed);
+      console.log(asJson ? JSON.stringify(ev, null, 2) : barMod.formatExternalBarEvaluation(ev));
+      process.exit(ev.comparable ? EXIT.OK : EXIT.RUNTIME);
+    } catch (e) {
+      console.error(`ra bench external-bar: ${String(e instanceof Error ? e.message : e)}`);
       process.exit(EXIT.RUNTIME);
     }
   }

@@ -9,7 +9,7 @@ import {
   HOOK_AUDIT_TAIL_BYTES,
   HOOK_HISTORY_RULES_SHOWN,
 } from "../src/hooks/audit-history.ts";
-import { renderHookHistory } from "../src/server/web.ts";
+import { BOARD_CSS, renderHookHistory } from "../src/server/web.ts";
 
 const rec = (hook: string, action: string, extra: Record<string, unknown> = {}) =>
   JSON.stringify({ at: "2026-12-16T10:00:00.000Z", sessionId: "s-secret", hook, action, reason: "SECRET-REASON", ...extra });
@@ -123,5 +123,13 @@ describe("renderHookHistory", () => {
     expect(html).toContain("1 malformed line(s) skipped");
     expect(html).toContain('mode: "enforce"');
     expect(html).toContain("2026-12-16 10:00");
+  });
+
+  test("narrow: stacked-card CSS scoped to the section, data-labels present", () => {
+    expect(BOARD_CSS).toContain("#hook-history-section tbody tr{display:block");
+    expect(BOARD_CSS).toContain("#hook-history-section td::before{content:attr(data-label)");
+    const html = renderHookHistory(aggregateHookAudit(rec("a", "shadow-block")));
+    for (const label of ["Rule", "Would-block", "Would-modify", "Blocked (enforce)", "Last seen"])
+      expect(html).toContain(`data-label="${label}"`);
   });
 });

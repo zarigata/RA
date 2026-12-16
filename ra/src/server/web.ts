@@ -2437,6 +2437,32 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #auth-audit-section td:first-child::before{display:none}
   #auth-audit-section .pill{white-space:normal;overflow-wrap:anywhere}
 }
+/* ---- Shadow-history stacked rows (P9 640) (narrow, P9) ----
+   The 5-column shadow-history table becomes one card per
+   rule at <=900px, same pattern as the skills registry,
+   harness profiles, sessions, past-tasks, MoA, swarm and
+   providers: same DOM, same exact fields (incl. the colspan
+   empty row, which leads its card unlabelled), keyboard order
+   = visual order; column names ride on data-label so Request
+   and Client keep their names when the header row is visually
+   hidden. Scoped to #hook-history-section so no other table
+   moves. The rule name leads its card; a huge rule name
+   wraps un-clipped. */
+@media(max-width:900px){
+  #hook-history-section .table-scroll-inner{overflow-x:visible}
+  #hook-history-section .table-scroll[data-more-right="true"]::after{display:none}
+  #hook-history-section table{display:block;min-width:0;width:100%}
+  #hook-history-section thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #hook-history-section tbody{display:block}
+  #hook-history-section tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #hook-history-section tbody tr[hidden]{display:none}
+  #hook-history-section td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #hook-history-section td:last-child{border-bottom:none}
+  #hook-history-section td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #hook-history-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #hook-history-section td:first-child::before{display:none}
+  #hook-history-section .pill{white-space:normal;overflow-wrap:anywhere}
+}
 /* ---- Intelligence stacked rows (narrow, P9) ----
    The eight intelligence tables (ladder, escalations, tribunal,
    budget lanes, memories, success rates, provider health, hybrid

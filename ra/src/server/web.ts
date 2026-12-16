@@ -1607,10 +1607,14 @@ function renderMoa(boards: MoaBoardView[]): string {
 
 function renderSwarm(swarms: SwarmView[]): string {
   if (!swarms.length) return `<p class="empty">No swarms in this repository yet.</p>`;
+  // data-label names each field in the narrow stacked-card
+  // layout (<=900px), where the header row is visually hidden.
+  // Swarm is server-rendered only (no client re-render), so these
+  // labels are the single source.
   const rows = swarms
     .map(
       (s) =>
-        `<tr><td class="mono">${escapeHtml(s.id)}</td><td>${escapeHtml(s.status)}</td><td class="num">${s.tasks}</td><td class="num">${s.ready}</td><td class="num">${s.failed}</td><td class="mono">${escapeHtml(s.worktrees.join(", ") || "—")}</td></tr>`,
+        `<tr><td class="mono" data-label="Swarm">${escapeHtml(s.id)}</td><td data-label="Status">${escapeHtml(s.status)}</td><td class="num" data-label="Tasks">${s.tasks}</td><td class="num" data-label="Ready">${s.ready}</td><td class="num" data-label="Failed">${s.failed}</td><td class="mono" data-label="Worktrees">${escapeHtml(s.worktrees.join(", ") || "—")}</td></tr>`,
     )
     .join("");
   return `<table><thead><tr><th>Swarm</th><th>Status</th><th class="num">Tasks</th><th class="num">Ready</th><th class="num">Failed</th><th>Worktrees</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -2258,6 +2262,30 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #moa-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
   #moa-section td:first-child::before{display:none}
   #moa-section .pill{white-space:normal;overflow-wrap:anywhere}
+}
+/* ---- Swarm stacked rows (narrow, P9) ----
+   The 6-column swarm table becomes one card per swarm at
+   <=900px, same pattern as the skills registry, harness
+   profiles, sessions, past-tasks and MoA: same DOM, same exact
+   fields, keyboard order = visual order; column names ride on
+   data-label so Failed/Worktrees keep their names when the
+   header row is visually hidden. Scoped to #swarm-section so
+   no other table moves. The swarm id leads its card; a huge
+   worktree list wraps un-clipped. */
+@media(max-width:900px){
+  #swarm-section .table-scroll-inner{overflow-x:visible}
+  #swarm-section .table-scroll[data-more-right="true"]::after{display:none}
+  #swarm-section table{display:block;min-width:0;width:100%}
+  #swarm-section thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #swarm-section tbody{display:block}
+  #swarm-section tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #swarm-section tbody tr[hidden]{display:none}
+  #swarm-section td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #swarm-section td:last-child{border-bottom:none}
+  #swarm-section td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #swarm-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #swarm-section td:first-child::before{display:none}
+  #swarm-section .pill{white-space:normal;overflow-wrap:anywhere}
 }
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}

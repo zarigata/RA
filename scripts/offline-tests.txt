@@ -88,6 +88,7 @@ ra/tests/help-drift.test.ts
 ra/tests/hook-matrix.test.ts
 ra/tests/hooks-shadow.test.ts
 ra/tests/board-hook-summary.test.ts
+ra/tests/board-hook-history.test.ts
 ra/tests/hooks.test.ts
 ra/tests/i18n-interp.test.ts
 ra/tests/i18n.test.ts

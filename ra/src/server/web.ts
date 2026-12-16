@@ -56,6 +56,7 @@ import { loadBoardSkillEdit, saveBoardSkillEdit } from "./board-skills-edit.ts";
 import type { SkillFetcher } from "../skills-import.ts";
 import type { ApprovalDecision } from "../approvals.ts";
 import type { AuthAuditSnapshot } from "./auth.ts";
+import { loadHookAuditHistory, type HookAuditHistory } from "../hooks/audit-history.ts";
 
 export type TreeStatus = "running" | "done" | "error" | "cancelled" | "saved";
 /** "hook" nodes annotate lifecycle-hook firings (P4.8): role `hook:<name>`, task = event, result = decision. */
@@ -581,6 +582,8 @@ export interface BoardState extends WebState {
   hybridBench: HybridBenchBoardInfo | null;
   /** Secret-free auth-refusal audit since daemon start (advanced only); null when built without a daemon. */
   authAudit?: AuthAuditSnapshot | null;
+  /** Per-rule shadow history from the hook audit log (P9 640, advanced only). */
+  hookHistory?: HookAuditHistory | null;
 }
 
 export interface HybridBenchBoardInfo {
@@ -1182,6 +1185,7 @@ export function buildBoardState(
     intelligence,
     hybridBench,
     authAudit,
+    hookHistory: loadHookAuditHistory(),
     ...liveBandAndTasks(fullTree, intelligence),
     moa,
     swarm: readSwarms(cwd),
@@ -1490,6 +1494,28 @@ export function renderStarterHookPractice(state: BoardState): string {
   if (h.shadowBlock) bits.push(`would have stopped ${h.shadowBlock} action${h.shadowBlock === 1 ? "" : "s"}`);
   if (h.shadowModify) bits.push(`would have changed ${h.shadowModify} action${h.shadowModify === 1 ? "" : "s"} before it ran`);
   return `<div class="result-card practice-card"><h3>Safety checks in practice mode</h3><p>Some safety checks are practising on this project: they ${bits.join(" and ")}, but in practice mode they stopped and changed nothing. Whoever set them up can make them real once these numbers look right — Advanced mode shows the exact counts.</p></div>`;
+}
+
+/**
+ * Advanced per-rule shadow history (P9 640): audit-log counts across
+ * sessions, the promote-decision evidence. "" when no shadow verdict
+ * was ever recorded — no empty section. Reasons/session ids are not
+ * in the summary type at all; rule names are escaped here.
+ */
+export function renderHookHistory(history: HookAuditHistory | null | undefined): string {
+  if (!history || !history.shadowTotal) return "";
+  const rows = history.rules
+    .map(
+      (r) =>
+        `<tr><td class="mono" data-label="Rule">${escapeHtml(r.rule)}</td><td class="num" data-label="Would-block">${r.wouldBlock}</td><td class="num" data-label="Would-modify">${r.wouldModify}</td><td class="num" data-label="Blocked (enforce)">${r.blocked}</td><td data-label="Last seen">${escapeHtml(r.lastSeen ? r.lastSeen.slice(0, 16).replace("T", " ") : "—")}</td></tr>`,
+    )
+    .join("");
+  const scope = history.truncated
+    ? `newest audit window only (file larger than the read bound)`
+    : `full audit log`;
+  const more = history.rulesTotal > history.rules.length ? ` · showing ${history.rules.length} of ${history.rulesTotal} rules` : "";
+  const skipped = history.skipped ? ` · ${history.skipped} malformed line(s) skipped` : "";
+  return `<section class="wide" id="hook-history-section"><h2><span class="kicker">Hooks</span>Shadow rules — history</h2><p class="note">${history.shadowTotal} shadow verdict(s) across ${history.recordsRead} audit record(s), ${scope}${more}${skipped}. Shadow verdicts never blocked or changed anything; when a rule's would-block count looks right, promote it to <code>mode: "enforce"</code> (docs/HOOKS.md). Reasons are never shown here.</p><div class="table-scroll"><table><thead><tr><th>Rule</th><th class="num">Would-block</th><th class="num">Would-modify</th><th class="num">Blocked (enforce)</th><th>Last seen</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
 function renderSessions(state: WebState): string {
@@ -6420,6 +6446,7 @@ ${renderStarter(state)}
 <div id="board">${renderTasks(state.tasks, state.tasksTotal)}</div>
 ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</div></section>
 <section id="tree-section"><h2><span class="kicker">Legion</span>Agent tree (live) <span id="tree-count">${treeCountLabel(state.tree.length, state.treeTotal ?? state.tree.length)}</span></h2><div id="hook-summary">${renderHookSummary(state.tree)}</div><div id="tree">${renderTreeNodes(state.tree)}</div></section>
+${renderHookHistory(state.hookHistory)}
 <section id="node-panel"><h2><span class="kicker">Node</span>Detail</h2><div id="node-panel-body"><p class="empty">Select a node in the tree. Finished branches stay collapsed; running branches stay open.</p></div></section>
 <section id="moa-section"><h2><span class="kicker">MoA</span>Proposals · critics · synthesis</h2>${renderMoa(state.moa)}</section>
 <section id="swarm-section"><h2><span class="kicker">Swarm</span>Worktrees</h2>${renderSwarm(state.swarm)}</section>

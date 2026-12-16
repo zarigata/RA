@@ -206,6 +206,7 @@ ra/tests/board-forced-colors.test.ts
 ra/tests/board-skills-search.test.ts
 ra/tests/board-skills-registry-narrow.test.ts
 ra/tests/board-harness-profiles-narrow.test.ts
+ra/tests/board-sessions-narrow.test.ts
 ra/tests/board-conversations-search.test.ts
 ra/tests/board-starter-jargon.test.ts
 ra/tests/board-workflow-plain-structured-default.test.ts

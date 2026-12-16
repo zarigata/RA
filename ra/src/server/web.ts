@@ -1427,14 +1427,17 @@ function renderTreeNodes(nodes: TreeNode[]): string {
 
 function renderSessions(state: WebState): string {
   if (!state.sessions.length) return `<p class="empty">No sessions yet.</p>`;
+  // data-label names each field in the narrow stacked-card layout
+  // (<=900px), where the header row is visually hidden; the client
+  // re-render in renderSessionsInto carries the same labels.
   const rows = state.sessions
     .map(
       (s) =>
-        `<tr data-search="${escapeHtml(s.searchText || "")}"><td class="mono">${escapeHtml(s.id)}</td><td class="num">${s.messages}</td>` +
-        `<td>${escapeHtml(new Date(s.created || 0).toISOString().slice(0, 19).replace("T", " "))}</td>` +
-        `<td class="mono">${escapeHtml(s.cwd)}</td>` +
-        `<td>${s.harness ? `${escapeHtml(s.harness.profileId)} <span class="tier">${escapeHtml(s.harness.tier)} · ${escapeHtml(s.harness.source)} · edits ${escapeHtml(s.harness.editFormat)} · repair ${escapeHtml(s.harness.repair)}</span>` : '<span class="dim">default lane</span>'}</td>` +
-        `<td><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" data-focus-key="read:${escapeHtml(s.id)}" aria-label="Read transcript of session ${escapeHtml(s.id)}">Read</button></td></tr>`,
+        `<tr data-search="${escapeHtml(s.searchText || "")}"><td class="mono" data-label="Session">${escapeHtml(s.id)}</td><td class="num" data-label="Msgs">${s.messages}</td>` +
+        `<td data-label="Created">${escapeHtml(new Date(s.created || 0).toISOString().slice(0, 19).replace("T", " "))}</td>` +
+        `<td class="mono" data-label="cwd">${escapeHtml(s.cwd)}</td>` +
+        `<td data-label="Harness profile">${s.harness ? `${escapeHtml(s.harness.profileId)} <span class="tier">${escapeHtml(s.harness.tier)} · ${escapeHtml(s.harness.source)} · edits ${escapeHtml(s.harness.editFormat)} · repair ${escapeHtml(s.harness.repair)}</span>` : '<span class="dim">default lane</span>'}</td>` +
+        `<td class="session-action-cell" data-label="Transcript"><button type="button" class="btn btn-small transcript-btn" data-session-id="${escapeHtml(s.id)}" data-focus-key="read:${escapeHtml(s.id)}" aria-label="Read transcript of session ${escapeHtml(s.id)}">Read</button></td></tr>`,
     )
     .join("");
   return `<table><thead><tr><th>Session</th><th class="num">Msgs</th><th>Created</th><th>cwd</th><th>Harness profile</th><th>Transcript</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -2175,6 +2178,31 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #harness-section .trend-cell{max-width:100%}
   #harness-section svg.spark{max-width:100%}
 }
+/* ---- sessions stacked rows (narrow, P9) ----
+   The 6-column advanced sessions table becomes one card per
+   session at <=900px, same pattern as the skills registry and
+   harness profiles: same DOM, same exact fields/buttons,
+   keyboard order = visual order; column names ride on
+   data-label so no field loses its name when the header row is
+   visually hidden. The Transcript action wraps under its own
+   session — no sideways scroll to reach it, and filtered-out
+   rows stay hidden. */
+@media(max-width:900px){
+  #sessions-section .table-scroll-inner{overflow-x:visible}
+  #sessions-section .table-scroll[data-more-right="true"]::after{display:none}
+  #sessions-section table{display:block;min-width:0;width:100%}
+  #sessions-section thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #sessions-section tbody{display:block}
+  #sessions-section tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #sessions-section tbody tr[hidden]{display:none}
+  #sessions-section td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #sessions-section td:last-child{border-bottom:none}
+  #sessions-section td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #sessions-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #sessions-section td:first-child::before{display:none}
+  #sessions-section td.session-action-cell::before{display:none}
+  #sessions-section td.session-action-cell .btn{min-height:2.75rem}
+}
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}
 .pill{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.05rem .4rem;border-radius:2px;color:var(--dim)}
@@ -2904,6 +2932,14 @@ function renderSessionsInto(container, sessions) {
     readBtn.setAttribute('aria-label', 'Read transcript of session ' + s.id);
     readCell.appendChild(readBtn);
     tr.appendChild(readCell);
+    // Narrow stacked rows name each field from data-label (the
+    // header row is visually hidden there); the transcript action
+    // wraps under its own session instead of scrolling off-screen.
+    const sessionCellLabels = ['Session', 'Msgs', 'Created', 'cwd', 'Harness profile', 'Transcript'];
+    Array.from(tr.children).forEach((td, i) => {
+      td.dataset.label = sessionCellLabels[i] || '';
+      if (i === 5) td.classList.add('session-action-cell');
+    });
     tbody.appendChild(tr);
   }
   table.appendChild(tbody); container.appendChild(table);

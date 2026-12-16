@@ -377,6 +377,24 @@ viewer (Esc returns to the refreshed list) — PROVISIONAL landing.
 Personal skills only, like the Board. Creating runs nothing and
 counts as no use.
 
+## Removing a skill from the TUI
+
+In the TUI skills browser (`/skills`) or the read viewer, **d** — or
+`/skills remove <name> [project|user]` anywhere — removes a skill
+without leaving the terminal (2026-12-16), through the exact Board
+remove core (`BoardSkillRemoveManager` preview → one-time token →
+confirm/deny). The preview is plain words: what the skill does, where
+it lives (this project only / your personal skills), what copy is
+underneath and would be revealed, usage history kept, warnings, and
+the exact folder that would go. Bundled/compat/symlink copies refuse
+by name; a skill that changed since the preview removes nothing; a
+busy turn refuses. Confirm is **y only** — Enter deliberately does
+nothing on the remove preview, so muscle-memory Enter cannot delete
+(PROVISIONAL); Esc/n keeps the skill and burns the preview token.
+Landing is the refreshed skills list, selection clamped
+(PROVISIONAL). Removing runs nothing; usage history stays, labelled
+with the skill's name.
+
 ## Reading a skill from the Board
 
 **Read this skill** (starter card, advanced registry **Read…**, Ctrl+K

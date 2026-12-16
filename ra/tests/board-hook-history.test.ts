@@ -1,6 +1,6 @@
 // P9 640: per-rule shadow history from the hook audit JSONL.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -80,10 +80,12 @@ describe("loadHookAuditHistory", () => {
   test("reads a real file; append invalidates the cache", () => {
     const dir = mkdtempSync(join(tmpdir(), "ra-hookhist-"));
     const path = join(dir, "hooks-audit.jsonl");
-    writeFileSync(path, rec("alpha", "shadow-block") + "\n");
-    expect(loadHookAuditHistory(path).shadowTotal).toBe(1);
-    appendFileSync(path, rec("alpha", "shadow-block") + "\n");
-    expect(loadHookAuditHistory(path).shadowTotal).toBe(2);
+    try {
+      writeFileSync(path, rec("alpha", "shadow-block") + "\n");
+      expect(loadHookAuditHistory(path).shadowTotal).toBe(1);
+      appendFileSync(path, rec("alpha", "shadow-block") + "\n");
+      expect(loadHookAuditHistory(path).shadowTotal).toBe(2);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   test("huge file: bounded tail, partial first line dropped, truncated flagged", () => {
@@ -91,12 +93,14 @@ describe("loadHookAuditHistory", () => {
     const path = join(dir, "hooks-audit.jsonl");
     const filler = rec("filler", "allow") + "\n";
     const reps = Math.ceil((HOOK_AUDIT_TAIL_BYTES + 100_000) / filler.length);
-    writeFileSync(path, filler.repeat(reps) + rec("tail-rule", "shadow-block") + "\n");
-    const h = loadHookAuditHistory(path);
-    expect(h.truncated).toBe(true);
-    expect(h.shadowTotal).toBe(1);
-    expect(h.rules[0]!.rule).toBe("tail-rule");
-    expect(h.skipped).toBe(0);
+    try {
+      writeFileSync(path, filler.repeat(reps) + rec("tail-rule", "shadow-block") + "\n");
+      const h = loadHookAuditHistory(path);
+      expect(h.truncated).toBe(true);
+      expect(h.shadowTotal).toBe(1);
+      expect(h.rules[0]!.rule).toBe("tail-rule");
+      expect(h.skipped).toBe(0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

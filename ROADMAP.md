@@ -1483,3 +1483,109 @@ minimal arm); token hunger ≠ score. Queue, in order:
   suite-equivalence is declared, not verified; board numbers are
   a 2026-12-16 snapshot and may drift; cost basis is as reported
   by the board, not re-derived.
+
+## P12 — FEVERBUG total rebrand (director order 2026-12-16 19:56 -03, signed off 19:59 -03)
+
+Source of visual truth: `docs/muse/FEVERBUG-BRAND-AND-MIGRATION.md`
+(copied verbatim from PR #8 branch
+`muse/ra-competitive-readiness-2026-12-15`; PR #8 itself NOT merged,
+merge still needs director word). FeverDream.dev Y2K weirdcore,
+EZpenguin sibling grammar, violet `#AC91FF` / acid lime `#CAFF16` /
+CRT cyan `#70F4DA`, CRT-beetle mascot, Ponytail usability kept,
+Egyptian retired in normal UI (functional role names Planner /
+Builder / Verifier / Reviewer / Researcher / Memory / Router;
+internal ids stable until migration registry proven). De-slop
+standard update: FEVERBUG violet/lime/CRT identity SUPERSEDES the
+ink/stone/brass direction for future slices (P10.5 small plain
+slices already landed stay as-is until P12.5 restyles them; P10.5
+large front-end, when dispatched, builds to FEVERBUG identity).
+Brand never substitutes for P0 reliability (P10.1/P10.2 remain the
+reliability floor). Still gated on final explicit director tap:
+repo rename, package publish, legacy removal, destructive
+migration, PR #8 merge. Director eyeball = craft gate; crew
+eyeball provisional. Queue, in director order (doc's own rollout
+checklist folded in where finer — no conflict found; doc adds
+production-asset list, marketing site, and a before/after test
+checklist, queued under P12.5):
+
+- [x] **P12.1 — Copy FEVERBUG doc + concept asset verbatim into
+  main.** Via GitHub contents API, ref
+  `muse/ra-competitive-readiness-2026-12-15` (branch head
+  `b702f45`), byte-identical, no edits/normalisation.
+  `docs/muse/FEVERBUG-BRAND-AND-MIGRATION.md`: 9,630 bytes, git
+  blob `49506fe6d3220244d9e679096ad58a8780773be7`, sha256
+  `d28570a5693334389bd4980f642314e7a76035c16ab03085e7ac97b7b3641a95`.
+  Concept asset: director brief named `assets/feverbug-brand-
+  concept.webp` (404 on the branch); the branch's actual path is
+  `docs/muse/assets/feverbug-brand-concept.webp` (the doc's own
+  relative image link), copied to that same path to stay verbatim
+  and keep the link working: 194,392 bytes, git blob
+  `2f127b3b6062704cc63ebf6493dce7674593e637`, sha256
+  `d6f75ff4e5f8785d7982b9f90b4046549807b448fe038141054986992a0786ab`,
+  RIFF/WEBP magic verified, renders (CRT-beetle, violet/lime,
+  palette swatches match doc — provisional eyeball, director is
+  craft gate). Doc/asset only, no code touched, no UI changed.
+  Proof: scoped offline-list-drift 3/0; full ra offline 4,087
+  pass / 2 skip / 2 fail across 279 files under fleet contention
+  (daemon 5 s timeout + cli-help sessions exit -1, solo re-run of
+  both files 31/0 -> effective 4,089/0, 2 skip); anubis 394 pass
+  / 5 skip / 0 fail across 42 files.
+- [x] **P12.2 — Name collision checks (search only, NOT
+  clearance).** Checked 2026-12-16 ~20:20 -03, searches only, no
+  registrations/purchases/accounts: GitHub repo search
+  `feverbug` 0 results, user search 0, `/users/feverbug` 404;
+  npm registry `feverbug` 404; PyPI `feverbug` 404; Homebrew
+  formula + cask `feverbug` 404; crates.io `feverbug` 404 (extra);
+  no `feverbug` binary on this VM's PATH (local check only, weak
+  evidence); RDAP `feverbug.com` (Verisign), `feverbug.dev` and
+  `feverbug.app` (Google registry) all 404 not-found — appear
+  unregistered at check time; `feverbug.io` RDAP inconclusive (no
+  RDAP service for the TLD via rdap.org), `feverbug.ai` timed out
+  — both unverified. Trademark not searched. `fb` short command
+  NOT checked (doc: only after collision checking) — check before
+  any use. Nothing here reserves or clears the name; re-check at
+  promotion time.
+- [ ] **P12.3 — Inventory human-visible RA / Relic / Anubis /
+  Egyptian references.** README, docs/wiki, CLI help/version/
+  startup, prompts, Board titles, session export, browser
+  metadata/favicons, theme names, install/update scripts,
+  package metadata, social/release assets, logs, tests, i18n.
+  Brand labels separated from protocol/internal identifiers in
+  the inventory; NO mass search-replace; historical benchmark
+  rows untouched; docs say "formerly RA" during migration.
+- [ ] **P12.4 — Central brand registry + `feverbug` launcher.**
+  Registry: display name, command, version, author link, theme
+  tokens, asset paths; original version numbers/history/licensing
+  maintained; all UI surfaces share actual state. `feverbug`
+  launcher dispatches the same CLI; legacy `ra` / `anubis` /
+  `RA_*` env / `~/.ra` / project `RA.md` / old schema keys stay
+  backward-compatible inputs, no silent rewrite of user project
+  config, no secrets copied to extra files. Tests: PATH
+  collision, opt-in migration, idempotency, rollback/recovery of
+  checkpoints, sessions, skills, permissions, budgets, endpoints,
+  aliases, local-only flags. No destructive rename, symlink
+  overwrite, repo rename, package publish, history rewrite, or
+  legacy removal without owner review (gated, see header).
+- [ ] **P12.5 — Staged visible-label/theme slices with
+  before/after captures.** Per doc checklist: (a) production
+  brand assets first — transparent mascot master, one-color small
+  icon/terminal ASCII, vector wordmark, 16–256 favicons, dark/
+  light lockups, 1200x630 social card, README header, release
+  badge, website hero, with source/license/provenance, locally
+  served, low weight (concept webp is a mood board, not the final
+  logo); (b) visible-label + theme slices (FEVERBUG CLI /
+  Workspace / Board / Band; calm dark/light/system default,
+  optional EXE/CRT theme; no texture/scanlines over code/diff/
+  text/a11y surfaces; AA contrast measured both themes; no
+  full-screen splash/audio by default); (c) marketing site /
+  install docs / wiki / GitHub README in EZpenguin grammar,
+  distinct palette/structure, original art, accurate limits, no
+  superiority claims before valid live comparisons; (d) doc test
+  checklist — same fixture/hardware before/after, CLI
+  --help/version, JSON/NDJSON, legacy+new commands, PTY snapshots
+  40/80/120 cols, browser 375/768/1440, dark/light a11y, offline
+  launch, security/approval/cancel/resume, upgrade from current
+  RA state, `bash scripts/verify-release.sh`, published
+  before/after screenshots + actual results. No harness/inference/
+  metrics changes from rebranding. Owner visual approval required
+  per slice.

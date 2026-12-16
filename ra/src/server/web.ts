@@ -1430,6 +1430,68 @@ function renderTreeNodes(nodes: TreeNode[]): string {
   return render(nodes);
 }
 
+/**
+ * Shadow-verdict aggregate (P9 639): the trust-ramp question "would
+ * this rule have blocked anything?" answered from the same hook nodes
+ * the tree renders — counts only. Hook names and reasons never enter
+ * the summary, so nothing secret can leak through it. Iterative with
+ * a visited set + cap: a cyclic or huge tree from a hostile event
+ * post cannot hang the render (store already caps at TREE_MAX_NODES).
+ */
+export interface HookVerdictSummary {
+  firings: number;
+  blocked: number;
+  shadowBlock: number;
+  shadowModify: number;
+  shadow: number;
+}
+
+export function hookVerdictSummary(nodes: readonly TreeNode[]): HookVerdictSummary {
+  const out: HookVerdictSummary = { firings: 0, blocked: 0, shadowBlock: 0, shadowModify: 0, shadow: 0 };
+  const seen = new Set<object>();
+  const stack: TreeNode[] = [...nodes];
+  while (stack.length && seen.size < 100_000) {
+    const n = stack.pop()!;
+    if (!n || typeof n !== "object" || seen.has(n)) continue;
+    seen.add(n);
+    if (Array.isArray(n.children)) for (const c of n.children) stack.push(c);
+    if (n.kind !== "hook") continue;
+    out.firings++;
+    const decision = (n.result ?? "").split(/[:\s]/)[0] ?? "";
+    if (decision === "block" || decision === "failed-closed") out.blocked++;
+    else if (decision === "shadow-block") { out.shadowBlock++; out.shadow++; }
+    else if (decision === "shadow-modify") { out.shadowModify++; out.shadow++; }
+  }
+  return out;
+}
+
+/** Advanced exact summary line; "" when no hook has fired in this tree. */
+export function renderHookSummary(nodes: readonly TreeNode[]): string {
+  const h = hookVerdictSummary(nodes);
+  if (!h.firings) return "";
+  const parts = [`${h.firings} firing${h.firings === 1 ? "" : "s"}`];
+  if (h.blocked) parts.push(`${h.blocked} blocked`);
+  if (h.shadow) parts.push(`${h.shadow} shadow (${h.shadowBlock} would-block, ${h.shadowModify} would-modify)`);
+  const teach = h.shadow
+    ? ` Shadow verdicts never block or change anything — when a shadow rule's would-block count looks right, promote it to <code>mode: "enforce"</code> (docs/HOOKS.md).`
+    : "";
+  return `<p class="hook-summary">Hooks in this live tree: ${parts.join(" · ")}.${teach}</p>`;
+}
+
+/**
+ * Starter plain-words practice card; "" unless shadow verdicts exist.
+ * Counts only, no hook names/reasons/jargon (hook/shadow/enforce stay
+ * in Advanced). Practice mode stopped and changed nothing — said so.
+ */
+export function renderStarterHookPractice(state: BoardState): string {
+  const h = hookVerdictSummary(state.tree);
+  if (!h.shadow) return "";
+  const bits: string[] = [];
+  if (h.shadowBlock) bits.push(`would have stopped ${h.shadowBlock} action${h.shadowBlock === 1 ? "" : "s"}`);
+  if (h.shadowModify) bits.push(`would have changed ${h.shadowModify} action${h.shadowModify === 1 ? "" : "s"} before it ran`);
+  return `<div class="result-card practice-card"><h3>Safety checks in practice mode</h3><p>Some safety checks are practising on this project: they ${bits.join(" and ")}, but in practice mode they stopped and changed nothing. Whoever set them up can make them real once these numbers look right — Advanced mode shows the exact counts.</p></div>`;
+}
+
 function renderSessions(state: WebState): string {
   if (!state.sessions.length) return `<p class="empty">No sessions yet.</p>`;
   // data-label names each field in the narrow stacked-card layout
@@ -2428,6 +2490,8 @@ li.node-compaction .role{color:var(--saved)}
 .hook-decision-block,.hook-decision-failed-closed{color:var(--err);border-color:var(--err)}
 .hook-decision-allow,.hook-decision-annotate,.hook-decision-modify{color:var(--ok);border-color:var(--ok)}
 .hook-decision-shadow-block,.hook-decision-shadow-modify{color:var(--brass);border-color:var(--brass)}
+.hook-summary{border-left:3px solid var(--brass);padding:.35rem .6rem;margin:.4rem 0;color:var(--dim);font-size:.84rem;overflow-wrap:anywhere}
+#starter-hooks .practice-card{border-left:3px solid var(--brass);margin:var(--s4) 0}
 details.branch>summary,details.node-detail-wrap>summary{cursor:pointer;color:var(--dim);font-size:.76rem}
 dl.detail{display:grid;grid-template-columns:1fr 1fr;gap:.2rem .8rem;margin:.4rem 0 .4rem 1rem;font-size:.8rem}
 dl.detail dt{color:var(--dim);font-size:.7rem;text-transform:uppercase;letter-spacing:.05em}
@@ -3032,6 +3096,53 @@ function renderBand(band) {
     host.appendChild(d);
   }
 }
+// Shadow-verdict aggregate (P9 639), client mirror of the server
+// counter: counts only from live hook nodes, textContent only.
+function hookCounts(nodes) {
+  var out = { firings: 0, blocked: 0, shadowBlock: 0, shadowModify: 0, shadow: 0 };
+  var seen = new Set(); var stack = (nodes || []).slice();
+  while (stack.length && seen.size < 100000) {
+    var n = stack.pop();
+    if (!n || typeof n !== 'object' || seen.has(n)) continue;
+    seen.add(n);
+    if (Array.isArray(n.children)) for (var i = 0; i < n.children.length; i++) stack.push(n.children[i]);
+    if (n.kind !== 'hook') continue;
+    out.firings++;
+    var decision = (n.result || '').split(/[:\s]/)[0] || '';
+    if (decision === 'block' || decision === 'failed-closed') out.blocked++;
+    else if (decision === 'shadow-block') { out.shadowBlock++; out.shadow++; }
+    else if (decision === 'shadow-modify') { out.shadowModify++; out.shadow++; }
+  }
+  return out;
+}
+function renderHookSummaryInto(s) {
+  var host = document.getElementById('hook-summary');
+  if (host) {
+    host.textContent = '';
+    var h = hookCounts(s.tree);
+    if (h.firings) {
+      var parts = [h.firings + ' firing' + (h.firings === 1 ? '' : 's')];
+      if (h.blocked) parts.push(h.blocked + ' blocked');
+      if (h.shadow) parts.push(h.shadow + ' shadow (' + h.shadowBlock + ' would-block, ' + h.shadowModify + ' would-modify)');
+      var teach = h.shadow ? ' Shadow verdicts never block or change anything — when a shadow rule\'s would-block count looks right, promote it to mode: "enforce" (docs/HOOKS.md).' : '';
+      host.appendChild(el('p', 'hook-summary', 'Hooks in this live tree: ' + parts.join(' · ') + '.' + teach));
+    }
+  }
+  var starter = document.getElementById('starter-hooks');
+  if (starter) {
+    starter.textContent = '';
+    var sh = hookCounts(s.tree);
+    if (sh.shadow) {
+      var bits = [];
+      if (sh.shadowBlock) bits.push('would have stopped ' + sh.shadowBlock + ' action' + (sh.shadowBlock === 1 ? '' : 's'));
+      if (sh.shadowModify) bits.push('would have changed ' + sh.shadowModify + ' action' + (sh.shadowModify === 1 ? '' : 's') + ' before it ran');
+      var card = el('div', 'result-card practice-card');
+      card.appendChild(el('h3', null, 'Safety checks in practice mode'));
+      card.appendChild(el('p', null, 'Some safety checks are practising on this project: they ' + bits.join(' and ') + ', but in practice mode they stopped and changed nothing. Whoever set them up can make them real once these numbers look right — Advanced mode shows the exact counts.'));
+      starter.appendChild(card);
+    }
+  }
+}
 function renderTreeInto(container, nodes) {
   container.textContent = '';
   if (!nodes.length) { container.appendChild(el('p', 'empty', 'No agent activity yet.')); return; }
@@ -3196,6 +3307,7 @@ function render(s) {
   var treeCount = document.getElementById('tree-count');
   if (treeCount) treeCount.textContent = (s.treeTotal > s.tree.length ? 'showing ' + s.tree.length + ' of ' + s.treeTotal + ' root(s) — live roots always kept, then newest' : s.tree.length + ' root(s)');
   renderTreeInto(document.getElementById('tree'), s.tree);
+  renderHookSummaryInto(s);
   renderSessionsInto(document.getElementById('sessions'), s.sessions);
   renderAuthAuditInto(document.getElementById('auth-audit'), s.authAudit);
   if (typeof renderStarterStatus === 'function') renderStarterStatus(s);
@@ -6030,6 +6142,7 @@ export function renderStarter(state: BoardState): string {
 <div id="undo-panel" hidden role="region" aria-label="Undo the last change">${renderUndoPanel(state)}</div>
 </div>
 <div id="starter-status" role="status" aria-live="polite">${renderStarterStatus(state)}</div>
+<div id="starter-hooks">${renderStarterHookPractice(state)}</div>
 <div id="approval-panel" hidden role="region" aria-label="RA needs your okay"></div>
 <p id="approval-announcer" class="sr-only" role="status" aria-live="polite"></p>
 <p id="completion-announcer" class="sr-only" role="status" aria-live="polite"></p>
@@ -6306,7 +6419,7 @@ ${renderStarter(state)}
 <select id="board-status" aria-label="Filter by status"><option value="">all statuses</option><option>running</option><option>done</option><option>error</option><option>cancelled</option><option>saved</option></select></div>
 <div id="board">${renderTasks(state.tasks, state.tasksTotal)}</div>
 ${renderCompareControls(state)}<div id="compare-out">${renderCompare(state)}</div></section>
-<section id="tree-section"><h2><span class="kicker">Legion</span>Agent tree (live) <span id="tree-count">${treeCountLabel(state.tree.length, state.treeTotal ?? state.tree.length)}</span></h2><div id="tree">${renderTreeNodes(state.tree)}</div></section>
+<section id="tree-section"><h2><span class="kicker">Legion</span>Agent tree (live) <span id="tree-count">${treeCountLabel(state.tree.length, state.treeTotal ?? state.tree.length)}</span></h2><div id="hook-summary">${renderHookSummary(state.tree)}</div><div id="tree">${renderTreeNodes(state.tree)}</div></section>
 <section id="node-panel"><h2><span class="kicker">Node</span>Detail</h2><div id="node-panel-body"><p class="empty">Select a node in the tree. Finished branches stay collapsed; running branches stay open.</p></div></section>
 <section id="moa-section"><h2><span class="kicker">MoA</span>Proposals · critics · synthesis</h2>${renderMoa(state.moa)}</section>
 <section id="swarm-section"><h2><span class="kicker">Swarm</span>Worktrees</h2>${renderSwarm(state.swarm)}</section>

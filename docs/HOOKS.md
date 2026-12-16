@@ -75,6 +75,11 @@ may return a replacement.
   TUI hook strip, and an annotation on the result
   (`[hook:<name>] shadow: would block … (call proceeded; …)`), and
   later hooks still fire so every rule's verdict is on the record.
+  The Board aggregates the live tree's verdicts (P9 639): Advanced
+  shows exact firings/blocked/shadow would-block/would-modify counts
+  above the agent tree, Starter shows a plain-words "Safety checks
+  in practice mode" card when shadow verdicts exist. Counts only —
+  hook names and reasons never enter the summary.
   Shadow needs a blockable event and cannot combine with
   `blocking: false` (both named config errors); on
   observer-default gates (`SessionStart`, `PreCompact`) shadow

@@ -1321,11 +1321,48 @@ minimal arm); token hunger ≠ score. Queue, in order:
   tools / compaction vs RA generic; queue each delta as a P10.4
   one-variable ablation candidate. Never copy wholesale; language
   and measurements only.
-- [ ] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
+  *Partial 2026-12-16 (`69cc069`, `docs/HARNESS_LENS_AUDIT.md`):*
+  Lens Space is JS-only offline (text fetch returns name only) —
+  per-entry detail NOT read, nothing fabricated. Verified
+  fragments banked with sources (pi minimal/four tools via Lens
+  quote; mini-swe bash-only/no compaction, claude-code/opencode
+  typed+long-prompt+auto-compaction + preamble sizes via arXiv
+  study, directional only; grok-build prompt/tools/compaction
+  unverified). Deltas queued as ablation candidates; two missing
+  kinds landed (`compaction` threshold, `tool-set` preset).
+  *Residuals:* full per-entry Lens read (live browser or export);
+  bash-only preset, compaction policy kinds (none/prune),
+  reasoning-in-history knob, max-steps variable.
+- [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,
   disabled features, permissions, loop bounds — so an RA run
   record is comparable to a board settings record.
+  *Done 2026-12-16 (`69cc069`):* additive `settings` section on
+  every resolved-config snapshot (bench stamps + `ra harness
+  config` inherit it): window/output source given vs
+  profile-assumed/not-sent-provider-default with given values,
+  compaction policy kind/trigger/summary-model, sampling
+  top_p/top_k/seed, disabled features derived only from known
+  facts (self-review none, known verb list without task) +
+  caller list, permissions approval/sandbox/network
+  (unknown never invented), loop max-steps source + token/cost
+  caps. No value duplicates an existing section, so temperature
+  ablation still moves exactly one behaviour field;
+  review-loop/delegation declared sets gain the derived
+  `settings.disabledFeatures`. Hostile numerics → null, secret-
+  shaped strings scrubbed, lists capped. +11 tests
+  `ra/tests/harness-settings-record.test.ts` (registered).
+  *Proof:* scoped settings+resolved+arms **60/0**; full offline
+  **4,023 pass / 2 skip / 2 fail** across 276 files under fleet
+  contention (both 5 s timeouts daemon/session, solo re-run
+  **13/0** → effective **4,025/0**, 2 skip); anubis **394 pass /
+  5 skip / 0 fail** across 42 files. CLI captured: config
+  settings lines + compaction/tool-set ablate plans. No web UI
+  changed, no captures.
+  *Residuals:* bench/CLI callers do not yet pass given
+  limits/permissions/caps (fields record not-recorded until a
+  caller knows them); reasoning-in-history field (P11.3 queue).
 - [ ] **P11.5 — Qwen4 external bar recorded.** Target for the
   Qwen4 profile: match/beat claude-code-harness 0.619 macro
   (TB2.1+DeepSWE-style tasks) with pi's $0.019 as the efficiency

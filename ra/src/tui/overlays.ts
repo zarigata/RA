@@ -292,7 +292,23 @@ export interface SkillsFrame {
   hit: Map<number, number>;
 }
 
-/** /skills browser: bundled/user/project skills, ↑↓ + enter (or click) injects. */
+/** Strip terminal controls from a filter echo (defence in depth:
+ * the reducer already sanitises; a hostile filter is never echoed raw). */
+function safeFilterEcho(raw: string): string {
+  return raw
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[ -/]*[0-~]/g, "")
+    .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ");
+}
+
+/**
+ * /skills browser: bundled/user/project skills, ↑↓ + enter (or
+ * click) injects. `skills` is the filtered match list when a
+ * filter is applied/being typed (`total` = unfiltered count);
+ * `/` or typing opens the filter line, esc clears it before
+ * closing, and the action keys act on the filtered selection.
+ */
 export function renderSkillsOverlay(opts: {
   screenW: number;
   screenH: number;
@@ -300,15 +316,39 @@ export function renderSkillsOverlay(opts: {
   skills: Array<{ name: string; description: string; whenToUse?: string; source: string }>;
   selected: number;
   unavailable?: string;
+  filter?: string;
+  filtering?: boolean;
+  total?: number;
 }): SkillsFrame {
   const W = opts.screenW, H = opts.screenH;
   const st = opts.style;
   const lines: string[] = [];
   const hit = new Map<number, number>();
-  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, n makes your own, i adds from a link, p adds by pasting, d removes it, esc closes  "))));
-  lines.push("");
+  const filter = safeFilterEcho(opts.filter ?? "");
+  const total = opts.total ?? opts.skills.length;
+  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — / finds by words, enter injects /<name>, v reads it, e edits it, n makes your own, i adds from a link, p adds by pasting, d removes it, esc closes  "))));
+  if (opts.filtering || filter) {
+    // Long filters echo their tail, so the words being typed stay visible.
+    const room = Math.max(8, W - 34);
+    const echo = [...filter].length > room ? `…${[...filter].slice(-room).join("")}` : filter;
+    lines.push(opts.filtering
+      ? st.accent(fit(W, W >= 72
+        ? t("  find: {0}▌  {1} of {2} match — enter applies · esc clears", echo, opts.skills.length, total)
+        : t("  find: {0}▌ {1}/{2} · enter · esc clears", echo, opts.skills.length, total)))
+      : st.muted(fit(W, W >= 72
+        ? t("  showing {0} of {1} for “{2}” — / edits the find · esc clears it", opts.skills.length, total, echo)
+        : t("  {0}/{1} for “{2}” · / edit · esc clears", opts.skills.length, total, echo))));
+  } else {
+    lines.push("");
+  }
   if (opts.unavailable) {
     lines.push(st.muted(fit(W, `  ${opts.unavailable}`)));
+  } else if (!opts.skills.length && filter) {
+    const inner = Math.max(20, W - 4);
+    for (const l of wrapPlain(t("No skills match “{0}”.", filter), inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+    for (const l of wrapPlain(t("Try fewer or different words.", total), inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+    for (const l of wrapPlain(t("backspace edits the find · esc clears it and shows all {0} skills.", total), inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+    for (const l of wrapPlain(t("n makes your own · i adds from a link · p adds by pasting.", total), inner)) lines.push(st.muted(fit(W, `  ${l}`)));
   } else if (!opts.skills.length) {
     lines.push(st.muted(fit(W, t("  No skills found. Press n to make your own skill, i to add one from a link, p to add one by pasting its text, or add ~/.ra/skills/<name>/SKILL.md."))));
   } else {
@@ -336,11 +376,15 @@ export function renderSkillsOverlay(opts: {
     lines.push(...detail.slice(0, Math.max(0, H - 1 - lines.length)));
   }
   while (lines.length < H - 1) lines.push("");
-  lines.push(st.muted(fit(W, W >= 108
-    ? t("  ↑↓ · enter inject · v read · e edit · n new · i add from link · p add by pasting · d remove · esc close  ")
-    : W >= 72
-      ? t("  ↑↓ select · enter inject · v read · e edit · n new · i link · p paste · d remove · esc  ")
-      : t("  ↑↓ · enter · v read · e edit · n new · i link · p paste · d remove · esc  "))));
+  lines.push(st.muted(fit(W, opts.filtering
+    ? (W >= 72
+      ? t("  type words to find a skill · ↑↓ select · enter applies · esc clears  ")
+      : t("  type to find · ↑↓ · enter · esc clears  "))
+    : W >= 104
+      ? t("  ↑↓ · / find · enter · v read · e edit · n new · i add from link · p add by pasting · d remove · esc  ")
+      : W >= 92
+        ? t("  ↑↓ select · / find · enter · v read · e edit · n new · i link · p paste · d remove · esc  ")
+        : t("  / find · ↑↓ · enter · v e n i p d · esc  "))));
   return { lines, hit };
 }
 

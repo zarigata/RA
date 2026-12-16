@@ -1261,3 +1261,181 @@ export async function pasteSkillForTui(text: string, cwd: string, deps: SkillImp
     deps,
   );
 }
+
+// ---------- TUI skills browser search/filter (P9 TUI parity, 2026-12-16) ----------
+//
+// Board skills search and the palette could find a skill by words,
+// but the TUI `/skills` browser was a plain ↑↓ list — with
+// bundled+personal+project skills growing, finding one meant
+// scrolling. `/` (or typing a plain letter) opens a filter line:
+// plain words, case-insensitive substring match on
+// name+description+when-to-use, selection clamps to the matches,
+// esc clears the filter before it closes the browser, and
+// enter/v/e/d/n/i/p keep working on the filtered selection. Pure
+// reducer over the already-loaded list — no new core, no model
+// call, the filter never mutates a skill. PROVISIONAL match rule:
+// every typed word must appear (multi-word AND, mirroring Board
+// search), hyphens/underscores read as spaces, no fuzzy ranking
+// (the palette already does fuzzy). PROVISIONAL key layering:
+// while the filter line is open, letters are filter text (so
+// "review" can be typed); enter applies the filter and returns to
+// browsing, where the action keys act on the filtered row; esc
+// while typing clears the filter, esc while browsing with a
+// filter clears it, esc with no filter closes. Typing a plain
+// letter while browsing starts a fresh filter; `/` reopens the
+// applied filter for editing.
+
+/** Filter text cap, mirroring the Board skills-search query cap. */
+export const SKILL_FILTER_CAP = 200;
+
+export interface SkillBrowserState {
+  /** Applied/being-typed filter words (sanitised, capped). */
+  filter: string;
+  /** True while the filter line owns the keyboard. */
+  filtering: boolean;
+  /** Index into the filtered matches (never the full list). */
+  selected: number;
+}
+
+export type SkillBrowserAction =
+  | "none" | "close" | "inject" | "view" | "edit" | "remove" | "new" | "import" | "paste";
+
+/**
+ * Make raw typed/pasted filter text safe to store and echo:
+ * terminal control/escape sequences stripped (never echoed raw),
+ * newlines/tabs read as spaces, runs of spaces collapse, capped
+ * at SKILL_FILTER_CAP code points.
+ */
+export function sanitizeSkillFilterText(raw: string): string {
+  const clean = sanitizeTerminalText(raw ?? "")
+    .replace(/\n/g, " ")
+    .replace(/ {2,}/g, " ");
+  return [...clean].slice(0, SKILL_FILTER_CAP).join("");
+}
+
+const normalizeForFilter = (s: string): string =>
+  s.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
+
+/**
+ * Skills matching every word of the filter (case-insensitive
+ * substring over name + description + when-to-use). An empty
+ * filter matches all. Returns a fresh array; the input list and
+ * its skills are never mutated.
+ */
+export function filterSkills(skills: SkillSummary[], filter: string): SkillSummary[] {
+  const terms = normalizeForFilter(sanitizeSkillFilterText(filter)).trim().split(" ").filter(Boolean);
+  if (!terms.length) return skills.slice();
+  return skills.filter((sk) => {
+    const hay = normalizeForFilter(`${sk.name} ${sk.description} ${sk.whenToUse ?? ""}`);
+    return terms.every((term) => hay.includes(term));
+  });
+}
+
+/** Selected skill under a browser state, or undefined at no match. */
+export function selectedFilteredSkill(
+  state: SkillBrowserState,
+  skills: SkillSummary[],
+): SkillSummary | undefined {
+  const matches = filterSkills(skills, state.filter);
+  return matches[Math.max(0, Math.min(state.selected, matches.length - 1))];
+}
+
+function clampToMatches(
+  skills: SkillSummary[],
+  filter: string,
+  prevSelected: number,
+  prevName?: string,
+): number {
+  const matches = filterSkills(skills, filter);
+  if (!matches.length) return 0;
+  if (prevName) {
+    const at = matches.findIndex((sk) => sk.name === prevName);
+    if (at >= 0) return at;
+  }
+  return Math.max(0, Math.min(prevSelected, matches.length - 1));
+}
+
+/**
+ * One key in the skills browser. Pure reducer: returns the next
+ * state plus the action the app should run (inject/view/edit/
+ * remove carry the filtered skill they act on; new/import/paste
+ * work even at no match, so the empty state can teach them).
+ * Selection always clamps to the matches; clearing a filter
+ * lands selection on the same skill in the full list.
+ */
+export function skillBrowserKey(
+  state: SkillBrowserState,
+  skills: SkillSummary[],
+  key: { type: string; text?: string; name?: string },
+): { state: SkillBrowserState; action: SkillBrowserAction; skill?: SkillSummary } {
+  const matches = filterSkills(skills, state.filter);
+  const selected = Math.max(0, Math.min(state.selected, Math.max(0, matches.length - 1)));
+  const current = matches[selected];
+  const cur: SkillBrowserState = { filter: state.filter, filtering: state.filtering, selected };
+  const none = (next: SkillBrowserState = cur) => ({ state: next, action: "none" as const });
+
+  if (key.type === "ctrl" && key.name === "c") return { state: cur, action: "close" };
+
+  const cleared = (): SkillBrowserState => ({
+    filter: "",
+    filtering: false,
+    selected: current ? Math.max(0, skills.findIndex((sk) => sk.name === current.name)) : clampToMatches(skills, "", selected),
+  });
+
+  if (cur.filtering) {
+    if (key.type === "escape") return none(cleared());
+    if (key.type === "enter") return none({ ...cur, filtering: false });
+    if (key.type === "up") return none({ ...cur, selected: Math.max(0, selected - 1) });
+    if (key.type === "down") return none({ ...cur, selected: Math.min(Math.max(0, matches.length - 1), selected + 1) });
+    if (key.type === "ctrl" && key.name === "u") {
+      return none({ filter: "", filtering: true, selected: clampToMatches(skills, "", selected, current?.name) });
+    }
+    if (key.type === "backspace") {
+      const filter = [...cur.filter].slice(0, -1).join("");
+      return none({ filter, filtering: true, selected: clampToMatches(skills, filter, selected, current?.name) });
+    }
+    if (key.type === "text" || key.type === "paste") {
+      const add = sanitizeSkillFilterText(key.text ?? "");
+      if (!add) return none();
+      const filter = sanitizeSkillFilterText(cur.filter + add);
+      return none({ filter, filtering: true, selected: clampToMatches(skills, filter, selected, current?.name) });
+    }
+    return none();
+  }
+
+  // Browsing (a filter may be applied): action keys act on the
+  // filtered selection; esc clears an applied filter first.
+  if (key.type === "escape") {
+    return cur.filter ? none(cleared()) : { state: cur, action: "close" };
+  }
+  if (key.type === "up") return none({ ...cur, selected: Math.max(0, selected - 1) });
+  if (key.type === "down") return none({ ...cur, selected: Math.min(Math.max(0, matches.length - 1), selected + 1) });
+  if (key.type === "enter") {
+    return current ? { state: cur, action: "inject", skill: current } : none();
+  }
+  if (key.type === "right") {
+    return current ? { state: cur, action: "view", skill: current } : none();
+  }
+  if (key.type === "backspace" && cur.filter) {
+    const filter = [...cur.filter].slice(0, -1).join("");
+    return none({ filter, filtering: true, selected: clampToMatches(skills, filter, selected, current?.name) });
+  }
+  if (key.type === "text" || key.type === "paste") {
+    const raw = key.text ?? "";
+    const single = raw.trim().toLowerCase();
+    if (key.type === "text" && raw.trim() === "/") return none({ ...cur, filtering: true });
+    if (key.type === "text" && single.length === 1) {
+      if (single === "v") return current ? { state: cur, action: "view", skill: current } : none();
+      if (single === "e") return current ? { state: cur, action: "edit", skill: current } : none();
+      if (single === "d") return current ? { state: cur, action: "remove", skill: current } : none();
+      if (single === "n") return { state: cur, action: "new" };
+      if (single === "i") return { state: cur, action: "import" };
+      if (single === "p") return { state: cur, action: "paste" };
+    }
+    // Any other plain typing (or a paste) starts a fresh filter.
+    const filter = sanitizeSkillFilterText(raw).trimStart();
+    if (!filter.trim()) return none();
+    return none({ filter, filtering: true, selected: clampToMatches(skills, filter, selected, current?.name) });
+  }
+  return none();
+}

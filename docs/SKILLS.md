@@ -447,6 +447,25 @@ cancels, installs nothing, and burns the preview token. Landing is
 the read viewer of the added skill (PROVISIONAL). Adding runs
 nothing and counts as no use.
 
+## Finding a skill in the TUI browser
+
+In the TUI skills browser (`/skills`), **/** — or just typing a
+plain letter — opens a find line (2026-12-16): type plain words
+and the list narrows as you type. Every word must appear in a
+skill's name, description, or when-to-use (case-insensitive,
+hyphens read as spaces, no fuzzy ranking — the palette already
+does fuzzy). **Enter** applies the find and returns to browsing,
+where **Enter/v/e/d/n/i/p** act on the filtered row exactly as
+before; **Esc** clears the find before it closes the browser
+(while typing, and again once applied), landing back on the same
+skill in the full list. Backspace edits the find, Ctrl+U clears
+the line. A find with no matches says so and names the way back
+(fewer words, backspace, Esc for all skills; n/i/p still work).
+The find runs over the already-loaded list only — nothing is
+fetched, counted, or changed — and hostile filter text is capped
+(200 characters, mirroring Board search) with terminal control
+sequences stripped, never echoed raw.
+
 ## Reading a skill from the Board
 
 **Read this skill** (starter card, advanced registry **Read…**, Ctrl+K

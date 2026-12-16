@@ -50,6 +50,7 @@ ra/tests/tui-skill-new.test.ts
 ra/tests/tui-skill-remove.test.ts
 ra/tests/tui-skill-import.test.ts
 ra/tests/tui-skill-paste.test.ts
+ra/tests/tui-skill-filter.test.ts
 ra/tests/check-failure.test.ts
 ra/tests/checkpoint.test.ts
 ra/tests/cli-help.test.ts

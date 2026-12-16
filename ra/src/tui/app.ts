@@ -29,7 +29,7 @@ import { highlightMatches } from "./fuzzy.ts";
 import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
 import { readablePalette } from "./theme.ts";
-import { loadSkillsForTui, loadSkillForTui, editSkillForTui, createSkillForTui, removeSkillForTui, importSkillForTui, pasteSkillForTui, emptySkillNewForm, emptySkillImportForm, emptySkillPasteForm, skillNewFormKey, skillImportFormKey, skillPasteFormKey, skillNewPreviewDecision, skillRemovePreviewDecision, skillImportPreviewDecision, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, type SkillSummary, type SkillView, type SkillNewForm, type SkillNewPreviewView, type SkillRemovePreviewView, type SkillImportForm, type SkillPasteForm, type SkillImportPreviewView, type PromptUpResult } from "./native.ts";
+import { loadSkillsForTui, loadSkillForTui, editSkillForTui, createSkillForTui, removeSkillForTui, importSkillForTui, pasteSkillForTui, emptySkillNewForm, emptySkillImportForm, emptySkillPasteForm, skillNewFormKey, skillImportFormKey, skillPasteFormKey, skillNewPreviewDecision, skillRemovePreviewDecision, skillImportPreviewDecision, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, skillBrowserKey, filterSkills, type SkillSummary, type SkillView, type SkillNewForm, type SkillNewPreviewView, type SkillRemovePreviewView, type SkillImportForm, type SkillPasteForm, type SkillImportPreviewView, type PromptUpResult } from "./native.ts";
 import { renderMarkdown, visibleWidth, truncateVisible } from "./markdown.ts";
 import { decodeKeys, type Key } from "./keys.ts";
 import { MOUSE_ENTER, MOUSE_EXIT, ALT_ENTER, ALT_EXIT, PASTE_ENTER, PASTE_EXIT, SYNC_BEGIN, SYNC_END, CURSOR_HIDE, CURSOR_SHOW, fg as hexFg, bg as hexBg } from "./mouse.ts";
@@ -252,6 +252,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   let projectFiles: string[] = [];
   let modelCatalog: string[] = [];
   let rowHitbox = new Map<number, number>();
+  // Skills-browser back-state: `selected` indexes the filtered
+  // matches, `filter` is the applied find ("" = all skills).
+  type SkillsBack = { skills: SkillSummary[]; selected: number; unavailable?: string; filter?: string };
   let modal:
     | null
     | { kind: "menu"; x: number; y: number; title: string; entries: MenuEntry[]; selected: number }
@@ -260,13 +263,13 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     | { kind: "onboard"; step: 0 | 1 | 2; selected: number }
     | { kind: "approval"; req: import("../approvals.ts").ApprovalRequest; selected: number; resolve: (d: import("../approvals.ts").ApprovalDecision) => void }
     | { kind: "plan"; plan: import("../plan-mode.ts").PlanArtifact; selected: number; resolve: (d: import("../plan-mode.ts").PlanDecision) => void }
-    | { kind: "skills"; skills: SkillSummary[]; selected: number; unavailable?: string }
-    | { kind: "skillview"; skill: SkillView; scroll: number; maxScroll: number; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } }
-    | { kind: "skillnew"; form: SkillNewForm; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } }
+    | { kind: "skills"; skills: SkillSummary[]; selected: number; unavailable?: string; filter?: string; filtering?: boolean }
+    | { kind: "skillview"; skill: SkillView; scroll: number; maxScroll: number; back?: SkillsBack }
+    | { kind: "skillnew"; form: SkillNewForm; back?: SkillsBack }
     | { kind: "skillnewpreview"; preview: SkillNewPreviewView; resolve: (yes: boolean) => void }
     | { kind: "skillremovepreview"; preview: SkillRemovePreviewView; resolve: (yes: boolean) => void }
-    | { kind: "skillimport"; form: SkillImportForm; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } }
-    | { kind: "skillpaste"; form: SkillPasteForm; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } }
+    | { kind: "skillimport"; form: SkillImportForm; back?: SkillsBack }
+    | { kind: "skillpaste"; form: SkillPasteForm; back?: SkillsBack }
     | { kind: "skillimportpreview"; preview: SkillImportPreviewView; resolve: (yes: boolean) => void }
     | { kind: "promptup"; result: PromptUpResult; draft: string; scroll: number; maxScroll: number } = null;
   let menuHitbox = new Map<number, number>();
@@ -779,7 +782,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       out.push(choices.map((c, i) => (i === modal.selected ? sty.bar(` ${c} `) : sty.muted(` ${c} `))).join("  "));
       out.push(sty.muted(fit(W, t("  ←→ + enter · esc rejects"))));
     } else if (modal?.kind === "skills") {
-      const frame = renderSkillsOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
+      const frame = renderSkillsOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, skills: filterSkills(modal.skills, modal.filter ?? ""), selected: modal.selected, unavailable: modal.unavailable, filter: modal.filter ?? "", filtering: modal.filtering ?? false, total: modal.skills.length });
       skillsHit = frame.hit;
       out.length = 0;
       out.push(...frame.lines);
@@ -909,7 +912,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     scheduleRender();
   };
   /** Read this skill: exact instructions, scrollable; runs/counts nothing. */
-  const openSkillView = async (name: string, back?: { skills: SkillSummary[]; selected: number; unavailable?: string }) => {
+  const openSkillView = async (name: string, back?: SkillsBack) => {
     const r = await loadSkillForTui(name, opts.cwd);
     if (!r.ok) { push("activity", r.unavailable); scheduleRender(); return; }
     modal = { kind: "skillview", skill: r.skill, scroll: 0, maxScroll: 0, back };
@@ -1475,7 +1478,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
    *  Returns to the list/viewer it came from, refreshed. */
   const editSkill = async (
     name: string,
-    ret?: { kind: "list"; selected: number } | { kind: "view"; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } },
+    ret?: { kind: "list"; selected: number; filter?: string } | { kind: "view"; back?: SkillsBack },
   ): Promise<void> => {
     modal = null;
     scheduleRender();
@@ -1487,12 +1490,14 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (ret?.kind === "list") {
       const list = await loadSkillsForTui(opts.cwd);
       if (list.ok) cachedSkills = list.skills;
-      const at = list.skills.findIndex((sk) => sk.name === name);
+      const matches = filterSkills(list.skills, ret.filter ?? "");
+      const at = matches.findIndex((sk) => sk.name === name);
       modal = {
         kind: "skills",
         skills: list.skills,
-        selected: at >= 0 ? at : Math.min(ret.selected, Math.max(0, list.skills.length - 1)),
+        selected: at >= 0 ? at : Math.min(ret.selected, Math.max(0, matches.length - 1)),
         unavailable: list.ok ? undefined : list.unavailable,
+        filter: ret.filter ?? "",
       };
       scheduleRender();
     } else if (ret?.kind === "view") {
@@ -1505,7 +1510,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
    *  Board-core preview → confirm. Lands in the read viewer of the new
    *  skill (back = refreshed list); cancel at any step creates nothing. */
   const openSkillNew = (
-    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+    back?: SkillsBack,
     prefillTitle = "",
   ): void => {
     modal = { kind: "skillnew", form: emptySkillNewForm(prefillTitle), back };
@@ -1513,7 +1518,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   };
   const finishSkillNew = async (
     form: SkillNewForm,
-    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+    back?: SkillsBack,
   ): Promise<void> => {
     modal = null;
     scheduleRender();
@@ -1552,7 +1557,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   const removeSkill = async (
     name: string,
     origin?: string,
-    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+    back?: SkillsBack,
   ): Promise<void> => {
     modal = null;
     scheduleRender();
@@ -1569,12 +1574,14 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (back) {
       const list = await loadSkillsForTui(opts.cwd);
       if (list.ok) cachedSkills = list.skills;
-      const at = list.skills.findIndex((sk) => sk.name === name);
+      const matches = filterSkills(list.skills, back.filter ?? "");
+      const at = matches.findIndex((sk) => sk.name === name);
       modal = {
         kind: "skills",
         skills: list.skills,
-        selected: at >= 0 ? at : Math.min(back.selected, Math.max(0, list.skills.length - 1)),
+        selected: at >= 0 ? at : Math.min(back.selected, Math.max(0, matches.length - 1)),
         unavailable: list.ok ? undefined : list.unavailable,
+        filter: back.filter ?? "",
       };
     }
     scheduleRender();
@@ -1585,13 +1592,13 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
    *  re-preview → y) → core confirm. Lands in the read viewer of
    *  the added skill; cancel at any step adds nothing. */
   const openSkillImport = (
-    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+    back?: SkillsBack,
   ): void => {
     modal = { kind: "skillimport", form: emptySkillImportForm(), back };
     scheduleRender();
   };
   const openSkillPaste = (
-    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+    back?: SkillsBack,
     target: "user" | "project" = "user",
   ): void => {
     modal = { kind: "skillpaste", form: emptySkillPasteForm(target), back };
@@ -1600,7 +1607,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   const importSkill = async (
     url: string,
     target: "user" | "project",
-    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+    back?: SkillsBack,
   ): Promise<void> => {
     modal = null;
     push("info", t("checking that link — nothing is added until you confirm the preview"));
@@ -1637,7 +1644,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   const pasteSkill = async (
     text: string,
     target: "user" | "project",
-    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+    back?: SkillsBack,
   ): Promise<void> => {
     modal = null;
     push("info", t("checking that pasted skill — nothing is added until you confirm the preview"));
@@ -1770,37 +1777,27 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       return;
     }
     if (modal?.kind === "skills") {
-      if (k.type === "escape" || (k.type === "ctrl" && k.name === "c")) { modal = null; scheduleRender(); return; }
-      if (k.type === "up") { modal.selected = Math.max(0, modal.selected - 1); render(); return; }
-      if (k.type === "down") { modal.selected = Math.min(Math.max(0, modal.skills.length - 1), modal.selected + 1); render(); return; }
-      if (k.type === "enter") { const sk = modal.skills[modal.selected]; if (sk) injectSkill(sk.name); return; }
-      if ((k.type === "text" && (k.text ?? "").trim().toLowerCase() === "v") || k.type === "right") {
-        const sk = modal.skills[modal.selected];
-        if (sk) void openSkillView(sk.name, { skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
-        return;
-      }
-      if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "e") {
-        const sk = modal.skills[modal.selected];
-        if (sk) void editSkill(sk.name, { kind: "list", selected: modal.selected });
-        return;
-      }
-      if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "d") {
-        const sk = modal.skills[modal.selected];
-        if (sk) void removeSkill(sk.name, sk.source, { skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
-        return;
-      }
-      if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "n") {
-        openSkillNew({ skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
-        return;
-      }
-      if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "i") {
-        openSkillImport({ skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
-        return;
-      }
-      if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "p") {
-        openSkillPaste({ skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
-        return;
-      }
+      // Pure reducer (tui/native.ts): `/`/typing opens the filter
+      // line, enter applies it, esc clears before closing, and
+      // enter/v/e/d/n/i/p act on the filtered selection.
+      const r = skillBrowserKey(
+        { filter: modal.filter ?? "", filtering: modal.filtering ?? false, selected: modal.selected },
+        modal.skills,
+        k as { type: string; text?: string; name?: string },
+      );
+      modal.filter = r.state.filter;
+      modal.filtering = r.state.filtering;
+      modal.selected = r.state.selected;
+      const back: SkillsBack = { skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable, filter: modal.filter };
+      if (r.action === "close") { modal = null; scheduleRender(); }
+      else if (r.action === "inject" && r.skill) injectSkill(r.skill.name);
+      else if (r.action === "view" && r.skill) void openSkillView(r.skill.name, back);
+      else if (r.action === "edit" && r.skill) { const sk = r.skill; void editSkill(sk.name, { kind: "list", selected: modal.selected, filter: modal.filter }); }
+      else if (r.action === "remove" && r.skill) void removeSkill(r.skill.name, r.skill.source, back);
+      else if (r.action === "new") openSkillNew({ skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable, filter: modal.filter });
+      else if (r.action === "import") openSkillImport(back);
+      else if (r.action === "paste") openSkillPaste(back);
+      else render();
       return;
     }
     if (modal?.kind === "skillview") {
@@ -1889,7 +1886,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         }
         if (modal?.kind === "skills") {
           const hit = skillsHit.get(ev.y);
-          const sk = hit !== undefined ? modal.skills[hit] : undefined;
+          const sk = hit !== undefined ? filterSkills(modal.skills, modal.filter ?? "")[hit] : undefined;
           if (sk) injectSkill(sk.name); else { modal = null; scheduleRender(); }
           return;
         }

@@ -228,7 +228,9 @@ describe("TUI edit affordances", () => {
     const skills = [{ name: "bakery", description: "Rota.", source: "user" }];
     for (const w of [100, 42]) {
       const list = renderSkillsOverlay({ screenW: w, screenH: 24, style, skills, selected: 0 });
-      expect(list.lines.join("\n")).toContain("e edit");
+      // Narrow footer is the letters tier (v e n i p d) since the
+      // / find slice; desktop keeps the words.
+      expect(list.lines.join("\n")).toContain(w >= 92 ? "e edit" : "v e n i p d");
       const view = renderSkillViewOverlay({
         screenW: w, screenH: 24, style,
         skill: { name: "bakery", description: "Rota.", source: "user", body: "Step.", bodyChars: 5, bodyTruncated: false },

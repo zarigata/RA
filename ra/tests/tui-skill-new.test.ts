@@ -327,7 +327,9 @@ describe("TUI new-skill affordances", () => {
   test("skills list advertises n new (desktop, narrow, and empty state)", () => {
     const skills = [{ name: "bakery", description: "Rota.", source: "user" }];
     for (const w of [100, 42]) {
-      expect(renderSkillsOverlay({ screenW: w, screenH: 24, style, skills, selected: 0 }).lines.join("\n")).toContain("n new");
+      // Narrow footer is the letters tier (v e n i p d) since the
+      // / find slice; desktop keeps the words.
+      expect(renderSkillsOverlay({ screenW: w, screenH: 24, style, skills, selected: 0 }).lines.join("\n")).toContain(w >= 92 ? "n new" : "v e n i p d");
     }
     const empty = renderSkillsOverlay({ screenW: 100, screenH: 24, style, skills: [], selected: 0 }).lines.join("\n");
     expect(empty).toContain("Press n to make your own skill");

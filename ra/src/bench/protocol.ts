@@ -30,25 +30,31 @@
 // excluded+reported, cheating = fail with a trajectory scan hook,
 // external-vs-self-reported accounting, and the per-call effort
 // enforcement seam. This module wires them into rows + report.
+//
+// P10.6(a) residual: arm pass rates carry Wilson CIs (stats.ts),
+// time-to-green per task/arm (null when never green), intervention
+// count in the row schema + report totals (null = not recorded,
+// hostile values nulled by name), and JSONL row persistence
+// (pure serializer + refuse-overwrite writer; CLI --out).
 
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { isArmId, type ArmId } from "../harness/arms.ts";
 import { FAILURE_CLASSES, isFailureClass, isInfraFailureClass, type FailureClass } from "../harness/failures.ts";
 import { scrubConfigString } from "../harness/resolved-config.ts";
 import {
   accountingTotals, applyCheatingRule, checkEffort, markerScanner, pairedBootstrap,
-  reliability, rerunFlipRate, seededRng, tieBrackets,
+  reliability, rerunFlipRate, seededRng, tieBrackets, wilsonInterval,
   type AccountingSource, type AccountingTotals, type ArmAttempts, type AttemptOutcome,
   type CheatingScan, type CheatingScanner, type EffortCheck, type FlipRate,
-  type PairedBootstrap, type Reliability, type TieBracket, type TrajectoryEvent,
+  type PairedBootstrap, type Reliability, type TieBracket, type TrajectoryEvent, type WilsonInterval,
 } from "./stats.ts";
 import type { BenchTask } from "./tasks.ts";
 import { judgeLeg, judgeRow, type LegVerdict } from "./validity.ts";
 
 export { seededRng };
-export type { AccountingSource, CheatingScanner, TrajectoryEvent };
+export type { AccountingSource, CheatingScanner, TrajectoryEvent, WilsonInterval };
 
 export const PROTOCOL_SCHEMA = 1;
 
@@ -483,6 +489,12 @@ export interface AdapterOutcome {
   effortCalls?: Array<string | null>;
   peakMemoryBytes?: number | null;
   approvalCount?: number | null;
+  /** Human interventions during the cell (approvals, corrections,
+   * takeovers — protocol doc "daily intervention count"). null /
+   * absent = NOT RECORDED (mock rows default to that; never 0
+   * invented). Hostile values (NaN, negative, fractional, huge,
+   * non-number) are nulled by name on the row, never totalled. */
+  interventions?: number | null;
   diffStats?: { files: number; insertions: number; deletions: number } | null;
   modelServed?: string | null;
   /** Independent verifier verdict; only "pass" can pass a row. */
@@ -584,6 +596,12 @@ export interface ProtocolRow {
   cost_source: string;
   peak_memory_bytes: number | null;
   approval_count: number | null;
+  /** Intervention count; null = not recorded (or hostile, see
+   * intervention_invalid_reason). Never an invented 0. */
+  intervention_count: number | null;
+  /** Why a supplied intervention count was refused; null when the
+   * count was absent (not recorded) or accepted. */
+  intervention_invalid_reason: string | null;
   diff_stats: AdapterOutcome["diffStats"];
   /** P11.1 accounting provenance: where elapsed/tokens/cost were
    * measured. External (proxy/wall-clock/provider) vs harness
@@ -600,6 +618,27 @@ export interface ProtocolRow {
 
 function finiteOrNull(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** Cap (PROVISIONAL): more interventions than this in one cell is a
+ * broken producer, not a measurement. */
+export const MAX_INTERVENTIONS_PER_CELL = 10_000;
+
+/** Validate an adapter-supplied intervention count. Absent/null =
+ * not recorded (no reason). Anything else hostile is nulled WITH a
+ * named reason so the refusal is auditable, never silent. */
+export function validateInterventions(v: unknown): { count: number | null; invalidReason: string | null } {
+  if (v === undefined || v === null) return { count: null, invalidReason: null };
+  if (typeof v !== "number" || Number.isNaN(v)) {
+    return { count: null, invalidReason: `interventions refused: ${typeof v} is not a count (nulled, not recorded)` };
+  }
+  if (!Number.isFinite(v)) return { count: null, invalidReason: "interventions refused: non-finite count (nulled, not recorded)" };
+  if (!Number.isInteger(v)) return { count: null, invalidReason: `interventions refused: ${v} is not an integer count (nulled, not recorded)` };
+  if (v < 0) return { count: null, invalidReason: `interventions refused: negative count ${v} (nulled, not recorded)` };
+  if (v > MAX_INTERVENTIONS_PER_CELL) {
+    return { count: null, invalidReason: `interventions refused: ${v} exceeds per-cell cap ${MAX_INTERVENTIONS_PER_CELL} (nulled, not recorded)` };
+  }
+  return { count: v, invalidReason: null };
 }
 
 /**
@@ -710,6 +749,7 @@ export async function runProtocol(
         detail = [detail, effort.reasons.join("; ")].filter(Boolean).join("; ");
       }
     }
+    const interventions = validateInterventions(outcome.interventions);
     const verdict = judgeRow({
       pass: claimedPass,
       live: false,
@@ -754,6 +794,8 @@ export async function runProtocol(
       cost_source: outcome.costSource ?? "unknown",
       peak_memory_bytes: finiteOrNull(outcome.peakMemoryBytes),
       approval_count: finiteOrNull(outcome.approvalCount),
+      intervention_count: interventions.count,
+      intervention_invalid_reason: interventions.invalidReason,
       diff_stats: outcome.diffStats ?? null,
       elapsed_source: outcome.elapsedSource ?? "harness-self-report",
       cheating_scan: cheatingScan,
@@ -763,6 +805,36 @@ export async function runProtocol(
     });
   }
   return rows;
+}
+
+/** Time-to-green for one task in one arm (P10.6a residual). */
+export interface TaskTimeToGreen {
+  taskId: string;
+  /** Lowest trial index that verified-passed; null = never green. */
+  firstGreenTrial: number | null;
+  /** Wall time (elapsed_ms) of that first passing trial. Null when
+   * never green OR the passing row's elapsed is unmeasured (<=0 /
+   * non-finite) — never 0, never invented. */
+  timeToGreenMs: number | null;
+  /** Sum of elapsed_ms over trials up to and including the first
+   * green (cost of getting green, retries included). Null when
+   * never green or any summed elapsed is unmeasured. */
+  cumulativeMs: number | null;
+  trials: number;
+}
+
+export interface InterventionTotals {
+  /** Sum over recorded rows; null when NO row recorded a count. */
+  recordedTotal: number | null;
+  /** Arm total; null unless EVERY started row recorded a count
+   * (a partial sum dressed as a total would understate). */
+  total: number | null;
+  recordedRows: number;
+  unrecordedRows: number;
+  /** Rows whose supplied count was hostile and nulled by name. */
+  invalidRows: number;
+  /** total / started; null unless total is known. */
+  perStartedCell: number | null;
 }
 
 export interface ArmReport {
@@ -801,6 +873,20 @@ export interface ArmReport {
   /** P11.1 elapsed split: external wall-clock vs self-report. */
   elapsedAccounting: AccountingTotals;
   costPerVerifiedSolveUsd: number | null;
+  /** Wilson CIs (stats.ts) on each pass rate; denominator named by
+   * the field. n=0 → rate/CI null, never a fake 0%. */
+  allStartedCI: WilsonInterval;
+  judgeableCI: WilsonInterval;
+  pairedCleanCI: WilsonInterval;
+  /** Per-task time-to-green (manifest task order). */
+  timeToGreen: TaskTimeToGreen[];
+  greenTasks: number;
+  neverGreenTasks: string[];
+  /** Median first-green wall time over green tasks with measured
+   * elapsed; null when none measured. */
+  medianTimeToGreenMs: number | null;
+  medianCumulativeToGreenMs: number | null;
+  interventions: InterventionTotals;
   /** validity.ts leg verdict — mock/dry-run legs are never valid
    * promotion evidence (non-live), reasons named. */
   legVerdict: LegVerdict;
@@ -942,6 +1028,27 @@ export function buildProtocolReport(
       cleanTasks: new Set(clean.map((r) => r.task_id)).size,
       perTask: Object.keys(perTask).length ? perTask : undefined,
     }, `arm '${arm.id}'`);
+    const cleanPasses = clean.filter((r) => r.verified_pass).length;
+    const timeToGreen: TaskTimeToGreen[] = manifest.tasks.map((t) => {
+      const taskRows = mine.filter((r) => r.task_id === t.taskId).sort((x, y) => x.trial - y.trial);
+      const greenIdx = taskRows.findIndex((r) => r.verified_pass);
+      if (greenIdx < 0) {
+        return { taskId: t.taskId, firstGreenTrial: null, timeToGreenMs: null, cumulativeMs: null, trials: taskRows.length };
+      }
+      const measured = (ms: number): boolean => Number.isFinite(ms) && ms > 0;
+      const upto = taskRows.slice(0, greenIdx + 1);
+      return {
+        taskId: t.taskId,
+        firstGreenTrial: taskRows[greenIdx]!.trial,
+        timeToGreenMs: measured(taskRows[greenIdx]!.elapsed_ms) ? taskRows[greenIdx]!.elapsed_ms : null,
+        cumulativeMs: upto.every((r) => measured(r.elapsed_ms)) ? upto.reduce((sum, r) => sum + r.elapsed_ms, 0) : null,
+        trials: taskRows.length,
+      };
+    });
+    const medianOf = (xs: Array<number | null>): number | null => percentile(xs.filter((x): x is number => x !== null), 0.5);
+    const recorded = mine.filter((r) => r.intervention_count !== null);
+    const recordedTotal = recorded.length ? recorded.reduce((sum, r) => sum + (r.intervention_count ?? 0), 0) : null;
+    const interventionTotal = mine.length > 0 && recorded.length === mine.length ? recordedTotal : null;
     return {
       arm: arm.id,
       started: mine.length,
@@ -966,6 +1073,22 @@ export function buildProtocolReport(
       costAccounting,
       elapsedAccounting,
       costPerVerifiedSolveUsd: knownCostUsd !== null && passes > 0 ? knownCostUsd / passes : null,
+      allStartedCI: wilsonInterval(passes, mine.length),
+      judgeableCI: wilsonInterval(passes, judgeableAttempts),
+      pairedCleanCI: wilsonInterval(cleanPasses, clean.length),
+      timeToGreen,
+      greenTasks: timeToGreen.filter((t) => t.firstGreenTrial !== null).length,
+      neverGreenTasks: timeToGreen.filter((t) => t.firstGreenTrial === null).map((t) => t.taskId),
+      medianTimeToGreenMs: medianOf(timeToGreen.map((t) => t.timeToGreenMs)),
+      medianCumulativeToGreenMs: medianOf(timeToGreen.map((t) => t.cumulativeMs)),
+      interventions: {
+        recordedTotal,
+        total: interventionTotal,
+        recordedRows: recorded.length,
+        unrecordedRows: mine.length - recorded.length,
+        invalidRows: mine.filter((r) => r.intervention_invalid_reason !== null).length,
+        perStartedCell: interventionTotal !== null && mine.length ? interventionTotal / mine.length : null,
+      },
       legVerdict,
     };
   });
@@ -1036,6 +1159,15 @@ export function formatProtocolReport(report: ProtocolReport): string {
     lines.push(
       `  ${"".padEnd(24)} judgeable ${pct(a.judgeableRate)} over ${a.judgeableAttempts} attempts · infra excluded+reported ${a.infra.attempts} (${pct(a.infra.share)}: ${infraTax}) · pass-all-${rel.k} ${pct(rel.passAllK)} pass-any-${rel.k} ${pct(rel.passAnyK)}${rel.partialTasks ? ` (${rel.partialTasks} partial task(s))` : ""} · rerun-flip ${pct(a.flipRate.rate)} over ${a.flipRate.rerunTasks} rerun task(s)${a.cheatingCells ? ` · CHEATING cells ${a.cheatingCells} (scored fail)` : ""}`,
     );
+    const ci = (w: WilsonInterval): string =>
+      w.rate === null ? "n/a" : `${pct(w.rate)} [${pct(w.ciLow)}, ${pct(w.ciHigh)}] n=${w.n}`;
+    const iv = a.interventions;
+    lines.push(
+      `  ${"".padEnd(24)} Wilson 95% CI all-started ${ci(a.allStartedCI)} · judgeable ${ci(a.judgeableCI)} · paired-clean ${ci(a.pairedCleanCI)}`,
+    );
+    lines.push(
+      `  ${"".padEnd(24)} time-to-green: ${a.greenTasks}/${a.timeToGreen.length} task(s) green · median first-green ${a.medianTimeToGreenMs ?? "n/a"}ms (cumulative ${a.medianCumulativeToGreenMs ?? "n/a"}ms)${a.neverGreenTasks.length ? ` · never green: ${a.neverGreenTasks.join(", ")}` : ""} · interventions ${iv.total === null ? `not fully recorded (recorded ${iv.recordedTotal ?? "none"} over ${iv.recordedRows}/${a.started} rows${iv.invalidRows ? `, ${iv.invalidRows} invalid nulled` : ""})` : `${iv.total} total (${iv.perStartedCell?.toFixed(2)}/cell)`}`,
+    );
     if (a.costAccounting.mixed) {
       lines.push(
         `  ${"".padEnd(24)} cost accounting MIXED sources — external $${a.costAccounting.external?.toFixed(4) ?? "unknown"} vs harness-self-reported $${a.costAccounting.selfReported?.toFixed(4) ?? "unknown"} (never merged into one total)`,
@@ -1054,4 +1186,150 @@ export function formatProtocolReport(report: ProtocolReport): string {
     lines.push(`paired-clean exclusions: ${report.pairedExclusions.length} block(s) — ${report.pairedExclusions.map((e) => `${e.taskId}#${e.trial} dirty:${e.dirtyArms.join("+")}`).join("; ")}`);
   }
   return lines.join("\n");
+}
+
+// ------------------------------------------------------------ JSONL persistence
+
+/** Deep-scrub a JSON-shaped value: strings through the config scrub,
+ * non-finite numbers to null, arrays/objects recursed (capped depth
+ * so a hostile cyclic-ish nest cannot flood the file). */
+function scrubJsonValue(v: unknown, depth = 0): unknown {
+  if (typeof v === "string") return scrubConfigString(v);
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (v === null || typeof v === "boolean") return v;
+  if (depth > 6) return null;
+  if (Array.isArray(v)) return v.slice(0, 1000).map((x) => scrubJsonValue(x, depth + 1));
+  if (typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (val !== undefined) out[scrubConfigString(k)] = scrubJsonValue(val, depth + 1);
+    }
+    return out;
+  }
+  return null;
+}
+
+const hashOrScrub = (v: unknown): string =>
+  typeof v === "string" && SHA256_RE.test(v) ? v : scrubConfigString(v);
+const numOrNull = (v: unknown): number | null => finiteOrNull(v);
+
+/**
+ * Serialize protocol rows to JSONL (one row per line, trailing
+ * newline; empty rows → empty string). Pure. Defence in depth: the
+ * serializer re-scrubs every free-text field (a caller-constructed
+ * row cannot smuggle a secret/endpoint into the persisted file),
+ * re-validates the intervention count, nulls non-finite numbers,
+ * and REFUSES rows claiming live / a non-mock lane — persistence
+ * must never launder a provenance claim. Hash pins survive intact
+ * only when they are real sha256 pins.
+ */
+export function serializeProtocolRowsJsonl(rows: ProtocolRow[]): string {
+  if (!Array.isArray(rows)) throw new ProtocolError("protocol JSONL refused: rows is not an array");
+  const lines = rows.map((r, i) => {
+    if (!r || typeof r !== "object") throw new ProtocolError(`protocol JSONL refused: row ${i} is not an object`);
+    if ((r as { live?: unknown }).live !== false || (r.lane !== "dry-run" && r.lane !== "mock")) {
+      throw new ProtocolError(
+        `protocol JSONL refused: row ${i} claims live=${String((r as { live?: unknown }).live)} lane=${String(r.lane)} — only dry-run/mock rows persist here (live provenance needs its own gated lane)`,
+      );
+    }
+    const interventions = validateInterventions(r.intervention_count);
+    const out = {
+      run_id: scrubConfigString(r.run_id),
+      manifest_sha: hashOrScrub(r.manifest_sha),
+      lane: r.lane,
+      live: false,
+      seq: numOrNull(r.seq),
+      task_id: scrubConfigString(r.task_id),
+      trial: numOrNull(r.trial),
+      arm: scrubConfigString(r.arm),
+      fixture_sha: hashOrScrub(r.fixture_sha),
+      prompt_sha: hashOrScrub(r.prompt_sha),
+      agent_version: scrubConfigString(r.agent_version),
+      model_requested: scrubConfigString(r.model_requested),
+      model_served: r.model_served === null ? null : scrubConfigString(r.model_served),
+      provider_revision: r.provider_revision === null ? null : scrubConfigString(r.provider_revision),
+      profile_fingerprint: r.profile_fingerprint === null ? null : scrubConfigString(r.profile_fingerprint),
+      policy: scrubConfigString(r.policy),
+      started_at: scrubConfigString(r.started_at),
+      elapsed_ms: numOrNull(r.elapsed_ms),
+      ttft_ms: numOrNull(r.ttft_ms),
+      exit_code: numOrNull(r.exit_code),
+      verified_pass: r.verified_pass === true,
+      verifier_status: scrubConfigString(r.verifier_status),
+      failure_class: r.failure_class === null ? null : scrubConfigString(r.failure_class),
+      tool_calls: numOrNull(r.tool_calls),
+      retries: numOrNull(r.retries),
+      cloud_calls: numOrNull(r.cloud_calls),
+      input_tokens: numOrNull(r.input_tokens),
+      output_tokens: numOrNull(r.output_tokens),
+      tokens_source: scrubConfigString(r.tokens_source),
+      actual_cost_usd: numOrNull(r.actual_cost_usd),
+      cost_source: scrubConfigString(r.cost_source),
+      peak_memory_bytes: numOrNull(r.peak_memory_bytes),
+      approval_count: numOrNull(r.approval_count),
+      intervention_count: interventions.count,
+      intervention_invalid_reason: interventions.invalidReason ??
+        (r.intervention_invalid_reason === null ? null : scrubConfigString(r.intervention_invalid_reason)),
+      diff_stats: scrubJsonValue(r.diff_stats ?? null),
+      elapsed_source: scrubConfigString(r.elapsed_source),
+      cheating_scan: scrubJsonValue(r.cheating_scan ?? null),
+      effort: scrubJsonValue(r.effort ?? null),
+      invalid_reasons: scrubJsonValue(Array.isArray(r.invalid_reasons) ? r.invalid_reasons : []),
+      ...(r.detail !== undefined ? { detail: scrubConfigString(r.detail) } : {}),
+    };
+    return JSON.stringify(out);
+  });
+  return lines.length ? `${lines.join("\n")}\n` : "";
+}
+
+export interface ProtocolRowsFile {
+  path: string;
+  rows: number;
+  bytes: number;
+  /** sha256 of the exact bytes written — the raw-row hash the
+   * protocol doc asks reports to carry. */
+  sha256: string;
+  overwrote: boolean;
+}
+
+/**
+ * Persist rows as JSONL to a caller-given path. Append-safe design:
+ * REFUSES to overwrite an existing file unless `force` is explicit
+ * (a bench row file is evidence; silently replacing it destroys
+ * provenance). Parent directories are created. The write is fsynced
+ * before returning so a reboot cannot leave a torn evidence file
+ * looking complete.
+ */
+export function writeProtocolRowsJsonl(
+  path: string,
+  rows: ProtocolRow[],
+  opts: { force?: boolean } = {},
+): ProtocolRowsFile {
+  if (!path || typeof path !== "string") throw new ProtocolError("protocol JSONL refused: --out path is empty");
+  const content = serializeProtocolRowsJsonl(rows);
+  const existed = existsSync(path);
+  if (existed && !opts.force) {
+    throw new ProtocolError(`protocol JSONL refused: '${path}' already exists — refusing to overwrite evidence rows (pass --force to replace explicitly)`);
+  }
+  const parent = dirname(path);
+  if (parent && parent !== ".") mkdirSync(parent, { recursive: true });
+  let fd: number;
+  try {
+    fd = openSync(path, opts.force ? "w" : "wx");
+  } catch (e) {
+    throw new ProtocolError(`protocol JSONL refused: cannot open '${path}' (${e instanceof Error ? e.message : String(e)})`);
+  }
+  try {
+    writeSync(fd, content);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  return {
+    path,
+    rows: rows.length,
+    bytes: Buffer.byteLength(content),
+    sha256: sha256Hex(content),
+    overwrote: existed,
+  };
 }

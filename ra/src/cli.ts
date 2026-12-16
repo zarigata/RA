@@ -380,8 +380,8 @@ Bench:
                              Constant-scaffold harness bench (P4.10; recorded lanes unless --live)
   ra bench hybrid plan|run|summary [--suite tb|pro|ownwork|all] [--live --local-model <id> --cloud-model <id> [--local-endpoint-class local|external]] [--json]
                              §18 hybrid bench (P7): local-only vs cloud-only vs hybrid vs hybrid+experience, held-out seeded
-  ra bench protocol plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal] [--model <id>] [--seed N] [--runs K] [--budget USD] [--json]
-                             P10.6a comparison protocol: pinned manifest + seeded paired order, dry-run/mock only (never live)
+  ra bench protocol plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal] [--model <id>] [--seed N] [--runs K] [--budget USD] [--out FILE [--force]] [--json]
+                             P10.6a comparison protocol: pinned manifest + seeded paired order, dry-run/mock only (never live); dry-run --out persists redacted JSONL rows (refuses overwrite without --force)
   ra bench manifest [show|validate|dry-run|atif] [--artifact PATH] [--file PATH] [--task-file PATH] [--session-file PATH] [--json]
                              P11.2 community-manifest readiness: manifest gen/validate, headless task dry-run, ATIF export (submission + live gated)
   ra bench external-bar [--candidate FILE] [--json]
@@ -611,8 +611,8 @@ if (args[0] === "security") {
 
 if (args[0] === "benchmark" || args[0] === "bench") {
   validateFlags({
-    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles", "--arms", "--seed", "--deadline-ms", "--artifact", "--file", "--task-file", "--trajectory-file", "--session-file", "--candidate"],
-    bool: ["--json", "--live", "--generic", "--coder", "--coder-first", "--ownwork", "--controls", "--no-pace", "--keep-scratch"],
+    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles", "--arms", "--seed", "--deadline-ms", "--artifact", "--file", "--task-file", "--trajectory-file", "--session-file", "--candidate", "--out"],
+    bool: ["--json", "--live", "--force", "--generic", "--coder", "--coder-first", "--ownwork", "--controls", "--no-pace", "--keep-scratch"],
     maxPositional: 2,
     usage: "ra bench list|controls|plan|summary|run --suite tb|pro|ownwork --model <id>|external <suite> --model <id>|hybrid plan|run|summary [--json]",
   });
@@ -803,7 +803,11 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     const psub = args[2] ?? "plan";
     const asJson = args.includes("--json");
     if (args.includes("--live")) { console.error("ra bench protocol: live protocol runs are not authorized here (director budget + live adapter queued, ROADMAP P10.6); dry-run/mock only"); process.exit(EXIT.USAGE); }
-    if (psub !== "plan" && psub !== "dry-run") { console.error(`ra bench protocol: unknown subcommand '${psub}'. Usage: ra bench protocol plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal] [--model <id>] [--seed N] [--runs K] [--budget USD] [--json]`); process.exit(EXIT.USAGE); }
+    if (psub !== "plan" && psub !== "dry-run") { console.error(`ra bench protocol: unknown subcommand '${psub}'. Usage: ra bench protocol plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal] [--model <id>] [--seed N] [--runs K] [--budget USD] [--out FILE [--force]] [--json]`); process.exit(EXIT.USAGE); }
+    const outFlag = flagValue("--out");
+    if (args.includes("--out") && !outFlag) { console.error("ra bench protocol: --out needs a FILE path"); process.exit(EXIT.USAGE); }
+    if (outFlag && psub !== "dry-run") { console.error("ra bench protocol: --out persists dry-run rows; plan produces no rows (use dry-run --out FILE)"); process.exit(EXIT.USAGE); }
+    if (args.includes("--force") && !outFlag) { console.error("ra bench protocol: --force only applies with --out FILE"); process.exit(EXIT.USAGE); }
     const benchCwd = flagValue("--cwd") ? resolve(flagValue("--cwd")!) : RA_ROOT;
     const suiteFlag = flagValue("--suite") ?? "tb";
     if (suiteFlag !== "tb" && suiteFlag !== "pro") { console.error("ra bench protocol: --suite must be tb or pro"); process.exit(EXIT.USAGE); }
@@ -858,7 +862,17 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       }
       const rows = await protocol.runProtocol(manifest, protocol.mockAdapter());
       const report = protocol.buildProtocolReport(manifest, rows);
-      console.log(asJson ? JSON.stringify({ manifest, rows, report }, null, 2) : protocol.formatProtocolReport(report));
+      // P10.6(a) residual: persist redacted JSONL rows (refuses
+      // overwrite unless --force; writer fsyncs, returns row hash).
+      const rowsFile = outFlag
+        ? protocol.writeProtocolRowsJsonl(resolve(outFlag), rows, { force: args.includes("--force") })
+        : null;
+      if (asJson) {
+        console.log(JSON.stringify({ manifest, rows, report, ...(rowsFile ? { rowsFile } : {}) }, null, 2));
+      } else {
+        console.log(protocol.formatProtocolReport(report));
+        if (rowsFile) console.log(`rows: ${rowsFile.rows} JSONL row(s) -> ${rowsFile.path} (${rowsFile.bytes} bytes, sha256 ${rowsFile.sha256.slice(0, 12)}…${rowsFile.overwrote ? ", overwrote via --force" : ""})`);
+      }
       process.exit(EXIT.OK);
     } catch (e) {
       console.error(`ra bench protocol: ${String(e instanceof Error ? e.message : e)}`);

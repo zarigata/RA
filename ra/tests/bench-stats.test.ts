@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   accountingTotals, applyCheatingRule, checkEffort, infraReport, markerScanner,
-  pairedBootstrap, reliability, rerunFlipRate, tieBrackets,
+  pairedBootstrap, reliability, rerunFlipRate, tieBrackets, wilsonInterval,
   type ArmAttempts, type AttemptOutcome, type TaskAttempts,
 } from "../src/bench/stats.ts";
 import {
@@ -414,5 +414,37 @@ describe("protocol wiring (P11.1)", () => {
     expect(minimal.infra.share).toBe(1);
     expect(report.pairwiseVsReference[0]!.bootstrap.verdict).toBe("insufficient");
     expect(report.tieBrackets.length).toBe(1); // unproven separation never splits
+  });
+});
+
+describe("Wilson interval (P10.6a residual)", () => {
+  test("known values: 0/12, 12/12, 50/100 at 95%", () => {
+    const zero = wilsonInterval(0, 12);
+    expect(zero.rate).toBe(0);
+    expect(zero.ciLow).toBe(0);
+    expect(zero.ciHigh).toBeCloseTo(0.2425, 3);
+    const full = wilsonInterval(12, 12);
+    expect(full.ciHigh).toBe(1);
+    expect(full.ciLow).toBeCloseTo(0.7575, 3);
+    const half = wilsonInterval(50, 100);
+    expect(half.rate).toBe(0.5);
+    expect(half.ciLow).toBeCloseTo(0.4038, 3);
+    expect(half.ciHigh).toBeCloseTo(0.5962, 3);
+  });
+
+  test("n=0 / hostile shapes are null, never a fake 0%", () => {
+    for (const [s, n] of [[0, 0], [5, 0], [Number.NaN, 10], [3, Number.NaN], [3, -4], [3, Number.POSITIVE_INFINITY]] as const) {
+      const w = wilsonInterval(s, n);
+      expect(w.rate).toBeNull();
+      expect(w.ciLow).toBeNull();
+      expect(w.ciHigh).toBeNull();
+    }
+    // successes > n clamps; fractions floor; bounds stay in [0,1].
+    expect(wilsonInterval(99, 10).rate).toBe(1);
+    expect(wilsonInterval(2.9, 10).successes).toBe(2);
+    const w99 = wilsonInterval(50, 100, 0.99);
+    const w90 = wilsonInterval(50, 100, 0.9);
+    expect(w99.ciHigh! - w99.ciLow!).toBeGreaterThan(w90.ciHigh! - w90.ciLow!);
+    expect(wilsonInterval(1, 3, 2).confidence).toBe(0.95); // invalid confidence defaults
   });
 });

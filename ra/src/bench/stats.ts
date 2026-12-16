@@ -17,7 +17,11 @@
 //   silently with external accounting;
 // - per-call effort enforcement seam: effort is pinned per arm and
 //   every call's effort is checked against the pin; drift is
-//   recorded/refused, never averaged away.
+//   recorded/refused, never averaged away;
+// - Wilson score intervals for a single arm's pass rate (P10.6a
+//   residual): the paired bootstrap compares arms; Wilson bounds
+//   one arm's rate honestly at small n (never a point estimate
+//   dressed as certainty, never outside [0,1]).
 //
 // Pure and total: hostile inputs (empty, single task, all-infra,
 // NaN) yield named insufficiency, never a throw and never a silent
@@ -322,6 +326,71 @@ export function tieBrackets(arms: ArmAttempts[], opts: BootstrapOptions): TieBra
     placed += 1;
   }
   return brackets;
+}
+
+
+// ------------------------------------------------------------ Wilson interval
+
+export interface WilsonInterval {
+  method: "wilson";
+  successes: number;
+  /** Denominator actually used (judgeable/started, caller's choice,
+   * named by the caller — the interval does not choose for you). */
+  n: number;
+  /** successes / n; null when n = 0 (no rate, never 0 invented). */
+  rate: number | null;
+  ciLow: number | null;
+  ciHigh: number | null;
+  confidence: number;
+}
+
+/** Standard-normal quantile (Acklam's rational approximation,
+ * |error| < 1.15e-9) — zero-dep, deterministic. */
+function normalQuantile(p: number): number {
+  const a = [-3.969683028665376e1, 2.209460984245205e2, -2.759285104469687e2, 1.383577518672690e2, -3.066479806614716e1, 2.506628277459239];
+  const b = [-5.447609879822406e1, 1.615858368580409e2, -1.556989798598866e2, 6.680131188771972e1, -1.328068155288572e1];
+  const c = [-7.784894002430293e-3, -3.223964580411365e-1, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [7.784695709041462e-3, 3.224671290700398e-1, 2.445134137142996, 3.754408661907416];
+  const pLow = 0.02425;
+  if (p < pLow) {
+    const q = Math.sqrt(-2 * Math.log(p));
+    return (((((c[0]! * q + c[1]!) * q + c[2]!) * q + c[3]!) * q + c[4]!) * q + c[5]!) /
+      ((((d[0]! * q + d[1]!) * q + d[2]!) * q + d[3]!) * q + 1);
+  }
+  if (p > 1 - pLow) return -normalQuantile(1 - p);
+  const q = p - 0.5;
+  const r = q * q;
+  return (((((a[0]! * r + a[1]!) * r + a[2]!) * r + a[3]!) * r + a[4]!) * r + a[5]!) * q /
+    (((((b[0]! * r + b[1]!) * r + b[2]!) * r + b[3]!) * r + b[4]!) * r + 1);
+}
+
+/**
+ * Wilson score interval for a binomial pass rate. Total: hostile
+ * shapes (n=0, NaN/negative successes, fractions) refuse to nulls;
+ * successes>n clamp to n, fractions floor, a non-positive or
+ * non-finite n yields rate/CI null (insufficient, never 0%).
+ */
+export function wilsonInterval(successes: number, n: number, confidence = 0.95): WilsonInterval {
+  const conf = typeof confidence === "number" && confidence > 0 && confidence < 1 ? confidence : 0.95;
+  const nn = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  // Non-finite/negative successes are a broken producer: null rate,
+  // never an invented 0%. Successes > n clamp (caller miscount of a
+  // subset is bounded by the denominator it named).
+  if (!nn || !Number.isFinite(successes) || successes < 0) {
+    return { method: "wilson", successes: 0, n: nn, rate: null, ciLow: null, ciHigh: null, confidence: conf };
+  }
+  const ss = Math.min(nn, Math.floor(successes));
+  const rate = ss / nn;
+  const z = normalQuantile(1 - (1 - conf) / 2);
+  const z2 = z * z;
+  const denom = 1 + z2 / nn;
+  const centre = (rate + z2 / (2 * nn)) / denom;
+  const half = (z / denom) * Math.sqrt((rate * (1 - rate)) / nn + z2 / (4 * nn * nn));
+  return {
+    method: "wilson", successes: ss, n: nn, rate,
+    ciLow: Math.max(0, centre - half), ciHigh: Math.min(1, centre + half),
+    confidence: conf,
+  };
 }
 
 // ------------------------------------------------------------ cheating scan

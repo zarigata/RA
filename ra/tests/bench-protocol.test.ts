@@ -24,7 +24,10 @@ import {
   pinTask,
   planPairedOrder,
   runProtocol,
+  serializeProtocolRowsJsonl,
+  validateInterventions,
   verifyManifestPins,
+  writeProtocolRowsJsonl,
   PROTOCOL_FAILURE_CLASSES,
   type ProtocolArmInput,
   type ProtocolManifestInput,
@@ -351,5 +354,187 @@ describe("CLI surface", () => {
     expect(cli).toContain('sub === "protocol"');
     expect(cli).toContain("live protocol runs are not authorized");
     expect(cli).toContain("ra bench protocol plan|dry-run");
+  });
+});
+
+describe("P10.6(a) residual: CIs, time-to-green, interventions, JSONL", () => {
+  test("arm pass rates carry Wilson CIs with named denominators", async () => {
+    const m = buildProtocolManifest(manifestInput());
+    const rows = await runProtocol(m, mockAdapter({
+      "E-generic": pass,
+      "E-minimal/t1": fail,
+      "E-minimal/t2/0": { verifierStatus: "not-run", failureClass: "provider-error", exitCode: null },
+      "E-minimal/t2/1": pass,
+    }));
+    const report = buildProtocolReport(m, rows);
+    const minimal = report.arms.find((a) => a.arm === "E-minimal")!;
+    expect(minimal.allStartedCI).toMatchObject({ method: "wilson", successes: 1, n: 4, rate: 0.25 });
+    expect(minimal.allStartedCI.ciLow).toBeGreaterThan(0);
+    expect(minimal.allStartedCI.ciHigh).toBeLessThan(1);
+    expect(minimal.judgeableCI.n).toBe(3); // infra excluded from denominator
+    expect(minimal.pairedCleanCI.n).toBe(3);
+    const generic = report.arms.find((a) => a.arm === "E-generic")!;
+    expect(generic.allStartedCI.rate).toBe(1);
+    expect(generic.allStartedCI.ciHigh).toBe(1);
+    expect(formatProtocolReport(report)).toContain("Wilson 95% CI all-started");
+  });
+
+  test("empty rows: CIs null, never-green all tasks, interventions unrecorded", () => {
+    const m = buildProtocolManifest(manifestInput());
+    const report = buildProtocolReport(m, []);
+    const a = report.arms[0]!;
+    expect(a.allStartedCI.rate).toBeNull();
+    expect(a.judgeableCI.rate).toBeNull();
+    expect(a.neverGreenTasks).toEqual(["t1", "t2"]);
+    expect(a.medianTimeToGreenMs).toBeNull();
+    expect(a.interventions).toEqual({
+      recordedTotal: null, total: null, recordedRows: 0, unrecordedRows: 0, invalidRows: 0, perStartedCell: null,
+    });
+  });
+
+  test("time-to-green: first passing trial + cumulative; never green is null, never 0", async () => {
+    const m = buildProtocolManifest(manifestInput({ repeats: 3, arms: [arm("E-generic")] }));
+    const rows = await runProtocol(m, mockAdapter({
+      "E-generic/t1/0": { ...fail, elapsedMs: 200 },
+      "E-generic/t1/1": { ...pass, elapsedMs: 300 },
+      "E-generic/t1/2": { ...pass, elapsedMs: 50 },
+      "E-generic/t2": { ...fail, elapsedMs: 200 },
+    }));
+    const a = buildProtocolReport(m, rows).arms[0]!;
+    expect(a.timeToGreen).toContainEqual({
+      taskId: "t1", firstGreenTrial: 1, timeToGreenMs: 300, cumulativeMs: 500, trials: 3,
+    });
+    expect(a.timeToGreen).toContainEqual({
+      taskId: "t2", firstGreenTrial: null, timeToGreenMs: null, cumulativeMs: null, trials: 3,
+    });
+    expect(a.greenTasks).toBe(1);
+    expect(a.neverGreenTasks).toEqual(["t2"]);
+    expect(a.medianTimeToGreenMs).toBe(300);
+    expect(a.medianCumulativeToGreenMs).toBe(500);
+  });
+
+  test("passing row with unmeasured elapsed: green trial known, times null not 0", async () => {
+    const m = buildProtocolManifest(manifestInput({ repeats: 1, tasks: [taskPin("t1")], arms: [arm("E-generic")] }));
+    const rows = await runProtocol(m, mockAdapter({ "*": { ...pass, elapsedMs: 0 } }));
+    // judgeRow may invalidate a zero-wall pass; either way no 0 time is claimed.
+    const a = buildProtocolReport(m, rows).arms[0]!;
+    expect(a.timeToGreen[0]!.timeToGreenMs).not.toBe(0);
+    expect(a.medianTimeToGreenMs).not.toBe(0);
+  });
+
+  test("interventions: recorded totals only when complete; mock default not recorded", async () => {
+    const m = buildProtocolManifest(manifestInput({ repeats: 2, tasks: [taskPin("t1")], arms: [arm("E-generic")] }));
+    const full = buildProtocolReport(m, await runProtocol(m, mockAdapter({
+      "E-generic/t1/0": { ...pass, interventions: 2 },
+      "E-generic/t1/1": { ...fail, interventions: 0 },
+    })));
+    expect(full.arms[0]!.interventions).toEqual({
+      recordedTotal: 2, total: 2, recordedRows: 2, unrecordedRows: 0, invalidRows: 0, perStartedCell: 1,
+    });
+    const partial = buildProtocolReport(m, await runProtocol(m, mockAdapter({
+      "E-generic/t1/0": { ...pass, interventions: 3 },
+      "E-generic/t1/1": fail,
+    })));
+    expect(partial.arms[0]!.interventions.recordedTotal).toBe(3);
+    expect(partial.arms[0]!.interventions.total).toBeNull(); // partial sum is not a total
+    expect(partial.arms[0]!.interventions.perStartedCell).toBeNull();
+    const unscripted = await runProtocol(m, mockAdapter());
+    expect(unscripted.every((r) => r.intervention_count === null && r.intervention_invalid_reason === null)).toBe(true);
+  });
+
+  test("hostile intervention values nulled by name, never totalled", async () => {
+    const m = buildProtocolManifest(manifestInput({ repeats: 1, tasks: [taskPin("t1")], arms: [arm("E-generic")] }));
+    const hostile: Array<[unknown, RegExp]> = [
+      [Number.NaN, /not a count/],
+      [Number.POSITIVE_INFINITY, /non-finite/],
+      [-1, /negative/],
+      [1.5, /not an integer/],
+      [1_000_000, /exceeds per-cell cap/],
+      ["3", /not a count/],
+      [{}, /not a count/],
+    ];
+    for (const [value, re] of hostile) {
+      const rows = await runProtocol(m, mockAdapter({ "*": { ...pass, interventions: value as never } }));
+      expect(rows[0]!.intervention_count).toBeNull();
+      expect(rows[0]!.intervention_invalid_reason).toMatch(re);
+      const a = buildProtocolReport(m, rows).arms[0]!;
+      expect(a.interventions.invalidRows).toBe(1);
+      expect(a.interventions.total).toBeNull();
+    }
+    expect(validateInterventions(0)).toEqual({ count: 0, invalidReason: null });
+    expect(validateInterventions(null)).toEqual({ count: null, invalidReason: null });
+    expect(validateInterventions(undefined)).toEqual({ count: null, invalidReason: null });
+  });
+
+  test("JSONL serializer: one redacted row per line, hashes intact, secrets scrubbed", async () => {
+    const m = buildProtocolManifest(manifestInput({ repeats: 1, tasks: [taskPin("t1")], arms: [arm("E-generic")] }));
+    const rows = await runProtocol(m, mockAdapter({
+      "*": { ...pass, interventions: 1, detail: "see https://internal.example.com:9999/x api_key=sk-leak123456789" },
+    }));
+    const jsonl = serializeProtocolRowsJsonl(rows);
+    expect(jsonl.endsWith("\n")).toBe(true);
+    const parsed = jsonl.trim().split("\n").map((l) => JSON.parse(l));
+    expect(parsed.length).toBe(1);
+    expect(parsed[0].manifest_sha).toBe(m.manifestSha);
+    expect(parsed[0].fixture_sha).toBe(SHA);
+    expect(parsed[0].intervention_count).toBe(1);
+    expect(parsed[0].live).toBe(false);
+    expect(jsonl).not.toContain("internal.example.com");
+    expect(jsonl).not.toContain("sk-leak123456789");
+    expect(serializeProtocolRowsJsonl([])).toBe("");
+  });
+
+  test("JSONL serializer refuses live claims and re-validates hostile rows", async () => {
+    const m = buildProtocolManifest(manifestInput({ repeats: 1, tasks: [taskPin("t1")], arms: [arm("E-generic")] }));
+    const rows = await runProtocol(m, mockAdapter({ "*": pass }));
+    expect(() => serializeProtocolRowsJsonl([{ ...rows[0]!, live: true as never }])).toThrow(/only dry-run\/mock rows persist/);
+    expect(() => serializeProtocolRowsJsonl([{ ...rows[0]!, lane: "live" as never }])).toThrow(/only dry-run\/mock/);
+    const hostile = serializeProtocolRowsJsonl([{
+      ...rows[0]!,
+      intervention_count: -5 as never,
+      actual_cost_usd: Number.NaN,
+      model_served: "m api_key=sk-leak123456789",
+      detail: "bearer abcdefgh12345678",
+    }]);
+    const parsed = JSON.parse(hostile);
+    expect(parsed.intervention_count).toBeNull();
+    expect(parsed.intervention_invalid_reason).toMatch(/negative/);
+    expect(parsed.actual_cost_usd).toBeNull();
+    expect(hostile).not.toContain("sk-leak123456789");
+    expect(hostile).not.toContain("abcdefgh12345678");
+  });
+
+  test("JSONL writer: creates parents, refuses overwrite, --force replaces, hash matches bytes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-protocol-jsonl-"));
+    try {
+      const m = buildProtocolManifest(manifestInput({ repeats: 1, tasks: [taskPin("t1")], arms: [arm("E-generic")] }));
+      const rows = await runProtocol(m, mockAdapter({ "*": pass }));
+      const path = join(dir, "runs", "rows.jsonl");
+      const written = writeProtocolRowsJsonl(path, rows);
+      expect(written.rows).toBe(1);
+      expect(written.overwrote).toBe(false);
+      const bytes = await Bun.file(path).text();
+      expect(bytes).toBe(serializeProtocolRowsJsonl(rows));
+      expect(written.bytes).toBe(new TextEncoder().encode(bytes).length);
+      expect(written.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(() => writeProtocolRowsJsonl(path, rows)).toThrow(/refusing to overwrite evidence rows/);
+      const forced = writeProtocolRowsJsonl(path, [], { force: true });
+      expect(forced.overwrote).toBe(true);
+      expect(await Bun.file(path).text()).toBe("");
+      expect(() => writeProtocolRowsJsonl("", rows)).toThrow(/--out path is empty/);
+      expect(() => writeProtocolRowsJsonl(dir, rows, { force: true })).toThrow(/cannot open/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("CLI --out wired in cli.ts + help registry (completions generated from it)", async () => {
+    const cli = await Bun.file(join(import.meta.dir, "../src/cli.ts")).text();
+    expect(cli).toContain('"--out"');
+    expect(cli).toContain("writeProtocolRowsJsonl");
+    expect(cli).toContain("--out persists dry-run rows");
+    const help = await Bun.file(join(import.meta.dir, "../src/cli-help.ts")).text();
+    expect(help).toContain('{ flag: "--out FILE"');
+    expect(help).toContain('{ flag: "--force", description: "protocol dry-run --out:');
   });
 });

@@ -3763,12 +3763,21 @@ function closeSkillShow(detail) {
 // landed via value/textContent only — never HTML. Unsaved edits arm
 // the leave-guard and need a second, explicit discard press.
 let skillEditReturnFocus = null;
+let skillEditName = null;
 function closeSkillEdit(detail) {
   const out = document.getElementById(detail ? 'skill-edit-out-adv' : 'skill-edit-out');
   if (out) out.textContent = '';
   const opener = skillEditReturnFocus;
   skillEditReturnFocus = null;
   if (opener && document.contains(opener) && opener.focus) { opener.focus(); return; }
+  // Opener was re-rendered away (save refreshes the cards): land on
+  // the refreshed Edit button for the same skill, else the heading.
+  if (skillEditName) {
+    const scope = detail ? '#skills-registry .skill-edit-btn' : '#skills-cards .skill-edit-btn';
+    const fresh = Array.from(document.querySelectorAll(scope))
+      .find((b) => (b.getAttribute('aria-label') || '').includes(skillEditName));
+    if (fresh) { fresh.focus(); return; }
+  }
   const head = document.getElementById(detail ? 'skills-section' : 'skills-heading');
   if (head) { head.tabIndex = -1; head.focus(); }
 }
@@ -3776,6 +3785,7 @@ async function openSkillEdit(name, detail, opener) {
   const out = document.getElementById(detail ? 'skill-edit-out-adv' : 'skill-edit-out');
   if (!out) return;
   skillEditReturnFocus = opener || null;
+  skillEditName = name;
   out.textContent = '';
   const panel = el('div', 'skill-show skill-edit');
   panel.setAttribute('role', 'region');
@@ -3800,6 +3810,7 @@ async function openSkillEdit(name, detail, opener) {
     close.focus();
     return;
   }
+  skillEditName = detail ? body.name : (body.plainName || body.name);
   panel.textContent = '';
   const heading = el('h4', null, detail ? 'Edit: ' + body.name : 'Edit: ' + (body.plainName || body.name));
   heading.tabIndex = -1;
@@ -3905,6 +3916,10 @@ async function openSkillEdit(name, detail, opener) {
       return;
     }
     for (const f of [descEl, whenEl, instrEl]) markGuardSaved(f);
+    // Refresh cards/registry BEFORE showing Saved: a Close press
+    // during the refresh would focus a button the refresh then
+    // re-renders away, dropping focus to BODY.
+    await loadSkills();
     panel.textContent = '';
     const doneHead = el('h4', null, detail ? 'Saved: ' + result.result.name : 'Saved: ' + (result.result.plainName || result.result.name));
     doneHead.tabIndex = -1;
@@ -3921,7 +3936,6 @@ async function openSkillEdit(name, detail, opener) {
     close.addEventListener('click', () => closeSkillEdit(detail));
     doneActions.appendChild(close);
     panel.appendChild(doneActions);
-    loadSkills();
     doneHead.focus();
   });
   heading.focus();

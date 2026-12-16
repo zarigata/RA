@@ -96,7 +96,15 @@ parameter = starter.
   labelled in-prompt, renders the task into `$ARGUMENTS`, and runs
   through the same ask-mode manager; Advanced registry **Use…** and
   Ctrl+K **Use a skill** arm the same chip; usage surface `board`
-  recorded only on a started run) and a plain-words **Find a skill** search (shared query with
+  recorded only on a started run), **Edit this skill** on each card
+  and in the viewer (2026-12-15: name-only
+  `POST /api/skills/edit/load` + hash-bound `POST /api/skills/edit`;
+  winning RA-owned copy only, name fixed, unknown frontmatter
+  preserved, bundled refused with make-your-own-copy guidance,
+  starter locks secret-bearing skills so hidden values can never be
+  overwritten, imported edits annotated user-modified; Advanced
+  registry **Edit…** + Ctrl+K **Edit a skill**; editing counts
+  nothing) and a plain-words **Find a skill** search (shared query with
   Advanced **Filter skills**; starter matches plain words only,
   revealed at ≥7 skills, live count, 2026-12-15), teaching empty
   states, errors in plain language with the next step.

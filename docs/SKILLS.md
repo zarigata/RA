@@ -367,6 +367,50 @@ URLs hidden, private-file warning flagged); Advanced reads the exact
 body, path and source. Reading runs nothing and counts as no use;
 **Use this skill** in the viewer only arms the composer chip.
 
+## Editing a skill from the Board
+
+**Edit this skill** (starter card + viewer, advanced registry
+**Edit…**, Ctrl+K "Edit a skill", 2026-12-15) fixes a skill's words
+without leaving the Board. The client sends a name only
+(`POST /api/skills/edit/load {name, mode}`, 16 KiB cap; path fields
+refused); RA resolves the winning copy (project > user > bundled)
+and returns description / when-to-use / instructions plus the file's
+sha256. Save (`POST /api/skills/edit`, 64 KiB cap — the 8,000-char
+instructions cap with worst-case JSON escapes, mirroring skills-new
+preview) is bound to that hash: a file changed on disk since load
+refuses 409 and nothing is overwritten. The write is atomic
+(temp-then-rename), unknown frontmatter lines are preserved
+verbatim, and the name is fixed in v1 (PROVISIONAL — renaming is
+remove + make). Fields validate like creation: one-line fields
+240 chars, instructions 8,000 (the injection cap); an existing body
+over the cap refuses honestly rather than truncating into loss.
+While a Board run/workflow is active, save refuses 409.
+
+Only RA-owned copies (`.ra/skills`, user or project) are editable —
+the winning copy only, so a project skill shadows the personal one
+for editing exactly as for use. Bundled skills refuse plainly
+("built-in, make your own copy" — the editor offers the make form
+with the name prefilled); compat-folder and symlink copies refuse
+by name, like removal. A broken RA-owned copy (e.g. missing
+description) can be repaired in the editor.
+
+Secrets are the critical case: the starter editor never round-trips
+hidden values. A skill whose text looks secret-bearing is locked in
+Starter with plain guidance to Advanced/CLI — exact fields are not
+even sent — and a crafted starter save refuses with the file
+byte-identical, so a redacted placeholder can never overwrite a
+real secret. Advanced sees exact text and may preserve or remove
+existing secret-looking text, but introducing a new secret value
+refuses in both modes (skill text is shown to the model when used).
+
+Editing an imported skill annotates `.ra-import.json`
+(`editedAt`/`editedBy`/`editCount`) and deliberately does not
+refresh the recorded file hashes: the changed-since-import flag
+stays honest and the skill is presented as user-modified, never
+re-stamped pristine. Editing runs nothing and counts as no use;
+unsaved edits arm the Board leave-guard and cancelling needs an
+explicit discard press.
+
 ## Usage counts (real only)
 
 Actual invocations are counted in `~/.ra/skill-usage.jsonl` — one

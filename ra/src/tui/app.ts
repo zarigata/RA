@@ -29,12 +29,12 @@ import { highlightMatches } from "./fuzzy.ts";
 import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
 import { readablePalette } from "./theme.ts";
-import { loadSkillsForTui, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, type SkillSummary, type PromptUpResult } from "./native.ts";
+import { loadSkillsForTui, loadSkillForTui, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, type SkillSummary, type SkillView, type PromptUpResult } from "./native.ts";
 import { renderMarkdown, visibleWidth, truncateVisible } from "./markdown.ts";
 import { decodeKeys, type Key } from "./keys.ts";
 import { MOUSE_ENTER, MOUSE_EXIT, ALT_ENTER, ALT_EXIT, PASTE_ENTER, PASTE_EXIT, SYNC_BEGIN, SYNC_END, CURSOR_HIDE, CURSOR_SHOW, fg as hexFg, bg as hexBg } from "./mouse.ts";
 import { renderSplashFrame, parseOscColorReply, luminance, OSC_TITLE, OSC_QUERY_BG } from "./splash.ts";
-import { renderMenuOverlay, renderShortcutsOverlay, renderOnboardingOverlay, renderSetupOverlay, renderSkillsOverlay, renderPromptUpOverlay, type MenuEntry, type SetupPhase } from "./overlays.ts";
+import { renderMenuOverlay, renderShortcutsOverlay, renderOnboardingOverlay, renderSetupOverlay, renderSkillsOverlay, renderSkillViewOverlay, renderPromptUpOverlay, type MenuEntry, type SetupPhase } from "./overlays.ts";
 import { buildHeader, buildStatusLine, buildInputLabel, buildHookStrip, footerHints, getTuiGlyphs, useAsciiGlyphs, spinnerFrame, workspaceLabel, contextPctFromLive } from "./chrome.ts";
 import { setHookFiringListener } from "../hooks/runtime.ts";
 import type { HookFiring } from "../hooks/types.ts";
@@ -261,6 +261,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     | { kind: "approval"; req: import("../approvals.ts").ApprovalRequest; selected: number; resolve: (d: import("../approvals.ts").ApprovalDecision) => void }
     | { kind: "plan"; plan: import("../plan-mode.ts").PlanArtifact; selected: number; resolve: (d: import("../plan-mode.ts").PlanDecision) => void }
     | { kind: "skills"; skills: SkillSummary[]; selected: number; unavailable?: string }
+    | { kind: "skillview"; skill: SkillView; scroll: number; maxScroll: number; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } }
     | { kind: "promptup"; result: PromptUpResult; draft: string; scroll: number; maxScroll: number } = null;
   let menuHitbox = new Map<number, number>();
   let onboardHit = { theme: new Map<number, string>(), action: new Map<number, string>() };
@@ -776,6 +777,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       skillsHit = frame.hit;
       out.length = 0;
       out.push(...frame.lines);
+    } else if (modal?.kind === "skillview") {
+      const frame = renderSkillViewOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, skill: modal.skill, scroll: modal.scroll });
+      modal.scroll = frame.scroll; modal.maxScroll = frame.maxScroll;
+      out.length = 0;
+      out.push(...frame.lines);
     } else if (modal?.kind === "promptup") {
       const frame = renderPromptUpOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar, add: sty.ok, remove: sty.err }, original: modal.result.original, improved: modal.result.improved, changes: modal.result.changes, source: modal.result.source, scroll: modal.scroll });
       promptUpHit = frame.hit;
@@ -876,6 +882,13 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (r.ok) cachedSkills = r.skills;
     modal = { kind: "skills", skills: r.skills, selected: 0, unavailable: r.ok ? undefined : r.unavailable };
     if (!r.ok) push("activity", r.unavailable);
+    scheduleRender();
+  };
+  /** Read this skill: exact instructions, scrollable; runs/counts nothing. */
+  const openSkillView = async (name: string, back?: { skills: SkillSummary[]; selected: number; unavailable?: string }) => {
+    const r = await loadSkillForTui(name, opts.cwd);
+    if (!r.ok) { push("activity", r.unavailable); scheduleRender(); return; }
+    modal = { kind: "skillview", skill: r.skill, scroll: 0, maxScroll: 0, back };
     scheduleRender();
   };
   /** PromptUp: show before/after; the draft only changes on explicit accept. */
@@ -1129,7 +1142,13 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     // P9 native surfaces work even while a turn runs (local, no model call).
     if (input === "/skills") { void openSkills(); return; }
     if (input.startsWith("/skills ")) {
-      const name = input.slice(8).trim().split(/\s+/)[0] ?? "";
+      const parts = input.slice(8).trim().split(/\s+/).filter(Boolean);
+      if (parts[0] === "show") {
+        if (parts[1]) void openSkillView(parts[1]);
+        else { push("activity", t("usage: /skills show <name> — /skills lists them")); scheduleRender(); }
+        return;
+      }
+      const name = parts[0] ?? "";
       const r = await loadSkillsForTui(opts.cwd);
       if (!r.ok) { push("activity", r.unavailable); scheduleRender(); return; }
       cachedSkills = r.skills;
@@ -1457,6 +1476,25 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       if (k.type === "up") { modal.selected = Math.max(0, modal.selected - 1); render(); return; }
       if (k.type === "down") { modal.selected = Math.min(Math.max(0, modal.skills.length - 1), modal.selected + 1); render(); return; }
       if (k.type === "enter") { const sk = modal.skills[modal.selected]; if (sk) injectSkill(sk.name); return; }
+      if ((k.type === "text" && (k.text ?? "").trim().toLowerCase() === "v") || k.type === "right") {
+        const sk = modal.skills[modal.selected];
+        if (sk) void openSkillView(sk.name, { skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
+        return;
+      }
+      return;
+    }
+    if (modal?.kind === "skillview") {
+      const page = Math.max(1, screenHeight - 8);
+      if (k.type === "up") { modal.scroll = Math.max(0, modal.scroll - 1); render(); return; }
+      if (k.type === "down") { modal.scroll = Math.min(modal.maxScroll, modal.scroll + 1); render(); return; }
+      if (k.type === "pgup") { modal.scroll = Math.max(0, modal.scroll - page); render(); return; }
+      if (k.type === "pgdn") { modal.scroll = Math.min(modal.maxScroll, modal.scroll + page); render(); return; }
+      const d = skillViewDecision(k as { type: string; text?: string; name?: string });
+      if (d === "inject") injectSkill(modal.skill.name);
+      else if (d === "back") {
+        modal = modal.back ? { kind: "skills", ...modal.back } : null;
+        scheduleRender();
+      }
       return;
     }
     // P8 W1-M4: user keybinds (config.keybinds) run before defaults.
@@ -1475,7 +1513,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         const ev = k.event;
         if (ev.kind === "wheel-up" || ev.kind === "wheel-down") {
           const dir = ev.kind === "wheel-up" ? -1 : 1;
-          if (modal?.kind === "promptup") {
+          if (modal?.kind === "promptup" || modal?.kind === "skillview") {
             modal.scroll = Math.max(0, Math.min(modal.maxScroll, modal.scroll + dir * 3));
           } else if (modal?.kind === "menu") {
             const n = modal.entries.filter((e) => !e.separator).length;
@@ -1533,6 +1571,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
           if (sk) injectSkill(sk.name); else { modal = null; scheduleRender(); }
           return;
         }
+        if (modal?.kind === "skillview") return;
         if (modal?.kind === "promptup") {
           const hit = promptUpHit.get(ev.y);
           if (hit === "accept" || hit === "keep") decidePromptUp(hit);

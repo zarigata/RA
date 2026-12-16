@@ -103,7 +103,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ["agent:<name> <task>", t("delegate directly to one agent")],
   ["@file", t("attach a project file to the prompt")],
   ["!shell", t("run a shell command (standard tools apply)")],
-  ["/skills", t("browse native skills — enter injects /<name>")],
+  ["/skills", t("browse native skills — enter injects /<name>, v reads it")],
   ["/promptup", t("improve the current draft — before/after, you accept or keep")],
 ];
 
@@ -305,7 +305,7 @@ export function renderSkillsOverlay(opts: {
   const st = opts.style;
   const lines: string[] = [];
   const hit = new Map<number, number>();
-  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, esc closes  "))));
+  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, esc closes  "))));
   lines.push("");
   if (opts.unavailable) {
     lines.push(st.muted(fit(W, `  ${opts.unavailable}`)));
@@ -336,8 +336,85 @@ export function renderSkillsOverlay(opts: {
     lines.push(...detail.slice(0, Math.max(0, H - 1 - lines.length)));
   }
   while (lines.length < H - 1) lines.push("");
-  lines.push(st.muted(fit(W, t("  ↑↓ select · enter inject · esc close  "))));
+  lines.push(st.muted(fit(W, t("  ↑↓ select · enter inject · v read · esc close  "))));
   return { lines, hit };
+}
+
+export interface SkillViewFrame {
+  lines: string[];
+  /** Clamped scroll offset actually rendered. */
+  scroll: number;
+  /** Largest useful scroll offset for this body/viewport. */
+  maxScroll: number;
+}
+
+/** Wrap one body line preserving its indent; hard-split overlong tokens. */
+function wrapBodyLine(text: string, width: number): string[] {
+  if (!text.trim()) return [""];
+  const indent = text.match(/^ */)![0].slice(0, Math.max(0, width - 10));
+  const room = Math.max(10, width - indent.length);
+  const out: string[] = [];
+  let line = "";
+  for (const rawWord of text.trim().split(/ +/)) {
+    let word = rawWord;
+    while (visibleWidth(word) > room) {
+      if (line) { out.push(indent + line); line = ""; }
+      out.push(indent + word.slice(0, room));
+      word = word.slice(room);
+    }
+    if (line && visibleWidth(line) + 1 + visibleWidth(word) > room) { out.push(indent + line); line = word; }
+    else line = line ? `${line} ${word}` : word;
+  }
+  if (line || !out.length) out.push(indent + line);
+  return out;
+}
+
+/**
+ * "Read this skill" viewer (P9 TUI parity): exact instructions RA would
+ * follow, header/footer pinned, body scrolls (↑↓/pgup/pgdn/wheel).
+ * Reading runs nothing; enter injects, esc returns to the skills list.
+ * Body text arrives terminal-sanitised from tui/native.ts.
+ */
+export function renderSkillViewOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  skill: { name: string; description: string; whenToUse?: string; source: string; body: string; bodyChars: number; bodyTruncated: boolean };
+  scroll?: number;
+}): SkillViewFrame {
+  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const st = opts.style;
+  const sk = opts.skill;
+  const inner = Math.max(20, W - 4);
+  const header = [
+    st.bar(fit(W, t("  /{0}  [{1}] — read only, nothing runs  ", sk.name, sk.source))),
+    ...wrapPlain(sk.description, inner).slice(0, 2).map((l) => st.muted(fit(W, `  ${l}`))),
+    ...(sk.whenToUse ? wrapPlain(t("when: {0}", sk.whenToUse), inner).slice(0, 2).map((l) => fit(W, `  ${l}`)) : []),
+    "",
+  ];
+  const body: string[] = [];
+  if (!sk.body.trim()) {
+    body.push(st.muted(fit(W, t("  (this skill has no instructions — its body is empty)"))));
+  } else {
+    for (const raw of sk.body.split("\n")) {
+      for (const l of wrapBodyLine(raw, inner)) body.push(fit(W, `  ${l}`));
+    }
+  }
+  if (sk.bodyTruncated) {
+    body.push("");
+    body.push(st.muted(fit(W, t("  … showing the first 8,000 of {0} characters — RA follows at most 8,000 when the skill runs", sk.bodyChars.toLocaleString("en-US")))));
+  }
+  const footer = st.muted(fit(W, t("  ↑↓ / pgup pgdn scroll · enter use this skill · esc back to skills  ")));
+  const viewH = Math.max(1, H - header.length - 2); // scroll-hint row + footer
+  const maxScroll = Math.max(0, body.length - viewH);
+  const scroll = Math.max(0, Math.min(opts.scroll ?? 0, maxScroll));
+  const lines = [...header, ...body.slice(scroll, scroll + viewH)];
+  while (lines.length < H - 2) lines.push("");
+  lines.push(maxScroll > 0
+    ? st.muted(fit(W, t("  {0}–{1} of {2} lines", scroll + 1, Math.min(body.length, scroll + viewH), body.length)))
+    : "");
+  lines.push(footer);
+  return { lines: lines.slice(0, H), scroll, maxScroll };
 }
 
 export interface PromptUpFrame {

@@ -60,7 +60,7 @@ export function normalizeSkills(raw: unknown): SkillSummary[] {
     out.push({
       name,
       description: str(rec.description) ?? str(rec.summary) ?? "(no description)",
-      whenToUse: str(rec.whenToUse) ?? str(rec.when_to_use) ?? str(rec.when) ?? str(rec.trigger),
+      whenToUse: (() => { const w = str(rec.whenToUse) ?? str(rec.when_to_use) ?? str(rec.when) ?? str(rec.trigger); return w ? sanitizeTerminalText(w) : undefined; })(),
       source: str(rec.source) ?? str(rec.origin) ?? "user",
     });
   }
@@ -189,4 +189,101 @@ export function promptUpDecision(key: { type: string; text?: string; name?: stri
  */
 export function applyPromptUpDecision(original: string, result: PromptUpResult, decision: PromptUpDecision): string {
   return decision === "accept" ? result.improved : original;
+}
+
+// ---------- TUI "read this skill" viewer (P9 TUI parity, 2026-12-15) ----------
+//
+// Board (Read this skill) and CLI (`ra skills show`) can read a skill's
+// exact instructions; the TUI overlay could only inject blind. The viewer
+// shows the exact body (TUI is a local advanced surface, like Board
+// advanced) capped at the 8,000-char injection cap — what you read is
+// what RA would follow — with the real total named when capped.
+// Reading counts nothing and runs nothing.
+
+/** Matches the skill-body injection cap (`loadSkillBody` 8,000). */
+export const SKILL_VIEW_BODY_CAP = 8_000;
+
+export interface SkillView {
+  name: string;
+  description: string;
+  whenToUse?: string;
+  source: string;
+  /** Exact instruction body, terminal-sanitised, capped at the injection cap. */
+  body: string;
+  /** Real body size before the cap, and whether the cap cut it. */
+  bodyChars: number;
+  bodyTruncated: boolean;
+}
+
+export type SkillViewLoad =
+  | { ok: true; skill: SkillView }
+  | { ok: false; unavailable: string };
+
+/**
+ * Strip terminal control/escape sequences from untrusted skill text
+ * before it is rendered: CSI/OSC/other ESC sequences, C0/C1 controls
+ * (CR-overwrite included), DEL, and bidi overrides (trojan-source).
+ * Newlines survive; tabs expand to two spaces. A hostile imported
+ * skill must not be able to paint over the TUI or retitle the window.
+ */
+export function sanitizeTerminalText(text: string): string {
+  return text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "") // OSC … BEL/ST (unterminated too)
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "") // CSI
+    .replace(/\x1b[ -/]*[0-~]/g, "") // remaining ESC sequences
+    .replace(/\r\n?/g, "\n")
+    .replace(/\t/g, "  ")
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "");
+}
+
+type SkillViewModule = { getSkill?: (name: string, cwd: string) => unknown };
+
+/**
+ * Load one skill's full detail through the registry contract (winning
+ * copy, same precedence as inject). `importer` is injectable for tests.
+ */
+export async function loadSkillForTui(
+  name: string,
+  cwd: string,
+  importer: () => Promise<SkillViewModule> = () => import("../skills.ts") as Promise<SkillViewModule>,
+): Promise<SkillViewLoad> {
+  if (!SKILL_NAME_RE.test(name) || name.length > 64) {
+    return { ok: false, unavailable: `skill '${name}' not found — /skills lists them` };
+  }
+  try {
+    const mod = await importer();
+    if (typeof mod.getSkill !== "function") {
+      return { ok: false, unavailable: "skills registry unavailable: ra/src/skills.ts has no getSkill export" };
+    }
+    const rec = asRecord(await mod.getSkill(name, cwd));
+    if (!rec || typeof rec.body !== "string") {
+      return { ok: false, unavailable: `skill '${name}' not found — /skills lists them` };
+    }
+    const rawBody = rec.body;
+    return {
+      ok: true,
+      skill: {
+        name: str(rec.name) ?? name,
+        description: sanitizeTerminalText(str(rec.description) ?? str(rec.summary) ?? "(no description)"),
+        whenToUse: (() => { const w = str(rec.whenToUse) ?? str(rec.when_to_use) ?? str(rec.when) ?? str(rec.trigger); return w ? sanitizeTerminalText(w) : undefined; })(),
+        source: str(rec.source) ?? str(rec.origin) ?? "user",
+        body: sanitizeTerminalText(rawBody.slice(0, SKILL_VIEW_BODY_CAP)),
+        bodyChars: rawBody.length,
+        bodyTruncated: rawBody.length > SKILL_VIEW_BODY_CAP,
+      },
+    };
+  } catch (e) {
+    return { ok: false, unavailable: `skills registry unavailable: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+export type SkillViewDecision = "inject" | "back" | null;
+
+/** Viewer keys: enter uses the skill, esc/q goes back to the list. */
+export function skillViewDecision(key: { type: string; text?: string; name?: string }): SkillViewDecision {
+  if (key.type === "enter") return "inject";
+  if (key.type === "escape") return "back";
+  if (key.type === "ctrl" && key.name === "c") return "back";
+  if (key.type === "text" && (key.text ?? "").trim().toLowerCase() === "q") return "back";
+  return null;
 }

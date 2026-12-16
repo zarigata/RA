@@ -382,6 +382,8 @@ Bench:
                              §18 hybrid bench (P7): local-only vs cloud-only vs hybrid vs hybrid+experience, held-out seeded
   ra bench protocol plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal] [--model <id>] [--seed N] [--runs K] [--budget USD] [--json]
                              P10.6a comparison protocol: pinned manifest + seeded paired order, dry-run/mock only (never live)
+  ra bench manifest [show|validate|dry-run|atif] [--artifact PATH] [--file PATH] [--task-file PATH] [--session-file PATH] [--json]
+                             P11.2 community-manifest readiness: manifest gen/validate, headless task dry-run, ATIF export (submission + live gated)
 
 Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
 BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run ./install)"; } })()})
@@ -607,7 +609,7 @@ if (args[0] === "security") {
 
 if (args[0] === "benchmark" || args[0] === "bench") {
   validateFlags({
-    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles", "--arms", "--seed", "--deadline-ms"],
+    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles", "--arms", "--seed", "--deadline-ms", "--artifact", "--file", "--task-file", "--trajectory-file", "--session-file"],
     bool: ["--json", "--live", "--generic", "--coder", "--coder-first", "--ownwork", "--controls", "--no-pace", "--keep-scratch"],
     maxPositional: 2,
     usage: "ra bench list|controls|plan|summary|run --suite tb|pro|ownwork --model <id>|external <suite> --model <id>|hybrid plan|run|summary [--json]",
@@ -687,6 +689,79 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       process.exit(EXIT.USAGE);
     } catch (e) {
       console.error(`ra bench hybrid: ${String(e instanceof Error ? e.message : e)}`);
+      process.exit(EXIT.RUNTIME);
+    }
+  }
+  // P11.2 community-manifest readiness: generate/validate the board
+  // manifest, dry-run the headless task contract, export ATIF from a
+  // recorded session. Readiness only — submission is public and
+  // needs the director's word; live runs need director budget.
+  if (sub === "manifest") {
+    const msub = args[2] ?? "show";
+    const asJson = args.includes("--json");
+    if (args.includes("--live")) { console.error("ra bench manifest: live headless runs are not authorized here (director budget + live runner queued, ROADMAP P11.2); dry-run only"); process.exit(EXIT.USAGE); }
+    if (!["show", "validate", "dry-run", "atif"].includes(msub)) { console.error(`ra bench manifest: unknown subcommand '${msub}'. Usage: ra bench manifest [show|validate|dry-run|atif] [--artifact PATH] [--file PATH] [--task-file PATH] [--session-file PATH] [--json]`); process.exit(EXIT.USAGE); }
+    try {
+      const manifestMod = await import("./bench/manifest.ts");
+      const { readFileSync } = await import("node:fs");
+      const readCapped = (path: string, what: string): string => {
+        const text = readFileSync(path, "utf8");
+        if (new TextEncoder().encode(text).length > manifestMod.MAX_TASK_FILE_BYTES * 16) {
+          throw new manifestMod.ManifestError(`${what}: file exceeds ${manifestMod.MAX_TASK_FILE_BYTES * 16} bytes — refused`);
+        }
+        return text;
+      };
+      if (msub === "show") {
+        const artifactPath = flagValue("--artifact");
+        const artifact = artifactPath
+          ? { name: artifactPath.split(/[\\/]/).pop()!, bytes: new Uint8Array(readFileSync(artifactPath)) }
+          : undefined;
+        const manifest = manifestMod.buildCommunityManifest({ version: RA_VERSION, ...(artifact ? { artifact } : {}) });
+        const errors = manifestMod.validateCommunityManifest(manifest);
+        if (errors.length) { console.error(`ra bench manifest: generated manifest invalid: ${errors.join("; ")}`); process.exit(EXIT.RUNTIME); }
+        console.log(asJson ? JSON.stringify(manifest, null, 2) : manifestMod.formatManifestSummary(manifest));
+        process.exit(EXIT.OK);
+      }
+      if (msub === "validate") {
+        const file = flagValue("--file");
+        if (!file) { console.error("ra bench manifest validate: --file <manifest.json> is required"); process.exit(EXIT.USAGE); }
+        let parsed: unknown;
+        try { parsed = JSON.parse(readCapped(file, "manifest file")); }
+        catch { console.error("ra bench manifest validate: file is not valid JSON"); process.exit(EXIT.RUNTIME); }
+        const errors = manifestMod.validateCommunityManifest(parsed);
+        if (asJson) console.log(JSON.stringify({ valid: errors.length === 0, errors }, null, 2));
+        else console.log(errors.length ? `manifest INVALID:\n${errors.map((e) => `  - ${e}`).join("\n")}` : "manifest valid (readiness only — submission gated on director word)");
+        process.exit(errors.length ? EXIT.RUNTIME : EXIT.OK);
+      }
+      if (msub === "dry-run") {
+        const taskFile = flagValue("--task-file");
+        if (!taskFile) { console.error("ra bench manifest dry-run: --task-file <path> is required"); process.exit(EXIT.USAGE); }
+        const result = manifestMod.dryRunHeadless(readCapped(taskFile, "task file"), { version: RA_VERSION });
+        if (asJson) console.log(JSON.stringify(result, null, 2));
+        else {
+          console.log(`headless dry-run (lane ${result.lane}, live ${result.live}): task ${result.task.taskId ?? "(unnamed)"} · format ${result.task.format} · instruction ${result.task.instruction.length} chars`);
+          console.log(manifestMod.formatManifestSummary(result.manifest));
+          console.log(`would run: ${result.wouldRun}`);
+          console.log(`refusal: ${result.refusal}`);
+        }
+        process.exit(result.manifestErrors.length ? EXIT.RUNTIME : EXIT.OK);
+      }
+      // atif: export a recorded session file (JSON) as ATIF trajectory.
+      const sessionFile = flagValue("--session-file");
+      if (!sessionFile) { console.error("ra bench manifest atif: --session-file <session.json> is required"); process.exit(EXIT.USAGE); }
+      let rawSession: unknown;
+      try { rawSession = JSON.parse(readCapped(sessionFile, "session file")); }
+      catch { console.error("ra bench manifest atif: session file is not valid JSON"); process.exit(EXIT.RUNTIME); }
+      const { normalizeSession } = await import("./server/session.ts");
+      const session = normalizeSession(rawSession, "");
+      if (!session) { console.error("ra bench manifest atif: session file shape unusable (no messages)"); process.exit(EXIT.RUNTIME); }
+      const atif = manifestMod.sessionToAtif(session, { version: RA_VERSION });
+      const errors = manifestMod.validateAtif(atif);
+      if (errors.length) { console.error(`ra bench manifest atif: export invalid: ${errors.join("; ")}`); process.exit(EXIT.RUNTIME); }
+      console.log(JSON.stringify(atif, null, 2));
+      process.exit(EXIT.OK);
+    } catch (e) {
+      console.error(`ra bench manifest: ${String(e instanceof Error ? e.message : e)}`);
       process.exit(EXIT.RUNTIME);
     }
   }

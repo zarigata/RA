@@ -269,3 +269,4 @@ ra/tests/board-skill-run.test.ts
 ra/tests/harness-resolved-config.test.ts
 ra/tests/security-secret-scan.test.ts
 ra/tests/endpoint-errors.test.ts
+ra/tests/bench-manifest.test.ts

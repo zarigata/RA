@@ -3,9 +3,9 @@
 // via synthetic inputs; hostile bodies must never leak keys/hosts
 // into classified output; wiring pins prove kind/retry behaviour is
 // unchanged (classification is surfacing, no silent fallback).
-// Installer pins are static (scripts are read, never executed here):
-// the dynamic clean-install/update/idempotency matrix needs a
-// disposable HOME + network-free fake remote and stays queued.
+// Installer pins here are static (scripts are read, never executed
+// here); the dynamic clean-install/update/idempotency matrix lives
+// in installer-dynamic.test.ts (disposable HOME + local fake remote).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -243,8 +243,9 @@ describe("installer acceptance static pins (scripts read, never executed)", () =
     expect(installRa.indexOf("RA_INSTALL_FORCE")).toBeLessThan(installRa.indexOf("reset -q --hard"));
     // ./install writes .env only when absent (re-runs keep user config).
     expect(install).toContain('if [[ ! -f "$ANUBIS_HOME/.env" ]]');
-    // PATH persistence is grep-guarded (idempotent) and uses the real BIN_DIR.
-    expect(installRa).toContain('grep -qs "$2" "$1"');
+    // PATH persistence is grep-guarded (idempotent, fixed-string so
+    // regex chars in a path can't false-match) and uses the real BIN_DIR.
+    expect(installRa).toContain('grep -Fqs -- "$2" "$1"');
     expect(installRa).toContain('export PATH=\\"$BIN_DIR:\\$PATH\\"');
     // Links are replaced in place, not appended/duplicated.
     expect(install).toContain("ln -sfn");

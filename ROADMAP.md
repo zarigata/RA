@@ -1122,9 +1122,38 @@ stays unmerged.
   live adapters (external-cli A / ra-cloud B / ra-local C /
   ra-hybrid D) behind director budget + disposable-workspace
   runner + parent-timeout process-tree kill; ≥30 held-out task set
-  + hidden-test verifier wiring; confidence intervals / time-to-
-  green / intervention count in report; JSONL row persistence under
-  benchmarks/runs/; then (b) and (c) below.
+  + hidden-test verifier wiring; then (b) and (c) below.
+  **(a) REPORT/PERSISTENCE RESIDUAL DONE 2026-12-16 (`7e4a9c0`):**
+  Wilson 95% CIs on all-started/judgeable/paired-clean arm pass
+  rates (`wilsonInterval` in `ra/src/bench/stats.ts`, single source
+  beside the paired bootstrap; n=0 or NaN/negative successes =
+  null rate, never fake 0%); per-task time-to-green (first passing
+  trial wall time + cumulative incl. retries, null when never green
+  or elapsed unmeasured, never 0) with medians + never-green list;
+  `intervention_count` row field (null = not recorded, mock default;
+  NaN/negative/fractional/huge/non-number nulled by name in
+  `intervention_invalid_reason`, cap 10,000/cell PROVISIONAL) +
+  report totals (arm total only when every row recorded);
+  JSONL persistence — pure `serializeProtocolRowsJsonl` (re-scrubs
+  free text, re-validates interventions, refuses live/non-mock
+  rows, hash pins intact) + `writeProtocolRowsJsonl` (refuses
+  overwrite unless force, fsync, sha256 of bytes) wired as
+  `ra bench protocol dry-run --out FILE [--force]` (plan/--live
+  refused; help registry updated, completions generated from it).
+  *Proof:* bench-protocol+bench-stats **62/0** (12 new: Wilson known
+  values/hostile, CI denominators, time-to-green/never-green/
+  unmeasured, intervention complete/partial/hostile matrix, JSONL
+  redaction/live-refusal/overwrite/force/hash, CLI wiring);
+  neighbours 88/1 (sessions --json 5 s timeout, 11.4 s wall solo at
+  0.7 s CPU — accumulated session scan, untouched); full ra offline
+  **4,068 pass / 5 fail / 2 skip** across 278 files — all 5 fails
+  5 s contention timeouts (session×2, sessions-v2 fork, REPOMAP,
+  board narrow-render) solo-rerun green (4 files **50/0**),
+  effective 4,073/0/2; anubis **394 pass / 5 skip / 0 fail** across
+  42 files. CLI dry-run --out verified live on tb suite (12 rows,
+  overwrite refused exit 1, --force ok, plan/--live exit 2).
+  No UI changed, no captures. Mock/recorded only; promotion and
+  --live stay refused.
   (b) **DONE 2026-12-16 (loop iteration, `e7183b7`+`3f695b3`):**
   `ra/src/security/secret-scan.ts` + CLI `ra security scan-history
   [--cwd DIR] [--json] [--max-blob-bytes N]` (exit 1 suspected /

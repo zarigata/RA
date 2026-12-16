@@ -1239,14 +1239,48 @@ stays unmerged.
   sessions-v2 fork — settled rerun **16/0**, effective 3,589/0);
   anubis offline **385 pass / 2 skip / 0 fail** across 40 files.
   No UI surface changed, no captures. *Residuals (queued):*
-  dynamic installer matrix (clean install / update / idempotency
-  in a disposable HOME against a local fake remote — static pins
-  only this slice; scripts were not executed), bun bootstrap
+  bun bootstrap
   `curl|bash` pinning/verification (exactly one pipe-to-shell,
   pinned by test so no new ones appear silently), release/commit
   pinning + artifact checksum for the one-liner, doctor endpoint-
   health surfacing of endpointClass, live endpoint smoke only
   when authorized.
+  **(c) DYNAMIC INSTALLER MATRIX DONE 2026-12-16 (loop iteration,
+  `bc944fd`):** `ra/tests/installer-dynamic.test.ts` **16/0**
+  (registered in `scripts/offline-tests.txt`) EXECUTES the real
+  `install-ra.sh` — delegating to the real `./install` copied into
+  the fixture tree — only in a disposable temp HOME against a local
+  `file://` fake remote (curl stubbed to fail loudly, bun/git
+  already on PATH so no bootstrap, real HOME/rc/~/.local never
+  touched): clean install custom + default bin (clone, links, .env,
+  rc line = real `RA_INSTALL_DIR`, no hardcoded ~/.local/bin),
+  idempotency (HEAD unchanged, rc line once, incl. bin already on
+  PATH), clean update fast-forward, dirty-tree refusal, local-
+  commits-ahead refusal, `RA_INSTALL_FORCE=1` override for both
+  (exact value only; untracked files survive force — pinned, not
+  widened), spaces in root/bin, non-git non-empty + regular-file
+  install dir, missing remote, relative install paths, unknown
+  `RA_REPO_REF`, `RA_REPO_URL` vs clone-origin mismatch, existing
+  empty dir, seeded .bashrc+.zshrc. Matrix-first proof: **5 pass /
+  11 fail** pre-fix. Defects fixed in `install-ra.sh`: empty HOME
+  (no rc files) got NO rc PATH line yet claimed done — now creates
+  the current shell's rc; rc line now always persisted (was skipped
+  when bin already on PATH); bogus `~/.bun` rc line when bun lives
+  elsewhere (now only when that bin dir exists, custom
+  `BUN_INSTALL` honoured); rc grep fixed-string; unnamed raw git
+  fatals now named `install-ra:` refusals (non-git/file install
+  dir, clone failure, bad ref, relative paths, origin mismatch,
+  `./install` / `--version` failure, HOME unset). *Proof:* scoped
+  installer-dynamic+endpoint-errors+offline-list-drift **32/0**;
+  full ra offline list in 2 chunks **3,699 pass / 5 fail** across
+  239 file-runs — all 5 fails 5 s session/board contention timeouts
+  (daemon, cli-help sessions, board-transcript, session,
+  sessions-v2) solo-rerun green (**101/0** across those 5 files),
+  effective **3,704/0**; anubis **385 pass / 2 skip / 0 fail**
+  across 40 files. No UI changed, no screenshots. Mock/recorded
+  only, no paid/live runs. *Residuals still queued:* bun bootstrap
+  `curl|bash` pinning/verification, release/commit pinning +
+  artifact checksum, doctor endpoint-health surfacing (above).
 
 ## P11 — HF Harness Leaderboard adoption (director order 2026-12-16 15:48 -03)
 

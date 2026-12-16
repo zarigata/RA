@@ -1512,14 +1512,17 @@ function renderBand(band: BandState): string {
 
 function renderTasks(tasks: TaskRow[], total = tasks.length): string {
   if (!tasks.length) return `<p class="empty">No tasks recorded yet.</p>`;
+  // data-label names each field in the narrow stacked-card layout
+  // (<=900px), where the header row is visually hidden; the client
+  // re-render in renderTasksInto carries the same labels.
   const rows = tasks
     .map(
       (t) =>
         `<tr data-status="${escapeHtml(t.status)}" data-title="${escapeHtml(t.title.toLowerCase())}">` +
-        `<td>${escapeHtml(t.title)}</td><td><span class="pill pill-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></td>` +
-        `<td class="num">${fmtUsd(t.costUsd)}</td><td class="num">${fmtTokens(t.tokensIn + t.tokensOut)}</td>` +
-        `<td class="num">${fmtMs(t.durationMs)}</td><td class="num">${Math.round(t.reuse * 100)}%</td>` +
-        `<td>${escapeHtml(t.tests)}</td><td class="num">${t.nodes}</td></tr>`,
+        `<td data-label="Task">${escapeHtml(t.title)}</td><td data-label="Status"><span class="pill pill-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></td>` +
+        `<td class="num" data-label="Cost">${fmtUsd(t.costUsd)}</td><td class="num" data-label="Tokens">${fmtTokens(t.tokensIn + t.tokensOut)}</td>` +
+        `<td class="num" data-label="Time">${fmtMs(t.durationMs)}</td><td class="num" data-label="Reuse*">${Math.round(t.reuse * 100)}%</td>` +
+        `<td data-label="Tests">${escapeHtml(t.tests)}</td><td class="num" data-label="Nodes">${t.nodes}</td></tr>`,
     )
     .join("");
   return `<table id="board-table"><thead><tr><th>Task</th><th>Status</th><th class="num">Cost</th><th class="num">Tokens</th><th class="num">Time</th><th class="num">Reuse*</th><th>Tests</th><th class="num">Nodes</th></tr></thead><tbody>${rows}</tbody></table>
@@ -2202,6 +2205,31 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #sessions-section td:first-child::before{display:none}
   #sessions-section td.session-action-cell::before{display:none}
   #sessions-section td.session-action-cell .btn{min-height:2.75rem}
+}
+/* ---- past-tasks stacked rows (narrow, P9) ----
+   The 8-column advanced past-tasks table becomes one card per
+   task at <=900px, same pattern as the skills registry, harness
+   profiles and sessions: same DOM, same exact fields, keyboard
+   order = visual order; column names ride on data-label so
+   Tests/Nodes keep their names when the header row is visually
+   hidden. Scoped to #board so the workflow-compare table in the
+   same section keeps its own layout. The reuse footnote and
+   capped-count note stay under the cards; filtered-out rows
+   (inline display from the filter) stay hidden. */
+@media(max-width:900px){
+  #board-section #board .table-scroll-inner{overflow-x:visible}
+  #board-section #board .table-scroll[data-more-right="true"]::after{display:none}
+  #board-section #board table{display:block;min-width:0;width:100%}
+  #board-section #board thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #board-section #board tbody{display:block}
+  #board-section #board tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #board-section #board tbody tr[hidden]{display:none}
+  #board-section #board td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #board-section #board td:last-child{border-bottom:none}
+  #board-section #board td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #board-section #board td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #board-section #board td:first-child::before{display:none}
+  #board-section #board .pill{white-space:normal;overflow-wrap:anywhere}
 }
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}
@@ -2902,6 +2930,11 @@ function renderTasksInto(container, tasks, total) {
     tr.appendChild(el('td', 'num', Math.round(t.reuse * 100) + '%'));
     tr.appendChild(el('td', null, t.tests));
     tr.appendChild(el('td', 'num', String(t.nodes)));
+    // Narrow stacked rows name each field from data-label (the
+    // header row is visually hidden there); Tests/Nodes wrap
+    // under their own task instead of scrolling off-screen.
+    const taskCellLabels = ['Task', 'Status', 'Cost', 'Tokens', 'Time', 'Reuse*', 'Tests', 'Nodes'];
+    Array.from(tr.children).forEach((td, i) => { td.dataset.label = taskCellLabels[i] || ''; });
     tbody.appendChild(tr);
   }
   table.appendChild(tbody); container.appendChild(table);

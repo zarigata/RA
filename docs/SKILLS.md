@@ -424,6 +424,27 @@ re-stamped pristine. Editing runs nothing and counts as no use;
 unsaved edits arm the Board leave-guard and cancelling needs an
 explicit discard press.
 
+## Editing a skill from the TUI
+
+In the TUI skills browser (`/skills`), **e** on a skill — **e** in the
+read viewer, or `/skills edit <name>` anywhere — edits it without
+leaving RA (2026-12-15). The winning RA-owned copy opens in `$EDITOR`
+(the existing suspend/resume editor path) as a labelled doc:
+`Description:` and `When to use:` lines, a `---` separator, then the
+instructions; the name is fixed (renaming is remove + make). Saving
+goes through the same core as the Board editor in advanced mode (the
+TUI is a local advanced surface, exact text): bundled, compat-folder
+and symlink copies refuse by name before the editor opens, the save
+is bound to the load-time file hash (changed on disk while editing
+refuses, nothing overwritten), unknown frontmatter is preserved, a
+new secret value refuses and is never echoed, a busy turn refuses,
+and imported edits annotate `.ra-import.json` with
+`editedBy: "tui"` without re-stamping the recorded hashes. Quitting
+without saving, changing nothing, or handing back a malformed doc
+(no `---` separator, unlabelled lines above it) changes nothing and
+says so. Editing runs nothing and counts as no use; you return to
+the list or viewer you came from, refreshed.
+
 ## Usage counts (real only)
 
 Actual invocations are counted in `~/.ra/skill-usage.jsonl` — one

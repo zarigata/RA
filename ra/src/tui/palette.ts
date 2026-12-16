@@ -8,6 +8,7 @@ export type PaletteAction =
   | { type: "command"; command: string }
   | { type: "skill"; name: string }
   | { type: "skills" }
+  | { type: "skills-new" }
   | { type: "promptup" }
   | { type: "insert"; text: string }
   | { type: "theme"; theme: string }
@@ -158,6 +159,7 @@ export async function collectProjectFiles(cwd: string, limit = 400): Promise<str
 export function nativeCommandEntries(): PaletteEntry[] {
   return [
     { label: "/skills", category: "command", detail: "browse bundled/user/project skills — pick one to inject", action: { type: "skills" } },
+    { label: "/skills new", category: "command", detail: "make your own skill — plain words, then your editor, then a preview", action: { type: "skills-new" } },
     { label: "/promptup", category: "command", detail: "improve the current draft — before/after, you accept or keep", action: { type: "promptup" } },
   ];
 }

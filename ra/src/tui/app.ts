@@ -29,12 +29,12 @@ import { highlightMatches } from "./fuzzy.ts";
 import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
 import { readablePalette } from "./theme.ts";
-import { loadSkillsForTui, loadSkillForTui, editSkillForTui, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, type SkillSummary, type SkillView, type PromptUpResult } from "./native.ts";
+import { loadSkillsForTui, loadSkillForTui, editSkillForTui, createSkillForTui, emptySkillNewForm, skillNewFormKey, skillNewPreviewDecision, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, type SkillSummary, type SkillView, type SkillNewForm, type SkillNewPreviewView, type PromptUpResult } from "./native.ts";
 import { renderMarkdown, visibleWidth, truncateVisible } from "./markdown.ts";
 import { decodeKeys, type Key } from "./keys.ts";
 import { MOUSE_ENTER, MOUSE_EXIT, ALT_ENTER, ALT_EXIT, PASTE_ENTER, PASTE_EXIT, SYNC_BEGIN, SYNC_END, CURSOR_HIDE, CURSOR_SHOW, fg as hexFg, bg as hexBg } from "./mouse.ts";
 import { renderSplashFrame, parseOscColorReply, luminance, OSC_TITLE, OSC_QUERY_BG } from "./splash.ts";
-import { renderMenuOverlay, renderShortcutsOverlay, renderOnboardingOverlay, renderSetupOverlay, renderSkillsOverlay, renderSkillViewOverlay, renderPromptUpOverlay, type MenuEntry, type SetupPhase } from "./overlays.ts";
+import { renderMenuOverlay, renderShortcutsOverlay, renderOnboardingOverlay, renderSetupOverlay, renderSkillsOverlay, renderSkillViewOverlay, renderSkillNewOverlay, renderSkillNewPreviewOverlay, renderPromptUpOverlay, type MenuEntry, type SetupPhase } from "./overlays.ts";
 import { buildHeader, buildStatusLine, buildInputLabel, buildHookStrip, footerHints, getTuiGlyphs, useAsciiGlyphs, spinnerFrame, workspaceLabel, contextPctFromLive } from "./chrome.ts";
 import { setHookFiringListener } from "../hooks/runtime.ts";
 import type { HookFiring } from "../hooks/types.ts";
@@ -262,6 +262,8 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     | { kind: "plan"; plan: import("../plan-mode.ts").PlanArtifact; selected: number; resolve: (d: import("../plan-mode.ts").PlanDecision) => void }
     | { kind: "skills"; skills: SkillSummary[]; selected: number; unavailable?: string }
     | { kind: "skillview"; skill: SkillView; scroll: number; maxScroll: number; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } }
+    | { kind: "skillnew"; form: SkillNewForm; back?: { skills: SkillSummary[]; selected: number; unavailable?: string } }
+    | { kind: "skillnewpreview"; preview: SkillNewPreviewView; resolve: (yes: boolean) => void }
     | { kind: "promptup"; result: PromptUpResult; draft: string; scroll: number; maxScroll: number } = null;
   let menuHitbox = new Map<number, number>();
   let onboardHit = { theme: new Map<number, string>(), action: new Map<number, string>() };
@@ -782,6 +784,12 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       modal.scroll = frame.scroll; modal.maxScroll = frame.maxScroll;
       out.length = 0;
       out.push(...frame.lines);
+    } else if (modal?.kind === "skillnew") {
+      out.length = 0;
+      out.push(...renderSkillNewOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, form: modal.form }));
+    } else if (modal?.kind === "skillnewpreview") {
+      out.length = 0;
+      out.push(...renderSkillNewPreviewOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar }, preview: modal.preview }));
     } else if (modal?.kind === "promptup") {
       const frame = renderPromptUpOverlay({ screenW: W, screenH: H, style: { accent: sty.accent, strong: sty.strong, muted: sty.muted, bar: sty.bar, add: sty.ok, remove: sty.err }, original: modal.result.original, improved: modal.result.improved, changes: modal.result.changes, source: modal.result.source, scroll: modal.scroll });
       promptUpHit = frame.hit;
@@ -934,6 +942,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (type === "explorer") { openExplorer(); return; }
     if (type === "skill") { injectSkill(String(a.name)); return; }
     if (type === "skills") { void openSkills(); return; }
+    if (type === "skills-new") { openSkillNew(); return; }
     if (type === "promptup") { void openPromptUp(""); return; }
   };
 
@@ -1143,6 +1152,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (input === "/skills") { void openSkills(); return; }
     if (input.startsWith("/skills ")) {
       const parts = input.slice(8).trim().split(/\s+/).filter(Boolean);
+      if (parts[0] === "new") { openSkillNew(undefined, parts.slice(1).join(" ")); return; }
       if (parts[0] === "show") {
         if (parts[1]) void openSkillView(parts[1]);
         else { push("activity", t("usage: /skills show <name> — /skills lists them")); scheduleRender(); }
@@ -1458,6 +1468,50 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       scheduleRender();
     }
   };
+  /** Make your own skill: plain-words form → $EDITOR instructions →
+   *  Board-core preview → confirm. Lands in the read viewer of the new
+   *  skill (back = refreshed list); cancel at any step creates nothing. */
+  const openSkillNew = (
+    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+    prefillTitle = "",
+  ): void => {
+    modal = { kind: "skillnew", form: emptySkillNewForm(prefillTitle), back };
+    scheduleRender();
+  };
+  const finishSkillNew = async (
+    form: SkillNewForm,
+    back?: { skills: SkillSummary[]; selected: number; unavailable?: string },
+  ): Promise<void> => {
+    modal = null;
+    scheduleRender();
+    const r = await createSkillForTui(
+      { title: form.title.trim(), description: form.description.trim(), whenToUse: form.whenToUse.trim() },
+      opts.cwd,
+      {
+        editor: (doc) => editInExternalEditor(doc),
+        busy: () => busy,
+        decide: (preview) => new Promise<boolean>((resolve) => {
+          modal = { kind: "skillnewpreview", preview, resolve };
+          scheduleRender();
+        }),
+      },
+    );
+    modal = null;
+    push(r.ok ? "info" : "activity", r.message);
+    if (r.ok && r.created && r.name) {
+      const list = await loadSkillsForTui(opts.cwd);
+      if (list.ok) cachedSkills = list.skills;
+      const at = list.skills.findIndex((sk) => sk.name === r.name);
+      await openSkillView(r.name, {
+        skills: list.skills,
+        selected: at >= 0 ? at : 0,
+        unavailable: list.ok ? undefined : list.unavailable,
+      });
+      return;
+    }
+    if (back) modal = { kind: "skills", ...back };
+    scheduleRender();
+  };
 
   function handleKey(k: Key): void {
     // P8 W1-B1/B3: approval + plan modals own the keyboard first.
@@ -1507,6 +1561,24 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       if (d) decidePromptUp(d);
       return;
     }
+    if (modal?.kind === "skillnew") {
+      const r = skillNewFormKey(modal.form, k as { type: string; text?: string; name?: string });
+      if (r.action === "cancel") {
+        modal = modal.back ? { kind: "skills", ...modal.back } : null;
+        push("info", t("cancelled — no skill was created"));
+        scheduleRender();
+        return;
+      }
+      if (r.action === "done") { void finishSkillNew(r.form, modal.back); return; }
+      modal.form = r.form;
+      render();
+      return;
+    }
+    if (modal?.kind === "skillnewpreview") {
+      const d = skillNewPreviewDecision(k as { type: string; text?: string; name?: string });
+      if (d) { const resolve = modal.resolve; modal = null; resolve(d === "create"); }
+      return;
+    }
     if (modal?.kind === "skills") {
       if (k.type === "escape" || (k.type === "ctrl" && k.name === "c")) { modal = null; scheduleRender(); return; }
       if (k.type === "up") { modal.selected = Math.max(0, modal.selected - 1); render(); return; }
@@ -1520,6 +1592,10 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "e") {
         const sk = modal.skills[modal.selected];
         if (sk) void editSkill(sk.name, { kind: "list", selected: modal.selected });
+        return;
+      }
+      if (k.type === "text" && (k.text ?? "").trim().toLowerCase() === "n") {
+        openSkillNew({ skills: modal.skills, selected: modal.selected, unavailable: modal.unavailable });
         return;
       }
       return;

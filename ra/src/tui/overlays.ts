@@ -103,7 +103,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ["agent:<name> <task>", t("delegate directly to one agent")],
   ["@file", t("attach a project file to the prompt")],
   ["!shell", t("run a shell command (standard tools apply)")],
-  ["/skills", t("browse native skills — enter injects /<name>, v reads it")],
+  ["/skills", t("browse native skills — enter injects /<name>, v reads it, e edits it, n makes your own")],
   ["/promptup", t("improve the current draft — before/after, you accept or keep")],
 ];
 
@@ -305,12 +305,12 @@ export function renderSkillsOverlay(opts: {
   const st = opts.style;
   const lines: string[] = [];
   const hit = new Map<number, number>();
-  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, esc closes  "))));
+  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, n makes your own, esc closes  "))));
   lines.push("");
   if (opts.unavailable) {
     lines.push(st.muted(fit(W, `  ${opts.unavailable}`)));
   } else if (!opts.skills.length) {
-    lines.push(st.muted(fit(W, t("  No skills found. Add ~/.ra/skills/<name>/SKILL.md or <project>/.ra/skills/<name>/SKILL.md."))));
+    lines.push(st.muted(fit(W, t("  No skills found. Press n to make your own skill, or add ~/.ra/skills/<name>/SKILL.md."))));
   } else {
     // Selected-skill detail pane pinned above the footer (Board-card parity:
     // full description + when-to-use, wrapped — never silently truncated).
@@ -337,8 +337,8 @@ export function renderSkillsOverlay(opts: {
   }
   while (lines.length < H - 1) lines.push("");
   lines.push(st.muted(fit(W, W >= 56
-    ? t("  ↑↓ select · enter inject · v read · e edit · esc close  ")
-    : t("  ↑↓ · enter use · v read · e edit · esc  "))));
+    ? t("  ↑↓ select · enter inject · v read · e edit · n new skill · esc close  ")
+    : t("  ↑↓ · enter · v read · e edit · n new · esc  "))));
   return { lines, hit };
 }
 
@@ -419,6 +419,93 @@ export function renderSkillViewOverlay(opts: {
     : "");
   lines.push(footer);
   return { lines: lines.slice(0, H), scroll, maxScroll };
+}
+
+/**
+ * "Make your own skill" form (P9 TUI parity): plain-words steps —
+ * name → what it does → when to use it — then the instructions open
+ * in $EDITOR and a preview asks before anything is created. Esc
+ * cancels at every step; nothing exists until the confirm.
+ */
+export function renderSkillNewOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  form: { step: 0 | 1 | 2; title: string; description: string; whenToUse: string; error?: string };
+}): string[] {
+  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const st = opts.style;
+  const f = opts.form;
+  const inner = Math.max(20, W - 4);
+  const steps = [
+    { label: t("Name your skill"), hint: t("a few plain words, like “Check my spelling”"), value: f.title },
+    { label: t("What does it do?"), hint: t("one line — this is what you will see in the list"), value: f.description },
+    { label: t("When should RA use it? (optional)"), hint: t("press enter to skip — you write the steps next, in your editor"), value: f.whenToUse },
+  ];
+  const lines: string[] = [
+    st.bar(fit(W, t("  Make your own skill — step {0} of 3  ", f.step + 1))),
+    "",
+    st.muted(fit(W, t("  A skill is a recipe RA follows when you pick it. Nothing is created until you confirm a preview at the end."))),
+    "",
+  ];
+  steps.forEach((s, i) => {
+    const marker = i === f.step ? st.accent("▌") : " ";
+    const label = i === f.step ? st.strong(s.label) : st.muted(s.label);
+    lines.push(fit(W, ` ${marker}${label}`));
+    if (i < f.step || (i === f.step && s.value)) {
+      for (const l of wrapPlain(s.value, inner).slice(0, 2)) lines.push(fit(W, `    ${l}`));
+    }
+    if (i === f.step) {
+      lines.push(st.muted(fit(W, `    ${s.hint}`)));
+      if (!s.value) lines.push(fit(W, `    ${st.accent("▌")}`));
+    }
+    lines.push("");
+  });
+  if (f.error) {
+    for (const l of wrapPlain(f.error, inner).slice(0, 3)) lines.push(fit(W, `  ${l}`));
+    lines.push("");
+  }
+  while (lines.length < H - 1) lines.push("");
+  lines.push(st.muted(fit(W, W >= 56
+    ? t("  type · enter next step · esc cancel (creates nothing)  ")
+    : t("  enter next · esc cancel  "))));
+  return lines.slice(0, H);
+}
+
+/**
+ * Create preview (P9 TUI parity): the Board core's plain-words
+ * summary — where the skill would live, what it covers up or hides
+ * behind — before anything exists. Enter creates exactly that;
+ * esc cancels and burns the preview.
+ */
+export function renderSkillNewPreviewOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  preview: { name: string; plainSummary: string; shadowPlain: string; plainWarnings: string[]; targetPath: string };
+}): string[] {
+  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const st = opts.style;
+  const p = opts.preview;
+  const inner = Math.max(20, W - 4);
+  const lines: string[] = [
+    st.bar(fit(W, W >= 56 ? t("  Make this skill? — nothing is created yet  ") : t("  Make this skill?  "))),
+    "",
+  ];
+  for (const l of wrapPlain(p.plainSummary, inner)) lines.push(fit(W, `  ${l}`));
+  lines.push("");
+  for (const l of wrapPlain(p.shadowPlain, inner)) lines.push(fit(W, `  ${l}`));
+  for (const w of p.plainWarnings) {
+    lines.push("");
+    for (const l of wrapPlain(w, inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  }
+  lines.push("");
+  for (const l of wrapPlain(t("It will be saved as /{0} in {1}", p.name, p.targetPath), inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  while (lines.length < H - 1) lines.push("");
+  lines.push(st.muted(fit(W, W >= 56
+    ? t("  enter make the skill · esc cancel (creates nothing)  ")
+    : t("  enter make it · esc cancel  "))));
+  return lines.slice(0, H);
 }
 
 export interface PromptUpFrame {

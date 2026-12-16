@@ -319,9 +319,10 @@ describe("/promptup in the TUI", () => {
 describe("palette entries for skills + promptup", () => {
   test("nativeCommandEntries carries /skills and /promptup actions", () => {
     const entries = nativeCommandEntries();
-    expect(entries.map((e) => e.label)).toEqual(["/skills", "/promptup"]);
+    expect(entries.map((e) => e.label)).toEqual(["/skills", "/skills new", "/promptup"]);
+    expect(entries[1]!.action).toEqual({ type: "skills-new" });
     expect(entries[0]!.action).toEqual({ type: "skills" });
-    expect(entries[1]!.action).toEqual({ type: "promptup" });
+    expect(entries[2]!.action).toEqual({ type: "promptup" });
   });
 
   test("skill rows are searchable and inject by name", () => {

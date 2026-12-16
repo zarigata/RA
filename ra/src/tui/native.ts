@@ -459,3 +459,281 @@ export async function editSkillForTui(name: string, cwd: string, deps: SkillEdit
   if (!saved.ok) return fail(saved.message);
   return { ok: true, changed: true, message: sanitizeTerminalText(saved.value.message) };
 }
+
+// ---------- TUI "make your own skill" (P9 TUI parity, 2026-12-15) ----------
+//
+// Board ("Make your own skill") and CLI (`ra skills new`) could create
+// a skill; the TUI could only list/read/edit, so a starter vibe coder
+// living in the TUI had to leave to create. `n` in the skills browser
+// and `/skills new` close that gap through the EXACT Board create core
+// (BoardSkillNewManager preview → one-time token → confirm): plain-
+// words steps in the TUI (name → what it does → when to use it), the
+// instructions in $EDITOR as a labelled doc (same round-trip as edit
+// this skill), then the core's plain-words preview — shadow/bundled
+// collision, duplicate personal copy, secret refusal, caps, busy —
+// and only an explicit confirm creates anything. Cancel at any step
+// (form, editor, preview) creates nothing and leaves no partial file;
+// deny() burns the preview token. PROVISIONAL landing: the new skill
+// opens in the read viewer (back returns to the refreshed list), so
+// what you just made is what you see. Creating runs nothing and
+// counts as no use.
+
+/** Hard cap on the new-skill doc we will even parse (instructions cap is 8,000). */
+export const SKILL_NEW_DOC_CAP = 65_536;
+/** Field caps mirror the Board create core (title 120, lines 240). */
+export const SKILL_NEW_FORM_CAPS = { title: 120, description: 240, whenToUse: 240 } as const;
+
+export interface SkillNewFields {
+  title: string;
+  description: string;
+  whenToUse: string;
+}
+
+export interface SkillNewForm extends SkillNewFields {
+  /** 0 = name, 1 = what it does, 2 = when to use it (optional). */
+  step: 0 | 1 | 2;
+  error?: string;
+}
+
+export function emptySkillNewForm(prefillTitle = ""): SkillNewForm {
+  const title = prefillTitle.replace(/\s+/g, " ").trim().slice(0, SKILL_NEW_FORM_CAPS.title);
+  return { step: title ? 1 : 0, title, description: "", whenToUse: "" };
+}
+
+const FORM_KEYS = ["title", "description", "whenToUse"] as const;
+
+/**
+ * One key in the plain-words form. Pure reducer: text/paste append
+ * (single line, capped at the core's field caps with a plain error),
+ * backspace deletes, enter advances (name + what-it-does required,
+ * when-to-use skippable), esc/ctrl+c cancels. Nothing is created by
+ * the form — "done" only hands the words to the editor step.
+ */
+export function skillNewFormKey(
+  form: SkillNewForm,
+  key: { type: string; text?: string; name?: string },
+): { form: SkillNewForm; action: "none" | "cancel" | "done" } {
+  if (key.type === "escape" || (key.type === "ctrl" && key.name === "c")) {
+    return { form, action: "cancel" };
+  }
+  const field = FORM_KEYS[form.step]!;
+  if (key.type === "backspace") {
+    return { form: { ...form, [field]: form[field].slice(0, -1), error: undefined }, action: "none" };
+  }
+  if (key.type === "text" || key.type === "paste") {
+    const add = (key.text ?? "").replace(/[\x00-\x1f\x7f]+/g, " ");
+    if (!add) return { form, action: "none" };
+    const cap = SKILL_NEW_FORM_CAPS[field];
+    const next = (form[field] + add).slice(0, cap);
+    const overflow = form[field].length + add.length > cap;
+    return {
+      form: {
+        ...form,
+        [field]: next,
+        error: overflow ? `That is as long as this line can be (${cap} characters) — shorter is easier to pick from the list.` : undefined,
+      },
+      action: "none",
+    };
+  }
+  if (key.type === "enter") {
+    if (form.step === 0 && !form.title.trim()) {
+      return { form: { ...form, error: "Give the skill a name first — a few plain words, like “Check my spelling”." }, action: "none" };
+    }
+    if (form.step === 1 && !form.description.trim()) {
+      return { form: { ...form, error: "Say what the skill does in one line — that line is what you will see in the list." }, action: "none" };
+    }
+    if (form.step < 2) return { form: { ...form, step: (form.step + 1) as 1 | 2, error: undefined }, action: "none" };
+    return { form: { ...form, error: undefined }, action: "done" };
+  }
+  return { form, action: "none" };
+}
+
+const SKILL_NEW_PLACEHOLDER = "# Write the steps RA should follow, in your own words. Delete this line.";
+
+/** Labelled editor doc for a new skill (instructions step). */
+export function serializeSkillNewDoc(fields: SkillNewFields): string {
+  return [
+    "# Make your own skill",
+    "# Check the three lines below, then write the instructions under",
+    "# the --- line and save. Quit without saving to cancel — RA",
+    "# creates nothing until you confirm the preview after this.",
+    "# Secrets do not belong here: skills are shown to the AI when used.",
+    `Name: ${fields.title}`,
+    `Description: ${fields.description}`,
+    `When to use: ${fields.whenToUse}`,
+    "---",
+    SKILL_NEW_PLACEHOLDER,
+    "",
+  ].join("\n");
+}
+
+export type SkillNewParse =
+  | { ok: true; fields: SkillNewFields & { instructions: string } }
+  | { ok: false; message: string };
+
+/**
+ * Parse the new-skill doc back. First `---` separates the labelled
+ * lines from the instructions; comments above it are ignored, anything
+ * else unlabelled refuses by name. The untouched placeholder line is
+ * not instructions — saving the template as-is creates nothing (the
+ * core refuses empty instructions by name).
+ */
+export function parseSkillNewDoc(text: string): SkillNewParse {
+  if (text.length > SKILL_NEW_DOC_CAP) {
+    return { ok: false, message: `that doc is ${text.length} characters; ${SKILL_NEW_DOC_CAP} is the most RA will read back. Nothing was created.` };
+  }
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const sep = lines.findIndex((l) => l.trim() === "---");
+  if (sep < 0) {
+    return { ok: false, message: "the doc has no --- line between the name lines and the instructions, so RA cannot tell them apart. Nothing was created — keep the --- line." };
+  }
+  let title: string | undefined;
+  let description: string | undefined;
+  let whenToUse = "";
+  for (const raw of lines.slice(0, sep)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const name = line.match(/^Name:\s*(.*)$/i);
+    const desc = line.match(/^Description:\s*(.*)$/i);
+    const when = line.match(/^When to use:\s*(.*)$/i);
+    if (name) { title = name[1]!.trim(); continue; }
+    if (desc) { description = desc[1]!.trim(); continue; }
+    if (when) { whenToUse = when[1]!.trim(); continue; }
+    return { ok: false, message: "a line above the --- separator is not a Name:/Description:/When to use: line or a # comment, so RA will not guess where it belongs. Nothing was created." };
+  }
+  if (title === undefined) return { ok: false, message: "the doc has no Name: line above the --- separator. Nothing was created." };
+  if (description === undefined) return { ok: false, message: "the doc has no Description: line above the --- separator. Nothing was created." };
+  const body = lines.slice(sep + 1).filter((l) => l.trim() !== SKILL_NEW_PLACEHOLDER);
+  return { ok: true, fields: { title, description, whenToUse, instructions: body.join("\n").trim() } };
+}
+
+export type SkillNewPreviewDecision = "create" | "cancel" | null;
+
+/** Preview keys: enter/y creates, esc/n cancels (creates nothing). */
+export function skillNewPreviewDecision(key: { type: string; text?: string; name?: string }): SkillNewPreviewDecision {
+  if (key.type === "enter") return "create";
+  if (key.type === "escape") return "cancel";
+  if (key.type === "ctrl" && key.name === "c") return "cancel";
+  if (key.type === "text") {
+    const t = (key.text ?? "").trim().toLowerCase();
+    if (t === "y") return "create";
+    if (t === "n") return "cancel";
+  }
+  return null;
+}
+
+/** The core preview, terminal-sanitised for the TUI confirm step. */
+export interface SkillNewPreviewView {
+  name: string;
+  plainName: string;
+  plainSummary: string;
+  shadowPlain: string;
+  plainWarnings: string[];
+  visibleAfter: boolean;
+  targetPath: string;
+}
+
+type SkillNewOutcome<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; error: string; message: string };
+
+interface SkillNewManagerShape {
+  preview(input: unknown): SkillNewOutcome<{ preview: Record<string, unknown>; token: string }>;
+  confirm(token: unknown): SkillNewOutcome<{ name: string; visible: boolean }>;
+  deny(token: unknown): boolean;
+}
+
+type SkillNewModule = {
+  BoardSkillNewManager?: new (opts: Record<string, unknown>) => SkillNewManagerShape;
+};
+
+export interface SkillNewDeps {
+  /** Opens $EDITOR on the doc; null = cancelled/failed/missing. */
+  editor: (initial: string) => Promise<string | null>;
+  /** Shows the plain-words preview; true = create, false = cancel. */
+  decide: (preview: SkillNewPreviewView) => Promise<boolean>;
+  /** Refuse while a turn is running (same rule as Board busy). */
+  busy?: () => boolean;
+  /** Injectable core for tests; production loads board-skills-new. */
+  importer?: () => Promise<SkillNewModule>;
+  home?: string;
+  bundledDir?: string;
+}
+
+export type SkillNewRun =
+  | { ok: true; created: boolean; name?: string; message: string }
+  | { ok: false; message: string };
+
+/**
+ * One TUI create round-trip: form words → $EDITOR instructions →
+ * Board core preview → explicit confirm → core confirm. Every
+ * refusal/cancel message is terminal-sanitised, never echoes the
+ * typed words back (a refused secret stays unprinted), and creates
+ * nothing — the core's preview mutates nothing and deny() burns the
+ * one-time token on cancel.
+ */
+export async function createSkillForTui(fields: SkillNewFields, cwd: string, deps: SkillNewDeps): Promise<SkillNewRun> {
+  const fail = (message: string): SkillNewRun => ({ ok: false, message: sanitizeTerminalText(message) });
+  if (deps.busy?.()) {
+    return fail("RA is working on something right now. Let it finish, or stop it first, then make the skill. Nothing was created.");
+  }
+  let edited: string | null;
+  try {
+    edited = await deps.editor(serializeSkillNewDoc(fields));
+  } catch {
+    edited = null;
+  }
+  if (edited === null) {
+    return { ok: true, created: false, message: "$EDITOR failed or was cancelled — no skill was created." };
+  }
+  const parsed = parseSkillNewDoc(edited);
+  if (!parsed.ok) return fail(parsed.message);
+  let mod: SkillNewModule;
+  try {
+    mod = await (deps.importer ?? (() => import("../server/board-skills-new.ts") as Promise<SkillNewModule>))();
+  } catch (e) {
+    return fail(`skills creator unavailable: ${e instanceof Error ? e.message : String(e)}. Nothing was created.`);
+  }
+  if (typeof mod.BoardSkillNewManager !== "function") {
+    return fail("skills creator unavailable: ra/src/server/board-skills-new.ts has no BoardSkillNewManager export. Nothing was created.");
+  }
+  const manager = new mod.BoardSkillNewManager({
+    cwd,
+    ...(deps.home ? { home: deps.home } : {}),
+    ...(deps.bundledDir ? { bundledDir: deps.bundledDir } : {}),
+    ...(deps.busy ? { busy: deps.busy } : {}),
+  });
+  const previewed = manager.preview(parsed.fields);
+  if (!previewed.ok) return fail(previewed.message);
+  const p = previewed.value.preview;
+  const view: SkillNewPreviewView = {
+    name: sanitizeTerminalText(String(p.name ?? "")),
+    plainName: sanitizeTerminalText(String(p.plainName ?? "")),
+    plainSummary: sanitizeTerminalText(String(p.plainSummary ?? "")),
+    shadowPlain: sanitizeTerminalText(String(p.shadowPlain ?? "")),
+    plainWarnings: Array.isArray(p.plainWarnings) ? p.plainWarnings.map((w) => sanitizeTerminalText(String(w))) : [],
+    visibleAfter: p.visibleAfter === true,
+    targetPath: sanitizeTerminalText(String(p.targetPath ?? "")),
+  };
+  let yes = false;
+  try {
+    yes = await deps.decide(view);
+  } catch {
+    yes = false;
+  }
+  if (!yes) {
+    manager.deny(previewed.value.token);
+    return { ok: true, created: false, message: "cancelled — no skill was created." };
+  }
+  const confirmed = manager.confirm(previewed.value.token);
+  if (!confirmed.ok) return fail(confirmed.message);
+  const { name, visible } = confirmed.value;
+  return {
+    ok: true,
+    created: true,
+    name,
+    message: visible
+      ? `Made the “${view.plainName}” skill (/${name}). It lives in your personal skills, for every project — /skills lists it, enter uses it.`
+      : `Made the “${view.plainName}” skill (/${name}) in your personal skills. This project has its own copy with that name, so RA keeps using the project one here; yours takes over in other projects, or if the project copy is removed.`,
+  };
+}

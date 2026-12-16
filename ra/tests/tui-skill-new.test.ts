@@ -138,6 +138,8 @@ describe("createSkillForTui (real Board core, fixture skills)", () => {
     }));
     expect(preview?.name).toBe("check-my-spelling");
     expect(String(preview?.plainSummary)).toContain("Nothing is created until");
+    expect(String(preview?.plainSummary)).toContain("press enter");
+    expect(String(preview?.plainSummary)).not.toContain("button");
     expect(String(preview?.shadowPlain)).toContain("No skill called");
     expect(r).toMatchObject({ ok: true, created: true, name: "check-my-spelling" });
     const md = readFileSync(join(userSkills(f), "check-my-spelling", "SKILL.md"), "utf-8");

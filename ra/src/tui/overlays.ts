@@ -445,7 +445,7 @@ export function renderSkillNewOverlay(opts: {
   const lines: string[] = [
     st.bar(fit(W, t("  Make your own skill — step {0} of 3  ", f.step + 1))),
     "",
-    st.muted(fit(W, t("  A skill is a recipe RA follows when you pick it. Nothing is created until you confirm a preview at the end."))),
+    ...wrapPlain(t("A skill is a recipe RA follows when you pick it. Nothing is created until you confirm a preview at the end."), inner).map((l) => st.muted(fit(W, `  ${l}`))),
     "",
   ];
   steps.forEach((s, i) => {
@@ -500,7 +500,8 @@ export function renderSkillNewPreviewOverlay(opts: {
     for (const l of wrapPlain(w, inner)) lines.push(st.muted(fit(W, `  ${l}`)));
   }
   lines.push("");
-  for (const l of wrapPlain(t("It will be saved as /{0} in {1}", p.name, p.targetPath), inner)) lines.push(st.muted(fit(W, `  ${l}`)));
+  lines.push(st.muted(fit(W, t("  It will be saved as /{0} in:", p.name))));
+  for (const l of wrapPlain(p.targetPath, inner)) lines.push(st.muted(fit(W, `  ${l}`)));
   while (lines.length < H - 1) lines.push("");
   lines.push(st.muted(fit(W, W >= 56
     ? t("  enter make the skill · esc cancel (creates nothing)  ")

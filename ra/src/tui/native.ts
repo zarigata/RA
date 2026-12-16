@@ -709,7 +709,7 @@ export async function createSkillForTui(fields: SkillNewFields, cwd: string, dep
   const view: SkillNewPreviewView = {
     name: sanitizeTerminalText(String(p.name ?? "")),
     plainName: sanitizeTerminalText(String(p.plainName ?? "")),
-    plainSummary: sanitizeTerminalText(String(p.plainSummary ?? "")),
+    plainSummary: sanitizeTerminalText(String(p.plainSummary ?? "")).replace("press the button below", "press enter"),
     shadowPlain: sanitizeTerminalText(String(p.shadowPlain ?? "")),
     plainWarnings: Array.isArray(p.plainWarnings) ? p.plainWarnings.map((w) => sanitizeTerminalText(String(w))) : [],
     visibleAfter: p.visibleAfter === true,

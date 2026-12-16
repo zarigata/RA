@@ -395,6 +395,31 @@ Landing is the refreshed skills list, selection clamped
 (PROVISIONAL). Removing runs nothing; usage history stays, labelled
 with the skill's name.
 
+## Adding a skill from a link in the TUI
+
+In the TUI skills browser (`/skills`), **i** opens a link form — paste
+a link to one `SKILL.md` file, Tab picks your personal skills vs this
+project only — or `/skills import <https-url> [project|user]` anywhere
+adds without leaving the terminal (2026-12-16), through the exact
+Board import core (`BoardSkillImportManager` preview → one-time token
+→ confirm/deny). The preview is plain words: what the skill does and
+when it applies, where it came from, the untrusted warning (RA did
+not write it and never runs scripts for added skills), secret
+warnings with values redacted, the exact folder, bytes, and a short
+fingerprint. Single-file link only — skills with extra files stay
+terminal folder import. Credential links refuse un-echoed and are
+never fetched; plain http to a public host refuses by the core URL
+policy; empty/oversized links refuse before any fetch; a busy turn
+refuses. If the name is taken, the first preview only asks to see the
+replace preview — a second explicit preview (force re-preview) is
+the one that can install, never a silent overwrite; cancelling at
+either step keeps the existing skill untouched. Confirm is **y
+only** — Enter deliberately does nothing on the preview, so
+muscle-memory Enter cannot add an untrusted skill (PROVISIONAL);
+Esc/n cancels, installs nothing, and burns the preview token.
+Landing is the read viewer of the added skill (PROVISIONAL). Adding
+runs nothing and counts as no use.
+
 ## Reading a skill from the Board
 
 **Read this skill** (starter card, advanced registry **Read…**, Ctrl+K

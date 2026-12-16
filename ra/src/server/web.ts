@@ -2127,6 +2127,29 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #skills-section td:nth-child(2){white-space:normal;overflow-wrap:break-word;min-width:13rem;max-width:20rem}
   #skills-section td:nth-child(6){white-space:normal;overflow-wrap:anywhere;max-width:14rem}
 }
+/* ---- skills registry stacked rows (narrow, P9) ----
+   The 10-column advanced registry becomes one card per skill at
+   <=900px: same DOM, same fields, same buttons, keyboard order =
+   visual order; column names ride on data-label so no field loses
+   its name when the header row is visually hidden. Actions wrap
+   under their own skill — no sideways scroll to reach them. */
+@media(max-width:900px){
+  #skills-registry .table-scroll-inner{overflow-x:visible}
+  #skills-registry .table-scroll[data-more-right="true"]::after{display:none}
+  #skills-registry table{display:block;min-width:0;width:100%}
+  #skills-registry thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #skills-registry tbody{display:block}
+  #skills-registry tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #skills-registry tbody tr[hidden]{display:none}
+  #skills-registry td{display:block;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none}
+  #skills-registry td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #skills-registry td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #skills-registry td:first-child::before{display:none}
+  #skills-registry td.skill-action-cell{display:inline-block;border-bottom:none;padding:var(--s2) var(--s2) 0 0;vertical-align:top}
+  #skills-registry td.skill-action-cell::before{display:none}
+  #skills-registry td.skill-action-cell .btn{min-height:2.75rem}
+  #skills-registry td.skill-action-cell .skill-meta{display:inline-block;padding:.65rem 0;color:var(--dim)}
+}
 .mono{font-family:var(--font-mono);font-size:.76rem;word-break:break-all}
 .tier,.dim{color:var(--dim)}.empty{color:var(--dim)}.note{color:var(--dim);font-size:.76rem}
 .pill{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);padding:.05rem .4rem;border-radius:2px;color:var(--dim)}
@@ -4083,6 +4106,14 @@ async function loadSkills() {
         rmCell.appendChild(el('span', 'skill-meta', 'built-in'));
       }
       tr.appendChild(rmCell);
+      // Narrow stacked rows name each field from data-label (the
+      // header row is visually hidden there); action cells wrap
+      // under their own skill instead of scrolling off-screen.
+      const cellLabels = ['Skill', 'What it does', 'Source', 'Uses', 'Provenance', 'Path', 'Read', 'Edit', 'Use', 'Remove'];
+      Array.from(tr.children).forEach((td, i) => {
+        td.dataset.label = cellLabels[i] || '';
+        if (i >= 6) td.classList.add('skill-action-cell');
+      });
       tbody.appendChild(tr);
     }
     table.appendChild(tbody);

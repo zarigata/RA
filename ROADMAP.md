@@ -934,7 +934,7 @@ stays unmerged.
   does not set them — live-lane floors not stamped as budgets);
   hybrid bench rows unstamped; TTFT only when the stream delivers
   tokens. Next: P10.4.
-- [ ] **P10.4 — Minimal harness arm + one-variable ablation
+- [x] **P10.4 — Minimal harness arm + one-variable ablation
   scaffolding.** Minimal arm: one system instruction, one model,
   read/search/edit/execute/test tools, bounded loop, deterministic
   verifier; no automatic MoA/critique/multi-agent recursion;
@@ -946,6 +946,48 @@ stays unmerged.
   reasoning effort, context/output truncation, review loop,
   retry/backoff, delegation), everything else pinned. Recorded/
   mocked lanes only — no paid runs without director budget.
+  *Landed 2026-12-16 (9f2d09d + 686d319):* arms ride the existing
+  bench machinery as synthetic profiles (`ra/src/harness/arms.ts`,
+  like generic): minimal = one instruction, tools exactly
+  read/grep/edit/bash/test+done, 24-step bound, strict native tool
+  calls, single attempt, selfReview none (no MoA/critique/
+  delegation is structural — no task/mcp verb); bare = generic
+  tools+budget numbers exactly, one instruction, no tool-hint
+  block, so the generic-vs-bare resolved diff is identity + prompt
+  fields only (generic overhead measured, not assumed). Arms forced
+  by id only (`--profile bare|minimal`), never selected for a model,
+  never tune (status guard). Bench: arm scaffolds + arm scaffold
+  versions on rows, arm-aware resolved-config stamps, live-lane
+  capability allowlist = scaffold tools (enforced, not just
+  advertised), AbortSignal cancel propagation (between cells +
+  inside lanes; checkpointed rows stand, summary partial+cancelled),
+  budget gate + per-cell fsync checkpoints unchanged and tested on
+  arm legs. Ablation planner (`ra/src/harness/ablation.ts`): all 8
+  variable kinds, pinning proven from P10.3 behaviour diffs (every
+  moved field inside the variable's declared set; single-field
+  variables move exactly one), multi-variable/no-op/unknown/
+  wrong-typed/arm-breaking changes refused by name, secret-looking
+  prompt values never stamp. CLI `ra harness arms` + `ra harness
+  ablate --arm <id> --variable <kind> --value <v>` (planning only).
+  *Proof:* +24 tests `ra/tests/harness-arms.test.ts` (invariants +
+  negative controls, scaffold constancy, deterministic verifier,
+  every variable kind, hostile inputs, recorded generic/bare/
+  minimal run, budget/cancel/checkpoint-resume on arm legs);
+  scoped wiring/selector/validity/help 94/0; full ra offline
+  **3,513 pass / 1 fail** across 229 files — the 1 is the known
+  sessions-v2 contention timeout (6,118ms under multi-crew load,
+  solo green 9/0; same flake as P10.2/P10.3); anubis **385 pass /
+  2 skip / 0 fail** across 40 files (offline-list invocation).
+  CLI/bench surface only, no captures owed.
+  Residuals: live-lane system prompt is still agent-built
+  (role+hint), so the single instruction is enforced in scaffold/
+  recorded lane + stamps, not yet replacing the live role prompt
+  (same honesty limit as P10.3); backoff timing is not a resolved
+  field yet (retry count is); truncation ablates tool-output
+  head/tail only (context budget/compaction knobs not yet variable
+  kinds); no live arm/ablation run — recorded/mocked only until
+  director budgets one. Next: P10.5 (craft checkpoint to director
+  before large front-end dispatch).
 - [ ] **P10.5 — Ponytail UX V2.** Workspace vs Board split (separate
   live Workspace from historical Board), native Band,
   conversation-first TUI, remove default hieroglyphs/splash/

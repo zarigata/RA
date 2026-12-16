@@ -1,0 +1,365 @@
+// One-variable ablation scaffolding (P10.4, director order
+// 2026-12-16; source: docs/muse/HARNESS-REGRESSION-P0.md item 5:
+// "Ablate exactly one variable at a time … hold everything else
+// fixed. No claims of root cause until traces prove it.").
+//
+// The planner takes a base run config (an arm, or any profile under
+// the arm scaffold rules) and ONE variable change, and proves the
+// pinning from P10.3 resolved-config snapshots: every behaviour
+// field that moved must belong to that variable's declared field
+// set, and at least one must move. A change that moves fields
+// outside its variable — or moves nothing — is REFUSED, never
+// silently run as a confounded comparison. Most variables move
+// exactly one behaviour field; a few move a declared group because
+// the snapshot derives several fields from one knob (prompt text →
+// chars/estTokens/sha256; reasoning level → effort label/applied;
+// retry attempts → transient/completion bounds; self-review →
+// completion criteria). The group is declared up front, so the
+// proof stays mechanical.
+//
+// Recorded/mocked lanes only: planning is pure config work, no
+// provider is called, and a plan is labelled with the lane it is
+// valid for. Live ablation runs need director budget (P10 law).
+
+import {
+  ARM_MAX_STEPS,
+  GENERIC_ARM_TOOLS,
+  MINIMAL_ARM_TOOLS,
+  harnessArm,
+  isArmId,
+  type ArmId,
+} from "./arms.ts";
+import type {
+  EditFormat,
+  HarnessProfile,
+  ReasoningLevel,
+  SelfReview,
+  ToolCallFormat,
+} from "./matrix.ts";
+import {
+  behaviourChanges,
+  buildResolvedConfig,
+  defaultCompletionCriteria,
+  diffResolvedConfigs,
+  scrubConfigString,
+  type ResolvedConfig,
+} from "./resolved-config.ts";
+
+/** A runnable arm-shaped config: profile + instruction + tools + bound. */
+export interface ArmRunConfig {
+  /** Arm identity, or "profile" for a registry profile under test. */
+  armId: ArmId | "profile";
+  profile: HarnessProfile;
+  systemInstruction: string;
+  tools: string[];
+  maxSteps: number;
+}
+
+/** Base run config for an arm (generic/bare/minimal). */
+export function armRunConfig(id: ArmId, opts: { maxSteps?: number } = {}): ArmRunConfig {
+  const arm = harnessArm(id, opts);
+  return {
+    armId: id,
+    profile: arm.profile,
+    systemInstruction: arm.systemInstruction,
+    tools: [...arm.tools],
+    maxSteps: arm.maxSteps,
+  };
+}
+
+/** Base run config for a registry profile under the generic scaffold
+ * rules (same tools/bound as the control; instruction = scaffold
+ * head, tool hint pinned outside the ablation surface). */
+export function profileRunConfig(profile: HarnessProfile, instruction: string): ArmRunConfig {
+  return {
+    armId: "profile",
+    profile,
+    systemInstruction: instruction,
+    tools: [...GENERIC_ARM_TOOLS],
+    maxSteps: ARM_MAX_STEPS,
+  };
+}
+
+/**
+ * Resolved-config snapshot of a run config at a served model. The
+ * measured prompt section is the system instruction (source
+ * "provided"); for the generic control the bench additionally stamps
+ * the tool-hint block, which ablation holds pinned — the planner
+ * never claims the instruction is the full live prompt. Routing is
+ * pinned, endpoint class recorded: a plan is not a live run.
+ */
+export function resolvedConfigForRunConfig(
+  cfg: ArmRunConfig,
+  servedModel: string,
+  endpointClass: ResolvedConfig["routing"]["endpointClass"] = "recorded",
+): ResolvedConfig {
+  return buildResolvedConfig({
+    servedModel,
+    profile: cfg.profile,
+    systemPromptText: cfg.systemInstruction,
+    systemPromptSource: "provided",
+    toolVerbs: cfg.tools,
+    maxSteps: cfg.maxSteps,
+    routing: { pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass },
+    completionCriteria: [
+      ...defaultCompletionCriteria(cfg.profile),
+      "deterministic independent verifier judges the cell",
+    ],
+  });
+}
+
+// ------------------------------------------------------------- variables
+
+export const ABLATION_VARIABLES = {
+  prompt: {
+    describe: "prompt length/role instructions (system instruction text)",
+    fields: ["systemPrompt.source", "systemPrompt.chars", "systemPrompt.estTokens", "systemPrompt.sha256"],
+  },
+  "tool-dialect": {
+    describe: "native tool calls vs text dialect (toolCall.format)",
+    fields: ["tools.toolCallFormat"],
+  },
+  "edit-protocol": {
+    describe: "edit protocol (editFormat)",
+    fields: ["tools.editFormat"],
+  },
+  "reasoning-effort": {
+    describe: "reasoning effort level",
+    fields: [
+      "reasoning.profileLevel", "reasoning.effortLevel", "reasoning.effortLabel",
+      "reasoning.applied", "reasoning.supported", "reasoning.clampedByCeiling",
+    ],
+  },
+  truncation: {
+    describe: "context/output truncation (tool-output head/tail budget)",
+    fields: ["context.toolOutput.headTailChars"],
+  },
+  "review-loop": {
+    describe: "review/verification loop (self-review policy)",
+    fields: ["reviewRetry.selfReview", "completion.criteria"],
+  },
+  "retry-backoff": {
+    describe: "retry/backoff budget (max attempts; transient + completion bounds and the criteria naming them derive)",
+    fields: ["reviewRetry.maxAttempts", "reviewRetry.transientRetries", "reviewRetry.completionRepairBound", "completion.criteria"],
+  },
+  delegation: {
+    describe: "delegation (task verb on/off)",
+    fields: ["tools.verbs"],
+  },
+} as const;
+
+export type AblationVariable = keyof typeof ABLATION_VARIABLES;
+export const ABLATION_VARIABLE_IDS = Object.keys(ABLATION_VARIABLES) as AblationVariable[];
+
+export function isAblationVariable(v: unknown): v is AblationVariable {
+  return typeof v === "string" && v in ABLATION_VARIABLES;
+}
+
+export type AblationValue = string | number | boolean;
+
+const TOOL_CALL_FORMATS: readonly ToolCallFormat[] = ["native", "xml-invoke", "json-fence", "ra-text"];
+const EDIT_FORMATS: readonly EditFormat[] = ["search-replace", "diff", "whole-file"];
+const REASONING_LEVELS: readonly ReasoningLevel[] = ["none", "low", "medium", "high", "max"];
+const SELF_REVIEWS: readonly SelfReview[] = ["none", "on-failure", "always"];
+export const MAX_PROMPT_CHARS = 8_000;
+
+function cloneConfig(cfg: ArmRunConfig): ArmRunConfig {
+  return {
+    ...cfg,
+    profile: JSON.parse(JSON.stringify(cfg.profile)) as HarnessProfile,
+    tools: [...cfg.tools],
+  };
+}
+
+/** Apply one variable change to a clone; errors named, never coerced. */
+function applyVariable(
+  base: ArmRunConfig,
+  variable: AblationVariable,
+  value: AblationValue,
+): { variant: ArmRunConfig } | { errors: string[] } {
+  const variant = cloneConfig(base);
+  switch (variable) {
+    case "prompt": {
+      if (typeof value !== "string" || !value.trim()) return { errors: ["prompt value must be a non-empty string"] };
+      if (value.length > MAX_PROMPT_CHARS) return { errors: [`prompt value is ${value.length} chars (max ${MAX_PROMPT_CHARS})`] };
+      if (base.armId === "minimal" && /\n\s*\n/.test(value)) {
+        return { errors: ["minimal arm instruction must stay a single paragraph (one system instruction)"] };
+      }
+      variant.systemInstruction = value;
+      return { variant };
+    }
+    case "tool-dialect": {
+      if (!TOOL_CALL_FORMATS.includes(value as ToolCallFormat)) {
+        return { errors: [`tool-dialect value must be one of ${TOOL_CALL_FORMATS.join("|")}`] };
+      }
+      variant.profile.toolCall.format = value as ToolCallFormat;
+      return { variant };
+    }
+    case "edit-protocol": {
+      if (!EDIT_FORMATS.includes(value as EditFormat)) {
+        return { errors: [`edit-protocol value must be one of ${EDIT_FORMATS.join("|")}`] };
+      }
+      variant.profile.editFormat = value as EditFormat;
+      return { variant };
+    }
+    case "reasoning-effort": {
+      if (!REASONING_LEVELS.includes(value as ReasoningLevel)) {
+        return { errors: [`reasoning-effort value must be one of ${REASONING_LEVELS.join("|")}`] };
+      }
+      variant.profile.reasoning = value as ReasoningLevel;
+      return { variant };
+    }
+    case "truncation": {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1_000 || value > 100_000) {
+        return { errors: ["truncation value must be an integer head/tail char budget in 1000..100000"] };
+      }
+      variant.profile.toolOutput.headTailChars = value;
+      return { variant };
+    }
+    case "review-loop": {
+      if (!SELF_REVIEWS.includes(value as SelfReview)) {
+        return { errors: [`review-loop value must be one of ${SELF_REVIEWS.join("|")}`] };
+      }
+      if (base.armId === "minimal" && value !== "none") {
+        return { errors: ["minimal arm has no critique/review loop; ablate review-loop from generic or a profile"] };
+      }
+      variant.profile.retry.selfReview = value as SelfReview;
+      return { variant };
+    }
+    case "retry-backoff": {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 10) {
+        return { errors: ["retry-backoff value must be an integer max-attempts in 1..10"] };
+      }
+      if (base.armId === "minimal" && value !== 1) {
+        return { errors: ["minimal arm is single-attempt; ablate retry-backoff from generic or a profile"] };
+      }
+      variant.profile.retry.maxAttempts = value;
+      return { variant };
+    }
+    case "delegation": {
+      if (typeof value !== "boolean") return { errors: ["delegation value must be boolean"] };
+      if (value && (base.armId === "minimal" || base.armId === "bare")) {
+        return { errors: [`${base.armId} arm forbids delegation (no task verb); ablate delegation from generic or a profile`] };
+      }
+      variant.tools = value
+        ? [...variant.tools.filter((t) => t !== "task"), "task"]
+        : variant.tools.filter((t) => t !== "task");
+      return { variant };
+    }
+  }
+}
+
+/**
+ * Judge an externally built variant against its claimed variable:
+ * every behaviour field that moved must be in the variable's
+ * declared set, and at least one must move. This is the refusal
+ * gate for multi-variable ablations however they were constructed.
+ */
+export function validateAblation(
+  base: ArmRunConfig,
+  variant: ArmRunConfig,
+  variable: AblationVariable,
+  servedModel = "ablation-plan",
+): { ok: boolean; changedFields: string[]; violations: string[] } {
+  const baseConfig = resolvedConfigForRunConfig(base, servedModel);
+  const variantConfig = resolvedConfigForRunConfig(variant, servedModel);
+  const changed = behaviourChanges(diffResolvedConfigs(baseConfig, variantConfig));
+  const changedFields = changed.map((c) => c.field);
+  const allowed = new Set<string>(ABLATION_VARIABLES[variable].fields);
+  const violations = changedFields
+    .filter((f) => !allowed.has(f))
+    .map((f) => `${f} moved but is not part of the '${variable}' variable (multi-variable ablation refused)`);
+  if (!changedFields.length) {
+    violations.push(`no behaviour field moved — '${variable}' change is a no-op, not an ablation`);
+  }
+  return { ok: violations.length === 0, changedFields, violations };
+}
+
+export interface AblationPlan {
+  ok: true;
+  variable: AblationVariable;
+  /** Scrubbed one-line label, safe to stamp/log. */
+  label: string;
+  base: ArmRunConfig;
+  variant: ArmRunConfig;
+  baseConfig: ResolvedConfig;
+  variantConfig: ResolvedConfig;
+  /** Behaviour fields that moved — all inside the variable's set. */
+  changedFields: string[];
+  /** Lane honesty: planning proves pinning, never quality. */
+  lane: "recorded/mocked only — no provider called, no live result claimed";
+}
+
+export type AblationResult = AblationPlan | { ok: false; errors: string[] };
+
+/**
+ * Plan a one-variable ablation. Refuses (ok:false, named errors):
+ * unknown variable, wrong-typed/out-of-range value, arm-invariant
+ * breaks, no-op changes, and any variant whose resolved-config diff
+ * moves a field outside the variable's declared set.
+ */
+export function planAblation(
+  base: ArmRunConfig,
+  variable: unknown,
+  value: AblationValue,
+  opts: { servedModel?: string } = {},
+): AblationResult {
+  if (Array.isArray(variable)) {
+    return { ok: false, errors: [`ablation varies exactly one variable at a time (got ${variable.length}: ${variable.join(", ")})`] };
+  }
+  if (!isAblationVariable(variable)) {
+    return { ok: false, errors: [`unknown ablation variable '${scrubConfigString(String(variable ?? ""))}' (known: ${ABLATION_VARIABLE_IDS.join(", ")})`] };
+  }
+  if (typeof value === "string" && value.length > MAX_PROMPT_CHARS && variable !== "prompt") {
+    return { ok: false, errors: [`${variable} value is ${value.length} chars (max ${MAX_PROMPT_CHARS})`] };
+  }
+  const applied = applyVariable(base, variable, value);
+  if ("errors" in applied) return { ok: false, errors: applied.errors };
+  const servedModel = opts.servedModel ?? "ablation-plan";
+  const verdict = validateAblation(base, applied.variant, variable, servedModel);
+  if (!verdict.ok) return { ok: false, errors: verdict.violations };
+  const shown = typeof value === "string" && value.length > 80 ? `${value.slice(0, 80)}…` : String(value);
+  return {
+    ok: true,
+    variable,
+    label: scrubConfigString(`${base.armId} ablation: ${variable} = ${shown}`),
+    base,
+    variant: applied.variant,
+    baseConfig: resolvedConfigForRunConfig(base, servedModel),
+    variantConfig: resolvedConfigForRunConfig(applied.variant, servedModel),
+    changedFields: verdict.changedFields,
+    lane: "recorded/mocked only — no provider called, no live result claimed",
+  };
+}
+
+/** Plan from a change list; anything but exactly one change refuses. */
+export function planAblationSet(
+  base: ArmRunConfig,
+  changes: Array<{ variable: unknown; value: AblationValue }>,
+  opts: { servedModel?: string } = {},
+): AblationResult {
+  if (!Array.isArray(changes) || changes.length !== 1) {
+    return {
+      ok: false,
+      errors: [`ablation varies exactly one variable at a time (got ${Array.isArray(changes) ? changes.length : "non-list"} changes)`],
+    };
+  }
+  return planAblation(base, changes[0]!.variable, changes[0]!.value, opts);
+}
+
+/** Parse a CLI string value for a variable (typed, never coerced silently). */
+export function parseAblationValue(variable: AblationVariable, raw: string): AblationValue | null {
+  switch (variable) {
+    case "truncation":
+    case "retry-backoff":
+      return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : null;
+    case "delegation":
+      if (raw === "true" || raw === "on") return true;
+      if (raw === "false" || raw === "off") return false;
+      return null;
+    default:
+      return raw;
+  }
+}
+
+export { isArmId, MINIMAL_ARM_TOOLS };

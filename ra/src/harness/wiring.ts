@@ -32,6 +32,7 @@ import {
   type RoleFit,
 } from "./matrix.ts";
 import { applyEdit, looksLikeOtherFormat, repairToolCall, type EditResult, type RepairResult } from "./repair.ts";
+import { armProfile, isArmId } from "./arms.ts";
 import {
   experimentalOverrideFromEnv,
   profileFingerprint,
@@ -106,15 +107,17 @@ export function resolveRunHarness(
 
 /**
  * Resolve a FORCED profile by id (bench constant-scaffold runs, P4.10):
- * the named registry profile, or "generic" for the untuned baseline.
- * Throws HarnessWiringError on an unknown id or invalid profile — a bench
- * cell must never silently run under a different harness than it claims.
+ * the named registry profile, "generic" for the untuned baseline, or
+ * the P10.4 measurement arms "bare"/"minimal" (synthetic profiles,
+ * arms.ts). Throws HarnessWiringError on an unknown id or invalid
+ * profile — a bench cell must never silently run under a different
+ * harness than it claims.
  */
 export function resolveForcedHarness(
   profileId: string,
   profiles: HarnessProfile[] = listHarnessProfiles(),
 ): ResolvedHarness {
-  const profile = profileId === "generic" ? genericProfile() : profiles.find((p) => p.id === profileId);
+  const profile = isArmId(profileId) ? armProfile(profileId) : profiles.find((p) => p.id === profileId);
   if (!profile) {
     throw new HarnessWiringError(
       `unknown harness profile '${profileId}' (not in the registry; run \`ra harness list\`)`,
@@ -136,7 +139,11 @@ export function resolveForcedHarness(
       candidate: profile,
       selected: profile.id === "generic" ? "generic" : "profile",
       experimental: profile.id !== "generic",
-      reason: profile.id === "generic" ? "generic control forced by id" : `profile '${profile.id}' forced by id (explicit operator override)`,
+      reason: profile.id === "generic"
+        ? "generic control forced by id"
+        : isArmId(profile.id)
+          ? `${profile.id} measurement arm forced by id (P10.4; never selected, never tunes)`
+          : `profile '${profile.id}' forced by id (explicit operator override)`,
       fingerprint: profileFingerprint(profile),
     },
   };

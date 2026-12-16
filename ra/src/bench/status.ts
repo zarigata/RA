@@ -119,6 +119,11 @@ export function evaluateTransition(input: TransitionInput): TransitionDecision {
   if (input.profileId === "generic") {
     return { tuned: false, reason: "generic baseline runs never tune a profile" };
   }
+  // P10.4: bare/minimal are measurement arms, not profiles — an arm
+  // leg can never earn tuned, however it scores.
+  if (input.profileId === "bare" || input.profileId === "minimal") {
+    return { tuned: false, reason: `${input.profileId} arm runs never tune a profile (measurement arm, P10.4)` };
+  }
   if (!input.live) {
     return { tuned: false, reason: "recorded-lane runs do not tune (live endpoint required)" };
   }

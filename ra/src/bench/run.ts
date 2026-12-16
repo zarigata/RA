@@ -31,6 +31,14 @@ import { RA_ROOT } from "../paths.ts";
 import { checkpointTagFromModelId, genericProfile, isCheckpointTag, type HarnessProfile } from "../harness/matrix.ts";
 import { classifyFailure, isInfraFailureClass, legUnexecutableRate, legExactUnexecutableRate, type FailureClass } from "../harness/failures.ts";
 import { resolveForcedHarness } from "../harness/wiring.ts";
+import {
+  ARM_INSTRUCTION,
+  ARM_MAX_STEPS,
+  GENERIC_ARM_TOOLS,
+  GENERIC_SCAFFOLD_HEAD,
+  MINIMAL_ARM_TOOLS,
+  type ArmId,
+} from "../harness/arms.ts";
 import type { LegionTreeEvent, TreeEmitter } from "../legion/types.ts";
 import { applyTransition, evaluateTransition, loadEvalStatusStore, saveEvalStatusStore, type EvalStatusStore, type TransitionDecision } from "./status.ts";
 import { judgeRow, rowPassCounts } from "./validity.ts";
@@ -61,9 +69,10 @@ import {
 } from "./tasks.ts";
 
 export const SCAFFOLD_VERSION = "ra-bench-scaffold-v1";
-export const BENCH_MAX_STEPS = 24;
-/** The scaffold tool set: local file/shell/test verbs only — no network, no delegation. */
-export const BENCH_TOOLS = ["write", "edit", "multiedit", "read", "outline", "diagnose", "glob", "grep", "bash", "test", "done"] as const;
+export const BENCH_MAX_STEPS = ARM_MAX_STEPS;
+/** The scaffold tool set: local file/shell/test verbs only — no network, no delegation.
+ * Single source in harness/arms.ts (generic control + bare arm share it). */
+export const BENCH_TOOLS = GENERIC_ARM_TOOLS;
 
 export class BenchError extends Error {
   constructor(message: string) {
@@ -80,24 +89,32 @@ export interface Scaffold {
   user: string;
   tools: readonly string[];
   maxSteps: number;
-  /** The only profile-derived part: tool-hint sections + hint lines. */
+  /** The only profile-derived part: tool-hint sections + hint lines.
+   * Empty for the P10.4 bare/minimal arms (single instruction, no hint). */
   profileHint: string;
+  /** P10.4: measurement arm this scaffold belongs to, or "profile"
+   * for a registry profile under the generic scaffold rules. */
+  armId: ArmId | "profile";
 }
 
-const SCAFFOLD_HEAD = [
-  "You are RA's bench agent. Solve the task in the working directory.",
-  "Work only inside the working directory. Do not use the network.",
-  "When the task is complete, reply DONE with a one-line summary.",
-].join("\n");
+const SCAFFOLD_HEAD = GENERIC_SCAFFOLD_HEAD;
 
 /**
- * Build the scaffold prompt for a task under a profile. Head, tool set,
- * loop limits, and user template are IDENTICAL for every profile; only
- * the tool-hint block (edit-format section + profile hint lines, exactly
- * what the live runner injects) varies. Tests pin this constancy.
+ * Build the scaffold prompt for a task under a profile. For registry
+ * profiles and the generic control: head, tool set, loop limits, and
+ * user template are IDENTICAL; only the tool-hint block (edit-format
+ * section + profile hint lines, exactly what the live runner
+ * injects) varies. Tests pin this constancy.
+ *
+ * P10.4 arms: bare = same tools/budget as generic but ONE system
+ * instruction and no tool-hint block (isolates generic overhead);
+ * minimal = one instruction + read/search/edit/execute/test tools
+ * only. User template and step bound stay identical across arms so
+ * neither confounds the comparison. Arm scaffold versions carry the
+ * arm suffix so a row can never be mistaken for a generic-scaffold
+ * row.
  */
 export function buildScaffold(task: BenchTask, profile: HarnessProfile): Scaffold {
-  const profileHint = buildToolHint([...BENCH_TOOLS], [], profile);
   const user = [
     `Task ${task.meta.id} (${task.meta.suite}, ${task.meta.difficulty}):`,
     "",
@@ -105,6 +122,18 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile): Scaffol
     "",
     `Files you are expected to produce or change: ${task.meta.expectedFiles.join(", ")}.`,
   ].join("\n");
+  if (profile.id === "bare" || profile.id === "minimal") {
+    return {
+      version: `${SCAFFOLD_VERSION}+${profile.id}`,
+      system: ARM_INSTRUCTION,
+      user,
+      tools: profile.id === "minimal" ? MINIMAL_ARM_TOOLS : BENCH_TOOLS,
+      maxSteps: BENCH_MAX_STEPS,
+      profileHint: "",
+      armId: profile.id,
+    };
+  }
+  const profileHint = buildToolHint([...BENCH_TOOLS], [], profile);
   return {
     version: SCAFFOLD_VERSION,
     system: SCAFFOLD_HEAD + profileHint,
@@ -112,6 +141,7 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile): Scaffol
     tools: BENCH_TOOLS,
     maxSteps: BENCH_MAX_STEPS,
     profileHint,
+    armId: profile.id === "generic" ? "generic" : "profile",
   };
 }
 
@@ -123,6 +153,8 @@ export interface LaneInput {
   scaffold: Scaffold;
   profile: HarnessProfile;
   model: string;
+  /** P10.4: cancel propagation — lanes must honour abort. */
+  signal?: AbortSignal;
 }
 
 export interface LaneResult {
@@ -165,7 +197,10 @@ function treeBytes(dir: string): number {
  * `skipTasks` exists for tests that need a failing cell.
  */
 export function recordedLane(opts: { skipTasks?: string[] } = {}): BenchLane {
-  return async ({ task, worktree, scaffold, model }) => {
+  return async ({ task, worktree, scaffold, model, signal }) => {
+    // P10.4: cancel propagates into the lane — an aborted cell never
+    // replays, never scores.
+    if (signal?.aborted) throw new Error("bench cell cancelled before recorded replay");
     const t0 = Date.now();
     const promptChars = scaffold.system.length + scaffold.user.length;
     let outChars = 0;
@@ -198,7 +233,7 @@ export function recordedLane(opts: { skipTasks?: string[] } = {}): BenchLane {
 
 /** Live lane: the real runner, model pinned, scaffold enforced, profile forced. */
 export function liveLane(config: RaConfig, env: Record<string, string>): BenchLane {
-  return async ({ task, worktree, scaffold, profile, model }) => {
+  return async ({ task, worktree, scaffold, profile, model, signal }) => {
     const t0 = Date.now();
     const cfg: RaConfig = {
       ...config,
@@ -257,7 +292,13 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
       cfg,
       {
         cwd: worktree,
-        capabilities: { tools: new Set(BENCH_TOOLS), readOnly: false, bashLayers: [{ rules: [], fallback: "allow" as const }] },
+        // P10.4: the scaffold's tool allowlist is enforced, not just
+        // advertised — the minimal arm's five tools are a capability
+        // boundary (assertTool), and cancel propagates via ctx.signal
+        // into the run scope. Permissions stay the bench's: worktree
+        // cwd, bash fallback allow inside the fixture only.
+        capabilities: { tools: new Set(scaffold.tools), readOnly: false, bashLayers: [{ rules: [], fallback: "allow" as const }] },
+        ...(signal ? { signal } : {}),
       } as Parameters<typeof runTaskAgent>[3],
       // Slow/cold gateway-local models: 10-minute chat leash unless
       // the captain set one. 429s retry via typed-error backoff.
@@ -486,6 +527,13 @@ export interface BenchRunOptions {
   resume?: string;
   /** Test hook: throw BenchAbortError after N newly checkpointed cells. */
   abortAfterCells?: number;
+  /**
+   * P10.4 cancel propagation: aborting stops the run between cells
+   * (and inside lanes that honour the signal); checkpointed rows
+   * survive, the summary is partial + cancelled, never a full
+   * measurement. Budget/checkpoint seams unchanged.
+   */
+  signal?: AbortSignal;
 }
 
 export interface BenchSummary {
@@ -500,6 +548,8 @@ export interface BenchSummary {
   scores: ProfileScore[];
   transitions: { profileId: string; tuned: boolean; reason: string }[];
   budgetExceeded: boolean;
+  /** P10.4: run stopped by AbortSignal; rows checkpointed so far stand. */
+  cancelled?: boolean;
   rows: number;
   /** P6.4 correctness-vs-cost frontier for this run's legs. */
   pareto?: import("./pareto.ts").ParetoReport & { costAxis: "usd" | "tokens" };
@@ -655,7 +705,7 @@ export function appendBenchRow(runId: string, runsDir: string, row: BenchRow): v
 export function buildBenchSummary(
   meta: BenchRunMeta,
   rows: BenchRow[],
-  opts: { budgetExceeded?: boolean; resumed?: boolean; finalize?: boolean; store?: EvalStatusStore } = {},
+  opts: { budgetExceeded?: boolean; cancelled?: boolean; resumed?: boolean; finalize?: boolean; store?: EvalStatusStore } = {},
 ): BenchSummary {
   const totalCells = meta.profileIds.length * meta.taskIds.length * meta.runs;
   const partial = rows.length < totalCells;
@@ -706,6 +756,7 @@ export function buildBenchSummary(
     scores,
     transitions,
     budgetExceeded: !!opts.budgetExceeded,
+    ...(opts.cancelled ? { cancelled: true } : {}),
     rows: rows.length,
     pareto: paretoReport(rows),
     partial,
@@ -867,13 +918,18 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       // tool-hint section the runner injects (the full live prompt
       // also carries role/project sections, not profile-derived);
       // time budgets the bench does not itself set stay null.
+      // P10.4: bare/minimal legs stamp their single instruction +
+      // arm tool allowlist instead — the generic-vs-bare diff then
+      // measures generic overhead from traces, not assumption.
       resolvedConfigs: Object.fromEntries(profiles.map((pr) => [pr.id, buildResolvedConfig({
         servedModel: opts.model,
         profile: pr,
         selection: resolveForcedHarness(pr.id).selection,
-        systemPromptText: buildToolHint([...BENCH_TOOLS], [], pr),
-        systemPromptSource: "tool-hint",
-        toolVerbs: [...BENCH_TOOLS],
+        systemPromptText: pr.id === "bare" || pr.id === "minimal"
+          ? ARM_INSTRUCTION
+          : buildToolHint([...BENCH_TOOLS], [], pr),
+        systemPromptSource: pr.id === "bare" || pr.id === "minimal" ? "provided" : "tool-hint",
+        toolVerbs: pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS],
         maxSteps: BENCH_MAX_STEPS,
         routing: { pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass: opts.live ? "unknown" : "recorded" },
         completionCriteria: [
@@ -896,6 +952,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   let spent = rows.reduce((s, r) => s + r.costUsd, 0);
   let newCells = 0;
   let budgetExceeded = false;
+  let cancelled = false;
 
   const rootEvent: LegionTreeEvent = {
     id: runId,
@@ -919,6 +976,12 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
           budgetExceeded = true;
           break outer;
         }
+        // P10.4 cancel propagation: stop between cells; rows already
+        // checkpointed stand, summary reports partial + cancelled.
+        if (opts.signal?.aborted) {
+          cancelled = true;
+          break outer;
+        }
         const scaffold = buildScaffold(task, profile);
         const worktree = materialize(task, "fixture");
         const nodeId = `${runId}-${profile.id}-${task.meta.id}-${runIndex}`;
@@ -939,8 +1002,14 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
           let laneResult: LaneResult;
           let laneError: string | undefined;
           try {
-            laneResult = await lane({ task, worktree, scaffold, profile, model: opts.model });
+            laneResult = await lane({ task, worktree, scaffold, profile, model: opts.model, signal: opts.signal });
           } catch (e) {
+            // Cancelled mid-cell: no row is scored for a cell the
+            // operator stopped; checkpointed cells stand.
+            if (opts.signal?.aborted) {
+              cancelled = true;
+              break outer;
+            }
             laneError = String(e instanceof Error ? e.message : e).slice(0, 300);
             // P5.2: partial usage rides the error (live lane); lanes
             // without it fall back to an honest zero.
@@ -962,7 +1031,8 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             taskId: task.meta.id,
             model: opts.model,
             profileId: profile.id,
-            scaffoldVersion: SCAFFOLD_VERSION,
+            // P10.4: arm rows carry the arm scaffold version.
+            scaffoldVersion: scaffold.version,
             live: !!opts.live,
             runIndex,
             pass: verify.pass,
@@ -1046,7 +1116,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   }
 
   const store: EvalStatusStore = loadEvalStatusStore(opts.statusPath);
-  const summary = buildBenchSummary(meta, rows, { budgetExceeded, resumed: !!opts.resume, finalize: true, store });
+  const summary = buildBenchSummary(meta, rows, { budgetExceeded, cancelled, resumed: !!opts.resume, finalize: true, store });
 
   if (writeArtifacts) {
     mkdirSync(runsDir, { recursive: true });

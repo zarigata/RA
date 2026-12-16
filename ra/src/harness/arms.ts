@@ -1,0 +1,247 @@
+// Minimal + bare harness arms (P10.4, director order 2026-12-16;
+// source: docs/muse/HARNESS-REGRESSION-P0.md item 4).
+//
+// P10.1–P10.3 made selection evidence-gated, promotion validity-gated,
+// and configs diffable. What was missing is the floor those diffs are
+// measured against: a MINIMAL arm (one system instruction, one model,
+// read/search/edit/execute/test tools, bounded loop, deterministic
+// verifier; no automatic MoA, critique, or multi-agent recursion) and
+// a BARE scaffold arm beside the generic control with the SAME tools
+// and budget, so generic overhead (the tool-hint block + profile
+// machinery) can be isolated instead of assumed.
+//
+// Arms ride the existing bench machinery — they are synthetic
+// HarnessProfiles like genericProfile(), forced by id through
+// resolveForcedHarness, never registry profiles, never selected for a
+// model by resolveRunHarness, and never able to earn `tuned`
+// (bench/status.ts). Permissions, budget, checkpointing and cancel
+// propagation stay the bench runner's seams (capabilities tool set,
+// budgetUsd gate, per-cell fsync rows, AbortSignal); the arm only
+// narrows what those seams enforce. Recorded/mocked lanes only until
+// the director budgets a live run — nothing here calls a provider.
+
+import { genericProfile, validateProfile, type HarnessProfile } from "./matrix.ts";
+
+export type ArmId = "generic" | "bare" | "minimal";
+export const ARM_IDS: readonly ArmId[] = ["generic", "bare", "minimal"];
+
+export function isArmId(v: unknown): v is ArmId {
+  return v === "generic" || v === "bare" || v === "minimal";
+}
+
+/** Bounded loop shared by every arm (bench scaffold limit). Arms pin
+ * the same bound so step budget never confounds an arm comparison. */
+export const ARM_MAX_STEPS = 24;
+
+/**
+ * The generic control's tool set (bench scaffold verbs): local
+ * file/shell/test only — no network, no delegation. The bare arm uses
+ * this exact set; bench/run.ts re-exports it as BENCH_TOOLS so there
+ * is one source of truth.
+ */
+export const GENERIC_ARM_TOOLS = [
+  "write", "edit", "multiedit", "read", "outline", "diagnose",
+  "glob", "grep", "bash", "test", "done",
+] as const;
+
+/**
+ * The minimal arm's tool allowlist: exactly read / search / edit /
+ * execute / test (RA verbs read/grep/edit/bash/test) plus `done`, the
+ * completion verb every RA run ends with. No write/multiedit (edit
+ * covers mutation), no outline/diagnose/glob (read+grep cover
+ * discovery), no task/mcp/web verbs (no delegation, no network).
+ */
+export const MINIMAL_ARM_TOOLS = ["read", "grep", "edit", "bash", "test", "done"] as const;
+
+/** Doc category per minimal verb (HARNESS-REGRESSION-P0 item 4). */
+export const MINIMAL_TOOL_CATEGORIES: Readonly<Record<string, string>> = {
+  read: "read",
+  grep: "search",
+  edit: "edit",
+  bash: "execute",
+  test: "test",
+  done: "completion",
+};
+
+/** Verbs that would break an arm's no-recursion contract. */
+export const DELEGATION_VERBS = ["task", "mcp"] as const;
+
+/**
+ * The one system instruction for the bare and minimal arms. A single
+ * paragraph, no role sections, no tool grammar (native tool calls
+ * carry the grammar; the text-dialect hint block is exactly the
+ * generic overhead the bare arm isolates). Same text for both arms so
+ * bare-vs-minimal isolates tools/profile, not wording.
+ */
+export const ARM_INSTRUCTION =
+  "Solve the task in the working directory using only the provided tools. " +
+  "Work only inside the working directory and do not use the network. " +
+  "When the task is complete, reply DONE with a one-line summary.";
+
+/** Generic control scaffold head (bench adds the profile tool-hint
+ * block after it). Single source: bench/run.ts imports this. */
+export const GENERIC_SCAFFOLD_HEAD = [
+  "You are RA's bench agent. Solve the task in the working directory.",
+  "Work only inside the working directory. Do not use the network.",
+  "When the task is complete, reply DONE with a one-line summary.",
+].join("\n");
+
+/**
+ * Bare arm profile: the generic control's numbers EXACTLY (same
+ * context budget, retry, reasoning, sampling — same budget), only the
+ * identity differs. The arm difference lives in the scaffold (one
+ * instruction, no tool-hint block), so a generic-vs-bare resolved
+ * diff shows identity + system-prompt fields and nothing else: that
+ * diff IS the generic overhead, measured.
+ */
+export function bareProfile(): HarnessProfile {
+  const g = genericProfile();
+  return {
+    ...g,
+    id: "bare",
+    model: "Bare scaffold (generic budget, no tool hint)",
+    aliases: [],
+    evalStatus: "provisional",
+    notes: "P10.4 bare scaffold arm: generic tools+budget, one instruction, no tool-hint block. Not a tuned profile.",
+  };
+}
+
+/**
+ * Minimal arm profile: generic budget class (same context window/
+ * budget, temperature, reasoning level — the arm isolates scaffold,
+ * not model settings) with the machinery stripped: minimal prompt
+ * style, strict tool-call repair with zero repair attempts, one
+ * attempt, no self-review. No MoA/critique/delegation is structural:
+ * the tool allowlist has no task/mcp verb and selfReview is none.
+ */
+export function minimalProfile(): HarnessProfile {
+  const g = genericProfile();
+  return {
+    ...g,
+    id: "minimal",
+    model: "Minimal harness (one instruction, five tools)",
+    aliases: [],
+    promptStyle: "minimal",
+    toolCall: { format: "native", repair: "strict", maxRepairAttempts: 0 },
+    retry: { maxAttempts: 1, selfReview: "none" },
+    roles: { planner: 0, builder: 5, critic: 0, scout: 0 },
+    evalStatus: "provisional",
+    notes: "P10.4 minimal arm: one instruction, read/search/edit/execute/test, bounded loop, deterministic verifier, no MoA/critique/delegation. Not a tuned profile.",
+  };
+}
+
+/** Synthetic profile for an arm id (generic = the P4.10 control). */
+export function armProfile(id: ArmId): HarnessProfile {
+  switch (id) {
+    case "generic": return genericProfile();
+    case "bare": return bareProfile();
+    case "minimal": return minimalProfile();
+  }
+}
+
+export interface HarnessArm {
+  id: ArmId;
+  profile: HarnessProfile;
+  /** Tool verbs the arm may use (capabilities allowlist). */
+  tools: readonly string[];
+  /**
+   * The arm's system instruction. Bare/minimal: the single
+   * ARM_INSTRUCTION, nothing else. Generic: the scaffold head; the
+   * bench appends the profile tool-hint block (the overhead under
+   * measurement), so generic's full system text is head + hint.
+   */
+  systemInstruction: string;
+  /** True when systemInstruction is the WHOLE system text. */
+  singleInstruction: boolean;
+  /** Bounded loop limit (same for every arm). */
+  maxSteps: number;
+  /** One served model, pinned; no routing/fallback inside the arm. */
+  singleModel: true;
+  /** Structural, not a prompt promise: no task/mcp verb, no review. */
+  delegation: false;
+  moa: false;
+  critique: false;
+  /** The bench's independent deterministic verifier judges the cell. */
+  verifier: "deterministic-independent";
+}
+
+export function harnessArm(id: ArmId, opts: { maxSteps?: number } = {}): HarnessArm {
+  const maxSteps = opts.maxSteps ?? ARM_MAX_STEPS;
+  return {
+    id,
+    profile: armProfile(id),
+    tools: id === "minimal" ? MINIMAL_ARM_TOOLS : GENERIC_ARM_TOOLS,
+    systemInstruction: id === "generic" ? GENERIC_SCAFFOLD_HEAD : ARM_INSTRUCTION,
+    singleInstruction: id !== "generic",
+    maxSteps,
+    singleModel: true,
+    delegation: false,
+    moa: false,
+    critique: false,
+    verifier: "deterministic-independent",
+  };
+}
+
+/**
+ * Arm invariants, checked mechanically (empty = valid). This is the
+ * contract ablation variants and scaffold builders are judged
+ * against: a variant that breaks it is not the arm it claims to be.
+ */
+export function validateArm(arm: HarnessArm): string[] {
+  const errors: string[] = [];
+  errors.push(...validateProfile(arm.profile).map((e) => `profile: ${e}`));
+  if (arm.profile.id !== arm.id) errors.push(`profile id '${arm.profile.id}' does not match arm '${arm.id}'`);
+  if (!Number.isInteger(arm.maxSteps) || arm.maxSteps < 1 || arm.maxSteps > 256) {
+    errors.push("maxSteps must be an integer in 1..256 (bounded loop)");
+  }
+  for (const verb of DELEGATION_VERBS) {
+    if (arm.tools.includes(verb)) errors.push(`delegation verb '${verb}' is not allowed in any arm`);
+  }
+  if (arm.id === "minimal") {
+    const want = [...MINIMAL_ARM_TOOLS].sort().join(",");
+    const got = [...arm.tools].sort().join(",");
+    if (got !== want) errors.push(`minimal tools must be exactly ${want} (got ${got})`);
+    if (!arm.singleInstruction) errors.push("minimal arm must be a single system instruction");
+    if (arm.systemInstruction !== ARM_INSTRUCTION) errors.push("minimal instruction drifted from ARM_INSTRUCTION");
+    if (arm.profile.retry.selfReview !== "none") errors.push("minimal arm must not self-review (critique)");
+    if (arm.profile.retry.maxAttempts !== 1) errors.push("minimal arm must be single-attempt");
+  }
+  if (arm.id === "bare") {
+    const g = genericProfile();
+    if ([...arm.tools].join(",") !== [...GENERIC_ARM_TOOLS].join(",")) {
+      errors.push("bare tools must equal the generic control's tools");
+    }
+    // Same budget as generic: every behaviour number identical.
+    const budgetFields: Array<keyof HarnessProfile> = [
+      "contextWindow", "contextBudget", "temperature", "reasoning", "editFormat", "promptStyle",
+    ];
+    for (const f of budgetFields) {
+      if (JSON.stringify(arm.profile[f]) !== JSON.stringify(g[f])) {
+        errors.push(`bare ${f} must equal generic (same budget)`);
+      }
+    }
+    for (const f of ["pressure", "toolCall", "retry", "compaction", "toolOutput"] as const) {
+      if (JSON.stringify(arm.profile[f]) !== JSON.stringify(g[f])) {
+        errors.push(`bare ${f} must equal generic (same budget)`);
+      }
+    }
+    if (!arm.singleInstruction) errors.push("bare arm must be a single system instruction (no tool hint)");
+  }
+  if (arm.id === "generic" && arm.singleInstruction) {
+    errors.push("generic control carries head + tool hint, not a single instruction");
+  }
+  return errors;
+}
+
+/** One-line arm summary (CLI). */
+export function formatArm(arm: HarnessArm): string {
+  const p = arm.profile;
+  return [
+    `${arm.id}: ${p.model}`,
+    `  tools: ${arm.tools.join(", ")} · max steps ${arm.maxSteps} · single model, pinned`,
+    `  instruction: ${arm.singleInstruction ? "single" : "head + profile tool hint"} (${arm.systemInstruction.length} chars)`,
+    `  profile: prompt ${p.promptStyle} · tool calls ${p.toolCall.format}/${p.toolCall.repair} (repair ≤${p.toolCall.maxRepairAttempts}) · edit ${p.editFormat} · reasoning ${p.reasoning} · temperature ${p.temperature}`,
+    `  review/retry: self-review ${p.retry.selfReview} · max attempts ${p.retry.maxAttempts} · no MoA/critique/delegation · verifier deterministic-independent`,
+    `  budget: context ${p.contextBudget}/${p.contextWindow} tokens (same class as generic control)`,
+  ].join("\n");
+}

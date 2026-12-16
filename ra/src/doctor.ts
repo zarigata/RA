@@ -352,7 +352,11 @@ export async function doctorReport(): Promise<DoctorReport> {
     );
     const { resolveRunHarness } = await import("./harness/wiring.ts");
     const models = [config?.model, config?.small_model].filter((m): m is string => !!m);
-    const resolved = models.map((m) => `${m} → ${resolveRunHarness(m).profile.id} (${resolveRunHarness(m).source})`);
+    // P10.1: show the generic-default decision, not just the winner.
+    const resolved = models.map((m) => {
+      const r = resolveRunHarness(m);
+      return `${m} → ${r.profile.id} (${r.source}; candidate ${r.selection.candidateId} fp ${r.selection.fingerprint}${r.selection.experimental ? "; EXPERIMENTAL" : ""})`;
+    });
     info("harness.resolve", "configured models resolve", resolved.length ? resolved.join("; ") : "no models configured");
   } catch (e) {
     check("harness.smoke", "harness smoke", false, `harness matrix failed to load: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`);

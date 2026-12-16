@@ -862,7 +862,9 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       if (!profileIds.length && resumeMeta) profileIds.push(...resumeMeta.profileIds);
       if (!profileIds.length) {
         const { resolveRunHarness } = await import("./harness/wiring.ts");
-        profileIds.push(resolveRunHarness(model).profile.id);
+        // Bench default is the candidate profile (bench earns the
+        // evidence the P10.1 selector judges), never generic-by-default.
+        profileIds.push(resolveRunHarness(model).selection.candidateId);
       }
       const port = portFlag("--port", "ra bench run --port N") ?? 8080;
       const emitTree = async (event: Record<string, unknown>) => {
@@ -1491,17 +1493,21 @@ if (args[0] === "harness") {
     if (ctxFlag != null && !/^\d+$/.test(ctxFlag)) { console.error("ra harness resolve: --context-window needs a token count"); process.exit(EXIT.USAGE); }
     const { resolveRunHarness } = await import("./harness/wiring.ts");
     const { suspectIdentity } = await import("./harness/identity.ts");
-    const { profile, source } = resolveRunHarness(target, undefined, assumeModel ? { assumeModel } : undefined);
+    const resolved = resolveRunHarness(target, undefined, assumeModel ? { assumeModel } : undefined);
+    const { source, selection } = resolved;
+    // show = candidate profile inspection; resolve = P10.1 selection.
+    const profile = sub === "show" ? selection.candidate : resolved.profile;
     const suspicion = suspectIdentity(target, {
       ownedBy,
       contextWindow: ctxFlag ? Number(ctxFlag) : undefined,
       providerName: target.includes("/") ? target.slice(0, target.indexOf("/")) : undefined,
     });
     if (asJson) {
-      console.log(JSON.stringify(sub === "resolve" ? { model: target, profile, source, ...(assumeModel ? { assumed: assumeModel } : {}), ...(suspicion ? { suspicion } : {}) } : profile, null, 2));
+      console.log(JSON.stringify(sub === "resolve" ? { model: target, profile, source, selection: { candidateId: selection.candidateId, selected: selection.selected, experimental: selection.experimental, reason: selection.reason, fingerprint: selection.fingerprint }, ...(assumeModel ? { assumed: assumeModel } : {}), ...(suspicion ? { suspicion } : {}) } : profile, null, 2));
     } else {
       if (sub === "resolve") {
         console.log(`${target} → ${profile.id} (${profile.tier}, ${source} match)`);
+        console.log(`selection: candidate ${selection.candidateId} fp ${selection.fingerprint}${selection.experimental ? " EXPERIMENTAL" : ""} — ${selection.reason}`);
         if (assumeModel) console.log(`identity: declared "${target}" assumed to be "${assumeModel}" (user-declared)`);
         if (suspicion) console.log(`identity warning: ${suspicion.label}`);
       }

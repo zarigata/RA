@@ -144,16 +144,20 @@ describe("band + board derivation", () => {
     store.upsert({ id: "n1", role: "ptah", task: "build", status: "running", model: "ollama/qwen3-coder:30b" });
     store.upsert({ id: "n2", parentId: "n1", role: "tool:grep", task: "grep", status: "done", kind: "tool" });
     const [root] = store.tree();
+    // P10.1: stamp shows the harness in force (generic absent valid
+    // live evidence) plus the candidate it defaulted from.
     expect(root!.harness).toEqual({
-      profileId: "qwen3-coder-30b",
-      tier: "local-large",
+      profileId: "generic",
+      tier: "mid-cloud",
       source: "alias",
       editFormat: "search-replace",
-      repair: "aggressive",
+      repair: "lenient",
+      candidateId: "qwen3-coder-30b",
+      experimental: false,
     });
     expect(root!.children[0]!.harness).toBeUndefined(); // tool workers have no model
     const html = renderBoard(buildBoardState(store, Date.now(), diffCwd));
-    expect(html).toContain("qwen3-coder-30b (local-large, alias match · edits search-replace · repair aggressive)");
+    expect(html).toContain("generic (mid-cloud, alias match · edits search-replace · repair lenient)");
   });
 
   test("band carries the lane strip from the ledger (P5.1-prep)", () => {

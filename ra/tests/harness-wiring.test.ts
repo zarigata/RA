@@ -35,10 +35,14 @@ import {
 } from "../src/harness/wiring.ts";
 import { ContextLedger, outputReserve } from "../../anubis/src/context-limits.ts";
 
-const strict = resolveRunHarness("gpt-5.6-sol").profile; // openai family: strict
-const lenient = resolveRunHarness("claude-opus-5.5").profile; // anthropic: lenient
-const aggressive = resolveRunHarness("qwen3-coder-480b").profile; // code-specialized: aggressive + diff
-const wholeFile = resolveRunHarness("ollama/llama3.2:3b").profile; // local-small: whole-file
+// P10.1: wiring-mechanics pins use the explicit experimental override —
+// these tests pin profile behaviour, not selection (selector.test.ts
+// pins selection; without evidence the default is now generic).
+const EXP = { experimental: true } as const;
+const strict = resolveRunHarness("gpt-5.6-sol", undefined, EXP).profile; // openai family: strict
+const lenient = resolveRunHarness("claude-opus-5.5", undefined, EXP).profile; // anthropic: lenient
+const aggressive = resolveRunHarness("qwen3-coder-480b", undefined, EXP).profile; // code-specialized: aggressive + diff
+const wholeFile = resolveRunHarness("ollama/llama3.2:3b", undefined, EXP).profile; // local-small: whole-file
 
 describe("P4.4 resolution", () => {
   test("profile fixtures carry the strategies under test", () => {
@@ -53,30 +57,36 @@ describe("P4.4 resolution", () => {
   test("exact, alias, and inferred sources are reported", () => {
     expect(resolveRunHarness("claude-opus-5.5").source).toBe("exact");
     expect(resolveRunHarness("codder/claude-sonnet-5-5").source).toBe("alias");
-    const inferred = resolveRunHarness("ollama/acme-9b");
+    const inferred = resolveRunHarness("ollama/acme-9b", undefined, EXP);
     expect(inferred.source).toBe("inferred");
     expect(inferred.profile.evalStatus).toBe("provisional");
     expect(inferred.profile.editFormat).toBe("whole-file"); // local-small tier defaults
     expect(inferred.profile.notes).toContain("Inferred");
+    // P10.1: without the override the inferred candidate has no live
+    // evidence, so the generic harness is in force (candidate named).
+    const defaulted = resolveRunHarness("ollama/acme-9b", undefined, { evidence: [] });
+    expect(defaulted.profile.id).toBe("generic");
+    expect(defaulted.selection.candidateId).toBe("acme-9b");
   });
 
   test("longest alias wins (30B local beats 480B; v4-pro beats v4)", () => {
-    expect(resolveRunHarness("qwen3-coder:30b").profile.id).toBe("qwen3-coder-30b");
-    expect(resolveRunHarness("qwen3-coder-480b").profile.id).toBe("qwen3-coder-480b");
-    expect(resolveRunHarness("deepseek-v4-pro").profile.id).toBe("deepseek-v4-pro");
-    expect(resolveRunHarness("ollama-lan/qwen3.8:latest").profile.id).toBe("qwen3.8-27b");
-    expect(resolveRunHarness("ollama-cloud/glm-5.2").profile.id).toBe("glm-5.2");
+    expect(resolveRunHarness("qwen3-coder:30b", undefined, EXP).profile.id).toBe("qwen3-coder-30b");
+    expect(resolveRunHarness("qwen3-coder-480b", undefined, EXP).profile.id).toBe("qwen3-coder-480b");
+    expect(resolveRunHarness("deepseek-v4-pro", undefined, EXP).profile.id).toBe("deepseek-v4-pro");
+    expect(resolveRunHarness("ollama-lan/qwen3.8:latest", undefined, EXP).profile.id).toBe("qwen3.8-27b");
+    expect(resolveRunHarness("ollama-cloud/glm-5.2", undefined, EXP).profile.id).toBe("glm-5.2");
   });
 
   test("every registry profile resolves + validates through the wiring layer", () => {
     for (const p of listHarnessProfiles()) {
-      expect(resolveRunHarness(p.id).profile.id).toBe(p.id);
+      expect(resolveRunHarness(p.id, undefined, EXP).profile.id).toBe(p.id);
+      expect(resolveRunHarness(p.id, undefined, { evidence: [] }).selection.candidateId).toBe(p.id);
     }
   });
 
   test("fallback re-resolution: fallback model gets ITS profile, never the primary's", () => {
-    const primary = resolveRunHarness("claude-opus-5.5");
-    const fallback = resolveRunHarness("ollama/qwen3-coder:30b");
+    const primary = resolveRunHarness("claude-opus-5.5", undefined, EXP);
+    const fallback = resolveRunHarness("ollama/qwen3-coder:30b", undefined, EXP);
     expect(fallback.profile.id).not.toBe(primary.profile.id);
     expect(fallback.profile.toolCall.repair).not.toBe(primary.profile.toolCall.repair);
     expect(fallback.profile.contextBudget).not.toBe(primary.profile.contextBudget);
@@ -284,8 +294,8 @@ describe("P4.4 role-fit ordering (MoA + Legion share the scorer)", () => {
     expect(ordered[0]).toBe("ollama/qwen3-coder:30b"); // free-local volume lane first
     expect(ordered.indexOf("claude-opus-5.5")).toBeGreaterThan(0); // frontier never leads scouting
     // Scores pin the mechanism: coder30 scout 3×10−0 beats opus 4×10−4×3.
-    expect(scoreProfileForRole(resolveRunHarness("qwen3-coder:30b").profile, "scout")).toBe(30);
-    expect(scoreProfileForRole(resolveRunHarness("claude-opus-5.5").profile, "scout")).toBe(28);
+    expect(scoreProfileForRole(resolveHarness("qwen3-coder:30b"), "scout")).toBe(30);
+    expect(scoreProfileForRole(resolveHarness("claude-opus-5.5"), "scout")).toBe(28);
   });
 
   test("ordering is stable on ties and covers every candidate", () => {
@@ -303,8 +313,8 @@ describe("P4.4 role-fit ordering (MoA + Legion share the scorer)", () => {
   });
 
   test("score: fit dominates, cost penalizes volume roles harder", () => {
-    const opus = resolveRunHarness("claude-opus-5.5").profile;
-    const coder30 = resolveRunHarness("qwen3-coder:30b").profile;
+    const opus = resolveHarness("claude-opus-5.5");
+    const coder30 = resolveHarness("qwen3-coder:30b");
     expect(scoreProfileForRole(opus, "critic")).toBeGreaterThan(scoreProfileForRole(coder30, "critic"));
     expect(scoreProfileForRole(coder30, "scout")).toBeGreaterThan(scoreProfileForRole(opus, "scout"));
   });
@@ -392,14 +402,14 @@ describe("P4.4 runner enforcement through execToolBlock", () => {
         return { model, content: "ok", usage: null } as never;
       },
       async (candidate) => ({ client: fakeClient, model: candidate }),
-      (candidate) => resolveRunHarness(candidate).profile.id,
+      (candidate) => resolveRunHarness(candidate, undefined, EXP).profile.id,
     );
     expect(attempts.length).toBeGreaterThanOrEqual(2);
     expect(attempts[0]!.ok).toBe(false);
     expect(attempts[0]!.profileId).toBe("claude-opus-5.5");
     const winner = attempts[attempts.length - 1]!;
     expect(winner.ok).toBe(true);
-    expect(winner.profileId).toBe(resolveRunHarness(winner.configured).profile.id);
+    expect(winner.profileId).toBe(resolveRunHarness(winner.configured, undefined, EXP).profile.id);
     expect(winner.profileId).not.toBe(attempts[0]!.profileId);
   });
 

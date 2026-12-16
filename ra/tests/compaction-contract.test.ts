@@ -169,18 +169,18 @@ describe("re-injection set", () => {
 
 describe("per-profile threshold", () => {
   test("frontier profile: budget watermark binds (300k of 400k budget)", () => {
-    const p = resolveRunHarness("claude-opus-5.5").profile;
+    const p = resolveRunHarness("claude-opus-5.5", undefined, { experimental: true }).profile;
     expect(p.compaction.thresholdFrac).toBe(0.4);
     expect(compactionThresholdTokens(p, 400_000, 1_000_000)).toBe(300_000);
   });
 
   test("big-budget mega-window profile: the 40% window fraction binds", () => {
-    const p = { ...resolveRunHarness("claude-opus-5.5").profile, contextBudget: 800_000 };
+    const p = { ...resolveRunHarness("claude-opus-5.5", undefined, { experimental: true }).profile, contextBudget: 800_000 };
     expect(compactionThresholdTokens(p, 800_000, 1_000_000)).toBe(400_000);
   });
 
   test("small local profile: watermark binds, floor respected", () => {
-    const p = resolveRunHarness("qwen3-8b").profile;
+    const p = resolveRunHarness("qwen3-8b", undefined, { experimental: true }).profile;
     expect(compactionThresholdTokens(p, 24_000, 128_000)).toBe(14_400);
   });
 });

@@ -33,6 +33,13 @@ import {
 } from "./matrix.ts";
 import { applyEdit, looksLikeOtherFormat, repairToolCall, type EditResult, type RepairResult } from "./repair.ts";
 import {
+  experimentalOverrideFromEnv,
+  profileFingerprint,
+  selectHarness,
+  type HarnessSelection,
+  type ProfileEvidence,
+} from "./selector.ts";
+import {
   contextPolicy,
   outputReserve,
   type ContextPolicy,
@@ -49,6 +56,18 @@ export class HarnessWiringError extends Error {
 export interface ResolvedHarness {
   profile: HarnessProfile;
   source: HarnessResolutionSource;
+  /** P10.1 generic-default decision: reason + candidate fingerprint. */
+  selection: HarnessSelection;
+}
+
+export interface ResolveRunHarnessOptions {
+  assumeModel?: string;
+  /** Explicit experimental override (P10.1); env RA_HARNESS_EXPERIMENTAL=1 also counts. */
+  experimental?: boolean;
+  taskFamily?: string;
+  /** Injected evidence (tests); defaults to bench summaries on disk. */
+  evidence?: ProfileEvidence[];
+  now?: Date;
 }
 
 /**
@@ -59,28 +78,30 @@ export interface ResolvedHarness {
 export function resolveRunHarness(
   modelId: string,
   profiles?: HarnessProfile[],
-  opts?: { assumeModel?: string },
+  opts?: ResolveRunHarnessOptions,
 ): ResolvedHarness {
   // P6.4 identity: a user-declared assumption resolves the real
   // model's profile (labelled "assumed"); inference never does.
-  if (opts?.assumeModel) {
-    const assumed = resolveHarnessDetailed(opts.assumeModel, profiles);
-    const errors = validateProfile(assumed.profile);
-    if (errors.length) {
-      throw new HarnessWiringError(
-        `harness profile '${assumed.profile.id}' for assumed model '${opts.assumeModel}' is invalid: ${errors.join("; ")}`,
-      );
-    }
-    return { profile: assumed.profile, source: "assumed" };
-  }
-  const { profile, source } = resolveHarnessDetailed(modelId, profiles);
-  const errors = validateProfile(profile);
+  const assumed = opts?.assumeModel ? resolveHarnessDetailed(opts.assumeModel, profiles) : null;
+  const { profile: candidate, source } = assumed
+    ? { profile: assumed.profile, source: "assumed" as const }
+    : resolveHarnessDetailed(modelId, profiles);
+  const errors = validateProfile(candidate);
   if (errors.length) {
     throw new HarnessWiringError(
-      `harness profile '${profile.id}' for model '${modelId}' is invalid: ${errors.join("; ")}`,
+      `harness profile '${candidate.id}' for ${assumed ? `assumed model '${opts!.assumeModel}'` : `model '${modelId}'`} is invalid: ${errors.join("; ")}`,
     );
   }
-  return { profile, source };
+  // P10.1 generic-default selector: candidate only on current valid
+  // live evidence of benefit over generic, or explicit experimental
+  // override; generic otherwise. Reason + fingerprint ride along.
+  const selection = selectHarness(candidate, {
+    taskFamily: opts?.taskFamily,
+    experimental: opts?.experimental ?? experimentalOverrideFromEnv(),
+    evidence: opts?.evidence,
+    now: opts?.now,
+  });
+  return { profile: selection.profile, source, selection };
 }
 
 /**
@@ -103,7 +124,22 @@ export function resolveForcedHarness(
   if (errors.length) {
     throw new HarnessWiringError(`harness profile '${profile.id}' is invalid: ${errors.join("; ")}`);
   }
-  return { profile, source: "exact" };
+  // Forcing a profile by id IS the explicit operator override (bench
+  // constant-scaffold cells must run the harness they claim), so the
+  // generic-default selector does not second-guess it — labelled.
+  return {
+    profile,
+    source: "exact",
+    selection: {
+      profile,
+      candidateId: profile.id,
+      candidate: profile,
+      selected: profile.id === "generic" ? "generic" : "profile",
+      experimental: profile.id !== "generic",
+      reason: profile.id === "generic" ? "generic control forced by id" : `profile '${profile.id}' forced by id (explicit operator override)`,
+      fingerprint: profileFingerprint(profile),
+    },
+  };
 }
 
 /** Compact, display-ready summary of the profile in force. */
@@ -115,6 +151,11 @@ export function profileSummary(r: ResolvedHarness): {
   editFormat: string;
   repair: string;
   contextBudget: number;
+  /** P10.1 selection record: candidate judged, why, its fingerprint. */
+  candidateId: string;
+  experimental: boolean;
+  selectionReason: string;
+  fingerprint: string;
   /** P6.4 effort surface: profile reasoning + how it maps to the provider. */
   effort: { level: ReasoningLevel; applied: string; supported: boolean };
 } {
@@ -128,6 +169,10 @@ export function profileSummary(r: ResolvedHarness): {
     editFormat: p.editFormat,
     repair: p.toolCall.repair,
     contextBudget: p.contextBudget,
+    candidateId: r.selection.candidateId,
+    experimental: r.selection.experimental,
+    selectionReason: r.selection.reason,
+    fingerprint: r.selection.fingerprint,
     effort: { level: p.reasoning, applied: params.label, supported: params.supported },
   };
 }
@@ -594,7 +639,10 @@ export function orderModelsByRoleFit(
   profiles?: HarnessProfile[],
 ): string[] {
   return models
-    .map((m, i) => ({ m, i, score: scoreProfileForRole(resolveRunHarness(m, profiles).profile, role) }))
+    // Role fit scores the CANDIDATE profile (model capability), not the
+    // P10.1-selected harness: generic-defaulting settings must not
+    // flatten which model is picked for a role.
+    .map((m, i) => ({ m, i, score: scoreProfileForRole(resolveHarnessDetailed(m, profiles).profile, role) }))
     .sort((a, b) => b.score - a.score || a.i - b.i)
     .map((x) => x.m);
 }

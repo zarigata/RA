@@ -1343,7 +1343,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
       const model = url.searchParams.get("model");
       if (model) {
         const resolved = resolveRunHarness(model);
-        return json({ model, profile: resolved.profile, source: resolved.source }, 200, cookieHeaders);
+        return json({ model, profile: resolved.profile, source: resolved.source, selection: { candidateId: resolved.selection.candidateId, selected: resolved.selection.selected, experimental: resolved.selection.experimental, reason: resolved.selection.reason, fingerprint: resolved.selection.fingerprint } }, 200, cookieHeaders);
       }
       return json(
         {

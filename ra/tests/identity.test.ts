@@ -17,15 +17,20 @@ import { probeProvider } from "../src/provider-probe.ts";
 
 describe("assumed identity resolution", () => {
   test("declared claude-x + assume qwen3-coder → qwen profile, labelled assumed", () => {
-    const r = resolveRunHarness("fakegw/claude-sonnet-5.5", undefined, { assumeModel: "qwen3-coder-30b" });
-    expect(r.profile.id).toBe("qwen3-coder-30b");
-    expect(r.profile.family).toBe("qwen");
+    const r = resolveRunHarness("fakegw/claude-sonnet-5.5", undefined, { assumeModel: "qwen3-coder-30b", evidence: [] });
+    // P10.1: assumption resolves the candidate; harness in force is
+    // generic absent valid live evidence (override preserves choice).
+    expect(r.selection.candidateId).toBe("qwen3-coder-30b");
+    expect(r.selection.candidate.family).toBe("qwen");
+    expect(r.profile.id).toBe("generic");
     expect(r.source).toBe("assumed");
+    const exp = resolveRunHarness("fakegw/claude-sonnet-5.5", undefined, { assumeModel: "qwen3-coder-30b", experimental: true });
+    expect(exp.profile.id).toBe("qwen3-coder-30b");
   });
 
   test("no flag → declared resolution unchanged", () => {
-    const r = resolveRunHarness("claude-sonnet-5.5");
-    expect(r.profile.family).toBe("anthropic");
+    const r = resolveRunHarness("claude-sonnet-5.5", undefined, { evidence: [] });
+    expect(r.selection.candidate.family).toBe("anthropic");
     expect(r.source).not.toBe("assumed");
   });
 
@@ -93,6 +98,7 @@ describe("probe identity surface", () => {
       expect(fake.identity?.suspected).toContain("suspected: qwen");
       // Suspicion alone does not override the declared resolution.
       expect(fake.profileId).toBe("claude-sonnet-5.5");
+      expect(fake.harnessId).toBe("generic"); // P10.1 selected harness
       const real = result.models.find((m) => m.id === "claude-opus-5.5")!;
       expect(real.identity).toBeUndefined();
       const assumed = result.models.find((m) => m.id === "qwen3-coder-30b")!;

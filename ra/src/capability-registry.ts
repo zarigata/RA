@@ -131,7 +131,7 @@ export class CapabilityRegistry {
     const direct = this.byModel.get(model);
     if (direct) return direct;
     try {
-      const profileId = resolveRunHarness(model).profile.id;
+      const profileId = resolveRunHarness(model).selection.candidateId; // P10.1: capability keys on candidate, not selected harness
       return this.byProfile.get(profileId) ?? null;
     } catch {
       return null;
@@ -156,7 +156,7 @@ function ensureRecord(map: Map<string, ModelCapability>, model: string, profileI
   if (!rec) {
     let contextTokens: number | null = null;
     try {
-      contextTokens = resolveRunHarness(model).profile.contextWindow ?? null;
+      contextTokens = resolveRunHarness(model).selection.candidate.contextWindow ?? null;
     } catch {
       contextTokens = null;
     }

@@ -18,7 +18,7 @@ import type { RaConfig } from "../../anubis/src/config.ts";
 
 describe("effort mapping (unit)", () => {
   test("explicit low/high win over profile floors and are labelled", () => {
-    const profile = resolveRunHarness("claude-sonnet-5.5").profile;
+    const profile = resolveRunHarness("claude-sonnet-5.5", undefined, { experimental: true }).profile;
     const low = effortFor(profile, "builder", "low");
     expect(low.level).toBe("low");
     expect(low.label).toContain("user --effort");
@@ -27,7 +27,7 @@ describe("effort mapping (unit)", () => {
   });
 
   test("standard defers to profile+role defaults", () => {
-    const profile = resolveRunHarness("claude-sonnet-5.5").profile;
+    const profile = resolveRunHarness("claude-sonnet-5.5", undefined, { experimental: true }).profile;
     const std = effortFor(profile, "builder", "standard");
     const plain = effortFor(profile, "builder");
     expect(std.level).toBe(plain.level);
@@ -36,7 +36,7 @@ describe("effort mapping (unit)", () => {
   });
 
   test("org ceiling clamps leverage floors and names the clamp", () => {
-    const profile = resolveRunHarness("claude-opus-5.5").profile;
+    const profile = resolveRunHarness("claude-opus-5.5", undefined, { experimental: true }).profile;
     const clamped = effortFor(profile, "planner", undefined, "medium");
     expect(clamped.level).toBe("medium");
     expect(clamped.clampedByCeiling).toBe(true);
@@ -47,7 +47,7 @@ describe("effort mapping (unit)", () => {
   });
 
   test("org ceiling caps user --effort too; under-ceiling runs are untouched", () => {
-    const profile = resolveRunHarness("claude-sonnet-5.5").profile;
+    const profile = resolveRunHarness("claude-sonnet-5.5", undefined, { experimental: true }).profile;
     const capped = effortFor(profile, "builder", "high", "low");
     expect(capped.level).toBe("low");
     expect(capped.clampedByCeiling).toBe(true);
@@ -81,7 +81,7 @@ describe("effort mapping (unit)", () => {
   });
 
   test("provider params carry the mapped effort per provider kind", () => {
-    const profile = resolveRunHarness("claude-sonnet-5.5").profile;
+    const profile = resolveRunHarness("claude-sonnet-5.5", undefined, { experimental: true }).profile;
     const eff = effortFor(profile, "builder", "high");
     const params = providerEffortParams(eff, providerKindForProfile(profile));
     expect(JSON.stringify(params)).toMatch(/effort|thinking|reasoning/);

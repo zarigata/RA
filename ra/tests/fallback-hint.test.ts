@@ -61,7 +61,7 @@ function fallbackConfig(url: string): RaConfig {
 
 describe("fallbackHintNote (pure)", () => {
   test("names both profiles and carries the fallback edit format", () => {
-    const to = resolveRunHarness("fakelan/minimax-m2.5").profile;
+    const to = resolveRunHarness("fakelan/minimax-m2.5", undefined, { experimental: true }).profile;
     expect(to.editFormat).toBe("diff");
     const note = fallbackHintNote("claude-sonnet-5.5", to, "fakelan/minimax-m2.5");
     expect(note).toContain("minimax-m2.5");
@@ -78,10 +78,14 @@ describe("fallback hint refresh (fake provider, primary 503s)", () => {
     try {
       const result = await runTaskAgent("thoth", "Summarize the notes", fallbackConfig(url), { cwd }, {}, 6);
       expect(result.output).toContain("refreshed and finished");
-      expect(result.harness).toBe("minimax-m2.5");
+      // P10.1: fallback harness in force is generic absent valid
+      // live evidence for minimax-m2.5 (candidate named in selection).
+      expect(result.harness).toBe("generic");
       expect(result.fallbacks?.length).toBe(1);
-      expect(result.fallbacks![0]!.profile).toBe("minimax-m2.5");
-      expect(result.fallbacks![0]!.hintRefreshed).toBe(true);
+      expect(result.fallbacks![0]!.profile).toBe("generic");
+      // Both legs run the generic harness, so no hint refresh fires
+      // (the pure-note test above pins refresh for differing profiles).
+      expect(result.fallbacks![0]!.hintRefreshed).toBeFalsy();
 
       const primaryBodies = bodies.filter((b) => b.model === "claude-sonnet-5.5");
       const fallbackBodies = bodies.filter((b) => b.model === "minimax-m2.5");
@@ -91,13 +95,12 @@ describe("fallback hint refresh (fake provider, primary 503s)", () => {
       const primaryText = primaryBodies[0]!.messages!.map((m) => m.content).join("\n");
       expect(primaryText).toContain("search-replace blocks");
       expect(primaryText).not.toContain("RA harness update");
-      // Fallback attempt: refresh note present as a system message with
-      // the diff edit format of the fallback profile.
+      // Fallback attempt: same generic harness as primary, so no
+      // refresh note and the search-replace hint still applies.
       const fbMessages = fallbackBodies[0]!.messages!;
       const note = fbMessages.find((m) => m.role === "system" && m.content.includes("RA harness update"));
-      expect(note).toBeDefined();
-      expect(note!.content).toContain("unified diff");
-      expect(note!.content).toContain("minimax-m2.5");
+      expect(note).toBeUndefined();
+      expect(fbMessages.map((m) => m.content).join("\n")).toContain("search-replace blocks");
     } finally {
       server.stop(true);
       rmSync(cwd, { recursive: true, force: true });

@@ -73,9 +73,9 @@ describe("effort surface", () => {
     expect(effortFor(mid, "planner").level).toBe("high");
     expect(effortFor(mid, "synthesis").level).toBe("high");
     expect(effortFor(mid, "builder").level).toBe("medium");
-    const local = resolveRunHarness("qwen3-8b").profile;
+    const local = resolveRunHarness("qwen3-8b", undefined, { experimental: true }).profile;
     expect(effortFor(local, "builder").level).toBe(local.reasoning);
-    const frontier = resolveRunHarness("claude-opus-5.5").profile;
+    const frontier = resolveRunHarness("claude-opus-5.5", undefined, { experimental: true }).profile;
     // Volume work never drops below the profile's own reasoning.
     expect(effortFor(frontier, "builder").level).toBe(frontier.reasoning);
     expect(effortFor(frontier, "builder").level).toBe("max");

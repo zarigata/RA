@@ -77,7 +77,7 @@ export interface TreeNode {
    * stamped server-side from the shared resolver so the client node
    * panel shows the same truth as the server-rendered detail.
    */
-  harness?: { profileId: string; tier: string; source: string; editFormat: string; repair: string };
+  harness?: { profileId: string; tier: string; source: string; editFormat: string; repair: string; candidateId?: string; experimental?: boolean };
   tokensIn: number;
   tokensOut: number;
   costUsd: number;
@@ -293,7 +293,7 @@ export class AgentTreeStore {
       // resolver — the client panel must not re-derive it).
       if (copy.model) {
         const s = profileSummary(resolveRunHarness(copy.model));
-        copy.harness = { profileId: s.profileId, tier: s.tier, source: s.source, editFormat: s.editFormat, repair: s.repair };
+        copy.harness = { profileId: s.profileId, tier: s.tier, source: s.source, editFormat: s.editFormat, repair: s.repair, candidateId: s.candidateId, experimental: s.experimental };
       }
       byId.set(n.id, copy);
     }

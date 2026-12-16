@@ -35,6 +35,8 @@ export interface ProbeModel {
   id: string;
   profileId: string;
   profileModel: string;
+  /** P10.1: harness actually in force (generic absent valid evidence). */
+  harnessId: string;
   source: HarnessResolutionSource;
   lane: Lane;
   tier: string;
@@ -161,7 +163,11 @@ async function probeProviderInner(
     .map((m) => {
       const id = String(m.id);
       const assumed = assumedModelFor(id, identityCfg);
-      const { profile, source } = resolveRunHarness(id, undefined, assumed ? { assumeModel: assumed } : undefined);
+      const resolved = resolveRunHarness(id, undefined, assumed ? { assumeModel: assumed } : undefined);
+      const { source } = resolved;
+      // P10.1: probe maps identity -> candidate profile; harnessId is
+      // the harness actually in force (generic absent valid evidence).
+      const profile = resolved.selection.candidate;
       const ownedBy = typeof m.owned_by === "string" ? m.owned_by : undefined;
       const ctxRaw = m.context_length ?? m.context_window ?? m.max_context_length;
       const suspicion = suspectIdentity(id, {
@@ -172,7 +178,7 @@ async function probeProviderInner(
       const identity = assumed || suspicion
         ? { ...(assumed ? { assumed } : {}), ...(suspicion ? { suspected: suspicion.label } : {}) }
         : undefined;
-      return { id, profileId: profile.id, profileModel: profile.model, source, lane: laneForModel(assumed ?? id), tier: profile.tier, ...(identity ? { identity } : {}) };
+      return { id, profileId: profile.id, profileModel: profile.model, harnessId: resolved.profile.id, source, lane: laneForModel(assumed ?? id), tier: profile.tier, ...(identity ? { identity } : {}) };
     })
     // Lane map order: leverage first (Opus 5 at the top), then volume, then local.
     .sort((a, b) => laneOrder[a.lane] - laneOrder[b.lane] || a.id.localeCompare(b.id));

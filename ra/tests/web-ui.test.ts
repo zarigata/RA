@@ -42,8 +42,12 @@ describe("web UI state API", () => {
     const list = await (await fetch(`${base}/api/harness`)).json();
     expect(list.profiles.length).toBe(PROFILE_COUNT);
     const one = await (await fetch(`${base}/api/harness?model=${encodeURIComponent("ollama-lan/qwen3.8:latest")}`)).json();
-    expect(one.profile.id).toBe("qwen3.8-27b");
-    expect(one.profile.tier).toBe("local-large");
+    // P10.1: selected harness is generic absent valid live evidence;
+    // the candidate profile is named in the selection record.
+    expect(one.profile.id).toBe("generic");
+    expect(one.selection.candidateId).toBe("qwen3.8-27b");
+    expect(one.selection.selected).toBe("generic");
+    expect(one.selection.reason).toContain("generic default");
   });
 });
 

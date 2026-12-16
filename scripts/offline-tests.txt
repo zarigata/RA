@@ -83,6 +83,7 @@ ra/tests/harness-audit.test.ts
 ra/tests/harness-checkpoint.test.ts
 ra/tests/harness-iterate.test.ts
 ra/tests/harness-matrix.test.ts
+ra/tests/harness-selector.test.ts
 ra/tests/harness-wiring.test.ts
 ra/tests/help-drift.test.ts
 ra/tests/hook-matrix.test.ts

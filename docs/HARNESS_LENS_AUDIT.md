@@ -55,14 +55,16 @@ Recorded/mocked only; no live run without director budget.
 `ra harness ablate --arm generic --variable <kind> --value <v>`
 plans each and proves pinning from resolved-config diffs.
 
-1. **Tool-set size** (mini-swe 1 / pi 4 vs RA 11): new `tool-set`
-   variable (`generic|minimal` preset) landed with this audit.
-   A bash-only preset is a further candidate — not yet a kind,
-   because RA's recorded lane has no bash-only scaffold semantics.
-2. **Compaction threshold** (mini-swe none vs RA 0.55; opencode
-   prune+compact): new `compaction` variable (threshold fraction)
-   landed with this audit. "No compaction" and "prune-then-compact"
-   are policy kinds, not fractions — queued, needs a policy knob.
+1. **Tool-set size** (mini-swe 1 / pi 4 vs RA 11): `tool-set`
+   variable (`generic|minimal|bash-only` presets). Bash-only
+   (`bash` + `done` completion verb) landed 2026-12-16 as an
+   ablation preset; no live scaffold runs bash-only yet.
+2. **Compaction threshold/policy** (mini-swe none vs RA 0.55;
+   opencode prune+compact): `compaction` variable (threshold
+   fraction) plus `compaction-policy` kinds
+   (`auto-threshold|none|prune`) landed 2026-12-16 as a
+   settings-record/ablation scaffolding knob. The live compaction
+   loop does not yet enforce none/prune — residual, not claimed.
 3. **Preamble size** (0.8k / 7.0k / 16.6k vs RA tool-hint section):
    existing `prompt` variable; bare-vs-generic already isolates
    generic overhead. Full-prompt preamble measurement is the
@@ -70,13 +72,16 @@ plans each and proves pinning from resolved-config diffs.
 4. **Edit protocol / tool dialect**: existing `edit-protocol` and
    `tool-dialect` variables; Lens per-entry edit formats unread,
    so no target values are claimed yet.
-5. **Reasoning-in-history** (claude-code fragment): no RA knob
-   records this; queued as a settings-record field first
-   (measure, then ablate), not implemented here.
+5. **Reasoning-in-history** (claude-code fragment): landed
+   2026-12-16 as settings-record field
+   (`settings.reasoningInHistory`, default `not-recorded` — RA's
+   actual mode is not assumed) plus `reasoning-in-history`
+   ablation variable (`keep|strip`). Live-loop enforcement is a
+   residual.
 6. **Loop bound**: board runs uncapped steps (brief); RA bench
-   bound is 24. Queued as a candidate variable (`max-steps`),
-   not landed — changing the bound interacts with budget gates
-   and needs its own slice.
+   bound is 24. `max-steps` variable (integer 1..256) landed
+   2026-12-16; uncapped is deliberately not represented — budget
+   gates own that call.
 
 ## Residuals
 
@@ -86,5 +91,8 @@ plans each and proves pinning from resolved-config diffs.
 - grok-build prompt/tools/compaction entirely unverified.
 - arXiv preamble/compaction fragments are that study's pinned
   versions, not the board's current versions — directional only.
-- Bash-only preset, compaction policy kinds, reasoning-in-history
-  knob, max-steps variable: queued above, none claimed done.
+- Live enforcement of the scaffolding kinds above (bash-only
+  scaffold, compaction none/prune in the live loop,
+  reasoning-in-history keep/strip in history assembly, uncapped
+  loop bound): not implemented, not claimed. The kinds plan and
+  record only (recorded/mocked lane).

@@ -23,6 +23,7 @@
 
 import {
   ARM_MAX_STEPS,
+  BASH_ONLY_ARM_TOOLS,
   GENERIC_ARM_TOOLS,
   MINIMAL_ARM_TOOLS,
   harnessArm,
@@ -37,11 +38,14 @@ import type {
   ToolCallFormat,
 } from "./matrix.ts";
 import {
+  COMPACTION_POLICY_KINDS,
   behaviourChanges,
   buildResolvedConfig,
   defaultCompletionCriteria,
   diffResolvedConfigs,
   scrubConfigString,
+  type CompactionPolicyKind,
+  type ReasoningInHistory,
   type ResolvedConfig,
 } from "./resolved-config.ts";
 
@@ -53,6 +57,12 @@ export interface ArmRunConfig {
   systemInstruction: string;
   tools: string[];
   maxSteps: number;
+  /** Compaction policy kind (P11.3); absent = profile-derived
+   * auto-threshold. Scaffolding record — live loop enforcement of
+   * none/prune is a named residual, not claimed here. */
+  compactionPolicy?: CompactionPolicyKind;
+  /** Reasoning-in-history mode (P11.3); absent = not recorded. */
+  reasoningInHistory?: ReasoningInHistory;
 }
 
 /** Base run config for an arm (generic/bare/minimal). */
@@ -100,6 +110,8 @@ export function resolvedConfigForRunConfig(
     systemPromptSource: "provided",
     toolVerbs: cfg.tools,
     maxSteps: cfg.maxSteps,
+    compactionPolicy: cfg.compactionPolicy,
+    reasoningInHistory: cfg.reasoningInHistory,
     routing: { pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass },
     completionCriteria: [
       ...defaultCompletionCriteria(cfg.profile),
@@ -154,8 +166,20 @@ export const ABLATION_VARIABLES = {
     fields: ["context.compaction.thresholdFrac"],
   },
   "tool-set": {
-    describe: "tool-set size (generic typed tool set vs minimal read/search/edit/execute/test preset)",
+    describe: "tool-set size (generic typed tool set vs minimal read/search/edit/execute/test vs bash-only preset)",
     fields: ["tools.verbs", "settings.disabledFeatures"],
+  },
+  "compaction-policy": {
+    describe: "compaction policy kind (auto-threshold summary vs none vs prune-then-compact; scaffolding record, live enforcement residual)",
+    fields: ["settings.compactionPolicy.kind", "settings.compactionPolicy.trigger", "settings.disabledFeatures"],
+  },
+  "reasoning-in-history": {
+    describe: "reasoning-in-history (keep vs strip model reasoning in later-turn history; scaffolding record, live enforcement residual)",
+    fields: ["settings.reasoningInHistory"],
+  },
+  "max-steps": {
+    describe: "loop bound (max steps; board runs uncapped, RA bench bound is pinned — uncapped is not represented, budget gates own that call)",
+    fields: ["limits.maxSteps"],
   },
 } as const;
 
@@ -265,13 +289,36 @@ function applyVariable(
       return { variant };
     }
     case "tool-set": {
-      if (value !== "generic" && value !== "minimal") {
-        return { errors: ["tool-set value must be one of generic|minimal"] };
+      if (value !== "generic" && value !== "minimal" && value !== "bash-only") {
+        return { errors: ["tool-set value must be one of generic|minimal|bash-only"] };
       }
       if (value === "generic" && (base.armId === "minimal" || base.armId === "bare")) {
         return { errors: [`${base.armId} arm tool set is invariant; ablate tool-set from generic or a profile`] };
       }
-      variant.tools = value === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...GENERIC_ARM_TOOLS];
+      variant.tools = value === "minimal" ? [...MINIMAL_ARM_TOOLS]
+        : value === "bash-only" ? [...BASH_ONLY_ARM_TOOLS]
+        : [...GENERIC_ARM_TOOLS];
+      return { variant };
+    }
+    case "compaction-policy": {
+      if (!COMPACTION_POLICY_KINDS.includes(value as CompactionPolicyKind)) {
+        return { errors: [`compaction-policy value must be one of ${COMPACTION_POLICY_KINDS.join("|")}`] };
+      }
+      variant.compactionPolicy = value as CompactionPolicyKind;
+      return { variant };
+    }
+    case "reasoning-in-history": {
+      if (value !== "keep" && value !== "strip") {
+        return { errors: ["reasoning-in-history value must be one of keep|strip"] };
+      }
+      variant.reasoningInHistory = value;
+      return { variant };
+    }
+    case "max-steps": {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 256) {
+        return { errors: ["max-steps value must be an integer loop bound in 1..256 (uncapped is not represented)"] };
+      }
+      variant.maxSteps = value;
       return { variant };
     }
   }
@@ -380,6 +427,7 @@ export function parseAblationValue(variable: AblationVariable, raw: string): Abl
   switch (variable) {
     case "truncation":
     case "retry-backoff":
+    case "max-steps":
       return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : null;
     case "compaction":
       return /^\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : null;
@@ -392,4 +440,4 @@ export function parseAblationValue(variable: AblationVariable, raw: string): Abl
   }
 }
 
-export { isArmId, MINIMAL_ARM_TOOLS };
+export { isArmId, BASH_ONLY_ARM_TOOLS, MINIMAL_ARM_TOOLS };

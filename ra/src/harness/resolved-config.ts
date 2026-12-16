@@ -46,6 +46,12 @@ import {
 
 export const RESOLVED_CONFIG_SCHEMA = 1;
 
+/** Compaction policy kinds a caller can record (P11.3). */
+export type CompactionPolicyKind = "auto-threshold" | "none" | "prune";
+export const COMPACTION_POLICY_KINDS: readonly CompactionPolicyKind[] = ["auto-threshold", "none", "prune"];
+/** Reasoning-in-history modes a caller can record (P11.3/P11.4). */
+export type ReasoningInHistory = "keep" | "strip";
+
 // ---------------------------------------------------------------- redaction
 
 const MAX_FIELD_CHARS = 300;
@@ -202,13 +208,25 @@ export interface ResolvedConfig {
       givenOutputTokens: number | null;
     };
     compactionPolicy: {
-      /** Derived from the profile threshold; numbers stay in
-       * context.compaction (not duplicated here). */
-      kind: "auto-threshold" | "none-recorded";
-      trigger: "fraction-of-context-budget" | "unknown";
+      /** Policy kind (P11.3 Lens deltas): "auto-threshold" = summary
+       * compaction at the profile threshold (RA today); "none" = no
+       * compaction (mini-swe fragment); "prune" = prune old tool
+       * outputs first, summary-compact only if still over threshold
+       * (opencode fragment). Caller-recorded when given, else derived
+       * from the profile threshold; numbers stay in
+       * context.compaction (not duplicated here). Scaffolding record:
+       * the live compaction loop does not yet enforce none/prune. */
+      kind: "auto-threshold" | "none" | "prune" | "none-recorded";
+      trigger: "fraction-of-context-budget" | "never" | "unknown";
       /** Model that summarises, when recorded; null = not recorded. */
       summaryModel: string | null;
     };
+    /** Reasoning-in-history (P11.3/P11.4): whether model reasoning
+     * text is kept in the history sent on later turns ("keep",
+     * claude-code fragment) or stripped ("strip"). "not-recorded"
+     * when the caller does not know — never assumed. Scaffolding
+     * record: no live loop knob enforces this yet. */
+    reasoningInHistory: "keep" | "strip" | "not-recorded";
     samplingExtra: {
       topP: number | null;
       topK: number | null;
@@ -265,6 +283,11 @@ export interface ResolvedConfigInput {
   /** Longest reply given to the harness (board/caller). */
   givenOutputTokens?: number;
   compactionSummaryModel?: string;
+  /** Compaction policy kind in force (P11.3); absent = derived. */
+  compactionPolicy?: CompactionPolicyKind;
+  /** Reasoning-in-history mode in force (P11.3/P11.4); absent =
+   * not recorded. */
+  reasoningInHistory?: ReasoningInHistory;
   topP?: number;
   topK?: number;
   seed?: number;
@@ -379,6 +402,12 @@ function buildSettingsRecord(input: ResolvedConfigInput, p: HarnessProfile): Res
   const disabled = new Set<string>(scrubList(input.disabledFeatures, 32).filter(Boolean));
   if (p.retry.selfReview === "none") disabled.add("self-review");
   if (input.toolVerbs !== undefined && !input.toolVerbs.includes("task")) disabled.add("delegation");
+  // P11.3 policy kinds: only the known vocabulary stamps; a hostile
+  // or mistyped kind falls back to the profile-derived record.
+  const policyKind = input.compactionPolicy === "none" || input.compactionPolicy === "prune" || input.compactionPolicy === "auto-threshold"
+    ? input.compactionPolicy
+    : p.compaction.thresholdFrac > 0 ? "auto-threshold" : "none-recorded";
+  if (policyKind === "none") disabled.add("compaction");
   const perm = (v: string | undefined) => {
     const s = v === undefined ? "" : scrubConfigString(v).trim();
     return s ? s : "unknown";
@@ -393,10 +422,15 @@ function buildSettingsRecord(input: ResolvedConfigInput, p: HarnessProfile): Res
       givenOutputTokens: givenOutput,
     },
     compactionPolicy: {
-      kind: p.compaction.thresholdFrac > 0 ? "auto-threshold" : "none-recorded",
-      trigger: p.compaction.thresholdFrac > 0 ? "fraction-of-context-budget" : "unknown",
+      kind: policyKind,
+      trigger: policyKind === "none" ? "never"
+        : policyKind === "none-recorded" ? "unknown"
+        : "fraction-of-context-budget",
       summaryModel: input.compactionSummaryModel ? scrubConfigString(input.compactionSummaryModel) : null,
     },
+    reasoningInHistory: input.reasoningInHistory === "keep" || input.reasoningInHistory === "strip"
+      ? input.reasoningInHistory
+      : "not-recorded",
     samplingExtra: {
       topP: typeof input.topP === "number" && Number.isFinite(input.topP) && input.topP >= 0 && input.topP <= 1 ? input.topP : null,
       topK: typeof input.topK === "number" && Number.isInteger(input.topK) && input.topK > 0 ? input.topK : null,
@@ -652,7 +686,7 @@ export function formatResolvedConfig(c: ResolvedConfig): string {
     `  routing: pinned ${c.routing.pinned} · fallback ${c.routing.fallbackAllowed ? "allowed" : "off"} · capability router ${c.routing.capabilityRouter ? "on" : "off"} · endpoint class ${c.routing.endpointClass}`,
     `  completion: ${c.completion.criteria.join("; ")}`,
     `  settings: window ${c.settings.contextLimits.windowSource}${c.settings.contextLimits.givenWindowTokens !== null ? ` (${c.settings.contextLimits.givenWindowTokens})` : ""} · output ${c.settings.contextLimits.outputSource}${c.settings.contextLimits.givenOutputTokens !== null ? ` (${c.settings.contextLimits.givenOutputTokens})` : ""} · compaction ${c.settings.compactionPolicy.kind}/${c.settings.compactionPolicy.trigger} · summary model ${fmtVal(c.settings.compactionPolicy.summaryModel)}`,
-    `  settings: sampling top_p ${fmtVal(c.settings.samplingExtra.topP)} · top_k ${fmtVal(c.settings.samplingExtra.topK)} · seed ${fmtVal(c.settings.samplingExtra.seed)} · disabled ${fmtVal(c.settings.disabledFeatures)}`,
+    `  settings: sampling top_p ${fmtVal(c.settings.samplingExtra.topP)} · top_k ${fmtVal(c.settings.samplingExtra.topK)} · seed ${fmtVal(c.settings.samplingExtra.seed)} · reasoning-in-history ${c.settings.reasoningInHistory} · disabled ${fmtVal(c.settings.disabledFeatures)}`,
     `  settings: permissions approval ${c.settings.permissions.approval} · sandbox ${c.settings.permissions.sandbox} · network ${c.settings.permissions.network} · loop max-steps ${c.settings.loopBounds.maxStepsSource} · caps ${c.settings.loopBounds.capsSource} (tokens ${fmtVal(c.settings.loopBounds.tokenCapTokens)}, cost $${fmtVal(c.settings.loopBounds.costCapUsd)})`,
   ];
   return lines.join("\n");

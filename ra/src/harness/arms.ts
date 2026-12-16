@@ -53,6 +53,16 @@ export const GENERIC_ARM_TOOLS = [
  */
 export const MINIMAL_ARM_TOOLS = ["read", "grep", "edit", "bash", "test", "done"] as const;
 
+/**
+ * Bash-only tool-set preset (P11.3 Lens delta: mini-swe-agent's
+ * single bash tool vs RA generic's 11 typed verbs). Ablation
+ * preset only — not an arm: `done` rides along as the completion
+ * verb every RA run ends with (same convention as the minimal
+ * arm), so the one WORK tool is bash. Recorded/mocked scaffolding;
+ * no live scaffold runs bash-only yet.
+ */
+export const BASH_ONLY_ARM_TOOLS = ["bash", "done"] as const;
+
 /** Doc category per minimal verb (HARNESS-REGRESSION-P0 item 4). */
 export const MINIMAL_TOOL_CATEGORIES: Readonly<Record<string, string>> = {
   read: "read",

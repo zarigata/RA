@@ -305,12 +305,12 @@ export function renderSkillsOverlay(opts: {
   const st = opts.style;
   const lines: string[] = [];
   const hit = new Map<number, number>();
-  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, n makes your own, i adds from a link, d removes it, esc closes  "))));
+  lines.push(st.bar(fit(W, t("  skills — bundled · user · project — enter injects /<name>, v reads it, e edits it, n makes your own, i adds from a link, p adds by pasting, d removes it, esc closes  "))));
   lines.push("");
   if (opts.unavailable) {
     lines.push(st.muted(fit(W, `  ${opts.unavailable}`)));
   } else if (!opts.skills.length) {
-    lines.push(st.muted(fit(W, t("  No skills found. Press n to make your own skill, i to add one from a link, or add ~/.ra/skills/<name>/SKILL.md."))));
+    lines.push(st.muted(fit(W, t("  No skills found. Press n to make your own skill, i to add one from a link, p to add one by pasting its text, or add ~/.ra/skills/<name>/SKILL.md."))));
   } else {
     // Selected-skill detail pane pinned above the footer (Board-card parity:
     // full description + when-to-use, wrapped — never silently truncated).
@@ -336,9 +336,11 @@ export function renderSkillsOverlay(opts: {
     lines.push(...detail.slice(0, Math.max(0, H - 1 - lines.length)));
   }
   while (lines.length < H - 1) lines.push("");
-  lines.push(st.muted(fit(W, W >= 72
-    ? t("  ↑↓ select · enter inject · v read · e edit · n new · i add from link · d remove · esc close  ")
-    : t("  ↑↓ · enter · v read · e edit · n new · i add · d remove · esc  "))));
+  lines.push(st.muted(fit(W, W >= 108
+    ? t("  ↑↓ · enter inject · v read · e edit · n new · i add from link · p add by pasting · d remove · esc close  ")
+    : W >= 72
+      ? t("  ↑↓ select · enter inject · v read · e edit · n new · i link · p paste · d remove · esc  ")
+      : t("  ↑↓ · enter · v read · e edit · n new · i link · p paste · d remove · esc  "))));
   return { lines, hit };
 }
 
@@ -606,6 +608,64 @@ export function renderSkillImportOverlay(opts: {
   while (lines.length < H - 1) lines.push("");
   lines.push(st.muted(fit(W, W >= 56
     ? t("  paste link · tab where it lives · enter check it · esc cancel (adds nothing)  ")
+    : t("  enter check it · tab target · esc cancel  "))));
+  return lines.slice(0, H);
+}
+
+/**
+ * "Add a skill by pasting" capture step (P9 TUI parity): paste the
+ * whole SKILL.md text, tab picks where it would live, enter checks
+ * it — RA validates and shows a plain-words preview before
+ * anything is added. Esc cancels; the capture step installs
+ * nothing. Pasted control/escape sequences are stripped before
+ * they can reach the screen (defence in depth: the form reducer
+ * strips them on capture too) and are never echoed raw.
+ */
+export function renderSkillPasteOverlay(opts: {
+  screenW: number;
+  screenH: number;
+  style: MenuStyle;
+  form: { text: string; target: "user" | "project"; error?: string };
+}): string[] {
+  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const st = opts.style;
+  const f = opts.form;
+  const inner = Math.max(20, W - 4);
+  const clean = f.text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[ -/]*[0-~]/g, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
+  const lines: string[] = [
+    st.bar(fit(W, W >= 56 ? t("  Add a skill by pasting — nothing is added yet  ") : t("  Add a skill by pasting  "))),
+    "",
+    ...wrapPlain(t("Paste the whole SKILL.md text — the small header naming the skill, then its instructions. RA checks it first and shows you exactly what would be added — what it does, and any warnings — before you decide."), inner).map((l) => st.muted(fit(W, `  ${l}`))),
+    "",
+    fit(W, ` ${st.accent("▌")}${st.strong(t("Skill text"))}`),
+  ];
+  if (clean.trim()) {
+    const bytes = new TextEncoder().encode(clean).length;
+    const count = clean.split("\n").length;
+    lines.push(st.muted(fit(W, `    ${t("pasted: {0} bytes · {1} lines", bytes.toLocaleString("en-US"), count)}`)));
+    for (const raw of clean.split("\n").slice(0, 4)) {
+      for (const l of wrapBodyLine(raw, inner - 2).slice(0, 1)) lines.push(fit(W, `    ${l}`));
+    }
+    if (count > 4) lines.push(st.muted(fit(W, t("    … (the preview shows the first words of its instructions)"))));
+  } else {
+    lines.push(st.muted(fit(W, `    ${t("paste here — nothing pasted yet")}`)));
+    lines.push(fit(W, `    ${st.accent("▌")}`));
+  }
+  lines.push("");
+  lines.push(fit(W, `  ${t("It would live in:")} ${st.strong(f.target === "project" ? t("only this project") : t("your personal skills, for every project"))}`));
+  lines.push(st.muted(fit(W, `    ${t("tab switches between personal and this project")}`)));
+  if (f.error) {
+    lines.push("");
+    for (const l of wrapPlain(f.error, inner).slice(0, 3)) lines.push(fit(W, `  ${l}`));
+  }
+  while (lines.length < H - 1) lines.push("");
+  lines.push(st.muted(fit(W, W >= 56
+    ? t("  paste skill text · tab where it lives · enter check it · esc cancel (adds nothing)  ")
     : t("  enter check it · tab target · esc cancel  "))));
   return lines.slice(0, H);
 }

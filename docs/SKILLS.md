@@ -420,6 +420,33 @@ Esc/n cancels, installs nothing, and burns the preview token.
 Landing is the read viewer of the added skill (PROVISIONAL). Adding
 runs nothing and counts as no use.
 
+## Adding a skill by pasting in the TUI
+
+In the TUI skills browser (`/skills`), **p** opens a paste step —
+paste the whole `SKILL.md` text someone sent you, Tab picks your
+personal skills vs this project only, Enter checks it — or
+`/skills paste [project|user]` anywhere opens the same step
+(2026-12-16), through the exact Board import core
+(`BoardSkillImportManager` preview `kind: "paste"` → one-time token
+→ confirm/deny; provenance recorded as "pasted in the TUI"). The
+preview is the same plain words as link import: what the skill does
+and when it applies, "pasted by you just now", the untrusted warning,
+secret warnings with values redacted, the exact folder, bytes, and a
+short fingerprint. Single-file text only — skills with extra files
+stay terminal folder import. Pasted text is capped at the core
+256 KiB SKILL.md byte cap (an over-cap paste is refused whole, never
+truncated); terminal control/escape sequences are stripped on
+capture and never echoed raw or installed; empty/whitespace paste
+and non-skill text refuse by name (core validation); a busy turn
+refuses. If the name is taken, the first preview only asks to see
+the replace preview — a second explicit preview is the one that can
+install, never a silent overwrite; cancelling at either step keeps
+the existing skill untouched. Confirm is **y only** — Enter
+deliberately does nothing on the preview (PROVISIONAL); Esc/n
+cancels, installs nothing, and burns the preview token. Landing is
+the read viewer of the added skill (PROVISIONAL). Adding runs
+nothing and counts as no use.
+
 ## Reading a skill from the Board
 
 **Read this skill** (starter card, advanced registry **Read…**, Ctrl+K

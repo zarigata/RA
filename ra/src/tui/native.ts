@@ -1073,14 +1073,29 @@ function importPreviewView(p: Record<string, unknown>): SkillImportPreviewView {
  * the one-time token on cancel.
  */
 export async function importSkillForTui(url: string, cwd: string, deps: SkillImportDeps): Promise<SkillImportRun> {
-  const fail = (message: string): SkillImportRun => ({ ok: false, message: sanitizeTerminalText(message) });
   const link = url.trim();
   if (!link) {
-    return fail("Paste a link to a SKILL.md file first — RA checks it and shows you a preview before adding anything. Nothing was added.");
+    return { ok: false, message: "Paste a link to a SKILL.md file first — RA checks it and shows you a preview before adding anything. Nothing was added." };
   }
   if (link.length > SKILL_IMPORT_URL_CAP) {
-    return fail(`That link is longer than RA will follow (${SKILL_IMPORT_URL_CAP} characters) — check you pasted only the link. Nothing was added.`);
+    return { ok: false, message: `That link is longer than RA will follow (${SKILL_IMPORT_URL_CAP} characters) — check you pasted only the link. Nothing was added.` };
   }
+  const target = deps.target ?? "user";
+  return runSkillImport(
+    (force) => ({ kind: "url", url: link, target, ...(force ? { force: true } : {}) }),
+    "Check the link and try again.",
+    cwd,
+    deps,
+  );
+}
+
+async function runSkillImport(
+  makeInput: (force: boolean) => Record<string, unknown>,
+  retryHint: string,
+  cwd: string,
+  deps: SkillImportDeps,
+): Promise<SkillImportRun> {
+  const fail = (message: string): SkillImportRun => ({ ok: false, message: sanitizeTerminalText(message) });
   if (deps.target !== undefined && deps.target !== "user" && deps.target !== "project") {
     return fail("A skill can be added for you in every project, or only for this project — pick user or project. Nothing was added.");
   }
@@ -1097,14 +1112,15 @@ export async function importSkillForTui(url: string, cwd: string, deps: SkillImp
     return fail("skills importer unavailable: ra/src/server/board-skills-import.ts has no BoardSkillImportManager export. Nothing was added.");
   }
   const manager = new mod.BoardSkillImportManager({
+
     cwd,
     ...(deps.home ? { home: deps.home } : {}),
     ...(deps.bundledDir ? { bundledDir: deps.bundledDir } : {}),
     ...(deps.busy ? { busy: deps.busy } : {}),
     ...(deps.fetcher ? { fetcher: deps.fetcher } : {}),
+    pasteSource: "pasted in the TUI",
   });
-  const target = deps.target ?? "user";
-  let previewed = await manager.preview({ kind: "url", url: link, target });
+  let previewed = await manager.preview(makeInput(false));
   if (!previewed.ok) return fail(previewed.message);
   let view = importPreviewView(previewed.value.preview);
   const ask = async (v: SkillImportPreviewView): Promise<boolean> => {
@@ -1116,12 +1132,12 @@ export async function importSkillForTui(url: string, cwd: string, deps: SkillImp
     if (!(await ask(view))) {
       return { ok: true, added: false, message: `kept — nothing was added, and the existing “${view.plainName}” is untouched.` };
     }
-    previewed = await manager.preview({ kind: "url", url: link, target, force: true });
+    previewed = await manager.preview(makeInput(true));
     if (!previewed.ok) return fail(previewed.message);
     view = importPreviewView(previewed.value.preview);
   }
   if (!previewed.value.token) {
-    return fail("RA could not prepare that add for confirmation, so nothing was added. Check the link and try again.");
+    return fail(`RA could not prepare that add for confirmation, so nothing was added. ${retryHint}`);
   }
   if (!(await ask(view))) {
     manager.deny(previewed.value.token);
@@ -1135,4 +1151,113 @@ export async function importSkillForTui(url: string, cwd: string, deps: SkillImp
     name: confirmed.value.name,
     message: sanitizeTerminalText(confirmed.value.message),
   };
+}
+
+// ---------- TUI "add a skill by pasting" (P9 TUI parity, 2026-12-16) ----------
+//
+// Board ("Add a skill" paste tab) could add a skill from pasted
+// SKILL.md text; the TUI could add from a link but not from text
+// someone sent in chat/a forum. `p` in the skills browser and
+// `/skills paste [project|user]` open a paste-capture step
+// (bracketed-paste event; tab picks personal-vs-project; esc
+// cancels) through the EXACT Board import core (preview
+// kind:"paste" → one-time token → confirm/deny; provenance
+// "pasted in the TUI"): same plain-words preview as link import
+// ("pasted by you just now", untrusted + secret warnings redacted,
+// collision/replace named, exact folder, short fingerprint),
+// collision needs the second explicit replace preview, busy
+// refuses, cancel installs nothing and burns the token.
+// PROVISIONAL confirm rule: `y` only — enter never adds an
+// untrusted skill (same guard as link import/remove); enter in the
+// capture step only hands the text to the preview. PROVISIONAL
+// landing: read viewer of the added skill. Single-file text only;
+// folder/multi-file stays CLI.
+
+/** Paste cap mirrors the core SKILL.md byte cap (IMPORT_CAPS). */
+export const SKILL_PASTE_CAP_BYTES = 256 * 1024;
+
+export interface SkillPasteForm {
+  text: string;
+  target: "user" | "project";
+  error?: string;
+}
+
+const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
+
+export function emptySkillPasteForm(target: "user" | "project" = "user"): SkillPasteForm {
+  return { text: "", target };
+}
+
+/**
+ * One key in the paste-capture step. Pure reducer: a bracketed
+ * paste (or typed text) appends with terminal control/escape
+ * sequences stripped — they are never stored or echoed raw — and
+ * an append that would pass the core SKILL.md byte cap is refused
+ * whole with a plain error (never an unbounded buffer, never a
+ * silently truncated skill). Backspace deletes, tab flips where
+ * the skill would live, enter hands the text to the preview step
+ * (empty/whitespace refuses by name), esc/ctrl+c cancels. The
+ * capture step itself installs nothing.
+ */
+export function skillPasteFormKey(
+  form: SkillPasteForm,
+  key: { type: string; text?: string; name?: string },
+): { form: SkillPasteForm; action: "none" | "cancel" | "done" } {
+  if (key.type === "escape" || (key.type === "ctrl" && key.name === "c")) {
+    return { form, action: "cancel" };
+  }
+  if (key.type === "tab") {
+    return { form: { ...form, target: form.target === "user" ? "project" : "user", error: undefined }, action: "none" };
+  }
+  if (key.type === "backspace") {
+    return { form: { ...form, text: [...form.text].slice(0, -1).join(""), error: undefined }, action: "none" };
+  }
+  if (key.type === "text" || key.type === "paste") {
+    const add = sanitizeTerminalText(key.text ?? "");
+    if (!add) return { form, action: "none" };
+    if (utf8Bytes(form.text) + utf8Bytes(add) > SKILL_PASTE_CAP_BYTES) {
+      return {
+        form: {
+          ...form,
+          error: `That pasted text is bigger than a skill file can be (${SKILL_PASTE_CAP_BYTES.toLocaleString("en-US")} bytes at most) — paste only the one SKILL.md, or add the skill folder from your terminal instead. Nothing was added.`,
+        },
+        action: "none",
+      };
+    }
+    return { form: { ...form, text: form.text + add, error: undefined }, action: "none" };
+  }
+  if (key.type === "enter") {
+    if (!form.text.trim()) {
+      return { form: { ...form, error: "Paste the whole SKILL.md text first — it starts with a small header naming the skill, then the instructions. RA checks it and shows you a preview before adding anything." }, action: "none" };
+    }
+    return { form: { ...form, error: undefined }, action: "done" };
+  }
+  return { form, action: "none" };
+}
+
+/**
+ * One TUI paste round-trip: pasted text → Board core preview
+ * (kind:"paste") → explicit `y` → core confirm (collision: `y` →
+ * force re-preview → `y` again → confirm). Control/escape
+ * sequences are stripped before the core ever sees the text, the
+ * byte cap and empty paste refuse by name before any preview, and
+ * every refusal/cancel installs nothing — deny() burns the
+ * one-time token on cancel. Non-skill text refuses via the core's
+ * own validation, unweakened.
+ */
+export async function pasteSkillForTui(text: string, cwd: string, deps: SkillImportDeps): Promise<SkillImportRun> {
+  const clean = sanitizeTerminalText(text ?? "");
+  if (!clean.trim()) {
+    return { ok: false, message: "Paste the whole SKILL.md text first — it starts with a small header naming the skill, then the instructions. Nothing was added." };
+  }
+  if (utf8Bytes(clean) > SKILL_PASTE_CAP_BYTES) {
+    return { ok: false, message: `That pasted text is ${utf8Bytes(clean).toLocaleString("en-US")} bytes; a skill file can be at most ${SKILL_PASTE_CAP_BYTES.toLocaleString("en-US")} bytes. Trim it down, or add the skill folder from your terminal instead. Nothing was added.` };
+  }
+  const target = deps.target ?? "user";
+  return runSkillImport(
+    (force) => ({ kind: "paste", text: clean, target, ...(force ? { force: true } : {}) }),
+    "Check the pasted text and try again.",
+    cwd,
+    deps,
+  );
 }

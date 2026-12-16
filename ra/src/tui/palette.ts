@@ -10,6 +10,7 @@ export type PaletteAction =
   | { type: "skills" }
   | { type: "skills-new" }
   | { type: "skills-import" }
+  | { type: "skills-paste" }
   | { type: "promptup" }
   | { type: "insert"; text: string }
   | { type: "theme"; theme: string }
@@ -162,6 +163,7 @@ export function nativeCommandEntries(): PaletteEntry[] {
     { label: "/skills", category: "command", detail: "browse bundled/user/project skills — pick one to inject", action: { type: "skills" } },
     { label: "/skills new", category: "command", detail: "make your own skill — plain words, then your editor, then a preview", action: { type: "skills-new" } },
     { label: "/skills import", category: "command", detail: "add a skill from a link — checked first, plain-words preview, you decide", action: { type: "skills-import" } },
+    { label: "/skills paste", category: "command", detail: "add a skill by pasting its text — checked first, plain-words preview, you decide", action: { type: "skills-paste" } },
     { label: "/promptup", category: "command", detail: "improve the current draft — before/after, you accept or keep", action: { type: "promptup" } },
   ];
 }

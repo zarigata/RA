@@ -170,6 +170,8 @@ export interface BoardSkillImportOptions {
   /** Injectable fetcher for URL preview; tests use recorded/loopback only. */
   fetcher?: SkillFetcher;
   timeoutMs?: number;
+  /** Provenance label for paste imports (default Board; TUI passes its own). */
+  pasteSource?: string;
 }
 
 interface PendingToken {
@@ -196,6 +198,7 @@ export class BoardSkillImportManager {
   private readonly ttlMs: number;
   private readonly fetcher?: SkillFetcher;
   private readonly timeoutMs?: number;
+  private readonly pasteSource: string;
   private readonly tokens = new Map<string, PendingToken>();
 
   constructor(opts: BoardSkillImportOptions) {
@@ -207,6 +210,7 @@ export class BoardSkillImportManager {
     this.ttlMs = opts.tokenTtlMs ?? SKILL_IMPORT_TOKEN_TTL_MS;
     this.fetcher = opts.fetcher;
     this.timeoutMs = opts.timeoutMs;
+    this.pasteSource = opts.pasteSource?.trim() ? opts.pasteSource.trim().slice(0, 80) : "pasted in the Board";
   }
 
   private importOpts(target: SkillImportTarget, force: boolean) {
@@ -347,7 +351,7 @@ export class BoardSkillImportManager {
         if (data.length > IMPORT_CAPS.skillMdBytes) {
           return fail(422, "skill_import_too_large", `That pasted text is ${data.length.toLocaleString()} bytes; a skill file can be at most ${IMPORT_CAPS.skillMdBytes.toLocaleString()} bytes. Trim it down, or add the skill folder from your terminal instead. Nothing was added.`);
         }
-        source = "pasted in the Board";
+        source = this.pasteSource;
         sourcePlain = "pasted by you just now";
       } else {
         if (typeof body.url !== "string" || !body.url.trim()) {

@@ -767,3 +767,95 @@ Director's words: "use skills like de slop and others to IMPROVE The web UI make
 - [x] TUI "edit this skill" (P9 TUI parity; captain priority — TUI parity above secret-grammar tail): queued 2026-12-15 (loop iteration; PromptUp A/B above stays blocked on a director-approved live lane). Residual named by the TUI read-this-skill slice: TUI can read but not edit (Board Edit this skill + CLI only). Shape: `e` in the skills browser + `e` in the read viewer + `/skills edit <name>` open the winning RA-owned copy in `$EDITOR` (existing suspend/resume editor path) as a labelled doc (description / when-to-use / `---` / instructions, name fixed), saved through the SAME core as Board (`loadBoardSkillEdit`/`saveBoardSkillEdit`, advanced mode — TUI is a local advanced surface): bundled/compat refuse by name, hash-bound save (changed-on-disk refuses, nothing overwritten), unknown frontmatter preserved, new secret values refuse and are never echoed, imported edits annotated user-modified, busy turn refuses. Cancel/unchanged/malformed doc changes nothing and says so. Editing runs nothing, counts as no use. *Proof:* hostile tests (bundled lock, cancel, unchanged, missing separator, huge doc, secret-shaped new value not echoed + file untouched, hash race, busy, unknown/bad name, editor failure), scoped + full ra offline + anubis exact numbers, terminal captures desktop+narrow (scripted frames, real renderer). **DONE 2026-12-15 (loop iteration):** `e` in skills browser + viewer + `/skills edit <name>` (`editSkillForTui`/`serializeSkillEditDoc`/`parseSkillEditDoc` in `ra/src/tui/native.ts`, wiring in `app.ts`, width-aware footers in `overlays.ts`) open the winning RA-owned copy in `$EDITOR` as a labelled doc (Description/When to use/`---`/instructions, name fixed), saved through the Board core advanced mode (`loadBoardSkillEdit`/`saveBoardSkillEdit`, new `editedBy` opt so imported edits annotate `"tui"` not `"board"`): bundled/compat/symlink refuse before editor opens, hash-bound save, unknown frontmatter preserved, new secret refuses un-echoed, busy turn refuses, cancel/unchanged/malformed/huge doc changes nothing. +20 tests (`ra/tests/tui-skill-edit.test.ts`, registered; hostile: bundled lock, cancel/throw, unchanged, missing separator, unlabelled line, huge doc, secret not echoed + byte-identical, hash race, busy, unknown/bad name, imported editedBy, missing core); scoped edit+view+p9+board-edit **90/0**, +tui+skills-native **121/0**; full ra offline in 4 chunks **3,071 pass / 7 fail** across 205 files under load 3–16 + a VM reboot that killed the first full run at ~1,372/3 (chunk logs in goal hidden_files; fails: cli-help json, bench surface, p7 tribunal ×2 shapes, non-tty/exit-codes spawned CLI, headless budget 60s timeout — settled rerun of 4 failed files 51/3 under load ~5, none in this slice, no green claimed for them; baseline recorded 3,046/12); anubis **394 pass / 5 skip / 0 fail** across 42 files. Captures `docs/assets/ra-tui-skills-list-edit-2026-12-15.png`, `ra-tui-skill-view-edit-narrow-2026-12-15.png`, `ra-tui-skill-edit-doc-2026-12-15.png` (scripted frames, real renderer + real serializer; crew eyeball provisional). Residual: TUI still cannot make/remove/import skills (Board/CLI only); director eyeball = craft gate.
 - [x] Board per-rule shadow history (P9 640; residual named in P9 639 — live-tree counts only, audit JSONL history not aggregated): advanced Board aggregates `~/.ra/hooks-audit.jsonl` per rule (would-block / would-modify / blocked counts + last seen) so the trust-ramp promote decision uses history across sessions, not just this page's tree. Bounded tail read (PROVISIONAL 1 MiB, partial first line dropped, mtime+size cache), malformed/hostile lines skipped and counted, reasons/session ids never rendered, rule names escaped + capped, top rules shown with honest totals; section absent when no shadow history. Starter unchanged (counts-only practice card; names stay advanced). *Proof:* hostile pins (empty/missing/huge tail/malformed/hostile names+reasons/caps/cache), render pins (absent-when-none, exact counts, no reason leak), scoped + full ra/tests + anubis exact numbers, desktop advanced + narrow screenshots with seeded audit (temp HOME). Queued 2026-12-16 (loop iteration; PromptUp A/B above stays blocked on a director-approved live lane).
   **DONE 2026-12-16 (loop iteration):** `ra/src/hooks/audit-history.ts` (bounded 1 MiB tail read PROVISIONAL, partial first line dropped, mtime+size cache, malformed lines skipped+counted, reasons/session ids never in summary, rule names capped 80, top 25 rules honest total) + advanced-only "Shadow rules — history" section in `web.ts` (absent when no shadow history; starter unchanged counts-only; narrow stacked cards, data-labels). *Proof:* +12 tests `ra/tests/board-hook-history.test.ts` (registered; empty/missing/huge-tail/malformed/hostile/caps/cache/render/no-leak/narrow CSS); scoped hook files **49/0**; full ra offline **3,402 pass / 4 fail** across 225 files — 3 contention timeouts (daemon/stress-w2/sessions-v2) reran settled **35/0**, 1 real (own mkdtemp cleanup, fixed, tmp-leak 17/0 with new file) — no other fails; anubis **394 pass / 5 skip / 0 fail** across 42 files; captures `docs/assets/ra-hooks-shadow-history-{advanced,narrow}-2026-12-16.png` (seeded audit temp HOME: 8 shadow verdicts, exact per-rule counts, narrow overflow 0px, stacked cards; crew eyeball provisional). Residual: history is page-load snapshot (not SSE-live; reload refreshes); imported plugin hooks still have no shadow policy; director eyeball = craft gate.
+
+## P10 — Competitive readiness / harness-regression P0 (director order 2026-12-16 12:04 -03)
+
+Source: other-AI notes from GitHub PR #8 (branch
+`muse/ra-competitive-readiness-2026-12-15`, NOT merged — no merge
+without director word), copied verbatim into `docs/muse/` on
+2026-12-16 (6 files, blob SHAs verified against the API):
+`HARNESS-REGRESSION-P0.md`, `RA-COMPETITIVE-READINESS.md`,
+`RA-BENCHMARK-PROTOCOL.md`, `RA-SECURITY-AND-UX.md`,
+`RA-DAILY-DRIVER-UX-V2.md`, `RA-PONYTAIL-ENGINEERING.md`.
+This queue is the TOP queue and supersedes P9 slice choice.
+Narrow-table/cosmetic slices rank BELOW P10 items 1–2 until both
+close. No paid model runs without director budget; recorded/mocked
+lanes only, labelled honestly; benchmark numbers never called live
+without provenance (real provider, nonzero calls/tokens, run id).
+PROVISIONAL: the source docs say "separate branch / no direct push
+to main" — superseded by the director's 2026-12-16 order (copy docs
+into main authorized) and standing mirror-push law; PR #8 itself
+stays unmerged.
+
+- [ ] **P10.1 — P0 generic-default selector.** Default to the
+  generic harness for any profile/task-family combination without
+  current valid live evidence of benefit (evidence: profile beats
+  generic control in a valid live paired run — valid baseline,
+  nonzero calls/tokens, independent verifier; stale, recorded-only,
+  provider-dead, or zero-token evidence does not count). Preserve an
+  explicit experimental override (user/operator can force a profile,
+  visibly labelled experimental). Log the selection reason and the
+  profile fingerprint on every selection. Proven profiles are NOT
+  blanket-replaced (Qwen4 TB is the named candidate — note its
+  historical gate passed against a zero-token invalid baseline, so
+  its evidence must be re-validated, not assumed; MiniMax TB / Qwen
+  Pro positive candidates likewise preserved pending valid re-gate).
+  Freeze existing profiles; audit actual selection code + git
+  history before changing. Tests: unknown profile, stale evidence,
+  invalid/zero-token evidence, override paths, fingerprint/reason
+  logging, proven-profile preservation.
+- [ ] **P10.2 — Gate fix: invalid baseline can never promote.**
+  An invalid, zero-token, zero-call, provider-dead, or non-live
+  baseline/comparator can never earn `tuned`/promotion, even if the
+  new score increases; provider-degraded cells cannot promote.
+  Reject incomplete rows, mismatched suite/fingerprint, impossible
+  usage (mark unknown, retain outcome); only an independent verifier
+  can pass; raw rows are the source of truth. Regression tests for:
+  the old zero-token gate PASS, unmatched fixtures, fake pass,
+  omitted timeout, impossible token usage, missing verifier, hidden
+  routing changes (profile silently selecting a different model or
+  hidden retry budget).
+- [ ] **P10.3 — Resolved-config instrumentation + stage timings.**
+  Instrument the fully resolved generic/profile configs at the same
+  served model (system-prompt tokens, context allocation, tools +
+  edit dialect, reasoning effort, sampling, review/retry policy,
+  token/output limits, time budget, routing, completion criteria),
+  secrets and endpoints redacted. Record stage timings (queue, TTFT,
+  generation, tool, verification, retry), raw usage provenance, and
+  the final independent test result. Identify differences from
+  traces, not assumptions.
+- [ ] **P10.4 — Minimal harness arm + one-variable ablation
+  scaffolding.** Minimal arm: one system instruction, one model,
+  read/search/edit/execute/test tools, bounded loop, deterministic
+  verifier; no automatic MoA/critique/multi-agent recursion;
+  permissions + offline/cloud budget policy respected, checkpoints
+  and cancel propagation kept. Bare scaffold arm beside the generic
+  control (same tools/budget) to isolate generic overhead. Ablation
+  scaffolding varies exactly one variable at a time (prompt
+  length/role, native tool calls vs text dialect, edit protocol,
+  reasoning effort, context/output truncation, review loop,
+  retry/backoff, delegation), everything else pinned. Recorded/
+  mocked lanes only — no paid runs without director budget.
+- [ ] **P10.5 — Ponytail UX V2.** Workspace vs Board split (separate
+  live Workspace from historical Board), native Band,
+  conversation-first TUI, remove default hieroglyphs/splash/
+  god-name wall. Source: `docs/muse/RA-DAILY-DRIVER-UX-V2.md` +
+  `RA-PONYTAIL-ENGINEERING.md`. Craft checkpoint to the director
+  before any large front-end dispatch; small slices proceed.
+  De-slop standard stands (ink/stone/brass, no emoji icons,
+  reduced-motion, narrow first-class); director eyeball is the
+  craft gate.
+- [ ] **P10.6 — Benchmark protocol adapter, security scan,
+  installer/endpoint acceptance.** (a) Benchmark protocol adapter
+  per `docs/muse/RA-BENCHMARK-PROTOCOL.md`, dry-run/mock first
+  (pin fixture hash, tool version, model/provider revision,
+  permissions, budget, deadline, task set; randomized paired arm
+  order; all-started + paired-clean reporting, failure taxonomy).
+  (b) Security full-history secret scan, redacted output only;
+  suspected real credentials rotated via director dashboard; no
+  history rewrite without director approval. (c) Installer/endpoint
+  acceptance: clean install/update/idempotency matrix + endpoint
+  failure taxonomy (not-configured, DNS/TLS, 401/403, 404, 429,
+  503, timeout, malformed SSE/JSON, mid-tool disconnect, context
+  overflow, quota, cancellation), mock matrix first, live smoke
+  only when authorized; no silent fallback, no exposed keys/hosts.

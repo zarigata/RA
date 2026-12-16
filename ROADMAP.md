@@ -1281,13 +1281,41 @@ minimal arm); token hunger ≠ score. Queue, in order:
   events; nothing records them yet); atif-scan-grade scanner +
   human-read workflow behind the hook; bootstrap over recorded
   historical legs once rows carry trajectories/effort.
-- [ ] **P11.2 — Community-manifest readiness (submission gated).**
+- [x] **P11.2 — Community-manifest readiness (submission gated).**
   RA headless run contract matching their manifest shape: task
   file in, ATIF trajectory export out (from RA sessions), env
   placeholders (base_url/model/effort/context/output), `key_env`,
   version command, sha256-pinned release artifact. Readiness only
   — actual board submission is public and needs the director's
   word; do not submit.
+  *Done 2026-12-16 (`04f281c`): new pure `ra/src/bench/manifest.ts`
+  + `ra bench manifest [show|validate|dry-run|atif]` CLI +
+  `docs/HEADLESS_CONTRACT.md`. Manifest gen/validate: env
+  placeholders exact, `key_env` is a NAME never a value, effort_map
+  low|medium|high → low|standard|high, run/version commands,
+  sha256 computed over a named `--artifact`'s real bytes or
+  null+UNPINNED PROVISIONAL (no published release artifact exists;
+  hash never fabricated), version from `RA_VERSION`. Headless task
+  file: JSON {task_id?, instruction, timeout_ms?} or plain text,
+  256 KiB/64 KiB caps, empty/huge/malformed refuse by name, secrets
+  scrubbed before echo. ATIF export (`ATIF-v1.0-ra-subset`) from
+  recorded sessions: hashed session_id (raw id = cwd path, withheld),
+  redacted messages, tool_calls/observation/metrics + token/cost
+  totals null (sessions persist messages only; cost measured
+  outside the harness — never invented, never zero). Dry-run
+  refuses live by name (exit 2). 14 new tests (hostile manifest /
+  task / trajectory, redaction, pin honesty). Proof: scoped
+  manifest+cli-help **38/0**; full ra/tests **3,627/2** under
+  fleet contention (both 5 s timeouts, solo re-run **20/0** →
+  effective **3,629/0** across 235 files); anubis **394 pass /
+  5 skip / 0 fail** across 42 files. CLI captured: manifest show +
+  dry-run + `--live` refusal. No web UI changed, no captures.
+  *Residuals (queued):* actual board submission gated on director
+  word (public); live headless runner gated on director budget;
+  published release artifact + real sha256 pin at submission;
+  `wire_api` vocabulary + ATIF subset unvalidated against board
+  schema/atif-scan offline; session tool-call/observation recording
+  so trajectories carry more than messages.*
 - [ ] **P11.3 — Harness Lens audit.** Read top-pack entries
   (mini-swe, opencode, claude-code, pi, grok-build) prompts /
   tools / compaction vs RA generic; queue each delta as a P10.4

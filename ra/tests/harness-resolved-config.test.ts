@@ -1,0 +1,297 @@
+// tests/harness-resolved-config.test.ts — P10.3 resolved-config
+// instrumentation + stage timings (director order 2026-12-16;
+// docs/muse/HARNESS-REGRESSION-P0.md item 2). Pins: fully resolved
+// generic/profile configs at the same served model, secrets and
+// endpoints redacted (planted strings never appear), unknown facts
+// absent/null never invented, fingerprint stability, diff correctness
+// incl. one-variable ablation, stage timings measured-only (absent
+// stage ≠ 0), hostile inputs (huge/empty config text, broken clocks,
+// garbage timings read back from disk).
+
+import { describe, expect, test } from "bun:test";
+import { genericProfile, resolveHarness, type HarnessProfile } from "../src/harness/matrix.ts";
+import { profileFingerprint, selectHarness } from "../src/harness/selector.ts";
+import {
+  behaviourChanges,
+  buildFinalTestResult,
+  buildResolvedConfig,
+  buildUsageProvenance,
+  diffResolvedConfigs,
+  formatConfigDiff,
+  formatResolvedConfig,
+  formatStageTimings,
+  medianStageTimings,
+  sanitizeStageTimings,
+  scrubConfigString,
+  StageTimer,
+} from "../src/harness/resolved-config.ts";
+import { buildToolHint } from "../src/agent.ts";
+import { BENCH_TOOLS } from "../src/bench/run.ts";
+
+const MODEL = "gateway/qwen4-35b-a3b";
+const candidate = resolveHarness("qwen4-35b-a3b");
+
+function configFor(profile: HarnessProfile, patch: Parameters<typeof buildResolvedConfig>[0] extends never ? never : object = {}) {
+  return buildResolvedConfig({
+    servedModel: MODEL,
+    profile,
+    systemPromptText: buildToolHint([...BENCH_TOOLS], [], profile),
+    systemPromptSource: "tool-hint",
+    toolVerbs: [...BENCH_TOOLS],
+    maxSteps: 24,
+    routing: { pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass: "cloud" },
+    ...patch,
+  });
+}
+
+describe("resolved config snapshot", () => {
+  test("generic and profile resolve at the same served model with trace-derived fields", () => {
+    const g = configFor(genericProfile());
+    const p = configFor(candidate);
+    expect(g.servedModel).toBe(MODEL);
+    expect(p.servedModel).toBe(MODEL);
+    expect(g.profileId).toBe("generic");
+    expect(p.profileId).toBe(candidate.id);
+    // System-prompt section measured from the real hint text, hashed not stored.
+    expect(g.systemPrompt.source).toBe("tool-hint");
+    expect(g.systemPrompt.chars).toBe(buildToolHint([...BENCH_TOOLS], [], genericProfile()).length);
+    expect(g.systemPrompt.estTokens).toBe(Math.ceil(g.systemPrompt.chars! / 4));
+    expect(g.systemPrompt.sha256).toMatch(/^[0-9a-f]{16}$/);
+    expect(JSON.stringify(g)).not.toContain("You may call tools");
+    // Context allocation + dialect + effort + sampling + review/retry all resolved.
+    expect(p.context.budgetTokens).toBe(candidate.contextBudget);
+    expect(p.context.outputReserveTokens).toBeGreaterThan(0);
+    expect(p.tools.editFormat).toBe(candidate.editFormat);
+    expect(p.tools.toolCallFormat).toBe(candidate.toolCall.format);
+    expect(p.reasoning.profileLevel).toBe(candidate.reasoning);
+    expect(p.reasoning.applied.length).toBeGreaterThan(0);
+    expect(p.sampling.temperature).toBe(candidate.temperature);
+    expect(p.sampling.source).toBe("profile");
+    expect(p.reviewRetry.maxAttempts).toBe(candidate.retry.maxAttempts);
+    expect(p.reviewRetry.transientRetries).toBe(Math.max(0, candidate.retry.maxAttempts - 1));
+    expect(p.limits.maxSteps).toBe(24);
+    expect(p.routing.pinned).toBe(true);
+    expect(p.completion.criteria.length).toBeGreaterThan(0);
+  });
+
+  test("unknown facts stay null/absent, never invented", () => {
+    const c = buildResolvedConfig({ servedModel: MODEL, profile: genericProfile() });
+    expect(c.systemPrompt).toEqual({ source: "absent", chars: null, estTokens: null, sha256: null });
+    expect(c.context.effectiveWindowTokens).toBeNull();
+    expect(c.limits).toEqual({ maxSteps: null, maxOutputTokens: null, chatTimeoutMs: null, runTimeoutMs: null, taskTimeoutMs: null });
+    expect(c.tools.verbs).toEqual([]);
+    expect(c.routing.endpointClass).toBe("unknown");
+    expect(formatResolvedConfig(c)).toContain("system prompt: not measured");
+  });
+
+  test("fingerprint is the selector fingerprint and stable across builds", () => {
+    const a = configFor(candidate);
+    const b = configFor(candidate);
+    expect(a.fingerprint).toBe(profileFingerprint(candidate));
+    expect(a).toEqual(b);
+    expect(diffResolvedConfigs(a, b)).toEqual([]);
+    expect(formatConfigDiff(a, b)).toContain("no differences");
+  });
+
+  test("selection record rides along; candidate fingerprint shown when generic wins", () => {
+    const selection = selectHarness(candidate, { evidence: [] });
+    expect(selection.selected).toBe("generic");
+    const c = buildResolvedConfig({ servedModel: MODEL, profile: selection.profile, selection });
+    expect(c.profileId).toBe("generic");
+    expect(c.candidateId).toBe(candidate.id);
+    expect(c.candidateFingerprint).toBe(profileFingerprint(candidate));
+    expect(c.selectionReason).toContain("generic default");
+  });
+
+  test("effort ceiling clamp is named in the snapshot, never silent", () => {
+    const c = buildResolvedConfig({ servedModel: MODEL, profile: candidate, role: "planner", effortCeiling: "low" });
+    expect(c.reasoning.effortLevel).toBe("low");
+    expect(c.reasoning.clampedByCeiling).toBe(true);
+    expect(c.reasoning.effortLabel).toContain("clamped");
+  });
+
+  test("empty and huge prompt text are measured, not stored", () => {
+    const empty = buildResolvedConfig({ servedModel: MODEL, profile: genericProfile(), systemPromptText: "" });
+    expect(empty.systemPrompt.chars).toBe(0);
+    expect(empty.systemPrompt.estTokens).toBe(0);
+    const huge = buildResolvedConfig({ servedModel: MODEL, profile: genericProfile(), systemPromptText: "x".repeat(4_000_000) });
+    expect(huge.systemPrompt.chars).toBe(4_000_000);
+    expect(JSON.stringify(huge).length).toBeLessThan(4_000);
+  });
+});
+
+describe("redaction (planted secrets/endpoints never appear)", () => {
+  const PLANTED = [
+    "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "sk-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "https://secret-gateway.internal.example:8443/v1/chat?key=abc123",
+    "10.13.37.99:11434",
+    "myhost.lan:8080",
+    "api_key=supersecretvalue123",
+    "Bearer abcdefghijklmnopqrstuvwxyz0123456789",
+    "password: hunter2hunter2",
+  ];
+
+  test("scrubConfigString removes every planted shape", () => {
+    for (const planted of PLANTED) {
+      const scrubbed = scrubConfigString(`prefix ${planted} suffix`);
+      expect(scrubbed).not.toContain("secret-gateway");
+      expect(scrubbed).not.toContain("10.13.37.99");
+      expect(scrubbed).not.toContain("myhost.lan");
+      expect(scrubbed).not.toContain("supersecretvalue123");
+      expect(scrubbed).not.toContain("hunter2hunter2");
+      expect(scrubbed).not.toContain("AAAAAAAAAAAAAAAA");
+      expect(scrubbed).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+    }
+  });
+
+  test("hostile served-model / reason / criteria fields cannot smuggle secrets into a snapshot", () => {
+    const selection = selectHarness(candidate, { evidence: [], experimental: true });
+    const c = buildResolvedConfig({
+      servedModel: "https://secret-gateway.internal.example:8443/v1",
+      profile: candidate,
+      selection: { ...selection, reason: `forced via api_key=supersecretvalue123 at 10.13.37.99:11434` },
+      completionCriteria: ["pass sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA check"],
+      toolVerbs: ["read", "https://evil.example:9999/x"],
+    });
+    const json = JSON.stringify(c);
+    for (const leak of ["secret-gateway", "supersecretvalue123", "10.13.37.99", "AAAAAAAAAAAAAAAA", "evil.example"]) {
+      expect(json).not.toContain(leak);
+    }
+    expect(formatResolvedConfig(c)).not.toContain("secret-gateway");
+  });
+
+  test("ordinary model ids and prose pass through untouched", () => {
+    expect(scrubConfigString("ollama-lan/qwen3.8:latest")).toBe("ollama-lan/qwen3.8:latest");
+    expect(scrubConfigString("generic default: no evidence")).toBe("generic default: no evidence");
+  });
+});
+
+describe("config diff", () => {
+  test("generic → profile diff names the behaviour fields that actually differ", () => {
+    const changes = diffResolvedConfigs(configFor(genericProfile()), configFor(candidate));
+    const fields = changes.map((c) => c.field);
+    expect(fields).toContain("profileId");
+    expect(fields).toContain("fingerprint");
+    // At least one real behaviour difference must be visible from the
+    // trace (context/tools/reasoning/sampling/review), not assumed.
+    expect(behaviourChanges(changes).length).toBeGreaterThan(0);
+    const text = formatConfigDiff(configFor(genericProfile()), configFor(candidate));
+    expect(text).toContain("config diff: generic →");
+  });
+
+  test("one-variable ablation shows exactly one behaviour change", () => {
+    const base = configFor(candidate);
+    const ablated: HarnessProfile = { ...candidate, temperature: candidate.temperature + 0.3 };
+    const changes = diffResolvedConfigs(base, configFor(ablated));
+    const behaviour = behaviourChanges(changes);
+    expect(behaviour).toEqual([
+      { field: "sampling.temperature", from: candidate.temperature, to: candidate.temperature + 0.3 },
+    ]);
+    // The fingerprint still moves (identity), so evidence cannot be
+    // silently reused across the ablation.
+    expect(changes.map((c) => c.field)).toContain("fingerprint");
+  });
+
+  test("diff is antisymmetric in from/to", () => {
+    const a = configFor(genericProfile());
+    const b = configFor(candidate);
+    const ab = diffResolvedConfigs(a, b);
+    const ba = diffResolvedConfigs(b, a);
+    expect(ba.length).toBe(ab.length);
+    for (const c of ab) {
+      const mirror = ba.find((x) => x.field === c.field)!;
+      expect(mirror.from).toEqual(c.to);
+      expect(mirror.to).toEqual(c.from);
+    }
+  });
+});
+
+describe("stage timings (measured only)", () => {
+  test("absent stage is absent, not zero; spans sum with call counts", () => {
+    let t = 1_000;
+    const timer = new StageTimer(() => t);
+    expect(timer.snapshot()).toEqual({});
+    expect(timer.measured).toBe(false);
+    const done = timer.start("generation");
+    t += 250;
+    done();
+    done(); // double-close is a no-op
+    timer.add("generation", 50);
+    timer.add("tool", 30);
+    const snap = timer.snapshot();
+    expect(snap).toEqual({ generation: { ms: 300, calls: 2 }, tool: { ms: 30, calls: 1 } });
+    expect(snap.ttft).toBeUndefined();
+    expect(snap.queue).toBeUndefined();
+    expect(formatStageTimings(snap)).toBe("generation 300ms×2 · tool 30ms×1");
+    expect(formatStageTimings({})).toBe("no stages measured");
+  });
+
+  test("time/timeSync record even when the span throws", async () => {
+    let t = 0;
+    const timer = new StageTimer(() => t);
+    await expect(timer.time("verification", async () => { t += 40; throw new Error("boom"); })).rejects.toThrow("boom");
+    expect(() => timer.timeSync("tool", () => { t += 5; throw new Error("x"); })).toThrow("x");
+    expect(timer.snapshot()).toEqual({ tool: { ms: 5, calls: 1 }, verification: { ms: 40, calls: 1 } });
+  });
+
+  test("broken clocks and hostile spans never mint negative/NaN stages", () => {
+    let t = 500;
+    const timer = new StageTimer(() => t);
+    const done = timer.start("queue");
+    t = 100; // clock went backwards
+    done();
+    timer.add("retry", Number.NaN);
+    timer.add("retry", -50);
+    timer.add("retry", Number.POSITIVE_INFINITY);
+    expect(timer.snapshot()).toEqual({});
+  });
+
+  test("sanitizeStageTimings drops garbage read back from disk", () => {
+    expect(sanitizeStageTimings(null)).toEqual({});
+    expect(sanitizeStageTimings("nope")).toEqual({});
+    expect(sanitizeStageTimings({
+      generation: { ms: 120.6, calls: 3 },
+      tool: { ms: -5, calls: 1 },
+      ttft: { ms: 10, calls: 0 },
+      retry: { ms: "50", calls: 1 },
+      bogus: { ms: 1, calls: 1 },
+      queue: null,
+    })).toEqual({ generation: { ms: 121, calls: 3 } });
+  });
+
+  test("medianStageTimings only over rows that measured the stage", () => {
+    const rows = [
+      { stageTimings: { generation: { ms: 100, calls: 1 }, tool: { ms: 10, calls: 2 } } },
+      { stageTimings: { generation: { ms: 300, calls: 1 } } },
+      {},
+      { stageTimings: { generation: { ms: 200, calls: 1 }, tool: { ms: 30, calls: 1 } } },
+    ];
+    expect(medianStageTimings(rows)).toEqual({ generation: 200, tool: 20 });
+    expect(medianStageTimings([{}, {}])).toEqual({});
+  });
+});
+
+describe("usage provenance + final test result", () => {
+  test("provenance is never upgraded; hostile numbers are clamped", () => {
+    expect(buildUsageProvenance({ source: "recorded-estimate", tokensIn: 100, tokensOut: 50 }))
+      .toEqual({ source: "recorded-estimate", tokensIn: 100, tokensOut: 50 });
+    expect(buildUsageProvenance({ source: "provider", tokensIn: -5, tokensOut: Number.NaN, calls: 2.5 }))
+      .toEqual({ source: "provider", tokensIn: 0, tokensOut: 0 });
+  });
+
+  test("final test result counts checks and scrubs failed names", () => {
+    const r = buildFinalTestResult({
+      status: "fail",
+      checks: [
+        { name: "compiles", pass: true },
+        { name: "hits https://secret.example:8443/health", pass: false },
+      ],
+    });
+    expect(r.checksPassed).toBe(1);
+    expect(r.checksTotal).toBe(2);
+    expect(JSON.stringify(r)).not.toContain("secret.example");
+    expect(buildFinalTestResult({ status: "not-run" })).toEqual({ status: "not-run", checksPassed: 0, checksTotal: 0, failedChecks: [] });
+  });
+});

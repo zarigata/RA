@@ -1466,10 +1466,10 @@ if (args[0] === "eval") {
 
 if (args[0] === "harness") {
   validateFlags({
-    value: ["--assume-model", "--owned-by", "--context-window", "--cwd", "--rationale", "--suite", "--tolerance", "--from", "--served-file", "--provider", "--max-age-days", "--profile"],
+    value: ["--assume-model", "--owned-by", "--context-window", "--cwd", "--rationale", "--suite", "--tolerance", "--from", "--served-file", "--provider", "--max-age-days", "--profile", "--arm", "--variable", "--value"],
     bool: ["--json", "--dry-run", "--allow-synthetic"],
     maxPositional: 2,
-    usage: "ra harness list|show <model>|resolve <model>|config <model> [--profile <id>]|config-diff <model> [--profile <id>]|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]",
+    usage: "ra harness list|show <model>|resolve <model>|config <model> [--profile <id>]|config-diff <model> [--profile <id>]|arms|ablate --arm <id> --variable <kind> --value <v>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]",
   });
   const { listHarnessProfiles, resolveHarnessDetailed, formatProfile, formatProfileList } = await import("./harness/matrix.ts");
   const asJson = args.includes("--json");
@@ -1574,6 +1574,66 @@ if (args[0] === "harness") {
       console.error(`ra harness ${sub}: ${e instanceof Error ? e.message : String(e)}`);
       process.exit(EXIT.USAGE);
     }
+  }
+  // P10.4 measurement arms + one-variable ablation planner.
+  // Planning only: no provider is called, nothing runs live; a plan
+  // proves pinning from resolved-config diffs (recorded/mocked lane).
+  if (sub === "arms" || sub === "ablate") {
+    const arms = await import("./harness/arms.ts");
+    if (sub === "arms") {
+      const list = arms.ARM_IDS.map((id) => arms.harnessArm(id));
+      const problems = list.flatMap((a) => arms.validateArm(a).map((e) => `${a.id}: ${e}`));
+      if (asJson) {
+        console.log(JSON.stringify({
+          arms: list.map((a) => ({
+            id: a.id, tools: a.tools, maxSteps: a.maxSteps,
+            singleInstruction: a.singleInstruction, instructionChars: a.systemInstruction.length,
+            delegation: a.delegation, moa: a.moa, critique: a.critique, verifier: a.verifier,
+            profile: a.profile,
+          })),
+          problems,
+        }, null, 2));
+      } else {
+        console.log(list.map((a) => arms.formatArm(a)).join("\n"));
+        console.log(problems.length ? `arm invariants: FAIL — ${problems.join("; ")}` : "arm invariants: ok (bare = generic tools+budget; minimal = one instruction, five tools, no recursion)");
+        console.log("run an arm leg with: ra bench run --suite tb --model <id> --profile bare --profile minimal --generic (recorded lane unless --live is budgeted)");
+      }
+      process.exit(problems.length ? 1 : 0);
+    }
+    const variable = flagValue("--variable");
+    const rawValue = flagValue("--value");
+    const armFlag = flagValue("--arm") ?? "generic";
+    if (!variable || rawValue === undefined || !arms.isArmId(armFlag)) {
+      console.error("ra harness ablate: usage: ra harness ablate --arm generic|bare|minimal --variable <kind> --value <v> [--json]");
+      process.exit(EXIT.USAGE);
+    }
+    const abl = await import("./harness/ablation.ts");
+    if (!abl.isAblationVariable(variable)) {
+      console.error(`ra harness ablate: unknown variable '${variable}' (known: ${abl.ABLATION_VARIABLE_IDS.join(", ")})`);
+      process.exit(EXIT.USAGE);
+    }
+    const value = abl.parseAblationValue(variable, rawValue);
+    if (value === null) {
+      console.error(`ra harness ablate: --value '${rawValue}' is not a valid ${variable} value`);
+      process.exit(EXIT.USAGE);
+    }
+    const plan = abl.planAblation(abl.armRunConfig(armFlag), variable, value, { servedModel: target ?? "ablation-plan" });
+    if (!plan.ok) {
+      console.error(`ra harness ablate: refused — ${plan.errors.join("; ")}`);
+      process.exit(EXIT.USAGE);
+    }
+    if (asJson) {
+      console.log(JSON.stringify({
+        label: plan.label, variable: plan.variable, changedFields: plan.changedFields,
+        baseConfig: plan.baseConfig, variantConfig: plan.variantConfig, lane: plan.lane,
+      }, null, 2));
+    } else {
+      console.log(plan.label);
+      console.log(`  variable: ${plan.variable} — ${abl.ABLATION_VARIABLES[plan.variable].describe}`);
+      console.log(`  behaviour fields moved: ${plan.changedFields.join(", ")} (everything else pinned)`);
+      console.log(`  lane: ${plan.lane}`);
+    }
+    process.exit(0);
   }
   if (sub === "smoke") {
     const { runHarnessSmoke, formatSmokeReport } = await import("./harness/smoke.ts");
@@ -1731,7 +1791,7 @@ if (args[0] === "harness") {
       throw e;
     }
   }
-  console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|config <model>|config-diff <model>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]`);
+  console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|config <model>|config-diff <model>|arms|ablate|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]`);
   process.exit(EXIT.USAGE);
 }
 

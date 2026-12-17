@@ -1282,6 +1282,44 @@ stays unmerged.
   only, no paid/live runs. *Residuals still queued:* bun bootstrap
   `curl|bash` pinning/verification, release/commit pinning +
   artifact checksum, doctor endpoint-health surfacing (above).
+  **(c) DOCTOR ENDPOINT-HEALTH DONE 2026-12-17 (loop iteration,
+  `ccc8959`):** doctor now surfaces endpointClass. Inventory: doctor
+  never read the provider-health store, cloud-big failure fix was
+  raw `String(e)`, ping/small failures classless. Now:
+  `DoctorCheck.endpointClass` (machine-readable in `--json`,
+  `[class]` tag in summary text); recorded health as info-only
+  `network.provider-health.<slug>` checks (recorded ≠ live — never
+  fails doctor/exit code; age + STALE >24h named, future timestamp
+  flagged unverified, absent store = named absence, cap 20 rows +
+  named truncation; unknown/missing/hostile `errorKind` → `unknown`
+  class, raw stored string never echoed; provider/model/detail
+  scrubbed); live `network.ollama-small` / `models.small` /
+  `models.cloud-big` failures carry class + plain static message +
+  suggested action (typed endpointClass wins, else classifier;
+  cloud raw-error fix removed). Classifier: Bun refusal text
+  (`ECONNREFUSED: Unable to connect…`, as stringified by ping)
+  now `unreachable`; `pickOllamaEndpoint` throw tagged
+  endpointClass. Health store: >1MB tail-read (latest wins),
+  wrong-typed `ok` records dropped. Capture:
+  `docs/assets/ra-doctor-endpoint-health-2026-12-17.txt` (synthetic
+  temp store, refused localhost, exit 4). *Proof:*
+  `ra/tests/doctor-endpoint-health.test.ts` **12/0** (registered;
+  all 17 classes round-trip, hostile kind/detail/provider, stale/
+  future/absent/cap, corrupt+oversized store, spawned
+  `doctor --json` temp store); scoped neighbours 59/0; full ra
+  offline 2 chunks **3,908 pass / 5 fail** across 259 file-runs —
+  2 fails mine, fixed + solo-proven (mkdtemp cleanup pin, brand
+  inventory regen; pins+new file 29/0), 2 sessions `--json`
+  spawn ENOBUFS (real-HOME session list >1MB maxBuffer — env
+  state, manual run exit 0; residual queued below), 1 chunk-1
+  5s timeout unidentified in tail-cut log (daemon files solo
+  17/0); arithmetic 3,908+2+2+1 = 3,913 = slice-23 baseline
+  3,901 + 12 new. Anubis **385 pass / 2 skip / 0 fail** 40 files.
+  No web surface changed. *Residuals still queued:* bun bootstrap
+  pinning, release pinning + checksum, live endpoint smoke when
+  authorized; NEW: sessions `--json` output growth vs spawn
+  maxBuffer (paginate/cap or raise test buffer — director call
+  if output shape changes).
 
 ## P11 — HF Harness Leaderboard adoption (director order 2026-12-16 15:48 -03)
 

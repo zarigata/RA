@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# RA install — puts `ra` on PATH and configures endpoints on first run
+# FeverBug install — puts `feverbug` (legacy `ra` / `anubis`, same CLI)
+# on PATH and configures endpoints on first run
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -102,7 +103,7 @@ if [[ ! -f "$ANUBIS_HOME/.env" ]]; then
   API_KEY="${API_KEY_FLAG:-${OLLAMA_API_KEY:-}}"
 
   if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-    echo "First run: configure RA endpoints (anubis/.env)"
+    echo "First run: configure FeverBug endpoints (anubis/.env)"
     if [[ -z "$LAN_URL" ]]; then
       printf 'Ollama LAN URL (e.g. http://192.168.1.50:11434, empty to skip): '
       read -r LAN_URL || LAN_URL=""
@@ -134,13 +135,13 @@ if [[ ! -f "$ANUBIS_HOME/.env" ]]; then
   fi
 fi
 
-echo "RA installed → $DEST/ra"
+echo "FeverBug installed → $DEST/ra (legacy command, same CLI)"
 [ "$FEVERBUG_INSTALLED" -eq 1 ] && echo "FEVERBUG (formerly RA) → $DEST/feverbug (same CLI)"
 echo "Config: $ANUBIS_HOME/ra.json"
 echo "Global: $RA_GLOBAL"
 echo ""
 echo "  ra                 # interactive TUI"
-echo "  ra demo            # one-shot RA TUI full-dev"
+echo "  ra demo            # one-shot FeverBug TUI full-dev"
 echo "  ra selfcheck       # splash + LAN/localhost ping (no LLM)"
 echo "  ra doctor          # LAN + cloud health check"
 echo "  ./test.sh          # full bash gate"

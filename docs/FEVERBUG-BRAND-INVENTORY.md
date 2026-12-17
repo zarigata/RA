@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 3926 tracked text files (plus filename matches);
-49244 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 3927 tracked text files (plus filename matches);
+49288 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,10 +19,10 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 7109 |
-| internal-id | 5860 |
+| brand-label | 7132 |
+| internal-id | 5874 |
 | historical | 36246 |
-| gated | 29 |
+| gated | 36 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
   prose, CLI help/version/startup strings, Board titles, theme names,
@@ -41,21 +41,21 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 828 | 681 | 500 | 10 | 2019 |
+| readme-docs-wiki | 827 | 683 | 500 | 10 | 2020 |
 | cli-help-version-startup | 706 | 387 | 0 | 4 | 1097 |
 | prompts-agents | 32 | 19 | 0 | 0 | 51 |
 | board-browser | 80 | 72 | 0 | 0 | 152 |
 | session-export-logs | 1 | 14 | 30 | 0 | 45 |
 | theme | 4 | 11 | 0 | 0 | 15 |
-| install-update-release | 120 | 151 | 0 | 1 | 272 |
+| install-update-release | 113 | 151 | 0 | 1 | 265 |
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
 | social-release-assets | 1434 | 2239 | 362 | 0 | 4035 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 2676 | 1040 | 0 | 4 | 3720 |
+| tests | 2707 | 1051 | 0 | 11 | 3769 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
 | other-source | 1017 | 904 | 0 | 2 | 1923 |
-| other | 92 | 324 | 0 | 0 | 416 |
+| other | 92 | 325 | 0 | 0 | 417 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,14 +66,14 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 32063 |
-| anubis | 4527 |
-| legacyPath | 4116 |
-| raEnv | 3728 |
-| egyptian | 2723 |
+| ra | 32083 |
+| anubis | 4535 |
+| legacyPath | 4121 |
+| raEnv | 3734 |
+| egyptian | 2726 |
 | anubisEnv | 1339 |
 | filename | 480 |
-| relicAgent | 142 |
+| relicAgent | 144 |
 | relic | 126 |
 
 ## Internal identifiers that must stay compatible (P12.4 registry inputs)
@@ -169,7 +169,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
-| `scripts/offline-tests.txt` | 248 |
+| `scripts/offline-tests.txt` | 249 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 197 |
 | `anubis/test.sh` | 145 |
@@ -203,6 +203,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | gated occurrences |
 |---|---:|
+| `ra/tests/install-docs-feverbug.test.ts` | 7 |
 | `anubis/package.json` | 5 |
 | `docs/INSTALL.md` | 4 |
 | `ra/src/cli.ts` | 4 |

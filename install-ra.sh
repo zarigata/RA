@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# RA one-liner remote installer — curl -fsSL https://raw.githubusercontent.com/zarigata/RA/main/install-ra.sh | bash
+# FeverBug one-liner remote installer — curl -fsSL https://raw.githubusercontent.com/zarigata/RA/main/install-ra.sh | bash
 #
 # Detects OS + package-manager flavor, installs prerequisites (git, bun),
-# clones RA, runs the repo's ./install, and puts `ra` on PATH.
+# clones FeverBug (formerly RA), runs the repo's ./install, and puts
+# `feverbug` (plus legacy `ra` / `anubis`) on PATH.
 # Safe to re-run: existing clones are updated (git pull --ff-only).
 set -euo pipefail
 
@@ -23,7 +24,7 @@ case "${RA_INSTALL_DIR:-}" in
 esac
 DEST_DIR="${RA_INSTALL_ROOT:-$HOME/RA}"
 
-say "RA — Relic Agent one-liner install"
+say "FEVERBUG (formerly RA) one-liner install"
 
 # ---- OS + flavor detection -----------------------------------------------
 OS="$(uname -s)"
@@ -66,7 +67,7 @@ if ! needs bun; then
   needs bun || die "bun installed but not on PATH — open a new shell and re-run"
 fi
 
-# ---- clone / update RA ----------------------------------------------------
+# ---- clone / update FeverBug ----------------------------------------------------
 # RA_REPO_URL / RA_REPO_REF let CI (and forks) install a pinned tree instead
 # of main — unset, the public default applies.
 REPO_URL="${RA_REPO_URL:-$REPO_URL}"
@@ -96,11 +97,11 @@ if [[ -d "$DEST_DIR/.git" ]]; then
   fi
   git -C "$DEST_DIR" reset -q --hard FETCH_HEAD || die "update of $DEST_DIR to the fetched ref failed"
 elif [[ -e "$DEST_DIR" ]] && { [[ ! -d "$DEST_DIR" ]] || [[ -n "$(ls -A "$DEST_DIR" 2>/dev/null)" ]]; }; then
-  # Occupied by something that is not an RA clone: never clone over
+  # Occupied by something that is not a FeverBug clone: never clone over
   # it, never delete it — refuse by name, contents untouched.
   die "install dir $DEST_DIR already exists and is not a git clone — move it aside, or set RA_INSTALL_ROOT to another absolute path"
 else
-  say "cloning RA → $DEST_DIR"
+  say "cloning FeverBug → $DEST_DIR"
   git clone -q --depth 1 "$REPO_URL" "$DEST_DIR" \
     || die "clone failed from $REPO_URL (offline, or repository does not exist / is not accessible?)"
   if [[ -n "${RA_REPO_REF:-}" ]]; then
@@ -112,7 +113,7 @@ else
 fi
 
 # ---- repo install (PATH links + .env) --------------------------------------
-say "running ./install (non-interactive; configure endpoints later with: ra doctor)"
+say "running ./install (non-interactive; configure endpoints later with: feverbug doctor)"
 "$DEST_DIR/install" --non-interactive || die "repo ./install failed — see output above"
 
 # ---- PATH persistence ------------------------------------------------------
@@ -157,5 +158,5 @@ fi
 # ---- verify ----------------------------------------------------------------
 "$BIN_DIR/ra" --version || die "installed $BIN_DIR/ra failed its --version check"
 
-say "done. Type \033[1mra\033[0m to start (open a new shell to pick up PATH)"
-say "next: ra doctor  → add OLLAMA_LAN_URL / OLLAMA_API_KEY in $DEST_DIR/anubis/.env"
+say "done. Type \033[1mfeverbug\033[0m to start (legacy ra/anubis same CLI; open a new shell to pick up PATH)"
+say "next: feverbug doctor  → add OLLAMA_LAN_URL / OLLAMA_API_KEY in $DEST_DIR/anubis/.env"

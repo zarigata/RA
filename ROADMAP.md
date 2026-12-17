@@ -2194,3 +2194,34 @@ checklist, queued under P12.5):
     agent/profile prose data, model-prompt identity lines.
     Next: (c) install/marketing docs or EXE/CRT, director
     eyeball on slices 1-15 first.
+  - Slice 16 DONE 2026-12-17 (director eyeball owed slices 1-16,
+    crew eyeball provisional): P12.5(c) install/marketing docs +
+    flow-SVG internal text. `docs/INSTALL.md` FeverBug prose
+    (formerly-RA line, feverbug + legacy ra/anubis same CLI,
+    honest sandbox/secret limits kept); installer visible prose
+    (`install-ra.sh` banner/clone/done lines, `install` header/
+    endpoint/installed lines) FeverBug; flow SVG
+    (`docs/assets/ra-vibecoding-flow.svg`, filename kept for
+    README link compat) title/subtitle FeverBug, 02 ORCHESTRATION
+    (ANUBIS label retired), legion subline functional roles
+    (Planner/Builder/Verifier, god names gone), palette swapped
+    brass/cream -> registry dark tokens (void/violet/lime/cyan).
+    Compat preserved verbatim: repo slug/URLs, install-ra.sh +
+    curl URL, ra/anubis commands, RA_* env, ~/.ra, ra.json,
+    ~/RA + $HOME\RA clone dirs, anubis/.env path, die prefix;
+    no superiority claims. Captures (local preview of INSTALL
+    top + flow SVG, labelled preview not GitHub render):
+    `docs/assets/feverbug-install-docs-2026-12-17-{desktop,narrow}.png`
+    (overflow 0 both). Proof: install-docs-feverbug 5/0 new
+    (registered in offline-tests.txt; exact compat allowlists
+    per touched file, links/anchors resolve, SVG palette/no-
+    Egyptian pins); scoped neighbours 30/0; full ra offline
+    list 2 chunks 3,834 pass / 4 fail — daemon+sessions env
+    (solo temp-HOME 50/0) + WEBSEARCH keyless network timeout
+    (solo repro, unrelated to diff) -> effective 3,837/1 env;
+    anubis full 394 pass / 5 skip / 0 fail across 42 files;
+    brand-inventory regen (install-update-release brand-label
+    120->113). Residuals: (d) checklist, EXE/CRT optional theme,
+    agent/profile prose data, model-prompt identity lines,
+    flow-SVG legacy filename. Next: EXE/CRT or (d), director
+    eyeball on slices 1-16 first.

@@ -2104,3 +2104,35 @@ checklist, queued under P12.5):
     checklist, EXE/CRT optional theme, agent/profile prose data,
     model-prompt identity lines. Next: hero/badge or (c),
     director eyeball on slices 1-12 first.
+  - Slice 13 DONE 2026-12-17 (director eyeball owed slices 1-13,
+    crew eyeball provisional): P12.5(a) remainder — website hero +
+    release badge production assets, completing the (a) asset list.
+    Generator extended (`scripts/brand-assets.ts`, same hand-authored
+    mascot/wordmark geometry, registry tokens only, concept webp
+    untouched, no traced/generated/third-party art): hero dark/light
+    SVG 1600x800 + PNG 1200x600 (calm flat ground, no texture over
+    text, registry tagline/secondary/author lines only), release
+    badge dark/light SVG+PNG 420x120 (version-agnostic by design —
+    wordmark + "release" only, no version/metrics/superiority claim,
+    pinned). Registry paths `heroDark`/`heroLight`/
+    `releaseBadgeDark`/`releaseBadgeLight`; generator now refuses to
+    emit any SVG with script/external refs; `PROVENANCE.md` inventory
+    updated (pack 745,674 bytes excl. doc, hero PNG <=127 KB, badge
+    PNG <=26 KB); regeneration deterministic (re-run = sha256
+    no-diff across all assets, SVG hashes pinned in tests). Assets
+    only — no marketing site/README copy ((c) later), nothing
+    published, Board surface unchanged (no Board captures). Compat
+    untouched (launchers, `RA_*`, `~/.ra`, `RA.md`, JSON, routes/ids,
+    exit codes, persisted rows). Capture: contact sheet
+    `docs/assets/feverbug-brand-hero-badge-2026-12-17.png` (actual
+    assets, badge at 420 + 210 px). Proof: brand-assets +3 tests
+    (12 total; scoped with registry 28/0 at raised timeout — Board
+    import 7.7 s under fleet contention vs 5 s default, same timeout
+    at baseline); full ra offline list 2 chunks 4,209 pass / 4 fail /
+    2 skip — 2 `sessions --json` spawn-buffer + 2 5 s timeouts, all
+    pre-existing env (same 4 files 60/0 under temp HOME) ->
+    effective 4,213 pass / 4 pre-existing env fails; anubis 394 pass
+    / 5 skip / 0 fail across 42 files; brand-inventory doc regen.
+    Residuals: (c) marketing/README, (d) checklist, EXE/CRT optional
+    theme, agent/profile prose data, model-prompt identity lines.
+    Next: (c) or EXE/CRT, director eyeball on slices 1-13 first.

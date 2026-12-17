@@ -1,6 +1,7 @@
-// P12.5 slice 12: production brand assets core pack.
+// P12.5 slices 12-13: production brand assets core pack + hero/badge.
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { BRAND, brandFaviconSvg } from "../src/brand.ts";
 import { BOARD_FAVICON_SVG, buildBoardState, AgentTreeStore, renderBoard } from "../src/server/web.ts";
@@ -8,7 +9,7 @@ import { BOARD_FAVICON_SVG, buildBoardState, AgentTreeStore, renderBoard } from 
 const root = join(import.meta.dir, "..", "..");
 const dir = join(root, "assets", "brand");
 const read = (f: string) => readFileSync(join(dir, f), "utf8");
-const SVGS = ["mascot.svg","icon-onecolor.svg","wordmark.svg","favicon.svg","lockup-dark.svg","lockup-light.svg","social-card.svg","readme-header.svg"];
+const SVGS = ["mascot.svg","icon-onecolor.svg","wordmark.svg","favicon.svg","lockup-dark.svg","lockup-light.svg","social-card.svg","readme-header.svg","hero-dark.svg","hero-light.svg","release-badge-dark.svg","release-badge-light.svg"];
 const registryHex = new Set(
   [...Object.values(BRAND.theme.dark), ...Object.values(BRAND.theme.light)]
     .map((v) => v.toUpperCase()),
@@ -31,7 +32,8 @@ const contrast = (a: string, b: string) => {
 describe("FEVERBUG production assets (P12.5 slice 12)", () => {
   test("all core files exist; registry paths resolve", () => {
     for (const f of [...SVGS, "mascot.png","social-card.png","readme-header.png",
-      "lockup-dark.png","lockup-light.png","ascii.txt","PROVENANCE.md",
+      "lockup-dark.png","lockup-light.png","hero-dark.png","hero-light.png",
+      "release-badge-dark.png","release-badge-light.png","ascii.txt","PROVENANCE.md",
       ...[16,32,64,128,256].map((s) => `favicon-${s}.png`)])
       expect(existsSync(join(dir, f)), f).toBe(true);
     for (const p of Object.values(BRAND.assets))
@@ -94,9 +96,16 @@ describe("FEVERBUG production assets (P12.5 slice 12)", () => {
       expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
   });
 
-  test("weight budget: pack < 500 KB, favicon < 1 KB", () => {
+  test("weight budget: pack < 800 KB, hero/badge caps, favicon < 1 KB", () => {
     const total = readdirSync(dir).reduce((n, f) => n + statSync(join(dir, f)).size, 0);
-    expect(total).toBeLessThan(500_000);
+    expect(total).toBeLessThan(800_000);
+    for (const f of ["hero-dark.png", "hero-light.png"])
+      expect(statSync(join(dir, f)).size, f).toBeLessThan(135_000);
+    for (const f of ["release-badge-dark.png", "release-badge-light.png"])
+      expect(statSync(join(dir, f)).size, f).toBeLessThan(30_000);
+    for (const f of ["hero-dark.svg", "hero-light.svg",
+      "release-badge-dark.svg", "release-badge-light.svg"])
+      expect(statSync(join(dir, f)).size, f).toBeLessThan(8_000);
     expect(BOARD_FAVICON_SVG.length).toBeLessThan(1024);
   });
 
@@ -107,6 +116,60 @@ describe("FEVERBUG production assets (P12.5 slice 12)", () => {
     for (const f of readdirSync(dir).filter((f) => f !== "PROVENANCE.md")) {
       expect(doc, f).toContain(`| ${f} | ${statSync(join(dir, f)).size} |`);
     }
+  });
+
+  test("slice 13 hero/badge: dimensions, registry paths, AA text", () => {
+    expect(BRAND.assets.heroDark).toBe("assets/brand/hero-dark.svg");
+    expect(BRAND.assets.heroLight).toBe("assets/brand/hero-light.svg");
+    expect(BRAND.assets.releaseBadgeDark).toBe("assets/brand/release-badge-dark.svg");
+    expect(BRAND.assets.releaseBadgeLight).toBe("assets/brand/release-badge-light.svg");
+    for (const f of ["hero-dark.svg", "hero-light.svg"])
+      expect(read(f)).toContain('viewBox="0 0 1600 800"');
+    for (const f of ["release-badge-dark.svg", "release-badge-light.svg"])
+      expect(read(f)).toContain('viewBox="0 0 420 120"');
+    expect(pngSize("hero-dark.png")).toEqual([1200, 600]);
+    expect(pngSize("hero-light.png")).toEqual([1200, 600]);
+    expect(pngSize("release-badge-dark.png")).toEqual([420, 120]);
+    expect(pngSize("release-badge-light.png")).toEqual([420, 120]);
+    const d = BRAND.theme.dark, l = BRAND.theme.light;
+    for (const [fg, bg] of [[d.ink, d.void], [d.cyan, d.void], [d.muted, d.void],
+      [d.blackInk, l.canvas], [l.cyan, l.canvas], [l.muted, l.canvas]] as const)
+      expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("slice 13 honesty: registry text only, badge version-agnostic", () => {
+    const texts = (f: string) =>
+      [...read(f).matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+    for (const f of ["hero-dark.svg", "hero-light.svg"]) {
+      const t = texts(f);
+      expect(t.slice(0, 2).join(" ")).toBe(BRAND.tagline);
+      expect(t[2]).toBe(BRAND.secondaryLine);
+      expect(t[3]).toBe(`by ${BRAND.author} — formerly ${BRAND.formerly}`);
+    }
+    for (const f of ["release-badge-dark.svg", "release-badge-light.svg"]) {
+      expect(texts(f)).toEqual(["release"]);
+      expect(read(f)).not.toContain(BRAND.version);
+      expect(texts(f).join(" ")).not.toMatch(/\d/);
+    }
+    for (const f of ["hero-dark.svg", "hero-light.svg",
+      "release-badge-dark.svg", "release-badge-light.svg"])
+      expect(texts(f).join(" ").toLowerCase(), f)
+        .not.toMatch(/\b(best|fastest|superior|beats|outperforms)\b|#1/);
+  });
+
+  test("slice 13 deterministic pins + generator external-ref guard", () => {
+    const sha = (f: string) =>
+      createHash("sha256").update(readFileSync(join(dir, f))).digest("hex");
+    // Re-running `bun scripts/brand-assets.ts` must reproduce these
+    // byte-for-byte (verified no-diff this slice); drift fails here.
+    expect(sha("hero-dark.svg")).toBe("6f57bc6f542b80bfa3936215e042769b120e17bb250a957e015a2a61d57462fd");
+    expect(sha("hero-light.svg")).toBe("7940634ff5bebe1ff1f8528b4431168cde0797c64be2d56857611284130f816e");
+    expect(sha("release-badge-dark.svg")).toBe("b2c3fea615df06cc1a7a78eb0ca22fda273d6c857c05712b758454e58d92d621");
+    expect(sha("release-badge-light.svg")).toBe("4362edb1ac6739be081078d4a5eda2b7ac37ba402a981744a0acba2966437463");
+    const gen = readFileSync(join(root, "scripts", "brand-assets.ts"), "utf8");
+    expect(gen).toContain("refusing to emit");
+    expect(gen).toContain("@import");
+    expect(gen).not.toMatch(/fetch\(|https:\/\/(?!www\.w3\.org)/);
   });
 
   test("Board wiring: served favicon == production asset, header CRT mark", () => {

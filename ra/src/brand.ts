@@ -89,6 +89,11 @@ export interface BrandRegistry {
     lockupLight: string;
     socialCard: string;
     readmeHeader: string;
+    /** P12.5 slice 13: website hero + release badge (assets only). */
+    heroDark: string;
+    heroLight: string;
+    releaseBadgeDark: string;
+    releaseBadgeLight: string;
     provenance: string;
   };
   /** Backward-compatible legacy inputs, recorded not rewritten. */
@@ -189,6 +194,10 @@ export const BRAND: BrandRegistry = Object.freeze({
     lockupLight: "assets/brand/lockup-light.svg",
     socialCard: "assets/brand/social-card.svg",
     readmeHeader: "assets/brand/readme-header.svg",
+    heroDark: "assets/brand/hero-dark.svg",
+    heroLight: "assets/brand/hero-light.svg",
+    releaseBadgeDark: "assets/brand/release-badge-dark.svg",
+    releaseBadgeLight: "assets/brand/release-badge-light.svg",
     provenance: "assets/brand/PROVENANCE.md",
   }),
   compat: Object.freeze({

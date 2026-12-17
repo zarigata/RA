@@ -1,4 +1,5 @@
-// P12.5 slice 12 — FEVERBUG production brand assets (core pack).
+// P12.5 slices 12-13 — FEVERBUG production brand assets (core pack
+// + website hero / release badge, slice 13).
 // Hand-authored original vector geometry in BRAND registry tokens;
 // no traced art, no concept-webp reuse, no webfont (wordmark is
 // filled path letterforms). Regenerate: bun scripts/brand-assets.ts
@@ -12,6 +13,13 @@ const OUT = join(import.meta.dir, "..", "assets", "brand");
 mkdirSync(OUT, { recursive: true });
 const files: string[] = [];
 function write(name: string, body: string) {
+  // Hostile guard: generated SVGs must never carry script, external
+  // references, or remote fonts — refuse to emit rather than ship one.
+  if (name.endsWith(".svg")) {
+    const stripped = body.replace("http://www.w3.org/2000/svg", "");
+    if (/<script|href=|@import|url\(\s*['"]?https?:|https?:\/\//i.test(stripped))
+      throw new Error(`refusing to emit ${name}: external/script reference`);
+  }
   writeFileSync(join(OUT, name), body.endsWith("\n") ? body : body + "\n");
   files.push(name);
 }
@@ -135,6 +143,55 @@ function card(w: number, h: number, title: string) {
 write("social-card.svg", card(1200, 630, "FEVERBUG social card"));
 write("readme-header.svg", card(1600, 400, "FEVERBUG README header"));
 
+/* ---- website hero 1600x800, dark + light (slice 13, assets only) ---- */
+// Calm flat ground, no texture over text; mascot right, wordmark +
+// registry tagline left. Text is registry-sourced, no claims/metrics.
+function hero(dark: boolean) {
+  const bg = dark ? D.void : L.canvas;
+  const main = dark ? D.ink : D.blackInk;
+  const accent = dark ? D.lime : L.violet;
+  const frame = dark ? D.violet : L.violet;
+  const sub = dark ? D.cyan : L.cyan;
+  const muted = dark ? D.muted : L.muted;
+  const [tag1, tag2] = ["Code like it's 1999.", "Think like it's tomorrow."];
+  if (`${tag1} ${tag2}` !== BRAND.tagline) throw new Error("hero tagline drifted from registry");
+  const font = `font-family="Verdana, Geneva, sans-serif"`;
+  return svg("0 0 1600 800",
+    `<rect width="1600" height="800" fill="${bg}"/>` +
+    `<rect x="18" y="18" width="1564" height="764" fill="none" stroke="${frame}" stroke-width="4"/>` +
+    `<rect x="18" y="18" width="56" height="12" fill="${accent}"/>` +
+    `<rect x="1526" y="770" width="56" height="12" fill="${accent}"/>` +
+    `<g transform="translate(985 122) scale(${556 / 512})">${mascot()}</g>` +
+    `<g transform="translate(92 196) scale(0.92)">${wordmark(main, accent)}</g>` +
+    `<rect x="98" y="408" width="180" height="10" fill="${accent}"/>` +
+    `<text x="96" y="492" ${font} font-size="42" fill="${main}">${tag1}</text>` +
+    `<text x="96" y="550" ${font} font-size="42" fill="${main}">${tag2}</text>` +
+    `<text x="96" y="634" ${font} font-size="30" fill="${sub}">${BRAND.secondaryLine}</text>` +
+    `<text x="96" y="686" ${font} font-size="26" fill="${muted}">by ${BRAND.author} — formerly ${BRAND.formerly}</text>`,
+    dark ? "FEVERBUG website hero, dark" : "FEVERBUG website hero, light");
+}
+write("hero-dark.svg", hero(true));
+write("hero-light.svg", hero(false));
+
+/* ---- release badge 420x120, dark + light (slice 13) ---- */
+// Version-agnostic by design: no version number, no metrics, no
+// superiority claim — just the mark, wordmark, and the word release.
+function releaseBadge(dark: boolean) {
+  const bg = dark ? D.void : L.canvas;
+  const main = dark ? D.ink : D.blackInk;
+  const accent = dark ? D.lime : L.violet;
+  const sub = dark ? D.cyan : L.cyan;
+  return svg("0 0 420 120",
+    `<rect width="420" height="120" rx="24" fill="${bg}" stroke="${accent}" stroke-width="4"/>` +
+    `<g transform="translate(14 14) scale(${92 / 512})">${mascot()}</g>` +
+    `<g transform="translate(122 14) scale(0.30)">${wordmark(main, accent)}</g>` +
+    `<circle cx="382" cy="34" r="9" fill="${accent}"/>` +
+    `<text x="128" y="104" font-family="Verdana, Geneva, sans-serif" font-size="27" letter-spacing="5" fill="${sub}">release</text>`,
+    dark ? "FEVERBUG release badge, dark" : "FEVERBUG release badge, light");
+}
+write("release-badge-dark.svg", releaseBadge(true));
+write("release-badge-light.svg", releaseBadge(false));
+
 write("ascii.txt",
   "  \\o/   FEVERBUG\n" +
   "  [o o]  by FeverDream.dev\n" +
@@ -147,27 +204,37 @@ raster("social-card.svg", "social-card.png", 1200, 630);
 raster("readme-header.svg", "readme-header.png", 1600, 400);
 raster("lockup-dark.svg", "lockup-dark.png", 1024, Math.round(1024 * 512 / (512 + WM_W + 30)));
 raster("lockup-light.svg", "lockup-light.png", 1024, Math.round(1024 * 512 / (512 + WM_W + 30)));
+raster("hero-dark.svg", "hero-dark.png", 1200, 600);
+raster("hero-light.svg", "hero-light.png", 1200, 600);
+raster("release-badge-dark.svg", "release-badge-dark.png", 420, 120);
+raster("release-badge-light.svg", "release-badge-light.png", 420, 120);
 
 /* ---- provenance (inventory weights from disk) ---- */
 const rows = files.sort().map((f) => `| ${f} | ${statSync(join(OUT, f)).size} |`);
 const total = files.reduce((n, f) => n + statSync(join(OUT, f)).size, 0);
 writeFileSync(join(OUT, "PROVENANCE.md"),
-`# FEVERBUG production brand assets — provenance (P12.5 slice 12)
+`# FEVERBUG production brand assets — provenance (P12.5 slices 12-13)
 
 - Source: original hand-authored vector geometry written in-repo in
   \`scripts/brand-assets.ts\` (CRT-beetle mascot, one-color icon,
-  segment-letterform wordmark — filled paths, no webfont). Colours are
+  segment-letterform wordmark — filled paths, no webfont; slice 13 adds
+  the 1600x800 website hero (PNG raster 1200x600, SVG is the master)
+  + 420x120 release badge, dark/light,
+  reusing that geometry — badge is version-agnostic, no version,
+  metrics, or superiority claim). Colours are
   BRAND registry tokens from \`ra/src/brand.ts\` only (violet
   \`${D.violet}\`, lime \`${D.lime}\`, cyan \`${D.cyan}\`, void
   \`${D.void}\`, cream \`${D.cream}\`, black ink \`${D.blackInk}\`,
   panel3 \`${D.panel3}\`, coral \`${D.coral}\`, amber \`${D.amber}\`,
-  ink \`${D.ink}\`, light violet \`${L.violet}\`).
+  ink \`${D.ink}\`, muted \`${D.muted}\`, light violet \`${L.violet}\`,
+  light canvas \`${L.canvas}\`, light cyan \`${L.cyan}\`, light muted
+  \`${L.muted}\`).
 - Not used: the concept mood board
   (\`docs/muse/assets/feverbug-brand-concept.webp\`), any traced or
   third-party art, any generated image, EZpenguin assets.
 - Ownership/license: project-owned artwork, same licence as the
   repository (see repo licence file); no third-party rights claimed
-  or needed. Director eyeball is the craft gate (slices 1-12 owed);
+  or needed. Director eyeball is the craft gate (slices 1-13 owed);
   crew eyeball provisional.
 - Regenerate: \`bun scripts/brand-assets.ts\` (SVG + ASCII written
   directly; PNG rasters via local ImageMagick \`convert -background
@@ -175,8 +242,8 @@ writeFileSync(join(OUT, "PROVENANCE.md"),
   -strip <png>\`). Zero new runtime dependencies.
 - Placement PROVISIONAL: \`assets/brand/\` (production assets) vs
   \`docs/assets/\` (dated captures/proofs) — director may move.
-- Residuals: website hero, release badge (P12.5(a) remainder);
-  marketing/README copy (c); checklist (d); EXE/CRT optional theme.
+- Residuals: marketing/README copy (c); checklist (d); EXE/CRT
+  optional theme. P12.5(a) asset list complete with slice 13.
 
 | file | bytes |
 |---|---|

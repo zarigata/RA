@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 3979 tracked text files (plus filename matches);
-50500 total RA / Relic / Anubis / Egyptian occurrences.
+50512 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 7956 |
-| internal-id | 6251 |
+| brand-label | 7962 |
+| internal-id | 6257 |
 | historical | 36257 |
 | gated | 36 |
 
@@ -41,7 +41,7 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 825 | 710 | 503 | 10 | 2048 |
+| readme-docs-wiki | 825 | 711 | 503 | 10 | 2049 |
 | cli-help-version-startup | 719 | 397 | 0 | 4 | 1120 |
 | prompts-agents | 31 | 19 | 0 | 0 | 50 |
 | board-browser | 80 | 73 | 0 | 0 | 153 |
@@ -51,10 +51,10 @@ single count.
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
 | social-release-assets | 2081 | 2366 | 370 | 0 | 4817 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 2865 | 1178 | 0 | 11 | 4054 |
+| tests | 2869 | 1180 | 0 | 11 | 4060 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
-| other-source | 1024 | 965 | 0 | 2 | 1991 |
+| other-source | 1026 | 968 | 0 | 2 | 1996 |
 | other | 92 | 347 | 0 | 0 | 439 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
@@ -66,11 +66,11 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 32955 |
+| ra | 32959 |
 | anubis | 4591 |
 | legacyPath | 4297 |
-| raEnv | 3785 |
-| egyptian | 2760 |
+| raEnv | 3791 |
+| egyptian | 2762 |
 | anubisEnv | 1343 |
 | filename | 494 |
 | relicAgent | 145 |
@@ -175,7 +175,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `anubis/test.sh` | 145 |
 | `anubis/src/config.ts` | 117 |
 | `ra/src/cli-help.ts` | 89 |
-| `docs/ADAPTIVE_HYBRID.md` | 86 |
+| `docs/ADAPTIVE_HYBRID.md` | 87 |
 | `ra/src/commands/index.ts` | 81 |
 | `ra/tests/config-discovery-compiled.test.ts` | 72 |
 

@@ -534,7 +534,35 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
 - [x] Matrix-refresh candidate 2026-12-17 (daily meta-watch; **DONE same day**: `deepseek-v4.1-flash-1214` profile, checkpoint pin 1214, 120 profiles, smoke 5763/5763, official TB 57.0% vs vendor 61.1% labelled, alias pins vs 1017/base): Dec-14 checkpoint now #2 by OpenRouter tokens (12.4%) with no dated profile — floating-base evidence must never describe it. Watch queued: Sakana Fugu Max v2 independent numbers before any profile.
 - [ ] Matrix-refresh candidates 2026-12-09 (meta-watch): `swe-2` (Devin SWE-2, TB 2.1 92.8 — new family, no profile; harness-paired evidence tier), evidence refresh `deepseek-v4.1-flash-1017` (TB 2.1 95.5 with TransHarness [paper]; OpenRouter coding tokens #1 77.3T) + `gemini-4-neon` (OpenRouter coding spend #2 11.9% through Dec 7). Proof = profiles land through the smoke gate, HARNESS_MATRIX.md rows carry dated evidence tiers; harness-paired scores never cited as bare-model scores.
 - [ ] Local-lane context-floor assertion (2026-12-09 meta-watch): Ollama defaults to 4k context under 24 GiB VRAM while agent use needs ≥64k; Flint's 15.6% field format failures below 64K are the same trap. RA shape: local discovery (P6.3) reads the served context per model and refuses/warns by name below a 64K floor (PROVISIONAL threshold) before a profile binds; the served context lands in the run record. Proof = fake Ollama `/api/tags`+show fixture at 4k refused by name, 64k binds, record carries served context.
-- [ ] Tribunal formal-reviewer slice (2026-12-07 meta-watch): deterministic L0 formal/property checks where the project provides them (AWS C2 shape: LLM + automated reasoning found 800 bugs / 22 projects; Copilot multi-model review productised the tribunal pattern). Scope: tribunal gains a formal reviewer role that runs project-declared property/formal commands over the diff, labelled insufficient-evidence when none are declared — never a fabricated pass. Proof = planted logic-bug fixture caught by the formal reviewer while code/testing reviewers pass it; no-declared-checks fixture renders insufficient-evidence.
+- [x] Tribunal formal-reviewer slice (2026-12-07 meta-watch): deterministic L0 formal/property checks where the project provides them (AWS C2 shape: LLM + automated reasoning found 800 bugs / 22 projects; Copilot multi-model review productised the tribunal pattern). Scope: tribunal gains a formal reviewer role that runs project-declared property/formal commands over the diff, labelled insufficient-evidence when none are declared — never a fabricated pass. Proof = planted logic-bug fixture caught by the formal reviewer while code/testing reviewers pass it; no-declared-checks fixture renders insufficient-evidence.
+  *Done 2026-12-17 (loop iteration, `3cdede5`):* tribunal gains a
+  fifth deterministic role, `formal`. Projects declare property/
+  formal checks in `intelligence.verification.formal_commands`
+  (validated: array of ≤8 non-empty commands ≤1000 chars, hostile
+  shapes refused by name); the role runs each in the project cwd
+  under `command_timeout_ms`, diff file list in
+  `RA_FORMAL_DIFF_FILES`/`RA_FORMAL_DIFF_FILE_COUNT` env, output
+  sanitized. Failing declared check = block (`formal-check-failed`,
+  exit + tail named); timeout = named block
+  (`formal-check-timeout`), never a hang/pass. None declared =
+  `insufficient-evidence` with the never-a-fabricated-pass wording,
+  non-blocking (testing-role semantics: lacking formal checks is
+  not a failure). Commands are never auto-discovered — only what
+  the project declares runs (PROVISIONAL: config declaration only,
+  no package.json/manifest guessing). `ra intelligence` status line
+  names formal state; docs/ADAPTIVE_HYBRID.md updated. +5 tests
+  `ra/tests/tribunal.test.ts` (25/0): planted negative-discount bug
+  passes code+testing, declared property check catches + blocks;
+  none-declared insufficient-evidence; passing checks + env diff
+  list; one-of-three failure blocks; timeout named; hostile config
+  refused. Negative control: 5 new tests fail on pre-fix code.
+  Scoped neighbours (tribunal+intelligence+escalation) **114/0**;
+  full ra offline list 2 chunks temp-HOME **2,559/2 + 2,002/1,
+  2 skip** — 2 pack-inventory temp-HOME env fails (solo real-HOME
+  **7/0**) + 1 brand-inventory drift (regen in close-out) →
+  effective **4,564/0**, 2 skip; anubis full **394 pass / 5 skip /
+  0 fail** across 42 files. No visible surface changed (CLI status
+  line text only), no captures.
 - [x] Hybrid live v2 captain token fire — CLOSED 2026-12-08/09: token-bearing fire `hybrid-2026-12-08T15-55-25` published §18 live (60/60 eval + 8 seed, controls 23/23, 1,777,110 eval tokens; recomputed from raw rows 2026-12-09: cloud-only 13/15 clean 12/12, local-only 10/15 clean 6/7, hybrid+experience 8/15 clean 6/7, hybrid 6/15 clean 3/4; hybrid losses are deadline/provider-error artifacts, labelled as such). Remaining §18 follow-up is the 900s-deadline re-fire (director decision, V1_FIRE_LIST), not this gate.
 - **Video-lessons wave (director call 2026-12-05 — entry gate met; BUILT 2026-12-05, video-lessons crew).** Proof record: ra 1312/0 (baseline 1255/0), anubis 385 pass/5 skip/0; compaction survival + middle-error + defaults-diff + subset refusal + Pareto frontier + 3 harvested tasks (controls 23/23) + 108-profile coverage + identity resolution, all test-pinned; Board captures `docs/assets/ra-board-p64-compaction-2026-12-05.png` + `ra-board-p64-pareto-2026-12-05.png` (seeded tree events, labelled; Band effort live). Study: "Warp Beat Claude Code by 6 Points on Claude's Own Model" (The Hype Kevin), cross-checked vs Anthropic's April postmortem, NoLiMa, IBM VAKRA/CUGA, Artificial Analysis. Lesson → mechanism map: [docs/HARNESS_LESSONS.md](docs/HARNESS_LESSONS.md); META_LOG 2026-12-05 video-study entry.
   - [x] Compaction survival contract: structured summary schema (intent, decisions, files touched, errors+fixes, pending, verbatim rules block); post-compaction re-injection set = RA.md + active plan + ≤5 most-recently edited files re-read from disk; keep-newest-verbatim tail (per profile); per-profile compaction threshold (~40% of window for ≥1M models — cost/quality tradeoff, rationale recorded); compaction events visible (Board + session record + PreCompact payload carries the re-injection set). Proof = pnpm-rule survival test (conversation rule survives via verbatim block; RA.md rule survives via re-injection), re-injection set exact, schema fields present, threshold honoured.

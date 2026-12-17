@@ -8,6 +8,7 @@ import { runTaskAgent, loadAgentMeta, getActiveSubagentTracker } from "../agent.
 import { visibleCatalog } from "../agents/catalog.ts";
 import { startSwarm, applySwarm, loadSwarm, listSwarms, formatSwarm } from "../swarm.ts";
 import { UsageError } from "../exit-codes.ts";
+import { BRAND } from "../brand.ts";
 import { withAgentRun, currentScope } from "../execution.ts";
 
 export function agentCatalog(config: RaConfig, cwd = process.cwd()) {
@@ -23,7 +24,7 @@ export function agentCatalog(config: RaConfig, cwd = process.cwd()) {
     };
   });
 }
-export const SWARM_HELP = `RA swarm — isolated coding teams
+export const SWARM_HELP = `${BRAND.proseName} swarm — isolated coding teams
   ra swarm run TASKS.json [--concurrency N] [--merge] [--json]
   ra swarm list [--json]
   ra swarm status ID [--json]

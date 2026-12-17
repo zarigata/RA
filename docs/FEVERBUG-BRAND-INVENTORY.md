@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 3900 tracked text files (plus filename matches);
-46009 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 3907 tracked text files (plus filename matches);
+46589 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 6152 |
-| internal-id | 3586 |
+| brand-label | 6677 |
+| internal-id | 3641 |
 | historical | 36246 |
 | gated | 25 |
 
@@ -43,19 +43,19 @@ single count.
 |---|---:|---:|---:|---:|---:|
 | readme-docs-wiki | 880 | 675 | 500 | 10 | 2065 |
 | cli-help-version-startup | 728 | 389 | 0 | 4 | 1121 |
-| prompts-agents | 33 | 19 | 0 | 0 | 52 |
-| board-browser | 78 | 72 | 0 | 0 | 150 |
-| session-export-logs | 6 | 14 | 30 | 0 | 50 |
+| prompts-agents | 32 | 19 | 0 | 0 | 51 |
+| board-browser | 77 | 72 | 0 | 0 | 149 |
+| session-export-logs | 1 | 14 | 30 | 0 | 45 |
 | theme | 4 | 12 | 0 | 0 | 16 |
 | install-update-release | 125 | 152 | 0 | 1 | 278 |
 | package-metadata | 34 | 5 | 0 | 8 | 47 |
-| social-release-assets | 402 | 73 | 362 | 0 | 837 |
-| logs-observability | 21 | 4 | 0 | 0 | 25 |
-| tests | 2576 | 937 | 0 | 0 | 3513 |
+| social-release-assets | 942 | 109 | 362 | 0 | 1413 |
+| logs-observability | 19 | 4 | 0 | 0 | 23 |
+| tests | 2615 | 955 | 0 | 0 | 3570 |
 | i18n | 91 | 10 | 0 | 0 | 101 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
-| other-source | 1085 | 906 | 0 | 2 | 1993 |
-| other | 89 | 318 | 0 | 0 | 407 |
+| other-source | 1040 | 906 | 0 | 2 | 1948 |
+| other | 89 | 319 | 0 | 0 | 408 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,11 +66,11 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 30486 |
-| anubis | 3850 |
-| raEnv | 3677 |
-| legacyPath | 3385 |
-| egyptian | 2548 |
+| ra | 30942 |
+| anubis | 3882 |
+| raEnv | 3692 |
+| legacyPath | 3399 |
+| egyptian | 2611 |
 | anubisEnv | 1326 |
 | filename | 480 |
 | relicAgent | 131 |
@@ -128,22 +128,29 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | brand-label occurrences |
 |---|---:|
-| `anubis/test.sh` | 931 |
+| `anubis/test.sh` | 928 |
 | `ra/src/cli.ts` | 478 |
 | `ra/src/cli-help.ts` | 134 |
 | `README.md` | 127 |
+| `docs/assets/feverbug-command-formatters-before-2026-12-17-120.txt` | 105 |
+| `docs/assets/feverbug-command-formatters-before-2026-12-17-40.txt` | 105 |
+| `docs/assets/feverbug-command-formatters-before-2026-12-17-80.txt` | 105 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 89 |
 | `ra/src/i18n.ts` | 81 |
+| `docs/assets/feverbug-command-formatters-after-2026-12-17-120.txt` | 75 |
+| `docs/assets/feverbug-command-formatters-after-2026-12-17-40.txt` | 75 |
+| `docs/assets/feverbug-command-formatters-after-2026-12-17-80.txt` | 75 |
 | `ra/tests/plain-defaults.test.ts` | 70 |
 | `ra/src/intelligence-config.ts` | 59 |
 | `ra/src/skills-import.ts` | 53 |
 | `ra/src/config-cli.ts` | 50 |
+| `ra/tests/command-formatters-feverbug.test.ts` | 49 |
 | `ra/tests/skills-native.test.ts` | 46 |
 | `docs/SKILLS.md` | 45 |
-| `ra/src/plugins/import.ts` | 43 |
 | `docs/ADAPTIVE_HYBRID.md` | 42 |
 | `ra/src/harness/repair.ts` | 40 |
 | `ra/tests/runtime.test.ts` | 40 |
+| `ra/src/plugins/import.ts` | 39 |
 | `anubis/docs/ROLES.md` | 38 |
 | `docs/ARCHITECTURE.md` | 38 |
 | `docs/WEB_UI.md` | 38 |
@@ -151,19 +158,12 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `ra/tests/tui.test.ts` | 38 |
 | `ra/src/agent.ts` | 37 |
 | `ra/tests/intelligence-routing.test.ts` | 37 |
-| `ra/tests/parity-conformance.test.ts` | 37 |
-| `scripts/cli-smoke.sh` | 37 |
-| `docs/V1_AUDIT.md` | 36 |
-| `ra/src/intelligence-cli.ts` | 36 |
-| `ra/src/routing-engine.ts` | 36 |
-| `anubis/src/ui.ts` | 34 |
-| `ra/tests/parity-waveb.test.ts` | 34 |
 
 ## Top internal-id files (do not mass-replace)
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 244 |
+| `scripts/offline-tests.txt` | 245 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 197 |
 | `anubis/test.sh` | 145 |

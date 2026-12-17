@@ -3,6 +3,7 @@ import { dirname, join, resolve, relative, sep, delimiter } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { RA_ROOT } from "./paths.ts";
+import { BRAND } from "./brand.ts";
 import { assertTool, assertBash, type AgentCapabilities } from "./permission.ts";
 
 export interface SandboxConfig {
@@ -151,7 +152,7 @@ const within = (root: string, path: string) => path === root || path.startsWith(
 export function assertFileAccess(path: string, write: boolean, cwd?: string): void {
   if (existsSync(path)) path = realpathSync(path);
   if (secretPath.test(path)) throw new Error("Access to credential files is blocked; provide a redacted example instead");
-  if (write && (controlPath.test(cwd ? relative(realpathSync(cwd), path) : path) || within(realpathSync(RA_ROOT), path))) throw new Error("Agent writes to Git metadata, policy files, or the installed RA runtime are blocked");
+  if (write && (controlPath.test(cwd ? relative(realpathSync(cwd), path) : path) || within(realpathSync(RA_ROOT), path))) throw new Error(`Agent writes to Git metadata, policy files, or the installed ${BRAND.proseName} runtime are blocked`);
 }
 
 /** Use an allowlist, not a blacklist: no provider keys, startup hooks, or injected loaders. */
@@ -263,7 +264,7 @@ function prepareCommand(context: CommandContext, args: string[], options: Launch
   if (settings.backend === "unavailable") throw new Error(
     "No OS command sandbox on this platform. Install bubblewrap (Debian/Ubuntu: apt install bubblewrap; Fedora: dnf install bubblewrap) "
     + "for isolated commands, or consent to unsandboxed execution in a trusted environment with RA_ALLOW_UNSANDBOXED=1 or config "
-    + "sandbox.allow_unsandboxed=true. RA fails closed instead of guessing."
+    + `sandbox.allow_unsandboxed=true. ${BRAND.proseName} fails closed instead of guessing.`
   );
   const cwd = realpathSync(context.cwd);
   const scratch = mkdtempSync(join(tmpdir(), "ra-command-"));
@@ -369,6 +370,6 @@ export async function runCommand(context: CommandContext, args: string[], option
   managed.process.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-100_000); });
   const result = await managed.finished;
   context.signal?.throwIfAborted();
-  if (stderr.includes("sandbox_apply: Operation not permitted")) throw new Error("macOS refused sandbox initialization (nested sandboxes are unsupported). The command was not run; RA will not retry it without sandboxing.");
+  if (stderr.includes("sandbox_apply: Operation not permitted")) throw new Error(`macOS refused sandbox initialization (nested sandboxes are unsupported). The command was not run; ${BRAND.proseName} will not retry it without sandboxing.`);
   return { ...result, stdout, stderr, sandbox: managed.sandbox };
 }

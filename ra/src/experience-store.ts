@@ -20,6 +20,7 @@
 // and no code path in RA trains (config validation refuses
 // automatic_weight_training: true).
 
+import { BRAND } from "./brand.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -202,7 +203,7 @@ export class ExperienceStore {
       try {
         rawText = readFileSync(this.path, "utf-8");
       } catch (e) {
-        console.warn(`RA experience: cannot read ${this.path} (${e instanceof Error ? e.message : String(e)}) — starting with an empty in-memory store; writes will fail by name until fixed.`);
+        console.warn(`${BRAND.proseName} experience: cannot read ${this.path} (${e instanceof Error ? e.message : String(e)}) — starting with an empty in-memory store; writes will fail by name until fixed.`);
       }
       for (const raw of rawText.split("\n")) {
         if (!raw.trim()) continue;
@@ -231,7 +232,7 @@ export class ExperienceStore {
         }
       }
       if (this.skippedLines > 0) {
-        console.warn(`RA experience: ${this.path}: skipped ${this.skippedLines} corrupt/malformed line(s) — valid records loaded; the file was left untouched.`);
+        console.warn(`${BRAND.proseName} experience: ${this.path}: skipped ${this.skippedLines} corrupt/malformed line(s) — valid records loaded; the file was left untouched.`);
       }
     }
     // Expiry is time-based for the temporary-context class.
@@ -439,7 +440,7 @@ export class ExperienceStore {
    */
   exportTraining(input: { enabled: boolean; env?: Record<string, string> }): string {
     if (!input.enabled) {
-      throw new ExperienceError("experience export: training-data export is disabled by default — set intelligence.memory.training_export_enabled: true to enable it (export only; RA never trains weights automatically)");
+      throw new ExperienceError(`experience export: training-data export is disabled by default — set intelligence.memory.training_export_enabled: true to enable it (export only; ${BRAND.proseName} never trains weights automatically)`);
     }
     const verified = this.load().filter((r) => r.status !== "expired" && r.memoryClass === "verified-solution" && r.verifiedSolution);
     const lines: string[] = [

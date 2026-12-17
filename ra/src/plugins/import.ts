@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { PluginHost } from "./host.ts";
 import { extractHookCommands } from "./hook-shim.ts";
 import { parseRulePaths } from "../rules.ts";
+import { BRAND } from "../brand.ts";
 import type { RooMode } from "./roo-modes.ts";
 import type { StoreEntry } from "./stores.ts";
 
@@ -239,7 +240,7 @@ function rooGroupsToPermission(mode: RooMode): { fm: string[]; notes: string[] }
         break;
       case "command": tools.bash = "allow"; tools.diagnose = "allow"; tools.test = "allow"; break;
       case "mcp": tools.mcp = "allow"; break;
-      case "browser": notes.push("browser group has no RA equivalent — recorded only"); break;
+      case "browser": notes.push(`browser group has no ${BRAND.proseName} equivalent — recorded only`); break;
     }
   }
   const fm: string[] = [];
@@ -305,7 +306,7 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
       // model:/tools: keys differ from RA's permission block; RA ignores unknown
       // keys, so they are preserved as-is rather than mistranslated.
       writeFileSync(targetPath, readFileSync(entry.path, "utf-8"));
-      note = "model/tools frontmatter keys preserved verbatim (RA uses config-driven role models)";
+      note = `model/tools frontmatter keys preserved verbatim (${BRAND.proseName} uses config-driven role models)`;
     }
   } else if (entry.kind === "command") {
     targetPath = join(home, ".ra", "commands", `${entry.name}.md`);
@@ -331,7 +332,7 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
     targetPath = join(home, ".ra", "agents", `roo-${entry.name}.md`);
     mkdirSync(join(home, ".ra", "agents"), { recursive: true });
     writeFileSync(targetPath, rooModeToAgentMd(entry.data as unknown as RooMode));
-    note = "Roo mode → RA agent (groups mapped to tool permission gates)";
+    note = `Roo mode → ${BRAND.proseName} agent (groups mapped to tool permission gates)`;
   } else if (entry.kind === "settings") {
     // Claude Code settings.json: permissions → namespaced ra.json
     // permission.tool entries (merged, never overwriting existing keys); env
@@ -379,7 +380,7 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
     hooks = mapHooks(rawHooks);
     const unmapped = Object.entries(hooks).filter(([, v]) => v === null).map(([k]) => k);
     report.push(`hooks mapped: ${Object.entries(hooks).filter(([, v]) => v).map(([k, v]) => `${k}→${v}`).join(", ") || "(none)"}`);
-    if (unmapped.length) report.push(`hooks with no RA equivalent (not dropped, recorded here): ${unmapped.join(", ")}`);
+    if (unmapped.length) report.push(`hooks with no ${BRAND.proseName} equivalent (not dropped, recorded here): ${unmapped.join(", ")}`);
     if (opts.withHooks) {
       // Opt-in (--with-hooks): record runnable definitions. Execution remains
       // gated by ra.json plugin_runtime.hooks:"on" (default "opt-in" = off).

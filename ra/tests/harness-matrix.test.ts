@@ -285,7 +285,7 @@ describe("ra harness CLI", () => {
   test("smoke exits 0 and reports PASS", () => {
     const r = run("smoke");
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain("RA harness smoke: PASS");
+    expect(r.stdout).toContain("FeverBug harness smoke: PASS");
     const json = run("smoke", "--json");
     expect(JSON.parse(json.stdout).ok).toBe(true);
   });

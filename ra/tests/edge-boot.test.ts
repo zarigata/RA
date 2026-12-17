@@ -55,7 +55,7 @@ describe("empty-project boot (no .ra, no git, empty dir)", () => {
     const empty = mkdtempSync(join(tmpdir(), "ra-empty2-"));
     try {
       const text = formatCatalog(empty);
-      expect(text).toContain("RA agents");
+      expect(text).toContain("FeverBug agents");
       expect(text).toContain("visible");
       expect(text).not.toContain("· project"); // no project-scope agents
     } finally {

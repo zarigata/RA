@@ -1913,3 +1913,53 @@ checklist, queued under P12.5):
     system, EXE/CRT), (a) production assets, (c) marketing/README,
     (d) checklist. Next: remaining module prose or full theme,
     director eyeball on slices 1-8 first.
+  - Slice 9 DONE 2026-12-17 (director eyeball owed, crew eyeball
+    provisional): remaining module prose — plugins help/list/
+    imported/import headers + empty-store line + import report
+    notes + validate warn; sandbox help/status/protected + sandbox
+    error prose; swarm help + formatSwarm header + dirty-tree
+    error; agents catalog header; sessions formatter + transcript
+    header; setup check/looking lines; benchmark header + OK/FAIL;
+    eval header; harness smoke header/verdict + matrix list header
+    (brand as parameter — matrix.ts stays import-free for the
+    proposal standalone-copy round-trip, cli passes
+    `BRAND.proseName`); corrupt-state warn lines (session,
+    checkpoints, team board, lanes, experience, provider health,
+    routing journal, usage, budgets) — all say FeverBug via
+    `BRAND.proseName`, no hardcoded duplicates. Compat untouched:
+    launchers, `RA_*` env, `~/.ra`, `RA.md`, `ra.json`, JSON
+    keys/shape (`sessions --json`, `sandbox status --json`
+    pinned), exit codes, command names/flags, persisted rows,
+    `RA-Tests` dir name, git author identity, agent prompt text,
+    machine-greppable `RA RESULT/lane/intent/prefer` lines
+    byte-stable, approval text verbatim, usage/examples keep
+    legacy `ra`. No splash/audio by default, hieroglyphs
+    `RA_EGYPTIAN=1` opt-in only. Captures before/after 40/80/120
+    cols (real CLI + formatter fixtures, temp HOME corrupt
+    team-board fixture; formatters do not rewrap):
+    `docs/assets/feverbug-module-prose-{before,after}-2026-12-17-
+    {40,80,120}.txt` (FeverBug lines 0 -> 21, standalone-RA lines
+    25 -> 4: machine `RA prefer`, `RA-Tests` dir x2, builtin agent
+    description). Proof: new `ra/tests/module-prose-
+    feverbug.test.ts` 9 tests (registry sourcing incl. warn
+    prefixes + matrix import-free pin, help/formatter fixtures,
+    setup mocked scan exit 4, corrupt board warn, CLI seeded
+    headers/exit codes, hostile huge/stray exit 2, JSON shape,
+    machine lines byte-stable); scoped neighbours 180 pass / 3
+    fail (brand-inventory regen + session timeout + agents pin,
+    all fixed/proven same slice); full ra offline list 2 chunks
+    3,778 pass / 5 fail — 2 `sessions --json` spawn-buffer + 1
+    session-list 5 s timeout pre-existing env (9,871 real-HOME
+    sessions; same 3 files 49/0 under temp HOME), matrix relative
+    import break + agents pin quote fixed same slice (solo 38/0 +
+    15/0) -> effective 3,794 pass / 3 pre-existing env fails;
+    anubis 385 pass / 2 skip / 0 fail across 40 files;
+    brand-inventory doc regen; `anubis/test.sh` header greps
+    updated. Residuals: other modules' prose (config/intelligence/
+    mcp/permissions/update/init/completions headers, TUI overlay/
+    app labels + i18n keys, agent descriptions + harness profile
+    notes data, model-prompt identity lines), generated workflow
+    contents, full theme (dark/light/system, EXE/CRT),
+    (a) production assets, (c) marketing/README, (d) checklist.
+    Next: remaining prose residuals or full theme, director
+    eyeball on slices 1-9 first.

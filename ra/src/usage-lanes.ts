@@ -15,6 +15,7 @@
 // (router-lanes.ts) reads state() BEFORE spawn; the Board Band
 // renders the same state. Policy: docs/PROVIDERS.md.
 
+import { BRAND } from "./brand.ts";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -201,7 +202,7 @@ export class LaneLedger {
           num(w.requests) !== null && num(w.updatedAt) !== null &&
           (w.providerResetAt === undefined || num(w.providerResetAt) !== null);
         if (!valid) {
-          console.warn(`RA lanes: ${this.path}: lane '${lane}' window was malformed — resetting that window (other lanes preserved).`);
+          console.warn(`${BRAND.proseName} lanes: ${this.path}: lane '${lane}' window was malformed — resetting that window (other lanes preserved).`);
           parsed.lanes[lane] = freshWindow(now);
         }
       }
@@ -222,7 +223,7 @@ export class LaneLedger {
       // Same tolerance as the cost ledger: back the corrupt file up,
       // accounting starts fresh — pacing never crashes a run.
       try { renameSync(this.path, `${this.path}.corrupt-${Date.now()}`); } catch { /* best effort */ }
-      console.warn(`RA lanes: ${this.path} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting fresh.`);
+      console.warn(`${BRAND.proseName} lanes: ${this.path} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting fresh.`);
       return fresh;
     }
   }
@@ -237,7 +238,7 @@ export class LaneLedger {
     } catch (e) {
       if (!this.saveWarned) {
         this.saveWarned = true;
-        console.warn(`RA lanes: cannot write ${this.path} (${e instanceof Error ? e.message : String(e)}) — pacing continues in-memory; fix permissions to persist.`);
+        console.warn(`${BRAND.proseName} lanes: cannot write ${this.path} (${e instanceof Error ? e.message : String(e)}) — pacing continues in-memory; fix permissions to persist.`);
       }
     }
   }

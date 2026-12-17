@@ -52,7 +52,7 @@ describe("eval harness", () => {
       { task: "sum-function", model: "ollama-lan/qwen3.8:latest", passed: false, latencyMs: 200, cost: 0 },
     ];
     const text = formatEvalResults(results);
-    expect(text).toContain("RA eval");
+    expect(text).toContain("FeverBug eval");
     expect(text).toContain("pass rate by model");
     expect(text).toContain("1/2");
   });

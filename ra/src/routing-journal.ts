@@ -10,6 +10,7 @@
 // (classify / compress / error-classify) ride the same journal with
 // token-free / duty markers — the seam M3 escalation records extend.
 
+import { BRAND } from "./brand.ts";
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -208,7 +209,7 @@ export class RoutingJournal {
     } catch (e) {
       if (!this.appendWarned) {
         this.appendWarned = true;
-        console.warn(`RA routing journal: cannot write ${this.path} (${e instanceof Error ? e.message : String(e)}) — decisions continue unjournalled; fix permissions to restore evidence.`);
+        console.warn(`${BRAND.proseName} routing journal: cannot write ${this.path} (${e instanceof Error ? e.message : String(e)}) — decisions continue unjournalled; fix permissions to restore evidence.`);
       }
     }
     return record;
@@ -252,7 +253,7 @@ export class RoutingJournal {
       text = readTailText(this.path, JOURNAL_READ_TAIL_BYTES);
     } catch (e) {
       journalReadCache.delete(this.path);
-      console.warn(`RA routing journal: cannot read ${this.path} (${e instanceof Error ? e.message : String(e)}) — treating the journal as empty.`);
+      console.warn(`${BRAND.proseName} routing journal: cannot read ${this.path} (${e instanceof Error ? e.message : String(e)}) — treating the journal as empty.`);
       return [];
     }
     const records: RoutingJournalRecord[] = [];

@@ -43,7 +43,7 @@ describe("session persistence", () => {
       created: Date.now(),
     };
     const out = exportSession(s);
-    expect(out).toContain("# RA Session Transcript");
+    expect(out).toContain("# FeverBug Session Transcript");
     expect(out).toContain("## user");
     expect(out).not.toContain("sk-ant-abcdefghijklmnopqrstuvwxyz123456");
     expect(out).toContain("__VIBEGUARD_");
@@ -77,7 +77,7 @@ describe("session persistence", () => {
     try {
       const list = listSessions();
       expect(list.some((s) => s.id === id)).toBe(true);
-      expect(formatSessions(list)).toContain("RA sessions");
+      expect(formatSessions(list)).toContain("FeverBug sessions");
       expect(deleteSession(id)).toBe(true);
       expect(deleteSession(id)).toBe(false);
     } finally {

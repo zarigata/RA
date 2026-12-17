@@ -94,7 +94,7 @@ echo "✓ ra help"
 
 echo "▶ ra agents (Agent Legion, ra.76)"
 "${RA_BIN[@]}" agents | tee /tmp/ra-agents.txt
-grep -qE "RA agents — (7[0-9]|[8-9][0-9]) visible" /tmp/ra-agents.txt || { echo "FAIL: ra agents missing 70+ visible agents"; head -3 /tmp/ra-agents.txt; exit 1; }
+grep -qE "FeverBug agents — (7[0-9]|[8-9][0-9]) visible" /tmp/ra-agents.txt || { echo "FAIL: ra agents missing 70+ visible agents"; head -3 /tmp/ra-agents.txt; exit 1; }
 grep -q "research (" /tmp/ra-agents.txt || { echo "FAIL: ra agents missing research category"; exit 1; }
 grep -q "security-reviewer" /tmp/ra-agents.txt || { echo "FAIL: ra agents missing security-reviewer"; exit 1; }
 grep -qE "hidden system" /tmp/ra-agents.txt || { echo "FAIL: ra agents missing hidden-system note"; exit 1; }
@@ -812,9 +812,9 @@ BENCH_RC=$?
 set -e
 [[ "$BENCH_RC" -eq 0 ]] || { echo "FAIL: benchmark run all exit $BENCH_RC"; exit "$BENCH_RC"; }
 grep -q "RA TUI" "$BENCH_OUT" || { echo "FAIL: benchmark missing RA TUI"; exit 1; }
-grep -q "RA benchmark" "$BENCH_OUT" || { echo "FAIL: benchmark missing RA benchmark banner"; exit 1; }
+grep -q "FeverBug benchmark" "$BENCH_OUT" || { echo "FAIL: benchmark missing RA benchmark banner"; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" "$BENCH_OUT" || { echo "FAIL: benchmark missing RA prefer"; exit 1; }
-grep -q "RA benchmark OK" "$BENCH_OUT" || { echo "FAIL: benchmark missing RA benchmark OK"; exit 1; }
+grep -q "FeverBug benchmark OK" "$BENCH_OUT" || { echo "FAIL: benchmark missing RA benchmark OK"; exit 1; }
 grep -qE "RA pipeline|stage:" "$BENCH_OUT" || { echo "FAIL: benchmark missing pipeline TUI"; exit 1; }
 grep -qE "${NOTABLE_RE}" "$BENCH_OUT" || { echo "FAIL: benchmark missing small model"; exit 1; }
 grep -qE "@${LAN_TAG}|@local" "$BENCH_OUT" || { echo "FAIL: benchmark missing host tag"; exit 1; }

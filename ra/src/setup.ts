@@ -6,6 +6,7 @@ import { loadRaConfig } from "../../anubis/src/config.ts";
 import { loadEnv } from "../../anubis/src/env.ts";
 import { ANUBIS_HOME } from "./paths.ts";
 import { EXIT } from "./exit-codes.ts";
+import { BRAND } from "./brand.ts";
 
 export interface SetupFlags {
   rescan?: boolean;
@@ -43,7 +44,7 @@ export async function runSetup(flags: SetupFlags, deps: SetupDeps = {}): Promise
     const { found } = await scanLocalTargets(env, deps.scanFn);
     const ok = found.length > 0 || currentSmallOk;
     if (!flags.json) {
-      log(`RA setup check`);
+      log(`${BRAND.proseName} setup check`);
       for (const f of found) log(`${mark(true)} ${f.host}:${f.port}  ${f.name}  ${f.models.length} models  ${f.ms}ms`);
       if (!found.length && currentSmallOk) log(`${mark(true)} configured small model reachable (${cfg?.small_model})`);
       if (!ok) log(`${mark(false)} no small model reachable — run ra setup`);
@@ -81,7 +82,7 @@ export async function runSetup(flags: SetupFlags, deps: SetupDeps = {}): Promise
   }
 
   // Interactive text flow (no TTY wizard — that lives in the TUI overlay).
-  log(`RA setup — looking for model servers…`);
+  log(`${BRAND.proseName} setup — looking for model servers…`);
   const t0 = now();
   const { targets, found } = await scanLocalTargets(env, deps.scanFn);
   for (const t of targets) {

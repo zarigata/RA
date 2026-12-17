@@ -8,6 +8,7 @@
 // reads likewise cannot escape the checkpoint dir (hostile checkpoint
 // ids included). Snapshots are raw bytes, so binary files round-trip.
 
+import { BRAND } from "../brand.ts";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, lstatSync, renameSync } from "node:fs";
 import { join, dirname, resolve, sep, isAbsolute } from "node:path";
 import { RA_GLOBAL, slugifyCwd } from "../../../anubis/src/config.ts";
@@ -164,7 +165,7 @@ function loadManifest(cwd: string): NamedCheckpoint[] {
     }
     return out;
   } catch (e) {
-    console.warn(`RA checkpoints: ${p} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — ignoring it; snapshot files on disk are left untouched.`);
+    console.warn(`${BRAND.proseName} checkpoints: ${p} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — ignoring it; snapshot files on disk are left untouched.`);
     return [];
   }
 }

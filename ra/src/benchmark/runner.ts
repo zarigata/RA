@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { loadLastRun, type LastRun } from "../../../anubis/src/last-run.ts";
 import { ANUBIS_HOME } from "../paths.ts";
+import { BRAND } from "../brand.ts";
 import { runFullDevTask, ensureTaskArtifacts } from "../../../anubis/src/runner.ts";
 import type { ToolContext } from "../tools/index.ts";
 
@@ -201,7 +202,7 @@ export async function benchmarkSmoke(): Promise<number> {
 }
 
 export async function benchmarkRun(name: string): Promise<number> {
-  console.log("RA benchmark");
+  console.log(`${BRAND.proseName} benchmark`);
   const { preferLine } = await import("../../../anubis/src/tui.ts");
   console.log(preferLine());
   benchmarkInit();
@@ -216,7 +217,7 @@ export async function benchmarkRun(name: string): Promise<number> {
     }
     const report = writeBenchmarkReport();
     if (report) console.log(`  report: ${report}`);
-    console.log(fail > 0 ? "RA benchmark FAIL" : "RA benchmark OK");
+    console.log(fail > 0 ? `${BRAND.proseName} benchmark FAIL` : `${BRAND.proseName} benchmark OK`);
     return fail > 0 ? 1 : 0;
   }
   const p = join(root, name === "cookie" ? "cookie-website" : name, "scenario.yaml");
@@ -234,6 +235,6 @@ export async function benchmarkRun(name: string): Promise<number> {
   const ok = await runScenario(p);
   const report = writeBenchmarkReport();
   if (report) console.log(`  report: ${report}`);
-  console.log(ok ? "RA benchmark OK" : "RA benchmark FAIL");
+  console.log(ok ? `${BRAND.proseName} benchmark OK` : `${BRAND.proseName} benchmark FAIL`);
   return ok ? 0 : 1;
 }

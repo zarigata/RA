@@ -140,7 +140,7 @@ describe("importer", () => {
     const r = importEntry(e, HOME);
     expect(r.record.hooks!.SessionStart).toBe("session.start");
     expect(r.record.hooks!.UserPromptSubmit).toBe("tui.prompt.append");
-    expect(r.report.some((l) => l.includes("no RA equivalent"))).toBe(false); // all mapped now
+    expect(r.report.some((l) => l.includes("no FeverBug equivalent"))).toBe(false); // all mapped now
   });
 
   test("idempotent re-import", () => {

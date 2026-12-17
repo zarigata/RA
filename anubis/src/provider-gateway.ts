@@ -18,6 +18,7 @@
 // to a policy-approved local candidate or checkpoints; overspend is never
 // silent.
 
+import { BRAND } from "../../ra/src/brand.ts";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -217,7 +218,7 @@ export class BudgetLedger {
       return parsed;
     } catch (e) {
       try { renameSync(this.path, `${this.path}.corrupt-${Date.now()}`); } catch { /* best effort */ }
-      console.warn(`RA budgets: ${this.path} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting fresh.`);
+      console.warn(`${BRAND.proseName} budgets: ${this.path} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting fresh.`);
       return fresh;
     }
   }

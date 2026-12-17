@@ -10,6 +10,7 @@ import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { UsageError } from "../exit-codes.ts";
+import { BRAND } from "../brand.ts";
 import { AGENTS_DIR } from "../paths.ts";
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
 
@@ -154,7 +155,7 @@ export function formatCatalog(cwd = process.cwd(), env: Record<string, string | 
     if (!groups.has(e.category)) groups.set(e.category, []);
     groups.get(e.category)!.push(e);
   }
-  const out: string[] = [`RA agents — ${entries.length} visible (+${listCatalog(cwd).length - entries.length} hidden system)`];
+  const out: string[] = [`${BRAND.proseName} agents — ${entries.length} visible (+${listCatalog(cwd).length - entries.length} hidden system)`];
   for (const [category, list] of [...groups.entries()].sort((a, b) => (a[0] === "core" ? -1 : b[0] === "core" ? 1 : a[0].localeCompare(b[0])))) {
     out.push("", `${category} (${list.length})`);
     for (const e of list) {

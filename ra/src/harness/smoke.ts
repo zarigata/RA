@@ -8,6 +8,7 @@
 // counts against the profile only when its repair rank covers the case.
 // `requires: "reject"` must fail for every profile.
 
+import { BRAND } from "../brand.ts";
 import {
   bestRole,
   listHarnessProfiles,
@@ -262,13 +263,13 @@ export function runHarnessSmoke(profiles: HarnessProfile[] = listHarnessProfiles
 
 export function formatSmokeReport(report: SmokeReport): string {
   const lines = [
-    `RA harness smoke — ${report.totals.profiles} profiles, ${report.totals.passed}/${report.totals.checks} checks passed, ${report.totals.failed} failed`,
+    `${BRAND.proseName} harness smoke — ${report.totals.profiles} profiles, ${report.totals.passed}/${report.totals.checks} checks passed, ${report.totals.failed} failed`,
     "(offline gate: repair corpus + edit corpus + budget/pressure + schema; live-model evals are P4.3)",
   ];
   for (const p of report.profiles) {
     lines.push(`  ${p.failed === 0 ? "✓" : "✗"} ${p.id.padEnd(22)} ${p.passed}/${p.checks}`);
     for (const f of p.failures) lines.push(`      ${f}`);
   }
-  lines.push(report.ok ? "RA harness smoke: PASS" : "RA harness smoke: FAIL");
+  lines.push(report.ok ? `${BRAND.proseName} harness smoke: PASS` : `${BRAND.proseName} harness smoke: FAIL`);
   return lines.join("\n");
 }

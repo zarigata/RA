@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rea
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { UsageError } from "../exit-codes.ts";
+import { BRAND } from "../brand.ts";
 
 export type CardStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 
@@ -95,7 +96,7 @@ export function loadBoardData(path: string, name: string): TeamBoardData {
     };
   } catch (e) {
     try { renameSync(path, `${path}.corrupt-${Date.now()}`); } catch { /* best effort */ }
-    console.warn(`RA team board: ${path} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting a fresh board.`);
+    console.warn(`${BRAND.proseName} team board: ${path} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — backed up, starting a fresh board.`);
     return fresh();
   }
 }

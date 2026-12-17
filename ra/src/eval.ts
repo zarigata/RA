@@ -9,6 +9,7 @@ import { runTaskAgent, type TaskResult } from "./agent.ts";
 import { loadEnv } from "../../anubis/src/env.ts";
 import { loadUsage, estimateCost } from "../../anubis/src/cost.ts";
 import { ANUBIS_HOME } from "./paths.ts";
+import { BRAND } from "./brand.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
 import type { ToolContext } from "./tools/index.ts";
 
@@ -329,7 +330,7 @@ export async function runEval(
 /** Format eval results as a table (ctx = window·continuations·compactions·escalations). */
 export function formatEvalResults(results: EvalResult[]): string {
   if (!results.length) return "No eval results.";
-  const lines = ["RA eval", "model | task | pass | latency | cost | ctx"];
+  const lines = [`${BRAND.proseName} eval`, "model | task | pass | latency | cost | ctx"];
   const fmtK = (n?: number) => (n == null ? "-" : n >= 1024 ? `${Math.round(n / 1024)}K` : String(n));
   for (const r of results) {
     const ctx = `${fmtK(r.contextWindow)}·${r.resumes ?? 0}r·${r.compactions ?? 0}c·${r.escalations ?? 0}e`;

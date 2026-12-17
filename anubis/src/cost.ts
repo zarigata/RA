@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { BRAND } from "../../ra/src/brand.ts";
 
 export interface ModelPrice {
   in: number;
@@ -229,7 +230,7 @@ function backupCorrupt(path: string, reason: string): Record<string, UsageEntry>
   try {
     renameSync(path, `${path}.corrupt-${Date.now()}`);
   } catch { /* best-effort backup; a fresh file replaces it on next save */ }
-  console.warn(`RA usage: ${path} was corrupt (${reason}) — backed up, starting fresh.`);
+  console.warn(`${BRAND.proseName} usage: ${path} was corrupt (${reason}) — backed up, starting fresh.`);
   return {};
 }
 
@@ -246,7 +247,7 @@ function saveLedgerBestEffort(path: string, data: unknown, label: string): void 
   } catch (e) {
     if (!saveWarned.has(path)) {
       saveWarned.add(path);
-      console.warn(`RA ${label}: cannot write ${path} (${e instanceof Error ? e.message : String(e)}) — accounting continues in-memory; fix permissions to persist.`);
+      console.warn(`${BRAND.proseName} ${label}: cannot write ${path} (${e instanceof Error ? e.message : String(e)}) — accounting continues in-memory; fix permissions to persist.`);
     }
   }
 }
@@ -356,7 +357,7 @@ export function loadSessionUsage(): Record<string, Record<string, UsageEntry>> {
   try {
     const parsed: unknown = JSON.parse(readFileSync(p, "utf-8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      console.warn(`RA usage: ${p} has an unusable shape — session accounting starts fresh (file left in place).`);
+      console.warn(`${BRAND.proseName} usage: ${p} has an unusable shape — session accounting starts fresh (file left in place).`);
       return {};
     }
     const out: Record<string, Record<string, UsageEntry>> = {};
@@ -370,7 +371,7 @@ export function loadSessionUsage(): Record<string, Record<string, UsageEntry>> {
     }
     return out;
   } catch (e) {
-    console.warn(`RA usage: ${p} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — session accounting starts fresh (file left in place).`);
+    console.warn(`${BRAND.proseName} usage: ${p} was corrupt (${String(e instanceof Error ? e.message : e).slice(0, 80)}) — session accounting starts fresh (file left in place).`);
     return {};
   }
 }

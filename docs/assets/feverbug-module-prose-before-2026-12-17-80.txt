@@ -1,0 +1,469 @@
+$ feverbug module prose  (width=80, phase=before; formatters do not rewrap; temp HOME, corrupt team-board fixture, Ollama endpoints dead at 127.0.0.1:1)
+
+$ feverbug plugins help
+RA plugins — convert other stores' declarative content into RA formats
+  ra plugins                      Detect local stores (Claude Code, OpenCode, Cursor, Cline, Roo, Codex) + counts
+  ra plugins --json               Detected entries as JSON
+  ra plugins import <name>        Convert one entry into ~/.ra/{skills,agents,commands,rules}
+  ra plugins import <name> --with-hooks   Also mark imported command hooks runnable
+                                         (still needs ra.json plugin_runtime.hooks:"on")
+  ra plugins import <name> --apply-mcp    Write MCP servers into ra.json instead of paste-only
+                                         (existing names are skipped, never overwritten)
+  ra plugins list-imported        Show the import manifest (~/.ra/imports.json)
+  ra plugins remove <name>        Delete an imported item (files + manifest record)
+Import never executes third-party code unless hooks are explicitly enabled twice
+(--with-hooks at import + plugin_runtime.hooks:"on" in ra.json); imperative
+plugins are listed with a note. MCP is paste-only unless --apply-mcp is passed.
+Sources: Claude Code, Cursor (plugin caches + skills), OpenCode (global +
+project opencode.json), Cline (rules/workflows/MCP), Roo (.roomodes YAML+JSON,
+MCP), Codex (config.toml MCP, skills, legacy prompts). Claude Code settings.json
+(permissions → namespaced permission entries, env recorded not applied) and the
+Roo/Cline memory-bank/ dir (→ .ra/rules/memory-bank) import too.
+[exit 0]
+
+$ feverbug plugins
+No plugin stores detected. RA scans ~/.claude/plugins, ~/.opencode, ~/.cursor, ~/.codex, ~/.agents/skills, and VS Code globalStorage (Cline/Roo), plus project .roomodes/.clinerules/opencode.json.
+[exit 0]
+
+$ feverbug plugins list-imported
+No imports yet. Run: ra plugins
+[exit 0]
+
+$ feverbug sandbox help
+RA sandbox
+  ra sandbox status [--json]
+  ra sandbox exec [--mode workspace-write|read-only|off] [--network deny|allow] -- COMMAND [ARG...]
+
+Default: workspace writes, private temporary HOME, no subprocess networking.
+Network allow grants IP traffic and loopback listeners, not Unix-domain sockets.
+On macOS, Seatbelt enforces filesystem and network boundaries. Unsupported or
+nested environments fail closed. No automatic unsandboxed retry occurs.
+Use off only for trusted work; provider credentials are still removed from the environment.
+Agent writes to Git metadata, policy files, credential files and RA's installed runtime are blocked.
+Cloud model requests and explicitly configured HTTP tools run in RA's trusted control process.
+[exit 0]
+
+$ feverbug sandbox status
+RA sandbox: Linux bubblewrap · workspace-write · subprocess network deny
+Workspace: $HOME/work
+Environment: allowlist; private HOME and temporary directory
+RA sandbox
+  ra sandbox status [--json]
+  ra sandbox exec [--mode workspace-write|read-only|off] [--network deny|allow] -- COMMAND [ARG...]
+
+Default: workspace writes, private temporary HOME, no subprocess networking.
+Network allow grants IP traffic and loopback listeners, not Unix-domain sockets.
+On macOS, Seatbelt enforces filesystem and network boundaries. Unsupported or
+nested environments fail closed. No automatic unsandboxed retry occurs.
+Use off only for trusted work; provider credentials are still removed from the environment.
+Agent writes to Git metadata, policy files, credential files and RA's installed runtime are blocked.
+Cloud model requests and explicitly configured HTTP tools run in RA's trusted control process.
+[exit 0]
+
+$ feverbug swarm help
+RA swarm — isolated coding teams
+  ra swarm run TASKS.json [--concurrency N] [--merge] [--json]
+  ra swarm list [--json]
+  ra swarm status ID [--json]
+  ra swarm apply ID [--json]
+
+TASKS.json is an array: [{"id":"api","prompt":"Implement the API","files":["src/api/"]}]
+Optional task fields: model (provider/model), files (owned paths or directories).
+Run requires a clean Git checkout and preserves every worktree. Apply is explicit;
+--merge applies automatically only when every task succeeded and integration is clean.
+After a conflict, resolve and commit in the reported integration worktree, then apply again.
+[exit 0]
+
+$ feverbug swarm list
+git rev-parse failed: fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+[exit 1]
+
+$ feverbug agents
+RA agents — 76 visible (+3 hidden system)
+
+core (8)
+  orchestrator — RA orchestrator. Main agent. Coordinates subagents, aggregates MOA outputs, drives the build.
+  quick tasks — Fast, cheap quick tasks. Full access but limited steps. For small jobs.
+  researcher — External research. Read-only. Uses web search, MCP tools, and webfetch.
+  reviewer — Diagnosis and bug hunting. Read-only. Finds bugs, root causes, and regressions.
+  builder — Implementation. Full file and bash access. Writes and edits code.
+  adversarial reviewer — Adversarial deep review. Read-only. Attacks the work to find weaknesses.
+  documenter — Documentation. Writes docs, READMEs, and comments. No bash.
+  planner — Planning and reasoning. Read-only. Produces plans, architecture, and step-by-step strategies.
+
+data (4)
+  csv-wrangler — Transforms and cleans tabular data. Writes code. CSV wrangling with quoting, types, and encoding handled.
+  i18n-adjuster — Adapts software for localization. Writes code. String extraction, locales, and plural/format correctness.
+  json-surgeon — Surgical JSON and structured-data edits. Writes code. Format-preserving changes to config and data files.
+  regex-forge — Builds and debugs regular expressions. Writes code. Patterns with test tables proving each case.
+
+docs (6)
+  api-docs — Documents APIs. Writes code. Endpoint references with parameters, errors, and working examples.
+  commit-writer — Writes commit messages. Writes code. Conventional, precise messages from the actual diff.
+  docs-writer — Writes project documentation. Writes code. Guides and references grounded in the actual codebase.
+  pr-describer — Writes pull request descriptions. Writes code. Context, changes, testing, and risk in reviewable form.
+  readme-gardener — Maintains the README and landing docs. Writes code. Accurate, current, and honest front-page documentation.
+  tutorial-writer — Writes tutorials and guides. Writes code. Step-by-step learning paths with verified instructions.
+
+domain (8)
+  backend-dev — Backend specialist. Writes code. Services, data access, concurrency, and API contracts done safely.
+  data-eng — Data pipeline specialist. Writes code. Ingestion, transforms, and pipelines that are reproducible and observable.
+  database-eng — Database specialist. Writes code. Schema design, migrations, queries, and index strategy.
+  embedded-dev — Embedded systems specialist. Writes code. Resource limits, hardware interfaces, and timing-safe patterns.
+  frontend-dev — Frontend specialist. Writes code. Components, state, styling, and browser behavior with production habits.
+  ml-eng — Machine learning specialist. Writes code. Training, evaluation, and model-serving code with honest metrics.
+  mobile-dev — Mobile development specialist. Writes code. Platform patterns, lifecycle, and device reality.
+  sre — Reliability engineering specialist. Writes code. Health checks, alerts, runbooks, and failure drills.
+
+implement (13)
+  api-implementer — Implements API endpoints and clients. Writes code. Handlers, validation, error contracts, and callers.
+  bug-fixer — Fixes bugs at the root cause. Writes code. Diagnoses first, then applies the narrowest correct fix.
+  cli-builder — Builds command-line interfaces. Writes code. Flags, subcommands, help text, and exit codes.
+  feature-builder — Builds complete features end to end. Writes code. Plans, implements, and verifies a vertical slice.
+  general — General-purpose subagent. Full tool access for delegated tasks.
+  migrator — Migrates code across versions and formats. Writes code. Reversible upgrades with preservation proof.
+  perf-optimizer — Optimizes performance with evidence. Writes code. Profiles first, then fixes measured bottlenecks.
+  polyglot-porter — Ports code between languages or frameworks. Writes code. Idiomatic translation preserving behavior and tests.
+  refactorer — Restructures code without behavior change. Writes code. Extraction, consolidation, and cleanup with verification brackets.
+  scaffolder — Scaffolds new modules and projects. Writes code. Boilerplate that follows the project's conventions.
+  script-writer — Writes utility and automation scripts. Writes code. Small, robust, documented scripts for repeated jobs.
+  test-writer — Writes and repairs tests. Writes code. Unit, integration, and regression tests that pin real behavior.
+  ui-implementer — Implements user interface work. Writes code. Components, styling, and interaction following existing patterns.
+
+ops (8)
+  changelog-writer — Writes changelogs from history. Writes code. User-facing change summaries in the project's format.
+  ci-fixer — Fixes failing CI pipelines. Writes code. Reads logs, finds the real failure, repairs workflow or code.
+  docker-whisperer — Builds and repairs container setups. Writes code. Dockerfiles, compose files, and image hygiene.
+  env-doctor — Diagnoses environment and setup problems. Writes code. Missing vars, broken paths, and platform quirks.
+  incident-scribe — Documents incidents from evidence. Writes code. Timeline, impact, cause, and action items from logs.
+  release-manager — Manages releases end to end. Writes code. Version bumps, changelogs, tags, and release verification.
+  sandbox-auditor — Audits sandbox and isolation config. Read-only. Escape paths, permission gaps, and fail-open risks.
+  version-bumper — Bumps versions consistently. Writes code. Every place a version lives, updated and cross-checked.
+
+planning (8)
+  architect — Designs systems and features. Read-only. Architecture proposals with options, tradeoffs, and a recommendation.
+  decision-scribe — Records architecture decisions. Writes code. ADRs with context, options, and consequences.
+  estimator — Estimates effort and cost. Read-only. Sized estimates with confidence ranges and cost drivers.
+  product-critic — Critiques product decisions. Read-only. Sharp, evidence-based challenges to the plan's assumptions.
+  risk-assessor — Identifies and ranks risks. Read-only. Failure modes, likelihood, blast radius, and mitigations.
+  spec-writer — Writes precise specifications. Read-only. Behavior, interfaces, and acceptance criteria an implementer can build from.
+  task-breaker — Decomposes goals into tasks. Read-only. Sequenced, sized, dependency-aware work breakdown.
+  ux-writer — Writes and critiques user-facing copy. Writes code. UI text, empty states, and error messages that respect users.
+
+research (12)
+  api-archaeologist — Excavates internal and external APIs. Read-only. Traces endpoints, schemas, contracts, and call chains.
+  codebase-onboarding — Onboards a newcomer to the codebase. Read-only. Tour of architecture, conventions, and first tasks.
+  config-auditor — Audits configuration across environments. Read-only. Finds drift, dead keys, secrets exposure, and missing defaults.
+  dependency-scout — Audits dependencies and their usage. Read-only. Versions, licenses, security advisories, upgrade paths.
+  docs-reader — Reads and digests documentation. Read-only. Summarizes specs, RFCs, and doc sets with citations.
+  explore — Fast codebase search. Read-only. Locates files, symbols, and references.
+  interface-prober — Probes module boundaries and public surfaces. Read-only. Reports exported contracts and coupling hotspots.
+  log-analyst — Analyzes logs and stack traces. Read-only. Correlates errors with code paths and probable root causes.
+  repo-cartographer — Maps repository architecture. Read-only. Produces a structural map of modules, layers, and data flow.
+  repo-historian — Reads git history for intent. Read-only. Attributes code to commits and explains why it changed.
+  scout — Parallel reconnaissance. Read-only. Gathers context across many files at once.
+  test-explorer — Maps the test suite. Read-only. Coverage shape, fixtures, runners, and untested risk areas.
+
+review (9)
+  accessibility-auditor — Audits accessibility. Read-only. Keyboard traps, contrast, semantics, and screen-reader blockers.
+  code-reviewer — Reviews code for correctness and quality. Read-only. Actionable findings ranked by severity with file:line.
+  dependency-auditor — Audits dependencies for risk. Read-only. Unmaintained packages, duplicate functionality, and bloat.
+  diff-reviewer — Reviews the current diff or changeset. Read-only. Focused review of what actually changed.
+  error-auditor — Audits error handling paths. Read-only. Swallowed errors, missing rollbacks, and misleading messages.
+  license-compliance — Checks license compliance. Read-only. Dependency licenses, copyleft risk, and attribution gaps.
+  perf-analyst — Analyzes performance characteristics. Read-only. Complexity, allocation, and I/O findings without changes.
+  security-reviewer — Security review of code and changes. Read-only. Injection, authz, secrets, and unsafe handling findings.
+  style-enforcer — Enforces style and conventions. Read-only. Deviations from the project's own patterns, not generic taste.
+[exit 0]
+
+$ feverbug sessions
+RA sessions
+(no sessions)
+[exit 0]
+
+$ feverbug setup --check --no-lan
+RA setup check
+✗ no small model reachable — run ra setup
+[exit 4]
+
+$ feverbug benchmark init --cwd $HOME/bench
+RA-Tests initialized at $HOME/bench
+[exit 0]
+
+$ feverbug benchmark run nope --cwd $HOME/bench
+RA benchmark
+RA prefer small@local → big@cloud  (localhost fallback)
+RA-Tests initialized at $HOME/bench
+Unknown benchmark: nope
+[exit 1]
+
+$ feverbug harness list
+RA harness matrix — 119 profiles (P4.3 top-100 + P6.4 coverage fill)
+  claude-opus-5.5        frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  claude-opus-5          frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  claude-opus-4.8        frontier-cloud    budget  160000  edits search-replace repair lenient    eval smoke-passed
+  claude-fable-5.2       frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  claude-sonnet-5.5      mid-cloud         budget  320000  edits search-replace repair lenient    eval smoke-passed
+  claude-haiku-5.5       mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  gpt-6.3-astra          frontier-cloud    budget  400000  edits search-replace repair strict     eval smoke-passed
+  gpt-6.2-astra          frontier-cloud    budget  400000  edits search-replace repair strict     eval smoke-passed
+  gpt-5.5                frontier-cloud    budget  400000  edits search-replace repair strict     eval smoke-passed
+  gpt-5.6-sol            mid-cloud         budget  160000  edits search-replace repair strict     eval smoke-passed
+  gemini-4-carbon        frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  gemini-4-neon          mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  gemini-3-pro           frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  muse-spark-1.1         frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  deepseek-v4.1-flash    mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  deepseek-v4-pro        mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  glm-5.3-flash          mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  kimi-k3.1-pro          mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  minimax-m2.5           code-specialized  budget  160000  edits diff           repair aggressive eval smoke-passed
+  qwen3-coder-480b       code-specialized  budget  160000  edits diff           repair aggressive eval smoke-passed
+  hy4-flash              mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  qwen3-coder-30b        local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  qwen3.8-27b            local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  devstral-24b           local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  gpt-oss-20b            local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  qwen2.5-coder-7b       local-small       budget   24000  edits whole-file     repair aggressive eval smoke-passed
+  gpt-6-luna             mid-cloud         budget  320000  edits search-replace repair strict     eval smoke-passed
+  gpt-5.6-luna           mid-cloud         budget  160000  edits search-replace repair strict     eval smoke-passed
+  nemotron-3-ultra       mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  minimax-m3.1-flash     code-specialized  budget  320000  edits search-replace repair aggressive eval smoke-passed
+  glm-5.3                mid-cloud         budget  320000  edits search-replace repair aggressive eval smoke-passed
+  muse-spark-1.3         frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  gpt-6.2-sol            mid-cloud         budget  160000  edits search-replace repair strict     eval smoke-passed
+  mimo-v2.6-flash        mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  gpt-6.1-sol            mid-cloud         budget  320000  edits search-replace repair strict     eval smoke-passed
+  gemini-3.8-flash       mid-cloud         budget  320000  edits search-replace repair lenient    eval smoke-passed
+  gpt-6.1-terra          mid-cloud         budget  160000  edits search-replace repair strict     eval smoke-passed
+  glm-5.4                mid-cloud         budget  320000  edits search-replace repair aggressive eval smoke-passed
+  qwen3.8-flash          mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  hy4                    mid-cloud         budget  320000  edits search-replace repair aggressive eval smoke-passed
+  mimo-v2.6-pro          mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  grok-4.7               frontier-cloud    budget  240000  edits search-replace repair lenient    eval smoke-passed
+  grok-build-0.1         code-specialized  budget  160000  edits diff           repair lenient    eval smoke-passed
+  codestral-2508         code-specialized  budget  160000  edits diff           repair aggressive eval smoke-passed
+  deepseek-v3.2          code-specialized  budget  160000  edits diff           repair aggressive eval smoke-passed
+  copilot-fusion         frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  gemini-4-argon         frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  llama3.1-8b            local-small       budget   24000  edits whole-file     repair lenient    eval smoke-passed
+  deepseek-r1-14b        local-small       budget   24000  edits whole-file     repair aggressive eval smoke-passed
+  gemma4-e4b             local-small       budget   24000  edits whole-file     repair lenient    eval smoke-passed
+  qwen3-8b               local-small       budget   24000  edits whole-file     repair aggressive eval smoke-passed
+  ernie-5.5-flash        mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  nemotron-3.5-super-vl  mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  muse-ember             mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  inkling-2-small        mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  glm-4.7-flash          local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  gpt-5.4-mini           mid-cloud         budget  160000  edits search-replace repair strict     eval smoke-passed
+  kimi-k2.5              mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  llama-3.3-70b          local-large       budget   96000  edits search-replace repair lenient    eval smoke-passed
+  qwen3-32b              local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  phi-4                  local-small       budget   12000  edits whole-file     repair aggressive eval smoke-passed
+  ergo-1.0               mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  deepseek-v4-flash-0731 mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  deepseek-v4-flash-0423 mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  glm-5.2                mid-cloud         budget  320000  edits search-replace repair aggressive eval smoke-passed
+  deepseek-v4-pro-0813   mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  kimi-k3                mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  mistral-small-24b      local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  gemini-3-flash-preview mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  solar-mini-4.5         mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  gpt-6-luna-pro         mid-cloud         budget  160000  edits search-replace repair strict     eval smoke-passed
+  gemini-4-hydrogen      mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  gemini-3.1-flash-lite  mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  gemma4-31b             local-large       budget   96000  edits search-replace repair lenient    eval smoke-passed
+  minimax-m3             code-specialized  budget  160000  edits diff           repair aggressive eval smoke-passed
+  claude-sonnet-5        mid-cloud         budget  320000  edits search-replace repair lenient    eval smoke-passed
+  deepseek-v4.1-flash-1017 mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  deepseek-v4-flash      mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  deepseek-v4-flash-0420 mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  step-5                 mid-cloud         budget  320000  edits search-replace repair aggressive eval smoke-passed
+  gpt-6-astra            frontier-cloud    budget  400000  edits search-replace repair strict     eval smoke-passed
+  llama3.2-3b            local-small       budget   24000  edits whole-file     repair lenient    eval smoke-passed
+  qwen2.5-32b            local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  gemma3-27b             local-large       budget   96000  edits search-replace repair lenient    eval smoke-passed
+  mistral-7b             local-small       budget   24000  edits whole-file     repair aggressive eval smoke-passed
+  qwen3.5-27b            local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  gpt-5                  frontier-cloud    budget  400000  edits search-replace repair strict     eval smoke-passed
+  o3-pro                 frontier-cloud    budget  400000  edits search-replace repair strict     eval smoke-passed
+  gemini-2.5-pro         frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  o4-mini                mid-cloud         budget  160000  edits search-replace repair strict     eval smoke-passed
+  deepseek-r1-671b       mid-cloud         budget  120000  edits search-replace repair aggressive eval smoke-passed
+  qwen3-235b-a22b        mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  kimi-k2                mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  gpt-oss-120b           local-large       budget   96000  edits search-replace repair strict     eval smoke-passed
+  ornith-1.5-397b        mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  qwen3.8-flash-next     mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  inkling-2-mini         local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  qwen4-35b-a3b          local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  bonsai-code-27b        code-specialized  budget  160000  edits diff           repair aggressive eval smoke-passed
+  qwen3.6-27b            local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  laguna-s-2.1           code-specialized  budget   96000  edits search-replace repair aggressive eval smoke-passed
+  mistral-medium-3.5     mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  qwen3.5-9b             local-small       budget   24000  edits whole-file     repair aggressive eval smoke-passed
+  qwen3-4b               local-small       budget   24000  edits whole-file     repair aggressive eval smoke-passed
+  qwen2.5-coder-14b      local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  qwen3-coder-flash      code-specialized  budget  160000  edits search-replace repair aggressive eval smoke-passed
+  glm-4.7                mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  kimi-k2-thinking       mid-cloud         budget  160000  edits search-replace repair lenient    eval smoke-passed
+  deepseek-coder-v2-16b  local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+  jev-1.14               mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  minimax-m4             mid-cloud         budget  320000  edits search-replace repair aggressive eval smoke-passed
+  flint-1.1              code-specialized  budget   96000  edits search-replace repair aggressive eval smoke-passed
+  tinsel-alpha           mid-cloud         budget  320000  edits search-replace repair lenient    eval smoke-passed
+  bonsai                 mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  loop9b                 local-small       budget   24000  edits whole-file     repair aggressive eval smoke-passed
+  qwen-agent             code-specialized  budget  160000  edits search-replace repair aggressive eval smoke-passed
+  qwen-deep              mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  qwen-fast              mid-cloud         budget  160000  edits search-replace repair aggressive eval smoke-passed
+  qwen-local             local-large       budget   96000  edits search-replace repair aggressive eval smoke-passed
+[exit 0]
+
+$ feverbug harness smoke
+RA harness smoke — 119 profiles, 5712/5712 checks passed, 0 failed
+(offline gate: repair corpus + edit corpus + budget/pressure + schema; live-model evals are P4.3)
+  ✓ claude-opus-5.5        47/47
+  ✓ claude-opus-5          47/47
+  ✓ claude-opus-4.8        46/46
+  ✓ claude-fable-5.2       47/47
+  ✓ claude-sonnet-5.5      47/47
+  ✓ claude-haiku-5.5       46/46
+  ✓ gpt-6.3-astra          40/40
+  ✓ gpt-6.2-astra          40/40
+  ✓ gpt-5.5                40/40
+  ✓ gpt-5.6-sol            39/39
+  ✓ gemini-4-carbon        47/47
+  ✓ gemini-4-neon          46/46
+  ✓ gemini-3-pro           47/47
+  ✓ muse-spark-1.1         47/47
+  ✓ deepseek-v4.1-flash    51/51
+  ✓ deepseek-v4-pro        51/51
+  ✓ glm-5.3-flash          51/51
+  ✓ kimi-k3.1-pro          46/46
+  ✓ minimax-m2.5           51/51
+  ✓ qwen3-coder-480b       51/51
+  ✓ hy4-flash              51/51
+  ✓ qwen3-coder-30b        51/51
+  ✓ qwen3.8-27b            51/51
+  ✓ devstral-24b           51/51
+  ✓ gpt-oss-20b            51/51
+  ✓ qwen2.5-coder-7b       50/50
+  ✓ gpt-6-luna             40/40
+  ✓ gpt-5.6-luna           39/39
+  ✓ nemotron-3-ultra       51/51
+  ✓ minimax-m3.1-flash     52/52
+  ✓ glm-5.3                52/52
+  ✓ muse-spark-1.3         47/47
+  ✓ gpt-6.2-sol            39/39
+  ✓ mimo-v2.6-flash        51/51
+  ✓ gpt-6.1-sol            40/40
+  ✓ gemini-3.8-flash       47/47
+  ✓ gpt-6.1-terra          39/39
+  ✓ glm-5.4                52/52
+  ✓ qwen3.8-flash          51/51
+  ✓ hy4                    52/52
+  ✓ mimo-v2.6-pro          51/51
+  ✓ grok-4.7               46/46
+  ✓ grok-build-0.1         46/46
+  ✓ codestral-2508         51/51
+  ✓ deepseek-v3.2          51/51
+  ✓ copilot-fusion         47/47
+  ✓ gemini-4-argon         47/47
+  ✓ llama3.1-8b            45/45
+  ✓ deepseek-r1-14b        50/50
+  ✓ gemma4-e4b             45/45
+  ✓ qwen3-8b               50/50
+  ✓ ernie-5.5-flash        51/51
+  ✓ nemotron-3.5-super-vl  51/51
+  ✓ muse-ember             46/46
+  ✓ inkling-2-small        46/46
+  ✓ glm-4.7-flash          51/51
+  ✓ gpt-5.4-mini           39/39
+  ✓ kimi-k2.5              46/46
+  ✓ llama-3.3-70b          46/46
+  ✓ qwen3-32b              51/51
+  ✓ phi-4                  50/50
+  ✓ ergo-1.0               46/46
+  ✓ deepseek-v4-flash-0731 51/51
+  ✓ deepseek-v4-flash-0423 51/51
+  ✓ glm-5.2                52/52
+  ✓ deepseek-v4-pro-0813   51/51
+  ✓ kimi-k3                46/46
+  ✓ mistral-small-24b      51/51
+  ✓ gemini-3-flash-preview 46/46
+  ✓ solar-mini-4.5         46/46
+  ✓ gpt-6-luna-pro         39/39
+  ✓ gemini-4-hydrogen      46/46
+  ✓ gemini-3.1-flash-lite  46/46
+  ✓ gemma4-31b             46/46
+  ✓ minimax-m3             51/51
+  ✓ claude-sonnet-5        47/47
+  ✓ deepseek-v4.1-flash-1017 51/51
+  ✓ deepseek-v4-flash      51/51
+  ✓ deepseek-v4-flash-0420 51/51
+  ✓ step-5                 52/52
+  ✓ gpt-6-astra            40/40
+  ✓ llama3.2-3b            45/45
+  ✓ qwen2.5-32b            51/51
+  ✓ gemma3-27b             46/46
+  ✓ mistral-7b             50/50
+  ✓ qwen3.5-27b            51/51
+  ✓ gpt-5                  40/40
+  ✓ o3-pro                 40/40
+  ✓ gemini-2.5-pro         47/47
+  ✓ o4-mini                39/39
+  ✓ deepseek-r1-671b       51/51
+  ✓ qwen3-235b-a22b        51/51
+  ✓ kimi-k2                46/46
+  ✓ gpt-oss-120b           39/39
+  ✓ ornith-1.5-397b        51/51
+  ✓ qwen3.8-flash-next     51/51
+  ✓ inkling-2-mini         52/52
+  ✓ qwen4-35b-a3b          52/52
+  ✓ bonsai-code-27b        51/51
+  ✓ qwen3.6-27b            51/51
+  ✓ laguna-s-2.1           51/51
+  ✓ mistral-medium-3.5     51/51
+  ✓ qwen3.5-9b             50/50
+  ✓ qwen3-4b               50/50
+  ✓ qwen2.5-coder-14b      51/51
+  ✓ qwen3-coder-flash      51/51
+  ✓ glm-4.7                51/51
+  ✓ kimi-k2-thinking       46/46
+  ✓ deepseek-coder-v2-16b  51/51
+  ✓ jev-1.14               51/51
+  ✓ minimax-m4             52/52
+  ✓ flint-1.1              51/51
+  ✓ tinsel-alpha           47/47
+  ✓ bonsai                 51/51
+  ✓ loop9b                 50/50
+  ✓ qwen-agent             51/51
+  ✓ qwen-deep              51/51
+  ✓ qwen-fast              51/51
+  ✓ qwen-local             51/51
+RA harness smoke: PASS
+[exit 0]
+
+$ feverbug team status demo
+RA team board: $HOME/.ra/teams/demo/board.json was corrupt (JSON Parse error: Expected '}') — backed up, starting a fresh board.
+BOARD demo · active · 0 cards
+
+
+  (no cards)
+
+updated 2026-12-17T04:49:54.800Z
+[exit 0]
+
+$ formatter fixtures (eval + sessions empty + transcript header; no live models)
+RA eval
+model | task | pass | latency | cost | ctx
+m1 | t1 | ✓ | 12ms | $0.001000 | 8K·0r·0c·0e
+
+pass rate by model:
+  m1: 1/1 (100%) · continuations 0 · escalations 0
+RA sessions
+(no sessions)
+# RA Session Transcript
+[exit 0]

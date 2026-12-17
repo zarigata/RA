@@ -1352,8 +1352,11 @@ export function locateProfileCall(source: string, profileId: string): ProfileCal
   return null;
 }
 
-export function formatProfileList(profiles: HarnessProfile[]): string {
-  const lines = [`RA harness matrix — ${profiles.length} profiles (P4.3 top-100 + P6.4 coverage fill)`];
+// Brand name is a parameter, not an import: this module is copied
+// standalone by the proposal round-trip (harness-iterate), so it must
+// stay import-free; callers pass BRAND.proseName (P12.5 slice 9).
+export function formatProfileList(profiles: HarnessProfile[], brandName: string): string {
+  const lines = [`${brandName} harness matrix — ${profiles.length} profiles (P4.3 top-100 + P6.4 coverage fill)`];
   for (const p of profiles) {
     lines.push(
       `  ${p.id.padEnd(22)} ${p.tier.padEnd(17)} budget ${String(p.contextBudget).padStart(7)}  edits ${p.editFormat.padEnd(14)} repair ${p.toolCall.repair.padEnd(10)} eval ${p.evalStatus}`,

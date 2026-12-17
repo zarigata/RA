@@ -3,6 +3,7 @@ import { join, dirname } from "node:path";
 import { sessionPath, RA_GLOBAL, type RaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { formatTable } from "../table.ts";
+import { BRAND } from "../brand.ts";
 
 export interface Message {
   role: "user" | "assistant" | "system";
@@ -164,12 +165,12 @@ export function loadSession(cwd: string): Session {
   // store with no good copy falls back to corrupt-backup + fresh.
   const bak = tryLoadFile(`${p}.bak`, cwd);
   if (bak) {
-    console.warn(`RA session: ${p} was corrupt — recovered the last good backup (${p}.bak).`);
+    console.warn(`${BRAND.proseName} session: ${p} was corrupt — recovered the last good backup (${p}.bak).`);
     try { renameSync(p, `${p}.corrupt-${Date.now()}`); } catch { /* best effort */ }
     return bak;
   }
   try { renameSync(p, `${p}.corrupt-${Date.now()}`); } catch { /* best effort */ }
-  console.warn(`RA session: ${p} was corrupt and no good backup exists — backed up, starting a fresh session.`);
+  console.warn(`${BRAND.proseName} session: ${p} was corrupt and no good backup exists — backed up, starting a fresh session.`);
   return freshSession(cwd);
 }
 
@@ -534,14 +535,14 @@ export function formatReattach(session: Session): string {
 }
 
 export function formatSessions(sessions: Session[]): string {
-  if (!sessions.length) return "RA sessions\n(no sessions)";
+  if (!sessions.length) return `${BRAND.proseName} sessions\n(no sessions)`;
   const rows = sessions.map((s) => [
     s.id,
     `${s.messages.length} msgs`,
     new Date(s.updated ?? s.created ?? 0).toISOString().slice(0, 19).replace("T", " "),
     s.cwd,
   ]);
-  return `RA sessions\n${formatTable(["ID", "MSGS", "UPDATED", "CWD"], rows).split("\n").map((l) => `  ${l}`).join("\n")}`;
+  return `${BRAND.proseName} sessions\n${formatTable(["ID", "MSGS", "UPDATED", "CWD"], rows).split("\n").map((l) => `  ${l}`).join("\n")}`;
 }
 
 /**
@@ -550,7 +551,7 @@ export function formatSessions(sessions: Session[]): string {
  */
 export function exportSession(session: Session): string {
   const lines: string[] = [
-    "# RA Session Transcript",
+    `# ${BRAND.proseName} Session Transcript`,
     "",
     `- **cwd:** \`${session.cwd}\``,
     `- **created:** ${new Date(session.created ?? 0).toISOString()}`,

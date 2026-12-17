@@ -1697,7 +1697,7 @@ if (args[0] === "harness") {
   const target = args[2] && !args[2].startsWith("--") ? args[2] : undefined;
   if (sub === "list") {
     const profiles = listHarnessProfiles();
-    console.log(asJson ? JSON.stringify({ profiles }, null, 2) : formatProfileList(profiles));
+    console.log(asJson ? JSON.stringify({ profiles }, null, 2) : formatProfileList(profiles, BRAND.proseName));
     process.exit(0);
   }
   if (sub === "show" || sub === "resolve") {

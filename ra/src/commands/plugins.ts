@@ -1,10 +1,11 @@
 // commands/plugins.ts — `ra plugins` CLI: detect stores, import entries, show manifest.
 import { UsageError } from "../exit-codes.ts";
+import { BRAND } from "../brand.ts";
 import type { StoreEntry } from "../plugins/stores.ts";
 import { detectStores } from "../plugins/stores.ts";
 import { importEntry, loadManifest, removeImported, applyMcpToConfig } from "../plugins/import.ts";
 
-export const PLUGINS_HELP = `RA plugins — convert other stores' declarative content into RA formats
+export const PLUGINS_HELP = `${BRAND.proseName} plugins — convert other stores' declarative content into ${BRAND.proseName} formats
   ra plugins                      Detect local stores (Claude Code, OpenCode, Cursor, Cline, Roo, Codex) + counts
   ra plugins --json               Detected entries as JSON
   ra plugins import <name>        Convert one entry into ~/.ra/{skills,agents,commands,rules}
@@ -31,7 +32,7 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
   if (action === "list-imported") {
     const { imports } = loadManifest(home);
     const text = imports.length
-      ? ["RA imported plugins (~/.ra/imports.json)", ...imports.map((r) => `  ${r.id} → ${r.targetPath ?? `(no files — ${r.note ?? "snippet only"})`}${r.hooksEnabled ? " [hooks RUNNABLE]" : ""}`)]
+      ? [`${BRAND.proseName} imported plugins (~/.ra/imports.json)`, ...imports.map((r) => `  ${r.id} → ${r.targetPath ?? `(no files — ${r.note ?? "snippet only"})`}${r.hooksEnabled ? " [hooks RUNNABLE]" : ""}`)]
       : "No imports yet. Run: ra plugins";
     return { code: 0, data: imports, text };
   }
@@ -48,7 +49,7 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
     const matches = entries.filter((e) => e.name === name || e.name === `${name}.md`);
     if (!matches.length) return { code: 1, data: { ok: false, error: `no detected entry named '${name}'` }, text: `No detected entry named '${name}'. Try: ra plugins` };
     const results = matches.map((e) => importEntry(e, home, { withHooks }));
-    const text = results.map((r) => [`RA plugins import ${r.record.name} [${r.status}]`, ...r.report].join("\n")).join("\n\n");
+    const text = results.map((r) => [`${BRAND.proseName} plugins import ${r.record.name} [${r.status}]`, ...r.report].join("\n")).join("\n\n");
     let mcpText = "";
     if (applyMcp) {
       const mcpEntries = matches.filter((e) => e.kind === "mcp" && e.data).map((e) => ({ name: e.name, data: e.data! }));
@@ -65,14 +66,14 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
 
 /** Human listing for `ra plugins` (no action): stores + kinds + counts. */
 export function listStoresText(entries: StoreEntry[]): string {
-  if (!entries.length) return "No plugin stores detected. RA scans ~/.claude/plugins, ~/.opencode, ~/.cursor, ~/.codex, ~/.agents/skills, and VS Code globalStorage (Cline/Roo), plus project .roomodes/.clinerules/opencode.json.";
+  if (!entries.length) return `No plugin stores detected. ${BRAND.proseName} scans ~/.claude/plugins, ~/.opencode, ~/.cursor, ~/.codex, ~/.agents/skills, and VS Code globalStorage (Cline/Roo), plus project .roomodes/.clinerules/opencode.json.`;
   const bySource = new Map<string, StoreEntry[]>();
   for (const e of entries) {
     const list = bySource.get(e.source) ?? [];
     list.push(e);
     bySource.set(e.source, list);
   }
-  const lines = [`RA plugins — ${entries.length} entries in ${bySource.size} stores`];
+  const lines = [`${BRAND.proseName} plugins — ${entries.length} entries in ${bySource.size} stores`];
   for (const [source, list] of bySource) {
     const kinds = new Map<string, number>();
     for (const e of list) kinds.set(e.kind, (kinds.get(e.kind) ?? 0) + 1);

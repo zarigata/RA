@@ -8,6 +8,7 @@
 // probe` (this module's writer), bench evidence (capability
 // registry), manual records (tests).
 
+import { BRAND } from "./brand.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -46,7 +47,7 @@ export function readProviderHealthRecords(path: string = providerHealthPath()): 
   try {
     text = readFileSync(path, "utf-8");
   } catch (e) {
-    console.warn(`RA provider health: cannot read ${path} (${e instanceof Error ? e.message : String(e)}) — treating health as unrecorded.`);
+    console.warn(`${BRAND.proseName} provider health: cannot read ${path} (${e instanceof Error ? e.message : String(e)}) — treating health as unrecorded.`);
     return [];
   }
   const out: ProviderHealthRecord[] = [];

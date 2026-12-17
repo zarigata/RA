@@ -1,10 +1,11 @@
 import type { RaConfig } from "../../../anubis/src/config.ts";
 import { UsageError } from "../exit-codes.ts";
+import { BRAND } from "../brand.ts";
 import { runCommand, sandboxSettings, type SandboxConfig } from "../sandbox.ts";
 import { resolveCapabilities } from "../permission.ts";
 import { runSignal } from "../execution.ts";
 
-export const SANDBOX_HELP = `RA sandbox
+export const SANDBOX_HELP = `${BRAND.proseName} sandbox
   ra sandbox status [--json]
   ra sandbox exec [--mode workspace-write|read-only|off] [--network deny|allow] -- COMMAND [ARG...]
 
@@ -13,8 +14,8 @@ Network allow grants IP traffic and loopback listeners, not Unix-domain sockets.
 On macOS, Seatbelt enforces filesystem and network boundaries. Unsupported or
 nested environments fail closed. No automatic unsandboxed retry occurs.
 Use off only for trusted work; provider credentials are still removed from the environment.
-Agent writes to Git metadata, policy files, credential files and RA's installed runtime are blocked.
-Cloud model requests and explicitly configured HTTP tools run in RA's trusted control process.`;
+Agent writes to Git metadata, policy files, credential files and ${BRAND.proseName}'s installed runtime are blocked.
+Cloud model requests and explicitly configured HTTP tools run in ${BRAND.proseName}'s trusted control process.`;
 
 export async function sandboxCommand(args: string[], cwd: string, config: RaConfig) {
   const [action = "status"] = args;
@@ -22,8 +23,8 @@ export async function sandboxCommand(args: string[], cwd: string, config: RaConf
   const settings: SandboxConfig = { ...config.sandbox };
   if (action === "status") {
     if (args.slice(1).some(a => a !== "--json")) throw new UsageError("unexpected sandbox status argument (fix: ra sandbox status [--json])");
-    const data = { ...sandboxSettings({ cwd, sandbox: settings }), cwd, environment: "allowlist; private HOME and temporary directory", protected: ["credentials", "Git metadata", "agent policy", "installed RA runtime"] };
-    return { code: 0, data, text: `RA sandbox: ${data.backend} · ${data.mode} · subprocess network ${data.network}\nWorkspace: ${cwd}\nEnvironment: ${data.environment}\n${SANDBOX_HELP}` };
+    const data = { ...sandboxSettings({ cwd, sandbox: settings }), cwd, environment: "allowlist; private HOME and temporary directory", protected: ["credentials", "Git metadata", "agent policy", `installed ${BRAND.proseName} runtime`] };
+    return { code: 0, data, text: `${BRAND.proseName} sandbox: ${data.backend} · ${data.mode} · subprocess network ${data.network}\nWorkspace: ${cwd}\nEnvironment: ${data.environment}\n${SANDBOX_HELP}` };
   }
   if (action !== "exec") throw new UsageError(`unknown sandbox action '${action}' (fix: use status or exec)\n${SANDBOX_HELP}`);
   const separator = args.indexOf("--");

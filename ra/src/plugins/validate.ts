@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { validateHooksConfig } from "../hooks/config.ts";
+import { BRAND } from "../brand.ts";
 
 export interface PluginIssue {
   severity: "error" | "warning";
@@ -31,7 +32,7 @@ export function validatePluginPath(path: string): PluginValidation {
   const manifestPath = isDir ? join(path, "plugin.json") : path;
   let name: string | undefined;
   if (!existsSync(manifestPath)) {
-    warn("no plugin.json manifest — RA will load skills/commands by directory convention only");
+    warn(`no plugin.json manifest — ${BRAND.proseName} will load skills/commands by directory convention only`);
   } else {
     let manifest: Record<string, unknown> | null = null;
     try {

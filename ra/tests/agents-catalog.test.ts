@@ -131,7 +131,7 @@ describe("catalog scoping", () => {
 describe("formatCatalog", () => {
   test("lists visible agents grouped with counts", () => {
     const text = formatCatalog();
-    expect(text).toContain("RA agents — ");
+    expect(text).toContain("FeverBug agents — ");
     expect(text).toContain("research (");
     expect(text).not.toContain(" compaction —");
   });

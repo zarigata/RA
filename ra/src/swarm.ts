@@ -5,6 +5,7 @@ import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { settledPool, checkRun, runSignal } from "./execution.ts";
 import { redact } from "../../anubis/src/redact.ts";
+import { BRAND } from "./brand.ts";
 
 export interface SwarmTask { id: string; prompt: string; model?: string; files?: string[] }
 export interface SwarmResult {
@@ -109,7 +110,7 @@ function storeRoot(repo: string): string {
   return join(found?.commonDir ?? resolve(repo, mustGit(["rev-parse", "--git-common-dir"], repo)), "ra-swarms");
 }
 function clean(repo: string): void {
-  if (mustGit(["status", "--porcelain", "--untracked-files=all"], repo)) throw new Error("Working tree is not clean. Commit or stash your changes before swarm work; RA will not stash them for you.");
+  if (mustGit(["status", "--porcelain", "--untracked-files=all"], repo)) throw new Error(`Working tree is not clean. Commit or stash your changes before swarm work; ${BRAND.proseName} will not stash them for you.`);
 }
 function validId(id: string): boolean { return /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id); }
 function manifestPath(repo: string, id: string): string {
@@ -261,7 +262,7 @@ export function applySwarm(cwd: string, id: string): SwarmManifest {
 }
 export function formatSwarm(manifest: SwarmManifest): string {
   return [
-    `RA swarm ${manifest.id} · ${manifest.status} · concurrency ${manifest.concurrency}`,
+    `${BRAND.proseName} swarm ${manifest.id} · ${manifest.status} · concurrency ${manifest.concurrency}`,
     ...manifest.results.map(r => `  ${r.status}: ${r.taskId}${r.model ? ` [${r.model}]` : ""}\n    branch: ${r.branch}${r.worktree ? `\n    worktree: ${r.worktree}` : ""}${r.error ? `\n    error: ${r.error}` : ""}`),
     manifest.error ?? "",
     manifest.status === "ready" ? `Review the branches, then: ra swarm apply ${manifest.id}` : "",

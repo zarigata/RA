@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 3940 tracked text files (plus filename matches);
-49778 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 3949 tracked text files (plus filename matches);
+50283 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 7470 |
-| internal-id | 6026 |
+| brand-label | 7824 |
+| internal-id | 6177 |
 | historical | 36246 |
 | gated | 36 |
 
@@ -42,20 +42,20 @@ single count.
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
 | readme-docs-wiki | 825 | 710 | 500 | 10 | 2045 |
-| cli-help-version-startup | 706 | 393 | 0 | 4 | 1103 |
+| cli-help-version-startup | 707 | 393 | 0 | 4 | 1104 |
 | prompts-agents | 31 | 19 | 0 | 0 | 50 |
 | board-browser | 80 | 72 | 0 | 0 | 152 |
 | session-export-logs | 1 | 14 | 30 | 0 | 45 |
 | theme | 4 | 11 | 0 | 0 | 15 |
 | install-update-release | 113 | 151 | 0 | 1 | 265 |
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
-| social-release-assets | 1713 | 2276 | 362 | 0 | 4351 |
+| social-release-assets | 2050 | 2354 | 362 | 0 | 4766 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 2772 | 1079 | 0 | 11 | 3862 |
+| tests | 2788 | 1151 | 0 | 11 | 3950 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
 | other-source | 1014 | 953 | 0 | 2 | 1969 |
-| other | 92 | 330 | 0 | 0 | 422 |
+| other | 92 | 331 | 0 | 0 | 423 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,12 +66,12 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 32432 |
-| anubis | 4566 |
-| legacyPath | 4195 |
-| raEnv | 3743 |
-| egyptian | 2747 |
-| anubisEnv | 1340 |
+| ra | 32817 |
+| anubis | 4576 |
+| legacyPath | 4286 |
+| raEnv | 3757 |
+| egyptian | 2750 |
+| anubisEnv | 1342 |
 | filename | 480 |
 | relicAgent | 145 |
 | relic | 130 |
@@ -134,9 +134,12 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-120.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-40.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-80.txt` | 105 |
+| `docs/assets/feverbug-help-rewrap-2026-12-17-help-40.txt` | 96 |
+| `docs/assets/feverbug-help-rewrap-2026-12-17-help-80.txt` | 93 |
 | `docs/assets/feverbug-checklist-2026-12-17-pty-help-120.txt` | 92 |
 | `docs/assets/feverbug-checklist-2026-12-17-pty-help-40.txt` | 92 |
 | `docs/assets/feverbug-checklist-2026-12-17-pty-help-80.txt` | 92 |
+| `docs/assets/feverbug-help-rewrap-2026-12-17-help-120.txt` | 92 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 89 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 82 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 82 |
@@ -155,9 +158,6 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `ra/src/config-cli.ts` | 45 |
 | `docs/ADAPTIVE_HYBRID.md` | 42 |
 | `ra/src/harness/repair.ts` | 40 |
-| `ra/tests/runtime.test.ts` | 40 |
-| `ra/src/plugins/import.ts` | 39 |
-| `anubis/docs/ROLES.md` | 38 |
 
 ## Top internal-id files (do not mass-replace)
 
@@ -169,7 +169,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
-| `scripts/offline-tests.txt` | 254 |
+| `scripts/offline-tests.txt` | 255 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 203 |
 | `anubis/test.sh` | 145 |
@@ -177,7 +177,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `ra/src/cli-help.ts` | 88 |
 | `docs/ADAPTIVE_HYBRID.md` | 86 |
 | `ra/src/commands/index.ts` | 81 |
-| `docs/V1_AUDIT.md` | 71 |
+| `ra/tests/config-discovery-compiled.test.ts` | 72 |
 
 ## Top historical files (untouched)
 

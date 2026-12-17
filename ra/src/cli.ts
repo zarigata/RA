@@ -115,6 +115,38 @@ function flagValue(flag: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Session-list pagination flags (P10.6c residual): `--limit N`
+ * (1..limitMax) / `--offset N` (0..offsetMax), caps single-sourced in
+ * server/session.ts and passed in so cli.ts stays lazy. Digits only —
+ * signs, fractions, exponents, and huge values are named usage
+ * errors (exit 2), never silently clamped or ignored; a repeated
+ * flag is refused instead of first-wins. Missing values are already
+ * refused by validateFlags. Echoed values are truncated so a hostile
+ * megabyte "number" cannot blow up the error line.
+ */
+function sessionPageFlags(
+  cmdLabel: string,
+  usage: string,
+  limitMax: number,
+  offsetMax: number,
+): { limit?: number; offset: number; present: boolean } {
+  const parse = (flag: string, min: number, max: number): number | undefined => {
+    const hits = args.filter((a) => a === flag || a.startsWith(flag + "=")).length;
+    if (hits > 1) usageFail(`ra ${cmdLabel}: ${flag} given ${hits} times; give it once. Usage: ${usage}`);
+    const raw = flagValue(flag);
+    if (raw === undefined) return undefined;
+    const shown = raw.length > 32 ? `${raw.slice(0, 32)}…` : raw;
+    if (!/^\d+$/.test(raw) || Number(raw) < min || Number(raw) > max) {
+      usageFail(`ra ${cmdLabel}: ${flag} needs an integer ${min}..${max} (got '${shown}'). Usage: ${usage}`);
+    }
+    return Number(raw);
+  };
+  const limit = parse("--limit", 1, limitMax);
+  const offset = parse("--offset", 0, offsetMax);
+  return { ...(limit === undefined ? {} : { limit }), offset: offset ?? 0, present: limit !== undefined || offset !== undefined };
+}
+
 /** Daemon port: --port wins, then RA_DAEMON_PORT (validated), then 8080. */
 function daemonPort(usage: string): number {
   const flagged = portFlag("--port", usage);
@@ -327,7 +359,7 @@ Inspect:
   ra status [--json]         Snapshot: profile, resolved harness, last run, usage
   ra last [--json]           Show last full-dev run
   ra history [--json]        Recent full-dev runs
-  ra sessions [--kill ID | --switch ID] [--json]  List persisted sessions (kill or switch)
+  ra sessions [--kill ID | --switch ID] [--limit N] [--offset N] [--json]  List persisted sessions, newest first (kill or switch; --limit/--offset page the list)
   ra export [--cwd DIR] [--out FILE]  Export sanitized session transcript
   ra checkpoints [--cwd DIR] List pending edit checkpoints
   ra diff <file> [--cwd DIR] Show checkpoint → current diff
@@ -1291,10 +1323,18 @@ if (args[0] === "last") {
 }
 
 if (args[0] === "sessions") {
-  validateFlags({ value: ["--kill", "--switch"], bool: ["--json"], maxPositional: 0, usage: "ra sessions [--kill ID | --switch ID] [--json]" });
-  const { listSessions, formatSessions, deleteSession, switchSession, findSession } = await import("./server/session.ts");
+  const SESSIONS_USAGE = "ra sessions [--kill ID | --switch ID] [--limit N] [--offset N] [--json]";
+  validateFlags({ value: ["--kill", "--switch", "--limit", "--offset"], bool: ["--json"], maxPositional: 0, usage: SESSIONS_USAGE });
+  const { listSessions, formatSessions, deleteSession, switchSession, findSession, paginateSessions, SESSION_PAGE_LIMIT_MAX, SESSION_PAGE_OFFSET_MAX } = await import("./server/session.ts");
   const asJson = args.includes("--json");
+  const pageReq = sessionPageFlags("sessions", SESSIONS_USAGE, SESSION_PAGE_LIMIT_MAX, SESSION_PAGE_OFFSET_MAX);
   const killId = flagValue("--kill");
+  const switchIdEarly = flagValue("--switch");
+  // Pagination windows a list; with --kill/--switch it is a usage
+  // error, refused BEFORE any delete/switch side effect.
+  if (pageReq.present && (killId || switchIdEarly)) {
+    usageFail(`ra sessions: --limit/--offset only page the list; drop them with --kill/--switch. Usage: ${SESSIONS_USAGE}`);
+  }
   if (killId) {
     const ok = deleteSession(killId);
     console.log(asJson
@@ -1319,11 +1359,15 @@ if (args[0] === "sessions") {
       process.exit(1);
     }
   }
+  // Default unchanged: no --limit = every session (limit: null).
+  // Ordering is listSessions order, newest first (updated ?? created).
+  const page = paginateSessions(listSessions(), pageReq);
   if (asJson) {
     // Metadata only — same privacy contract as daemon /sessions: counts,
-    // never transcript bodies.
+    // never transcript bodies. total/offset/limit/truncated are
+    // additive; the sessions array and per-session fields are unchanged.
     console.log(JSON.stringify({
-      sessions: listSessions().map((s) => ({
+      sessions: page.items.map((s) => ({
         id: s.id,
         cwd: s.cwd,
         created: s.created,
@@ -1331,23 +1375,33 @@ if (args[0] === "sessions") {
         model: s.modelOverride ?? null,
         status: "saved",
       })),
+      total: page.total,
+      offset: page.offset,
+      limit: page.limit,
+      truncated: page.truncated,
     }, null, 2));
     process.exit(0);
   }
-  console.log(formatSessions(listSessions()));
+  console.log(formatSessions(page.items, { ...page, command: "ra sessions" }));
   process.exit(0);
 }
 
 if (args[0] === "session") {
-  const SESSION_USAGE = "ra session list|show <id>|fork <id> [--at N]|rewind <id> --to N|redo <id>|import <file>|export <id> [--json]|delete <id>";
+  const SESSION_USAGE = "ra session list [--limit N] [--offset N] [--json]|show <id>|fork <id> [--at N]|rewind <id> --to N|redo <id>|import <file>|export <id> [--json]|delete <id>";
   const sub = args[1];
   if (!sub || !["list", "show", "fork", "rewind", "redo", "import", "export", "delete"].includes(sub)) {
     console.error(`ra session: unknown subcommand '${sub ?? ""}'. Usage: ${SESSION_USAGE}`);
     process.exit(EXIT.USAGE);
   }
-  validateFlags({ value: ["--at", "--to"], bool: ["--json"], maxPositional: 2, usage: SESSION_USAGE });
+  const sessionPositionals = validateFlags({ value: ["--at", "--to", "--limit", "--offset"], bool: ["--json"], maxPositional: 2, usage: SESSION_USAGE });
   const sess = await import("./server/session.ts");
   const asJson = args.includes("--json");
+  const pageReq = sessionPageFlags("session list", SESSION_USAGE, sess.SESSION_PAGE_LIMIT_MAX, sess.SESSION_PAGE_OFFSET_MAX);
+  // --limit/--offset page `list` only; on any other verb they are a
+  // usage error, refused before that verb's side effects.
+  if (pageReq.present && sub !== "list") {
+    usageFail(`ra session ${sub}: --limit/--offset only page 'ra session list'. Usage: ${SESSION_USAGE}`);
+  }
   const target = args[2];
   const needTarget = () => {
     if (!target) { console.error(`ra session ${sub}: missing session id. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
@@ -1356,10 +1410,22 @@ if (args[0] === "session") {
     return found;
   };
   if (sub === "list") {
-    const all = sess.listSessions();
+    // positionals[0] is the subcommand itself; list takes no id.
+    if (sessionPositionals.length > 1) {
+      usageFail(`ra session list: unexpected argument '${sessionPositionals[1]}' (list takes no session id). Usage: ${SESSION_USAGE}`);
+    }
+    // Default unchanged: no --limit = every session (limit: null).
+    // Ordering is listSessions order, newest first (updated ?? created).
+    const page = sess.paginateSessions(sess.listSessions(), pageReq);
     console.log(asJson
-      ? JSON.stringify({ sessions: all.map((s) => ({ id: s.id, cwd: s.cwd, created: s.created, updated: s.updated ?? s.created, messages: s.messages.length, model: s.modelOverride ?? null, parentId: s.parentId ?? null, checkpoints: (s.checkpoints ?? []).length })) }, null, 2)
-      : sess.formatSessions(all));
+      ? JSON.stringify({
+          sessions: page.items.map((s) => ({ id: s.id, cwd: s.cwd, created: s.created, updated: s.updated ?? s.created, messages: s.messages.length, model: s.modelOverride ?? null, parentId: s.parentId ?? null, checkpoints: (s.checkpoints ?? []).length })),
+          total: page.total,
+          offset: page.offset,
+          limit: page.limit,
+          truncated: page.truncated,
+        }, null, 2)
+      : sess.formatSessions(page.items, { ...page, command: "ra session list" }));
     process.exit(0);
   }
   if (sub === "show") {

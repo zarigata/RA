@@ -1,0 +1,36 @@
+# ra sessions pagination — CLI text proof 2026-12-17 (P10.6c residual)
+# Synthetic temp-HOME store, 5 sessions. No web surface changed; no screenshots.
+
+$ ra sessions --limit 2
+FeverBug sessions
+  ID      MSGS    UPDATED              CWD
+  sess-5  1 msgs  2023-11-14 22:15:05  /tmp/proj-5
+  sess-4  1 msgs  2023-11-14 22:15:04  /tmp/proj-4
+  Showing 1–2 of 5 sessions. Next page: ra sessions --limit 2 --offset 2
+
+$ ra sessions --limit 2 --offset 4 --json
+{
+  "sessions": [
+    {
+      "id": "sess-1",
+      "cwd": "/tmp/proj-1",
+      "created": 1700000001000,
+      "messages": 1,
+      "model": null,
+      "status": "saved"
+    }
+  ],
+  "total": 5,
+  "offset": 4,
+  "limit": 2,
+  "truncated": false
+}
+
+$ ra session list --offset 99
+FeverBug sessions
+(no sessions in this window)
+  Showing 0 of 5 sessions (offset 99 is past the end). Start over: ra session list --offset 0
+
+$ ra sessions --limit 0   # hostile window
+ra sessions: --limit needs an integer 1..1000 (got '0'). Usage: ra sessions [--kill ID | --switch ID] [--limit N] [--offset N] [--json]
+exit=2

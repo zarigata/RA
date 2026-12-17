@@ -258,7 +258,9 @@ describe("P12.5 slice 9 module prose", () => {
 
       const sessionsJson = runCli(["sessions", "--json"], home);
       expect(sessionsJson.code).toBe(0);
-      expect(Object.keys(JSON.parse(sessionsJson.out))).toEqual(["sessions"]);
+      // P10.6(c) pagination: total/offset/limit/truncated are additive
+      // beside the unchanged sessions array (default limit: null).
+      expect(Object.keys(JSON.parse(sessionsJson.out))).toEqual(["sessions", "total", "offset", "limit", "truncated"]);
       const sandboxJson = runCli(["sandbox", "status", "--json"], home);
       expect(sandboxJson.code).toBe(0);
       const parsed = JSON.parse(sandboxJson.out);

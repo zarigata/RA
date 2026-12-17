@@ -213,6 +213,63 @@ export function listSessions(): Session[] {
   return out.sort((a, b) => (b.updated ?? b.created ?? 0) - (a.updated ?? a.created ?? 0));
 }
 
+/**
+ * Session-list pagination (P10.6c residual, 2026-12-17): the CLI list
+ * surfaces dumped every session, so `--json` output grew past spawn
+ * maxBuffer (ENOBUFS) on a large real store. Pagination bounds the
+ * OUTPUT of one call; it does not bound the listing scan —
+ * listSessions still reads/parses every session file (transcript
+ * bodies included) before the window is cut, because ordering is by
+ * in-file `updated ?? created` and no metadata sidecar/index exists.
+ * A true metadata-only listing is a recorded residual, not claimed
+ * here. Ordering is exactly listSessions order (newest first by
+ * `updated ?? created`); pagination never re-sorts.
+ *
+ * Caps are PROVISIONAL (director may retune): a single page is at
+ * most SESSION_PAGE_LIMIT_MAX rows so one `--limit` call's JSON stays
+ * well under a 1 MB spawn buffer; page further with `--offset`.
+ * The default (no --limit) is unchanged: all sessions, `limit: null`.
+ */
+export const SESSION_PAGE_LIMIT_MAX = 1000;
+export const SESSION_PAGE_OFFSET_MAX = 1_000_000;
+
+export interface SessionPageRequest {
+  /** Rows per page, 1..SESSION_PAGE_LIMIT_MAX; undefined = all. */
+  limit?: number;
+  /** Rows to skip from the newest end, 0..SESSION_PAGE_OFFSET_MAX. */
+  offset?: number;
+}
+
+export interface SessionPage<T> {
+  items: T[];
+  /** Sessions in the store, before windowing. */
+  total: number;
+  offset: number;
+  /** Requested page size, or null when unbounded (the default). */
+  limit: number | null;
+  /** True when rows remain after this window (offset+returned < total). */
+  truncated: boolean;
+}
+
+/** Cut one page from an already-ordered list; refuses hostile windows. */
+export function paginateSessions<T>(all: readonly T[], req: SessionPageRequest = {}): SessionPage<T> {
+  const offset = req.offset ?? 0;
+  if (!Number.isInteger(offset) || offset < 0 || offset > SESSION_PAGE_OFFSET_MAX) {
+    throw new RangeError(`session page offset must be an integer 0..${SESSION_PAGE_OFFSET_MAX} (got ${String(req.offset)})`);
+  }
+  if (req.limit !== undefined && (!Number.isInteger(req.limit) || req.limit < 1 || req.limit > SESSION_PAGE_LIMIT_MAX)) {
+    throw new RangeError(`session page limit must be an integer 1..${SESSION_PAGE_LIMIT_MAX} (got ${String(req.limit)})`);
+  }
+  const items = req.limit === undefined ? all.slice(offset) : all.slice(offset, offset + req.limit);
+  return {
+    items,
+    total: all.length,
+    offset,
+    limit: req.limit ?? null,
+    truncated: offset + items.length < all.length,
+  };
+}
+
 /** Session-list preview length (first user words, redacted). */
 export const SESSION_PREVIEW_CHARS = 120;
 
@@ -534,15 +591,41 @@ export function formatReattach(session: Session): string {
   return `Reattached to session (${count} message${count === 1 ? "" : "s"}). Last: [${last.role}] ${preview}`;
 }
 
-export function formatSessions(sessions: Session[]): string {
-  if (!sessions.length) return `${BRAND.proseName} sessions\n(no sessions)`;
+/**
+ * Text session list. Without `page` the output is the historical
+ * all-sessions table, byte for byte. With a page that does not cover
+ * the whole store (truncated, or offset past the newest rows), a
+ * footer names the window, the total, and the exact next command —
+ * a windowed list must never read as the whole store.
+ */
+export function formatSessions(
+  sessions: Session[],
+  page?: Pick<SessionPage<Session>, "total" | "offset" | "limit" | "truncated"> & { command: string },
+): string {
+  const footer = page && (page.truncated || page.offset > 0) && page.total > 0
+    ? (() => {
+        const limitPart = page.limit === null ? "" : ` --limit ${page.limit}`;
+        if (!sessions.length) {
+          return `\n  Showing 0 of ${page.total} sessions (offset ${page.offset} is past the end). Start over: ${page.command}${limitPart} --offset 0`;
+        }
+        const range = `${page.offset + 1}–${page.offset + sessions.length} of ${page.total} sessions`;
+        return page.truncated
+          ? `\n  Showing ${range}. Next page: ${page.command}${limitPart} --offset ${page.offset + sessions.length}`
+          : `\n  Showing ${range}. Start over: ${page.command}${limitPart} --offset 0`;
+      })()
+    : "";
+  if (!sessions.length) {
+    return page && page.total > 0
+      ? `${BRAND.proseName} sessions\n(no sessions in this window)${footer}`
+      : `${BRAND.proseName} sessions\n(no sessions)`;
+  }
   const rows = sessions.map((s) => [
     s.id,
     `${s.messages.length} msgs`,
     new Date(s.updated ?? s.created ?? 0).toISOString().slice(0, 19).replace("T", " "),
     s.cwd,
   ]);
-  return `${BRAND.proseName} sessions\n${formatTable(["ID", "MSGS", "UPDATED", "CWD"], rows).split("\n").map((l) => `  ${l}`).join("\n")}`;
+  return `${BRAND.proseName} sessions\n${formatTable(["ID", "MSGS", "UPDATED", "CWD"], rows).split("\n").map((l) => `  ${l}`).join("\n")}${footer}`;
 }
 
 /**

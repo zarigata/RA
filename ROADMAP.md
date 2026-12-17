@@ -1545,14 +1545,37 @@ checklist, queued under P12.5):
   NOT checked (doc: only after collision checking) — check before
   any use. Nothing here reserves or clears the name; re-check at
   promotion time.
-- [ ] **P12.3 — Inventory human-visible RA / Relic / Anubis /
-  Egyptian references.** README, docs/wiki, CLI help/version/
-  startup, prompts, Board titles, session export, browser
-  metadata/favicons, theme names, install/update scripts,
-  package metadata, social/release assets, logs, tests, i18n.
-  Brand labels separated from protocol/internal identifiers in
-  the inventory; NO mass search-replace; historical benchmark
-  rows untouched; docs say "formerly RA" during migration.
+- [x] **P12.3 — Inventory human-visible RA / Relic / Anubis /
+  Egyptian references.** Done 2026-12-16 (`8388b8a`):
+  `scripts/brand-inventory.ts` (zero-dep, read-only; `--write`
+  regenerates only the inventory doc) +
+  `docs/FEVERBUG-BRAND-INVENTORY.md`. 3,865 tracked text files +
+  filename matches, 45,906 occurrences: brand-label 6,262 (P12.5
+  restyle worklist, top-files table), internal-id 3,373 (`RA_*`/
+  `ANUBIS_*` env, `~/.ra`, `RA.md`, `ra.json`/`anubis.json`,
+  schema/persisted role/level keys, machine lines, legacy
+  `ra`/`anubis` launchers — must stay compatible, P12.4 inputs),
+  historical 36,246 (benchmark rows/fixtures, CHANGELOG, session
+  logs, dated screenshots, vendored `.agents/`, `docs/muse/`
+  proposals — flagged, untouched), gated 25 (package names, bin
+  entries, repo URLs — repo rename/package publish/legacy removal
+  still need director's final tap). Surface × category matrix
+  covers README/docs, CLI help/version/startup, prompts, Board/
+  browser, session export, theme, install/update, package
+  metadata, social/release assets, logs, tests, i18n; curated
+  key-surface table spot-checked; docs say "formerly RA" during
+  migration. NO mass search-replace, NO visible-label change
+  (pinned by test). Residuals: line-level heuristic (prose naming
+  an internal id counts internal; bare lowercase `ra` command in
+  prose uncounted, covered curated) — spot-check counts in P12.5;
+  inventory doc is pinned to a fresh scan, so brand-touching
+  slices must regen (`bun scripts/brand-inventory.ts --write`).
+  Proof: scoped brand-inventory + offline-list-drift 15/0; full
+  ra offline 3,713 pass / 3 fail across 240 files under fleet
+  contention (daemon + sessions 5 s timeouts, solo re-run of the
+  3 files 35/0 -> effective 3,716/0); anubis full 394 pass /
+  5 skip / 0 fail across 42 files. No UI changed, no screenshots.
+  Next: P12.4.
 - [ ] **P12.4 — Central brand registry + `feverbug` launcher.**
   Registry: display name, command, version, author link, theme
   tokens, asset paths; original version numbers/history/licensing

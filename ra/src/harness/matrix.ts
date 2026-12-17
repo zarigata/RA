@@ -764,6 +764,12 @@ profile("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", "deepseek", "mid
     checkpoint: { tag: "1017" },
     notes: "P4.3 slice 3 (2026-12-04): usage tier: OpenRouter #1, 36.94% daily share (Tidelines 2026-12-03), BenchLeader weekly 43.0%; Oct-17 checkpoint lane distinct from base V4.1 Flash. Smoke-passed only — not tuned until live evals land.",
   }),
+  profile("deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214", "deepseek", "mid-cloud", ["deepseek-v4.1-flash-1214", "v4.1-flash-1214"], {
+    costTier: "low",
+    roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
+    checkpoint: { tag: "1214" },
+    notes: "Meta-watch 2026-12-17: Dec-14 checkpoint swapped behind stable deepseek-flash id, now dated lane of its own. Official TB board read 2026-12-17: 57.0% (Claude Code harness) — vendor 61.1% CORRECTED down; OpenRouter week to Dec 17: #2, 12.4% of tokens. Distinct from 1017 pin and floating base alias. Smoke-passed only — not tuned until live evals land.",
+  }),
   profile("deepseek-v4-flash", "DeepSeek V4 Flash", "deepseek", "mid-cloud", ["deepseek-v4-flash"], {
     costTier: "low",
     roles: { planner: 3, builder: 4, critic: 2, scout: 4 },

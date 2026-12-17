@@ -19,9 +19,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 + P6.4 coverage fill: exactly 119 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(119);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(119);
+  test("top-100 + P6.4 coverage fill: exactly 120 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(120);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(120);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -53,6 +53,9 @@ describe("harness resolution", () => {
     expect(resolveHarness("qwen3-coder-480b").id).toBe("qwen3-coder-480b");
     expect(resolveHarness("deepseek-v4-pro").id).toBe("deepseek-v4-pro");
     expect(resolveHarness("deepseek-v4.1-flash-1017").id).toBe("deepseek-v4.1-flash-1017"); // slice 3: the 1017 checkpoint has its own profile now
+    // 2026-12-17: 1214 dated lane must not fall into 1017/base/floating aliases.
+    expect(resolveHarness("deepseek-v4.1-flash-1214").id).toBe("deepseek-v4.1-flash-1214");
+    expect(resolveHarness("deepseek/deepseek-v4.1-flash-1214").id).toBe("deepseek-v4.1-flash-1214");
     // 2026-12-13: gpt-6.3-astra must not fall into the gpt-6.2 profile's
     // "gpt-6" catch-all alias.
     expect(resolveHarness("gpt-6.3-astra").id).toBe("gpt-6.3-astra");
@@ -247,9 +250,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 119 profiles pass the offline gate", () => {
+  test("all 120 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(119);
+    expect(report.totals.profiles).toBe(120);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -266,12 +269,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 119 profiles; --json is parseable", () => {
+  test("list prints 120 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("119 profiles");
+    expect(text.stdout).toContain("120 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(119);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(120);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

@@ -6,6 +6,68 @@
 
 ---
 
+## 2026-12-17 — DeepSeek 1214 official TB corrects vendor; usage splits three ways; harness release pace
+
+Web sweep Dec 16-17 (sources linked; vendor numbers labelled).
+Headline: **1214 is real but smaller than vendor claim**, and
+DeepSeek volume now splits across three ids (1017 / 1214 /
+floating base) — exactly the alias hazard RA's checkpoint audit
+was built for. No frontier launch Dec 16-17 found.
+
+### 1. DeepSeek V4.1 Flash 1214 — CORRECTED (vendor 61.1 -> official 57.0)
+
+- Official Terminal-Bench board read 2026-12-17: 1214 **57.0%**
+  (Claude Code harness, max reasoning), #17; 1017 row 8.5%
+  same board — checkpoint gap is enormous, dated lanes must
+  never share evidence. Board top CONFIRMED unchanged:
+  Copilot Fusion 71.2%, GPT-6.3 Astra 68.2% #2, Opus 5.5 /
+  Fable 5.2 65.8%. SWE-bench Pro/Verified, Aider, LiveCodeBench:
+  no board move found — still stale per Dec 13, not cited.
+  [TB board read 2026-12-17](https://aihot.news/en/leaderboard/sources/terminal-bench-4)
+- Usage CONFIRMED + EXTENDED: OpenRouter week to Dec 17 —
+  1017 #1 28.4% (79.6T), **1214 #2 12.4% (34.9T, new)**,
+  Muse Ember 1.1 free 8.1%, floating base 4.4%, GLM 5.3 Flash
+  4.4% (-15%); DeepSeek lab 40.3%. Cheap Flash owns volume,
+  frontier owns spend — stands. Claude Code busiest app
+  (20.3T/week); T3 Code turns Claude Code 62.1% / Codex 20.7%.
+  [BenchLeader usage 2026-12-17](https://www.benchleader.com/usage)
+- RA action: `deepseek-v4.1-flash-1214` profile lands today
+  (checkpoint pin 1214, alias pins vs 1017/base; 120 profiles,
+  smoke 5763/5763). Smoke-passed only, not tuned.
+
+### 2. Harness landscape — pace is the meta
+
+- December to Dec 17: 17 of 21 tracked agents shipped 140
+  stable releases; Grok Build 18, OpenClaw 17, Claude Code 14
+  (2.1.351 Dec 16), Qwen Code 0.30.5 Dec 17, Codex 0.178.0
+  Dec 15 (Astra default CONFIRMED). 90-day: Grok Build 78,
+  Claude Code 65, OpenClaw 56. Lesson: release cadence +
+  reliability fixes are competitive surface; RA's daily loop
+  + evidence gates match the shape, distribution does not yet.
+  [tesseract Dec 2026](https://tesseract.dev/reports/coding-agents/month/2026-12/)
+- Vendor-only, labelled: Sakana Code (Apache-2.0 harness) +
+  Fugu Max v2 claims TB 4.0 72.2% / $0.57/task [vendor,
+  unverified]; Replit/Cline claim harness lifted open model
+  TB 2.1 77.5->88.8% [internal, unverified] — both support
+  harness-is-differentiator, neither earns a profile/number
+  until independent or served-route evidence exists -> queue
+  watch only. Gemini Titanium (Dec 16) is vetted-access cyber
+  model, not a coding lane — noted, no action.
+  [daily digest 2026-12-17](https://github.com/diclogic/ai-daily-digest/issues/246)
+
+### 3. Local scene
+
+- No new Ollama/llama.cpp release found Dec 16-17 in sweep —
+  quiet, stated plainly (same as Dec 14-16). Local picks from
+  Dec 4 stand until a release moves them.
+
+### Queue added today
+
+- Watch: Sakana Fugu Max v2 / Sakana Code independent numbers;
+  profile only on served route or non-vendor board row.
+- 1214 live cell candidate when director budgets a lane
+  (dated pin now exists; floating-base evidence never reused).
+
 ## 2026-12-16 — DeepSeek Flash checkpoint swap, Astra lands on TB board, decision models spread
 
 Web sweep Dec 14-16 (sources linked; vendor numbers labelled).

@@ -7,6 +7,16 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-17, daily meta-watch)
+
+120 profiles. +`deepseek-v4.1-flash-1214` (Dec-14 checkpoint
+swapped behind stable `deepseek-flash` id; official TB board
+57.0% Claude Code harness read 2026-12-17, vendor 61.1%
+corrected down; OpenRouter #2, 12.4% weekly tokens).
+Checkpoint pin `1214`; alias pins prove it does not fall into
+1017/base/floating lanes. Smoke-passed only — not tuned.
+Smoke gate: **5763/5763 across 120 profiles**.
+
 ## Coverage (2026-12-13, matrix refresh)
 
 119 profiles. +`gpt-6.3-astra` (OpenAI, shipped 2026-12-11;

@@ -1,0 +1,21 @@
+RA daily 2026-12-17 — harness 1214 profile (logic step, CLI capture)
+DeepSeek V4.1 Flash 1214 (deepseek-v4.1-flash-1214)
+  family deepseek · tier mid-cloud · eval smoke-passed
+  context window 256,000 · budget 160,000 · pressure low 0.72 / critical 0.9
+  prompt compact · tools native (repair aggressive ×3) · edits search-replace
+  temperature 0.2 · reasoning medium · retry ×3 · self-review on-failure
+  compaction @55% window · verbatim tail 6 · re-inject ≤5 files · tool output 10000 chars head+tail
+  roles planner 3 builder 5 critic 2 scout 4 (best: builder)
+  cost low · latency fast
+  checkpoint pinned 1214
+  notes: Meta-watch 2026-12-17: Dec-14 checkpoint swapped behind stable deepseek-flash id, now dated lane of its own. Official TB board read 2026-12-17: 57.0% (Claude Code harness) — vendor 61.1% CORRECTED down; OpenRouter week to Dec 17: #2, 12.4% of tokens. Distinct from 1017 pin and floating base alias. Smoke-passed only — not tuned until live evals land.
+deepseek/deepseek-v4.1-flash-1214 → generic (mid-cloud, exact match)
+selection: candidate deepseek-v4.1-flash-1214 fp 96013636d01908bc — generic default: profile 'deepseek-v4.1-flash-1214' has no current valid live evidence of benefit over generic (no paired live evidence on record); explicit experimental override preserves operator choice
+Generic (mid-cloud defaults) (generic)
+  family generic · tier mid-cloud · eval provisional
+  context window 256,000 · budget 160,000 · pressure low 0.72 / critical 0.9
+  prompt markdown · tools native (repair lenient ×2) · edits search-replace
+  temperature 0.2 · reasoning medium · retry ×3 · self-review on-failure
+  compaction @55% window · verbatim tail 6 · re-inject ≤5 files · tool output 10000 chars head+tail
+  roles planner 4 builder 4 critic 3 scout 4 (best: builder)
+  cost mid · latency fast

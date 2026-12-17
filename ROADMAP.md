@@ -2225,3 +2225,54 @@ checklist, queued under P12.5):
     agent/profile prose data, model-prompt identity lines,
     flow-SVG legacy filename. Next: EXE/CRT or (d), director
     eyeball on slices 1-16 first.
+  - Slice 17 DONE 2026-12-17 (director eyeball owed slices 1-17,
+    crew eyeball provisional): P12.5(b) optional EXE/CRT Board
+    theme, completing the (b) theme list. Calm dark/light/system
+    remains the default exactly as slice 11 shipped (server render
+    `data-theme="system"`, System pressed, JS-off follows OS);
+    CRT is explicit opt-in via a fourth toggle button
+    (System/Dark/Light/CRT, aria-pressed, same `ra-board-theme`
+    persistence, pre-paint init + theme-color meta extended,
+    hostile/malformed/huge stored values still fall back to
+    system, light-OS media query now excludes every explicit
+    choice so it can never override CRT). Registry
+    `BRAND.theme.crt` token set (deeper void family, phosphor-
+    lifted violet/coral/amber, lime/cyan registry values kept);
+    every Board colour still generated from registry tokens, no
+    hard-coded hex in BOARD_CSS (pin extended to CRT). Flavour on
+    chrome/decoration only: square EXE corners, mono display
+    type, segmented phosphor strip on the header's bottom edge
+    (the sheet's only gradient — pinned to that one rule in
+    board-feverbug + board-p9), lime pressed toggles/focus ring,
+    brand-mark glow; NO texture over code/diff/text/a11y
+    surfaces, no CRT animation (reduced-motion moot + block
+    kept), forced-colors hides the strip/glow and keeps pressed
+    outline+underline, narrow first-class. Compat untouched:
+    launchers, `RA_*` env, `~/.ra`, `RA.md`, JSON keys/shape,
+    routes/ids, exit codes, command names/flags, persisted rows,
+    approval text, machine lines; hieroglyphs `RA_EGYPTIAN=1`
+    opt-in only, no splash/audio; CSP still hash-pinned, no
+    unsafe-inline (hashes computed from the changed bytes).
+    Captures: `docs/assets/feverbug-board-crt-2026-12-17-
+    {desktop,narrow}.png` (CRT stored under a light OS scheme —
+    explicit choice wins, pressed=CRT, meta #0a0914, overflow 0,
+    no console errors) + calm-default proof
+    `feverbug-board-crt-calm-default-2026-12-17-desktop.png`
+    (nothing stored, dark OS, system pressed); hostile 5k-char
+    stored value probed live -> system/light. Proof:
+    board-feverbug +5 tests (29 in file: opt-in/default-unchanged,
+    persistence/hostile, registry sourcing, AA >= 4.5:1 computed
+    for every CRT text pairing incl. lime chrome, chrome-only
+    flavour/forced-colors/narrow pins; slice-11 pins extended to
+    all three themes); scoped neighbours 86/0 across 6 files
+    (raised timeout; 1 first-run 5 s contention timeout, green in
+    the scoped run); full ra offline list 2 chunks 4,273 pass /
+    4 fail / 2 skip — 1 board-p9 gradient pin (updated to the
+    CRT-strip exception, solo 44/0) + 3 pre-existing env
+    (2 `sessions --json` spawn-buffer + 1 session timeout; same
+    3 files 49/0 under temp HOME) -> effective 4,277 pass /
+    2 skip / 0 fail; anubis 394 pass / 5 skip / 0 fail across
+    42 files; brand-inventory doc regen. Residuals: (d)
+    checklist, agent/profile prose data, model-prompt identity
+    lines, flow-SVG legacy filename. Next: (d) checklist,
+    director eyeball on slices 1-17 first.

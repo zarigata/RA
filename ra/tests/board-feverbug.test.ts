@@ -19,6 +19,7 @@ import {
   BOARD_CSS,
   BOARD_FAVICON_SVG,
   BOARD_THEME_COLOR,
+  BOARD_THEME_COLOR_CRT,
   BOARD_THEME_COLOR_LIGHT,
   buildBoardState,
   CLIENT_JS,
@@ -295,19 +296,20 @@ describe("FEVERBUG Board full theme (P12.5 slice 11)", () => {
   test("default is system: server render, toggle, pre-paint init before style", () => {
     const page = html();
     expect(page).toContain('<html lang="en" data-theme="system">');
-    expect(page).toContain('aria-label="Board theme: System follows your computer, or pick Dark or Light"');
+    expect(page).toContain('aria-label="Board theme: System follows your computer, or pick Dark, Light, or CRT"');
     expect(page).toContain('id="theme-system" data-theme-choice="system" aria-pressed="true"');
     expect(page).toContain('id="theme-dark" data-theme-choice="dark" aria-pressed="false"');
     expect(page).toContain('id="theme-light" data-theme-choice="light" aria-pressed="false"');
+    // Slice 17: CRT exists as opt-in only — never the pressed default.
+    expect(page).toContain('id="theme-crt" data-theme-choice="crt" aria-pressed="false"');
     // Init script precedes the stylesheet: no wrong-theme flash.
     expect(page.indexOf(THEME_INIT_JS)).toBeGreaterThan(-1);
     expect(page.indexOf(THEME_INIT_JS)).toBeLessThan(page.indexOf("<style>"));
     expect(BOARD_CSS).toContain("@media (prefers-color-scheme: light)");
-    expect(BOARD_CSS).toContain(':root:not([data-theme="dark"])');
+    expect(BOARD_CSS).toContain(':root:not([data-theme="dark"]):not([data-theme="light"]):not([data-theme="crt"])');
     expect(BOARD_CSS).toContain("color-scheme:dark");
     expect(BOARD_CSS).toContain("color-scheme:light");
-    // No EXE/CRT theme this slice (recorded residual), no splash/audio.
-    expect(page).not.toContain('data-theme-choice="crt"');
+    // No splash/audio by default (CRT opt-in pinned in slice 17).
     expect(page.toLowerCase()).not.toContain("<audio");
   });
 
@@ -329,8 +331,8 @@ describe("FEVERBUG Board full theme (P12.5 slice 11)", () => {
     const end = CLIENT_JS.indexOf("// board-theme:end");
     const src = CLIENT_JS.slice(start, end);
     const choice = new Function(src + "; return boardThemeChoice;")() as (v: unknown) => string;
-    for (const ok of ["system", "dark", "light"]) expect(choice(ok)).toBe(ok);
-    for (const bad of [null, undefined, "", "DARK", " dark ", "crt", "x".repeat(100000), 42, {}, [], "dark\0light"]) {
+    for (const ok of ["system", "dark", "light", "crt"]) expect(choice(ok)).toBe(ok);
+    for (const bad of [null, undefined, "", "DARK", " dark ", "CRT", " crt", "crt ", "x".repeat(100000), 42, {}, [], "dark\0light", "crt\0dark"]) {
       expect(choice(bad)).toBe("system");
     }
     const runInit = (stored: string | null, throws = false) => {
@@ -346,6 +348,8 @@ describe("FEVERBUG Board full theme (P12.5 slice 11)", () => {
     };
     expect(runInit("dark")).toBe("dark");
     expect(runInit("light")).toBe("light");
+    expect(runInit("crt")).toBe("crt");
+    expect(runInit("CRT")).toBe("system");
     expect(runInit(null)).toBe("system");
     expect(runInit("y".repeat(100000))).toBe("system");
     expect(runInit('"><script>alert(1)</script>')).toBe("system");
@@ -362,23 +366,23 @@ describe("FEVERBUG Board full theme (P12.5 slice 11)", () => {
       ["diff", (t) => t.diff], ["brand-violet", (t) => t.violet], ["brand-lime", (t) => t.lime],
       ["brand-cyan", (t) => t.cyan], ["brand-void", (t) => t.void], ["brand-black", (t) => t.blackInk],
     ];
-    for (const [vars, tokens] of [[dark(), BRAND.theme.dark], [light(), BRAND.theme.light]] as const) {
+    for (const [vars, tokens] of [[dark(), BRAND.theme.dark], [light(), BRAND.theme.light], [themeVars(':root[data-theme="crt"]'), BRAND.theme.crt]] as const) {
       for (const [name, pick] of map) {
         expect(vars[name]!.toUpperCase(), `--${name}`).toBe(pick(tokens));
       }
     }
     const registryHex = new Set(
-      [...Object.values(BRAND.theme.dark), ...Object.values(BRAND.theme.light)].map((h) => h.toLowerCase()),
+      [...Object.values(BRAND.theme.dark), ...Object.values(BRAND.theme.light), ...Object.values(BRAND.theme.crt)].map((h) => h.toLowerCase()),
     );
     for (const m of BOARD_CSS.matchAll(/#[0-9a-fA-F]{6}\b/g)) {
       expect(registryHex.has(m[0].toLowerCase()), m[0]).toBe(true);
     }
   });
 
-  test("AA contrast >= 4.5:1 for every text pairing in BOTH themes", () => {
+  test("AA contrast >= 4.5:1 for every text pairing in ALL themes (calm dark/light + CRT)", () => {
     const surfaces = ["bg", "panel", "panel2", "panel3", "diff"];
     const textRoles = ["text", "dim", "brass", "brass2", "ok", "err", "run", "saved", "brand-violet", "brand-cyan"];
-    for (const vars of [dark(), light()]) {
+    for (const vars of [dark(), light(), themeVars(':root[data-theme="crt"]')]) {
       for (const fg of textRoles) {
         for (const bg of surfaces) {
           expect(contrast(vars[fg]!, vars[bg]!), `--${fg} on --${bg}`).toBeGreaterThanOrEqual(4.5);
@@ -392,11 +396,19 @@ describe("FEVERBUG Board full theme (P12.5 slice 11)", () => {
     }
   });
 
-  test("calm surfaces: no texture/scanlines/gradients over text, code, diff", () => {
+  test("calm surfaces: no texture/gradients over text, code, diff", () => {
     const css = BOARD_CSS.toLowerCase();
+    // Slice 17 exception, decoration only: the CRT phosphor strip on
+    // the header's bottom edge. Every gradient/repeating occurrence
+    // must live inside that one rule; all other surfaces stay flat.
+    const strip = css.match(/:root\[data-theme="crt"\] header::after\{[^}]*\}/);
+    expect(strip).not.toBeNull();
+    const rest = css.replace(strip![0], "");
     for (const banned of ["scanline", "repeating-", "gradient", "backdrop-filter", "background-image"]) {
-      expect(css).not.toContain(banned);
+      expect(rest).not.toContain(banned);
     }
+    expect(css).not.toContain("backdrop-filter");
+    expect(css).not.toContain("background-image");
     expect(BOARD_CSS).toContain("pre.diff{background:var(--diff);");
     expect(BOARD_CSS).toContain("@media (prefers-reduced-motion: reduce)");
     expect(BOARD_CSS).toContain("@media (forced-colors: active)");
@@ -408,5 +420,101 @@ describe("FEVERBUG Board full theme (P12.5 slice 11)", () => {
     const cli = await Bun.file(new URL("../src/cli.ts", import.meta.url)).text();
     expect(cli).toContain("never run by ${BRAND.proseName}");
     expect(cli).not.toContain("never run by RA");
+  });
+});
+
+describe("FEVERBUG Board optional EXE/CRT theme (P12.5 slice 17)", () => {
+  function crtVars(): Record<string, string> {
+    const sel = ':root[data-theme="crt"]';
+    const start = BOARD_CSS.indexOf(sel + "{");
+    expect(start).toBeGreaterThan(-1);
+    const block = BOARD_CSS.slice(start, BOARD_CSS.indexOf("}", start));
+    const vars: Record<string, string> = {};
+    for (const m of block.matchAll(/--([\w-]+):(#[0-9a-fA-F]{6})/g)) vars[m[1]!] = m[2]!;
+    return vars;
+  }
+
+  test("calm system default unchanged; CRT is explicit opt-in only", () => {
+    const page = html();
+    expect(page).toContain('<html lang="en" data-theme="system">');
+    expect(page).toContain('id="theme-system" data-theme-choice="system" aria-pressed="true"');
+    expect(page).toContain('id="theme-crt" data-theme-choice="crt" aria-pressed="false" aria-label="CRT theme (retro screen)">CRT</button>');
+    // Light OS scheme must never override an explicit CRT choice.
+    expect(BOARD_CSS).toContain(':root:not([data-theme="dark"]):not([data-theme="light"]):not([data-theme="crt"])');
+    expect(BOARD_CSS).toContain(':root[data-theme="crt"]{');
+    expect(page.toLowerCase()).not.toContain("<audio");
+    expect(page).not.toMatch(/[\u{13000}-\u{1342F}]/u);
+  });
+
+  test("CRT persists via the same key; chrome colour follows; hostile falls back", () => {
+    expect(CLIENT_JS).toContain("localStorage.setItem('ra-board-theme', c)");
+    expect(CLIENT_JS).toContain(BOARD_THEME_COLOR_CRT);
+    expect(BOARD_THEME_COLOR_CRT).toBe(BRAND.theme.crt.void.toLowerCase());
+    expect(THEME_INIT_JS).toContain("t==='crt'");
+    expect(() => new Function(CLIENT_JS)).not.toThrow();
+    expect(() => new Function(THEME_INIT_JS)).not.toThrow();
+    const runInit = (stored: string | null) => {
+      const documentElement: { dataset: Record<string, string> } = { dataset: {} };
+      new Function("localStorage", "document", THEME_INIT_JS)(
+        { getItem: () => stored },
+        { documentElement },
+      );
+      return documentElement.dataset.theme;
+    };
+    expect(runInit("crt")).toBe("crt");
+    for (const bad of [null, "", "CRT", " crt ", "crt;evil", "z".repeat(100000)]) {
+      expect(runInit(bad)).toBe("system");
+    }
+  });
+
+  test("CRT tokens are registry-sourced; identity anchors kept", () => {
+    const vars = crtVars();
+    expect(vars["bg"]!.toUpperCase()).toBe(BRAND.theme.crt.void);
+    expect(vars["brand-lime"]!.toUpperCase()).toBe(BRAND.theme.crt.lime);
+    expect(BRAND.theme.crt.lime).toBe(BRAND.theme.dark.lime);
+    expect(BRAND.theme.crt.cyan).toBe(BRAND.theme.dark.cyan);
+    expect(Object.isFrozen(BRAND.theme.crt)).toBe(true);
+    const registryHex = new Set(
+      [...Object.values(BRAND.theme.dark), ...Object.values(BRAND.theme.light), ...Object.values(BRAND.theme.crt)]
+        .map((h) => h.toLowerCase()),
+    );
+    for (const m of BOARD_CSS.matchAll(/#[0-9a-fA-F]{6}\b/g)) {
+      expect(registryHex.has(m[0].toLowerCase()), m[0]).toBe(true);
+    }
+  });
+
+  test("AA contrast >= 4.5:1 for every CRT text pairing incl. lime chrome", () => {
+    const vars = crtVars();
+    const surfaces = ["bg", "panel", "panel2", "panel3", "diff"];
+    const textRoles = ["text", "dim", "brass", "brass2", "ok", "err", "run", "saved", "brand-violet", "brand-cyan", "brand-lime"];
+    for (const fg of textRoles) {
+      for (const bg of surfaces) {
+        expect(contrast(vars[fg]!, vars[bg]!), `--${fg} on --${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    // Filled controls in CRT: pressed theme/mode + selection.
+    expect(contrast(vars["brand-black"]!, vars["brand-lime"]!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(vars["on-brass"]!, vars["brass2"]!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(vars["on-brass"]!, vars["brass"]!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("phosphor flavour on chrome only: no texture/animation over text, forced-colors safe", () => {
+    const css = BOARD_CSS.toLowerCase();
+    // The only gradient in the sheet is the CRT header-edge strip.
+    const gradientRules = [...css.matchAll(/([^{}]+)\{[^}]*gradient[^}]*\}/g)].map((m) => m[1]!.trim());
+    expect(gradientRules).toEqual([':root[data-theme="crt"] header::after']);
+    // No CRT rule animates; reduced-motion block still present.
+    for (const m of BOARD_CSS.matchAll(/:root\[data-theme="crt"\][^{]*\{([^}]*)\}/g)) {
+      expect(m[1]).not.toContain("animation");
+      expect(m[1]).not.toContain("transition");
+    }
+    expect(BOARD_CSS).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(BOARD_CSS).toContain('@media (forced-colors: active)');
+    expect(BOARD_CSS).toContain(':root[data-theme="crt"] header::after{display:none}');
+    expect(BOARD_CSS).toContain("pre.diff{background:var(--diff);");
+    // Narrow: header wraps, theme toggle gets its own row.
+    expect(BOARD_CSS).toContain("header{display:flex;");
+    expect(BOARD_CSS).toContain("flex-wrap:wrap}");
+    expect(BOARD_CSS).toContain(".theme-toggle{order:5}");
   });
 });

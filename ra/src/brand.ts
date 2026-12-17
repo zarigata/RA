@@ -74,7 +74,12 @@ export interface BrandRegistry {
   version: string;
   /** Functional role names for normal UI (internal ids stay stable). */
   roles: readonly string[];
-  theme: { dark: BrandThemeTokens; light: BrandThemeTokens & { canvas: string } };
+  theme: {
+    dark: BrandThemeTokens;
+    light: BrandThemeTokens & { canvas: string };
+    /** P12.5 slice 17 optional EXE/CRT Board theme (opt-in only). */
+    crt: BrandThemeTokens;
+  };
   assets: {
     /** Concept mood board — NOT the final logo (P12.5 production assets). */
     concept: string;
@@ -180,6 +185,38 @@ export const BRAND: BrandRegistry = Object.freeze({
       run: "#7A4D00",
       saved: "#0B5E73",
       diff: "#EFE9DA",
+    }),
+    // Optional EXE/CRT twin (P12.5 slice 17): explicit opt-in only,
+    // calm dark/light/system stays the default. Deeper void family,
+    // phosphor-lifted violet/coral/amber so every text pairing still
+    // clears AA >= 4.5:1 on every surface (computed in
+    // board-feverbug tests); lime/cyan keep their registry values.
+    // Flavour lives on chrome/decoration in BOARD_CSS — never a
+    // texture over code/diff/text.
+    crt: Object.freeze({
+      void: "#0A0914",
+      ink: "#F1EFE7",
+      muted: "#C8C3E0",
+      panel: "#141126",
+      bevel: "#6B5CA5",
+      violet: "#B8A1FF",
+      lime: "#CAFF16",
+      cyan: "#70F4DA",
+      coral: "#FF8FA3",
+      amber: "#FFD98A",
+      cream: "#E8DFC7",
+      blackInk: "#121117",
+      panel2: "#1A1633",
+      panel3: "#211C40",
+      line: "#6B5CA5",
+      lineSoft: "#3D3570",
+      accentText: "#D3C6FF",
+      onAccent: "#121117",
+      ok: "#CAFF16",
+      err: "#FF8FA3",
+      run: "#FFD98A",
+      saved: "#70F4DA",
+      diff: "#06050D",
     }),
   }),
   assets: Object.freeze({

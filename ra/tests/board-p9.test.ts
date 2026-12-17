@@ -314,10 +314,17 @@ describe("de-slop craft (P9.2)", () => {
     }
   });
 
-  test("no gradients, no glassmorphism, no purple", () => {
-    expect(html.toLowerCase()).not.toContain("gradient");
-    expect(html.toLowerCase()).not.toContain("backdrop-filter");
-    expect(html.toLowerCase()).not.toContain("purple");
+  test("no gradients over surfaces, no glassmorphism, no purple", () => {
+    // P12.5 slice 17 exception: the opt-in CRT theme's segmented
+    // phosphor strip on the header's bottom edge (decoration only,
+    // never over text/code/diff). Every gradient occurrence must
+    // live inside that one rule; calm themes have none at all.
+    const lower = html.toLowerCase();
+    const strip = lower.match(/:root\[data-theme="crt"\] header::after\{[^}]*\}/);
+    expect(strip).not.toBeNull();
+    expect(lower.replace(strip![0], "")).not.toContain("gradient");
+    expect(lower).not.toContain("backdrop-filter");
+    expect(lower).not.toContain("purple");
   });
 
   test("no emoji in served HTML; no hieroglyph by default, Egyptian opt-in (P10.5)", () => {

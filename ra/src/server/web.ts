@@ -1868,6 +1868,8 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
 export const BOARD_THEME_COLOR = BRAND.theme.dark.void.toLowerCase();
 /** Light-scheme browser-chrome colour (registry canvas). */
 export const BOARD_THEME_COLOR_LIGHT = BRAND.theme.light.canvas.toLowerCase();
+/** CRT browser-chrome colour (registry CRT void, slice 17). */
+export const BOARD_THEME_COLOR_CRT = BRAND.theme.crt.void.toLowerCase();
 
 /** P12.5 slice 11: pre-paint theme init. Runs in <head> before the
  *  stylesheet so an explicit stored choice never flashes the wrong
@@ -1878,7 +1880,7 @@ export const BOARD_THEME_COLOR_LIGHT = BRAND.theme.light.canvas.toLowerCase();
  *  or JSON change. */
 export const THEME_INIT_JS =
   "try{var t=localStorage.getItem('ra-board-theme');" +
-  "document.documentElement.dataset.theme=(t==='dark'||t==='light'||t==='system')?t:'system';}catch(e){" +
+  "document.documentElement.dataset.theme=(t==='dark'||t==='light'||t==='crt'||t==='system')?t:'system';}catch(e){" +
   "document.documentElement.dataset.theme='system';}";
 
 /** Board CSS variables for one registry theme. Legacy variable
@@ -1926,7 +1928,7 @@ export const BOARD_CSS = `
   --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 @media (prefers-color-scheme: light){
-  :root:not([data-theme="dark"]){
+  :root:not([data-theme="dark"]):not([data-theme="light"]):not([data-theme="crt"]){
     color-scheme:light;
     ${boardThemeVars(BRAND.theme.light)}
   }
@@ -1936,6 +1938,17 @@ export const BOARD_CSS = `
   ${boardThemeVars(BRAND.theme.light)}
 }
 :root[data-theme="dark"]{color-scheme:dark}
+/* P12.5 slice 17 optional EXE/CRT theme: explicit opt-in only (the
+   calm system/dark/light above is unchanged and stays default).
+   Square EXE corners + mono display type; phosphor flavour is
+   confined to chrome/decoration rules below — code/diff/text/a11y
+   surfaces stay flat, no texture over them, no animation. */
+:root[data-theme="crt"]{
+  color-scheme:dark;
+  ${boardThemeVars(BRAND.theme.crt)}
+  --radius:0px;--radius-lg:2px;
+  --font-display:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{font-family:var(--font);margin:0;background:var(--bg);color:var(--text);font-size:15px;line-height:1.55}
@@ -1986,6 +1999,21 @@ body[data-mode="advanced"] #connection-notice[data-connection="stopped"] .conn-a
 .theme-toggle button[aria-pressed="true"]{background:var(--brass2);color:var(--on-brass)}
 .theme-toggle button:hover{color:var(--text)}
 .theme-toggle button[aria-pressed="true"]:hover{color:var(--on-brass)}
+/* EXE/CRT chrome flavour (slice 17): header/footer rules, brand
+   mark glow, pressed toggles, focus ring. Decoration only — the
+   segmented phosphor strip sits on the header's bottom edge, never
+   over text/code/diff; nothing animates (reduced-motion moot). */
+:root[data-theme="crt"] header{position:relative;border-bottom:2px solid var(--brand-violet)}
+:root[data-theme="crt"] header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:repeating-linear-gradient(90deg,var(--brand-lime) 0 10px,var(--brand-violet) 10px 20px,var(--brand-cyan) 20px 30px);pointer-events:none}
+:root[data-theme="crt"] header h1 .brand-board{color:var(--brand-lime)}
+:root[data-theme="crt"] .brand-mark{filter:drop-shadow(0 0 3px var(--brand-lime))}
+:root[data-theme="crt"] .mode-toggle{border-color:var(--brand-lime)}
+:root[data-theme="crt"] .theme-toggle button[aria-pressed="true"]{background:var(--brand-lime);color:var(--brand-black)}
+:root[data-theme="crt"] .theme-toggle button[aria-pressed="true"]:hover{color:var(--brand-black)}
+:root[data-theme="crt"] .composer{border-top:3px solid var(--brand-lime)}
+:root[data-theme="crt"] footer{border-top:2px solid var(--brand-violet)}
+:root[data-theme="crt"] :focus-visible{outline-color:var(--brand-lime)}
+:root[data-theme="crt"] .template-chips button,:root[data-theme="crt"] .plain-pill{border-radius:0}
 /* mode visibility: both modes are server-rendered; CSS shows one.
    Default (no JS, no saved pref) is starter. */
 body[data-mode="starter"] #advanced-mode,body[data-mode="starter"] #band,body[data-mode="starter"] #advanced-nav{display:none}
@@ -2691,6 +2719,8 @@ code{font-family:var(--font-mono);color:var(--brass2)}
   .skip-link:focus{outline:3px solid Highlight;outline-offset:-3px;text-decoration:underline}
   .mode-toggle,.theme-toggle{border-color:ButtonText}
   .theme-toggle button[aria-pressed="true"]{outline:3px solid Highlight;outline-offset:-3px;font-weight:700;text-decoration:underline}
+  :root[data-theme="crt"] header::after{display:none}
+  :root[data-theme="crt"] .brand-mark{filter:none}
   /* pressed/selected: Highlight outline + weight + underline, not a
      Highlight fill — Chromium's forced-colors backplate paints
      HighlightText glyphs as solid bars (measured 2026-12-15), and
@@ -3516,15 +3546,15 @@ function initMode() {
   if (saved === 'starter' || saved === 'advanced') setMode(saved, false);
   else setMode(document.body.dataset.mode === 'advanced' ? 'advanced' : 'starter', false);
 }
-// ---- P12.5 slice 11: Board theme (system default, dark/light) ----
+// ---- P12.5 slice 11 + 17: Board theme (system default, dark/light, opt-in CRT) ----
 // board-theme:start (pure validator; extracted + hostile-tested in
 // tests/board-feverbug.test.ts — keep it dependency-free)
 function boardThemeChoice(value) {
-  return value === 'dark' || value === 'light' || value === 'system' ? value : 'system';
+  return value === 'dark' || value === 'light' || value === 'crt' || value === 'system' ? value : 'system';
 }
 // board-theme:end
 function resolvedTheme(choice) {
-  if (choice === 'dark' || choice === 'light') return choice;
+  if (choice === 'dark' || choice === 'light' || choice === 'crt') return choice;
   return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
 function setTheme(choice, persist) {
@@ -3534,7 +3564,7 @@ function setTheme(choice, persist) {
     btn.setAttribute('aria-pressed', btn.dataset.themeChoice === c ? 'true' : 'false');
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolvedTheme(c) === 'light' ? '${BOARD_THEME_COLOR_LIGHT}' : '${BOARD_THEME_COLOR}');
+  if (meta) meta.setAttribute('content', resolvedTheme(c) === 'light' ? '${BOARD_THEME_COLOR_LIGHT}' : resolvedTheme(c) === 'crt' ? '${BOARD_THEME_COLOR_CRT}' : '${BOARD_THEME_COLOR}');
   if (persist) { try { localStorage.setItem('ra-board-theme', c); } catch {} }
   return c;
 }
@@ -6572,10 +6602,11 @@ export function renderBoard(
 <button type="button" id="mode-advanced" aria-pressed="${mode === "advanced" ? "true" : "false"}">Advanced</button>
 </div>
 <button type="button" id="palette-btn" aria-haspopup="dialog" aria-label="Open quick actions">Quick actions<kbd>Ctrl K</kbd></button>
-<div class="theme-toggle" role="group" aria-label="Board theme: System follows your computer, or pick Dark or Light">
+<div class="theme-toggle" role="group" aria-label="Board theme: System follows your computer, or pick Dark, Light, or CRT">
 <button type="button" id="theme-system" data-theme-choice="system" aria-pressed="true">System</button>
 <button type="button" id="theme-dark" data-theme-choice="dark" aria-pressed="false">Dark</button>
 <button type="button" id="theme-light" data-theme-choice="light" aria-pressed="false">Light</button>
+<button type="button" id="theme-crt" data-theme-choice="crt" aria-pressed="false" aria-label="CRT theme (retro screen)">CRT</button>
 </div>
 <span id="health">${mode === "advanced" ? `daemon pid ${state.health.pid}` : `Connected to ${BRAND.proseName} on this computer`}</span></header>
 <div id="connection-notice" hidden role="status" aria-live="polite" data-connection="retrying"><strong>Connection lost.</strong> <span class="conn-text conn-starter-retrying">This page lost its connection to ${BRAND.proseName} on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. Trying to reconnect…</span><span class="conn-text conn-starter-closed">This page lost its connection to ${BRAND.proseName} on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. ${BRAND.proseName} is not answering, so this page will not update — check that ${BRAND.proseName} is still running, then reload this page.</span><span class="conn-text conn-advanced-retrying">SSE link to the daemon dropped (<code>/api/events</code>); shown state may be stale. EventSource is retrying automatically…</span><span class="conn-text conn-advanced-closed">SSE link to the daemon is closed (<code>/api/events</code>, readyState CLOSED); shown state is stale and will not update. Restart the daemon, then reload.</span><span class="conn-text conn-starter-stopped">${BRAND.proseName} stopped on this computer, so this page will not update and cannot start new work. Your saved work is safe, and anything you have typed stays on this page. Start ${BRAND.proseName} again, then reload this page.</span><span class="conn-text conn-advanced-stopped">Daemon sent its shutdown event (<code>/api/events</code>) and closed the stream; shown state is final. Restart the daemon, then reload.</span></div>

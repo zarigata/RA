@@ -1,0 +1,9 @@
+FEVERBUG quota-error classification — fake gateway capture 2026-12-17
+(recorded/mocked shapes only; no provider called)
+
+quota 429  -> gateway calls: 1 (zero retries)
+           kind=rate-limit endpointClass=quota-exhausted quota=true retryable=false
+           record: chatStream 429: {"error":{"code":"insufficient_quota","message":"You exceeded your current quota, plan limit reached","resets_at":"2026-12-17T21:55:36.364Z"}} [quota exhausted — not retrying; resets at 2026-12-17T21:55:36.364Z]
+           lane volume: exhausted, resets in 1h 00m (2026-12-17T21:55:36.364Z, provider-reported) — Board Band surface
+
+transient 429 -> gateway calls: 3, result: recovered (bounded backoff kept)

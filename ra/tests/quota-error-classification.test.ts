@@ -6,7 +6,7 @@
 // backoff. Fake-gateway shapes only; no provider is called.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isTransientError, withRetry } from "../src/agent.ts";
@@ -79,14 +79,18 @@ describe("quota vs transient classification", () => {
 
   test("quota reset folds into lane ledger (Board Band reset surface)", () => {
     const dir = mkdtempSync(join(tmpdir(), "ra-quota-lane-"));
-    const ledger = new LaneLedger(join(dir, "lanes.json"));
-    const reset = inHour();
-    const e = providerErrorFromStatus("chatStream", 429, quotaBody({ resets_at: reset }));
-    recordLaneHintFromError(e, "some-cloud-model", ledger);
-    const hit = Object.values(ledger.states()).find((s) => s.resetSource === "provider");
-    expect(hit).toBeDefined();
-    expect(Math.abs(Date.parse(hit!.resetAt) - Date.parse(reset))).toBeLessThan(2000);
-    expect(hit!.capped).toBe(true);
+    try {
+      const ledger = new LaneLedger(join(dir, "lanes.json"));
+      const reset = inHour();
+      const e = providerErrorFromStatus("chatStream", 429, quotaBody({ resets_at: reset }));
+      recordLaneHintFromError(e, "some-cloud-model", ledger);
+      const hit = Object.values(ledger.states()).find((s) => s.resetSource === "provider");
+      expect(hit).toBeDefined();
+      expect(Math.abs(Date.parse(hit!.resetAt) - Date.parse(reset))).toBeLessThan(2000);
+      expect(hit!.capped).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("hostile shapes: malformed/huge/past reset ignored, quota still named, no throw", () => {

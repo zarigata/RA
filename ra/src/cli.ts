@@ -1325,7 +1325,7 @@ if (args[0] === "last") {
 if (args[0] === "sessions") {
   const SESSIONS_USAGE = "ra sessions [--kill ID | --switch ID] [--limit N] [--offset N] [--json]";
   validateFlags({ value: ["--kill", "--switch", "--limit", "--offset"], bool: ["--json"], maxPositional: 0, usage: SESSIONS_USAGE });
-  const { listSessions, formatSessions, deleteSession, switchSession, findSession, paginateSessions, SESSION_PAGE_LIMIT_MAX, SESSION_PAGE_OFFSET_MAX } = await import("./server/session.ts");
+  const { listSessionSummaries, formatSessionSummaries, deleteSession, switchSession, paginateSessions, SESSION_PAGE_LIMIT_MAX, SESSION_PAGE_OFFSET_MAX } = await import("./server/session.ts");
   const asJson = args.includes("--json");
   const pageReq = sessionPageFlags("sessions", SESSIONS_USAGE, SESSION_PAGE_LIMIT_MAX, SESSION_PAGE_OFFSET_MAX);
   const killId = flagValue("--kill");
@@ -1360,8 +1360,10 @@ if (args[0] === "sessions") {
     }
   }
   // Default unchanged: no --limit = every session (limit: null).
-  // Ordering is listSessions order, newest first (updated ?? created).
-  const page = paginateSessions(listSessions(), pageReq);
+  // Ordering is newest first (updated ?? created). Summaries come
+  // from the persistent metadata index when it validates, so a cold
+  // windowed list does not parse every transcript body.
+  const page = paginateSessions(listSessionSummaries(), pageReq);
   if (asJson) {
     // Metadata only — same privacy contract as daemon /sessions: counts,
     // never transcript bodies. total/offset/limit/truncated are
@@ -1371,8 +1373,8 @@ if (args[0] === "sessions") {
         id: s.id,
         cwd: s.cwd,
         created: s.created,
-        messages: s.messages.length,
-        model: s.modelOverride ?? null,
+        messages: s.messageCount,
+        model: s.modelOverride,
         status: "saved",
       })),
       total: page.total,
@@ -1382,7 +1384,7 @@ if (args[0] === "sessions") {
     }, null, 2));
     process.exit(0);
   }
-  console.log(formatSessions(page.items, { ...page, command: "ra sessions" }));
+  console.log(formatSessionSummaries(page.items, { ...page, command: "ra sessions" }));
   process.exit(0);
 }
 
@@ -1415,17 +1417,18 @@ if (args[0] === "session") {
       usageFail(`ra session list: unexpected argument '${sessionPositionals[1]}' (list takes no session id). Usage: ${SESSION_USAGE}`);
     }
     // Default unchanged: no --limit = every session (limit: null).
-    // Ordering is listSessions order, newest first (updated ?? created).
-    const page = sess.paginateSessions(sess.listSessions(), pageReq);
+    // Ordering is newest first (updated ?? created); summaries via
+    // the persistent metadata index when it validates.
+    const page = sess.paginateSessions(sess.listSessionSummaries(), pageReq);
     console.log(asJson
       ? JSON.stringify({
-          sessions: page.items.map((s) => ({ id: s.id, cwd: s.cwd, created: s.created, updated: s.updated ?? s.created, messages: s.messages.length, model: s.modelOverride ?? null, parentId: s.parentId ?? null, checkpoints: (s.checkpoints ?? []).length })),
+          sessions: page.items.map((s) => ({ id: s.id, cwd: s.cwd, created: s.created, updated: s.updated ?? s.created, messages: s.messageCount, model: s.modelOverride, parentId: s.parentId, checkpoints: s.checkpointCount })),
           total: page.total,
           offset: page.offset,
           limit: page.limit,
           truncated: page.truncated,
         }, null, 2)
-      : sess.formatSessions(page.items, { ...page, command: "ra session list" }));
+      : sess.formatSessionSummaries(page.items, { ...page, command: "ra session list" }));
     process.exit(0);
   }
   if (sub === "show") {

@@ -208,6 +208,7 @@ ra/tests/approvals.test.ts
 ra/tests/plan-edit-review.test.ts
 ra/tests/sessions-v2.test.ts
 ra/tests/sessions-pagination.test.ts
+ra/tests/session-index.test.ts
 ra/tests/headless-flags.test.ts
 ra/tests/model-effort.test.ts
 ra/tests/init-trust-mcp.test.ts

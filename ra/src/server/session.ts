@@ -188,6 +188,7 @@ export function saveSession(session: Session): void {
   }
   renameSync(tmp, p);
   summaryCache.delete(p);
+  indexDirtyPaths.add(p);
 }
 
 export function appendMessage(session: Session, role: Message["role"], content: string): void {
@@ -217,12 +218,10 @@ export function listSessions(): Session[] {
  * Session-list pagination (P10.6c residual, 2026-12-17): the CLI list
  * surfaces dumped every session, so `--json` output grew past spawn
  * maxBuffer (ENOBUFS) on a large real store. Pagination bounds the
- * OUTPUT of one call; it does not bound the listing scan —
- * listSessions still reads/parses every session file (transcript
- * bodies included) before the window is cut, because ordering is by
- * in-file `updated ?? created` and no metadata sidecar/index exists.
- * A true metadata-only listing is a recorded residual, not claimed
- * here. Ordering is exactly listSessions order (newest first by
+ * OUTPUT of one call. The listing scan itself is bounded by the
+ * persistent metadata index below (listSessionSummaries): a cold CLI
+ * stats the store and reads bodies only for files whose index entry
+ * does not validate. Ordering is exactly listSessions order (newest first by
  * `updated ?? created`); pagination never re-sorts.
  *
  * Caps are PROVISIONAL (director may retune): a single page is at
@@ -323,15 +322,161 @@ export const SESSION_SUMMARY_CACHE_MAX = 8192;
 interface SummaryCacheEntry {
   mtimeMs: number;
   size: number;
+  ino: number;
   /** null = corrupt/unusable file at this version (skip, as listSessions does). */
   summary: SessionSummary | null;
 }
 
 const summaryCache = new Map<string, SummaryCacheEntry>();
 
+/**
+ * Persistent metadata index (P10.6c residual, 2026-12-17): pagination
+ * bounded list OUTPUT, but a cold CLI still parsed every session
+ * body before windowing because ordering/metadata live in-file and
+ * the summary cache above is per-process. The index is a cache,
+ * never source of truth: one additive file inside the sessions dir
+ * whose name is NOT *.json, so older versions (and listSessions)
+ * ignore it and no migration exists. Entries are keyed by basename
+ * and validated against the live file's mtime+size+ino on every
+ * listing (readdir+stat is always the truth: deleted/renamed files
+ * cannot ghost, unseen entries are pruned). ino catches RA's
+ * rename-saves and file replacement; a content hash was rejected
+ * PROVISIONAL because reading every body defeats the purpose — the
+ * residual bound is the same class as the summary cache (an
+ * in-place rewrite preserving mtime, size AND ino is
+ * indistinguishable; same-process saves/deletes mark the path dirty
+ * below). The index lives in the same trust directory as the
+ * sessions themselves; validation caps exist to refuse malformed /
+ * hostile shapes (traversal keys, huge files, unbounded strings),
+ * and any doubt falls back to parsing the session file itself and
+ * self-heals the index on the way out. Writes are atomic
+ * tmp+rename, last-writer-wins under concurrency, and an unwritable
+ * store still lists (the index is an optimisation, never a gate).
+ * RA_NO_SESSION_INDEX=1 disables read+write (ops escape hatch and
+ * the equivalence-test lever). One honest freeze: a session with an
+ * invalid `created` gets Date.now() from normalizeSession on every
+ * full scan today; via the index that first-seen value is stable
+ * instead of drifting per listing.
+ */
+export const SESSION_INDEX_FILE = ".ra-session-index";
+/** PROVISIONAL caps: beyond these the index is ignored/rebuilt, never trusted. */
+export const SESSION_INDEX_MAX_BYTES = 32 * 1024 * 1024;
+export const SESSION_INDEX_MAX_ENTRIES = 100_000;
+const SESSION_INDEX_FIELD_MAX = 4096;
+const SESSION_INDEX_PREVIEW_MAX = 512;
+const SESSION_INDEX_COUNT_MAX = 10_000_000;
+
+/** Paths saved/deleted in this process: index entries for them are not trusted. */
+const indexDirtyPaths = new Set<string>();
+
+interface SessionIndexEntry {
+  mtimeMs: number;
+  size: number;
+  ino: number;
+  summary: SessionSummary | null;
+}
+
+function indexableSummary(s: SessionSummary): boolean {
+  return s.id.length <= SESSION_INDEX_FIELD_MAX
+    && s.cwd.length <= SESSION_INDEX_FIELD_MAX
+    && (s.modelOverride === null || s.modelOverride.length <= SESSION_INDEX_FIELD_MAX)
+    && (s.parentId === null || s.parentId.length <= SESSION_INDEX_FIELD_MAX)
+    && s.preview.length <= SESSION_INDEX_PREVIEW_MAX;
+}
+
+function validIndexSummary(raw: unknown): SessionSummary | null | undefined {
+  if (raw === null) return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const s = raw as Record<string, unknown>;
+  const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
+  const strOrNull = (v: unknown, max: number): v is string | null => v === null || str(v, max);
+  const count = (v: unknown): v is number =>
+    typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= SESSION_INDEX_COUNT_MAX;
+  if (!str(s.id, SESSION_INDEX_FIELD_MAX) || !s.id) return undefined;
+  if (!str(s.cwd, SESSION_INDEX_FIELD_MAX) || !s.cwd) return undefined;
+  if (typeof s.created !== "number" || !Number.isFinite(s.created)) return undefined;
+  if (!(s.updated === null || (typeof s.updated === "number" && Number.isFinite(s.updated)))) return undefined;
+  if (!strOrNull(s.modelOverride, SESSION_INDEX_FIELD_MAX)) return undefined;
+  if (!strOrNull(s.parentId, SESSION_INDEX_FIELD_MAX)) return undefined;
+  if (!count(s.messageCount) || !count(s.checkpointCount)) return undefined;
+  if (!str(s.preview, SESSION_INDEX_PREVIEW_MAX)) return undefined;
+  return {
+    id: s.id, cwd: s.cwd, created: s.created, updated: s.updated,
+    modelOverride: s.modelOverride, parentId: s.parentId,
+    messageCount: s.messageCount, checkpointCount: s.checkpointCount,
+    preview: s.preview,
+  };
+}
+
+/**
+ * Load + validate the index. `heal` = a file exists but is unusable
+ * (corrupt/truncated/huge/wrong version), so the caller rewrites it
+ * from the full scan. Individual malformed entries are dropped
+ * (their files get parsed); traversal/non-session keys never load.
+ */
+function loadSessionIndex(dir: string): { entries: Map<string, SessionIndexEntry>; heal: boolean } {
+  const entries = new Map<string, SessionIndexEntry>();
+  const path = join(dir, SESSION_INDEX_FILE);
+  let raw: string;
+  try {
+    const st = statSync(path);
+    if (!st.isFile() || st.size > SESSION_INDEX_MAX_BYTES) return { entries, heal: true };
+    raw = readFileSync(path, "utf-8");
+  } catch {
+    return { entries, heal: existsSync(path) };
+  }
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { entries, heal: true };
+    if (parsed.version !== 1) return { entries, heal: true };
+    const rawEntries = parsed.entries;
+    if (!rawEntries || typeof rawEntries !== "object" || Array.isArray(rawEntries)) return { entries, heal: true };
+    const keys = Object.keys(rawEntries);
+    if (keys.length > SESSION_INDEX_MAX_ENTRIES) return { entries: new Map(), heal: true };
+    for (const key of keys) {
+      // Basename-only session files: no separators, no dot-segments,
+      // never the index itself. Anything else is refused, not joined.
+      if (!key.endsWith(".json") || key.includes("/") || key.includes("\\")
+        || key === ".json" || key.length > SESSION_INDEX_FIELD_MAX) continue;
+      const e = (rawEntries as Record<string, unknown>)[key] as Record<string, unknown> | null;
+      if (!e || typeof e !== "object" || Array.isArray(e)) continue;
+      if (typeof e.mtimeMs !== "number" || !Number.isFinite(e.mtimeMs) || e.mtimeMs < 0) continue;
+      if (typeof e.size !== "number" || !Number.isInteger(e.size) || e.size < 0) continue;
+      if (typeof e.ino !== "number" || !Number.isInteger(e.ino) || e.ino < 0) continue;
+      const summary = validIndexSummary(e.summary);
+      if (summary === undefined) continue;
+      entries.set(key, { mtimeMs: e.mtimeMs, size: e.size, ino: e.ino, summary });
+    }
+    return { entries, heal: false };
+  } catch {
+    return { entries: new Map(), heal: true };
+  }
+}
+
+/** Atomic index write; every failure is swallowed (listing already succeeded). */
+function writeSessionIndex(dir: string, entries: Map<string, SessionIndexEntry>): void {
+  if (entries.size > SESSION_INDEX_MAX_ENTRIES) return;
+  const path = join(dir, SESSION_INDEX_FILE);
+  const tmp = `${path}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    const body = JSON.stringify({ version: 1, entries: Object.fromEntries(entries) });
+    if (body.length > SESSION_INDEX_MAX_BYTES) return;
+    writeFileSync(tmp, body, "utf-8");
+    renameSync(tmp, path);
+  } catch {
+    try { unlinkSync(tmp); } catch { /* best effort */ }
+  }
+}
+
 /** Test/ops visibility: how many file versions the summary cache holds. */
 export function sessionSummaryCacheSize(): number {
   return summaryCache.size;
+}
+
+/** Test/ops: drop the in-memory cache (simulates a cold CLI; index stays). */
+export function clearSessionSummaryCache(): void {
+  summaryCache.clear();
+  indexDirtyPaths.clear();
 }
 
 /**
@@ -348,28 +493,50 @@ export function sessionSummaryCacheSize(): number {
 export function listSessionSummaries(
   dir: string = join(RA_GLOBAL, "sessions"),
   maxEntries: number = SESSION_SUMMARY_CACHE_MAX,
+  opts: { useIndex?: boolean } = {},
 ): SessionSummary[] {
   const prefix = dir.endsWith("/") ? dir : `${dir}/`;
   if (!existsSync(dir)) {
     for (const key of summaryCache.keys()) if (key.startsWith(prefix)) summaryCache.delete(key);
     return [];
   }
+  const useIndex = opts.useIndex ?? process.env.RA_NO_SESSION_INDEX !== "1";
+  const index = useIndex ? loadSessionIndex(dir) : { entries: new Map<string, SessionIndexEntry>(), heal: false };
+  const nextIndex = new Map<string, SessionIndexEntry>();
+  let indexChanged = index.heal;
   const seen = new Set<string>();
   const out: SessionSummary[] = [];
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
     const path = join(dir, f);
-    let st: { mtimeMs: number; size: number };
+    let st: { mtimeMs: number; size: number; ino: number; isFile: () => boolean };
     try {
       st = statSync(path);
     } catch {
       summaryCache.delete(path);
       continue;
     }
+    if (!st.isFile()) continue; // dir/fifo named *.json: never read, never listed
     seen.add(path);
     const hit = summaryCache.get(path);
-    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.ino === st.ino
+      && !indexDirtyPaths.has(path)) {
       if (hit.summary) out.push({ ...hit.summary });
+      if (useIndex && (hit.summary === null || indexableSummary(hit.summary))) {
+        nextIndex.set(f, { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, summary: hit.summary });
+        const prev = index.entries.get(f);
+        if (!prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size || prev.ino !== st.ino
+          || JSON.stringify(prev.summary) !== JSON.stringify(hit.summary)) indexChanged = true;
+      }
+      continue;
+    }
+    // Cold path: a stat-validated index entry answers without
+    // reading the session body at all.
+    const indexed = useIndex && !indexDirtyPaths.has(path) ? index.entries.get(f) : undefined;
+    if (indexed && indexed.mtimeMs === st.mtimeMs && indexed.size === st.size && indexed.ino === st.ino) {
+      summaryCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, summary: indexed.summary });
+      nextIndex.set(f, indexed);
+      if (indexed.summary) out.push({ ...indexed.summary });
       continue;
     }
     let summary: SessionSummary | null = null;
@@ -379,17 +546,24 @@ export function listSessionSummaries(
     } catch {
       /* corrupt session file — skipped, same as listSessions */
     }
-    // Cache only if the file held still while we read it; a mid-read
-    // change means the stat no longer describes these bytes.
+    indexDirtyPaths.delete(path);
+    // Cache/index only if the file held still while we read it; a
+    // mid-read change means the stat no longer describes these bytes.
     try {
       const after = statSync(path);
-      if (after.mtimeMs === st.mtimeMs && after.size === st.size) {
-        summaryCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, summary });
+      if (after.mtimeMs === st.mtimeMs && after.size === st.size && after.ino === st.ino) {
+        summaryCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, summary });
+        if (useIndex && (summary === null || indexableSummary(summary))) {
+          nextIndex.set(f, { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, summary });
+          indexChanged = true;
+        }
       } else {
         summaryCache.delete(path);
+        indexChanged = true; // entry (if any) no longer describes the file
       }
     } catch {
       summaryCache.delete(path);
+      indexChanged = true;
     }
     if (summary) out.push({ ...summary });
   }
@@ -399,6 +573,16 @@ export function listSessionSummaries(
   while (summaryCache.size > maxEntries) {
     const oldest = summaryCache.keys().next().value as string;
     summaryCache.delete(oldest);
+  }
+  if (useIndex) {
+    // Pruned ghosts (deleted/renamed since the index was written)
+    // also force a rewrite so they do not linger on disk.
+    if (!indexChanged) {
+      for (const key of index.entries.keys()) {
+        if (!nextIndex.has(key)) { indexChanged = true; break; }
+      }
+    }
+    if (indexChanged) writeSessionIndex(dir, nextIndex);
   }
   return out.sort((a, b) => (b.updated ?? b.created ?? 0) - (a.updated ?? a.created ?? 0));
 }
@@ -573,6 +757,7 @@ export function deleteSession(id: string): boolean {
       if (s && s.id === id) {
         unlinkSync(join(dir, f));
         summaryCache.delete(join(dir, f));
+        indexDirtyPaths.add(join(dir, f));
         return true;
       }
     } catch {
@@ -602,6 +787,18 @@ export function formatSessions(
   sessions: Session[],
   page?: Pick<SessionPage<Session>, "total" | "offset" | "limit" | "truncated"> & { command: string },
 ): string {
+  return formatSessionSummaries(sessions.map(summarizeSession), page);
+}
+
+/**
+ * The same text list from metadata summaries (the indexed CLI path):
+ * byte-identical to formatSessions for the same store, without
+ * holding transcript bodies.
+ */
+export function formatSessionSummaries(
+  sessions: SessionSummary[],
+  page?: Pick<SessionPage<SessionSummary>, "total" | "offset" | "limit" | "truncated"> & { command: string },
+): string {
   const footer = page && (page.truncated || page.offset > 0) && page.total > 0
     ? (() => {
         const limitPart = page.limit === null ? "" : ` --limit ${page.limit}`;
@@ -621,7 +818,7 @@ export function formatSessions(
   }
   const rows = sessions.map((s) => [
     s.id,
-    `${s.messages.length} msgs`,
+    `${s.messageCount} msgs`,
     new Date(s.updated ?? s.created ?? 0).toISOString().slice(0, 19).replace("T", " "),
     s.cwd,
   ]);

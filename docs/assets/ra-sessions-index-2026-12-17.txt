@@ -1,0 +1,20 @@
+P10.6(c) residual — session metadata index perf proof (2026-12-17)
+Synthetic store, temp HOME: 600 sessions x ~100KB transcript bodies (~60MB).
+Method: cold process per run, median of 5, contended box (nice -n 10).
+Command: ra sessions --limit 5 --json
+
+  index-hit:   108 ms  (runs: 105, 108, 108, 116, 130)
+  full-scan:   183 ms  (runs: 172, 173, 183, 188, 223)  [RA_NO_SESSION_INDEX=1]
+  index file:  216850 bytes (.ra-session-index in the sessions dir)
+  outputs byte-identical: true
+
+In-process cold listing (summary cache cleared, median of 5, same store):
+  index-hit 5.3 ms vs full-scan 57.2 ms
+
+Notes: CLI wall includes ~100 ms process/startup overhead, which is why
+the CLI ratio is smaller than the listing-only ratio. Bodies of
+out-of-window sessions are not read on an index hit (pinned in
+ra/tests/session-index.test.ts by a same-stat corrupt-body session that
+still lists from metadata, while the full-scan path drops it).
+First-ever listing on a store pays the full scan once and writes the
+index; RA_NO_SESSION_INDEX=1 forces the old full-scan path.

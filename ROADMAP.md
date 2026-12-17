@@ -1667,11 +1667,46 @@ minimal arm); token hunger ≠ score. Queue, in order:
   (director-budget-gated) passes `toolSet` through run options
   like compactionPolicy; no live ablation runner. No UI changed,
   no captures.
+  *Residual closed 2026-12-17 (bench Scaffold policy wiring,
+  `87138d0`):* `Scaffold` carries opt-in
+  `compactionPolicy`/`reasoningInHistory`/`toolSet`, validated by
+  the existing resolvers (`resolveScaffoldPolicies`: hostile
+  values, non-objects and unknown keys refused by name before any
+  model call, never coerced); unset = version/prompt/tools/options
+  and records byte-identical, opted-in version gains a
+  deterministic `+compaction=…+reasoning=…+toolset=…` suffix so
+  policy rows never pass as plain rows. `buildScaffold(task,
+  profile, policies?)`, `BenchRunOptions.scaffoldPolicies`
+  (validated before resume checks/controls/lane), live lane
+  spreads exactly the set policies into `runTaskAgent` options
+  (re-validated at lane entry, so a hand-built hostile scaffold
+  dies with zero model calls), recorded lane validates + stamps
+  only (no model ran). Meta/row/summary stamp `scaffoldPolicies`
+  only when opted in; resume under different policies refuses by
+  name; resolved-config stamp carries compaction kind +
+  reasoning-in-history + toolSet-narrowed verbs (preset ∩
+  scaffold tools). Ablation bridge
+  `scaffoldPoliciesFromArmRunConfig` — a one-variable variant
+  yields a Scaffold carrying exactly its one policy; planner
+  stays record-only, no live ablation runner, no new CLI.
+  +12 tests `ra/tests/bench-scaffold-policies.test.ts`
+  (registered; unset-unchanged, each policy → run options,
+  hostile/huge/empty refused with zero lane/model calls,
+  ablation one-variable, meta/row/summary opt-in-only, resume
+  mismatch); negative control: new file fails on pre-fix src
+  (exports absent). Scoped neighbours 204 pass / 2 contention
+  fails (bench Board 5 s timeout + tool-set fake-provider),
+  both solo green (32/0, 13/0) → effective **206/0**; full ra
+  offline 2 chunks temp-HOME **2,456/2 + 1,561/1** — 2
+  pack-inventory temp-HOME env fails (solo real-HOME **7/0**) +
+  1 brand-inventory drift (regen in proof commit, solo **12/0**)
+  → effective **4,020/0**; anubis full **394 pass / 5 skip /
+  0 fail** across 42 files. No UI changed, no captures.
   *Residuals:* full per-entry Lens read (live browser or export)
   — P11.3 stays partial until then; grok-build unverified; live
-  enforcement of uncapped bound not implemented; bench Scaffold
-  policy field not yet wired (no live ablation runner without
-  director budget).
+  enforcement of uncapped bound not implemented; no live
+  ablation runner without director budget (bench seam now wired
+  for it).
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

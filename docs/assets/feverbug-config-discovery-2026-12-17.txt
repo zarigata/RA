@@ -1,0 +1,47 @@
+FEVERBUG compiled-binary config discovery — 2026-12-17 (slice 22)
+binary: bun build --compile ra/src/cli.ts (root inside embedded FS)
+
+== home ~/.ra/ra.json present, cwd also has ra.json (home wins):
+Small models: LAN Ollama via OLLAMA_LAN_URL (home/small)
+BIG models: Ollama Cloud (home/big)
+
+== home config removed, cwd ra.json only:
+Small models: LAN Ollama via OLLAMA_LAN_URL (cwd/small)
+BIG models: Ollama Cloud (cwd/big)
+
+== neither home nor cwd config (honest unconfigured, setup wording):
+Small models: LAN Ollama via OLLAMA_LAN_URL (unconfigured (run `ra setup`))
+BIG models: Ollama Cloud (unconfigured (run `ra setup`))
+
+== config path (cwd config selected, all tiers listed):
+FeverBug config search order:
+  1. /anubis/ra.json (ra.json) — missing
+  2. /anubis/anubis.json (anubis.json (legacy)) — missing
+  3. /tmp/ra22/home/.ra/ra.json (home ~/.ra/ra.json) — missing
+  4. /tmp/ra22/home/.ra/anubis.json (home ~/.ra/anubis.json (legacy)) — missing
+  5. /tmp/ra22/proj/ra.json (cwd ra.json) ← selected
+  6. /tmp/ra22/proj/anubis.json (cwd anubis.json (legacy)) — missing
+  project override: /tmp/ra22/proj/.ra/project.json (absent)
+  env overrides: RA_MODEL/ANUBIS_MODEL → model · RA_SMALL_MODEL/ANUBIS_SMALL_MODEL → small_model · RA_FALLBACK/RA_SMALL_FALLBACK → fallbacks
+
+== config show --json sources (cwd tier):
+{
+  "configPath": "/tmp/ra22/proj/ra.json",
+  "searched": [
+    {
+      "path": "/anubis/ra.json",
+      "kind": "ra.json",
+      "source": "root",
+      "exists": false,
+      "selected": false
+    },
+    {
+      "path": "/anubis/anubis.json",
+      "kind": "anubis.json (legacy)",
+      "source": "root",
+      "exists": false,
+      "selected": false
+    },
+    {
+      "path": "/tmp/ra22/home/.ra/ra.json",
+      "kind": "home ~/.ra/ra.json",

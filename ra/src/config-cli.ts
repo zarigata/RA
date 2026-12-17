@@ -328,6 +328,8 @@ function configDefaults(): Record<string, unknown> {
 export interface InspectOptions {
   root: string;
   cwd: string;
+  /** Home dir for the ~/.ra discovery tier (default os.homedir()). */
+  home?: string;
   env?: Record<string, string | undefined>;
   flagModel?: string;
   flagSmallModel?: string;
@@ -340,7 +342,7 @@ export interface InspectOptions {
  */
 export function inspectConfig(opts: InspectOptions): ConfigInspection {
   const env = opts.env ?? (process.env as Record<string, string | undefined>);
-  const searched = configCandidates(opts.root, env);
+  const searched = configCandidates(opts.root, env, { cwd: opts.cwd, home: opts.home });
   const selected = searched.find((c) => c.selected)!;
   const projectPath = join(opts.cwd, ".ra", "project.json");
   const projectOverride = { path: projectPath, exists: existsSync(projectPath) };
@@ -375,7 +377,7 @@ export function inspectConfig(opts: InspectOptions): ConfigInspection {
     for (const [k] of flattenKeys(raw)) sources[k] = `file:${selected.path}`;
     // Runtime resolution (profile merge + env overrides) via the loader.
     try {
-      const loaded = loadRaConfig(opts.root) as unknown as Record<string, unknown>;
+      const loaded = loadRaConfig(opts.root, { cwd: opts.cwd, home: opts.home, env }) as unknown as Record<string, unknown>;
       resolved = { ...loaded };
       const profileName = typeof raw.profile === "string" ? raw.profile : undefined;
       if (profileName && raw.profiles && typeof raw.profiles === "object") {
@@ -517,9 +519,9 @@ function parseScalar(raw: string): { ok: true; value: string | number | boolean 
  * value, unset of an absent key) · 3 config (missing/invalid file,
  * schema refusal, secret refusal).
  */
-export function editConfigValue(opts: { root: string; cwd: string; key: string; value?: string; unset?: boolean; env?: Record<string, string | undefined> }): ConfigEditResult {
+export function editConfigValue(opts: { root: string; cwd: string; home?: string; key: string; value?: string; unset?: boolean; env?: Record<string, string | undefined> }): ConfigEditResult {
   const env = opts.env ?? (process.env as Record<string, string | undefined>);
-  const selected = configCandidates(opts.root, env).find((c) => c.selected)!;
+  const selected = configCandidates(opts.root, env, { cwd: opts.cwd, home: opts.home }).find((c) => c.selected)!;
   const fail = (code: number, error: string): ConfigEditResult => ({ code, file: selected.exists ? selected.path : null, key: opts.key, warnings: [], error });
 
   const segments = opts.key.split(".");

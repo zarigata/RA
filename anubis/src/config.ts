@@ -153,46 +153,108 @@ export class ConfigError extends Error {
 export interface ConfigCandidate {
   path: string;
   /** Why this path is considered, in search order. */
-  kind: "env RA_CONFIG" | "ra.json" | "anubis.json (legacy)";
+  kind:
+    | "env RA_CONFIG"
+    | "ra.json"
+    | "anubis.json (legacy)"
+    | "home ~/.ra/ra.json"
+    | "home ~/.ra/anubis.json (legacy)"
+    | "xdg ra/ra.json"
+    | "cwd ra.json"
+    | "cwd anubis.json (legacy)";
+  /** Which discovery tier produced this candidate. */
+  source: "env" | "root" | "home" | "xdg" | "cwd";
   exists: boolean;
-  /** True for the file loadRaConfig would read. */
+  /** True for the file loadRaConfig would read (or setup would write). */
   selected: boolean;
+}
+
+export interface ConfigDiscoveryOptions {
+  /** Working directory for the cwd tier (default process.cwd()). */
+  cwd?: string;
+  /** Home directory for the ~/.ra tier (default os.homedir()). */
+  home?: string;
+  env?: Record<string, string | undefined>;
 }
 
 /**
  * The config search order, shared by loadRaConfig and `ra config path`
- * so the inspector can never drift from the loader: $RA_CONFIG wins,
- * then <root>/ra.json, then the legacy <root>/anubis.json (only when
- * ra.json is absent and RA_CONFIG is unset).
+ * so the inspector can never drift from the loader (P12.5 slice 22):
+ * $RA_CONFIG wins outright; then the install root (<root>/ra.json,
+ * legacy <root>/anubis.json — unchanged precedence for source/repo
+ * installs); then the user's home config (~/.ra/ra.json, legacy
+ * ~/.ra/anubis.json); then $XDG_CONFIG_HOME/ra/ra.json when set; then
+ * the working directory (cwd/ra.json, legacy cwd/anubis.json).
+ *
+ * The home/xdg/cwd tiers exist for the compiled single binary
+ * (`bun build --compile`): its import.meta-relative root points inside
+ * the embedded filesystem, so root config legitimately does not exist
+ * there — before this, an installed binary found NO config except via
+ * $RA_CONFIG, ignoring ~/.ra and cwd entirely. Duplicate paths (cwd ==
+ * root, root == ~/.ra, …) collapse to their first tier. When nothing
+ * exists, `selected` marks where `ra setup` would write: <root>/ra.json
+ * when the root directory is real, else ~/.ra/ra.json.
  */
 export function configCandidates(
   root = RA_HOME,
   env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
+  opts: ConfigDiscoveryOptions = {},
 ): ConfigCandidate[] {
-  const raPath = join(root, "ra.json");
-  const legacyPath = join(root, "anubis.json");
   if (env.RA_CONFIG) {
-    return [{ path: env.RA_CONFIG, kind: "env RA_CONFIG", exists: existsSync(env.RA_CONFIG), selected: true }];
+    return [{ path: env.RA_CONFIG, kind: "env RA_CONFIG", source: "env", exists: existsSync(env.RA_CONFIG), selected: true }];
   }
-  const raExists = existsSync(raPath);
-  return [
-    { path: raPath, kind: "ra.json", exists: raExists, selected: raExists },
-    { path: legacyPath, kind: "anubis.json (legacy)", exists: existsSync(legacyPath), selected: !raExists },
+  const cwd = opts.cwd ?? process.cwd();
+  const home = opts.home ?? homedir();
+  const tiers: Array<{ path: string; kind: ConfigCandidate["kind"]; source: ConfigCandidate["source"] }> = [
+    { path: join(root, "ra.json"), kind: "ra.json", source: "root" },
+    { path: join(root, "anubis.json"), kind: "anubis.json (legacy)", source: "root" },
+    { path: join(home, ".ra", "ra.json"), kind: "home ~/.ra/ra.json", source: "home" },
+    { path: join(home, ".ra", "anubis.json"), kind: "home ~/.ra/anubis.json (legacy)", source: "home" },
   ];
+  if (env.XDG_CONFIG_HOME) {
+    tiers.push({ path: join(env.XDG_CONFIG_HOME, "ra", "ra.json"), kind: "xdg ra/ra.json", source: "xdg" });
+  }
+  tiers.push(
+    { path: join(cwd, "ra.json"), kind: "cwd ra.json", source: "cwd" },
+    { path: join(cwd, "anubis.json"), kind: "cwd anubis.json (legacy)", source: "cwd" },
+  );
+  const seen = new Set<string>();
+  const candidates: ConfigCandidate[] = [];
+  for (const t of tiers) {
+    if (seen.has(t.path)) continue;
+    seen.add(t.path);
+    candidates.push({ ...t, exists: existsSync(t.path), selected: false });
+  }
+  const found = candidates.find((c) => c.exists);
+  if (found) {
+    found.selected = true;
+  } else {
+    // Nothing to read: select the write target so errors and
+    // `ra config path` name the file `ra setup` would create.
+    const writeTarget = existsSync(root)
+      ? candidates.find((c) => c.source === "root" && c.kind === "ra.json")!
+      : candidates.find((c) => c.source === "home" && c.kind === "home ~/.ra/ra.json")!;
+    writeTarget.selected = true;
+  }
+  return candidates;
 }
 
 /** The file loadRaConfig reads for this root/env (may not exist). */
 export function resolveConfigPath(
   root = RA_HOME,
   env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
+  opts: ConfigDiscoveryOptions = {},
 ): string {
-  return configCandidates(root, env).find((c) => c.selected)!.path;
+  return configCandidates(root, env, opts).find((c) => c.selected)!.path;
 }
 
-export function loadRaConfig(root = RA_HOME): RaConfig {
-  const path = resolveConfigPath(root);
-  if (!existsSync(path)) {
-    const searched = configCandidates(root).map((c) => c.path).join(", ");
+export function loadRaConfig(root = RA_HOME, opts: ConfigDiscoveryOptions = {}): RaConfig {
+  const env = opts.env ?? (process.env as Record<string, string | undefined>);
+  const candidates = configCandidates(root, env, opts);
+  const selected = candidates.find((c) => c.selected)!;
+  const path = selected.path;
+  if (!selected.exists) {
+    const searched = candidates.map((c) => c.path).join(", ");
     throw new ConfigError(
       `${BRAND.proseName} configuration not found: ${path} (searched: ${searched}; expected a JSON object — run \`ra setup\` or create ra.json; inspect with \`ra config path\`)`,
     );
@@ -220,14 +282,29 @@ export function loadRaConfig(root = RA_HOME): RaConfig {
       `${BRAND.proseName} configuration invalid: ${path}: top-level value must be a JSON object (expected { "model": "...", "small_model": "...", ... })`,
     );
   }
-  const cfg = parsed as RaConfig;
+  let cfg = parsed as RaConfig;
+
+  // A cwd-discovered config is project-supplied (a cloned repo can ship
+  // ra.json): its executable keys (hooks/mcp/plugin) load only for a
+  // trusted workspace, same law as .ra/project.json overrides. Root,
+  // home, xdg and $RA_CONFIG files are the user's own — untouched.
+  if (selected.source === "cwd") {
+    const cwd = opts.cwd ?? process.cwd();
+    const executable = ["hooks", "mcp", "plugin"].filter((k) => k in (cfg as Record<string, unknown>));
+    if (executable.length && !isTrustedWorkspace(cwd, env, opts.home)) {
+      const gated = { ...(cfg as Record<string, unknown>) };
+      for (const k of executable) delete gated[k];
+      console.warn(`${BRAND.proseName} trust: workspace ${cwd} is not trusted — cwd config ${executable.join("/")} ignored. Next: review ${path}, then run \`ra trust\` in it to enable.`);
+      cfg = gated as RaConfig;
+    }
+  }
 
   if (cfg.profile && cfg.profiles?.[cfg.profile]) {
     const p = cfg.profiles[cfg.profile];
     if (p.agent) cfg.agent = { ...cfg.agent, ...p.agent };
     if (p.tier_models) (cfg as RaConfig & { tier_models?: Record<string, string> }).tier_models = p.tier_models;
   }
-  return applyEnvOverrides(cfg);
+  return applyEnvOverrides(cfg, env);
 }
 
 /**
@@ -235,12 +312,22 @@ export function loadRaConfig(root = RA_HOME): RaConfig {
  * like loadRaConfig. Throws — and writes nothing — if any provider options
  * carry a non-`{env:VAR}`-template apiKey: plaintext keys never hit disk here.
  */
-export function saveRaConfig(cfg: RaConfig, root = RA_HOME): string {
-  const raPath = process.env.RA_CONFIG ?? join(root, "ra.json");
-  const legacyPath = join(root, "anubis.json");
-  // Same rule as loadRaConfig, but a fresh machine (neither file exists)
-  // starts on the modern ra.json path — legacy only when it is the real file.
-  const path = (process.env.RA_CONFIG || existsSync(raPath) || !existsSync(legacyPath)) ? raPath : legacyPath;
+export function saveRaConfig(cfg: RaConfig, root = RA_HOME, opts: ConfigDiscoveryOptions = {}): string {
+  const env = opts.env ?? (process.env as Record<string, string | undefined>);
+  const candidates = configCandidates(root, env, opts);
+  const selected = candidates.find((c) => c.selected)!;
+  // Write back to the file discovery selected when it is the user's own
+  // (env/root/home/xdg). A cwd-only config is project-supplied: setup
+  // never silently edits it — it writes the user tier instead
+  // (<root>/ra.json for a real install root, else ~/.ra/ra.json, which
+  // is the compiled-binary case). Fresh installs start on modern
+  // ra.json; a legacy anubis.json is written only when it is the
+  // selected existing file.
+  const path = selected.exists && selected.source !== "cwd"
+    ? selected.path
+    : existsSync(root)
+      ? join(root, "ra.json")
+      : join(opts.home ?? homedir(), ".ra", "ra.json");
 
   const providers = cfg.provider as Record<string, { options?: { apiKey?: string } }> | undefined;
   for (const [name, def] of Object.entries(providers ?? {})) {
@@ -250,10 +337,17 @@ export function saveRaConfig(cfg: RaConfig, root = RA_HOME): string {
     }
   }
 
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp.${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", "utf-8");
-  renameSync(tmp, path);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.tmp.${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", "utf-8");
+    renameSync(tmp, path);
+  } catch (e) {
+    if (e instanceof ConfigError) throw e;
+    throw new ConfigError(
+      `${BRAND.proseName} configuration unwritable: ${path}: ${e instanceof Error ? e.message : String(e)} (fix: make ${dirname(path)} writable, or point RA_CONFIG at a writable file)`,
+    );
+  }
   return path;
 }
 
@@ -310,12 +404,13 @@ export function applyProjectOverride(cfg: RaConfig, cwd: string): RaConfig {
 }
 
 /** Workspace-trust check (P8 W1-M6); mirrors ra/src/trust.ts. */
-export function isTrustedWorkspace(cwd: string, env: Record<string, string | undefined> = process.env): boolean {
+export function isTrustedWorkspace(cwd: string, env: Record<string, string | undefined> = process.env, home?: string): boolean {
   if (env.RA_TRUST_WORKSPACE === "1") return true;
   const norm = cwd.replace(/\/+$/, "");
   if (norm === RA_HOME.replace(/\/+$/, "")) return true;
   try {
-    const parsed = JSON.parse(readFileSync(join(RA_GLOBAL, "trust.json"), "utf-8")) as { trusted?: unknown };
+    const trustPath = home ? join(home, ".ra", "trust.json") : join(RA_GLOBAL, "trust.json");
+    const parsed = JSON.parse(readFileSync(trustPath, "utf-8")) as { trusted?: unknown };
     const list = Array.isArray(parsed.trusted) ? parsed.trusted : [];
     return list.some((t) => typeof t === "string" && t.replace(/\/+$/, "") === norm);
   } catch {

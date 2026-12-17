@@ -291,3 +291,4 @@ ra/tests/prose-residuals-feverbug.test.ts
 ra/tests/brand-assets.test.ts
 ra/tests/legacy-tui-parse.test.ts
 ra/tests/agent-profile-prose-feverbug.test.ts
+ra/tests/config-discovery-compiled.test.ts

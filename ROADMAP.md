@@ -2437,3 +2437,55 @@ checklist, queued under P12.5):
     config discovery, director eyeball slices 1-21. Next:
     help no-rewrap or compiled-binary config discovery,
     director eyeball first.
+  - Slice 22 DONE 2026-12-17 (director eyeball owed slices 1-22,
+    crew eyeball provisional): compiled-binary config discovery
+    closed — it was a REAL defect, not cosmetic help text.
+    Inventory: `ra/src/paths.ts` derives the install root from
+    `import.meta.url`; in a `bun build --compile` binary that root
+    is inside the embedded FS (`/anubis`), and `configCandidates`
+    searched ONLY `$RA_CONFIG` + `<root>/ra.json` +
+    `<root>/anubis.json`. Reproduced compiled: cwd `ra.json`
+    ignored, `~/.ra/ra.json` ignored, user `RA_HOME` clobbered by
+    cli.ts, only `$RA_CONFIG` worked — an installed binary could
+    not be configured except by env var. Fix (PROVISIONAL order,
+    director may reorder): `$RA_CONFIG` > install root (unchanged
+    precedence, source installs identical) > `~/.ra/ra.json`
+    (+legacy anubis.json) > `$XDG_CONFIG_HOME/ra/ra.json` when
+    set > cwd `ra.json` (+legacy); duplicates collapse; nothing
+    found selects the setup write target (root/ra.json when the
+    root dir is real, else `~/.ra/ra.json`). Cwd-discovered
+    config is project-supplied: hooks/mcp/plugin keys are
+    trust-gated exactly like `.ra/project.json` (root/home/xdg/
+    env files are the user's own, untouched); `saveRaConfig`
+    writes back to the selected user-tier file, never silently
+    edits a cwd config, fresh compiled installs write
+    `~/.ra/ra.json`, unwritable target is a named ConfigError.
+    Broken selected config never silently falls through to a
+    lower tier. cli.ts: explicit RA_HOME/ANUBIS_HOME no longer
+    clobbered; --help unconfigured wording `run ./install` ->
+    ``run `ra setup` ``. Inspector/editor forward cwd/home so
+    `ra config path/show/edit` cannot drift from the loader.
+    Pins `ra/tests/config-discovery-compiled.test.ts` 22 tests
+    (registered in offline-tests.txt): tier order/precedence,
+    legacy tiers, xdg gating, dedupe, write-target selection,
+    cwd trust strip/keep, save targets incl. cwd-never-edited,
+    hostile empty/huge-5MB/malformed/non-object/directory/
+    missing-dirs/unwritable, inspector provenance, spawned
+    `config path --json`; negative control on pre-fix code
+    3 pass / 19 fail. Existing pins updated for the wider search
+    (config-cli searched-kinds, config-malformed missing-config
+    isolation). Compiled-binary proof captured
+    `docs/assets/feverbug-config-discovery-2026-12-17.txt`:
+    home config found (beats cwd), cwd-only found, neither =
+    honest unconfigured + setup wording, all tiers listed.
+    Proof: scoped config/setup/store 73/0 ra + 52/0 anubis;
+    full ra offline list 2 chunks temp-HOME 3,878 pass / 5 fail
+    — 2 pack-inventory temp-HOME env (solo real-HOME 7/0) + 1
+    brand-inventory drift (regen, solo 12/0) + 2 timing flakes
+    (WEBSEARCH + daemon SSE cap, solo re-runs green 16/0, 17/0)
+    -> effective 3,883/0 (slice 21 3,861 + 22 new); anubis full
+    394 pass / 5 skip / 0 fail across 42 files; brand-inventory
+    regen. P12.5 checkbox stays OPEN: residuals model-prompt
+    identity lines (director call, eval-affecting), help
+    no-rewrap cosmetic, director eyeball slices 1-22. Next:
+    help no-rewrap, director eyeball first.

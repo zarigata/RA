@@ -94,7 +94,9 @@ describe("loadRaConfig — path resolution rules", () => {
   });
 
   test("neither file → clear not-found error naming the path", () => {
-    expect(() => loadRaConfig(ROOT)).toThrow(/configuration not found/i);
+    // Isolate cwd/home: discovery falls back root -> ~/.ra -> cwd
+    // (slice 22); the anubis/ test cwd itself ships a ra.json.
+    expect(() => loadRaConfig(ROOT, { cwd: ROOT, home: ROOT, env: {} })).toThrow(/configuration not found/i);
   });
 
   test("profile merge applies agent + tier_models from the active profile", () => {

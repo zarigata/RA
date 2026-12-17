@@ -36,8 +36,12 @@ function fatalHandler(err: unknown): void {
 process.on("unhandledRejection", fatalHandler);
 process.on("uncaughtException", fatalHandler);
 
-process.env.RA_HOME = ANUBIS_HOME;
-process.env.ANUBIS_HOME = ANUBIS_HOME;
+// Explicit RA_HOME/ANUBIS_HOME from the user/launcher wins; only
+// fill in the import.meta-derived root when unset (compiled binary:
+// that root is inside the embedded FS — config discovery falls back
+// to ~/.ra / XDG / cwd, see anubis/src/config.ts).
+process.env.RA_HOME ??= ANUBIS_HOME;
+process.env.ANUBIS_HOME ??= ANUBIS_HOME;
 
 const args = process.argv.slice(2);
 
@@ -391,8 +395,8 @@ Bench:
   ra bench external-bar [--candidate FILE] [--json]
                              P11.5 Qwen4 external bar (harness-hub board, THEIR numbers, labelled external — never ${APP_NAME} results); --candidate judges a summary JSON comparability-guarded (live only can beat/match)
 
-Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
-BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run ./install)"; } })()})
+Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run `ra setup`)"; } })()})
+BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run `ra setup`)"; } })()})
 
 In TUI:
   /quick /again /plan /code /pipeline /help /simple on /status /files /show /result /lane /intent /prefer /summary /timings /verify /history /clear

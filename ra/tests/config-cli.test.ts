@@ -81,12 +81,19 @@ describe("inspectConfig provenance", () => {
   });
 
   test("missing config is a named issue, not a throw", () => {
-    const insp = inspectConfig({ root, cwd });
+    // Isolate home too: discovery now falls back root -> ~/.ra -> cwd
+    // (slice 22, compiled-binary config), so a real ~/.ra/ra.json on
+    // the dev machine must not leak into the missing-config case.
+    const insp = inspectConfig({ root, cwd, home: cwd, env: {} });
     expect(insp.configPath).toBeNull();
     const errors = insp.issues.filter((i) => i.severity === "error");
     expect(errors.length).toBe(1);
     expect(errors[0]!.message).toContain("searched:");
-    expect(insp.searched.map((c) => c.kind)).toEqual(["ra.json", "anubis.json (legacy)"]);
+    expect(insp.searched.map((c) => c.kind)).toEqual([
+      "ra.json", "anubis.json (legacy)",
+      "home ~/.ra/ra.json", "home ~/.ra/anubis.json (legacy)",
+      "cwd ra.json", "cwd anubis.json (legacy)",
+    ]);
   });
 
   test("invalid JSON is a named issue with the file", () => {

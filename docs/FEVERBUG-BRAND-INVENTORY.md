@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 7139 |
-| internal-id | 5848 |
+| brand-label | 7138 |
+| internal-id | 5849 |
 | historical | 36246 |
 | gated | 27 |
 
@@ -41,7 +41,7 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 880 | 676 | 500 | 10 | 2066 |
+| readme-docs-wiki | 879 | 676 | 500 | 10 | 2065 |
 | cli-help-version-startup | 706 | 387 | 0 | 4 | 1097 |
 | prompts-agents | 32 | 19 | 0 | 0 | 51 |
 | board-browser | 80 | 72 | 0 | 0 | 152 |
@@ -55,7 +55,7 @@ single count.
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
 | other-source | 1017 | 904 | 0 | 2 | 1923 |
-| other | 92 | 323 | 0 | 0 | 415 |
+| other | 92 | 324 | 0 | 0 | 416 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,8 +66,8 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 32090 |
-| anubis | 4525 |
+| ra | 32089 |
+| anubis | 4526 |
 | legacyPath | 4114 |
 | raEnv | 3723 |
 | egyptian | 2723 |
@@ -110,7 +110,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Surface | Current brand reference | Category |
 |---|---|---|
-| README header | `docs/assets/ra-hero.svg` alt "RA — Relic Agent", badges | brand-label (repo URL badge: gated) |
+| README header | `assets/brand/readme-header.svg` alt "FEVERBUG", formerly-RA line, badges (P12.5c slice 14; body prose residuals remain) | brand-label (repo URL badge: gated) |
 | CLI help/version/startup | `ra/src/cli-help.ts`, `ra/src/cli.ts`, TUI splash/chrome | brand-label |
 | Prompts/agents | `ra/src/agents/catalog.ts` display names, `anubis/.anubis/agents/` | display: brand-label; ids: internal-id |
 | Board/browser | `ra/src/server/web.ts` titles, favicon assets in `docs/assets/` | brand-label |
@@ -131,7 +131,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `anubis/test.sh` | 922 |
 | `ra/src/cli.ts` | 477 |
 | `ra/src/cli-help.ts` | 134 |
-| `README.md` | 127 |
+| `README.md` | 126 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-120.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-40.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-80.txt` | 105 |
@@ -169,7 +169,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
-| `scripts/offline-tests.txt` | 247 |
+| `scripts/offline-tests.txt` | 248 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 197 |
 | `anubis/test.sh` | 145 |

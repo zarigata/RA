@@ -293,7 +293,7 @@ ${termRows}
 
 | Surface | Current brand reference | Category |
 |---|---|---|
-| README header | \`docs/assets/ra-hero.svg\` alt "RA — Relic Agent", badges | brand-label (repo URL badge: gated) |
+| README header | \`assets/brand/readme-header.svg\` alt "FEVERBUG", formerly-RA line, badges (P12.5c slice 14; body prose residuals remain) | brand-label (repo URL badge: gated) |
 | CLI help/version/startup | \`ra/src/cli-help.ts\`, \`ra/src/cli.ts\`, TUI splash/chrome | brand-label |
 | Prompts/agents | \`ra/src/agents/catalog.ts\` display names, \`anubis/.anubis/agents/\` | display: brand-label; ids: internal-id |
 | Board/browser | \`ra/src/server/web.ts\` titles, favicon assets in \`docs/assets/\` | brand-label |

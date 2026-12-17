@@ -2136,3 +2136,29 @@ checklist, queued under P12.5):
     Residuals: (c) marketing/README, (d) checklist, EXE/CRT optional
     theme, agent/profile prose data, model-prompt identity lines.
     Next: (c) or EXE/CRT, director eyeball on slices 1-13 first.
+  - Slice 14 DONE 2026-12-17 (director eyeball owed slices 1-14,
+    crew eyeball provisional): P12.5(c) README top. Production
+    `assets/brand/readme-header.svg` (alt FEVERBUG) replaces
+    `docs/assets/ra-hero.svg` in the header; registry tagline +
+    secondary line + FeverDream.dev author link + "formerly RA —
+    Relic Agent" line; `feverbug` + legacy `ra`/`anubis` commands
+    named as same CLI; honest-status block (active development,
+    not yet proven better than established tools, no superiority
+    claim, body still uses RA name in places); unverified
+    agents-count badge dropped, license badge violet, nav labels
+    FeverBug with anchors unchanged. README body prose residuals
+    untouched (later (c) slices); nothing published; compat
+    untouched. Captures (local preview of header+intro, labelled
+    preview not GitHub render):
+    `docs/assets/feverbug-readme-header-2026-12-17-{desktop,narrow}.png`
+    (overflow 0 both). Proof: readme-feverbug 5/0 new (registered
+    in offline-tests.txt); scoped neighbours 29/0; full ra offline
+    list 2 chunks 3,825 pass / 3 fail — 2 `sessions --json` env
+    (solo temp-HOME green 24/0 + 19/0) + 1 inventory-doc stale
+    after new files (regen, scoped 20/0) -> effective 3,828/0;
+    anubis full 394 pass / 5 skip / 0 fail across 42 files;
+    brand-inventory doc regen + curated README row updated.
+    Residuals: (c) README body/marketing/install docs, (d)
+    checklist, EXE/CRT optional theme, agent/profile prose data,
+    model-prompt identity lines. Next: (c) body or EXE/CRT,
+    director eyeball on slices 1-14 first.

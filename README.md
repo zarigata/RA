@@ -1,23 +1,26 @@
 <div align="center">
 
-<img src="docs/assets/ra-hero.svg" alt="RA — Relic Agent" width="100%">
+<img src="assets/brand/readme-header.svg" alt="FEVERBUG" width="100%">
 
 <br>
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-c89b4b?style=for-the-badge)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-AC91FF?style=for-the-badge)](LICENSE)
 [![verify](https://github.com/zarigata/RA/actions/workflows/test.yml/badge.svg)](https://github.com/zarigata/RA/actions/workflows/test.yml)
 [![Bun](https://img.shields.io/badge/runtime-Bun-141414?style=for-the-badge&logo=bun&logoColor=white)](https://bun.sh/)
 [![TypeScript](https://img.shields.io/badge/core-TypeScript-1f6feb?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 ![Local First](https://img.shields.io/badge/AI-local--first-3f7f68?style=for-the-badge)
-![Agents](https://img.shields.io/badge/agents-76%2B-b7791f?style=for-the-badge)
 ![MoA](https://img.shields.io/badge/orchestration-Mixture%20of%20Agents-734b9e?style=for-the-badge)
 
-### Describe the program. Let RA assemble the minds, tools, context, and verification needed to build it.
+### Code like it's 1999. Think like it's tomorrow.
 
-**RA is a local-first, provider-agnostic AI coding runtime built for serious vibe coding.**  
+**FeverBug** (formerly RA — Relic Agent) is a local-first, provider-agnostic AI coding runtime by [FeverDream.dev](https://feverdream.dev), built for serious vibe coding.
 It can use small local models for high-volume work, larger cloud models for hard problems, specialist agents for different engineering roles, and checkpoints/tests to keep autonomous work recoverable.
 
-[Quick start](#quick-start) · [TUI](#the-terminal-workspace) · [Why RA](#why-ra) · [Architecture](#how-ra-thinks) · [Agents](#the-egyptian-agent-legion) · [Models](#use-the-right-model-for-the-right-job) · [Roadmap](#where-ra-is-going)
+Your machine. Your rules. The `feverbug` command runs the same CLI as the legacy `ra` and `anubis` commands, which keep working during the migration.
+
+> **Honest status:** FeverBug is under active development. It is not yet proven better than established coding tools in head-to-head comparisons, and this README makes no such claim. Sections below still use the old RA name in places while the rebrand rolls out in stages.
+
+[Quick start](#quick-start) · [TUI](#the-terminal-workspace) · [Why FeverBug](#why-ra) · [Architecture](#how-ra-thinks) · [Agents](#the-egyptian-agent-legion) · [Models](#use-the-right-model-for-the-right-job) · [Roadmap](#where-ra-is-going)
 
 </div>
 

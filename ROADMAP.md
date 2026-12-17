@@ -1632,11 +1632,46 @@ minimal arm); token hunger ≠ score. Queue, in order:
   ablation runner (director-budget-gated) passes
   `reasoningInHistory` through run options like compactionPolicy;
   no live ablation runner. No UI changed, no captures.
+  *Tool-set preset live enforcement landed 2026-12-17 (loop
+  iteration, `84cef8e`):* measured the restriction seam first — no
+  native tool definitions are sent to the provider (messages only,
+  text-dialect hint); the capabilities set from
+  `resolveCapabilities` (frontmatter whitelist ∩ `--allowedTools`,
+  role/config denies, parent capabilities, read-only exclusions)
+  drives hint, MCP gating, and `execToolBlock` assertTool refusal.
+  `runTaskAgent` opt-in `toolSet` (`generic|minimal|bash-only`,
+  validated by name — hostile refused before any model call; unset
+  = current behaviour + run record unchanged) intersects the
+  preset (verb lists single-sourced from `harness/arms.ts` via
+  `ra/src/tool-set.ts`) into the whitelist before capabilities
+  resolve, so it only ever narrows: a bash-only run is offered only
+  BASH/DONE (edit-format hint line suppressed for preset runs) and
+  typed READ/EDIT calls are refused, not executed; `generic` is
+  the bench set and narrows a normal run (no task/mcp/web).
+  Preset rides continuations, escalation, subagent spawns; run
+  record stamps `toolSet` only when opted in. Ablation variant
+  carries `ArmRunConfig.toolSet`, changed-fields still exactly
+  `tools.verbs`; planner stays record-only. +13 tests
+  `ra/tests/tool-set-preset.test.ts` (registered; pure
+  resolver/intersection incl. hostile/huge/never-widens + scripted
+  fake-provider loop unset/bash-only/minimal/generic/
+  allowedTools-intersection/hostile-zero-calls); negative control
+  6 tests fail on pre-fix src. Scoped neighbours **142/0**; full
+  ra offline list in 2 chunks (temp HOME) **4,394 pass / 2 skip /
+  4 fail** — 2 pack-inventory temp-HOME env fails + 1 sessions
+  pagination 5 s timeout under contention (solo real-HOME re-run
+  of both files **31/0**) + 1 brand-inventory drift (regen in
+  proof commit) → effective **4,398/0**, 2 skip; anubis full
+  **394 pass / 5 skip / 0 fail** across 42 files. Bench seam:
+  planner stays record-only — a future ablation runner
+  (director-budget-gated) passes `toolSet` through run options
+  like compactionPolicy; no live ablation runner. No UI changed,
+  no captures.
   *Residuals:* full per-entry Lens read (live browser or export)
   — P11.3 stays partial until then; grok-build unverified; live
-  enforcement of bash-only scaffold / uncapped bound not
-  implemented; bench Scaffold policy field not yet wired (no live
-  ablation runner without director budget).
+  enforcement of uncapped bound not implemented; bench Scaffold
+  policy field not yet wired (no live ablation runner without
+  director budget).
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

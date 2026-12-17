@@ -115,7 +115,34 @@ interface LaneWindowState {
 interface GatewayCaps {
   tokenCap?: number;
   requestCap?: number;
+  /** Provider-reported remaining (ROADMAP 517) — a snapshot beside
+   * the ledger, never merged into ledger arithmetic. */
+  remainingTokens?: number;
+  remainingRequests?: number;
+  /** Provider-reported reset (ISO) for the snapshot above. */
+  resetAt?: string;
   observedAt: string;
+}
+
+/** Provider-reported limit snapshot for one lane (ROADMAP 517).
+ * Kept structurally separate from ledger-derived numbers so no
+ * surface can silently merge the two provenances. */
+export interface ProviderReportedLimits {
+  remainingTokens: number | null;
+  remainingRequests: number | null;
+  tokenCap: number | null;
+  requestCap: number | null;
+  resetAt: string | null;
+  resetInMs: number | null;
+  observedAt: string;
+}
+
+/** Hostile-header bound: finite, non-negative, sane magnitude. */
+const MAX_PROVIDER_LIMIT = 1e15;
+function saneLimit(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_PROVIDER_LIMIT
+    ? Math.floor(v)
+    : undefined;
 }
 
 interface LaneLedgerFile {
@@ -150,6 +177,9 @@ export interface LaneState {
   resetInMs: number;
   resetSource: "provider" | "window";
   capSource: "gateway" | "config" | "default";
+  /** Provider-reported snapshot, or null when no (fresh) headers
+   * were observed — surfaces then stay ledger-only (ROADMAP 517). */
+  providerReported: ProviderReportedLimits | null;
   provisional: boolean;
   degradeAt: number;
   queueResetThresholdMs: number;
@@ -212,8 +242,14 @@ export class LaneLedger {
         } else {
           for (const lane of LANES) {
             const caps = parsed.gatewayCaps[lane];
-            if (caps && (num(caps.tokenCap ?? 0) === null || num(caps.requestCap ?? 0) === null)) {
-              delete parsed.gatewayCaps[lane];
+            if (caps) {
+              // Strip hostile fields individually; a bad remaining
+              // value must not take the whole lane snapshot down.
+              for (const k of ["tokenCap", "requestCap", "remainingTokens", "remainingRequests"] as const) {
+                if (caps[k] !== undefined && saneLimit(caps[k]) === undefined) delete caps[k];
+              }
+              if (caps.resetAt !== undefined && !Number.isFinite(Date.parse(String(caps.resetAt)))) delete caps.resetAt;
+              if (typeof caps.observedAt !== "string") delete parsed.gatewayCaps[lane];
             }
           }
         }
@@ -290,6 +326,23 @@ export class LaneLedger {
     const exhausted = !!w.exhausted && now < resetAt;
     const fraction = exhausted ? Math.max(1, tokenFraction, requestFraction) : Math.max(tokenFraction, requestFraction);
     const capped = exhausted || (tokenCap > 0 && used >= tokenCap) || (requestCap > 0 && w.requests >= requestCap);
+    const gw = this.file.gatewayCaps?.[lane];
+    const gwReset = gw?.resetAt ? Date.parse(gw.resetAt) : NaN;
+    // A snapshot whose provider reset has passed is stale evidence:
+    // drop it whole rather than render yesterday's remaining.
+    const providerReported: ProviderReportedLimits | null =
+      gw && (gw.remainingTokens != null || gw.remainingRequests != null || gw.tokenCap != null || gw.requestCap != null) &&
+      !(Number.isFinite(gwReset) && gwReset <= now)
+        ? {
+            remainingTokens: gw.remainingTokens ?? null,
+            remainingRequests: gw.remainingRequests ?? null,
+            tokenCap: gw.tokenCap ?? null,
+            requestCap: gw.requestCap ?? null,
+            resetAt: Number.isFinite(gwReset) ? new Date(gwReset).toISOString() : null,
+            resetInMs: Number.isFinite(gwReset) ? Math.max(0, gwReset - now) : null,
+            observedAt: gw.observedAt,
+          }
+        : null;
     return {
       lane,
       usedTokens: used,
@@ -305,6 +358,7 @@ export class LaneLedger {
       resetInMs: Math.max(0, resetAt - now),
       resetSource: source,
       capSource,
+      providerReported,
       provisional: cfg.provisional && capSource !== "gateway",
       degradeAt: cfg.degradeAt,
       queueResetThresholdMs: cfg.queueResetThresholdMs,
@@ -356,10 +410,31 @@ export class LaneLedger {
     return lane;
   }
 
-  /** Gateway-reported limits (probe headers) override provisional caps. */
-  recordGatewayCaps(lane: Lane, caps: { tokenCap?: number; requestCap?: number }, now = this.nowFn()): void {
-    if (caps.tokenCap == null && caps.requestCap == null) return;
-    this.file.gatewayCaps = { ...(this.file.gatewayCaps ?? {}), [lane]: { ...caps, observedAt: new Date(now).toISOString() } };
+  /**
+   * Gateway-reported limits (probe headers) override provisional
+   * caps; remaining/reset ride along as a labelled provider-reported
+   * snapshot (ROADMAP 517). Partial headers merge over the previous
+   * snapshot; malformed/negative/huge values are dropped, never
+   * stored. Remaining never feeds ledger arithmetic.
+   */
+  recordGatewayCaps(
+    lane: Lane,
+    caps: { tokenCap?: number; requestCap?: number; remainingTokens?: number; remainingRequests?: number; resetAt?: string },
+    now = this.nowFn(),
+  ): void {
+    const clean: Omit<GatewayCaps, "observedAt"> = {};
+    for (const k of ["tokenCap", "requestCap", "remainingTokens", "remainingRequests"] as const) {
+      const v = saneLimit(caps[k]);
+      if (v !== undefined) clean[k] = v;
+    }
+    const reset = caps.resetAt ? Date.parse(caps.resetAt) : NaN;
+    if (Number.isFinite(reset)) clean.resetAt = new Date(reset).toISOString();
+    if (!Object.keys(clean).length) return;
+    const prev = this.file.gatewayCaps?.[lane];
+    this.file.gatewayCaps = {
+      ...(this.file.gatewayCaps ?? {}),
+      [lane]: { ...prev, ...clean, observedAt: new Date(now).toISOString() },
+    };
     this.save();
   }
 }
@@ -430,4 +505,21 @@ export function fmtResetIn(ms: number): string {
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/**
+ * One-line provider-reported segment for status/usage/Band, or null
+ * when no fresh snapshot exists (surface stays ledger-only). The
+ * label is part of the string so no caller can render the numbers
+ * unlabelled (ROADMAP 517).
+ */
+export function formatProviderReported(s: LaneState): string | null {
+  const pr = s.providerReported;
+  if (!pr) return null;
+  const parts: string[] = [];
+  if (pr.remainingTokens != null) parts.push(`${pr.remainingTokens.toLocaleString()} tok left`);
+  if (pr.remainingRequests != null) parts.push(`${pr.remainingRequests.toLocaleString()} req left`);
+  if (pr.resetInMs != null) parts.push(`resets in ${fmtResetIn(pr.resetInMs)}`);
+  if (!parts.length) return null;
+  return `provider-reported: ${parts.join(" · ")} (observed ${pr.observedAt})`;
 }

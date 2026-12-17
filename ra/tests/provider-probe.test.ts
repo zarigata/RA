@@ -66,11 +66,41 @@ describe("probe mapping", () => {
       expect(ledger.state("leverage", T0).tokenCap).toBe(777_000);
       expect(ledger.state("volume", T0).requestCap).toBe(222);
       expect(ledger.state("local", T0).capSource).toBe("default"); // local windows stay RA's own
+      // ROADMAP 517: remaining folds provider-reported beside the
+      // ledger (fake gateway defaults remaining = cap here), local
+      // stays ledger-only, healthy reset does not mark lanes capped.
+      expect(r.rateLimit.remainingTokens).toBe(777_000);
+      expect(r.rateLimit.remainingRequests).toBe(222);
+      expect(ledger.state("leverage", T0).providerReported?.remainingTokens).toBe(777_000);
+      expect(ledger.state("volume", T0).providerReported?.remainingRequests).toBe(222);
+      expect(ledger.state("local", T0).providerReported).toBeNull();
+      expect(ledger.state("leverage", T0).capped).toBe(false);
+      expect(formatProbeResult(r)).toContain("provider-reported limits:");
+      expect(formatProbeResult(r)).not.toContain(FAKE_TOKEN);
     } finally {
       gw.stop();
     }
   });
 });
+
+  test("absent limit headers stay ledger-only; hostile headers dropped (ROADMAP 517)", async () => {
+    const dir = tmpTracker.dir("ra-probe-");
+    const mk = (headers: Record<string, string>) => (async () =>
+      Response.json({ data: [{ id: "opus-5" }] }, { headers })) as unknown as typeof fetch;
+    const cfg = configFor("http://127.0.0.1:9/v1");
+    const ledger1 = new LaneLedger(join(dir, "a.json"), structuredClone(DEFAULT_LANE_WINDOWS), () => T0);
+    const r1 = await probeProvider("feverdream", cfg, { FEVERDREAM_TOKEN: "x" }, { writeMap: false, ledger: ledger1, now: () => T0, fetchFn: mk({}) });
+    expect(r1.rateLimit.remainingTokens).toBeUndefined();
+    expect(ledger1.state("leverage", T0).providerReported).toBeNull();
+    const ledger2 = new LaneLedger(join(dir, "b.json"), structuredClone(DEFAULT_LANE_WINDOWS), () => T0);
+    const r2 = await probeProvider("feverdream", cfg, { FEVERDREAM_TOKEN: "x" }, {
+      writeMap: false, ledger: ledger2, now: () => T0,
+      fetchFn: mk({ "x-ratelimit-remaining-tokens": "-50", "x-ratelimit-remaining-requests": "99999999999999999999", "x-ratelimit-limit-tokens": "abc" }),
+    });
+    expect(r2.rateLimit.remainingTokens).toBeUndefined();
+    expect(r2.rateLimit.remainingRequests).toBeUndefined();
+    expect(ledger2.state("leverage", T0).providerReported).toBeNull();
+  });
 
 describe("probe failures (token-day contract)", () => {
   test("missing token env → exit 4 naming the variable", async () => {

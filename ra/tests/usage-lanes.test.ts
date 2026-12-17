@@ -8,12 +8,12 @@ import { describe, test, expect, beforeEach, afterAll } from "bun:test";
 import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
 const tmpTracker = makeTmpTracker();
 afterAll(() => tmpTracker.cleanup());
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   LaneLedger, laneWindowsFromConfig, LaneConfigError, recordLaneFromChat, recordLaneHintFromError,
-  DEFAULT_LANE_WINDOWS, type LaneWindowConfig,
+  DEFAULT_LANE_WINDOWS, formatProviderReported, type LaneWindowConfig,
 } from "../src/usage-lanes.ts";
 import { laneForModel, classForRole, classForBenchTier, eligibleLanes } from "../src/lanes.ts";
 
@@ -148,6 +148,53 @@ describe("provider reset derivation", () => {
   });
 });
 
+describe("provider-reported limits beside the ledger (ROADMAP 517)", () => {
+  test("remaining/reset stored labelled-separate; ledger arithmetic untouched", () => {
+    const ledger = new LaneLedger(path, windows({ leverage: { tokenCap: 1000 } }), () => T0);
+    ledger.record("feverdream/claude-opus-5", { tokensIn: 400, tokensOut: 0, estimated: false }, T0);
+    expect(ledger.state("leverage", T0).providerReported).toBeNull(); // absent headers: ledger-only
+    expect(formatProviderReported(ledger.state("leverage", T0))).toBeNull();
+    ledger.recordGatewayCaps("leverage", {
+      tokenCap: 1000, requestCap: 50, remainingTokens: 123, remainingRequests: 7,
+      resetAt: new Date(T0 + 1_800_000).toISOString(),
+    }, T0);
+    const s = ledger.state("leverage", T0);
+    expect(s.remainingTokens).toBe(600); // ledger-derived, NOT the provider's 123
+    expect(s.providerReported?.remainingTokens).toBe(123);
+    expect(s.providerReported?.remainingRequests).toBe(7);
+    expect(s.providerReported?.resetInMs).toBe(1_800_000);
+    expect(s.providerReported?.observedAt).toBe(new Date(T0).toISOString());
+    const line = formatProviderReported(s)!;
+    expect(line).toContain("provider-reported: 123 tok left");
+    expect(line).toContain("7 req left");
+    // Other lanes stay ledger-only; snapshot persists across instances.
+    expect(ledger.state("volume", T0).providerReported).toBeNull();
+    const again = new LaneLedger(path, windows({ leverage: { tokenCap: 1000 } }), () => T0);
+    expect(again.state("leverage", T0).providerReported?.remainingTokens).toBe(123);
+  });
+
+  test("hostile values dropped, partial headers merge, stale reset drops snapshot", () => {
+    const ledger = new LaneLedger(path, windows(), () => T0);
+    ledger.recordGatewayCaps("volume", { remainingTokens: -5, remainingRequests: Number.NaN, tokenCap: 1e30, resetAt: "not-a-date" }, T0);
+    expect(ledger.state("volume", T0).providerReported).toBeNull();
+    ledger.recordGatewayCaps("volume", { remainingTokens: 500, resetAt: new Date(T0 + 60_000).toISOString() }, T0);
+    ledger.recordGatewayCaps("volume", { remainingRequests: 9 }, T0); // partial: keeps tokens+reset
+    const s = ledger.state("volume", T0);
+    expect(s.providerReported?.remainingTokens).toBe(500);
+    expect(s.providerReported?.remainingRequests).toBe(9);
+    // Reset passes: snapshot is stale evidence, surface returns to ledger-only.
+    expect(ledger.state("volume", T0 + 61_000).providerReported).toBeNull();
+    // Hostile on-disk fields stripped individually, lane survives.
+    const raw = JSON.parse(readFileSync(path, "utf-8"));
+    raw.gatewayCaps.volume.remainingTokens = "999999; DROP";
+    raw.gatewayCaps.volume.remainingRequests = -1;
+    writeFileSync(path, JSON.stringify(raw), "utf-8");
+    const reloaded = new LaneLedger(path, windows(), () => T0);
+    expect(reloaded.state("volume", T0).providerReported?.remainingTokens ?? null).toBeNull();
+    expect(reloaded.state("volume", T0).providerReported?.remainingRequests ?? null).toBeNull();
+  });
+});
+
 describe("persistence + config", () => {
   test("ledger persists across instances; corrupt file backs up and starts fresh", () => {
     const a = new LaneLedger(path, windows(), () => T0);
@@ -195,6 +242,24 @@ describe("ra usage CLI", () => {
     expect(text.code).toBe(0);
     expect(text.out).toContain("leverage");
     expect(text.out).toContain("resets in");
+    expect(text.out).toContain("ledger-derived:");
+    expect(text.out).toContain("provider-reported: none observed (ledger only)");
+    // Seed a provider-reported snapshot; both surfaces label both numbers.
+    mkdirSync(join(home, ".ra"), { recursive: true });
+    const seed = new LaneLedger(join(home, ".ra", "usage-lanes.json"), windows(), () => Date.now());
+    seed.recordGatewayCaps("leverage", { remainingTokens: 4242, remainingRequests: 33, resetAt: new Date(Date.now() + 3_600_000).toISOString() });
+    const usage2 = await run(["usage", "--lane", "leverage"]);
+    expect(usage2.out).toContain("ledger-derived:");
+    expect(usage2.out).toContain("provider-reported: 4,242 tok left");
+    expect(usage2.out).toContain("33 req left");
+    const status = await run(["status"]);
+    expect(status.code).toBe(0);
+    expect(status.out).toContain("Lane leverage: ledger-derived");
+    expect(status.out).toContain("provider-reported: 4,242 tok left");
+    const statusJson = await run(["status", "--json"]);
+    const parsedStatus = JSON.parse(statusJson.out) as { lanes: Array<{ lane: string; providerReported: { remainingTokens: number } | null }> };
+    expect(parsedStatus.lanes.find((l) => l.lane === "leverage")?.providerReported?.remainingTokens).toBe(4242);
+    expect(parsedStatus.lanes.find((l) => l.lane === "local")?.providerReported).toBeNull();
     const json = await run(["usage", "--lane", "volume", "--json"]);
     expect(json.code).toBe(0);
     const parsed = JSON.parse(json.out) as { lanes: Array<{ lane: string; provisional: boolean }> };

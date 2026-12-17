@@ -63,6 +63,7 @@ export interface ProbeResult {
     tokenCap?: number;
     requestCap?: number;
     remainingTokens?: number;
+    remainingRequests?: number;
   };
   mapPath?: string;
 }
@@ -80,9 +81,10 @@ function expandEnv(raw: string, env: Record<string, string | undefined>): { valu
 
 function headerNum(headers: Headers, name: string): number | undefined {
   const raw = headers.get(name);
-  if (raw == null) return undefined;
+  if (raw == null || !raw.trim()) return undefined;
   const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : undefined;
+  // Hostile headers (negative/huge/non-numeric) are dropped, never folded.
+  return Number.isFinite(n) && n >= 0 && n <= 1e15 ? Math.floor(n) : undefined;
 }
 
 export interface ProbeOptions {
@@ -170,6 +172,7 @@ async function probeProviderInner(
     ...(headerNum(res.headers, "x-ratelimit-limit-tokens") != null ? { tokenCap: headerNum(res.headers, "x-ratelimit-limit-tokens") } : {}),
     ...(headerNum(res.headers, "x-ratelimit-limit-requests") != null ? { requestCap: headerNum(res.headers, "x-ratelimit-limit-requests") } : {}),
     ...(headerNum(res.headers, "x-ratelimit-remaining-tokens") != null ? { remainingTokens: headerNum(res.headers, "x-ratelimit-remaining-tokens") } : {}),
+    ...(headerNum(res.headers, "x-ratelimit-remaining-requests") != null ? { remainingRequests: headerNum(res.headers, "x-ratelimit-remaining-requests") } : {}),
   };
 
   const laneOrder: Record<Lane, number> = { leverage: 0, volume: 1, local: 2 };
@@ -204,12 +207,20 @@ async function probeProviderInner(
 
   // Gateway-reported limits override provisional lane caps for the
   // gateway lanes (leverage + volume); local windows are RA's own.
-  if (opts.ledger && (rateLimit.tokenCap != null || rateLimit.requestCap != null)) {
+  // Remaining/reset fold as a labelled provider-reported snapshot
+  // beside the ledger (ROADMAP 517) — never into ledger arithmetic.
+  if (opts.ledger && (rateLimit.tokenCap != null || rateLimit.requestCap != null || rateLimit.remainingTokens != null || rateLimit.remainingRequests != null || rateLimit.resetAt)) {
     for (const lane of ["leverage", "volume"] as Lane[]) {
-      opts.ledger.recordGatewayCaps(lane, { tokenCap: rateLimit.tokenCap, requestCap: rateLimit.requestCap }, opts.now?.() ?? Date.now());
+      opts.ledger.recordGatewayCaps(lane, {
+        tokenCap: rateLimit.tokenCap, requestCap: rateLimit.requestCap,
+        remainingTokens: rateLimit.remainingTokens, remainingRequests: rateLimit.remainingRequests,
+        resetAt: rateLimit.resetAt,
+      }, opts.now?.() ?? Date.now());
     }
   }
-  if (opts.ledger && (rateLimit.resetAt || rateLimit.retryAfterMs != null)) {
+  // A reset header on a healthy probe is window info, not exhaustion:
+  // only a provider-reported zero remaining marks the lane spent.
+  if (opts.ledger && (rateLimit.remainingTokens === 0 || rateLimit.remainingRequests === 0) && (rateLimit.resetAt || rateLimit.retryAfterMs != null)) {
     for (const lane of ["leverage", "volume"] as Lane[]) {
       opts.ledger.recordHint(lane, { retryAfterMs: rateLimit.retryAfterMs, resetAt: rateLimit.resetAt }, opts.now?.() ?? Date.now());
     }
@@ -293,8 +304,8 @@ export function formatProbeResult(r: ProbeResult): string {
     }
   }
   const rl = r.rateLimit;
-  if (rl.tokenCap != null || rl.requestCap != null || rl.resetAt) {
-    lines.push(`  gateway limits: ${rl.tokenCap != null ? `${rl.tokenCap.toLocaleString()} tok` : ""}${rl.requestCap != null ? ` · ${rl.requestCap} req` : ""}${rl.resetAt ? ` · resets ${rl.resetAt}` : ""} (folded into lane ledger)`);
+  if (rl.tokenCap != null || rl.requestCap != null || rl.remainingTokens != null || rl.remainingRequests != null || rl.resetAt) {
+    lines.push(`  provider-reported limits: ${rl.tokenCap != null ? `${rl.tokenCap.toLocaleString()} tok cap` : ""}${rl.requestCap != null ? ` · ${rl.requestCap} req cap` : ""}${rl.remainingTokens != null ? ` · ${rl.remainingTokens.toLocaleString()} tok left` : ""}${rl.remainingRequests != null ? ` · ${rl.remainingRequests.toLocaleString()} req left` : ""}${rl.resetAt ? ` · resets ${rl.resetAt}` : ""} (caps folded into lane ledger; remaining kept provider-reported beside it)`);
   }
   if (r.mapPath) lines.push(`  map: ${r.mapPath}`);
   return lines.join("\n");

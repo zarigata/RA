@@ -1262,6 +1262,21 @@ if (args[0] === "status") {
   const { resolveRunHarness, profileSummary } = await import("./harness/wiring.ts");
   const harnessFor = (m: string | null | undefined) => (m ? profileSummary(resolveRunHarness(m)) : null);
   const harness = { model: harnessFor(cfg.model), small: harnessFor(cfg.small_model) };
+  // ROADMAP 517: lane windows on status — ledger-derived numbers and
+  // the provider-reported snapshot side by side, each labelled;
+  // absent headers stay ledger-only. A bad lanes config degrades to
+  // a named line, never takes status down.
+  const { LaneLedger, laneLedgerPath, laneWindowsFromConfig, formatProviderReported } = await import("./usage-lanes.ts");
+  const { LANES: STATUS_LANES } = await import("./lanes.ts");
+  let laneStates: ReturnType<LaneLedger["state"]>[] = [];
+  let laneError: string | null = null;
+  try {
+    const ledger = new LaneLedger(laneLedgerPath(), laneWindowsFromConfig(cfg), () => Date.now(), new Set(STATUS_LANES.filter((l) => cfg.lanes?.[l])));
+    laneStates = STATUS_LANES.map((l) => ledger.state(l));
+  } catch (e) {
+    laneError = e instanceof Error ? e.message : String(e);
+  }
+  const laneJson = laneStates.map((s) => ({ ...s, remainingTokens: Number.isFinite(s.remainingTokens) ? s.remainingTokens : null }));
   if (args.includes("--json")) {
     console.log(JSON.stringify({
       ok: true,
@@ -1280,6 +1295,8 @@ if (args[0] === "status") {
         at: last.at,
       } : null,
       usage: buildReport(loadUsage()),
+      lanes: laneJson,
+      ...(laneError ? { lanesError: laneError } : {}),
     }, null, 2));
     process.exit(0);
   }
@@ -1297,6 +1314,11 @@ if (args[0] === "status") {
       }),
       harnessLine("model", harness.model),
       harnessLine("small", harness.small),
+      ...(laneError ? [`Lanes: unavailable (${laneError})`] : laneStates.map((s) => {
+        const pr = formatProviderReported(s);
+        const left = Number.isFinite(s.remainingTokens) ? `${s.remainingTokens.toLocaleString()} tok left` : "uncapped";
+        return `Lane ${s.lane}: ledger-derived ${s.usedTokens.toLocaleString()} tok used · ${left} · ${s.requests} req${pr ? ` · ${pr}` : " · provider-reported: none observed (ledger only)"}`;
+      })),
     ]
       .filter(Boolean)
       .join("\n"),
@@ -3329,7 +3351,7 @@ if (args[0] === "usage") {
   // Per-lane usage windows (P5.1-prep): the ledger the usage-aware
   // router paces by. Caps are provisional until gateway headers
   // confirm them (docs/PROVIDERS.md).
-  const { LaneLedger, laneLedgerPath, laneWindowsFromConfig, LaneConfigError, fmtResetIn } = await import("./usage-lanes.ts");
+  const { LaneLedger, laneLedgerPath, laneWindowsFromConfig, LaneConfigError, fmtResetIn, formatProviderReported } = await import("./usage-lanes.ts");
   const { LANES } = await import("./lanes.ts");
   const laneFlag = flagValue("--lane");
   if (laneFlag && !(LANES as readonly string[]).includes(laneFlag)) {
@@ -3352,8 +3374,9 @@ if (args[0] === "usage") {
       const cap = s.tokenCap > 0 ? s.tokenCap.toLocaleString() : "uncapped";
       const pct = s.tokenCap > 0 ? `${Math.round(s.fraction * 100)}%` : "—";
       const remaining = Number.isFinite(s.remainingTokens) ? s.remainingTokens.toLocaleString() : "∞";
+      const pr = formatProviderReported(s);
       console.log(
-        `  ${s.lane.padEnd(9)} ${s.usedTokens.toLocaleString()} / ${cap} tok (${pct}) · ${remaining} left · ${s.requests} req${s.requestCap ? `/${s.requestCap}` : ""} · resets in ${fmtResetIn(s.resetInMs)} (${s.resetSource}, caps: ${s.capSource}${s.provisional ? ", provisional" : ""})${s.capped ? " · CAPPED" : ""}${s.estimatedTokens ? ` · ${s.estimatedTokens.toLocaleString()} estimated` : ""}`,
+        `  ${s.lane.padEnd(9)} ledger-derived: ${s.usedTokens.toLocaleString()} / ${cap} tok (${pct}) · ${remaining} left · ${s.requests} req${s.requestCap ? `/${s.requestCap}` : ""} · resets in ${fmtResetIn(s.resetInMs)} (${s.resetSource}, caps: ${s.capSource}${s.provisional ? ", provisional" : ""})${s.capped ? " · CAPPED" : ""}${s.estimatedTokens ? ` · ${s.estimatedTokens.toLocaleString()} estimated` : ""}${pr ? ` · ${pr}` : " · provider-reported: none observed (ledger only)"}`,
       );
     }
     process.exit(EXIT.OK);

@@ -185,6 +185,21 @@ describe("band + board derivation", () => {
     expect(html).toContain("lane-bar hot"); // volume ≥80% renders hot
     expect(html).toContain("resets in 5h");
     expect(html).toContain("provisional cap");
+    expect(html).toContain("ledger-derived");
+    // Server-rendered band only (client script carries the literal):
+    expect(html.split("<script>")[0]).not.toContain("provider-reported:");
+    // ROADMAP 517: provider-reported remaining renders beside the
+    // ledger numbers, labelled; ledger fraction unchanged.
+    ledger.recordGatewayCaps("leverage", { remainingTokens: 123_456, remainingRequests: 42, resetAt: new Date(T0 + 3_600_000).toISOString() }, T0);
+    const lanes2 = laneBandStates([ledger.state("leverage", T0), ledger.state("volume", T0), ledger.state("local", T0)]);
+    expect(lanes2[0]!.providerReported?.remainingTokens).toBe(123_456);
+    expect(lanes2[0]!.fraction).toBeCloseTo(0.62);
+    expect(lanes2[1]!.providerReported).toBeNull();
+    const state2 = buildBoardState(seededStore(), T0, diffCwd);
+    state2.band = buildBand(seededStore().tree(), T0, lanes2);
+    const html2 = renderBoard(state2);
+    expect(html2).toContain("provider-reported:");
+    expect(html2).toContain("42 req left");
   });
 
   test("task rows sum tokens/cost and compute tool-worker reuse", () => {

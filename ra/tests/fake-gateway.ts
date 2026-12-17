@@ -22,6 +22,8 @@ export function startFakeGateway(opts: {
   models?: string[];
   tokenCap?: number;
   requestCap?: number;
+  remainingTokens?: number;
+  remainingRequests?: number;
   resetInMs?: number;
   now?: () => number;
 } = {}): FakeGateway {
@@ -41,7 +43,8 @@ export function startFakeGateway(opts: {
       const rlHeaders = {
         "x-ratelimit-limit-tokens": String(opts.tokenCap ?? 500_000),
         "x-ratelimit-limit-requests": String(opts.requestCap ?? 300),
-        "x-ratelimit-remaining-tokens": String(opts.tokenCap ?? 500_000),
+        "x-ratelimit-remaining-tokens": String(opts.remainingTokens ?? opts.tokenCap ?? 500_000),
+        "x-ratelimit-remaining-requests": String(opts.remainingRequests ?? opts.requestCap ?? 300),
         "x-ratelimit-reset": String(resetEpochS),
       };
       if (url.pathname === "/v1/models") {

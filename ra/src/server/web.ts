@@ -441,6 +441,9 @@ export interface LaneBandState {
   provisional: boolean;
   capped: boolean;
   capSource: string;
+  /** ROADMAP 517: provider-reported remaining beside the
+   * ledger-derived used/cap; null = ledger-only. */
+  providerReported: { remainingTokens: number | null; remainingRequests: number | null; resetAt: string | null; observedAt: string } | null;
 }
 
 export function laneBandStates(states: LaneState[]): LaneBandState[] {
@@ -455,6 +458,9 @@ export function laneBandStates(states: LaneState[]): LaneBandState[] {
     provisional: s.provisional,
     capped: s.capped,
     capSource: s.capSource,
+    providerReported: s.providerReported
+      ? { remainingTokens: s.providerReported.remainingTokens, remainingRequests: s.providerReported.remainingRequests, resetAt: s.providerReported.resetAt, observedAt: s.providerReported.observedAt }
+      : null,
   }));
 }
 
@@ -1599,7 +1605,11 @@ function renderBand(band: BandState): string {
       const hot = l.fraction >= 0.8;
       const cap = l.capTokens != null ? fmtTokens(l.capTokens) : "uncapped";
       const value = `${l.capped ? "CAPPED · " : ""}${pct}% · ${fmtTokens(l.usedTokens)}/${cap}`;
-      const sub = `resets in ${fmtResetIn(l.resetInMs)} · ${l.requests} req${l.provisional ? " · provisional cap" : ""}`;
+      const pr = l.providerReported;
+      const prText = pr && (pr.remainingTokens != null || pr.remainingRequests != null)
+        ? ` · provider-reported: ${[pr.remainingTokens != null ? `${fmtTokens(pr.remainingTokens)} tok left` : "", pr.remainingRequests != null ? `${pr.remainingRequests} req left` : ""].filter(Boolean).join(" · ")}`
+        : "";
+      const sub = `ledger-derived · resets in ${fmtResetIn(l.resetInMs)} · ${l.requests} req${l.provisional ? " · provisional cap" : ""}${prText}`;
       // No style attribute (CSP hash migration): the fill width rides
       // as data and the client sets it via CSSOM on hydration — CSP
       // blocks parsed style attributes but never CSSOM. Clamped both
@@ -3275,7 +3285,9 @@ function renderBand(band) {
     d.appendChild(lv);
     const mins = Math.round(l.resetInMs / 60000);
     const resetIn = l.resetInMs <= 0 ? 'now' : mins < 60 ? mins + 'm' : Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm';
-    const laneSub = 'resets in ' + resetIn + ' · ' + l.requests + ' req' + (l.provisional ? ' · provisional cap' : '');
+    const pr = l.providerReported;
+    const prParts = pr ? [pr.remainingTokens != null ? fmtTokens(pr.remainingTokens) + ' tok left' : '', pr.remainingRequests != null ? pr.remainingRequests + ' req left' : ''].filter(Boolean) : [];
+    const laneSub = 'ledger-derived · resets in ' + resetIn + ' · ' + l.requests + ' req' + (l.provisional ? ' · provisional cap' : '') + (prParts.length ? ' · provider-reported: ' + prParts.join(' · ') : '');
     lv.title = laneValue + ' — ' + laneSub;
     d.appendChild(el('span', 'stat-sub', laneSub));
     const bar = el('span', 'lane-bar' + (l.fraction >= 0.8 ? ' hot' : ''));

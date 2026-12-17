@@ -323,9 +323,10 @@ describe("de-slop craft (P9.2)", () => {
   test("no emoji in served HTML; no hieroglyph by default, Egyptian opt-in (P10.5)", () => {
     expect(html).not.toMatch(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]/u);
     expect(html).not.toMatch(/[\u{13000}-\u{1342F}]/u);
-    expect(html).toContain("<h1>RA Board</h1>");
+    expect(html).toContain(">FEVERBUG <span class=\"brand-board\">Board</span></h1>");
     const egyptian = renderBoard(controlledState(), { egyptian: true });
-    expect(egyptian).toContain('<span class="eye" aria-hidden="true">𓂀</span> RA Board');
+    expect(egyptian).toContain('<span class="eye" aria-hidden="true">𓂀</span> ');
+    expect(egyptian).toContain('>FEVERBUG <span class="brand-board">Board</span></h1>');
   });
 
   test("no external assets: zero http/https URLs in served HTML", () => {

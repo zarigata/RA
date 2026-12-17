@@ -35,6 +35,7 @@ import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError, type W
 import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalStatusStore } from "../bench/status.ts";
 import { defaultGateStatePath, loadGateState, type GateStateEntry } from "../harness/iterate.ts";
 import { RA_ROOT } from "../paths.ts";
+import { BRAND } from "../brand.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { egyptianStylingEnabled, levelDisplayName, roleDisplayName } from "../../../anubis/src/ui.ts";
@@ -1866,18 +1867,23 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
  *  the ink Board meet without a seam. */
 export const BOARD_THEME_COLOR = "#0f1116";
 
-/** Crafted tab icon (P9 starter craft, 2026-12-15; P10.5 plain
- *  default 2026-12-16): a brass diamond mark in ink/stone/brass —
- *  no hieroglyph/Eye ornament, no emoji, no external asset, legible
- *  at 16px (thick strokes, one diamond, one stone core). Served
- *  same-origin at /favicon.svg so CSP img-src 'self' covers it;
- *  constant bytes, cacheable. */
+/** Crafted tab icon (P9 starter craft; P12.5 slice 1 FEVERBUG,
+ *  2026-12-16): geometric CRT-beetle mark from BRAND registry tokens
+ *  (violet shell, acid-lime stripe/legs, CRT-cyan eyes on void) —
+ *  silhouette stays readable one-color, no hieroglyph/Eye ornament
+ *  (Egyptian stays opt-in in-page), no emoji, no external asset,
+ *  legible at 16px. Interim mark, not the P12.5(a) production asset.
+ *  Served same-origin at /favicon.svg so CSP img-src 'self' covers
+ *  it; constant bytes, cacheable. */
 export const BOARD_FAVICON_SVG =
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
-  `<rect width="64" height="64" rx="12" fill="#0f1116"/>` +
-  `<path d="M32 8 54 32 32 56 10 32Z" fill="#161a21" stroke="#e6c15c" stroke-width="5" stroke-linejoin="round"/>` +
-  `<path d="M32 20 44 32 32 44 20 32Z" fill="#c9a227"/>` +
-  `<circle cx="32" cy="32" r="4" fill="#f2ecdc"/>` +
+  `<rect width="64" height="64" rx="12" fill="${BRAND.theme.dark.void}"/>` +
+  `<path d="M22 18 14 8M42 18 50 8" stroke="${BRAND.theme.dark.violet}" stroke-width="4" stroke-linecap="round"/>` +
+  `<path d="M16 34 6 30M16 44 6 48M48 34 58 30M48 44 58 48" stroke="${BRAND.theme.dark.lime}" stroke-width="4" stroke-linecap="round"/>` +
+  `<ellipse cx="32" cy="38" rx="16" ry="19" fill="${BRAND.theme.dark.violet}"/>` +
+  `<rect x="29" y="21" width="6" height="34" rx="3" fill="${BRAND.theme.dark.lime}"/>` +
+  `<circle cx="25" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/>` +
+  `<circle cx="39" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/>` +
   `</svg>`;
 
 export const BOARD_CSS = `
@@ -1890,6 +1896,12 @@ export const BOARD_CSS = `
   --line:#39414f;--line-soft:#2a313d;
   --text:#f2ecdc;--dim:#c4bca6;--brass:#c9a227;--brass2:#e6c15c;
   --on-brass:#201806;--ok:#84cf96;--err:#ef9a86;--run:#e6c15c;--saved:#a7b8cc;
+  /* P12.5 slice 1: FEVERBUG accent tokens from BRAND registry,
+     header/brand-mark/mode-toggle only (full theme is a later
+     slice); every text pairing AA-pinned in board-feverbug tests. */
+  --brand-violet:${BRAND.theme.dark.violet};--brand-lime:${BRAND.theme.dark.lime};
+  --brand-cyan:${BRAND.theme.dark.cyan};--brand-void:${BRAND.theme.dark.void};
+  --brand-black:${BRAND.theme.dark.blackInk};
   --s1:.25rem;--s2:.5rem;--s3:.75rem;--s4:1rem;--s5:1.5rem;--s6:2.25rem;
   --fs-xs:.72rem;--fs-sm:.82rem;--fs-md:.92rem;--fs-lg:1.05rem;--fs-xl:1.35rem;--fs-2xl:1.9rem;
   --radius:4px;--radius-lg:8px;
@@ -1906,9 +1918,12 @@ a{color:var(--brass2)}
 .skip-link:focus{left:var(--s3);top:var(--s3)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 /* ---- header + mode toggle ---- */
-header{display:flex;align-items:center;gap:var(--s4);padding:var(--s3) var(--s5);border-bottom:1px solid var(--line);flex-wrap:wrap}
-header h1{font-family:var(--font-display);font-size:var(--fs-xl);font-weight:600;margin:0;letter-spacing:.02em;white-space:nowrap}
-header h1 .eye{color:var(--brass2)}
+header{display:flex;align-items:center;gap:var(--s4);padding:var(--s3) var(--s5);border-bottom:2px solid var(--brand-violet);flex-wrap:wrap}
+header h1{font-family:var(--font-display);font-size:var(--fs-xl);font-weight:600;margin:0;letter-spacing:.02em;white-space:nowrap;display:flex;align-items:center;gap:.5rem}
+header h1 .eye{color:var(--brand-violet)}
+header h1 .brand-mark{flex:none;display:block}
+header h1 .brand-board{color:var(--brand-violet)}
+header .sub .formerly{color:var(--brand-cyan)}
 header .sub{color:var(--dim);font-size:var(--fs-sm)}
 #health{margin-left:auto;color:var(--dim);font-size:var(--fs-xs);font-family:var(--font-mono)}
 body[data-mode="starter"] #health{font-family:var(--font);font-size:var(--fs-sm)}
@@ -1925,13 +1940,13 @@ body[data-mode="starter"] #connection-notice[data-connection="stopped"] .conn-st
 body[data-mode="advanced"] #connection-notice[data-connection="retrying"] .conn-advanced-retrying,
 body[data-mode="advanced"] #connection-notice[data-connection="closed"] .conn-advanced-closed,
 body[data-mode="advanced"] #connection-notice[data-connection="stopped"] .conn-advanced-stopped{display:inline}
-.mode-toggle{display:inline-flex;border:1px solid var(--brass);border-radius:var(--radius);overflow:hidden}
+.mode-toggle{display:inline-flex;border:1px solid var(--brand-violet);border-radius:var(--radius);overflow:hidden}
 .mode-toggle button{background:var(--panel);color:var(--dim);border:none;font:inherit;font-size:var(--fs-sm);font-weight:600;padding:.45rem 1rem;cursor:pointer;min-height:2.5rem}
-.mode-toggle button[aria-pressed="true"]{background:var(--brass2);color:var(--on-brass)}
+.mode-toggle button[aria-pressed="true"]{background:var(--brand-lime);color:var(--brand-black)}
 .mode-toggle button:hover{color:var(--text)}
-.mode-toggle button[aria-pressed="true"]:hover{color:var(--on-brass)}
+.mode-toggle button[aria-pressed="true"]:hover{color:var(--brand-black)}
 #palette-btn{background:var(--panel);border:1px solid var(--line);color:var(--dim);font:inherit;font-size:var(--fs-sm);padding:.45rem .8rem;border-radius:var(--radius);cursor:pointer;min-height:2.5rem}
-#palette-btn:hover{color:var(--text);border-color:var(--brass)}
+#palette-btn:hover{color:var(--text);border-color:var(--brand-violet)}
 #palette-btn kbd{font-family:var(--font-mono);font-size:var(--fs-xs);border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 .3rem;margin-left:.4rem;color:var(--text)}
 /* mode visibility: both modes are server-rendered; CSS shows one.
    Default (no JS, no saved pref) is starter. */
@@ -2719,19 +2734,19 @@ function refreshConnectionChrome() {
     notice.hidden = !shown;
     notice.dataset.connection = shown ? connectionState : 'retrying';
     const title = notice.querySelector('strong');
-    if (title) title.textContent = connectionState === 'stopped' ? 'RA stopped.' : 'Connection lost.';
+    if (title) title.textContent = connectionState === 'stopped' ? '${BRAND.proseName} stopped.' : 'Connection lost.';
   }
   const health = document.getElementById('health');
   if (!health) return;
   const starter = document.body.dataset.mode !== 'advanced';
   if (shown) {
     health.textContent = starter
-      ? (connectionState === 'stopped' ? 'RA stopped on this computer' : 'Not connected right now')
+      ? (connectionState === 'stopped' ? '${BRAND.proseName} stopped on this computer' : 'Not connected right now')
       : connectionState === 'stopped'
         ? 'daemon stopped · SSE closed by shutdown notice'
         : 'daemon unreachable · SSE ' + (connectionState === 'closed' ? 'closed' : 'retrying');
   } else if (starter) {
-    health.textContent = 'Connected to RA on this computer';
+    health.textContent = 'Connected to ${BRAND.proseName} on this computer';
   } else {
     health.textContent = 'daemon pid ' + lastHealth.pid + ' · up ' + Math.round(lastHealth.uptimeMs / 1000) + 's' + (lastHealthSuffix ? ' · ' + lastHealthSuffix : '');
   }
@@ -6448,6 +6463,16 @@ export function renderBoard(
   const eye = (opts.egyptian ?? egyptianStylingEnabled())
     ? `<span class="eye" aria-hidden="true">𓂀</span> `
     : "";
+  // P12.5 slice 1: FEVERBUG beetle mark (registry tokens, decorative
+  // — the h1 text carries the name). Same shapes as the favicon.
+  const brandMark =
+    `<svg class="brand-mark" width="26" height="26" viewBox="0 0 64 64" aria-hidden="true" focusable="false">` +
+    `<path d="M22 18 14 8M42 18 50 8" stroke="${BRAND.theme.dark.violet}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
+    `<path d="M16 34 6 30M16 44 6 48M48 34 58 30M48 44 58 48" stroke="${BRAND.theme.dark.lime}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
+    `<ellipse cx="32" cy="38" rx="16" ry="19" fill="${BRAND.theme.dark.violet}"/>` +
+    `<rect x="29" y="21" width="6" height="34" rx="3" fill="${BRAND.theme.dark.lime}"/>` +
+    `<circle cx="25" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/>` +
+    `<circle cx="39" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/></svg>`;
   const mode: BoardMode = opts.mode === "advanced" ? "advanced" : "starter";
   // Embedded JSON is the live slice only: the client render path
   // reads nothing else, and the static sections are already
@@ -6456,20 +6481,20 @@ export function renderBoard(
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="${BOARD_THEME_COLOR}">
-<meta name="description" content="RA Board — build in plain words, or open every dial.">
+<meta name="description" content="${BRAND.displayName} Board (formerly ${BRAND.formerly}) — build in plain words, or open every dial.">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<title>RA Board — Relic Agent</title>
+<title>${BRAND.displayName} Board — formerly ${BRAND.formerly}</title>
 <style>${BOARD_CSS}</style></head>
 <body data-mode="${mode}">
 <a class="skip-link" href="#composer-input">Skip to writing your request</a>
-<header><h1>${eye}RA Board</h1><span class="sub">Relic Agent — build in plain words, or open every dial</span>
+<header><h1>${eye}${brandMark}${BRAND.displayName} <span class="brand-board">Board</span></h1><span class="sub">${BRAND.proseName} <span class="formerly">(formerly ${BRAND.formerly})</span> — build in plain words, or open every dial</span>
 <div class="mode-toggle" role="group" aria-label="Board mode: Starter for plain words, Advanced for every detail">
 <button type="button" id="mode-starter" aria-pressed="${mode === "starter" ? "true" : "false"}">Starter</button>
 <button type="button" id="mode-advanced" aria-pressed="${mode === "advanced" ? "true" : "false"}">Advanced</button>
 </div>
 <button type="button" id="palette-btn" aria-haspopup="dialog" aria-label="Open quick actions">Quick actions<kbd>Ctrl K</kbd></button>
-<span id="health">${mode === "advanced" ? `daemon pid ${state.health.pid}` : "Connected to RA on this computer"}</span></header>
-<div id="connection-notice" hidden role="status" aria-live="polite" data-connection="retrying"><strong>Connection lost.</strong> <span class="conn-text conn-starter-retrying">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. Trying to reconnect…</span><span class="conn-text conn-starter-closed">This page lost its connection to RA on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. RA is not answering, so this page will not update — check that RA is still running, then reload this page.</span><span class="conn-text conn-advanced-retrying">SSE link to the daemon dropped (<code>/api/events</code>); shown state may be stale. EventSource is retrying automatically…</span><span class="conn-text conn-advanced-closed">SSE link to the daemon is closed (<code>/api/events</code>, readyState CLOSED); shown state is stale and will not update. Restart the daemon, then reload.</span><span class="conn-text conn-starter-stopped">RA stopped on this computer, so this page will not update and cannot start new work. Your saved work is safe, and anything you have typed stays on this page. Start RA again, then reload this page.</span><span class="conn-text conn-advanced-stopped">Daemon sent its shutdown event (<code>/api/events</code>) and closed the stream; shown state is final. Restart the daemon, then reload.</span></div>
+<span id="health">${mode === "advanced" ? `daemon pid ${state.health.pid}` : `Connected to ${BRAND.proseName} on this computer`}</span></header>
+<div id="connection-notice" hidden role="status" aria-live="polite" data-connection="retrying"><strong>Connection lost.</strong> <span class="conn-text conn-starter-retrying">This page lost its connection to ${BRAND.proseName} on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. Trying to reconnect…</span><span class="conn-text conn-starter-closed">This page lost its connection to ${BRAND.proseName} on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. ${BRAND.proseName} is not answering, so this page will not update — check that ${BRAND.proseName} is still running, then reload this page.</span><span class="conn-text conn-advanced-retrying">SSE link to the daemon dropped (<code>/api/events</code>); shown state may be stale. EventSource is retrying automatically…</span><span class="conn-text conn-advanced-closed">SSE link to the daemon is closed (<code>/api/events</code>, readyState CLOSED); shown state is stale and will not update. Restart the daemon, then reload.</span><span class="conn-text conn-starter-stopped">${BRAND.proseName} stopped on this computer, so this page will not update and cannot start new work. Your saved work is safe, and anything you have typed stays on this page. Start ${BRAND.proseName} again, then reload this page.</span><span class="conn-text conn-advanced-stopped">Daemon sent its shutdown event (<code>/api/events</code>) and closed the stream; shown state is final. Restart the daemon, then reload.</span></div>
 <div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>
 ${renderStarter(state)}
 <div id="band" role="region" aria-label="Live telemetry band">${renderBand(state.band)}</div>
@@ -6498,7 +6523,7 @@ ${renderHookHistory(state.hookHistory)}
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${cappedCountLabel(state.sessions.length, state.sessionsTotal, "session(s)")}</span></h2>${renderConversationSearch(true)}<div id="sessions">${renderSessions(state)}</div><p class="empty" id="conversations-no-match-adv" hidden></p></section>
 </main>
 </div>
-<footer><span class="footer-starter">RA Board · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to RA running on your own computer.</span><span class="footer-advanced">RA Board · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · run <code>POST /api/run {prompt, skill?}</code> (Use this skill resolves server-side) · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token) · make a skill <code>POST /api/skills/new/preview|confirm|deny</code> (plain words, shadow preview, one-time token) · read a skill <code>POST /api/skills/show</code> (name only, exact body, reading counts nothing) · edit a skill <code>POST /api/skills/edit/load</code> + <code>POST /api/skills/edit</code> (name only, hash-bound save, editing counts nothing)</span></footer>
+<footer><span class="footer-starter">${BRAND.displayName} Board (formerly ${BRAND.formerly}) · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to ${BRAND.proseName} running on your own computer.</span><span class="footer-advanced">${BRAND.displayName} Board (formerly ${BRAND.formerly}) · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · run <code>POST /api/run {prompt, skill?}</code> (Use this skill resolves server-side) · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token) · make a skill <code>POST /api/skills/new/preview|confirm|deny</code> (plain words, shadow preview, one-time token) · read a skill <code>POST /api/skills/show</code> (name only, exact body, reading counts nothing) · edit a skill <code>POST /api/skills/edit/load</code> + <code>POST /api/skills/edit</code> (name only, hash-bound save, editing counts nothing)</span></footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>

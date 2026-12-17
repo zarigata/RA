@@ -86,7 +86,7 @@ describe("connection notice markup", () => {
   test("starter wording is plain: stale framing, saved work, no jargon", () => {
     for (const cls of ["conn-starter-retrying", "conn-starter-closed"]) {
       const text = variant(starterHtml, cls).toLowerCase();
-      expect(text).toContain("lost its connection to ra on this computer");
+      expect(text).toContain("lost its connection to feverbug on this computer");
       expect(text).toContain("may be out of date");
       expect(text).toContain("your saved work is safe");
       for (const jargon of ["daemon", "sse", "pid", "eventsource", "readystate", "/api/"]) {
@@ -139,14 +139,14 @@ describe("connection notice markup", () => {
 
 describe("health line plain-words in starter", () => {
   test("server-rendered initial health follows mode", () => {
-    expect(starterHtml).toContain('<span id="health">Connected to RA on this computer</span>');
+    expect(starterHtml).toContain('<span id="health">Connected to FeverBug on this computer</span>');
     expect(advancedHtml).toContain('<span id="health">daemon pid ');
   });
 
   test("client health refresh is mode-aware, disconnected honest", () => {
     const js = clientJs(starterHtml);
     expect(js).toContain("function refreshConnectionChrome()");
-    expect(js).toContain("'Connected to RA on this computer'");
+    expect(js).toContain("'Connected to FeverBug on this computer'");
     expect(js).toContain("'Not connected right now'");
     expect(js).toContain("'daemon unreachable · SSE '");
     expect(js).toContain("'daemon pid ' + lastHealth.pid");

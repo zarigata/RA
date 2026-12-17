@@ -116,8 +116,8 @@ describe("forced-colors block (served CSS)", () => {
     expect(advancedCss).not.toMatch(/forced-color-adjust\\s*:/);
   });
 
-  test("normal-mode ink/stone/brass rules are untouched outside the block", () => {
-    expect(normalCss).toContain('.mode-toggle button[aria-pressed="true"]{background:var(--brass2);color:var(--on-brass)}');
+  test("normal-mode rules outside the block: FEVERBUG toggle accent (P12.5), rest ink/stone/brass untouched", () => {
+    expect(normalCss).toContain('.mode-toggle button[aria-pressed="true"]{background:var(--brand-lime);color:var(--brand-black)}');
     expect(normalCss).toContain('#palette-list li[aria-selected="true"]{background:var(--panel3);color:var(--text)}');
     expect(normalCss).toContain(".btn-primary{background:var(--brass2);border-color:var(--brass2);color:var(--on-brass)}");
     expect(normalCss).toContain(":focus-visible{outline:2px solid var(--brass2);outline-offset:2px;border-radius:2px}");

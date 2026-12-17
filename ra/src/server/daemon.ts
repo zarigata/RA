@@ -10,6 +10,7 @@ import { loadSession, appendMessage, listSessionSummaries, deleteSession, type S
 import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, BOARD_FAVICON_SVG, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
 import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, presentedTokenDetail, resolveAuth, shouldRenewTokenCookie, tokenCookieHeader, tokenMatches, type PresentedToken, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
+import { BRAND } from "../brand.ts";
 import { diffLines } from "../diff.ts";
 import { listHarnessProfiles } from "../harness/matrix.ts";
 import { resolveRunHarness } from "../harness/wiring.ts";
@@ -1466,7 +1467,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
       sseHub.broadcast("shutdown", {
         reason: cleanReason,
         message: "RA daemon is shutting down.",
-        plainMessage: "RA stopped on this computer.",
+        plainMessage: `${BRAND.proseName} stopped on this computer.`,
       });
       const sseSubscribersClosed = sseHub.closeAll();
       // Drain with the listener still up: new work hits the

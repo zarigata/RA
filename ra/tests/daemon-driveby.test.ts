@@ -152,7 +152,7 @@ describe("drive-by guard (live daemon)", () => {
   test("same-origin Board traffic and no-Origin CLI clients still work", async () => {
     const board = await fetch(`${base}/`, { headers: { Origin: base } });
     expect(board.status).toBe(200);
-    expect(await board.text()).toContain("RA Board");
+    expect(await board.text()).toContain("FEVERBUG");
 
     const cli = await fetch(`${base}/api/tree/event`, {
       method: "POST",

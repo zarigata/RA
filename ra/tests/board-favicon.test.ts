@@ -40,10 +40,10 @@ afterAll(() => {
 });
 
 describe("favicon asset", () => {
-  test("crafted plain diamond SVG: ink/stone/brass, no script, no external refs, small (P10.5)", () => {
+  test("FEVERBUG beetle SVG: registry tokens, no script, no external refs, small (P12.5 slice 1)", () => {
     expect(BOARD_FAVICON_SVG.startsWith("<svg ")).toBe(true);
     expect(BOARD_FAVICON_SVG).toContain('viewBox="0 0 64 64"');
-    for (const colour of ["#0f1116", "#f2ecdc", "#e6c15c", "#c9a227"]) {
+    for (const colour of ["#111019", "#AC91FF", "#CAFF16", "#70F4DA"]) {
       expect(BOARD_FAVICON_SVG).toContain(colour);
     }
     expect(BOARD_FAVICON_SVG).not.toContain("<script");

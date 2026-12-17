@@ -154,7 +154,7 @@ describe("Board stopped connection state (unit + markup)", () => {
   test("client closes the EventSource on shutdown (no dead-port hammering)", () => {
     expect(CLIENT_JS).toContain("addEventListener('shutdown'");
     expect(CLIENT_JS).toContain("source.close()");
-    expect(CLIENT_JS).toContain("'RA stopped.'");
+    expect(CLIENT_JS).toContain("'FeverBug stopped.'");
   });
 
   test("stopped wording variants server-rendered; starter plain, advanced exact", () => {
@@ -163,7 +163,7 @@ describe("Board stopped connection state (unit + markup)", () => {
     expect(html).toContain("conn-advanced-stopped");
     const starterStart = html.indexOf("conn-text conn-starter-stopped");
     const starter = html.slice(starterStart, html.indexOf("</span>", starterStart)).toLowerCase();
-    expect(starter).toContain("ra stopped on this computer");
+    expect(starter).toContain("feverbug stopped on this computer");
     expect(starter).toContain("saved work is safe");
     expect(starter).not.toContain("sse");
     expect(starter).not.toContain("daemon");
@@ -216,7 +216,7 @@ describe("graceful shutdown (live daemon)", () => {
 
       const tail = await readUntil(reader, "event: shutdown", 5_000);
       expect(tail).toContain("event: shutdown");
-      expect(tail).toContain("RA stopped on this computer");
+      expect(tail).toContain("FeverBug stopped on this computer");
       const end = await Promise.race([reader.read(), sleep(5_000).then(() => null)]);
       expect(end?.done).toBe(true);
 

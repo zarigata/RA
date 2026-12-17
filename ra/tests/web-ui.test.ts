@@ -101,7 +101,7 @@ describe("rendered page + escaping", () => {
     const res = await fetch(`${base}/`);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("RA Board");
+    expect(html).toContain("FEVERBUG");
     expect(html).toContain("Agent tree (live)");
     expect(html).toContain("Harness matrix");
     expect(html).toContain("/api/events");

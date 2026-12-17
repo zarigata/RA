@@ -1568,10 +1568,41 @@ minimal arm); token hunger ≠ score. Queue, in order:
   contention (both 5 s daemon/sessions-v2 timeouts, solo re-run
   **16/0** → effective **4,061/0**, 2 skip); anubis **394 pass /
   5 skip / 0 fail** across 42 files. No UI changed, no captures.
+  *Compaction-policy live enforcement landed 2026-12-17 (loop
+  iteration):* `runTaskAgent` opt-in `compactionPolicy`
+  (`auto-threshold|none|prune`, validated by name — hostile values
+  refused before any model call, never coerced; unset =
+  auto-threshold default, behaviour + run record unchanged).
+  `none` skips both compaction sites (adaptive profile-threshold +
+  legacy fixed-threshold); the critical-pressure checkpoint and
+  low-context wrap-up still fire, so no silent overflow. `prune`
+  prunes old (>1000-char, PROVISIONAL bound) middle tool-result
+  bodies to honest markers at the same triggers — head anchor,
+  verbatim tail, user/assistant turns and small tool results kept
+  byte-for-byte, trailing Continue/Watchdog preserved, NO summary
+  fallback (prune-only arm; resolved-config/ablation wording
+  updated from prune-then-compact/scaffolding-only, changed-fields
+  unchanged). Policy rides continuations, escalation, and subagent
+  spawns; run record stamps `compactionPolicy`/`prunes` only when
+  opted in. +12 tests `ra/tests/compaction-policy.test.ts`
+  (registered; pure resolver/prune incl. empty/huge/idempotent +
+  scripted fake-provider loop: legacy default/none/prune, adaptive
+  prune, adaptive none checkpoint, hostile refusal with zero model
+  calls); negative control 5 loop tests fail on pre-fix agent code.
+  Scoped neighbours **72/0**; full ra offline list in 2 chunks
+  (temp HOME) **3,977 pass / 2 fail** — both pack-inventory
+  temp-HOME env fails, solo real-HOME re-run **7/0** → effective
+  **3,979/0**; anubis full **394 pass / 5 skip / 0 fail** across
+  42 files.
+  Bench seam: live lane passes run options — a future ablation
+  runner (director-budget-gated) adds `Scaffold.compactionPolicy`
+  and spreads it; planner stays record-only. No UI changed, no
+  captures.
   *Residuals:* full per-entry Lens read (live browser or export)
   — P11.3 stays partial until then; grok-build unverified; live
-  enforcement of bash-only scaffold / compaction none+prune /
-  reasoning keep+strip / uncapped bound not implemented.
+  enforcement of bash-only scaffold / reasoning keep+strip /
+  uncapped bound not implemented; bench Scaffold policy field not
+  yet wired (no live ablation runner without director budget).
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

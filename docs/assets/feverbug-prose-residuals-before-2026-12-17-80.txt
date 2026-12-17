@@ -1,0 +1,288 @@
+$ feverbug prose residuals slice 10  (width=80, phase=before; formatters do not rewrap; temp HOME, Ollama endpoints dead at 127.0.0.1:1)
+
+$ feverbug config path
+RA config search order:
+  1. /home/hatch/workspace/projects/ra/anubis/ra.json (ra.json) ← selected
+  2. /home/hatch/workspace/projects/ra/anubis/anubis.json (anubis.json (legacy))
+  project override: <temp-home>/work/.ra/project.json (absent)
+  env overrides: RA_MODEL/ANUBIS_MODEL → model · RA_SMALL_MODEL/ANUBIS_SMALL_MODEL → small_model · RA_FALLBACK/RA_SMALL_FALLBACK → fallbacks
+[exit 0]
+
+$ feverbug config show
+RA config — /home/hatch/workspace/projects/ra/anubis/ra.json
+searched: /home/hatch/workspace/projects/ra/anubis/ra.json [selected] · /home/hatch/workspace/projects/ra/anubis/anubis.json
+
+Resolved config (secrets masked; source per key):
+  $schema = https://ra.dev/config.json  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  model = ollama-cloud/glm-5.2  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  small_model = ollama-lan/qwen3:4b  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profile = mac-weak  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.description = Small on LAN Ollama; BIG on Ollama Cloud (glm-5.2). Set OLLAMA_LAN_URL in .env to your LAN server.  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.tier_models.heavy = ollama-cloud/glm-5.2  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.tier_models.code = ollama-cloud/glm-5.2  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.agent.thoth.model = ollama-lan/qwen3:4b  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.agent.ptah.model = ollama-cloud/glm-5.2  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.agent.maat.model = ollama-lan/qwen3:4b  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.agent.sekhmet.model = ollama-lan/qwen3:4b  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.agent.isis.model = ollama-lan/qwen3:4b  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.agent.seshat.model = ollama-lan/qwen3:4b  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  profiles.mac-weak.agent.horus.model = ollama-lan/qwen3:4b  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.npm = @ai-sdk/openai-compatible  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.name = Feverdream gateway (leverage: codder-claude Opus/Sonnet 5.5 · volume: GLM/Qwen/Bonsai-Code)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.options.baseURL = https://ia.feverdream.cloud/v1  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.options.apiKey = {env:FEVERDREAM_TOKEN}  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.glm-coding-plan-flash.name = GLM 5.3 Flash (volume, coder-first lead)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.glm-coding-plan.name = GLM 5.3 (volume)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.codder-claude-opus-5-5.name = Claude Opus 5.5 — gateway-claimed (leverage; identity suspected, assumed claude-opus-5.5)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.codder-claude-sonnet-5-5.name = Claude Sonnet 5.5 — gateway-claimed (leverage; identity suspected, assumed claude-sonnet-5.5)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.qwen4.name = Qwen4 (volume, inferred qwen4-35b-a3b)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.tsdata-qwen4.name = Qwen4 tsdata (volume, inferred)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.tsdata-qwen4-uncensored.name = Qwen4 uncensored (volume, inferred)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.qwen38-super.name = Qwen3.8 super (volume, inferred qwen3.8-27b)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.tsdata-qwen3.8-27b-uncensored.name = Qwen3.8 27B uncensored (volume, inferred)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.tsdata-bonsai-code-27b.name = Bonsai Code 27B (volume, inferred profile; slow/cold local)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.bonsai.name = Bonsai (volume, generic profile)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.inkling.name = Inkling (volume, generic profile)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.tsdata-inkling-2-mini.name = Inkling 2 Mini (volume)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.nemotron-bolt.name = Nemotron Bolt (volume, inferred nemotron family)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.loop9b.name = Loop 9B (volume, generic profile)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.qwen-local.name = Qwen local (volume, inferred qwen family)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.qwen-agent.name = Qwen agent (volume, inferred qwen family)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.qwen-fast.name = Qwen fast (volume, inferred qwen family)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.models.qwen-deep.name = Qwen deep (volume, inferred qwen family)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.identity.assume.codder-claude-opus-5-5 = claude-opus-5.5  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.feverdream.identity.assume.codder-claude-sonnet-5-5 = claude-sonnet-5.5  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-cloud.npm = @ai-sdk/openai-compatible  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-cloud.name = Ollama Cloud (BIG)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-cloud.options.baseURL = https://ollama.com/v1  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-cloud.options.apiKey = {env:OLLAMA_API_KEY}  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-cloud.models.glm-5.2.name = GLM 5.2 (Cloud BIG)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-cloud.models.gemma4:31b.name = Gemma 4 31B (Cloud)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-cloud.models.deepseek-v4-pro.name = DeepSeek V4 Pro (Cloud)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.npm = @ai-sdk/openai-compatible  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.name = Ollama LAN (small/local)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.options.baseURL = {env:OLLAMA_LAN_URL}/v1  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.models.qwen3.8:latest.name = Qwen3.8 (LAN small)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.models.qwen3.8:latest.context = 262144  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.models.qwen3-coder-30b-a3b-instruct-ud-q4_k_xl:latest.name = Qwen3 Coder 30B A3B (LAN)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.models.qwen3-coder-30b-a3b-instruct-ud-q4_k_xl:latest.context = 262144  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.models.flint:latest.name = Flint (LAN)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.models.flint:latest.context = 262144  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.models.gemma4:12b.name = Gemma4 12B (LAN)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama-lan.models.gemma4:12b.context = 131072  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama.npm = @ai-sdk/openai-compatible  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama.name = Ollama localhost fallback  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama.options.baseURL = http://localhost:11434/v1  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.ollama.models.gemma:latest.name = Gemma (localhost)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.lmstudio.npm = @ai-sdk/openai-compatible  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.lmstudio.name = LM Studio (local :1234)  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  provider.lmstudio.options.baseURL = http://localhost:1234/v1  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  capability_router.enabled = true  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  capability_router.local_bonus = 1  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  capability_router.max_candidates = 3  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  capability_router.models = ["ollama-lan/qwen3:4b","ollama-cloud/glm-5.2","lmstudio/*"]  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  permission.skill.* = allow  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  plugin = ["horus","vibeguard","dcp","cost-tracker","notify","moa","router","lan","papyrus"]  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  agent.thoth.model = ollama-lan/qwen3:4b  [profile:mac-weak]
+  agent.ptah.model = ollama-cloud/glm-5.2  [profile:mac-weak]
+  agent.maat.model = ollama-lan/qwen3:4b  [profile:mac-weak]
+  agent.sekhmet.model = ollama-lan/qwen3:4b  [profile:mac-weak]
+  agent.isis.model = ollama-lan/qwen3:4b  [profile:mac-weak]
+  agent.seshat.model = ollama-lan/qwen3:4b  [profile:mac-weak]
+  agent.horus.model = ollama-lan/qwen3:4b  [profile:mac-weak]
+  moa.roles = ["thoth","ptah","maat","sekhmet"]  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  moa.parallel = true  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  moa.layers = 2  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.research-pack.description = Broad read-only research: three models propose, maat+sekhmet critique  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.research-pack.role = general  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.research-pack.layers = 2  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.security-sweep.description = Security-focused mixture: two models propose, security-reviewer + maat critique  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.security-sweep.role = general  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.security-sweep.critics = ["security-reviewer","maat"]  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.security-sweep.layers = 2  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.refactor-squad.description = Refactor proposals with adversarial review: two models propose, sekhmet + code-reviewer critique  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.refactor-squad.role = refactorer  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.refactor-squad.critics = ["sekhmet","code-reviewer"]  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.refactor-squad.layers = 2  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.ship-it.description = High-stakes implementation review: two models propose, maat + sekhmet + code-reviewer critique  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.ship-it.role = general  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.ship-it.critics = ["maat","sekhmet","code-reviewer"]  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  teams.ship-it.layers = 2  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  routing.mode = local-first  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  context.adaptive = true  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  context.resume_limit = 3  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  context.low_watermark = 0.7  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  context.critical_watermark = 0.9  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  context.min_context_tokens = 8192  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  context.server_cap.ollama-lan = 16384  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  context.server_cap.ollama = 8192  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  context.server_cap.lmstudio = 8192  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  pipeline.stages = ["thoth","ptah","maat","sekhmet","ptah","seshat"]  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  agent_limits.timeout_ms = 420000  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  agent_limits.max_calls = 96  [file:/home/hatch/workspace/projects/ra/anubis/ra.json]
+  tier_models.heavy = ollama-cloud/glm-5.2  [profile:mac-weak]
+  tier_models.code = ollama-cloud/glm-5.2  [profile:mac-weak]
+[exit 0]
+
+$ feverbug intelligence
+RA intelligence — mode: local-first (default (local-first))
+cloud authorization: yes (configured primary model is cloud (explicit selection))
+routing: journal-only (no intelligence block; role defaults stand)
+
+levels:
+  L0 tools only  (deterministic — no model)  [deterministic (no model)]
+  L1 small model ollama-lan/qwen3:4b  [small_model]
+  L2 standard    ollama-cloud/glm-5.2  [model]
+  L3 strong      ollama-cloud/glm-5.2  [model (no strong slot set)] allow_cloud=true
+  L4 frontier    ollama-cloud/glm-5.2  [model (no frontier slot set)]
+
+budget caps: none configured (lane windows still pace; set intelligence.budgets for hard caps)
+spend: task $0.0000 (0 tok, 0 escalations) · today $0.0000 · month $0.0000
+capability registry: 11 models, 2 with measured pass@1 (ra intelligence registry)
+escalation (M3): repeated-failure threshold 3 · no-progress 3 cycles · reasoning-loop 4 steps · regression +2 · cap 3/task · cooldown 2 steps · mentor direct implementation off (local implements)
+experience (M4): memory enabled · retrieval threshold 0.3 · training export disabled (default) · weight training never automatic (ra experience list)
+verification (M3): no command configured (test evidence gates completion when present) · completion rejections tolerated 3
+tribunal (M5): independent review off · model review off · test-weakening blocked · visual not applicable (no visual surface configured) (ra intelligence tribunal)
+observability (M5): ra intelligence observe (ladder · why-this-model · escalations · budget burn · memories · tribunal · provider health · hardware)
+provider health (M5): no probe records yet (ra intelligence providers)
+modes: offline (zero external) · local-first (cloud needs authorization) · hybrid (auto within budget) · performance (quality-first) · cloud-only (explicit only)
+[exit 0]
+
+$ feverbug mcp list
+RA MCP servers
+  (none configured — add one with ra mcp add <name> --command <cmd> or --url <url>)
+[exit 0]
+
+$ feverbug permissions
+RA permissions
+  mode: ask (ask = prompt interactively · auto = approve asks · read-only = deny writes · plan = plan-gated)
+  edit review: auto
+
+  tool        level  source
+  write       allow  default
+  edit        allow  default
+  multiedit   allow  default
+  read        allow  default
+  outline     allow  default
+  diagnose    allow  default
+  glob        allow  default
+  grep        allow  default
+  bash        allow  default
+  bash_bg     allow  default
+  bash_poll   allow  default
+  test        allow  default
+  webfetch    allow  default
+  websearch   allow  default
+  skill       allow  default
+  repomap     allow  default
+  todo        allow  default
+  task        allow  default
+  mcp         allow  default
+  question    allow  default
+  lspdefs     allow  default
+  lsprefs     allow  default
+
+  persisted bash prefixes (always-allow): none
+  sandbox: mode=workspace-write network=deny
+  note: MCP servers and hooks run OUTSIDE the sandbox (they are your own configured code); bash/tool execution is sandboxed.
+  change: ra config edit permission.tool.bash ask · /mode in the TUI · approval prompts can persist rules with [a]lways
+[exit 0]
+
+$ formatter update-check fixtures
+RA 1.0 → 2.0 available.
+Next: ra update --apply (fast-forwards the clone), or git pull in the RA clone.
+RA 26961.0 — no published releases yet — RA updates by git pull (ra update --apply)
+Next: check your network, or update manually with git pull in the RA clone.
+RA 1.0 is up to date (latest release 1.0).
+
+$ feverbug init
+RA init — first-run setup
+  project:  <temp-home>/work/.ra/project.json
+  config:   existing /home/hatch/workspace/projects/ra/anubis/ra.json (kept)
+  AGENTS.md: wrote <temp-home>/work/AGENTS.md from repo scan
+  providers detected: none yet — run ra setup to connect a model lane
+  build: —
+  test:  —
+  next: ra doctor (health pass) · ra run "your first task" --verify · ra (interactive TUI)
+  doctor: 11/13 checks pass — failing: network.ollama-small, models.small (run ra doctor for fixes)
+[exit 0]
+
+$ generated AGENTS.md head
+# demo — agent notes
+
+Generated by `ra init` from a repo scan. Edit freely; RA reads this file as project memory.
+
+
+$ feverbug completions bash (head)
+# RA (Relic Agent) bash completions — generated by `ra completions bash`
+_ra() {
+
+$ feverbug completions zsh (head)
+#compdef ra
+# RA (Relic Agent) zsh completions — generated by `ra completions zsh`
+
+$ feverbug completions fish (head)
+# RA (Relic Agent) fish completions — generated by `ra completions fish`
+complete -c ra -n "__fish_use_subcommand" -a help -d "Show global help, or help for one command"
+
+$ feverbug completions powershell (head)
+# RA (Relic Agent) PowerShell completions — generated by `ra completions powershell`
+Register-ArgumentCompleter -CommandName ra -ScriptBlock {
+
+$ mcp elicitation decline
+{"code":1,"message":"Declined: RA cannot prompt for MCP elicitation in this context"}
+
+$ resume handoff head
+# RA handoff — builder (continuation 1)
+Reason: low-context on m — ~90/100 context tokens used.
+
+$ palette /exit entry
+{"label":"/exit","category":"command","detail":"quit RA","action":{"type":"exit"}}
+
+$ tui labels [en]
+quit RA
+Quit RA
+RA: task done
+APPROVAL REQUIRED — RA paused before running this
+When should RA use it? (optional)
+A skill is a recipe RA follows when you pick it. Nothing is created until you confirm a preview at the end.
+
+$ tui labels [pt-BR]
+sair do RA
+Sair do RA
+RA: tarefa concluída
+APPROVAL REQUIRED — RA paused before running this
+When should RA use it? (optional)
+A skill is a recipe RA follows when you pick it. Nothing is created until you confirm a preview at the end.
+
+$ tui labels [ja]
+RA を終了
+RA を終了
+RA: タスク完了
+APPROVAL REQUIRED — RA paused before running this
+When should RA use it? (optional)
+A skill is a recipe RA follows when you pick it. Nothing is created until you confirm a preview at the end.
+
+$ tui labels [de]
+RA beenden
+RA beenden
+RA: Aufgabe erledigt
+APPROVAL REQUIRED — RA paused before running this
+When should RA use it? (optional)
+A skill is a recipe RA follows when you pick it. Nothing is created until you confirm a preview at the end.
+
+$ tui labels [pl]
+wyjdź z RA
+Wyjdź z RA
+RA: zadanie gotowe
+APPROVAL REQUIRED — RA paused before running this
+When should RA use it? (optional)
+A skill is a recipe RA follows when you pick it. Nothing is created until you confirm a preview at the end.
+
+$ legacy tui lines (source; interactive surface)
+if (session.inProgress) { session.inProgress = undefined; console.log("RA: previous turn was interrupted — session restored (/rewind returns to the last checkpoint)."); }
+`\x1b[36mWelcome to RA.\x1b[0m New here? Try:\n  /simple on\n  /quick write a hello world function\n  /again  (re-run last full-dev)\n  /verify  (re-check last artifacts)\n  /palette\n  small: ${config.small_model} · code: ${config.model}${lastLines}\n`,
+
+$ feverbug prefer
+RA prefer small@local → big@cloud
+[exit 0]

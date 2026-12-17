@@ -13,6 +13,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { BRAND } from "../brand.ts";
 import { RA_ROOT } from "../paths.ts";
 import type { EvalStatus, HarnessProfile } from "../harness/matrix.ts";
 import type { BenchSuite } from "./tasks.ts";
@@ -53,11 +54,11 @@ export function loadEvalStatusStore(path = defaultStatusPath()): EvalStatusStore
     // Named config-class failure (W2): tuned labels are earned state,
     // so a corrupt store stops by name instead of silently wiping.
     throw new Error(
-      `RA configuration invalid: ${path}: eval status store is corrupt (${e instanceof Error ? e.message : String(e)}; fix: repair the JSON, or delete the file and re-earn tuned labels with a live bench run)`,
+      `${BRAND.proseName} configuration invalid: ${path}: eval status store is corrupt (${e instanceof Error ? e.message : String(e)}; fix: repair the JSON, or delete the file and re-earn tuned labels with a live bench run)`,
     );
   }
   if (!parsed || typeof parsed !== "object" || parsed.version !== 1 || typeof parsed.tuned !== "object" || parsed.tuned === null || Array.isArray(parsed.tuned)) {
-    throw new Error(`RA configuration invalid: ${path}: eval status store has an unsupported shape (expected {version:1, tuned:{...}}; fix: repair the file or delete it and re-earn tuned labels)`);
+    throw new Error(`${BRAND.proseName} configuration invalid: ${path}: eval status store has an unsupported shape (expected {version:1, tuned:{...}}; fix: repair the file or delete it and re-earn tuned labels)`);
   }
   return parsed;
 }

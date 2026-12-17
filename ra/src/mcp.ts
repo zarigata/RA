@@ -2,6 +2,7 @@
 // Spawns a server process, performs the JSON-RPC handshake, lists and calls tools.
 
 import { spawnCommand, type ManagedCommand, type CommandContext } from "./sandbox.ts";
+import { BRAND } from "./brand.ts";
 
 export interface McpTool {
   name: string;
@@ -613,7 +614,7 @@ export function decideElicitation(
     if (answer !== null) return { result: { code: 0, message: answer }, reason: `elicitation answered via prompt: ${message}` };
   }
   return {
-    result: { code: 1, message: "Declined: RA cannot prompt for MCP elicitation in this context" },
+    result: { code: 1, message: `Declined: ${BRAND.proseName} cannot prompt for MCP elicitation in this context` },
     reason: `declined elicitation (no interactive surface): ${message}`,
   };
 }
@@ -641,7 +642,7 @@ export async function decideElicitationAsync(
     return { result: { code: 1, message: "Declined by user at the elicitation prompt" }, reason: `elicitation declined by user: ${message}` };
   }
   return {
-    result: { code: 1, message: "Declined: RA cannot prompt for MCP elicitation in this context" },
+    result: { code: 1, message: `Declined: ${BRAND.proseName} cannot prompt for MCP elicitation in this context` },
     reason: `declined elicitation (no interactive surface): ${message}`,
   };
 }

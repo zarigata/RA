@@ -134,7 +134,7 @@ PAL_DIR="$(mktemp -d /tmp/ra-pal-XXXX)"
 PAL_TUI="$(mktemp)"
 printf '/palette\n/exit\n' | "${RA_BIN[@]}" --project "$PAL_DIR" 2>&1 | tee "$PAL_TUI" >/dev/null
 grep -q "FeverBug palette" "$PAL_TUI" || { echo "FAIL: /palette missing FeverBug palette"; cat "$PAL_TUI"; exit 1; }
-grep -q "Welcome to RA" "$PAL_TUI" || { echo "FAIL: fresh TUI missing Welcome to RA"; cat "$PAL_TUI"; exit 1; }
+grep -q "Welcome to FeverBug" "$PAL_TUI" || { echo "FAIL: fresh TUI missing Welcome to FeverBug"; cat "$PAL_TUI"; exit 1; }
 grep -qE "${SMALL_FAMILY} @${LAN_TAG}|@${LAN_TAG}" "$PAL_TUI" || { echo "FAIL: TUI welcome missing @${LAN_TAG} hint"; cat "$PAL_TUI"; exit 1; }
 grep -q "/again" "$PAL_TUI" || { echo "FAIL: TUI welcome missing /again"; cat "$PAL_TUI"; exit 1; }
 grep -q "/verify" "$PAL_TUI" || { echo "FAIL: TUI welcome missing /verify"; cat "$PAL_TUI"; exit 1; }
@@ -284,7 +284,7 @@ INIT_OUT="/tmp/ra-last-task.out"
   cd "$INIT_DIR"
   "${RA_BIN[@]}" init
 ) | tee "$INIT_OUT"
-grep -q "RA init" "$INIT_OUT" || { echo "FAIL: ra init missing RA init banner"; cat "$INIT_OUT"; exit 1; }
+grep -q "FeverBug init" "$INIT_OUT" || { echo "FAIL: ra init missing FeverBug init banner"; cat "$INIT_OUT"; exit 1; }
 grep -qE "RA prefer small@.+" "$INIT_OUT" || { echo "FAIL: ra init missing RA prefer"; cat "$INIT_OUT"; exit 1; }
 echo "✓ ra init"
 
@@ -350,7 +350,7 @@ printf '/help\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$TUI_OUT"
 TUI_RC=${PIPESTATUS[0]}
 set -e
 grep -q "RA" "$TUI_OUT" || { echo "FAIL: interactive TUI missing RA"; exit 1; }
-grep -qE "help|/plan|/code|Welcome to RA|Command" "$TUI_OUT" || { echo "FAIL: /help output missing"; exit 1; }
+grep -qE "help|/plan|/code|Welcome to FeverBug|Command" "$TUI_OUT" || { echo "FAIL: /help output missing"; exit 1; }
 echo "✓ interactive TUI smoke (exit ${TUI_RC:-0})"
 
 echo "▶ E2E: /models shows configured LAN models"
@@ -490,7 +490,7 @@ echo "▶ TUI welcome shows last RA lane after full-dev"
 WELCOME_DIR="$(mktemp -d /tmp/ra-welcome-XXXX)"
 WELCOME_OUT="/tmp/ra-last-task.out"
 printf '/exit\n' | "${RA_BIN[@]}" --project "$WELCOME_DIR" 2>&1 | tee "$WELCOME_OUT" >/dev/null
-grep -q "Welcome to RA" "$WELCOME_OUT" || { echo "FAIL: welcome missing after full-dev"; cat "$WELCOME_OUT"; exit 1; }
+grep -q "Welcome to FeverBug" "$WELCOME_OUT" || { echo "FAIL: welcome missing after full-dev"; cat "$WELCOME_OUT"; exit 1; }
 grep -qE "RA lane " "$WELCOME_OUT" || { echo "FAIL: welcome missing RA lane after full-dev"; cat "$WELCOME_OUT"; exit 1; }
 grep -qE "RA intent (code|debug|plan|review|docs|question)" "$WELCOME_OUT" || { echo "FAIL: welcome missing RA intent"; cat "$WELCOME_OUT"; exit 1; }
 grep -q "/verify" "$WELCOME_OUT" || { echo "FAIL: welcome missing /verify tip"; cat "$WELCOME_OUT"; exit 1; }

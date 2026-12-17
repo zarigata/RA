@@ -5,6 +5,7 @@
 // (dirty tree, no git, offline) — never a silent half-update.
 
 import { RA_VERSION } from "../../anubis/src/version.ts";
+import { BRAND } from "./brand.ts";
 
 export interface UpdateCheck {
   current: string;
@@ -32,7 +33,7 @@ export async function checkForUpdate(
       headers: { Accept: "application/vnd.github+json", "User-Agent": `RA/${RA_VERSION}` },
     });
     if (res.status === 404) {
-      return { current: RA_VERSION, latest: null, updateAvailable: false, error: "no published releases yet — RA updates by git pull (ra update --apply)" };
+      return { current: RA_VERSION, latest: null, updateAvailable: false, error: `no published releases yet — ${BRAND.proseName} updates by git pull (ra update --apply)` };
     }
     if (!res.ok) return { current: RA_VERSION, latest: null, updateAvailable: false, error: `GitHub releases check HTTP ${res.status}` };
     const j = (await res.json()) as { tag_name?: string };
@@ -48,7 +49,7 @@ export async function checkForUpdate(
 }
 
 export function formatUpdateCheck(c: UpdateCheck): string {
-  if (c.error && !c.latest) return `RA ${c.current} — ${c.error}\nNext: check your network, or update manually with git pull in the RA clone.`;
-  if (c.updateAvailable) return `RA ${c.current} → ${c.latest} available.\nNext: ra update --apply (fast-forwards the clone), or git pull in the RA clone.`;
-  return `RA ${c.current} is up to date${c.latest ? ` (latest release ${c.latest})` : ""}.`;
+  if (c.error && !c.latest) return `${BRAND.proseName} ${c.current} — ${c.error}\nNext: check your network, or update manually with git pull in the ${BRAND.proseName} clone.`;
+  if (c.updateAvailable) return `${BRAND.proseName} ${c.current} → ${c.latest} available.\nNext: ra update --apply (fast-forwards the clone), or git pull in the ${BRAND.proseName} clone.`;
+  return `${BRAND.proseName} ${c.current} is up to date${c.latest ? ` (latest release ${c.latest})` : ""}.`;
 }

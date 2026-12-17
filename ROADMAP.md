@@ -1963,3 +1963,57 @@ checklist, queued under P12.5):
     (a) production assets, (c) marketing/README, (d) checklist.
     Next: remaining prose residuals or full theme, director
     eyeball on slices 1-9 first.
+  - Slice 10 DONE 2026-12-17 (director eyeball owed, crew eyeball
+    provisional): remaining visible prose residuals — config
+    show/path headers, override refusals, schema title (+
+    `docs/ra.schema.json` regen), config invalid/not-found/
+    unreadable + trust warn (`anubis/src/config.ts`), bench-status
+    + hooks config errors; intelligence show + snapshot headers;
+    MCP list/debug headers + elicitation decline message;
+    permissions header; update check prose (repo slug +
+    User-Agent untouched); init banner, generated AGENTS.md line,
+    project marker name (new files only); shell completion
+    headers (bash/zsh/fish/PowerShell); resume handoff header
+    (generated file users read; old headers pass through verbatim,
+    never parsed); TUI overlay/app/palette labels re-keyed as i18n
+    brand templates (quit/Quit/task-done/approval/skill-form
+    prose, 9 keys x pt-BR/ja/de/pl, 6 newly translated), assistant
+    speaker label, onboarding demo prompt; legacy TUI welcome +
+    interrupted lines via APP_NAME — all say FeverBug via
+    `BRAND.proseName`, no hardcoded duplicates. Compat untouched:
+    launchers, `RA_*` env, `~/.ra`, `RA.md`, `ra.json`, JSON
+    keys/shape (schema title value only), exit codes (classifier
+    keys on "configuration invalid" substring), command
+    names/flags, persisted/historical rows, approval text
+    verbatim, usage/examples keep legacy `ra`, git author
+    identity, User-Agent, sandbox regex, model-prompt identity
+    lines, agent descriptions + harness profile notes data,
+    machine-greppable `RA RESULT/lane/intent/prefer` lines
+    byte-stable. No splash/audio by default, hieroglyphs
+    `RA_EGYPTIAN=1` opt-in only. Captures before/after 40/80/120
+    cols (real CLI + formatter/i18n fixtures, temp HOME;
+    formatters do not rewrap): `docs/assets/feverbug-prose-
+    residuals-{before,after}-2026-12-17-{40,80,120}.txt`
+    (80 cols: FeverBug lines 0 -> 49, standalone-RA lines
+    52 -> 1, the machine `RA prefer`). Proof: new
+    `ra/tests/prose-residuals-feverbug.test.ts` 7 tests (registry
+    sourcing, formatter fixtures, elicitation/update shape,
+    init/completions/handoff + old-header passthrough, i18n all
+    locales + overlays 40/80/120, CLI headers/JSON/hostile
+    huge+stray, machine lines byte-stable); scoped neighbours
+    194/0 across 14 files; full ra offline list 2 chunks
+    3,800 pass / 4 fail — 2 `sessions --json` spawn-buffer +
+    daemon list-sessions + session-persistence timeouts, all
+    pre-existing env (9,925 real-HOME sessions; same 4 files
+    56/0 under temp HOME) -> effective 3,804 pass / 4
+    pre-existing env fails; anubis 385 pass / 2 skip / 0 fail
+    across 40 files; brand-inventory doc regen; `anubis/test.sh`
+    welcome/init greps updated (older stale greps there —
+    APP_NAME/version/help/splash/env — pre-date this slice,
+    left as residual). Residuals: agent descriptions + harness
+    profile notes data, model-prompt identity lines, generated
+    workflow contents, cli.ts skills-show "never run by RA"
+    line, packs project-brief header, full theme (dark/light/
+    system, EXE/CRT), (a) production assets, (c) marketing/
+    README, (d) checklist. Next: full theme or (a) production
+    assets, director eyeball on slices 1-10 first.

@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ConfigError, type RaConfig } from "../../../anubis/src/config.ts";
 import { matcherMatches, validateHooksConfig } from "./config.ts";
+import { BRAND } from "../brand.ts";
 import { runHook } from "./runner.ts";
 import {
   STOP_BLOCK_LIMIT,
@@ -239,7 +240,7 @@ export function buildHookRuntime(
     hooks = [...hooks, ...fromPack.hooks];
   }
   if (errors.length) {
-    throw new ConfigError(`RA hooks configuration invalid: ${errors.join("; ")} (fix the hooks block; run \`ra hooks validate\`)`);
+    throw new ConfigError(`${BRAND.proseName} hooks configuration invalid: ${errors.join("; ")} (fix the hooks block; run \`ra hooks validate\`)`);
   }
   return new HookRuntime(hooks, opts);
 }

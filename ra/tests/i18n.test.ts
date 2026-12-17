@@ -72,7 +72,7 @@ describe("t() lookup + fallback", () => {
     setLocale("pt-BR");
     expect(t("working…")).toBe("trabalhando…");
     setLocale("ja");
-    expect(t("quit RA")).toBe("RA を終了");
+    expect(t("quit {0}", "FeverBug")).toBe("FeverBug を終了");
     setLocale("de");
     expect(t("search")).toBe("suchen");
     setLocale("pl");

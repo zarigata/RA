@@ -7,6 +7,7 @@
 import type { RaConfig } from "../../anubis/src/config.ts";
 import { TOOL_VERBS, toolPermission } from "./permission.ts";
 import { persistedRulesFromConfig } from "./approvals.ts";
+import { BRAND } from "./brand.ts";
 
 export interface PermissionRow {
   tool: string;
@@ -34,7 +35,7 @@ export function formatPermissions(config: RaConfig, configPath: string): string 
   const persisted = persistedRulesFromConfig(config);
   const mode = config.permission?.mode ?? "ask";
   const lines = [
-    "RA permissions",
+    `${BRAND.proseName} permissions`,
     `  mode: ${mode} (ask = prompt interactively · auto = approve asks · read-only = deny writes · plan = plan-gated)`,
     `  edit review: ${config.edit_review ?? "auto"}`,
     "",

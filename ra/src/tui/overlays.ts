@@ -94,7 +94,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ["tab", t("complete the highlighted palette entry")],
   ["esc", t("close overlay · cancel the running task")],
   ["ctrl+c", t("cancel task / clear input")],
-  ["ctrl+d", t("quit RA")],
+  ["ctrl+d", t("quit {0}", BRAND.proseName)],
   ["ctrl+l", t("clear the screen")],
   ["ctrl+u", t("clear the input line")],
   ["↑ ↓ / pgup pgdn", t("scroll history or palette · ↑ in the input recalls previous prompts")],
@@ -467,7 +467,7 @@ export function renderSkillViewOverlay(opts: {
   }
   if (sk.bodyTruncated) {
     body.push("");
-    body.push(st.muted(fit(W, t("  … showing the first 8,000 of {0} characters — RA follows at most 8,000 when the skill runs", sk.bodyChars.toLocaleString("en-US")))));
+    body.push(st.muted(fit(W, t("  … showing the first 8,000 of {0} characters — {1} follows at most 8,000 when the skill runs", sk.bodyChars.toLocaleString("en-US"), BRAND.proseName))));
   }
   const footer = st.muted(fit(W, W >= 78
     ? t("  ↑↓ scroll · enter use this skill · e edit · d remove · esc back to skills  ")
@@ -505,12 +505,12 @@ export function renderSkillNewOverlay(opts: {
   const steps = [
     { label: t("Name your skill"), hint: t("a few plain words, like “Check my spelling”"), value: f.title },
     { label: t("What does it do?"), hint: t("one line — this is what you will see in the list"), value: f.description },
-    { label: t("When should RA use it? (optional)"), hint: t("press enter to skip — you write the steps next, in your editor"), value: f.whenToUse },
+    { label: t("When should {0} use it? (optional)", BRAND.proseName), hint: t("press enter to skip — you write the steps next, in your editor"), value: f.whenToUse },
   ];
   const lines: string[] = [
     st.bar(fit(W, t("  Make your own skill — step {0} of 3  ", f.step + 1))),
     "",
-    ...wrapPlain(t("A skill is a recipe RA follows when you pick it. Nothing is created until you confirm a preview at the end."), inner).map((l) => st.muted(fit(W, `  ${l}`))),
+    ...wrapPlain(t("A skill is a recipe {0} follows when you pick it. Nothing is created until you confirm a preview at the end.", BRAND.proseName), inner).map((l) => st.muted(fit(W, `  ${l}`))),
     "",
   ];
   steps.forEach((s, i) => {
@@ -651,7 +651,7 @@ export function renderSkillImportOverlay(opts: {
   const lines: string[] = [
     st.bar(fit(W, W >= 56 ? t("  Add a skill from a link — nothing is added yet  ") : t("  Add a skill from a link  "))),
     "",
-    ...wrapPlain(t("Paste a link to a SKILL.md file. RA checks it first and shows you exactly what would be added — where it came from, what it does, and any warnings — before you decide."), inner).map((l) => st.muted(fit(W, `  ${l}`))),
+    ...wrapPlain(t("Paste a link to a SKILL.md file. {0} checks it first and shows you exactly what would be added — where it came from, what it does, and any warnings — before you decide.", BRAND.proseName), inner).map((l) => st.muted(fit(W, `  ${l}`))),
     "",
     fit(W, ` ${st.accent("▌")}${st.strong(t("Link to the skill file"))}`),
   ];
@@ -703,7 +703,7 @@ export function renderSkillPasteOverlay(opts: {
   const lines: string[] = [
     st.bar(fit(W, W >= 56 ? t("  Add a skill by pasting — nothing is added yet  ") : t("  Add a skill by pasting  "))),
     "",
-    ...wrapPlain(t("Paste the whole SKILL.md text — the small header naming the skill, then its instructions. RA checks it first and shows you exactly what would be added — what it does, and any warnings — before you decide."), inner).map((l) => st.muted(fit(W, `  ${l}`))),
+    ...wrapPlain(t("Paste the whole SKILL.md text — the small header naming the skill, then its instructions. {0} checks it first and shows you exactly what would be added — what it does, and any warnings — before you decide.", BRAND.proseName), inner).map((l) => st.muted(fit(W, `  ${l}`))),
     "",
     fit(W, ` ${st.accent("▌")}${st.strong(t("Skill text"))}`),
   ];

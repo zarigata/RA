@@ -19,6 +19,7 @@ import { endpointClassForModel, LEVELS, LEVEL_INDEX, type ResolvedIntelligence }
 import { formatProviderHealth, latestProviderHealth, providerHealthPath, type ProviderHealthRow } from "./provider-health.ts";
 import { formatJournalRecord, type RoutingJournal, type RoutingJournalRecord } from "./routing-journal.ts";
 import { levelDisplayName } from "../../anubis/src/ui.ts";
+import { BRAND } from "./brand.ts";
 
 export interface LaneBurn {
   lane: string;
@@ -184,7 +185,7 @@ export function buildIntelligenceSnapshot(input: SnapshotInput): IntelligenceSna
 /** Text rendering for `ra intelligence observe`. */
 export function formatIntelligenceSnapshot(s: IntelligenceSnapshot): string {
   const lines: string[] = [];
-  lines.push(`RA intelligence — mode ${s.mode} (${s.modeSource}) · cloud authorized: ${s.cloudAuthorized ? "yes" : "no"} · journal records: ${s.journalRecords}`);
+  lines.push(`${BRAND.proseName} intelligence — mode ${s.mode} (${s.modeSource}) · cloud authorized: ${s.cloudAuthorized ? "yes" : "no"} · journal records: ${s.journalRecords}`);
   lines.push("");
   lines.push("ladder:");
   for (const t of s.tiers) {

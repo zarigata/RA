@@ -21,6 +21,7 @@ import { loadRaConfig, type RaConfig } from "../../anubis/src/config.ts";
 import { currentBudgetLedger, installProviderPolicy, INTELLIGENCE_MODES } from "../../anubis/src/provider-gateway.ts";
 import { sharedCapabilityRegistry } from "./agent.ts";
 import { EXIT } from "./exit-codes.ts";
+import { BRAND } from "./brand.ts";
 import { sharedExperienceStore } from "./experience-store.ts";
 import { detectHardware, estimateModelFit, formatFit, formatHardware } from "./hardware.ts";
 import {
@@ -75,7 +76,7 @@ function showText(config: RaConfig, resolved: ResolvedIntelligence): string {
     registry: { models: number; measured: number };
   };
   const lines: string[] = [];
-  lines.push(`RA intelligence — mode: ${resolved.mode} (${resolved.modeSource})`);
+  lines.push(`${BRAND.proseName} intelligence — mode: ${resolved.mode} (${resolved.modeSource})`);
   lines.push(`cloud authorization: ${resolved.cloudAuthorized ? "yes" : "no"} (${resolved.cloudAuthorizedSource})`);
   lines.push(`routing: ${resolved.routingEnabled ? "evidence-ranked (intelligence block present)" : "journal-only (no intelligence block; role defaults stand)"}`);
   lines.push("");

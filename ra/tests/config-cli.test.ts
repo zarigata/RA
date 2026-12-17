@@ -187,7 +187,7 @@ describe("CLI config paths (spawned)", () => {
     const bad = writeConfig("{ broken");
     const r = run(["status"], { RA_CONFIG: bad });
     expect(r.code).toBe(3);
-    expect(r.err).toContain("RA configuration invalid");
+    expect(r.err).toContain("FeverBug configuration invalid");
     expect(r.err).not.toContain("at loadRaConfig");
   });
 

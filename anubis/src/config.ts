@@ -5,6 +5,7 @@ import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import type { RouterConfig } from "./router.ts";
 import type { ContextPolicyConfig } from "./context-limits.ts";
+import { BRAND } from "../../ra/src/brand.ts";
 
 export const RA_HOME = process.env.RA_HOME ?? process.env.ANUBIS_HOME ?? process.cwd();
 export const RA_GLOBAL = join(homedir(), ".ra");
@@ -193,7 +194,7 @@ export function loadRaConfig(root = RA_HOME): RaConfig {
   if (!existsSync(path)) {
     const searched = configCandidates(root).map((c) => c.path).join(", ");
     throw new ConfigError(
-      `RA configuration not found: ${path} (searched: ${searched}; expected a JSON object — run \`ra setup\` or create ra.json; inspect with \`ra config path\`)`,
+      `${BRAND.proseName} configuration not found: ${path} (searched: ${searched}; expected a JSON object — run \`ra setup\` or create ra.json; inspect with \`ra config path\`)`,
     );
   }
   let rawText: string;
@@ -201,7 +202,7 @@ export function loadRaConfig(root = RA_HOME): RaConfig {
     rawText = readFileSync(path, "utf-8");
   } catch (e) {
     throw new ConfigError(
-      `RA configuration unreadable: ${path}: ${e instanceof Error ? e.message : String(e)} (fix: check the file exists and is readable; inspect with \`ra config path\`)`,
+      `${BRAND.proseName} configuration unreadable: ${path}: ${e instanceof Error ? e.message : String(e)} (fix: check the file exists and is readable; inspect with \`ra config path\`)`,
     );
   }
   let parsed: unknown;
@@ -211,12 +212,12 @@ export function loadRaConfig(root = RA_HOME): RaConfig {
     parsed = JSON.parse(rawText.replace(/^\uFEFF/, ""));
   } catch (e) {
     throw new ConfigError(
-      `RA configuration invalid: ${path}: ${e instanceof Error ? e.message : String(e)} (expected valid JSON; run \`ra config validate\` for named errors)`,
+      `${BRAND.proseName} configuration invalid: ${path}: ${e instanceof Error ? e.message : String(e)} (expected valid JSON; run \`ra config validate\` for named errors)`,
     );
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new ConfigError(
-      `RA configuration invalid: ${path}: top-level value must be a JSON object (expected { "model": "...", "small_model": "...", ... })`,
+      `${BRAND.proseName} configuration invalid: ${path}: top-level value must be a JSON object (expected { "model": "...", "small_model": "...", ... })`,
     );
   }
   const cfg = parsed as RaConfig;
@@ -302,7 +303,7 @@ export function applyProjectOverride(cfg: RaConfig, cwd: string): RaConfig {
   if (executable.length && !isTrustedWorkspace(cwd)) {
     const gated = { ...raw };
     for (const k of executable) delete gated[k];
-    console.warn(`RA trust: workspace ${cwd} is not trusted — project ${executable.join("/")} config ignored. Next: review the project config, then run \`ra trust\` in it to enable.`);
+    console.warn(`${BRAND.proseName} trust: workspace ${cwd} is not trusted — project ${executable.join("/")} config ignored. Next: review the project config, then run \`ra trust\` in it to enable.`);
     return { ...cfg, ...(gated as Partial<RaConfig>) };
   }
   return { ...cfg, ...o };

@@ -247,7 +247,7 @@ describe("config corruption", () => {
       env: { ...process.env, HOME: home, RA_CONFIG: join(cfgDir, "ra.json") },
     });
     expect(r.status).toBe(3);
-    expect(`${r.stdout}\n${r.stderr}`).toContain("RA configuration invalid");
+    expect(`${r.stdout}\n${r.stderr}`).toContain("FeverBug configuration invalid");
     expect(`${r.stdout}\n${r.stderr}`).not.toMatch(STACK_RE);
   });
 });
@@ -280,7 +280,7 @@ describe("team board / eval status / health / journal corruption", () => {
     const dir = tmp("ra-w2-status-");
     const p = join(dir, "eval-status.json");
     writeFileSync(p, "{tuned:");
-    expect(() => loadEvalStatusStore(p)).toThrow(/RA configuration invalid/);
+    expect(() => loadEvalStatusStore(p)).toThrow(/FeverBug configuration invalid/);
     expect(() => loadEvalStatusStore(p)).toThrow(/re-earn tuned labels/);
     writeFileSync(p, JSON.stringify({ version: 2, tuned: {} }));
     expect(() => loadEvalStatusStore(p)).toThrow(/unsupported shape/);

@@ -4,6 +4,7 @@
 
 import { fuzzyFilter, type FuzzyItem } from "./fuzzy.ts";
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
+import { BRAND } from "../brand.ts";
 
 export type PaletteAction =
   | { type: "command"; command: string }
@@ -75,7 +76,7 @@ export function paletteItems(sources: {
     items.push({ label: `skill:${sk.name}`, category: "skill", detail: sk.detail ?? `inject /${sk.name}`, action: { type: "skill", name: sk.name } });
   }
   items.push(...nativeCommandEntries());
-  items.push({ label: "/exit", category: "command", detail: "quit RA", action: { type: "exit" } });
+  items.push({ label: "/exit", category: "command", detail: `quit ${BRAND.proseName}`, action: { type: "exit" } });
   return items;
 }
 

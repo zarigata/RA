@@ -14,6 +14,7 @@ import { escalationChain } from "../../anubis/src/routing.ts";
 import { pickForJobLive } from "../../anubis/src/capability.ts";
 import { jobForRole, type Job } from "../../anubis/src/profiles.ts";
 import { isAirgapped } from "./airgap.ts";
+import { BRAND } from "./brand.ts";
 import { formatTodos, listTodos, type TodoItem } from "./tools/index.ts";
 
 /** Why a run ended early and handed off. */
@@ -58,7 +59,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s
  */
 export function buildHandoff(i: HandoffInput): string {
   const lines: string[] = [
-    `# RA handoff — ${i.role} (continuation ${i.continuation})`,
+    `# ${BRAND.proseName} handoff — ${i.role} (continuation ${i.continuation})`,
     `Reason: ${i.reason} on ${i.model} — ~${i.usedTokens}/${i.windowTokens} context tokens used.`,
     "",
     "## Objective (unchanged)",

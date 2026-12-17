@@ -16,6 +16,7 @@ import {
 } from "../../anubis/src/config.ts";
 import { contextPolicy } from "../../anubis/src/context-limits.ts";
 import { EXIT } from "./exit-codes.ts";
+import { BRAND } from "./brand.ts";
 import { validateHooksConfig } from "./hooks/config.ts";
 import { validateIntelligenceBlock } from "./intelligence-config.ts";
 import { HARNESS_PROFILES } from "./harness/matrix.ts";
@@ -31,16 +32,16 @@ export function applyConfigOverrides(config: RaConfig, overrides: Record<string,
   const out = JSON.parse(JSON.stringify(config)) as Record<string, unknown>;
   for (const [key, raw] of Object.entries(overrides)) {
     if (/(api[_-]?key|token|secret|password|credential)/i.test(key)) {
-      throw new ConfigError(`RA config override refused: '${key}' looks like a secret — use an {env:VAR} template in ra.json instead of --config.`);
+      throw new ConfigError(`${BRAND.proseName} config override refused: '${key}' looks like a secret — use an {env:VAR} template in ra.json instead of --config.`);
     }
     const parts = key.split(".").filter(Boolean);
-    if (!parts.length) throw new ConfigError(`RA config override refused: empty key (expected KEY=VALUE with a dotted key, e.g. effort=high).`);
+    if (!parts.length) throw new ConfigError(`${BRAND.proseName} config override refused: empty key (expected KEY=VALUE with a dotted key, e.g. effort=high).`);
     let value: unknown = raw;
     if (raw === "true") value = true;
     else if (raw === "false") value = false;
     else if (/^-?\d+(\.\d+)?$/.test(raw)) value = Number(raw);
     else if (/^[[{]/.test(raw)) {
-      try { value = JSON.parse(raw); } catch { throw new ConfigError(`RA config override '${key}': value looks like JSON but does not parse (fix: pass valid JSON or a plain string).`); }
+      try { value = JSON.parse(raw); } catch { throw new ConfigError(`${BRAND.proseName} config override '${key}': value looks like JSON but does not parse (fix: pass valid JSON or a plain string).`); }
     }
     let node = out;
     for (const part of parts.slice(0, -1)) {
@@ -57,7 +58,7 @@ export function parseConfigOverrides(values: string[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const v of values) {
     const eq = v.indexOf("=");
-    if (eq <= 0) throw new ConfigError(`RA --config needs KEY=VALUE (got '${v}'; fix: --config effort=high).`);
+    if (eq <= 0) throw new ConfigError(`${BRAND.proseName} --config needs KEY=VALUE (got '${v}'; fix: --config effort=high).`);
     out[v.slice(0, eq)] = v.slice(eq + 1);
   }
   return out;
@@ -436,7 +437,7 @@ function formatValue(v: unknown): string {
 
 export function formatConfigShow(insp: ConfigInspection): string {
   const lines: string[] = [];
-  lines.push(`RA config — ${insp.configPath ?? "(no config file found)"}`);
+  lines.push(`${BRAND.proseName} config — ${insp.configPath ?? "(no config file found)"}`);
   lines.push(`searched: ${insp.searched.map((c) => `${c.path}${c.selected ? " [selected]" : ""}${c.exists ? "" : " (missing)"}`).join(" · ")}`);
   if (insp.projectOverride.exists) lines.push(`project override: ${insp.projectOverride.path}`);
   const errors = insp.issues.filter((i) => i.severity === "error");
@@ -460,7 +461,7 @@ export function formatConfigShow(insp: ConfigInspection): string {
 }
 
 export function formatConfigPath(insp: ConfigInspection): string {
-  const lines = ["RA config search order:"];
+  const lines = [`${BRAND.proseName} config search order:`];
   insp.searched.forEach((c, i) => {
     lines.push(`  ${i + 1}. ${c.path} (${c.kind})${c.exists ? "" : " — missing"}${c.selected ? " ← selected" : ""}`);
   });
@@ -601,7 +602,7 @@ export function buildConfigSchema(): Record<string, unknown> {
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     $id: "https://github.com/zarigata/RA/blob/main/docs/ra.schema.json",
-    title: "RA configuration (ra.json)",
+    title: `${BRAND.proseName} configuration (ra.json)`,
     type: "object",
     additionalProperties: true,
     properties: {

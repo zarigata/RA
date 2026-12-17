@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import { resolveConfigPath, type RaConfig } from "../../anubis/src/config.ts";
 import { isHttpConfig, McpClient, McpHttpClient, McpSseClient, toolAllowed, toolFilterOf, type McpServerEntry } from "./mcp.ts";
+import { BRAND } from "./brand.ts";
 
 export interface McpServerRow {
   name: string;
@@ -89,8 +90,8 @@ export async function mcpStatus(config: RaConfig, cwd: string): Promise<McpServe
 }
 
 export function formatMcpRows(rows: McpServerRow[]): string {
-  if (!rows.length) return "RA MCP servers\n  (none configured — add one with ra mcp add <name> --command <cmd> or --url <url>)";
-  const lines = ["RA MCP servers"];
+  if (!rows.length) return `${BRAND.proseName} MCP servers\n  (none configured — add one with ra mcp add <name> --command <cmd> or --url <url>)`;
+  const lines = [`${BRAND.proseName} MCP servers`];
   for (const r of rows) {
     lines.push(`  ${r.status === "up" ? "✓" : "✗"} ${r.name} (${r.kind}) ${r.target}`);
     if (r.status === "up") lines.push(`      tools: ${r.tools?.length ? r.tools.join(", ") : "(none)"}`);
@@ -103,7 +104,7 @@ export function formatMcpRows(rows: McpServerRow[]): string {
 export async function mcpDebug(name: string, config: RaConfig, cwd: string): Promise<string> {
   const entry = mcpServersOf(config)[name];
   if (!entry) return `ra mcp debug: server '${name}' is not configured. Next: ra mcp list to see configured servers, or ra mcp add ${name} --command <cmd>.`;
-  const lines = [`RA MCP debug: ${name}`, `  config: ${JSON.stringify(entry)}`];
+  const lines = [`${BRAND.proseName} MCP debug: ${name}`, `  config: ${JSON.stringify(entry)}`];
   if (isHttpConfig(entry)) {
     lines.push(`  kind: http — url ${entry.url}`);
     const headers = (entry as { headers?: Record<string, string> }).headers ?? {};

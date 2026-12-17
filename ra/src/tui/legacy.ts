@@ -53,7 +53,7 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
   let editReview: "review" | "auto" = opts.editReview ?? session.editReview ?? config.edit_review ?? "auto";
   if (opts.model) { session.modelOverride = opts.model; config.model = opts.model; }
   else if (session.modelOverride) config.model = session.modelOverride;
-  if (session.inProgress) { session.inProgress = undefined; console.log("RA: previous turn was interrupted — session restored (/rewind returns to the last checkpoint)."); }
+  if (session.inProgress) { session.inProgress = undefined; console.log(`${APP_NAME}: previous turn was interrupted — session restored (/rewind returns to the last checkpoint)."); }
   const persistPrefs = () => {
     session.effort = effort;
     session.permissionMode = permissionMode;
@@ -138,7 +138,7 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
             }`
           : "";
       console.log(
-        `\x1b[36mWelcome to RA.\x1b[0m New here? Try:\n  /simple on\n  /quick write a hello world function\n  /again  (re-run last full-dev)\n  /verify  (re-check last artifacts)\n  /palette\n  small: ${config.small_model} · code: ${config.model}${lastLines}\n`,
+        `\x1b[36mWelcome to ${APP_NAME}.\x1b[0m New here? Try:\n  /simple on\n  /quick write a hello world function\n  /again  (re-run last full-dev)\n  /verify  (re-check last artifacts)\n  /palette\n  small: ${config.small_model} · code: ${config.model}${lastLines}\n`,
       );
     } else {
       // Reattach: surface the prior conversation so the user has context.

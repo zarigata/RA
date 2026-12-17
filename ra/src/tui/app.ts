@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { execSync } from "node:child_process";
 import { APP_NAME } from "../../../anubis/src/tui.ts";
+import { BRAND } from "../brand.ts";
 import { RA_VERSION } from "../../../anubis/src/version.ts";
 import { getPalette, listPalettes, roleDisplayName, roleKeyFromDisplayName, splashEnabled, type ColorPalette } from "../../../anubis/src/ui.ts";
 import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides } from "../../../anubis/src/config.ts";
@@ -475,7 +476,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (subagentTree.hasTree) push("info", subagentTree.render());
     tip();
     statusText = "";
-    notify(t("RA: task done"));
+    notify(t("{0}: task done", BRAND.proseName));
     scheduleRender();
   };
 
@@ -547,7 +548,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     { label: "/lang [code]", category: "command", detail: t("show or switch the UI/agent language"), action: { type: "command", command: "/lang" } },
     ...nativeCommandEntries(),
     ...skillPaletteEntries(cachedSkills.map((sk) => ({ name: sk.name, detail: skillDetail(sk) }))),
-    { label: "/exit", category: "command", detail: t("quit RA"), action: { type: "exit" as const } },
+    { label: "/exit", category: "command", detail: t("quit {0}", BRAND.proseName), action: { type: "exit" as const } },
   ];
   const refreshPalette = () => {
     paletteRows = searchPalette(editor.text, allEntries(), 40);
@@ -605,7 +606,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         for (const l of renderMarkdown(seg.text, mdStyle, width - 4)) lines.push(`    ${l}`);
       } else if (seg.kind === "assistant") {
         lines.push("");
-        lines.push(sty.ok(`  ${glyphs.assistant} RA`));
+        lines.push(sty.ok(`  ${glyphs.assistant} ${BRAND.proseName}`));
         const visible = showThinking ? seg.text : seg.text.replace(/<thinking>[\s\S]*?<\/thinking>/gi, "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
         for (const l of renderMarkdown(visible, mdStyle, width - 4)) lines.push(`  ${l}`);
       } else if (seg.kind === "info") {
@@ -624,7 +625,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     }
     if (streaming) {
       lines.push("");
-      lines.push(sty.ok(`  ${glyphs.assistant} RA`));
+      lines.push(sty.ok(`  ${glyphs.assistant} ${BRAND.proseName}`));
       for (const l of renderMarkdown(streaming.text + glyphs.streaming, mdStyle, width - 4)) lines.push(`  ${l}`);
     }
     return lines;
@@ -763,7 +764,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       const { renderApprovalPrompt } = approvalRender;
       const lines = renderApprovalPrompt(modal.req, Math.min(W - 4, 100));
       out.length = 0;
-      out.push(sty.accent(fit(W, ` ${t("APPROVAL REQUIRED — RA paused before running this")}`)));
+      out.push(sty.accent(fit(W, ` ${t("APPROVAL REQUIRED — {0} paused before running this", BRAND.proseName)}`)));
       out.push("");
       for (const l of lines) out.push(l.startsWith("+") ? sty.ok(fit(W, l)) : l.startsWith("-") ? sty.err(fit(W, l)) : fit(W, l));
       out.push("");
@@ -977,7 +978,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     { label: t("Shortcuts"), detail: "?", run: { type: "shortcuts" } },
     { label: t("Clear screen"), run: { type: "clearscreen" } },
     ...(busy ? [{ label: t("Cancel task"), detail: statusText, run: { type: "cancel" } }] : []),
-    { label: t("Quit RA"), run: { type: "exit" } },
+    { label: t("Quit {0}", BRAND.proseName), run: { type: "exit" } },
   ];
 
   const activateMenuEntry = (e: MenuEntry) => {
@@ -1881,7 +1882,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
           const actionPrefix = onboardHit.action.get(ev.y);
           if (actionPrefix !== undefined && modal.step === 2) {
             finishOnboarding();
-            if (actionPrefix) void submit(actionPrefix + "make a tiny colorful index.html that prints hello from RA");
+            if (actionPrefix) void submit(actionPrefix + `make a tiny colorful index.html that prints hello from ${BRAND.proseName}`);
             return;
           }
           finishOnboarding();

@@ -154,6 +154,14 @@ export interface IntelligenceBlock {
     visual_command?: string;
     /** Artifact path (relative to cwd) that must exist after visual_command. */
     visual_artifact?: string;
+    /**
+     * Formal reviewer (ROADMAP 537): project-declared property/formal
+     * check commands run by the tribunal in the project cwd; exit 0 =
+     * invariants hold. Unset/empty = formal role honestly
+     * "insufficient-evidence", never a fabricated pass. Commands are
+     * never auto-discovered — only what the project declares runs.
+     */
+    formal_commands?: string[];
   };
 }
 
@@ -200,6 +208,8 @@ export interface ResolvedIntelligence {
     modelReview: "off" | "anubis" | "thoth";
     visualCommand?: string;
     visualArtifact?: string;
+    /** Project-declared formal/property commands (empty = none declared). */
+    formalCommands: string[];
   };
   /** Org effort-lock ceiling in force (P6.4); absent = no ceiling. */
   effortCeiling?: EffortLevel;
@@ -371,6 +381,12 @@ export function validateIntelligenceBlock(raw: unknown): string[] {
       if (verification.visual_artifact !== undefined && (typeof verification.visual_artifact !== "string" || !verification.visual_artifact.trim())) {
         issues.push("intelligence.verification.visual_artifact: must be a non-empty path string");
       }
+      if (verification.formal_commands !== undefined) {
+        const fc = verification.formal_commands;
+        if (!Array.isArray(fc) || fc.length > 8 || fc.some((c) => typeof c !== "string" || !c.trim() || c.length > 1000)) {
+          issues.push("intelligence.verification.formal_commands: must be an array of up to 8 non-empty shell command strings (max 1000 chars each)");
+        }
+      }
     }
   }
   return issues;
@@ -530,6 +546,9 @@ export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
       modelReview: block.verification?.model_review ?? "off",
       ...(block.verification?.visual_command ? { visualCommand: block.verification.visual_command } : {}),
       ...(block.verification?.visual_artifact ? { visualArtifact: block.verification.visual_artifact } : {}),
+      formalCommands: Array.isArray(block.verification?.formal_commands)
+        ? block.verification.formal_commands.filter((c) => typeof c === "string" && c.trim()).slice(0, 8)
+        : [],
     },
     ...(isEffortCeiling(block.effort_ceiling ?? block.effortCeiling)
       ? { effortCeiling: (block.effort_ceiling ?? block.effortCeiling) as EffortLevel }

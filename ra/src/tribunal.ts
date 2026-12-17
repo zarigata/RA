@@ -19,6 +19,11 @@
 //   visual    capture-rig seam: runs the configured visual command
 //             when a visual surface is configured; honestly
 //             "not applicable" otherwise (full game journeys queued).
+//   formal    deterministic L0 property/formal checks the project
+//             itself declares (intelligence.verification.formal_commands);
+//             none declared = "insufficient-evidence", never a
+//             fabricated pass (ROADMAP 537). Commands are never
+//             auto-discovered — only declared checks run.
 //
 // Self-judging is blocked structurally: deterministic roles are L0
 // tools (not the builder), and a model reviewer whose model equals
@@ -35,7 +40,7 @@ import { runIndependentVerification, sanitizeText, type VerificationResult } fro
 import type { Level, ResolvedIntelligence } from "./intelligence-config.ts";
 import { newJournalId, type RoutingJournal } from "./routing-journal.ts";
 
-export type TribunalRole = "code" | "testing" | "security" | "visual";
+export type TribunalRole = "code" | "testing" | "security" | "visual" | "formal";
 export type RoleStatus = "pass" | "fail" | "not-applicable" | "insufficient-evidence";
 
 export interface TribunalFinding {
@@ -426,6 +431,64 @@ function visualReview(input: { cwd: string; resolved: ResolvedIntelligence }): R
   return { role: "visual", status: "pass", reviewer: "L0 scarab (capture rig)", findings, evidence };
 }
 
+/**
+ * Formal reviewer (ROADMAP 537): runs the project's own declared
+ * property/formal check commands over the diff. The diff file list
+ * rides the environment (RA_FORMAL_DIFF_FILES, newline-separated,
+ * capped) so a checker can scope itself; exit 0 = invariants hold.
+ * No declared commands = insufficient-evidence (recorded, never
+ * dressed up as a pass, and — like the testing role — not a block:
+ * a project without formal checks is not failed for lacking them).
+ * A declared check that fails, times out, or cannot start BLOCKS:
+ * the project said this invariant must hold.
+ */
+function formalReview(input: { cwd: string; resolved: ResolvedIntelligence; files: FileDiff[] }): RoleVerdict {
+  const commands = input.resolved.verification.formalCommands;
+  if (!commands.length) {
+    return {
+      role: "formal",
+      status: "insufficient-evidence",
+      reviewer: "L0 scarab (deterministic tools)",
+      findings: [],
+      evidence: ["no formal/property checks declared (intelligence.verification.formal_commands unset) — formal review has no project invariants to check; recorded as insufficient-evidence, never a fabricated pass"],
+    };
+  }
+  const findings: TribunalFinding[] = [];
+  const evidence: string[] = [];
+  const diffFiles = input.files.map((f) => f.path).slice(0, 200).join("\n");
+  for (const cmd of commands) {
+    try {
+      const out = execFileSync("sh", ["-c", cmd], {
+        cwd: input.cwd,
+        encoding: "utf-8",
+        timeout: input.resolved.verification.commandTimeoutMs,
+        maxBuffer: 1024 * 1024,
+        env: { ...process.env, RA_FORMAL_DIFF_FILES: diffFiles, RA_FORMAL_DIFF_FILE_COUNT: String(input.files.length) },
+      });
+      evidence.push(`formal check passed: ${cmd}${out.trim() ? ` — ${sanitizeText(out.trim().slice(-200)).text}` : ""}`);
+    } catch (e) {
+      const err = e as { stdout?: string; stderr?: string; status?: number | null; code?: string; signal?: string };
+      const timedOut = err.code === "ETIMEDOUT" || err.signal === "SIGTERM";
+      const tail = sanitizeText(`${err.stdout ?? ""}\n${err.stderr ?? ""}`.trim().slice(-300)).text;
+      findings.push({
+        severity: "block",
+        rule: timedOut ? "formal-check-timeout" : "formal-check-failed",
+        detail: timedOut
+          ? `formal check timed out after ${input.resolved.verification.commandTimeoutMs}ms: ${cmd}${tail ? ` — ${tail}` : ""}`
+          : `formal check failed (exit ${err.status ?? "?"}): ${cmd}${tail ? ` — ${tail}` : ""}`,
+      });
+      evidence.push(`formal check ${timedOut ? "timed out" : `failed (exit ${err.status ?? "?"})`}: ${cmd}`);
+    }
+  }
+  return {
+    role: "formal",
+    status: findings.length ? "fail" : "pass",
+    reviewer: "L0 scarab (project-declared formal checks)",
+    findings,
+    evidence,
+  };
+}
+
 // ---------------------------------------------------------- model review
 
 export type ModelReviewTransport = (model: string, prompt: string) => Promise<{ content: string; model: string }>;
@@ -558,7 +621,8 @@ export async function runTribunal(input: TribunalInput): Promise<TribunalVerdict
   });
   const security = securityReview(files);
   const visual = visualReview({ cwd: input.cwd, resolved: input.resolved });
-  const roles = [code, testing, security, visual];
+  const formal = formalReview({ cwd: input.cwd, resolved: input.resolved, files });
+  const roles = [code, testing, security, formal, visual];
 
   const mr = await modelReview({
     resolved: input.resolved,

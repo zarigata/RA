@@ -395,7 +395,12 @@ Tribunal (§9, `ra/src/tribunal.ts`, wired into the agent DONE gate
   permission checks, dependency-risk flags incl. install scripts
   and URL deps), **visual** (capture-rig seam:
   `intelligence.verification.visual_command` + optional artifact;
-  honest "not applicable" when unconfigured).
+  honest "not applicable" when unconfigured), **formal**
+  (project-declared property/formal checks in
+  `intelligence.verification.formal_commands`, run over the diff
+  with `RA_FORMAL_DIFF_FILES` in the environment; a failing or
+  timed-out declared check blocks, none declared = honest
+  "insufficient-evidence", never a fabricated pass).
 - Deterministic L0 evidence first; selective model review
   (`model_review: anubis|thoth`) is budget-gated at the M2 gateway
   and can add findings but never override a deterministic block.

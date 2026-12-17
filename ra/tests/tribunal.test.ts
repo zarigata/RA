@@ -418,3 +418,121 @@ describe("self-judging blocked + selective model review (§9)", () => {
     expect(() => resolveIntelligence(tribConfig({ model_review: "ra" }))).toThrow(/model_review/);
   });
 });
+
+describe("formal reviewer (ROADMAP 537)", () => {
+  test("planted logic bug: code+testing pass, declared property check catches it and blocks", async () => {
+    const dir = tempDir("ra-trib-formal-");
+    try {
+      writeFileSync(join(dir, "fixed.txt"), "ok");
+      // Planted bug: discount can go negative — no conflict markers,
+      // no debugger, verification command passes. The project's own
+      // property check is the only reviewer that can see it.
+      writeFileSync(join(dir, "price.ts"), "export const discount = (p: number) => p - 150;\n");
+      writeFileSync(join(dir, "check-price.mjs"),
+        "import { discount } from './price.ts';\n" +
+        "for (const p of [0, 50, 100, 1000]) if (discount(p) < 0) { console.error(`invariant broken: discount(${p})=${discount(p)} < 0`); process.exit(1); }\n");
+      const verdict = await runTribunal({
+        cwd: dir,
+        resolved: resolveIntelligence(tribConfig({ formal_commands: ["bun check-price.mjs"] })),
+        builderModel: "fakelan/tiny",
+        taskSummary: "discount",
+        diff: [fd("price.ts", null, "export const discount = (p: number) => p - 150;")],
+      });
+      expect(verdict.roles.find((r) => r.role === "code")!.status).toBe("pass");
+      expect(verdict.roles.find((r) => r.role === "testing")!.status).toBe("pass");
+      const formal = verdict.roles.find((r) => r.role === "formal")!;
+      expect(formal.status).toBe("fail");
+      expect(formal.findings[0]!.severity).toBe("block");
+      expect(formal.findings[0]!.rule).toBe("formal-check-failed");
+      expect(formal.findings[0]!.detail).toContain("invariant broken");
+      expect(verdict.verdict).toBe("fail");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("no declared checks = insufficient-evidence, never a fabricated pass, non-blocking", async () => {
+    const dir = tempDir("ra-trib-formal-none-");
+    try {
+      writeFileSync(join(dir, "fixed.txt"), "ok");
+      const verdict = await runTribunal({
+        cwd: dir,
+        resolved: resolveIntelligence(tribConfig()),
+        builderModel: "fakelan/tiny",
+        taskSummary: "change",
+        diff: [fd("fixed.txt", null, "ok")],
+      });
+      const formal = verdict.roles.find((r) => r.role === "formal")!;
+      expect(formal.status).toBe("insufficient-evidence");
+      expect(formal.findings).toEqual([]);
+      expect(formal.evidence.join(" ")).toContain("never a fabricated pass");
+      expect(verdict.verdict).toBe("pass");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("passing checks pass with evidence; diff files ride the env; one failure among many blocks", async () => {
+    const dir = tempDir("ra-trib-formal-pass-");
+    try {
+      writeFileSync(join(dir, "fixed.txt"), "ok");
+      const ok = await runTribunal({
+        cwd: dir,
+        resolved: resolveIntelligence(tribConfig({
+          formal_commands: ["test \"$RA_FORMAL_DIFF_FILE_COUNT\" = 1", "printf '%s' \"$RA_FORMAL_DIFF_FILES\" | grep -qx fixed.txt"],
+        })),
+        builderModel: "fakelan/tiny",
+        taskSummary: "change",
+        diff: [fd("fixed.txt", null, "ok")],
+      });
+      const formalOk = ok.roles.find((r) => r.role === "formal")!;
+      expect(formalOk.status).toBe("pass");
+      expect(formalOk.evidence).toHaveLength(2);
+      expect(ok.verdict).toBe("pass");
+
+      const mixed = await runTribunal({
+        cwd: dir,
+        resolved: resolveIntelligence(tribConfig({ formal_commands: ["true", "echo nope >&2; exit 2", "true"] })),
+        builderModel: "fakelan/tiny",
+        taskSummary: "change",
+        diff: [fd("fixed.txt", null, "ok")],
+      });
+      const formalMixed = mixed.roles.find((r) => r.role === "formal")!;
+      expect(formalMixed.status).toBe("fail");
+      expect(formalMixed.findings).toHaveLength(1);
+      expect(formalMixed.findings[0]!.detail).toContain("exit 2");
+      expect(mixed.verdict).toBe("fail");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("timeout is a named block, not a hang or a pass", async () => {
+    const dir = tempDir("ra-trib-formal-timeout-");
+    try {
+      writeFileSync(join(dir, "fixed.txt"), "ok");
+      const verdict = await runTribunal({
+        cwd: dir,
+        resolved: resolveIntelligence(tribConfig({ formal_commands: ["sleep 5"], command_timeout_ms: 200 })),
+        builderModel: "fakelan/tiny",
+        taskSummary: "change",
+        diff: [fd("fixed.txt", null, "ok")],
+      });
+      const formal = verdict.roles.find((r) => r.role === "formal")!;
+      expect(formal.status).toBe("fail");
+      expect(formal.findings[0]!.rule).toBe("formal-check-timeout");
+      expect(verdict.verdict).toBe("fail");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("hostile formal_commands config refused by name; empty array = none declared", () => {
+    expect(() => resolveIntelligence(tribConfig({ formal_commands: "bun check.mjs" }))).toThrow(/formal_commands/);
+    expect(() => resolveIntelligence(tribConfig({ formal_commands: [""] }))).toThrow(/formal_commands/);
+    expect(() => resolveIntelligence(tribConfig({ formal_commands: Array(9).fill("true") }))).toThrow(/formal_commands/);
+    expect(() => resolveIntelligence(tribConfig({ formal_commands: ["x".repeat(1001)] }))).toThrow(/formal_commands/);
+    expect(resolveIntelligence(tribConfig({ formal_commands: [] })).verification.formalCommands).toEqual([]);
+    expect(resolveIntelligence(tribConfig()).verification.formalCommands).toEqual([]);
+  });
+});

@@ -81,8 +81,8 @@ describe("P12.5 slice 7 doctor/status/selfcheck prose", () => {
     }
     // Small formatter modules: no hardcoded brand literal in code, and
     // the only standalone-RA code lines left are machine one-liners
-    // (last-run residuals: timings/summary/show/files/warn, next slice).
-    const machineOrResidual = /RA (prefer|lane|intent|RESULT|timings|summary|show|files|last-run)/;
+    // (timings/summary/show/files/warn branded in slice 8).
+    const machineOrResidual = /RA (prefer|lane|intent|RESULT)/;
     for (const rel of files.slice(2).map(([r]) => r)) {
       const lines = readFileSync(join(root, rel), "utf8").split("\n");
       for (const line of lines) {

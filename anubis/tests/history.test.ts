@@ -4,7 +4,7 @@ import type { LastRun } from "../src/last-run.ts";
 
 describe("history formatting", () => {
   test("empty", () => {
-    expect(formatHistory([])).toContain("No RA full-dev history");
+    expect(formatHistory([])).toContain("No FeverBug full-dev history");
   });
 
   test("lists recent runs", () => {

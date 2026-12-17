@@ -42,13 +42,13 @@ describe("last-run formatting", () => {
 
   test("formatShow missing run", async () => {
     const { formatShow } = await import("../src/last-run.ts");
-    expect(formatShow(null)).toContain("RA show");
+    expect(formatShow(null)).toContain("FeverBug show");
     expect(formatShow(null)).toContain("no files");
   });
 
   test("formatRaFiles lists artifacts + lane", async () => {
     const { formatRaFiles } = await import("../src/last-run.ts");
-    expect(formatRaFiles(null)).toContain("RA files");
+    expect(formatRaFiles(null)).toContain("FeverBug files");
     const s = formatRaFiles({
       task: "hello",
       stages: ["thoth", "ptah"],
@@ -62,7 +62,7 @@ describe("last-run formatting", () => {
       ],
       at: 1,
     });
-    expect(s.startsWith("RA files")).toBe(true);
+    expect(s.startsWith("FeverBug files")).toBe(true);
     expect(s).toContain("hello.py");
     expect(s).toContain("RA lane planner@251");
     expect(s).toContain("RA prefer small@251");
@@ -80,7 +80,7 @@ describe("last-run formatting", () => {
 
   test("formatRaSummary after full-dev", async () => {
     const { formatRaSummary } = await import("../src/last-run.ts");
-    expect(formatRaSummary(null)).toContain("RA summary");
+    expect(formatRaSummary(null)).toContain("FeverBug summary");
     const s = formatRaSummary({
       task: "hello",
       stages: ["thoth", "ptah"],
@@ -93,7 +93,7 @@ describe("last-run formatting", () => {
       ],
       at: 1,
     });
-    expect(s.startsWith("RA summary")).toBe(true);
+    expect(s.startsWith("FeverBug summary")).toBe(true);
     expect(s).toContain("RA RESULT");
     expect(s).toContain("planner@251");
     expect(s).toContain("builder@cloud");

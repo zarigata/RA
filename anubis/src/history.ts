@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LastRun } from "./last-run.ts";
 import { formatLaneLine, formatPreferLine, isLastRunShape, normalizeLastRun } from "./last-run.ts";
+import { BRAND } from "../../ra/src/brand.ts";
 
 const MAX = 20;
 
@@ -48,7 +49,7 @@ export function loadHistory(limit = 10): LastRun[] {
 }
 
 export function formatHistory(runs: LastRun[]): string {
-  if (runs.length === 0) return "No RA full-dev history yet.";
+  if (runs.length === 0) return `No ${BRAND.proseName} full-dev history yet.`;
   const latest = runs[0]!;
   const head = [
     latest.timings?.length ? formatLaneLine(latest) : null,

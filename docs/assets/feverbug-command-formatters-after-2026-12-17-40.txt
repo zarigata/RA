@@ -1,0 +1,400 @@
+$ feverbug command-formatter prose  (width=40, phase=after; formatters do not rewrap; temp HOME seeded last-run/history fixture, Ollama endpoints dead at 127.0.0.1:1)
+
+$ feverbug home
+FeverBug home
+anubis: /home/hatch/workspace/projects/ra/anubis
+global: $HOME/.ra
+last-cwd: $HOME/work
+RA prefer small@local → big@cloud  (localhost fallback)
+RA lane planner@251 → builder@cloud
+RA intent build
+[exit 0]
+
+$ feverbug timings
+FeverBug timings
+planner@251=1.0s → builder@cloud=0.5s
+  planner: qwen3.8:latest @251 1000ms
+  builder: glm-5.2 @cloud 500ms
+RA lane planner@251 → builder@cloud
+RA intent build
+RA prefer small@251 → big@cloud
+[exit 0]
+
+$ feverbug summary
+FeverBug summary
+last: 2026-01-01T00:00:00.000Z
+task: write hello.py
+stages: thoth → ptah
+models: qwen3.8:latest, glm-5.2
+hosts: 251, cloud
+intent: build
+cwd: $HOME/work
+timings: planner@251=1.0s → builder@cloud=0.5s
+files: $HOME/work/hello.py
+elapsed: 1.5s
+RA RESULT status=unknown stages=thoth→ptah models=qwen3.8:latest,glm-5.2 files=$HOME/work/hello.py hosts=251,cloud ms=1500 intent=build cwd=$HOME/work stages_n=2
+RA lane planner@251 → builder@cloud
+lane: planner@251=1.0s → builder@cloud=0.5s
+RA prefer small@251 → big@cloud
+elapsed: 1.5s
+again: ra again --quick --verify
+[exit 0]
+
+$ feverbug show
+FeverBug show $HOME/work/hello.py
+──
+print("hello from feverbug")
+
+──
+RA lane planner@251 → builder@cloud
+RA intent build
+RA prefer small@251 → big@cloud
+elapsed: 1.5s
+[exit 0]
+
+$ feverbug files
+FeverBug files
+  $HOME/work/hello.py
+RA lane planner@251 → builder@cloud
+RA intent build
+RA prefer small@251 → big@cloud
+elapsed: 1.5s
+[exit 0]
+
+$ feverbug cost
+FeverBug cost
+No usage recorded.
+RA prefer small@251 → big@cloud
+RA lane planner@251 → builder@cloud
+RA intent build
+[exit 0]
+
+$ feverbug history
+FeverBug history
+RA lane planner@251 → builder@cloud
+RA prefer small@251 → big@cloud
+1. 2026-01-01T00:00:00 1.5s [251,cloud] {build} thoth@251 thoth→ptah → hello.py
+   write hello.py
+[exit 0]
+
+$ feverbug palette
+FeverBug palette
+  1. /help
+  2. /plan
+  3. /code
+  4. /quick
+  5. /again
+  6. /review
+  7. /moa
+  8. /pipeline
+  9. /roles
+  10. /models
+  11. /cost
+  12. /status
+  13. /files
+  14. /show
+  15. /result
+  16. /lane
+  17. /intent
+  18. /prefer
+  19. /summary
+  20. /timings
+  21. /verify
+  22. /history
+  23. /ls
+  24. /doctor
+  25. /selfcheck
+  26. /lanes
+  27. /home
+  28. /which
+  29. /clear
+  30. /lan-scan
+  31. /todos
+  32. /simple on
+  33. /simple off
+  34. /palette
+  35. /lang
+  36. /replay list
+  37. /connect
+  38. /tree
+  39. /agents
+  40. /swarm help
+  41. /swarm list
+  42. /sandbox status
+  43. /team list
+  44. /board list
+  45. /board
+  46. /diff
+  47. /providers
+  48. /context
+  49. /mode
+  50. /effort
+  51. /model
+  52. /review on
+  53. /review off
+  54. /fork
+  55. /rewind
+  56. /redo
+  57. /compact
+  58. /permissions
+  59. /steer
+  60. /editor
+  61. /thinking
+  62. /verbose
+[exit 0]
+
+$ feverbug result
+RA RESULT status=unknown stages=thoth→ptah models=qwen3.8:latest,glm-5.2 files=$HOME/work/hello.py hosts=251,cloud ms=1500 intent=build cwd=$HOME/work stages_n=2
+RA lane planner@251 → builder@cloud
+RA intent build
+RA prefer small@251 → big@cloud
+again: ra again --quick --verify
+[exit 0]
+
+$ feverbug intent
+RA intent build
+[exit 0]
+
+$ feverbug summary
+FeverBug summary: no full-dev yet. Try ra demo or /quick.
+[stderr] FeverBug last-run: $HOME/badhome/.ra/last-run.json has an unusable shape — ignoring it (run `ra demo` or a task to rewrite it).
+[exit 1]
+
+$ feverbug timings
+FeverBug timings: no stage timings yet. Run a full-dev first.
+[exit 1]
+
+$ feverbug summary
+FeverBug summary: no full-dev yet. Try ra demo or /quick.
+[exit 1]
+
+$ feverbug show
+FeverBug show: no files from last full-dev.
+[exit 1]
+
+$ feverbug files
+FeverBug files: no files from last full-dev. Try ra demo or /quick.
+[exit 1]
+
+$ feverbug history
+FeverBug history
+No FeverBug full-dev history yet.
+[exit 0]
+
+$ /help
+FeverBug — commands:
+  Build        /plan /code /quick /pipeline /again
+  Review       /review /critique /docs /moa /tree /diff
+  Teams        /agents /team /board /swarm help /swarm list
+  Safety       /sandbox status /sandbox help
+  Project      /ls /files /show /todos /verify
+  Session      /status /history /sessions /replay /clear
+  Models       /roles /models /env /ping /doctor /cost
+  Results      /result /summary /timings /lane /intent /prefer
+  Connection   /connect /home /which /lanes /selfcheck /lan-scan
+  Interface    /simple on /simple off /palette /help /exit
+  Ctrl+P       Command palette
+  Esc          Cancel the current model request
+
+$ /palette
+FeverBug palette
+  1. /help
+  2. /plan
+  3. /code
+  4. /quick
+  5. /again
+  6. /review
+  7. /moa
+  8. /pipeline
+  9. /roles
+  10. /models
+  11. /cost
+  12. /status
+  13. /files
+  14. /show
+  15. /result
+  16. /lane
+  17. /intent
+  18. /prefer
+  19. /summary
+  20. /timings
+  21. /verify
+  22. /history
+  23. /ls
+  24. /doctor
+  25. /selfcheck
+  26. /lanes
+  27. /home
+  28. /which
+  29. /clear
+  30. /lan-scan
+  31. /todos
+  32. /simple on
+  33. /simple off
+  34. /palette
+  35. /lang
+  36. /replay list
+  37. /connect
+  38. /tree
+  39. /agents
+  40. /swarm help
+  41. /swarm list
+  42. /sandbox status
+  43. /team list
+  44. /board list
+  45. /board
+  46. /diff
+  47. /providers
+  48. /context
+  49. /mode
+  50. /effort
+  51. /model
+  52. /review on
+  53. /review off
+  54. /fork
+  55. /rewind
+  56. /redo
+  57. /compact
+  58. /permissions
+  59. /steer
+  60. /editor
+  61. /thinking
+  62. /verbose
+
+$ /version
+FeverBug 26961.0
+
+$ /lang
+FeverBug language: en
+supported: en · pt-BR · ja · de · pl
+usage: /lang <code> — e.g. /lang pt-BR
+
+$ /ls .
+FeverBug ls .
+f hello.py
+
+$ /cost
+FeverBug cost
+No usage recorded.
+RA prefer small@251 → big@cloud
+RA lane planner@251 → builder@cloud
+RA intent build
+
+$ /clear
+FeverBug session cleared.
+
+$ /diff
+No checkpoints yet. Agent edits snapshot automatically; /diff <file> shows checkpoint → current.
+
+$ /diff hello.py
+FeverBug diff: no checkpoint for hello.py
+
+$ /history
+FeverBug history
+RA lane planner@251 → builder@cloud
+RA prefer small@251 → big@cloud
+1. 2026-01-01T00:00:00 1.5s [251,cloud] {build} thoth@251 thoth→ptah → hello.py
+   write hello.py
+
+$ /timings
+FeverBug timings
+planner@251=1.0s → builder@cloud=0.5s
+  planner: qwen3.8:latest @251 1000ms
+  builder: glm-5.2 @cloud 500ms
+RA lane planner@251 → builder@cloud
+RA intent build
+RA prefer small@251 → big@cloud
+
+$ /summary
+FeverBug summary
+last: 2026-01-01T00:00:00.000Z
+task: write hello.py
+stages: thoth → ptah
+models: qwen3.8:latest, glm-5.2
+hosts: 251, cloud
+intent: build
+cwd: $HOME/work
+timings: planner@251=1.0s → builder@cloud=0.5s
+files: $HOME/work/hello.py
+elapsed: 1.5s
+RA RESULT status=unknown stages=thoth→ptah models=qwen3.8:latest,glm-5.2 files=$HOME/work/hello.py hosts=251,cloud ms=1500 intent=build cwd=$HOME/work stages_n=2
+RA lane planner@251 → builder@cloud
+lane: planner@251=1.0s → builder@cloud=0.5s
+RA prefer small@251 → big@cloud
+elapsed: 1.5s
+again: ra again --quick --verify
+
+$ /show
+FeverBug show $HOME/work/hello.py
+──
+print("hello from feverbug")
+
+──
+RA lane planner@251 → builder@cloud
+RA intent build
+RA prefer small@251 → big@cloud
+elapsed: 1.5s
+
+$ /files
+FeverBug files
+  $HOME/work/hello.py
+RA lane planner@251 → builder@cloud
+RA intent build
+RA prefer small@251 → big@cloud
+elapsed: 1.5s
+
+$ /home
+FeverBug home
+anubis: /home/hatch/workspace/projects/ra/anubis
+global: $HOME/.ra
+last-cwd: $HOME/work
+RA prefer small@local → big@cloud  (localhost fallback)
+RA lane planner@251 → builder@cloud
+RA intent build
+
+$ /result
+RA RESULT status=unknown stages=thoth→ptah models=qwen3.8:latest,glm-5.2 files=$HOME/work/hello.py hosts=251,cloud ms=1500 intent=build cwd=$HOME/work stages_n=2
+RA lane planner@251 → builder@cloud
+RA intent build
+RA prefer small@251 → big@cloud
+again: ra again --quick --verify
+
+$ /lane
+RA lane planner@251 → builder@cloud
+routing: local-first (RA_ROUTING or routing.mode: local-first | quality-first | balanced | economy)
+latency: no samples yet
+
+$ /replay
+FeverBug replay
+(no messages in this session)
+
+$ /tree
+FeverBug tree
+(no subagents spawned in this session)
+
+$ /todos
+FeverBug todos
+(no todos — the agent adds them via TODO add)
+
+/todos done <id> to complete · the agent manages items via TODO add/done
+
+$ /context
+FeverBug adaptive context — ON · low/critical 70%/90% · continuations ≤3 (RA_NO_ADAPTIVE=1 disables)
+
+(no agent run active — configured models below)
+  ollama-lan/qwen3.8:latest — ctx 32K·capped(256K·table)
+  ollama-cloud/glm-5.2 — ctx 128K·table
+
+$ /team list
+No team presets configured (add teams: to ra.json).
+
+$ /board list
+No team boards yet. /team <preset> <task> or /moa --team <name> creates one.
+
+$ /help  (simple mode)
+FeverBug Simple Mode — commands:
+  /plan <task>   Plan your project
+  /code <task>   Build it
+  /quick <task>  Full-dev (plan+code) with FeverBug TUI
+  /help          This help
+  /simple off    Pro mode

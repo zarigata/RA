@@ -102,7 +102,7 @@ echo "✓ ra agents"
 
 echo "▶ ra team list (persistent boards, ra.76)"
 "${RA_BIN[@]}" team list | tee /tmp/ra-team.txt
-grep -qE "RA team boards|No team boards yet" /tmp/ra-team.txt || { echo "FAIL: ra team list missing boards header"; cat /tmp/ra-team.txt; exit 1; }
+grep -qE "FeverBug team boards|No team boards yet" /tmp/ra-team.txt || { echo "FAIL: ra team list missing boards header"; cat /tmp/ra-team.txt; exit 1; }
 echo "✓ ra team list"
 
 echo "▶ ra providers (Provider Mosaic, ra.77)"
@@ -125,7 +125,7 @@ echo "✓ ra unknown command"
 
 echo "▶ ra palette"
 "${RA_BIN[@]}" palette | tee /tmp/ra-palette.txt
-grep -q "RA palette" /tmp/ra-palette.txt || { echo "FAIL: ra palette missing header"; exit 1; }
+grep -q "FeverBug palette" /tmp/ra-palette.txt || { echo "FAIL: ra palette missing header"; exit 1; }
 grep -q "/quick" /tmp/ra-palette.txt || { echo "FAIL: ra palette missing /quick"; exit 1; }
 grep -q "/again" /tmp/ra-palette.txt || { echo "FAIL: ra palette missing /again"; exit 1; }
 grep -q "/prefer" /tmp/ra-palette.txt || { echo "FAIL: ra palette missing /prefer"; exit 1; }
@@ -133,7 +133,7 @@ grep -q "/verify" /tmp/ra-palette.txt || { echo "FAIL: ra palette missing /verif
 PAL_DIR="$(mktemp -d /tmp/ra-pal-XXXX)"
 PAL_TUI="$(mktemp)"
 printf '/palette\n/exit\n' | "${RA_BIN[@]}" --project "$PAL_DIR" 2>&1 | tee "$PAL_TUI" >/dev/null
-grep -q "RA palette" "$PAL_TUI" || { echo "FAIL: /palette missing RA palette"; cat "$PAL_TUI"; exit 1; }
+grep -q "FeverBug palette" "$PAL_TUI" || { echo "FAIL: /palette missing FeverBug palette"; cat "$PAL_TUI"; exit 1; }
 grep -q "Welcome to RA" "$PAL_TUI" || { echo "FAIL: fresh TUI missing Welcome to RA"; cat "$PAL_TUI"; exit 1; }
 grep -qE "${SMALL_FAMILY} @${LAN_TAG}|@${LAN_TAG}" "$PAL_TUI" || { echo "FAIL: TUI welcome missing @${LAN_TAG} hint"; cat "$PAL_TUI"; exit 1; }
 grep -q "/again" "$PAL_TUI" || { echo "FAIL: TUI welcome missing /again"; cat "$PAL_TUI"; exit 1; }
@@ -150,7 +150,7 @@ echo "✓ ra splash"
 
 echo "▶ ra home"
 "${RA_BIN[@]}" home | tee /tmp/ra-home-cmd.txt
-grep -q "RA home" /tmp/ra-home-cmd.txt || { echo "FAIL: ra home missing header"; exit 1; }
+grep -q "FeverBug home" /tmp/ra-home-cmd.txt || { echo "FAIL: ra home missing header"; exit 1; }
 grep -q "anubis:" /tmp/ra-home-cmd.txt || { echo "FAIL: ra home missing anubis path"; exit 1; }
 grep -q "global:" /tmp/ra-home-cmd.txt || { echo "FAIL: ra home missing global ~/.ra"; exit 1; }
 grep -qE "RA prefer small@.+" /tmp/ra-home-cmd.txt || { echo "FAIL: ra home missing RA prefer"; cat /tmp/ra-home-cmd.txt; exit 1; }
@@ -370,7 +370,7 @@ STATUS_OUT="/tmp/ra-last-task.out"
 printf '/status\n/doctor\n/clear\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$STATUS_OUT" >/dev/null
 grep -q "FeverBug status" "$STATUS_OUT" || { echo "FAIL: /status missing RA status"; exit 1; }
 grep -q "cwd:" "$STATUS_OUT" || { echo "FAIL: /status missing cwd"; exit 1; }
-grep -q "RA session cleared" "$STATUS_OUT" || { echo "FAIL: /clear missing"; exit 1; }
+grep -q "FeverBug session cleared" "$STATUS_OUT" || { echo "FAIL: /clear missing"; exit 1; }
 grep -q "FeverBug doctor" "$STATUS_OUT" || { echo "FAIL: /doctor missing"; exit 1; }
 grep -qE "${NOTABLE_RE}|${LAN_TAG}|Small Ollama" "$STATUS_OUT" || { echo "FAIL: /doctor missing small-model path"; exit 1; }
 echo "✓ /status + /clear + /doctor"
@@ -612,7 +612,7 @@ echo "✓ ra prefer"
 
 echo "▶ ra timings"
 "${RA_BIN[@]}" timings | tee /tmp/ra-timings.txt
-grep -q "RA timings" /tmp/ra-timings.txt || { echo "FAIL: ra timings missing header"; exit 1; }
+grep -q "FeverBug timings" /tmp/ra-timings.txt || { echo "FAIL: ra timings missing header"; exit 1; }
 grep -qE "thoth@(${LAN_TAG}|local|cloud)" /tmp/ra-timings.txt || { echo "FAIL: ra timings missing thoth lane"; cat /tmp/ra-timings.txt; exit 1; }
 grep -qE "${NOTABLE_RE}" /tmp/ra-timings.txt || { echo "FAIL: ra timings missing small model"; exit 1; }
 if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.txt && grep -qE "${SMALL_FAMILY}" /tmp/ra-ping.txt; then
@@ -629,13 +629,13 @@ if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.tx
 fi
 TIMINGS_OUT="/tmp/ra-last-task.out"
 printf '/timings\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$TIMINGS_OUT" >/dev/null
-grep -q "RA timings" "$TIMINGS_OUT" || { echo "FAIL: /timings missing RA timings"; cat "$TIMINGS_OUT"; exit 1; }
+grep -q "FeverBug timings" "$TIMINGS_OUT" || { echo "FAIL: /timings missing FeverBug timings"; cat "$TIMINGS_OUT"; exit 1; }
 grep -qE "RA lane " "$TIMINGS_OUT" || { echo "FAIL: /timings missing RA lane"; cat "$TIMINGS_OUT"; exit 1; }
 echo "✓ ra timings"
 
 echo "▶ ra summary"
 "${RA_BIN[@]}" summary | tee /tmp/ra-summary.txt
-grep -q "RA summary" /tmp/ra-summary.txt || { echo "FAIL: ra summary missing header"; exit 1; }
+grep -q "FeverBug summary" /tmp/ra-summary.txt || { echo "FAIL: ra summary missing header"; exit 1; }
 grep -q "RA RESULT" /tmp/ra-summary.txt || { echo "FAIL: ra summary missing RA RESULT"; exit 1; }
 grep -qE "thoth@(${LAN_TAG}|local|cloud)|lane:.*thoth@" /tmp/ra-summary.txt || { echo "FAIL: ra summary missing lane timings"; cat /tmp/ra-summary.txt; exit 1; }
 grep -qE "RA lane " /tmp/ra-summary.txt || { echo "FAIL: ra summary missing RA lane"; exit 1; }
@@ -644,14 +644,14 @@ grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" /tmp/ra-summary.txt || { ech
 grep -qE "elapsed: [0-9]" /tmp/ra-summary.txt || { echo "FAIL: ra summary missing elapsed"; cat /tmp/ra-summary.txt; exit 1; }
 SUM_TUI="$(mktemp)"
 printf '/summary\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$SUM_TUI" >/dev/null
-grep -q "RA summary" "$SUM_TUI" || { echo "FAIL: /summary missing RA summary"; cat "$SUM_TUI"; exit 1; }
+grep -q "FeverBug summary" "$SUM_TUI" || { echo "FAIL: /summary missing FeverBug summary"; cat "$SUM_TUI"; exit 1; }
 grep -q "again: ra again" "$SUM_TUI" || { echo "FAIL: /summary missing again tip"; cat "$SUM_TUI"; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" "$SUM_TUI" || { echo "FAIL: /summary missing RA prefer"; cat "$SUM_TUI"; exit 1; }
 echo "✓ ra summary"
 
 echo "▶ ra show + TUI /show"
 "${RA_BIN[@]}" show | tee /tmp/ra-show.txt
-grep -q "RA show" /tmp/ra-show.txt || { echo "FAIL: ra show missing RA show"; exit 1; }
+grep -q "FeverBug show" /tmp/ra-show.txt || { echo "FAIL: ra show missing FeverBug show"; exit 1; }
 grep -qE "hello|def |print|html|function" /tmp/ra-show.txt || { echo "FAIL: ra show empty body"; cat /tmp/ra-show.txt; exit 1; }
 if grep -q "hello.py" /tmp/ra-show.txt; then
   grep -q "__main__" /tmp/ra-show.txt || { echo "FAIL: hello.py show missing __main__ entrypoint"; cat /tmp/ra-show.txt; exit 1; }
@@ -664,13 +664,13 @@ if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.tx
 fi
 SHOW_OUT="/tmp/ra-last-task.out"
 printf '/show\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$SHOW_OUT" >/dev/null
-grep -q "RA show" "$SHOW_OUT" || { echo "FAIL: /show missing RA show"; cat "$SHOW_OUT"; exit 1; }
+grep -q "FeverBug show" "$SHOW_OUT" || { echo "FAIL: /show missing FeverBug show"; cat "$SHOW_OUT"; exit 1; }
 grep -qE "RA lane " "$SHOW_OUT" || { echo "FAIL: /show missing RA lane footer"; cat "$SHOW_OUT"; exit 1; }
 echo "✓ ra show"
 
 echo "▶ ra cost"
 "${RA_BIN[@]}" cost | tee /tmp/ra-cost.txt
-grep -q "RA cost" /tmp/ra-cost.txt || { echo "FAIL: ra cost missing header"; exit 1; }
+grep -q "FeverBug cost" /tmp/ra-cost.txt || { echo "FAIL: ra cost missing header"; exit 1; }
 grep -qE "${NOTABLE_RE}|glm-5|ollama|usage|token|No usage" /tmp/ra-cost.txt || { echo "FAIL: ra cost empty"; cat /tmp/ra-cost.txt; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" /tmp/ra-cost.txt || { echo "FAIL: ra cost missing RA prefer"; cat /tmp/ra-cost.txt; exit 1; }
 grep -qE "RA lane " /tmp/ra-cost.txt || { echo "FAIL: ra cost missing RA lane after full-dev"; cat /tmp/ra-cost.txt; exit 1; }
@@ -679,7 +679,7 @@ if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.tx
 fi
 COST_TUI="$(mktemp)"
 printf '/cost\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$COST_TUI" >/dev/null
-grep -q "RA cost" "$COST_TUI" || { echo "FAIL: /cost missing RA cost"; cat "$COST_TUI"; exit 1; }
+grep -q "FeverBug cost" "$COST_TUI" || { echo "FAIL: /cost missing FeverBug cost"; cat "$COST_TUI"; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" "$COST_TUI" || { echo "FAIL: /cost missing RA prefer"; cat "$COST_TUI"; exit 1; }
 echo "✓ ra cost"
 
@@ -694,7 +694,7 @@ if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.tx
 fi
 HOME_TUI="$(mktemp)"
 printf '/home\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$HOME_TUI" >/dev/null
-grep -q "RA home" "$HOME_TUI" || { echo "FAIL: /home missing RA home"; cat "$HOME_TUI"; exit 1; }
+grep -q "FeverBug home" "$HOME_TUI" || { echo "FAIL: /home missing FeverBug home"; cat "$HOME_TUI"; exit 1; }
 grep -qE "RA lane " "$HOME_TUI" || { echo "FAIL: /home missing RA lane"; cat "$HOME_TUI"; exit 1; }
 echo "✓ ra home after full-dev"
 
@@ -724,19 +724,19 @@ echo "✓ ra selfcheck after full-dev"
 
 echo "▶ ra again --quick --verify (re-run last full-dev)"
 "${RA_BIN[@]}" again --quick --verify | tee /tmp/ra-again.txt
-grep -q "RA again" /tmp/ra-again.txt || { echo "FAIL: ra again missing RA again banner"; cat /tmp/ra-again.txt; exit 1; }
+grep -q "FeverBug again" /tmp/ra-again.txt || { echo "FAIL: ra again missing FeverBug again banner"; cat /tmp/ra-again.txt; exit 1; }
 grep -qE "RA intent (code|debug|plan|review|docs|question)" /tmp/ra-again.txt || { echo "FAIL: ra again missing RA intent before re-run"; cat /tmp/ra-again.txt; exit 1; }
 grep -qE "RA RESULT|Files:|wrote|hello\.py|index\.html" /tmp/ra-again.txt || { echo "FAIL: ra again missing artifact signal"; cat /tmp/ra-again.txt; exit 1; }
 grep -qE "RA lane " /tmp/ra-again.txt || { echo "FAIL: ra again missing RA lane"; cat /tmp/ra-again.txt; exit 1; }
-grep -q "RA again verify" /tmp/ra-again.txt || { echo "FAIL: ra again missing verify block"; exit 1; }
+grep -q "FeverBug again verify" /tmp/ra-again.txt || { echo "FAIL: ra again missing verify block"; exit 1; }
 if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.txt && grep -qE "${SMALL_FAMILY}" /tmp/ra-ping.txt; then
   grep -q "RA lane thoth@${LAN_TAG}" /tmp/ra-again.txt || { echo "FAIL: ra again lane not @${LAN_TAG}"; exit 1; }
 fi
 AGAIN_TUI="$(mktemp)"
 printf '/again\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$AGAIN_TUI" >/dev/null
-grep -q "RA again" "$AGAIN_TUI" || { echo "FAIL: /again missing RA again"; cat "$AGAIN_TUI"; exit 1; }
+grep -q "FeverBug again" "$AGAIN_TUI" || { echo "FAIL: /again missing FeverBug again"; cat "$AGAIN_TUI"; exit 1; }
 grep -qE "RA intent (code|debug|plan|review|docs|question)" "$AGAIN_TUI" || { echo "FAIL: /again missing RA intent"; cat "$AGAIN_TUI"; exit 1; }
-grep -qE "RA full-dev|Files:" "$AGAIN_TUI" || { echo "FAIL: /again missing full-dev"; cat "$AGAIN_TUI"; exit 1; }
+grep -qE "FeverBug full-dev|Files:" "$AGAIN_TUI" || { echo "FAIL: /again missing full-dev"; cat "$AGAIN_TUI"; exit 1; }
 if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.txt && grep -qE "${SMALL_FAMILY}" /tmp/ra-ping.txt; then
   grep -q "RA lane thoth@${LAN_TAG}" "$AGAIN_TUI" || { echo "FAIL: /again lane not @${LAN_TAG}"; cat "$AGAIN_TUI"; exit 1; }
 fi
@@ -744,7 +744,7 @@ echo "✓ ra again"
 
 echo "▶ E2E: /files after full-dev"
 "${RA_BIN[@]}" files | tee /tmp/ra-files.txt
-grep -q "RA files" /tmp/ra-files.txt || { echo "FAIL: ra files missing header"; cat /tmp/ra-files.txt; exit 1; }
+grep -q "FeverBug files" /tmp/ra-files.txt || { echo "FAIL: ra files missing header"; cat /tmp/ra-files.txt; exit 1; }
 grep -qE "hello\.py|index\.html" /tmp/ra-files.txt || { echo "FAIL: ra files missing artifact"; cat /tmp/ra-files.txt; exit 1; }
 grep -qE "RA lane " /tmp/ra-files.txt || { echo "FAIL: ra files missing RA lane"; cat /tmp/ra-files.txt; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" /tmp/ra-files.txt || { echo "FAIL: ra files missing RA prefer"; cat /tmp/ra-files.txt; exit 1; }
@@ -754,7 +754,7 @@ if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.tx
 fi
 FILES_OUT="/tmp/ra-last-task.out"
 printf '/files\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$FILES_OUT" >/dev/null
-grep -q "RA files" "$FILES_OUT" || { echo "FAIL: /files missing RA files"; exit 1; }
+grep -q "FeverBug files" "$FILES_OUT" || { echo "FAIL: /files missing FeverBug files"; exit 1; }
 grep -qE "hello\.py|index\.html" "$FILES_OUT" || { echo "FAIL: /files missing artifact"; cat "$FILES_OUT"; exit 1; }
 grep -qE "RA lane " "$FILES_OUT" || { echo "FAIL: /files missing RA lane"; cat "$FILES_OUT"; exit 1; }
 grep -qE "elapsed: [0-9]" "$FILES_OUT" || { echo "FAIL: /files missing elapsed"; cat "$FILES_OUT"; exit 1; }
@@ -763,12 +763,12 @@ echo "✓ /files"
 echo "▶ E2E: /ls"
 LS_OUT="/tmp/ra-last-task.out"
 printf '/ls\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$LS_OUT" >/dev/null
-grep -q "RA ls" "$LS_OUT" || { echo "FAIL: /ls missing RA ls"; exit 1; }
+grep -q "FeverBug ls" "$LS_OUT" || { echo "FAIL: /ls missing FeverBug ls"; exit 1; }
 echo "✓ /ls"
 
 echo "▶ ra history + /history"
 "${RA_BIN[@]}" history | tee /tmp/ra-hist.txt
-grep -q "RA history" /tmp/ra-hist.txt || { echo "FAIL: ra history missing header"; exit 1; }
+grep -q "FeverBug history" /tmp/ra-hist.txt || { echo "FAIL: ra history missing header"; exit 1; }
 grep -qE "hello\.py|index\.html|thoth" /tmp/ra-hist.txt || { echo "FAIL: ra history empty/missing runs"; exit 1; }
 grep -qE "\{(code|debug|plan|review|docs|question)\}" /tmp/ra-hist.txt || { echo "FAIL: ra history missing {intent}"; cat /tmp/ra-hist.txt; exit 1; }
 grep -qE "thoth@(${LAN_TAG}|local|cloud)" /tmp/ra-hist.txt || { echo "FAIL: ra history missing thoth@${LAN_TAG}|local lane tag"; cat /tmp/ra-hist.txt; exit 1; }
@@ -779,7 +779,7 @@ if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.tx
 fi
 HIST_OUT="/tmp/ra-last-task.out"
 printf '/history\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$HIST_OUT" >/dev/null
-grep -q "RA history" "$HIST_OUT" || { echo "FAIL: /history missing"; exit 1; }
+grep -q "FeverBug history" "$HIST_OUT" || { echo "FAIL: /history missing"; exit 1; }
 grep -qE "thoth@(${LAN_TAG}|local|cloud)" "$HIST_OUT" || { echo "FAIL: /history missing lane tag"; cat "$HIST_OUT"; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" "$HIST_OUT" || { echo "FAIL: /history missing RA prefer"; cat "$HIST_OUT"; exit 1; }
 "${RA_BIN[@]}" history --json | tee /tmp/ra-hist-json.txt >/dev/null

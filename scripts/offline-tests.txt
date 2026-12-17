@@ -281,3 +281,4 @@ ra/tests/cli-feverbug.test.ts
 ra/tests/tui-feverbug.test.ts
 ra/tests/tui-native-feverbug.test.ts
 ra/tests/doctor-status-selfcheck-feverbug.test.ts
+ra/tests/command-formatters-feverbug.test.ts

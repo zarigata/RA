@@ -109,7 +109,7 @@ export function loadLastRun(): LastRun | null {
     if (isLastRunShape(parsed)) return normalizeLastRun(parsed);
     if (!lastRunWarned) {
       lastRunWarned = true;
-      console.warn(`RA last-run: ${p} has an unusable shape — ignoring it (run \`ra demo\` or a task to rewrite it).`);
+      console.warn(`${BRAND.proseName} last-run: ${p} has an unusable shape — ignoring it (run \`ra demo\` or a task to rewrite it).`);
     }
     return null;
   } catch {
@@ -144,9 +144,9 @@ export function formatTimings(timings: StageTiming[]): string {
 
 /** Bash/TUI block for last-run stage timings */
 export function formatRaTimings(run: LastRun | null): string {
-  if (!run?.timings?.length) return "RA timings: no stage timings yet. Run a full-dev first.";
+  if (!run?.timings?.length) return `${BRAND.proseName} timings: no stage timings yet. Run a full-dev first.`;
   const lines = [
-    "RA timings",
+    `${BRAND.proseName} timings`,
     formatTimings(run.timings),
     ...run.timings.map(
       (t) => `  ${roleDisplayName(t.stage)}: ${t.model} @${t.host} ${t.ms}ms`,
@@ -197,9 +197,9 @@ export function formatPreferLine(run: LastRun | null): string {
 }
 
 export function formatRaSummary(run: LastRun | null): string {
-  if (!run) return "RA summary: no full-dev yet. Try ra demo or /quick.";
+  if (!run) return `${BRAND.proseName} summary: no full-dev yet. Try ra demo or /quick.`;
   return [
-    "RA summary",
+    `${BRAND.proseName} summary`,
     formatLastRun(run),
     formatResultLine(run),
     formatLaneLine(run),
@@ -214,9 +214,9 @@ export function formatRaSummary(run: LastRun | null): string {
 
 /** Print last artifact for bash/TUI `/show` */
 export function formatShow(run: LastRun | null, which = 0): string {
-  if (!run?.filesWritten.length) return "RA show: no files from last full-dev.";
+  if (!run?.filesWritten.length) return `${BRAND.proseName} show: no files from last full-dev.`;
   const path = run.filesWritten[which] ?? run.filesWritten[0]!;
-  if (!existsSync(path)) return `RA show: missing ${path}`;
+  if (!existsSync(path)) return `${BRAND.proseName} show: missing ${path}`;
   const body = readFileSync(path, "utf-8");
   const preview = body.length > 4000 ? body.slice(0, 4000) + "\n…(truncated)" : body;
   const footer = [
@@ -227,16 +227,16 @@ export function formatShow(run: LastRun | null, which = 0): string {
   ]
     .filter(Boolean)
     .join("\n");
-  return `RA show ${path}\n──\n${preview}\n──\n${footer}`;
+  return `${BRAND.proseName} show ${path}\n──\n${preview}\n──\n${footer}`;
 }
 
 /** List last full-dev artifacts for bash/TUI `/files` */
 export function formatRaFiles(run: LastRun | null): string {
   if (!run?.filesWritten.length) {
-    return "RA files: no files from last full-dev. Try ra demo or /quick.";
+    return `${BRAND.proseName} files: no files from last full-dev. Try ra demo or /quick.`;
   }
   return [
-    "RA files",
+    `${BRAND.proseName} files`,
     ...run.filesWritten.map((f) => `  ${f}`),
     formatLaneLine(run),
     formatIntentLine(run),

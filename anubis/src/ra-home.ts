@@ -1,4 +1,5 @@
-/** Paths RA uses — bash-greppable */
+/** Paths FeverBug uses — bash-greppable */
+import { BRAND } from "../../ra/src/brand.ts";
 import { preferLine } from "./tui.ts";
 
 export function formatRaHome(opts: {
@@ -10,7 +11,7 @@ export function formatRaHome(opts: {
   env?: Record<string, string | undefined>;
 }): string {
   return [
-    "RA home",
+    `${BRAND.proseName} home`,
     `anubis: ${opts.anubis}`,
     `global: ${opts.global}`,
     opts.lastCwd ? `last-cwd: ${opts.lastCwd}` : "last-cwd: (none)",

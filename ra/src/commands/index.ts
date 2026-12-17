@@ -101,14 +101,14 @@ export interface CommandContext {
   planSurface?: import("../plan-mode.ts").PlanSurface;
 }
 
-const HELP_SIMPLE = `RA Simple Mode — commands:
+const HELP_SIMPLE = `${BRAND.proseName} Simple Mode — commands:
   /plan <task>   Plan your project
   /code <task>   Build it
-  /quick <task>  Full-dev (plan+code) with RA TUI
+  /quick <task>  Full-dev (plan+code) with ${BRAND.proseName} TUI
   /help          This help
   /simple off    Pro mode`;
 
-const HELP_PRO = `RA — commands:
+const HELP_PRO = `${BRAND.proseName} — commands:
   Build        /plan /code /quick /pipeline /again
   Review       /review /critique /docs /moa /tree /diff
   Teams        /agents /team /board /swarm help /swarm list
@@ -198,7 +198,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       return true;
     case "palette": {
       c.reply(
-        `RA palette\n${PALETTE_COMMANDS.map((cmd, i) => `  ${i + 1}. ${cmd}`).join("\n")}`,
+        `${BRAND.proseName} palette\n${PALETTE_COMMANDS.map((cmd, i) => `  ${i + 1}. ${cmd}`).join("\n")}`,
       );
       return true;
     }
@@ -212,14 +212,14 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     }
     case "version": {
       const { RA_VERSION } = await import("../../../anubis/src/version.ts");
-      c.reply(`RA ${RA_VERSION}`);
+      c.reply(`${BRAND.proseName} ${RA_VERSION}`);
       return true;
     }
     case "lang": {
       const { SUPPORTED, getLocale, lockLocale, setLocale } = await import("../i18n.ts");
       const code = arg.trim().toLowerCase();
       if (!code) {
-        c.reply([`RA language: ${getLocale()}`, `supported: ${SUPPORTED.map((s) => s.code).join(" · ")}`, "usage: /lang <code> — e.g. /lang pt-BR"].join("\n"));
+        c.reply([`${BRAND.proseName} language: ${getLocale()}`, `supported: ${SUPPORTED.map((s) => s.code).join(" · ")}`, "usage: /lang <code> — e.g. /lang pt-BR"].join("\n"));
         return true;
       }
       const match = SUPPORTED.find((s) => s.code.toLowerCase() === code);
@@ -229,12 +229,12 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       }
       lockLocale(match.code);
       setLocale(match.code);
-      c.reply(`RA language → ${match.code} (${match.name}), locked. Agent replies follow on the next turn.`);
+      c.reply(`${BRAND.proseName} language → ${match.code} (${match.name}), locked. Agent replies follow on the next turn.`);
       return true;
     }
     case "ls": {
       const dir = arg || ".";
-      c.reply(`RA ls ${dir}\n${listDir(c.ctx, dir)}`);
+      c.reply(`${BRAND.proseName} ls ${dir}\n${listDir(c.ctx, dir)}`);
       return true;
     }
     case "env": {
@@ -294,7 +294,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       setPriceOverrides(priceOverridesFromConfig(c.config));
       const last = loadLastRun();
       const lines = [
-        "RA cost",
+        `${BRAND.proseName} cost`,
         formatReport(buildReport(loadUsage())),
         formatPreferLine(last),
         last?.timings?.length ? formatLaneLine(last) : null,
@@ -325,7 +325,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     }
     case "clear": {
       c.session.messages = [];
-      c.reply("RA session cleared.");
+      c.reply(`${BRAND.proseName} session cleared.`);
       return true;
     }
     case "sessions": {
@@ -372,7 +372,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       c.reply(
         run
           ? `${formatResultLine(run)}\n${formatLaneLine(run)}\n${formatIntentLine(run)}\n${formatPreferLine(run)}\nagain: ra again --quick --verify`
-          : "No previous RA full-dev run.",
+          : `No previous ${BRAND.proseName} full-dev run.`,
       );
       return true;
     }
@@ -381,7 +381,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const { resolveRoutingMode } = await import("../../../anubis/src/routing.ts");
       const { formatLatency } = await import("../../../anubis/src/latency.ts");
       const run = loadLastRun();
-      c.reply([run ? formatLaneLine(run) : "No previous RA full-dev run.", `routing: ${resolveRoutingMode(c.config)} (RA_ROUTING or routing.mode: local-first | quality-first | balanced | economy)`, formatLatency()].join("\n"));
+      c.reply([run ? formatLaneLine(run) : `No previous ${BRAND.proseName} full-dev run.`, `routing: ${resolveRoutingMode(c.config)} (RA_ROUTING or routing.mode: local-first | quality-first | balanced | economy)`, formatLatency()].join("\n"));
       return true;
     }
     case "diff": {
@@ -398,13 +398,13 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       if (!arg) {
         const files = [...new Set(listCheckpoints(c.ctx.cwd).flatMap((cp) => cp.files))];
         c.reply(files.length
-          ? ["RA diff — checkpointed files", ...files.map((f) => `  ${f}  (/diff ${f})`)].join("\n")
+          ? [`${BRAND.proseName} diff — checkpointed files`, ...files.map((f) => `  ${f}  (/diff ${f})`)].join("\n")
           : "No checkpoints yet. Agent edits snapshot automatically; /diff <file> shows checkpoint → current.");
         return true;
       }
       const rel = arg.trim().replace(/^\.?\//, "");
       const snap = checkpointContent(c.ctx.cwd, rel);
-      if (snap === null) { c.reply(`RA diff: no checkpoint for ${rel}`); return true; }
+      if (snap === null) { c.reply(`${BRAND.proseName} diff: no checkpoint for ${rel}`); return true; }
       const cur = existsSync(join(c.ctx.cwd, rel)) ? readFileSync(join(c.ctx.cwd, rel), "utf-8") : "";
       const lines = diffLines(snap, cur);
       const stats = diffStats(lines);
@@ -444,7 +444,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     }
     case "history": {
       const { loadHistory, formatHistory } = await import("../../../anubis/src/history.ts");
-      c.reply(`RA history\n${formatHistory(loadHistory(8))}`);
+      c.reply(`${BRAND.proseName} history\n${formatHistory(loadHistory(8))}`);
       return true;
     }
     case "lan-scan": {
@@ -455,9 +455,9 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     case "replay": {
       const { replayTimeline, replayTranscript, replayUpTo, findStep } = await import("../server/replay.ts");
       const steps = replayTimeline(c.session);
-      if (!steps.length) { c.reply("RA replay\n(no messages in this session)"); return true; }
+      if (!steps.length) { c.reply(`${BRAND.proseName} replay\n(no messages in this session)`); return true; }
       if (arg === "list" || !arg) {
-        const lines = ["RA replay", ""];
+        const lines = [`${BRAND.proseName} replay`, ""];
         for (const s of steps) {
           const preview = s.content.slice(0, 80) + (s.content.length > 80 ? "…" : "");
           lines.push(`  ${s.index}. [${s.role}] ${preview}`);
@@ -468,17 +468,17 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const n = parseInt(arg, 10);
       if (!isNaN(n) && n >= 0 && n < steps.length) {
         const transcript = replayTranscript(c.session, n);
-        c.reply(`RA replay (up to step ${n})\n${transcript}`);
+        c.reply(`${BRAND.proseName} replay (up to step ${n})\n${transcript}`);
         return true;
       }
       // Try finding by keyword
       const idx = findStep(c.session, (m) => m.content.toLowerCase().includes(arg.toLowerCase()));
       if (idx >= 0) {
         const transcript = replayTranscript(c.session, idx);
-        c.reply(`RA replay (found at step ${idx})\n${transcript}`);
+        c.reply(`${BRAND.proseName} replay (found at step ${idx})\n${transcript}`);
         return true;
       }
-      c.reply(`RA replay\nNo step matching "${arg}" found. Use /replay list to see all steps.`);
+      c.reply(`${BRAND.proseName} replay\nNo step matching "${arg}" found. Use /replay list to see all steps.`);
       return true;
     }
     case "connect": {
@@ -489,9 +489,9 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const client = new RemoteClient({ url });
       const ok = await client.health();
       if (ok) {
-        c.reply(`RA connect\nConnected to daemon at ${url}`);
+        c.reply(`${BRAND.proseName} connect\nConnected to daemon at ${url}`);
       } else {
-        c.reply(`RA connect\nCannot reach daemon at ${url}. Is 'ra daemon' running on 8080?`);
+        c.reply(`${BRAND.proseName} connect\nCannot reach daemon at ${url}. Is 'ra daemon' running on 8080?`);
       }
       return true;
     }
@@ -502,7 +502,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const { SubagentTree } = await import("../tui/tree.ts");
       const tree = getActiveSubagentTracker() ?? (c.session as Session & { _subagentTree?: SubagentTree })._subagentTree;
       if (!tree || !tree.hasTree) {
-        c.reply("RA tree\n(no subagents spawned in this session)");
+        c.reply(`${BRAND.proseName} tree\n(no subagents spawned in this session)`);
         return true;
       }
       c.reply(tree.render());
@@ -511,10 +511,10 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     case "todos": {
       const { listTodos, formatTodos, toolTodo } = await import("../tools/index.ts");
       if (/^(done|rm)\s+\d+/.test(arg)) {
-        c.reply(`RA todos\n${toolTodo(c.ctx, arg)}`);
+        c.reply(`${BRAND.proseName} todos\n${toolTodo(c.ctx, arg)}`);
         return true;
       }
-      c.reply(`RA todos\n${formatTodos(listTodos(c.ctx))}\n\n/todos done <id> to complete · the agent manages items via TODO add/done`);
+      c.reply(`${BRAND.proseName} todos\n${formatTodos(listTodos(c.ctx))}\n\n/todos done <id> to complete · the agent manages items via TODO add/done`);
       return true;
     }
     case "models": {
@@ -553,12 +553,12 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const { loadLastRun, formatLaneLine, formatIntentLine } = await import("../../../anubis/src/last-run.ts");
       const last = loadLastRun();
       if (!last?.task) {
-        c.reply("RA again: no last run. Try /quick first.");
+        c.reply(`${BRAND.proseName} again: no last run. Try /quick first.`);
         return true;
       }
       const cwd = last.cwd ?? c.ctx.cwd;
       const pre = [
-        `RA again → ${cwd}`,
+        `${BRAND.proseName} again → ${cwd}`,
         `task: ${last.task.slice(0, 120)}`,
         last.timings?.length ? formatLaneLine(last) : null,
         formatIntentLine(last),
@@ -571,7 +571,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         c.reply("Invalid pipeline stages");
         return true;
       }
-      c.reply(`RA full-dev → ${plan.stages.join(" → ")}`);
+      c.reply(`${BRAND.proseName} full-dev → ${plan.stages.join(" → ")}`);
       const result = await runFullDevTask(last.task, {
         root: ANUBIS_HOME,
         stages: plan.stages,
@@ -618,7 +618,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const { candidateModels } = await import("../../../anubis/src/capability.ts");
       const policy = contextPolicy(c.config);
       const lines = [
-        `RA adaptive context — ${policy.adaptive ? "ON" : "OFF"} · low/critical ${Math.round(policy.lowWatermark * 100)}%/${Math.round(policy.criticalWatermark * 100)}% · continuations ≤${policy.resumeLimit} (RA_NO_ADAPTIVE=1 disables)`,
+        `${BRAND.proseName} adaptive context — ${policy.adaptive ? "ON" : "OFF"} · low/critical ${Math.round(policy.lowWatermark * 100)}%/${Math.round(policy.criticalWatermark * 100)}% · continuations ≤${policy.resumeLimit} (RA_NO_ADAPTIVE=1 disables)`,
       ];
       const live = getLiveContextState();
       if (live) {
@@ -711,7 +711,7 @@ async function runFullDev(task: string, stages: string[], c: CommandContext): Pr
   if (!task) { c.reply("Usage: /quick|/pipeline <task>"); return true; }
   const plan = planPipeline(task, stages);
   if (!plan) { c.reply("Invalid pipeline stages"); return true; }
-  c.reply(`RA full-dev → ${plan.stages.join(" → ")}`);
+  c.reply(`${BRAND.proseName} full-dev → ${plan.stages.join(" → ")}`);
   const result = await runFullDevTask(task, {
     root: ANUBIS_HOME,
     stages: plan.stages,
@@ -774,7 +774,7 @@ async function runTeam(arg: string, c: CommandContext): Promise<boolean> {
   if (!arg || arg === "list") {
     const presets = Object.entries(c.config.teams ?? {});
     c.reply(presets.length
-      ? ["RA team presets", ...presets.map(([name, p]) => `  ${name} — ${p.description ?? "custom mixture"}`)].join("\n")
+      ? [`${BRAND.proseName} team presets`, ...presets.map(([name, p]) => `  ${name} — ${p.description ?? "custom mixture"}`)].join("\n")
       : "No team presets configured (add teams: to ra.json).");
     return true;
   }
@@ -795,7 +795,7 @@ async function runBoard(arg: string, c: CommandContext): Promise<boolean> {
   if (!arg || arg === "list") {
     const boards = listTeamBoards();
     c.reply(boards.length
-      ? ["RA team boards (~/.ra/teams)", ...boards.map((b) => `  ${b.name} · ${b.status} · ${b.cards} cards · ${b.updatedAt}`)].join("\n")
+      ? [`${BRAND.proseName} team boards (~/.ra/teams)`, ...boards.map((b) => `  ${b.name} · ${b.status} · ${b.cards} cards · ${b.updatedAt}`)].join("\n")
       : "No team boards yet. /team <preset> <task> or /moa --team <name> creates one.");
     return true;
   }

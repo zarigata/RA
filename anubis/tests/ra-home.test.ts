@@ -5,14 +5,14 @@ import { formatRaHome } from "../src/ra-home.ts";
 const LAN_URL = "http://192.0.2.50:11434";
 
 describe("formatRaHome", () => {
-  test("RA branding + paths", () => {
+  test("FeverBug branding + paths", () => {
     const s = formatRaHome({
       anubis: "/proj/anubis",
       global: "/Users/x/.ra",
       lastCwd: "/tmp/work",
       env: { OLLAMA_LAN_URL: LAN_URL },
     });
-    expect(s.startsWith("RA home")).toBe(true);
+    expect(s.startsWith("FeverBug home")).toBe(true);
     expect(s).toContain("anubis: /proj/anubis");
     expect(s).toContain("global: /Users/x/.ra");
     expect(s).toContain("last-cwd: /tmp/work");

@@ -1869,3 +1869,47 @@ checklist, queued under P12.5):
     (a) production assets, (c) marketing/README, (d) checklist.
     Next: remaining command-formatter prose or full theme,
     director eyeball on slices 1-7 first.
+  - Slice 8 DONE 2026-12-17 (director eyeball owed, crew eyeball
+    provisional): remaining command-formatter prose — `anubis/src/
+    ra-home.ts` header; `anubis/src/last-run.ts` malformed-record
+    warn line + timings/summary/show/files headers and empty/
+    missing lines; `anubis/src/history.ts` empty line; slash-command
+    prose in `ra/src/commands/index.ts` (help simple/pro, palette,
+    version, lang, ls, cost, clear, result/lane empty line, diff,
+    history, replay, connect, tree, todos, again, full-dev banner,
+    adaptive-context, team presets/boards) — all say FeverBug via
+    `BRAND.proseName`, no hardcoded duplicates. CLI `show`/`files`
+    exit-code prefix checks in `ra/src/cli.ts` moved to the branded
+    prefix (exit codes unchanged: seeded 0, empty 1, stray/huge
+    args 2). Compat untouched: launchers, `RA_*` env (incl.
+    `RA_ROUTING`/`RA_NO_ADAPTIVE` mentions), `~/.ra`, `RA.md`,
+    `ra.json`, JSON keys/shape (`cost --json`, `history --json`
+    pinned), command names/flags, persisted rows, machine-greppable
+    `RA RESULT/lane/intent/prefer` lines byte-stable (incl. intent
+    empty line — greppable prefix + CLI exit check), approval text
+    verbatim, usage/examples keep legacy `ra`. No splash/audio by
+    default, hieroglyphs `RA_EGYPTIAN=1` opt-in only. Captures
+    before/after 40/80/120 cols (real CLI + slash dispatch, temp
+    HOME seeded last-run/history fixture; formatters do not
+    rewrap): `docs/assets/feverbug-command-formatters-{before,
+    after}-2026-12-17-{40,80,120}.txt` (80 cols: FeverBug lines
+    4 -> 36, standalone-RA lines 82 -> 50, all 50 remaining machine
+    `RA RESULT/lane/intent/prefer`). Proof: new `ra/tests/command-
+    formatters-feverbug.test.ts` 8 tests (registry sourcing,
+    formatter fixtures, slash prose, hostile huge/stray input,
+    CLI seeded/empty exit codes, malformed warn line, JSON shape,
+    machine lines byte-stable); scoped neighbours 76 pass / 2 fail
+    ra (sessions spawn-buffer env + brand-inventory regen, fixed
+    same slice solo 12/0) + 12/0 anubis; full ra offline list
+    2 chunks 3,786 pass / 2 fail — both `sessions --json`
+    spawn-buffer fails pre-existing env (9,857 real-HOME sessions;
+    same 2 files 43/0 under temp HOME) -> effective 3,788 pass;
+    anubis 385 pass / 2 skip / 0 fail across 40 files;
+    brand-inventory doc regen; `anubis/test.sh` header greps
+    updated. Residuals: other command modules' prose (plugins/
+    sandbox/teams/swarm help, agents catalog, sessions formatter,
+    setup, benchmark/eval/harness headers, corrupt-state warn
+    lines), generated workflow contents, full theme (dark/light/
+    system, EXE/CRT), (a) production assets, (c) marketing/README,
+    (d) checklist. Next: remaining module prose or full theme,
+    director eyeball on slices 1-8 first.

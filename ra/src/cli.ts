@@ -3057,7 +3057,7 @@ if (args[0] === "show") {
   const { loadLastRun, formatShow } = await import("../../anubis/src/last-run.ts");
   const out = formatShow(loadLastRun());
   console.log(out);
-  process.exit(out.startsWith("RA show ") ? 0 : 1);
+  process.exit(out.startsWith(`${APP_NAME} show `) ? 0 : 1);
 }
 
 if (args[0] === "files") {
@@ -3065,7 +3065,7 @@ if (args[0] === "files") {
   const { loadLastRun, formatRaFiles } = await import("../../anubis/src/last-run.ts");
   const out = formatRaFiles(loadLastRun());
   console.log(out);
-  process.exit(out.startsWith("RA files\n") || out.startsWith("RA files:") ? (out.includes("no files") ? 1 : 0) : 1);
+  process.exit(out.startsWith(`${APP_NAME} files\n`) || out.startsWith(`${APP_NAME} files:`) ? (out.includes("no files") ? 1 : 0) : 1);
 }
 
 if (args[0] === "result") {

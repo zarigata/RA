@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 3967 tracked text files (plus filename matches);
-50455 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 3968 tracked text files (plus filename matches);
+50461 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,9 +19,9 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 7936 |
-| internal-id | 6234 |
-| historical | 36249 |
+| brand-label | 7937 |
+| internal-id | 6237 |
+| historical | 36251 |
 | gated | 36 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
@@ -44,18 +44,18 @@ single count.
 | readme-docs-wiki | 825 | 710 | 503 | 10 | 2048 |
 | cli-help-version-startup | 718 | 397 | 0 | 4 | 1119 |
 | prompts-agents | 31 | 19 | 0 | 0 | 50 |
-| board-browser | 80 | 72 | 0 | 0 | 152 |
+| board-browser | 80 | 73 | 0 | 0 | 153 |
 | session-export-logs | 3 | 16 | 30 | 0 | 49 |
 | theme | 4 | 11 | 0 | 0 | 15 |
 | install-update-release | 113 | 151 | 0 | 1 | 265 |
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
-| social-release-assets | 2072 | 2364 | 362 | 0 | 4798 |
+| social-release-assets | 2072 | 2364 | 364 | 0 | 4800 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 2856 | 1173 | 0 | 11 | 4040 |
+| tests | 2857 | 1174 | 0 | 11 | 4042 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
 | other-source | 1023 | 963 | 0 | 2 | 1988 |
-| other | 92 | 340 | 0 | 0 | 432 |
+| other | 92 | 341 | 0 | 0 | 433 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,13 +66,13 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 32927 |
-| anubis | 4587 |
+| ra | 32929 |
+| anubis | 4589 |
 | legacyPath | 4293 |
 | raEnv | 3785 |
 | egyptian | 2760 |
 | anubisEnv | 1343 |
-| filename | 485 |
+| filename | 487 |
 | relicAgent | 145 |
 | relic | 130 |
 
@@ -169,7 +169,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
-| `scripts/offline-tests.txt` | 264 |
+| `scripts/offline-tests.txt` | 265 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 206 |
 | `anubis/test.sh` | 145 |

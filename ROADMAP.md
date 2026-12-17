@@ -1364,6 +1364,51 @@ stays unmerged.
   index/sidecar is the honest next step if scan cost bites.
   Default stays unbounded by design — scripts that spawn
   `sessions --json` on a huge store should pass `--limit`.
+  **(c) SESSION METADATA INDEX DONE 2026-12-17 (loop iteration,
+  `8dd096f`):** `listSessionSummaries` backs onto a persistent
+  index `.ra-session-index` inside the sessions dir (deliberately
+  not `*.json`: additive file, older versions ignore it, no
+  migration). Index is a cache, never source of truth — every
+  listing readdir+stats the store and validates entries by
+  mtime+size+ino (ino catches RA rename-saves/replacement; hash
+  rejected PROVISIONAL, reading bodies defeats the purpose; bound
+  = same class as the summary cache, same trust dir);
+  missing/corrupt/truncated/huge (>32MiB PROVISIONAL)/wrong-version
+  index falls back to full scan and self-heals; per-entry
+  validation (basename-only `.json` keys, traversal refused,
+  finite numbers, count/string caps — over-cap fields re-parse,
+  never truncate output); deleted/renamed never ghost (unseen
+  entries pruned); atomic tmp+rename write, last-writer-wins,
+  unwritable store still lists; `RA_NO_SESSION_INDEX=1` kill
+  switch; same-process save/delete mark entries dirty. CLI
+  `sessions` + `session list` now read summaries (Board/daemon
+  cold start benefits too); output byte-identical text+JSON,
+  windowed+unbounded (pinned vs full-scan path; one freeze: a
+  session with invalid `created` keeps its first-seen value
+  instead of drifting per listing). Capture:
+  `docs/assets/ra-sessions-index-2026-12-17.txt` (600×~100KB
+  store: cold CLI `--limit 5 --json` 108 ms index-hit vs 183 ms
+  full-scan median-of-5; in-process listing 5.3 vs 57.2 ms;
+  out-of-window bodies not read, pinned by same-stat corrupt-body
+  session listing from metadata). *Proof:*
+  `ra/tests/session-index.test.ts` **16/0** (registered;
+  equivalence rich store, hostile index matrix, traversal,
+  duplicate ids, future mtime, empty/one, written-between,
+  unwritable index, huge cwd/preview, concurrent cold listings,
+  CLI byte-equivalence first/hit/no-index; negative control
+  pre-fix: no index written, cold list parsed every body);
+  scoped neighbours 52/0; full ra offline 2 chunks temp-HOME
+  **3,948 pass / 5 fail** across 258 files — 2 pack-inventory
+  temp-HOME env fails solo-proven real-HOME 7/0, 1 brand-inventory
+  drift regen + drift/brand solo 15/0, 1 offline-list-drift 5 s
+  contention timeout (in the 15/0), 1 webfetch solo 1/0;
+  effective **3,953/0** (= 3,937 prior + 16 new); anubis
+  **385 pass / 2 skip / 0 fail** 40 files. No UI surface changed,
+  no screenshots. *Residuals:* TUI/ide/commands list surfaces
+  still call full `listSessions` (not CLI-windowed; switch when
+  they page); first listing on a store pays one full scan;
+  bun bootstrap pinning + release pinning/checksum still queued
+  above, so P10.6 stays open.
 
 ## P11 — HF Harness Leaderboard adoption (director order 2026-12-16 15:48 -03)
 

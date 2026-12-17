@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 3865 tracked text files (plus filename matches);
-45906 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 3871 tracked text files (plus filename matches);
+46007 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 6262 |
-| internal-id | 3373 |
+| brand-label | 6306 |
+| internal-id | 3430 |
 | historical | 36246 |
 | gated | 25 |
 
@@ -47,15 +47,15 @@ single count.
 | board-browser | 378 | 74 | 0 | 0 | 452 |
 | session-export-logs | 7 | 14 | 30 | 0 | 51 |
 | theme | 6 | 12 | 0 | 0 | 18 |
-| install-update-release | 121 | 137 | 0 | 1 | 259 |
+| install-update-release | 125 | 152 | 0 | 1 | 278 |
 | package-metadata | 34 | 5 | 0 | 8 | 47 |
 | social-release-assets | 2 | 0 | 362 | 0 | 364 |
 | logs-observability | 21 | 4 | 0 | 0 | 25 |
-| tests | 2579 | 839 | 0 | 0 | 3418 |
+| tests | 2610 | 857 | 0 | 0 | 3467 |
 | i18n | 131 | 10 | 0 | 0 | 141 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
-| other-source | 1131 | 879 | 0 | 2 | 2012 |
-| other | 89 | 311 | 0 | 0 | 400 |
+| other-source | 1140 | 902 | 0 | 2 | 2044 |
+| other | 89 | 312 | 0 | 0 | 401 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,12 +66,12 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 30605 |
-| anubis | 3787 |
-| raEnv | 3639 |
-| legacyPath | 3314 |
+| ra | 30647 |
+| anubis | 3807 |
+| raEnv | 3654 |
+| legacyPath | 3327 |
 | egyptian | 2518 |
-| anubisEnv | 1316 |
+| anubisEnv | 1327 |
 | filename | 480 |
 | relic | 126 |
 | relicAgent | 121 |
@@ -150,6 +150,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `anubis/docs/ROLES.md` | 38 |
 | `docs/ARCHITECTURE.md` | 38 |
 | `docs/WEB_UI.md` | 38 |
+| `ra/tests/installer-dynamic.test.ts` | 38 |
 | `ra/src/agent.ts` | 37 |
 | `ra/tests/intelligence-routing.test.ts` | 37 |
 | `ra/tests/parity-conformance.test.ts` | 37 |
@@ -157,13 +158,12 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/V1_AUDIT.md` | 36 |
 | `ra/src/intelligence-cli.ts` | 36 |
 | `ra/src/routing-engine.ts` | 36 |
-| `ra/tests/installer-dynamic.test.ts` | 35 |
 
 ## Top internal-id files (do not mass-replace)
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 237 |
+| `scripts/offline-tests.txt` | 238 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 199 |
 | `anubis/test.sh` | 145 |
@@ -173,10 +173,10 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/V1_AUDIT.md` | 71 |
 | `anubis/src/config.ts` | 68 |
 | `ra/tests/plain-defaults.test.ts` | 57 |
+| `install` | 55 |
 | `ra/src/config-cli.ts` | 44 |
 | `ra/src/agent.ts` | 43 |
 | `ra/src/tui/app.ts` | 43 |
-| `install` | 40 |
 | `ra/src/doctor.ts` | 36 |
 
 ## Top historical files (untouched)

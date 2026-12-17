@@ -78,8 +78,11 @@ function makeFixture(opts: { destName?: string; binName?: string } = {}): Fixtur
   chmodSync(join(src, "install"), 0o755);
   writeFileSync(join(src, "anubis", "bin", "ra"), '#!/bin/sh\necho "ra-fixture 0.0.0"\n');
   writeFileSync(join(src, "anubis", "bin", "anubis"), '#!/bin/sh\necho "anubis-fixture 0.0.0"\n');
+  // P12.4: feverbug launcher mirrors the real repo tree.
+  writeFileSync(join(src, "anubis", "bin", "feverbug"), '#!/bin/sh\necho "ra-fixture 0.0.0"\n');
   chmodSync(join(src, "anubis", "bin", "ra"), 0o755);
   chmodSync(join(src, "anubis", "bin", "anubis"), 0o755);
+  chmodSync(join(src, "anubis", "bin", "feverbug"), 0o755);
   writeFileSync(join(src, "anubis", ".env.example"), "# fixture example\n");
   writeFileSync(join(src, "anubis", "ra.json"), "{}\n");
   writeFileSync(join(src, ".gitignore"), ".env\n");

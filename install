@@ -60,6 +60,28 @@ install_link() { # install_link <src-script> <dest-path> <entry-file>
 install_link "$ANUBIS_HOME/bin/ra" "$DEST/ra" "ra/src/cli.ts"
 install_link "$ANUBIS_HOME/bin/anubis" "$DEST/anubis" "anubis/src/cli.ts"
 chmod +x "$ANUBIS_HOME/bin/ra" "$ANUBIS_HOME/bin/anubis"
+# FEVERBUG (formerly RA, P12.4): `feverbug` dispatches the same CLI as
+# `ra`. PATH-collision guard: an existing foreign `feverbug` in DEST is
+# never overwritten — warn and skip; only our own link is refreshed.
+# A tree without the launcher (partial/older checkout) still installs
+# the legacy commands — brand never breaks the reliability floor.
+FEVERBUG_INSTALLED=0
+[ -f "$ANUBIS_HOME/bin/feverbug" ] && chmod +x "$ANUBIS_HOME/bin/feverbug"
+if [ ! -f "$ANUBIS_HOME/bin/feverbug" ]; then
+  echo "warn: $ANUBIS_HOME/bin/feverbug missing — skipping feverbug launcher, legacy ra/anubis installed" >&2
+elif [ -L "$DEST/feverbug" ] && [ "$(readlink "$DEST/feverbug")" = "$ANUBIS_HOME/bin/feverbug" ]; then
+  install_link "$ANUBIS_HOME/bin/feverbug" "$DEST/feverbug" "ra/src/cli.ts"
+  FEVERBUG_INSTALLED=1
+elif [ -f "$DEST/feverbug" ] && grep -qF "RA_ROOT=\"$RA_ROOT\"" "$DEST/feverbug" 2>/dev/null; then
+  # Our own git-bash copy-fallback launcher from a previous install.
+  install_link "$ANUBIS_HOME/bin/feverbug" "$DEST/feverbug" "ra/src/cli.ts"
+  FEVERBUG_INSTALLED=1
+elif [ -e "$DEST/feverbug" ] || [ -L "$DEST/feverbug" ]; then
+  echo "warn: $DEST/feverbug already exists and is not ours — left untouched (PATH collision); use \`ra\` or remove it and re-run" >&2
+else
+  install_link "$ANUBIS_HOME/bin/feverbug" "$DEST/feverbug" "ra/src/cli.ts"
+  FEVERBUG_INSTALLED=1
+fi
 
 probe_lan() {
   # Probe <url>/api/tags with a 3s budget; print first few model names if up.
@@ -113,6 +135,7 @@ if [[ ! -f "$ANUBIS_HOME/.env" ]]; then
 fi
 
 echo "RA installed → $DEST/ra"
+[ "$FEVERBUG_INSTALLED" -eq 1 ] && echo "FEVERBUG (formerly RA) → $DEST/feverbug (same CLI)"
 echo "Config: $ANUBIS_HOME/ra.json"
 echo "Global: $RA_GLOBAL"
 echo ""

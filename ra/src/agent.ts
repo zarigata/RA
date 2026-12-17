@@ -1185,6 +1185,9 @@ export function isTransientError(e: unknown): boolean {
   // a typed 401 is never retried even if its body mentions "timeout".
   const kind = providerKindOf(e);
   if (kind === "blank-reply") return (e as { blankBoundExceeded?: boolean }).blankBoundExceeded !== true;
+  // Quota/plan-limit exhaustion is not transient: never retry-storm
+  // the route — chatWithFallback fails over / lane queues instead.
+  if (kind === "rate-limit" && (e as { quota?: boolean }).quota === true) return false;
   if (kind) return kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server";
   const msg = e instanceof Error ? e.message : String(e);
   return (
@@ -1217,6 +1220,13 @@ function recordSpend(
   const tokensIn = usage?.prompt_tokens ?? (approxChars ? estimateTokensFromChars(approxChars.in) : 0);
   const tokensOut = usage?.completion_tokens ?? (approxChars ? estimateTokensFromChars(approxChars.out) : 0);
   recordProviderSpend({ baseURL: client.baseURL, kind: client.kind, model, tokensIn, tokensOut });
+}
+
+/** Provider-named quota reset (epoch ms) for markExhausted, when future. */
+function quotaResetUntil(e: unknown): number | undefined {
+  const resetAt = (e as { resetAt?: string })?.resetAt;
+  const ms = resetAt ? Date.parse(resetAt) : NaN;
+  return Number.isFinite(ms) && ms > Date.now() ? ms : undefined;
 }
 
 /** One retry with backoff on transient errors; permanent errors pass through. */
@@ -2313,7 +2323,7 @@ async function executeTaskAgent(
         // the bare wire id (e.g. "claude-sonnet-5-5") and would mark a key the
         // router never consults — a rate-limited provider would be re-picked.
         if (quotaHit) {
-          markExhausted(configured, String(e instanceof Error ? e.message : e).slice(0, 120));
+          markExhausted(configured, String(e instanceof Error ? e.message : e).slice(0, 120), quotaResetUntil(e));
           // P5.1-prep: the provider's reset hint paces the lane ledger.
           recordLaneHintFromError(e, configured);
         }
@@ -2374,7 +2384,7 @@ async function executeTaskAgent(
             if (isPolicyDenial(candErr)) continue;
             if (isAuthError(candErr) || isUserCancel(candErr)) break;
             if (isQuotaError(candErr)) {
-              markExhausted(candidate, String(candErr instanceof Error ? candErr.message : candErr).slice(0, 120));
+              markExhausted(candidate, String(candErr instanceof Error ? candErr.message : candErr).slice(0, 120), quotaResetUntil(candErr));
               recordLaneHintFromError(candErr, candidate);
             }
           }

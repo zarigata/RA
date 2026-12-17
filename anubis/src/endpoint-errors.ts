@@ -256,7 +256,7 @@ const CLASS_INFO: Record<EndpointFailureClass, ClassInfo> = {
 };
 
 const CONTEXT_RE = /context.{0,30}(length|window|limit|overflow|exceed)|maximum context|too many tokens|prompt is too long|input.{0,20}too (long|large)|request entity too large/i;
-const QUOTA_RE = /quota|insufficient.{0,20}(credits?|balance|funds|quota)|billing|payment required|exceeded your (current )?quota|credit balance/i;
+const QUOTA_RE = /quota|insufficient.{0,20}(credits?|balance|funds|quota)|billing|payment required|exceeded your (current )?quota|credit balance|plan[ _-]?limit|usage[ _-]?limit|monthly limit|spending limit/i;
 const DNS_CODES = /^(ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_NODATA)$/;
 const TLS_CODES = /^(CERT_|ERR_TLS|ERR_SSL|UNABLE_TO_VERIFY|DEPTH_ZERO|SELF_SIGNED|ERR_CERT)/;
 const TLS_MSG = /certificate|self[- ]signed|tls handshake|ssl.*(error|handshake|verify)/i;

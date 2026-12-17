@@ -7,7 +7,9 @@
 //
 // Kinds:
 //   auth         401/403, missing/invalid key — never retry, never fall back
-//   rate-limit   429 / quota — retryable, fail over, mark provider exhausted
+//   rate-limit   429 — transient ones retryable with bounded backoff;
+//                quota/plan-limit ones (quota=true) never retry on this
+//                route: fail over / queue by lane, reset time named
 //   unreachable  connection refused / DNS / fetch failed — retryable
 //   timeout      client-side abort on deadline — retryable
 //   server       5xx / empty or malformed provider response — retryable
@@ -64,11 +66,16 @@ export class ProviderError extends Error {
    *  endpoint-errors.ts) for user surfacing. Advisory only: kind
    *  above still drives retry/fallback/exit decisions. */
   readonly endpointClass?: EndpointFailureClass;
+  /** Quota/plan-limit exhaustion (ROADMAP quota-error classification):
+   *  a 429/402 carrying quota/plan markers. Never retried on this
+   *  route — the runner fails over or queues by lane rules and the
+   *  reset time (when the provider named one) rides resetAt. */
+  readonly quota?: boolean;
 
   constructor(
     kind: ProviderErrorKind,
     message: string,
-    opts: { status?: number; provider?: string; cause?: unknown; retryAfterMs?: number; resetAt?: string; blankBoundExceeded?: boolean; endpointClass?: EndpointFailureClass } = {},
+    opts: { status?: number; provider?: string; cause?: unknown; retryAfterMs?: number; resetAt?: string; blankBoundExceeded?: boolean; endpointClass?: EndpointFailureClass; quota?: boolean } = {},
   ) {
     super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined);
     this.name = "ProviderError";
@@ -79,9 +86,11 @@ export class ProviderError extends Error {
     this.resetAt = opts.resetAt;
     this.blankBoundExceeded = opts.blankBoundExceeded;
     this.endpointClass = opts.endpointClass;
+    this.quota = opts.quota;
     this.retryable =
       (kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server" || kind === "blank-reply") &&
-      !opts.blankBoundExceeded;
+      !opts.blankBoundExceeded &&
+      !opts.quota;
   }
 }
 
@@ -115,6 +124,60 @@ const KIND_BY_STATUS = (status: number): ProviderErrorKind => {
   return "bad-request";
 };
 
+/** True for quota/plan-limit exhaustion (duck-typed, serialisation-safe). */
+export function isQuotaProviderError(e: unknown): boolean {
+  return isProviderError(e) && (e as ProviderError).quota === true;
+}
+
+const MAX_RESET_AHEAD_MS = 366 * 24 * 3600_000;
+
+/** Validate a candidate reset instant: finite, not stale, not absurd. */
+function saneResetMs(ms: number, now: number): number | undefined {
+  return Number.isFinite(ms) && ms > now - 5 * 60_000 && ms <= now + MAX_RESET_AHEAD_MS ? ms : undefined;
+}
+
+/**
+ * Reset hints from a provider error BODY (quota responses often carry
+ * the plan reset in JSON, not headers): `resets_at`/`reset_at`/
+ * `reset_time`-style fields (ISO or epoch s/ms), `retry_after_seconds`
+ * / `retry_after` (seconds), and a plain "resets in 2h 30m" duration.
+ * Bounded scan of the first 16 KiB; malformed/hostile values are
+ * ignored, never thrown on. Header hints stay rateLimitHints' job.
+ */
+export function bodyResetHints(bodyText: string, now: number = Date.now()): { retryAfterMs?: number; resetAt?: string } {
+  const text = String(bodyText ?? "").slice(0, 16_384);
+  const hints: { retryAfterMs?: number; resetAt?: string } = {};
+  const field = text.match(/"(?:resets?_at|resets?At|reset_time|quota_reset_at|window_reset_at)"\s*:\s*(?:"([^"]{1,64})"|(-?\d+(?:\.\d+)?))/);
+  if (field) {
+    const raw = field[1] ?? field[2]!;
+    const n = Number(raw);
+    const ms = saneResetMs(Number.isFinite(n) && /^-?\d/.test(raw) ? (n > 1e12 ? n : n * 1000) : Date.parse(raw), now);
+    if (ms != null) hints.resetAt = new Date(ms).toISOString();
+  }
+  if (!hints.resetAt) {
+    const retry = text.match(/"retry_after(?:_seconds)?"\s*:\s*"?(-?\d+(?:\.\d+)?)"?/);
+    const secs = retry ? Number(retry[1]) : NaN;
+    if (Number.isFinite(secs) && secs >= 0 && secs * 1000 <= MAX_RESET_AHEAD_MS) {
+      hints.retryAfterMs = Math.round(secs * 1000);
+      hints.resetAt = new Date(now + hints.retryAfterMs).toISOString();
+    }
+  }
+  if (!hints.resetAt) {
+    const dur = text.match(/resets?\s+in\s+(?:(\d+(?:\.\d+)?)\s*(?:h|hr|hours?)\b)?\s*(?:(\d+(?:\.\d+)?)\s*(?:m|min|minutes?)\b)?\s*(?:(\d+(?:\.\d+)?)\s*(?:s|sec|seconds?)\b)?/i);
+    if (dur && (dur[1] || dur[2] || dur[3])) {
+      const ms = (Number(dur[1] ?? 0) * 3600 + Number(dur[2] ?? 0) * 60 + Number(dur[3] ?? 0)) * 1000;
+      if (ms > 0 && ms <= MAX_RESET_AHEAD_MS) {
+        hints.retryAfterMs = Math.round(ms);
+        hints.resetAt = new Date(now + hints.retryAfterMs).toISOString();
+      }
+    }
+  }
+  if (hints.resetAt && hints.retryAfterMs == null) {
+    hints.retryAfterMs = Math.max(0, Date.parse(hints.resetAt) - now);
+  }
+  return hints;
+}
+
 /** Build a ProviderError from a non-OK HTTP response. Message keeps the legacy `chat 401: …` shape. */
 export function providerErrorFromStatus(
   context: string,
@@ -123,14 +186,31 @@ export function providerErrorFromStatus(
   provider?: string,
   headers?: HeaderBag,
 ): ProviderError {
-  const kind = KIND_BY_STATUS(status);
-  const hints = kind === "rate-limit" ? rateLimitHints(headers) : {};
   // P10.6c: fine class for surfacing + body scrubbed/capped before it
   // can reach a user/log/bench row (keys/hosts/URLs never echoed).
-  // Legacy `context status: detail` shape and kind are unchanged.
   const failure = classifyEndpointFailure({ status, headers, body: bodyText, phase: "request" });
-  return new ProviderError(kind, `${context} ${status}: ${scrubEndpointText(bodyText)}`, {
-    status, provider, ...hints, endpointClass: failure.class,
+  // Quota-error classification: quota/plan-limit responses (402, or
+  // 429 with quota/plan markers) are NOT transient — quota=true makes
+  // the error non-retryable so withRetry never storms the route; the
+  // runner fails over / queues by lane and the reset time is named.
+  // Unknown/bare 429s stay transient rate-limit (conservative).
+  const quota = failure.class === "quota-exhausted";
+  const kind = quota ? "rate-limit" : KIND_BY_STATUS(status);
+  const headerHints = kind === "rate-limit" ? rateLimitHints(headers) : {};
+  // Body reset (plan window) wins over header reset (often a shorter
+  // rate window); header retry-after still paces transient retries.
+  const bodyHints = quota ? bodyResetHints(bodyText) : {};
+  const hints = {
+    ...(headerHints.retryAfterMs != null ? { retryAfterMs: headerHints.retryAfterMs } : {}),
+    ...(bodyHints.retryAfterMs != null ? { retryAfterMs: bodyHints.retryAfterMs } : {}),
+    ...(headerHints.resetAt ? { resetAt: headerHints.resetAt } : {}),
+    ...(bodyHints.resetAt ? { resetAt: bodyHints.resetAt } : {}),
+  };
+  const quotaNote = quota
+    ? ` [quota exhausted — not retrying${hints.resetAt ? `; resets at ${hints.resetAt}` : ""}]`
+    : "";
+  return new ProviderError(kind, `${context} ${status}: ${scrubEndpointText(bodyText)}${quotaNote}`, {
+    status, provider, ...hints, endpointClass: failure.class, ...(quota ? { quota: true } : {}),
   });
 }
 

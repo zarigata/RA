@@ -307,3 +307,4 @@ ra/tests/write-occ.test.ts
 ra/tests/price-table-freshness.test.ts
 ra/tests/trend-range-annotation.test.ts
 ra/tests/board-tree-narrow.test.ts
+ra/tests/quota-error-classification.test.ts

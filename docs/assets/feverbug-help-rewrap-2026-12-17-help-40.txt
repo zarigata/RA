@@ -1,0 +1,332 @@
+# PTY 40 cols: bun ra/src/cli.ts --help (exit 0, max visible line 40)
+FEVERBUG — Terminal Coding Agent
+(formerly RA)
+
+Usage:
+  ra Interactive TUI
+  ra --continue | --session <id> |
+      --fork Resume, open, or fork a
+      session
+  ra --model <id> --effort low|standard|
+      high --permission-mode ask|auto|
+      read-only|plan Launch overrides
+      (persist to session)
+  ra help [command] This help, or one
+      command's help
+  ra version Print FeverBug version
+  ra splash Print the TUI splash
+      (branding check)
+  ra --task "..." [--quick] [--verify]
+      [--json] Full pipeline with
+      FeverBug TUI (--quick = 2 stages)
+  ra --remote <URL> Connect TUI to a
+      running daemon (or set RA_REMOTE
+      env)
+
+Run:
+  ra run "..." [--model ID] [--max-turns
+      N] [--max-budget-usd X]
+      [--prompt-file FILE] [--session
+      ID|--continue] [--output-schema
+      FILE] [--bare] [--permission-mode
+      MODE] [--auto-approve]
+      [--edit-review review|auto]
+      [--effort E] [--plan|
+      --approve-plan] [--quick]
+      [--verify] [--json] [--format
+      ndjson] [--cwd DIR] Headless
+      full-dev (no TUI, for
+      CI/scripting)
+  ra session list|show|fork|rewind|redo|
+      import|export|delete Session
+      management (rewind restores files)
+  ra moa "task" [--roles A,B]
+      [--concurrency N] [--layers N]
+      [--models a,b] [--budget USD]
+      [--team NAME] [--timeout
+      <seconds>] [--json] Layered
+      mixture: cross-model proposals +
+      critics + synthesis
+  ra team list|status NAME|mail NAME
+      Persistent team boards
+      (~/.ra/teams)
+  ra swarm help Isolated worktree teams;
+      explicit apply
+  ra undo [--cwd DIR] Restore the most
+      recent edit checkpoint
+  ra daemon [--port N] Start the
+      background session daemon
+  ra web [--port N] [--no-open] Open the
+      Board web UI (starts daemon if
+      needed)
+  ra ide Serve the IDE JSON-RPC bridge
+      over stdio
+  ra legion run "<task>"|pilot|tools
+      [--json] Legion runtime (P4.11):
+      run a task, self-hosting pilot,
+      tool registry
+  ra workflow list|show|validate|new|
+      run|runs [--json] Saved workflow
+      scripts (P4.9): plan-in-code
+      multi-agent runs
+  ra again [--quick] [--verify] Re-run
+      last full-dev task (same cwd)
+  ra verify Re-check last full-dev
+      artifacts (no LLM)
+  ra demo One-shot FeverBug TUI full-dev
+      (hello.py) + verify
+
+Inspect:
+  ra home Show anubis + ~/.ra paths
+  ra palette List TUI slash commands
+  ra agents [--json] List the agent
+      library (76 visible, grouped by
+      category)
+  ra agents new <name> [--user] Scaffold
+      a custom agent (.ra/agents or
+      ~/.ra/agents)
+  ra roles Show role assignments
+  ra status [--json] Snapshot: profile,
+      resolved harness, last run, usage
+  ra last [--json] Show last full-dev
+      run
+  ra history [--json] Recent full-dev
+      runs
+  ra sessions [--kill ID | --switch ID]
+      [--json] List persisted sessions
+      (kill or switch)
+  ra export [--cwd DIR] [--out FILE]
+      Export sanitized session
+      transcript
+  ra checkpoints [--cwd DIR] List
+      pending edit checkpoints
+  ra diff <file> [--cwd DIR] Show
+      checkpoint → current diff
+  ra harness list|show <model>|resolve
+      <model>|smoke|gate|iterate|deltas|
+      defaults-diff|defaults-snapshot|
+      audit [--json] Per-model harness
+      profiles (P4 matrix + P5.2 loop +
+      P6.4 defaults +
+      staleness/checkpoint audit)
+  ra catalog [--json] Fetch models.dev
+      provider catalog
+  ra result One-line RA RESULT (bash
+      greppable)
+  ra lane One-line RA lane (thoth@LAN →
+      ptah@cloud)
+  ra intent One-line RA intent (code|
+      debug|plan|…)
+  ra prefer One-line RA prefer
+      (small@LAN → big@cloud)
+  ra files List files from last full-dev
+  ra summary Last full-dev snapshot
+      (status+result+timings)
+  ra timings Per-stage host/model
+      timings
+  ra show Print last written file
+  ra env Show Ollama endpoints (keys
+      masked)
+  ra ping Latency check LAN / localhost
+      / cloud
+  ra which Which small host is active
+      (@LAN or @local)
+  ra lanes Small@LAN vs BIG@cloud
+      routing map
+  ra providers Capability router:
+                    profiles + quota
+                    health (ra.77)
+  ra models Probe the configured models
+      on LAN + cloud BIG
+  ra cost [--session] [--json] Usage /
+      cost report (per-session with
+      --session)
+  ra usage [--lane leverage|volume|
+      local] [--json] Per-lane usage
+      windows:
+      used/cap/remaining/reset-in (P5.1
+      router ledger)
+  ra intelligence show|mode|route|
+      registry|journal|observe|tribunal|
+      providers|hardware [--json]
+      Adaptive hybrid intelligence (P7):
+      levels, modes, evidence routing,
+      budgets, tribunal, observability
+  ra experience list|show|search|export
+      [--json] Verified-solution memory
+      (P7): list/show/search experience,
+      export training data (gated)
+  ra sandbox status|exec Inspect or use
+      the command sandbox
+  ra doctor [--fix] [--json] [--summary]
+      [--category <name>] [--no-color]
+      Health check (--fix repairs a
+      stale model config)
+  ra selfcheck Splash + ping + lanes +
+      models (no LLM)
+  ra security scan-history [--cwd DIR]
+      [--json] Full-history secret scan,
+      redacted output only (P10.6b)
+
+Configure:
+  ra lang [code] Show or set the
+      UI/agent language (en, pt-BR, ja,
+      de, pl); locks ~/.ra/locale.json
+  ra config show|path|validate|edit|
+      schema [--json] Inspect + edit
+      resolved config: per-key sources,
+      secrets masked, validated scalar
+      edits, published JSON Schema
+  ra provider probe <name> [--json]
+      [--no-write] Probe a provider's
+      /models → profile + lane map (P5.1
+      wiring)
+  ra auth login <provider> [--env VAR]
+      [--base-url URL] | ra auth list
+      Provider API keys as {env:VAR}
+      templates
+  ra init [--json] [--no-doctor]
+      First-run: detect providers, write
+      config + AGENTS.md, doctor pass
+  ra setup [--rescan] [--no-lan]
+      [--json] First-run model setup:
+      find local AI servers (Ollama / LM
+      Studio / llama.cpp), pick small +
+      big
+  ra setup --check Non-interactive
+      localhost check; exit 0 if a small
+      model is reachable
+  ra completions bash|zsh|fish|
+      powershell Print a shell
+      completion script
+  ra trust [--list] [--remove] Trust
+      this workspace's project
+      hooks/MCP/plugin config
+  ra permissions [--json] Resolved
+      permission rules + sources
+  ra update [--apply] [--json] Check for
+      a newer FeverBug; --apply
+      fast-forwards the clone
+  ra warm [--model ID] Load the small
+      model on the LAN box (warm start)
+
+Extend:
+  ra pack list|show|validate|proof
+      [--json] Project runtime packs
+      (P4.7): fleet tool/suite
+      declarations + offline proof
+  ra hooks list|validate|test <event>
+      [--json] Lifecycle hooks (P4.8):
+      blocking gates around agent
+      actions
+  ra skills list|show|run|new|import|
+      remove [--json] Native skills
+      (P9.4): bundled + user + project
+      SKILL.md registry; import
+      validates then installs with
+      provenance; remove deletes one
+      user/project copy (bundled
+      refused)
+  ra promptup [--json] [--cwd DIR]
+      [--no-project] "<prompt>" PromptUp
+      (P9.5): local-first prompt
+      improvement + project AGENTS.md
+      rules, before/after
+  ra mcp list|status|add|remove|debug|
+      auth MCP server management
+  ra github install Install the FeverBug
+      GitHub Action (/ra comment
+      trigger)
+  ra plugin validate <path> | ra plugin
+      list Plugin validation + stores
+  ra plugins Detect plugin stores
+      (Claude
+      Code/OpenCode/Cursor/Cline/Roo) +
+      import
+
+Bench:
+  ra eval [--model id] Run the eval
+      harness (all configured models, or
+      one)
+  ra benchmark init|smoke|run <name|all>
+      [--cwd DIR]
+  ra bench external <suite> --model <id>
+      [--limit N] [--budget USD] [--cwd
+      DIR] [--local-dir DIR]
+  External suites: humanevalplus |
+                 mbppplus | polyglot-py
+  ra bench list|controls|plan|summary
+      [--json]
+  ra bench run --suite tb|pro --model
+      <id> [--profile <id>] [--generic]
+      [--runs K] [--live] [--budget USD]
+      [--resume <run-id>]
+  Constant-scaffold harness bench
+      (P4.10; recorded lanes unless
+      --live)
+  ra bench hybrid plan|run|summary
+      [--suite tb|pro|ownwork|all]
+      [--live --local-model <id>
+      --cloud-model <id>
+      [--local-endpoint-class local|
+      external]] [--json]
+  §18 hybrid bench (P7): local-only vs
+      cloud-only vs hybrid vs
+      hybrid+experience, held-out seeded
+  ra bench protocol plan|dry-run
+      [--suite tb|pro] [--arms
+      generic,bare,minimal] [--model
+      <id>] [--seed N] [--runs K]
+      [--budget USD] [--out FILE
+      [--force]] [--json]
+  P10.6a comparison protocol: pinned
+      manifest + seeded paired order,
+      dry-run/mock only (never live);
+      dry-run --out persists redacted
+      JSONL rows (refuses overwrite
+      without --force)
+  ra bench manifest [show|validate|
+      dry-run|atif] [--artifact PATH]
+      [--file PATH] [--task-file PATH]
+      [--session-file PATH] [--json]
+  P11.2 community-manifest readiness:
+      manifest gen/validate, headless
+      task dry-run, ATIF export
+      (submission + live gated)
+  ra bench external-bar [--candidate
+      FILE] [--json]
+  P11.5 Qwen4 external bar (harness-hub
+      board, THEIR numbers, labelled
+      external — never FeverBug
+      results); --candidate judges a
+      summary JSON comparability-guarded
+      (live only can beat/match)
+
+Small models: LAN Ollama via
+              OLLAMA_LAN_URL
+              (ollama-lan/qwen3:4b)
+BIG models: Ollama Cloud
+            (ollama-cloud/glm-5.2)
+
+In TUI:
+  /quick /again /plan /code /pipeline
+      /help /simple on /status /files
+      /show /result /lane /intent
+      /prefer /summary /timings /verify
+      /history /clear
+  /mode ask|auto|read-only|plan ·
+      /effort low|standard|high · /model
+      <id> · /review on|off · /fork ·
+      /rewind [N] · /redo · /compact ·
+      /permissions · /steer <text> ·
+      /editor (ctrl+g) · /thinking ·
+      /verbose · !cmd runs a shell
+      command
+  /lang [code] Show or switch the
+      UI/agent language
+  /replay [list|N|keyword] Session
+      replay + time-travel
+  /connect [URL] Connect to a daemon
+  /tree Show subagent tree
+  Ctrl+P Command palette
+  /exit                      Quit

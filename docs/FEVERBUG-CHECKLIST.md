@@ -50,7 +50,9 @@ stderr-empty, stdout byte-identical across launchers).
   `docs/assets/ra-hero.svg` stay byte-untouched for external link
   compat (mirror cannot carry deletions); no live in-repo doc
   references either legacy name.
-- Help text does not rewrap at narrow terminal widths (terminal wraps;
-  no garble). Queued as cosmetic, not a compat break.
+- Help rewrap closed slice 23 (2026-12-17): global + per-command help
+  rewrap to TTY width (or explicit COLUMNS, capped 120, floor 20);
+  piped output byte-identical. PTY 40/80/120 max line = width.
+  Captures: `docs/assets/feverbug-help-rewrap-2026-12-17-{help,bench}-{40,80,120}.txt`.
 - Director eyeball on slices 1–18 still owed; P12.5 stays open until the
   residuals above and the eyeball close.

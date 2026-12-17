@@ -6,6 +6,7 @@
 // usage/examples keep the legacy `ra` command (compat), and the machine-
 // greppable one-liners (RA RESULT/lane/intent/prefer) keep their RA prefix.
 import { BRAND } from "./brand.ts";
+import { wrapHelpText } from "./cli-output.ts";
 
 export interface CommandFlag {
   flag: string;
@@ -327,7 +328,12 @@ export function subcommandsFor(name: string): string[] {
   return COMMAND_SUBCOMMANDS[name] ?? [];
 }
 
-export function formatCommandHelp(c: CommandHelp): string {
+/**
+ * Render one command's help. With a terminal `width` (slice 23) the
+ * text rewraps to fit; without one (piped, tests, library callers)
+ * the output is exactly the pre-rewrap fixed layout.
+ */
+export function formatCommandHelp(c: CommandHelp, width?: number): string {
   const lines = [`ra ${c.name} — ${c.summary}`, "", `Group: ${c.group}`, `Usage: ${c.usage}`];
   if (c.flags?.length) {
     lines.push("", "Flags:");
@@ -339,7 +345,7 @@ export function formatCommandHelp(c: CommandHelp): string {
   }
   if (c.notes) lines.push("", c.notes);
   lines.push("", "Global help: ra help");
-  return lines.join("\n");
+  return wrapHelpText(lines.join("\n"), width);
 }
 
 function levenshtein(a: string, b: string): number {

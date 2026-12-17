@@ -5,7 +5,7 @@ import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, Co
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
-import { forceNoColor, installNonTtyGuard } from "./cli-output.ts";
+import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
 
 // Startup-speed budget (P4.5): heavy modules (TUI, runner, benchmark,
@@ -191,7 +191,7 @@ if ((args[0] === "help" && args[1] && !args[1].startsWith("-")) ||
     console.error(unknownCommandMessage(topic));
     process.exit(EXIT.USAGE);
   }
-  console.log(formatCommandHelp(help));
+  console.log(formatCommandHelp(help, terminalWidth()));
   process.exit(0);
 }
 if (args[0] === "help" && args[1] && args[1].startsWith("-") && args[1] !== "--help" && args[1] !== "-h") {
@@ -288,7 +288,9 @@ if (args[0] === "plugins") {
 }
 
 if (args.includes("--help") || args.includes("-h") || args[0] === "help") {
-  console.log(`${BRAND.displayName} — Terminal Coding Agent (formerly ${BRAND.formerly})
+  // Slice 23: rewrap to terminal width on a TTY (or explicit COLUMNS);
+  // piped help stays byte-identical for scripts and greps.
+  console.log(wrapHelpText(`${BRAND.displayName} — Terminal Coding Agent (formerly ${BRAND.formerly})
 
 Usage:
   ra                         Interactive TUI
@@ -406,7 +408,7 @@ In TUI:
   /connect [URL]             Connect to a daemon
   /tree                      Show subagent tree
   Ctrl+P                     Command palette
-  /exit                      Quit`);
+  /exit                      Quit`, terminalWidth()));
   process.exit(0);
 }
 

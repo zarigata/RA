@@ -2489,3 +2489,40 @@ checklist, queued under P12.5):
     identity lines (director call, eval-affecting), help
     no-rewrap cosmetic, director eyeball slices 1-22. Next:
     help no-rewrap, director eyeball first.
+  - Slice 23 DONE 2026-12-17 (director eyeball owed slices 1-23,
+    crew eyeball provisional): help no-rewrap closed — last
+    non-director-gated P12.5 residual. Inventory: global help was a
+    fixed template (longest line 356 chars), per-command help
+    unwrapped (bench notes 1,669 chars), no TTY-width handling
+    anywhere. Fix: `terminalWidth` + `wrapHelpText` in
+    `ra/src/cli-output.ts` (PROVISIONAL band, director may retune:
+    cap 120, floor 20); rewrap ONLY on a TTY's own columns or
+    explicit `COLUMNS` — piped help byte-identical to pre-slice
+    (diff-verified vs `932326b`, greppable/test-pinned). Lines that
+    fit stay verbatim (alignment survives wide); over-long lines
+    reflow with hanging indent (label-aware, deep description
+    columns reflow shallow at narrow widths), pipe lists break
+    after `|`, words never broken (lone over-wide token, e.g.
+    `intelligence.memory.training_export_enabled`, overflows
+    honestly). Applied to global `--help` and
+    `formatCommandHelp(c, width?)` (no-width callers unchanged).
+    Pins `ra/tests/help-rewrap.test.ts` 18 tests (registered in
+    offline-tests.txt): width resolution/clamps/hostile values,
+    verbatim-fit, hanging/label/deep-indent, pipe breaks, honest
+    overflow, empty/huge input, all 75 commands token-preserved at
+    40 and fitting at 80 (lone-token exceptions only), bench fits
+    40/80/120, spawned CLI piped-vs-COLUMNS contract; negative
+    control pre-fix (functions absent, COLUMNS ignored, 356-char
+    lines). PTY captures
+    `docs/assets/feverbug-help-rewrap-2026-12-17-{help,bench}-{40,80,120}.txt`
+    (exit 0, max visible line = width at every size; checklist
+    residual updated). Proof: scoped help suites 65/0 temp-HOME;
+    full ra offline list 2 chunks temp-HOME 3,898 pass / 3 fail —
+    2 pack-inventory temp-HOME env (solo real-HOME 7/0) + 1
+    brand-inventory drift (regen follow-up) -> effective 3,901/0
+    (slice 22 3,883 + 18 new); anubis full 394 pass / 5 skip / 0
+    fail across 42 files. P12.5 checkbox stays OPEN: residuals
+    model-prompt identity lines (director call, eval-affecting),
+    director eyeball slices 1-23. Next: director eyeball /
+    model-prompt identity call — no ungated P12.5 residual left;
+    loop then falls to next ROADMAP queue item.

@@ -1598,11 +1598,45 @@ minimal arm); token hunger ≠ score. Queue, in order:
   runner (director-budget-gated) adds `Scaffold.compactionPolicy`
   and spreads it; planner stays record-only. No UI changed, no
   captures.
+  *Reasoning-in-history live enforcement landed 2026-12-17 (loop
+  iteration, `43babd0`):* measured entry paths first — inline
+  `<think>`/`<thinking>`/`<reasoning>` tags (and Harmony analysis)
+  in the completion enter history verbatim (repair strips only for
+  tool parsing); Anthropic thinking is separate in `content` but
+  re-enters via the client's stored raw thinking blocks;
+  OpenAI-compat `reasoning_content` / Ollama `message.thinking`
+  are never parsed and never enter (nothing fabricated).
+  `runTaskAgent` opt-in `reasoningInHistory` (`keep|strip`,
+  validated by name — hostile refused before any model call;
+  unset = current behaviour + run record unchanged, `keep` =
+  explicit current). `strip` removes inline reasoning from the
+  history copy (seeded + each turn; live completion/tool execution
+  untouched, reasoning-only turn becomes an honest marker) and
+  Anthropic blocks are neither re-emitted nor stored
+  (`stripReasoningHistory` chat option). Policy rides
+  continuations, escalation, subagent spawns; run record stamps
+  `reasoningInHistory`/`reasoningStripped` only when opted in.
+  Ablation/resolved-config wording updated from scaffolding-only,
+  changed-fields still exactly `settings.reasoningInHistory`.
+  +16 tests `ra/tests/reasoning-in-history.test.ts` (registered;
+  pure resolver/strip incl. empty/huge/unclosed/harmony + scripted
+  fake-provider loop unset/keep/strip/seeded/hostile-zero-calls +
+  Anthropic fake-server seam keep vs strip); negative control 5
+  loop tests fail on pre-fix agent+client code. Scoped neighbours
+  **75 pass / 1 brand-drift** + arms/resolved **49/0**; full ra
+  offline list in 2 chunks (temp HOME) **3,992 pass / 3 fail** —
+  2 pack-inventory temp-HOME env fails (solo real-HOME **7/0**) +
+  1 brand-inventory drift (regen in proof commit) → effective
+  **3,995/0**; anubis full **394 pass / 5 skip / 0 fail** across
+  42 files. Bench seam: planner stays record-only — a future
+  ablation runner (director-budget-gated) passes
+  `reasoningInHistory` through run options like compactionPolicy;
+  no live ablation runner. No UI changed, no captures.
   *Residuals:* full per-entry Lens read (live browser or export)
   — P11.3 stays partial until then; grok-build unverified; live
-  enforcement of bash-only scaffold / reasoning keep+strip /
-  uncapped bound not implemented; bench Scaffold policy field not
-  yet wired (no live ablation runner without director budget).
+  enforcement of bash-only scaffold / uncapped bound not
+  implemented; bench Scaffold policy field not yet wired (no live
+  ablation runner without director budget).
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

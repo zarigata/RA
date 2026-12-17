@@ -1320,6 +1320,50 @@ stays unmerged.
   authorized; NEW: sessions `--json` output growth vs spawn
   maxBuffer (paginate/cap or raise test buffer — director call
   if output shape changes).
+  **(c) SESSIONS PAGINATION DONE 2026-12-17 (loop iteration,
+  `8c2498b`):** `ra sessions` + `ra session list` gain
+  `--limit N` / `--offset N` (text + JSON). Inventory: both dumped
+  every session; their per-session JSON fields differ (sessions:
+  id/cwd/created/messages/model/status; session list:
+  +updated/parentId/checkpoints, no status) and stay distinct,
+  neither unified nor dropped; `listSessions` parses every file
+  incl. transcript bodies, newest first by `updated ?? created`
+  (ordering pinned, never re-sorted). Default UNCHANGED — no
+  `--limit` lists all (`limit: null`), so no consumer breaks;
+  JSON gains only additive `total`/`offset`/`limit`/`truncated`
+  (truncated = rows remain after the window). Caps PROVISIONAL:
+  limit 1..1000 (one page's JSON stays well under a 1 MB spawn
+  buffer), offset 0..1,000,000; digits-only, duplicates/missing/
+  fraction/sign/exponent/huge = named usage error exit 2 with
+  truncated echo, never clamped. `--limit`/`--offset` with
+  `--kill`/`--switch` or on non-list session verbs = exit 2
+  BEFORE any side effect (pinned; kill path itself untouched);
+  `session list <id>` positional now refused by name. Text list
+  footer names window + total + exact next command when windowed;
+  offset past end reads "(no sessions in this window)", never
+  "(no sessions)". Help registry + global help updated.
+  Capture: `docs/assets/ra-sessions-pagination-2026-12-17.txt`
+  (synthetic temp store). *Proof:*
+  `ra/tests/sessions-pagination.test.ts` **24/0** (registered;
+  pure window/hostile, footer shapes, temp-HOME spawned CLI both
+  commands, field preservation per surface, 250-session output-
+  byte bound, hostile matrix, no-side-effect refusals; negative
+  control pre-fix: `--limit` unknown-flag exit 2, no page fields);
+  neighbours 66/1 → module-prose exact-keys pin updated
+  deliberately for the additive fields, rerun 33/0 with new file;
+  full ra offline 2 chunks temp-HOME **3,934 pass / 3 fail**
+  across 260 file-runs — 2 pack-inventory temp-HOME env fails
+  solo-proven real-HOME 7/0, 1 brand-inventory drift regen +
+  12/0; effective **3,937/0** (= 3,913 prior + 24 new); anubis
+  **385 pass / 2 skip / 0 fail** 40 files. No web surface
+  changed, no screenshots. *Residuals:* pagination bounds OUTPUT
+  only — listing still parses every session file (bodies incl.)
+  before windowing, since ordering is in-file and no metadata
+  sidecar/index exists (summary cache does not help a cold CLI:
+  it parses all files + previews on first touch); a metadata
+  index/sidecar is the honest next step if scan cost bites.
+  Default stays unbounded by design — scripts that spawn
+  `sessions --json` on a huge store should pass `--limit`.
 
 ## P11 — HF Harness Leaderboard adoption (director order 2026-12-16 15:48 -03)
 

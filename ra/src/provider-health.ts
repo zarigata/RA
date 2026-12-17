@@ -9,7 +9,7 @@
 // registry), manual records (tests).
 
 import { BRAND } from "./brand.ts";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -41,11 +41,29 @@ export function recordProviderHealth(record: ProviderHealthRecord, path: string 
   return record;
 }
 
+/** Oversized-store guard: only the tail is read (latest records win). */
+export const PROVIDER_HEALTH_READ_CAP_BYTES = 1024 * 1024;
+
 export function readProviderHealthRecords(path: string = providerHealthPath()): ProviderHealthRecord[] {
   if (!existsSync(path)) return [];
   let text: string;
   try {
-    text = readFileSync(path, "utf-8");
+    const size = statSync(path).size;
+    if (size > PROVIDER_HEALTH_READ_CAP_BYTES) {
+      const fd = openSync(path, "r");
+      try {
+        const buf = Buffer.alloc(PROVIDER_HEALTH_READ_CAP_BYTES);
+        const read = readSync(fd, buf, 0, buf.length, size - buf.length);
+        text = buf.toString("utf-8", 0, read);
+        // Drop the partial first line the tail cut landed inside.
+        const nl = text.indexOf("\n");
+        text = nl >= 0 ? text.slice(nl + 1) : "";
+      } finally {
+        closeSync(fd);
+      }
+    } else {
+      text = readFileSync(path, "utf-8");
+    }
   } catch (e) {
     console.warn(`${BRAND.proseName} provider health: cannot read ${path} (${e instanceof Error ? e.message : String(e)}) — treating health as unrecorded.`);
     return [];
@@ -57,7 +75,7 @@ export function readProviderHealthRecords(path: string = providerHealthPath()): 
       const rec = JSON.parse(line) as ProviderHealthRecord;
       // Shape-filter (W2): a record without provider/at would crash
       // latestProviderHealth's sort/Date math downstream.
-      if (!rec || typeof rec.provider !== "string" || !rec.provider || typeof rec.at !== "string" || !Number.isFinite(Date.parse(rec.at))) continue;
+      if (!rec || typeof rec.provider !== "string" || !rec.provider || typeof rec.at !== "string" || !Number.isFinite(Date.parse(rec.at)) || typeof rec.ok !== "boolean") continue;
       out.push(rec);
     } catch {
       continue; // corrupt lines skipped, never fatal

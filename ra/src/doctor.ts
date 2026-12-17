@@ -4,6 +4,14 @@ import { OllamaClient, pickOllamaEndpoint } from "../../anubis/src/ollama.ts";
 import { ANUBIS_HOME } from "./paths.ts";
 import { EXIT, classifyError } from "./exit-codes.ts";
 import { BRAND } from "./brand.ts";
+import {
+  classifyEndpointFailure,
+  scrubEndpointText,
+  ENDPOINT_FAILURE_CLASSES,
+  type EndpointFailure,
+  type EndpointFailureClass,
+} from "../../anubis/src/endpoint-errors.ts";
+import type { ProviderHealthRow } from "./provider-health.ts";
 
 /**
  * Doctor exit code = worst check severity (P4.5 contract): a config
@@ -31,6 +39,150 @@ export interface DoctorCheck {
   status: "pass" | "fail" | "info";
   detail?: string;
   fix?: string;
+  /**
+   * P10.6(c): endpoint failure class (anubis/src/endpoint-errors.ts)
+   * when this check is about a provider endpoint failure — live
+   * (network./models. fails) or last recorded probe health.
+   * Machine-readable in --json; never a raw provider string.
+   */
+  endpointClass?: EndpointFailureClass;
+}
+
+/** Known endpoint class from an untrusted value, else undefined. */
+export function knownEndpointClass(value: unknown): EndpointFailureClass | undefined {
+  return typeof value === "string" && (ENDPOINT_FAILURE_CLASSES as readonly string[]).includes(value)
+    ? (value as EndpointFailureClass)
+    : undefined;
+}
+
+/**
+ * Classify a live doctor endpoint failure (P10.6c). A typed
+ * ProviderError/ProbeError endpointClass wins; otherwise classify
+ * from status/name/code/message. Detail is scrubbed by the
+ * classifier — raw error text never reaches doctor output.
+ */
+export function classifyDoctorEndpointError(e: unknown): EndpointFailure {
+  const rec = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
+  const known = knownEndpointClass(rec.endpointClass) ?? knownEndpointClass(rec.kind);
+  if (known) return { class: known, ...classInfoFor(known) };
+  const cause = (rec.cause && typeof rec.cause === "object" ? rec.cause : {}) as Record<string, unknown>;
+  return classifyEndpointFailure({
+    status: typeof rec.status === "number" ? rec.status : undefined,
+    errorName: e instanceof Error ? e.name : undefined,
+    errorCode: typeof rec.code === "string" ? rec.code : typeof cause.code === "string" ? cause.code : undefined,
+    message: e instanceof Error ? e.message : String(e ?? ""),
+  });
+}
+
+function statusForClass(cls: EndpointFailureClass): number | undefined {
+  return { "auth-401": 401, "forbidden-403": 403, "not-found-404": 404, "rate-limited-429": 429, "server-5xx": 503 }[cls as string];
+}
+
+/** Static message/action for a known class, via the classifier itself. */
+function classInfoFor(cls: EndpointFailureClass): Pick<EndpointFailure, "message" | "action" | "retryable"> {
+  // Re-derive through classifyEndpointFailure inputs that land on the
+  // class, so doctor can never drift from the endpoint-errors table.
+  const byStatus = statusForClass(cls);
+  const probe: Parameters<typeof classifyEndpointFailure>[0] =
+    cls === "not-configured" ? { configured: false }
+    : cls === "dns" ? { errorCode: "ENOTFOUND" }
+    : cls === "tls" ? { errorCode: "CERT_HAS_EXPIRED" }
+    : cls === "unreachable" ? { errorCode: "ECONNREFUSED" }
+    : cls === "timeout" ? { errorName: "TimeoutError" }
+    : cls === "malformed-json" ? { phase: "parse" }
+    : cls === "malformed-sse" ? { message: "malformed sse" }
+    : cls === "mid-stream-disconnect" ? { phase: "stream", errorCode: "ECONNRESET" }
+    : cls === "context-overflow" ? { message: "context length exceeded" }
+    : cls === "quota-exhausted" ? { status: 402 }
+    : cls === "cancelled" ? { cancelled: true }
+    : byStatus ? { status: byStatus }
+    : {};
+  const f = classifyEndpointFailure(probe);
+  return { message: f.message, action: f.action, retryable: f.retryable };
+}
+
+const HEALTH_ROW_CAP = 20;
+
+function healthLabel(row: ProviderHealthRow): string {
+  const clean = (v: unknown) => scrubEndpointText(typeof v === "string" ? v : "", 80);
+  const provider = clean(row.provider) || "(unnamed provider)";
+  const model = clean(row.model);
+  return model ? `${provider}/${model}` : provider;
+}
+
+function healthSlug(row: ProviderHealthRow, seen: Map<string, number>): string {
+  const base = healthLabel(row).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "provider";
+  const n = (seen.get(base) ?? 0) + 1;
+  seen.set(base, n);
+  return n === 1 ? base : `${base}-${n}`;
+}
+
+function ageLabel(ageMs: number): string {
+  if (!Number.isFinite(ageMs) || ageMs < 0) return "age unknown";
+  if (ageMs < 60_000) return "under a minute ago";
+  if (ageMs < 3600_000) return `${Math.round(ageMs / 60_000)}m ago`;
+  if (ageMs < 48 * 3600_000) return `${(ageMs / 3600_000).toFixed(1)}h ago`;
+  return `${Math.round(ageMs / 86_400_000)}d ago`;
+}
+
+/**
+ * Recorded provider health as doctor checks (P10.6c). Recorded
+ * health is evidence about the past, never live state: status is
+ * always "info" (it cannot fail doctor or change the exit code),
+ * age + STALE are named, a future timestamp is flagged unverified,
+ * unknown/missing errorKind maps to the "unknown" class (the raw
+ * stored string is never echoed — it could be anything), and
+ * provider/model/detail pass the endpoint scrubber. Absent health
+ * is a named absence, not a fake OK.
+ */
+export function providerHealthDoctorChecks(rows: ProviderHealthRow[], now: number = Date.now()): DoctorCheck[] {
+  if (!rows.length) {
+    return [{
+      id: "network.provider-health",
+      category: "providers",
+      name: "provider health (recorded)",
+      status: "info",
+      detail: "no probe records yet — run `ra provider probe <name>` to record endpoint health",
+    }];
+  }
+  const seen = new Map<string, number>();
+  const checks: DoctorCheck[] = rows.slice(0, HEALTH_ROW_CAP).map((row) => {
+    const label = healthLabel(row);
+    const at = Date.parse(row.at);
+    const future = Number.isFinite(at) && at > now + 60_000;
+    const when = future ? "timestamp in the future — treat as unverified" : `${ageLabel(row.ageMs)}${row.stale ? " · STALE (older than 24h, not current)" : ""}`;
+    const source = row.source === "probe" || row.source === "bench" || row.source === "manual" ? row.source : "unknown source";
+    const detailText = typeof row.detail === "string" ? scrubEndpointText(row.detail) : "";
+    if (row.ok === true) {
+      return {
+        id: `network.provider-health.${healthSlug(row, seen)}`,
+        category: "providers" as const,
+        name: `provider health (recorded): ${label}`,
+        status: "info" as const,
+        detail: `last recorded probe OK · ${when} · via ${source}${detailText ? ` — ${detailText}` : ""}`,
+      };
+    }
+    const cls = knownEndpointClass(row.errorKind) ?? "unknown";
+    const info = classInfoFor(cls);
+    return {
+      id: `network.provider-health.${healthSlug(row, seen)}`,
+      category: "providers" as const,
+      name: `provider health (recorded): ${label}`,
+      status: "info" as const,
+      endpointClass: cls,
+      detail: `last recorded probe DOWN [${cls}] ${info.message} Action: ${info.action} · ${when} · via ${source}${detailText ? ` Detail: ${detailText}` : ""}`,
+    };
+  });
+  if (rows.length > HEALTH_ROW_CAP) {
+    checks.push({
+      id: "network.provider-health.truncated",
+      category: "providers",
+      name: "provider health (recorded)",
+      status: "info",
+      detail: `${rows.length - HEALTH_ROW_CAP} more recorded provider/model rows not shown (cap ${HEALTH_ROW_CAP})`,
+    });
+  }
+  return checks;
 }
 
 /** Category for a check id — one mapping so ids and categories never drift. */
@@ -114,7 +266,7 @@ export function formatDoctorSummary(report: DoctorReport, checks: DoctorCheck[],
   lines.push(`pass ${s.pass} · fail ${s.fail} · info ${s.info} · exit ${report.exitCode}`);
   if (s.failures.length) {
     lines.push("", "Failures (worst first):");
-    for (const f of s.failures) lines.push(`  ✗ [${f.category}] ${f.id} — ${f.name}${f.fix ? `\n    → ${f.fix}` : ""}`);
+    for (const f of s.failures) lines.push(`  ✗ [${f.category}] ${f.id} — ${f.name}${f.endpointClass ? ` [${f.endpointClass}]` : ""}${f.fix ? `\n    → ${f.fix}` : ""}`);
   }
   lines.push("", "By category:");
   for (const cat of DOCTOR_CATEGORIES) {
@@ -123,7 +275,7 @@ export function formatDoctorSummary(report: DoctorReport, checks: DoctorCheck[],
     lines.push(`  ${cat}: pass ${c.pass} · fail ${c.fail} · info ${c.info}`);
     for (const chk of checks.filter((x) => x.category === cat)) {
       const mark = chk.status === "pass" ? "✓" : chk.status === "fail" ? "✗" : "○";
-      lines.push(`    ${mark} ${chk.id} — ${chk.name}${chk.detail ? ` (${chk.detail})` : ""}`);
+      lines.push(`    ${mark} ${chk.id} — ${chk.name}${chk.endpointClass ? ` [${chk.endpointClass}]` : ""}${chk.detail ? ` (${chk.detail})` : ""}`);
     }
   }
   return lines.join("\n");
@@ -206,8 +358,8 @@ export async function doctorReport(): Promise<DoctorReport> {
       ? line.replace(/✓/g, marks.pass).replace(/✗/g, marks.fail).replace(/○/g, marks.idle).replace(/→/g, "->").replace(/⚠/g, "!").replace(/·/g, "-").replace(/≤/g, "<=").replace(/—/g, "--")
       : line,
   );
-  const check = (id: string, name: string, pass: boolean, fix: string) => {
-    checks.push({ id, category: categoryForCheck(id), name, status: pass ? "pass" : "fail", ...(pass ? {} : { fix }) });
+  const check = (id: string, name: string, pass: boolean, fix: string, endpointClass?: EndpointFailureClass) => {
+    checks.push({ id, category: categoryForCheck(id), name, status: pass ? "pass" : "fail", ...(pass ? {} : { fix }), ...(!pass && endpointClass ? { endpointClass } : {}) });
     say(`${pass ? marks.pass : marks.fail} ${name}`);
     if (!pass) {
       say(`  → ${fix}`);
@@ -253,9 +405,27 @@ export async function doctorReport(): Promise<DoctorReport> {
     const lan = pings.find((p) => p.name !== "local" && p.name !== "cloud");
     const local = pings.find((p) => p.name === "local");
     // Small is reachable if EITHER the LAN box or localhost is up (fallback chain).
-    check("network.ollama-small", "Ollama small reachable", !!(lan?.ok || local?.ok), "start ollama on your LAN server (OLLAMA_LAN_URL) or localhost");
-  } catch {
-    check("network.ollama-ping", "Ollama ping", false, "network / ollama down");
+    const smallOk = !!(lan?.ok || local?.ok);
+    // P10.6(c): name the failure class + plain action, scrubbed.
+    const failedPing = [lan, local].find((p) => p && !p.ok);
+    const pingFailure = !smallOk && failedPing
+      ? classifyEndpointFailure({
+          status: /^HTTP (\d{3})$/.exec(failedPing.error ?? "") ? Number(/^HTTP (\d{3})$/.exec(failedPing.error ?? "")![1]) : undefined,
+          message: failedPing.error ?? "",
+        })
+      : undefined;
+    check(
+      "network.ollama-small",
+      "Ollama small reachable",
+      smallOk,
+      pingFailure
+        ? `[${pingFailure.class}] ${pingFailure.message} Action: start ollama on your LAN server (OLLAMA_LAN_URL) or localhost. ${pingFailure.action}`
+        : "start ollama on your LAN server (OLLAMA_LAN_URL) or localhost",
+      pingFailure?.class,
+    );
+  } catch (e) {
+    const f = classifyDoctorEndpointError(e);
+    check("network.ollama-ping", "Ollama ping", false, `[${f.class}] ${f.message} Action: ${f.action}`, f.class);
   }
 
   try {
@@ -284,8 +454,9 @@ export async function doctorReport(): Promise<DoctorReport> {
         say(`    ${m} — ${formatContext(usableContext(max, m, small.kind, policy), max)}`);
       }
     } catch { /* registry display is best-effort */ }
-  } catch {
-    check("models.small", "Small Ollama LAN / localhost", false, "set OLLAMA_LAN_URL in anubis/.env (e.g. http://your-lan-server:11434)");
+  } catch (e) {
+    const f = classifyDoctorEndpointError(e);
+    check("models.small", "Small Ollama LAN / localhost", false, `[${f.class}] ${f.message} Action: set OLLAMA_LAN_URL in anubis/.env (e.g. http://your-lan-server:11434). ${f.action}`, f.class);
   }
 
   // Optional localhost fallback probe (only if LAN is different)
@@ -311,7 +482,9 @@ export async function doctorReport(): Promise<DoctorReport> {
       const models = await cloud.listModels();
       check("models.cloud-big", `Ollama Cloud BIG (${models.length} models)`, models.length > 0, "check OLLAMA_API_KEY");
     } catch (e) {
-      check("models.cloud-big", "Ollama Cloud BIG", false, String(e));
+      // P10.6(c): was raw String(e) — now class + plain action, scrubbed.
+      const f = classifyDoctorEndpointError(e);
+      check("models.cloud-big", "Ollama Cloud BIG", false, `[${f.class}] ${f.message} Action: ${f.action}${f.detail ? ` Detail: ${f.detail}` : ""}`, f.class);
     }
   } else {
     say("○ OLLAMA_API_KEY not set (needed for BIG / cloud models)");
@@ -321,6 +494,27 @@ export async function doctorReport(): Promise<DoctorReport> {
   if (!process.env.ZAI_API_KEY) {
     say("○ ZAI_API_KEY not set (optional)");
     info("auth.zai-api-key", "ZAI_API_KEY", "not set (optional)");
+  }
+
+  // P10.6(c): recorded endpoint health (last probe per provider/model).
+  // Info only — recorded ≠ live, so it never fails doctor; class +
+  // plain action + age/STALE named, detail scrubbed.
+  try {
+    const { latestProviderHealth } = await import("./provider-health.ts");
+    for (const c of providerHealthDoctorChecks(latestProviderHealth())) {
+      checks.push(c);
+      say(`○ ${c.name}${c.endpointClass ? ` [${c.endpointClass}]` : ""}${c.detail ? ` — ${c.detail}` : ""}`);
+    }
+  } catch {
+    const c: DoctorCheck = {
+      id: "network.provider-health",
+      category: "providers",
+      name: "provider health (recorded)",
+      status: "info",
+      detail: "recorded health could not be read — treating as unrecorded (run `ra provider probe <name>`)",
+    };
+    checks.push(c);
+    say(`○ ${c.name} — ${c.detail}`);
   }
 
   try {

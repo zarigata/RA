@@ -328,7 +328,7 @@ export function classifyEndpointFailure(input: EndpointFailureInput): EndpointFa
   if (CONTEXT_RE.test(text)) return make("context-overflow");
   if (
     UNREACHABLE_CODES.test(code) || DISCONNECT_CODES.test(code) ||
-    /fetch failed|connection refused|socket hang up|network/i.test(text)
+    /fetch failed|connection refused|socket hang up|network|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|unable to connect/i.test(text)
   ) {
     return make("unreachable");
   }

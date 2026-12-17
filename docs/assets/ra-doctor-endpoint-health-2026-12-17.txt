@@ -1,0 +1,21 @@
+# ra doctor — P10.6(c) endpoint-health surfacing capture 2026-12-17
+# synthetic temp health store (RA_PROVIDER_HEALTH_PATH), OLLAMA urls = refused 127.0.0.1:1; recorded != live
+FeverBug doctor v26961.0 — summary (category: providers)
+pass 0 · fail 2 · info 4 · exit 4
+
+Failures (worst first):
+  ✗ [providers] models.small — Small Ollama LAN / localhost [unreachable]
+    → [unreachable] The provider endpoint could not be reached (connection refused or reset). Action: set OLLAMA_LAN_URL in anubis/.env (e.g. http://your-lan-server:11434). Check the server is running and the configured address/port is right, then retry.
+  ✗ [providers] network.ollama-small — Ollama small reachable [unreachable]
+    → [unreachable] The provider endpoint could not be reached (connection refused or reset). Action: start ollama on your LAN server (OLLAMA_LAN_URL) or localhost. Check the server is running and the configured address/port is right, then retry.
+
+By category:
+  providers: pass 0 · fail 2 · info 4
+    ✗ network.ollama-small — Ollama small reachable [unreachable]
+    ✗ models.small — Small Ollama LAN / localhost [unreachable]
+    ○ auth.ollama-api-key — OLLAMA_API_KEY (not set (needed for BIG / cloud models))
+    ○ auth.zai-api-key — ZAI_API_KEY (not set (optional))
+    ○ network.provider-health.gateway-m1 — provider health (recorded): gateway/m1 [auth-401] (last recorded probe DOWN [auth-401] The provider rejected the credentials (401 unauthorized). Action: Check the configured API key is present, current, and for this provider; re-enter it via setup if unsure. · 2.0h ago · via probe Detail: 401 from gateway)
+    ○ network.provider-health.ollama-lan — provider health (recorded): ollama-lan (last recorded probe OK · 2d ago · STALE (older than 24h, not current) · via probe — 9 served models)
+
+# exit=4

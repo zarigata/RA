@@ -715,7 +715,7 @@ export async function pickOllamaEndpoint(
     const client = OllamaClient.fromLocal(url);
     if (await client.probe(2000)) return client;
   }
-  throw new ProviderError("unreachable", "No reachable small Ollama (tried OLLAMA_LAN_URL and localhost)");
+  throw new ProviderError("unreachable", "No reachable small Ollama (tried OLLAMA_LAN_URL and localhost)", { endpointClass: "unreachable" });
 }
 
 /**

@@ -1689,3 +1689,36 @@ checklist, queued under P12.5):
     (c) marketing/README, (d) checklist. Next: slice 3 client
     dynamic + API plain-message labels, director eyeball on
     slices 1-2 first.
+  - Slice 3 DONE 2026-12-16 (`9bfd8b1`, director eyeball owed,
+    crew eyeball provisional): client dynamic strings + API
+    plainMessage labels — Board client toasts/status lines/
+    empty states/aria (approval, run, skills, workflows, undo,
+    transcript), daemon + board API `message`/`plainMessage`/
+    plain fields (run/workflow/skills import/new/remove/show/
+    edit/undo, auth/rate/body-cap refusals), plain-words
+    translations (daemon/cli/agent -> FeverBug, skill/workflow
+    source + description swaps) and transcript `plainRole` say
+    FeverBug via `BRAND.proseName`; `plainMessageText` brands
+    upstream raw text so plain fields never leak the legacy
+    name. Compat untouched (ids, routes, `RA_*` env, `~/.ra`,
+    `RA.md`, JSON keys/machine fields, CLI/TUI labels,
+    persisted/historical rows; approval command text verbatim).
+    Rendered-text count on live daemon (temp HOME, empty-Run
+    dynamic status triggered): FeverBug 29 -> 45, standalone
+    RA 29 -> 2 (formerly notes). Captures before/after
+    desktop+narrow: `docs/assets/feverbug-board-dynamic-
+    {before,after}-2026-12-16-{desktop,narrow}.png` (narrow
+    overflow 0, no console errors). Proof: board-feverbug +4
+    tests (17/0); scoped neighbours 215/0 + 236/1 pin fixed +
+    daemon/promptup 31/0; full ra offline list in 2 chunks
+    4,130 pass / 9 fail / 2 skip — 3 contention 5 s timeouts
+    solo-green (24/0), 4 brand-pin/inventory fails fixed same
+    slice (3 files solo 41/0), 2 `sessions --json` spawn-buffer
+    fails pre-existing env (real-HOME session count, CLI
+    untouched) -> effective 4,137 pass / 2 pre-existing env
+    fails / 2 skip; anubis 394 pass / 5 skip / 0 fail across
+    42 files. Residuals: CLI labels/help/version + TUI labels,
+    full theme (dark/light/system, EXE/CRT), (a) production
+    assets, (c) marketing/README, (d) checklist. Next: slice 4
+    CLI labels/help/version or full theme, director eyeball on
+    slices 1-3 first.

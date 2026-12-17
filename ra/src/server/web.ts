@@ -2702,8 +2702,8 @@ for (const fill of document.querySelectorAll('.lane-bar>i[data-pct]')) {
 // | retrying (notice shown, EventSource auto-reconnecting) | closed
 // (notice shown, readyState CLOSED — no retry is coming) | stopped
 // (notice shown, daemon sent its shutdown event — terminal: the
-// truth is "RA stopped", not "connection lost", and no reconnect
-// is coming; only a reload after restarting RA revives the page).
+// truth is "FeverBug stopped", not "connection lost", and no reconnect
+// is coming; only a reload after restarting FeverBug revives the page).
 // Events: error | open | message | grace-elapsed | shutdown.
 function connectionNoticeStep(current, event, readyState) {
   if (current === 'stopped') return 'stopped';
@@ -3062,7 +3062,7 @@ const FOCUS_SCOPES = ['tree', 'sessions', 'starter-conversations', 'board', 'ban
 function announceApproval(a) {
   const host = document.getElementById('approval-announcer');
   if (!host || !a) return;
-  const words = ('RA needs your okay. ' + plainApprovalWhat(a) + ': ' + (a.plainSummary || '') + ' The Allow and Say no buttons are in the approval panel.').slice(0, 320);
+  const words = ('${BRAND.proseName} needs your okay. ' + plainApprovalWhat(a) + ': ' + (a.plainSummary || '') + ' The Allow and Say no buttons are in the approval panel.').slice(0, 320);
   if (host.textContent !== words) host.textContent = words;
 }
 // announceCompletion: separate sr-only live region from approvals,
@@ -3527,7 +3527,7 @@ function renderStarterStatus(s) {
   host.textContent = '';
   if (s.band && s.band.runningNodes > 0) {
     host.appendChild(el('h3', null, 'Working now'));
-    host.appendChild(el('p', 'status-live', (s.band.starterActiveTask || 'Your request') + ' — this page updates itself while RA works.'));
+    host.appendChild(el('p', 'status-live', (s.band.starterActiveTask || 'Your request') + ' — this page updates itself while ${BRAND.proseName} works.'));
   } else {
     host.appendChild(el('h3', null, 'Ready when you are'));
     host.appendChild(el('p', null, 'Nothing is running right now. Describe what you want above, then press Run. Nothing changes on your computer until you do.'));
@@ -3582,7 +3582,7 @@ async function runPromptUp() {
     document.getElementById('promptup-panel').hidden = false;
     document.getElementById('promptup-accept').focus();
   } catch {
-    starterSay('Could not reach RA on this computer', 'The page lost its connection to the RA program running locally. Check that RA is still running, then try again. Your words are unchanged.');
+    starterSay('Could not reach ${BRAND.proseName} on this computer', 'The page lost its connection to the ${BRAND.proseName} program running locally. Check that ${BRAND.proseName} is still running, then try again. Your words are unchanged.');
   } finally { btn.disabled = false; }
 }
 document.getElementById('promptup-btn').addEventListener('click', runPromptUp);
@@ -3619,7 +3619,7 @@ function renderComposerSkill() {
   if (!composerSkill) return;
   text.appendChild(document.createTextNode('Using the '));
   text.appendChild(el('strong', null, composerSkill.plainName));
-  text.appendChild(document.createTextNode(' skill for your next request. Write what you want below, then press Run — RA follows the recipe and still asks before it changes anything.'));
+  text.appendChild(document.createTextNode(' skill for your next request. Write what you want below, then press Run — ${BRAND.proseName} follows the recipe and still asks before it changes anything.'));
 }
 function useSkill(name, plainName) {
   composerSkill = { name: String(name || ''), plainName: String(plainName || name || 'saved') };
@@ -3627,7 +3627,7 @@ function useSkill(name, plainName) {
   setMode('starter', true);
   composer.focus();
   composer.scrollIntoView();
-  starterSay('Skill ready: ' + composerSkill.plainName, 'Write what you want in the box, then press Run. RA will follow this recipe for that request. Remove skill in the composer cancels it — nothing has run yet.');
+  starterSay('Skill ready: ' + composerSkill.plainName, 'Write what you want in the box, then press Run. ${BRAND.proseName} will follow this recipe for that request. Remove skill in the composer cancels it — nothing has run yet.');
 }
 function clearComposerSkill() {
   composerSkill = null;
@@ -3637,7 +3637,7 @@ const composerSkillRemove = document.getElementById('composer-skill-remove');
 if (composerSkillRemove) composerSkillRemove.addEventListener('click', () => {
   const was = composerSkill ? composerSkill.plainName : 'skill';
   clearComposerSkill();
-  starterSay('Skill removed', 'RA will not use the ' + was + ' skill for your next request. Your words are unchanged.');
+  starterSay('Skill removed', '${BRAND.proseName} will not use the ' + was + ' skill for your next request. Your words are unchanged.');
   composer.focus();
 });
 
@@ -3646,10 +3646,10 @@ if (composerSkillRemove) composerSkillRemove.addEventListener('click', () => {
 // nothing is allowed until a button here says so.
 let runPollTimer = null;
 function plainApprovalWhat(a) {
-  if (a.tool === 'bash') return 'RA wants to run a command on this computer';
-  if (a.tool === 'write' || a.tool === 'edit') return 'RA wants to change a file';
-  if (a.tool === 'check') return 'RA could not run one of its safety checks and asks whether to go on';
-  return 'RA wants to use its ' + a.tool + ' tool';
+  if (a.tool === 'bash') return '${BRAND.proseName} wants to run a command on this computer';
+  if (a.tool === 'write' || a.tool === 'edit') return '${BRAND.proseName} wants to change a file';
+  if (a.tool === 'check') return '${BRAND.proseName} could not run one of its safety checks and asks whether to go on';
+  return '${BRAND.proseName} wants to use its ' + a.tool + ' tool';
 }
 // Starter approval text is server-precomputed plain words (no raw
 // path/username/secret name); advanced (detail) keeps the raw text.
@@ -3657,7 +3657,7 @@ function plainApprovalWhat(a) {
 function appendApprovalText(block, a, detail) {
   const summary = detail ? (a.summary || '') : (a.plainSummary || '');
   block.appendChild(el('p', 'approval-plain', plainApprovalWhat(a) + ': ' + summary));
-  if (a.privateFile) block.appendChild(el('p', 'approval-warning', 'Careful: this touches a private file — settings or secrets. Only allow it if you meant RA to touch that.'));
+  if (a.privateFile) block.appendChild(el('p', 'approval-warning', 'Careful: this touches a private file — settings or secrets. Only allow it if you meant ${BRAND.proseName} to touch that.'));
   const diff = detail ? a.diffPreview : a.plainDiffPreview;
   const det = detail ? a.detail : a.plainDetail;
   if (diff) block.appendChild(el('pre', 'approval-diff', diff));
@@ -3681,7 +3681,7 @@ function renderApprovals(pending) {
   panel.textContent = '';
   if (!list.length) { panel.hidden = true; return; }
   panel.hidden = false;
-  panel.appendChild(el('h3', null, 'RA needs your okay'));
+  panel.appendChild(el('h3', null, '${BRAND.proseName} needs your okay'));
   for (const a of list) {
     const block = el('div', 'approval-block');
     appendApprovalText(block, a, false);
@@ -3717,7 +3717,7 @@ function renderApprovals(pending) {
     block.appendChild(actions);
     panel.appendChild(block);
   }
-  panel.appendChild(el('p', 'approval-note', 'Saying no is safe — RA will find another way or explain what it cannot do. If you walk away, the request is refused after 15 minutes.'));
+  panel.appendChild(el('p', 'approval-note', 'Saying no is safe — ${BRAND.proseName} will find another way or explain what it cannot do. If you walk away, the request is refused after 15 minutes.'));
   restoreFocus(savedFocus);
 }
 function renderRunResult(run) {
@@ -3734,7 +3734,7 @@ function renderRunResult(run) {
   host.textContent = '';
   if (!run || (run.status !== 'done' && run.status !== 'failed' && run.status !== 'stopped')) { host.hidden = true; return; }
   host.hidden = false;
-  host.appendChild(el('h3', null, run.status === 'done' ? 'Here is what RA did' : run.status === 'stopped' ? 'Stopped' : 'That did not finish'));
+  host.appendChild(el('h3', null, run.status === 'done' ? 'Here is what ${BRAND.proseName} did' : run.status === 'stopped' ? 'Stopped' : 'That did not finish'));
   // Starter plain words only (server-precomputed): summary is
   // model-authored and error is exception text — raw paths, signed
   // links and secret file names never render here.
@@ -3757,8 +3757,8 @@ function applyRunSnapshot(run) {
   renderRunResult(run);
   if (run.status !== 'idle') {
     document.getElementById('starter-status').dataset.userMessage = '1';
-    const heads = { running: 'RA is on it', 'waiting-approval': 'Your call', done: 'Done', failed: 'Needs a look', stopped: 'Stopped' };
-    starterSay(heads[run.status] || 'RA', run.message || '');
+    const heads = { running: '${BRAND.proseName} is on it', 'waiting-approval': 'Your call', done: 'Done', failed: 'Needs a look', stopped: 'Stopped' };
+    starterSay(heads[run.status] || '${BRAND.proseName}', run.message || '');
   }
   if (busy && !runPollTimer) runPollTimer = setInterval(pollRun, 2000);
   if (!busy && runPollTimer) { clearInterval(runPollTimer); runPollTimer = null; }
@@ -3776,16 +3776,16 @@ async function pollRun() {
 }
 async function runComposer() {
   const text = composer.value.trim();
-  if (!text) { starterSay('Tell RA what to build first', 'Write a sentence or two above — or tap one of the starter ideas — then press Run.'); composer.focus(); return; }
+  if (!text) { starterSay('Tell ${BRAND.proseName} what to build first', 'Write a sentence or two above — or tap one of the starter ideas — then press Run.'); composer.focus(); return; }
   const btn = document.getElementById('run-btn');
   btn.disabled = true;
   document.getElementById('starter-status').dataset.userMessage = '1';
-  starterSay('Sending your request…', 'Handing your words to RA on this computer.');
+  starterSay('Sending your request…', 'Handing your words to ${BRAND.proseName} on this computer.');
   try {
     const r = await apiFetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(composerSkill ? { prompt: composer.value, skill: composerSkill.name } : { prompt: composer.value }) });
     const body = await r.json().catch(() => ({}));
     if (body.run) applyRunSnapshot(body.run);
-    // Accepted run: the words now live in RA's saved conversation,
+    // Accepted run: the words now live in FeverBug's saved conversation,
     // so leaving no longer loses them. A rejected/busy submit keeps
     // the guard armed — those words went nowhere.
     if (r.ok && body.run) {
@@ -3794,13 +3794,13 @@ async function runComposer() {
     }
     if (!r.ok && typeof body.error === 'string' && body.error.indexOf('skill_') === 0) clearComposerSkill();
     if (!r.ok && !body.run) {
-      starterSay('RA could not start that', body.message || 'Something went wrong on this computer. Nothing was started.');
+      starterSay('${BRAND.proseName} could not start that', body.message || 'Something went wrong on this computer. Nothing was started.');
       btn.disabled = false;
     } else if (!r.ok) {
-      starterSay('One job at a time', body.message || 'RA is already working on something from this page.');
+      starterSay('One job at a time', body.message || '${BRAND.proseName} is already working on something from this page.');
     }
   } catch {
-    starterSay('Could not reach RA on this computer', 'The page lost its connection to the RA program running locally. Check that RA is still running, then press Run again. Nothing was started.');
+    starterSay('Could not reach ${BRAND.proseName} on this computer', 'The page lost its connection to the ${BRAND.proseName} program running locally. Check that ${BRAND.proseName} is still running, then press Run again. Nothing was started.');
     btn.disabled = false;
   }
 }
@@ -3814,7 +3814,7 @@ document.getElementById('stop-btn').addEventListener('click', async () => {
     if (body.run) applyRunSnapshot(body.run);
     else starterSay('Nothing to stop', body.message || 'Nothing you started here is running.');
   } catch {
-    starterSay('Could not reach RA on this computer', 'The stop request did not get through. If RA is working, it still is — try again.');
+    starterSay('Could not reach ${BRAND.proseName} on this computer', 'The stop request did not get through. If ${BRAND.proseName} is working, it still is — try again.');
     btn.disabled = false;
   }
   pollRun();
@@ -3851,7 +3851,7 @@ async function loadUndoPreview(panel, opener, advanced) {
     data = await r.json().catch(() => ({}));
   } catch {
     body.textContent = '';
-    body.appendChild(el('p', 'undo-error', 'Could not reach RA on this computer, so nothing was checked and nothing was changed. Check that RA is still running, then open Undo again.'));
+    body.appendChild(el('p', 'undo-error', 'Could not reach ${BRAND.proseName} on this computer, so nothing was checked and nothing was changed. Check that ${BRAND.proseName} is still running, then open Undo again.'));
     return;
   }
   body.textContent = '';
@@ -3931,7 +3931,7 @@ async function loadUndoPreview(panel, opener, advanced) {
       }
     } catch {
       body.textContent = '';
-      body.appendChild(el('p', 'undo-error', 'The connection to RA on this computer dropped while undoing, so this page cannot say whether it finished. Check your files, then open Undo again — it will show the current state honestly.'));
+      body.appendChild(el('p', 'undo-error', 'The connection to ${BRAND.proseName} on this computer dropped while undoing, so this page cannot say whether it finished. Check your files, then open Undo again — it will show the current state honestly.'));
     }
   });
   keep.addEventListener('click', async () => {
@@ -4168,8 +4168,8 @@ async function openSkillShow(name, detail, opener) {
   } catch {
     panel.textContent = '';
     panel.appendChild(el('p', 'skill-import-error', detail
-      ? ((body && body.message) || 'Skill could not be loaded — RA on this computer did not answer.')
-      : ((body && body.plainMessage) || 'RA could not open that skill. Nothing ran — try again, or reload the page.')));
+      ? ((body && body.message) || 'Skill could not be loaded — ${BRAND.proseName} on this computer did not answer.')
+      : ((body && body.plainMessage) || '${BRAND.proseName} could not open that skill. Nothing ran — try again, or reload the page.')));
     const close = el('button', 'btn btn-small', detail ? 'Close' : 'Close this');
     close.type = 'button';
     close.addEventListener('click', () => closeSkillShow(detail));
@@ -4208,24 +4208,24 @@ async function openSkillShow(name, detail, opener) {
     if (body.imported) fact('Provenance', 'imported (untrusted) from ' + body.imported.source + ' on ' + String(body.imported.importedAt || '').slice(0, 10) + (body.imported.editedAt ? '; edited by you on the Board ' + String(body.imported.editedAt).slice(0, 10) + ' (user-modified, not pristine)' : '') + ((body.imported.scripts || []).length ? '; scripts inert: ' + body.imported.scripts.join(', ') : ''));
     for (const t of ((body.imported && body.imported.tampered) || [])) fact('Tamper', t);
   } else {
-    fact('What it does', body.plainDescription || 'A saved recipe RA can follow.');
+    fact('What it does', body.plainDescription || 'A saved recipe ${BRAND.proseName} can follow.');
     if (body.plainWhenToUse) fact('Use it when', body.plainWhenToUse);
-    fact('Where it lives', body.sourcePlain || 'a copy RA already has');
+    fact('Where it lives', body.sourcePlain || 'a copy ${BRAND.proseName} already has');
     fact('Used so far', body.usagePlain || 'Usage counts are unavailable right now.');
-    if (body.imported) fact('Where it came from', 'Imported by you from ' + (body.imported.plainSource || 'somewhere on this computer') + ' — RA treats it as untrusted and never runs its scripts.');
+    if (body.imported) fact('Where it came from', 'Imported by you from ' + (body.imported.plainSource || 'somewhere on this computer') + ' — ${BRAND.proseName} treats it as untrusted and never runs its scripts.');
     for (const t of ((body.imported && body.imported.plainTampered) || [])) fact('Heads up', t);
   }
   panel.appendChild(facts);
   if (body.privateFile) panel.appendChild(el('p', 'skill-warn', 'Careful: these instructions name a private file — settings or secrets. ' + (detail ? 'The exact words are below.' : 'Starter hides the exact place; Advanced mode shows the exact words.')));
-  panel.appendChild(el('p', 'skill-import-meta', detail ? 'Exact SKILL.md body (what RA follows when this skill is used):' : 'The instructions RA would follow, in plain words:'));
+  panel.appendChild(el('p', 'skill-import-meta', detail ? 'Exact SKILL.md body (what ${BRAND.proseName} follows when this skill is used):' : 'The instructions ${BRAND.proseName} would follow, in plain words:'));
   const pre = el('pre', 'skill-show-body' + (detail ? ' mono' : ''));
   pre.textContent = (detail ? body.body : body.plainBody) || (detail ? '(empty body)' : 'This skill has no instructions written yet.');
   pre.tabIndex = 0;
   pre.setAttribute('aria-label', detail ? 'Exact skill instructions' : 'Skill instructions in plain words');
   panel.appendChild(pre);
   if (body.bodyTruncated) panel.appendChild(el('p', 'skill-import-meta', detail
-    ? 'Truncated at the 8,000-char injection cap — RA follows this much and no more.'
-    : 'Only the first part is shown — exactly as much as RA would follow. The rest stays in the skill file.'));
+    ? 'Truncated at the 8,000-char injection cap — ${BRAND.proseName} follows this much and no more.'
+    : 'Only the first part is shown — exactly as much as ${BRAND.proseName} would follow. The rest stays in the skill file.'));
   const actions = el('div', 'skill-show-actions');
   const use = el('button', 'btn btn-small btn-primary skill-use-btn', detail ? 'Use…' : 'Use this skill');
   use.type = 'button';
@@ -4295,8 +4295,8 @@ async function openSkillEdit(name, detail, opener) {
   } catch {
     panel.textContent = '';
     panel.appendChild(el('p', 'skill-import-error', detail
-      ? ((body && body.message) || 'Skill could not be loaded for editing — RA on this computer did not answer. Nothing was changed.')
-      : ((body && body.plainMessage) || 'RA could not open that skill for editing. Nothing was changed — try again, or reload the page.')));
+      ? ((body && body.message) || 'Skill could not be loaded for editing — ${BRAND.proseName} on this computer did not answer. Nothing was changed.')
+      : ((body && body.plainMessage) || '${BRAND.proseName} could not open that skill for editing. Nothing was changed — try again, or reload the page.')));
     const close = el('button', 'btn btn-small', detail ? 'Close' : 'Close this');
     close.type = 'button';
     close.addEventListener('click', () => closeSkillEdit(detail));
@@ -4337,9 +4337,9 @@ async function openSkillEdit(name, detail, opener) {
   }
   if (body.imported) panel.appendChild(el('p', 'skill-import-meta', detail
     ? 'Imported (untrusted) from ' + body.imported.source + ' on ' + String(body.imported.importedAt || '').slice(0, 10) + ' — saving marks it user-modified; the changed-since-import flag stays honest.'
-    : 'You imported this skill from ' + (body.imported.plainSource || 'somewhere on this computer') + '. Saving marks it as changed by you since import — RA will not pretend it is still the untouched imported copy.'));
-  if (body.hasSecret) panel.appendChild(el('p', 'skill-warn', 'Careful: this text looks like it contains a secret. You may keep those exact words or remove them, but RA will not save a new secret into a skill.'));
-  if (body.problem) panel.appendChild(el('p', 'skill-warn', detail ? 'Discovery currently refuses this copy: ' + body.problem : 'RA cannot use this skill as it stands — fixing the words below can repair it.'));
+    : 'You imported this skill from ' + (body.imported.plainSource || 'somewhere on this computer') + '. Saving marks it as changed by you since import — ${BRAND.proseName} will not pretend it is still the untouched imported copy.'));
+  if (body.hasSecret) panel.appendChild(el('p', 'skill-warn', 'Careful: this text looks like it contains a secret. You may keep those exact words or remove them, but ${BRAND.proseName} will not save a new secret into a skill.'));
+  if (body.problem) panel.appendChild(el('p', 'skill-warn', detail ? 'Discovery currently refuses this copy: ' + body.problem : '${BRAND.proseName} cannot use this skill as it stands — fixing the words below can repair it.'));
   const sfx = detail ? '-adv' : '';
   function field(labelText, help, id, value, area) {
     const label = el('label', 'skill-import-field');
@@ -4361,9 +4361,9 @@ async function openSkillEdit(name, detail, opener) {
     return input;
   }
   const descEl = field(detail ? 'Description' : 'What does it do?', detail ? 'One line, shown on the card (240 chars).' : 'One line — this is what you see on its card.', 'skill-edit-description' + sfx, body.description, false);
-  const whenEl = field(detail ? 'When to use (optional)' : 'When should RA use it? (optional)', detail ? 'Trigger hint (240 chars). Clear it to remove.' : 'The situation that should trigger it. Clear it to remove.', 'skill-edit-when' + sfx, body.whenToUse || '', false);
+  const whenEl = field(detail ? 'When to use (optional)' : 'When should ${BRAND.proseName} use it? (optional)', detail ? 'Trigger hint (240 chars). Clear it to remove.' : 'The situation that should trigger it. Clear it to remove.', 'skill-edit-when' + sfx, body.whenToUse || '', false);
   const instrEl = field(detail ? 'Instructions (SKILL.md body)' : 'Instructions for ${BRAND.proseName}', detail ? 'Exact body, 8,000-char injection cap. Name is fixed; unknown frontmatter is preserved.' : 'The steps ${BRAND.proseName} follows, in your own words. The name stays the same.', 'skill-edit-instructions' + sfx, body.instructions, true);
-  const status = el('p', 'skill-import-meta', detail ? 'Path: ' + body.path + ' · base sha256 ' + String(body.baseSha256 || '').slice(0, 12) + '… · save refuses if the file changed on disk.' : 'Saving runs nothing and counts as no use. If the skill changes on this computer while you edit, RA will refuse rather than overwrite unseen words.');
+  const status = el('p', 'skill-import-meta', detail ? 'Path: ' + body.path + ' · base sha256 ' + String(body.baseSha256 || '').slice(0, 12) + '… · save refuses if the file changed on disk.' : 'Saving runs nothing and counts as no use. If the skill changes on this computer while you edit, ${BRAND.proseName} will refuse rather than overwrite unseen words.');
   if (detail) status.classList.add('mono');
   panel.appendChild(status);
   const actions = el('div', 'skill-show-actions');
@@ -4403,8 +4403,8 @@ async function openSkillEdit(name, detail, opener) {
       save.disabled = false;
       status.textContent = '';
       const err = el('p', 'skill-import-error', detail
-        ? ((result && result.message) || 'Save failed — RA on this computer did not answer. Your words are still here; nothing was changed.')
-        : ((result && result.plainMessage) || 'RA could not save that skill. Your words are still here and nothing was changed — try again.'));
+        ? ((result && result.message) || 'Save failed — ${BRAND.proseName} on this computer did not answer. Your words are still here; nothing was changed.')
+        : ((result && result.plainMessage) || '${BRAND.proseName} could not save that skill. Your words are still here and nothing was changed — try again.'));
       panel.appendChild(err);
       save.focus();
       return;
@@ -4447,7 +4447,7 @@ async function loadSkills() {
       cards.textContent = '';
       const li = el('li', 'teaching-empty');
       li.appendChild(el('strong', null, 'No skills installed yet. '));
-      li.appendChild(document.createTextNode('That is fine — describe the job above and RA will still do it. Skills simply give RA saved know-how for jobs you repeat.'));
+      li.appendChild(document.createTextNode('That is fine — describe the job above and ${BRAND.proseName} will still do it. Skills simply give ${BRAND.proseName} saved know-how for jobs you repeat.'));
       cards.appendChild(li);
       registry.textContent = '';
       registry.appendChild(el('p', 'empty', body.error ? 'Skills unavailable: ' + body.error : 'No skills found (bundled, user, or project).'));
@@ -4460,12 +4460,12 @@ async function loadSkills() {
       const li = el('li', 'skill-card');
       li.dataset.search = s.plainSearchText || '';
       li.appendChild(el('h4', null, s.plainName || s.name));
-      li.appendChild(el('p', null, s.plainDescription || s.description || 'A saved recipe RA can follow.'));
+      li.appendChild(el('p', null, s.plainDescription || s.description || 'A saved recipe ${BRAND.proseName} can follow.'));
       if (s.privateFile) li.appendChild(el('p', 'skill-warn', 'Careful: its description names a private file — settings or secrets. Advanced mode shows the exact words.'));
-      const sourceWords = { bundled: 'Built into RA', user: 'Your skill', project: "This project's skill" };
+      const sourceWords = { bundled: 'Built into ${BRAND.proseName}', user: 'Your skill', project: "This project's skill" };
       li.appendChild(el('p', 'skill-source', sourceWords[s.source] || 'A skill'));
       if (s.imported) {
-        li.appendChild(el('p', 'skill-meta', 'Imported by you from ' + (s.imported.plainSource || 'somewhere on this computer') + ' — RA treats it as untrusted and never runs its scripts.'));
+        li.appendChild(el('p', 'skill-meta', 'Imported by you from ' + (s.imported.plainSource || 'somewhere on this computer') + ' — ${BRAND.proseName} treats it as untrusted and never runs its scripts.'));
         if (s.imported.privateFile) li.appendChild(el('p', 'skill-warn', 'Careful: it came from a private file — settings or secrets. Advanced mode shows the exact place.'));
         for (const t of (s.imported.plainTampered || [])) li.appendChild(el('p', 'skill-warn', 'Heads up: ' + t));
       }
@@ -4475,7 +4475,7 @@ async function loadSkills() {
       }
       const read = el('button', 'btn btn-small skill-read-btn', 'Read this skill');
       read.type = 'button';
-      read.setAttribute('aria-label', 'Read the ' + (s.plainName || s.name) + ' skill — see the exact instructions RA would follow, nothing runs');
+      read.setAttribute('aria-label', 'Read the ' + (s.plainName || s.name) + ' skill — see the exact instructions ${BRAND.proseName} would follow, nothing runs');
       read.addEventListener('click', () => openSkillShow(s.name, false, read));
       li.appendChild(read);
       const edit = el('button', 'btn btn-small skill-edit-btn', 'Edit this skill');
@@ -4491,18 +4491,18 @@ async function loadSkills() {
       if (s.source === 'user' || s.source === 'project') {
         const rm = el('button', 'btn btn-small skill-remove-btn', 'Remove…');
         rm.type = 'button';
-        rm.setAttribute('aria-label', 'Remove the skill ' + (s.plainName || s.name) + ' — RA shows exactly what would go first, nothing is removed yet');
+        rm.setAttribute('aria-label', 'Remove the skill ' + (s.plainName || s.name) + ' — ${BRAND.proseName} shows exactly what would go first, nothing is removed yet');
         rm.addEventListener('click', () => openSkillRemove(s.name, s.source, false, rm));
         li.appendChild(rm);
       } else {
-        li.appendChild(el('p', 'skill-meta', 'Built into RA — it cannot be removed. Edit this skill explains how to make your own copy to change it.'));
+        li.appendChild(el('p', 'skill-meta', 'Built into ${BRAND.proseName} — it cannot be removed. Edit this skill explains how to make your own copy to change it.'));
       }
       cards.appendChild(li);
     }
     if (!anyUsed) {
       const li = el('li', 'teaching-empty skill-none-used');
       li.appendChild(el('strong', null, 'None used yet — that is normal. '));
-      li.appendChild(document.createTextNode('When you or RA actually run a skill, its real count appears on its card. RA counts only real runs, never guesses.'));
+      li.appendChild(document.createTextNode('When you or ${BRAND.proseName} actually run a skill, its real count appears on its card. ${BRAND.proseName} counts only real runs, never guesses.'));
       cards.appendChild(li);
     }
     const noMatch = el('li', 'teaching-empty');
@@ -4582,13 +4582,13 @@ async function loadSkills() {
     noMatchAdv.id = 'skills-no-match-adv';
     noMatchAdv.hidden = true;
     registry.appendChild(noMatchAdv);
-    registry.appendChild(el('p', 'note', 'Uses are real counts from ~/.ra/skill-usage.jsonl (CLI run, agent SKILL tool, slash/TUI invocation, Board Use this skill + Run; listing or arming the composer chip is not a use). Imported skills are untrusted: scripts install inert and RA never runs them.'));
+    registry.appendChild(el('p', 'note', 'Uses are real counts from ~/.ra/skill-usage.jsonl (CLI run, agent SKILL tool, slash/TUI invocation, Board Use this skill + Run; listing or arming the composer chip is not a use). Imported skills are untrusted: scripts install inert and ${BRAND.proseName} never runs them.'));
     applySkillFilter();
   } catch {
     cards.textContent = '';
     const li = el('li', 'teaching-empty');
     li.appendChild(el('strong', null, 'Skills could not be loaded. '));
-    li.appendChild(document.createTextNode('RA on this computer did not answer. Everything above still works; reload the page to try again.'));
+    li.appendChild(document.createTextNode('${BRAND.proseName} on this computer did not answer. Everything above still works; reload the page to try again.'));
     cards.appendChild(li);
     registry.textContent = '';
     registry.appendChild(el('p', 'empty', 'Skills unavailable (request failed).'));
@@ -4677,7 +4677,7 @@ function initSkillImport(sfx, detail) {
       token = body.token || null;
       renderPreview(body.preview, body.expiresAt);
     } catch {
-      showError(null, 'Could not reach RA on this computer, so nothing was checked and nothing was added. Check that RA is still running, then try again.');
+      showError(null, 'Could not reach ${BRAND.proseName} on this computer, so nothing was checked and nothing was added. Check that ${BRAND.proseName} is still running, then try again.');
     } finally {
       previewBtn.disabled = false;
     }
@@ -4725,7 +4725,7 @@ function initSkillImport(sfx, detail) {
       box.id = 'skill-import-replace' + sfx;
       box.setAttribute('aria-label', 'Yes, ' + p.collision.replacesPlain);
       label.appendChild(box);
-      label.appendChild(el('span', null, 'Yes, ' + p.collision.replacesPlain + '. I understand the existing one will no longer be the one RA uses' + (detail && p.collision.kind === 'existing' ? ' (' + p.collision.path + ')' : '') + '.'));
+      label.appendChild(el('span', null, 'Yes, ' + p.collision.replacesPlain + '. I understand the existing one will no longer be the one ${BRAND.proseName} uses' + (detail && p.collision.kind === 'existing' ? ' (' + p.collision.path + ')' : '') + '.'));
       card.appendChild(label);
       const cont = el('button', 'btn btn-primary', detail ? 'Continue with force' : 'Continue — show me the final check');
       cont.type = 'button';
@@ -4779,7 +4779,7 @@ function initSkillImport(sfx, detail) {
       loadSkills();
       done.focus();
     } catch {
-      showError(null, 'The connection to RA on this computer dropped while adding, so this page cannot say whether it finished. Look at the skill list above — if it is there, it was added; if not, check it again.');
+      showError(null, 'The connection to ${BRAND.proseName} on this computer dropped while adding, so this page cannot say whether it finished. Look at the skill list above — if it is there, it was added; if not, check it again.');
     }
   }
   previewBtn.addEventListener('click', () => preview(false));
@@ -4848,7 +4848,7 @@ function initSkillNew(sfx, detail) {
     };
     if (!input.title) { clearOut('Give the skill a name first — a few plain words. Nothing was created.', 'skill-import-error'); titleEl.focus(); return; }
     if (!input.description) { clearOut('Say what the skill does in one line — that line goes on its card. Nothing was created.', 'skill-import-error'); descEl.focus(); return; }
-    if (!input.instructions) { clearOut('Write the instructions RA should follow — the steps, in your own words. Nothing was created.', 'skill-import-error'); instrEl.focus(); return; }
+    if (!input.instructions) { clearOut('Write the instructions ${BRAND.proseName} should follow — the steps, in your own words. Nothing was created.', 'skill-import-error'); instrEl.focus(); return; }
     denyQuiet();
     previewBtn.disabled = true;
     clearOut(detail ? 'Validating and hashing…' : 'Checking it over…', 'skill-import-meta');
@@ -4859,7 +4859,7 @@ function initSkillNew(sfx, detail) {
       token = body.token;
       renderPreview(body.preview, body.expiresAt);
     } catch {
-      showError(null, 'Could not reach RA on this computer, so nothing was checked and nothing was created. Check that RA is still running, then try again.');
+      showError(null, 'Could not reach ${BRAND.proseName} on this computer, so nothing was checked and nothing was created. Check that ${BRAND.proseName} is still running, then try again.');
     } finally {
       previewBtn.disabled = false;
     }
@@ -4940,7 +4940,7 @@ function initSkillNew(sfx, detail) {
       loadSkills();
       done.focus();
     } catch {
-      showError(null, 'The connection to RA on this computer dropped while creating, so this page cannot say whether it finished. Look at the skill list above — if it is there, it was created; if not, check it again.');
+      showError(null, 'The connection to ${BRAND.proseName} on this computer dropped while creating, so this page cannot say whether it finished. Look at the skill list above — if it is there, it was created; if not, check it again.');
     }
   }
   previewBtn.addEventListener('click', preview);
@@ -5003,7 +5003,7 @@ async function openSkillRemove(name, origin, detail, opener) {
     renderSkillRemovePreview(body.preview, body.expiresAt, detail);
   } catch {
     out.textContent = '';
-    out.appendChild(el('p', 'skill-import-error', 'Could not reach RA on this computer, so nothing was checked and nothing was removed. Check that RA is still running, then try again.'));
+    out.appendChild(el('p', 'skill-import-error', 'Could not reach ${BRAND.proseName} on this computer, so nothing was checked and nothing was removed. Check that ${BRAND.proseName} is still running, then try again.'));
     skillRemoveFocusBack();
   }
 }
@@ -5020,12 +5020,12 @@ function renderSkillRemovePreview(p, expiresAt, detail) {
   const facts = el('ul', 'skill-import-facts');
   skillRemoveFact(facts, detail ? 'Name' : 'Skill name', detail ? p.name : (p.plainName || p.name), detail);
   if (detail ? p.description : p.plainDescription) skillRemoveFact(facts, detail ? 'Description' : 'What it does', detail ? p.description : p.plainDescription);
-  if (p.problem) skillRemoveFact(facts, detail ? 'Problem' : 'Heads up', detail ? p.problem : 'This copy is broken and RA cannot use it right now.');
+  if (p.problem) skillRemoveFact(facts, detail ? 'Problem' : 'Heads up', detail ? p.problem : 'This copy is broken and ${BRAND.proseName} cannot use it right now.');
   skillRemoveFact(facts, detail ? 'Origin' : 'Lives', detail ? p.origin + ' · ' + p.dir : p.livesPlain, detail);
   if (detail) skillRemoveFact(facts, 'Path', p.path, true);
   if (detail) skillRemoveFact(facts, 'sha256', p.sha256, true);
   if (detail) skillRemoveFact(facts, 'Files', p.fileCount + ' file(s), ' + p.totalBytes + ' bytes', true);
-  if (detail) skillRemoveFact(facts, 'Visible copy', p.visible ? 'yes — RA uses this copy' : 'no — hidden behind another copy', true);
+  if (detail) skillRemoveFact(facts, 'Visible copy', p.visible ? 'yes — ${BRAND.proseName} uses this copy' : 'no — hidden behind another copy', true);
   if (p.provenancePlain) skillRemoveFact(facts, detail ? 'Provenance' : 'Came from', detail && p.imported ? 'imported (untrusted) from ' + p.imported.source + ' on ' + p.imported.importedAt : p.provenancePlain, detail);
   skillRemoveFact(facts, detail ? 'Usage (kept)' : 'Used so far', detail ? (p.usage ? p.usage.total + ' (last ' + String(p.usage.lastAt).slice(0, 10) + '); history kept after removal' : 'never yet') : p.usagePlain);
   if (detail && expiresAt) skillRemoveFact(facts, 'Token expires', new Date(expiresAt).toLocaleTimeString(), true);
@@ -5037,7 +5037,7 @@ function renderSkillRemovePreview(p, expiresAt, detail) {
     for (const c of (p.underneath || [])) warn.appendChild(el('p', null, 'Underneath: ' + c.source + ' copy at ' + c.dir + (c.problem ? ' (broken: ' + c.problem + ')' : '')));
   }
   for (const w of (detail ? (p.warnings || []) : (p.plainWarnings || []))) warn.appendChild(el('p', null, w));
-  if (p.privateFile) warn.appendChild(el('p', 'approval-warning', 'Careful: a private file — settings or secrets — is named in this check. Advanced mode shows the exact name. Only remove it if you meant RA to delete that with the skill folder.'));
+  if (p.privateFile) warn.appendChild(el('p', 'approval-warning', 'Careful: a private file — settings or secrets — is named in this check. Advanced mode shows the exact name. Only remove it if you meant ${BRAND.proseName} to delete that with the skill folder.'));
   card.appendChild(warn);
   const actions = el('div', 'composer-actions');
   const yes = el('button', 'btn btn-primary', detail ? 'Confirm remove' : 'Yes, remove this skill');
@@ -5089,7 +5089,7 @@ async function confirmSkillRemove(detail) {
     done.focus();
   } catch {
     out.textContent = '';
-    out.appendChild(el('p', 'skill-import-error', 'The connection to RA on this computer dropped while removing, so this page cannot say whether it finished. Look at the skill list — if it is gone, it was removed; if it is still there, preview again.'));
+    out.appendChild(el('p', 'skill-import-error', 'The connection to ${BRAND.proseName} on this computer dropped while removing, so this page cannot say whether it finished. Look at the skill list — if it is gone, it was removed; if it is still there, preview again.'));
     skillRemoveFocusBack();
   }
 }
@@ -5161,7 +5161,7 @@ function wfRenderList() {
       const ul = el('ul');
       for (const f of wfState.failures) ul.appendChild(el('li', null, detail
         ? f.file + ' — ' + (f.errors || []).join('; ')
-        : (f.plainFile || 'A workflow file') + ' — ' + ((f.plainErrors && f.plainErrors.length) ? f.plainErrors.join('; ') : 'RA could not read it. Advanced mode shows the exact reason.')));
+        : (f.plainFile || 'A workflow file') + ' — ' + ((f.plainErrors && f.plainErrors.length) ? f.plainErrors.join('; ') : '${BRAND.proseName} could not read it. Advanced mode shows the exact reason.')));
       box.appendChild(ul);
       list.appendChild(box);
     }
@@ -5317,10 +5317,10 @@ function wfRenderPlan() {
           wfState.note = '';
         } else {
           wfState.preview = null; wfState.token = null;
-          wfState.note = body.message || 'RA could not build that plan. Nothing was run.'; wfState.plainNote = body.plainMessage || wfState.note;
+          wfState.note = body.message || '${BRAND.proseName} could not build that plan. Nothing was run.'; wfState.plainNote = body.plainMessage || wfState.note;
         }
       } catch {
-        wfState.note = 'Could not reach RA on this computer. Nothing was run.';
+        wfState.note = 'Could not reach ${BRAND.proseName} on this computer. Nothing was run.';
       }
       wfRenderPlan();
       const h = document.querySelector('#workflow-launcher .plan-steps, #workflow-launcher-advanced .plan-steps');
@@ -5366,7 +5366,7 @@ function wfRenderPlan() {
       const warn = el('div', 'plan-warnings');
       warn.appendChild(el('strong', null, 'Before you approve'));
       for (const w of (detail ? preview.warnings : (preview.plainWarnings || []))) warn.appendChild(el('p', null, w));
-      if (preview.privateFile) warn.appendChild(el('p', 'approval-warning', 'Careful: this plan touches a private file — settings or secrets. Only approve it if you meant RA to touch that.'));
+      if (preview.privateFile) warn.appendChild(el('p', 'approval-warning', 'Careful: this plan touches a private file — settings or secrets. Only approve it if you meant ${BRAND.proseName} to touch that.'));
       panel.appendChild(warn);
       const decide = el('div', 'composer-actions');
       const approveBtn = el('button', 'btn btn-primary', 'Approve and run this plan');
@@ -5383,9 +5383,9 @@ function wfRenderPlan() {
             // Launched with these inputs: leaving loses nothing.
             for (const f of Object.values(fields)) markGuardSaved(f);
           }
-          else { wfState.note = body.message || 'RA could not start that. Nothing was run.'; wfState.plainNote = body.plainMessage || wfState.note; }
+          else { wfState.note = body.message || '${BRAND.proseName} could not start that. Nothing was run.'; wfState.plainNote = body.plainMessage || wfState.note; }
         } catch {
-          wfState.note = 'Could not reach RA on this computer. Nothing was started.';
+          wfState.note = 'Could not reach ${BRAND.proseName} on this computer. Nothing was started.';
         }
         wfRenderPlan();
         wfPoll();
@@ -5408,7 +5408,7 @@ function wfRenderPlan() {
       decide.appendChild(approveBtn);
       decide.appendChild(denyBtn);
       panel.appendChild(decide);
-      panel.appendChild(el('p', 'workflow-note', 'Approving runs exactly this plan. If the workflow file changes before you approve, RA refuses and asks you to preview again. The approval expires after 10 minutes.'));
+      panel.appendChild(el('p', 'workflow-note', 'Approving runs exactly this plan. If the workflow file changes before you approve, ${BRAND.proseName} refuses and asks you to preview again. The approval expires after 10 minutes.'));
     }
     planHost.appendChild(panel);
   }
@@ -5556,7 +5556,7 @@ async function loadWorkflows() {
     if (!r.ok && body.message) wfState.failures = [{ file: 'workflow list', errors: [body.message] }];
   } catch {
     wfState.workflows = [];
-    wfState.failures = [{ file: 'workflow list', errors: ['RA on this computer did not answer. Reload the page to try again.'] }];
+    wfState.failures = [{ file: 'workflow list', errors: ['${BRAND.proseName} on this computer did not answer. Reload the page to try again.'] }];
   }
   wfRenderList();
   wfRenderPlan();
@@ -5916,7 +5916,7 @@ async function openTranscript(sessionId, opener) {
     const meta = el('p', 'transcript-meta');
     const bits = [];
     bits.push(t.messageCount + ' message' + (t.messageCount === 1 ? '' : 's') + ' ' + (plain ? (t.projectLabel || 'in your project') + ', ' + (t.whenWords || 'no date saved') : 'in ' + t.cwd));
-    if (plain) bits.push(t.counts.user + ' from you, ' + t.counts.assistant + ' from RA' + (t.counts.system ? ', ' + t.counts.system + ' setup note' + (t.counts.system === 1 ? '' : 's') : ''));
+    if (plain) bits.push(t.counts.user + ' from you, ' + t.counts.assistant + ' from ${BRAND.proseName}' + (t.counts.system ? ', ' + t.counts.system + ' setup note' + (t.counts.system === 1 ? '' : 's') : ''));
     else bits.push(t.counts.user + ' user · ' + t.counts.assistant + ' assistant · ' + t.counts.system + ' system · ' + t.totalChars.toLocaleString() + ' chars' + (t.model ? ' · model ' + t.model : ''));
     meta.appendChild(document.createTextNode(bits.join(' — ') + '.'));
     if (t.omittedMessages) {
@@ -5937,7 +5937,7 @@ async function openTranscript(sessionId, opener) {
     roleSel.id = 'transcript-role';
     roleSel.setAttribute('aria-label', 'Show only messages from');
     const roleOptions = plain
-      ? [['', 'Everyone'], ['user', 'Only me'], ['assistant', 'Only RA'], ['system', 'Only setup notes']]
+      ? [['', 'Everyone'], ['user', 'Only me'], ['assistant', 'Only ${BRAND.proseName}'], ['system', 'Only setup notes']]
       : [['', 'all roles'], ['user', 'user'], ['assistant', 'assistant'], ['system', 'system']];
     for (const pair of roleOptions) {
       const opt = el('option', null, pair[1]);
@@ -5973,8 +5973,8 @@ async function openTranscript(sessionId, opener) {
     card.appendChild(messages);
     renderTranscriptMessages();
   } catch {
-    title.textContent = transcriptPlain() ? 'Could not reach RA on this computer' : 'Transcript fetch failed';
-    card.appendChild(el('p', 'transcript-meta', 'The page lost its connection to the RA program running locally. Check that RA is still running, then try again.'));
+    title.textContent = transcriptPlain() ? 'Could not reach ${BRAND.proseName} on this computer' : 'Transcript fetch failed';
+    card.appendChild(el('p', 'transcript-meta', 'The page lost its connection to the ${BRAND.proseName} program running locally. Check that ${BRAND.proseName} is still running, then try again.'));
   }
 }
 document.addEventListener('click', (e) => {
@@ -5990,7 +5990,7 @@ render(state);
 const source = new EventSource('/api/events');
 source.addEventListener('open', () => connectionEvent('open', source.readyState));
 source.addEventListener('error', () => connectionEvent('error', source.readyState));
-// Daemon wind-down: say "RA stopped" (terminal state) and close
+// Daemon wind-down: say "FeverBug stopped" (terminal state) and close
 // the EventSource so it does not hammer a dead port forever or
 // silently reconnect to a different daemon later.
 source.addEventListener('shutdown', () => { connectionEvent('shutdown', source.readyState); source.close(); });
@@ -6657,7 +6657,7 @@ export function normalizeSkillSearchText(parts: Array<string | undefined>): stri
 }
 
 const PLAIN_SKILL_SOURCE_WORDS: Record<string, string> = {
-  bundled: "built into RA",
+  bundled: `built into ${BRAND.proseName}`,
   user: "your skill",
   project: "this project's skill",
 };
@@ -6821,7 +6821,7 @@ async function readPromptBody(req: Request): Promise<PromptValidation> {
     return {
       ok: false,
       response: apiJson(
-        { ok: false, error: "prompt_required", message: "Tell RA what you want first — the prompt field is missing or is not text." },
+        { ok: false, error: "prompt_required", message: `Tell ${BRAND.proseName} what you want first — the prompt field is missing or is not text.` },
         400,
       ),
     };
@@ -6890,28 +6890,28 @@ export function resolveBoardSkillRun(
   if (typeof rawName !== "string" || !rawName.trim()) {
     return {
       ok: false, status: 400, error: "skill_required",
-      message: "Which skill should RA follow? Pick one with Use this skill, or remove the skill and press Run again. Nothing was started.",
+      message: `Which skill should ${BRAND.proseName} follow? Pick one with Use this skill, or remove the skill and press Run again. Nothing was started.`,
     };
   }
   const name = rawName.trim();
   if (name.length > BOARD_SKILL_NAME_MAX_CHARS || !BOARD_SKILL_NAME_RE.test(name)) {
     return {
       ok: false, status: 400, error: "skill_invalid",
-      message: "That skill name is not one RA can use. Pick a skill from the list below, or remove it and press Run again. Nothing was started.",
+      message: `That skill name is not one ${BRAND.proseName} can use. Pick a skill from the list below, or remove it and press Run again. Nothing was started.`,
     };
   }
   const refused = registry.diagnostics.find((d) => d.name === name);
   if (refused) {
     return {
       ok: false, status: 422, error: "skill_refused",
-      message: `The ${plainDisplayName(name, "saved")} skill has a problem RA cannot follow (${refused.problem}). Fix it, pick another skill, or remove it and press Run again. Nothing was started.`,
+      message: `The ${plainDisplayName(name, "saved")} skill has a problem ${BRAND.proseName} cannot follow (${refused.problem}). Fix it, pick another skill, or remove it and press Run again. Nothing was started.`,
     };
   }
   const skill = registry.skills.find((x) => x.name === name);
   if (!skill) {
     return {
       ok: false, status: 404, error: "skill_unknown",
-      message: `RA cannot find the ${plainDisplayName(name, "saved")} skill any more — it may have been removed. Pick another skill, or remove it and press Run again. Nothing was started.`,
+      message: `${BRAND.proseName} cannot find the ${plainDisplayName(name, "saved")} skill any more — it may have been removed. Pick another skill, or remove it and press Run again. Nothing was started.`,
     };
   }
   const body = typeof skill.body === "string" ? skill.body : "";
@@ -7076,7 +7076,7 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
       skillRun = resolved.skill;
     } catch {
       return apiJson(
-        { ok: false, error: "skill_unavailable", message: "RA could not read its skills just now. Remove the skill and press Run again — your words still work without one. Nothing was started." },
+        { ok: false, error: "skill_unavailable", message: `${BRAND.proseName} could not read its skills just now. Remove the skill and press Run again — your words still work without one. Nothing was started.` },
         503,
       );
     }
@@ -7096,7 +7096,7 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
       {
         ok: false,
         error: "run_busy",
-        message: "RA is already working on something you started here. Let it finish, or press Stop first.",
+        message: `${BRAND.proseName} is already working on something you started here. Let it finish, or press Stop first.`,
         run: manager.snapshot(),
       },
       409,
@@ -7182,13 +7182,13 @@ export function handleTranscriptApi(url: URL, deps: BoardApiDeps = {}): Response
     ok: false,
     error: "transcript_id_required",
     message: "id is required: pass ?id=<session id> from the sessions list",
-    plainMessage: "RA was not told which conversation to open, so nothing was opened. Nothing changed. Pick one from your past conversations and try again.",
+    plainMessage: `${BRAND.proseName} was not told which conversation to open, so nothing was opened. Nothing changed. Pick one from your past conversations and try again.`,
   }, 400);
   if (id.length > 512) return apiJson({
     ok: false,
     error: "transcript_id_too_long",
     message: "id is too long to be a session id",
-    plainMessage: "That conversation could not be opened — the name RA was given for it is far too long to be one of yours. Nothing changed. Pick one from your past conversations and try again.",
+    plainMessage: `That conversation could not be opened — the name ${BRAND.proseName} was given for it is far too long to be one of yours. Nothing changed. Pick one from your past conversations and try again.`,
   }, 400);
   const find = deps.findSessionById ?? findSession;
   const session = find(id);
@@ -7196,7 +7196,7 @@ export function handleTranscriptApi(url: URL, deps: BoardApiDeps = {}): Response
     ok: false,
     error: "transcript_unknown_session",
     message: `unknown session: ${id}`,
-    plainMessage: "RA could not find that conversation on this computer — it may have been removed, or it belongs to a different project. Nothing changed. Pick one from your past conversations and try again.",
+    plainMessage: `${BRAND.proseName} could not find that conversation on this computer — it may have been removed, or it belongs to a different project. Nothing changed. Pick one from your past conversations and try again.`,
   }, 404);
   return apiJson({ ok: true, transcript: buildTranscript(session) });
 }
@@ -7510,7 +7510,7 @@ export async function handleSkillNewDenyApi(req: Request, deps: BoardApiDeps = {
 /** POST /api/skills/show {name} — read one skill, name only, never a path. */
 export async function handleSkillShowApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
   const body = await readJsonBody(req);
-  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable.", plainMessage: "RA could not tell which skill to open. Pick Read this skill on a card and try again." }, 400);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable.", plainMessage: `${BRAND.proseName} could not tell which skill to open. Pick Read this skill on a card and try again.` }, 400);
   const outcome = showBoardSkill(body, { cwd: deps.cwd ?? process.cwd(), ...(deps.home ? { home: deps.home } : {}) });
   if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, plainMessage: outcome.plainMessage }, outcome.status);
   return apiJson({ ok: true, ...outcome.value });
@@ -7531,7 +7531,7 @@ function boardSkillEditBusy(deps: BoardApiDeps): boolean {
 /** POST /api/skills/edit/load {name, mode} — name only, never a path. */
 export async function handleSkillEditLoadApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
   const body = await readJsonBody(req);
-  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable.", plainMessage: "RA could not tell which skill to edit. Pick Edit this skill on a card and try again. Nothing was changed." }, 400);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable.", plainMessage: `${BRAND.proseName} could not tell which skill to edit. Pick Edit this skill on a card and try again. Nothing was changed.` }, 400);
   const outcome = loadBoardSkillEdit(body, { cwd: deps.cwd ?? process.cwd(), ...(deps.home ? { home: deps.home } : {}) });
   if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, plainMessage: outcome.plainMessage }, outcome.status);
   return apiJson({ ok: true, ...outcome.value });
@@ -7540,7 +7540,7 @@ export async function handleSkillEditLoadApi(req: Request, deps: BoardApiDeps = 
 /** POST /api/skills/edit {name, mode, baseSha256, description, whenToUse?, instructions}. */
 export async function handleSkillEditSaveApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
   const body = await readJsonBody(req);
-  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was changed.", plainMessage: "RA could not read those changes, so nothing was saved. Your words are still in the editor — try again." }, 400);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was changed.", plainMessage: `${BRAND.proseName} could not read those changes, so nothing was saved. Your words are still in the editor — try again.` }, 400);
   const outcome = saveBoardSkillEdit(body, { cwd: deps.cwd ?? process.cwd(), ...(deps.home ? { home: deps.home } : {}), busy: () => boardSkillEditBusy(deps) });
   if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, plainMessage: outcome.plainMessage }, outcome.status);
   return apiJson({ ok: true, result: outcome.value });

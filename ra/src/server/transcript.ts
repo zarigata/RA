@@ -7,6 +7,7 @@
 // Every count here is computed from the real session file.
 
 import { redact } from "../../../anubis/src/redact.ts";
+import { BRAND } from "../brand.ts";
 import { previewFromMessages, SESSION_PREVIEW_CHARS, type Message, type Session } from "./session.ts";
 import { countWords, plainMessageLength, plainMessageWhen, plainProjectLabel, plainWhen } from "./plain-words.ts";
 
@@ -26,7 +27,7 @@ export function plainRole(role: TranscriptRole): string {
     case "user":
       return "You";
     case "assistant":
-      return "RA";
+      return BRAND.proseName;
     case "system":
       return "Setup note";
   }

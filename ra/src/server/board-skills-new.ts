@@ -30,6 +30,7 @@
 // words.
 
 import { randomUUID } from "node:crypto";
+import { BRAND } from "../brand.ts";
 import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -195,7 +196,7 @@ export class BoardSkillNewManager {
       return {
         sig: `hidden:${visible?.path ?? broken!.path}`,
         visibleAfter: false,
-        shadowPlain: `Heads up: this project already has ${what} called ${shown}, and project skills win. Your new personal copy would be saved, but RA would keep using the project one here — your copy would only take over in other projects, or if the project copy is removed.`,
+        shadowPlain: `Heads up: this project already has ${what} called ${shown}, and project skills win. Your new personal copy would be saved, but ${BRAND.proseName} would keep using the project one here — your copy would only take over in other projects, or if the project copy is removed.`,
       };
     }
     const covered = visible ?? broken;
@@ -204,13 +205,13 @@ export class BoardSkillNewManager {
       return {
         sig: `shadows:${covered.path}`,
         visibleAfter: true,
-        shadowPlain: `There is already ${broken && !visible ? "a broken copy" : plainSkillSource(source)} called ${shown}. Your new personal copy would cover it up: RA would use yours instead, everywhere. The old copy is not deleted — remove yours later and it comes back.`,
+        shadowPlain: `There is already ${broken && !visible ? "a broken copy" : plainSkillSource(source)} called ${shown}. Your new personal copy would cover it up: ${BRAND.proseName} would use yours instead, everywhere. The old copy is not deleted — remove yours later and it comes back.`,
       };
     }
     return {
       sig: "clear",
       visibleAfter: true,
-      shadowPlain: `No skill called ${shown} exists yet, so RA would start using yours as soon as you create it.`,
+      shadowPlain: `No skill called ${shown} exists yet, so ${BRAND.proseName} would start using yours as soon as you create it.`,
     };
   }
 
@@ -227,7 +228,7 @@ export class BoardSkillNewManager {
     return fail(
       409,
       "skill_new_exists",
-      `You already have a personal skill called \u201c${plainName}\u201d, and RA never overwrites one. Pick a different name, or remove the old skill first. Nothing was created.`,
+      `You already have a personal skill called \u201c${plainName}\u201d, and ${BRAND.proseName} never overwrites one. Pick a different name, or remove the old skill first. Nothing was created.`,
       `personal skill folder already exists: ${dir}`,
     );
   }
@@ -235,10 +236,10 @@ export class BoardSkillNewManager {
   /** Describe what would be created; mutates nothing. */
   preview(input: unknown): SkillNewOutcome<{ preview: SkillNewPreview; token: string; expiresAt: number }> {
     if (this.busyFn()) {
-      return fail(409, "skill_new_busy", "RA is working on something you started here right now. Let it finish, or press Stop first, then make the skill. Nothing was created.");
+      return fail(409, "skill_new_busy", `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first, then make the skill. Nothing was created.`);
     }
     if (!input || typeof input !== "object" || Array.isArray(input)) {
-      return fail(400, "skill_new_input_required", "Give the skill a name, say what it does, and write the instructions RA should follow. Nothing was created.");
+      return fail(400, "skill_new_input_required", `Give the skill a name, say what it does, and write the instructions ${BRAND.proseName} should follow. Nothing was created.`);
     }
     const body = input as Record<string, unknown>;
     for (const field of PATH_FIELDS) {
@@ -255,17 +256,17 @@ export class BoardSkillNewManager {
     if (!description) return fail(400, "skill_new_description_required", "Say what the skill does in one line — that line is what you will see on its card. Nothing was created.");
     if (description.length > SKILL_NEW_LINE_CAP) return fail(400, "skill_new_description_too_long", `That one line is too long (${description.length} characters; ${SKILL_NEW_LINE_CAP} is the most). Keep it to the job it does. Nothing was created.`);
     if (whenToUse.length > SKILL_NEW_LINE_CAP) return fail(400, "skill_new_when_too_long", `The \u201cwhen to use it\u201d line is too long (${whenToUse.length} characters; ${SKILL_NEW_LINE_CAP} is the most). Nothing was created.`);
-    if (!instructions) return fail(400, "skill_new_instructions_required", "Write the instructions RA should follow when it uses this skill — the steps, in your own words. Nothing was created.");
-    if (instructions.length > SKILL_NEW_INSTRUCTIONS_CAP) return fail(400, "skill_new_instructions_too_long", `Those instructions are too long (${instructions.length} characters; ${SKILL_NEW_INSTRUCTIONS_CAP} is the most RA will read from one skill). Split the job into two skills, or trim the detail. Nothing was created.`);
+    if (!instructions) return fail(400, "skill_new_instructions_required", `Write the instructions ${BRAND.proseName} should follow when it uses this skill — the steps, in your own words. Nothing was created.`);
+    if (instructions.length > SKILL_NEW_INSTRUCTIONS_CAP) return fail(400, "skill_new_instructions_too_long", `Those instructions are too long (${instructions.length} characters; ${SKILL_NEW_INSTRUCTIONS_CAP} is the most ${BRAND.proseName} will read from one skill). Split the job into two skills, or trim the detail. Nothing was created.`);
     // A skill body is sent to a model whenever the skill is used, so
     // secret-looking text must never be saved into one (P7).
     for (const [label, text] of [["name", title], ["what-it-does line", description], ["when-to-use line", whenToUse], ["instructions", instructions]] as const) {
       if (text && stripSecrets(text).redactions > 0) {
-        return fail(422, "skill_new_secret_refused", `The ${label} looks like it contains a secret — a password, key, or token. Skills are shown to the AI when used, so RA will not save secrets into one. Take the secret out and describe where RA should find it instead. Nothing was created.`);
+        return fail(422, "skill_new_secret_refused", `The ${label} looks like it contains a secret — a password, key, or token. Skills are shown to the AI when used, so ${BRAND.proseName} will not save secrets into one. Take the secret out and describe where ${BRAND.proseName} should find it instead. Nothing was created.`);
       }
     }
     const name = skillSlugFromTitle(title);
-    if (!name) return fail(400, "skill_new_title_invalid", "RA could not make a skill name out of those words — try a name with ordinary letters, like \u201cCheck my spelling\u201d. Nothing was created.");
+    if (!name) return fail(400, "skill_new_title_invalid", `${BRAND.proseName} could not make a skill name out of those words — try a name with ordinary letters, like \u201cCheck my spelling\u201d. Nothing was created.`);
     const plainName = plainDisplayName(title, "Your new skill");
     const exists = this.existingRefusal(name, plainName);
     if (exists) return exists;
@@ -290,7 +291,7 @@ export class BoardSkillNewManager {
       plainWarnings.push("When you use this skill, whatever job you type is added at the end of these instructions. That is fine for most recipes.");
     }
     warnings.push("The skill is one SKILL.md file in your personal skills. Creating it runs nothing and counts as no use; approvals still gate every change when it is used.");
-    plainWarnings.push("Creating the skill runs nothing. When you use it later, RA still asks before it changes anything.");
+    plainWarnings.push(`Creating the skill runs nothing. When you use it later, ${BRAND.proseName} still asks before it changes anything.`);
     const sha256 = sha256Hex(content);
     const preview: SkillNewPreview = {
       name,
@@ -331,11 +332,11 @@ export class BoardSkillNewManager {
     }
     if (pending.expiresAt <= this.nowFn()) {
       this.tokens.delete(token);
-      return fail(410, "skill_new_expired", "That preview expired (10 minutes), so RA will not create from it. Nothing was created. Check the form again to see a fresh preview.");
+      return fail(410, "skill_new_expired", `That preview expired (10 minutes), so ${BRAND.proseName} will not create from it. Nothing was created. Check the form again to see a fresh preview.`);
     }
     if (this.busyFn()) {
       // Approval kept, mirroring import/remove: retry after Stop.
-      return fail(409, "skill_new_busy", "RA is working on something you started here right now. Let it finish, or press Stop first — your create approval is kept until it expires. Nothing was created.");
+      return fail(409, "skill_new_busy", `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first — your create approval is kept until it expires. Nothing was created.`);
     }
     // One-time: consumed whatever happens next, so it cannot replay.
     this.tokens.delete(token);
@@ -354,7 +355,7 @@ export class BoardSkillNewManager {
     } catch (e) {
       const code = (e as { code?: string })?.code;
       // EEXIST: the file is someone else's — never delete it.
-      if (code === "EEXIST") return this.existingRefusal(pending.name, pending.plainName) ?? fail(409, "skill_new_exists", `You already have a personal skill called \u201c${pending.plainName}\u201d, and RA never overwrites one. Nothing was created.`);
+      if (code === "EEXIST") return this.existingRefusal(pending.name, pending.plainName) ?? fail(409, "skill_new_exists", `You already have a personal skill called \u201c${pending.plainName}\u201d, and ${BRAND.proseName} never overwrites one. Nothing was created.`);
       // Any other failure may have left our partial file: remove it.
       try { rmSync(path, { force: true }); } catch { /* best effort */ }
       return fail(500, "skill_new_failed", "Creating that skill failed on this computer, and nothing was half-created. Check the form again, or make it from your terminal with ra skills new.");
@@ -367,8 +368,8 @@ export class BoardSkillNewManager {
     });
     const visible = skills.find((s) => s.name === pending.name)?.path === path;
     const sentence = (shown: string) => visible
-      ? `Made the \u201c${shown}\u201d skill. It lives in your personal skills, for every project — press Use this skill on its card whenever you want RA to follow it.`
-      : `Made the \u201c${shown}\u201d skill in your personal skills. This project has its own copy with that name, so RA keeps using the project one here; yours takes over in other projects, or if the project copy is removed.`;
+      ? `Made the \u201c${shown}\u201d skill. It lives in your personal skills, for every project — press Use this skill on its card whenever you want ${BRAND.proseName} to follow it.`
+      : `Made the \u201c${shown}\u201d skill in your personal skills. This project has its own copy with that name, so ${BRAND.proseName} keeps using the project one here; yours takes over in other projects, or if the project copy is removed.`;
     return {
       ok: true,
       value: {

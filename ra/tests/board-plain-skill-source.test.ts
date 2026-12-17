@@ -52,7 +52,7 @@ async function collisionPreview(
 
 describe("plainSkillSource", () => {
   test("known sources read as where the copy lives", () => {
-    expect(plainSkillSource("bundled")).toBe("the copy built into RA");
+    expect(plainSkillSource("bundled")).toBe("the copy built into FeverBug");
     expect(plainSkillSource("user")).toBe("a copy in your personal skills");
     expect(plainSkillSource("project")).toBe("a copy that lives in this project");
   });
@@ -65,7 +65,7 @@ describe("plainSkillSource", () => {
       "\u{1F600} bundled", null, undefined, 42, {}, ["bundled"],
     ];
     for (const source of hostile) {
-      expect(plainSkillSource(source)).toBe("a copy RA already has");
+      expect(plainSkillSource(source)).toBe("a copy FeverBug already has");
     }
   });
 });
@@ -77,14 +77,14 @@ describe("starter collision source plain-words", () => {
     const preview = await collisionPreview(f, {});
     expect(preview.collision?.source).toBe("bundled");
     expect(preview.collision?.path).toBe(join(f.bundled, "alpha", "SKILL.md"));
-    expect(preview.collision?.plain).toContain("already exists — the copy built into RA");
+    expect(preview.collision?.plain).toContain("already exists — the copy built into FeverBug");
     expect(preview.collision?.plain).not.toContain("bundled");
     expect(preview.collision?.replacesPlain).toContain(
-      "even though the copy built into RA with that name exists",
+      "even though the copy built into FeverBug with that name exists",
     );
     expect(preview.collision?.replacesPlain).not.toContain("bundled");
     expect(preview.plainWarnings.join(" ")).not.toContain("bundled");
-    expect(preview.warnings.join(" ")).toContain("the copy built into RA");
+    expect(preview.warnings.join(" ")).toContain("the copy built into FeverBug");
   });
 
   test("user existing, project target: personal-skills words, no raw source", async () => {

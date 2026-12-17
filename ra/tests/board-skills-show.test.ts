@@ -56,7 +56,7 @@ describe("showBoardSkill", () => {
     expect(v.name).toBe("tidy-up");
     expect(v.plainName).toBe("Tidy up");
     expect(v.source).toBe("bundled");
-    expect(v.sourcePlain).toBe("the copy built into RA");
+    expect(v.sourcePlain).toBe("the copy built into FeverBug");
     expect(v.description).toBe("Tidies messy code.");
     expect(v.plainDescription.length).toBeGreaterThan(0);
     expect(v.whenToUse).toBe("Before a release.");

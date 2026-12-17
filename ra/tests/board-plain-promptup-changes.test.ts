@@ -34,7 +34,7 @@ describe("plainPromptUpChange labels", () => {
       if (kind.includes("-")) expect(plain.label, kind).not.toContain(kind);
       expect(plain.label, kind).not.toMatch(/^[a-z]+(-[a-z]+)*$/);
     }
-    expect(plainPromptUpChange("done-when", "x", HOME).label).toBe("How RA knows it is done");
+    expect(plainPromptUpChange("done-when", "x", HOME).label).toBe("How FeverBug knows it is done");
     expect(plainPromptUpChange("preserve-code", "x", HOME).label).toBe("Your code kept exactly");
     expect(plainPromptUpChange("project-skipped", "x", HOME).label).toBe("Saved rules not used");
   });
@@ -54,7 +54,7 @@ describe("plainPromptUpChange why sentences", () => {
       "Added a 'Done when' section so the agent knows when to stop and how to check its own work.",
       HOME,
     );
-    expect(a.why).toBe("Added a 'Done when' section so RA knows when to stop and how to check its own work.");
+    expect(a.why).toBe("Added a 'Done when' section so FeverBug knows when to stop and how to check its own work.");
 
     const b = plainPromptUpChange(
       "project-memory",
@@ -105,7 +105,7 @@ describe("plainPromptUpChange why sentences", () => {
   test("empty/non-string/huge/control why stays honest and capped", () => {
     for (const why of ["", "   ", null, undefined, 7]) {
       expect(plainPromptUpChange("goal", why, HOME).why)
-        .toBe("RA tidied the wording without changing what you asked for.");
+        .toBe("FeverBug tidied the wording without changing what you asked for.");
     }
     const huge = plainPromptUpChange("goal", "word ".repeat(500), HOME);
     expect(huge.why.length).toBeLessThanOrEqual(PLAIN_PROMPTUP_WHY_CAP);
@@ -143,8 +143,8 @@ describe("POST /api/promptup plainChanges", () => {
     expect(body.changes[1].why).toContain("AGENTS.md");
     expect(body.plainChanges).toHaveLength(3);
     expect(body.plainChanges[0]).toEqual({
-      label: "How RA knows it is done",
-      why: "Added a section so RA knows when to stop.",
+      label: "How FeverBug knows it is done",
+      why: "Added a section so FeverBug knows when to stop.",
     });
     expect(body.plainChanges[1].label).toBe("Saved rules not used");
     expect(body.plainChanges[1].why).not.toContain("AGENTS.md");

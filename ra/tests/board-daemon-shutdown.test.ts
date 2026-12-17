@@ -278,7 +278,7 @@ describe("graceful shutdown (live daemon)", () => {
       expect(refused.status).toBe(503);
       const refusedBody = (await refused.json()) as Record<string, unknown>;
       expect(refusedBody.error).toBe("shutting_down");
-      expect(String(refusedBody.plainMessage)).toContain("RA is stopping on this computer");
+      expect(String(refusedBody.plainMessage)).toContain("FeverBug is stopping on this computer");
       expect(refused.headers.get("x-content-type-options")).toBe("nosniff");
       const health = await fetch(`http://127.0.0.1:${port}/health`);
       expect(health.status).toBe(503);
@@ -288,7 +288,7 @@ describe("graceful shutdown (live daemon)", () => {
       while (!received.includes("shutting_down") && Date.now() < deadline) await sleep(20);
       expect(received).toContain("503");
       expect(received).toContain("shutting_down");
-      expect(received).toContain("RA is stopping on this computer");
+      expect(received).toContain("FeverBug is stopping on this computer");
 
       const report = await shutdown;
       const elapsed = Date.now() - started;

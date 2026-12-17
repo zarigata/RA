@@ -125,7 +125,7 @@ describe("loadBoardSkillEdit / saveBoardSkillEdit", () => {
     const before = mdOf(dir);
     const v = loadOk(f, "built-in");
     expect(v.editable).toBe(false);
-    expect(v.plainLockReason).toContain("built into RA");
+    expect(v.plainLockReason).toContain("built into FeverBug");
     expect(v.plainLockReason).toContain("Make your own skill");
     expect(v.instructions).toBeUndefined();
     expect(v.baseSha256).toBeUndefined();

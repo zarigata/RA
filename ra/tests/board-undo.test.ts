@@ -648,7 +648,7 @@ describe("board undo render", () => {
     expect(html).toContain("apiFetch('/api/undo/deny'");
     expect(html).toContain("Yes, undo it");
     expect(html).toContain("Keep everything");
-    expect(html).toContain("Could not reach RA on this computer");
+    expect(html).toContain("Could not reach FeverBug on this computer");
   }, 30_000);
 
   test("starter empty state still teaches", () => {

@@ -14,6 +14,7 @@
 // Snapshots are secret-redacted and size-capped before they leave.
 
 import { ApprovalBroker, brokerFromConfig, type ApprovalDecision, type ApprovalRequest, type ApprovalSurface } from "../approvals.ts";
+import { BRAND } from "../brand.ts";
 import { cancelRuns } from "../execution.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
@@ -230,10 +231,10 @@ export class BoardRunManager {
     if (!this.busy) return;
     if (this.parked.size > 0) {
       this.status = "waiting-approval";
-      this.message = "RA needs your okay before it goes on. Nothing happens until you decide below.";
+      this.message = `${BRAND.proseName} needs your okay before it goes on. Nothing happens until you decide below.`;
     } else {
       this.status = "running";
-      this.message = "RA is working on it. This page updates itself — you can stop it any time.";
+      this.message = `${BRAND.proseName} is working on it. This page updates itself — you can stop it any time.`;
     }
   }
 
@@ -290,7 +291,7 @@ export class BoardRunManager {
     this.approvalsDecided = 0;
     this.stopRequested = false;
     this.status = "running";
-    this.message = "RA is working on it. This page updates itself — you can stop it any time.";
+    this.message = `${BRAND.proseName} is working on it. This page updates itself — you can stop it any time.`;
     this.record("user", opts.recordPrompt ?? prompt);
 
     const executor = this.opts.executor ?? defaultExecutor;
@@ -301,10 +302,10 @@ export class BoardRunManager {
         this.summary = result.summary ? clean(result.summary, SUMMARY_MAX) : null;
         if (this.stopRequested) {
           this.status = "stopped";
-          this.message = "Stopped. Anything RA already changed stays changed — Undo above can put files back.";
+          this.message = `Stopped. Anything ${BRAND.proseName} already changed stays changed — Undo above can put files back.`;
         } else if (!this.summary) {
           this.status = "failed";
-          this.error = "The run finished without a summary, so RA cannot say what it did. Check Recent work, or run it again from the terminal for full output.";
+          this.error = `The run finished without a summary, so ${BRAND.proseName} cannot say what it did. Check Recent work, or run it again from the terminal for full output.`;
           this.message = "That did not finish cleanly.";
         } else {
           this.status = "done";
@@ -317,7 +318,7 @@ export class BoardRunManager {
         const text = clean(e instanceof Error ? e.message : String(e), 1000);
         if (this.stopRequested) {
           this.status = "stopped";
-          this.message = "Stopped. Anything RA already changed stays changed — Undo above can put files back.";
+          this.message = `Stopped. Anything ${BRAND.proseName} already changed stays changed — Undo above can put files back.`;
         } else {
           this.status = "failed";
           this.error = text;
@@ -359,7 +360,7 @@ export class BoardRunManager {
       this.parked.delete(id);
     }
     (this.opts.cancelActive ?? cancelRuns)();
-    this.message = "Stopping… RA will wind down and report what it had already changed.";
+    this.message = `Stopping… ${BRAND.proseName} will wind down and report what it had already changed.`;
     return true;
   }
 }

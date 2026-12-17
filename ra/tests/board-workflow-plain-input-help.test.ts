@@ -88,7 +88,7 @@ describe("unknown workflow input help is translated, not leaked", () => {
       "Watch the daemon over SSE and the API for the shop page, noting the pid each morning",
     );
     expect(JARGON.test(infra.text)).toBe(false);
-    expect(infra.text).toContain("RA on this computer");
+    expect(infra.text).toContain("FeverBug on this computer");
     expect(infra.text).toContain("live updates");
     expect(infra.text).toContain("process number");
   });

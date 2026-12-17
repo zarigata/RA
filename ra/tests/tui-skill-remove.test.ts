@@ -102,7 +102,7 @@ describe("removeSkillForTui via the Board core", () => {
     expect(r.ok && r.removed).toBe(true);
     expect(seen?.livesPlain).toContain("this project only");
     expect(seen?.shadowPlain).toContain("reveals it");
-    if (r.ok) expect(r.message).toContain("now the one RA uses");
+    if (r.ok) expect(r.message).toContain("now the one FeverBug uses");
     expect(existsSync(proj)).toBe(false);
     expect(existsSync(join(user, "SKILL.md"))).toBe(true);
   });
@@ -113,7 +113,7 @@ describe("removeSkillForTui via the Board core", () => {
     let decided = false;
     const r = await removeSkillForTui("core-skill", f.proj, deps(f, async () => { decided = true; return true; }));
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.message).toContain("built into RA");
+    if (!r.ok) expect(r.message).toContain("built into FeverBug");
     expect(decided).toBe(false);
     expect(existsSync(join(f.bundled, "core-skill", "SKILL.md"))).toBe(true);
   });

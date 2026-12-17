@@ -66,7 +66,7 @@ describe("board skill remove: happy paths", () => {
     const mgr = manager(f);
     const { preview, token } = previewOk(mgr, { name: "alpha", origin: "user" });
     expect(token).toBeTruthy();
-    expect(preview.summary).toContain("Remove this skill? RA will forget how to do this");
+    expect(preview.summary).toContain("Remove this skill? FeverBug will forget how to do this");
     expect(preview.summary).toContain("You can add it again later");
     expect(preview.description).toBe("Tidies alpha things.");
     expect(preview.livesPlain).toContain("every project");
@@ -109,7 +109,7 @@ describe("board skill remove: happy paths", () => {
     const out = mgr.confirm(token);
     if (!out.ok) throw new Error(out.message);
     expect(out.value.revealed?.source).toBe("user");
-    expect(out.value.message).toContain("now the one RA uses");
+    expect(out.value.message).toContain("now the one FeverBug uses");
     expect(existsSync(projDir(f, "alpha"))).toBe(false);
     expect(discoverSkills(f.proj, { home: f.home, bundledDir: f.bundled }).skills.find((s) => s.name === "alpha")?.description).toBe("User alpha.");
   });
@@ -241,7 +241,7 @@ describe("board skill remove: refusals by name", () => {
     expect(out.ok).toBe(false);
     if (!out.ok) {
       expect(out.error).toBe("skill_remove_bundled");
-      expect(out.message).toContain("built into RA");
+      expect(out.message).toContain("built into FeverBug");
       expect(out.message).toContain("Nothing was removed");
       expect(out.detail).toContain("bundled skills cannot be removed");
     }
@@ -382,7 +382,7 @@ describe("board skill remove: API + render", () => {
     expect(client).toContain("Yes, remove this skill");
     expect(client).toContain("Cancel — keep this skill");
     expect(html).toContain("skill-remove-btn");
-    expect(html).toContain("Built into RA — it cannot be removed.");
+    expect(html).toContain("Built into FeverBug — it cannot be removed.");
   });
 
   test("served client JS parses; narrow rules cover remove buttons", () => {
@@ -478,7 +478,7 @@ describe("board skill remove: starter plain-words completion", () => {
     // Underneath user copy is broken: problem text is discovery's own.
     writeSkill(join(f.home, ".ra", "skills"), "alpha", "no frontmatter\n");
     const { preview } = previewOk(manager(f), { name: "alpha", origin: "project" });
-    expect(preview.shadowPlain).toContain("currently broken and RA cannot use it");
+    expect(preview.shadowPlain).toContain("currently broken and FeverBug cannot use it");
     expect(preview.shadowPlain).not.toContain("frontmatter");
     expect(preview.underneath[0]?.problem).toContain("frontmatter");
 
@@ -496,7 +496,7 @@ describe("board skill remove: starter plain-words completion", () => {
     const h = fixture();
     writeSkill(join(h.home, ".ra", "skills"), "broken", "no frontmatter\n");
     const p3 = previewOk(manager(h), { name: "broken", origin: "user" }).preview;
-    expect(p3.plainWarnings.join(" ")).toContain("currently broken and RA cannot use it");
+    expect(p3.plainWarnings.join(" ")).toContain("currently broken and FeverBug cannot use it");
     expect(p3.plainWarnings.join(" ")).not.toContain("frontmatter");
     expect(p3.warnings.join(" ")).toContain("frontmatter");
   });

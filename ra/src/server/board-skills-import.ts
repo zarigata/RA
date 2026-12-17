@@ -29,6 +29,7 @@
 // under the CLI's https/loopback/redirect/archive policy.
 
 import { randomUUID } from "node:crypto";
+import { BRAND } from "../brand.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripSecrets } from "../promptup-project.ts";
@@ -271,7 +272,7 @@ export class BoardSkillImportManager {
           path: probe.existing.path,
           plain: samePlace
             ? `You already have a skill called “${plainDisplayName(name, "a saved skill")}” in ${targetWord}. Adding this one would replace it.`
-            : `A skill called “${plainDisplayName(name, "a saved skill")}” already exists — ${plainSkillSource(probe.existing.source)}. Adding this one to ${targetWord} would ${target === "project" || probe.existing.source === "bundled" ? "hide the existing one behind the new one" : "be hidden behind the existing one"} — RA never does that silently.`,
+            : `A skill called “${plainDisplayName(name, "a saved skill")}” already exists — ${plainSkillSource(probe.existing.source)}. Adding this one to ${targetWord} would ${target === "project" || probe.existing.source === "bundled" ? "hide the existing one behind the new one" : "be hidden behind the existing one"} — ${BRAND.proseName} never does that silently.`,
           replacesPlain: samePlace
             ? `replace the existing “${plainDisplayName(name, "a saved skill")}” skill in ${targetWord}`
             : `add “${plainDisplayName(name, "a saved skill")}” to ${targetWord} even though ${plainSkillSource(probe.existing.source)} with that name exists`,
@@ -312,7 +313,7 @@ export class BoardSkillImportManager {
     SkillImportOutcome<{ preview: SkillImportPreview; token?: string; expiresAt?: number }>
   > {
     if (this.busyFn()) {
-      return fail(409, "skill_import_busy", "RA is working on something you started here right now. Let it finish, or press Stop first, then add the skill. Nothing was added.");
+      return fail(409, "skill_import_busy", `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first, then add the skill. Nothing was added.`);
     }
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return fail(400, "skill_import_input_required", "Paste the skill text, or give a link to a SKILL.md file, then press Check it first. Nothing was added.");
@@ -320,7 +321,7 @@ export class BoardSkillImportManager {
     const body = input as Record<string, unknown>;
     for (const field of PATH_FIELDS) {
       if (field in body) {
-        return fail(400, "skill_import_path_refused", "This page never takes a folder or file location from the browser — RA chooses where skills live on this computer. Nothing was added.", `client-supplied '${field}' refused`);
+        return fail(400, "skill_import_path_refused", `This page never takes a folder or file location from the browser — ${BRAND.proseName} chooses where skills live on this computer. Nothing was added.`, `client-supplied '${field}' refused`);
       }
     }
     const kind = body.kind;
@@ -364,7 +365,7 @@ export class BoardSkillImportManager {
         // Credential URLs are refused here too, un-echoed, before any
         // fetch or logging path could repeat them.
         if (/^[a-z][a-z0-9+.-]*:\/\/[^/\s@]+@/i.test(url)) {
-          return fail(400, "skill_import_credential_url", "That link carries a password inside it, so RA will not use it — secrets never get saved with a skill. Use a plain https link instead. Nothing was added.");
+          return fail(400, "skill_import_credential_url", `That link carries a password inside it, so ${BRAND.proseName} will not use it — secrets never get saved with a skill. Use a plain https link instead. Nothing was added.`);
         }
         const fetched = await fetchSkillFromUrl(url, {
           ...(this.fetcher ? { fetcher: this.fetcher } : {}),
@@ -384,7 +385,7 @@ export class BoardSkillImportManager {
         const r = plainRefusal(e);
         return fail(r.status, `skill_import_${e.kind}`, r.message, r.detail);
       }
-      return fail(503, "skill_import_unavailable", "RA could not check that skill just now. Nothing was added — try again in a moment.");
+      return fail(503, "skill_import_unavailable", `${BRAND.proseName} could not check that skill just now. Nothing was added — try again in a moment.`);
     }
 
     let validated;
@@ -407,7 +408,7 @@ export class BoardSkillImportManager {
     const requiresForce = Boolean(collision) && !force;
 
     const warnings: string[] = [
-      "RA did not write this skill and cannot vouch for it. Read it before you rely on it; RA treats added skills as untrusted and never runs any scripts for them.",
+      `${BRAND.proseName} did not write this skill and cannot vouch for it. Read it before you rely on it; ${BRAND.proseName} treats added skills as untrusted and never runs any scripts for them.`,
       "Only the instruction file comes with this — no scripts or extra files. Skills with extra files are added from the terminal folder import instead.",
     ];
     if (secrets.redactions > 0) {
@@ -496,16 +497,16 @@ export class BoardSkillImportManager {
     }
     if (pending.expiresAt <= this.nowFn()) {
       this.tokens.delete(token);
-      return fail(410, "skill_import_expired", "That preview expired (10 minutes), so RA will not add from it. Nothing was added. Check the skill again to see a fresh preview.");
+      return fail(410, "skill_import_expired", `That preview expired (10 minutes), so ${BRAND.proseName} will not add from it. Nothing was added. Check the skill again to see a fresh preview.`);
     }
     if (this.busyFn()) {
       // Approval kept, mirroring workflow launch / undo: retry after Stop.
-      return fail(409, "skill_import_busy", "RA is working on something you started here right now. Let it finish, or press Stop first — your add approval is kept until it expires. Nothing was added.");
+      return fail(409, "skill_import_busy", `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first — your add approval is kept until it expires. Nothing was added.`);
     }
     // One-time: consumed whatever happens next, so it cannot replay.
     this.tokens.delete(token);
     if (sha256Hex(pending.data) !== pending.sha256) {
-      return fail(409, "skill_import_changed", "The checked skill text no longer matches what you approved, so RA added nothing. Check it again to see a fresh preview.");
+      return fail(409, "skill_import_changed", `The checked skill text no longer matches what you approved, so ${BRAND.proseName} added nothing. Check it again to see a fresh preview.`);
     }
     if (this.collisionMark(pending.name, pending.target) !== pending.collisionMark) {
       return fail(409, "skill_import_changed", "What already exists under that skill name changed since the preview, so adding now would not match what you approved. Nothing was added. Check the skill again to see a fresh preview.");
@@ -536,7 +537,7 @@ export class BoardSkillImportManager {
             ? { privateFile: true }
             : {}),
           ...(() => {
-            const sentence = (shown: string) => `Added \u201c${shown}\u201d to ${pending.target === "project" ? "this project" : "your personal skills"}. It is in the list ${pending.target === "project" ? "for this project" : "above"} now, labelled with where it came from. RA treats it as untrusted and never runs scripts for it.`;
+            const sentence = (shown: string) => `Added \u201c${shown}\u201d to ${pending.target === "project" ? "this project" : "your personal skills"}. It is in the list ${pending.target === "project" ? "for this project" : "above"} now, labelled with where it came from. ${BRAND.proseName} treats it as untrusted and never runs scripts for it.`;
             return { message: sentence(result.name), plainMessage: sentence(plainDisplayName(result.name, "a saved skill")) };
           })(),
         },

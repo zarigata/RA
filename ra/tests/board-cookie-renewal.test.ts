@@ -217,7 +217,7 @@ describe("pairing-cookie renewal (live)", () => {
     expect(body.ok).toBe(false);
     expect(body.error).toBe("unauthorized: web token required");
     expect(body.plainMessage).toContain("not paired");
-    expect(body.plainMessage).toContain("Board link RA printed");
+    expect(body.plainMessage).toContain("Board link FeverBug printed");
     expect(body.plainMessage).not.toContain(TOKEN);
   });
 

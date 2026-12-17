@@ -58,7 +58,7 @@ const msg = (role: Session["messages"][number]["role"], content: string, ts = 1_
 describe("plainRole", () => {
   test("starter words for every role", () => {
     expect(plainRole("user")).toBe("You");
-    expect(plainRole("assistant")).toBe("RA");
+    expect(plainRole("assistant")).toBe("FeverBug");
     expect(plainRole("system")).toBe("Setup note");
   });
 });
@@ -77,7 +77,7 @@ describe("buildTranscript", () => {
     expect(t.totalChars).toBe(5 + 19 + 17 + 17);
     expect(t.firstTs).toBe(1000);
     expect(t.lastTs).toBe(4000);
-    expect(t.messages.map((m) => m.plainRole)).toEqual(["Setup note", "You", "RA", "You"]);
+    expect(t.messages.map((m) => m.plainRole)).toEqual(["Setup note", "You", "FeverBug", "You"]);
     expect(t.messages.map((m) => m.index)).toEqual([0, 1, 2, 3]);
     expect(t.updated).toBe(1_700_000_100_000);
     expect(t.model).toBeNull();
@@ -202,7 +202,7 @@ describe("GET /api/session-transcript", () => {
     const body = await r.json();
     expect(body.ok).toBe(true);
     expect(body.transcript.id).toBe(known.id);
-    expect(body.transcript.messages.map((m: { plainRole: string }) => m.plainRole)).toEqual(["You", "RA"]);
+    expect(body.transcript.messages.map((m: { plainRole: string }) => m.plainRole)).toEqual(["You", "FeverBug"]);
   });
 
   test("primary session id that is a project path still resolves", async () => {

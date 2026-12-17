@@ -27,6 +27,7 @@
 // real workflow module or spends a model call.
 
 import { createHash, randomUUID } from "node:crypto";
+import { BRAND } from "../brand.ts";
 import { ApprovalBroker, brokerFromConfig, type ApprovalDecision, type ApprovalSurface } from "../approvals.ts";
 import { cancelRuns } from "../execution.ts";
 import { ANUBIS_HOME } from "../paths.ts";
@@ -65,13 +66,13 @@ export function modeLabel(mode: WorkflowLaunchMode): string {
 /** Starter cost line: same honesty, no tokens/providers vocabulary. */
 export function plainCostClass(mode: WorkflowLaunchMode): string {
   return mode === "live"
-    ? "This asks AI helpers for real and may cost money, depending on the AI service you use. RA sets a size limit on the work first; that limit is not a price — RA cannot know the exact cost before it runs."
+    ? `This asks AI helpers for real and may cost money, depending on the AI service you use. ${BRAND.proseName} sets a size limit on the work first; that limit is not a price — ${BRAND.proseName} cannot know the exact cost before it runs.`
     : "No AI helpers are asked and there is no AI cost. Steps that use tools or check things still really happen on this computer, so read the plan before approving.";
 }
 
 function costClass(mode: WorkflowLaunchMode, budgetTokens: number): string {
   return mode === "live"
-    ? `This calls AI models and may cost money, depending on your providers. The workflow caps itself at ${budgetTokens.toLocaleString()} tokens; that cap is a limit, not a price quote — RA cannot know the exact cost before it runs.`
+    ? `This calls AI models and may cost money, depending on your providers. The workflow caps itself at ${budgetTokens.toLocaleString()} tokens; that cap is a limit, not a price quote — ${BRAND.proseName} cannot know the exact cost before it runs.`
     : "No AI models are called and there is no model cost. Tool and check steps still really run on this computer, so read the plan before approving.";
 }
 
@@ -686,7 +687,7 @@ export class BoardWorkflowManager {
           ? null
           : this.mode === "recorded"
             ? "Practice run: no AI models were called, so there is no model cost. Any token numbers are practice estimates."
-            : "Cost from RA's price table for the models used; your provider bill is the source of truth.",
+            : `Cost from ${BRAND.proseName}'s price table for the models used; your provider bill is the source of truth.`,
       error: this.error,
       plainError: this.plainError,
       ...(this.runPrivateFile ||
@@ -724,7 +725,7 @@ export class BoardWorkflowManager {
           status: 404,
           error: "workflow_unknown",
           message: `No workflow named '${clean(String(name ?? ""), 120)}'. Pick one from the list — names are matched exactly, never as file paths.`,
-          plainMessage: `RA cannot find a workflow called \u201c${plainDisplayName(clean(String(name ?? ""), 120), "that")}\u201d. Pick one from the list below — nothing was run.`,
+          plainMessage: `${BRAND.proseName} cannot find a workflow called \u201c${plainDisplayName(clean(String(name ?? ""), 120), "that")}\u201d. Pick one from the list below — nothing was run.`,
         },
       };
     }
@@ -751,7 +752,7 @@ export class BoardWorkflowManager {
         status: 404,
         error: "workflow_unknown",
         message: `No workflow named '${name}'. Available: ${known}.`,
-        plainMessage: `RA cannot find a workflow called \u201c${plainDisplayName(name, "that")}\u201d. Workflows you can pick: ${plainKnown}. Nothing was run.`,
+        plainMessage: `${BRAND.proseName} cannot find a workflow called \u201c${plainDisplayName(name, "that")}\u201d. Workflows you can pick: ${plainKnown}. Nothing was run.`,
       },
     };
   }
@@ -895,7 +896,7 @@ export class BoardWorkflowManager {
       return fail(410, "approval_expired", "Nothing was run: the plan preview expired. Look at the plan again and approve it fresh.");
     }
     if (this.busy || this.opts.busyElsewhere?.()) {
-      return fail(409, "run_busy", "RA is already working on something you started here. Let it finish, or press Stop first. Your approval is kept until it expires.");
+      return fail(409, "run_busy", `${BRAND.proseName} is already working on something you started here. Let it finish, or press Stop first. Your approval is kept until it expires.`);
     }
     const resolved = await this.resolve(pending.name);
     if ("failure" in resolved) {
@@ -1087,7 +1088,7 @@ export class BoardWorkflowManager {
       this.parked.delete(id);
     }
     (this.opts.cancelActive ?? cancelRuns)();
-    this.setMessage("Stopping… RA cancels the helpers it can; a step already running a command may finish first. The result will say what actually happened.");
+    this.setMessage(`Stopping… ${BRAND.proseName} cancels the helpers it can; a step already running a command may finish first. The result will say what actually happened.`);
     return true;
   }
 }

@@ -15,6 +15,7 @@
 // precision.
 
 import { homedir } from "node:os";
+import { BRAND } from "../brand.ts";
 
 /** Longest folder name shown in starter copy before an ellipsis. */
 export const PLAIN_PROJECT_NAME_CAP = 48;
@@ -1690,7 +1691,11 @@ export function plainMessageText(text: unknown, home: string = homedir()): Plain
     const core = trail ? url.slice(0, -trail.length) : url;
     return plainImportedSource(core, home).text + trail;
   });
-  return plainApprovalText(noUrls, home);
+  const plain = plainApprovalText(noUrls, home);
+  // P12.5 slice 3: upstream raw messages naming the legacy brand
+  // read as FeverBug in plain fields. Compat identifiers survive:
+  // RA.md (lookahead), RA_* env (word boundary), ~/.ra (lowercase).
+  return { ...plain, text: plain.text.replace(/\bRA\b(?!\.md\b)/g, BRAND.proseName) };
 }
 
 /**
@@ -1790,13 +1795,13 @@ const KNOWN_WORKFLOW_PLAIN: Record<string, { signature: RegExp; text: string }> 
   "pilot-fix": { signature: /fleet pilot/i, text:
     "Look into a problem, write an automatic check that shows it, fix only the agreed files, run the automatic checks again, and have another AI helper check the result." },
   "matrix-refresh": { signature: /harness profile/i, text:
-    "Draft updates to how RA talks to each AI model, run quick automatic checks on them, then apply only the ones that pass." },
+    `Draft updates to how ${BRAND.proseName} talks to each AI model, run quick automatic checks on them, then apply only the ones that pass.` },
   "meta-watch": { signature: /meta watch/i, text:
     "Once a day, check how AI models are ranking, compare with yesterday, and note anything that moved a lot." },
   "pack-inventory": { signature: /test-suite inventory/i, text:
     "List the automatic checks for one of your projects. It only looks — it changes nothing." },
   "profile-iterate": { signature: /profile iteration/i, text:
-    "Look at how one AI model did in automatic checks, suggest one improvement to how RA talks to it, and check the idea safely. It never applies the change for you." },
+    `Look at how one AI model did in automatic checks, suggest one improvement to how ${BRAND.proseName} talks to it, and check the idea safely. It never applies the change for you.` },
 };
 
 // Jargon that must never reach a starter workflow card or input
@@ -1810,6 +1815,7 @@ const WORKFLOW_JARGON =
 // help. Order matters: longer phrases before the single words
 // inside them.
 const WORKFLOW_PLAIN_SWAPS: Array<[RegExp, string]> = [
+  [/\bRA\b(?!\.md\b)/g, BRAND.proseName],
   [/pass@\d+(?:\.\d+)?/gi, "test success rate"],
   // A typed-option instruction starter cannot act on; the rest of
   // the sentence carries the meaning.
@@ -1865,7 +1871,7 @@ const WORKFLOW_PLAIN_SWAPS: Array<[RegExp, string]> = [
   [/\bbudget ?tokens?\b/gi, "AI usage limit"],
   [/\btokens\b/gi, "AI usage"],
   [/\btoken\b/gi, "AI usage"],
-  [/\bdaemon\b/gi, "RA on this computer"],
+  [/\bdaemon\b/gi, `${BRAND.proseName} on this computer`],
   [/\bsse\b/gi, "live updates"],
   [/\bapis\b/gi, "connections"],
   [/\bapi\b/gi, "connection"],
@@ -1890,7 +1896,7 @@ const WORKFLOW_PLAIN_SWAPS: Array<[RegExp, string]> = [
   [/\bdiff\b/gi, "changes"],
   [/\bcwd\b/gi, "project folder"],
   [/\bargv\b/gi, "command details"],
-  [/\bcli\b/gi, "RA"],
+  [/\bcli\b/gi, BRAND.proseName],
   [/(?<!\.)\bjson\b/gi, "saved data"],
   [/(?<!\.)\bhtml\b/gi, "web page"],
   [/\bid\b/gi, "name"],
@@ -2002,7 +2008,7 @@ export function plainWorkflowDescription(
 /** Honest starter stand-in when a skill description cannot be
  *  said in plain words without inventing what the skill does. */
 export const PLAIN_SKILL_FALLBACK =
-  "A saved recipe RA can follow. Advanced mode shows the author's exact words.";
+  `A saved recipe ${BRAND.proseName} can follow. Advanced mode shows the author's exact words.`;
 
 /** Longest starter skill-card description before an ellipsis. */
 export const PLAIN_SKILL_DESCRIPTION_CAP = 240;
@@ -2042,6 +2048,7 @@ const KNOWN_SKILL_PLAIN: Record<string, { signature: RegExp; text: string }> = {
 
 // Skill-author vocabulary on top of the shared workflow swaps.
 const SKILL_PLAIN_SWAPS: Array<[RegExp, string]> = [
+  [/\bRA\b(?!\.md\b)/g, BRAND.proseName],
   [/\bcommits\b/gi, "saved changes"],
   [/\bcommit\b/gi, "saved change"],
   [/\brefactoring\b/gi, "tidying up"],
@@ -2157,7 +2164,7 @@ const KNOWN_SKILL_WHEN_PLAIN: Record<string, { signature: RegExp; text: string }
   "plan-first": { signature: /more than one plausible approach|expensive to undo/i, text:
     "A job touches several files, could be done more than one way, or would be hard to undo." },
   promptup: { signature: /vague|missing the details an agent/i, text:
-    "Your request is rough or missing details RA would otherwise have to guess." },
+    `Your request is rough or missing details ${BRAND.proseName} would otherwise have to guess.` },
   "refactor-safe": { signature: /must keep doing exactly/i, text:
     "You are tidying or renaming code that must keep doing exactly what it does today." },
   "release-notes": { signature: /what changed between two versions/i, text:
@@ -2240,7 +2247,7 @@ const PLAIN_INPUT_NAME_WORDS: Record<string, string> = {
   harness: "AI model setup",
   lane: "AI choice",
   token: "AI usage",
-  daemon: "RA",
+  daemon: BRAND.proseName,
   worktree: "separate copy",
   moa: "several AI helpers",
   legion: "AI team",
@@ -2252,7 +2259,7 @@ const PLAIN_INPUT_NAME_WORDS: Record<string, string> = {
   json: "saved data",
   cwd: "project folder",
   argv: "command details",
-  cli: "RA",
+  cli: BRAND.proseName,
   fence: "agreed file list",
   pack: "project guide",
   perf: "speed",
@@ -2461,9 +2468,9 @@ export function plainSkillSource(source: unknown): string {
     case "user":
       return "a copy in your personal skills";
     case "bundled":
-      return "the copy built into RA";
+      return `the copy built into ${BRAND.proseName}`;
     default:
-      return "a copy RA already has";
+      return `a copy ${BRAND.proseName} already has`;
   }
 }
 
@@ -2902,7 +2909,7 @@ const PROMPTUP_KIND_LABELS: Record<string, string> = {
   requirements: "What it must do, listed",
   constraints: "Your limits, listed",
   "open-questions": "Questions to answer first",
-  "done-when": "How RA knows it is done",
+  "done-when": `How ${BRAND.proseName} knows it is done`,
   "preserve-code": "Your code kept exactly",
   structure: "Kept whole, nothing lost",
   language: "Your language kept",
@@ -2936,8 +2943,8 @@ export function plainPromptUpChange(
   text = text
     .replace(/your project's (?:AGENTS|RA)\.md\b/gi, "your project's saved rules")
     .replace(/\b(?:AGENTS|RA)\.md\b/g, "your project's saved rules")
-    .replace(/\bthe agent\b/gi, "RA")
-    .replace(/\ban agent\b/gi, "RA")
+    .replace(/\bthe agent\b/gi, BRAND.proseName)
+    .replace(/\ban agent\b/gi, BRAND.proseName)
     .replace(/\bbrief\b/gi, "request")
     .replace(/\bcapped amount\b/gi, "limited amount")
     .replace(/\bfolded in\b/gi, "added")
@@ -2945,7 +2952,7 @@ export function plainPromptUpChange(
   const plain = plainMessageText(text, home);
   // eslint-disable-next-line no-control-regex
   let out = plain.text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
-  if (!out) out = "RA tidied the wording without changing what you asked for.";
+  if (!out) out = `${BRAND.proseName} tidied the wording without changing what you asked for.`;
   if (out.length > PLAIN_PROMPTUP_WHY_CAP) {
     out = `${out.slice(0, PLAIN_PROMPTUP_WHY_CAP - 1).trimEnd()}…`;
   }

@@ -63,7 +63,7 @@ describe("skill search haystacks (server-built)", () => {
 
   test("source words: bundled/project plain, unknown source adds nothing plain", () => {
     const base = { name: "x", plainName: "X", description: "", plainDescription: "" };
-    expect(buildSkillSearchTexts({ ...base, source: "bundled" }).plainSearchText).toContain("built into ra");
+    expect(buildSkillSearchTexts({ ...base, source: "bundled" }).plainSearchText).toContain("built into feverbug");
     expect(buildSkillSearchTexts({ ...base, source: "project" }).plainSearchText).toContain("this project s skill");
     const weird = buildSkillSearchTexts({ ...base, source: "compat-~/secret" });
     expect(weird.plainSearchText).toBe("x");
@@ -107,7 +107,7 @@ describe("skill search haystacks (server-built)", () => {
     expect(body.skills.length).toBe(1);
     expect(body.skills[0]!.searchText).toContain("tidy code");
     expect(body.skills[0]!.searchText).toContain("opt ra skills");
-    expect(body.skills[0]!.plainSearchText).toContain("built into ra");
+    expect(body.skills[0]!.plainSearchText).toContain("built into feverbug");
     expect(body.skills[0]!.plainSearchText).not.toContain("opt");
     expect(body.skills[0]!.plainSearchText).not.toContain("someone");
   });

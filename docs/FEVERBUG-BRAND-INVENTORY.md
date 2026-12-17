@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 3872 tracked text files (plus filename matches);
-45968 total RA / Relic / Anubis / Egyptian occurrences.
+45705 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 6265 |
-| internal-id | 3432 |
+| brand-label | 5992 |
+| internal-id | 3442 |
 | historical | 36246 |
 | gated | 25 |
 
@@ -44,14 +44,14 @@ single count.
 | readme-docs-wiki | 880 | 675 | 500 | 10 | 2065 |
 | cli-help-version-startup | 850 | 394 | 0 | 4 | 1248 |
 | prompts-agents | 33 | 19 | 0 | 0 | 52 |
-| board-browser | 323 | 73 | 0 | 0 | 396 |
-| session-export-logs | 7 | 14 | 30 | 0 | 51 |
+| board-browser | 78 | 72 | 0 | 0 | 150 |
+| session-export-logs | 6 | 14 | 30 | 0 | 50 |
 | theme | 6 | 12 | 0 | 0 | 18 |
 | install-update-release | 125 | 152 | 0 | 1 | 278 |
 | package-metadata | 34 | 5 | 0 | 8 | 47 |
 | social-release-assets | 2 | 0 | 362 | 0 | 364 |
 | logs-observability | 21 | 4 | 0 | 0 | 25 |
-| tests | 2624 | 859 | 0 | 0 | 3483 |
+| tests | 2597 | 870 | 0 | 0 | 3467 |
 | i18n | 131 | 10 | 0 | 0 | 141 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
 | other-source | 1140 | 902 | 0 | 2 | 2044 |
@@ -66,10 +66,10 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 30596 |
+| ra | 30322 |
 | anubis | 3807 |
-| raEnv | 3654 |
-| legacyPath | 3329 |
+| raEnv | 3656 |
+| legacyPath | 3338 |
 | egyptian | 2529 |
 | anubisEnv | 1327 |
 | filename | 480 |
@@ -131,7 +131,6 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `anubis/test.sh` | 987 |
 | `ra/src/cli.ts` | 561 |
 | `ra/src/cli-help.ts` | 139 |
-| `ra/src/server/web.ts` | 133 |
 | `README.md` | 127 |
 | `ra/src/i18n.ts` | 121 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 89 |
@@ -158,6 +157,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/V1_AUDIT.md` | 36 |
 | `ra/src/intelligence-cli.ts` | 36 |
 | `ra/src/routing-engine.ts` | 36 |
+| `anubis/src/ui.ts` | 34 |
 
 ## Top internal-id files (do not mass-replace)
 

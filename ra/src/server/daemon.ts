@@ -529,7 +529,7 @@ export async function withHandlerDeadline(
         ok: false,
         error: "handler_timeout",
         message: `Request handler did not answer within ${deadlineMs} ms; the daemon is still running and the request may still complete in the background.`,
-        plainMessage: `That took longer than ${seconds} seconds, so RA stopped waiting for an answer. RA itself is still running — check the page again in a moment, and try once more if nothing changed.`,
+        plainMessage: `That took longer than ${seconds} seconds, so ${BRAND.proseName} stopped waiting for an answer. ${BRAND.proseName} itself is still running — check the page again in a moment, and try once more if nothing changed.`,
         timeoutMs: deadlineMs,
       },
       504,
@@ -651,7 +651,7 @@ export async function withInFlightCap(
         ok: false,
         error: "too_many_requests",
         message: `Too many requests already in flight: the limit is ${limiter.cap} concurrent requests; retry after ${IN_FLIGHT_RETRY_AFTER_SECONDS} seconds.`,
-        plainMessage: `RA is busy answering a lot of requests at once, so it could not take this one. Nothing was run or changed — wait a moment, then try again.`,
+        plainMessage: `${BRAND.proseName} is busy answering a lot of requests at once, so it could not take this one. Nothing was run or changed — wait a moment, then try again.`,
         limit: limiter.cap,
         retryAfterSeconds: IN_FLIGHT_RETRY_AFTER_SECONDS,
       },
@@ -999,8 +999,8 @@ export function startDaemon(opts: DaemonOptions = {}) {
         {
           ok: false,
           error: "shutting_down",
-          message: "RA daemon is shutting down; restart it and retry.",
-          plainMessage: "RA is stopping on this computer, so it cannot take this request. Your saved work is safe — start RA again, then try once more.",
+          message: `${BRAND.proseName} daemon is shutting down; restart it and retry.`,
+          plainMessage: `${BRAND.proseName} is stopping on this computer, so it cannot take this request. Your saved work is safe — start ${BRAND.proseName} again, then try once more.`,
         },
         503,
       );
@@ -1036,7 +1036,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
               ok: false,
               error: "too_many_auth_failures",
               message: `Too many wrong web tokens from this address; retry after ${retryAfterSeconds} seconds.`,
-              plainMessage: `Too many wrong sign-in codes were tried from here, so RA is pausing sign-in attempts for a bit. Wait ${retryAfterSeconds} seconds, then try again with the right code.`,
+              plainMessage: `Too many wrong sign-in codes were tried from here, so ${BRAND.proseName} is pausing sign-in attempts for a bit. Wait ${retryAfterSeconds} seconds, then try again with the right code.`,
               retryAfterSeconds,
             },
             429,
@@ -1067,7 +1067,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
             ok: false,
             error: "unauthorized: web token required",
             plainMessage:
-              "This browser is not paired with RA yet, or its pairing has expired. Open the Board link RA printed when it started — it carries the sign-in code — and RA will pair this browser again.",
+              `This browser is not paired with ${BRAND.proseName} yet, or its pairing has expired. Open the Board link ${BRAND.proseName} printed when it started — it carries the sign-in code — and ${BRAND.proseName} will pair this browser again.`,
           },
           401,
         );
@@ -1122,7 +1122,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
             ok: false,
             error: "body_too_large",
             message: `Request body exceeds the ${cap.toLocaleString()}-byte limit for ${path}; nothing was run or changed.`,
-            plainMessage: "That was too much to send at once, so RA did not read it and nothing changed. Send a shorter version, or split it into smaller pieces.",
+            plainMessage: `That was too much to send at once, so ${BRAND.proseName} did not read it and nothing changed. Send a shorter version, or split it into smaller pieces.`,
             limit: cap,
           },
           413,
@@ -1135,7 +1135,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
             ok: false,
             error: "body_timeout",
             message: `Request body did not finish arriving within ${bodyReadTimeoutMs.toLocaleString()} ms; nothing was run or changed.`,
-            plainMessage: "That took too long to arrive, so RA stopped waiting and nothing changed. Check your connection and try sending it again.",
+            plainMessage: `That took too long to arrive, so ${BRAND.proseName} stopped waiting and nothing changed. Check your connection and try sending it again.`,
             timeoutMs: bodyReadTimeoutMs,
           },
           408,
@@ -1148,7 +1148,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
             ok: false,
             error: "body_unreadable",
             message: "Request body could not be read; nothing was run or changed.",
-            plainMessage: "RA could not read what was sent, so nothing changed. Try sending it again.",
+            plainMessage: `${BRAND.proseName} could not read what was sent, so nothing changed. Try sending it again.`,
           },
           400,
           cookieHeaders,
@@ -1213,7 +1213,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
             ok: false,
             error: "too_many_streams",
             message: `Too many live Board streams: the limit is ${sseHub.cap} concurrent subscribers; close another Board tab and retry.`,
-            plainMessage: "RA already has as many live Board windows open as it can handle, so this one could not connect. Close another RA Board window, then try again.",
+            plainMessage: `${BRAND.proseName} already has as many live Board windows open as it can handle, so this one could not connect. Close another ${BRAND.proseName} Board window, then try again.`,
             limit: sseHub.cap,
           },
           503,
@@ -1466,7 +1466,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
       try { stoppedWorkflow = boardWorkflow.stop(); } catch { /* wind-down continues */ }
       sseHub.broadcast("shutdown", {
         reason: cleanReason,
-        message: "RA daemon is shutting down.",
+        message: `${BRAND.proseName} daemon is shutting down.`,
         plainMessage: `${BRAND.proseName} stopped on this computer.`,
       });
       const sseSubscribersClosed = sseHub.closeAll();

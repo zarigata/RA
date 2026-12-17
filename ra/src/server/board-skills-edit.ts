@@ -40,6 +40,7 @@
 //   network, scripts stay inert and untouched.
 
 import { randomUUID } from "node:crypto";
+import { BRAND } from "../brand.ts";
 import { chmodSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -211,12 +212,12 @@ type NameCheck =
 function checkInput(input: unknown, verb: string): NameCheck {
   const pick = `Pick Edit this skill on a card and try again. Nothing was changed.`;
   if (!input || typeof input !== "object" || Array.isArray(input)) {
-    return { ok: false, outcome: fail(400, "skill_edit_invalid", `skill edit ${verb} needs a JSON object {name, …}`, `RA could not tell which skill to edit. ${pick}`) };
+    return { ok: false, outcome: fail(400, "skill_edit_invalid", `skill edit ${verb} needs a JSON object {name, …}`, `${BRAND.proseName} could not tell which skill to edit. ${pick}`) };
   }
   const body = input as Record<string, unknown>;
   for (const field of PATH_FIELDS) {
     if (field in body) {
-      return { ok: false, outcome: fail(400, "skill_edit_path_refused", `skill edit takes a skill name only — '${field}' is never accepted`, `RA edits skills by name only, never by file location. ${pick}`) };
+      return { ok: false, outcome: fail(400, "skill_edit_path_refused", `skill edit takes a skill name only — '${field}' is never accepted`, `${BRAND.proseName} edits skills by name only, never by file location. ${pick}`) };
     }
   }
   if ("newName" in body || "rename" in body) {
@@ -224,14 +225,14 @@ function checkInput(input: unknown, verb: string): NameCheck {
   }
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name) {
-    return { ok: false, outcome: fail(400, "skill_edit_name_required", `skill edit ${verb} needs {name}`, `RA could not tell which skill to edit. ${pick}`) };
+    return { ok: false, outcome: fail(400, "skill_edit_name_required", `skill edit ${verb} needs {name}`, `${BRAND.proseName} could not tell which skill to edit. ${pick}`) };
   }
   if (name.length > SKILL_EDIT_NAME_CAP || !NAME_RE.test(name)) {
-    return { ok: false, outcome: fail(400, "skill_edit_name_invalid", `'${name.slice(0, 80)}' is not a skill name RA can edit`, `That is not a skill name RA can edit. ${pick}`) };
+    return { ok: false, outcome: fail(400, "skill_edit_name_invalid", `'${name.slice(0, 80)}' is not a skill name ${BRAND.proseName} can edit`, `That is not a skill name ${BRAND.proseName} can edit. ${pick}`) };
   }
   const mode = body.mode === undefined ? "starter" : body.mode;
   if (mode !== "starter" && mode !== "advanced") {
-    return { ok: false, outcome: fail(400, "skill_edit_mode_invalid", "skill edit mode must be 'starter' or 'advanced'", `RA could not tell which editor to open. ${pick}`) };
+    return { ok: false, outcome: fail(400, "skill_edit_mode_invalid", "skill edit mode must be 'starter' or 'advanced'", `${BRAND.proseName} could not tell which editor to open. ${pick}`) };
   }
   return { ok: true, name, mode, body };
 }
@@ -257,38 +258,38 @@ function lockFor(r: Resolved, mode: SkillEditMode, plainName: string): { reason:
   const { copy } = r;
   if (copy.source === "bundled") {
     return {
-      reason: `'${copy.dir}' is a bundled skill shipped with RA — bundled skills are never edited in place. Make your own copy with the same name to cover it, or edit that copy.`,
-      plain: `“${plainName}” is built into RA, so it cannot be edited here. Make your own skill with the same name instead — yours will cover the built-in one, and you can edit yours any time. Nothing was changed.`,
+      reason: `'${copy.dir}' is a bundled skill shipped with ${BRAND.proseName} — bundled skills are never edited in place. Make your own copy with the same name to cover it, or edit that copy.`,
+      plain: `“${plainName}” is built into ${BRAND.proseName}, so it cannot be edited here. Make your own skill with the same name instead — yours will cover the built-in one, and you can edit yours any time. Nothing was changed.`,
     };
   }
   if (copy.symlink) {
     return {
-      reason: `'${copy.dir}' is a symlink — RA never edits through symlinks. Edit the real folder, or replace the link with a real copy.`,
-      plain: `“${plainName}” is a shortcut (a link) to a folder somewhere else, and RA never edits through shortcuts. Nothing was changed.`,
+      reason: `'${copy.dir}' is a symlink — ${BRAND.proseName} never edits through symlinks. Edit the real folder, or replace the link with a real copy.`,
+      plain: `“${plainName}” is a shortcut (a link) to a folder somewhere else, and ${BRAND.proseName} never edits through shortcuts. Nothing was changed.`,
     };
   }
   if (!copy.owned) {
     return {
-      reason: `'${copy.dir}' lives in a compat folder RA reads but does not own — RA never writes there. Copy it into ~/.ra/skills (or the project's .ra/skills) to edit it here.`,
-      plain: `“${plainName}” lives in a folder RA reads but does not look after, so RA will not edit it there. The advanced view shows the exact folder if you want to edit it by hand. Nothing was changed.`,
+      reason: `'${copy.dir}' lives in a compat folder ${BRAND.proseName} reads but does not own — ${BRAND.proseName} never writes there. Copy it into ~/.ra/skills (or the project's .ra/skills) to edit it here.`,
+      plain: `“${plainName}” lives in a folder ${BRAND.proseName} reads but does not look after, so ${BRAND.proseName} will not edit it there. The advanced view shows the exact folder if you want to edit it by hand. Nothing was changed.`,
     };
   }
   if (!r.raw) {
     return {
       reason: `'${copy.path}' could not be read, so there is nothing safe to edit.`,
-      plain: `RA could not read “${plainName}”, so there is nothing safe to edit. Nothing was changed.`,
+      plain: `${BRAND.proseName} could not read “${plainName}”, so there is nothing safe to edit. Nothing was changed.`,
     };
   }
   if (r.fmName && r.fmName !== copy.dir.split(/[\\/]/).pop()) {
     return {
       reason: `frontmatter name '${r.fmName}' does not match the folder name — fix that by hand first; editing here keeps the name and would not repair the mismatch.`,
-      plain: `“${plainName}” has a name inside the file that does not match its folder, so RA will not edit it here until that is fixed by hand. Nothing was changed.`,
+      plain: `“${plainName}” has a name inside the file that does not match its folder, so ${BRAND.proseName} will not edit it here until that is fixed by hand. Nothing was changed.`,
     };
   }
   if (r.body.length > SKILL_EDIT_INSTRUCTIONS_CAP) {
     return {
       reason: `instructions are ${r.body.length} chars, over the ${SKILL_EDIT_INSTRUCTIONS_CAP}-char injection cap — the Board editor refuses rather than truncating into loss. Edit ${copy.path} by hand, or split the skill.`,
-      plain: `“${plainName}” has more instructions than RA reads from one skill, so this editor will not touch it — trimming it here could lose words. The advanced view shows the exact file if you want to edit it by hand. Nothing was changed.`,
+      plain: `“${plainName}” has more instructions than ${BRAND.proseName} reads from one skill, so this editor will not touch it — trimming it here could lose words. The advanced view shows the exact file if you want to edit it by hand. Nothing was changed.`,
     };
   }
   if (mode === "starter" && looksSecretBearing(`${r.description}\n${r.whenToUse ?? ""}\n${r.body}`)) {
@@ -308,7 +309,7 @@ export function loadBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
   const home = opts.home ?? homedir();
   const r = resolveWinning(name, opts);
   if (!r) {
-    return fail(404, "skill_edit_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, "RA could not find that skill — it may have been removed. Reload the page to see the current list. Nothing was changed.");
+    return fail(404, "skill_edit_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, `${BRAND.proseName} could not find that skill — it may have been removed. Reload the page to see the current list. Nothing was changed.`);
   }
   const plainName = plainDisplayName(name, "A saved skill");
   const lock = lockFor(r, mode, plainName);
@@ -423,14 +424,14 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
   const { name, mode, body } = check;
   const plainName = plainDisplayName(name, "A saved skill");
   if (opts.busy?.()) {
-    return fail(409, "skill_edit_busy", "a Board run/workflow is active — skill edits refuse while RA is working; stop it or let it finish, then save again", "RA is working on something you started here right now. Let it finish, or press Stop first, then save the skill. Nothing was changed.");
+    return fail(409, "skill_edit_busy", `a Board run/workflow is active — skill edits refuse while ${BRAND.proseName} is working; stop it or let it finish, then save again`, `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first, then save the skill. Nothing was changed.`);
   }
   const description = typeof body.description === "string" ? oneLine(body.description) : "";
   const whenToUse = typeof body.whenToUse === "string" ? oneLine(body.whenToUse) : "";
   const instructions = typeof body.instructions === "string" ? body.instructions.trim() : "";
   const baseSha256 = typeof body.baseSha256 === "string" ? body.baseSha256 : "";
   if (!baseSha256) {
-    return fail(400, "skill_edit_base_required", "skill edit save needs baseSha256 from the load step — open the editor again so RA can bind the save to the file you saw", "RA needs to open the skill again before saving, so it can be sure it is changing the words you saw. Nothing was changed.");
+    return fail(400, "skill_edit_base_required", `skill edit save needs baseSha256 from the load step — open the editor again so ${BRAND.proseName} can bind the save to the file you saw`, `${BRAND.proseName} needs to open the skill again before saving, so it can be sure it is changing the words you saw. Nothing was changed.`);
   }
   if (!description) {
     return fail(400, "skill_edit_description_required", "description is required (one line, shown on the skill card)", "Say what the skill does in one line — that line is what you will see on its card. Nothing was changed.");
@@ -442,32 +443,32 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
     return fail(400, "skill_edit_when_too_long", `when-to-use is ${whenToUse.length} chars; ${SKILL_EDIT_LINE_CAP} is the most`, `The “when to use it” line is too long (${whenToUse.length} characters; ${SKILL_EDIT_LINE_CAP} is the most). Nothing was changed.`);
   }
   if (!instructions) {
-    return fail(400, "skill_edit_instructions_required", "instructions are required — a skill with no instructions does nothing", "Write the instructions RA should follow when it uses this skill — the steps, in your own words. Nothing was changed.");
+    return fail(400, "skill_edit_instructions_required", "instructions are required — a skill with no instructions does nothing", `Write the instructions ${BRAND.proseName} should follow when it uses this skill — the steps, in your own words. Nothing was changed.`);
   }
   if (instructions.length > SKILL_EDIT_INSTRUCTIONS_CAP) {
-    return fail(400, "skill_edit_instructions_too_long", `instructions are ${instructions.length} chars; ${SKILL_EDIT_INSTRUCTIONS_CAP} is the most RA will read from one skill`, `Those instructions are too long (${instructions.length} characters; ${SKILL_EDIT_INSTRUCTIONS_CAP} is the most RA will read from one skill). Split the job into two skills, or trim the detail. Nothing was changed.`);
+    return fail(400, "skill_edit_instructions_too_long", `instructions are ${instructions.length} chars; ${SKILL_EDIT_INSTRUCTIONS_CAP} is the most ${BRAND.proseName} will read from one skill`, `Those instructions are too long (${instructions.length} characters; ${SKILL_EDIT_INSTRUCTIONS_CAP} is the most ${BRAND.proseName} will read from one skill). Split the job into two skills, or trim the detail. Nothing was changed.`);
   }
   const r = resolveWinning(name, opts);
   if (!r) {
-    return fail(404, "skill_edit_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, "RA could not find that skill — it may have been removed. Reload the page to see the current list. Nothing was changed.");
+    return fail(404, "skill_edit_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, `${BRAND.proseName} could not find that skill — it may have been removed. Reload the page to see the current list. Nothing was changed.`);
   }
   const lock = lockFor(r, mode, plainName);
   if (lock) {
     return fail(422, "skill_edit_locked", lock.reason, lock.plain);
   }
   if (sha256Hex(r.raw) !== baseSha256) {
-    return fail(409, "skill_edit_changed", `'${r.copy.path}' changed on disk since the editor loaded it — save refused so nothing is overwritten unseen. Reopen the editor to see the current words.`, `“${plainName}” changed on this computer since you opened it, so RA will not save over words you have not seen. Close the editor and open it again to see the current words. Nothing was changed.`);
+    return fail(409, "skill_edit_changed", `'${r.copy.path}' changed on disk since the editor loaded it — save refused so nothing is overwritten unseen. Reopen the editor to see the current words.`, `“${plainName}” changed on this computer since you opened it, so ${BRAND.proseName} will not save over words you have not seen. Close the editor and open it again to see the current words. Nothing was changed.`);
   }
   const prevText = `${r.description}\n${r.whenToUse ?? ""}\n${r.body}`;
   const nextText = `${description}\n${whenToUse}\n${instructions}`;
   if (!noNewSecrets(prevText, nextText)) {
-    return fail(422, "skill_edit_secret_refused", "the edited text introduces a new secret-looking value (password, key, or token). Skill text is shown to the model when the skill is used, so RA will not save a new secret into one. Existing secret-looking text may be preserved or removed in Advanced, never added.", "The new words look like they contain a secret — a password, key, or token. Skills are shown to the AI when used, so RA will not save secrets into one. Take the secret out and describe where RA should find it instead. Nothing was changed.");
+    return fail(422, "skill_edit_secret_refused", `the edited text introduces a new secret-looking value (password, key, or token). Skill text is shown to the model when the skill is used, so ${BRAND.proseName} will not save a new secret into one. Existing secret-looking text may be preserved or removed in Advanced, never added.`, `The new words look like they contain a secret — a password, key, or token. Skills are shown to the AI when used, so ${BRAND.proseName} will not save secrets into one. Take the secret out and describe where ${BRAND.proseName} should find it instead. Nothing was changed.`);
   }
   const content = rebuildSkillMarkdown(r.raw, name, description, whenToUse, instructions);
   try {
     // Re-check the binding immediately before the rename window.
     if (sha256Hex(readFileSync(r.copy.path, "utf-8")) !== baseSha256) {
-      return fail(409, "skill_edit_changed", `'${r.copy.path}' changed on disk since the editor loaded it — save refused.`, `“${plainName}” changed on this computer since you opened it, so RA will not save over words you have not seen. Nothing was changed.`);
+      return fail(409, "skill_edit_changed", `'${r.copy.path}' changed on disk since the editor loaded it — save refused.`, `“${plainName}” changed on this computer since you opened it, so ${BRAND.proseName} will not save over words you have not seen. Nothing was changed.`);
     }
     atomicWrite(r.copy.path, content);
   } catch {
@@ -493,7 +494,7 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
     }
   }
   const importedNote = manifest
-    ? " This skill was imported, so it is now marked as changed by you since import — RA no longer presents it as the pristine imported copy."
+    ? ` This skill was imported, so it is now marked as changed by you since import — ${BRAND.proseName} no longer presents it as the pristine imported copy.`
     : "";
   return {
     ok: true,
@@ -505,7 +506,7 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
       sha256: sha256Hex(content),
       ...(importedEdited ? { importedEdited: true } : {}),
       message: `Saved '${name}' (${r.copy.source}) at ${r.copy.path}.${importedNote}${annotateWarning} Editing counts as no use.`,
-      plainMessage: `Saved “${plainName}”. RA will follow the new words next time you use it.${importedNote}${annotateWarning} Saving ran nothing and counts as no use.`,
+      plainMessage: `Saved “${plainName}”. ${BRAND.proseName} will follow the new words next time you use it.${importedNote}${annotateWarning} Saving ran nothing and counts as no use.`,
     },
   };
 }

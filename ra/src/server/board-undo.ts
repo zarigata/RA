@@ -19,6 +19,7 @@
 // and honest counts. No model calls, no network.
 
 import { createHash, randomUUID } from "node:crypto";
+import { BRAND } from "../brand.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { diffLines } from "../diff.ts";
 import {
@@ -415,7 +416,7 @@ export class BoardUndoManager {
    */
   preview(): UndoOutcome<{ preview: UndoPreview | null; token?: string; expiresAt?: number; message?: string }> {
     if (this.busyFn()) {
-      return fail(409, "undo_busy", "RA is working on something you started here right now. Let it finish, or press Stop first — undoing mid-work would fight it. Nothing was changed.");
+      return fail(409, "undo_busy", `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first — undoing mid-work would fight it. Nothing was changed.`);
     }
     const list = listCheckpoints(this.cwd);
     const cp = list[0];
@@ -425,7 +426,7 @@ export class BoardUndoManager {
         value: {
           preview: null,
           message:
-            "There is nothing to undo yet. Before RA changes any file it saves a copy of the original — that copy becomes your undo point, and it will be listed here.",
+            `There is nothing to undo yet. Before ${BRAND.proseName} changes any file it saves a copy of the original — that copy becomes your undo point, and it will be listed here.`,
         },
       };
     }
@@ -465,7 +466,7 @@ export class BoardUndoManager {
     }
     if (this.busyFn()) {
       // Approval kept, mirroring workflow launch: retry after Stop.
-      return fail(409, "undo_busy", "RA is working on something you started here right now. Let it finish, or press Stop first — your undo approval is kept until it expires. Nothing was changed.");
+      return fail(409, "undo_busy", `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first — your undo approval is kept until it expires. Nothing was changed.`);
     }
     // One-time: consumed whatever happens next, so it cannot replay.
     this.tokens.delete(token);

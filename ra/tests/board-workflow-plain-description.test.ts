@@ -76,7 +76,7 @@ describe("unknown workflows are translated, not leaked", () => {
       "Watch the daemon over SSE and the API, note the pid and lane token use for the shop page",
     );
     expect(JARGON.test(infra.text)).toBe(false);
-    expect(infra.text).toContain("RA on this computer");
+    expect(infra.text).toContain("FeverBug on this computer");
     expect(infra.text).toContain("live updates");
   });
 
@@ -169,7 +169,7 @@ describe("automatic-checks wording: starter never says test(s)", () => {
       expect(out.text).toContain("automatic check");
     }
     expect(plainWorkflowDescription("matrix-refresh", known[2]![1]).text).toBe(
-      "Draft updates to how RA talks to each AI model, run quick automatic checks on them, then apply only the ones that pass.",
+      "Draft updates to how FeverBug talks to each AI model, run quick automatic checks on them, then apply only the ones that pass.",
     );
   });
 

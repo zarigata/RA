@@ -26,6 +26,7 @@
 //   and are only named.
 
 import { homedir } from "node:os";
+import { BRAND } from "../brand.ts";
 import { getSkill, type SkillSource } from "../skills.ts";
 import { skillUsageCounts, type SkillUsageCount } from "../skills-usage.ts";
 import {
@@ -164,20 +165,20 @@ export interface BoardSkillShowOptions {
 /** Resolve one skill by name for the Board viewer. Pure read. */
 export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {}): SkillShowOutcome {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
-    return fail(400, "skill_show_invalid", "skill show needs a JSON object {name}", "RA could not tell which skill to open. Pick Read this skill on a card and try again.");
+    return fail(400, "skill_show_invalid", "skill show needs a JSON object {name}", `${BRAND.proseName} could not tell which skill to open. Pick Read this skill on a card and try again.`);
   }
   const body = input as Record<string, unknown>;
   for (const field of PATH_FIELDS) {
     if (field in body) {
-      return fail(400, "skill_show_path_refused", `skill show takes a skill name only — '${field}' is never accepted`, "RA opens skills by name only, never by file location. Pick Read this skill on a card.");
+      return fail(400, "skill_show_path_refused", `skill show takes a skill name only — '${field}' is never accepted`, `${BRAND.proseName} opens skills by name only, never by file location. Pick Read this skill on a card.`);
     }
   }
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name) {
-    return fail(400, "skill_show_name_required", "skill show needs {name}", "RA could not tell which skill to open. Pick Read this skill on a card and try again.");
+    return fail(400, "skill_show_name_required", "skill show needs {name}", `${BRAND.proseName} could not tell which skill to open. Pick Read this skill on a card and try again.`);
   }
   if (name.length > SKILL_SHOW_NAME_CAP || !NAME_RE.test(name)) {
-    return fail(400, "skill_show_name_invalid", `'${name.slice(0, 80)}' is not a skill name RA can open`, "That is not a skill name RA can open. Pick Read this skill on a card.");
+    return fail(400, "skill_show_name_invalid", `'${name.slice(0, 80)}' is not a skill name ${BRAND.proseName} can open`, `That is not a skill name ${BRAND.proseName} can open. Pick Read this skill on a card.`);
   }
   const home = opts.home ?? homedir();
   const skill = getSkill(name, opts.cwd ?? process.cwd(), {
@@ -185,7 +186,7 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
     ...(opts.bundledDir ? { bundledDir: opts.bundledDir } : {}),
   });
   if (!skill) {
-    return fail(404, "skill_show_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, "RA could not find that skill — it may have been removed. Reload the page to see the current list.");
+    return fail(404, "skill_show_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, `${BRAND.proseName} could not find that skill — it may have been removed. Reload the page to see the current list.`);
   }
   const rawBody = skill.body;
   const capped = rawBody.length > SKILL_SHOW_BODY_CAP ? rawBody.slice(0, SKILL_SHOW_BODY_CAP) : rawBody;
@@ -244,7 +245,7 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
       ...(imported ? { imported } : {}),
       ...usageShape,
       summary: `${skill.name} (${skill.source}) — ${words} word${words === 1 ? "" : "s"} of instructions${rawBody.length > SKILL_SHOW_BODY_CAP ? `, shown to the ${SKILL_SHOW_BODY_CAP}-char injection cap` : ""}. Reading is not a use.`,
-      plainSummary: `${plainName} is ${sourcePlain}. Its instructions are ${words} word${words === 1 ? "" : "s"}${rawBody.length > SKILL_SHOW_BODY_CAP ? " — only the first part is shown, exactly as much as RA would follow" : ""}. Reading it runs nothing and counts as no use.`,
+      plainSummary: `${plainName} is ${sourcePlain}. Its instructions are ${words} word${words === 1 ? "" : "s"}${rawBody.length > SKILL_SHOW_BODY_CAP ? ` — only the first part is shown, exactly as much as ${BRAND.proseName} would follow` : ""}. Reading it runs nothing and counts as no use.`,
     },
   };
 }

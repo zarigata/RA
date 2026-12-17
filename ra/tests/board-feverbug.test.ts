@@ -9,6 +9,11 @@
 
 import { describe, expect, test } from "bun:test";
 import { BRAND } from "../src/brand.ts";
+import { plainCostClass } from "../src/server/board-workflow.ts";
+import { showBoardSkill } from "../src/server/board-skills-show.ts";
+import { plainMessageText, plainSkillSource } from "../src/server/plain-words.ts";
+import { plainRole } from "../src/server/transcript.ts";
+
 import {
   AgentTreeStore,
   BOARD_CSS,
@@ -203,5 +208,71 @@ describe("FEVERBUG Board body copy (P12.5 slice 2)", () => {
     expect(CLIENT_JS).toContain(`what ${P} answered`);
     expect(CLIENT_JS).toContain(`and ${P} will help you sharpen it`);
     expect(() => new Function(CLIENT_JS)).not.toThrow();
+  });
+});
+
+describe("FEVERBUG client dynamic + API plainMessage labels (P12.5 slice 3)", () => {
+  const P = BRAND.proseName;
+
+  test("client dynamic strings (toasts/status/empty/aria) say FeverBug", () => {
+    for (const phrase of [
+      `${P} needs your okay`,
+      `Tell ${P} what to build first`,
+      `Could not reach ${P} on this computer`,
+      `${P} is on it`,
+      `Here is what ${P} did`,
+      `${P} wants to run a command on this computer`,
+      `Built into ${P}`,
+      `Only ${P}`,
+      `${P} could not open that skill`,
+      `${P} could not build that plan`,
+      `while ${P} works`,
+    ]) {
+      expect(CLIENT_JS).toContain(phrase);
+    }
+    // No stale standalone-RA dynamic phrasing ships to the client.
+    expect(CLIENT_JS).not.toMatch(/['"]RA\b/);
+    expect(CLIENT_JS).not.toMatch(/\bRA (needs|will|can|cannot|could|is|wants|follows|treats|counts|refuses|never|already|did|has)\b/);
+    expect(() => new Function(CLIENT_JS)).not.toThrow();
+  });
+
+  test("API plainMessage/plain fields say FeverBug, machine keys unchanged", () => {
+    const bad = showBoardSkill(null);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(bad.error).toBe("skill_show_invalid");
+      expect(bad.plainMessage).toContain(`${P} could not tell which skill to open`);
+      expect(bad.plainMessage).not.toMatch(/\bRA\b/);
+    }
+    const hostile = showBoardSkill({ name: "x".repeat(500) });
+    expect(hostile.ok).toBe(false);
+    if (!hostile.ok) expect(hostile.plainMessage).toContain(`skill name ${P} can open`);
+    expect(plainCostClass("live")).toContain(`${P} sets a size limit`);
+    expect(plainCostClass("live")).not.toMatch(/\bRA\b/);
+    expect(plainRole("assistant")).toBe(P);
+    expect(plainRole("user")).toBe("You");
+    expect(plainSkillSource("bundled")).toContain(P);
+  });
+
+  test("plainMessageText brands upstream raw text, compat ids survive", () => {
+    const out = plainMessageText("RA could not read RA.md; set RA_HOME or check ~/.ra first. RA's call.").text;
+    expect(out).toContain(`${P} could not read RA.md`);
+    expect(out).toContain("RA_HOME");
+    expect(out).toContain(".ra in your home folder");
+    expect(out).toContain(`${P}'s call`);
+    expect(plainMessageText("").text).toBe("");
+    expect(plainMessageText(null).text).toBe("");
+    expect(plainMessageText(42).text).toBe("");
+    expect(plainMessageText("RA ".repeat(5000)).text).not.toMatch(/\bRA\b/);
+  });
+
+  test("compat strings unchanged in rendered page + client", () => {
+    const page = html("advanced");
+    expect(page).toContain('id="ra-state"');
+    expect(page).toContain("<code>~/.ra/skills</code>");
+    expect(CLIENT_JS).toContain("~/.ra/skill-usage.jsonl");
+    expect(BRAND.compat.stateDir).toBe("~/.ra");
+    expect(BRAND.compat.projectFile).toBe("RA.md");
+    expect(BRAND.compat.envPrefixes).toContain("RA_");
   });
 });

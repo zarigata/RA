@@ -25,6 +25,7 @@
 // before display. No model calls, no network.
 
 import { randomUUID } from "node:crypto";
+import { BRAND } from "../brand.ts";
 import { stripSecrets } from "../promptup-project.ts";
 import {
   executeSkillRemoval,
@@ -130,25 +131,25 @@ function plainRefusal(e: SkillRemoveError, name: string): { status: number; mess
   let plain: string;
   switch (e.kind) {
     case "bundled":
-      plain = `${shown} is built into RA, so it cannot be removed. You can add your own skill with the same name to cover it up instead. Nothing was removed.`;
+      plain = `${shown} is built into ${BRAND.proseName}, so it cannot be removed. You can add your own skill with the same name to cover it up instead. Nothing was removed.`;
       break;
     case "compat":
-      plain = `${shown} lives in a folder RA reads but does not look after, so RA will not delete from there. The advanced view shows the exact folder if you want to remove it by hand. Nothing was removed.`;
+      plain = `${shown} lives in a folder ${BRAND.proseName} reads but does not look after, so ${BRAND.proseName} will not delete from there. The advanced view shows the exact folder if you want to remove it by hand. Nothing was removed.`;
       break;
     case "symlink":
-      plain = `${shown} is a shortcut (a link) to a folder somewhere else, and RA never deletes through shortcuts. Remove the link by hand if you mean it. Nothing was removed.`;
+      plain = `${shown} is a shortcut (a link) to a folder somewhere else, and ${BRAND.proseName} never deletes through shortcuts. Remove the link by hand if you mean it. Nothing was removed.`;
       break;
     case "not-found":
-      plain = `RA cannot find a skill called ${shown} to remove. Names must match the list exactly — RA never treats a name as a folder location. Nothing was removed.`;
+      plain = `${BRAND.proseName} cannot find a skill called ${shown} to remove. Names must match the list exactly — ${BRAND.proseName} never treats a name as a folder location. Nothing was removed.`;
       break;
     case "too-large":
-      plain = `That skill folder is too large for RA to remove safely here. The advanced view shows the exact folder to delete by hand. Nothing was removed.`;
+      plain = `That skill folder is too large for ${BRAND.proseName} to remove safely here. The advanced view shows the exact folder to delete by hand. Nothing was removed.`;
       break;
     case "changed":
       plain = `${shown} changed since the preview, so removing now would not match what you approved. Nothing was removed. Preview again to see a fresh check.`;
       break;
     default:
-      plain = `That is not a skill name RA can match — pick a skill from the list. Nothing was removed.`;
+      plain = `That is not a skill name ${BRAND.proseName} can match — pick a skill from the list. Nothing was removed.`;
   }
   const status = e.kind === "not-found" ? 404 : e.kind === "changed" ? 409 : e.kind === "usage" ? 400 : 422;
   return { status, message: plain, detail };
@@ -221,7 +222,7 @@ export class BoardSkillRemoveManager {
       ...(copy.description ? { description: clean(copy.description) } : {}),
       ...(copy.problem ? { problem: clean(copy.problem) } : {}),
       plain: copy.problem
-        ? `${sourcePlain(copy.source)} that is currently broken and RA cannot use it right now`
+        ? `${sourcePlain(copy.source)} that is currently broken and ${BRAND.proseName} cannot use it right now`
         : `${sourcePlain(copy.source)}${desc?.text ? ` — ${desc.text.replace(/\.+$/, "")}` : ""}`,
       ...(desc?.privateFile ? { plainPrivateFile: true } : {}),
     };
@@ -233,11 +234,11 @@ export class BoardSkillRemoveManager {
     const underneath = plan.underneath.map((c) => this.copyView(c, plan.name));
     let shadowPlain: string;
     if (!plan.visible && hiddenBy.length) {
-      shadowPlain = `This copy is currently hidden behind ${hiddenBy[0]!.plain}. Removing it will not change which “${plainDisplayName(plan.name, "a saved skill")}” RA uses — that stays the hidden-behind copy.`;
+      shadowPlain = `This copy is currently hidden behind ${hiddenBy[0]!.plain}. Removing it will not change which “${plainDisplayName(plan.name, "a saved skill")}” ${BRAND.proseName} uses — that stays the hidden-behind copy.`;
     } else if (underneath.length) {
-      shadowPlain = `Underneath this copy is ${underneath[0]!.plain}. Removing this one reveals it: RA will start using that copy of “${plainDisplayName(plan.name, "a saved skill")}” instead${underneath.length > 1 ? `, and ${underneath.length - 1} more cop${underneath.length === 2 ? "y sits" : "ies sit"} below that` : ""}.`;
+      shadowPlain = `Underneath this copy is ${underneath[0]!.plain}. Removing this one reveals it: ${BRAND.proseName} will start using that copy of “${plainDisplayName(plan.name, "a saved skill")}” instead${underneath.length > 1 ? `, and ${underneath.length - 1} more cop${underneath.length === 2 ? "y sits" : "ies sit"} below that` : ""}.`;
     } else {
-      shadowPlain = `There is no other copy underneath. Removing this one means RA forgets “${plainDisplayName(plan.name, "a saved skill")}” entirely until you add it again.`;
+      shadowPlain = `There is no other copy underneath. Removing this one means ${BRAND.proseName} forgets “${plainDisplayName(plan.name, "a saved skill")}” entirely until you add it again.`;
     }
     const warnings: string[] = [];
     const plainWarnings: string[] = [];
@@ -247,8 +248,8 @@ export class BoardSkillRemoveManager {
     const shadowCopy = !plan.visible && hiddenBy.length ? hiddenBy[0] : underneath[0];
     if (shadowCopy?.plainPrivateFile) privateFile = true;
     if (target.problem) {
-      warnings.push(`This copy is currently broken and RA refuses to use it: ${clean(target.problem)}. Removing it clears the name${underneath.length ? " and reveals the copy underneath" : ""}.`);
-      plainWarnings.push(`This copy is currently broken and RA cannot use it right now. Removing it clears the name${underneath.length ? " and reveals the copy underneath" : ""}.`);
+      warnings.push(`This copy is currently broken and ${BRAND.proseName} refuses to use it: ${clean(target.problem)}. Removing it clears the name${underneath.length ? " and reveals the copy underneath" : ""}.`);
+      plainWarnings.push(`This copy is currently broken and ${BRAND.proseName} cannot use it right now. Removing it clears the name${underneath.length ? " and reveals the copy underneath" : ""}.`);
     }
     if (target.imported) {
       for (const t of target.imported.tampered) {
@@ -258,9 +259,9 @@ export class BoardSkillRemoveManager {
         plainWarnings.push(`Heads up: ${plain.text}.`);
       }
       if (target.imported.scripts.length) {
-        warnings.push(`It carries script files (${target.imported.scripts.join(", ")}). RA never ran them; removing the skill deletes them with the folder.`);
+        warnings.push(`It carries script files (${target.imported.scripts.join(", ")}). ${BRAND.proseName} never ran them; removing the skill deletes them with the folder.`);
         if (target.imported.scripts.some((f) => plainFileName(f) === "a private file")) privateFile = true;
-        plainWarnings.push(`It carries script files (${plainFileList(target.imported.scripts)}). RA never ran them; removing the skill deletes them with the folder.`);
+        plainWarnings.push(`It carries script files (${plainFileList(target.imported.scripts)}). ${BRAND.proseName} never ran them; removing the skill deletes them with the folder.`);
       }
     }
     warnings.push("Only this one skill folder is deleted. Nothing else on this computer is touched, and you can add the skill again later.");
@@ -289,7 +290,7 @@ export class BoardSkillRemoveManager {
       shadowPlain,
       ...(target.imported
         ? {
-            provenancePlain: `You added this skill — ${sourcePlainWords!.text}${importedWhen === "no date saved" ? "" : `, ${importedWhen}`}. RA treats added skills as untrusted and never ran any scripts for it.`,
+            provenancePlain: `You added this skill — ${sourcePlainWords!.text}${importedWhen === "no date saved" ? "" : `, ${importedWhen}`}. ${BRAND.proseName} treats added skills as untrusted and never ran any scripts for it.`,
             imported: {
               source: clean(target.imported.source),
               ...(target.imported.finalUrl ? { finalUrl: clean(target.imported.finalUrl) } : {}),
@@ -306,14 +307,14 @@ export class BoardSkillRemoveManager {
       warnings,
       plainWarnings,
       ...(privateFile ? { privateFile: true } : {}),
-      summary: `Remove this skill? RA will forget how to do this${plan.visible && underneath.length ? " — and start using the copy underneath instead" : ""}. You can add it again later. Nothing is removed until you press the remove button below.`,
+      summary: `Remove this skill? ${BRAND.proseName} will forget how to do this${plan.visible && underneath.length ? " — and start using the copy underneath instead" : ""}. You can add it again later. Nothing is removed until you press the remove button below.`,
     };
   }
 
   /** Describe what would be removed; mutates nothing. */
   preview(input: unknown): SkillRemoveOutcome<{ preview: SkillRemovePreview; token: string; expiresAt: number }> {
     if (this.busyFn()) {
-      return fail(409, "skill_remove_busy", "RA is working on something you started here right now. Let it finish, or press Stop first, then remove the skill. Nothing was removed.");
+      return fail(409, "skill_remove_busy", `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first, then remove the skill. Nothing was removed.`);
     }
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return fail(400, "skill_remove_input_required", "Pick a skill from the list to remove. Nothing was removed.");
@@ -321,7 +322,7 @@ export class BoardSkillRemoveManager {
     const body = input as Record<string, unknown>;
     for (const field of PATH_FIELDS) {
       if (field in body) {
-        return fail(400, "skill_remove_path_refused", "This page never takes a folder or file location from the browser — RA finds the skill by name on this computer. Nothing was removed.", `client-supplied '${field}' refused`);
+        return fail(400, "skill_remove_path_refused", `This page never takes a folder or file location from the browser — ${BRAND.proseName} finds the skill by name on this computer. Nothing was removed.`, `client-supplied '${field}' refused`);
       }
     }
     const name = typeof body.name === "string" ? body.name : "";
@@ -337,7 +338,7 @@ export class BoardSkillRemoveManager {
         const r = plainRefusal(e, name);
         return fail(r.status, `skill_remove_${e.kind}`, r.message, r.detail);
       }
-      return fail(503, "skill_remove_unavailable", "RA could not check that skill just now. Nothing was removed — try again in a moment.");
+      return fail(503, "skill_remove_unavailable", `${BRAND.proseName} could not check that skill just now. Nothing was removed — try again in a moment.`);
     }
     this.prune();
     const token = randomUUID();
@@ -357,11 +358,11 @@ export class BoardSkillRemoveManager {
     }
     if (pending.expiresAt <= this.nowFn()) {
       this.tokens.delete(token);
-      return fail(410, "skill_remove_expired", "That preview expired (10 minutes), so RA will not remove from it. Nothing was removed. Preview the removal again to see a fresh check.");
+      return fail(410, "skill_remove_expired", `That preview expired (10 minutes), so ${BRAND.proseName} will not remove from it. Nothing was removed. Preview the removal again to see a fresh check.`);
     }
     if (this.busyFn()) {
       // Approval kept, mirroring import/undo: retry after Stop.
-      return fail(409, "skill_remove_busy", "RA is working on something you started here right now. Let it finish, or press Stop first — your remove approval is kept until it expires. Nothing was removed.");
+      return fail(409, "skill_remove_busy", `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first — your remove approval is kept until it expires. Nothing was removed.`);
     }
     // One-time: consumed whatever happens next, so it cannot replay.
     this.tokens.delete(token);
@@ -371,7 +372,7 @@ export class BoardSkillRemoveManager {
     } catch (e) {
       if (e instanceof SkillRemoveError) {
         const r = plainRefusal(e, pending.name);
-        return fail(r.status === 404 ? 409 : r.status, "skill_remove_changed", `\u201c${plainDisplayName(pending.name, "that skill")}\u201d is no longer there as previewed, so RA removed nothing. Preview again to see what exists now.`, r.detail);
+        return fail(r.status === 404 ? 409 : r.status, "skill_remove_changed", `\u201c${plainDisplayName(pending.name, "that skill")}\u201d is no longer there as previewed, so ${BRAND.proseName} removed nothing. Preview again to see what exists now.`, r.detail);
       }
       return fail(500, "skill_remove_failed", "Removing that skill failed on this computer. Preview again to see what exists now.");
     }
@@ -385,10 +386,10 @@ export class BoardSkillRemoveManager {
         : null;
       const usageKept = result.usageKept ? { total: result.usageKept.total, lastAt: result.usageKept.lastAt } : null;
       const sentence = (shown: string) => !result.wasVisible
-        ? `Removed the hidden ${result.origin === "project" ? "project" : "personal"} copy of \u201c${shown}\u201d. The copy RA uses is unchanged.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
+        ? `Removed the hidden ${result.origin === "project" ? "project" : "personal"} copy of \u201c${shown}\u201d. The copy ${BRAND.proseName} uses is unchanged.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
         : revealed
-          ? `Removed \u201c${shown}\u201d from ${result.origin === "project" ? "this project" : "your personal skills"}. The copy underneath — ${sourcePlain(revealed.source)} — is now the one RA uses.${usageKept ? ` Usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
-          : `Removed \u201c${shown}\u201d. RA has forgotten how to do this; you can add the skill again any time.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`;
+          ? `Removed \u201c${shown}\u201d from ${result.origin === "project" ? "this project" : "your personal skills"}. The copy underneath — ${sourcePlain(revealed.source)} — is now the one ${BRAND.proseName} uses.${usageKept ? ` Usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
+          : `Removed \u201c${shown}\u201d. ${BRAND.proseName} has forgotten how to do this; you can add the skill again any time.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`;
       const message = sentence(result.name);
       const plainMessage = sentence(plainDisplayName(result.name, "a saved skill"));
       return { ok: true, value: { name: result.name, origin: result.origin, removedDir: result.removedDir, wasVisible: result.wasVisible, revealed, usageKept, message, plainMessage } };

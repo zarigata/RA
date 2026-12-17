@@ -197,6 +197,121 @@ export function nativeOptions(opts: { temperature?: number; contextTokens?: numb
   return Object.keys(options).length ? { options } : {};
 }
 
+/**
+ * Served-context read (ROADMAP local-lane context floor, 2026-12-09
+ * meta-watch): what window the serving host will ACTUALLY give this
+ * model, as opposed to the architecture maximum. Native Ollama: the
+ * Modelfile `num_ctx` pin in /api/show `parameters` is the served
+ * default (Ollama otherwise defaults to ~4k under 24 GiB VRAM);
+ * `model_info *.context_length` is the architecture ceiling the
+ * served window can never exceed. OpenAI-compat local servers
+ * (LM Studio / llama.cpp) fix context at load time and annotate
+ * /v1/models — that annotation IS the served window. Hostile values
+ * (zero/negative/non-numeric/absurd) never parse as a window: the
+ * result is unknown with the malformed field named, never a crash
+ * and never a silently-trusted number.
+ */
+export interface ServedContextInfo {
+  /** Window the host serves by default; null = host does not say. */
+  servedTokens: number | null;
+  /** Architecture ceiling (native model_info); null when unreported. */
+  archTokens: number | null;
+  /** Modelfile num_ctx pin (native parameters); null when unpinned. */
+  pinnedTokens: number | null;
+  source: "ollama-parameters" | "ollama-model-info" | "openai-models" | "unknown";
+  /** Why unknown / which field was malformed; absent on a clean read. */
+  detail?: string;
+}
+
+/** Sanity ceiling: no served window above this is believed (16M tokens). */
+export const MAX_SERVED_CONTEXT_TOKENS = 16_777_216;
+
+function validContextTokens(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= MAX_SERVED_CONTEXT_TOKENS
+    ? Math.floor(v)
+    : null;
+}
+
+/** Parse a native Ollama /api/show payload into served-context facts. Pure. */
+export function parseOllamaShowServedContext(payload: unknown): ServedContextInfo {
+  const unknown = (detail: string): ServedContextInfo => ({
+    servedTokens: null, archTokens: null, pinnedTokens: null, source: "unknown", detail,
+  });
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return unknown("malformed /api/show payload (not an object)");
+  }
+  const p = payload as { parameters?: unknown; model_info?: unknown };
+  const malformed: string[] = [];
+  // Modelfile pin: `parameters` is text lines like "num_ctx 4096".
+  let pinned: number | null = null;
+  if (typeof p.parameters === "string") {
+    const m = p.parameters.match(/(?:^|\n)\s*num_ctx\s+(\S+)/);
+    if (m) {
+      const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : NaN;
+      pinned = validContextTokens(n);
+      if (pinned === null) malformed.push(`parameters num_ctx "${m[1]!.slice(0, 32)}" is not a sane window`);
+    }
+  } else if (p.parameters !== undefined) {
+    malformed.push("parameters is not text");
+  }
+  // Architecture ceiling: model_info `*.context_length`.
+  let arch: number | null = null;
+  if (p.model_info && typeof p.model_info === "object" && !Array.isArray(p.model_info)) {
+    for (const [k, v] of Object.entries(p.model_info as Record<string, unknown>)) {
+      if (!/\.context_length$/.test(k)) continue;
+      const n = validContextTokens(v);
+      if (n !== null) arch = arch === null ? n : Math.min(arch, n);
+      else malformed.push(`model_info ${k} is not a sane window`);
+    }
+  } else if (p.model_info !== undefined) {
+    malformed.push("model_info is not an object");
+  }
+  const detail = malformed.length ? malformed.join("; ") : undefined;
+  if (pinned !== null) {
+    // Served default is the pin, never above the architecture ceiling.
+    return {
+      servedTokens: arch !== null ? Math.min(pinned, arch) : pinned,
+      archTokens: arch, pinnedTokens: pinned, source: "ollama-parameters",
+      ...(detail ? { detail } : {}),
+    };
+  }
+  if (arch !== null) {
+    // No pin: the host default is unreported, but the model can never
+    // serve above its architecture ceiling — that ceiling is the
+    // honest upper bound a floor check can judge (a 4k-arch model
+    // refuses; a 262k-arch model is raisable by RA's num_ctx request).
+    return {
+      servedTokens: arch, archTokens: arch, pinnedTokens: null, source: "ollama-model-info",
+      ...(detail ? { detail } : {}),
+    };
+  }
+  return unknown(detail ?? "host reports neither a num_ctx pin nor a context_length");
+}
+
+/** Parse one OpenAI-compat /v1/models entry into served-context facts. Pure. */
+export function parseOpenAIServedContext(entry: unknown): ServedContextInfo {
+  const unknown = (detail: string): ServedContextInfo => ({
+    servedTokens: null, archTokens: null, pinnedTokens: null, source: "unknown", detail,
+  });
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return unknown("model not listed by /v1/models");
+  }
+  const e = entry as Record<string, unknown>;
+  const malformed: string[] = [];
+  for (const key of ["max_context_length", "context_length", "context_window", "max_model_len"]) {
+    if (e[key] === undefined) continue;
+    const n = validContextTokens(e[key]);
+    if (n !== null) {
+      return {
+        servedTokens: n, archTokens: null, pinnedTokens: null, source: "openai-models",
+        ...(malformed.length ? { detail: malformed.join("; ") } : {}),
+      };
+    }
+    malformed.push(`${key} is not a sane window`);
+  }
+  return unknown(malformed.length ? malformed.join("; ") : "host annotates no context window on /v1/models");
+}
+
 export class OllamaClient {
   availableModels: string[] = [];
 
@@ -361,6 +476,55 @@ export class OllamaClient {
       return null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Served-context facts for a local model (context-floor assertion).
+   * Never throws for transport/HTTP/malformed failures — those return
+   * source "unknown" with the failure named, so the floor verdict can
+   * warn by name instead of crashing or silently trusting. Policy
+   * denial still propagates as unknown-with-detail (no socket opened).
+   */
+  async showServedContext(model: string, timeoutMs = 3000): Promise<ServedContextInfo> {
+    const unknown = (detail: string): ServedContextInfo => ({
+      servedTokens: null, archTokens: null, pinnedTokens: null, source: "unknown", detail,
+    });
+    try {
+      this.gateProviderCall(model);
+    } catch (e) {
+      if (isPolicyDenial(e)) return unknown("provider call denied by policy — served context not read");
+      throw e;
+    }
+    try {
+      if (this.cfg.kind === "local" && !this.cfg.openaiCompat) {
+        const base = this.cfg.baseURL.replace(/\/v1$/, "");
+        const res = await fetch(`${base}/api/show`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) return unknown(`/api/show answered HTTP ${res.status}`);
+        const data: unknown = await res.json().catch(() => null);
+        if (data === null) return unknown("/api/show returned malformed JSON");
+        return parseOllamaShowServedContext(data);
+      }
+      const res = await fetch(`${this.cfg.baseURL}/models`, {
+        headers: { Authorization: `Bearer ${this.cfg.apiKey}`, "User-Agent": RA_USER_AGENT },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) return unknown(`/v1/models answered HTTP ${res.status}`);
+      const data: unknown = await res.json().catch(() => null);
+      if (!data || typeof data !== "object") return unknown("/v1/models returned malformed JSON");
+      const list = (data as { data?: unknown }).data;
+      const entry = Array.isArray(list)
+        ? list.find((m) => m && typeof m === "object" && (m as { id?: unknown }).id === model)
+        : undefined;
+      return parseOpenAIServedContext(entry);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return unknown(`served-context read failed: ${msg.slice(0, 120)}`);
     }
   }
 

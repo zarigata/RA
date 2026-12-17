@@ -445,13 +445,23 @@ export async function doctorReport(): Promise<DoctorReport> {
     // Context registry (ra.78): show each model's USABLE window (probed max
     // clamped by the num_ctx server cap), not the nominal marketing number.
     try {
-      const { contextPolicy, formatContext, modelMaxContextLive, usableContext } = await import("../../anubis/src/context-limits.ts");
+      const { contextPolicy, formatContext, modelMaxContextLive, usableContext, assessLocalContextFloor } = await import("../../anubis/src/context-limits.ts");
       const policy = contextPolicy(config ?? {});
       say(`○ adaptive context ${policy.adaptive ? "ON" : "OFF"} · low/critical ${Math.round(policy.lowWatermark * 100)}%/${Math.round(policy.criticalWatermark * 100)}% · continuations ≤${policy.resumeLimit}`);
       info("context.policy", "adaptive context", `${policy.adaptive ? "ON" : "OFF"} low/critical ${Math.round(policy.lowWatermark * 100)}%/${Math.round(policy.criticalWatermark * 100)}% continuations ≤${policy.resumeLimit}`);
       for (const m of small.availableModels.slice(0, 5)) {
         const max = await modelMaxContextLive(small, m, config ?? {});
         say(`    ${m} — ${formatContext(usableContext(max, m, small.kind, policy), max)}`);
+        // Local context floor: served window vs the 64K floor, named
+        // per model at discovery time (before any profile binds).
+        const served = await small.showServedContext(m);
+        const floor = assessLocalContextFloor({
+          model: m, servedTokens: served.servedTokens, archTokens: served.archTokens,
+          raCanRaise: !small.openaiCompat && policy.adaptive,
+          ...(served.detail ? { detail: served.detail } : {}),
+        });
+        say(`      served ${served.servedTokens ?? "unknown"} (${served.source}) · local floor ${floor.verdict}${floor.verdict === "bind" ? "" : ` — ${floor.reason}`}`);
+        info(`context.floor.${m}`, `local context floor ${m}`, `${floor.verdict} served=${served.servedTokens ?? "unknown"} source=${served.source} required=${floor.requiredTokens}`);
       }
     } catch { /* registry display is best-effort */ }
   } catch (e) {

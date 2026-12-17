@@ -46,6 +46,14 @@ export interface ContextStats {
   toolSet?: import("./tool-set.ts").ToolSetPreset;
   /** Context-pressure escalations to a bigger-window model. */
   escalations: number;
+  /** Local-lane context floor: served window read from the host at
+   * bind (null = host does not say); absent = cloud / not assessed. */
+  servedContextTokens?: number | null;
+  servedContextSource?: string;
+  /** bind | refuse | warn-unknown | warn-raised (context-limits). */
+  localFloorVerdict?: string;
+  /** Named verdict reason (model, served, required). */
+  localFloorReason?: string;
 }
 
 export interface HandoffInput {

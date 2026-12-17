@@ -29,7 +29,7 @@ import { renderMemoryGuidance, sharedExperienceStore, type ExperienceStore } fro
 import { formatTribunalVerdict, runTribunal, type ModelReviewTransport, type TribunalVerdict } from "./tribunal.ts";
 import { newJournalId } from "./routing-journal.ts";
 import type { AgentRunEvent } from "./run-events.ts";
-import { contextPolicy, modelMaxContext, modelMaxContextLive, usableContext, modelKind, ContextLedger, type ContextInfo, type ContextPressure } from "../../anubis/src/context-limits.ts";
+import { contextPolicy, modelMaxContext, modelMaxContextLive, usableContext, modelKind, ContextLedger, assessLocalContextFloor, type ContextInfo, type ContextPressure, type LocalFloorAssessment } from "../../anubis/src/context-limits.ts";
 import { resolveRoleModel } from "../../anubis/src/router.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
 import type { ToolContext } from "./tools/index.ts";
@@ -1820,6 +1820,52 @@ async function executeTaskAgent(
     }
   };
   if (adaptive) await refreshLedger(configured);
+  // Local-lane context floor (ROADMAP 2026-12-09): read the SERVED
+  // window from the local host and judge it against the 64K floor
+  // (PROVISIONAL, profile-budget-aware) BEFORE the profile binds to
+  // the run loop. Known below-floor refuses by name; unknown warns
+  // by name and binds; the served context + verdict land in the run
+  // record (opts.stats → TaskResult.context). Cloud lanes skip —
+  // the floor is a local-host trap, not a hosted-window judgement.
+  const assessFloor = async (
+    floorClient: typeof client, floorModel: string, profileBudgetTokens: number,
+  ): Promise<LocalFloorAssessment | null> => {
+    if (floorClient.kind !== "local") return null;
+    const served = await floorClient.showServedContext(floorModel);
+    const assessment = assessLocalContextFloor({
+      model: floorModel,
+      servedTokens: served.servedTokens,
+      archTokens: served.archTokens,
+      // RA raises native Ollama per request only when the adaptive
+      // ledger will actually send num_ctx; OpenAI-compat local
+      // servers fix context at load time.
+      raCanRaise: !floorClient.openaiCompat && adaptive && ledger !== null,
+      profileBudgetTokens,
+      ...(served.detail ? { detail: served.detail } : {}),
+    });
+    if (opts.stats) {
+      opts.stats.servedContextTokens = served.servedTokens;
+      opts.stats.servedContextSource = served.source;
+      opts.stats.localFloorVerdict = assessment.verdict;
+      opts.stats.localFloorReason = assessment.reason;
+    }
+    if (assessment.verdict === "warn-unknown" || assessment.verdict === "warn-raised") {
+      scopedRenderer()?.(`\n\x1b[2m[RA ${assessment.reason}]\x1b[0m\n`);
+    }
+    return assessment;
+  };
+  const floorAssessment = await assessFloor(client, model, harness.profile.contextBudget);
+  if (floorAssessment?.verdict === "refuse") {
+    return {
+      role,
+      model: configured,
+      output: `Error: ${floorAssessment.reason}`,
+      status: "partial",
+      harness: harness.profile.id,
+      routing: routingRecord,
+      level: runLevel,
+    };
+  }
   const result = await runAgentLoop();
   if (currentScope()?.node) currentScope()!.node!.model = result.model;
   // Native TaskComplete (P4.8): observe-only; the task already ended.
@@ -2367,6 +2413,15 @@ async function executeTaskAgent(
             // P4.10 exception: a forced bench profile sticks (the profile is
             // the variable under test; swapping it would confound the cell).
             if (!opts.harnessProfileId) harness = harnessForModel(candidate);
+            // Local context floor: a fallback bind is a bind — a known
+            // below-floor local candidate is skipped by name, never
+            // silently bound (unknown warns inside assessFloor).
+            const candFloor = await assessFloor(picked.client, picked.model, harness.profile.contextBudget);
+            if (candFloor?.verdict === "refuse") {
+              renderer?.(`\n\x1b[2m[RA fallback skipped: ${candFloor.reason}]\x1b[0m\n`);
+              lastErr = new Error(candFloor.reason);
+              continue;
+            }
             repairState.attempts = 0;
             temperature = meta.temperature ?? harness.profile.temperature;
             // P5.6: the system prompt went out with the primary profile's

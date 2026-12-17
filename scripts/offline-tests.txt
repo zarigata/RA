@@ -106,6 +106,7 @@ ra/tests/ide.test.ts
 ra/tests/legion-run.test.ts
 ra/tests/legion.test.ts
 ra/tests/legion-usage-accounting.test.ts
+ra/tests/local-context-floor-run.test.ts
 ra/tests/mcp.test.ts
 ra/tests/moa-args.test.ts
 ra/tests/moa-layers.test.ts
@@ -172,6 +173,7 @@ tests/lanes.test.ts
 tests/languages.test.ts
 tests/last-run.test.ts
 tests/launcher.test.ts
+tests/local-context-floor.test.ts
 tests/models-list.test.ts
 tests/mosaic.test.ts
 tests/ollama-routing.test.ts

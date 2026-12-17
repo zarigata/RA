@@ -135,6 +135,13 @@ export interface ResolvedConfig {
     budgetTokens: number;
     /** Ledger window after profile cap, when a usable window is known. */
     effectiveWindowTokens: number | null;
+    /** Served window read from the local host at bind (context-floor
+     * assertion); null = not read / cloud / host does not say. */
+    servedContextTokens: number | null;
+    /** Where the served read came from; null when not read. */
+    servedContextSource: string | null;
+    /** Local context-floor verdict at bind; null when not assessed. */
+    localFloorVerdict: string | null;
     outputReserveTokens: number;
     pressure: { low: number; critical: number };
     compaction: { thresholdFrac: number; verbatimTail: number; reinjectFiles: number };
@@ -277,6 +284,11 @@ export interface ResolvedConfigInput {
   temperatureSource?: ResolvedConfig["sampling"]["source"];
   /** Usable (server-clamped) window, when probed. */
   usableWindowTokens?: number;
+  /** Served window read from the local host at bind, when read. */
+  servedContextTokens?: number | null;
+  servedContextSource?: string;
+  /** Local context-floor verdict at bind, when assessed. */
+  localFloorVerdict?: string;
   maxSteps?: number;
   maxOutputTokens?: number;
   chatTimeoutMs?: number;
@@ -419,6 +431,9 @@ export function buildResolvedConfig(input: ResolvedConfigInput): ResolvedConfig 
       effectiveWindowTokens: input.usableWindowTokens !== undefined
         ? effectiveWindowTokens(p, input.usableWindowTokens)
         : null,
+      servedContextTokens: positiveOrNull(input.servedContextTokens),
+      servedContextSource: input.servedContextSource ? scrubConfigString(input.servedContextSource) : null,
+      localFloorVerdict: input.localFloorVerdict ? scrubConfigString(input.localFloorVerdict) : null,
       outputReserveTokens: outputReserve(p.contextBudget),
       pressure: { low: p.pressure.low, critical: p.pressure.critical },
       compaction: { ...p.compaction },
@@ -751,7 +766,7 @@ export function formatResolvedConfig(c: ResolvedConfig): string {
     sp.source === "absent"
       ? "  system prompt: not measured"
       : `  system prompt (${sp.source}): ${sp.chars} chars ≈ ${sp.estTokens} tokens (chars/4 est) · sha256 ${sp.sha256}`,
-    `  context: window ${c.context.windowTokens} · budget ${c.context.budgetTokens} · effective ${fmtVal(c.context.effectiveWindowTokens)} · output reserve ${c.context.outputReserveTokens} · pressure ${c.context.pressure.low}/${c.context.pressure.critical}`,
+    `  context: window ${c.context.windowTokens} · budget ${c.context.budgetTokens} · effective ${fmtVal(c.context.effectiveWindowTokens)} · served ${fmtVal(c.context.servedContextTokens)}${c.context.servedContextSource ? ` (${c.context.servedContextSource})` : ""}${c.context.localFloorVerdict ? ` · local floor ${c.context.localFloorVerdict}` : ""} · output reserve ${c.context.outputReserveTokens} · pressure ${c.context.pressure.low}/${c.context.pressure.critical}`,
     `  compaction: threshold ${c.context.compaction.thresholdFrac} · verbatim tail ${c.context.compaction.verbatimTail} · reinject ${c.context.compaction.reinjectFiles} · tool output ${c.context.toolOutput.headTailChars} chars/${c.context.toolOutput.errorContextLines} error lines`,
     `  tools: ${fmtVal(c.tools.verbs)} · call format ${c.tools.toolCallFormat} · repair ${c.tools.repair} (max ${c.tools.maxRepairAttempts}) · edit ${c.tools.editFormat} · prompt ${c.tools.promptStyle}`,
     `  reasoning: profile ${c.reasoning.profileLevel} → effort ${c.reasoning.effortLevel} (${c.reasoning.effortLabel}) · applied: ${c.reasoning.applied}${c.reasoning.supported ? "" : " (unsupported on this wire)"}`,

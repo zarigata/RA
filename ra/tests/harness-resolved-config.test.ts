@@ -78,10 +78,29 @@ describe("resolved config snapshot", () => {
     const c = buildResolvedConfig({ servedModel: MODEL, profile: genericProfile() });
     expect(c.systemPrompt).toEqual({ source: "absent", chars: null, estTokens: null, sha256: null });
     expect(c.context.effectiveWindowTokens).toBeNull();
+    expect(c.context.servedContextTokens).toBeNull();
+    expect(c.context.servedContextSource).toBeNull();
+    expect(c.context.localFloorVerdict).toBeNull();
     expect(c.limits).toEqual({ maxSteps: null, maxOutputTokens: null, chatTimeoutMs: null, runTimeoutMs: null, taskTimeoutMs: null });
     expect(c.tools.verbs).toEqual([]);
     expect(c.routing.endpointClass).toBe("unknown");
     expect(formatResolvedConfig(c)).toContain("system prompt: not measured");
+  });
+
+  test("served context + local floor verdict stamp when read at bind", () => {
+    const c = buildResolvedConfig({
+      servedModel: MODEL, profile: genericProfile(),
+      servedContextTokens: 65536, servedContextSource: "ollama-parameters", localFloorVerdict: "bind",
+    });
+    expect(c.context.servedContextTokens).toBe(65536);
+    expect(c.context.servedContextSource).toBe("ollama-parameters");
+    expect(c.context.localFloorVerdict).toBe("bind");
+    expect(formatResolvedConfig(c)).toContain("served 65536 (ollama-parameters) · local floor bind");
+    // Hostile served values never stamp as a window.
+    const hostile = buildResolvedConfig({
+      servedModel: MODEL, profile: genericProfile(), servedContextTokens: -4096,
+    });
+    expect(hostile.context.servedContextTokens).toBeNull();
   });
 
   test("fingerprint is the selector fingerprint and stable across builds", () => {

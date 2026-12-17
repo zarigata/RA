@@ -270,6 +270,88 @@ export function minContextForJob(job: string, policy: Pick<ContextPolicy, "minCo
   return Math.max(policy.minContextTokens, jobFloor);
 }
 
+/**
+ * Local-lane context floor (ROADMAP 2026-12-09 meta-watch): Ollama
+ * defaults to ~4k context under 24 GiB VRAM while agent use needs
+ * ≥64k — Flint's 15.6% field format failures below 64K are the same
+ * trap. PROVISIONAL threshold: 64K, judged against what the profile
+ * being bound actually plans to use (required = min(floor, profile
+ * budget)) so a local-small profile with a 24k budget binds honestly
+ * to a 32k-served model instead of false-refusing, while a profile
+ * planning ≥64k refuses a known below-floor served window BY NAME
+ * before it binds. Unknown served context WARNS by name and binds
+ * (PROVISIONAL): refusing would break every non-reporting local
+ * server (llama.cpp annotates nothing), but unknown is never
+ * silently OK — the verdict + reason land in the run record.
+ */
+export const LOCAL_CONTEXT_FLOOR_TOKENS = 65_536;
+
+export type LocalFloorVerdict = "bind" | "refuse" | "warn-unknown" | "warn-raised";
+
+export interface LocalFloorAssessment {
+  verdict: LocalFloorVerdict;
+  model: string;
+  /** Served window read from the host; null = host does not say. */
+  servedTokens: number | null;
+  /** Window this bind requires: min(floor, profile budget). */
+  requiredTokens: number;
+  floorTokens: number;
+  /** Named, human-readable verdict — model, served, required. */
+  reason: string;
+}
+
+export function assessLocalContextFloor(input: {
+  model: string;
+  servedTokens: number | null;
+  /** Architecture ceiling when known (native Ollama model_info). */
+  archTokens?: number | null;
+  /** True when RA's per-request num_ctx can raise the served window
+   *  (native Ollama + adaptive ledger in force). OpenAI-compat local
+   *  servers fix context at load time — RA cannot raise those. */
+  raCanRaise?: boolean;
+  /** Context budget of the profile being bound, when known. */
+  profileBudgetTokens?: number;
+  floorTokens?: number;
+  /** Why the served read is unknown/malformed, when it is. */
+  detail?: string;
+}): LocalFloorAssessment {
+  const floor = typeof input.floorTokens === "number" && input.floorTokens > 0
+    ? Math.floor(input.floorTokens)
+    : LOCAL_CONTEXT_FLOOR_TOKENS;
+  const budget = typeof input.profileBudgetTokens === "number" && input.profileBudgetTokens > 0
+    ? Math.floor(input.profileBudgetTokens)
+    : null;
+  const required = budget !== null ? Math.min(floor, budget) : floor;
+  const base = { model: input.model, servedTokens: input.servedTokens, requiredTokens: required, floorTokens: floor };
+  const served = input.servedTokens;
+  if (served === null || !(served > 0)) {
+    return {
+      ...base, servedTokens: null, verdict: "warn-unknown",
+      reason: `local context floor: served context for "${input.model}" is unknown (${input.detail ?? "host does not report it"}) — binding with a named warning, never as verified ≥${required} (floor ${floor}, PROVISIONAL)`,
+    };
+  }
+  if (served >= required) {
+    return {
+      ...base, verdict: "bind",
+      reason: `local context floor: "${input.model}" serves ${served} ≥ required ${required} (floor ${floor})`,
+    };
+  }
+  // Below required. RA can still raise a native-Ollama pin per request
+  // (options.num_ctx overrides the Modelfile default) when the model's
+  // architecture ceiling allows it — that binds with a named warning.
+  const arch = typeof input.archTokens === "number" && input.archTokens > 0 ? input.archTokens : null;
+  if (input.raCanRaise && arch !== null && arch >= required) {
+    return {
+      ...base, verdict: "warn-raised",
+      reason: `local context floor: "${input.model}" serves ${served} by default, below required ${required} (floor ${floor}) — RA raises num_ctx per request toward the ${arch} architecture ceiling; raise the host pin (Modelfile PARAMETER num_ctx / OLLAMA_CONTEXT_LENGTH) to silence this`,
+    };
+  }
+  return {
+    ...base, verdict: "refuse",
+    reason: `local context floor refusal: "${input.model}" serves ${served} tokens, below required ${required} (floor ${floor}, PROVISIONAL) — agent use below the floor truncates silently / fails formats; raise the served context (Ollama: PARAMETER num_ctx ${required} or OLLAMA_CONTEXT_LENGTH=${required}; LM Studio/llama.cpp: reload with a ≥${required} context) or bind a smaller-budget profile`,
+  };
+}
+
 /** `ctx 128K·table` / `ctx 32K·capped(262K·probe)` — for /providers, /context, doctor. */
 export function formatContext(info: ContextInfo, max?: ContextInfo): string {
   const fmt = (n: number) => (n >= 1024 ? `${Math.round(n / 1024)}K` : String(n));

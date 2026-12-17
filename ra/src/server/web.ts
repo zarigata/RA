@@ -1803,6 +1803,39 @@ export function sparklineSvg(points: BenchTrendPoint[], pick: (p: BenchTrendPoin
   return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img"><title>${escapeHtml(title)}</title>${segments.join("")}</svg>`;
 }
 
+/** Live points needed before a trend earns min/max annotations (P6.4). */
+export const TREND_RANGE_MIN_LIVE = 5;
+
+/**
+ * Min/max annotation for a dense live trend (P6.4): with at least
+ * TREND_RANGE_MIN_LIVE live points, the sparkline cell names the
+ * live pass@1 range and live median-token range so the shape has a
+ * scale. Recorded points never count toward the threshold and never
+ * widen the range — recorded extremes must not pose as live spread.
+ * Per metric, only finite live values count; a metric short of the
+ * threshold (or poisoned by NaN/Infinity) is omitted, never faked.
+ * Equal min/max collapses to a flat label. Null = no annotation.
+ */
+export function trendRangeAnnotation(trend: BenchTrendPoint[]): string | null {
+  const live = trend.filter((p) => p.live);
+  const parts: string[] = [];
+  const passes = live.map((p) => p.passAt1).filter((v) => Number.isFinite(v));
+  if (passes.length >= TREND_RANGE_MIN_LIVE) {
+    // Display clamps to the sparkline's [0,1] domain, like the dots.
+    const pct = (v: number) => `${(Math.min(1, Math.max(0, v)) * 100).toFixed(0)}`;
+    const lo = Math.min(...passes);
+    const hi = Math.max(...passes);
+    parts.push(lo === hi ? `pass ${pct(lo)}% flat` : `pass ${pct(lo)}–${pct(hi)}%`);
+  }
+  const toks = live.map((p) => p.medianTokens).filter((v) => Number.isFinite(v));
+  if (toks.length >= TREND_RANGE_MIN_LIVE) {
+    const lo = Math.min(...toks);
+    const hi = Math.max(...toks);
+    parts.push(lo === hi ? `tok ${fmtTokens(lo)} flat` : `tok ${fmtTokens(lo)}–${fmtTokens(hi)}`);
+  }
+  return parts.length ? `live range ${parts.join(" · ")}` : null;
+}
+
 function trendCell(trend: BenchTrendPoint[], paretoOptimal = false): string {
   if (!trend.length) return '<span class="dim">no bench runs</span>';
   const toks = trend.map((p) => p.medianTokens);
@@ -1812,7 +1845,9 @@ function trendCell(trend: BenchTrendPoint[], paretoOptimal = false): string {
   const last = trend[trend.length - 1]!;
   const star = paretoOptimal ? ' <svg class="pareto-star" width="11" height="11" viewBox="0 0 12 12" role="img" aria-label="Pareto-optimal"><title>Pareto-optimal: no profile beats this pass@1 at lower median tokens</title><path d="M6 0l1.5 4.5L12 6 7.5 7.5 6 12 4.5 7.5 0 6l4.5-1.5z" fill="currentColor"/></svg>' : "";
   const unexec = last.unexecutableRate != null ? ` · unexec ${(last.unexecutableRate * 100).toFixed(1)}%${last.unexecutableExact ? "" : " (proxy)"}` : "";
-  return `<span class="trend-cell">${sparklineSvg(trend, (p) => p.passAt1, [0, 1], 16)}${sparklineSvg(trend, (p) => p.medianTokens, [lo - pad, hi + pad], 11)}<span class="trend-last">${(last.passAt1 * 100).toFixed(0)}% · ${fmtTokens(last.medianTokens)} tok${unexec}${star}</span></span>`;
+  const range = trendRangeAnnotation(trend);
+  const rangeHtml = range ? `<span class="trend-range">${escapeHtml(range)}</span>` : "";
+  return `<span class="trend-cell">${sparklineSvg(trend, (p) => p.passAt1, [0, 1], 16)}${sparklineSvg(trend, (p) => p.medianTokens, [lo - pad, hi + pad], 11)}<span class="trend-last">${(last.passAt1 * 100).toFixed(0)}% · ${fmtTokens(last.medianTokens)} tok${unexec}${star}</span>${rangeHtml}</span>`;
 }
 
 /** P6.4: profile ids on the pass@1-vs-tokens frontier (latest points). */
@@ -1859,7 +1894,7 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
   const trendNote = !anyTrend
     ? "trend: no bench runs yet"
     : anyLive
-      ? "trend: pass@1 (top) + median tokens (below) per profile — brass = live, grey = recorded · star mark = Pareto-optimal leg"
+      ? "trend: pass@1 (top) + median tokens (below) per profile — brass = live, grey = recorded · live range shown at 5+ live points · star mark = Pareto-optimal leg"
       : "trend: no live runs yet — recorded runs shown greyed · star mark = Pareto-optimal leg";
   return `<p id="harness-summary">${rows.length} harness profiles · smoke gate ${smoke.passed}/${smoke.checks} checks ${smoke.ok ? "passing" : "FAILING"} · ${benchLine} · ${trendNote}</p>
 <table><thead><tr><th>Profile</th><th>Model</th><th>Tier</th><th class="num">Budget</th><th>Edit</th><th>Repair</th><th>Eval</th><th class="num">Smoke</th><th class="num">Bench pass@1</th><th>Trend</th><th>Gate</th></tr></thead><tbody>${body}</tbody></table>`;
@@ -2287,6 +2322,7 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
 .model-cell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:11.5rem;word-break:normal}
 .trend-cell{display:inline-flex;flex-direction:column;gap:1px;vertical-align:middle}
 .trend-cell .trend-last{font-family:var(--font-mono);font-size:.72rem;color:var(--dim)}
+.trend-cell .trend-range{font-family:var(--font-mono);font-size:.72rem;color:var(--brass2);white-space:nowrap}
 .gate{font-family:var(--font-mono);font-size:.72rem;padding:.05rem .35rem;border:1px solid var(--line);border-radius:3px;white-space:nowrap}
 .gate-pass{color:var(--ok);border-color:var(--ok)}
 .gate-fail{color:var(--err);border-color:var(--err)}

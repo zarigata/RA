@@ -303,3 +303,4 @@ ra/tests/config-discovery-compiled.test.ts
 ra/tests/help-rewrap.test.ts
 ra/tests/write-occ.test.ts
 ra/tests/price-table-freshness.test.ts
+ra/tests/trend-range-annotation.test.ts

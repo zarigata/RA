@@ -1,0 +1,88 @@
+$ feverbug native TUI skill prose  (width=80, phase=before; prose wrapped to width for capture)
+
+== skills empty state ==
+No skills found. Bundled skills ship with RA; add your own in
+~/.ra/skills/<name>/SKILL.md or <project>/.ra/skills/<name>/SKILL.md.
+
+== trust: bundled ==
+Built into RA — it shipped with RA, not added from outside.
+Never used yet — browsing or reading it here does not count as a use.
+
+== trust: no import record ==
+No import record for this copy — it was not added through RA's import, so there
+is no provenance note to show.
+Never used yet — browsing or reading it here does not count as a use.
+
+== trust: imported + scripts ==
+You added this skill — a web page at example.com, 2 weeks ago. Added skills are
+untrusted; RA never ran its scripts.
+It carries script files (run.sh). RA never ran them — they stay inert.
+Used 2 times so far (last used a week ago).
+
+== edit doc template ==
+# Editing skill: demo
+# The name stays the same. Edit the two lines below and the
+# instructions under the --- line, then save and quit your editor.
+# Quit without saving (or change nothing) to cancel — RA changes
+# nothing either way until a changed doc comes back.
+Description: Does a thing
+When to use: When needed
+---
+Step one.
+
+
+== edit refusals ==
+that edited doc is 65537 characters; 65536 is the most RA will read back.
+Nothing was changed.
+the edited doc has no --- line between the description lines and the
+instructions, so RA cannot tell them apart. Nothing was changed — open the
+editor again and keep the --- line.
+a line above the --- separator is not a Description:/When to use: line or a #
+comment, so RA will not guess where it belongs. Nothing was changed.
+
+== new doc template ==
+# Make your own skill
+# Check the three lines below, then write the instructions under
+# the --- line and save. Quit without saving to cancel — RA
+# creates nothing until you confirm the preview after this.
+# Secrets do not belong here: skills are shown to the AI when used.
+Name: Demo
+Description: Does a thing
+When to use: When needed
+---
+# Write the steps RA should follow, in your own words. Delete this line.
+
+
+== new refusals ==
+that doc is 65537 characters; 65536 is the most RA will read back. Nothing was
+created.
+the doc has no --- line between the name lines and the instructions, so RA
+cannot tell them apart. Nothing was created — keep the --- line.
+a line above the --- separator is not a Name:/Description:/When to use: line or
+a # comment, so RA will not guess where it belongs. Nothing was created.
+
+== busy: create ==
+RA is working on something right now. Let it finish, or stop it first, then make
+the skill. Nothing was created.
+
+== busy/invalid: remove ==
+RA is working on something right now. Let it finish, or stop it first, then
+remove the skill. Nothing was removed.
+That is not a skill name RA can match — /skills lists them. Nothing was removed.
+
+== import form + refusals ==
+Paste a link to a SKILL.md file first — RA checks it and shows you a preview
+before adding anything.
+That link is longer than RA will follow (2048 characters) — check you pasted
+only the link.
+Paste a link to a SKILL.md file first — RA checks it and shows you a preview
+before adding anything. Nothing was added.
+That link is longer than RA will follow (2048 characters) — check you pasted
+only the link. Nothing was added.
+RA is working on something right now. Let it finish, or stop it first, then add
+the skill. Nothing was added.
+
+== paste form empty ==
+Paste the whole SKILL.md text first — it starts with a small header naming the
+skill, then the instructions. RA checks it and shows you a preview before adding
+anything.

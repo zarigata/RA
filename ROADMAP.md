@@ -1796,3 +1796,37 @@ checklist, queued under P12.5):
     (a) production assets, (c) marketing/README, (d) checklist.
     Next: native.ts TUI prose or full theme, director eyeball
     on slices 1-5 first.
+  - Slice 6 DONE 2026-12-17 (director eyeball owed, crew eyeball
+    provisional): native TUI skill prose — `ra/src/tui/native.ts`
+    user-visible strings say FeverBug via `BRAND.proseName`
+    (skills empty state, trust/import lines, edit/new editor
+    templates incl. placeholder + refusal messages, busy/remove/
+    import/paste messages; 25 strings, no hardcoded duplicates).
+    Compat untouched: launchers, `RA_*` env, `~/.ra` +
+    `.ra/skills` paths, `RA.md`, JSON/machine fields, exit codes,
+    command names/flags, persisted rows, machine-greppable
+    `RA RESULT/lane/intent/prefer` lines, approval text verbatim,
+    role keys, skill doc format; pre-rebrand editor placeholder
+    still recognised on parse (never shown, never becomes
+    instructions). No splash/audio by default, hieroglyphs
+    `RA_EGYPTIAN=1` opt-in only (P10.5 preserved). Captures
+    before/after 40/80/120 cols (prose wrapped to width):
+    `docs/assets/feverbug-tui-native-{before,after}-2026-12-17-
+    {40,80,120}.txt` (standalone RA 23 -> 0, FeverBug 0 -> 24 at
+    120 cols). Proof: new `ra/tests/tui-native-feverbug.test.ts`
+    7 tests (registry sourcing, empty state, trust lines,
+    templates round-trip + legacy placeholder, hostile huge/
+    malformed refusals, busy/invalid, import/paste forms);
+    scoped neighbours 128/0 + 188/1 board timeout solo-green
+    17/0; full ra offline list 2 chunks 3,765 pass / 7 fail —
+    5 contention 5 s timeouts solo-green, 2 `sessions --json`
+    spawn-buffer fails pre-existing env (9,792 real-HOME
+    sessions; same file 24/0 under temp HOME) -> effective
+    3,770 pass / 2 pre-existing env fails; anubis 385 pass /
+    2 skip / 0 fail across 40 files; brand-inventory doc regen.
+    Residuals: other command modules' prose (doctor/status/
+    selfcheck formatters), generated workflow contents, full
+    theme (dark/light/system, EXE/CRT), (a) production assets,
+    (c) marketing/README, (d) checklist. Next: doctor/status/
+    selfcheck formatters prose or full theme, director eyeball
+    on slices 1-6 first.

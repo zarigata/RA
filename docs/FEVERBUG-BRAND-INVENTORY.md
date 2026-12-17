@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 3879 tracked text files (plus filename matches);
-45789 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 3893 tracked text files (plus filename matches);
+45959 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 6015 |
-| internal-id | 3503 |
+| brand-label | 6152 |
+| internal-id | 3536 |
 | historical | 36246 |
 | gated | 25 |
 
@@ -42,20 +42,20 @@ single count.
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
 | readme-docs-wiki | 880 | 675 | 500 | 10 | 2065 |
-| cli-help-version-startup | 755 | 390 | 0 | 4 | 1149 |
+| cli-help-version-startup | 731 | 389 | 0 | 4 | 1124 |
 | prompts-agents | 33 | 19 | 0 | 0 | 52 |
 | board-browser | 78 | 72 | 0 | 0 | 150 |
 | session-export-logs | 6 | 14 | 30 | 0 | 50 |
 | theme | 4 | 12 | 0 | 0 | 16 |
 | install-update-release | 125 | 152 | 0 | 1 | 278 |
 | package-metadata | 34 | 5 | 0 | 8 | 47 |
-| social-release-assets | 155 | 42 | 362 | 0 | 559 |
+| social-release-assets | 297 | 55 | 362 | 0 | 714 |
 | logs-observability | 21 | 4 | 0 | 0 | 25 |
-| tests | 2604 | 890 | 0 | 0 | 3494 |
+| tests | 2623 | 910 | 0 | 0 | 3533 |
 | i18n | 91 | 10 | 0 | 0 | 101 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
 | other-source | 1140 | 903 | 0 | 2 | 2045 |
-| other | 89 | 315 | 0 | 0 | 404 |
+| other | 89 | 316 | 0 | 0 | 405 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,15 +66,15 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 30355 |
-| anubis | 3822 |
-| raEnv | 3668 |
-| legacyPath | 3356 |
-| egyptian | 2530 |
+| ra | 30477 |
+| anubis | 3824 |
+| raEnv | 3677 |
+| legacyPath | 3372 |
+| egyptian | 2546 |
 | anubisEnv | 1326 |
 | filename | 480 |
+| relicAgent | 131 |
 | relic | 126 |
-| relicAgent | 126 |
 
 ## Internal identifiers that must stay compatible (P12.4 registry inputs)
 
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 241 |
+| `scripts/offline-tests.txt` | 242 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 197 |
 | `anubis/test.sh` | 145 |

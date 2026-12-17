@@ -21,7 +21,7 @@ const opts = { home: HOME, now: NOW };
 describe("skillTrustLines provenance", () => {
   test("bundled reads built-in; never-used teaches reading is not a use", () => {
     const lines = skillTrustLines({ source: "bundled", usage: null }, opts);
-    expect(lines[0]).toContain("Built into RA");
+    expect(lines[0]).toContain("Built into FeverBug");
     expect(lines[0]).toContain("not added from outside");
     expect(lines[1]).toContain("Never used yet");
     expect(lines[1]).toContain("does not count as a use");

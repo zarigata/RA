@@ -279,3 +279,4 @@ ra/tests/brand-registry.test.ts
 ra/tests/board-feverbug.test.ts
 ra/tests/cli-feverbug.test.ts
 ra/tests/tui-feverbug.test.ts
+ra/tests/tui-native-feverbug.test.ts

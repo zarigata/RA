@@ -89,7 +89,7 @@ describe("link form keys", () => {
   test("huge paste is capped with a plain error, never unbounded", () => {
     const r = skillImportFormKey(emptySkillImportForm(), { type: "paste", text: "x".repeat(10_000) });
     expect(r.form.url.length).toBe(2048);
-    expect(r.form.error).toContain("longer than RA will follow");
+    expect(r.form.error).toContain("longer than FeverBug will follow");
   });
 });
 

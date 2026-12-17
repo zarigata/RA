@@ -10,6 +10,7 @@
 
 import { homedir } from "node:os";
 import { plainFileList, plainImportedSource, plainTampered, plainWhen } from "../server/plain-words.ts";
+import { BRAND } from "../brand.ts";
 
 export interface SkillSummary {
   name: string;
@@ -93,7 +94,7 @@ export function skillDetail(skill: SkillSummary): string {
 /** Transcript rendering of /skills (grouped bundled → user → project). */
 export function formatSkillsList(skills: SkillSummary[]): string {
   if (!skills.length) {
-    return "No skills found. Bundled skills ship with RA; add your own in ~/.ra/skills/<name>/SKILL.md or <project>/.ra/skills/<name>/SKILL.md.";
+    return `No skills found. Bundled skills ship with ${BRAND.proseName}; add your own in ~/.ra/skills/<name>/SKILL.md or <project>/.ra/skills/<name>/SKILL.md.`;
   }
   const order = ["bundled", "user", "project"];
   const lines = [`Skills (${skills.length}) — pick one to inject it as /<name> <your task>:`];
@@ -292,7 +293,7 @@ export function skillTrustLines(
     const when = plainWhen(Date.parse(clean(imp.importedAt)), now);
     lines.push(
       `You added this skill — ${src.text}${when === "no date saved" ? "" : `, ${when}`}. ` +
-      "Added skills are untrusted; RA never ran its scripts.",
+      `Added skills are untrusted; ${BRAND.proseName} never ran its scripts.`,
     );
     const editedWhen = plainWhen(Date.parse(clean(imp.editedAt)), now);
     if (editedWhen !== "no date saved") {
@@ -311,12 +312,12 @@ export function skillTrustLines(
     if (scripts.length) {
       const list = plainFileList(scripts.map(clean));
       if (list.includes("a private file")) privateFile = true;
-      lines.push(`It carries script files (${list}). RA never ran them — they stay inert.`);
+      lines.push(`It carries script files (${list}). ${BRAND.proseName} never ran them — they stay inert.`);
     }
   } else if (input.source === "bundled") {
-    lines.push("Built into RA — it shipped with RA, not added from outside.");
+    lines.push(`Built into ${BRAND.proseName} — it shipped with ${BRAND.proseName}, not added from outside.`);
   } else {
-    lines.push("No import record for this copy — it was not added through RA's import, so there is no provenance note to show.");
+    lines.push(`No import record for this copy — it was not added through ${BRAND.proseName}'s import, so there is no provenance note to show.`);
   }
   if (privateFile) {
     lines.push("Careful: this skill names a private-looking file. Read it closely before using it.");
@@ -433,7 +434,7 @@ export function serializeSkillEditDoc(name: string, fields: SkillEditFields): st
     `# Editing skill: ${name}`,
     "# The name stays the same. Edit the two lines below and the",
     "# instructions under the --- line, then save and quit your editor.",
-    "# Quit without saving (or change nothing) to cancel — RA changes",
+    `# Quit without saving (or change nothing) to cancel — ${BRAND.proseName} changes`,
     "# nothing either way until a changed doc comes back.",
     `Description: ${fields.description}`,
     `When to use: ${fields.whenToUse}`,
@@ -455,12 +456,12 @@ export type SkillEditParse =
  */
 export function parseSkillEditDoc(text: string): SkillEditParse {
   if (text.length > SKILL_EDIT_DOC_CAP) {
-    return { ok: false, message: `that edited doc is ${text.length} characters; ${SKILL_EDIT_DOC_CAP} is the most RA will read back. Nothing was changed.` };
+    return { ok: false, message: `that edited doc is ${text.length} characters; ${SKILL_EDIT_DOC_CAP} is the most ${BRAND.proseName} will read back. Nothing was changed.` };
   }
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const sep = lines.findIndex((l) => l.trim() === "---");
   if (sep < 0) {
-    return { ok: false, message: "the edited doc has no --- line between the description lines and the instructions, so RA cannot tell them apart. Nothing was changed — open the editor again and keep the --- line." };
+    return { ok: false, message: `the edited doc has no --- line between the description lines and the instructions, so ${BRAND.proseName} cannot tell them apart. Nothing was changed — open the editor again and keep the --- line.` };
   }
   let description: string | undefined;
   let whenToUse = "";
@@ -471,7 +472,7 @@ export function parseSkillEditDoc(text: string): SkillEditParse {
     const when = line.match(/^When to use:\s*(.*)$/i);
     if (desc) { description = desc[1]!.trim(); continue; }
     if (when) { whenToUse = when[1]!.trim(); continue; }
-    return { ok: false, message: "a line above the --- separator is not a Description:/When to use: line or a # comment, so RA will not guess where it belongs. Nothing was changed." };
+    return { ok: false, message: `a line above the --- separator is not a Description:/When to use: line or a # comment, so ${BRAND.proseName} will not guess where it belongs. Nothing was changed.` };
   }
   if (description === undefined) {
     return { ok: false, message: "the edited doc has no Description: line above the --- separator. Nothing was changed." };
@@ -662,14 +663,17 @@ export function skillNewFormKey(
   return { form, action: "none" };
 }
 
-const SKILL_NEW_PLACEHOLDER = "# Write the steps RA should follow, in your own words. Delete this line.";
+const SKILL_NEW_PLACEHOLDER = `# Write the steps ${BRAND.proseName} should follow, in your own words. Delete this line.`;
+/** Pre-rebrand placeholder, still recognised so an old saved template
+ *  doc never becomes instructions (compat, never shown). */
+const SKILL_NEW_PLACEHOLDER_LEGACY = "# Write the steps RA should follow, in your own words. Delete this line.";
 
 /** Labelled editor doc for a new skill (instructions step). */
 export function serializeSkillNewDoc(fields: SkillNewFields): string {
   return [
     "# Make your own skill",
     "# Check the three lines below, then write the instructions under",
-    "# the --- line and save. Quit without saving to cancel — RA",
+    `# the --- line and save. Quit without saving to cancel — ${BRAND.proseName}`,
     "# creates nothing until you confirm the preview after this.",
     "# Secrets do not belong here: skills are shown to the AI when used.",
     `Name: ${fields.title}`,
@@ -694,12 +698,12 @@ export type SkillNewParse =
  */
 export function parseSkillNewDoc(text: string): SkillNewParse {
   if (text.length > SKILL_NEW_DOC_CAP) {
-    return { ok: false, message: `that doc is ${text.length} characters; ${SKILL_NEW_DOC_CAP} is the most RA will read back. Nothing was created.` };
+    return { ok: false, message: `that doc is ${text.length} characters; ${SKILL_NEW_DOC_CAP} is the most ${BRAND.proseName} will read back. Nothing was created.` };
   }
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const sep = lines.findIndex((l) => l.trim() === "---");
   if (sep < 0) {
-    return { ok: false, message: "the doc has no --- line between the name lines and the instructions, so RA cannot tell them apart. Nothing was created — keep the --- line." };
+    return { ok: false, message: `the doc has no --- line between the name lines and the instructions, so ${BRAND.proseName} cannot tell them apart. Nothing was created — keep the --- line.` };
   }
   let title: string | undefined;
   let description: string | undefined;
@@ -713,11 +717,11 @@ export function parseSkillNewDoc(text: string): SkillNewParse {
     if (name) { title = name[1]!.trim(); continue; }
     if (desc) { description = desc[1]!.trim(); continue; }
     if (when) { whenToUse = when[1]!.trim(); continue; }
-    return { ok: false, message: "a line above the --- separator is not a Name:/Description:/When to use: line or a # comment, so RA will not guess where it belongs. Nothing was created." };
+    return { ok: false, message: `a line above the --- separator is not a Name:/Description:/When to use: line or a # comment, so ${BRAND.proseName} will not guess where it belongs. Nothing was created.` };
   }
   if (title === undefined) return { ok: false, message: "the doc has no Name: line above the --- separator. Nothing was created." };
   if (description === undefined) return { ok: false, message: "the doc has no Description: line above the --- separator. Nothing was created." };
-  const body = lines.slice(sep + 1).filter((l) => l.trim() !== SKILL_NEW_PLACEHOLDER);
+  const body = lines.slice(sep + 1).filter((l) => l.trim() !== SKILL_NEW_PLACEHOLDER && l.trim() !== SKILL_NEW_PLACEHOLDER_LEGACY);
   return { ok: true, fields: { title, description, whenToUse, instructions: body.join("\n").trim() } };
 }
 
@@ -789,7 +793,7 @@ export type SkillNewRun =
 export async function createSkillForTui(fields: SkillNewFields, cwd: string, deps: SkillNewDeps): Promise<SkillNewRun> {
   const fail = (message: string): SkillNewRun => ({ ok: false, message: sanitizeTerminalText(message) });
   if (deps.busy?.()) {
-    return fail("RA is working on something right now. Let it finish, or stop it first, then make the skill. Nothing was created.");
+    return fail(`${BRAND.proseName} is working on something right now. Let it finish, or stop it first, then make the skill. Nothing was created.`);
   }
   let edited: string | null;
   try {
@@ -848,7 +852,7 @@ export async function createSkillForTui(fields: SkillNewFields, cwd: string, dep
     name,
     message: visible
       ? `Made the “${view.plainName}” skill (/${name}). It lives in your personal skills, for every project — /skills lists it, enter uses it.`
-      : `Made the “${view.plainName}” skill (/${name}) in your personal skills. This project has its own copy with that name, so RA keeps using the project one here; yours takes over in other projects, or if the project copy is removed.`,
+      : `Made the “${view.plainName}” skill (/${name}) in your personal skills. This project has its own copy with that name, so ${BRAND.proseName} keeps using the project one here; yours takes over in other projects, or if the project copy is removed.`,
   };
 }
 
@@ -942,13 +946,13 @@ export type SkillRemoveRun =
 export async function removeSkillForTui(name: string, cwd: string, deps: SkillRemoveDeps): Promise<SkillRemoveRun> {
   const fail = (message: string): SkillRemoveRun => ({ ok: false, message: sanitizeTerminalText(message) });
   if (!SKILL_NAME_RE.test(name) || name.length > 64) {
-    return fail("That is not a skill name RA can match — /skills lists them. Nothing was removed.");
+    return fail(`That is not a skill name ${BRAND.proseName} can match — /skills lists them. Nothing was removed.`);
   }
   if (deps.origin !== undefined && deps.origin !== "user" && deps.origin !== "project") {
     return fail("A skill copy lives either in this project or in your personal skills — pick project or user. Nothing was removed.");
   }
   if (deps.busy?.()) {
-    return fail("RA is working on something right now. Let it finish, or stop it first, then remove the skill. Nothing was removed.");
+    return fail(`${BRAND.proseName} is working on something right now. Let it finish, or stop it first, then remove the skill. Nothing was removed.`);
   }
   let mod: SkillRemoveModule;
   try {
@@ -1061,14 +1065,14 @@ export function skillImportFormKey(
       form: {
         ...form,
         url: next,
-        error: overflow ? `That link is longer than RA will follow (${SKILL_IMPORT_URL_CAP} characters) — check you pasted only the link.` : undefined,
+        error: overflow ? `That link is longer than ${BRAND.proseName} will follow (${SKILL_IMPORT_URL_CAP} characters) — check you pasted only the link.` : undefined,
       },
       action: "none",
     };
   }
   if (key.type === "enter") {
     if (!form.url.trim()) {
-      return { form: { ...form, error: "Paste a link to a SKILL.md file first — RA checks it and shows you a preview before adding anything." }, action: "none" };
+      return { form: { ...form, error: `Paste a link to a SKILL.md file first — ${BRAND.proseName} checks it and shows you a preview before adding anything.` }, action: "none" };
     }
     return { form: { ...form, error: undefined }, action: "done" };
   }
@@ -1188,10 +1192,10 @@ function importPreviewView(p: Record<string, unknown>): SkillImportPreviewView {
 export async function importSkillForTui(url: string, cwd: string, deps: SkillImportDeps): Promise<SkillImportRun> {
   const link = url.trim();
   if (!link) {
-    return { ok: false, message: "Paste a link to a SKILL.md file first — RA checks it and shows you a preview before adding anything. Nothing was added." };
+    return { ok: false, message: `Paste a link to a SKILL.md file first — ${BRAND.proseName} checks it and shows you a preview before adding anything. Nothing was added.` };
   }
   if (link.length > SKILL_IMPORT_URL_CAP) {
-    return { ok: false, message: `That link is longer than RA will follow (${SKILL_IMPORT_URL_CAP} characters) — check you pasted only the link. Nothing was added.` };
+    return { ok: false, message: `That link is longer than ${BRAND.proseName} will follow (${SKILL_IMPORT_URL_CAP} characters) — check you pasted only the link. Nothing was added.` };
   }
   const target = deps.target ?? "user";
   return runSkillImport(
@@ -1213,7 +1217,7 @@ async function runSkillImport(
     return fail("A skill can be added for you in every project, or only for this project — pick user or project. Nothing was added.");
   }
   if (deps.busy?.()) {
-    return fail("RA is working on something right now. Let it finish, or stop it first, then add the skill. Nothing was added.");
+    return fail(`${BRAND.proseName} is working on something right now. Let it finish, or stop it first, then add the skill. Nothing was added.`);
   }
   let mod: SkillImportModule;
   try {
@@ -1250,7 +1254,7 @@ async function runSkillImport(
     view = importPreviewView(previewed.value.preview);
   }
   if (!previewed.value.token) {
-    return fail(`RA could not prepare that add for confirmation, so nothing was added. ${retryHint}`);
+    return fail(`${BRAND.proseName} could not prepare that add for confirmation, so nothing was added. ${retryHint}`);
   }
   if (!(await ask(view))) {
     manager.deny(previewed.value.token);
@@ -1341,7 +1345,7 @@ export function skillPasteFormKey(
   }
   if (key.type === "enter") {
     if (!form.text.trim()) {
-      return { form: { ...form, error: "Paste the whole SKILL.md text first — it starts with a small header naming the skill, then the instructions. RA checks it and shows you a preview before adding anything." }, action: "none" };
+      return { form: { ...form, error: `Paste the whole SKILL.md text first — it starts with a small header naming the skill, then the instructions. ${BRAND.proseName} checks it and shows you a preview before adding anything.` }, action: "none" };
     }
     return { form: { ...form, error: undefined }, action: "done" };
   }

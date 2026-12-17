@@ -39,7 +39,7 @@ function writeSkill(skillsDir: string, name: string, body = `# ${name}\n\nBody o
 const userSkills = (f: F) => join(f.home, ".ra", "skills");
 const FIELDS = { title: "Check my spelling", description: "Checks spelling in my words.", whenToUse: "Before publishing." };
 const fillDoc = (doc: string, instructions = "1. Read the text.\n2. List every misspelling.") =>
-  doc.replace("# Write the steps RA should follow, in your own words. Delete this line.", instructions);
+  doc.replace("# Write the steps FeverBug should follow, in your own words. Delete this line.", instructions);
 const deps = (f: F, editor: (doc: string) => Promise<string | null>, extra: Record<string, unknown> = {}) => ({
   editor,
   decide: async () => true,
@@ -123,7 +123,7 @@ describe("serialize/parse new-skill doc", () => {
   test("huge doc refuses before parsing; CRLF parses", () => {
     const huge = parseSkillNewDoc("x".repeat(SKILL_NEW_DOC_CAP + 1));
     expect(huge.ok).toBe(false);
-    if (!huge.ok) expect(huge.message).toContain("most RA will read back");
+    if (!huge.ok) expect(huge.message).toContain("most FeverBug will read back");
     const crlf = parseSkillNewDoc("Name: x\r\nDescription: d\r\n---\r\nbody\r\n");
     expect(crlf.ok && crlf.fields.instructions).toBe("body");
   });

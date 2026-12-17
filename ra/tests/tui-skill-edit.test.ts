@@ -76,7 +76,7 @@ describe("serialize/parse skill edit doc", () => {
   test("huge doc refuses before parsing", () => {
     const r = parseSkillEditDoc("x".repeat(SKILL_EDIT_DOC_CAP + 1));
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.message).toContain("most RA will read back");
+    if (!r.ok) expect(r.message).toContain("most FeverBug will read back");
   });
 });
 

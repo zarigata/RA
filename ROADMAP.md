@@ -1404,11 +1404,40 @@ stays unmerged.
   contention timeout (in the 15/0), 1 webfetch solo 1/0;
   effective **3,953/0** (= 3,937 prior + 16 new); anubis
   **385 pass / 2 skip / 0 fail** 40 files. No UI surface changed,
-  no screenshots. *Residuals:* TUI/ide/commands list surfaces
-  still call full `listSessions` (not CLI-windowed; switch when
-  they page); first listing on a store pays one full scan;
-  bun bootstrap pinning + release pinning/checksum still queued
-  above, so P10.6 stays open.
+  no screenshots. *Residuals:* first listing on a store pays one
+  full scan; bun bootstrap pinning + release pinning/checksum still
+  queued above, so P10.6 stays open.
+  **TUI/ide/commands residual DONE 2026-12-17 (fallback slice,
+  `375824e`):** every `listSessions` caller inventoried; list-only
+  surfaces switched to index-backed `listSessionSummaries` —
+  `/sessions` command (table byte-identical), TUI explorer tab +
+  click-to-switch + palette session entries (pure builders
+  `sessionExplorerRows`/`sessionPaletteEntries`, rows identical,
+  newest-20 cap kept), IDE `ra/sessions`. One named shape change:
+  IDE `ra/sessions` now returns metadata summaries
+  (id/cwd/created/updated/modelOverride/parentId/messageCount/
+  checkpointCount/preview) instead of full Session records with
+  message bodies; full transcript stays on `ra/session`. Remaining
+  full-scan caller: `latestSession()` only — `--continue` returns
+  the transcript itself and duplicate ids make summary->file
+  mapping inexact; `formatSessions` remains the full-record
+  formatter/equivalence anchor, `RemoteClient.listSessions` was
+  already summaries-backed. Capture:
+  `docs/assets/ra-session-list-surfaces-2026-12-17.txt` (data-path
+  only, rendering identical, no screenshots). *Proof:*
+  `ra/tests/session-list-surfaces.test.ts` **7/0** (registered;
+  rich-store equivalence vs full scan, same-stat corrupt-body
+  session lists from metadata on all surfaces, hostile-index
+  fallback, empty, 60-session cap/order, builder pins, source pin
+  latestSession-only; negative control pre-fix: IDE dropped the
+  corrupt-body session and returned bodies); scoped neighbours
+  37/0 + 113/0; full ra offline 2 chunks temp-HOME **3,957 pass /
+  3 fail** across 259 files — 2 pack-inventory temp-HOME env fails
+  solo-proven real-HOME 7/0, 1 brand-inventory drift regen + solo
+  12/0; effective **3,960/0** (= 3,953 prior + 7 new); anubis full
+  dir **394 pass / 5 skip / 0 fail** 42 files. *Residuals:* bun
+  bootstrap + release pinning/checksum still queued/blocked above,
+  live installer smoke gated; P10.6 stays open.
 
 ## P11 — HF Harness Leaderboard adoption (director order 2026-12-16 15:48 -03)
 

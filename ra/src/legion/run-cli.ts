@@ -63,6 +63,11 @@ export interface LegionRunRecord {
     tokensIn: number;
     tokensOut: number;
     costUsd: number;
+    appendedTokensIn?: number;
+    appendedTokensOut?: number;
+    usageReportsAppended?: number;
+    usageReportsIgnored?: number;
+    tokensEstimated?: boolean;
     ms: number;
     model?: string;
     testStatus?: string;
@@ -135,6 +140,34 @@ async function defaultProbe(url: string): Promise<boolean> {
   }
 }
 
+/**
+ * Usage for one live subagent run (ROADMAP 509): the agent runner's
+ * own reconciled totals (every chat + nested subagents appended)
+ * win; chars/4 over prompt+output is only the fallback when the
+ * runner reported nothing, and is labelled estimated. The old lane
+ * always used chars/4, so intermediate and nested spend was
+ * invisible in Legion run totals.
+ */
+export function usageFromTaskResult(
+  result: { output: string; tokensIn?: number; tokensOut?: number; costUsd?: number; tokensEstimated?: boolean },
+  prompt: string,
+  model: string,
+  estimateCost: (model: string, tokensIn: number, tokensOut: number) => number,
+): { text: string; tokensIn: number; tokensOut: number; costUsd: number; tokensEstimated: boolean } {
+  const reported = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.ceil(v) : undefined);
+  const tokensIn = reported(result.tokensIn);
+  const tokensOut = reported(result.tokensOut);
+  if (tokensIn !== undefined && tokensOut !== undefined) {
+    const cost = typeof result.costUsd === "number" && Number.isFinite(result.costUsd) && result.costUsd > 0
+      ? result.costUsd
+      : estimateCost(model, tokensIn, tokensOut);
+    return { text: result.output, tokensIn, tokensOut, costUsd: cost, tokensEstimated: result.tokensEstimated ?? false };
+  }
+  const estIn = Math.ceil(prompt.length / 4);
+  const estOut = Math.ceil(result.output.length / 4);
+  return { text: result.output, tokensIn: estIn, tokensOut: estOut, costUsd: estimateCost(model, estIn, estOut), tokensEstimated: true };
+}
+
 /** Live LLM lane: Legion tasks through the real agent runner. */
 function liveLegionLane(config: RaConfig): LlmRunner {
   const roleMap: Record<string, string> = { scout: "scout", builder: "general", critic: "general", verify: "general", docs: "general", planner: "general" };
@@ -144,10 +177,8 @@ function liveLegionLane(config: RaConfig): LlmRunner {
     const role = roleMap[task.role] ?? "general";
     const cfg: RaConfig = { ...config, agent: { ...config.agent, [role]: { ...config.agent?.[role], model } } };
     const result = await runTaskAgent(role, prompt, cfg, { cwd }, loadEnv(ANUBIS_HOME), { toolRole: task.role });
-    const tokensIn = Math.ceil(prompt.length / 4);
-    const tokensOut = Math.ceil(result.output.length / 4);
     const { estimateCost } = await import("../../../anubis/src/cost.ts");
-    return { text: result.output, tokensIn, tokensOut, costUsd: estimateCost(model, tokensIn, tokensOut) };
+    return usageFromTaskResult(result, prompt, model, estimateCost);
   };
 }
 
@@ -297,6 +328,8 @@ export async function runLegionTask(opts: LegionRunOptions): Promise<{ record: L
     results: report.results.map((r) => ({
       taskId: r.taskId, status: r.status, summary: r.summary, artifacts: r.artifacts,
       tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: r.costUsd, ms: r.ms,
+      ...(r.appendedTokensIn !== undefined ? { appendedTokensIn: r.appendedTokensIn, appendedTokensOut: r.appendedTokensOut, usageReportsAppended: r.usageReportsAppended, usageReportsIgnored: r.usageReportsIgnored } : {}),
+      ...(r.tokensEstimated ? { tokensEstimated: true } : {}),
       ...(r.model ? { model: r.model } : {}), ...(r.testStatus ? { testStatus: r.testStatus } : {}),
       ...(r.level ? { level: r.level } : {}), ...(r.routingId ? { routingId: r.routingId } : {}),
     })),

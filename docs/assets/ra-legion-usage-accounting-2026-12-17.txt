@@ -1,0 +1,19 @@
+ROADMAP 509 subagent usage accounting — proof (2026-12-17)
+Recorded lanes only; no paid model runs. Crew eyeball provisional.
+
+Reconciliation (ra/tests/legion-usage-accounting.test.ts, fake lanes):
+  planner base 100/20 + appended nested 30/5        = 130/25
+  builder base 200/40 + appended nested 70/10
+    (duplicate report + self re-report ignored)     = 270/50
+  run total 400 in / 75 out, appended portion 100/15,
+  cost $2.25, budget settled 475 — to the token.
+  Failed subagent: error-carried 40/9 + appended 11/2
+    salvaged into totals (51/11), not zeroed.
+  Live lane: runner-reported 50000/4000 wins over chars/4;
+    missing/partial/hostile falls back labelled estimated.
+
+Recorded CLI run (temp repo, temp HOME, exit 0):
+  ra legion run "inventory the repo" --json
+  status completed, 4 subagents, 1 tool worker, 3 LLM calls
+  totals tokensIn 554 tokensOut 57 appendedTokensIn 0 appendedTokensOut 0
+  (recorded lane reports no appended spend — honest zero, field present)

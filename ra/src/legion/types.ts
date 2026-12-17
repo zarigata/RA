@@ -4,6 +4,10 @@
 // (deterministic executors). Token laws are enforced by the lead, not
 // requested in prose.
 
+import type { UsageReport } from "./usage.ts";
+
+export type { UsageReport };
+
 export type SubagentRole = "scout" | "builder" | "critic" | "verify" | "docs" | "planner";
 
 export interface ToolSpec {
@@ -50,9 +54,18 @@ export interface SubagentResult {
   /** Compressed return: summary + artifact refs. Raw transcripts never flow up. */
   summary: string;
   artifacts: string[];
+  /** Reconciled total: base session usage + appended subagent reports. */
   tokensIn: number;
   tokensOut: number;
   costUsd: number;
+  /** Portion session messages didn't carry (ROADMAP 509); absent = none. */
+  appendedTokensIn?: number;
+  appendedTokensOut?: number;
+  /** Appended reports added / ignored as duplicate-or-in-session. */
+  usageReportsAppended?: number;
+  usageReportsIgnored?: number;
+  /** True when any part of the token total is an estimate, not reported. */
+  tokensEstimated?: boolean;
   ms: number;
   cacheHit: boolean;
   model?: string;
@@ -77,6 +90,9 @@ export interface LegionRunReport {
     tokensIn: number;
     tokensOut: number;
     costUsd: number;
+    /** Of the totals above, the appended (non-session) portion. */
+    appendedTokensIn: number;
+    appendedTokensOut: number;
     wallMs: number;
     denied: number;
   };
@@ -108,4 +124,18 @@ export type LlmRunner = (input: {
   model: string;
   prompt: string;
   cwd: string;
-}) => Promise<{ text: string; tokensIn: number; tokensOut: number; costUsd: number }>;
+}) => Promise<{
+  text: string;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  /**
+   * Spend the session messages don't carry (nested subagents, side
+   * calls) — Pi appendUsage() pattern (ROADMAP 509). The lead
+   * reconciles these into run totals exactly once; duplicates and
+   * in-session re-reports are ignored, never double-counted.
+   */
+  appendedUsage?: UsageReport[];
+  /** True when tokensIn/Out include estimates, not provider reports. */
+  tokensEstimated?: boolean;
+}>;

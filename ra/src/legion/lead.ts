@@ -33,6 +33,7 @@ import { ScopeClaims } from "./claims.ts";
 import { buildContextPacket, compressReturn } from "./context.ts";
 import { applyReuseLadder } from "./reuse-ladder.ts";
 import { Scheduler } from "./scheduler.ts";
+import { reconcileUsage, usageFromError, type ReconciledUsage } from "./usage.ts";
 import { runToolWorker, validateLegionConfig, type LegionConfig } from "./tool-workers.ts";
 import type { LegionRunReport, LegionTask, LlmRunner, SubagentResult, SubagentRole, TreeEmitter } from "./types.ts";
 import { summarize, type HookRuntime } from "../hooks/index.ts";
@@ -220,6 +221,8 @@ export class LegionLead {
       tokensIn: all.reduce((s, r) => s + r.tokensIn, 0),
       tokensOut: all.reduce((s, r) => s + r.tokensOut, 0),
       costUsd: all.reduce((s, r) => s + r.costUsd, 0),
+      appendedTokensIn: all.reduce((s, r) => s + (r.appendedTokensIn ?? 0), 0),
+      appendedTokensOut: all.reduce((s, r) => s + (r.appendedTokensOut ?? 0), 0),
       wallMs: Date.now() - started,
       denied: all.filter((r) => r.status === "denied").length,
     };
@@ -410,6 +413,31 @@ export class LegionLead {
     }
   }
 
+  /** Settle reconciled usage into the project budget + lane ledger. */
+  private settleUsage(taskId: string, model: string, usage: ReconciledUsage, tokensEstimated: boolean): void {
+    this.budgets.settle(taskId, usage.tokensIn + usage.tokensOut);
+    // P5.1-prep: settled usage lands in the lane window it routed to.
+    this.opts.laneRouter?.ledger.record(model, {
+      tokensIn: usage.tokensIn, tokensOut: usage.tokensOut,
+      estimated: (this.opts.laneRouter.estimatedTokens ?? false) || tokensEstimated,
+    }, this.opts.laneRouter.now?.() ?? Date.now());
+  }
+
+  /**
+   * Cost of reconciled usage: reported costs win; any portion without
+   * a reported cost (base or appended) is priced from the table, so
+   * appended spend is never silently free and base spend is never
+   * priced twice.
+   */
+  private usageCost(model: string, usage: ReconciledUsage): number {
+    const baseIn = usage.tokensIn - usage.appendedTokensIn;
+    const baseOut = usage.tokensOut - usage.appendedTokensOut;
+    const baseReported = usage.costUsd !== undefined ? usage.costUsd - (usage.appendedCostUsd ?? 0) : undefined;
+    const baseCost = baseReported && baseReported > 0 ? baseReported : estimateCost(model, baseIn, baseOut);
+    const appendedCost = usage.appendedCostUsd ?? estimateCost(model, usage.appendedTokensIn, usage.appendedTokensOut);
+    return baseCost + appendedCost;
+  }
+
   private async runLlmTask(task: LegionTask, prior: Map<string, SubagentResult>, t0: number): Promise<SubagentResult> {
     const packet = buildContextPacket(this.opts.cwd, task.packetFiles ?? []);
     const depSummaries = (task.after ?? [])
@@ -534,21 +562,22 @@ export class LegionLead {
         const res = await this.opts.runLlm({ task, model, prompt, cwd });
         return { ...res, branch };
       });
-      const spent = outcome.tokensIn + outcome.tokensOut;
-      this.budgets.settle(task.id, spent);
-      // P5.1-prep: settled usage lands in the lane window it routed to.
-      this.opts.laneRouter?.ledger.record(model, {
-        tokensIn: outcome.tokensIn, tokensOut: outcome.tokensOut,
-        estimated: this.opts.laneRouter.estimatedTokens ?? false,
-      }, this.opts.laneRouter.now?.() ?? Date.now());
+      // ROADMAP 509: reconcile base session usage with appended
+      // subagent reports (spend session messages don't carry) exactly
+      // once; totals, budget settle and the lane ledger all see the
+      // reconciled figure — no invisible spend, no double count.
+      const usage = reconcileUsage(outcome, outcome.appendedUsage, task.id);
+      this.settleUsage(task.id, model, usage, outcome.tokensEstimated ?? false);
       return {
         taskId: task.id,
         status: "done",
         summary: compressReturn(outcome.text) + routeNote,
         artifacts: outcome.branch ? [`worktree:${outcome.branch}`] : [],
-        tokensIn: outcome.tokensIn,
-        tokensOut: outcome.tokensOut,
-        costUsd: outcome.costUsd || estimateCost(model, outcome.tokensIn, outcome.tokensOut),
+        tokensIn: usage.tokensIn,
+        tokensOut: usage.tokensOut,
+        costUsd: this.usageCost(model, usage),
+        ...appendedFields(usage),
+        ...(outcome.tokensEstimated ? { tokensEstimated: true } : {}),
         ms: Date.now() - t0,
         cacheHit: false,
         model,
@@ -556,8 +585,26 @@ export class LegionLead {
         ...(routingRecord ? { level: routingRecord.level, routingId: routingRecord.id } : {}),
       };
     } catch (e) {
-      this.budgets.settle(task.id, 0);
-      throw e;
+      // A subagent that spent tokens and then failed still spent
+      // them: salvage any usage the error carries instead of
+      // recording a clean zero (ROADMAP 509).
+      const usage = usageFromError(e, task.id);
+      this.settleUsage(task.id, model, usage, false);
+      return {
+        taskId: task.id,
+        status: "error",
+        summary: e instanceof Error ? e.message : String(e),
+        artifacts: [],
+        tokensIn: usage.tokensIn,
+        tokensOut: usage.tokensOut,
+        costUsd: this.usageCost(model, usage),
+        ...appendedFields(usage),
+        ms: Date.now() - t0,
+        cacheHit: false,
+        model,
+        toolSubset: toolSubsetForRole(task.role).label,
+        ...(routingRecord ? { level: routingRecord.level, routingId: routingRecord.id } : {}),
+      };
     } finally {
       release();
     }
@@ -566,4 +613,15 @@ export class LegionLead {
 
 export function legionHandoffDirExists(dir: string): boolean {
   return existsSync(dir);
+}
+
+/** Result fields naming the appended (non-session) portion, when any. */
+function appendedFields(usage: ReconciledUsage): Partial<SubagentResult> {
+  if (!usage.reportsAppended && !usage.reportsIgnored) return {};
+  return {
+    appendedTokensIn: usage.appendedTokensIn,
+    appendedTokensOut: usage.appendedTokensOut,
+    usageReportsAppended: usage.reportsAppended,
+    usageReportsIgnored: usage.reportsIgnored,
+  };
 }

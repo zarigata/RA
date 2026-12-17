@@ -2126,6 +2126,18 @@ async function executeTaskAgent(
         nodeId: currentScope()?.node?.id,
       });
     }
+    // ROADMAP 509 (Pi appendUsage): the parent session messages carry
+    // only this output string, never the subagent's chats — append
+    // its reconciled usage to the parent run total or the spend is
+    // invisible. Nested spawns already appended into the subagent's
+    // own totals, so this adds each token exactly once.
+    if (opts.usageTotals) {
+      const clean = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+      opts.usageTotals.tokensIn += clean(result.tokensIn);
+      opts.usageTotals.tokensOut += clean(result.tokensOut);
+      opts.usageTotals.costUsd += clean(result.costUsd);
+      if (result.tokensEstimated) opts.usageTotals.estimated = true;
+    }
     return result.output;
   };
   // Checkpoint: end this run cleanly carrying a handoff packet (objective,

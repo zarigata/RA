@@ -325,7 +325,7 @@ describe("team board / eval status / health / journal corruption", () => {
     writeFileSync(join(home, ".ra"), "not a dir");
     const r = runCli(home, cwd, "status");
     expect(r.out).not.toMatch(STACK_RE);
-    expect(r.out).toContain("RA status");
+    expect(r.out).toContain("FeverBug status");
     expect(existsSync(join(home, ".ra"))).toBe(true);
   });
 });

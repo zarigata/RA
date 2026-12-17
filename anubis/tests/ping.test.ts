@@ -5,14 +5,14 @@ import { formatPings, notableRegex, type PingResult } from "../src/ping.ts";
 const LAN_URL = "http://192.0.2.50:11434";
 
 describe("formatPings", () => {
-  test("shows RA ping with ok/fail lines", () => {
+  test("shows FeverBug ping with ok/fail lines", () => {
     const pings: PingResult[] = [
       { name: "50", url: LAN_URL, ok: true, ms: 12, models: 5, notable: ["qwen3.8:latest"] },
       { name: "local", url: "http://localhost:11434", ok: true, ms: 3, models: 1, notable: ["gemma:latest"] },
       { name: "cloud", url: "https://ollama.com/v1", ok: false, ms: 50, error: "HTTP 401" },
     ];
     const text = formatPings(pings);
-    expect(text).toContain("RA ping");
+    expect(text).toContain("FeverBug ping");
     expect(text).toContain("✓ 50");
     expect(text).toContain(LAN_URL);
     expect(text).toContain("qwen3.8:latest");

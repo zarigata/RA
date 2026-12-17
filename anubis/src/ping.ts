@@ -1,6 +1,7 @@
 /** Quick latency probe for Ollama endpoints */
 
 import { RA_USER_AGENT } from "./provider-error.ts";
+import { BRAND } from "../../ra/src/brand.ts";
 
 export interface PingResult {
   name: string;
@@ -124,7 +125,7 @@ function lanTagOf(url: string): string {
 }
 
 export function formatPings(pings: PingResult[], configuredSmall?: string): string {
-  const lines = ["RA ping"];
+  const lines = [`${BRAND.proseName} ping`];
   for (const p of pings) {
     if (p.ok) {
       const note = p.notable?.length ? `  [${p.notable.join(", ")}]` : "";

@@ -1,4 +1,5 @@
-/** Bash/TUI `ra status` snapshot */
+/** Bash/TUI `ra status` snapshot (header label via BRAND registry) */
+import { BRAND } from "../../ra/src/brand.ts";
 import { formatLastRun, formatLaneLine, formatPreferLine, type LastRun } from "./last-run.ts";
 
 export function formatRaStatus(opts: {
@@ -12,7 +13,7 @@ export function formatRaStatus(opts: {
   usage: string;
 }): string {
   return [
-    "RA status",
+    `${BRAND.proseName} status`,
     `cwd: ${opts.cwd}`,
     `profile: ${opts.profile ?? "default"}`,
     `model: ${opts.model ?? "(unset)"}`,

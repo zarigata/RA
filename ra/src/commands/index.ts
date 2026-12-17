@@ -12,6 +12,7 @@ import type { ToolContext } from "../tools/index.ts";
 import { classifyTier, tierModel } from "../tier.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
 import { ANUBIS_HOME } from "../paths.ts";
+import { BRAND } from "../brand.ts";
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
 import { listDir } from "../tools/index.ts";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
@@ -335,7 +336,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     case "doctor": {
       const { runDoctor } = await import("../doctor.ts");
       // Capture doctor output into reply by temporarily wrapping console.log
-      const lines: string[] = ["RA doctor"];
+      const lines: string[] = [`${BRAND.proseName} doctor`];
       const orig = console.log;
       console.log = (...args: unknown[]) => {
         lines.push(args.map(String).join(" "));

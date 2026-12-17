@@ -1830,3 +1830,42 @@ checklist, queued under P12.5):
     (c) marketing/README, (d) checklist. Next: doctor/status/
     selfcheck formatters prose or full theme, director eyeball
     on slices 1-6 first.
+  - Slice 7 DONE 2026-12-17 (director eyeball owed, crew eyeball
+    provisional): doctor/status/selfcheck formatters prose —
+    `ra/src/doctor.ts` report/summary headers, `--fix` lines,
+    `install.ra-home` check name, no-lane line; `anubis/src/
+    ra-status.ts` header; `anubis/src/selfcheck.ts` OK/FAIL
+    verdict; composing section headers rendered inside those
+    surfaces (`ping`/`which`/`lanes`/`models-list` + `last-run`
+    formatLastRun empty line); TUI `/doctor` seed line in
+    `ra/src/commands/index.ts` — all say FeverBug via
+    `BRAND.proseName`, no hardcoded duplicates. Compat untouched:
+    launchers, `RA_*` env, `~/.ra`, `RA.md`, `ra.json`, check ids,
+    JSON keys/shape, exit codes, command names/flags, persisted
+    rows, machine-greppable `RA RESULT/lane/intent/prefer` lines,
+    approval text verbatim, role keys, usage/fix examples keep
+    legacy `ra`. No splash/audio by default, hieroglyphs
+    `RA_EGYPTIAN=1` opt-in only. Captures before/after 40/80/120
+    cols (real CLI, temp HOME, dead Ollama endpoints; formatters
+    do not rewrap): `docs/assets/feverbug-doctor-status-
+    selfcheck-{before,after}-2026-12-17-{40,80,120}.txt`
+    (standalone-RA lines 19 -> 6, all 6 machine `RA prefer`;
+    FeverBug 1 -> 14). Proof: new `ra/tests/doctor-status-
+    selfcheck-feverbug.test.ts` 8 tests (registry sourcing,
+    summary fixture, doctor CLI + `--json` shape, status/
+    selfcheck/section formatters, hostile huge/stray args,
+    machine lines byte-stable); scoped neighbours 34/0 ra +
+    20/0 anubis; full ra offline list 2 chunks 4,167 pass /
+    3 fail / 2 skip — daemon list-sessions 5 s timeout solo-green
+    7/0, 2 `sessions --json` spawn-buffer fails pre-existing env
+    (real-HOME session count; cli-help 24/0 + non-tty 19/0 under
+    temp HOME) -> effective 4,170 pass / 2 skip; anubis 385
+    pass / 2 skip / 0 fail across 40 files; brand-inventory doc
+    regen; `anubis/test.sh` header greps updated. Residuals:
+    `ra-home` formatter, last-run timings/summary/show/files +
+    warn line, other slash-command prose in `commands/index.ts`
+    (help/palette/cost/clear/diff/history), generated workflow
+    contents, full theme (dark/light/system, EXE/CRT),
+    (a) production assets, (c) marketing/README, (d) checklist.
+    Next: remaining command-formatter prose or full theme,
+    director eyeball on slices 1-7 first.

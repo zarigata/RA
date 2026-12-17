@@ -168,7 +168,7 @@ cd "$ROOT"
 
 echo "▶ ra doctor"
 "${RA_BIN[@]}" doctor | tee /tmp/ra-doctor.txt
-grep -q "RA doctor" /tmp/ra-doctor.txt || { echo "FAIL: ra doctor missing RA doctor banner"; exit 1; }
+grep -q "FeverBug doctor" /tmp/ra-doctor.txt || { echo "FAIL: ra doctor missing RA doctor banner"; exit 1; }
 grep -qE "v[0-9]{4,6}\.[0-9]" /tmp/ra-doctor.txt || { echo "FAIL: ra doctor missing version"; exit 1; }
 grep -qE "${NOTABLE_RE}|Small Ollama|localhost" /tmp/ra-doctor.txt || { echo "FAIL: ra doctor missing small-model path"; exit 1; }
 grep -qE "Small Ollama \(@(${LAN_TAG}|local|cloud)" /tmp/ra-doctor.txt || { echo "FAIL: ra doctor missing @${LAN_TAG}|@local host tag"; cat /tmp/ra-doctor.txt; exit 1; }
@@ -186,7 +186,7 @@ console.log(ok ? \`○ localhost fallback reachable (\${fallback.join(', ') || c
 
 echo "▶ ra ping"
 "${RA_BIN[@]}" ping | tee /tmp/ra-ping.txt
-grep -q "RA ping" /tmp/ra-ping.txt || { echo "FAIL: ra ping missing header"; exit 1; }
+grep -q "FeverBug ping" /tmp/ra-ping.txt || { echo "FAIL: ra ping missing header"; exit 1; }
 grep -qE "✓ ${LAN_TAG}|✓ local" /tmp/ra-ping.txt || { echo "FAIL: ra ping — neither LAN (${LAN_TAG}) nor localhost up"; exit 1; }
 grep -qE "${NOTABLE_RE}" /tmp/ra-ping.txt || { echo "FAIL: ra ping missing notable models (${NOTABLE_RE})"; cat /tmp/ra-ping.txt; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud) → big@(cloud|down)" /tmp/ra-ping.txt || { echo "FAIL: ra ping missing RA prefer"; cat /tmp/ra-ping.txt; exit 1; }
@@ -197,7 +197,7 @@ echo "✓ ra ping"
 
 echo "▶ ra which"
 "${RA_BIN[@]}" which | tee /tmp/ra-which.txt
-grep -q "RA which" /tmp/ra-which.txt || { echo "FAIL: ra which missing header"; exit 1; }
+grep -q "FeverBug which" /tmp/ra-which.txt || { echo "FAIL: ra which missing header"; exit 1; }
 grep -qE "small → @(${LAN_TAG}|local|cloud)" /tmp/ra-which.txt || { echo "FAIL: ra which missing small host"; cat /tmp/ra-which.txt; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" /tmp/ra-which.txt || { echo "FAIL: ra which missing RA prefer"; cat /tmp/ra-which.txt; exit 1; }
 if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.txt && grep -qE "${SMALL_FAMILY}" /tmp/ra-ping.txt; then
@@ -207,29 +207,29 @@ if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.tx
 fi
 WHICH_TUI="$(mktemp)"
 printf '/which\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$WHICH_TUI" >/dev/null
-grep -q "RA which" "$WHICH_TUI" || { echo "FAIL: /which missing RA which"; cat "$WHICH_TUI"; exit 1; }
+grep -q "FeverBug which" "$WHICH_TUI" || { echo "FAIL: /which missing RA which"; cat "$WHICH_TUI"; exit 1; }
 echo "✓ ra which"
 
 echo "▶ ra selfcheck"
 "${RA_BIN[@]}" selfcheck | tee /tmp/ra-selfcheck.txt
 grep -q "RA TUI" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA TUI"; exit 1; }
-grep -q "RA ping" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA ping"; exit 1; }
+grep -q "FeverBug ping" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA ping"; exit 1; }
 grep -qE "RA prefer small@" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA prefer"; cat /tmp/ra-selfcheck.txt; exit 1; }
-grep -q "RA lanes" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA lanes"; exit 1; }
-grep -q "RA models" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA models"; exit 1; }
+grep -q "FeverBug lanes" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA lanes"; exit 1; }
+grep -q "FeverBug models" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA models"; exit 1; }
 grep -qE "✓ ${LAN_TAG}|✓ local" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck no small host"; exit 1; }
-grep -q "RA which" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA which"; exit 1; }
+grep -q "FeverBug which" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing RA which"; exit 1; }
 grep -qE "${NOTABLE_RE}" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck missing notable models (${NOTABLE_RE})"; exit 1; }
-grep -q "RA selfcheck OK" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck not OK"; exit 1; }
+grep -q "FeverBug selfcheck OK" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck not OK"; exit 1; }
 if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.txt && grep -qE "${SMALL_FAMILY}" /tmp/ra-ping.txt; then
   grep -q "small @${LAN_TAG}" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck should prefer small @${LAN_TAG}"; cat /tmp/ra-selfcheck.txt; exit 1; }
   grep -q "small → @${LAN_TAG}" /tmp/ra-selfcheck.txt || { echo "FAIL: selfcheck which should prefer @${LAN_TAG}"; exit 1; }
 fi
 SC_TUI="$(mktemp)"
 printf '/selfcheck\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$SC_TUI" >/dev/null
-grep -q "RA selfcheck OK" "$SC_TUI" || { echo "FAIL: /selfcheck missing OK"; cat "$SC_TUI"; exit 1; }
-grep -qE "RA TUI|RA ping" "$SC_TUI" || { echo "FAIL: /selfcheck missing branding"; exit 1; }
-grep -q "RA which" "$SC_TUI" || { echo "FAIL: /selfcheck missing RA which"; exit 1; }
+grep -q "FeverBug selfcheck OK" "$SC_TUI" || { echo "FAIL: /selfcheck missing OK"; cat "$SC_TUI"; exit 1; }
+grep -qE "FeverBug TUI|FeverBug ping" "$SC_TUI" || { echo "FAIL: /selfcheck missing branding"; exit 1; }
+grep -q "FeverBug which" "$SC_TUI" || { echo "FAIL: /selfcheck missing RA which"; exit 1; }
 echo "✓ ra selfcheck"
 
 echo "▶ ra demo (RA TUI full-dev one-shot)"
@@ -305,7 +305,7 @@ echo "✓ ra env"
 echo "▶ ra models"
 MODELS_CLI="$(mktemp)"
 "${RA_BIN[@]}" models | tee "$MODELS_CLI"
-grep -q "RA models" "$MODELS_CLI" || { echo "FAIL: ra models missing header"; exit 1; }
+grep -q "FeverBug models" "$MODELS_CLI" || { echo "FAIL: ra models missing header"; exit 1; }
 grep -qE "small @(${LAN_TAG}|local|cloud)" "$MODELS_CLI" || { echo "FAIL: ra models missing small @${LAN_TAG}|local"; cat "$MODELS_CLI"; exit 1; }
 grep -qE "${NOTABLE_RE}" "$MODELS_CLI" || { echo "FAIL: ra models missing notable (${NOTABLE_RE})"; cat "$MODELS_CLI"; exit 1; }
 if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.txt && grep -qE "${SMALL_FAMILY}" /tmp/ra-ping.txt; then
@@ -318,7 +318,7 @@ echo "✓ ra models"
 echo "▶ ra lanes"
 LANES_OUT="/tmp/ra-last-task.out"
 "${RA_BIN[@]}" lanes | tee "$LANES_OUT"
-grep -q "RA lanes" "$LANES_OUT" || { echo "FAIL: ra lanes missing header"; exit 1; }
+grep -q "FeverBug lanes" "$LANES_OUT" || { echo "FAIL: ra lanes missing header"; exit 1; }
 grep -q "${OLLAMA_LAN_URL%/}" "$LANES_OUT" || { echo "FAIL: ra lanes missing LAN URL ($OLLAMA_LAN_URL)"; exit 1; }
 grep -qE "${SMALL_FAMILY}" "$LANES_OUT" || { echo "FAIL: ra lanes missing small model (${SMALL_FAMILY})"; exit 1; }
 grep -qE "fallback.*@local|@local" "$LANES_OUT" || { echo "FAIL: ra lanes missing local fallback"; exit 1; }
@@ -326,7 +326,7 @@ grep -qE "glm-5|@cloud" "$LANES_OUT" || { echo "FAIL: ra lanes missing BIG/cloud
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" "$LANES_OUT" || { echo "FAIL: ra lanes missing RA prefer"; cat "$LANES_OUT"; exit 1; }
 LANES_TUI="$(mktemp)"
 printf '/lanes\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$LANES_TUI" >/dev/null
-grep -q "RA lanes" "$LANES_TUI" || { echo "FAIL: /lanes missing RA lanes"; cat "$LANES_TUI"; exit 1; }
+grep -q "FeverBug lanes" "$LANES_TUI" || { echo "FAIL: /lanes missing RA lanes"; cat "$LANES_TUI"; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" "$LANES_TUI" || { echo "FAIL: /lanes missing RA prefer"; cat "$LANES_TUI"; exit 1; }
 echo "✓ ra lanes"
 
@@ -356,7 +356,7 @@ echo "✓ interactive TUI smoke (exit ${TUI_RC:-0})"
 echo "▶ E2E: /models shows configured LAN models"
 MODELS_OUT="/tmp/ra-last-task.out"
 printf '/models\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$MODELS_OUT" >/dev/null
-grep -q "RA models" "$MODELS_OUT" || { echo "FAIL: /models missing RA models"; cat "$MODELS_OUT"; exit 1; }
+grep -q "FeverBug models" "$MODELS_OUT" || { echo "FAIL: /models missing RA models"; cat "$MODELS_OUT"; exit 1; }
 grep -qE "${NOTABLE_RE}" "$MODELS_OUT" || { echo "FAIL: /models missing notable (${NOTABLE_RE})"; cat "$MODELS_OUT"; exit 1; }
 grep -qE "small @(${LAN_TAG}|local|cloud)|@${LAN_TAG}|@local" "$MODELS_OUT" || { echo "FAIL: /models missing host tag"; cat "$MODELS_OUT"; exit 1; }
 echo "✓ /models lists small Ollama"
@@ -368,10 +368,10 @@ echo "✓ /models lists small Ollama"
 echo "▶ E2E: /status + /doctor"
 STATUS_OUT="/tmp/ra-last-task.out"
 printf '/status\n/doctor\n/clear\n/exit\n' | "${RA_BIN[@]}" 2>&1 | tee "$STATUS_OUT" >/dev/null
-grep -q "RA status" "$STATUS_OUT" || { echo "FAIL: /status missing RA status"; exit 1; }
+grep -q "FeverBug status" "$STATUS_OUT" || { echo "FAIL: /status missing RA status"; exit 1; }
 grep -q "cwd:" "$STATUS_OUT" || { echo "FAIL: /status missing cwd"; exit 1; }
 grep -q "RA session cleared" "$STATUS_OUT" || { echo "FAIL: /clear missing"; exit 1; }
-grep -q "RA doctor" "$STATUS_OUT" || { echo "FAIL: /doctor missing"; exit 1; }
+grep -q "FeverBug doctor" "$STATUS_OUT" || { echo "FAIL: /doctor missing"; exit 1; }
 grep -qE "${NOTABLE_RE}|${LAN_TAG}|Small Ollama" "$STATUS_OUT" || { echo "FAIL: /doctor missing small-model path"; exit 1; }
 echo "✓ /status + /clear + /doctor"
 
@@ -521,7 +521,7 @@ echo "✓ ra verify"
 
 echo "▶ ra status"
 "${RA_BIN[@]}" status | tee /tmp/ra-status.txt
-grep -q "RA status" /tmp/ra-status.txt || { echo "FAIL: ra status missing header"; exit 1; }
+grep -q "FeverBug status" /tmp/ra-status.txt || { echo "FAIL: ra status missing header"; exit 1; }
 grep -qE "${SMALL_FAMILY}|small:" /tmp/ra-status.txt || { echo "FAIL: ra status missing small model"; exit 1; }
 grep -qE "timings:.*@(${LAN_TAG}|local|cloud)|hosts:.*(${LAN_TAG}|local|cloud)|files:" /tmp/ra-status.txt || { echo "FAIL: ra status missing last full-dev"; cat /tmp/ra-status.txt; exit 1; }
 grep -qE "RA lane " /tmp/ra-status.txt || { echo "FAIL: ra status missing RA lane"; cat /tmp/ra-status.txt; exit 1; }
@@ -700,7 +700,7 @@ echo "✓ ra home after full-dev"
 
 echo "▶ ra doctor after full-dev (shows RA lane)"
 "${RA_BIN[@]}" doctor | tee /tmp/ra-doctor-after.txt
-grep -q "RA doctor" /tmp/ra-doctor-after.txt || { echo "FAIL: doctor after full-dev missing banner"; exit 1; }
+grep -q "FeverBug doctor" /tmp/ra-doctor-after.txt || { echo "FAIL: doctor after full-dev missing banner"; exit 1; }
 grep -qE "RA lane " /tmp/ra-doctor-after.txt || { echo "FAIL: doctor after full-dev missing RA lane"; cat /tmp/ra-doctor-after.txt; exit 1; }
 grep -qE "RA intent (code|debug|plan|review|docs|question)" /tmp/ra-doctor-after.txt || { echo "FAIL: doctor after full-dev missing RA intent"; cat /tmp/ra-doctor-after.txt; exit 1; }
 grep -q "again: ra again" /tmp/ra-doctor-after.txt || { echo "FAIL: doctor after full-dev missing again tip"; cat /tmp/ra-doctor-after.txt; exit 1; }
@@ -714,7 +714,7 @@ echo "✓ ra doctor after full-dev"
 
 echo "▶ ra selfcheck after full-dev (lane from last run)"
 "${RA_BIN[@]}" selfcheck | tee /tmp/ra-selfcheck-after.txt
-grep -q "RA selfcheck OK" /tmp/ra-selfcheck-after.txt || { echo "FAIL: selfcheck after full-dev not OK"; exit 1; }
+grep -q "FeverBug selfcheck OK" /tmp/ra-selfcheck-after.txt || { echo "FAIL: selfcheck after full-dev not OK"; exit 1; }
 grep -qE "RA lane " /tmp/ra-selfcheck-after.txt || { echo "FAIL: selfcheck after full-dev missing RA lane"; cat /tmp/ra-selfcheck-after.txt; exit 1; }
 grep -qE "RA prefer small@(${LAN_TAG}|local|cloud)" /tmp/ra-selfcheck-after.txt || { echo "FAIL: selfcheck after full-dev missing prefer"; exit 1; }
 if [[ "$SMALL_HOST_KIND" == "lan" ]] && grep -q "✓ ${LAN_TAG}" /tmp/ra-ping.txt && grep -qE "${SMALL_FAMILY}" /tmp/ra-ping.txt; then

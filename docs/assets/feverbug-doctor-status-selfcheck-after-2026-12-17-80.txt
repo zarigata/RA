@@ -1,0 +1,93 @@
+$ feverbug doctor/status/selfcheck formatters  (width=80, phase=after; formatters do not rewrap; temp HOME, Ollama endpoints dead at 127.0.0.1:1)
+
+$ feverbug doctor
+FeverBug doctor v26961.0
+✓ bun installed
+✓ FeverBug home
+✓ ra.json
+✓ config valid
+FeverBug ping
+✗ local http://127.0.0.1:1  1ms  TypeError: ECONNREFUSED: Unable to connect. Is the computer able to access the url?
+RA prefer small@down → big@down
+✗ Ollama small reachable
+  → start ollama on your LAN server (OLLAMA_LAN_URL) or localhost
+✗ Small Ollama LAN / localhost
+  → set OLLAMA_LAN_URL in anubis/.env (e.g. http://your-lan-server:11434)
+○ OLLAMA_API_KEY not set (needed for BIG / cloud models)
+○ ZAI_API_KEY not set (optional)
+○ no FeverBug lane yet (run ra demo or /quick)
+✓ harness smoke (5712/5712 checks, 119 profiles)
+✓ project packs (5/5 valid)
+✓ lifecycle hooks (0 configured)
+[exit 4]
+
+$ feverbug doctor --summary
+FeverBug doctor v26961.0 — summary
+pass 7 · fail 2 · info 4 · exit 4
+
+Failures (worst first):
+  ✗ [providers] models.small — Small Ollama LAN / localhost
+    → set OLLAMA_LAN_URL in anubis/.env (e.g. http://your-lan-server:11434)
+  ✗ [providers] network.ollama-small — Ollama small reachable
+    → start ollama on your LAN server (OLLAMA_LAN_URL) or localhost
+
+By category:
+  runtime: pass 2 · fail 0 · info 1
+    ✓ runtime.bun — bun installed
+    ✓ install.ra-home — FeverBug home
+    ○ state.last-lane — last run lane (none yet)
+  config: pass 2 · fail 0 · info 0
+    ✓ config.ra-json — ra.json
+    ✓ config.valid — config valid
+  providers: pass 0 · fail 2 · info 2
+    ✗ network.ollama-small — Ollama small reachable
+    ✗ models.small — Small Ollama LAN / localhost
+    ○ auth.ollama-api-key — OLLAMA_API_KEY (not set (needed for BIG / cloud models))
+    ○ auth.zai-api-key — ZAI_API_KEY (not set (optional))
+  harness: pass 1 · fail 0 · info 1
+    ✓ harness.smoke — harness smoke (5712/5712 checks, 119 profiles)
+    ○ harness.resolve — configured models resolve (ollama-cloud/glm-5.2 → generic (exact; candidate glm-5.2 fp fe5d90fe0ede180b); ollama-lan/qwen3:4b → generic (alias; candidate qwen3-4b fp 845c5b0264b8f712))
+  packs: pass 1 · fail 0 · info 0
+    ✓ packs.valid — project packs (5/5 valid)
+  hooks: pass 1 · fail 0 · info 0
+    ✓ hooks.valid — lifecycle hooks (0 configured)
+[exit 4]
+
+$ feverbug status
+FeverBug status
+cwd: /home/hatch/workspace/projects/ra
+profile: mac-weak
+model: ollama-cloud/glm-5.2
+small: ollama-lan/qwen3:4b
+No previous FeverBug full-dev run.
+RA prefer small@local → big@cloud
+No usage recorded.
+Harness (model): generic (mid-cloud, provisional, exact match · edits search-replace · repair lenient · budget 160,000 · effort medium → openai-compat reasoning_effort=medium)
+Harness (small): generic (mid-cloud, provisional, alias match · edits search-replace · repair lenient · budget 160,000 · effort medium → openai-compat reasoning_effort=medium)
+[exit 0]
+
+$ feverbug selfcheck
+╭ FeverBug TUI ────────────────────────────────────────── ╮
+│ FEVERBUG                                                │
+│ Code like it's 1999. Think like it's tomorrow.          │
+│ v26961.0  ·  theme: Stone                               │
+│ RA prefer small@local → big@cloud  (localhost fallback) │
+╰ ───────────────────────────────────────────────────────── ╯
+FeverBug ping
+✗ local http://127.0.0.1:1  1ms  TypeError: ECONNREFUSED: Unable to connect. Is the computer able to access the url?
+RA prefer small@down → big@down
+FeverBug which
+small → unreachable (ProviderError: No reachable small Ollama (tried OLLAMA_LAN_URL and localhost))
+FeverBug lanes
+small  ollama-lan/qwen3:4b  → @local (http://127.0.0.1:1)
+        fallback → @local (http://127.0.0.1:1)
+BIG    ollama-cloud/glm-5.2  → @cloud
+RA prefer small@local → big@cloud
+FeverBug models
+config BIG: ollama-cloud/glm-5.2
+config small: ollama-lan/qwen3:4b
+small probe failed: ProviderError: No reachable small Ollama (tried OLLAMA_LAN_URL and localhost)
+BIG @cloud: (OLLAMA_API_KEY unset)
+RA prefer small@? → big@down
+FeverBug selfcheck FAIL — no small Ollama
+[exit 1]

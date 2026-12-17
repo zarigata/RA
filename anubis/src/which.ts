@@ -1,4 +1,5 @@
-/** Resolve which small host RA would use right now (no chat) */
+/** Resolve which small host FeverBug would use right now (no chat) */
+import { BRAND } from "../../ra/src/brand.ts";
 import { pickOllamaEndpoint } from "./ollama.ts";
 import { hostTag } from "./tui.ts";
 import { profileNotableRegex } from "./ping.ts";
@@ -13,7 +14,7 @@ export async function formatRaWhich(
     const notable = profileNotableRegex(configured);
     const picks = small.availableModels.filter((m) => notable.test(m));
     return [
-      "RA which",
+      `${BRAND.proseName} which`,
       `small → @${host}  ${small.baseURL.replace(/\/v1\/?$/, "")}`,
       picks.length
         ? `  models: ${picks.slice(0, 4).join(", ")}`
@@ -21,6 +22,6 @@ export async function formatRaWhich(
       `RA prefer small@${host} → ${env.OLLAMA_API_KEY ? "big@cloud" : "big@down"}`,
     ].join("\n");
   } catch (e) {
-    return `RA which\nsmall → unreachable (${String(e)})`;
+    return `${BRAND.proseName} which\nsmall → unreachable (${String(e)})`;
   }
 }

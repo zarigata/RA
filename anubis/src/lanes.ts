@@ -1,5 +1,6 @@
 /** Human-readable small@LAN / BIG@cloud lane map for bash + TUI */
 import { lanTagFromEnv } from "./tui.ts";
+import { BRAND } from "../../ra/src/brand.ts";
 
 export function formatLanes(
   cfg: { model?: string; small_model?: string },
@@ -11,7 +12,7 @@ export function formatLanes(
   const big = cfg.model ?? "ollama-cloud/glm-5.2";
   const tag = lanTagFromEnv(env);
   return [
-    "RA lanes",
+    `${BRAND.proseName} lanes`,
     `small  ${small}  → @${tag} (${lan})`,
     `        fallback → @local (${local})`,
     `BIG    ${big}  → @cloud`,

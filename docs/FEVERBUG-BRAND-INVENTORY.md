@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 3893 tracked text files (plus filename matches);
-45959 total RA / Relic / Anubis / Egyptian occurrences.
+45914 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 6152 |
-| internal-id | 3536 |
+| brand-label | 6101 |
+| internal-id | 3542 |
 | historical | 36246 |
 | gated | 25 |
 
@@ -51,11 +51,11 @@ single count.
 | package-metadata | 34 | 5 | 0 | 8 | 47 |
 | social-release-assets | 297 | 55 | 362 | 0 | 714 |
 | logs-observability | 21 | 4 | 0 | 0 | 25 |
-| tests | 2623 | 910 | 0 | 0 | 3533 |
+| tests | 2586 | 910 | 0 | 0 | 3496 |
 | i18n | 91 | 10 | 0 | 0 | 101 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
-| other-source | 1140 | 903 | 0 | 2 | 2045 |
-| other | 89 | 316 | 0 | 0 | 405 |
+| other-source | 1126 | 908 | 0 | 2 | 2036 |
+| other | 89 | 317 | 0 | 0 | 406 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 30477 |
+| ra | 30432 |
 | anubis | 3824 |
 | raEnv | 3677 |
 | legacyPath | 3372 |
@@ -128,7 +128,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | brand-label occurrences |
 |---|---:|
-| `anubis/test.sh` | 987 |
+| `anubis/test.sh` | 965 |
 | `ra/src/cli.ts` | 481 |
 | `ra/src/cli-help.ts` | 134 |
 | `README.md` | 127 |
@@ -140,7 +140,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `ra/src/config-cli.ts` | 50 |
 | `ra/tests/skills-native.test.ts` | 46 |
 | `docs/SKILLS.md` | 45 |
-| `ra/src/commands/index.ts` | 44 |
+| `ra/src/commands/index.ts` | 43 |
 | `ra/src/plugins/import.ts` | 43 |
 | `docs/ADAPTIVE_HYBRID.md` | 42 |
 | `ra/src/harness/repair.ts` | 40 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 242 |
+| `scripts/offline-tests.txt` | 243 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 197 |
 | `anubis/test.sh` | 145 |
@@ -177,7 +177,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `ra/src/config-cli.ts` | 44 |
 | `ra/src/agent.ts` | 43 |
 | `ra/src/tui/app.ts` | 40 |
-| `ra/src/doctor.ts` | 36 |
+| `docs/PROVIDERS.md` | 35 |
 
 ## Top historical files (untouched)
 

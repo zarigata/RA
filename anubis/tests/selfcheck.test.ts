@@ -12,10 +12,10 @@ describe("formatSelfcheck", () => {
     );
     expect(ok).toBe(false);
     expect(text).toContain("FeverBug TUI");
-    expect(text).toContain("RA ping");
-    expect(text).toContain("RA lanes");
-    expect(text).toContain("RA models");
-    expect(text).toContain("RA which");
-    expect(text).toContain("RA selfcheck FAIL");
+    expect(text).toContain("FeverBug ping");
+    expect(text).toContain("FeverBug lanes");
+    expect(text).toContain("FeverBug models");
+    expect(text).toContain("FeverBug which");
+    expect(text).toContain("FeverBug selfcheck FAIL");
   });
 });

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { roleDisplayName } from "./ui.ts";
+import { BRAND } from "../../ra/src/brand.ts";
 
 export interface StageTiming {
   stage: string;
@@ -117,7 +118,7 @@ export function loadLastRun(): LastRun | null {
 }
 
 export function formatLastRun(run: LastRun | null): string {
-  if (!run) return "No previous RA full-dev run.";
+  if (!run) return `No previous ${BRAND.proseName} full-dev run.`;
   const when = new Date(run.at).toISOString();
   return [
     `last: ${when}`,

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { formatRaStatus } from "../src/ra-status.ts";
 
 describe("formatRaStatus", () => {
-  test("RA branding + small model lane", () => {
+  test("FeverBug branding + small model lane", () => {
     const s = formatRaStatus({
       cwd: "/tmp/w",
       profile: "mac-weak",
@@ -22,7 +22,7 @@ describe("formatRaStatus", () => {
       },
       usage: "No usage recorded.",
     });
-    expect(s.startsWith("RA status")).toBe(true);
+    expect(s.startsWith("FeverBug status")).toBe(true);
     expect(s).toContain("qwen3.8:latest");
     expect(s).toContain("glm-5.2");
     expect(s).toContain("cwd: /tmp/w");

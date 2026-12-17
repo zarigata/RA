@@ -3,6 +3,7 @@ import { loadEnv } from "../../anubis/src/env.ts";
 import { OllamaClient, pickOllamaEndpoint } from "../../anubis/src/ollama.ts";
 import { ANUBIS_HOME } from "./paths.ts";
 import { EXIT, classifyError } from "./exit-codes.ts";
+import { BRAND } from "./brand.ts";
 
 /**
  * Doctor exit code = worst check severity (P4.5 contract): a config
@@ -109,7 +110,7 @@ function printReport(report: DoctorReport, json: boolean, fix?: Record<string, u
 /** --summary text: counts by severity, failures worst-first, grouped by category. */
 export function formatDoctorSummary(report: DoctorReport, checks: DoctorCheck[], category?: DoctorCategory): string {
   const s = summarizeDoctor(checks);
-  const lines: string[] = [`RA doctor v${report.version} — summary${category ? ` (category: ${category})` : ""}`];
+  const lines: string[] = [`${BRAND.proseName} doctor v${report.version} — summary${category ? ` (category: ${category})` : ""}`];
   lines.push(`pass ${s.pass} · fail ${s.fail} · info ${s.info} · exit ${report.exitCode}`);
   if (s.failures.length) {
     lines.push("", "Failures (worst first):");
@@ -139,7 +140,7 @@ export async function runDoctor(fix = false, json = false, opts: DoctorOptions =
   const ascii = process.env.RA_ASCII === "1" || process.env.RA_ASCII === "true" || process.env.TERM === "dumb";
   const mark = (ok: boolean) => (ascii ? (ok ? "+" : "x") : ok ? "✓" : "✗");
   const say = (line: string) => { if (!json) console.log(line); };
-  say("\nRA doctor --fix — probing local servers…");
+  say(`\n${BRAND.proseName} doctor --fix — probing local servers…`);
   try {
     const { scanLocalTargets, pickDefaults, saveSetupChoice } = await import("../../anubis/src/setup.ts");
     const { found } = await scanLocalTargets(process.env as Record<string, string>);
@@ -166,12 +167,12 @@ export async function runDoctor(fix = false, json = false, opts: DoctorOptions =
     const { configPath } = saveSetupChoice({ root: ANUBIS_HOME, found, small: pick.small, big: pick.big });
     say(`${mark(true)} wrote ${pick.small ?? "(none)"} → ${configPath}`);
     const after = await doctorReport();
-    say(`\nRA doctor (after fix) — exit ${after.exitCode}`);
+    say(`\n${BRAND.proseName} doctor (after fix) — exit ${after.exitCode}`);
     if (json) printReport(after, true, { attempted: true, action: "wrote-config", configPath }, opts);
     else printReport(after, false, undefined, opts);
     return after.exitCode;
   } catch (e) {
-    console.error(`RA doctor --fix failed: ${String(e)}`);
+    console.error(`${BRAND.proseName} doctor --fix failed: ${String(e)}`);
     if (json) printReport(before, true, { attempted: true, action: "failed", reason: String(e) }, opts);
     return classifyError(e);
   }
@@ -194,7 +195,7 @@ async function beforeOk(which: "small" | "big", cfg: { small_model?: string; mod
 export async function doctorReport(): Promise<DoctorReport> {
   const { RA_VERSION } = await import("../../anubis/src/version.ts");
   const checks: DoctorCheck[] = [];
-  const lines: string[] = [`RA doctor v${RA_VERSION}`];
+  const lines: string[] = [`${BRAND.proseName} doctor v${RA_VERSION}`];
   let ok = true;
   const { statusPrefix } = await import("./tui/chrome.ts");
   const ascii = process.env.RA_ASCII === "1" || process.env.RA_ASCII === "true" || process.env.TERM === "dumb";
@@ -218,7 +219,7 @@ export async function doctorReport(): Promise<DoctorReport> {
   };
 
   check("runtime.bun", "bun installed", !!Bun.version, "curl -fsSL https://bun.sh/install | bash");
-  check("install.ra-home", "RA home", existsSync(ANUBIS_HOME), "re-run ./install");
+  check("install.ra-home", `${BRAND.proseName} home`, existsSync(ANUBIS_HOME), "re-run ./install");
   check("config.ra-json", "ra.json", existsSync(`${ANUBIS_HOME}/ra.json`), "missing config");
 
   loadEnv(ANUBIS_HOME);
@@ -331,7 +332,7 @@ export async function doctorReport(): Promise<DoctorReport> {
       say("again: ra again --quick --verify");
       info("state.last-lane", "last run lane", formatLaneLine(last));
     } else {
-      say("○ no RA lane yet (run ra demo or /quick)");
+      say(`○ no ${BRAND.proseName} lane yet (run ra demo or /quick)`);
       info("state.last-lane", "last run lane", "none yet");
     }
   } catch {

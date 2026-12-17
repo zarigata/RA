@@ -2,13 +2,14 @@
 import { OllamaClient, pickOllamaEndpoint } from "./ollama.ts";
 import { hostTag } from "./tui.ts";
 import { profileNotableRegex } from "./ping.ts";
+import { BRAND } from "../../ra/src/brand.ts";
 
 export async function formatRaModels(
   cfg: { model?: string; small_model?: string; provider?: Record<string, { models?: Record<string, unknown> }> },
   env: Record<string, string | undefined>,
 ): Promise<string> {
   const lines = [
-    "RA models",
+    `${BRAND.proseName} models`,
     `config BIG: ${cfg.model ?? "(unset)"}`,
     `config small: ${cfg.small_model ?? "(unset)"}`,
   ];

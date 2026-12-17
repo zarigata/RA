@@ -2315,8 +2315,16 @@ checklist, queued under P12.5):
     both pack-inventory temp-HOME env (solo real-HOME 7/0)
     -> effective 3,849/0; anubis full 394 pass / 5 skip /
     0 fail across 42 files; brand-inventory regen.
-    `verify-release.sh` result recorded in the follow-up
-    commit on the committed tree. (d) is now complete;
+    `verify-release.sh` on committed `cc00386`: exit 1 at
+    test step (hygiene+locked install PASS; 3,839 pass /
+    10 fail = 2 sessions spawn-buffer real-HOME pre-existing
+    + 7 contention timeouts + 1 brand-inventory tracked-
+    count drift, regen-fixed in follow-up commit); manual
+    install smoke PASS (isolated HOME, all 3 launchers);
+    `bun build --compile` FAILS pre-existing on clean HEAD
+    (parse error `ra/src/tui/legacy.ts:93`, bun 1.4.4,
+    untouched by this slice) — QUEUED as its own fix, not
+    scope-crept here. (d) is now complete;
     P12.5 checkbox stays OPEN: residuals agent/profile prose
     data, model-prompt identity lines, flow-SVG legacy
     filename, help no-rewrap cosmetic, director eyeball

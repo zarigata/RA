@@ -211,6 +211,12 @@ export function validateConfigData(data: unknown, file: string): ConfigIssue[] {
   const sandbox = cfg.sandbox as Record<string, unknown> | undefined;
   if (sandbox?.mode !== undefined && !["workspace-write", "read-only", "off"].includes(String(sandbox.mode))) err("sandbox.mode", '"workspace-write" | "read-only" | "off"', sandbox.mode);
   if (sandbox?.network !== undefined && !["deny", "allow"].includes(String(sandbox.network))) err("sandbox.network", '"deny" | "allow"', sandbox.network);
+  if (sandbox?.allow_credential_paths !== undefined) {
+    const v = sandbox.allow_credential_paths;
+    if (!Array.isArray(v) || v.some(e => typeof e !== "string" || !(e.startsWith("/") || e === "~" || e.startsWith("~/")))) {
+      err("sandbox.allow_credential_paths", 'array of absolute or ~/ credential-store paths (named opt-in per path)', v);
+    }
+  }
 
   const routing = cfg.routing as Record<string, unknown> | undefined;
   if (routing?.mode !== undefined && !["local-first", "quality-first", "balanced", "economy"].includes(String(routing.mode))) {
@@ -635,6 +641,7 @@ export function buildConfigSchema(): Record<string, unknown> {
           network: { type: "string", enum: ["deny", "allow"] },
           allow_unsandboxed: { type: "boolean" },
           hosts: { type: "array", items: { type: "string" }, description: "Per-host network allowlist" },
+          allow_credential_paths: { type: "array", items: { type: "string" }, description: "Named opt-in per credential-store path (absolute or ~/...); credential stores are denied by default" },
         },
       },
       budget: { type: "object", properties: { session_usd: { type: "number", minimum: 0 } } },

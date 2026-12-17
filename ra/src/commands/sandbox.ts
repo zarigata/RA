@@ -1,7 +1,7 @@
 import type { RaConfig } from "../../../anubis/src/config.ts";
 import { UsageError } from "../exit-codes.ts";
 import { BRAND } from "../brand.ts";
-import { runCommand, sandboxSettings, type SandboxConfig } from "../sandbox.ts";
+import { credentialMaskPaths, runCommand, sandboxSettings, type SandboxConfig } from "../sandbox.ts";
 import { resolveCapabilities } from "../permission.ts";
 import { runSignal } from "../execution.ts";
 
@@ -15,6 +15,9 @@ On macOS, Seatbelt enforces filesystem and network boundaries. Unsupported or
 nested environments fail closed. No automatic unsandboxed retry occurs.
 Use off only for trusted work; provider credentials are still removed from the environment.
 Agent writes to Git metadata, policy files, credential files and ${BRAND.proseName}'s installed runtime are blocked.
+Credential stores (~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, cloud CLI config, OS keyrings)
+are denied to sandboxed commands and file tools by default; opt in per path with
+sandbox.allow_credential_paths: ["~/.ssh"] in ra.json.
 Cloud model requests and explicitly configured HTTP tools run in ${BRAND.proseName}'s trusted control process.`;
 
 export async function sandboxCommand(args: string[], cwd: string, config: RaConfig) {
@@ -23,7 +26,7 @@ export async function sandboxCommand(args: string[], cwd: string, config: RaConf
   const settings: SandboxConfig = { ...config.sandbox };
   if (action === "status") {
     if (args.slice(1).some(a => a !== "--json")) throw new UsageError("unexpected sandbox status argument (fix: ra sandbox status [--json])");
-    const data = { ...sandboxSettings({ cwd, sandbox: settings }), cwd, environment: "allowlist; private HOME and temporary directory", protected: ["credentials", "Git metadata", "agent policy", `installed ${BRAND.proseName} runtime`] };
+    const data = { ...sandboxSettings({ cwd, sandbox: settings }), cwd, environment: "allowlist; private HOME and temporary directory", protected: ["credentials", "Git metadata", "agent policy", `installed ${BRAND.proseName} runtime`], credentialStores: { policy: "denied by default", masked: credentialMaskPaths({ cwd, allow: settings.allow_credential_paths }).map(m => m.path), allowCredentialPaths: settings.allow_credential_paths ?? [] } };
     return { code: 0, data, text: `${BRAND.proseName} sandbox: ${data.backend} · ${data.mode} · subprocess network ${data.network}\nWorkspace: ${cwd}\nEnvironment: ${data.environment}\n${SANDBOX_HELP}` };
   }
   if (action !== "exec") throw new UsageError(`unknown sandbox action '${action}' (fix: use status or exec)\n${SANDBOX_HELP}`);

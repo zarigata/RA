@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve, relative, sep, delimiter } from "node:path";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { RA_ROOT } from "./paths.ts";
 import { BRAND } from "./brand.ts";
@@ -12,6 +12,14 @@ export interface SandboxConfig {
   allow_unsandboxed?: boolean;
   /** P8 W1-M5: per-host network allowlist (exact host or *.suffix). */
   hosts?: string[];
+  /**
+   * Named opt-in per credential-store path (absolute or ~/...): sandboxed
+   * commands and file tools may read exactly these stores. Everything else
+   * credential-shaped stays denied by default (ROADMAP sandbox credential
+   * denial). Opting into a store also lifts the credential-file block
+   * inside it — that is the point of naming it.
+   */
+  allow_credential_paths?: string[];
 }
 
 /**
@@ -147,15 +155,90 @@ export function sandboxSettings(context: CommandContext) {
 }
 
 const secretPath = /(?:^|\/)(?:\.env(?:\..*)?|\.netrc|\.npmrc|id_(?:rsa|ed25519)(?:\.pub)?|credentials(?:\.json)?|auth\.json)$|\.(?:pem|key)$/i;
+/**
+ * Credential stores denied by default (ROADMAP 2026-12-11 meta-watch:
+ * sandboxed commands must not read saved SSH/cloud logins). Two scopes,
+ * PROVISIONAL: stores that are almost never legitimate project content
+ * (.ssh/.gnupg/.password-store) are denied wherever they appear; broader
+ * stores (.kube/.docker/.azure/.config/gcloud|gh|op, OS keyrings) are
+ * denied under the user's home, so a project-local .kube/ manifests folder
+ * stays readable. The named opt-in is sandbox.allow_credential_paths.
+ */
+export const CREDENTIAL_STORE_SEGMENTS = [".ssh", ".gnupg", ".password-store"] as const;
+export const CREDENTIAL_HOME_RELPATHS = [
+  ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".password-store",
+  ".config/gcloud", ".config/gh", ".config/op",
+  ".local/share/keyrings", "Library/Keychains",
+] as const;
+/** Credential files directly in home, masked individually in the sandbox. */
+export const CREDENTIAL_HOME_FILES = [".netrc", ".npmrc"] as const;
+
+export function credentialHome(home?: string): string {
+  return resolve(home ?? process.env.HOME ?? homedir());
+}
+/** Expand a named opt-in (~/... or absolute) to an absolute path. */
+export function resolveCredentialOptIn(entry: string, home?: string): string {
+  if (entry === "~") return credentialHome(home);
+  if (entry.startsWith("~/")) return join(credentialHome(home), entry.slice(2));
+  return resolve(entry);
+}
+function optedIn(path: string, allow: string[] | undefined, home?: string): boolean {
+  return (allow ?? []).some(entry => typeof entry === "string" && entry.length > 0
+    && within(resolveCredentialOptIn(entry, home), path));
+}
+/**
+ * The credential store containing `path`, or undefined. Returns the store
+ * root so denials can name exactly what to opt into.
+ */
+export function credentialStoreFor(path: string, home?: string): string | undefined {
+  const abs = resolve(path);
+  const parts = abs.split(sep);
+  for (const seg of CREDENTIAL_STORE_SEGMENTS) {
+    const i = parts.indexOf(seg);
+    if (i >= 0) return parts.slice(0, i + 1).join(sep) || sep;
+  }
+  const root = credentialHome(home);
+  if (within(root, abs)) {
+    for (const rel of CREDENTIAL_HOME_RELPATHS) {
+      const store = join(root, rel);
+      if (within(store, abs)) return store;
+    }
+  }
+  return undefined;
+}
+/** Existing credential stores to mask inside the OS sandbox. */
+export function credentialMaskPaths(opts: { home?: string; cwd?: string; allow?: string[] } = {}): Array<{ path: string; kind: "dir" | "file" }> {
+  const root = credentialHome(opts.home);
+  const cwd = opts.cwd ? resolve(opts.cwd) : undefined;
+  const out: Array<{ path: string; kind: "dir" | "file" }> = [];
+  const consider = (path: string, kind: "dir" | "file") => {
+    if (!existsSync(path)) return;
+    const real = (() => { try { return realpathSync(path); } catch { return path; } })();
+    if (optedIn(real, opts.allow, opts.home) || optedIn(path, opts.allow, opts.home)) return;
+    // Never mask the workspace itself: if cwd lives inside a store, the
+    // workspace bind wins and file tools still guard credential reads.
+    if (cwd && within(real, cwd)) return;
+    if (!out.some(o => o.path === real)) out.push({ path: real, kind });
+  };
+  for (const rel of CREDENTIAL_HOME_RELPATHS) consider(join(root, rel), "dir");
+  for (const rel of CREDENTIAL_HOME_FILES) consider(join(root, rel), "file");
+  // A credential store inside the workspace (repo-local .ssh) is masked too.
+  if (cwd) for (const seg of CREDENTIAL_STORE_SEGMENTS) consider(join(cwd, seg), "dir");
+  return out;
+}
 const controlPath = /(?:^|\/)(?:\.git|\.ra|\.agents|\.codex)(?:\/|$)|(?:^|\/)(?:AGENTS|RA)\.md$/i;
 const within = (root: string, path: string) => path === root || path.startsWith(root + sep);
 /** Agent-state / control path test on a project-relative path (.ra, .git, AGENTS.md…). */
 export function isControlRelPath(rel: string): boolean {
   return controlPath.test(rel);
 }
-export function assertFileAccess(path: string, write: boolean, cwd?: string): void {
+export function assertFileAccess(path: string, write: boolean, cwd?: string, opts: { allowCredentialPaths?: string[]; home?: string } = {}): void {
   if (existsSync(path)) path = realpathSync(path);
-  if (secretPath.test(path)) throw new Error("Access to credential files is blocked; provide a redacted example instead");
+  const store = credentialStoreFor(path, opts.home);
+  if (store && !optedIn(path, opts.allowCredentialPaths, opts.home)) {
+    throw new Error(`Access to credential store ${store} is blocked by default; opt in per path with sandbox.allow_credential_paths: ["${store}"] in ra.json, or provide a redacted example instead`);
+  }
+  if (!optedIn(path, opts.allowCredentialPaths, opts.home) && secretPath.test(path)) throw new Error("Access to credential files is blocked; provide a redacted example instead");
   if (write && (controlPath.test(cwd ? relative(realpathSync(cwd), path) : path) || within(realpathSync(RA_ROOT), path))) throw new Error(`Agent writes to Git metadata, policy files, or the installed ${BRAND.proseName} runtime are blocked`);
 }
 
@@ -188,7 +271,7 @@ function gitMetadata(cwd: string): string | undefined {
   } catch { /* not a Git checkout */ }
 }
 
-function profile(cwd: string, scratch: string, mode: string, network: string, env: Record<string, string>, gitWrite = false, extraRead: string[] = []): string {
+export function seatbeltProfile(cwd: string, scratch: string, mode: string, network: string, env: Record<string, string>, gitWrite = false, extraRead: string[] = [], allowCredentialPaths: string[] = [], home?: string): string {
   const q = (s: string) => JSON.stringify(s);
   const scopePrefix = cwd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/";
   const ci = (s: string) => s.replace(/[a-z]/gi, c => `[${c.toLowerCase()}${c.toUpperCase()}]`);
@@ -205,7 +288,18 @@ function profile(cwd: string, scratch: string, mode: string, network: string, en
     }
   }
   const metadata = gitMetadata(cwd);
-  const read = [...new Set([...systemRoots, ...runtimeRoots, cwd, scratch, ...(metadata ? [metadata] : []), ...extraRead])].map(p => `(subpath ${q(p)})`).join(" ");
+  // Credential stores: denied by default even where a broader read grant
+  // (cwd == home, extraRead) would otherwise reach them; a named opt-in
+  // store becomes an explicit read grant instead.
+  const masks = credentialMaskPaths({ home, cwd, allow: allowCredentialPaths });
+  const optedStores = allowCredentialPaths.map(e => resolveCredentialOptIn(e, home));
+  const read = [...new Set([...systemRoots, ...runtimeRoots, cwd, scratch, ...(metadata ? [metadata] : []), ...extraRead, ...optedStores])].map(p => `(subpath ${q(p)})`).join(" ");
+  const secretOptOut = optedStores.length
+    ? ` (require-not (require-any ${optedStores.map(p => `(subpath ${q(p)})`).join(" ")}))`
+    : "";
+  const credentialDeny = masks.length
+    ? `(deny file-read-data file-write* ${masks.map(m => m.kind === "dir" ? `(subpath ${q(m.path)})` : `(literal ${q(m.path)})`).join(" ")})`
+    : "";
   const protect = [RA_ROOT].map(p => `(subpath ${q(resolve(p))})`).join(" ");
   return `(version 1)
 (deny default)
@@ -237,8 +331,9 @@ function profile(cwd: string, scratch: string, mode: string, network: string, en
 (deny file-write* ${protect} ${!gitWrite ? `(regex #${q(scopePrefix + ci("(.*/)?[.](git|ra|agents|codex)(/.*)?$"))}) (regex #${q(scopePrefix + ci("(.*/)?(AGENTS|RA)[.]md$"))})` : ""})
 (deny file-read-data file-write*
   (require-all (require-any (subpath ${q(cwd)}) ${metadata ? `(subpath ${q(metadata)})` : ""})
-    (require-not (subpath ${q(scratch)}))
+    (require-not (subpath ${q(scratch)}))${secretOptOut}
     (require-any (regex #${q(ci(".*/[.]env([.].*)?$"))}) (regex #${q(ci(".*/([.]netrc|[.]npmrc|id_rsa|id_ed25519|credentials([.].*)?|auth[.]json)$"))}) (regex #${q(ci(".*[.](pem|key)$"))}))))
+${credentialDeny}
 ${network === "allow" ? "(allow network-outbound (remote ip))\n(allow network-bind network-inbound (local ip \"localhost:*\"))\n(allow mach-lookup (global-name \"com.apple.system.opendirectoryd.libinfo\") (global-name \"com.apple.SystemConfiguration.configd\"))\n(allow file-read* (literal \"/private/etc/hosts\") (literal \"/private/etc/resolv.conf\"))" : ""}
 `;
 }
@@ -295,13 +390,21 @@ function prepareCommand(context: CommandContext, args: string[], options: Launch
       const metadata = gitMetadata(cwd);
       if (metadata) bwrap.push("--bind", metadata, metadata);
     }
+    // Credential denial: bwrap ro-binds / for system tools, which would
+    // otherwise leave ~/.ssh, ~/.aws, ... readable by absolute path.
+    // Mask each existing store with an empty tmpfs (files: /dev/null)
+    // unless the user named it in sandbox.allow_credential_paths.
+    for (const mask of credentialMaskPaths({ cwd, allow: context.sandbox?.allow_credential_paths })) {
+      if (mask.kind === "dir") bwrap.push("--tmpfs", mask.path);
+      else bwrap.push("--ro-bind", "/dev/null", mask.path);
+    }
     if (netIsolated) bwrap.push("--unshare-net");
     for (const [k, v] of Object.entries(env)) bwrap.push("--setenv", k, v);
     command = [...bwrap, ...args];
     settings.network = settings.network === "deny" && !netIsolated ? "shared (netns unavailable)" : settings.network;
   } else if (!settings.unsandboxed) {
     const path = join(scratch, "policy.sb");
-    writeFileSync(path, profile(cwd, scratch, settings.mode, settings.network, env, gitWrite, commandReadRoots(tool, args)), { mode: 0o600 });
+    writeFileSync(path, seatbeltProfile(cwd, scratch, settings.mode, settings.network, env, gitWrite, commandReadRoots(tool, args), context.sandbox?.allow_credential_paths ?? []), { mode: 0o600 });
     command = ["/usr/bin/sandbox-exec", "-f", path, ...args];
   }
   const tag = settings.unsandboxed && settings.mode !== "off" ? `${settings.backend} (no isolation; user consent)` : settings.backend;

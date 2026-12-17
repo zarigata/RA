@@ -1,0 +1,159 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  assertFileAccess, credentialMaskPaths, credentialStoreFor, runCommand,
+  sandboxSettings, seatbeltProfile,
+} from "../src/sandbox.ts";
+import { validateConfigData } from "../src/config-cli.ts";
+
+// ROADMAP 2026-12-11 meta-watch: sandboxed commands must not read saved
+// SSH/cloud logins by default; denial names the store and the opt-in
+// (sandbox.allow_credential_paths), opt-in is per path.
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "ra-cred-"));
+  const home = join(root, "home");
+  const ws = join(root, "ws");
+  for (const d of [".ssh", ".aws", ".gnupg", ".kube", ".config/gcloud"]) mkdirSync(join(home, d), { recursive: true });
+  mkdirSync(ws, { recursive: true });
+  writeFileSync(join(home, ".ssh", "config"), "FIXTURE-SSH-SECRET\n");
+  writeFileSync(join(home, ".ssh", "id_rsa"), "FIXTURE-KEY\n");
+  writeFileSync(join(home, ".aws", "credentials"), "FIXTURE-AWS\n");
+  writeFileSync(join(home, ".gnupg", "private-keys.dummy"), "FIXTURE-GPG\n");
+  writeFileSync(join(home, ".kube", "config"), "FIXTURE-KUBE\n");
+  writeFileSync(join(home, ".config", "gcloud", "credentials.db"), "FIXTURE-GCLOUD\n");
+  writeFileSync(join(home, ".netrc"), "FIXTURE-NETRC\n");
+  writeFileSync(join(home, "notes.txt"), "plain home file\n");
+  writeFileSync(join(ws, "ok.txt"), "workspace file\n");
+  return { root, home, ws };
+}
+
+describe("credential store classification", () => {
+  test("segment stores denied anywhere; broader stores only under home", () => {
+    const { root, home } = fixture();
+    try {
+      expect(credentialStoreFor(join(home, ".ssh", "config"), home)).toBe(join(home, ".ssh"));
+      expect(credentialStoreFor("/elsewhere/.gnupg/key", home)).toBe("/elsewhere/.gnupg");
+      expect(credentialStoreFor(join(home, ".kube", "config"), home)).toBe(join(home, ".kube"));
+      expect(credentialStoreFor(join(home, ".config", "gcloud", "x"), home)).toBe(join(home, ".config", "gcloud"));
+      // PROVISIONAL scope: project-local .kube/.docker stay readable.
+      expect(credentialStoreFor(join(root, "proj", ".kube", "deploy.yaml"), home)).toBeUndefined();
+      expect(credentialStoreFor(join(root, "proj", ".docker", "compose.yaml"), home)).toBeUndefined();
+      expect(credentialStoreFor(join(home, "notes.txt"), home)).toBeUndefined();
+      expect(credentialStoreFor(join(home, ".sshx", "config"), home)).toBeUndefined();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("assertFileAccess credential denial", () => {
+  test("denies by name with the opt-in; opt-in per path reads; others stay denied", () => {
+    const { root, home, ws } = fixture();
+    try {
+      expect(() => assertFileAccess(join(home, ".ssh", "config"), false, ws, { home }))
+        .toThrow(/credential store .*\.ssh is blocked by default; opt in per path with sandbox\.allow_credential_paths/);
+      expect(() => assertFileAccess(join(home, ".aws", "credentials"), false, ws, { home })).toThrow(/blocked by default/);
+      expect(() => assertFileAccess(join(home, ".kube", "config"), true, ws, { home })).toThrow(/blocked by default/);
+      // Named opt-in (absolute and ~/) reads, including key files inside it.
+      expect(() => assertFileAccess(join(home, ".ssh", "id_rsa"), false, ws,
+        { home, allowCredentialPaths: [join(home, ".ssh")] })).not.toThrow();
+      expect(() => assertFileAccess(join(home, ".ssh", "config"), false, ws,
+        { home, allowCredentialPaths: ["~/.ssh"] })).not.toThrow();
+      // Opting into one store does not unlock another.
+      expect(() => assertFileAccess(join(home, ".aws", "credentials"), false, ws,
+        { home, allowCredentialPaths: ["~/.ssh"] })).toThrow(/blocked by default/);
+      // Hostile opt-in values never widen access.
+      for (const bad of ["", ".ssh", "../.ssh", "~root/.ssh", "/"]) {
+        if (bad === "/") continue; // naming / is an explicit (foolish) opt-in, honoured literally
+        expect(() => assertFileAccess(join(home, ".ssh", "config"), false, ws,
+          { home, allowCredentialPaths: [bad] })).toThrow(/blocked by default/);
+      }
+      // Non-credential reads unaffected.
+      expect(() => assertFileAccess(join(ws, "ok.txt"), false, ws, { home })).not.toThrow();
+      expect(() => assertFileAccess(join(home, "notes.txt"), false, ws, { home })).not.toThrow();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("mask list: existing stores only, opt-in excluded, workspace never masked", () => {
+    const { root, home, ws } = fixture();
+    try {
+      const masks = credentialMaskPaths({ home, cwd: ws }).map(m => m.path);
+      expect(masks).toContain(join(home, ".ssh"));
+      expect(masks).toContain(join(home, ".netrc"));
+      expect(masks).not.toContain(join(home, ".docker")); // does not exist
+      const opted = credentialMaskPaths({ home, cwd: ws, allow: ["~/.ssh"] }).map(m => m.path);
+      expect(opted).not.toContain(join(home, ".ssh"));
+      expect(opted).toContain(join(home, ".aws"));
+      // cwd inside a store: that store is not masked (workspace bind wins).
+      const inside = credentialMaskPaths({ home, cwd: join(home, ".ssh") }).map(m => m.path);
+      expect(inside).not.toContain(join(home, ".ssh"));
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("sandboxed execution credential denial", () => {
+  test("bwrap: credential stores masked, workspace + plain files readable, opt-in reads", async () => {
+    const { root, home, ws } = fixture();
+    const prevHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      const settings = sandboxSettings({ cwd: ws });
+      if (settings.backend !== "Linux bubblewrap") {
+        // No OS boundary on this host: masking is a backend property, the
+        // file-tool denial above still holds. Say so, don't fake a pass.
+        console.log(`credential-mask execution proof skipped: backend=${settings.backend}`);
+        return;
+      }
+      const denied = await runCommand({ cwd: ws }, ["/bin/cat", join(home, ".ssh", "config")]);
+      expect(denied.stdout).not.toContain("FIXTURE-SSH-SECRET");
+      expect(denied.code).not.toBe(0);
+      const aws = await runCommand({ cwd: ws }, ["/bin/cat", join(home, ".aws", "credentials")]);
+      expect(aws.stdout).not.toContain("FIXTURE-AWS");
+      const netrc = await runCommand({ cwd: ws }, ["/bin/cat", join(home, ".netrc")]);
+      expect(netrc.stdout).not.toContain("FIXTURE-NETRC");
+      const ok = await runCommand({ cwd: ws }, ["/bin/cat", join(ws, "ok.txt")]);
+      expect(ok.stdout).toContain("workspace file");
+      const plain = await runCommand({ cwd: ws }, ["/bin/cat", join(home, "notes.txt")]);
+      expect(plain.stdout).toContain("plain home file");
+      const opted = await runCommand(
+        { cwd: ws, sandbox: { allow_credential_paths: ["~/.ssh"] } },
+        ["/bin/cat", join(home, ".ssh", "config")]);
+      expect(opted.stdout).toContain("FIXTURE-SSH-SECRET");
+      // Opt-in does not unmask other stores in the same run.
+      const stillDenied = await runCommand(
+        { cwd: ws, sandbox: { allow_credential_paths: ["~/.ssh"] } },
+        ["/bin/cat", join(home, ".aws", "credentials")]);
+      expect(stillDenied.stdout).not.toContain("FIXTURE-AWS");
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("seatbelt profile denies stores by default; opt-in grants read, no deny", () => {
+    const { root, home, ws } = fixture();
+    try {
+      const env = { PATH: "/usr/bin:/bin" };
+      const denied = seatbeltProfile(ws, join(root, "scratch"), "workspace-write", "deny", env, false, [], [], home);
+      expect(denied).toContain(`(deny file-read-data file-write*`);
+      expect(denied).toContain(join(home, ".ssh"));
+      const opted = seatbeltProfile(ws, join(root, "scratch"), "workspace-write", "deny", env, false, [], ["~/.ssh"], home);
+      const denyLine = opted.split("\n").find(l => l.startsWith("(deny file-read-data file-write* (subpath")) ?? "";
+      expect(denyLine).not.toContain(join(home, ".ssh"));
+      expect(denyLine).toContain(join(home, ".aws"));
+      expect(opted).toContain(`(subpath "${join(home, ".ssh")}")`); // read grant
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("config validation", () => {
+  test("allow_credential_paths must be absolute or ~/ paths", () => {
+    const good = validateConfigData({ sandbox: { allow_credential_paths: ["~/.ssh", "/opt/keys"] } }, "/x/ra.json");
+    expect(good.filter(i => i.key?.includes("allow_credential"))).toEqual([]);
+    for (const bad of [[".ssh"], ["relative/path"], [42], "~/.ssh", [null]]) {
+      const issues = validateConfigData({ sandbox: { allow_credential_paths: bad } }, "/x/ra.json");
+      expect(issues.some(i => JSON.stringify(i).includes("allow_credential_paths"))).toBe(true);
+    }
+  });
+});

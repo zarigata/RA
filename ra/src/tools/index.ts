@@ -68,7 +68,7 @@ export function safePath(cwd: string, p: string): string {
 /** Run diagnostics (compiler/linter) on a file and return errors/warnings. */
 export async function toolDiagnose(ctx: ToolContext, path: string): Promise<string> {
   safePath(ctx.cwd, path);
-  assertFileAccess(resolve(ctx.cwd, path), false, ctx.cwd);
+  assertFileAccess(resolve(ctx.cwd, path), false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   const diags = await diagnoseFile(ctx.cwd, path, ctx);
   return `Diagnostics for ${path}:\n${formatDiagnostics(diags)}`;
 }
@@ -82,14 +82,14 @@ export async function toolDiagnose(ctx: ToolContext, path: string): Promise<stri
  */
 export async function toolLspNav(ctx: ToolContext, kind: "definition" | "references", path: string, symbol: string): Promise<string> {
   const abs = safePath(ctx.cwd, path);
-  assertFileAccess(abs, false, ctx.cwd);
+  assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   const src = readFileSync(abs, "utf-8");
   const lines = src.split("\n");
   const symIdx = lines.findIndex((l) => new RegExp(`\\b${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(l));
   const server = findLspServer(path);
   if (server && hasLspServer(path) && symIdx >= 0) {
-    const client = new LspClient(server, ctx.cwd);
+    const client = new LspClient(server, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
     try {
       await client.start();
       await client.openDocument(path, src);
@@ -117,7 +117,7 @@ export async function toolLspNav(ctx: ToolContext, kind: "definition" | "referen
 
 export function toolOutline(ctx: ToolContext, path: string): string {
   const abs = safePath(ctx.cwd, path);
-  assertFileAccess(abs, false, ctx.cwd);
+  assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
   const src = readFileSync(abs, "utf-8");
@@ -127,7 +127,7 @@ export function toolOutline(ctx: ToolContext, path: string): string {
 export function toolRead(ctx: ToolContext, path: string, offset = 1, limit = 200): string {
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "read");
-  assertFileAccess(abs, false, ctx.cwd);
+  assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   if (!existsSync(abs)) {
     recordFingerprint(ctx, abs, null);
     return `Error: file not found: ${path}`;
@@ -151,7 +151,7 @@ function captureBaseline(ctx: ToolContext, abs: string): void {
 export function toolWrite(ctx: ToolContext, path: string, content: string): string {
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "write");
-  assertFileAccess(abs, true, ctx.cwd);
+  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   // Empty content is almost always a truncated or malformed tool call, not
   // intent. Fail loudly so the model retries with the actual content.
   if (!content.trim()) return `Error: WRITE to ${path} had empty content; emit the full file body inside the tool call`;
@@ -173,7 +173,7 @@ export function toolWrite(ctx: ToolContext, path: string, content: string): stri
 export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr: string): string {
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "edit");
-  assertFileAccess(abs, true, ctx.cwd);
+  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   const stale = staleReadRefusal(ctx, abs, path);
   if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
@@ -205,7 +205,7 @@ export interface EditOp {
 export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, profile: HarnessProfile): string {
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "edit");
-  assertFileAccess(abs, true, ctx.cwd);
+  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   const stale = staleReadRefusal(ctx, abs, path);
   if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
@@ -233,7 +233,7 @@ export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, 
 export function toolMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): string {
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "multiedit");
-  assertFileAccess(abs, true, ctx.cwd);
+  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   const stale = staleReadRefusal(ctx, abs, path);
   if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
@@ -284,8 +284,8 @@ export function toolMove(
     return `Error: move refused (agent-state source): ${src} is agent state/control territory — it cannot be moved by the agent.`;
   }
   try {
-    assertFileAccess(srcAbs, true, ctx.cwd);
-    assertFileAccess(destAbs, true, ctx.cwd);
+    assertFileAccess(srcAbs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+    assertFileAccess(destAbs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   } catch (e) {
     return `Error: move refused (protected path): ${e instanceof Error ? e.message : String(e)}`;
   }
@@ -322,7 +322,7 @@ function readForPreview(ctx: ToolContext, path: string): { abs: string; content:
   let abs: string;
   try {
     abs = safePath(ctx.cwd, path);
-    assertFileAccess(abs, true, ctx.cwd);
+    assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   } catch (e) {
     return { error: `Error: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -340,7 +340,7 @@ export function previewWrite(ctx: ToolContext, path: string, content: string): E
   let abs: string;
   try {
     abs = safePath(ctx.cwd, path);
-    assertFileAccess(abs, true, ctx.cwd);
+    assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   } catch (e) {
     return { ok: false, error: `Error: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -401,7 +401,7 @@ export async function toolGrep(ctx: ToolContext, pattern: string, globPat = "**/
     const glob = new Bun.Glob(globPat === "**/*" ? "**/*" : globPat);
     for await (const m of glob.scan({ cwd: ctx.cwd, onlyFiles: true })) {
       try {
-        const path = safePath(ctx.cwd, m); assertFileAccess(path, false, ctx.cwd);
+        const path = safePath(ctx.cwd, m); assertFileAccess(path, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
         if (readFileSync(path, "utf-8").includes(pattern)) hits.push(m);
       } catch {
         /* skip */

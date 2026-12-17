@@ -129,6 +129,13 @@
             "type": "string"
           },
           "description": "Per-host network allowlist"
+        },
+        "allow_credential_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Named opt-in per credential-store path (absolute or ~/...); credential stores are denied by default"
         }
       }
     },

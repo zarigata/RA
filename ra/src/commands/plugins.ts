@@ -17,6 +17,12 @@ export const PLUGINS_HELP = `${BRAND.proseName} plugins — convert other stores
   ra plugins list-imported        Show the import manifest (~/.ra/imports.json)
   ra plugins verify [name]        Re-check import digest pins against installed bytes (mismatch refuses by name)
   ra plugins remove <name>        Delete an imported item (files + manifest record)
+Install-source policy: ra.json plugin_runtime.install_allow (string[]) gates
+imports by resolved source. Wildcard allows ("*", "name@*", "@scope/*") match
+registry sources only; git/URL/tarball/local sources need an exact-source rule
+(e.g. "git+https://github.com/owner/repo#v1.0.0",
+"https://host/pkg.tgz#sha256:<64 hex>", "local:/path"). A refusal names the
+exact rule to add. No install_allow configured = no gating (compat).
 Import never executes third-party code unless hooks are explicitly enabled twice
 (--with-hooks at import + plugin_runtime.hooks:"on" in ra.json); imperative
 plugins are listed with a note. MCP is paste-only unless --apply-mcp is passed.
@@ -34,9 +40,9 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
   if (action === "list-imported") {
     const { imports } = loadManifest(home);
     const text = imports.length
-      ? [`${BRAND.proseName} imported plugins (~/.ra/imports.json)`, ...imports.map((r) => `  ${r.id} → ${r.targetPath ?? `(no files — ${r.note ?? "snippet only"})`}${r.hooksEnabled ? " [hooks RUNNABLE]" : ""}${r.targetDigest ? ` [pin ${shortDigest(r.targetDigest)}]` : " [unpinned]"}`)]
-      : "No imports yet. Run: ra plugins";
-    return { code: 0, data: imports, text };
+      ? [`${BRAND.proseName} imported plugins (~/.ra/imports.json)`, ...imports.map((r) => `  ${r.id} → ${r.targetPath ?? `(no files — ${r.note ?? "snippet only"})`}${r.hooksEnabled ? " [hooks RUNNABLE]" : ""}${r.targetDigest ? ` [pin ${shortDigest(r.targetDigest)}]` : " [unpinned]"}${r.installSource ? ` [src ${r.installSource}]` : ""}`)]
+      : ["No imports yet. Run: ra plugins"];
+    return { code: 0, data: imports, text: text.join("\n") };
   }
 
   if (action === "verify") {
@@ -45,8 +51,8 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
     const bad = results.filter((r) => r.state === "mismatch" || r.state === "missing");
     const text = results.length
       ? [`${BRAND.proseName} plugins verify — ${results.length} import(s), ${bad.length} refused`, ...results.map((r) => `  ${r.state === "ok" ? "✓" : r.state === "mismatch" || r.state === "missing" ? "✗" : "○"} ${r.id} [${r.state}] ${r.detail}`)]
-      : "No imports yet. Run: ra plugins";
-    return { code: bad.length ? 1 : 0, data: results, text };
+      : ["No imports yet. Run: ra plugins"];
+    return { code: bad.length ? 1 : 0, data: results, text: text.join("\n") };
   }
 
   const entries = detectStores(home);
@@ -64,13 +70,14 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
     const text = results.map((r) => [`${BRAND.proseName} plugins import ${r.record.name} [${r.status}]`, ...r.report].join("\n")).join("\n\n");
     let mcpText = "";
     if (applyMcp) {
-      const mcpEntries = matches.filter((e) => e.kind === "mcp" && e.data).map((e) => ({ name: e.name, data: e.data! }));
+      const mcpEntries = matches.filter((e, i) => e.kind === "mcp" && e.data && results[i].status !== "refused").map((e) => ({ name: e.name, data: e.data! }));
       if (mcpEntries.length) {
         const applied = applyMcpToConfig(mcpEntries, home);
         mcpText = `\n\nMCP auto-apply → ${applied.configPath}\n${applied.applied.map((n) => `  + ${n}`).join("\n")}${applied.skipped.map((n) => `  ! skipped ${n}`).join("\n")}`;
       }
     }
-    return { code: 0, data: results.map((r) => ({ ...r.record, status: r.status, snippet: r.snippet })), text: text + mcpText };
+    const refused = results.some((r) => r.status === "refused");
+    return { code: refused ? 1 : 0, data: results.map((r) => ({ ...r.record, status: r.status, snippet: r.snippet })), text: text + mcpText };
   }
 
   throw new UsageError(`unknown plugins action '${action}' (fix: use import, list-imported, verify or remove)\n${PLUGINS_HELP}`);

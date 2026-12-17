@@ -119,7 +119,7 @@ const KNOWN_KEYS = new Set([
   "$schema", "model", "small_model", "agent", "profile", "profiles", "tier_models",
   "provider", "plugin", "moa", "teams", "routing", "capability_router", "budget",
   "agent_limits", "sandbox", "pipeline", "permission", "mcp", "airgap", "fallbacks",
-  "theme", "keybinds", "context", "legion", "hooks", "intelligence",
+  "theme", "keybinds", "context", "legion", "hooks", "intelligence", "plugin_runtime",
 ]);
 
 function typeName(v: unknown): string {
@@ -166,6 +166,14 @@ export function validateConfigData(data: unknown, file: string): ConfigIssue[] {
   obj("capability_router"); obj("budget"); obj("agent_limits"); obj("sandbox"); obj("pipeline");
   obj("permission"); obj("mcp"); obj("fallbacks"); obj("keybinds"); obj("context"); obj("tier_models"); obj("legion");
   strArr("plugin", cfg.plugin);
+  if (cfg.plugin_runtime !== undefined) {
+    const pr = cfg.plugin_runtime as Record<string, unknown> | null;
+    if (!pr || typeof pr !== "object" || Array.isArray(pr)) err("plugin_runtime", "an object { hooks?, install_allow? }", cfg.plugin_runtime);
+    else {
+      if (pr.hooks !== undefined && typeof pr.hooks !== "string") err("plugin_runtime.hooks", 'a string ("on" | "opt-in")', pr.hooks);
+      strArr("plugin_runtime.install_allow", pr.install_allow);
+    }
+  }
 
   // agent.<role>.model / temperature
   if (cfg.agent && typeof cfg.agent === "object") {

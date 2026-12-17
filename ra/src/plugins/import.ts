@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { PluginHost } from "./host.ts";
 import { extractHookCommands } from "./hook-shim.ts";
 import { hookDefsDigest, shortDigest, treeDigest } from "./digest.ts";
+import { evaluateInstallPolicy, readInstallPolicy, resolvedSourceForEntry } from "./source-policy.ts";
 import { parseRulePaths } from "../rules.ts";
 import { BRAND } from "../brand.ts";
 import type { RooMode } from "./roo-modes.ts";
@@ -33,6 +34,10 @@ export interface ImportRecord {
   targetDigest?: string;
   /** Pin over hookDefs; the runtime shim refuses hooks whose pin no longer matches. */
   hookDigest?: string;
+  /** Resolved install-source identity (redacted), e.g. `git+https://host/repo#v1`. */
+  installSource?: string;
+  /** Allow rule that permitted the install under plugin_runtime.install_allow. */
+  installRule?: string;
   /** Settings-import detail: translated permission rules / recorded-not-applied keys. */
   settings?: {
     /** ra.json permission.tool entries derived from permissions.{allow,ask,deny}. */
@@ -157,7 +162,7 @@ function saveManifest(m: Manifest, home: string): void {
 
 export interface ImportResult {
   record: ImportRecord;
-  status: "imported" | "skipped" | "already";
+  status: "imported" | "skipped" | "already" | "refused";
   /** MCP config snippet for the user to paste into their ra config (never auto-applied). */
   snippet?: string;
   report: string[];
@@ -166,6 +171,10 @@ export interface ImportResult {
 export interface ImportOpts {
   /** `--with-hooks`: mark imported command hooks as runnable (still gated by ra.json plugin_runtime.hooks). */
   withHooks?: boolean;
+  /** Explicit install_allow rules (tests/embedders); default reads ra.json plugin_runtime.install_allow. */
+  installAllow?: string[];
+  /** Project dir for ra.json policy resolution (default process.cwd()). */
+  cwd?: string;
 }
 
 /** Cline/OpenCode MCP server JSON → RA mcp config snippet (stdio or url shape). */
@@ -289,7 +298,35 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
   if (existing) {
     return { record: existing, status: "already", report: [`already imported (${existing.targetPath ?? "note only"}) — idempotent skip`] };
   }
+  // Install-source policy (plugin_runtime.install_allow): checked before
+  // any file or manifest write. Absent policy = pre-policy behaviour.
+  // Wildcard allows match registry sources only; git/URL/tarball/local
+  // sources need an exact-source rule (source-policy.ts).
+  const policy = opts.installAllow !== undefined ? { rules: opts.installAllow } : readInstallPolicy(home, opts.cwd);
+  const resolved = resolvedSourceForEntry(entry);
+  let installSource: string | undefined;
+  let installRule: string | undefined;
+  if (policy.error || policy.rules !== undefined) {
+    const refuse = (reason: string): ImportResult => ({
+      record: { id, source: entry.source, kind: entry.kind, name: entry.name, originPath: entry.path, targetPath: null, importedAt: new Date().toISOString(), note: reason },
+      status: "refused",
+      report: [reason],
+    });
+    if (policy.error) return refuse(policy.error);
+    if (!resolved.ok) return refuse(`install-source policy refused ${entry.kind} '${entry.name}': ${resolved.error}`);
+    const verdict = evaluateInstallPolicy(resolved.source, policy.rules!);
+    if (!verdict.allowed) {
+      const invalid = verdict.invalidRules.length ? ` (invalid allow rules ignored: ${verdict.invalidRules.join("; ")})` : "";
+      return refuse(verdict.reason + invalid);
+    }
+    installSource = resolved.source.identity;
+    installRule = verdict.matchedRule;
+  } else if (resolved.ok) {
+    installSource = resolved.source.identity;
+  }
   const report: string[] = [];
+  if (installRule) report.push(`install source ${installSource} allowed by rule ${JSON.stringify(installRule)}`);
+  else if (!resolved.ok) report.push(`install source unrecognized (${resolved.error}) — no install_allow policy configured, proceeding; set plugin_runtime.install_allow to gate sources`);
   let targetPath: string | null = null;
   let snippet: string | undefined;
   let note: string | undefined;
@@ -414,7 +451,7 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
   if (targetDigest) report.push(`digest pinned: ${shortDigest(targetDigest)} (verify later with: ra plugins verify ${entry.name})`);
   else if (originDigest) report.push(`origin digest pinned: ${shortDigest(originDigest)}`);
 
-  const record: ImportRecord = { id, source: entry.source, kind: entry.kind, name: entry.name, originPath: entry.path, targetPath, importedAt: new Date().toISOString(), hooks, ...(hooksEnabled !== undefined ? { hooksEnabled } : {}), ...(hookDefs ? { hookDefs } : {}), ...(originDigest ? { originDigest } : {}), ...(targetDigest ? { targetDigest } : {}), ...(hookDigest ? { hookDigest } : {}), ...(settingsRecord ? { settings: settingsRecord } : {}), note };
+  const record: ImportRecord = { id, source: entry.source, kind: entry.kind, name: entry.name, originPath: entry.path, targetPath, importedAt: new Date().toISOString(), hooks, ...(hooksEnabled !== undefined ? { hooksEnabled } : {}), ...(hookDefs ? { hookDefs } : {}), ...(originDigest ? { originDigest } : {}), ...(targetDigest ? { targetDigest } : {}), ...(hookDigest ? { hookDigest } : {}), ...(installSource ? { installSource } : {}), ...(installRule ? { installRule } : {}), ...(settingsRecord ? { settings: settingsRecord } : {}), note };
   manifest.imports.push(record);
   saveManifest(manifest, home);
   if (targetPath) report.unshift(`→ ${targetPath}`);

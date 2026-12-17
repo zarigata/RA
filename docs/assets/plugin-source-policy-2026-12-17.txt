@@ -1,0 +1,24 @@
+# ra plugins install-source policy — CLI capture 2026-12-17 (crew eyeball provisional)
+$ ra plugins import git+https://github.com/o/r#v1   # install_allow=["*"]
+FeverBug plugins import git+https://github.com/o/r#v1 [refused]
+install-source policy refused git source git+https://github.com/o/r#v1: no allow rule matches; wildcard allows never match git sources — add the exact-source rule "git+https://github.com/o/r#v1" to plugin_runtime.install_allow
+exit=1
+
+$ ra plugins import cool-plugin@1.0.0   # registry under wildcard
+FeverBug plugins import cool-plugin@1.0.0 [skipped]
+install source cool-plugin@1.0.0 allowed by rule "*"
+imperative plugin code — listed only, NOT imported or executed
+origin digest pinned: sha256:a044d5eb9748…
+exit=0
+
+$ ra plugins import git+https://github.com/o/r#v1   # exact-source rule added
+FeverBug plugins import git+https://github.com/o/r#v1 [skipped]
+install source git+https://github.com/o/r#v1 allowed by rule "git+https://github.com/o/r#v1"
+imperative plugin code — listed only, NOT imported or executed
+origin digest pinned: sha256:a044d5eb9748…
+exit=0
+
+$ ra plugins list-imported
+FeverBug imported plugins (~/.ra/imports.json)
+  opencode:plugin:cool-plugin@1.0.0 → (no files — imperative plugin code — listed only, NOT imported or executed) [unpinned] [src cool-plugin@1.0.0]
+  opencode:plugin:git+https://github.com/o/r#v1 → (no files — imperative plugin code — listed only, NOT imported or executed) [unpinned] [src git+https://github.com/o/r#v1]

@@ -6,8 +6,8 @@
 // Referer. Every daemon response now carries the static set,
 // stamped outermost in the fetch chain — errors, HEAD/OPTIONS/304,
 // gzip variants, and the SSE stream included; no route can bypass.
-// CSP script/style sources are sha256 hashes of the Board's one
-// inline <script> + inline <style> (hash migration, same day —
+// CSP script/style sources are sha256 hashes of the Board's
+// inline <script>s (theme init + client) + inline <style> —
 // board-csp-hash.test.ts recomputes them from rendered HTML);
 // everything else is locked down, no 'unsafe-inline'. No HSTS (loopback http by design),
 // no CORS (same-origin only).
@@ -15,14 +15,14 @@
 import { describe, expect, test, beforeAll, afterAll } from "bun:test";
 import { request } from "node:http";
 import { SECURITY_HEADERS, startDaemon, withSecurityHeaders } from "../src/server/daemon.ts";
-import { BOARD_CSS, CLIENT_JS } from "../src/server/web.ts";
+import { BOARD_CSS, CLIENT_JS, THEME_INIT_JS } from "../src/server/web.ts";
 
 const hashSource = (block: string) =>
   `'sha256-${new Bun.CryptoHasher("sha256").update(block).digest("base64")}'`;
 
 const EXPECTED: Record<string, string> = {
   "content-security-policy":
-    `default-src 'none'; script-src ${hashSource(CLIENT_JS)}; style-src ${hashSource(BOARD_CSS)}; ` +
+    `default-src 'none'; script-src ${hashSource(CLIENT_JS)} ${hashSource(THEME_INIT_JS)}; style-src ${hashSource(BOARD_CSS)}; ` +
     "connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; " +
     "form-action 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",

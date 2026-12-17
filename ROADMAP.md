@@ -2017,3 +2017,54 @@ checklist, queued under P12.5):
     system, EXE/CRT), (a) production assets, (c) marketing/
     README, (d) checklist. Next: full theme or (a) production
     assets, director eyeball on slices 1-10 first.
+  - Slice 11 DONE 2026-12-17 (director eyeball owed, crew eyeball
+    provisional): Board full theme (P12.5(b)) — calm dark + calm
+    light, system default. Registry `BRAND.theme.light` completed
+    to the full token set (cream canvas, deep-violet accent,
+    deepened functional tones; lime stays pressed/active fill
+    only) and both themes gained Board surface roles
+    (panel2/3, line, accentText/onAccent, ok/err/run/saved, diff);
+    every Board colour now generated from registry tokens
+    (`boardThemeVars`, legacy `--brass*` var names kept as
+    internal ids, no hard-coded hex left in BOARD_CSS — pinned).
+    `html[data-theme]` system/dark/light: system follows
+    `prefers-color-scheme` in pure CSS (works with JS off),
+    header toggle (System/Dark/Light, aria-pressed) persists
+    client-side `ra-board-theme`, hostile/malformed/huge stored
+    values fall back to system, pre-paint init script in <head>
+    (CSP hash-pinned beside CLIENT_JS, still no unsafe-inline)
+    prevents wrong-theme flash, OS scheme changes and
+    theme-color meta follow live. No texture overlays anywhere
+    (code/diff/text/a11y flat calm), reduced-motion +
+    forced-colors restated for the toggle, narrow first-class,
+    no splash/audio, hieroglyphs `RA_EGYPTIAN=1` opt-in only.
+    Compat untouched: launchers, `RA_*` env, `~/.ra`, `RA.md`,
+    JSON keys/shape, routes/ids, exit codes, command
+    names/flags, persisted rows, approval text, machine lines.
+    Slice-10 residual folded in: cli.ts skills-show scripts line
+    "never run by FeverBug" via BRAND (+pin); packs
+    project-brief header not located as a visible string, left.
+    Captures before/after desktop+narrow, dark+light (before:
+    light OS scheme still rendered dark):
+    `docs/assets/feverbug-board-theme-{before,after}-{dark,light}-2026-12-17-{desktop,narrow}.png`
+    (after = system default under each OS scheme; explicit
+    stored dark-under-light-OS, light-under-dark-OS, and hostile
+    5k-char stored value probed live — correct theme, pressed
+    state, overflow 0, no console errors). Proof:
+    board-feverbug +7 tests (24/0: default system, persistence,
+    hostile validator+init, registry sourcing, AA >= 4.5:1
+    computed for every text pairing in BOTH themes, calm
+    surfaces, cli residual); scoped neighbours 113/0 across 6
+    files (CSP/security-headers pins updated to 3 hash sources);
+    full ra offline list 2 chunks 3,805 pass / 6 fail — 2
+    `sessions --json` spawn-buffer + 4 daemon/session 5 s
+    timeouts, all pre-existing env (same 6 files 73/0 under
+    temp HOME) -> effective 3,811 pass / 6 pre-existing env
+    fails; anubis 385 pass / 2 skip / 0 fail across 40 files;
+    brand-inventory doc regen. Residuals: optional EXE/CRT
+    theme (deferred — would need its own AA/forced-colors pass;
+    calm themes first), agent descriptions + harness profile
+    notes data, model-prompt identity lines, generated workflow
+    contents, (a) production assets, (c) marketing/README,
+    (d) checklist. Next: (a) production assets or EXE/CRT
+    optional theme, director eyeball on slices 1-11 first.

@@ -35,6 +35,24 @@ export interface BrandThemeTokens {
   amber: string;
   cream: string;
   blackInk: string;
+  /* Board surface roles (P12.5 slice 11 full theme): every colour
+     the Board paints comes from these tokens, dark and light, so
+     no surface hard-codes its own palette. Text pairings are
+     AA-pinned (>= 4.5:1, computed) in board-feverbug tests. */
+  panel2: string;
+  panel3: string;
+  line: string;
+  lineSoft: string;
+  /** Accent as text/links on surfaces (violet, lifted/deepened). */
+  accentText: string;
+  /** Text on an accentText/accent fill. */
+  onAccent: string;
+  ok: string;
+  err: string;
+  run: string;
+  saved: string;
+  /** Code/diff surface. */
+  diff: string;
 }
 
 export interface BrandRegistry {
@@ -56,7 +74,7 @@ export interface BrandRegistry {
   version: string;
   /** Functional role names for normal UI (internal ids stay stable). */
   roles: readonly string[];
-  theme: { dark: BrandThemeTokens; light: { canvas: string; ink: string } };
+  theme: { dark: BrandThemeTokens; light: BrandThemeTokens & { canvas: string } };
   assets: {
     /** Concept mood board — NOT the final logo (P12.5 production assets). */
     concept: string;
@@ -106,8 +124,48 @@ export const BRAND: BrandRegistry = Object.freeze({
       amber: "#FFCB68",
       cream: "#E8DFC7",
       blackInk: "#121117",
+      panel2: "#232033",
+      panel3: "#2C2845",
+      line: "#4A4370",
+      lineSoft: "#332E4F",
+      accentText: "#C9B8FF",
+      onAccent: "#121117",
+      ok: "#CAFF16",
+      err: "#FF6D85",
+      run: "#FFCB68",
+      saved: "#70F4DA",
+      diff: "#0B0A12",
     }),
-    light: Object.freeze({ canvas: "#F5F2E8", ink: "#121117" }),
+    // Calm light twin (P12.5 slice 11): cream canvas, deep-violet
+    // accent text, lime kept as the pressed/active fill only (lime
+    // as text on cream would fail AA; deepened functional tones
+    // carry text). Same identity, readable in daylight.
+    light: Object.freeze({
+      canvas: "#F5F2E8",
+      void: "#F5F2E8",
+      ink: "#121117",
+      muted: "#45415C",
+      panel: "#FFFDF6",
+      bevel: "#8A7FA8",
+      violet: "#4A2BC4",
+      lime: "#CAFF16",
+      cyan: "#0B6B5C",
+      coral: "#B4233A",
+      amber: "#7A4D00",
+      cream: "#E8DFC7",
+      blackInk: "#121117",
+      panel2: "#EFE9DA",
+      panel3: "#E6DEC9",
+      line: "#8A7FA8",
+      lineSoft: "#C9BFD8",
+      accentText: "#4A2BC4",
+      onAccent: "#FFFFFF",
+      ok: "#3F6B00",
+      err: "#B4233A",
+      run: "#7A4D00",
+      saved: "#0B5E73",
+      diff: "#EFE9DA",
+    }),
   }),
   assets: Object.freeze({
     concept: "docs/muse/assets/feverbug-brand-concept.webp",

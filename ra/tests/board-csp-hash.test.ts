@@ -34,12 +34,16 @@ describe("CSP hash sources (unit, from rendered HTML)", () => {
     const html = boardHtml();
     const style = html.match(/<style>([\s\S]*?)<\/style>/);
     expect(style, "one inline <style>").not.toBeNull();
-    // The executable script is the last one; the application/json
-    // state block before it is a non-executable data block.
+    // Two executable scripts (P12.5 slice 11): the pre-paint theme
+    // init in <head> and the client at body end; the
+    // application/json state block is a non-executable data block.
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-    expect(scripts.length, "one executable inline <script>").toBe(1);
+    expect(scripts.length, "two executable inline <script>s").toBe(2);
+    expect(scripts[0]![1]).toContain("ra-board-theme");
     const csp = SECURITY_HEADERS["Content-Security-Policy"]!;
-    expect(csp).toContain(`script-src ${sha256Source(scripts[0]![1]!)};`);
+    expect(csp).toContain(
+      `script-src ${sha256Source(scripts[1]![1]!)} ${sha256Source(scripts[0]![1]!)};`,
+    );
     expect(csp).toContain(`style-src ${sha256Source(style![1]!)};`);
   });
   test("no unsafe-inline / unsafe-eval / nonce / wildcard anywhere in the CSP", () => {
@@ -48,8 +52,9 @@ describe("CSP hash sources (unit, from rendered HTML)", () => {
     expect(csp).not.toContain("'unsafe-eval'");
     expect(csp).not.toContain("'nonce-");
     expect(csp).not.toContain("*");
-    // Exactly two hash sources: one script, one style.
-    expect(csp.match(/'sha256-[A-Za-z0-9+/=]+'/g)?.length).toBe(2);
+    // Exactly three hash sources: theme-init script, client
+    // script, one style. Nothing else is ever inline-allowed.
+    expect(csp.match(/'sha256-[A-Za-z0-9+/=]+'/g)?.length).toBe(3);
   });
   test("rendered Board has no style attributes or inline event handlers to refuse", () => {
     const html = boardHtml();
@@ -117,7 +122,10 @@ describe("CSP hash sources (live)", () => {
     const csp = String(board.headers["content-security-policy"]);
     const style = board.body.match(/<style>([\s\S]*?)<\/style>/);
     const scripts = [...board.body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-    expect(csp).toContain(`script-src ${sha256Source(scripts[0]![1]!)};`);
+    expect(scripts.length).toBe(2);
+    expect(csp).toContain(
+      `script-src ${sha256Source(scripts[1]![1]!)} ${sha256Source(scripts[0]![1]!)};`,
+    );
     expect(csp).toContain(`style-src ${sha256Source(style![1]!)};`);
     for (const path of ["/", "/api/board", "/health", "/no-such-route"]) {
       const res = await raw("GET", path);

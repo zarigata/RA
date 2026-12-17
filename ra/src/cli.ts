@@ -2489,7 +2489,7 @@ if (args[0] === "skills") {
       const { skillUsageCounts } = await import("./skills-usage.ts");
       const u = skillUsageCounts().counts.get(skill.name) ?? null;
       const provLines = skill.imported
-        ? `\nimported (untrusted) from ${skill.imported.source}${skill.imported.finalUrl && skill.imported.finalUrl !== skill.imported.source ? `\nfinal URL after redirects: ${skill.imported.finalUrl}` : ""} on ${skill.imported.importedAt}${skill.imported.scripts.length ? `\nscripts (inert, never run by RA): ${skill.imported.scripts.join(", ")}` : ""}${skill.imported.tampered.map((t) => `\n! ${t}`).join("")}`
+        ? `\nimported (untrusted) from ${skill.imported.source}${skill.imported.finalUrl && skill.imported.finalUrl !== skill.imported.source ? `\nfinal URL after redirects: ${skill.imported.finalUrl}` : ""} on ${skill.imported.importedAt}${skill.imported.scripts.length ? `\nscripts (inert, never run by ${BRAND.proseName}): ${skill.imported.scripts.join(", ")}` : ""}${skill.imported.tampered.map((t) => `\n! ${t}`).join("")}`
         : "";
       console.log(
         asJson

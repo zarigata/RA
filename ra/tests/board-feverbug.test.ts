@@ -18,9 +18,12 @@ import {
   AgentTreeStore,
   BOARD_CSS,
   BOARD_FAVICON_SVG,
+  BOARD_THEME_COLOR,
+  BOARD_THEME_COLOR_LIGHT,
   buildBoardState,
   CLIENT_JS,
   renderBoard,
+  THEME_INIT_JS,
 } from "../src/server/web.ts";
 
 function html(mode: "starter" | "advanced" = "starter", egyptian = false): string {
@@ -274,5 +277,136 @@ describe("FEVERBUG client dynamic + API plainMessage labels (P12.5 slice 3)", ()
     expect(BRAND.compat.stateDir).toBe("~/.ra");
     expect(BRAND.compat.projectFile).toBe("RA.md");
     expect(BRAND.compat.envPrefixes).toContain("RA_");
+  });
+});
+
+describe("FEVERBUG Board full theme (P12.5 slice 11)", () => {
+  function themeVars(selector: string): Record<string, string> {
+    const start = BOARD_CSS.indexOf(selector + "{");
+    expect(start, selector).toBeGreaterThan(-1);
+    const block = BOARD_CSS.slice(start, BOARD_CSS.indexOf("}", start));
+    const vars: Record<string, string> = {};
+    for (const m of block.matchAll(/--([\w-]+):(#[0-9a-fA-F]{6})/g)) vars[m[1]!] = m[2]!;
+    return vars;
+  }
+  const dark = () => themeVars(":root");
+  const light = () => themeVars(':root[data-theme="light"]');
+
+  test("default is system: server render, toggle, pre-paint init before style", () => {
+    const page = html();
+    expect(page).toContain('<html lang="en" data-theme="system">');
+    expect(page).toContain('aria-label="Board theme: System follows your computer, or pick Dark or Light"');
+    expect(page).toContain('id="theme-system" data-theme-choice="system" aria-pressed="true"');
+    expect(page).toContain('id="theme-dark" data-theme-choice="dark" aria-pressed="false"');
+    expect(page).toContain('id="theme-light" data-theme-choice="light" aria-pressed="false"');
+    // Init script precedes the stylesheet: no wrong-theme flash.
+    expect(page.indexOf(THEME_INIT_JS)).toBeGreaterThan(-1);
+    expect(page.indexOf(THEME_INIT_JS)).toBeLessThan(page.indexOf("<style>"));
+    expect(BOARD_CSS).toContain("@media (prefers-color-scheme: light)");
+    expect(BOARD_CSS).toContain(':root:not([data-theme="dark"])');
+    expect(BOARD_CSS).toContain("color-scheme:dark");
+    expect(BOARD_CSS).toContain("color-scheme:light");
+    // No EXE/CRT theme this slice (recorded residual), no splash/audio.
+    expect(page).not.toContain('data-theme-choice="crt"');
+    expect(page.toLowerCase()).not.toContain("<audio");
+  });
+
+  test("toggle persists client-side; system follows OS changes; chrome colour follows", () => {
+    expect(CLIENT_JS).toContain("localStorage.setItem('ra-board-theme', c)");
+    expect(CLIENT_JS).toContain("localStorage.getItem('ra-board-theme')");
+    expect(CLIENT_JS).toContain("matchMedia('(prefers-color-scheme: light)')");
+    expect(CLIENT_JS).toContain("addEventListener('change'");
+    expect(CLIENT_JS).toContain(BOARD_THEME_COLOR);
+    expect(CLIENT_JS).toContain(BOARD_THEME_COLOR_LIGHT);
+    expect(BOARD_THEME_COLOR).toBe(BRAND.theme.dark.void.toLowerCase());
+    expect(BOARD_THEME_COLOR_LIGHT).toBe(BRAND.theme.light.canvas.toLowerCase());
+    expect(() => new Function(CLIENT_JS)).not.toThrow();
+    expect(() => new Function(THEME_INIT_JS)).not.toThrow();
+  });
+
+  test("hostile stored values fall back to system (validator + init script)", () => {
+    const start = CLIENT_JS.indexOf("// board-theme:start");
+    const end = CLIENT_JS.indexOf("// board-theme:end");
+    const src = CLIENT_JS.slice(start, end);
+    const choice = new Function(src + "; return boardThemeChoice;")() as (v: unknown) => string;
+    for (const ok of ["system", "dark", "light"]) expect(choice(ok)).toBe(ok);
+    for (const bad of [null, undefined, "", "DARK", " dark ", "crt", "x".repeat(100000), 42, {}, [], "dark\0light"]) {
+      expect(choice(bad)).toBe("system");
+    }
+    const runInit = (stored: string | null, throws = false) => {
+      const documentElement: { dataset: Record<string, string> } = { dataset: {} };
+      const localStorage = {
+        getItem: () => {
+          if (throws) throw new Error("denied");
+          return stored;
+        },
+      };
+      new Function("localStorage", "document", THEME_INIT_JS)(localStorage, { documentElement });
+      return documentElement.dataset.theme;
+    };
+    expect(runInit("dark")).toBe("dark");
+    expect(runInit("light")).toBe("light");
+    expect(runInit(null)).toBe("system");
+    expect(runInit("y".repeat(100000))).toBe("system");
+    expect(runInit('"><script>alert(1)</script>')).toBe("system");
+    expect(runInit("dark", true)).toBe("system");
+  });
+
+  test("both themes sourced from registry tokens, no hard-coded palette in CSS", () => {
+    const map: [string, (t: typeof BRAND.theme.dark) => string][] = [
+      ["bg", (t) => t.void], ["panel", (t) => t.panel], ["panel2", (t) => t.panel2],
+      ["panel3", (t) => t.panel3], ["line", (t) => t.line], ["line-soft", (t) => t.lineSoft],
+      ["text", (t) => t.ink], ["dim", (t) => t.muted], ["brass", (t) => t.violet],
+      ["brass2", (t) => t.accentText], ["on-brass", (t) => t.onAccent], ["ok", (t) => t.ok],
+      ["err", (t) => t.err], ["run", (t) => t.run], ["saved", (t) => t.saved],
+      ["diff", (t) => t.diff], ["brand-violet", (t) => t.violet], ["brand-lime", (t) => t.lime],
+      ["brand-cyan", (t) => t.cyan], ["brand-void", (t) => t.void], ["brand-black", (t) => t.blackInk],
+    ];
+    for (const [vars, tokens] of [[dark(), BRAND.theme.dark], [light(), BRAND.theme.light]] as const) {
+      for (const [name, pick] of map) {
+        expect(vars[name]!.toUpperCase(), `--${name}`).toBe(pick(tokens));
+      }
+    }
+    const registryHex = new Set(
+      [...Object.values(BRAND.theme.dark), ...Object.values(BRAND.theme.light)].map((h) => h.toLowerCase()),
+    );
+    for (const m of BOARD_CSS.matchAll(/#[0-9a-fA-F]{6}\b/g)) {
+      expect(registryHex.has(m[0].toLowerCase()), m[0]).toBe(true);
+    }
+  });
+
+  test("AA contrast >= 4.5:1 for every text pairing in BOTH themes", () => {
+    const surfaces = ["bg", "panel", "panel2", "panel3", "diff"];
+    const textRoles = ["text", "dim", "brass", "brass2", "ok", "err", "run", "saved", "brand-violet", "brand-cyan"];
+    for (const vars of [dark(), light()]) {
+      for (const fg of textRoles) {
+        for (const bg of surfaces) {
+          expect(contrast(vars[fg]!, vars[bg]!), `--${fg} on --${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      // Filled controls: primary/pressed-theme (on-brass), pressed
+      // mode + selection (brand-black on lime).
+      expect(contrast(vars["on-brass"]!, vars["brass2"]!)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(vars["on-brass"]!, vars["brass"]!)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(vars["brand-black"]!, vars["brand-lime"]!)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  test("calm surfaces: no texture/scanlines/gradients over text, code, diff", () => {
+    const css = BOARD_CSS.toLowerCase();
+    for (const banned of ["scanline", "repeating-", "gradient", "backdrop-filter", "background-image"]) {
+      expect(css).not.toContain(banned);
+    }
+    expect(BOARD_CSS).toContain("pre.diff{background:var(--diff);");
+    expect(BOARD_CSS).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(BOARD_CSS).toContain("@media (forced-colors: active)");
+    expect(BOARD_CSS).toContain('.theme-toggle button[aria-pressed="true"]{outline:3px solid Highlight');
+    expect(html()).not.toMatch(/[\u{13000}-\u{1342F}]/u);
+  });
+
+  test("slice-10 residual: skills-show scripts line says FeverBug via registry", async () => {
+    const cli = await Bun.file(new URL("../src/cli.ts", import.meta.url)).text();
+    expect(cli).toContain("never run by ${BRAND.proseName}");
+    expect(cli).not.toContain("never run by RA");
   });
 });

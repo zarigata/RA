@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
-import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, BOARD_FAVICON_SVG, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, renderBoard, type TreeEvent } from "./web.ts";
+import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, BOARD_FAVICON_SVG, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, THEME_INIT_JS, renderBoard, type TreeEvent } from "./web.ts";
 import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, presentedTokenDetail, resolveAuth, shouldRenewTokenCookie, tokenCookieHeader, tokenMatches, type PresentedToken, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { BRAND } from "../brand.ts";
@@ -284,7 +284,7 @@ function cspHashSource(inlineBlock: string): string {
  *  same-origin only (OPTIONS slice). */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "Content-Security-Policy":
-    `default-src 'none'; script-src ${cspHashSource(CLIENT_JS)}; style-src ${cspHashSource(BOARD_CSS)}; ` +
+    `default-src 'none'; script-src ${cspHashSource(CLIENT_JS)} ${cspHashSource(THEME_INIT_JS)}; style-src ${cspHashSource(BOARD_CSS)}; ` +
     "connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; " +
     "form-action 'self'; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",

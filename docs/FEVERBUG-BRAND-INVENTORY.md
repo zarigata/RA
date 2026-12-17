@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 3914 tracked text files (plus filename matches);
-46803 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 3921 tracked text files (plus filename matches);
+49253 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,10 +19,10 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 6783 |
-| internal-id | 3749 |
+| brand-label | 7136 |
+| internal-id | 5844 |
 | historical | 36246 |
-| gated | 25 |
+| gated | 27 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
   prose, CLI help/version/startup strings, Board titles, theme names,
@@ -42,16 +42,16 @@ single count.
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
 | readme-docs-wiki | 880 | 675 | 500 | 10 | 2065 |
-| cli-help-version-startup | 707 | 387 | 0 | 4 | 1098 |
+| cli-help-version-startup | 706 | 387 | 0 | 4 | 1097 |
 | prompts-agents | 32 | 19 | 0 | 0 | 51 |
-| board-browser | 77 | 72 | 0 | 0 | 149 |
+| board-browser | 80 | 72 | 0 | 0 | 152 |
 | session-export-logs | 1 | 14 | 30 | 0 | 45 |
 | theme | 4 | 11 | 0 | 0 | 15 |
 | install-update-release | 120 | 151 | 0 | 1 | 272 |
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
-| social-release-assets | 1107 | 178 | 362 | 0 | 1647 |
+| social-release-assets | 1434 | 2239 | 362 | 0 | 4035 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 2630 | 1000 | 0 | 0 | 3630 |
+| tests | 2654 | 1034 | 0 | 2 | 3690 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
 | other-source | 1017 | 904 | 0 | 2 | 1923 |
@@ -66,14 +66,14 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 31102 |
-| anubis | 3887 |
-| raEnv | 3697 |
-| legacyPath | 3445 |
-| egyptian | 2613 |
-| anubisEnv | 1326 |
+| ra | 32083 |
+| anubis | 4525 |
+| legacyPath | 4114 |
+| raEnv | 3723 |
+| egyptian | 2723 |
+| anubisEnv | 1339 |
 | filename | 480 |
-| relicAgent | 127 |
+| relicAgent | 140 |
 | relic | 126 |
 
 ## Internal identifiers that must stay compatible (P12.4 registry inputs)
@@ -129,13 +129,16 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | File | brand-label occurrences |
 |---|---:|
 | `anubis/test.sh` | 922 |
-| `ra/src/cli.ts` | 478 |
+| `ra/src/cli.ts` | 477 |
 | `ra/src/cli-help.ts` | 134 |
 | `README.md` | 127 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-120.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-40.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-80.txt` | 105 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 89 |
+| `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 82 |
+| `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 82 |
+| `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 82 |
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-120.txt` | 75 |
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-40.txt` | 75 |
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-80.txt` | 75 |
@@ -155,14 +158,17 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/ARCHITECTURE.md` | 38 |
 | `docs/assets/feverbug-module-prose-before-2026-12-17-120.txt` | 38 |
 | `docs/assets/feverbug-module-prose-before-2026-12-17-40.txt` | 38 |
-| `docs/assets/feverbug-module-prose-before-2026-12-17-80.txt` | 38 |
-| `docs/WEB_UI.md` | 38 |
-| `ra/tests/installer-dynamic.test.ts` | 38 |
 
 ## Top internal-id files (do not mass-replace)
 
 | File | internal-id occurrences |
 |---|---:|
+| `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
+| `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
+| `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |
+| `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
+| `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
+| `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
 | `scripts/offline-tests.txt` | 246 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 197 |
@@ -172,12 +178,6 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `ra/src/commands/index.ts` | 81 |
 | `docs/V1_AUDIT.md` | 71 |
 | `anubis/src/config.ts` | 68 |
-| `ra/tests/plain-defaults.test.ts` | 56 |
-| `install` | 55 |
-| `ra/tests/module-prose-feverbug.test.ts` | 45 |
-| `ra/src/agent.ts` | 43 |
-| `ra/src/config-cli.ts` | 42 |
-| `ra/src/tui/app.ts` | 38 |
 
 ## Top historical files (untouched)
 
@@ -210,5 +210,6 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `README.md` | 3 |
 | `docs/ra.schema.json` | 2 |
 | `ra/src/config-cli.ts` | 2 |
+| `ra/tests/prose-residuals-feverbug.test.ts` | 2 |
 | `install-ra.sh` | 1 |
 | `ra/package.json` | 1 |

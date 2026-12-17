@@ -1865,7 +1865,38 @@ function renderHarnessRows(rows: HarnessRow[], smoke: BoardState["smoke"], bench
 /** Browser-chrome colour for the Board head; must stay equal to
  *  --bg in BOARD_CSS below (pinned by test) so mobile chrome and
  *  the ink Board meet without a seam. */
-export const BOARD_THEME_COLOR = "#0f1116";
+export const BOARD_THEME_COLOR = BRAND.theme.dark.void.toLowerCase();
+/** Light-scheme browser-chrome colour (registry canvas). */
+export const BOARD_THEME_COLOR_LIGHT = BRAND.theme.light.canvas.toLowerCase();
+
+/** P12.5 slice 11: pre-paint theme init. Runs in <head> before the
+ *  stylesheet so an explicit stored choice never flashes the wrong
+ *  theme; default (nothing stored, or a hostile/malformed value) is
+ *  "system" — CSS prefers-color-scheme then decides, JS or not.
+ *  Constant bytes, CSP hash-pinned in daemon.ts like CLIENT_JS.
+ *  Storage key is a new client-only pref; no server state, routes,
+ *  or JSON change. */
+export const THEME_INIT_JS =
+  "try{var t=localStorage.getItem('ra-board-theme');" +
+  "document.documentElement.dataset.theme=(t==='dark'||t==='light'||t==='system')?t:'system';}catch(e){" +
+  "document.documentElement.dataset.theme='system';}";
+
+/** Board CSS variables for one registry theme. Legacy variable
+ *  names (--brass*) stay as internal ids; values are FEVERBUG
+ *  registry tokens. Lower-cased hex keeps older pins stable. */
+function boardThemeVars(t: typeof BRAND.theme.dark): string {
+  const v = (hex: string) => hex.toLowerCase();
+  return [
+    `--bg:${v(t.void)};--panel:${v(t.panel)};--panel2:${v(t.panel2)};--panel3:${v(t.panel3)};`,
+    `--line:${v(t.line)};--line-soft:${v(t.lineSoft)};`,
+    `--text:${v(t.ink)};--dim:${v(t.muted)};--brass:${v(t.violet)};--brass2:${v(t.accentText)};`,
+    `--on-brass:${v(t.onAccent)};--ok:${v(t.ok)};--err:${v(t.err)};--run:${v(t.run)};--saved:${v(t.saved)};`,
+    `--diff:${v(t.diff)};`,
+    `--brand-violet:${v(t.violet)};--brand-lime:${v(t.lime)};`,
+    `--brand-cyan:${v(t.cyan)};--brand-void:${v(t.void)};`,
+    `--brand-black:${v(t.blackInk)};`,
+  ].join("\n  ");
+}
 
 /** Crafted tab icon (P9 starter craft; P12.5 slice 1 FEVERBUG,
  *  2026-12-16): geometric CRT-beetle mark from BRAND registry tokens
@@ -1888,20 +1919,14 @@ export const BOARD_FAVICON_SVG =
 
 export const BOARD_CSS = `
 :root{
-  /* ink / stone / brass (director-approved 2026-12-04), elevated P9:
-     body + secondary text lifted well past 4.5:1 on every surface
-     (dim-brown weakness judged 2026-12-13; ratios computed in
-     tests/board-p9.test.ts from these very variables). */
-  --bg:#0f1116;--panel:#161a21;--panel2:#1d222c;--panel3:#232a36;
-  --line:#39414f;--line-soft:#2a313d;
-  --text:#f2ecdc;--dim:#c4bca6;--brass:#c9a227;--brass2:#e6c15c;
-  --on-brass:#201806;--ok:#84cf96;--err:#ef9a86;--run:#e6c15c;--saved:#a7b8cc;
-  /* P12.5 slice 1: FEVERBUG accent tokens from BRAND registry,
-     header/brand-mark/mode-toggle only (full theme is a later
-     slice); every text pairing AA-pinned in board-feverbug tests. */
-  --brand-violet:${BRAND.theme.dark.violet};--brand-lime:${BRAND.theme.dark.lime};
-  --brand-cyan:${BRAND.theme.dark.cyan};--brand-void:${BRAND.theme.dark.void};
-  --brand-black:${BRAND.theme.dark.blackInk};
+  /* P12.5 slice 11 FEVERBUG full theme: calm dark (registry void/
+     violet/lime/cyan) + calm light (cream canvas, deep violet),
+     system default via prefers-color-scheme, explicit choice via
+     html[data-theme]. No texture overlays anywhere — flat calm
+     surfaces, code/diff/text included. Every text pairing AA
+     >= 4.5:1 computed in tests/board-feverbug.test.ts, both themes. */
+  color-scheme:dark;
+  ${boardThemeVars(BRAND.theme.dark)}
   --s1:.25rem;--s2:.5rem;--s3:.75rem;--s4:1rem;--s5:1.5rem;--s6:2.25rem;
   --fs-xs:.72rem;--fs-sm:.82rem;--fs-md:.92rem;--fs-lg:1.05rem;--fs-xl:1.35rem;--fs-2xl:1.9rem;
   --radius:4px;--radius-lg:8px;
@@ -1909,9 +1934,21 @@ export const BOARD_CSS = `
   --font-display:Georgia,"Iowan Old Style","Times New Roman",serif;
   --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    color-scheme:light;
+    ${boardThemeVars(BRAND.theme.light)}
+  }
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  ${boardThemeVars(BRAND.theme.light)}
+}
+:root[data-theme="dark"]{color-scheme:dark}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{font-family:var(--font);margin:0;background:var(--bg);color:var(--text);font-size:15px;line-height:1.55}
+::selection{background:var(--brand-lime);color:var(--brand-black)}
 a{color:var(--brass2)}
 :focus-visible{outline:2px solid var(--brass2);outline-offset:2px;border-radius:2px}
 .skip-link{position:absolute;left:-9999px;top:0;background:var(--brass2);color:var(--on-brass);padding:var(--s2) var(--s4);z-index:60;font-weight:600}
@@ -1922,6 +1959,11 @@ header{display:flex;align-items:center;gap:var(--s4);padding:var(--s3) var(--s5)
 header h1{font-family:var(--font-display);font-size:var(--fs-xl);font-weight:600;margin:0;letter-spacing:.02em;white-space:nowrap;display:flex;align-items:center;gap:.5rem}
 header h1 .eye{color:var(--brand-violet)}
 header h1 .brand-mark{flex:none;display:block}
+.brand-mark .bm-antenna{stroke:var(--brand-violet)}
+.brand-mark .bm-leg{stroke:var(--ok)}
+.brand-mark .bm-shell{fill:var(--brand-violet)}
+.brand-mark .bm-stripe{fill:var(--brand-lime)}
+.brand-mark .bm-eye{fill:var(--brand-cyan)}
 header h1 .brand-board{color:var(--brand-violet)}
 header .sub .formerly{color:var(--brand-cyan)}
 header .sub{color:var(--dim);font-size:var(--fs-sm)}
@@ -1948,6 +1990,11 @@ body[data-mode="advanced"] #connection-notice[data-connection="stopped"] .conn-a
 #palette-btn{background:var(--panel);border:1px solid var(--line);color:var(--dim);font:inherit;font-size:var(--fs-sm);padding:.45rem .8rem;border-radius:var(--radius);cursor:pointer;min-height:2.5rem}
 #palette-btn:hover{color:var(--text);border-color:var(--brand-violet)}
 #palette-btn kbd{font-family:var(--font-mono);font-size:var(--fs-xs);border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 .3rem;margin-left:.4rem;color:var(--text)}
+.theme-toggle{display:inline-flex;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.theme-toggle button{background:var(--panel);color:var(--dim);border:none;font:inherit;font-size:var(--fs-sm);font-weight:600;padding:.45rem .55rem;cursor:pointer;min-height:2.5rem}
+.theme-toggle button[aria-pressed="true"]{background:var(--brass2);color:var(--on-brass)}
+.theme-toggle button:hover{color:var(--text)}
+.theme-toggle button[aria-pressed="true"]:hover{color:var(--on-brass)}
 /* mode visibility: both modes are server-rendered; CSS shows one.
    Default (no JS, no saved pref) is starter. */
 body[data-mode="starter"] #advanced-mode,body[data-mode="starter"] #band,body[data-mode="starter"] #advanced-nav{display:none}
@@ -2190,6 +2237,7 @@ main{display:grid;grid-template-columns:1fr 1fr;gap:1rem;padding:1rem 1.4rem;max
   .template-chips button{width:100%;text-align:left}
   .mode-toggle{order:3}
   #palette-btn{order:4}
+  .theme-toggle{order:5}
   header .sub{flex-basis:100%}
   .skill-cards{grid-template-columns:1fr}
   .workflow-inputs{grid-template-columns:1fr}
@@ -2574,7 +2622,7 @@ dl.detail dd{margin:0;font-family:var(--font-mono);font-size:.78rem;word-break:b
 ul.files{list-style:none;padding:0;margin:.3rem 0}
 .diff-btn{background:none;border:none;color:var(--brass2);cursor:pointer;font:inherit;padding:.1rem 0}
 .diff-btn:hover{text-decoration:underline}
-pre.diff{background:#0a0c10;border:1px solid var(--line);padding:.7rem;overflow:auto;font-size:.76rem;max-height:22rem;color:var(--text)}
+pre.diff{background:var(--diff);border:1px solid var(--line);padding:.7rem;overflow:auto;font-size:.76rem;max-height:22rem;color:var(--text)}
 .diff-add{color:var(--ok)}.diff-remove{color:var(--err)}
 footer{padding:.8rem 1.4rem;color:var(--dim);font-size:.78rem;border-top:1px solid var(--line)}
 /* footer wording variants are server-rendered, CSS picks by mode
@@ -2650,7 +2698,8 @@ code{font-family:var(--font-mono);color:var(--brass2)}
 @media (forced-colors: active){
   :focus-visible{outline:3px solid Highlight;outline-offset:2px}
   .skip-link:focus{outline:3px solid Highlight;outline-offset:-3px;text-decoration:underline}
-  .mode-toggle{border-color:ButtonText}
+  .mode-toggle,.theme-toggle{border-color:ButtonText}
+  .theme-toggle button[aria-pressed="true"]{outline:3px solid Highlight;outline-offset:-3px;font-weight:700;text-decoration:underline}
   /* pressed/selected: Highlight outline + weight + underline, not a
      Highlight fill — Chromium's forced-colors backplate paints
      HighlightText glyphs as solid bars (measured 2026-12-15), and
@@ -3476,6 +3525,42 @@ function initMode() {
   if (saved === 'starter' || saved === 'advanced') setMode(saved, false);
   else setMode(document.body.dataset.mode === 'advanced' ? 'advanced' : 'starter', false);
 }
+// ---- P12.5 slice 11: Board theme (system default, dark/light) ----
+// board-theme:start (pure validator; extracted + hostile-tested in
+// tests/board-feverbug.test.ts — keep it dependency-free)
+function boardThemeChoice(value) {
+  return value === 'dark' || value === 'light' || value === 'system' ? value : 'system';
+}
+// board-theme:end
+function resolvedTheme(choice) {
+  if (choice === 'dark' || choice === 'light') return choice;
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+function setTheme(choice, persist) {
+  const c = boardThemeChoice(choice);
+  document.documentElement.dataset.theme = c;
+  for (const btn of document.querySelectorAll('[data-theme-choice]')) {
+    btn.setAttribute('aria-pressed', btn.dataset.themeChoice === c ? 'true' : 'false');
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', resolvedTheme(c) === 'light' ? '${BOARD_THEME_COLOR_LIGHT}' : '${BOARD_THEME_COLOR}');
+  if (persist) { try { localStorage.setItem('ra-board-theme', c); } catch {} }
+  return c;
+}
+function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem('ra-board-theme'); } catch {}
+  setTheme(boardThemeChoice(saved), false);
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = () => { if (document.documentElement.dataset.theme === 'system') setTheme('system', false); };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+  }
+}
+for (const btn of document.querySelectorAll('[data-theme-choice]')) {
+  btn.addEventListener('click', () => setTheme(btn.dataset.themeChoice, true));
+}
+initTheme();
 document.getElementById('mode-starter').addEventListener('click', () => setMode('starter', true));
 document.getElementById('mode-advanced').addEventListener('click', () => setMode('advanced', true));
 const toAdvanced = document.getElementById('starter-to-advanced');
@@ -6467,24 +6552,24 @@ export function renderBoard(
   // — the h1 text carries the name). Same shapes as the favicon.
   const brandMark =
     `<svg class="brand-mark" width="26" height="26" viewBox="0 0 64 64" aria-hidden="true" focusable="false">` +
-    `<path d="M22 18 14 8M42 18 50 8" stroke="${BRAND.theme.dark.violet}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
-    `<path d="M16 34 6 30M16 44 6 48M48 34 58 30M48 44 58 48" stroke="${BRAND.theme.dark.lime}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
-    `<ellipse cx="32" cy="38" rx="16" ry="19" fill="${BRAND.theme.dark.violet}"/>` +
-    `<rect x="29" y="21" width="6" height="34" rx="3" fill="${BRAND.theme.dark.lime}"/>` +
-    `<circle cx="25" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/>` +
-    `<circle cx="39" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/></svg>`;
+    `<path class="bm-antenna" d="M22 18 14 8M42 18 50 8" stroke="${BRAND.theme.dark.violet}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
+    `<path class="bm-leg" d="M16 34 6 30M16 44 6 48M48 34 58 30M48 44 58 48" stroke="${BRAND.theme.dark.lime}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
+    `<ellipse class="bm-shell" cx="32" cy="38" rx="16" ry="19" fill="${BRAND.theme.dark.violet}"/>` +
+    `<rect class="bm-stripe" x="29" y="21" width="6" height="34" rx="3" fill="${BRAND.theme.dark.lime}"/>` +
+    `<circle class="bm-eye" cx="25" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/>` +
+    `<circle class="bm-eye" cx="39" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/></svg>`;
   const mode: BoardMode = opts.mode === "advanced" ? "advanced" : "starter";
   // Embedded JSON is the live slice only: the client render path
   // reads nothing else, and the static sections are already
   // server-rendered into the page above.
   const embedded = JSON.stringify(liveBoardState(state)).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en" data-theme="system"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="${BOARD_THEME_COLOR}">
 <meta name="description" content="${BRAND.displayName} Board (formerly ${BRAND.formerly}) — build in plain words, or open every dial.">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>${BRAND.displayName} Board — formerly ${BRAND.formerly}</title>
-<style>${BOARD_CSS}</style></head>
+<script>${THEME_INIT_JS}</script><style>${BOARD_CSS}</style></head>
 <body data-mode="${mode}">
 <a class="skip-link" href="#composer-input">Skip to writing your request</a>
 <header><h1>${eye}${brandMark}${BRAND.displayName} <span class="brand-board">Board</span></h1><span class="sub">${BRAND.proseName} <span class="formerly">(formerly ${BRAND.formerly})</span> — build in plain words, or open every dial</span>
@@ -6493,6 +6578,11 @@ export function renderBoard(
 <button type="button" id="mode-advanced" aria-pressed="${mode === "advanced" ? "true" : "false"}">Advanced</button>
 </div>
 <button type="button" id="palette-btn" aria-haspopup="dialog" aria-label="Open quick actions">Quick actions<kbd>Ctrl K</kbd></button>
+<div class="theme-toggle" role="group" aria-label="Board theme: System follows your computer, or pick Dark or Light">
+<button type="button" id="theme-system" data-theme-choice="system" aria-pressed="true">System</button>
+<button type="button" id="theme-dark" data-theme-choice="dark" aria-pressed="false">Dark</button>
+<button type="button" id="theme-light" data-theme-choice="light" aria-pressed="false">Light</button>
+</div>
 <span id="health">${mode === "advanced" ? `daemon pid ${state.health.pid}` : `Connected to ${BRAND.proseName} on this computer`}</span></header>
 <div id="connection-notice" hidden role="status" aria-live="polite" data-connection="retrying"><strong>Connection lost.</strong> <span class="conn-text conn-starter-retrying">This page lost its connection to ${BRAND.proseName} on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. Trying to reconnect…</span><span class="conn-text conn-starter-closed">This page lost its connection to ${BRAND.proseName} on this computer, so what you see may be out of date. Your saved work is safe, and anything you have typed stays on this page. ${BRAND.proseName} is not answering, so this page will not update — check that ${BRAND.proseName} is still running, then reload this page.</span><span class="conn-text conn-advanced-retrying">SSE link to the daemon dropped (<code>/api/events</code>); shown state may be stale. EventSource is retrying automatically…</span><span class="conn-text conn-advanced-closed">SSE link to the daemon is closed (<code>/api/events</code>, readyState CLOSED); shown state is stale and will not update. Restart the daemon, then reload.</span><span class="conn-text conn-starter-stopped">${BRAND.proseName} stopped on this computer, so this page will not update and cannot start new work. Your saved work is safe, and anything you have typed stays on this page. Start ${BRAND.proseName} again, then reload this page.</span><span class="conn-text conn-advanced-stopped">Daemon sent its shutdown event (<code>/api/events</code>) and closed the stream; shown state is final. Restart the daemon, then reload.</span></div>
 <div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>

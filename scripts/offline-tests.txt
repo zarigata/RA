@@ -62,6 +62,7 @@ ra/tests/tool-output.test.ts
 ra/tests/defaults-discipline.test.ts
 ra/tests/tool-subsets.test.ts
 ra/tests/tool-set-preset.test.ts
+ra/tests/bench-scaffold-policies.test.ts
 ra/tests/pareto.test.ts
 ra/tests/harvest.test.ts
 ra/tests/identity.test.ts

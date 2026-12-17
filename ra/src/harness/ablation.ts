@@ -60,18 +60,23 @@ export interface ArmRunConfig {
   maxSteps: number;
   /** Compaction policy kind (P11.3); absent = profile-derived
    * auto-threshold. Enforced live when a runner passes it as the
-   * runTaskAgent compactionPolicy option; this planner stays
-   * record-only (live ablation runs need director budget). */
+   * runTaskAgent compactionPolicy option (bench seam:
+   * scaffoldPoliciesFromArmRunConfig → Scaffold → live lane);
+   * this planner stays record-only (live ablation runs need
+   * director budget). */
   compactionPolicy?: CompactionPolicyKind;
   /** Reasoning-in-history mode (P11.3); absent = not recorded.
    * Enforced live when a runner passes it as the runTaskAgent
-   * reasoningInHistory option; this planner stays record-only
-   * (live ablation runs need director budget). */
+   * reasoningInHistory option (bench seam:
+   * scaffoldPoliciesFromArmRunConfig → Scaffold → live lane);
+   * this planner stays record-only (live ablation runs need
+   * director budget). */
   reasoningInHistory?: ReasoningInHistory;
   /** Tool-set preset (P11.3); absent = the config's tools as listed.
    * Enforced live when a runner passes it as the runTaskAgent
-   * toolSet option; this planner stays record-only (live ablation
-   * runs need director budget). */
+   * toolSet option (bench seam: scaffoldPoliciesFromArmRunConfig
+   * → Scaffold → live lane); this planner stays record-only
+   * (live ablation runs need director budget). */
   toolSet?: ToolSetPreset;
 }
 

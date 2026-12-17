@@ -27,6 +27,10 @@ import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
 import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
+import { resolveCompactionPolicy, type CompactionPolicyKind } from "../compaction.ts";
+import { resolveReasoningInHistory, type ReasoningInHistory } from "../reasoning-history.ts";
+import { intersectToolSet, resolveToolSet, type ToolSetPreset } from "../tool-set.ts";
+import type { ArmRunConfig } from "../harness/ablation.ts";
 import { RA_ROOT } from "../paths.ts";
 import { checkpointTagFromModelId, genericProfile, isCheckpointTag, type HarnessProfile } from "../harness/matrix.ts";
 import { classifyFailure, isInfraFailureClass, legUnexecutableRate, legExactUnexecutableRate, type FailureClass } from "../harness/failures.ts";
@@ -101,6 +105,94 @@ export interface Scaffold {
   /** P10.4: measurement arm this scaffold belongs to, or "profile"
    * for a registry profile under the generic scaffold rules. */
   armId: ArmId | "profile";
+  /** P11.3 residual: opt-in run policies, present ONLY when the
+   * caller opted in (unset = current behaviour, version unchanged,
+   * existing rows stay comparable). Validated by the same resolvers
+   * runTaskAgent uses; the live lane spreads them into run options. */
+  compactionPolicy?: CompactionPolicyKind;
+  reasoningInHistory?: ReasoningInHistory;
+  toolSet?: ToolSetPreset;
+}
+
+/** The three opt-in run policies a bench scaffold can carry (P11.3). */
+export interface ScaffoldPolicies {
+  compactionPolicy?: CompactionPolicyKind;
+  reasoningInHistory?: ReasoningInHistory;
+  toolSet?: ToolSetPreset;
+}
+
+const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet"] as const;
+
+/**
+ * Validate opt-in scaffold policies by name. Unset/empty resolves to
+ * {} (not opted in); a present-but-unknown value, a non-object, or
+ * an unknown key is REFUSED (throws, naming it) — never coerced,
+ * which would mislabel the run record. Pure: no model call.
+ */
+export function resolveScaffoldPolicies(input: unknown): ScaffoldPolicies {
+  if (input === undefined) return {};
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new Error(
+      `Invalid scaffoldPolicies: ${JSON.stringify(String(input)).slice(0, 80)} (expected an object with compactionPolicy | reasoningInHistory | toolSet)`,
+    );
+  }
+  const out: ScaffoldPolicies = {};
+  for (const key of Object.keys(input)) {
+    if (!(SCAFFOLD_POLICY_KEYS as readonly string[]).includes(key)) {
+      throw new Error(
+        `Invalid scaffoldPolicies key: ${JSON.stringify(key).slice(0, 80)} (expected compactionPolicy | reasoningInHistory | toolSet)`,
+      );
+    }
+  }
+  const raw = input as Record<string, unknown>;
+  // compactionPolicy's resolver defaults unset to auto-threshold;
+  // only a present value opts in, so unset stays absent here.
+  if (raw.compactionPolicy !== undefined) out.compactionPolicy = resolveCompactionPolicy(raw.compactionPolicy);
+  const reasoning = resolveReasoningInHistory(raw.reasoningInHistory);
+  if (reasoning !== undefined) out.reasoningInHistory = reasoning;
+  const toolSet = resolveToolSet(raw.toolSet);
+  if (toolSet !== undefined) out.toolSet = toolSet;
+  return out;
+}
+
+/** Deterministic version suffix for opted-in policies ("" when none),
+ * so a policy row can never be mistaken for a plain scaffold row. */
+export function scaffoldPolicySuffix(policies: ScaffoldPolicies): string {
+  const parts: string[] = [];
+  if (policies.compactionPolicy !== undefined) parts.push(`compaction=${policies.compactionPolicy}`);
+  if (policies.reasoningInHistory !== undefined) parts.push(`reasoning=${policies.reasoningInHistory}`);
+  if (policies.toolSet !== undefined) parts.push(`toolset=${policies.toolSet}`);
+  return parts.length ? `+${parts.join("+")}` : "";
+}
+
+/**
+ * Run options for a scaffold's opted-in policies — exactly the
+ * fields set, nothing when unset. Re-validates, so a hand-built
+ * scaffold carrying a hostile value is refused by name before any
+ * model call, never coerced.
+ */
+export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
+  return resolveScaffoldPolicies({
+    ...(scaffold.compactionPolicy !== undefined ? { compactionPolicy: scaffold.compactionPolicy } : {}),
+    ...(scaffold.reasoningInHistory !== undefined ? { reasoningInHistory: scaffold.reasoningInHistory } : {}),
+    ...(scaffold.toolSet !== undefined ? { toolSet: scaffold.toolSet } : {}),
+  });
+}
+
+/**
+ * P11.3 residual: the policies an ablation run config carries, as
+ * scaffold policies — a one-variable variant yields exactly its one
+ * policy. Record-only bridge: planning stays pure, no live ablation
+ * runner (director budget gates any live run).
+ */
+export function scaffoldPoliciesFromArmRunConfig(
+  cfg: Pick<ArmRunConfig, "compactionPolicy" | "reasoningInHistory" | "toolSet">,
+): ScaffoldPolicies {
+  return resolveScaffoldPolicies({
+    ...(cfg.compactionPolicy !== undefined ? { compactionPolicy: cfg.compactionPolicy } : {}),
+    ...(cfg.reasoningInHistory !== undefined ? { reasoningInHistory: cfg.reasoningInHistory } : {}),
+    ...(cfg.toolSet !== undefined ? { toolSet: cfg.toolSet } : {}),
+  });
 }
 
 const SCAFFOLD_HEAD = GENERIC_SCAFFOLD_HEAD;
@@ -120,7 +212,12 @@ const SCAFFOLD_HEAD = GENERIC_SCAFFOLD_HEAD;
  * arm suffix so a row can never be mistaken for a generic-scaffold
  * row.
  */
-export function buildScaffold(task: BenchTask, profile: HarnessProfile): Scaffold {
+export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies?: ScaffoldPolicies): Scaffold {
+  // P11.3 residual: opt-in policies validated by name up front —
+  // hostile values throw here, before any lane or model call. Unset
+  // leaves version/prompt/tools byte-identical to before.
+  const resolved = resolveScaffoldPolicies(policies);
+  const suffix = scaffoldPolicySuffix(resolved);
   const user = [
     `Task ${task.meta.id} (${task.meta.suite}, ${task.meta.difficulty}):`,
     "",
@@ -130,24 +227,26 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile): Scaffol
   ].join("\n");
   if (profile.id === "bare" || profile.id === "minimal") {
     return {
-      version: `${SCAFFOLD_VERSION}+${profile.id}`,
+      version: `${SCAFFOLD_VERSION}+${profile.id}${suffix}`,
       system: ARM_INSTRUCTION,
       user,
       tools: profile.id === "minimal" ? MINIMAL_ARM_TOOLS : BENCH_TOOLS,
       maxSteps: BENCH_MAX_STEPS,
       profileHint: "",
       armId: profile.id,
+      ...resolved,
     };
   }
   const profileHint = buildToolHint([...BENCH_TOOLS], [], profile);
   return {
-    version: SCAFFOLD_VERSION,
+    version: `${SCAFFOLD_VERSION}${suffix}`,
     system: SCAFFOLD_HEAD + profileHint,
     user,
     tools: BENCH_TOOLS,
     maxSteps: BENCH_MAX_STEPS,
     profileHint,
     armId: profile.id === "generic" ? "generic" : "profile",
+    ...resolved,
   };
 }
 
@@ -204,6 +303,10 @@ function treeBytes(dir: string): number {
  */
 export function recordedLane(opts: { skipTasks?: string[] } = {}): BenchLane {
   return async ({ task, worktree, scaffold, model, signal }) => {
+    // P11.3 residual: a hostile policy on a hand-built scaffold is
+    // refused by name before replay (recorded lane runs no model,
+    // so policies stamp but do not alter the replay).
+    scaffoldPolicyRunOptions(scaffold);
     // P10.4: cancel propagates into the lane — an aborted cell never
     // replays, never scores.
     if (signal?.aborted) throw new Error("bench cell cancelled before recorded replay");
@@ -240,6 +343,9 @@ export function recordedLane(opts: { skipTasks?: string[] } = {}): BenchLane {
 /** Live lane: the real runner, model pinned, scaffold enforced, profile forced. */
 export function liveLane(config: RaConfig, env: Record<string, string>): BenchLane {
   return async ({ task, worktree, scaffold, profile, model, signal }) => {
+    // P11.3 residual: opted-in policies, re-validated by name before
+    // any model call; unset spreads nothing (options unchanged).
+    const policyOptions = scaffoldPolicyRunOptions(scaffold);
     const t0 = Date.now();
     const cfg: RaConfig = {
       ...config,
@@ -309,7 +415,7 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
       // Slow/cold gateway-local models: 10-minute chat leash unless
       // the captain set one. 429s retry via typed-error backoff.
       { RA_CHAT_TIMEOUT_MS: String(LIVE_CHAT_TIMEOUT_MS), ...env },
-      { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id, pinModel: true, repairTotals, stageTimings: stageTimer },
+      { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id, pinModel: true, repairTotals, stageTimings: stageTimer, ...policyOptions },
       );
     } catch (e) {
       // P5.2: a failed cell still consumed tokens and wall-clock —
@@ -411,6 +517,9 @@ export interface BenchRow {
   usageProvenance?: UsageProvenance;
   /** P10.3: final independent test result (verifier checks). */
   finalTest?: FinalTestResult;
+  /** P11.3 residual: opt-in scaffold policies this cell ran under.
+   * Absent = not opted in (legacy/plain rows unchanged). */
+  scaffoldPolicies?: ScaffoldPolicies;
 }
 
 export interface ProfileScore {
@@ -581,6 +690,14 @@ export interface BenchRunOptions {
    * measurement. Budget/checkpoint seams unchanged.
    */
   signal?: AbortSignal;
+  /**
+   * P11.3 residual: opt-in run policies for every cell's scaffold
+   * (compactionPolicy/reasoningInHistory/toolSet). Validated by name
+   * before controls or any model call; unset = plain scaffold,
+   * version and records unchanged. Live lane enforces them via
+   * runTaskAgent options; recorded lane stamps only (no model ran).
+   */
+  scaffoldPolicies?: ScaffoldPolicies;
 }
 
 export interface BenchSummary {
@@ -628,6 +745,9 @@ export interface BenchSummary {
   /** P10.3: median measured stage ms per profile leg (stages no row
    * measured are absent). */
   stageTimingMedians?: Record<string, Partial<Record<string, number>>>;
+  /** P11.3 residual: opt-in scaffold policies for this run. Absent
+   * = not opted in. */
+  scaffoldPolicies?: ScaffoldPolicies;
 }
 
 // ------------------------------------------------------------ checkpointing
@@ -681,6 +801,9 @@ export interface BenchRunMeta {
   retryBudgets?: Record<string, number>;
   /** P10.3: resolved redacted configs at fire time. */
   resolvedConfigs?: Record<string, ResolvedConfig>;
+  /** P11.3 residual: opt-in scaffold policies at fire time. Absent
+   * = not opted in; resume with different policies refuses. */
+  scaffoldPolicies?: ScaffoldPolicies;
 }
 
 export function benchCellKey(profileId: string, taskId: string, runIndex: number): string {
@@ -813,6 +936,7 @@ export function buildBenchSummary(
     ...(meta.profileFingerprints ? { profileFingerprints: meta.profileFingerprints } : {}),
     ...(meta.retryBudgets ? { retryBudgets: meta.retryBudgets } : {}),
     ...(meta.resolvedConfigs ? { resolvedConfigs: meta.resolvedConfigs } : {}),
+    ...(meta.scaffoldPolicies ? { scaffoldPolicies: meta.scaffoldPolicies } : {}),
     ...(() => {
       // P10.3: median measured stage ms per leg; legs/stages with no
       // measured row stay absent rather than reporting 0.
@@ -854,6 +978,11 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   const cwd = opts.cwd ?? RA_ROOT;
   const writeArtifacts = opts.writeArtifacts !== false;
   const runsDir = join(cwd, "benchmarks", "runs");
+  // P11.3 residual: opt-in policies validated by name before resume
+  // checks, controls, or any model call — hostile never coerced.
+  const scaffoldPolicies = resolveScaffoldPolicies(opts.scaffoldPolicies);
+  const hasPolicies = Object.keys(scaffoldPolicies).length > 0;
+  const runScaffoldVersion = `${SCAFFOLD_VERSION}${scaffoldPolicySuffix(scaffoldPolicies)}`;
 
   // Resume: the meta sidecar is the run's config of record. Any
   // requested field that disagrees refuses by name — a resumed run
@@ -873,7 +1002,13 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     if ([...opts.profileIds].sort().join(",") !== [...meta.profileIds].sort().join(",")) {
       mismatch("profileIds", meta.profileIds.join(","), opts.profileIds.join(","));
     }
-    if (meta.scaffoldVersion !== SCAFFOLD_VERSION) mismatch("scaffoldVersion", meta.scaffoldVersion, SCAFFOLD_VERSION);
+    if (meta.scaffoldVersion !== runScaffoldVersion) mismatch("scaffoldVersion", meta.scaffoldVersion, runScaffoldVersion);
+    // P11.3 residual: policies are part of the measurement — a
+    // resumed run under different policies refuses by name.
+    const metaPolicies = resolveScaffoldPolicies(meta.scaffoldPolicies);
+    if (scaffoldPolicySuffix(metaPolicies) !== scaffoldPolicySuffix(scaffoldPolicies)) {
+      mismatch("scaffoldPolicies", scaffoldPolicySuffix(metaPolicies) || "(none)", scaffoldPolicySuffix(scaffoldPolicies) || "(none)");
+    }
     // P10.3: a profile edited between fire and resume is a different
     // measurement — refuse by name instead of mixing configs in one run.
     if (meta.profileFingerprints) {
@@ -960,7 +1095,10 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       runs,
       live: !!opts.live,
       endpoint: opts.endpoint ?? (opts.live ? "configured" : "recorded"),
-      scaffoldVersion: SCAFFOLD_VERSION,
+      // P11.3 residual: policy suffix joins the version only when
+      // opted in — plain runs stamp the plain version as before.
+      scaffoldVersion: runScaffoldVersion,
+      ...(hasPolicies ? { scaffoldPolicies } : {}),
       taskIds: tasks.map((t) => t.meta.id),
       suiteTaskIds: allTasks.map((t) => t.meta.id),
       controls,
@@ -984,8 +1122,15 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
           ? ARM_INSTRUCTION
           : buildToolHint([...BENCH_TOOLS], [], pr),
         systemPromptSource: pr.id === "bare" || pr.id === "minimal" ? "provided" : "tool-hint",
-        toolVerbs: pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS],
+        // P11.3 residual: a toolSet preset narrows the effective
+        // verbs (preset ∩ scaffold tools) — stamp what the live
+        // lane will actually offer, not the un-narrowed set.
+        toolVerbs: scaffoldPolicies.toolSet
+          ? intersectToolSet(pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS], scaffoldPolicies.toolSet)!
+          : pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS],
         maxSteps: BENCH_MAX_STEPS,
+        ...(scaffoldPolicies.compactionPolicy !== undefined ? { compactionPolicy: scaffoldPolicies.compactionPolicy } : {}),
+        ...(scaffoldPolicies.reasoningInHistory !== undefined ? { reasoningInHistory: scaffoldPolicies.reasoningInHistory } : {}),
         ...benchSettingsInputs(opts, liveLaneInputs),
         routing: { pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass: opts.live ? "unknown" : "recorded" },
         completionCriteria: [
@@ -1038,7 +1183,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
           cancelled = true;
           break outer;
         }
-        const scaffold = buildScaffold(task, profile);
+        const scaffold = buildScaffold(task, profile, hasPolicies ? scaffoldPolicies : undefined);
         const worktree = materialize(task, "fixture");
         const nodeId = `${runId}-${profile.id}-${task.meta.id}-${runIndex}`;
         await opts.emitTree?.({
@@ -1089,6 +1234,8 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             profileId: profile.id,
             // P10.4: arm rows carry the arm scaffold version.
             scaffoldVersion: scaffold.version,
+            // P11.3 residual: policies stamp only when opted in.
+            ...(hasPolicies ? { scaffoldPolicies } : {}),
             live: !!opts.live,
             runIndex,
             pass: verify.pass,

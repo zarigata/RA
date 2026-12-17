@@ -35,7 +35,7 @@ import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError, type W
 import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalStatusStore } from "../bench/status.ts";
 import { defaultGateStatePath, loadGateState, type GateStateEntry } from "../harness/iterate.ts";
 import { RA_ROOT } from "../paths.ts";
-import { BRAND } from "../brand.ts";
+import { BRAND, brandFaviconSvg } from "../brand.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { egyptianStylingEnabled, levelDisplayName, roleDisplayName } from "../../../anubis/src/ui.ts";
@@ -1903,19 +1903,10 @@ function boardThemeVars(t: typeof BRAND.theme.dark): string {
  *  (violet shell, acid-lime stripe/legs, CRT-cyan eyes on void) —
  *  silhouette stays readable one-color, no hieroglyph/Eye ornament
  *  (Egyptian stays opt-in in-page), no emoji, no external asset,
- *  legible at 16px. Interim mark, not the P12.5(a) production asset.
+ *  legible at 16px. P12.5 slice 12: production mark, single source brandFaviconSvg() == assets/brand/favicon.svg.
  *  Served same-origin at /favicon.svg so CSP img-src 'self' covers
  *  it; constant bytes, cacheable. */
-export const BOARD_FAVICON_SVG =
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
-  `<rect width="64" height="64" rx="12" fill="${BRAND.theme.dark.void}"/>` +
-  `<path d="M22 18 14 8M42 18 50 8" stroke="${BRAND.theme.dark.violet}" stroke-width="4" stroke-linecap="round"/>` +
-  `<path d="M16 34 6 30M16 44 6 48M48 34 58 30M48 44 58 48" stroke="${BRAND.theme.dark.lime}" stroke-width="4" stroke-linecap="round"/>` +
-  `<ellipse cx="32" cy="38" rx="16" ry="19" fill="${BRAND.theme.dark.violet}"/>` +
-  `<rect x="29" y="21" width="6" height="34" rx="3" fill="${BRAND.theme.dark.lime}"/>` +
-  `<circle cx="25" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/>` +
-  `<circle cx="39" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/>` +
-  `</svg>`;
+export const BOARD_FAVICON_SVG = brandFaviconSvg();
 
 export const BOARD_CSS = `
 :root{
@@ -6552,12 +6543,15 @@ export function renderBoard(
   // — the h1 text carries the name). Same shapes as the favicon.
   const brandMark =
     `<svg class="brand-mark" width="26" height="26" viewBox="0 0 64 64" aria-hidden="true" focusable="false">` +
-    `<path class="bm-antenna" d="M22 18 14 8M42 18 50 8" stroke="${BRAND.theme.dark.violet}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
-    `<path class="bm-leg" d="M16 34 6 30M16 44 6 48M48 34 58 30M48 44 58 48" stroke="${BRAND.theme.dark.lime}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
-    `<ellipse class="bm-shell" cx="32" cy="38" rx="16" ry="19" fill="${BRAND.theme.dark.violet}"/>` +
-    `<rect class="bm-stripe" x="29" y="21" width="6" height="34" rx="3" fill="${BRAND.theme.dark.lime}"/>` +
-    `<circle class="bm-eye" cx="25" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/>` +
-    `<circle class="bm-eye" cx="39" cy="25" r="3.5" fill="${BRAND.theme.dark.cyan}"/></svg>`;
+    `<path class="bm-antenna" d="M22 14 14 5M42 14 50 5" stroke="${BRAND.theme.dark.violet}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
+    `<circle cx="13" cy="5" r="3.5" fill="${BRAND.theme.dark.lime}"/><circle cx="51" cy="5" r="3.5" fill="${BRAND.theme.dark.cyan}"/>` +
+    `<path class="bm-leg" d="M15 42 6 38M15 52 6 56M49 42 58 38M49 52 58 56" stroke="${BRAND.theme.dark.lime}" stroke-width="5" stroke-linecap="round" fill="none"/>` +
+    `<ellipse class="bm-shell" cx="32" cy="47" rx="17" ry="14" fill="${BRAND.theme.dark.violet}"/>` +
+    `<rect class="bm-stripe" x="29" y="35" width="6" height="24" rx="3" fill="${BRAND.theme.dark.lime}"/>` +
+    `<rect x="15" y="12" width="34" height="26" rx="7" fill="${BRAND.theme.dark.cream}"/>` +
+    `<rect x="19" y="16" width="26" height="18" rx="5" fill="${BRAND.theme.dark.void}"/>` +
+    `<circle class="bm-eye" cx="26" cy="24" r="3.5" fill="${BRAND.theme.dark.lime}"/>` +
+    `<rect x="35" y="20" width="7" height="7" rx="2" fill="${BRAND.theme.dark.cyan}"/></svg>`;
   const mode: BoardMode = opts.mode === "advanced" ? "advanced" : "starter";
   // Embedded JSON is the live slice only: the client render path
   // reads nothing else, and the static sections are already

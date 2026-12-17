@@ -2068,3 +2068,39 @@ checklist, queued under P12.5):
     contents, (a) production assets, (c) marketing/README,
     (d) checklist. Next: (a) production assets or EXE/CRT
     optional theme, director eyeball on slices 1-11 first.
+  - Slice 12 DONE 2026-12-17 (director eyeball owed slices 1-12,
+    crew eyeball provisional): P12.5(a) production brand assets,
+    core pack. Original hand-authored vector geometry in
+    `scripts/brand-assets.ts` (no traced/generated/third-party art,
+    concept webp untouched as mood board), registry tokens only:
+    transparent CRT-beetle mascot master (SVG + 512 PNG, six legs,
+    bent antennae, mismatched phosphor eyes), one-color small icon
+    (single fill) + terminal ASCII mark, vector wordmark FEVERBUG
+    (filled segment letterforms, no webfont), favicon SVG + PNG
+    16/32/64/128/256, transparent dark/light lockups (SVG+PNG),
+    1200x630 social card + 1600x400 README header (assets only,
+    README/marketing copy untouched = (c)), `PROVENANCE.md`
+    (source, MIT/project-owned, regeneration commands, inventory
+    weights pinned to disk). Placement `assets/brand/` PROVISIONAL
+    (docs/assets stays dated captures/proofs); pack 441,492 bytes
+    excl. provenance doc, favicon 884 bytes. Board wired: served
+    /favicon.svg + header mark now the production CRT mark, single
+    source `brandFaviconSvg()` in `ra/src/brand.ts` == asset file
+    (pinned), same-origin CSP img-src 'self', no unsafe-inline;
+    registry asset paths added. Compat untouched (launchers,
+    `RA_*`, `~/.ra`, `RA.md`, JSON, routes/ids, exit codes,
+    persisted rows). Captures: contact sheet
+    `docs/assets/feverbug-brand-assets-2026-12-17.png`, Board
+    `docs/assets/feverbug-brand-board-2026-12-17-{desktop,narrow}.png`
+    (overflow 0, no console errors). Proof: brand-assets 9/0 new;
+    scoped neighbours 58 pass / 1 contention timeout, favicon file
+    solo 10/0; full ra offline list 2 chunks 4,201 pass / 4 fail /
+    2 skip — 2 `sessions --json` spawn-buffer + 2 daemon/session
+    5 s timeouts, all pre-existing env (same 4 files 56/0 under
+    temp HOME) -> effective 4,205 pass / 4 pre-existing env fails;
+    anubis 394 pass / 5 skip / 0 fail across 42 files;
+    brand-inventory doc regen. Residuals: website hero + release
+    badge (P12.5(a) remainder), (c) marketing/README, (d)
+    checklist, EXE/CRT optional theme, agent/profile prose data,
+    model-prompt identity lines. Next: hero/badge or (c),
+    director eyeball on slices 1-12 first.

@@ -80,6 +80,16 @@ export interface BrandRegistry {
     concept: string;
     brandDoc: string;
     inventoryDoc: string;
+    /** P12.5 slice 12 production pack (assets/brand/, PROVISIONAL). */
+    mascot: string;
+    iconOneColor: string;
+    wordmark: string;
+    favicon: string;
+    lockupDark: string;
+    lockupLight: string;
+    socialCard: string;
+    readmeHeader: string;
+    provenance: string;
   };
   /** Backward-compatible legacy inputs, recorded not rewritten. */
   compat: {
@@ -171,6 +181,15 @@ export const BRAND: BrandRegistry = Object.freeze({
     concept: "docs/muse/assets/feverbug-brand-concept.webp",
     brandDoc: "docs/muse/FEVERBUG-BRAND-AND-MIGRATION.md",
     inventoryDoc: "docs/FEVERBUG-BRAND-INVENTORY.md",
+    mascot: "assets/brand/mascot.svg",
+    iconOneColor: "assets/brand/icon-onecolor.svg",
+    wordmark: "assets/brand/wordmark.svg",
+    favicon: "assets/brand/favicon.svg",
+    lockupDark: "assets/brand/lockup-dark.svg",
+    lockupLight: "assets/brand/lockup-light.svg",
+    socialCard: "assets/brand/social-card.svg",
+    readmeHeader: "assets/brand/readme-header.svg",
+    provenance: "assets/brand/PROVENANCE.md",
   }),
   compat: Object.freeze({
     envPrefixes: Object.freeze(["RA_", "ANUBIS_"]),
@@ -198,4 +217,30 @@ export function invokedCommand(argv1: string | undefined): string | null {
 /** True only when invoked as the new `feverbug` command. */
 export function invokedAsFeverbug(argv1: string | undefined): boolean {
   return invokedCommand(argv1) === BRAND.command;
+}
+
+/**
+ * P12.5 slice 12 production small mark (64 box): CRT head + beetle
+ * shell, registry tokens only, <1 KB. Single source for the Board
+ * /favicon.svg route and assets/brand/favicon.svg (generator imports
+ * this; tests pin file == this string). Same-origin, CSP img-src
+ * 'self', no script/href/external reference.
+ */
+export function brandFaviconSvg(): string {
+  const t = BRAND.theme.dark;
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
+    `<rect width="64" height="64" rx="12" fill="${t.void}"/>` +
+    `<path d="M22 14 14 5M42 14 50 5" stroke="${t.violet}" stroke-width="4" stroke-linecap="round"/>` +
+    `<circle cx="13" cy="5" r="3" fill="${t.lime}"/><circle cx="51" cy="5" r="3" fill="${t.cyan}"/>` +
+    `<path d="M15 42 6 38M15 52 6 56M49 42 58 38M49 52 58 56" stroke="${t.lime}" stroke-width="4" stroke-linecap="round"/>` +
+    `<ellipse cx="32" cy="47" rx="17" ry="14" fill="${t.violet}"/>` +
+    `<rect x="29" y="35" width="6" height="24" rx="3" fill="${t.lime}"/>` +
+    `<rect x="15" y="12" width="34" height="26" rx="7" fill="${t.cream}"/>` +
+    `<rect x="19" y="16" width="26" height="18" rx="5" fill="${t.void}"/>` +
+    `<circle cx="26" cy="24" r="3.5" fill="${t.lime}"/>` +
+    `<rect x="35" y="20" width="7" height="7" rx="2" fill="${t.cyan}"/>` +
+    `<path d="M26 30c2 2 10 2 12 0" stroke="${t.lime}" stroke-width="2.5" fill="none" stroke-linecap="round"/>` +
+    `</svg>`
+  );
 }

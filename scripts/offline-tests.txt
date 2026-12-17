@@ -284,3 +284,4 @@ ra/tests/doctor-status-selfcheck-feverbug.test.ts
 ra/tests/command-formatters-feverbug.test.ts
 ra/tests/module-prose-feverbug.test.ts
 ra/tests/prose-residuals-feverbug.test.ts
+ra/tests/brand-assets.test.ts

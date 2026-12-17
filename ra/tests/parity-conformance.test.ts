@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { detectStores } from "../src/plugins/stores.ts";
 import { importEntry, loadManifest, applyMcpToConfig, mcpConfigEntry } from "../src/plugins/import.ts";
 import { parseToml } from "../src/plugins/toml.ts";
+import { hookDefsDigest } from "../src/plugins/digest.ts";
 import { parseRoomodes } from "../src/plugins/roo-modes.ts";
 import { loadRules, matchesPaths } from "../src/rules.ts";
 import { listSkills, loadSkillBody, checkSkillStrict } from "../src/skills.ts";
@@ -402,6 +403,7 @@ describe("conformance: live runtime integration", () => {
     const rec = m.imports.find((i) => i.name === "caveman")!;
     expect(rec).toBeTruthy();
     rec.hookDefs = [{ event: "PreToolUse", matcher: "Bash", command: "echo conf-block >&2; exit 2", timeout: 5 }];
+    rec.hookDigest = hookDefsDigest(rec.hookDefs); // re-pin like a re-import; unpinned edits are refused
     writeFileSync(join(HOME, ".ra", "imports.json"), JSON.stringify(m, null, 2));
     resetHookRuntimeCache();
     process.env.RA_PLUGIN_HOOKS = "on";

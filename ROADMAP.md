@@ -1633,3 +1633,31 @@ checklist, queued under P12.5):
   before/after screenshots + actual results. No harness/inference/
   metrics changes from rebranding. Owner visual approval required
   per slice.
+  - Slice 1 DONE 2026-12-16 (`8c30506`, director eyeball owed,
+    crew eyeball provisional): Board chrome only — title/meta/h1/
+    sub/footer/health/connection wording FEVERBUG (formerly RA)
+    sourced from `ra/src/brand.ts` BRAND registry, plain-words
+    promise kept; geometric beetle mark + favicon in registry
+    tokens (violet `#AC91FF` / lime `#CAFF16` / cyan `#70F4DA` /
+    void `#111019`, interim, not P12.5(a) production asset);
+    accent confined to header border, brand mark, mode-toggle
+    (lime pressed), no texture/scanlines, reduced-motion kept,
+    Egyptian hieroglyph still `RA_EGYPTIAN=1` opt-in only.
+    Internal ids/routes/env/state/JSON/CLI untouched. AA contrast
+    computed in `ra/tests/board-feverbug.test.ts` (9 tests, every
+    new pairing >= 4.5:1). Captures before/after desktop+narrow:
+    `docs/assets/feverbug-board-{before,after}-2026-12-16-
+    {desktop,narrow}.png`. Proof: scoped feverbug+favicon+p9+
+    connection+shutdown 98/0; full ra offline 3,736 pass / 5 fail
+    across 242 files under fleet contention (1 forced-colors pin
+    fixed same slice, 2 daemon/session 5 s timeouts solo-green,
+    2 `sessions --json` spawn-buffer fails proven pre-existing on
+    clean `c572e5b` — real-HOME 9,512 sessions exceed spawnSync
+    buffer, CLI untouched -> effective 3,739 pass / 2 pre-existing
+    env fails); anubis 385 pass / 2 skip / 0 fail across 40 files.
+    Residuals: Board body copy still says RA (starter/advanced
+    prose, next slice), CLI labels/help/version, full theme
+    (dark/light/system, EXE/CRT), (a) production assets,
+    (c) marketing/README, (d) checklist. Next: slice 2 Board
+    body-copy labels or CLI labels, director eyeball on slice 1
+    first.

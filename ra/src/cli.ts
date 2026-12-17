@@ -1823,11 +1823,20 @@ if (args[0] === "harness") {
     }
     const assumeModel = flagValue("--assume-model");
     const profileFlag = flagValue("--profile");
+    // P11.4 residual: --context-window is a GIVEN window (the caller
+    // states the real one), and the loaded local config carries the
+    // permissions/caps/run-timeout a run from here would actually
+    // use — both stamp truthfully instead of not-recorded. A broken
+    // local config degrades to not-recorded, never blocks inspection.
+    const ctxFlag = flagValue("--context-window");
+    if (ctxFlag != null && !/^\d+$/.test(ctxFlag)) { console.error(`ra harness ${sub}: --context-window needs a token count`); process.exit(EXIT.USAGE); }
     const { resolveRunHarness, resolveForcedHarness } = await import("./harness/wiring.ts");
-    const { buildResolvedConfig, diffResolvedConfigs, behaviourChanges, formatResolvedConfig, formatConfigDiff } = await import("./harness/resolved-config.ts");
+    const { buildResolvedConfig, diffResolvedConfigs, behaviourChanges, formatResolvedConfig, formatConfigDiff, settingsInputsFromRaConfig } = await import("./harness/resolved-config.ts");
     const { buildToolHint } = await import("./agent.ts");
     const { TOOL_VERBS } = await import("./permission.ts");
     const { genericProfile } = await import("./harness/matrix.ts");
+    let localSettings: ReturnType<typeof settingsInputsFromRaConfig> = {};
+    try { localSettings = settingsInputsFromRaConfig(loadRaConfig(ANUBIS_HOME), { RA_SANDBOX: process.env.RA_SANDBOX }); } catch { /* not-recorded */ }
     const snapshot = (profile: import("./harness/matrix.ts").HarnessProfile, selection?: import("./harness/selector.ts").HarnessSelection) =>
       buildResolvedConfig({
         servedModel: target,
@@ -1836,6 +1845,8 @@ if (args[0] === "harness") {
         systemPromptText: buildToolHint([...TOOL_VERBS], [], profile),
         systemPromptSource: "tool-hint",
         toolVerbs: [...TOOL_VERBS],
+        ...(ctxFlag ? { givenContextTokens: Number(ctxFlag) } : {}),
+        ...localSettings,
       });
     try {
       if (sub === "config") {
@@ -1846,7 +1857,7 @@ if (args[0] === "harness") {
         if (asJson) console.log(JSON.stringify({ model: target, config }, null, 2));
         else {
           console.log(formatResolvedConfig(config));
-          console.log("  note: system-prompt size is the profile-derived tool-hint section; a run prompt also carries role/project sections and role subsets can narrow verbs. Secrets/endpoints are never shown.");
+          console.log("  note: system-prompt size is the profile-derived tool-hint section; a run prompt also carries role/project sections and role subsets can narrow verbs. Permissions/caps/timeout are the local config values (defaults in force) a run from here would use. Secrets/endpoints are never shown.");
         }
         process.exit(0);
       }

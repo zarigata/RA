@@ -16,7 +16,13 @@ import {
   buildResolvedConfig,
   diffResolvedConfigs,
   formatResolvedConfig,
+  settingsInputsFromRaConfig,
 } from "../src/harness/resolved-config.ts";
+import { benchSettingsInputs, recordedLane, runBench } from "../src/bench/run.ts";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { armRunConfig, parseAblationValue, planAblation } from "../src/harness/ablation.ts";
 
 const MODEL = "gateway/qwen4-35b-a3b";
@@ -198,4 +204,161 @@ describe("settings record (P11.4)", () => {
     expect(fields).toContain("settings.contextLimits.windowSource");
     expect(fields).toContain("settings.contextLimits.givenWindowTokens");
   });
+});
+
+describe("caller wiring (P11.4 residual)", () => {
+  test("settingsInputsFromRaConfig: defaults in force stamp, explicit values win", () => {
+    expect(settingsInputsFromRaConfig({})).toEqual({
+      permissions: { approval: "ask", sandbox: "workspace-write", network: "deny" },
+    });
+    expect(settingsInputsFromRaConfig(null)).toEqual(settingsInputsFromRaConfig({}));
+    const explicit = settingsInputsFromRaConfig({
+      permission: { mode: "auto" },
+      sandbox: { mode: "read-only", network: "allow" },
+      budget: { session_usd: 12.5 },
+      agent_limits: { timeout_ms: 300_000 },
+    });
+    expect(explicit).toEqual({
+      permissions: { approval: "auto", sandbox: "read-only", network: "allow" },
+      costCapUsd: 12.5,
+      runTimeoutMs: 300_000,
+    });
+    // Sandbox off allows network by runtime rule; airgap outranks all.
+    expect(settingsInputsFromRaConfig({ sandbox: { mode: "off" } }).permissions?.network).toBe("allow");
+    expect(settingsInputsFromRaConfig({ airgap: true, sandbox: { network: "allow" } }).permissions?.network).toBe("airgap");
+    // RA_SANDBOX env outranks config (sandbox.ts order).
+    expect(settingsInputsFromRaConfig({ sandbox: { mode: "off" } }, { RA_SANDBOX: "read-only" }).permissions?.sandbox).toBe("read-only");
+  });
+
+  test("settingsInputsFromRaConfig: hostile present-invalid values never stamp", () => {
+    const hostile = settingsInputsFromRaConfig({
+      permission: { mode: "api_key=supersecretvalue123" },
+      sandbox: { mode: "https://evil.example:9999", network: "sometimes" },
+      budget: { session_usd: Number.NaN },
+      agent_limits: { timeout_ms: -5 },
+    } as never);
+    // Approval coerces to ask in the broker — that is the mode in force.
+    expect(hostile.permissions?.approval).toBe("ask");
+    // Invalid sandbox/network stay unknown, never the default.
+    expect(hostile.permissions?.sandbox).toBeUndefined();
+    expect(hostile.permissions?.network).toBeUndefined();
+    expect(hostile.costCapUsd).toBeUndefined();
+    expect(hostile.runTimeoutMs).toBeUndefined();
+    expect(JSON.stringify(hostile)).not.toContain("supersecretvalue123");
+    expect(JSON.stringify(hostile)).not.toContain("evil.example");
+    const c = buildResolvedConfig({ servedModel: MODEL, profile: genericProfile(), ...hostile });
+    expect(c.settings.permissions).toEqual({ approval: "ask", sandbox: "unknown", network: "unknown" });
+    expect(c.settings.loopBounds.capsSource).toBe("not-recorded");
+    // Invalid env override also stays unknown.
+    expect(settingsInputsFromRaConfig({}, { RA_SANDBOX: "banana" }).permissions?.sandbox).toBeUndefined();
+  });
+
+  test("benchSettingsInputs: recorded/custom lane knows budget + scaffold only", () => {
+    const recorded = benchSettingsInputs({ model: MODEL, budgetUsd: 2.5 });
+    expect(recorded.costCapUsd).toBe(2.5);
+    expect(recorded.permissions).toBeUndefined();
+    expect(recorded.chatTimeoutMs).toBeUndefined();
+    expect(recorded.runTimeoutMs).toBeUndefined();
+    expect(recorded.compactionSummaryModel).toBeUndefined();
+    expect(recorded.disabledFeatures).toEqual(["mcp", "web-fetch", "web-search"]);
+    expect(benchSettingsInputs({ model: MODEL }).costCapUsd).toBeUndefined();
+  });
+
+  test("benchSettingsInputs: default live lane stamps config permissions, floors, summary model", () => {
+    const live = benchSettingsInputs(
+      { model: MODEL },
+      { config: { permission: { mode: "auto" }, budget: { session_usd: 9 } } as never, env: {} },
+    );
+    expect(live.permissions).toEqual({ approval: "auto", sandbox: "workspace-write", network: "deny" });
+    expect(live.costCapUsd).toBe(9);
+    expect(live.runTimeoutMs).toBe(900_000); // floor over absent config timeout
+    expect(live.chatTimeoutMs).toBe(600_000);
+    expect(live.compactionSummaryModel).toBe(MODEL);
+    // Config timeout above the floor wins; env chat override wins;
+    // garbage chat env sends no timeout, so none stamps.
+    const raised = benchSettingsInputs(
+      { model: MODEL, budgetUsd: 3 },
+      { config: { agent_limits: { timeout_ms: 1_800_000 }, budget: { session_usd: 9 } } as never, env: { RA_CHAT_TIMEOUT_MS: "120000" } },
+    );
+    expect(raised.runTimeoutMs).toBe(1_800_000);
+    expect(raised.chatTimeoutMs).toBe(120_000);
+    expect(raised.costCapUsd).toBe(3); // bench gate outranks session cap
+    const garbage = benchSettingsInputs({ model: MODEL }, { config: {} as never, env: { RA_CHAT_TIMEOUT_MS: "soon" } });
+    expect(garbage.chatTimeoutMs).toBeUndefined();
+    // Hostile budget never stamps a plausible cap.
+    const c = buildResolvedConfig({
+      servedModel: MODEL, profile: genericProfile(), maxSteps: 24,
+      ...benchSettingsInputs({ model: MODEL, budgetUsd: -1 }),
+    });
+    expect(c.settings.loopBounds).toEqual({
+      maxStepsSource: "given", tokenCapTokens: null, costCapUsd: null, capsSource: "not-recorded",
+    });
+  });
+
+  test("recorded bench run stamps given cost cap, unknown permissions", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ra-p114-bench-"));
+    try {
+      const { summary } = await runBench({
+        suite: "tb",
+        model: "recorded/qwen3-coder-30b",
+        profileIds: ["generic"],
+        runs: 1,
+        taskIds: ["tb-dedupe"],
+        lane: recordedLane(),
+        budgetUsd: 2.5,
+        cwd,
+        tasksRoot: join(import.meta.dir, "..", "..", "benchmarks", "tasks"),
+        statusPath: join(cwd, "eval-status.json"),
+        now: () => new Date("2026-12-17T12:00:00Z"),
+      });
+      const cfg = summary.resolvedConfigs!.generic!;
+      expect(cfg.settings.loopBounds.costCapUsd).toBe(2.5);
+      expect(cfg.settings.loopBounds.capsSource).toBe("given");
+      expect(cfg.settings.loopBounds.maxStepsSource).toBe("given");
+      // Recorded replay runs under no permissions/timeouts: unknown.
+      expect(cfg.settings.permissions).toEqual({ approval: "unknown", sandbox: "unknown", network: "unknown" });
+      expect(cfg.limits.chatTimeoutMs).toBeNull();
+      expect(cfg.limits.runTimeoutMs).toBeNull();
+      expect(cfg.settings.disabledFeatures).toContain("web-search");
+      expect(cfg.settings.disabledFeatures).toContain("mcp");
+      expect(cfg.settings.disabledFeatures).toContain("delegation");
+      expect(cfg.settings.contextLimits.windowSource).toBe("profile-assumed");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("temperature ablation still moves exactly one field with settings inputs present", () => {
+    const inputs = {
+      toolVerbs: ["read"],
+      ...settingsInputsFromRaConfig({ permission: { mode: "auto" }, budget: { session_usd: 5 } }),
+      givenContextTokens: 131_072,
+    };
+    const base = buildResolvedConfig({ servedModel: MODEL, profile: genericProfile(), ...inputs });
+    const hotter: HarnessProfile = { ...genericProfile(), temperature: genericProfile().temperature + 0.3 };
+    const variant = buildResolvedConfig({ servedModel: MODEL, profile: hotter, ...inputs });
+    expect(behaviourChanges(diffResolvedConfigs(base, variant))).toEqual([
+      { field: "sampling.temperature", from: genericProfile().temperature, to: genericProfile().temperature + 0.3 },
+    ]);
+  });
+
+  test("CLI config: --context-window stamps given; local permissions recorded", () => {
+    const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+    const run = (...argv: string[]) => {
+      const r = spawnSync(process.execPath, [CLI, ...argv], { encoding: "utf-8", timeout: 60_000 });
+      return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
+    };
+    const json = run("harness", "config", "qwen4-35b-a3b", "--context-window", "131072", "--json");
+    expect(json.code).toBe(0);
+    const cfg = JSON.parse(json.out).config;
+    expect(cfg.settings.contextLimits).toEqual({
+      windowSource: "given", givenWindowTokens: 131_072,
+      outputSource: "not-sent-provider-default", givenOutputTokens: null,
+    });
+    expect(["ask", "auto", "read-only", "plan"]).toContain(cfg.settings.permissions.approval);
+    expect(cfg.settings.permissions.sandbox).not.toBe("unknown");
+    const bad = run("harness", "config", "qwen4-35b-a3b", "--context-window", "lots");
+    expect(bad.code).toBe(2);
+    expect(bad.err).toContain("--context-window needs a token count");
+  }, 60_000);
 });

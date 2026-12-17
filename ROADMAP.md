@@ -1599,9 +1599,35 @@ minimal arm); token hunger ≠ score. Queue, in order:
   5 skip / 0 fail** across 42 files. CLI captured: config
   settings lines + compaction/tool-set ablate plans. No web UI
   changed, no captures.
-  *Residuals:* bench/CLI callers do not yet pass given
-  limits/permissions/caps (fields record not-recorded until a
-  caller knows them). Reasoning-in-history field landed
+  *Residual closed 2026-12-17 (caller wiring):* every
+  resolved-config caller inventoried (bench meta stamp, CLI
+  config/config-diff, ablation planner) and now passes what it
+  genuinely knows — pure `settingsInputsFromRaConfig` (validated
+  enums, runtime defaults-in-force, present-but-invalid
+  sandbox/network stays unknown, RA_SANDBOX override honoured,
+  hostile caps/timeout omitted); bench stamps run-level
+  budgetUsd as given cost cap + scaffold disabled features
+  (mcp/web) on every lane, and on the default live lane only
+  config permissions, timeout floors (run max(config,900s),
+  chat env-or-600s, garbage env stamps none), compaction
+  summary model = pinned served model (config/env loaded once,
+  shared stamp↔lane); CLI honours `--context-window` as given
+  window + local-config permissions/caps/run-timeout. Recorded/
+  custom lanes and the ablation planner keep permissions/
+  timeouts not-recorded by design (no run under them);
+  temperature ablation still moves exactly one behaviour field
+  with settings inputs present (pinned). +7 tests
+  `ra/tests/harness-settings-record.test.ts` (18/0; scoped
+  resolved+arms+kinds 67/0); full ra offline 2 chunks temp-HOME
+  **2,455/2 + 1,943/1, 2 skip** — the 2 pack-inventory
+  temp-HOME env fails + 1 brand-inventory drift (regen) solo
+  re-run **19/0** real-HOME → effective **4,401/0**, 2 skip;
+  anubis **394 pass / 5 skip / 0 fail** across 42 files. CLI
+  captured `docs/assets/ra-harness-config-settings-2026-12-17.txt`.
+  *Residuals:* output cap still not stamped (agent sends
+  max_tokens only as wire-dependent thinking-budget companion,
+  no caller-set limit); bench does not probe a given window;
+  token cap has no knowing caller yet. Reasoning-in-history field landed
   2026-12-16 (`12fa85f`, P11.3 kinds slice):
   `settings.reasoningInHistory` keep|strip|not-recorded
   (default not-recorded, hostile input never stamps).

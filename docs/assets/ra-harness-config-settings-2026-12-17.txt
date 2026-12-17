@@ -1,0 +1,17 @@
+resolved config: qwen4-35b-a3b → profile qwen4-35b-a3b (candidate qwen4-35b-a3b, profile)
+  selection: profile 'qwen4-35b-a3b' kept on current valid live evidence: run bench-2026-12-11T16-58-00 (tb, 2026-12-11) 47.2% vs generic 38.9% (legacy summary, no config fingerprint recorded)
+  fingerprint: b57c27ac5443adfd · tier local-large · family qwen
+  system prompt (tool-hint): 3031 chars ≈ 758 tokens (chars/4 est) · sha256 c718a23b025c3c42
+  context: window 1000000 · budget 96000 · effective — · output reserve 8192 · pressure 0.65/0.88
+  compaction: threshold 0.4 · verbatim tail 6 · reinject 5 · tool output 8000 chars/1 error lines
+  tools: write, edit, multiedit, read, outline, diagnose, glob, grep, bash, bash_bg, bash_poll, test, webfetch, websearch, skill, repomap, todo, task, mcp, question, lspdefs, lsprefs, done · call format json-fence · repair aggressive (max 3) · edit search-replace · prompt compact
+  reasoning: profile medium → effort medium (medium (volume; profile medium)) · applied: ollama think=true (boolean approximation of medium)
+  sampling: temperature 0.15 (profile)
+  review/retry: self-review always · max attempts 4 · transient retries 3 · completion-repair bound 3
+  limits: max steps — · max output tokens — · chat timeout —ms · run timeout 420000ms · task timeout —ms
+  routing: pinned false · fallback allowed · capability router off · endpoint class unknown
+  completion: DONE verb with summary ends the run; one self-review turn after any mutation before DONE is accepted; completion-repair nudges bounded at 3 when a run ends with zero edits
+  settings: window given (131072) · output not-sent-provider-default · compaction auto-threshold/fraction-of-context-budget · summary model —
+  settings: sampling top_p — · top_k — · seed — · reasoning-in-history not-recorded · disabled (none)
+  settings: permissions approval ask · sandbox workspace-write · network deny · loop max-steps not-recorded · caps not-recorded (tokens —, cost $—)
+  note: system-prompt size is the profile-derived tool-hint section; a run prompt also carries role/project sections and role subsets can narrow verbs. Permissions/caps/timeout are the local config values (defaults in force) a run from here would use. Secrets/endpoints are never shown.

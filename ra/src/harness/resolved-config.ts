@@ -301,6 +301,73 @@ function positiveOrNull(n: unknown): number | null {
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
 }
 
+// ------------------------------------------------- config-derived inputs
+
+/** Structural slice of RaConfig the settings record can read. Values
+ * are `unknown`: config JSON is user/hostile input, never trusted. */
+export interface RaConfigSettingsSource {
+  permission?: { mode?: unknown } | null;
+  sandbox?: { mode?: unknown; network?: unknown } | null;
+  budget?: { session_usd?: unknown } | null;
+  agent_limits?: { timeout_ms?: unknown } | null;
+  airgap?: unknown;
+}
+
+const APPROVAL_MODES = ["ask", "auto", "read-only", "plan"] as const;
+const SANDBOX_MODES = ["workspace-write", "read-only", "off"] as const;
+const NETWORK_MODES = ["deny", "allow"] as const;
+
+/**
+ * P11.4 residual: the settings inputs a caller can honestly read off
+ * the loaded RA config — permissions/caps/timeout actually in force
+ * for a run from this config, including the runtime defaults when a
+ * field is absent (approval broker defaults to "ask", sandbox to
+ * "workspace-write" with network "deny"; sandbox mode "off" allows
+ * network). A present-but-invalid sandbox/network value is OMITTED
+ * (stays "unknown"): the runtime refuses or reinterprets it, so
+ * stamping the default would be inventing. An invalid approval mode
+ * stamps "ask" because brokerFromConfig coerces it there — that IS
+ * the mode in force. Caps/timeout stamp only when positive finite.
+ * Only the RA_SANDBOX env override is read from `env` (it outranks
+ * config in sandbox.ts); no other env value can reach a snapshot.
+ */
+export function settingsInputsFromRaConfig(
+  config: RaConfigSettingsSource | null | undefined,
+  env: Record<string, string | undefined> = {},
+): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "runTimeoutMs"> {
+  const cfg = config ?? {};
+  const approvalRaw = cfg.permission?.mode;
+  const approval = (APPROVAL_MODES as readonly unknown[]).includes(approvalRaw)
+    ? (approvalRaw as string)
+    : "ask";
+  const envSandbox = env.RA_SANDBOX;
+  const sandboxRaw = envSandbox !== undefined && envSandbox !== "" ? envSandbox : cfg.sandbox?.mode;
+  const sandbox = sandboxRaw === undefined
+    ? "workspace-write"
+    : (SANDBOX_MODES as readonly unknown[]).includes(sandboxRaw)
+      ? (sandboxRaw as string)
+      : undefined;
+  const networkRaw = cfg.sandbox?.network;
+  const network = cfg.airgap === true
+    ? "airgap"
+    : networkRaw === undefined
+      ? (sandbox === "off" ? "allow" : "deny")
+      : (NETWORK_MODES as readonly unknown[]).includes(networkRaw)
+        ? (networkRaw as string)
+        : undefined;
+  const costCapUsd = positiveOrNull(cfg.budget?.session_usd);
+  const runTimeoutMs = positiveOrNull(cfg.agent_limits?.timeout_ms);
+  return {
+    permissions: {
+      approval,
+      ...(sandbox !== undefined ? { sandbox } : {}),
+      ...(network !== undefined ? { network } : {}),
+    },
+    ...(costCapUsd !== null ? { costCapUsd } : {}),
+    ...(runTimeoutMs !== null ? { runTimeoutMs } : {}),
+  };
+}
+
 /**
  * Snapshot the fully resolved config for (served model, profile).
  * Pure: every derived value comes from the same wiring functions the

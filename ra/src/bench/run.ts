@@ -48,9 +48,11 @@ import {
   buildResolvedConfig,
   buildUsageProvenance,
   medianStageTimings,
+  settingsInputsFromRaConfig,
   StageTimer,
   type FinalTestResult,
   type ResolvedConfig,
+  type ResolvedConfigInput,
   type StageTimings,
   type UsageProvenance,
 } from "../harness/resolved-config.ts";
@@ -69,6 +71,10 @@ import {
 } from "./tasks.ts";
 
 export const SCAFFOLD_VERSION = "ra-bench-scaffold-v1";
+/** Live-cell timeout floors the live lane enforces (P5.2): run deadline
+ * at least 900s, chat leash 600s unless RA_CHAT_TIMEOUT_MS overrides. */
+export const LIVE_RUN_TIMEOUT_FLOOR_MS = 900_000;
+export const LIVE_CHAT_TIMEOUT_MS = 600_000;
 export const BENCH_MAX_STEPS = ARM_MAX_STEPS;
 /** The scaffold tool set: local file/shell/test verbs only — no network, no delegation.
  * Single source in harness/arms.ts (generic control + bare arm share it). */
@@ -250,7 +256,7 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
       // deadline floor; recorded lanes keep task conditions.
       agent_limits: {
         ...config.agent_limits,
-        timeout_ms: Math.max(config.agent_limits?.timeout_ms ?? 0, 900_000),
+        timeout_ms: Math.max(config.agent_limits?.timeout_ms ?? 0, LIVE_RUN_TIMEOUT_FLOOR_MS),
       },
     } as RaConfig;
     (cfg as RaConfig & { tier_models?: Record<string, string> }).tier_models = { meta: model, light: model, heavy: model, code: model };
@@ -302,7 +308,7 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
       } as Parameters<typeof runTaskAgent>[3],
       // Slow/cold gateway-local models: 10-minute chat leash unless
       // the captain set one. 429s retry via typed-error backoff.
-      { RA_CHAT_TIMEOUT_MS: "600000", ...env },
+      { RA_CHAT_TIMEOUT_MS: String(LIVE_CHAT_TIMEOUT_MS), ...env },
       { maxSteps: scaffold.maxSteps, harnessProfileId: profile.id, pinModel: true, repairTotals, stageTimings: stageTimer },
       );
     } catch (e) {
@@ -316,6 +322,47 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
     }
     return usageDelta();
   };
+}
+
+/**
+ * P11.4 residual: settings-record inputs the bench caller genuinely
+ * knows, for the resolved-config stamp. The run-level budget gate is
+ * enforced by the runner on every lane, so budgetUsd stamps as the
+ * cost cap in force (run-level, not per-cell). The scaffold tool set
+ * has no web/mcp verbs on any leg. Permissions, timeouts and the
+ * compaction summary model stamp ONLY for the default live lane
+ * (liveConfig/liveEnv supplied): a recorded replay or a custom lane
+ * does not run under them, so they stay not-recorded there. Output
+ * cap stays unstamped — the agent sends max_tokens only as a
+ * wire-dependent thinking-budget companion, not a bench-set limit.
+ */
+export function benchSettingsInputs(
+  opts: Pick<BenchRunOptions, "budgetUsd" | "model">,
+  live?: { config: RaConfig; env: Record<string, string> },
+): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "chatTimeoutMs" | "runTimeoutMs" | "compactionSummaryModel" | "disabledFeatures"> {
+  const out: ReturnType<typeof benchSettingsInputs> = {
+    disabledFeatures: ["mcp", "web-fetch", "web-search"],
+  };
+  if (live) {
+    const fromConfig = settingsInputsFromRaConfig(live.config, live.env);
+    out.permissions = fromConfig.permissions;
+    if (fromConfig.costCapUsd !== undefined) out.costCapUsd = fromConfig.costCapUsd;
+    // Live lane floors (single source with liveLane above): run
+    // deadline is max(config, floor); chat leash is the env override
+    // when it parses positive, else the lane default — a garbage env
+    // value means no chat timeout is sent, so none stamps.
+    out.runTimeoutMs = Math.max(live.config.agent_limits?.timeout_ms ?? 0, LIVE_RUN_TIMEOUT_FLOOR_MS);
+    const chatRaw = live.env.RA_CHAT_TIMEOUT_MS;
+    if (chatRaw === undefined) out.chatTimeoutMs = LIVE_CHAT_TIMEOUT_MS;
+    else if (Number(chatRaw) > 0) out.chatTimeoutMs = Number(chatRaw);
+    // Live lane pins every model slot, compaction summaries included,
+    // to the cell's served model.
+    out.compactionSummaryModel = opts.model;
+  }
+  // The bench budget gate outranks the config session cap as the cap
+  // this run actually stops at.
+  if (opts.budgetUsd !== undefined) out.costCapUsd = opts.budgetUsd;
+  return out;
 }
 
 // ----------------------------------------------------------------- scoring
@@ -894,6 +941,14 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     );
   }
 
+  // P11.4 residual: the default live lane's config/env load ONCE,
+  // before the meta stamp, so the stamped permissions/timeouts/caps
+  // are the ones the lane will actually run under (no second load
+  // that could drift). Recorded/custom lanes load nothing.
+  const liveLaneInputs = opts.live && !opts.lane
+    ? { config: loadRaConfig(), env: loadEnv() }
+    : undefined;
+
   // Meta sidecar before the first cell: a kill from here on leaves a
   // resumable run, never an orphan rows file.
   if (!meta) {
@@ -931,6 +986,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
         systemPromptSource: pr.id === "bare" || pr.id === "minimal" ? "provided" : "tool-hint",
         toolVerbs: pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS],
         maxSteps: BENCH_MAX_STEPS,
+        ...benchSettingsInputs(opts, liveLaneInputs),
         routing: { pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass: opts.live ? "unknown" : "recorded" },
         completionCriteria: [
           "DONE verb with summary ends the cell",
@@ -946,7 +1002,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     }
   }
 
-  const lane = opts.lane ?? (opts.live ? liveLane(loadRaConfig(), loadEnv()) : recordedLane());
+  const lane = opts.lane ?? (liveLaneInputs ? liveLane(liveLaneInputs.config, liveLaneInputs.env) : recordedLane());
   const rows: BenchRow[] = opts.resume ? loadBenchRows(runId, runsDir) : [];
   const doneKeys = new Set(rows.map((r) => benchCellKey(r.profileId, r.taskId, r.runIndex)));
   let spent = rows.reduce((s, r) => s + r.costUsd, 0);

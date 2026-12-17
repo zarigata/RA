@@ -146,3 +146,62 @@ describe("FEVERBUG Board chrome (P12.5 slice 1)", () => {
     expect(page).toContain('href="/favicon.svg"');
   });
 });
+
+describe("FEVERBUG Board body copy (P12.5 slice 2)", () => {
+  const P = BRAND.proseName;
+
+  test("starter body prose says FeverBug, sourced from registry", () => {
+    const page = html();
+    for (const phrase of [
+      `${P} reads your project, makes the change, and checks its own work`,
+      `press Improve my words and ${P} will help you sharpen it`,
+      `Before ${P} changes files or runs commands, it asks you here first`,
+      `<strong>${P} does the work</strong>`,
+      `Skills are saved know-how ${P} can follow`,
+      `Use this skill and ${P} will follow that recipe`,
+      `describe the job and ${P} will use what fits`,
+      `Add it below — ${P} checks it first`,
+      `Want ${P} to remember your own recipe?`,
+      `A workflow is a saved plan ${P} can run for you`,
+      `what you asked and what ${P} answered`,
+      `Teach ${P} your own recipe`,
+      `When should ${P} use it? (optional)`,
+      `Instructions for ${P}`,
+      `aria-label="${P} needs your okay"`,
+    ]) {
+      expect(page).toContain(phrase);
+    }
+  });
+
+  test("advanced body prose + compat paths: FeverBug label, ~/.ra untouched", () => {
+    const page = html("advanced");
+    expect(page).toContain(`edits the winning ${P}-owned copy`);
+    expect(page).toContain("<code>~/.ra/skills</code>");
+    expect(page).toContain('id="ra-state"');
+  });
+
+  test("no stale RA body phrases remain in server render", () => {
+    for (const raw of [html(), html("advanced")]) {
+      const page = raw.slice(0, raw.indexOf("<script>"));
+      for (const stale of [
+        "RA reads your project",
+        "RA does the work",
+        "know-how RA can follow",
+        "plan RA can run",
+        "Teach RA your own recipe",
+        "Instructions for RA",
+        'aria-label="RA needs your okay"',
+        "what RA answered",
+        "RA-owned copy",
+      ]) {
+        expect(page).not.toContain(stale);
+      }
+    }
+  });
+
+  test("client JS twins of body phrases carry the registry name", () => {
+    expect(CLIENT_JS).toContain(`what ${P} answered`);
+    expect(CLIENT_JS).toContain(`and ${P} will help you sharpen it`);
+    expect(() => new Function(CLIENT_JS)).not.toThrow();
+  });
+});

@@ -132,7 +132,7 @@ describe("approval focus/announcement wiring in the served Board", () => {
   test("announcer markup ships in both modes, sr-only polite status", () => {
     for (const html of [starterHtml, advancedHtml]) {
       expect(html).toContain('<p id="approval-announcer" class="sr-only" role="status" aria-live="polite"></p>');
-      expect(html).toContain('id="approval-panel" hidden role="region" aria-label="RA needs your okay"');
+      expect(html).toContain('id="approval-panel" hidden role="region" aria-label="FeverBug needs your okay"');
     }
   });
 

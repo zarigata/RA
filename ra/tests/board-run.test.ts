@@ -262,7 +262,7 @@ describe("starter surface carries the approval UI", () => {
   test("approval + result panels, plain choices, wired endpoints", () => {
     expect(html).toContain('id="approval-panel"');
     expect(html).toContain('id="run-result"');
-    expect(html).toContain("RA needs your okay");
+    expect(html).toContain('aria-label="FeverBug needs your okay"');
     expect(html).toContain("Allow this once");
     expect(html).toContain("Allow for this run");
     expect(html).toContain("Say no");

@@ -1553,7 +1553,7 @@ export function renderStarterConversations(state: BoardState, now: number = Date
   // query filters the whole loaded set client-side.
   const rows = state.sessions;
   if (!rows.length) {
-    return `<div class="teaching-empty"><strong>No conversations yet — that is normal.</strong> After your first Run, the conversation will be saved here so you can re-read exactly what you asked and what RA answered.</div>`;
+    return `<div class="teaching-empty"><strong>No conversations yet — that is normal.</strong> After your first Run, the conversation will be saved here so you can re-read exactly what you asked and what ${BRAND.proseName} answered.</div>`;
   }
   // Plain words only: project name + date words, never the raw path
   // or an ISO date (advanced keeps both). Precomputed fields come
@@ -3552,7 +3552,7 @@ function renderStarterStatus(s) {
 let promptUpImproved = '';
 async function runPromptUp() {
   const text = composer.value.trim();
-  if (!text) { starterSay('Write a few words first', 'Describe what you want — even one rough sentence — then press Improve my words and RA will help you sharpen it.'); composer.focus(); return; }
+  if (!text) { starterSay('Write a few words first', 'Describe what you want — even one rough sentence — then press Improve my words and ${BRAND.proseName} will help you sharpen it.'); composer.focus(); return; }
   const btn = document.getElementById('promptup-btn');
   btn.disabled = true;
   try {
@@ -4362,7 +4362,7 @@ async function openSkillEdit(name, detail, opener) {
   }
   const descEl = field(detail ? 'Description' : 'What does it do?', detail ? 'One line, shown on the card (240 chars).' : 'One line — this is what you see on its card.', 'skill-edit-description' + sfx, body.description, false);
   const whenEl = field(detail ? 'When to use (optional)' : 'When should RA use it? (optional)', detail ? 'Trigger hint (240 chars). Clear it to remove.' : 'The situation that should trigger it. Clear it to remove.', 'skill-edit-when' + sfx, body.whenToUse || '', false);
-  const instrEl = field(detail ? 'Instructions (SKILL.md body)' : 'Instructions for RA', detail ? 'Exact body, 8,000-char injection cap. Name is fixed; unknown frontmatter is preserved.' : 'The steps RA follows, in your own words. The name stays the same.', 'skill-edit-instructions' + sfx, body.instructions, true);
+  const instrEl = field(detail ? 'Instructions (SKILL.md body)' : 'Instructions for ${BRAND.proseName}', detail ? 'Exact body, 8,000-char injection cap. Name is fixed; unknown frontmatter is preserved.' : 'The steps ${BRAND.proseName} follows, in your own words. The name stays the same.', 'skill-edit-instructions' + sfx, body.instructions, true);
   const status = el('p', 'skill-import-meta', detail ? 'Path: ' + body.path + ' · base sha256 ' + String(body.baseSha256 || '').slice(0, 12) + '… · save refuses if the file changed on disk.' : 'Saving runs nothing and counts as no use. If the skill changes on this computer while you edit, RA will refuse rather than overwrite unseen words.');
   if (detail) status.classList.add('mono');
   panel.appendChild(status);
@@ -5774,7 +5774,7 @@ function renderStarterConversations(s) {
   if (!rows.length) {
     const empty = el('div', 'teaching-empty');
     empty.appendChild(el('strong', null, 'No conversations yet — that is normal.'));
-    empty.appendChild(document.createTextNode(' After your first Run, the conversation will be saved here so you can re-read exactly what you asked and what RA answered.'));
+    empty.appendChild(document.createTextNode(' After your first Run, the conversation will be saved here so you can re-read exactly what you asked and what ${BRAND.proseName} answered.'));
     host.appendChild(empty);
     return;
   }
@@ -6160,14 +6160,14 @@ export function renderStarterRecent(state: BoardState, now: number = Date.now())
 function renderUndoPanel(state: BoardState): string {
   const undoPoint = state.checkpoints[0];
   if (!undoPoint) {
-    return `<h3>Undo</h3><div class="undo-body" aria-live="polite"><p>There is nothing to undo yet. Before RA changes any file it saves a copy of the original — that copy becomes your undo point, and it will be listed here.</p></div>`;
+    return `<h3>Undo</h3><div class="undo-body" aria-live="polite"><p>There is nothing to undo yet. Before ${BRAND.proseName} changes any file it saves a copy of the original — that copy becomes your undo point, and it will be listed here.</p></div>`;
   }
   // Server-rendered first paint; opening the panel fetches a live
   // preview (POST /api/undo/preview) and replaces this body — nothing
   // is restored until "Yes, undo it" confirms that exact preview.
   return `<h3>Undo the last change</h3>
 <div class="undo-body" aria-live="polite">
-<p>Before the last change, RA saved copies of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} (${escapeHtml(plainFileList(undoPoint.files))}). Opening this panel checks exactly what undoing would do — nothing changes until you say yes.</p>
+<p>Before the last change, ${BRAND.proseName} saved copies of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} (${escapeHtml(plainFileList(undoPoint.files))}). Opening this panel checks exactly what undoing would do — nothing changes until you say yes.</p>
 </div>`;
 }
 
@@ -6179,20 +6179,20 @@ export function renderStarter(state: BoardState): string {
   return `<div id="starter-mode">
 <div class="starter-hero">
 <h2>What do you want to build?</h2>
-<p>Say it in your own words. RA reads your project, makes the change, and checks its own work. You stay in charge: nothing runs until you press Run, and every change can be undone.</p>
+<p>Say it in your own words. ${BRAND.proseName} reads your project, makes the change, and checks its own work. You stay in charge: nothing runs until you press Run, and every change can be undone.</p>
 </div>
 <div class="composer">
 <label for="composer-input">Describe it like you would to a helpful colleague</label>
 <div class="composer-skill" id="composer-skill" hidden aria-live="polite"><span class="composer-skill-text" id="composer-skill-text"></span><button type="button" class="btn btn-small" id="composer-skill-remove" aria-label="Do not use this skill for the next run">Remove skill</button></div>
 <textarea id="composer-input" rows="5" maxlength="50000" placeholder="For example: a one-page website for my bakery, with opening hours and a big photo at the top" aria-describedby="composer-hint composer-count"></textarea>
-<div class="composer-meta"><span id="composer-hint">Tip: say what it is for, who will use it, and what “done” looks like. Or press Improve my words and RA will help you sharpen it. While words here are unsent, this page will warn you before a reload or close can lose them.</span><span id="composer-count">0 / 50,000</span></div>
+<div class="composer-meta"><span id="composer-hint">Tip: say what it is for, who will use it, and what “done” looks like. Or press Improve my words and ${BRAND.proseName} will help you sharpen it. While words here are unsent, this page will warn you before a reload or close can lose them.</span><span id="composer-count">0 / 50,000</span></div>
 <ul class="template-chips" aria-label="Starter ideas">${chips}</ul>
 <div class="composer-actions">
 <button type="button" class="btn btn-primary" id="run-btn" aria-label="Run what I wrote">${ICON_PLAY}Run</button>
 <button type="button" class="btn" id="promptup-btn" aria-label="Improve my words with PromptUp">${ICON_SPARK}Improve my words</button>
 <button type="button" class="btn" id="stop-btn" disabled aria-label="Stop the current work" title="Nothing is running from this page">${ICON_STOP}Stop</button>
 <button type="button" class="btn" id="undo-btn" aria-expanded="false" aria-controls="undo-panel">${ICON_UNDO}Undo</button>
-<p class="action-note" id="stop-note">Stop lights up while work you started here is running. Before RA changes files or runs commands, it asks you here first.</p>
+<p class="action-note" id="stop-note">Stop lights up while work you started here is running. Before ${BRAND.proseName} changes files or runs commands, it asks you here first.</p>
 </div>
 <div id="promptup-panel" hidden role="region" aria-label="Improved wording, before and after">
 <h3>Here is a sharper version — you choose</h3>
@@ -6213,7 +6213,7 @@ export function renderStarter(state: BoardState): string {
 </div>
 <div id="starter-status" role="status" aria-live="polite">${renderStarterStatus(state)}</div>
 <div id="starter-hooks">${renderStarterHookPractice(state)}</div>
-<div id="approval-panel" hidden role="region" aria-label="RA needs your okay"></div>
+<div id="approval-panel" hidden role="region" aria-label="${BRAND.proseName} needs your okay"></div>
 <p id="approval-announcer" class="sr-only" role="status" aria-live="polite"></p>
 <p id="completion-announcer" class="sr-only" role="status" aria-live="polite"></p>
 <div id="run-result" hidden role="region" aria-label="Result of your last run"></div>
@@ -6222,13 +6222,13 @@ export function renderStarter(state: BoardState): string {
 <h3 id="how-heading">How this works</h3>
 <ol class="how-steps">
 <li><strong>Describe it</strong>Plain words are fine. Vague is okay too — Improve my words helps you add the missing details.</li>
-<li><strong>RA does the work</strong>It reads your project first, makes the smallest change that does the job, then runs automatic checks.</li>
+<li><strong>${BRAND.proseName} does the work</strong>It reads your project first, makes the smallest change that does the job, then runs automatic checks.</li>
 <li><strong>You decide</strong>Read the result here. Happy? Keep going. Not happy? Undo puts every file back how it was.</li>
 </ol>
 </div>
 <div class="starter-section" aria-labelledby="skills-heading">
 <h3 id="skills-heading">Skills — ready-made recipes</h3>
-<p class="lede">Skills are saved know-how RA can follow: how to tidy code, how to write checks first, how to ship safely. Press Read this skill to see the exact instructions first, or Use this skill and RA will follow that recipe for your next request — or just describe the job and RA will use what fits. Found a skill somewhere else? Add it below — RA checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted. Want RA to remember your own recipe? Make your own skill below — plain words, checked first, saved to your personal skills. Typo in one of yours? Edit this skill on its card fixes the words without leaving this page.</p>
+<p class="lede">Skills are saved know-how ${BRAND.proseName} can follow: how to tidy code, how to write checks first, how to ship safely. Press Read this skill to see the exact instructions first, or Use this skill and ${BRAND.proseName} will follow that recipe for your next request — or just describe the job and ${BRAND.proseName} will use what fits. Found a skill somewhere else? Add it below — ${BRAND.proseName} checks it first, shows you exactly what would be added, and labels where it came from. Changed your mind about one? Remove… on its card shows exactly what would go, and what is underneath, before anything is deleted. Want ${BRAND.proseName} to remember your own recipe? Make your own skill below — plain words, checked first, saved to your personal skills. Typo in one of yours? Edit this skill on its card fixes the words without leaving this page.</p>
 ${renderSkillSearch(false)}
 <ul class="skill-cards" id="skills-cards"><li class="teaching-empty"><strong>Looking for skills…</strong> If none are installed yet, this space will say so plainly — everything above still works without them.</li></ul>
 <div class="skill-show-out" id="skill-show-out" aria-live="polite"></div>
@@ -6239,7 +6239,7 @@ ${renderSkillNewPanel(false)}
 </div>
 <div class="starter-section" aria-labelledby="workflows-heading">
 <h3 id="workflows-heading">Saved workflows — ready-made multi-step jobs</h3>
-<p class="lede">A workflow is a saved plan RA can run for you: several steps in order, with checks along the way. You always see the full plan first — what each step does, whether it can change files, and what it may cost — and nothing runs until you approve that exact plan. Listing them reads each workflow file on this computer to show its plan; running one is always your explicit choice.</p>
+<p class="lede">A workflow is a saved plan ${BRAND.proseName} can run for you: several steps in order, with checks along the way. You always see the full plan first — what each step does, whether it can change files, and what it may cost — and nothing runs until you approve that exact plan. Listing them reads each workflow file on this computer to show its plan; running one is always your explicit choice.</p>
 <div id="workflow-launcher"><p class="teaching-empty"><strong>Looking for saved workflows…</strong> If none are saved yet, this space will say so plainly.</p></div>
 </div>
 <div class="starter-section" aria-labelledby="recent-heading">
@@ -6248,7 +6248,7 @@ ${renderSkillNewPanel(false)}
 </div>
 <div class="starter-section" aria-labelledby="conversations-heading">
 <h3 id="conversations-heading">Your past conversations</h3>
-<p class="lede">Every conversation is saved on this computer. Read one back any time to see exactly what you asked and what RA answered.</p>
+<p class="lede">Every conversation is saved on this computer. Read one back any time to see exactly what you asked and what ${BRAND.proseName} answered.</p>
 ${renderConversationSearch(false)}
 <div id="starter-conversations">${renderStarterConversations(state)}</div>
 <p class="lede">Want every dial and number? <button type="button" class="btn" id="starter-to-advanced">Open Advanced mode</button></p>
@@ -6316,13 +6316,13 @@ export function renderSkillImportPanel(detail: boolean): string {
   const heading = detail ? "Add a skill (import)" : "Add a skill";
   const lede = detail
     ? `Paste a SKILL.md or give an https URL. Preview validates the full import contract and hashes the exact bytes (<code>POST /api/skills/import/preview</code>); confirm installs exactly those bytes with the one-time token (<code>POST /api/skills/import/confirm</code>), deny installs nothing (<code>POST /api/skills/import/deny</code>). The client never names a path: user target is <code>~/.ra/skills</code>, project target derives from the daemon cwd. Collision needs an explicit replace confirmation naming what it shadows; provenance lands in <code>.ra-import.json</code>, untrusted, scripts never run.`
-    : `Found a skill somewhere else? Paste its text or a link to it. RA checks it first and shows you exactly what would be added, where it came from, and whether the name is already taken — nothing is added until you say yes. Added skills are labelled with where they came from, and RA never runs scripts for them.`;
+    : `Found a skill somewhere else? Paste its text or a link to it. ${BRAND.proseName} checks it first and shows you exactly what would be added, where it came from, and whether the name is already taken — nothing is added until you say yes. Added skills are labelled with where they came from, and ${BRAND.proseName} never runs scripts for them.`;
   const pasteHelp = detail
     ? "Whole SKILL.md, frontmatter name + description required, 256 KiB cap."
-    : "Copy the whole file. It starts with a small header naming the skill, then the instructions RA should follow.";
+    : `Copy the whole file. It starts with a small header naming the skill, then the instructions ${BRAND.proseName} should follow.`;
   const urlHelp = detail
     ? "Https only (plain http to loopback), one SKILL.md, redirects re-checked, query redacted from provenance."
-    : "A link straight to one SKILL.md file. RA fetches it, checks it, and shows you what arrived before adding anything.";
+    : `A link straight to one SKILL.md file. ${BRAND.proseName} fetches it, checks it, and shows you what arrived before adding anything.`;
   const targetUser = detail ? "User — ~/.ra/skills (every project)" : "For me, in every project";
   const targetProject = detail ? "Project — .ra/skills in the daemon cwd" : "Only this project";
   const checkLabel = detail ? "Preview import" : "Check it first";
@@ -6331,11 +6331,11 @@ export function renderSkillImportPanel(detail: boolean): string {
 <p class="skill-import-lede">${lede}</p>
 <fieldset class="mode-choice skill-import-kind"><legend>${detail ? "Source" : "How are you adding it?"}</legend>
 <label><input type="radio" name="skill-import-kind${sfx}" value="paste" checked><span><strong>${detail ? "Paste SKILL.md" : "Paste the skill text"}</strong>${detail ? "Bytes are validated and hash-bound at preview." : "You already have the words — paste them below."}</span></label>
-<label><input type="radio" name="skill-import-kind${sfx}" value="url"><span><strong>${detail ? "Fetch from URL" : "Give a link"}</strong>${detail ? "Fetched and hashed at preview; confirm never re-fetches." : "RA fetches the file and shows you what arrived."}</span></label>
+<label><input type="radio" name="skill-import-kind${sfx}" value="url"><span><strong>${detail ? "Fetch from URL" : "Give a link"}</strong>${detail ? "Fetched and hashed at preview; confirm never re-fetches." : `${BRAND.proseName} fetches the file and shows you what arrived.`}</span></label>
 </fieldset>
 <div class="skill-import-fieldwrap" id="skill-import-paste-wrap${sfx}">
 <label class="skill-import-field" for="skill-import-text${sfx}">${detail ? "SKILL.md text" : "Skill text (the whole SKILL.md)"}<span class="input-help">${pasteHelp}</span></label>
-<textarea id="skill-import-text${sfx}" rows="7" maxlength="300000" spellcheck="false" placeholder="---&#10;name: my-skill&#10;description: What this skill helps with&#10;---&#10;&#10;# My skill&#10;&#10;Instructions RA should follow…" aria-label="${detail ? "SKILL.md text to import" : "Skill text to add"}"></textarea>
+<textarea id="skill-import-text${sfx}" rows="7" maxlength="300000" spellcheck="false" placeholder="---&#10;name: my-skill&#10;description: What this skill helps with&#10;---&#10;&#10;# My skill&#10;&#10;Instructions ${BRAND.proseName} should follow…" aria-label="${detail ? "SKILL.md text to import" : "Skill text to add"}"></textarea>
 </div>
 <div class="skill-import-fieldwrap" id="skill-import-url-wrap${sfx}" hidden>
 <label class="skill-import-field" for="skill-import-url${sfx}">${detail ? "SKILL.md URL" : "Link to the SKILL.md file"}<span class="input-help">${urlHelp}</span></label>
@@ -6366,19 +6366,19 @@ export function renderSkillNewPanel(detail: boolean): string {
   const heading = detail ? "Make a skill (new SKILL.md)" : "Make your own skill";
   const lede = detail
     ? `Plain words in, one <code>SKILL.md</code> out: preview derives the kebab-case name, refuses secret-looking text and existing personal folders, states shadow/hidden state against project/bundled copies, and hashes the exact bytes (<code>POST /api/skills/new/preview</code>); confirm writes exactly those bytes to <code>~/.ra/skills/&lt;name&gt;/SKILL.md</code> with the one-time token (<code>POST /api/skills/new/confirm</code>), deny creates nothing (<code>POST /api/skills/new/deny</code>). The client never names a path; project-target creation stays import/CLI.`
-    : `Teach RA your own recipe: name it in plain words, say what it does, and write the steps RA should follow. RA checks it first and shows you exactly what would be saved — and whether another copy would still win — before anything is created. It lives in your personal skills, for every project, and you can remove it any time.`;
+    : `Teach ${BRAND.proseName} your own recipe: name it in plain words, say what it does, and write the steps ${BRAND.proseName} should follow. ${BRAND.proseName} checks it first and shows you exactly what would be saved — and whether another copy would still win — before anything is created. It lives in your personal skills, for every project, and you can remove it any time.`;
   const titleHelp = detail
     ? "Plain words; the kebab-case skill name is derived at preview (max 64 chars)."
-    : "A few plain words, like Check my spelling. RA turns it into the skill's name.";
+    : `A few plain words, like Check my spelling. ${BRAND.proseName} turns it into the skill's name.`;
   const descHelp = detail
     ? "One line, max 240 chars; becomes the frontmatter description shown in the registry."
     : "One line. This is what you will see on its card.";
   const whenHelp = detail
     ? "Optional; becomes the when-to-use frontmatter hint, max 240 chars."
-    : "Optional. The situation where RA should reach for this recipe.";
+    : `Optional. The situation where ${BRAND.proseName} should reach for this recipe.`;
   const instrHelp = detail
     ? "Markdown body, max 8,000 chars (the injection cap). $ARGUMENTS marks where the task lands; without it the task is appended. Secret-looking text is refused — the body is shown to the model when used."
-    : "The steps RA should follow, in your own words. Write $ARGUMENTS where the job you type later should land — or leave it out and RA adds your job at the end. Never paste passwords or keys: RA shows these words to the AI when the skill is used, and will refuse secret-looking text.";
+    : `The steps ${BRAND.proseName} should follow, in your own words. Write \$ARGUMENTS where the job you type later should land — or leave it out and ${BRAND.proseName} adds your job at the end. Never paste passwords or keys: ${BRAND.proseName} shows these words to the AI when the skill is used, and will refuse secret-looking text.`;
   const checkLabel = detail ? "Preview new skill" : "Check it first";
   return `<div class="skill-import skill-new" id="skill-new${sfx}" aria-labelledby="skill-new-heading${sfx}">
 <h4 id="skill-new-heading${sfx}">${heading}</h4>
@@ -6387,10 +6387,10 @@ export function renderSkillNewPanel(detail: boolean): string {
 <input id="skill-new-title${sfx}" type="text" maxlength="120" autocomplete="off" placeholder="${detail ? "Check my spelling" : "Check my spelling"}" aria-label="${detail ? "New skill name in plain words" : "Name your skill"}">
 <label class="skill-import-field" for="skill-new-description${sfx}">${detail ? "Description" : "What does it do?"}<span class="input-help">${descHelp}</span></label>
 <input id="skill-new-description${sfx}" type="text" maxlength="240" autocomplete="off" placeholder="Proofreads words and lists every fix" aria-label="${detail ? "New skill description" : "What the skill does, in one line"}">
-<label class="skill-import-field" for="skill-new-when${sfx}">${detail ? "When to use (optional)" : "When should RA use it? (optional)"}<span class="input-help">${whenHelp}</span></label>
-<input id="skill-new-when${sfx}" type="text" maxlength="240" autocomplete="off" placeholder="Before anything is published" aria-label="${detail ? "New skill when-to-use hint" : "When RA should use this skill"}">
-<label class="skill-import-field" for="skill-new-instructions${sfx}">${detail ? "Instructions (SKILL.md body)" : "Instructions for RA"}<span class="input-help">${instrHelp}</span></label>
-<textarea id="skill-new-instructions${sfx}" rows="7" maxlength="8000" spellcheck="false" placeholder="1. Read the text I give you: $ARGUMENTS&#10;2. List every spelling fix, one per line.&#10;3. Ask before changing any file." aria-label="${detail ? "New skill instructions" : "Instructions RA should follow"}"></textarea>
+<label class="skill-import-field" for="skill-new-when${sfx}">${detail ? "When to use (optional)" : `When should ${BRAND.proseName} use it? (optional)`}<span class="input-help">${whenHelp}</span></label>
+<input id="skill-new-when${sfx}" type="text" maxlength="240" autocomplete="off" placeholder="Before anything is published" aria-label="${detail ? "New skill when-to-use hint" : `When ${BRAND.proseName} should use this skill`}">
+<label class="skill-import-field" for="skill-new-instructions${sfx}">${detail ? "Instructions (SKILL.md body)" : `Instructions for ${BRAND.proseName}`}<span class="input-help">${instrHelp}</span></label>
+<textarea id="skill-new-instructions${sfx}" rows="7" maxlength="8000" spellcheck="false" placeholder="1. Read the text I give you: $ARGUMENTS&#10;2. List every spelling fix, one per line.&#10;3. Ask before changing any file." aria-label="${detail ? "New skill instructions" : `Instructions ${BRAND.proseName} should follow`}"></textarea>
 <div class="composer-actions">
 <button type="button" class="btn btn-primary" id="skill-new-preview-btn${sfx}" aria-label="${detail ? "Preview this new skill" : "Check this skill before creating it"}">${checkLabel}</button>
 <p class="action-note">${detail ? "Preview mutates nothing. Deny, expiry, changed shadow state, or a replayed token create nothing; an existing personal folder is never overwritten." : "Checking creates nothing. You will see the name, where it lives, and whether another copy would still win, then decide."}</p>
@@ -6401,7 +6401,7 @@ export function renderSkillNewPanel(detail: boolean): string {
 
 /** Advanced skills registry shell (P9.2); rows fill from /api/skills. */
 export function renderSkillsRegistry(): string {
-  return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards. Read… opens the exact SKILL.md body, provenance and path (<code>POST /api/skills/show</code>, name only, capped at the injection cap; reading is not a use). Remove… previews the exact folder, shadow/reveal state, provenance and usage before a one-time confirm token deletes anything (<code>POST /api/skills/remove/preview|confirm|deny</code>); bundled and compat copies are refused by name, the client never names a path. Make your own skill (<code>POST /api/skills/new/preview|confirm|deny</code>) derives the kebab name from plain words, refuses secret-looking text and overwrites, states shadow/hidden state, and writes exactly the previewed SKILL.md to <code>~/.ra/skills</code>. Edit… (<code>POST /api/skills/edit/load</code> + <code>POST /api/skills/edit</code>, name only) edits the winning RA-owned copy with the name fixed, unknown frontmatter preserved, save bound to the loaded file hash; bundled/compat copies refuse by name, starter locks secret-bearing skills, imported edits are annotated user-modified.</p>
+  return `<p class="note">Native skills registry (bundled + user + project), loaded live from <code>GET /api/skills</code>. Starter mode shows the same list as friendly cards. Read… opens the exact SKILL.md body, provenance and path (<code>POST /api/skills/show</code>, name only, capped at the injection cap; reading is not a use). Remove… previews the exact folder, shadow/reveal state, provenance and usage before a one-time confirm token deletes anything (<code>POST /api/skills/remove/preview|confirm|deny</code>); bundled and compat copies are refused by name, the client never names a path. Make your own skill (<code>POST /api/skills/new/preview|confirm|deny</code>) derives the kebab name from plain words, refuses secret-looking text and overwrites, states shadow/hidden state, and writes exactly the previewed SKILL.md to <code>~/.ra/skills</code>. Edit… (<code>POST /api/skills/edit/load</code> + <code>POST /api/skills/edit</code>, name only) edits the winning ${BRAND.proseName}-owned copy with the name fixed, unknown frontmatter preserved, save bound to the loaded file hash; bundled/compat copies refuse by name, starter locks secret-bearing skills, imported edits are annotated user-modified.</p>
 ${renderSkillSearch(true)}
 <div id="skills-registry"><p class="empty">Loading skills…</p></div>
 <div class="skill-show-out" id="skill-show-out-adv" aria-live="polite"></div>

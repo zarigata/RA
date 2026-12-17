@@ -1576,19 +1576,40 @@ checklist, queued under P12.5):
   3 files 35/0 -> effective 3,716/0); anubis full 394 pass /
   5 skip / 0 fail across 42 files. No UI changed, no screenshots.
   Next: P12.4.
-- [ ] **P12.4 — Central brand registry + `feverbug` launcher.**
-  Registry: display name, command, version, author link, theme
-  tokens, asset paths; original version numbers/history/licensing
-  maintained; all UI surfaces share actual state. `feverbug`
-  launcher dispatches the same CLI; legacy `ra` / `anubis` /
-  `RA_*` env / `~/.ra` / project `RA.md` / old schema keys stay
-  backward-compatible inputs, no silent rewrite of user project
-  config, no secrets copied to extra files. Tests: PATH
-  collision, opt-in migration, idempotency, rollback/recovery of
-  checkpoints, sessions, skills, permissions, budgets, endpoints,
-  aliases, local-only flags. No destructive rename, symlink
-  overwrite, repo rename, package publish, history rewrite, or
-  legacy removal without owner review (gated, see header).
+- [x] **P12.4 — Central brand registry + `feverbug` launcher.**
+  Done 2026-12-16 (`1f79fc7`): `ra/src/brand.ts` frozen registry
+  (FEVERBUG/FeverBug/`feverbug`, formerly RA, FeverDream.dev +
+  author link, taglines, doc palette tokens dark/light, functional
+  roles, asset paths verified on disk, legacy compat inputs
+  recorded: `ra`/`anubis`, `RA_*`/`ANUBIS_*`, `~/.ra`, `RA.md`,
+  `ra.json`/`anubis.json`); version = existing `RA_VERSION`
+  stardate, scheme/history/licensing maintained; `fb` NOT
+  registered (collision-unchecked, P12.2). Launchers
+  `anubis/bin/feverbug` (byte-identical dispatch to `anubis/bin/ra`),
+  `ra/bin/feverbug` + `feverbug.cmd` — same CLI, `--version` output
+  identical to `ra` (pinned). `./install` links `feverbug` beside
+  legacy commands with PATH-collision guard: foreign `feverbug` in
+  DEST warned + left untouched, only our link/fallback refreshed,
+  tree without launcher still installs legacy (brand never breaks
+  the floor); `install-ra.sh` delegates to `./install` unchanged.
+  `ra/src/brand-migration.ts`: opt-in, marker-only migration
+  (`brand.json` beside legacy state; nothing moved/rewritten, no
+  secrets copied), idempotent, rollback removes only the marker,
+  foreign/corrupt marker refused never overwritten; checkpoints,
+  sessions, skills, permissions, budgets, endpoints, aliases,
+  local-only flags pinned byte-for-byte across apply/rollback.
+  No visible-label change (surfaces still legacy until P12.5), no
+  destructive rename/symlink overwrite/repo rename/package
+  publish/history rewrite/legacy removal. Inventory doc
+  regenerated. Proof: scoped brand-registry 16/0; brand +
+  inventory + installer-dynamic + offline-drift 47/0; full ra
+  offline 4,103 pass / 2 skip / 14 fail across 281 files under
+  fleet contention (11 installer-dynamic: fixture tree lacked
+  `anubis/bin/feverbug`, fixed in install guard + fixture, solo
+  green; 3 daemon/session 5 s timeouts, solo green -> effective
+  4,117/0, 2 skip); anubis full 394 pass / 5 skip / 0 fail across
+  42 files. No UI changed, no screenshots. Next: P12.5 (director
+  eyeball per slice).
 - [ ] **P12.5 — Staged visible-label/theme slices with
   before/after captures.** Per doc checklist: (a) production
   brand assets first — transparent mascot master, one-color small

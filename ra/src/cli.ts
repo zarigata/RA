@@ -6,12 +6,16 @@ import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
 import { forceNoColor, installNonTtyGuard } from "./cli-output.ts";
+import { BRAND } from "./brand.ts";
 
 // Startup-speed budget (P4.5): heavy modules (TUI, runner, benchmark,
 // doctor) load lazily at their dispatch sites so --help / status /
-// harness never pay for the interactive graph. APP_NAME mirrors
-// anubis/src/tui.ts (kept literal to avoid importing the TUI graph).
-const APP_NAME = "RA";
+// harness never pay for the interactive graph. P12.5 slice 4: human-
+// visible CLI labels come from the BRAND registry (brand.ts only pulls
+// the version constant, so the startup budget holds). Compat untouched:
+// ra/feverbug/anubis launchers, RA_* env, ~/.ra, RA.md, JSON keys, exit
+// codes, and the machine-greppable RA RESULT/lane/intent/prefer lines.
+const APP_NAME = BRAND.proseName;
 
 // Non-TTY contract: piped stdout/stderr never carries ANSI escapes.
 installNonTtyGuard();
@@ -22,11 +26,11 @@ installNonTtyGuard();
 // RA_DEBUG=1; scripts and CI always see the named error + code.
 function fatalHandler(err: unknown): void {
   const code = classifyError(err);
-  console.error(`RA: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`${APP_NAME}: ${err instanceof Error ? err.message : String(err)}`);
   const hint = hintForError(err);
-  if (hint) console.error(`RA: ${hint}`);
+  if (hint) console.error(`${APP_NAME}: ${hint}`);
   if (process.env.RA_DEBUG === "1" && err instanceof Error && err.stack) console.error(err.stack);
-  else if (code === EXIT.RUNTIME) console.error("RA: (set RA_DEBUG=1 for a stack trace)");
+  else if (code === EXIT.RUNTIME) console.error(`${APP_NAME}: (set RA_DEBUG=1 for a stack trace)`);
   process.exit(code);
 }
 process.on("unhandledRejection", fatalHandler);
@@ -139,19 +143,19 @@ function installDaemonSignalHandlers(
     const code = signal === "SIGINT" ? EXIT.SIGINT : 0;
     if (windingDown) process.exit(code);
     windingDown = true;
-    console.log(`RA ${label} stopping (${signal}) — winding down…`);
+    console.log(`${APP_NAME} ${label} stopping (${signal}) — winding down…`);
     void (async () => {
       try {
         const report = await server.raShutdown?.(signal);
         if (report) {
           const stopped = [report.stoppedRun ? "run stopped" : null, report.stoppedWorkflow ? "workflow stopped" : null].filter(Boolean).join(", ");
           console.log(
-            `RA ${label} stopped${stopped ? ` (${stopped})` : ""}; ${report.sseSubscribersClosed} live page(s) told, ` +
+            `${APP_NAME} ${label} stopped${stopped ? ` (${stopped})` : ""}; ${report.sseSubscribersClosed} live page(s) told, ` +
             (report.drained ? "in-flight requests finished." : `${report.inFlightRemaining} in-flight request(s) force-closed at the drain deadline.`),
           );
         }
       } catch {
-        console.log(`RA ${label} stopped (wind-down hit an error; exiting anyway).`);
+        console.log(`${APP_NAME} ${label} stopped (wind-down hit an error; exiting anyway).`);
       }
       process.exit(code);
     })();
@@ -193,7 +197,7 @@ if (args[0] === "help" && args[1] && args[1].startsWith("-") && args[1] !== "--h
 if (args[0] === "--version" || args[0] === "-v" || args[0] === "version") {
   validateFlags({ maxPositional: 0, usage: "ra version" });
   const { preferLine } = await import("../../anubis/src/tui.ts");
-  console.log(`${APP_NAME} ${RA_VERSION}`);
+  console.log(`${APP_NAME} ${RA_VERSION} (formerly ${BRAND.formerly})`);
   console.log(preferLine());
   process.exit(0);
 }
@@ -211,7 +215,7 @@ if (args[0] === "lang") {
   const code = (args[1] ?? "").toLowerCase();
   if (!code) {
     const current = loadLockedLocale() ?? "en";
-    console.log(`RA language: ${current}`);
+    console.log(`${APP_NAME} language: ${current}`);
     console.log(`supported: ${SUPPORTED.map((s) => `${s.code} (${s.name})`).join(" · ")}`);
     console.log("usage: ra lang <code> — locks the UI + agent reply language (~/.ra/locale.json)");
     process.exit(0);
@@ -223,7 +227,7 @@ if (args[0] === "lang") {
   }
   lockLocale(match.code);
   setLocale(match.code);
-  console.log(`RA language → ${match.code} (${match.name}), locked. /lang or ra lang to change it later.`);
+  console.log(`${APP_NAME} language → ${match.code} (${match.name}), locked. /lang or ra lang to change it later.`);
   process.exit(0);
 }
 
@@ -250,7 +254,7 @@ if (args[0] === "palette") {
   validateFlags({ maxPositional: 0, usage: "ra palette" });
   const { PALETTE_COMMANDS } = await import("./commands/index.ts");
   console.log(
-    ["RA palette", ...PALETTE_COMMANDS.map((cmd, i) => `  ${i + 1}. ${cmd}`)].join("\n"),
+    [`${APP_NAME} palette`, ...PALETTE_COMMANDS.map((cmd, i) => `  ${i + 1}. ${cmd}`)].join("\n"),
   );
   process.exit(0);
 }
@@ -280,16 +284,16 @@ if (args[0] === "plugins") {
 }
 
 if (args.includes("--help") || args.includes("-h") || args[0] === "help") {
-  console.log(`${APP_NAME} — Relic Agent Terminal Coding Agent
+  console.log(`${BRAND.displayName} — Terminal Coding Agent (formerly ${BRAND.formerly})
 
 Usage:
   ra                         Interactive TUI
   ra --continue | --session <id> | --fork   Resume, open, or fork a session
   ra --model <id> --effort low|standard|high --permission-mode ask|auto|read-only|plan  Launch overrides (persist to session)
   ra help [command]          This help, or one command's help
-  ra version                 Print RA version
-  ra splash                  Print RA TUI splash (branding check)
-  ra --task "..." [--quick] [--verify] [--json]  Full pipeline with RA TUI (--quick = 2 stages)
+  ra version                 Print ${APP_NAME} version
+  ra splash                  Print the TUI splash (branding check)
+  ra --task "..." [--quick] [--verify] [--json]  Full pipeline with ${APP_NAME} TUI (--quick = 2 stages)
   ra --remote <URL>          Connect TUI to a running daemon (or set RA_REMOTE env)
 
 Run:
@@ -306,7 +310,7 @@ Run:
   ra workflow list|show|validate|new|run|runs [--json]  Saved workflow scripts (P4.9): plan-in-code multi-agent runs
   ra again [--quick] [--verify]  Re-run last full-dev task (same cwd)
   ra verify                  Re-check last full-dev artifacts (no LLM)
-  ra demo                    One-shot RA TUI full-dev (hello.py) + verify
+  ra demo                    One-shot ${APP_NAME} TUI full-dev (hello.py) + verify
 
 Inspect:
   ra home                    Show anubis + ~/.ra paths
@@ -357,7 +361,7 @@ Configure:
   ra completions bash|zsh|fish|powershell  Print a shell completion script
   ra trust [--list] [--remove]  Trust this workspace's project hooks/MCP/plugin config
   ra permissions [--json]    Resolved permission rules + sources
-  ra update [--apply] [--json]  Check for a newer RA; --apply fast-forwards the clone
+  ra update [--apply] [--json]  Check for a newer ${APP_NAME}; --apply fast-forwards the clone
   ra warm [--model ID]       Load the small model on the LAN box (warm start)
 
 Extend:
@@ -366,7 +370,7 @@ Extend:
   ra skills list|show|run|new|import|remove [--json]  Native skills (P9.4): bundled + user + project SKILL.md registry; import validates then installs with provenance; remove deletes one user/project copy (bundled refused)
   ra promptup [--json] [--cwd DIR] [--no-project] "<prompt>"  PromptUp (P9.5): local-first prompt improvement + project AGENTS.md rules, before/after
   ra mcp list|status|add|remove|debug|auth  MCP server management
-  ra github install          Install the RA GitHub Action (/ra comment trigger)
+  ra github install          Install the ${APP_NAME} GitHub Action (/ra comment trigger)
   ra plugin validate <path> | ra plugin list  Plugin validation + stores
   ra plugins                 Detect plugin stores (Claude Code/OpenCode/Cursor/Cline/Roo) + import
 
@@ -385,7 +389,7 @@ Bench:
   ra bench manifest [show|validate|dry-run|atif] [--artifact PATH] [--file PATH] [--task-file PATH] [--session-file PATH] [--json]
                              P11.2 community-manifest readiness: manifest gen/validate, headless task dry-run, ATIF export (submission + live gated)
   ra bench external-bar [--candidate FILE] [--json]
-                             P11.5 Qwen4 external bar (harness-hub board, THEIR numbers, labelled external — never RA results); --candidate judges a summary JSON comparability-guarded (live only can beat/match)
+                             P11.5 Qwen4 external bar (harness-hub board, THEIR numbers, labelled external — never ${APP_NAME} results); --candidate judges a summary JSON comparability-guarded (live only can beat/match)
 
 Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run ./install)"; } })()})
 BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run ./install)"; } })()})
@@ -480,7 +484,7 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
       if (!action || action === "list") {
         const boards = listTeamBoards();
         console.log(asJson ? JSON.stringify(boards, null, 2) : boards.length
-          ? ["RA team boards (~/.ra/teams)", ...boards.map((b) => `${b.name} · ${b.status} · ${b.cards} cards · ${b.updatedAt}`)].join("\n")
+          ? [APP_NAME + " team boards (~/.ra/teams)", ...boards.map((b) => `${b.name} · ${b.status} · ${b.cards} cards · ${b.updatedAt}`)].join("\n")
           : "No team boards yet.");
         process.exit(0);
       }
@@ -1198,9 +1202,9 @@ if (args[0] === "warm") {
   const { warmOllama } = await import("../../anubis/src/ollama.ts");
   try {
     const r = await warmOllama(env, flagValue("--model") ?? cfg.small_model, keepAlive);
-    console.log(`RA warm\n✓ ${r.model} loaded in ${(r.ms / 1000).toFixed(1)}s (keep_alive ${keepAlive})`);
+    console.log(`${APP_NAME} warm\n✓ ${r.model} loaded in ${(r.ms / 1000).toFixed(1)}s (keep_alive ${keepAlive})`);
   } catch (e) {
-    console.error(`RA warm failed: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`${APP_NAME} warm failed: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(EXIT.PROVIDER);
   }
   process.exit(0);
@@ -1289,7 +1293,7 @@ if (args[0] === "sessions") {
     const ok = deleteSession(killId);
     console.log(asJson
       ? JSON.stringify({ ok, action: "kill", id: killId }, null, 2)
-      : ok ? `RA session killed: ${killId}` : `RA session not found: ${killId}`);
+      : ok ? `${APP_NAME} session killed: ${killId}` : `${APP_NAME} session not found: ${killId}`);
     process.exit(ok ? 0 : 1);
   }
   const switchId = flagValue("--switch");
@@ -1299,13 +1303,13 @@ if (args[0] === "sessions") {
       if (asJson) {
         console.log(JSON.stringify({ ok: true, action: "switch", id: switchId, cwd: session.cwd, messages: session.messages.length }, null, 2));
       } else {
-        console.log(`RA session switched: ${switchId}`);
+        console.log(`${APP_NAME} session switched: ${switchId}`);
         console.log(`  cwd: ${session.cwd}`);
         console.log(`  messages: ${session.messages.length}`);
       }
       process.exit(0);
     } else {
-      console.log(asJson ? JSON.stringify({ ok: false, action: "switch", id: switchId }, null, 2) : `RA session not found: ${switchId}`);
+      console.log(asJson ? JSON.stringify({ ok: false, action: "switch", id: switchId }, null, 2) : `${APP_NAME} session not found: ${switchId}`);
       process.exit(1);
     }
   }
@@ -1355,7 +1359,7 @@ if (args[0] === "session") {
   if (sub === "show") {
     const s = needTarget();
     console.log(asJson ? JSON.stringify(s, null, 2) : [
-      `RA session ${s.id}`,
+      `${APP_NAME} session ${s.id}`,
       `  cwd: ${s.cwd}`,
       `  messages: ${s.messages.length} · created: ${new Date(s.created).toISOString()}${s.parentId ? ` · forked from: ${s.parentId}` : ""}`,
       `  model: ${s.modelOverride ?? "(config default)"} · effort: ${s.effort ?? "standard"} · mode: ${s.permissionMode ?? "ask"} · edit-review: ${s.editReview ?? "auto"}`,
@@ -1371,7 +1375,7 @@ if (args[0] === "session") {
     const at = atRaw === undefined ? undefined : Number(atRaw);
     if (at !== undefined && (!Number.isInteger(at) || at < 0)) { console.error(`ra session fork: --at needs a message index >= 0 (got '${atRaw}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
     const fork = sess.forkSession(s, at);
-    console.log(asJson ? JSON.stringify({ ok: true, action: "fork", id: fork.id, parentId: s.id, messages: fork.messages.length }, null, 2) : `RA session forked: ${fork.id} (from ${s.id}, ${fork.messages.length} messages)\nNext: ra --session ${fork.id}`);
+    console.log(asJson ? JSON.stringify({ ok: true, action: "fork", id: fork.id, parentId: s.id, messages: fork.messages.length }, null, 2) : `${APP_NAME} session forked: ${fork.id} (from ${s.id}, ${fork.messages.length} messages)\nNext: ra --session ${fork.id}`);
     process.exit(0);
   }
   if (sub === "rewind") {
@@ -1381,7 +1385,7 @@ if (args[0] === "session") {
     if (!Number.isInteger(to) || to < 0) { console.error(`ra session rewind: --to needs a message index >= 0 (got '${toRaw ?? ""}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
     try {
       const r = await sess.rewindSession(s, to);
-      console.log(asJson ? JSON.stringify({ ok: true, action: "rewind", id: s.id, ...r }, null, 2) : `RA session rewound to message ${to}: ${r.messagesRemoved} messages moved to redo, ${r.restored.length} files restored${r.deleted.length ? `, ${r.deleted.length} created files removed` : ""}. Next: ra session redo ${s.id} to undo the rewind.`);
+      console.log(asJson ? JSON.stringify({ ok: true, action: "rewind", id: s.id, ...r }, null, 2) : `${APP_NAME} session rewound to message ${to}: ${r.messagesRemoved} messages moved to redo, ${r.restored.length} files restored${r.deleted.length ? `, ${r.deleted.length} created files removed` : ""}. Next: ra session redo ${s.id} to undo the rewind.`);
       process.exit(0);
     } catch (e) {
       console.error(`ra session rewind: ${e instanceof Error ? e.message : String(e)}`);
@@ -1392,7 +1396,7 @@ if (args[0] === "session") {
     const s = needTarget();
     const r = await sess.redoSession(s);
     if (!r) { console.error(`ra session redo: nothing to redo in session ${s.id}. Next: rewind first (ra session rewind ${s.id} --to N).`); process.exit(EXIT.RUNTIME); }
-    console.log(asJson ? JSON.stringify({ ok: true, action: "redo", id: s.id, ...r }, null, 2) : `RA session redo: ${r.messagesRestored} messages restored, ${r.restored.length} files restored.`);
+    console.log(asJson ? JSON.stringify({ ok: true, action: "redo", id: s.id, ...r }, null, 2) : `${APP_NAME} session redo: ${r.messagesRestored} messages restored, ${r.restored.length} files restored.`);
     process.exit(0);
   }
   if (sub === "import") {
@@ -1400,7 +1404,7 @@ if (args[0] === "session") {
     try {
       const { readFileSync } = await import("node:fs");
       const imported = sess.importSession(readFileSync(target, "utf-8"), process.cwd());
-      console.log(asJson ? JSON.stringify({ ok: true, action: "import", id: imported.id, messages: imported.messages.length }, null, 2) : `RA session imported: ${imported.id} (${imported.messages.length} messages)\nNext: ra --session ${imported.id}`);
+      console.log(asJson ? JSON.stringify({ ok: true, action: "import", id: imported.id, messages: imported.messages.length }, null, 2) : `${APP_NAME} session imported: ${imported.id} (${imported.messages.length} messages)\nNext: ra --session ${imported.id}`);
       process.exit(0);
     } catch (e) {
       console.error(`ra session import: ${e instanceof Error ? e.message : String(e)}`);
@@ -1415,7 +1419,7 @@ if (args[0] === "session") {
   if (sub === "delete") {
     const s = needTarget();
     const ok = sess.deleteSession(s.id);
-    console.log(asJson ? JSON.stringify({ ok, action: "delete", id: s.id }, null, 2) : ok ? `RA session deleted: ${s.id}` : `RA session not found: ${s.id}`);
+    console.log(asJson ? JSON.stringify({ ok, action: "delete", id: s.id }, null, 2) : ok ? `${APP_NAME} session deleted: ${s.id}` : `${APP_NAME} session not found: ${s.id}`);
     process.exit(ok ? 0 : 1);
   }
 }
@@ -1459,7 +1463,7 @@ if (args[0] === "mcp") {
         ? { url }
         : { command: command!, args: flagValue("--args") ? flagValue("--args")!.split(",").map((a) => a.trim()).filter(Boolean) : [] };
       mcpCli.addMcpServer(name, entry);
-      console.log(asJson ? JSON.stringify({ ok: true, action: "add", name }, null, 2) : `RA MCP server added: ${name}\nNext: ra mcp status (probes it), then use MCP ${name}.<tool> in a run.`);
+      console.log(asJson ? JSON.stringify({ ok: true, action: "add", name }, null, 2) : `${APP_NAME} MCP server added: ${name}\nNext: ra mcp status (probes it), then use MCP ${name}.<tool> in a run.`);
       process.exit(0);
     } catch (e) {
       console.error(e instanceof Error ? e.message : String(e));
@@ -1468,7 +1472,7 @@ if (args[0] === "mcp") {
   }
   if (sub === "remove") {
     const ok = mcpCli.removeMcpServer(name);
-    console.log(asJson ? JSON.stringify({ ok, action: "remove", name }, null, 2) : ok ? `RA MCP server removed: ${name}` : `ra mcp remove: server '${name}' not found. Next: ra mcp list.`);
+    console.log(asJson ? JSON.stringify({ ok, action: "remove", name }, null, 2) : ok ? `${APP_NAME} MCP server removed: ${name}` : `ra mcp remove: server '${name}' not found. Next: ra mcp list.`);
     process.exit(ok ? 0 : 1);
   }
   if (sub === "debug") {
@@ -1480,7 +1484,7 @@ if (args[0] === "mcp") {
     // header template; the secret itself never enters the config.
     const entry = mcpCli.mcpServersOf(mcpConfig)[name];
     if (!entry) { console.error(`ra mcp auth: server '${name}' not found. Next: ra mcp add ${name} --url <url> first.`); process.exit(EXIT.RUNTIME); }
-    if (!("url" in entry)) { console.log(`RA MCP auth: ${name} is a stdio server — credentials ride its env block in ra.json (use {env:VAR} templates). No header auth applies.`); process.exit(0); }
+    if (!("url" in entry)) { console.log(`${APP_NAME} MCP auth: ${name} is a stdio server — credentials ride its env block in ra.json (use {env:VAR} templates). No header auth applies.`); process.exit(0); }
     const envVar = flagValue("--env") ?? `${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_TOKEN`;
     if (!/^[A-Z][A-Z0-9_]*$/.test(envVar)) { console.error(`ra mcp auth: --env needs an env var name like MY_TOKEN (got '${envVar}'). Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
     const { resolveConfigPath } = await import("../../anubis/src/config.ts");
@@ -1492,7 +1496,7 @@ if (args[0] === "mcp") {
     const tmp = `${path}.tmp.${process.pid}`;
     writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf-8");
     renameSync(tmp, path);
-    console.log(`RA MCP auth: ${name} now sends Authorization from {env:${envVar}}.\nNext: export ${envVar}=<token> (or add it to anubis/.env), then ra mcp status. OAuth servers: RA's MCP client runs the OAuth 2.1 PKCE flow on first connect.`);
+    console.log(`${APP_NAME} MCP auth: ${name} now sends Authorization from {env:${envVar}}.\nNext: export ${envVar}=<token> (or add it to anubis/.env), then ra mcp status. OAuth servers: ${APP_NAME}'s MCP client runs the OAuth 2.1 PKCE flow on first connect.`);
     process.exit(0);
   }
 }
@@ -1517,16 +1521,16 @@ if (args[0] === "trust") {
   const dir = flagValue("--cwd") ?? process.cwd();
   if (args.includes("--list")) {
     const list = trust.loadTrustedWorkspaces();
-    console.log(list.length ? ["RA trusted workspaces", ...list.map((t) => `  ${t}`)].join("\n") : "RA trusted workspaces\n  (none — project hooks/MCP stay gated until trusted)");
+    console.log(list.length ? [APP_NAME + " trusted workspaces", ...list.map((t) => `  ${t}`)].join("\n") : APP_NAME + " trusted workspaces\n  (none — project hooks/MCP stay gated until trusted)");
     process.exit(0);
   }
   if (args.includes("--remove")) {
     trust.untrustWorkspace(dir);
-    console.log(`RA trust removed: ${dir} (project hooks/MCP gated again)`);
+    console.log(`${APP_NAME} trust removed: ${dir} (project hooks/MCP gated again)`);
     process.exit(0);
   }
   trust.trustWorkspace(dir);
-  console.log(`RA workspace trusted: ${dir}\nProject hooks/MCP/plugin config in .ra/project.json may now load. Undo: ra trust --remove.`);
+  console.log(`${APP_NAME} workspace trusted: ${dir}\nProject hooks/MCP/plugin config in .ra/project.json may now load. Undo: ra trust --remove.`);
   process.exit(0);
 }
 
@@ -1543,11 +1547,11 @@ if (args[0] === "update") {
   const { spawnSync } = await import("node:child_process");
   const status = spawnSync("git", ["-C", RA_ROOT, "status", "--porcelain"], { encoding: "utf-8" });
   if (status.status !== 0) { console.error(`ra update: ${RA_ROOT} is not a git clone — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
-  if (status.stdout.trim()) { console.error("ra update: the RA clone has uncommitted changes — commit or stash them, then re-run ra update --apply."); process.exit(EXIT.RUNTIME); }
+  if (status.stdout.trim()) { console.error(`ra update: the ${APP_NAME} clone has uncommitted changes — commit or stash them, then re-run ra update --apply.`); process.exit(EXIT.RUNTIME); }
   const pull = spawnSync("git", ["-C", RA_ROOT, "pull", "--ff-only"], { encoding: "utf-8" });
   console.log((pull.stdout ?? "").trim());
   if (pull.status !== 0) { console.error(`ra update: git pull failed (${(pull.stderr ?? "").trim().slice(0, 200)}). Next: resolve in ${RA_ROOT} with git status.`); process.exit(EXIT.RUNTIME); }
-  console.log("RA updated. Next: ra doctor to verify the new build.");
+  console.log(APP_NAME + " updated. Next: ra doctor to verify the new build.");
   process.exit(0);
 }
 
@@ -1590,7 +1594,7 @@ if (args[0] === "github") {
     "          .ra-home/ra/bin/ra run \"$TASK\" --auto-approve --max-budget-usd 5 --format ndjson",
     "",
   ].join("\n"), "utf-8");
-  console.log(`RA GitHub Action installed: ${target}\nNext: add a FEVERDREAM_TOKEN secret (or your provider key) in repo settings, commit the workflow, then comment /ra <task> on an issue or PR.`);
+  console.log(`${APP_NAME} GitHub Action installed: ${target}\nNext: add a FEVERDREAM_TOKEN secret (or your provider key) in repo settings, commit the workflow, then comment /ra <task> on an issue or PR.`);
   process.exit(0);
 }
 
@@ -1606,9 +1610,9 @@ if (args[0] === "auth") {
     if (args.includes("--json")) {
       console.log(JSON.stringify({ providers: providers.map(([name, p]) => ({ name, baseURL: p.options?.baseURL ?? null, keyTemplate: p.options?.apiKey ?? null })) }, null, 2));
     } else if (!providers.length) {
-      console.log("RA providers\n  (none configured — ra auth login <provider> --base-url <url> adds one; local Ollama/LM Studio need no login: ra setup)");
+      console.log(APP_NAME + " providers\n  (none configured — ra auth login <provider> --base-url <url> adds one; local Ollama/LM Studio need no login: ra setup)");
     } else {
-      console.log(["RA providers", ...providers.map(([name, p]) => `  ${name}  ${p.options?.baseURL ?? ""}  key: ${p.options?.apiKey ?? "(none)"}`)].join("\n"));
+      console.log([APP_NAME + " providers", ...providers.map(([name, p]) => `  ${name}  ${p.options?.baseURL ?? ""}  key: ${p.options?.apiKey ?? "(none)"}`)].join("\n"));
     }
     process.exit(0);
   }
@@ -1626,10 +1630,10 @@ if (args[0] === "auth") {
   writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf-8");
   renameSync(tmp, path);
   console.log([
-    `RA auth: provider '${provider}' configured with key template {env:${envVar}}${baseUrl ? ` at ${baseUrl}` : ""}.`,
-    `Next: set the key — export ${envVar}=<your key> (or add it to anubis/.env). RA never stores the literal key.`,
+    `${APP_NAME} auth: provider '${provider}' configured with key template {env:${envVar}}${baseUrl ? ` at ${baseUrl}` : ""}.`,
+    `Next: set the key — export ${envVar}=<your key> (or add it to anubis/.env). ${APP_NAME} never stores the literal key.`,
     `Then: ra provider probe ${provider} to verify, and pick a model with --model ${provider}/<model>.`,
-    "Subscription/OAuth logins (ChatGPT/Claude plans) are not supported by RA — use the provider's API key flow above.",
+    `Subscription/OAuth logins (ChatGPT/Claude plans) are not supported by ${APP_NAME} — use the provider's API key flow above.`,
   ].join("\n"));
   process.exit(0);
 }
@@ -1649,7 +1653,7 @@ if (args[0] === "plugin") {
   const result = validatePluginPath(target);
   if (args.includes("--json")) console.log(JSON.stringify(result, null, 2));
   else {
-    console.log(`RA plugin validate: ${target}`);
+    console.log(`${APP_NAME} plugin validate: ${target}`);
     for (const issue of result.issues) console.log(`  ${issue.severity === "error" ? "✗" : "○"} ${issue.message}`);
     console.log(result.ok ? "  ✓ valid" : "  ✗ invalid — fix the errors above, then re-validate");
   }
@@ -1662,13 +1666,13 @@ if (args[0] === "catalog") {
   try {
     const catalog = await fetchCatalog();
     const usable = countUsableProviders(catalog);
-    console.log(`RA catalog: ${Object.keys(catalog).length} providers, ${usable} OpenAI-compatible`);
+    console.log(`${APP_NAME} catalog: ${Object.keys(catalog).length} providers, ${usable} OpenAI-compatible`);
     if (args.includes("--json")) {
       console.log(JSON.stringify(buildProviderConfig(catalog), null, 2));
     }
     process.exit(0);
   } catch (e) {
-    console.error(`RA catalog: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`${APP_NAME} catalog: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(EXIT.PROVIDER);
   }
 }
@@ -2034,7 +2038,7 @@ if (args[0] === "legion") {
       } catch (e) {
         // Named config error (P4.5): never silently run with an empty
         // legion config when the file is broken.
-        throw new ConfigError(`RA configuration invalid: ${p}: ${e instanceof Error ? e.message : String(e)} (expected valid JSON; run \`ra config validate\`)`);
+        throw new ConfigError(`${APP_NAME} configuration invalid: ${p}: ${e instanceof Error ? e.message : String(e)} (expected valid JSON; run \`ra config validate\`)`);
       }
       break;
     }
@@ -2450,7 +2454,7 @@ if (args[0] === "skills") {
           lines.push(`  ${s.name} — ${s.description}`);
           if (s.whenToUse) lines.push(`    when: ${s.whenToUse}`);
           if (s.imported) {
-            lines.push(`    imported (untrusted) from ${s.imported.source}${s.imported.finalUrl && s.imported.finalUrl !== s.imported.source ? ` (final: ${s.imported.finalUrl})` : ""} on ${s.imported.importedAt.slice(0, 10)}${s.imported.scripts.length ? `; scripts installed inert, never run by RA: ${s.imported.scripts.join(", ")}` : ""}`);
+            lines.push(`    imported (untrusted) from ${s.imported.source}${s.imported.finalUrl && s.imported.finalUrl !== s.imported.source ? ` (final: ${s.imported.finalUrl})` : ""} on ${s.imported.importedAt.slice(0, 10)}${s.imported.scripts.length ? `; scripts installed inert, never run by ${APP_NAME}: ${s.imported.scripts.join(", ")}` : ""}`);
             for (const t of s.imported.tampered) lines.push(`    ! ${t}`);
           }
           const u = usageReport.counts.get(s.name);
@@ -2616,13 +2620,13 @@ if (args[0] === "skills") {
         ? `used ${plan.usage.total} time${plan.usage.total === 1 ? "" : "s"} (last ${plan.usage.lastAt.slice(0, 10)}); usage history is kept, labelled '${plan.name}', after removal`
         : "used: never yet (no usage history to keep)");
       if (!plan.visible && plan.hiddenBy.length) {
-        lines.push(`note: this copy is hidden behind the ${plan.hiddenBy[0]!.source} copy (${plan.hiddenBy[0]!.dir}) — removing it will not change which '${plan.name}' RA uses`);
+        lines.push(`note: this copy is hidden behind the ${plan.hiddenBy[0]!.source} copy (${plan.hiddenBy[0]!.dir}) — removing it will not change which '${plan.name}' ${APP_NAME} uses`);
       } else if (plan.underneath.length) {
         const under = plan.underneath[0]!;
-        lines.push(`note: underneath is the ${under.source} copy (${under.dir})${under.description ? ` — ${under.description}` : ""}${under.problem ? ` (broken: ${under.problem})` : ""}; removing this copy reveals it and RA will use that one`);
+        lines.push(`note: underneath is the ${under.source} copy (${under.dir})${under.description ? ` — ${under.description}` : ""}${under.problem ? ` (broken: ${under.problem})` : ""}; removing this copy reveals it and ${APP_NAME} will use that one`);
         for (const extra of plan.underneath.slice(1)) lines.push(`note: also underneath: ${extra.source} copy (${extra.dir})`);
       } else {
-        lines.push(`note: no other copy underneath — RA will forget '${plan.name}' entirely until it is added again`);
+        lines.push(`note: no other copy underneath — ${APP_NAME} will forget '${plan.name}' entirely until it is added again`);
       }
       // Plan stays visible in --json mode too, on stderr.
       if (asJson) console.error(lines.join("\n")); else console.log(lines.join("\n"));
@@ -2652,7 +2656,7 @@ if (args[0] === "skills") {
               `skill '${result.name}' removed: ${result.removedDir} (${result.fileCount} file${result.fileCount === 1 ? "" : "s"})`,
               result.wasVisible
                 ? result.revealed
-                  ? `revealed: the ${result.revealed.source} copy (${result.revealed.dir}) is now the '${result.name}' RA uses`
+                  ? `revealed: the ${result.revealed.source} copy (${result.revealed.dir}) is now the '${result.name}' ${APP_NAME} uses`
                   : `no copy remains — add it again any time with: ra skills import`
                 : `the visible '${result.name}' is unchanged (${result.revealed?.dir ?? "none"})`,
               result.usageKept
@@ -2901,7 +2905,7 @@ if (args[0] === "web") {
     try {
       Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
     } catch {
-      console.log(`RA web: could not open a browser — visit ${url}`);
+      console.log(`${APP_NAME} web: could not open a browser — visit ${url}`);
     }
   };
   const probeHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
@@ -2914,14 +2918,14 @@ if (args[0] === "web") {
   }
   if (alreadyUp) {
     const url = `http://${probeHost}:${port}/`;
-    console.log(`RA Board already running at ${url}`);
+    console.log(`${APP_NAME} Board already running at ${url}`);
     openBrowser(url);
     process.exit(0);
   }
   const server = startDaemon({ port, host, token: flagValue("--token") });
   const auth = (server as { raAuth?: { enforced: boolean; token: string | null; generated: boolean } }).raAuth;
   const url = `http://${probeHost}:${port}/` + (auth?.enforced && auth.token ? `?token=${encodeURIComponent(auth.token)}` : "");
-  console.log(`RA Board at ${url} (bind ${host}, pid ${process.pid})`);
+  console.log(`${APP_NAME} Board at ${url} (bind ${host}, pid ${process.pid})`);
   if (auth?.enforced) {
     console.log(`  auth: web token required (stored in ${tokenFilePath()})`);
   } else {
@@ -2942,7 +2946,7 @@ if (args[0] === "daemon") {
   const server = startDaemon({ port, host, token: flagValue("--token") });
   const auth = (server as { raAuth?: { enforced: boolean; generated: boolean } }).raAuth;
   const lanHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  console.log(`RA daemon listening on http://${lanHost}:${port} (bind ${host}, pid ${process.pid})`);
+  console.log(`${APP_NAME} daemon listening on http://${lanHost}:${port} (bind ${host}, pid ${process.pid})`);
   console.log(auth?.enforced
     ? `  auth: web token required (stored in ${tokenFilePath()})`
     : "  auth: loopback bind, no token required");
@@ -2964,10 +2968,10 @@ if (args[0] === "undo") {
   const cwd = flagValue("--cwd") ?? process.cwd();
   const report = restoreLatestDetailed(cwd);
   if (!report.checkpointId) {
-    console.log("RA undo: no checkpoint to restore.");
+    console.log(APP_NAME + " undo: no checkpoint to restore.");
     process.exit(1);
   }
-  console.log(`RA undo → restored ${report.restored.length} file(s), removed ${report.deleted.length} created file(s):`);
+  console.log(`${APP_NAME} undo → restored ${report.restored.length} file(s), removed ${report.deleted.length} created file(s):`);
   for (const f of report.restored) console.log(`  ${f}`);
   for (const f of report.deleted) console.log(`  removed ${f} (created after the save)`);
   for (const r of report.refused) console.log(`  refused ${r.file}: ${r.reason}`);
@@ -2984,17 +2988,17 @@ if (args[0] === "diff") {
   const cwd = flagValue("--cwd") ?? process.cwd();
   const file = diffPositional[0];
   if (!file) {
-    console.error("RA diff: usage: ra diff <file> [--cwd DIR]");
+    console.error(APP_NAME + " diff: usage: ra diff <file> [--cwd DIR]");
     process.exit(EXIT.USAGE);
   }
   const before = checkpointContent(cwd, file);
   if (before === null) {
-    console.log("RA diff: no checkpoint for this file.");
+    console.log(APP_NAME + " diff: no checkpoint for this file.");
     process.exit(1);
   }
   const abs = join(cwd, file);
   const after = existsSync(abs) ? readFileSync(abs, "utf-8") : "";
-  console.log(`RA diff ${file} (checkpoint → current)`);
+  console.log(`${APP_NAME} diff ${file} (checkpoint → current)`);
   console.log(formatDiff(diffLines(before, after)));
   process.exit(0);
 }
@@ -3005,10 +3009,10 @@ if (args[0] === "checkpoints") {
   const cwd = flagValue("--cwd") ?? process.cwd();
   const list = listCheckpoints(cwd);
   if (!list.length) {
-    console.log("RA checkpoints\n(no checkpoints)");
+    console.log(APP_NAME + " checkpoints\n(no checkpoints)");
     process.exit(0);
   }
-  console.log("RA checkpoints");
+  console.log(APP_NAME + " checkpoints");
   for (const cp of list) {
     console.log(`  ${cp.id}  ${cp.files.length} file(s)  ${new Date(cp.ts).toISOString()}`);
   }
@@ -3021,7 +3025,7 @@ if (args[0] === "export") {
   const cwd = flagValue("--cwd") ?? process.cwd();
   const session = loadSession(cwd);
   if (!session.messages.length) {
-    console.error("RA export: no messages in this session.");
+    console.error(APP_NAME + " export: no messages in this session.");
     process.exit(1);
   }
   const out = flagValue("--out");
@@ -3029,7 +3033,7 @@ if (args[0] === "export") {
   if (out) {
     const { writeFileSync } = await import("node:fs");
     writeFileSync(out, text, "utf-8");
-    console.log(`RA export → ${out}`);
+    console.log(`${APP_NAME} export → ${out}`);
   } else {
     console.log(text);
   }
@@ -3044,7 +3048,7 @@ if (args[0] === "history") {
     console.log(JSON.stringify(runs, null, 2));
     process.exit(0);
   }
-  console.log(`RA history\n${formatHistory(runs)}`);
+  console.log(`${APP_NAME} history\n${formatHistory(runs)}`);
   process.exit(0);
 }
 
@@ -3069,7 +3073,7 @@ if (args[0] === "result") {
   const { loadLastRun, formatResultLine, formatLaneLine, formatIntentLine, formatPreferLine } = await import("../../anubis/src/last-run.ts");
   const run = loadLastRun();
   if (!run) {
-    console.error("No previous RA full-dev run.");
+    console.error(`No previous ${APP_NAME} full-dev run.`);
     process.exit(1);
   }
   console.log(formatResultLine(run));
@@ -3085,7 +3089,7 @@ if (args[0] === "lane") {
   const { loadLastRun, formatLaneLine } = await import("../../anubis/src/last-run.ts");
   const run = loadLastRun();
   if (!run) {
-    console.error("No previous RA full-dev run.");
+    console.error(`No previous ${APP_NAME} full-dev run.`);
     process.exit(1);
   }
   console.log(formatLaneLine(run));
@@ -3200,10 +3204,10 @@ if (args[0] === "cost") {
     process.exit(0);
   }
   if (args.includes("--session")) {
-    console.log(`RA cost (per session)\n${formatSessionUsage(sessionUsage())}`);
+    console.log(`${APP_NAME} cost (per session)\n${formatSessionUsage(sessionUsage())}`);
     process.exit(0);
   }
-  console.log(`RA cost\n${formatReport(buildReport(loadUsage()))}`);
+  console.log(`${APP_NAME} cost\n${formatReport(buildReport(loadUsage()))}`);
   console.log(formatPreferLine(last));
   if (last?.timings?.length) console.log(formatLaneLine(last));
   if (last?.intent) console.log(formatIntentLine(last));
@@ -3251,7 +3255,7 @@ if (args[0] === "usage") {
       console.log(JSON.stringify({ command: "usage", ledger: laneLedgerPath(), lanes: states.map((s) => ({ ...s, remainingTokens: Number.isFinite(s.remainingTokens) ? s.remainingTokens : null })) }, null, 2));
       process.exit(EXIT.OK);
     }
-    console.log("RA usage — per-lane windows (caps provisional until gateway headers confirm)");
+    console.log(APP_NAME + " usage — per-lane windows (caps provisional until gateway headers confirm)");
     for (const s of states) {
       const cap = s.tokenCap > 0 ? s.tokenCap.toLocaleString() : "uncapped";
       const pct = s.tokenCap > 0 ? `${Math.round(s.fraction * 100)}%` : "—";
@@ -3344,7 +3348,7 @@ if (args[0] === "demo") {
   const { loadLastRun } = await import("../../anubis/src/last-run.ts");
   const { verifyLastRun } = await import("../../anubis/src/verify.ts");
   const { ok, lines } = await verifyLastRun(loadLastRun());
-  console.log("RA demo verify");
+  console.log(APP_NAME + " demo verify");
   console.log(lines.join("\n"));
   process.exit(ok ? 0 : 1);
 }
@@ -3354,13 +3358,13 @@ if (args[0] === "again") {
   const { loadLastRun, formatLaneLine, formatIntentLine } = await import("../../anubis/src/last-run.ts");
   const last = loadLastRun();
   if (!last?.task) {
-    console.error("RA again: no last run. Try: ra demo");
+    console.error(APP_NAME + " again: no last run. Try: ra demo");
     process.exit(1);
   }
   const cwd = flagValue("--cwd") ?? last.cwd ?? process.cwd();
   const againQuick = args.includes("--quick");
   const againVerify = args.includes("--verify");
-  console.log(`RA again → ${cwd}`);
+  console.log(`${APP_NAME} again → ${cwd}`);
   console.log(`task: ${last.task.slice(0, 120)}`);
   if (last.timings?.length) console.log(formatLaneLine(last));
   console.log(formatIntentLine(last));
@@ -3375,7 +3379,7 @@ if (args[0] === "again") {
     if (againVerify) {
       const { verifyLastRun } = await import("../../anubis/src/verify.ts");
       const { ok, lines } = await verifyLastRun(loadLastRun());
-      console.log("RA again verify");
+      console.log(APP_NAME + " again verify");
       console.log(lines.join("\n"));
       process.exit(ok ? 0 : 1);
     }
@@ -3579,13 +3583,13 @@ if (args[0] === "run") {
   const spinner = process.stderr.isTTY && !runNdjson
     ? setInterval(() => {
         const s = Math.floor((Date.now() - runT0) / 1000);
-        process.stderr.write(`\r${spinnerFrames[spinnerTick++ % spinnerFrames.length]} RA working… ${s}s`);
+        process.stderr.write(`\r${spinnerFrames[spinnerTick++ % spinnerFrames.length]} ${APP_NAME} working… ${s}s`);
       }, 250)
     : null;
   const stopSpinner = () => {
     if (spinner) {
       clearInterval(spinner);
-      process.stderr.write(`\rRA done in ${((Date.now() - runT0) / 1000).toFixed(1)}s\n`);
+      process.stderr.write(`\r${APP_NAME} done in ${((Date.now() - runT0) / 1000).toFixed(1)}s\n`);
     }
   };
   try {
@@ -3648,7 +3652,7 @@ if (args[0] === "run") {
       }
       if (result.planStatus === "rejected" || result.planStatus === "awaiting") {
         console.error(planLines);
-        console.error(`RA run: ${result.planBlocked}`);
+        console.error(`${APP_NAME} run: ${result.planBlocked}`);
         endRun(EXIT.BUDGET, result.filesWritten, result.planBlocked);
         process.exit(EXIT.BUDGET);
       }
@@ -3659,7 +3663,7 @@ if (args[0] === "run") {
       const check = checkOutputSchema(result.summary, outputSchema);
       if (!check.ok) {
         const detail = check.error ?? `output does not conform to --output-schema:\n${formatSchemaViolations(check.violations)}`;
-        console.error(`RA run: ${detail}\nNext: adjust the task to emit conforming JSON, or relax the schema.`);
+        console.error(`${APP_NAME} run: ${detail}\nNext: adjust the task to emit conforming JSON, or relax the schema.`);
         endRun(EXIT.RUNTIME, result.filesWritten, detail.slice(0, 300));
         process.exit(EXIT.RUNTIME);
       }
@@ -3708,7 +3712,7 @@ if (args[0] === "run") {
     endRun(denial ? EXIT.BUDGET : code, failedFiles, String(e instanceof Error ? e.message : e).slice(0, 300));
     console.error(e instanceof Error ? e.message : String(e));
     if (denial) {
-      console.error(`RA run: approval denied — ${denial}`);
+      console.error(`${APP_NAME} run: approval denied — ${denial}`);
       process.exit(EXIT.BUDGET);
     }
     const hint = hintForError(e);
@@ -3815,7 +3819,7 @@ if (args.length > 0) {
 // explicitly opts in — the test gate drives the TUI through pipes.
 // Wrong invocation mode is a usage error (exit 2).
 if (!process.stdin.isTTY && process.env.RA_FORCE_TUI !== "1") {
-  console.error("RA: interactive mode needs a terminal. Use ra run \"task\" or ra help.");
+  console.error(APP_NAME + ": interactive mode needs a terminal. Use ra run \"task\" or ra help.");
   process.exit(EXIT.USAGE);
 }
 // P8 W1-B2/B5: launch flags — session selection + model/effort/mode.

@@ -339,16 +339,16 @@ describe("CLI signal handling (live subprocess)", () => {
 
   test("SIGTERM exits 0 with a wind-down log (was abrupt 143)", async () => {
     const { exit, stdout } = await runDaemonUntilSignal(4398, "SIGTERM");
-    expect(stdout).toContain("RA daemon stopping (SIGTERM)");
-    expect(stdout).toContain("RA daemon stopped");
+    expect(stdout).toContain("FeverBug daemon stopping (SIGTERM)");
+    expect(stdout).toContain("FeverBug daemon stopped");
     expect(stdout).toContain("in-flight requests finished");
     expect(exit).toBe(0);
   }, 40_000);
 
   test("SIGINT exits 130 with a wind-down log", async () => {
     const { exit, stdout } = await runDaemonUntilSignal(4399, "SIGINT");
-    expect(stdout).toContain("RA daemon stopping (SIGINT)");
-    expect(stdout).toContain("RA daemon stopped");
+    expect(stdout).toContain("FeverBug daemon stopping (SIGINT)");
+    expect(stdout).toContain("FeverBug daemon stopped");
     expect(exit).toBe(130);
   }, 40_000);
 });

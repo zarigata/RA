@@ -1,0 +1,35 @@
+$ feverbug --version  (COLUMNS=120)
+FeverBug 26961.0 (formerly RA)
+RA prefer small@local → big@cloud  (localhost fallback)
+
+$ feverbug --help  (COLUMNS=120, first 30 lines)
+FEVERBUG — Terminal Coding Agent (formerly RA)
+
+Usage:
+  ra                         Interactive TUI
+  ra --continue | --session <id> | --fork   Resume, open, or fork a session
+  ra --model <id> --effort low|standard|high --permission-mode ask|auto|read-only|plan  Launch overrides (persist to session)
+  ra help [command]          This help, or one command's help
+  ra version                 Print FeverBug version
+  ra splash                  Print the TUI splash (branding check)
+  ra --task "..." [--quick] [--verify] [--json]  Full pipeline with FeverBug TUI (--quick = 2 stages)
+  ra --remote <URL>          Connect TUI to a running daemon (or set RA_REMOTE env)
+
+Run:
+  ra run "..." [--model ID] [--max-turns N] [--max-budget-usd X] [--prompt-file FILE] [--session ID|--continue] [--output-schema FILE] [--bare] [--permission-mode MODE] [--auto-approve] [--edit-review review|auto] [--effort E] [--plan|--approve-plan] [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]  Headless full-dev (no TUI, for CI/scripting)
+  ra session list|show|fork|rewind|redo|import|export|delete  Session management (rewind restores files)
+  ra moa "task" [--roles A,B] [--concurrency N] [--layers N] [--models a,b] [--budget USD] [--team NAME] [--timeout <seconds>] [--json]  Layered mixture: cross-model proposals + critics + synthesis
+  ra team list|status NAME|mail NAME  Persistent team boards (~/.ra/teams)
+  ra swarm help              Isolated worktree teams; explicit apply
+  ra undo [--cwd DIR]        Restore the most recent edit checkpoint
+  ra daemon [--port N]       Start the background session daemon
+  ra web [--port N] [--no-open]  Open the Board web UI (starts daemon if needed)
+  ra ide                     Serve the IDE JSON-RPC bridge over stdio
+  ra legion run "<task>"|pilot|tools [--json]  Legion runtime (P4.11): run a task, self-hosting pilot, tool registry
+  ra workflow list|show|validate|new|run|runs [--json]  Saved workflow scripts (P4.9): plan-in-code multi-agent runs
+  ra again [--quick] [--verify]  Re-run last full-dev task (same cwd)
+  ra verify                  Re-check last full-dev artifacts (no LLM)
+  ra demo                    One-shot FeverBug TUI full-dev (hello.py) + verify
+
+Inspect:
+  ra home                    Show anubis + ~/.ra paths

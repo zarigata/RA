@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 3872 tracked text files (plus filename matches);
-45705 total RA / Relic / Anubis / Egyptian occurrences.
+45614 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 5992 |
-| internal-id | 3442 |
+| brand-label | 5903 |
+| internal-id | 3440 |
 | historical | 36246 |
 | gated | 25 |
 
@@ -42,7 +42,7 @@ single count.
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
 | readme-docs-wiki | 880 | 675 | 500 | 10 | 2065 |
-| cli-help-version-startup | 850 | 394 | 0 | 4 | 1248 |
+| cli-help-version-startup | 765 | 390 | 0 | 4 | 1159 |
 | prompts-agents | 33 | 19 | 0 | 0 | 52 |
 | board-browser | 78 | 72 | 0 | 0 | 150 |
 | session-export-logs | 6 | 14 | 30 | 0 | 50 |
@@ -51,11 +51,11 @@ single count.
 | package-metadata | 34 | 5 | 0 | 8 | 47 |
 | social-release-assets | 2 | 0 | 362 | 0 | 364 |
 | logs-observability | 21 | 4 | 0 | 0 | 25 |
-| tests | 2597 | 870 | 0 | 0 | 3467 |
+| tests | 2593 | 870 | 0 | 0 | 3463 |
 | i18n | 131 | 10 | 0 | 0 | 141 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
-| other-source | 1140 | 902 | 0 | 2 | 2044 |
-| other | 89 | 313 | 0 | 0 | 402 |
+| other-source | 1140 | 903 | 0 | 2 | 2045 |
+| other | 89 | 314 | 0 | 0 | 403 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,15 +66,15 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 30322 |
+| ra | 30230 |
 | anubis | 3807 |
-| raEnv | 3656 |
-| legacyPath | 3338 |
+| raEnv | 3657 |
+| legacyPath | 3340 |
 | egyptian | 2529 |
-| anubisEnv | 1327 |
+| anubisEnv | 1326 |
 | filename | 480 |
 | relic | 126 |
-| relicAgent | 120 |
+| relicAgent | 119 |
 
 ## Internal identifiers that must stay compatible (P12.4 registry inputs)
 
@@ -129,8 +129,8 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | File | brand-label occurrences |
 |---|---:|
 | `anubis/test.sh` | 987 |
-| `ra/src/cli.ts` | 561 |
-| `ra/src/cli-help.ts` | 139 |
+| `ra/src/cli.ts` | 481 |
+| `ra/src/cli-help.ts` | 134 |
 | `README.md` | 127 |
 | `ra/src/i18n.ts` | 121 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 89 |
@@ -163,11 +163,11 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 239 |
+| `scripts/offline-tests.txt` | 240 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
-| `ra/src/cli.ts` | 199 |
+| `ra/src/cli.ts` | 197 |
 | `anubis/test.sh` | 145 |
-| `ra/src/cli-help.ts` | 90 |
+| `ra/src/cli-help.ts` | 88 |
 | `docs/ADAPTIVE_HYBRID.md` | 86 |
 | `ra/src/commands/index.ts` | 85 |
 | `docs/V1_AUDIT.md` | 71 |

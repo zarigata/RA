@@ -18,4 +18,4 @@ esac
 ANUBIS_HOME="$(cd "$(dirname "$TARGET")/.." && pwd -P)"
 RA_ROOT="$(cd "$ANUBIS_HOME/.." && pwd -P)"
 export ANUBIS_HOME RA_HOME="$RA_ROOT"
-exec bun run "$ANUBIS_HOME/src/cli.ts" "$@"
+exec bun run "$RA_ROOT/ra/src/cli.ts" "$@"

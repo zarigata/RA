@@ -1722,3 +1722,41 @@ checklist, queued under P12.5):
     assets, (c) marketing/README, (d) checklist. Next: slice 4
     CLI labels/help/version or full theme, director eyeball on
     slices 1-3 first.
+  - Slice 4 DONE 2026-12-16 (director eyeball owed, crew eyeball
+    provisional): CLI labels/help/version — global help header
+    FEVERBUG (formerly RA), per-command help summaries/notes,
+    `--version`/`-v`/`version` print `FeverBug <version>
+    (formerly RA)` (version token unchanged), and cli.ts
+    status/error prose (fatal prefix, daemon/web/Board logs,
+    session/MCP/trust/auth/catalog/skills/undo/diff/export/
+    history/cost/usage/again/run lines, spinner) say FeverBug
+    via `BRAND.proseName`/`displayName` in `ra/src/brand.ts`;
+    no hardcoded duplicates. Compat untouched: `ra`/`feverbug`/
+    `anubis` launchers (pre-existing broken `anubis` launcher —
+    dispatched nonexistent `anubis/src/cli.ts` — repaired to
+    dispatch the same CLI, pinned identical `--version`),
+    `RA_*` env, `~/.ra`, `RA.md`, JSON keys/machine fields,
+    exit codes, command names/flags, usage/examples keep legacy
+    `ra`, machine-greppable `RA RESULT/lane/intent/prefer`
+    one-liners + `RA prefer` version second line unchanged,
+    generated GitHub workflow contents + approval text verbatim,
+    hieroglyphs still `RA_EGYPTIAN=1` opt-in only. Captures
+    before/after at 40/80/120 cols (help does not rewrap):
+    `docs/assets/feverbug-cli-{before,after}-2026-12-16-
+    {40,80,120}.txt`. Proof: new `ra/tests/cli-feverbug.test.ts`
+    9 tests (help/version/unknown/lang/palette labels, hostile
+    stray-arg/flag/huge-input exit 2, launcher identity,
+    `status --json` shape, splash no-hieroglyph default);
+    full ra offline list 2 chunks 3,753 pass / 5 fail — 2
+    `sessions --json` spawn-buffer fails pre-existing env
+    (real-HOME session count), board-transcript + web-ui
+    contention timeouts solo-green, brand-inventory regen
+    fixed same slice (3 files solo 75/0) -> effective 3,756
+    pass / 2 pre-existing env fails; anubis 394 pass / 5 skip /
+    0 fail across 42 files. Residuals: TUI labels/splash
+    (`anubis/src/tui.ts` APP_NAME still RA), other command
+    modules' prose (doctor/status/etc. formatters), generated
+    workflow file contents, full theme (dark/light/system,
+    EXE/CRT), (a) production assets, (c) marketing/README,
+    (d) checklist. Next: TUI labels or full theme, director
+    eyeball on slices 1-4 first.

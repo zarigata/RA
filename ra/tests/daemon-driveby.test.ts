@@ -10,26 +10,34 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
 const tmpTracker = makeTmpTracker();
 afterAll(() => tmpTracker.cleanup());
-import { startDaemon } from "../src/server/daemon.ts";
-import { driveByRefusal } from "../src/server/auth.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DAEMON_ROUTES, startDaemon } from "../src/server/daemon.ts";
+import { BOARD_API_ROUTES } from "../src/server/web.ts";
+import { driveByRefusal, isTokenCookieExpired, TOKEN_COOKIE_MAX_AGE_SECONDS, type PresentedToken } from "../src/server/auth.ts";
 
 const PORT = 4331;
 const TOKEN_PORT = 4332;
+const CENSUS_PORT = 4333;
 const TOKEN = "driveby-test-token-0123456789";
 const base = `http://127.0.0.1:${PORT}`;
 let server: ReturnType<typeof startDaemon> | null = null;
 let tokenServer: ReturnType<typeof startDaemon> | null = null;
+let censusServer: ReturnType<typeof startDaemon> | null = null;
 let cwd = "";
 
 beforeAll(() => {
   cwd = tmpTracker.dir("ra-driveby-");
   server = startDaemon({ port: PORT, cwd });
   tokenServer = startDaemon({ port: TOKEN_PORT, token: TOKEN, cwd });
+  // High failure limit: the census presents a wrong token to every route.
+  censusServer = startDaemon({ port: CENSUS_PORT, token: TOKEN, cwd, authFailureLimit: 1000 });
 });
 
 afterAll(() => {
   server?.stop(true);
   tokenServer?.stop(true);
+  censusServer?.stop(true);
 });
 
 const EVIL = "https://evil.example";
@@ -191,5 +199,155 @@ describe("drive-by guard (live daemon)", () => {
       headers: { Authorization: `Bearer ${TOKEN}`, Origin: EVIL },
     });
     expect(driveBy.status).toBe(403);
+  }, 30000);
+});
+
+describe("pairing expiry (unit)", () => {
+  const detail = (cookieIssuedAt: number | null, source: PresentedToken["source"] = "cookie"): PresentedToken =>
+    ({ token: TOKEN, source, cookieIssuedAt, rawCookie: "x" });
+  const maxAgeMs = TOKEN_COOKIE_MAX_AGE_SECONDS * 1000;
+  test("stamped cookie expires server-side at Max-Age; fresh/future/legacy/header do not", () => {
+    const now = 1_800_000_000_000;
+    expect(isTokenCookieExpired(detail(now), now)).toBe(false);
+    expect(isTokenCookieExpired(detail(now - maxAgeMs + 1), now)).toBe(false);
+    expect(isTokenCookieExpired(detail(now - maxAgeMs), now)).toBe(true);
+    expect(isTokenCookieExpired(detail(now - maxAgeMs - 86_400_000), now)).toBe(true);
+    // Future stamp: renewal hint only, token still compared; not expired.
+    expect(isTokenCookieExpired(detail(now + 365 * 86_400_000), now)).toBe(false);
+    // Legacy unstamped renews into stamped form on use (named residual).
+    expect(isTokenCookieExpired(detail(null), now)).toBe(false);
+    expect(isTokenCookieExpired(detail(now - maxAgeMs - 1, "header"), now)).toBe(false);
+    expect(isTokenCookieExpired(detail(now - maxAgeMs - 1, "query"), now)).toBe(false);
+  });
+  test("huge/malformed Host and Origin refused with bounded message", () => {
+    const url = new URL("http://127.0.0.1:4331/api/board");
+    const req = (headers: Record<string, string>) => new Request(url, { method: "POST", headers });
+    for (const headers of [
+      { host: `${"a".repeat(10_000)}.example` },
+      { host: "127.0.0.1:4331", origin: `https://${"b".repeat(10_000)}.example` },
+      { host: "127.0.0.1:4331", origin: "http://127.0.0.1:4331@evil.example" },
+      { host: "127.0.0.1:4331", origin: "//evil.example" },
+    ]) {
+      const refusal = driveByRefusal(req(headers), url, "127.0.0.1");
+      expect(refusal).toContain("drive-by refused");
+      expect(refusal!.length).toBeLessThan(260);
+    }
+  });
+});
+
+describe("route census: every route drive-by + auth covered (live)", () => {
+  const routes: [string, readonly string[]][] = [
+    ...Object.entries(DAEMON_ROUTES),
+    ...Object.entries(BOARD_API_ROUTES),
+  ];
+  test("route tables are disjoint and complete-sized", () => {
+    const paths = routes.map(([p]) => p);
+    expect(new Set(paths).size).toBe(paths.length);
+    expect(paths.length).toBeGreaterThanOrEqual(45);
+    expect(paths).toContain("/api/diff");
+    expect(paths).toContain("/api/session-transcript");
+  });
+
+  test("drive-by file-read fixture refused by name on every route; no CORS grant", async () => {
+    const secret = `driveby-secret-${Date.now()}`;
+    writeFileSync(join(cwd, "secret.txt"), secret);
+    await fetch(`${base}/session`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd, role: "user", content: secret }),
+    });
+    for (const [path, verbs] of routes) {
+      const method = verbs[0]!;
+      for (const headers of [
+        { Host: "evil.example" },
+        { Origin: EVIL },
+        { Origin: EVIL, "Sec-Fetch-Site": "cross-site" },
+      ]) {
+        const res = await fetch(`${base}${path}?cwd=${encodeURIComponent(cwd)}&file=secret.txt`, {
+          method, headers: { "Content-Type": "text/plain", ...headers },
+          ...(method === "POST" ? { body: "{}" } : {}),
+        });
+        const text = await res.text();
+        expect(`${method} ${path} ${res.status}`).toBe(`${method} ${path} 403`);
+        expect(text).toContain("drive-by refused");
+        expect(text).not.toContain(secret);
+        expect(res.headers.get("access-control-allow-origin")).toBeNull();
+      }
+    }
+    // Private-Network-Access preflight shape gets no grant either.
+    const pna = await fetch(`${base}/api/board`, {
+      method: "OPTIONS",
+      headers: { Origin: EVIL, "Access-Control-Request-Method": "GET", "Access-Control-Request-Private-Network": "true" },
+    });
+    expect(pna.status).toBe(403);
+    expect(pna.headers.get("access-control-allow-private-network")).toBeNull();
+    expect(pna.headers.get("access-control-allow-origin")).toBeNull();
+  }, 60000);
+
+  test("token bind: missing/wrong token refused on every route except named /health; paired session works on every route", async () => {
+    const cbase = `http://127.0.0.1:${CENSUS_PORT}`;
+    for (const [path, verbs] of routes) {
+      const method = verbs[0]!;
+      for (const headers of [{}, { Authorization: "Bearer wrong-token-0123456789" }]) {
+        const res = await fetch(`${cbase}${path}`, {
+          method, headers: { "Content-Type": "application/json", ...headers },
+          ...(method === "POST" ? { body: "{}" } : {}),
+        });
+        await res.text();
+        // /health is the one named token exemption (pid only); the
+        // drive-by guard above still covers it.
+        expect(`${method} ${path} ${res.status}`).toBe(`${method} ${path} ${path === "/health" ? 200 : 401}`);
+        expect(res.headers.get("access-control-allow-origin")).toBeNull();
+      }
+    }
+    // Pair once via ?token=, then the cookie session reaches every
+    // route (handler-level 400/404/409 for empty fixtures is fine;
+    // 401/403 would mean auth/drive-by wrongly refused the pairing).
+    const paired = await fetch(`${cbase}/?token=${TOKEN}`);
+    expect(paired.status).toBe(200);
+    const cookie = (paired.headers.get("set-cookie") ?? "").split(";")[0]!;
+    expect(cookie).toContain("ra_token=ra1.");
+    await paired.text();
+    for (const [path, verbs] of routes) {
+      const method = path === "/api/events" ? "HEAD" : verbs[0]!;
+      const res = await fetch(`${cbase}${path}`, {
+        method, headers: { "Content-Type": "application/json", Cookie: cookie, Origin: cbase },
+        ...(method === "POST" ? { body: "{}" } : {}),
+      });
+      await res.text();
+      expect([401, 403]).not.toContain(res.status);
+    }
+  }, 60000);
+
+  test("expired pairing refused by name; re-pair link overrides; wrong-token expired stamp stays generic", async () => {
+    const tbase = `http://127.0.0.1:${TOKEN_PORT}`;
+    const expiredAt = Date.now() - TOKEN_COOKIE_MAX_AGE_SECONDS * 1000 - 86_400_000;
+    const expiredCookie = `ra_token=ra1.${expiredAt}.${encodeURIComponent(TOKEN)}`;
+    for (const path of ["/", "/api/board", "/session", "/api/diff?file=secret.txt"]) {
+      const res = await fetch(`${tbase}${path}`, { headers: { Cookie: expiredCookie } });
+      const json = (await res.json()) as { error: string; plainMessage?: string };
+      expect(`${path} ${res.status}`).toBe(`${path} 401`);
+      expect(json.error).toBe("pairing_expired");
+      expect(json.plainMessage).toContain("pair this browser again");
+      expect(res.headers.get("set-cookie")).toBeNull();
+    }
+    // The printed re-pair link still works even while the browser
+    // presents the expired cookie, and issues a fresh pairing.
+    const repair = await fetch(`${tbase}/?token=${TOKEN}`, { headers: { Cookie: expiredCookie } });
+    expect(repair.status).toBe(200);
+    expect(repair.headers.get("set-cookie")).toContain("ra_token=ra1.");
+    await repair.text();
+    // Fresh stamped cookie works.
+    const fresh = await fetch(`${tbase}/api/board`, {
+      headers: { Cookie: `ra_token=ra1.${Date.now()}.${encodeURIComponent(TOKEN)}` },
+    });
+    expect(fresh.status).toBe(200);
+    await fresh.text();
+    // Expired stamp + wrong token: generic 401, expiry not leaked
+    // as an oracle for token validity.
+    const wrong = await fetch(`${tbase}/api/board`, {
+      headers: { Cookie: `ra_token=ra1.${expiredAt}.wrong-token-0123456789` },
+    });
+    expect(wrong.status).toBe(401);
+    expect(((await wrong.json()) as { error: string }).error).toBe("unauthorized: web token required");
   }, 30000);
 });

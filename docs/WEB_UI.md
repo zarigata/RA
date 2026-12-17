@@ -419,9 +419,14 @@ Comparison is constant-time. `/health` stays public (pid only).
 The pairing cookie lasts 30 days and renews itself: its value stamps
 the issue time, and a cookie-authenticated request with a day-old (or
 legacy unstamped) cookie earns a fresh 30 days, so an actively-used
-Board never silently unpairs — an idle browser still expires. A 401
-carries a plain-words recovery note (re-open the Board link RA printed
-at start to pair again).
+Board never silently unpairs — an idle browser still expires. Expiry
+is enforced server-side too (2026-12-17): a replayed stamped cookie
+at/past 30 days is refused `401 pairing_expired` however it is
+presented (Max-Age alone only asks the browser to drop it); the
+printed `?token=` re-pair link still works over an expired cookie and
+issues a fresh pairing. Legacy unstamped cookies renew into stamped
+form on first use. A 401 carries a plain-words recovery note (re-open
+the Board link RA printed at start to pair again).
 This closes the slice-1 auth gap: the daemon no longer defaults to
 `0.0.0.0`.
 

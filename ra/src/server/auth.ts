@@ -182,6 +182,23 @@ export function shouldRenewTokenCookie(detail: PresentedToken, now: number = Dat
   return now - detail.cookieIssuedAt >= TOKEN_COOKIE_RENEW_AFTER_MS;
 }
 
+/** Server-side pairing expiry (drive-by audit close-out,
+ *  2026-12-17): Max-Age only asks the browser to drop the cookie —
+ *  a replayed stamped cookie older than Max-Age used to keep
+ *  authenticating forever. A stamped cookie at/past Max-Age is
+ *  expired and refused by name in the daemon, however it is
+ *  presented. Future stamps are not expired (renewal re-issues
+ *  honestly; the token inside is still compared). Legacy
+ *  unstamped cookies carry no issue time to judge — they still
+ *  authenticate once and renew into stamped form (PROVISIONAL
+ *  residual: the raw token itself remains a permanent credential
+ *  until rotated; expiry bounds the pairing cookie, not the
+ *  token). Header/query presentation never expires here. */
+export function isTokenCookieExpired(detail: PresentedToken, now: number = Date.now()): boolean {
+  if (detail.source !== "cookie" || detail.cookieIssuedAt === null) return false;
+  return now - detail.cookieIssuedAt >= TOKEN_COOKIE_MAX_AGE_SECONDS * 1000;
+}
+
 export function tokenCookieHeader(token: string, now: number = Date.now()): string {
   const issuedAt = Number.isFinite(now) && now > 0 ? Math.floor(now) : Date.now();
   const value = `${TOKEN_COOKIE_STAMP_PREFIX}${issuedAt}.${encodeURIComponent(token)}`;

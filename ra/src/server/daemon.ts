@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
 import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, BOARD_FAVICON_SVG, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, THEME_INIT_JS, renderBoard, type TreeEvent } from "./web.ts";
-import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, presentedTokenDetail, resolveAuth, shouldRenewTokenCookie, tokenCookieHeader, tokenMatches, type PresentedToken, type ResolvedAuth } from "./auth.ts";
+import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, isTokenCookieExpired, presentedTokenDetail, resolveAuth, shouldRenewTokenCookie, tokenCookieHeader, tokenMatches, type PresentedToken, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { BRAND } from "../brand.ts";
 import { diffLines } from "../diff.ts";
@@ -215,7 +215,7 @@ export async function stripBodyForHead(req: Request, res: Response): Promise<Res
 /** Daemon-owned routes: path -> verbs answered (Board API routes
  *  live in BOARD_API_ROUTES beside their handler). GET implies HEAD
  *  (alias above) and every known route answers OPTIONS. */
-const DAEMON_ROUTES: Readonly<Record<string, readonly string[]>> = {
+export const DAEMON_ROUTES: Readonly<Record<string, readonly string[]>> = {
   "/health": ["GET"],
   "/": ["GET"],
   "/dashboard": ["GET"],
@@ -1068,6 +1068,29 @@ export function startDaemon(opts: DaemonOptions = {}) {
             error: "unauthorized: web token required",
             plainMessage:
               `This browser is not paired with ${BRAND.proseName} yet, or its pairing has expired. Open the Board link ${BRAND.proseName} printed when it started — it carries the sign-in code — and ${BRAND.proseName} will pair this browser again.`,
+          },
+          401,
+        );
+      }
+      // Pairing expiry (auth.ts): a correct token inside an
+      // expired stamped cookie is refused by name — Max-Age alone
+      // never stopped a replayed cookie. A valid ?token= re-pair
+      // link overrides (the browser may still present the expired
+      // cookie on that very request) and earns a fresh cookie
+      // below. Not counted as an auth failure and not audited as
+      // wrong-token: the token was right, the pairing aged out.
+      if (
+        presentedDetail !== null &&
+        isTokenCookieExpired(presentedDetail) &&
+        !tokenMatches(auth.token, url.searchParams.get("token"))
+      ) {
+        return json(
+          {
+            ok: false,
+            error: "pairing_expired",
+            message: "This browser pairing has expired; open the Board link printed at startup to pair again.",
+            plainMessage:
+              `This browser pairing with ${BRAND.proseName} has expired. Open the Board link ${BRAND.proseName} printed when it started — it carries the sign-in code — and ${BRAND.proseName} will pair this browser again.`,
           },
           401,
         );

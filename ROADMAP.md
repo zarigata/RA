@@ -2403,3 +2403,37 @@ checklist, queued under P12.5):
     discovery, director eyeball slices 1-20. Next:
     model-prompt identity (eval-affecting, director call) or
     flow-SVG filename, director eyeball first.
+  - Slice 21 DONE 2026-12-17 (director eyeball owed slices 1-21,
+    crew eyeball provisional): flow-SVG legacy filename closed.
+    Inventory first: `docs/assets/ra-vibecoding-flow.svg` content
+    was already FeverBug (slice 16; violet/lime/cyan, no legacy
+    names) — only the filename was legacy. Successor
+    `docs/assets/feverbug-vibecoding-flow.svg` is an honest
+    byte-copy (sha256 identical); README img + install-docs test
+    repointed. Legacy flow SVG and Egyptian
+    `docs/assets/ra-hero.svg` stay byte-untouched for external
+    link compat (mirror cannot carry deletions); hero has no
+    live in-repo references (README header already
+    `assets/brand/readme-header.svg`, FeverBug heroes in
+    `assets/brand/hero-{dark,light}.svg`), remaining mentions
+    are historical benchmark fixtures + classifier test
+    examples, untouched. Checklist residual updated. Pins
+    `ra/tests/flow-svg-feverbug.test.ts` 4 tests (registered in
+    offline-tests.txt): successor valid self-contained SVG +
+    FeverBug palette, byte-copy + legacy files present, README
+    reference resolves, no live doc references legacy names
+    except documented compat; negative control on pre-slice
+    temp tree 0 pass / 4 fail. Captures old-vs-new
+    `docs/assets/feverbug-flow-svg-2026-12-17-{desktop,narrow}.png`
+    (identical render, overflow 0/0). Proof: scoped
+    flow+install+readme 19/0; full ra offline list 2 chunks
+    temp-HOME 3,858 pass / 3 fail — 2 pack-inventory temp-HOME
+    env (solo real-HOME 7/0) + 1 brand-inventory drift (regen,
+    solo green) -> effective 3,861/0 (slice 20 3,857 + 4 new);
+    anubis full 394 pass / 5 skip / 0 fail across 42 files;
+    brand-inventory regen. P12.5 checkbox stays OPEN:
+    residuals model-prompt identity lines (director call,
+    eval-affecting), help no-rewrap cosmetic, compiled-binary
+    config discovery, director eyeball slices 1-21. Next:
+    help no-rewrap or compiled-binary config discovery,
+    director eyeball first.

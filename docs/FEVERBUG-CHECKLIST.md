@@ -43,8 +43,13 @@ stderr-empty, stdout byte-identical across launchers).
 - Model-prompt identity lines still carry legacy naming in places
   (tracked under P12.5). Agent/profile prose data closed slice 20
   (2026-12-17).
-- Flow-SVG legacy filename `docs/assets/ra-vibecoding-flow.svg` kept for
-  link compat.
+- Flow-SVG legacy filename closed slice 21 (2026-12-17): successor
+  `docs/assets/feverbug-vibecoding-flow.svg` (byte-copy; content was
+  already FeverBug), README repointed. Legacy
+  `docs/assets/ra-vibecoding-flow.svg` and Egyptian
+  `docs/assets/ra-hero.svg` stay byte-untouched for external link
+  compat (mirror cannot carry deletions); no live in-repo doc
+  references either legacy name.
 - Help text does not rewrap at narrow terminal widths (terminal wraps;
   no garble). Queued as cosmetic, not a compat break.
 - Director eyeball on slices 1–18 still owed; P12.5 stays open until the

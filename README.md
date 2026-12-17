@@ -73,7 +73,7 @@ Run the tests, fix what fails, and explain the architecture when you finish.
 
 …and let the runtime decide which agent should plan, which model should implement, which reviewer should attack the result, when to use your local GPU, and when a harder cloud model is actually worth the tokens.
 
-<img src="docs/assets/ra-vibecoding-flow.svg" alt="FeverBug vibe coding flow" width="100%">
+<img src="docs/assets/feverbug-vibecoding-flow.svg" alt="FeverBug vibe coding flow" width="100%">
 
 ## What already ships
 

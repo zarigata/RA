@@ -121,6 +121,7 @@ ra/tests/plugins-import.test.ts
 ra/tests/plugins.test.ts
 ra/tests/readme-feverbug.test.ts
 ra/tests/install-docs-feverbug.test.ts
+ra/tests/flow-svg-feverbug.test.ts
 ra/tests/regression-pins.test.ts
 ra/tests/remote.test.ts
 ra/tests/remote-timeout.test.ts

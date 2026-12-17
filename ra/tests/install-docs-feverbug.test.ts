@@ -8,7 +8,7 @@ const read = (p: string) => readFileSync(join(root, p), "utf8");
 const installMd = read("docs/INSTALL.md");
 const installSh = read("install-ra.sh");
 const install = read("install");
-const flow = read("docs/assets/ra-vibecoding-flow.svg");
+const flow = read("docs/assets/feverbug-vibecoding-flow.svg");
 
 // P12.5(c) slice 16: install/marketing docs + flow-SVG visible prose say
 // FeverBug; every remaining standalone RA must come from an exact compat

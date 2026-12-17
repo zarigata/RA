@@ -16,7 +16,7 @@ import { getPalette, listPalettes, roleDisplayName, roleKeyFromDisplayName, spla
 import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides } from "../../../anubis/src/config.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
-import { loadSession, saveSession, appendMessage, formatReattach, getActiveSession, switchSession, listSessions } from "../server/session.ts";
+import { loadSession, saveSession, appendMessage, formatReattach, getActiveSession, switchSession, listSessionSummaries } from "../server/session.ts";
 import { RemoteClient } from "../server/remote.ts";
 import { SubagentTree } from "./tree.ts";
 import { PluginHost } from "../plugins/host.ts";
@@ -27,7 +27,7 @@ import { expandMentions } from "../tools/index.ts";
 import { loadUsage, buildReport, formatCost, setPriceOverrides, priceOverridesFromConfig } from "../../../anubis/src/cost.ts";
 import { startLegacyTui, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
-import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
+import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, sessionPaletteEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
 import { readablePalette } from "./theme.ts";
 import { loadSkillsForTui, loadSkillForTui, editSkillForTui, createSkillForTui, removeSkillForTui, importSkillForTui, pasteSkillForTui, emptySkillNewForm, emptySkillImportForm, emptySkillPasteForm, skillNewFormKey, skillImportFormKey, skillPasteFormKey, skillNewPreviewDecision, skillRemovePreviewDecision, skillImportPreviewDecision, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, skillBrowserKey, filterSkills, type SkillSummary, type SkillView, type SkillNewForm, type SkillNewPreviewView, type SkillRemovePreviewView, type SkillImportForm, type SkillPasteForm, type SkillImportPreviewView, type PromptUpResult } from "./native.ts";
@@ -47,7 +47,7 @@ import { drainSteer, sendSteer } from "../steer.ts";
 
 const approvalRender = { renderApprovalPrompt: approvalPromptRender };
 const planRender = { renderPlan: planArtifactRender };
-import { buildTree, toggleDir, renderExplorer, parseWebResults, flattenTree, type TreeNode, type RightPane } from "./explorer.ts";
+import { buildTree, toggleDir, renderExplorer, parseWebResults, flattenTree, sessionExplorerRows, type TreeNode, type RightPane } from "./explorer.ts";
 import { resolveLane } from "../lane.ts";
 import { promptHistory } from "./history.ts";
 import { detectImageSupport, renderImageBlock } from "./images.ts";
@@ -346,7 +346,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   const switchExplorerTab = (tab: RightPane["kind"]) => {
     if (tab === "file") explorerRight = { kind: "file", path: explorerSelected, content: explorerSelected ? readFilePreview(explorerSelected) : "" };
     else if (tab === "agent") explorerRight = { kind: "agent" };
-    else if (tab === "sessions") explorerRight = { kind: "sessions", list: listSessions().slice(0, 20).map((s) => ({ id: (s as { id?: string }).id ?? s.cwd, cwd: s.cwd, messages: s.messages.length, current: s.cwd === opts.cwd })) };
+    else if (tab === "sessions") explorerRight = { kind: "sessions", list: sessionExplorerRows(listSessionSummaries(), opts.cwd) };
     else if (tab === "web" && explorerRight.kind !== "web") explorerRight = { kind: "web", results: [], query: "" };
     scheduleRender();
   };
@@ -361,12 +361,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       const a = explorerAgents()[entry];
       if (a) explorerRight = { kind: "agent", card: { role: a.role, category: a.category, description: a.description, scope: a.scope } };
     } else if (explorerRight.kind === "sessions") {
-      const list = listSessions().slice(0, 20);
-      const s = list[entry];
+      const s = listSessionSummaries().slice(0, 20)[entry];
       if (s) {
         try {
-          switchSession(String((s as { id?: string }).id ?? s.cwd));
-          push("info", t("session pointer → {0}. Restart ra to open it.", String((s as { id?: string }).id ?? s.cwd)));
+          switchSession(s.id);
+          push("info", t("session pointer → {0}. Restart ra to open it.", s.id));
         } catch (e) { push("activity", t("session switch failed: {0}", String(e))); }
       }
     } else if (explorerRight.kind === "web") {
@@ -526,14 +525,8 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     ]);
   };
   const sessionEntries = (): PaletteEntry[] => {
-    try {
-      return listSessions().slice(0, 20).map((s) => ({
-        label: `session:${(s as { id?: string }).id ?? (s as { cwd?: string }).cwd}`,
-        category: "session" as const,
-        detail: (s as { cwd?: string }).cwd ?? "",
-        action: { type: "session" as const, id: String((s as { id?: string }).id ?? (s as { cwd?: string }).cwd) },
-      }));
-    } catch { return []; }
+    try { return sessionPaletteEntries(listSessionSummaries()); }
+    catch { return []; }
   };
   const allEntries = (): PaletteEntry[] => [
     ...(laneOf().setupNeeded ? setupEntries() : []),

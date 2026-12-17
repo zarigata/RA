@@ -329,8 +329,9 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       return true;
     }
     case "sessions": {
-      const { listSessions, formatSessions } = await import("../server/session.ts");
-      c.reply(formatSessions(listSessions()));
+      // Index-backed summaries: byte-identical table, no body parse.
+      const { listSessionSummaries, formatSessionSummaries } = await import("../server/session.ts");
+      c.reply(formatSessionSummaries(listSessionSummaries()));
       return true;
     }
     case "doctor": {

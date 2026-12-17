@@ -182,3 +182,16 @@ export function skillPaletteEntries(skills: Array<{ name: string; detail?: strin
     action: { type: "skill" as const, name: sk.name },
   }));
 }
+
+/** Palette session rows from metadata summaries (newest first, capped). */
+export function sessionPaletteEntries(
+  summaries: ReadonlyArray<{ id: string; cwd: string }>,
+  limit = 20,
+): PaletteEntry[] {
+  return summaries.slice(0, limit).map((s) => ({
+    label: `session:${s.id}`,
+    category: "session" as const,
+    detail: s.cwd,
+    action: { type: "session" as const, id: s.id },
+  }));
+}

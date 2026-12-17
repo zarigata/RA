@@ -1,0 +1,27 @@
+P10.6(c) residual — TUI/ide/commands session-list surfaces on summaries
+2026-12-17. Data-path change only: TUI explorer/palette rows and the
+/sessions table are byte/row-identical (pinned vs full scan in
+ra/tests/session-list-surfaces.test.ts), so no screenshots; this txt
+captures the one visible shape change, IDE ra/sessions.
+
+Before (full listSessions): ra/sessions returned every full Session
+incl. message bodies, and dropped a same-stat corrupt-body session
+because listing parsed bodies:
+  ide {"sessions":[{"id":"a","cwd":"/tmp/a","messages":[{"role":"user",
+  "content":"hello a 0 xxx...","ts":0}, ...]}]}   (b missing)
+
+After (index-backed listSessionSummaries): summaries only, corrupt-body
+session b lists from validated index metadata; full transcript stays
+on ra/session:
+  ide {"sessions":[{"id":"b","cwd":"/tmp/b","created":1000,
+  "updated":3000,"modelOverride":null,"parentId":null,"messageCount":2,
+  "checkpointCount":0,"preview":"hello b 0 xxx…"},
+  {"id":"a","cwd":"/tmp/a", ...}]}
+
+Switched: ra/src/commands/index.ts (/sessions), ra/src/ide.ts
+(ra/sessions), ra/src/tui/app.ts (explorer tab, explorer click,
+palette session entries via sessionExplorerRows/sessionPaletteEntries).
+Remaining full-scan caller: latestSession() in ra/src/server/session.ts
+(--continue returns the transcript; duplicate ids make summary->file
+mapping inexact). formatSessions stays as the full-record formatter /
+byte-equivalence anchor; RemoteClient.listSessions already summaries.

@@ -2,7 +2,7 @@
 // Exposes RA's capabilities (run task, list sessions, get session, health)
 // over stdio so an IDE extension can drive the agent.
 
-import { loadSession, listSessions, appendMessage } from "./server/session.ts";
+import { loadSession, listSessionSummaries, appendMessage } from "./server/session.ts";
 import { runFullDevTask } from "../../anubis/src/runner.ts";
 import { ANUBIS_HOME } from "./paths.ts";
 
@@ -46,7 +46,11 @@ export async function dispatchRpc(
 export function raHandlers(): Record<string, Handler> {
   return {
     "ra/health": async () => ({ ok: true, version: "1.0.0" }),
-    "ra/sessions": async () => ({ sessions: listSessions() }),
+    // List surface: metadata summaries only (id/cwd/created/updated/
+    // modelOverride/parentId/messageCount/checkpointCount/preview),
+    // index-backed — full transcript via ra/session. Previously this
+    // returned every full Session incl. message bodies.
+    "ra/sessions": async () => ({ sessions: listSessionSummaries() }),
     "ra/session": async (p) => ({ session: loadSession(String(p.cwd ?? process.cwd())) }),
     "ra/message": async (p) => {
       const cwd = String(p.cwd ?? process.cwd());

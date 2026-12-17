@@ -35,8 +35,21 @@ export interface WebResult {
 export type RightPane =
   | { kind: "file"; path: string; content: string }
   | { kind: "agent"; card?: AgentCard }
-  | { kind: "sessions"; list: Array<{ id: string; cwd: string; messages: number; current: boolean }> }
+  | { kind: "sessions"; list: SessionExplorerRow[] }
   | { kind: "web"; results: WebResult[]; query: string; fetched?: string; fetching?: boolean };
+
+export interface SessionExplorerRow { id: string; cwd: string; messages: number; current: boolean }
+
+/** Explorer session rows from metadata summaries (newest first, capped). */
+export function sessionExplorerRows(
+  summaries: ReadonlyArray<{ id: string; cwd: string; messageCount: number }>,
+  cwd: string,
+  limit = 20,
+): SessionExplorerRow[] {
+  return summaries.slice(0, limit).map((s) => ({
+    id: s.id, cwd: s.cwd, messages: s.messageCount, current: s.cwd === cwd,
+  }));
+}
 
 export interface ExplorerStyle {
   accent: (s: string) => string;

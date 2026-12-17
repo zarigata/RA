@@ -587,7 +587,12 @@ export function listSessionSummaries(
   return out.sort((a, b) => (b.updated ?? b.created ?? 0) - (a.updated ?? a.created ?? 0));
 }
 
-/** The most recently active session (--continue target). */
+/**
+ * The most recently active session (--continue target). Deliberately
+ * still a full scan: it returns the transcript itself, and a summary
+ * cannot name its file exactly when duplicate ids exist in the store,
+ * so summary->file loading could open the wrong duplicate.
+ */
 export function latestSession(): Session | null {
   return listSessions()[0] ?? null;
 }

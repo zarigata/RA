@@ -2162,3 +2162,35 @@ checklist, queued under P12.5):
     checklist, EXE/CRT optional theme, agent/profile prose data,
     model-prompt identity lines. Next: (c) body or EXE/CRT,
     director eyeball on slices 1-14 first.
+  - Slice 15 DONE 2026-12-17 (director eyeball owed slices 1-15,
+    crew eyeball provisional): P12.5(c) README body prose. Visible
+    body RA -> FeverBug reviewed per occurrence (headings Why/How
+    FeverBug thinks/agent legion/first setup/Where FeverBug is
+    going, table headers, alt text, ASCII diagrams, TUI example
+    now plain ◆ FeverBug — hieroglyph/pharaonic default gone,
+    Egyptian documented RA_EGYPTIAN=1 opt-in only, agent names
+    labelled legacy internal ids, footer gods line retired,
+    honest-status updated). Compat preserved verbatim: repo slug/
+    URLs, install-ra.sh + curl URL, `ra`/`anubis` commands, RA_*
+    env, ~/.ra, RA.md/ra.json, ~/Desktop/RA-Tests, cd RA, repo-map
+    root, historical session-log link; no superiority claims.
+    Renamed-heading legacy anchors kept via <a name="why-ra"> etc
+    so external deep-links still resolve (PROVISIONAL: GitHub
+    name-anchor rendering assumed, director eyeball). Captures
+    (local preview of Why + terminal-workspace sections, labelled
+    preview not GitHub render):
+    `docs/assets/feverbug-readme-body-2026-12-17-{desktop,narrow}.png`
+    (overflow 0 both). Proof: readme-feverbug 10/0 (5 new: exact
+    compat allowlist — no standalone RA outside it, anchors
+    resolve + legacy anchors, compat strings, no superiority
+    phrases); scoped neighbours 25/0; full ra offline list
+    2 chunks 3,829 pass / 4 fail — 2 pack-inventory temp-HOME env
+    (solo real-HOME 7/0) + 2 sessions timeouts (solo temp-HOME
+    15/0) -> effective 3,833/0; anubis full 394 pass / 5 skip /
+    0 fail across 42 files; brand-inventory regen + curated
+    README row updated (readme-docs-wiki brand-label 879->828).
+    Residuals: (c) marketing/install docs + flow-SVG internal
+    "RA" text, (d) checklist, EXE/CRT optional theme,
+    agent/profile prose data, model-prompt identity lines.
+    Next: (c) install/marketing docs or EXE/CRT, director
+    eyeball on slices 1-15 first.

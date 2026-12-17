@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 3925 tracked text files (plus filename matches);
-49260 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 3926 tracked text files (plus filename matches);
+49244 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,10 +19,10 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 7138 |
-| internal-id | 5849 |
+| brand-label | 7109 |
+| internal-id | 5860 |
 | historical | 36246 |
-| gated | 27 |
+| gated | 29 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
   prose, CLI help/version/startup strings, Board titles, theme names,
@@ -41,7 +41,7 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 879 | 676 | 500 | 10 | 2065 |
+| readme-docs-wiki | 828 | 681 | 500 | 10 | 2019 |
 | cli-help-version-startup | 706 | 387 | 0 | 4 | 1097 |
 | prompts-agents | 32 | 19 | 0 | 0 | 51 |
 | board-browser | 80 | 72 | 0 | 0 | 152 |
@@ -51,7 +51,7 @@ single count.
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
 | social-release-assets | 1434 | 2239 | 362 | 0 | 4035 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 2654 | 1034 | 0 | 2 | 3690 |
+| tests | 2676 | 1040 | 0 | 4 | 3720 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
 | other-source | 1017 | 904 | 0 | 2 | 1923 |
@@ -66,14 +66,14 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 32089 |
-| anubis | 4526 |
-| legacyPath | 4114 |
-| raEnv | 3723 |
+| ra | 32063 |
+| anubis | 4527 |
+| legacyPath | 4116 |
+| raEnv | 3728 |
 | egyptian | 2723 |
 | anubisEnv | 1339 |
 | filename | 480 |
-| relicAgent | 140 |
+| relicAgent | 142 |
 | relic | 126 |
 
 ## Internal identifiers that must stay compatible (P12.4 registry inputs)
@@ -110,7 +110,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Surface | Current brand reference | Category |
 |---|---|---|
-| README header | `assets/brand/readme-header.svg` alt "FEVERBUG", formerly-RA line, badges (P12.5c slice 14; body prose residuals remain) | brand-label (repo URL badge: gated) |
+| README header | `assets/brand/readme-header.svg` alt "FEVERBUG", formerly-RA line, badges + body prose FeverBug (P12.5c slices 14-15; compat names preserved, flow-SVG internal text residual) | brand-label (repo URL badge: gated) |
 | CLI help/version/startup | `ra/src/cli-help.ts`, `ra/src/cli.ts`, TUI splash/chrome | brand-label |
 | Prompts/agents | `ra/src/agents/catalog.ts` display names, `anubis/.anubis/agents/` | display: brand-label; ids: internal-id |
 | Board/browser | `ra/src/server/web.ts` titles, favicon assets in `docs/assets/` | brand-label |
@@ -131,7 +131,6 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `anubis/test.sh` | 922 |
 | `ra/src/cli.ts` | 477 |
 | `ra/src/cli-help.ts` | 134 |
-| `README.md` | 126 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-120.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-40.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-80.txt` | 105 |
@@ -142,6 +141,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-120.txt` | 75 |
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-40.txt` | 75 |
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-80.txt` | 75 |
+| `README.md` | 75 |
 | `ra/tests/plain-defaults.test.ts` | 70 |
 | `ra/src/intelligence-config.ts` | 59 |
 | `ra/src/i18n.ts` | 57 |
@@ -211,5 +211,6 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/ra.schema.json` | 2 |
 | `ra/src/config-cli.ts` | 2 |
 | `ra/tests/prose-residuals-feverbug.test.ts` | 2 |
+| `ra/tests/readme-feverbug.test.ts` | 2 |
 | `install-ra.sh` | 1 |
 | `ra/package.json` | 1 |

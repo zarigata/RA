@@ -18,9 +18,9 @@ It can use small local models for high-volume work, larger cloud models for hard
 
 Your machine. Your rules. The `feverbug` command runs the same CLI as the legacy `ra` and `anubis` commands, which keep working during the migration.
 
-> **Honest status:** FeverBug is under active development. It is not yet proven better than established coding tools in head-to-head comparisons, and this README makes no such claim. Sections below still use the old RA name in places while the rebrand rolls out in stages.
+> **Honest status:** FeverBug is under active development. It is not yet proven better than established coding tools in head-to-head comparisons, and this README makes no such claim. This README now uses the FeverBug name; compatibility names remain where they are real — the repository slug, the legacy `ra`/`anubis` commands, `RA_*` environment variables, and `~/.ra` paths — and other docs still use the old name in places while the rebrand rolls out in stages.
 
-[Quick start](#quick-start) · [TUI](#the-terminal-workspace) · [Why FeverBug](#why-ra) · [Architecture](#how-ra-thinks) · [Agents](#the-egyptian-agent-legion) · [Models](#use-the-right-model-for-the-right-job) · [Roadmap](#where-ra-is-going)
+[Quick start](#quick-start) · [TUI](#the-terminal-workspace) · [Why FeverBug](#why-feverbug) · [Architecture](#how-feverbug-thinks) · [Agents](#the-agent-legion) · [Models](#use-the-right-model-for-the-right-job) · [Roadmap](#where-feverbug-is-going)
 
 </div>
 
@@ -38,17 +38,19 @@ Most AI coding workflows eventually hit the same walls:
 - local GPUs sit idle while cloud tokens get burned;
 - adding more agents often means adding more prompt bloat.
 
-RA is being built around a different assumption:
+FeverBug is being built around a different assumption:
 
 > **The best coding system is not necessarily the single best model. It is the system that can assemble the right context, route work to the right intelligence, verify the result, and recover when something fails.**
 
-That is the core of RA.
+That is the core of FeverBug.
 
-## Why RA
+<a name="why-ra"></a>
 
-RA is not trying to be another thin wrapper around an LLM API. It is an orchestration layer for turning a human goal into verified work.
+## Why FeverBug
 
-| Problem | RA's approach |
+FeverBug is not trying to be another thin wrapper around an LLM API. It is an orchestration layer for turning a human goal into verified work.
+
+| Problem | FeverBug's approach |
 |---|---|
 | Premium tokens disappear fast | Local/LAN models handle routine work; premium models are escalation targets |
 | Small models choke on giant contexts | Adaptive context limits, pressure tracking, handoff packets, and fresh-run continuation |
@@ -56,11 +58,11 @@ RA is not trying to be another thin wrapper around an LLM API. It is an orchestr
 | Providers fail or rate-limit | Provider Mosaic, explicit fallback chains, health/capability-aware routing |
 | Autonomous changes feel risky | Checkpoints, undo, diffs, permissions, Git isolation, verification |
 | Huge agent catalogs bloat prompts | Scoped agents today; semantic capability discovery is the next step |
-| You own multiple GPUs/servers | RA is designed around local/LAN endpoints, with a multi-node AI mesh as the north star |
+| You own multiple GPUs/servers | FeverBug is designed around local/LAN endpoints, with a multi-node AI mesh as the north star |
 
 ### The goal
 
-RA should let you say things like:
+FeverBug should let you say things like:
 
 ~~~text
 Build a production-ready dashboard for this API.
@@ -71,16 +73,16 @@ Run the tests, fix what fails, and explain the architecture when you finish.
 
 …and let the runtime decide which agent should plan, which model should implement, which reviewer should attack the result, when to use your local GPU, and when a harder cloud model is actually worth the tokens.
 
-<img src="docs/assets/ra-vibecoding-flow.svg" alt="RA vibe coding flow" width="100%">
+<img src="docs/assets/ra-vibecoding-flow.svg" alt="FeverBug vibe coding flow" width="100%">
 
 ## What already ships
 
-RA is under active development, but the core runtime is real. The current repository includes:
+FeverBug is under active development, but the core runtime is real. The current repository includes:
 
 | Capability | Status | What it means |
 |---|:---:|---|
 | Full-screen interactive TUI + headless CLI | ✅ | Responsive terminal chrome, search palette, themes, mouse/keyboard controls, ASCII fallback, and <code>ra run</code> automation |
-| 76 visible specialist agents | ✅ | Core Egyptian roles plus engineering specialists |
+| 76 visible specialist agents | ✅ | Core roles plus engineering specialists |
 | Layered Mixture-of-Agents | ✅ | Multiple proposals, critics, synthesis, agreement/disagreement |
 | Provider Mosaic | ✅ | Capability-aware routing across local, LAN, cloud, and compatible endpoints |
 | Hybrid routing modes | ✅ | <code>local-first</code>, <code>quality-first</code>, <code>balanced</code>, <code>economy</code> |
@@ -97,7 +99,7 @@ RA is under active development, but the core runtime is real. The current reposi
 | Command sandboxing | ⚠️ | Useful boundary with platform limitations; not a hostile-code VM |
 | Semantic capability search | 📋 | Planned: retrieve only the agents/tools/plugins needed for the task |
 | Multi-node GPU scheduler | 📋 | Planned: treat multiple AI servers as one local compute fabric |
-| Time-aware Egyptian ambient TUI | 📋 | Planned: dawn/day/sunset/night terminal scenes without blocking work |
+| Time-aware CRT ambient TUI | 📋 | Planned: CRT terminal scenes without blocking work |
 
 **Legend:** ✅ shipped · ⚠️ shipped with limitations · 📋 planned
 
@@ -114,7 +116,7 @@ every task ───────────────────────
                                            $$$$$$$$$
 ~~~
 
-RA is designed to behave more like this:
+FeverBug is designed to behave more like this:
 
 ~~~text
 repo scan ───────► local model
@@ -130,13 +132,15 @@ final synthesis ───┘
 
 The point is not “local at all costs.” The point is **capability per token, per second, per task**.
 
-## How RA thinks
+<a name="how-ra-thinks"></a>
 
-RA splits a coding request into responsibilities instead of asking one model to do everything.
+## How FeverBug thinks
+
+FeverBug splits a coding request into responsibilities instead of asking one model to do everything.
 
 ~~~mermaid
 flowchart TB
-    U[Developer intent] --> A[Anubis orchestration]
+    U[Developer intent] --> A[Orchestration]
     A --> C[Context + project memory]
     C --> R[Provider Mosaic / capability router]
 
@@ -162,13 +166,13 @@ flowchart TB
     H --> A
 ~~~
 
-The orchestration is deliberately asymmetric. A 9B or 20B local model does not need to beat a frontier model at everything to be useful. It only needs to be good enough at the specific work RA gives it.
+The orchestration is deliberately asymmetric. A 9B or 20B local model does not need to beat a frontier model at everything to be useful. It only needs to be good enough at the specific work FeverBug gives it.
 
 ## The low-context runtime
 
 Long autonomous coding sessions fail in an ugly way when the runtime pretends every model has unlimited usable context.
 
-RA now treats context as a constrained resource.
+FeverBug now treats context as a constrained resource.
 
 The runtime can resolve a model's usable window from configuration, live information, static knowledge, and server caps. It also tracks prompt pressure during a run.
 
@@ -178,7 +182,7 @@ The runtime can resolve a model's usable window from configuration, live informa
                                         handoff/resume
 ~~~
 
-At high pressure RA can:
+At high pressure FeverBug can:
 
 1. restate the original objective;
 2. stop spawning unnecessary subagents;
@@ -199,9 +203,11 @@ ra eval --model <model>
 
 to inspect model and context behavior.
 
-## The Egyptian agent legion
+<a name="the-egyptian-agent-legion"></a>
 
-The mythology is visual identity; the roles are engineering boundaries.
+## The agent legion
+
+The roles are engineering boundaries. Agent names below are the legacy internal ids (still used by `--roles` and config); Egyptian styling is retired from normal surfaces and remains only as the `RA_EGYPTIAN=1` opt-in.
 
 | Agent | Engineering role |
 |---|---|
@@ -214,7 +220,7 @@ The mythology is visual identity; the roles are engineering boundaries.
 | **Seshat** | documentation and structured knowledge |
 | **Horus** | fast, cheap, lightweight tasks |
 
-RA also carries specialists for testing, databases, CI, security, refactoring, releases, documentation, and other engineering jobs.
+FeverBug also carries specialists for testing, databases, CI, security, refactoring, releases, documentation, and other engineering jobs.
 
 Useful commands:
 
@@ -230,7 +236,7 @@ See [docs/AGENTS-CATALOG.md](docs/AGENTS-CATALOG.md) for the catalog.
 
 ## Mixture-of-Agents: don't let one model grade itself
 
-For difficult tasks, RA can ask several models or agents for independent proposals, then use critics and a synthesis stage.
+For difficult tasks, FeverBug can ask several models or agents for independent proposals, then use critics and a synthesis stage.
 
 ~~~text
                     ┌─► proposal A ─┐
@@ -244,11 +250,11 @@ Use MoA for architecture decisions, risky migrations, security reviews, difficul
 
 ## Swarms: parallel coding without trampling the same tree
 
-RA can use Git worktrees to isolate parallel implementation attempts or task branches.
+FeverBug can use Git worktrees to isolate parallel implementation attempts or task branches.
 
 A swarm can explore several solutions without letting every agent write into the same working directory. Integration stays explicit.
 
-That makes RA suitable for workflows like:
+That makes FeverBug suitable for workflows like:
 
 ~~~text
 Agent A ─► frontend implementation ─┐
@@ -256,11 +262,11 @@ Agent B ─► API implementation ──────┼─► review/apply
 Agent C ─► tests + edge cases ──────┘
 ~~~
 
-Git remains the recovery boundary. RA's sandbox and permissions are additional defenses, not replacements for source control.
+Git remains the recovery boundary. FeverBug's sandbox and permissions are additional defenses, not replacements for source control.
 
 ## Use the right model for the right job
 
-RA is provider-agnostic. The repository already has paths for:
+FeverBug is provider-agnostic. The repository already has paths for:
 
 - local Ollama;
 - remote/LAN Ollama;
@@ -269,11 +275,11 @@ RA is provider-agnostic. The repository already has paths for:
 - OpenAI-compatible endpoints;
 - provider configurations for commercial APIs.
 
-A practical RA deployment can look like this:
+A practical FeverBug deployment can look like this:
 
 ~~~text
                      ┌──────────────────────────────┐
-Mac / workstation ──►│ RA                           │
+Mac / workstation ──►│ FeverBug                     │
                      │                              │
                      │  fast/meta ─► local 9B/20B  │
                      │  planning ───► LAN 20B/30B  │
@@ -304,7 +310,7 @@ LM_STUDIO_URL=http://localhost:1234
 LLAMACPP_URL=http://localhost:8080
 ~~~
 
-Do not copy the repository's example LAN address blindly; point RA at your own host.
+Do not copy the repository's example LAN address blindly; point FeverBug at your own host.
 
 See [anubis/docs/PROVIDERS.md](anubis/docs/PROVIDERS.md) for provider configuration.
 
@@ -312,7 +318,7 @@ See [anubis/docs/PROVIDERS.md](anubis/docs/PROVIDERS.md) for provider configurat
 
 ### One-liner (macOS + Linux)
 
-Detects your OS and package-manager flavor, installs prerequisites (git, Bun), clones RA, and puts `ra` on your PATH:
+Detects your OS and package-manager flavor, installs prerequisites (git, Bun), clones the repository, and puts `feverbug` (plus the legacy `ra`) on your PATH:
 
 ~~~bash
 curl -fsSL https://raw.githubusercontent.com/zarigata/RA/main/install-ra.sh | bash
@@ -350,22 +356,22 @@ ra
 
 ## The terminal workspace
 
-The TUI is meant to stay useful while RA is planning, streaming, delegating, and verifying—not just look decorative.
+The TUI is meant to stay useful while FeverBug is planning, streaming, delegating, and verifying—not just look decorative.
 
 ~~~text
- 𓂀 RA 26856.9  ·  default  ·  small planner  ·  big coder
+ ◆ FeverBug 26856.9  ·  default  ·  small planner  ·  big coder
 
    › you
      inspect this repo and fix the failing tests
 
-   ◆ RA
+   ◆ FeverBug
      I found the failing path. Applying the smallest safe patch…
 
- ╭ 𓂀 RA ╼ / search · ? shortcuts ───────────────────────────────╮
+ ╭ ◆ FeverBug ╼ / search · ? shortcuts ───────────────────────────────╮
  │ type your next instruction                                    │
  ╰───────────────────────────────────────────────────────────────╯
   / search   ctrl+p palette   ? keys   esc close   ctrl+d quit
-  ~/project · ⑂ main · pharaonic
+  ~/project · ⑂ main
 ~~~
 
 The interface includes:
@@ -384,7 +390,7 @@ Force portable ASCII chrome and splash art when needed:
 RA_ASCII=1 ra
 ~~~
 
-<code>TERM=dumb</code> also enables the ASCII glyph set automatically. The startup splash is off by default (P10.5); set <code>RA_SPLASH=1</code> to opt in (<code>RA_NO_SPLASH=1</code> always force-off). Egyptian styling (hieroglyph brand, god-name role display) is likewise opt-in via <code>RA_EGYPTIAN=1</code>; default surfaces are plain ink/stone/brass with functional role names (planner, builder, reviewer…). Set <code>RA_LEGACY_TUI=1</code> to use the readline fallback.
+<code>TERM=dumb</code> also enables the ASCII glyph set automatically. The startup splash is off by default (P10.5); set <code>RA_SPLASH=1</code> to opt in (<code>RA_NO_SPLASH=1</code> always force-off). Egyptian styling (hieroglyph brand, god-name role display) is likewise opt-in via <code>RA_EGYPTIAN=1</code>; default surfaces are plain, with functional role names (planner, builder, reviewer…). Set <code>RA_LEGACY_TUI=1</code> to use the readline fallback.
 
 Useful TUI controls:
 
@@ -396,9 +402,9 @@ Useful TUI controls:
 | <code>Esc</code> | Close overlays or cancel an active turn |
 | <code>Ctrl+C</code> | Cancel active work; clear input when idle |
 | <code>Ctrl+L</code> | Clear the visible conversation |
-| <code>Ctrl+D</code> | Quit RA |
+| <code>Ctrl+D</code> | Quit FeverBug |
 | Mouse wheel | Scroll history |
-| Right click | Open the RA context menu |
+| Right click | Open the FeverBug context menu |
 
 Or run a task headlessly:
 
@@ -424,13 +430,15 @@ A six-wave stability/parity/release hardening pass landed:
 - **Dual-lane provider truth**: provider-block gateways route as cloud (no local bonus or local context cap on paid lanes), quota failover keyed correctly, `RA_LOCAL_ONLY=1` isolation.
 - **i18n**: five-locale TUI + agent output language with locale auto-lock ([docs/I18N.md](docs/I18N.md)).
 - **External benchmarks**: HumanEval+ 20/20 and Aider polyglot python 9/9 pass@1 on a private cloud gateway lane, single-attempt protocol, $1.67 total spend ([benchmarks/RESULTS.md](benchmarks/RESULTS.md)).
-- **A full session log of the failure modes encountered and fixed** — endpoint outages, harness lies, product bugs, test-env traps — with root causes, fixes, and prevention notes: [docs/SESSION-LOG-2026-11-10.md](docs/SESSION-LOG-2026-11-10.md). If you want to know what can go wrong running RA (or hardening it), read that first.
+- **A full session log of the failure modes encountered and fixed** — endpoint outages, harness lies, product bugs, test-env traps — with root causes, fixes, and prevention notes: [docs/SESSION-LOG-2026-11-10.md](docs/SESSION-LOG-2026-11-10.md). If you want to know what can go wrong running FeverBug (or hardening it), read that first.
 
 ### CI matrix (Linux · macOS · Windows)
 
 Every push runs the offline suites on all three desktop operating systems, plus a separate install-proof job that clones the pushed tree through `install-ra.sh` (Linux/macOS) or the manual `git clone` + `./install` path (Windows, via Git-Bash) and re-runs the installer a second time to prove idempotency. Windows lanes set `RA_ASCII=1` and skip POSIX-only tests (symlink surfaces, `env -i` isolation) via in-test platform guards — the same guards keep the suites runnable on any dev box, not just CI. The shared test list lives in [`scripts/offline-tests.txt`](scripts/offline-tests.txt), so the local gate and all CI lanes always run the same suite.
 
-## A good first RA setup
+<a name="a-good-first-ra-setup"></a>
+
+## A good first FeverBug setup
 
 If you have one local GPU and access to a stronger cloud model, a sensible philosophy is:
 
@@ -445,7 +453,7 @@ If you have one local GPU and access to a stronger cloud model, a sensible philo
 | Adversarial review | different model from implementer |
 | Final synthesis | strongest model when justified |
 
-This is not a hardcoded rule. It is the mental model RA's router is built to support.
+This is not a hardcoded rule. It is the mental model FeverBug's router is built to support.
 
 ## Everyday commands
 
@@ -472,13 +480,13 @@ Run <code>ra help</code> for the command surface in your checkout.
 
 ## Built for vibe coders, not only AI researchers
 
-RA should feel useful even if you do not want to spend your day hand-tuning prompts.
+FeverBug should feel useful even if you do not want to spend your day hand-tuning prompts.
 
 The intended UX is:
 
 **say what you want → inspect the plan when needed → let the runtime do the routing → review the diff → keep or undo the result.**
 
-The complexity belongs inside RA:
+The complexity belongs inside FeverBug:
 
 - provider discovery;
 - model health;
@@ -494,14 +502,14 @@ The user should not need to become a distributed-systems engineer just to ask an
 
 ## Trust, recovery, and safety
 
-RA can execute commands and modify files. Treat it like a powerful development tool, not a magic sandbox.
+FeverBug can execute commands and modify files. Treat it like a powerful development tool, not a magic sandbox.
 
 Recommended practice:
 
 1. start important autonomous work from a clean Git state;
 2. keep API keys outside Git;
 3. review diffs before merging;
-4. use RA's permissions and sandbox where supported;
+4. use FeverBug's permissions and sandbox where supported;
 5. use worktrees for parallel autonomous work;
 6. run project tests yourself for high-stakes changes;
 7. do not treat an AI-generated “tests passed” sentence as evidence by itself.
@@ -512,16 +520,16 @@ The command sandbox has platform limitations and is **not** a hostile-code VM or
 
 The repository ships reproducible benchmark scenarios under `benchmarks/` and a verification gate (`test.sh`, `scripts/verify-release.sh`). By default scenarios run under `~/Desktop/RA-Tests`; pass `--cwd DIR` to `ra benchmark init|smoke|run` to relocate them (useful for CI or scratch disks).
 
-Those results are useful for regression testing and design decisions, but they are **point-in-time measurements on specific tasks, models, hardware, and provider conditions**. They should not be read as a universal claim that RA beats every coding tool on every repository.
+Those results are useful for regression testing and design decisions, but they are **point-in-time measurements on specific tasks, models, hardware, and provider conditions**. They should not be read as a universal claim that FeverBug beats every coding tool on every repository.
 
-That distinction matters. RA should earn its reputation through reproducible results, not README bravado.
+That distinction matters. FeverBug should earn its reputation through reproducible results, not README bravado.
 
 ## Repository map
 
 ~~~text
 RA/
 ├── ra/                         # primary runtime, CLI, TUI
-│   ├── src/cli.ts              # public RA entrypoint
+│   ├── src/cli.ts              # public FeverBug entrypoint (legacy ra/ path)
 │   └── tests/                  # runtime tests
 ├── anubis/                     # orchestration + provider engine
 │   ├── src/                    # routing, providers, context, MoA, sessions...
@@ -539,12 +547,14 @@ RA/
 └── README.md
 ~~~
 
-## Where RA is going
+<a name="where-ra-is-going"></a>
+
+## Where FeverBug is going
 
 The end state is bigger than a single-machine coding CLI.
 
 ~~~text
-                         RA
+                      FeverBug
                           │
                  intent + repository
                           │
@@ -574,7 +584,7 @@ The major direction is:
 3. **persistent project intelligence** — compact, attributable memory across long work;
 4. **local AI mesh** — multiple GPUs and servers scored by capability, latency, context, and cost;
 5. **stronger plugin contracts** — explicit filesystem/network/process/secrets capabilities;
-6. **distinctive Egyptian TUI** — time-aware dawn/day/sunset/night scenes around a serious coding workspace.
+6. **distinctive FeverBug TUI** — CRT scenes around a serious coding workspace.
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the deeper design.
 
@@ -589,12 +599,12 @@ flag contract, and model/effort switching. These items are
 - **IDE extension** — no VS Code extension or ACP server yet. The
   `ra ide` JSON-RPC bridge is an internal surface, not an IDE
   product. V1.0 does not claim IDE parity.
-- **Packaged binary distribution** — RA installs from a git clone
+- **Packaged binary distribution** — FeverBug installs from a git clone
   (`install-ra.sh`, `ra update --apply`); there is no brew/npm/
   single-binary release yet. Windows is supported via WSL2
   (recommended) or native Bun with the sandbox limits documented in
   [docs/INSTALL.md](docs/INSTALL.md).
-- **Subscription/OAuth provider logins** — RA uses guided API-key
+- **Subscription/OAuth provider logins** — FeverBug uses guided API-key
   setup (`ra auth login`, keys stored as `{env:VAR}` templates).
   ChatGPT/Claude subscription OAuth flows are not supported.
 - **Share links, voice input, desktop app** — non-goals for V1.0.
@@ -606,7 +616,7 @@ flag contract, and model/effort switching. These items are
 
 ## Contributing
 
-RA benefits most from contributions that improve one of four things:
+FeverBug benefits most from contributions that improve one of four things:
 
 - **reliability** — better tests, recovery, provider behavior;
 - **intelligence** — routing, context, agent/tool selection;
@@ -619,13 +629,13 @@ Before changing behavior, run the repository verification gate and keep shipped/
 
 MIT. See [LICENSE](LICENSE).
 
-RA is inspired by the wider coding-agent ecosystem, including [OpenCode](https://github.com/anomalyco/opencode). Existing attribution is preserved in [NOTICE](NOTICE).
+FeverBug is inspired by the wider coding-agent ecosystem, including [OpenCode](https://github.com/anomalyco/opencode). Existing attribution is preserved in [NOTICE](NOTICE).
 
 ---
 
 <div align="center">
 
-### 𓂀 Build with the small models. Summon the gods only when the problem deserves them.
+### ◆ Build with the small models. Escalate only when the problem deserves it.
 
 **Local first. Many minds. Recoverable work.**
 

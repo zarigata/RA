@@ -40,8 +40,9 @@ stderr-empty, stdout byte-identical across launchers).
 
 ## Residuals (not closed by this checklist)
 
-- Agent/profile prose data and model-prompt identity lines still carry
-  legacy naming in places (tracked under P12.5).
+- Model-prompt identity lines still carry legacy naming in places
+  (tracked under P12.5). Agent/profile prose data closed slice 20
+  (2026-12-17).
 - Flow-SVG legacy filename `docs/assets/ra-vibecoding-flow.svg` kept for
   link compat.
 - Help text does not rewrap at narrow terminal widths (terminal wraps;

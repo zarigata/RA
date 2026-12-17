@@ -1,0 +1,10 @@
+GLM 5.3 Flash (glm-5.3-flash)
+  family zhipu-glm · tier mid-cloud · eval smoke-passed
+  context window 256,000 · budget 160,000 · pressure low 0.72 / critical 0.9
+  prompt compact · tools native (repair aggressive ×3) · edits search-replace
+  temperature 0.2 · reasoning medium · retry ×3 · self-review on-failure
+  compaction @55% window · verbatim tail 6 · re-inject ≤5 files · tool output 10000 chars head+tail
+  roles planner 4 builder 4 critic 3 scout 4 (best: builder)
+  cost low · latency fast
+  checkpoint unknown
+  notes: GLM 5.2: Epoch Verified 78.7% (max). FeverBug's current cloud BIG default family (glm-5.2 in ra.json). Feverdream served id: glm-coding-plan-flash (volume lane, coder-first wave lead).

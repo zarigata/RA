@@ -2367,3 +2367,39 @@ checklist, queued under P12.5):
     compiled-binary config discovery, director eyeball
     slices 1-19. Next: agent/profile prose or model-prompt
     identity, director eyeball first.
+  - Slice 20 DONE 2026-12-17 (director eyeball owed slices 1-20,
+    crew eyeball provisional): agent/profile prose data FeverBug
+    pass. Inventory first: builtin agent frontmatter
+    description/category is display-only (`agents` CLI, TUI
+    palette/explorer, teams JSON; TASK hint uses role ids only,
+    descriptions never enter prompts) and 78/79 were already
+    clean — sole hit `anubis.md` "RA orchestrator." ->
+    "FeverBug orchestrator." (body = model-prompt identity,
+    untouched, separate residual). Harness profile notes
+    (formatProfile display; profileFingerprint excludes notes,
+    evidence cannot void): 7 of 130 notes in
+    `ra/src/harness/matrix.ts` said RA/RA's -> FeverBug,
+    dated facts intact, compat `ra.json` kept. Stale generated
+    `docs/AGENTS-CATALOG.md` regenerated from live output
+    (FeverBug title, plain role names, ids noted unchanged).
+    Ids/keys/JSON shape/routes/env untouched (`agents --json`
+    role `anubis`, same keys); RA_EGYPTIAN=1 god-name display
+    intact. Pins `ra/tests/agent-profile-prose-feverbug.test.ts`
+    5 tests (registered in offline-tests.txt): no legacy brand
+    wording in builtin descriptions/categories or profile
+    notes, ids + opt-in, hostile empty/100k-char custom
+    descriptions, fingerprint ignores notes; negative control
+    on pre-fix data 1 pass / 4 fail. Captures (CLI surface, no
+    Board agent catalog exists):
+    `docs/assets/feverbug-agent-profile-prose-2026-12-17-
+    {agents,profile}.txt`. Proof: scoped new+agents-catalog
+    20/0; full ra offline list 2 chunks temp-HOME 3,855 pass /
+    2 fail — both pack-inventory temp-HOME env (solo real-HOME
+    7/0) -> effective 3,857/0 (slice 19 3,852 + 5 new);
+    anubis full 394 pass / 5 skip / 0 fail across 42 files;
+    brand-inventory regen. P12.5 checkbox stays OPEN:
+    residuals model-prompt identity lines, flow-SVG legacy
+    filename, help no-rewrap cosmetic, compiled-binary config
+    discovery, director eyeball slices 1-20. Next:
+    model-prompt identity (eval-affecting, director call) or
+    flow-SVG filename, director eyeball first.

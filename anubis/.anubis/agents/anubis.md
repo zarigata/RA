@@ -1,5 +1,5 @@
 ---
-description: RA orchestrator. Main agent. Coordinates subagents, aggregates MOA outputs, drives the build.
+description: FeverBug orchestrator. Main agent. Coordinates subagents, aggregates MOA outputs, drives the build.
 mode: primary
 temperature: 0.3
 permission:

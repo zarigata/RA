@@ -370,7 +370,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     contextWindow: 1_000_000,
     contextBudget: 320_000,
     roles: { planner: 4, builder: 5, critic: 4, scout: 4 },
-    notes: "Workhorse builder: near-frontier coding at mid cost. RA's Wave-5 external bench ran Sonnet 5.5 at 20/20 + 9/9. Feverdream serves it as codder-claude-sonnet-5-5 (owned_by codder, 156k ctx — gateway-claimed identity, suspicion labelled; leverage lane).",
+    notes: "Workhorse builder: near-frontier coding at mid cost. FeverBug's Wave-5 external bench ran Sonnet 5.5 at 20/20 + 9/9. Feverdream serves it as codder-claude-sonnet-5-5 (owned_by codder, 156k ctx — gateway-claimed identity, suspicion labelled; leverage lane).",
   }),
   profile("claude-haiku-5.5", "Claude Haiku 5.5", "anthropic", "mid-cloud", ["claude-haiku", "haiku"], {
     costTier: "low",
@@ -426,7 +426,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
   }),
   profile("glm-5.3-flash", "GLM 5.3 Flash", "zhipu-glm", "mid-cloud", ["glm-5.3-flash", "glm-5", "glm-4", "glm-coding-plan-flash"], {
     costTier: "low",
-    notes: "GLM 5.2: Epoch Verified 78.7% (max). RA's current cloud BIG default family (glm-5.2 in ra.json). Feverdream served id: glm-coding-plan-flash (volume lane, coder-first wave lead).",
+    notes: "GLM 5.2: Epoch Verified 78.7% (max). FeverBug's current cloud BIG default family (glm-5.2 in ra.json). Feverdream served id: glm-coding-plan-flash (volume lane, coder-first wave lead).",
   }),
   profile("kimi-k3.1-pro", "Kimi K3.1 Pro", "moonshot-kimi", "mid-cloud", ["kimi-k3", "kimi-k2", "kimi"], {
     contextWindow: 256_000,
@@ -458,11 +458,11 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
   profile("qwen3-coder-30b", "Qwen3 Coder 30B (local)", "qwen", "local-large", ["qwen3-coder:30b", "qwen3-coder-30b", "qwen3-coder"], {
     editFormat: "search-replace",
     roles: { planner: 3, builder: 5, critic: 2, scout: 3 },
-    notes: "Best local coder per GB (30B MoE, 3.3B active, 256K nominal). RA LAN small-lane default class.",
+    notes: "Best local coder per GB (30B MoE, 3.3B active, 256K nominal). FeverBug LAN small-lane default class.",
   }),
   profile("qwen3.8-27b", "Qwen3.8 27B (local)", "qwen", "local-large", ["qwen3.8", "qwen3.6", "qwen3.5", "qwen38-super", "tsdata-qwen3.8-27b-uncensored", "tsdata-qwen3.8"], {
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
-    notes: "24GB-class local pick (262K, vision). RA's configured small model family (qwen3.8:latest). Feverdream served ids (inferred mapping): qwen38-super, tsdata-qwen3.8 (route BROKEN 2026-12-05: gateway 'model qwen3.8 does not exist'), tsdata-qwen3.8-27b-uncensored.",
+    notes: "24GB-class local pick (262K, vision). FeverBug's configured small model family (qwen3.8:latest). Feverdream served ids (inferred mapping): qwen38-super, tsdata-qwen3.8 (route BROKEN 2026-12-05: gateway 'model qwen3.8 does not exist'), tsdata-qwen3.8-27b-uncensored.",
   }),
   profile("devstral-24b", "Devstral 24B (local)", "mistral", "local-large", ["devstral"], {
     editFormat: "search-replace",
@@ -627,7 +627,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
   profile("qwen3-8b", "Qwen3 8B (local)", "qwen", "local-small", ["qwen3:8b", "qwen3:14b", "qwen3"], {
     contextWindow: 128_000,
     roles: { planner: 3, builder: 3, critic: 2, scout: 3 },
-    notes: "qwen3 family: 44.9M Ollama pulls; qwen3:8b is the default free 8GB pick (tools + thinking). RA's qwen3:4b small-lane class lives here.",
+    notes: "qwen3 family: 44.9M Ollama pulls; qwen3:8b is the default free 8GB pick (tools + thinking). FeverBug's qwen3:4b small-lane class lives here.",
   }),
 profile("ernie-5.5-flash", "ERNIE 5.5 Flash", "baidu", "mid-cloud", ["ernie-5.5-flash", "ernie"], {
     costTier: "low",
@@ -702,7 +702,7 @@ profile("ergo-1.0", "Amazon Ergo 1.0", "generic", "mid-cloud", ["ergo-1.0", "ama
     contextWindow: 1_000_000,
     contextBudget: 320_000,
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
-    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #32, 0.38%; Epoch Verified 78.7% (max); RA's cloud BIG default family member. Smoke-passed only — not tuned until live evals land.",
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #32, 0.38%; Epoch Verified 78.7% (max); FeverBug's cloud BIG default family member. Smoke-passed only — not tuned until live evals land.",
   }),
   profile("deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813", "deepseek", "mid-cloud", ["deepseek-v4-pro-0813", "v4-pro-0813"], {
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
@@ -911,7 +911,7 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
   profile("qwen3-4b", "Qwen3 4B (local)", "qwen", "local-small", ["qwen3:4b", "qwen3-4b"], {
     contextWindow: 128_000,
     roles: { planner: 2, builder: 3, critic: 1, scout: 3 },
-    notes: "P6.4 coverage (2026-12-05): cheap/small Qwen volume lane (director-approved); RA's qwen3:4b-instruct small-lane class gets its own profile instead of riding qwen3-8b.",
+    notes: "P6.4 coverage (2026-12-05): cheap/small Qwen volume lane (director-approved); FeverBug's qwen3:4b-instruct small-lane class gets its own profile instead of riding qwen3-8b.",
   }),
   profile("qwen2.5-coder-14b", "Qwen2.5 Coder 14B (local)", "qwen", "local-large", ["qwen2.5-coder:14b", "qwen2.5-coder-14b"], {
     editFormat: "search-replace",

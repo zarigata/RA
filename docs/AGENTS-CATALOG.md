@@ -1,19 +1,22 @@
-# RA Agent Catalog
+# FeverBug Agent Catalog
 
-Generated from `ra agents`. 76 visible agents + 3 hidden system agents.
+Generated from `feverbug agents` (legacy `ra agents` prints the same).
+76 visible agents + 3 hidden system agents. Role ids are unchanged
+(`anubis`, `thoth`, …); plain functional names show by default,
+`RA_EGYPTIAN=1` restores god-name display.
 Custom agents: `.ra/agents/<name>.md` (project) or `~/.ra/agents/<name>.md` (user) — same frontmatter.
 
-RA agents — 76 visible (+3 hidden system)
+FeverBug agents — 76 visible (+3 hidden system)
 
 core (8)
-  anubis — RA orchestrator. Main agent. Coordinates subagents, aggregates MOA outputs, drives the build.
-  horus — Fast, cheap quick tasks. Full access but limited steps. For small jobs.
-  isis — External research. Read-only. Uses web search, MCP tools, and webfetch.
-  maat — Diagnosis and bug hunting. Read-only. Finds bugs, root causes, and regressions.
-  ptah — Implementation. Full file and bash access. Writes and edits code.
-  sekhmet — Adversarial deep review. Read-only. Attacks the work to find weaknesses.
-  seshat — Documentation. Writes docs, READMEs, and comments. No bash.
-  thoth — Planning and reasoning. Read-only. Produces plans, architecture, and step-by-step strategies.
+  orchestrator — FeverBug orchestrator. Main agent. Coordinates subagents, aggregates MOA outputs, drives the build.
+  quick tasks — Fast, cheap quick tasks. Full access but limited steps. For small jobs.
+  researcher — External research. Read-only. Uses web search, MCP tools, and webfetch.
+  reviewer — Diagnosis and bug hunting. Read-only. Finds bugs, root causes, and regressions.
+  builder — Implementation. Full file and bash access. Writes and edits code.
+  adversarial reviewer — Adversarial deep review. Read-only. Attacks the work to find weaknesses.
+  documenter — Documentation. Writes docs, READMEs, and comments. No bash.
+  planner — Planning and reasoning. Read-only. Produces plans, architecture, and step-by-step strategies.
 
 data (4)
   csv-wrangler — Transforms and cleans tabular data. Writes code. CSV wrangling with quoting, types, and encoding handled.

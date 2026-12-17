@@ -32,6 +32,7 @@ import { ApprovalBroker, brokerFromConfig, type ApprovalDecision, type ApprovalS
 import { cancelRuns } from "../execution.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
+import { priceTableFreshness } from "../../../anubis/src/cost.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { loadWorkflows, resolveInputs, type LoadedWorkflow, type WorkflowLoadResult } from "../workflows/load.ts";
 import { buildPlan } from "../workflows/validate.ts";
@@ -541,6 +542,8 @@ export interface BoardWorkflowSnapshot {
   tokensOut: number | null;
   costUsd: number | null;
   costLabel: string | null;
+  /** Starter cost line in plain words (price-list date, no jargon). */
+  plainCostLabel: string | null;
   error: string | null;
   /** Starter error in plain words (no raw status/record id/paths). */
   plainError: string | null;
@@ -659,6 +662,7 @@ export class BoardWorkflowManager {
   }
 
   snapshot(): BoardWorkflowSnapshot {
+    const priceTable = priceTableFreshness(this.now());
     return {
       status: this.status,
       workflow: this.workflow,
@@ -687,7 +691,13 @@ export class BoardWorkflowManager {
           ? null
           : this.mode === "recorded"
             ? "Practice run: no AI models were called, so there is no model cost. Any token numbers are practice estimates."
-            : `Cost from ${BRAND.proseName}'s price table for the models used; your provider bill is the source of truth.`,
+            : `Cost from ${BRAND.proseName}'s price table for the models used (${priceTable.label}); your provider bill is the source of truth.`,
+      plainCostLabel:
+        this.costUsd === null
+          ? null
+          : this.mode === "recorded"
+            ? "Practice run: no AI helpers were asked, so there is no AI cost."
+            : `Cost worked out from ${BRAND.proseName}'s price list. ${priceTable.plainLabel} Your AI service bill is the real number.`,
       error: this.error,
       plainError: this.plainError,
       ...(this.runPrivateFile ||

@@ -36,7 +36,7 @@ import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalS
 import { defaultGateStatePath, loadGateState, type GateStateEntry } from "../harness/iterate.ts";
 import { RA_ROOT } from "../paths.ts";
 import { BRAND, brandFaviconSvg } from "../brand.ts";
-import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor } from "../../../anubis/src/cost.ts";
+import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor, priceTableFreshness, type PriceTableFreshness } from "../../../anubis/src/cost.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { egyptianStylingEnabled, levelDisplayName, roleDisplayName } from "../../../anubis/src/ui.ts";
 import { LaneLedger, laneLedgerPath, laneWindowsFromConfig, fmtResetIn, type LaneState } from "../usage-lanes.ts";
@@ -395,6 +395,8 @@ export interface BandState {
   costUsd: number;
   /** Models with recorded usage but no price on file (cost shown excludes them). */
   unpricedModels: number;
+  /** P6.4: date + fresh/stale state of the price table behind costUsd. */
+  priceTable: PriceTableFreshness;
   tokensIn: number;
   tokensOut: number;
   activeTask: string | null;
@@ -721,6 +723,7 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
   return {
     costUsd: reports.reduce((s, r) => s + r.cost, 0),
     unpricedModels: reports.filter((r) => !priceKnown(r.model)).length,
+    priceTable: priceTableFreshness(now),
     tokensIn: reports.reduce((s, r) => s + r.inputTokens, 0),
     tokensOut: reports.reduce((s, r) => s + r.outputTokens, 0),
     activeTask: active ? active.task : null,
@@ -1579,7 +1582,7 @@ function renderBand(band: BandState): string {
     `<div class="stat"><span class="stat-label"><span class="lbl-full">${escapeHtml(label)}</span><span class="lbl-short">${escapeHtml(short)}</span></span>` +
     `<span class="stat-value" title="${escapeHtml(sub ? `${value} — ${sub}` : value)}">${wbr(value)}</span>${sub ? `<span class="stat-sub">${wbr(sub)}</span>` : ""}</div>`;
   return (
-    stat("task cost", "cost", fmtUsd(band.costUsd), band.unpricedModels ? `priced models only · ${band.unpricedModels} unpriced` : "all recorded usage") +
+    stat("task cost", "cost", fmtUsd(band.costUsd), `${band.unpricedModels ? `priced models only · ${band.unpricedModels} unpriced` : "all recorded usage"} · ${band.priceTable.shortLabel}`) +
     stat("tokens", "tokens", `${fmtTokens(band.tokensIn)} in · ${fmtTokens(band.tokensOut)} out`) +
     stat("active task", "task", band.activeTask ?? "idle", band.activeTask ? fmtMs(band.activeElapsedMs) : "") +
     stat("model · harness", "model", band.activeModel ?? "—", band.activeHarness ?? "") +
@@ -1743,7 +1746,7 @@ function renderCheckpoints(cps: BoardState["checkpoints"]): string {
 
 const ICON_UNDO_ADVANCED = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3 2.5 6.5 6 10" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 6.5h6a4 4 0 0 1 0 8H7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg> `;
 
-function renderProviders(p: BoardState["providers"]): string {
+function renderProviders(p: BoardState["providers"], priceTable?: PriceTableFreshness): string {
   const configured = p.configured.length
     ? `<p class="note">Configured providers: ${p.configured.map(escapeHtml).join(", ")}</p>`
     : `<p class="note">No custom providers configured (built-in lanes only).</p>`;
@@ -1759,7 +1762,7 @@ function renderProviders(p: BoardState["providers"]): string {
     )
     .join("");
   return `${configured}<table><thead><tr><th>Model</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">Cost</th><th class="num">Avg latency</th></tr></thead><tbody>${rows}</tbody></table>
-<p class="note">Latency = mean MoA card duration per model; — means no timed cards yet. Costs from the usage ledger (~/.ra/usage.json).</p>`;
+<p class="note">Latency = mean MoA card duration per model; — means no timed cards yet. Costs from the usage ledger (~/.ra/usage.json)${priceTable ? `, ${escapeHtml(priceTable.label)}` : ""}; your provider bill is the source of truth.</p>`;
 }
 
 /**
@@ -3178,7 +3181,7 @@ function findNode(nodes, id) { for (const n of nodes) { if (n.id === id) return 
 function renderBand(band) {
   const host = document.getElementById('band'); host.textContent = '';
   const stats = [
-    ['task cost', 'cost', fmtUsd(band.costUsd), band.unpricedModels ? 'priced models only · ' + band.unpricedModels + ' unpriced' : 'all recorded usage'],
+    ['task cost', 'cost', fmtUsd(band.costUsd), (band.unpricedModels ? 'priced models only · ' + band.unpricedModels + ' unpriced' : 'all recorded usage') + (band.priceTable && band.priceTable.shortLabel ? ' · ' + band.priceTable.shortLabel : '')],
     ['tokens', 'tokens', fmtTokens(band.tokensIn) + ' in · ' + fmtTokens(band.tokensOut) + ' out', ''],
     ['active task', 'task', band.activeTask || 'idle', band.activeTask ? fmtMs(band.activeElapsedMs) : ''],
     ['model · harness', 'model', band.activeModel || '—', band.activeHarness || ''],
@@ -5549,7 +5552,7 @@ function wfRenderRun() {
       run.stepsTotal == null ? '' : run.stepsDone + '/' + run.stepsTotal,
       detail && run.tokensIn != null ? String(run.tokensIn + run.tokensOut) : '',
       run.costUsd != null && run.mode === 'live' ? String(run.costUsd) : '',
-      run.costLabel || '',
+      detail ? (run.costLabel || '') : (run.plainCostLabel || run.costLabel || ''),
     ]);
     if (runHost.dataset.renderSig === sig) continue; // identical panel: keep DOM + focus as they are
     runHost.dataset.renderSig = sig;
@@ -5626,7 +5629,8 @@ function wfRenderRun() {
     if (run.stepsTotal != null) {
       panel.appendChild(el('p', null, run.stepsDone + ' of ' + run.stepsTotal + ' steps finished' + (detail && run.tokensIn != null ? ' · ' + fmtTokens(run.tokensIn + run.tokensOut) + ' tokens' : '') + (run.costUsd != null && run.mode === 'live' ? ' · ' + fmtUsd(run.costUsd) : '') + (detail && run.recordId ? ' · record ' + run.recordId : '')));
     }
-    if (run.costLabel) panel.appendChild(el('p', 'workflow-note', run.costLabel));
+    const shownCostLabel = detail ? run.costLabel : (run.plainCostLabel || run.costLabel);
+    if (shownCostLabel) panel.appendChild(el('p', 'workflow-note', shownCostLabel));
     runHost.appendChild(panel);
   }
   restoreFocus(savedFocus);
@@ -6242,7 +6246,7 @@ function renderStarterResult(state: BoardState): string {
     const st = plainStatus(latest.status);
     lines.push(`<p><span class="plain-pill plain-pill-${st.cls}">${st.word}</span> <span class="result-strong">${escapeHtml(latest.starterTitle || plainTaskTitle(latest.title))}</span></p>`);
     lines.push(`<p>Took ${escapeHtml(plainDuration(latest.durationMs))}. Automatic checks: ${latest.tests === "pass" ? "passed" : latest.tests === "fail" ? "failed — open Advanced mode or ask for a fix" : "not run for this piece of work"}.</p>`);
-    if (latest.costUsd > 0) lines.push(`<p>Cost so far for this piece of work: ${fmtUsd(latest.costUsd)}.</p>`);
+    if (latest.costUsd > 0) lines.push(`<p>Cost so far for this piece of work: ${fmtUsd(latest.costUsd)}. ${escapeHtml(state.band.priceTable.plainLabel)}</p>`);
   }
   if (undoPoint) {
     lines.push(`<p>Undo point saved: a copy of ${undoPoint.files.length} file${undoPoint.files.length === 1 ? "" : "s"} from before the last change (${escapeHtml(plainFileList(undoPoint.files))}). Press <strong>Undo</strong> above to see exactly what going back would do.</p>`);
@@ -6628,7 +6632,7 @@ ${renderHookHistory(state.hookHistory)}
 <section id="swarm-section"><h2><span class="kicker">Swarm</span>Worktrees</h2>${renderSwarm(state.swarm)}</section>
 <section id="diff-section"><h2><span class="kicker">Checkpoints</span>Diff viewer</h2>${renderCheckpoints(state.checkpoints)}<div id="undo-advanced-panel" hidden role="region" aria-label="Undo the latest checkpoint"><h3>Undo the latest checkpoint</h3><div class="undo-body" aria-live="polite"><p class="note">Preview loads when opened — nothing is restored until the one-time confirm.</p></div></div><div id="diff-out"></div></section>
 <section class="wide" id="intelligence-section"><h2><span class="kicker">Intelligence</span>Adaptive hybrid — ladder · routing · tribunal</h2>${renderIntelligence(state.intelligence, state.hybridBench)}</section>
-<section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers)}</section>
+<section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers, state.band.priceTable)}</section>
 <section class="wide" id="auth-audit-section"><h2><span class="kicker">Security</span>Sign-in guard</h2><div id="auth-audit">${renderAuthAudit(state.authAudit)}</div></section>
 <section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke, state.bench)}</section>
 <section class="wide" id="skills-section"><h2><span class="kicker">Skills</span>Native skills registry</h2>${renderSkillsRegistry()}</section>

@@ -28,6 +28,92 @@ const PRICE_TABLE: Record<string, ModelPrice> = {
   "ollama-cloud/glm-5.2": { in: 0, out: 0 },
 };
 
+/**
+ * Price-table freshness (P6.4): every derived cost figure must say how
+ * old the prices behind it are. AS_OF is PROVISIONAL — no verification
+ * date was recorded with the table, so this is the last date repo
+ * evidence shows a price entry being added/changed (git blame:
+ * claude/* aliases 2026-11-10, core entries 2026-11-07), NOT a claim
+ * the prices were re-checked against providers then. Refresh cadence:
+ * re-verify entries against provider pricing and bump AS_OF in the
+ * same commit; past the threshold every surface labels costs stale.
+ */
+export const PRICE_TABLE_AS_OF = "2026-11-10";
+/** PROVISIONAL staleness threshold: older than this many days = stale. */
+export const PRICE_TABLE_STALE_AFTER_DAYS = 30;
+
+export type PriceTableState = "fresh" | "stale" | "future" | "unknown";
+
+export interface PriceTableFreshness {
+  /** ISO date the table is dated, or null when missing/invalid. */
+  asOf: string | null;
+  /** Whole days from asOf to now (negative when asOf is future). */
+  ageDays: number | null;
+  staleAfterDays: number;
+  state: PriceTableState;
+  /** True unless proven fresh — unknown/future never read as fresh. */
+  stale: boolean;
+  /** Advanced label: exact date + state + age/threshold. */
+  label: string;
+  /** Compact label for the Band stat sub-line (no truncation). */
+  shortLabel: string;
+  /** Starter plain-words label: no ISO date, no operator vocabulary. */
+  plainLabel: string;
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** Strict YYYY-MM-DD → UTC ms, or null (rejects 2026-02-30, junk, non-strings). */
+function parseAsOf(asOf: unknown): number | null {
+  if (typeof asOf !== "string") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(asOf.trim());
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const ms = Date.UTC(y, mo - 1, d);
+  const back = new Date(ms);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return null;
+  return ms;
+}
+
+export function priceTableFreshness(
+  now: number = Date.now(),
+  asOf: unknown = PRICE_TABLE_AS_OF,
+  staleAfterDays: number = PRICE_TABLE_STALE_AFTER_DAYS,
+): PriceTableFreshness {
+  const threshold = Number.isFinite(staleAfterDays) && staleAfterDays >= 0 ? Math.floor(staleAfterDays) : PRICE_TABLE_STALE_AFTER_DAYS;
+  const asOfMs = parseAsOf(asOf);
+  if (asOfMs === null || !Number.isFinite(now)) {
+    return {
+      asOf: null, ageDays: null, staleAfterDays: threshold, state: "unknown", stale: true,
+      label: "price table date unknown · treat costs as stale",
+      shortLabel: "price date unknown · stale",
+      plainLabel: "We do not know how old the price list behind this cost is, so treat it as a rough guide.",
+    };
+  }
+  const iso = new Date(asOfMs).toISOString().slice(0, 10);
+  const plainDate = `${new Date(asOfMs).getUTCDate()} ${MONTHS[new Date(asOfMs).getUTCMonth()]} ${new Date(asOfMs).getUTCFullYear()}`;
+  const ageDays = Math.floor((now - asOfMs) / 86_400_000);
+  if (ageDays < 0) {
+    return {
+      asOf: iso, ageDays, staleAfterDays: threshold, state: "future", stale: true,
+      label: `price table ${iso} · date is in the future — check it`,
+      shortLabel: `prices ${iso} · future date`,
+      plainLabel: `The price list behind this cost is dated ${plainDate}, which has not happened yet, so treat the cost as a rough guide.`,
+    };
+  }
+  const stale = ageDays > threshold;
+  return {
+    asOf: iso, ageDays, staleAfterDays: threshold, state: stale ? "stale" : "fresh", stale,
+    label: stale
+      ? `price table ${iso} · stale (${ageDays}d old, >${threshold}d)`
+      : `price table ${iso} · fresh (${ageDays}d old)`,
+    shortLabel: `prices ${iso} · ${stale ? "stale" : "fresh"} ${ageDays}d`,
+    plainLabel: stale
+      ? `Worked out from a price list dated ${plainDate} — that is a while ago, so treat this cost as a rough guide.`
+      : `Worked out from a price list dated ${plainDate}.`,
+  };
+}
+
 const FREE_PREFIXES = ["ollama/", "ollama-lan/", "lmstudio/", "lmstudio-lan/", "llamacpp/", "llamacpp-lan/"];
 
 export function isFree(model: string): boolean {
@@ -153,7 +239,7 @@ export function buildReport(usage: Record<string, UsageEntry>): CostReport[] {
   }));
 }
 
-export function formatReport(reports: CostReport[]): string {
+export function formatReport(reports: CostReport[], now: number = Date.now()): string {
   if (reports.length === 0) return "No usage recorded.";
   const lines = reports.map(
     (r) =>
@@ -163,6 +249,7 @@ export function formatReport(reports: CostReport[]): string {
   const total = billable.reduce((s, r) => s + r.cost, 0);
   const subCount = reports.length - billable.length;
   lines.push(`TOTAL: $${total.toFixed(6)}${subCount ? ` (+${subCount} subscription-covered model${subCount > 1 ? "s" : ""})` : ""}`);
+  lines.push(`Costs are ${priceTableFreshness(now).label}; your provider bill is the source of truth.`);
   return lines.join("\n");
 }
 
@@ -292,13 +379,14 @@ export function sessionUsage(data: Record<string, Record<string, UsageEntry>> = 
 }
 
 /** Format a per-session/per-model cost dashboard. */
-export function formatSessionUsage(rows: SessionUsage[]): string {
+export function formatSessionUsage(rows: SessionUsage[], now: number = Date.now()): string {
   if (!rows.length) return "No usage recorded.";
   const lines = rows.map(
     (r) => `${r.session} · ${r.model}: ${r.inputTokens} in / ${r.outputTokens} out — $${r.cost.toFixed(6)}`,
   );
   const total = rows.reduce((s, r) => s + r.cost, 0);
   lines.push(`TOTAL: $${total.toFixed(6)}`);
+  lines.push(`Costs are ${priceTableFreshness(now).label}; your provider bill is the source of truth.`);
   return lines.join("\n");
 }
 

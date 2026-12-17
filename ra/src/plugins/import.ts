@@ -7,6 +7,7 @@ import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { PluginHost } from "./host.ts";
 import { extractHookCommands } from "./hook-shim.ts";
+import { hookDefsDigest, shortDigest, treeDigest } from "./digest.ts";
 import { parseRulePaths } from "../rules.ts";
 import { BRAND } from "../brand.ts";
 import type { RooMode } from "./roo-modes.ts";
@@ -26,6 +27,12 @@ export interface ImportRecord {
   hooksEnabled?: boolean;
   /** Runnable hook definitions (event/matcher/command/timeout) for the runtime shim. */
   hookDefs?: Array<{ event: string; matcher?: string; command: string; timeout?: number }>;
+  /** Digest pin of the origin entry at import time (`sha256:<hex>`). */
+  originDigest?: string;
+  /** Digest pin of the installed target at import time; `ra plugins verify` re-checks it. */
+  targetDigest?: string;
+  /** Pin over hookDefs; the runtime shim refuses hooks whose pin no longer matches. */
+  hookDigest?: string;
   /** Settings-import detail: translated permission rules / recorded-not-applied keys. */
   settings?: {
     /** ra.json permission.tool entries derived from permissions.{allow,ask,deny}. */
@@ -392,7 +399,22 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
     }
   }
 
-  const record: ImportRecord = { id, source: entry.source, kind: entry.kind, name: entry.name, originPath: entry.path, targetPath, importedAt: new Date().toISOString(), hooks, ...(hooksEnabled !== undefined ? { hooksEnabled } : {}), ...(hookDefs ? { hookDefs } : {}), ...(settingsRecord ? { settings: settingsRecord } : {}), note };
+  // Digest pins (signed-plugin verification): pin origin + installed
+  // target + runnable hooks at import time so later tampering is
+  // detectable by name (`ra plugins verify`, hook-shim gate). A pin
+  // that cannot be computed (symlink/huge tree) is reported by name,
+  // never silently absent; declarative import itself still proceeds.
+  const pinOf = (p: string, label: string): string | undefined => {
+    try { return treeDigest(p).digest; }
+    catch (e) { report.push(`digest pin skipped for ${label}: ${e instanceof Error ? e.message : String(e)}`); return undefined; }
+  };
+  const originDigest = existsSync(entry.path) ? pinOf(entry.path, "origin") : undefined;
+  const targetDigest = targetPath && existsSync(targetPath) ? pinOf(targetPath, "installed target") : undefined;
+  const hookDigest = hookDefs?.length ? hookDefsDigest(hookDefs) : undefined;
+  if (targetDigest) report.push(`digest pinned: ${shortDigest(targetDigest)} (verify later with: ra plugins verify ${entry.name})`);
+  else if (originDigest) report.push(`origin digest pinned: ${shortDigest(originDigest)}`);
+
+  const record: ImportRecord = { id, source: entry.source, kind: entry.kind, name: entry.name, originPath: entry.path, targetPath, importedAt: new Date().toISOString(), hooks, ...(hooksEnabled !== undefined ? { hooksEnabled } : {}), ...(hookDefs ? { hookDefs } : {}), ...(originDigest ? { originDigest } : {}), ...(targetDigest ? { targetDigest } : {}), ...(hookDigest ? { hookDigest } : {}), ...(settingsRecord ? { settings: settingsRecord } : {}), note };
   manifest.imports.push(record);
   saveManifest(manifest, home);
   if (targetPath) report.unshift(`→ ${targetPath}`);
@@ -412,6 +434,44 @@ export function removeImported(idOrName: string, home = homedir()): boolean {
   }
   saveManifest(manifest, home);
   return true;
+}
+
+export interface ImportVerify {
+  id: string;
+  name: string;
+  state: "ok" | "mismatch" | "missing" | "unpinned" | "no-files";
+  detail: string;
+}
+
+/**
+ * Re-check import digest pins against the installed bytes. A mismatch
+ * or vanished target is a named refusal state, never a silent pass;
+ * pre-pin (legacy) records report `unpinned` honestly instead of ok.
+ */
+export function verifyImported(home = homedir(), name?: string): ImportVerify[] {
+  const { imports } = loadManifest(home);
+  return imports
+    .filter((r) => !name || r.id === name || r.name === name)
+    .map((r): ImportVerify => {
+      if (r.hookDefs?.length && r.hookDigest && hookDefsDigest(r.hookDefs) !== r.hookDigest) {
+        return { id: r.id, name: r.name, state: "mismatch", detail: "runnable hook definitions changed since import (hook pin mismatch) — hooks refused at runtime; re-import from a trusted source to re-pin" };
+      }
+      if (!r.targetPath) {
+        return r.originDigest
+          ? { id: r.id, name: r.name, state: "no-files", detail: `no installed files; origin pinned ${shortDigest(r.originDigest)}` }
+          : { id: r.id, name: r.name, state: "unpinned", detail: "no installed files and no digest pin (legacy record)" };
+      }
+      if (!r.targetDigest) return { id: r.id, name: r.name, state: "unpinned", detail: `installed at ${r.targetPath} without a digest pin (legacy record — remove + re-import to pin)` };
+      if (!existsSync(r.targetPath)) return { id: r.id, name: r.name, state: "missing", detail: `installed target vanished: ${r.targetPath} (pinned ${shortDigest(r.targetDigest)})` };
+      try {
+        const now = treeDigest(r.targetPath).digest;
+        return now === r.targetDigest
+          ? { id: r.id, name: r.name, state: "ok", detail: `${shortDigest(now)} matches pin` }
+          : { id: r.id, name: r.name, state: "mismatch", detail: `installed bytes changed since import — pinned ${shortDigest(r.targetDigest)}, now ${shortDigest(now)} (${r.targetPath}); refusing to trust it, re-import from a trusted source to re-pin` };
+      } catch (e) {
+        return { id: r.id, name: r.name, state: "mismatch", detail: `cannot digest installed target: ${e instanceof Error ? e.message : String(e)}` };
+      }
+    });
 }
 
 // ---- MCP auto-apply (--apply-mcp) ------------------------------------------------------

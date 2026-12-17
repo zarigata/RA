@@ -1,0 +1,19 @@
+$ ra plugin validate ./plug   (unpinned)
+FeverBug plugin validate: ./plug
+  ○ no digest pin in plugin.json — unsigned; pin it by adding "digest": "sha256:70191574e3e8ca912e0e97f0698880ec27f202c0e6f08fa33c2370e5683010be"
+  digest: sha256:70191574e3e8ca912e0e97f0698880ec27f202c0e6f08fa33c2370e5683010be (unpinned — add as plugin.json "digest" to pin)
+  ✓ valid
+exit=0
+
+$ ra plugin validate ./plug   (pinned, intact)
+FeverBug plugin validate: ./plug
+  digest: sha256:70191574e3e8ca912e0e97f0698880ec27f202c0e6f08fa33c2370e5683010be (declared pin verified)
+  ✓ valid
+exit=0
+
+$ ra plugin validate ./plug   (tampered after pinning)
+FeverBug plugin validate: ./plug
+  ✗ plugin.json digest mismatch — declared sha256:70191574e3e8…, computed sha256:d912d0789d69…: plugin bytes changed since pinning (tampered or corrupt); refusing to treat as valid. Re-pin only from a trusted source.
+  digest: sha256:d912d0789d6993aefce4c0ace4f125d2c60c8bb374abfd2b10c13c9706404550 (declared pin MISMATCH)
+  ✗ invalid — fix the errors above, then re-validate
+exit=1

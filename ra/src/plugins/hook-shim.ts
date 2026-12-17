@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { redact } from "../../../anubis/src/redact.ts";
+import { hookDefsDigest } from "./digest.ts";
 
 /** One command handler inside a Claude hooks block. */
 export interface HookCommand {
@@ -243,7 +244,7 @@ function parseStdoutDecision(stdout: string): HookDecision | null {
 // RA_PLUGIN_HOOKS=on env override) says so — default is "opt-in" (= off).
 
 interface ManifestWithRuntime {
-  imports?: Array<{ id?: string; name?: string; source?: string; kind?: string; originPath?: string; hooksEnabled?: boolean; hookDefs?: HookRecord[] }>;
+  imports?: Array<{ id?: string; name?: string; source?: string; kind?: string; originPath?: string; hooksEnabled?: boolean; hookDefs?: HookRecord[]; hookDigest?: string }>;
 }
 
 interface HookRecord {
@@ -253,8 +254,14 @@ interface HookRecord {
   timeout?: number;
 }
 
-/** Load every runnable (enabled) imported hook from the manifest. */
-export function loadEnabledHooks(home = homedir()): Array<RegisteredHook & { importId: string }> {
+/**
+ * Load every runnable (enabled) imported hook from the manifest.
+ * Digest gate: a record whose hookDefs no longer match their import-time
+ * pin is refused by name (onRefuse) — tampered hook commands never run.
+ * Legacy records without a pin still load (compat, PROVISIONAL);
+ * `ra plugins verify` flags them unpinned.
+ */
+export function loadEnabledHooks(home = homedir(), opts: { onRefuse?: (importId: string, reason: string) => void } = {}): Array<RegisteredHook & { importId: string }> {
   const manifestPath = join(home, ".ra", "imports.json");
   let manifest: ManifestWithRuntime;
   try {
@@ -265,6 +272,10 @@ export function loadEnabledHooks(home = homedir()): Array<RegisteredHook & { imp
   const out: Array<RegisteredHook & { importId: string }> = [];
   for (const rec of manifest.imports ?? []) {
     if (!rec.hooksEnabled || !Array.isArray(rec.hookDefs)) continue;
+    if (rec.hookDigest && hookDefsDigest(rec.hookDefs) !== rec.hookDigest) {
+      opts.onRefuse?.(String(rec.id ?? rec.name ?? ""), "hook definitions changed since import (digest pin mismatch) — refusing to run them; re-import from a trusted source to re-pin");
+      continue;
+    }
     // hookDefs may come from the manifest (plain) or from importEntry (full).
     for (const d of rec.hookDefs) {
       const raHook = claudeEventToRaHook(d.event, d.matcher);
@@ -326,7 +337,7 @@ export async function runImportedHooksFor(
   }
   if (key !== cacheKey) {
     try {
-      cachedRunnables = loadEnabledHooks(home);
+      cachedRunnables = loadEnabledHooks(home, { onRefuse: (id, reason) => console.error(`[plugin] ${id}: ${reason}`) });
       cacheKey = key;
     } catch {
       cachedRunnables = [];

@@ -3,7 +3,8 @@ import { UsageError } from "../exit-codes.ts";
 import { BRAND } from "../brand.ts";
 import type { StoreEntry } from "../plugins/stores.ts";
 import { detectStores } from "../plugins/stores.ts";
-import { importEntry, loadManifest, removeImported, applyMcpToConfig } from "../plugins/import.ts";
+import { importEntry, loadManifest, removeImported, applyMcpToConfig, verifyImported } from "../plugins/import.ts";
+import { shortDigest } from "../plugins/digest.ts";
 
 export const PLUGINS_HELP = `${BRAND.proseName} plugins — convert other stores' declarative content into ${BRAND.proseName} formats
   ra plugins                      Detect local stores (Claude Code, OpenCode, Cursor, Cline, Roo, Codex) + counts
@@ -14,6 +15,7 @@ export const PLUGINS_HELP = `${BRAND.proseName} plugins — convert other stores
   ra plugins import <name> --apply-mcp    Write MCP servers into ra.json instead of paste-only
                                          (existing names are skipped, never overwritten)
   ra plugins list-imported        Show the import manifest (~/.ra/imports.json)
+  ra plugins verify [name]        Re-check import digest pins against installed bytes (mismatch refuses by name)
   ra plugins remove <name>        Delete an imported item (files + manifest record)
 Import never executes third-party code unless hooks are explicitly enabled twice
 (--with-hooks at import + plugin_runtime.hooks:"on" in ra.json); imperative
@@ -32,9 +34,19 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
   if (action === "list-imported") {
     const { imports } = loadManifest(home);
     const text = imports.length
-      ? [`${BRAND.proseName} imported plugins (~/.ra/imports.json)`, ...imports.map((r) => `  ${r.id} → ${r.targetPath ?? `(no files — ${r.note ?? "snippet only"})`}${r.hooksEnabled ? " [hooks RUNNABLE]" : ""}`)]
+      ? [`${BRAND.proseName} imported plugins (~/.ra/imports.json)`, ...imports.map((r) => `  ${r.id} → ${r.targetPath ?? `(no files — ${r.note ?? "snippet only"})`}${r.hooksEnabled ? " [hooks RUNNABLE]" : ""}${r.targetDigest ? ` [pin ${shortDigest(r.targetDigest)}]` : " [unpinned]"}`)]
       : "No imports yet. Run: ra plugins";
     return { code: 0, data: imports, text };
+  }
+
+  if (action === "verify") {
+    const results = verifyImported(home, name && !name.startsWith("--") ? name : undefined);
+    if (name && !results.length) return { code: 1, data: { ok: false, error: `not imported: ${name}` }, text: `Not imported: ${name}. Try: ra plugins list-imported` };
+    const bad = results.filter((r) => r.state === "mismatch" || r.state === "missing");
+    const text = results.length
+      ? [`${BRAND.proseName} plugins verify — ${results.length} import(s), ${bad.length} refused`, ...results.map((r) => `  ${r.state === "ok" ? "✓" : r.state === "mismatch" || r.state === "missing" ? "✗" : "○"} ${r.id} [${r.state}] ${r.detail}`)]
+      : "No imports yet. Run: ra plugins";
+    return { code: bad.length ? 1 : 0, data: results, text };
   }
 
   const entries = detectStores(home);
@@ -61,7 +73,7 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
     return { code: 0, data: results.map((r) => ({ ...r.record, status: r.status, snippet: r.snippet })), text: text + mcpText };
   }
 
-  throw new UsageError(`unknown plugins action '${action}' (fix: use import, list-imported or remove)\n${PLUGINS_HELP}`);
+  throw new UsageError(`unknown plugins action '${action}' (fix: use import, list-imported, verify or remove)\n${PLUGINS_HELP}`);
 }
 
 /** Human listing for `ra plugins` (no action): stores + kinds + counts. */

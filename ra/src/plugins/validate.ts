@@ -5,9 +5,10 @@
 // the manifest shape, referenced files, and hook config validity.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { validateHooksConfig } from "../hooks/config.ts";
 import { BRAND } from "../brand.ts";
+import { canonicalManifestBytes, parseDigestPin, shortDigest, treeDigest, PluginDigestError } from "./digest.ts";
 
 export interface PluginIssue {
   severity: "error" | "warning";
@@ -18,6 +19,10 @@ export interface PluginValidation {
   ok: boolean;
   path: string;
   name?: string;
+  /** Computed tree digest pin (`sha256:<hex>`); authors paste it into plugin.json `digest` to pin. */
+  digest?: string;
+  /** Declared plugin.json pin, when present and well-formed. */
+  declaredDigest?: string;
   issues: PluginIssue[];
 }
 
@@ -30,7 +35,10 @@ export function validatePluginPath(path: string): PluginValidation {
   }
   const isDir = statSync(path).isDirectory();
   const manifestPath = isDir ? join(path, "plugin.json") : path;
+  const rootDir = isDir ? path : dirname(path);
   let name: string | undefined;
+  let digest: string | undefined;
+  let declaredDigest: string | undefined;
   if (!existsSync(manifestPath)) {
     warn(`no plugin.json manifest — ${BRAND.proseName} will load skills/commands by directory convention only`);
   } else {
@@ -53,6 +61,29 @@ export function validatePluginPath(path: string): PluginValidation {
         const v = validateHooksConfig(manifest.hooks, { source: "plugin.json" });
         for (const e of v.errors) err(`plugin.json hooks: ${e}`);
       }
+      // Digest pinning: a declared pin is verified before load — a
+      // mismatch refuses by name (tampered/corrupt archive), it never
+      // degrades to a warning. No pin = unsigned, named as such.
+      try {
+        digest = treeDigest(rootDir, {
+          replaceRootFile: { name: "plugin.json", bytes: canonicalManifestBytes(manifest) },
+        }).digest;
+      } catch (e) {
+        if (e instanceof PluginDigestError) err(e.message);
+        else throw e;
+      }
+      if (manifest.digest !== undefined) {
+        const pin = parseDigestPin(manifest.digest);
+        if (!pin) err(`plugin.json: 'digest' must be a pin of the form sha256:<64 hex> (got ${JSON.stringify(manifest.digest).slice(0, 80)})`);
+        else {
+          declaredDigest = pin;
+          if (digest && pin !== digest) {
+            err(`plugin.json digest mismatch — declared ${shortDigest(pin)}, computed ${shortDigest(digest)}: plugin bytes changed since pinning (tampered or corrupt); refusing to treat as valid. Re-pin only from a trusted source.`);
+          }
+        }
+      } else if (digest) {
+        warn(`no digest pin in plugin.json — unsigned; pin it by adding "digest": "${digest}"`);
+      }
     }
   }
   if (isDir) {
@@ -68,5 +99,5 @@ export function validatePluginPath(path: string): PluginValidation {
       }
     }
   }
-  return { ok: !issues.some((i) => i.severity === "error"), path, ...(name ? { name } : {}), issues };
+  return { ok: !issues.some((i) => i.severity === "error"), path, ...(name ? { name } : {}), ...(digest ? { digest } : {}), ...(declaredDigest ? { declaredDigest } : {}), issues };
 }

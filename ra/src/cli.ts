@@ -299,7 +299,7 @@ if (args[0] === "plugins") {
   validateFlags({
     bool: ["--json", "--with-hooks", "--apply-mcp"],
     maxPositional: 2,
-    usage: "ra plugins [import <name> [--with-hooks] [--apply-mcp] | list-imported | remove <name>] [--json]",
+    usage: "ra plugins [import <name> [--with-hooks] [--apply-mcp] | list-imported | verify [name] | remove <name>] [--json]",
   });
   const { pluginsCommand, listStoresText, detectStores } = await import("./commands/plugins.ts");
   const asJson = args.includes("--json");
@@ -1752,6 +1752,7 @@ if (args[0] === "plugin") {
   else {
     console.log(`${APP_NAME} plugin validate: ${target}`);
     for (const issue of result.issues) console.log(`  ${issue.severity === "error" ? "✗" : "○"} ${issue.message}`);
+    if (result.digest) console.log(`  digest: ${result.digest}${result.declaredDigest === result.digest ? " (declared pin verified)" : result.declaredDigest ? " (declared pin MISMATCH)" : " (unpinned — add as plugin.json \"digest\" to pin)"}`);
     console.log(result.ok ? "  ✓ valid" : "  ✗ invalid — fix the errors above, then re-validate");
   }
   process.exit(result.ok ? 0 : 1);

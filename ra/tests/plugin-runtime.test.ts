@@ -11,6 +11,7 @@ import {
   type RegisteredHook,
 } from "../src/plugins/hook-shim.ts";
 import { importEntry, loadManifest, removeImported } from "../src/plugins/import.ts";
+import { hookDefsDigest } from "../src/plugins/digest.ts";
 import { execToolBlock } from "../src/agent.ts";
 
 let HOME = "";
@@ -186,6 +187,7 @@ describe("default-deny opt-in", () => {
     const m = loadManifest(HOME);
     const rec = m.imports.find((i) => i.name === "caveman")!;
     rec.hookDefs = [{ event: "PreToolUse", matcher: "bash", command: "echo block-it >&2; exit 2", timeout: 5 }];
+    rec.hookDigest = hookDefsDigest(rec.hookDefs);
     writeFileSync(manifest(), JSON.stringify(m, null, 2));
     resetHookRuntimeCache();
     process.env.RA_PLUGIN_HOOKS = "on";
@@ -205,6 +207,7 @@ describe("default-deny opt-in", () => {
     const m = loadManifest(HOME);
     const rec = m.imports.find((i) => i.name === "caveman")!;
     rec.hookDefs = [{ event: "PreToolUse", matcher: "bash", command: "exit 2" }];
+    rec.hookDigest = hookDefsDigest(rec.hookDefs);
     writeFileSync(manifest(), JSON.stringify(m, null, 2));
     resetHookRuntimeCache();
     process.env.RA_PLUGIN_HOOKS = "on";

@@ -62,14 +62,14 @@ describe("Egyptian styling opt-in", () => {
   });
   test("anubis splash banner: plain by default, hieroglyph opt-in", () => {
     expect(renderSplash(undefined, {})).not.toMatch(HIEROGLYPH);
-    expect(renderSplash(undefined, {})).toContain("RA");
+    expect(renderSplash(undefined, {})).toContain("FEVERBUG");
     expect(renderSplash(undefined, { RA_EGYPTIAN: "1" })).toMatch(HIEROGLYPH);
     expect(renderSplash("pharaonic", {})).not.toMatch(HIEROGLYPH);
   });
   test("TUI brand glyph: plain by default, hieroglyph opt-in, ASCII wins", () => {
     expect(getTuiGlyphs(false, {}).brand).not.toMatch(HIEROGLYPH);
     expect(getTuiGlyphs(false, { RA_EGYPTIAN: "1" }).brand).toMatch(HIEROGLYPH);
-    expect(getTuiGlyphs(true, { RA_EGYPTIAN: "1" }).brand).toBe("RA");
+    expect(getTuiGlyphs(true, { RA_EGYPTIAN: "1" }).brand).toBe("FB");
     const header = buildHeader({
       width: 56, app: "RA", version: "1", profile: "default",
       glyphs: getTuiGlyphs(false, {}),

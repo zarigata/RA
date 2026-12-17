@@ -141,7 +141,9 @@ describe("CLI compat untouched by slice 4", () => {
   test("RA_* env still honoured: RA_EGYPTIAN opt-in only, default splash plain", () => {
     const plain = run(["splash"]);
     expect(plain.code).toBe(0);
-    // TUI splash labels are a later slice; default must carry no hieroglyphs.
+    // P12.5 slice 5: splash labels FeverBug; default no hieroglyphs.
+    expect(plain.out).toContain(`${BRAND.displayName}`);
+    expect(plain.out).not.toContain("Relic Agent");
     expect(plain.out).not.toMatch(/[\u{13000}-\u{1342F}]/u);
   });
 });

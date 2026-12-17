@@ -372,7 +372,7 @@ async function handleInput(
     if (cmd === "/rewind") {
       const { rewindSession } = await import("../server/session.ts");
       const marks = session.checkpoints ?? [];
-      if (!marks.length) { reply("no checkpoints yet — RA marks one before each turn"); return; }
+      if (!marks.length) { reply(`no checkpoints yet — ${APP_NAME} marks one before each turn`); return; }
       const target = arg ? Number(arg) : marks[marks.length - 1]!.messageIndex;
       try {
         const result = await rewindSession(session, target);

@@ -4,6 +4,7 @@
 import { visibleWidth, truncateVisible } from "./markdown.ts";
 import { t } from "../i18n.ts";
 import { diffLines, diffStats, intoHunks } from "../diff.ts";
+import { BRAND } from "../brand.ts";
 
 export interface MenuEntry {
   label: string;
@@ -116,7 +117,7 @@ export function renderShortcutsOverlay(opts: {
 }): string[] {
   const W = opts.screenW, H = opts.screenH;
   const out: string[] = [];
-  out.push(opts.style.bar(fit(W, t("  ?  RA shortcuts — click or press any key to close  "))));
+  out.push(opts.style.bar(fit(W, t("  ?  {0} shortcuts — click or press any key to close  ", BRAND.proseName))));
   out.push("");
   for (const [k, v] of SHORTCUTS) {
     const key = opts.style.bar(` ${k} `);
@@ -159,7 +160,7 @@ export function renderOnboardingOverlay(opts: {
 
   lines.push("");
   lines.push(fit(W, " ".repeat(x0) + st.accent(`╭${"─".repeat(boxW - 2)}╮`)));
-  lines.push(fit(W, " ".repeat(x0) + pad(st.strong(t("  Welcome to RA ({0})", opts.version)))));
+  lines.push(fit(W, " ".repeat(x0) + pad(st.strong(t("  Welcome to {0} ({1})", BRAND.proseName, opts.version)))));
   lines.push(fit(W, " ".repeat(x0) + pad(st.muted(t("  the swiss-army terminal agent — for first-timers and pros")))));
 
   if (opts.step === 1) {
@@ -178,9 +179,9 @@ export function renderOnboardingOverlay(opts: {
     lines.push(fit(W, " ".repeat(x0) + pad("")));
     lines.push(fit(W, " ".repeat(x0) + pad(t("  Step 3/3 — what do you want to do first? (click or ↑↓ + enter)"))));
     const actions: Array<[string, string, string]> = [
-      [t("Build something"), "/quick ", t("describe an app — RA plans, codes and verifies it")],
+      [t("Build something"), "/quick ", t("describe an app — {0} plans, codes and verifies it", BRAND.proseName)],
       [t("Get opinions"), "/moa ", t("several agents review a problem and synthesize")],
-      [t("Just chat"), "", t("type anything — RA answers and can use tools")],
+      [t("Just chat"), "", t("type anything — {0} answers and can use tools", BRAND.proseName)],
     ];
     actions.forEach(([label, prefix, detail], i) => {
       const marker = i === opts.selectedTheme ? st.accent("▌") : " ";
@@ -240,7 +241,7 @@ export function renderSetupOverlay(opts: {
 
   lines.push("");
   lines.push(fit(W, " ".repeat(x0) + st.accent(`╭${"─".repeat(boxW - 2)}╮`)));
-  lines.push(fit(W, " ".repeat(x0) + pad(st.strong(t("  Welcome to RA ({0})", opts.version)))));
+  lines.push(fit(W, " ".repeat(x0) + pad(st.strong(t("  Welcome to {0} ({1})", BRAND.proseName, opts.version)))));
   lines.push(fit(W, " ".repeat(x0) + pad(st.strong(t("  Step 1/3 — find your models")))));
   lines.push(fit(W, " ".repeat(x0) + pad("")));
   // live scan log (or the phase line when nothing has printed yet)

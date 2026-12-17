@@ -1,4 +1,4 @@
-// tui/app.ts — RA full-screen terminal UI (opencode-inspired).
+// tui/app.ts — FeverBug full-screen terminal UI (opencode-inspired).
 // Startup splash with a gradient ASCII logo over a tiled background, unified
 // fuzzy "/" palette (commands, agents, files, sessions, models, themes),
 // right-click context menus, "?" shortcuts overlay, first-run onboarding,
@@ -66,9 +66,9 @@ const TIPS = [
   "? shows every shortcut",
   "agent:builder <task> delegates straight to the coder agent",
   "@src/app.ts attaches a file to your prompt",
-  "/theme re-skins RA instantly — it stays after restart",
+  "/theme re-skins {0} instantly — it stays after restart",
   "/moa asks several agents and synthesizes one answer",
-].map((s) => t(s));
+].map((s) => t(s, APP_NAME));
 
 export async function startTui(opts: TuiOptions): Promise<void> {
   ensureRaDirs();
@@ -161,7 +161,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   let savedTheme = prefs.theme;
   stdin.setRawMode(true);
   stdin.resume();
-  stdout.write(ALT_ENTER + CURSOR_HIDE + PASTE_ENTER + (prefs.mouse !== false ? MOUSE_ENTER : "") + OSC_TITLE(`RA — ${opts.cwd}`));
+  stdout.write(ALT_ENTER + CURSOR_HIDE + PASTE_ENTER + (prefs.mouse !== false ? MOUSE_ENTER : "") + OSC_TITLE(`${APP_NAME} — ${opts.cwd}`));
 
   // Detect the terminal background (OSC 11) so a light terminal gets a light
   // theme by default. Best effort with a short timeout.
@@ -1066,7 +1066,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       case "/rewind": {
         const { rewindSession } = await import("../server/session.ts");
         const marks = session.checkpoints ?? [];
-        if (!marks.length) { push("activity", t("no checkpoints yet — RA marks one before each turn")); scheduleRender(); return true; }
+        if (!marks.length) { push("activity", t("no checkpoints yet — {0} marks one before each turn", APP_NAME)); scheduleRender(); return true; }
         const target = arg ? Number(arg) : marks[marks.length - 1]!.messageIndex;
         if (!Number.isInteger(target)) { push("activity", t("usage: /rewind [message-index] — marks: {0}", marks.map((m) => m.messageIndex).join(", "))); scheduleRender(); return true; }
         try {
@@ -1849,7 +1849,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
           return;
         }
         if (ev.kind === "press" && ev.button === "right") {
-          modal = { kind: "menu", x: ev.x, y: ev.y, title: "RA", entries: mainMenuEntries(), selected: 0 };
+          modal = { kind: "menu", x: ev.x, y: ev.y, title: APP_NAME, entries: mainMenuEntries(), selected: 0 };
           render();
           return;
         }
@@ -1919,11 +1919,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         if (paletteOpen) {
           const hit = rowHitbox.get(ev.y);
           if (hit !== undefined) { activateRow(hit); return; }
-          if (ev.y === 1) { modal = { kind: "menu", x: ev.x, y: ev.y, title: "RA", entries: mainMenuEntries(), selected: 0 }; render(); return; }
+          if (ev.y === 1) { modal = { kind: "menu", x: ev.x, y: ev.y, title: APP_NAME, entries: mainMenuEntries(), selected: 0 }; render(); return; }
           if (ev.y < screenHeight - 3) closePalette();
           return;
         }
-        if (ev.y === 1) { modal = { kind: "menu", x: ev.x, y: ev.y, title: "RA", entries: mainMenuEntries(), selected: 0 }; render(); return; }
+        if (ev.y === 1) { modal = { kind: "menu", x: ev.x, y: ev.y, title: APP_NAME, entries: mainMenuEntries(), selected: 0 }; render(); return; }
         if (ev.y >= screenHeight - 1) { openPalette("theme:"); return; }
         return;
       }

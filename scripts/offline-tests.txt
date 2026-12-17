@@ -278,3 +278,4 @@ ra/tests/brand-inventory.test.ts
 ra/tests/brand-registry.test.ts
 ra/tests/board-feverbug.test.ts
 ra/tests/cli-feverbug.test.ts
+ra/tests/tui-feverbug.test.ts

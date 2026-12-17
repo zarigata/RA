@@ -4,15 +4,18 @@ import { APP_NAME, renderSplash, renderTaskComplete, renderStageProgress, hostTa
 // RFC 5737 TEST-NET-1 documentation address — never a real host.
 const LAN_URL = "http://192.0.2.50:11434";
 
-describe("RA TUI branding", () => {
-  test("APP_NAME is RA", () => {
-    expect(APP_NAME).toBe("RA");
+describe("FeverBug TUI branding (P12.5 slice 5)", () => {
+  test("APP_NAME is FeverBug (BRAND registry prose name)", async () => {
+    const { BRAND } = await import("../../ra/src/brand.ts");
+    expect(APP_NAME).toBe(BRAND.proseName);
+    expect(APP_NAME).toBe("FeverBug");
   });
 
-  test("splash shows RA", () => {
-    const splash = renderSplash();
-    expect(splash).toContain("RA");
-    expect(splash).toContain("TUI");
+  test("splash shows FEVERBUG, no Relic Agent", () => {
+    const splash = renderSplash(undefined, {});
+    expect(splash).toContain("FEVERBUG");
+    expect(splash).toContain("FeverBug TUI");
+    expect(splash).not.toContain("Relic Agent");
   });
 
   test("splash shows prefer policy", () => {
@@ -29,10 +32,10 @@ describe("RA TUI branding", () => {
     expect(renderSplash()).toContain(RA_VERSION);
   });
 
-  test("task complete banner shows RA", () => {
+  test("task complete banner shows FeverBug", () => {
     const done = renderTaskComplete("fix bug", ["thoth", "ptah"], "summary");
-    expect(done).toContain("RA");
-    expect(done).toContain("dev cycle complete");
+    expect(done).toContain("FeverBug ✓ done");
+    expect(done).toContain("FeverBug dev cycle complete.");
   });
 
   test("task complete embeds lane/prefer/intent", () => {
@@ -43,7 +46,7 @@ describe("RA TUI branding", () => {
       elapsed: "elapsed: 6.2s",
       files: "files: 1",
     });
-    expect(done).toContain("RA ✓ done");
+    expect(done).toContain("FeverBug ✓ done");
     expect(done).toContain("RA lane thoth@50");
     expect(done).toContain("RA intent code");
     expect(done).toContain("RA prefer small@50");

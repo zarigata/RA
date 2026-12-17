@@ -1,0 +1,57 @@
+$ feverbug splash + TUI labels  (width=40, phase=before; box renderers do not rewrap)
+
+== header ==
+ ◆ RA 26961.0 · default
+ RA RA 26961.0 · default   [ascii glyphs]
+
+== splash (default env) ==
+╭ RA TUI ──────────────────────────────────────────────── ╮
+│ RA                                                      │
+│ Relic Agent — Mixture-of-Agents Terminal Dev            │
+│ v26961.0  ·  theme: Stone                               │
+│ RA prefer small@local → big@cloud  (localhost fallback) │
+╰ ───────────────────────────────────────────────────────── ╯
+
+== roles ==
+╭ RA /roles ─────── ╮
+│ ROLE     MODEL    │
+│ planner  qwen3:4b │
+│ builder  glm-5.2  │
+╰ ─────────────────── ╯
+
+== stage ==
+╭ RA pipeline ───────────────────────────────── ╮
+│ stage: planner                                │
+│ model: glm-5.2  [BIG/cloud @cloud]  took 42ms │
+│                                               │
+│ plan preview                                  │
+╰ ─────────────────────────────────────────────── ╯
+
+== done (machine lines verbatim) ==
+╭ RA ✓ done ─────────────────────── ╮
+│ task: fix bug                     │
+│ stages: planner → builder         │
+│ RA lane thoth@local → ptah@cloud  │
+│ RA intent code                    │
+│ RA prefer small@local → big@cloud │
+│                                   │
+│ summary                           │
+│                                   │
+│ RA dev cycle complete.            │
+╰ ─────────────────────────────────── ╯
+
+== shortcuts (first 3 lines) ==
+  ?  RA shortcuts — click or press any…
+
+    /  search everything — commands,…
+
+== onboarding (first 6 lines) ==
+  ╭──────────────────────────────────────╮  
+  │  Welcome to RA (26961.0)             │  
+  │  the swiss-army terminal agent — for…│  
+  │                                      │  
+  │  Step 3/3 — what do you want to do f…│  
+  │  ▌Build something — describe an app…│   
+  │   Get opinions — several agents revi…│  
+  │   Just chat — type anything — RA ans…│  
+  │                                      │  

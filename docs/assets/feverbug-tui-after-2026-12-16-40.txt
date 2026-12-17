@@ -1,0 +1,57 @@
+$ feverbug splash + TUI labels  (width=40, phase=after; box renderers do not rewrap)
+
+== header ==
+ ◆ FeverBug 26961.0 · default
+ FB FeverBug 26961.0 · default   [ascii glyphs]
+
+== splash (default env) ==
+╭ FeverBug TUI ────────────────────────────────────────── ╮
+│ FEVERBUG                                                │
+│ Code like it's 1999. Think like it's tomorrow.          │
+│ v26961.0  ·  theme: Stone                               │
+│ RA prefer small@local → big@cloud  (localhost fallback) │
+╰ ───────────────────────────────────────────────────────── ╯
+
+== roles ==
+╭ FeverBug /roles ─ ╮
+│ ROLE     MODEL    │
+│ planner  qwen3:4b │
+│ builder  glm-5.2  │
+╰ ─────────────────── ╯
+
+== stage ==
+╭ FeverBug pipeline ─────────────────────────── ╮
+│ stage: planner                                │
+│ model: glm-5.2  [BIG/cloud @cloud]  took 42ms │
+│                                               │
+│ plan preview                                  │
+╰ ─────────────────────────────────────────────── ╯
+
+== done (machine lines verbatim) ==
+╭ FeverBug ✓ done ───────────────── ╮
+│ task: fix bug                     │
+│ stages: planner → builder         │
+│ RA lane thoth@local → ptah@cloud  │
+│ RA intent code                    │
+│ RA prefer small@local → big@cloud │
+│                                   │
+│ summary                           │
+│                                   │
+│ FeverBug dev cycle complete.      │
+╰ ─────────────────────────────────── ╯
+
+== shortcuts (first 3 lines) ==
+  ?  FeverBug shortcuts — click or pres…
+
+    /  search everything — commands,…
+
+== onboarding (first 6 lines) ==
+  ╭──────────────────────────────────────╮  
+  │  Welcome to FeverBug (26961.0)       │  
+  │  the swiss-army terminal agent — for…│  
+  │                                      │  
+  │  Step 3/3 — what do you want to do f…│  
+  │  ▌Build something — describe an app…│   
+  │   Get opinions — several agents revi…│  
+  │   Just chat — type anything — FeverB…│  
+  │                                      │  

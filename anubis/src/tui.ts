@@ -1,10 +1,15 @@
-// src/tui.ts — RA-branded terminal UI (pure render + task display)
+// src/tui.ts — FeverBug terminal UI (pure render + task display).
+// P12.5 slice 5: visible labels sourced from the BRAND registry
+// (ra/src/brand.ts — imports only anubis/src/version.ts, so no cycle;
+// anubis already reaches into ra/ in runner.ts). Compat untouched:
+// RA_* env, machine-greppable RA prefer/lane/intent lines, role keys.
 
 import { formatBox, HIEROGLYPHS, getPalette, DEFAULT_UI_CONFIG, egyptianStylingEnabled, roleDisplayName } from "./ui.ts";
 import { RA_VERSION } from "./version.ts";
+import { BRAND } from "../../ra/src/brand.ts";
 
-export const APP_NAME = "RA";
-export const APP_TAGLINE = "Relic Agent — Mixture-of-Agents Terminal Dev";
+export const APP_NAME = BRAND.proseName;
+export const APP_TAGLINE = BRAND.tagline;
 
 /**
  * Host tag for display and bash greps: "cloud", "local", the last octet of an
@@ -40,8 +45,8 @@ export function renderSplash(
   const palette = getPalette(themeOverride ?? DEFAULT_UI_CONFIG.palette);
   // P10.5: hieroglyphs only under explicit RA_EGYPTIAN opt-in.
   const title = egyptianStylingEnabled(env)
-    ? `${HIEROGLYPHS.ANUBIS}  ${APP_NAME}  ${HIEROGLYPHS.ANUBIS}`
-    : APP_NAME;
+    ? `${HIEROGLYPHS.ANUBIS}  ${BRAND.displayName}  ${HIEROGLYPHS.ANUBIS}`
+    : BRAND.displayName;
   const banner = [
     title,
     APP_TAGLINE,

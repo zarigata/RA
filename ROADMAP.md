@@ -1760,3 +1760,39 @@ checklist, queued under P12.5):
     EXE/CRT), (a) production assets, (c) marketing/README,
     (d) checklist. Next: TUI labels or full theme, director
     eyeball on slices 1-4 first.
+  - Slice 5 DONE 2026-12-16 (director eyeball owed, crew eyeball
+    provisional): TUI labels/splash — `anubis/src/tui.ts`
+    APP_NAME/APP_TAGLINE sourced from `ra/src/brand.ts` BRAND
+    registry (direct import; brand imports only
+    `anubis/src/version.ts`, no cycle), splash title FEVERBUG +
+    registry tagline, roles/pipeline/done boxes FeverBug, flows
+    into full-screen header/input/welcome/prompt, OSC window
+    title, main-menu title, /theme tip, checkpoint lines;
+    shortcuts + onboarding welcome/details FeverBug via i18n
+    templates (20 locale lines re-keyed, brand interpolated);
+    ASCII brand glyph FB (prose initials, not a command).
+    Plain by default, hieroglyphs only `RA_EGYPTIAN=1` opt-in,
+    no splash/audio by default (P10.5 preserved). Compat
+    untouched: launchers, `RA_*` env, `~/.ra`, `RA.md`, JSON/
+    machine fields, exit codes, command names/flags, persisted
+    rows, machine-greppable `RA RESULT/lane/intent/prefer`
+    lines, approval text verbatim, role keys. Captures
+    before/after 40/80/120 cols (box renderers do not rewrap):
+    `docs/assets/feverbug-tui-{before,after}-2026-12-16-
+    {40,80,120}.txt`. Proof: new `ra/tests/tui-feverbug.test.ts`
+    7 tests (registry sourcing, default/opt-in/hostile env,
+    40/80/120 header/shortcuts/onboarding, machine lines);
+    scoped neighbours 111/0; full ra offline list 2 chunks
+    3,739 pass / 26 fail under fleet contention (load ~22, VM
+    reboot mid-run) — 23 timeout fails solo/extended-timeout
+    green, brand-inventory regen fixed same slice, 2
+    `sessions --json` spawn-buffer fails pre-existing env
+    (9,694 real-HOME sessions, JSON truncated) -> effective
+    3,763 pass / 2 pre-existing env fails; anubis 394 pass /
+    5 skip / 0 fail across 42 files. Residuals: TUI skill prose
+    (`ra/src/tui/native.ts`), other command modules' prose
+    (doctor/status/selfcheck formatters), generated workflow
+    contents, full theme (dark/light/system, EXE/CRT),
+    (a) production assets, (c) marketing/README, (d) checklist.
+    Next: native.ts TUI prose or full theme, director eyeball
+    on slices 1-5 first.

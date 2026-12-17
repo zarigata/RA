@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { formatSelfcheck } from "../src/selfcheck.ts";
 
 describe("formatSelfcheck", () => {
-  test("returns RA branding even when endpoints are down", async () => {
+  test("returns FeverBug TUI branding even when endpoints are down", async () => {
     const { ok, text } = await formatSelfcheck(
       { model: "ollama-cloud/glm-5.2", small_model: "ollama-lan/qwen3.8:latest" },
       {
@@ -11,7 +11,7 @@ describe("formatSelfcheck", () => {
       },
     );
     expect(ok).toBe(false);
-    expect(text).toContain("RA TUI");
+    expect(text).toContain("FeverBug TUI");
     expect(text).toContain("RA ping");
     expect(text).toContain("RA lanes");
     expect(text).toContain("RA models");

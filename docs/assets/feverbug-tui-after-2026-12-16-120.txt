@@ -1,0 +1,57 @@
+$ feverbug splash + TUI labels  (width=120, phase=after; box renderers do not rewrap)
+
+== header ==
+ ◆ FeverBug 26961.0  ·  default  ·  small qwen3:4b  ·  big glm-5.2  ·  small@local · big@cloud
+ FB FeverBug 26961.0  ·  default  ·  small ?  ·  big ?   [ascii glyphs]
+
+== splash (default env) ==
+╭ FeverBug TUI ────────────────────────────────────────── ╮
+│ FEVERBUG                                                │
+│ Code like it's 1999. Think like it's tomorrow.          │
+│ v26961.0  ·  theme: Stone                               │
+│ RA prefer small@local → big@cloud  (localhost fallback) │
+╰ ───────────────────────────────────────────────────────── ╯
+
+== roles ==
+╭ FeverBug /roles ─ ╮
+│ ROLE     MODEL    │
+│ planner  qwen3:4b │
+│ builder  glm-5.2  │
+╰ ─────────────────── ╯
+
+== stage ==
+╭ FeverBug pipeline ─────────────────────────── ╮
+│ stage: planner                                │
+│ model: glm-5.2  [BIG/cloud @cloud]  took 42ms │
+│                                               │
+│ plan preview                                  │
+╰ ─────────────────────────────────────────────── ╯
+
+== done (machine lines verbatim) ==
+╭ FeverBug ✓ done ───────────────── ╮
+│ task: fix bug                     │
+│ stages: planner → builder         │
+│ RA lane thoth@local → ptah@cloud  │
+│ RA intent code                    │
+│ RA prefer small@local → big@cloud │
+│                                   │
+│ summary                           │
+│                                   │
+│ FeverBug dev cycle complete.      │
+╰ ─────────────────────────────────── ╯
+
+== shortcuts (first 3 lines) ==
+  ?  FeverBug shortcuts — click or press any key to close                                                               
+
+    /  search everything — commands, agents, files, models, themes                                                    
+
+== onboarding (first 6 lines) ==
+                        ╭──────────────────────────────────────────────────────────────────────╮                        
+                        │  Welcome to FeverBug (26961.0)                                       │                        
+                        │  the swiss-army terminal agent — for first-timers and pros           │                        
+                        │                                                                      │                        
+                        │  Step 3/3 — what do you want to do first? (click or ↑↓ + enter)      │                        
+                        │  ▌Build something — describe an app — FeverBug plans, codes and veri…│                        
+                        │   Get opinions — several agents review a problem and synthesize      │                        
+                        │   Just chat — type anything — FeverBug answers and can use tools     │                        
+                        │                                                                      │                        

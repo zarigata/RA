@@ -1,9 +1,10 @@
-// tui/chrome.ts — terminal chrome primitives for RA.
+// tui/chrome.ts — terminal chrome primitives for FeverBug.
 // Pure helpers keep glyph selection and responsive labels testable outside a TTY.
 
 import { truncateVisible } from "./markdown.ts";
 import { t } from "../i18n.ts";
 import type { StatusKind } from "../../../anubis/src/ui.ts";
+import { BRAND } from "../brand.ts";
 
 export interface TuiGlyphs {
   brand: string;
@@ -34,7 +35,8 @@ export const UNICODE_GLYPHS: TuiGlyphs = {
 };
 
 export const ASCII_GLYPHS: TuiGlyphs = {
-  brand: "RA",
+  // ASCII initials of the prose name (not a command; `fb` stays unregistered).
+  brand: BRAND.proseName.replace(/[^A-Z]/g, ""),
   user: ">",
   assistant: "*",
   warning: "!",

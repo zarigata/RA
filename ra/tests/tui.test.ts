@@ -150,7 +150,7 @@ describe("responsive TUI chrome", () => {
     expect(useAsciiGlyphs({ TERM: "dumb" })).toBe(true);
     expect(getTuiGlyphs(false, {}).brand).toBe("◆");
     expect(getTuiGlyphs(false, { RA_EGYPTIAN: "1" }).brand).toBe("𓂀");
-    expect(getTuiGlyphs(true).brand).toBe("RA");
+    expect(getTuiGlyphs(true).brand).toBe("FB");
   });
 
   test("header collapses cleanly on narrow terminals", () => {

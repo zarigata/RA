@@ -1661,3 +1661,31 @@ checklist, queued under P12.5):
     (c) marketing/README, (d) checklist. Next: slice 2 Board
     body-copy labels or CLI labels, director eyeball on slice 1
     first.
+  - Slice 2 DONE 2026-12-16 (`16d3bf1`, director eyeball owed,
+    crew eyeball provisional): Board body copy — server-rendered
+    starter/advanced prose (composer lede/hint/stop-note,
+    how-it-works, skills + workflows ledes, skill import/new
+    forms incl. labels/placeholders/aria, undo empty/point,
+    conversations lede + teaching-empty, approval-panel
+    aria-label, advanced registry note FeverBug-owned) says
+    FeverBug via `BRAND.proseName`; client twins of the same
+    phrases follow. Compat untouched (`~/.ra`, `RA.md`, ids,
+    routes, env, JSON, CLI). Rendered-text count on live daemon
+    (temp HOME): FeverBug 3 -> 29, standalone RA 54 -> 28.
+    Captures before/after desktop+narrow:
+    `docs/assets/feverbug-board-body-{before,after}-2026-12-16-
+    {desktop,narrow}.png` (narrow overflow 0, no console
+    errors). Proof: board-feverbug +4 tests (13/0); scoped
+    neighbours 184/0 across 9 files; full ra offline list in
+    2 chunks 4,130 pass / 5 fail / 2 skip — 2 `sessions --json`
+    spawn-buffer fails pre-existing on clean tree (real-HOME
+    session count), sessions-v2 fork + daemon SSE-cap
+    contention fails solo-green, brand-inventory doc regen
+    fixed same slice (3 files solo 38/0) -> effective 4,133
+    pass / 2 pre-existing env fails; anubis 394 pass / 5 skip /
+    0 fail across 42 files. Residuals: client dynamic strings
+    + API plainMessages still say RA (slice 3), CLI
+    labels/help/version, full theme, (a) production assets,
+    (c) marketing/README, (d) checklist. Next: slice 3 client
+    dynamic + API plain-message labels, director eyeball on
+    slices 1-2 first.

@@ -1761,7 +1761,7 @@ if (args[0] === "eval") {
 
 if (args[0] === "harness") {
   validateFlags({
-    value: ["--assume-model", "--owned-by", "--context-window", "--cwd", "--rationale", "--suite", "--tolerance", "--from", "--served-file", "--provider", "--max-age-days", "--profile", "--arm", "--variable", "--value"],
+    value: ["--assume-model", "--owned-by", "--context-window", "--cwd", "--rationale", "--suite", "--tolerance", "--from", "--served-file", "--provider", "--max-age-days", "--removal-warn-days", "--profile", "--arm", "--variable", "--value"],
     bool: ["--json", "--dry-run", "--allow-synthetic"],
     maxPositional: 2,
     usage: "ra harness list|show <model>|resolve <model>|config <model> [--profile <id>]|config-diff <model> [--profile <id>]|arms|ablate --arm <id> --variable <kind> --value <v>|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]",
@@ -1992,6 +1992,12 @@ if (args[0] === "harness") {
       maxAgeDays = Number(ageFlag);
       if (!Number.isInteger(maxAgeDays) || maxAgeDays < 0) { console.error("ra harness audit: --max-age-days needs a non-negative integer"); process.exit(EXIT.USAGE); }
     }
+    let removalWarnDays: number | undefined;
+    const removalFlag = flagValue("--removal-warn-days");
+    if (removalFlag != null) {
+      removalWarnDays = Number(removalFlag);
+      if (!Number.isInteger(removalWarnDays) || removalWarnDays < 0) { console.error("ra harness audit: --removal-warn-days needs a non-negative integer"); process.exit(EXIT.USAGE); }
+    }
     let servedIds: string[] | null = null;
     const servedFile = flagValue("--served-file");
     const providerName = flagValue("--provider");
@@ -2016,7 +2022,7 @@ if (args[0] === "harness") {
       }
     }
     const evidence = a.collectLiveEvidence(it.defaultRunsDir(root));
-    const report = a.auditHarness({ evidence, servedIds, maxAgeDays });
+    const report = a.auditHarness({ evidence, servedIds, maxAgeDays, removalWarnDays });
     console.log(asJson ? JSON.stringify(report, null, 2) : a.formatAuditReport(report));
     process.exit(report.ok ? 0 : 1);
   }

@@ -23,6 +23,20 @@
 //   checkpoint-moved pinned dated checkpoint differs from the tag on
 //                    the latest live evidence or on a served id
 //                    resolving to the profile
+//   removal-passed   vendor-scheduled removal date is today or past
+//                    — the lane is dead, a finding, not a warning
+//   removal-date-invalid catalog removal date is not a real
+//                    calendar day — named, never silently ignored
+//
+// A removal still ahead but inside the warn window is a WARNING
+// (removalWarnings, like known-floating aliases without evidence):
+// named with model + date + successor while there is still lead
+// time to move, without failing the audit a month early. It
+// escalates to removal-passed on the date itself. Removal checks
+// run for every profile carrying a removal annotation, evidence
+// or not: the annotation is explicit catalog fact (only annotated
+// profiles can fire, so no signal drowning) and a dead lane breaks
+// routing whether or not it was ever benched.
 //
 // Known-floating profiles without live evidence and audited profiles
 // whose checkpoint is unknown are named in the report (warnings /
@@ -39,6 +53,7 @@ import { join } from "node:path";
 import {
   checkpointTagFromModelId,
   isCheckpointTag,
+  isRemovalDate,
   listHarnessProfiles,
   resolveHarnessDetailed,
   type HarnessProfile,
@@ -61,7 +76,10 @@ export type AuditFindingKind =
   | "not-served"
   | "unmapped-served"
   | "floating-alias"
-  | "checkpoint-moved";
+  | "checkpoint-moved"
+  | "removal-scheduled"
+  | "removal-passed"
+  | "removal-date-invalid";
 
 export interface AuditFinding {
   kind: AuditFindingKind;
@@ -78,6 +96,9 @@ export interface AuditReport {
   /** Served ids checked, or null when no served list was supplied. */
   servedChecked: number | null;
   findings: AuditFinding[];
+  /** Removals inside the warn window (kind removal-scheduled); warnings, not findings — exit stays 0. */
+  removalWarnings: AuditFinding[];
+  removalWarnDays: number;
   /** Profiles known-floating (named even without live evidence). */
   floatingAliases: string[];
   /** Audited profiles with no checkpoint pin/floating mark — unknown, named. */
@@ -86,6 +107,9 @@ export interface AuditReport {
 
 /** PROVISIONAL: live evidence older than this is stale (meta-watch 2026-12-11). */
 export const DEFAULT_MAX_AGE_DAYS = 14;
+
+/** PROVISIONAL: warn this many days before a scheduled removal (meta-watch 2026-12-13). */
+export const DEFAULT_REMOVAL_WARN_DAYS = 30;
 
 /**
  * Collect per-profile live evidence from bench summaries in a runs
@@ -165,11 +189,18 @@ export interface AuditInput {
   servedIds?: string[] | null;
   now?: Date;
   maxAgeDays?: number;
+  /** Warn window before a scheduled removal; negative = no warnings, findings still fire. */
+  removalWarnDays?: number;
 }
 
 export function auditHarness(input: AuditInput): AuditReport {
   const profiles = input.profiles ?? listHarnessProfiles();
   const maxAgeDays = input.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS;
+  const removalWarnDays =
+    input.removalWarnDays != null && Number.isFinite(input.removalWarnDays)
+      ? Math.floor(input.removalWarnDays)
+      : DEFAULT_REMOVAL_WARN_DAYS;
+  const removalWarnings: AuditFinding[] = [];
   const now = input.now ?? new Date();
   const findings: AuditFinding[] = [];
 
@@ -219,6 +250,49 @@ export function auditHarness(input: AuditInput): AuditReport {
         kind: "checkpoint-moved",
         subject: p.id,
         detail: `pinned checkpoint ${p.checkpoint.tag} but latest live evidence is stamped ${evCheckpoint} — evidence describes different weights than the pin`,
+      });
+    }
+  }
+
+  // Scheduled-removal watcher (meta-watch 2026-12-13).
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  for (const p of profiles) {
+    if (!p.removal) continue;
+    const { date, successor, note } = p.removal;
+    if (!isRemovalDate(date)) {
+      findings.push({
+        kind: "removal-date-invalid",
+        subject: p.id,
+        detail: `catalog removal date ${JSON.stringify(date)} is not a real calendar date (YYYY-MM-DD) — fix the catalog entry; an unreadable removal date is never treated as no removal`,
+      });
+      continue;
+    }
+    const daysUntil = Math.round((Date.parse(`${date}T00:00:00Z`) - todayUtc) / 86_400_000);
+    if (daysUntil > removalWarnDays) continue; // far future: silent
+    let successorText: string;
+    if (!successor) {
+      successorText = "no successor recorded — record the successor lane";
+    } else if (successor === p.id) {
+      successorText = `successor ${successor} is the profile itself — not a successor lane`;
+    } else {
+      const resolved = resolveHarnessDetailed(successor, profiles);
+      successorText =
+        resolved.source !== "inferred" && resolved.profile.id !== p.id
+          ? `move to successor lane ${resolved.profile.id}`
+          : `successor ${successor} does not resolve to any catalog profile — record a real successor lane`;
+    }
+    const provenance = note ? ` (${note})` : "";
+    if (daysUntil <= 0) {
+      findings.push({
+        kind: "removal-passed",
+        subject: p.id,
+        detail: `scheduled removal ${date} ${daysUntil === 0 ? "is today" : `passed ${-daysUntil}d ago`}${provenance} — this lane is dead or dying; ${successorText}`,
+      });
+    } else {
+      removalWarnings.push({
+        kind: "removal-scheduled",
+        subject: p.id,
+        detail: `scheduled removal ${date} in ${daysUntil}d${provenance} — ${successorText} before the date`,
       });
     }
   }
@@ -274,9 +348,12 @@ export function auditHarness(input: AuditInput): AuditReport {
   }
 
   findings.sort((a, b) => a.subject.localeCompare(b.subject) || a.kind.localeCompare(b.kind));
+  removalWarnings.sort((a, b) => a.subject.localeCompare(b.subject));
   return {
     ok: findings.length === 0,
     maxAgeDays,
+    removalWarnings,
+    removalWarnDays,
     auditedProfiles: audited.length,
     servedChecked,
     findings,
@@ -298,8 +375,12 @@ export function formatAuditReport(r: AuditReport): string {
     for (const f of r.findings) lines.push(`  ${f.kind} ${f.subject}: ${f.detail}`);
     lines.push(`${r.findings.length} finding(s) — re-bench, re-map, or retire each named profile`);
   }
-  // Named even when clean: known-floating aliases without live
+  // Named even when clean: removals inside the warn window (lead
+  // time to move lanes), known-floating aliases without live
   // evidence, and audited profiles whose checkpoint is unknown.
+  for (const w of r.removalWarnings) {
+    lines.push(`  warning ${w.kind} ${w.subject}: ${w.detail}`);
+  }
   const findingSubjects = new Set(r.findings.filter((f) => f.kind === "floating-alias").map((f) => f.subject));
   for (const id of r.floatingAliases) {
     if (!findingSubjects.has(id)) {

@@ -85,6 +85,7 @@ ra/tests/explorer.test.ts
 ra/tests/fallback.test.ts
 ra/tests/harness-arms.test.ts
 ra/tests/harness-audit.test.ts
+ra/tests/harness-removal-watcher.test.ts
 ra/tests/harness-checkpoint.test.ts
 ra/tests/harness-iterate.test.ts
 ra/tests/harness-matrix.test.ts

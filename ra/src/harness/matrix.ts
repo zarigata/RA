@@ -52,6 +52,23 @@ export interface ProfileCheckpoint {
   note?: string;
 }
 
+/**
+ * Scheduled removal (meta-watch 2026-12-13): vendors retire model
+ * ids on a published schedule (Copilot removals due 2026-12-14);
+ * `ra harness audit` used to name superseded ids only after the
+ * fact. `date` is the vendor-stated removal day (YYYY-MM-DD, real
+ * calendar date — never invented; absent = no known removal).
+ * `successor` is the profile id / lane to move to, when the vendor
+ * or the catalog names one; audit checks it resolves to a real
+ * profile and never fabricates one. `note` carries provenance
+ * (where the date was read).
+ */
+export interface ProfileRemoval {
+  date: string;
+  successor?: string;
+  note?: string;
+}
+
 export interface HarnessProfile {
   /** Canonical profile id, e.g. "claude-opus-5.5". */
   id: string;
@@ -100,6 +117,8 @@ export interface HarnessProfile {
   toolOutput: { headTailChars: number; errorContextLines: number };
   /** Dated-checkpoint pin / known-floating mark; absent = unknown. */
   checkpoint?: ProfileCheckpoint;
+  /** Vendor-scheduled removal date + successor; absent = none known. */
+  removal?: ProfileRemoval;
 }
 
 type ProfilePatch = Partial<Omit<HarnessProfile, "id" | "model" | "family" | "tier" | "aliases">>;
@@ -341,6 +360,7 @@ function profile(
     compaction: merged.compaction!,
     toolOutput: merged.toolOutput!,
     ...(merged.checkpoint ? { checkpoint: merged.checkpoint } : {}),
+    ...(merged.removal ? { removal: merged.removal } : {}),
   };
 }
 
@@ -1160,6 +1180,22 @@ export function checkpointTagFromModelId(modelId: string): string | null {
   return m[1]!;
 }
 
+/**
+ * Strict removal date: YYYY-MM-DD naming a real calendar day
+ * (2026-02-30 and 2026-13-01 are malformed, never rolled over or
+ * treated as fresh). Round-trips through Date.UTC so impossible
+ * days fail instead of silently shifting.
+ */
+export function isRemovalDate(date: unknown): date is string {
+  if (typeof date !== "string") return false;
+  const m = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (y < 2000 || y > 2100) return false;
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d;
+}
+
 /** Human checkpoint state: pinned tag, known-floating, or unknown. */
 export function describeCheckpoint(p: HarnessProfile): string {
   if (p.checkpoint?.tag) return `pinned ${p.checkpoint.tag}`;
@@ -1216,6 +1252,22 @@ export function validateProfile(p: HarnessProfile): string[] {
       errors.push("checkpoint.note must be a string of at most 500 chars");
     }
   }
+  if (p.removal) {
+    const r = p.removal;
+    if (!isRemovalDate(r.date)) {
+      errors.push("removal.date must be a real calendar date (YYYY-MM-DD)");
+    }
+    if (r.successor !== undefined) {
+      if (typeof r.successor !== "string" || !r.successor.trim() || r.successor.length > 128) {
+        errors.push("removal.successor must be a non-empty profile id of at most 128 chars");
+      } else if (r.successor === p.id) {
+        errors.push("removal.successor must not be the profile itself");
+      }
+    }
+    if (r.note !== undefined && (typeof r.note !== "string" || r.note.length > 500)) {
+      errors.push("removal.note must be a string of at most 500 chars");
+    }
+  }
   return errors;
 }
 
@@ -1246,6 +1298,9 @@ export function formatProfile(p: HarnessProfile): string {
     `  roles planner ${p.roles.planner} builder ${p.roles.builder} critic ${p.roles.critic} scout ${p.roles.scout} (best: ${bestRole(p)})`,
     `  cost ${p.costTier} · latency ${p.latencyTier}`,
     `  checkpoint ${describeCheckpoint(p)}${p.checkpoint?.note ? ` — ${p.checkpoint.note}` : ""}`,
+    ...(p.removal
+      ? [`  removal scheduled ${p.removal.date}${p.removal.successor ? ` · successor ${p.removal.successor}` : " · no successor recorded"}${p.removal.note ? ` — ${p.removal.note}` : ""}`]
+      : []),
     ...(p.notes ? [`  notes: ${p.notes}`] : []),
   ].join("\n");
 }

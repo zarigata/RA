@@ -1,0 +1,11 @@
+RA harness audit — pinned-model removal-date watcher (fixture catalog, fixed today 2026-12-17, default 30d warn window)
+Before this slice the same fixture reported: clean, ok=true, findings=0 (removal dates ignored).
+After:
+harness audit: 1 evidence-bearing profiles, evidence cap 14d, served-id checks skipped (no --served-file/--provider)
+  removal-date-invalid acme-0.7: catalog removal date "2026-02-30" is not a real calendar date (YYYY-MM-DD) — fix the catalog entry; an unreadable removal date is never treated as no removal
+  removal-passed acme-0.9: scheduled removal 2026-12-01 passed 16d ago — this lane is dead or dying; move to successor lane acme-2.0
+2 finding(s) — re-bench, re-map, or retire each named profile
+  warning removal-scheduled acme-0.8: scheduled removal 2026-12-25 in 8d — no successor recorded — record the successor lane before the date
+  warning removal-scheduled acme-1.0: scheduled removal 2026-12-20 in 3d (fixture vendor notice) — move to successor lane acme-2.0 before the date
+  checkpoint unknown for 1 audited profile(s): acme-1.0 — unknown, not assumed pinned
+ok=false findings=2 removalWarnings=2 removalWarnDays=30

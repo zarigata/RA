@@ -149,6 +149,10 @@ export function sandboxSettings(context: CommandContext) {
 const secretPath = /(?:^|\/)(?:\.env(?:\..*)?|\.netrc|\.npmrc|id_(?:rsa|ed25519)(?:\.pub)?|credentials(?:\.json)?|auth\.json)$|\.(?:pem|key)$/i;
 const controlPath = /(?:^|\/)(?:\.git|\.ra|\.agents|\.codex)(?:\/|$)|(?:^|\/)(?:AGENTS|RA)\.md$/i;
 const within = (root: string, path: string) => path === root || path.startsWith(root + sep);
+/** Agent-state / control path test on a project-relative path (.ra, .git, AGENTS.md…). */
+export function isControlRelPath(rel: string): boolean {
+  return controlPath.test(rel);
+}
 export function assertFileAccess(path: string, write: boolean, cwd?: string): void {
   if (existsSync(path)) path = realpathSync(path);
   if (secretPath.test(path)) throw new Error("Access to credential files is blocked; provide a redacted example instead");

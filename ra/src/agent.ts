@@ -270,6 +270,7 @@ old text 2
 new text 2
 >>>>>>> NEW`);
   }
+  if (want("EDIT")) sections.push("Or: MOVE old/path new/path   (rename a file; destination approval required, never onto agent state like .ra/)");
   if (want("READ")) sections.push("Or: READ path/to/file");
   if (want("OUTPUT")) sections.push("Or: OUTPUT <id> [start-end]   (retrieve exact omitted lines of a shaped tool output; ids appear in [RA tool-output ...] markers)");
   if (want("OUTLINE")) sections.push("Or: OUTLINE path/to/file");
@@ -515,7 +516,7 @@ export function loadProjectMemory(cwd: string): string {
  * single verb (the normal case) return [content] unchanged.
  */
 export function splitToolBlocks(content: string): string[] {
-  const verb = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
+  const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
   const lines = content.split("\n");
   const starts: number[] = [];
   let inFence = false;
@@ -555,7 +556,7 @@ export interface HarnessToolContext {
   steerPoll?: () => string[];
 }
 
-const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
+const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
 
 /**
  * Validate a PreToolUse hook's updatedInput against the tool grammar:
@@ -642,7 +643,7 @@ async function execToolBlockInner(
   // Imported-hook runtime (Wave A): emit tool.execute.before for every
   // well-formed tool call. No-op (one manifest stat, cached) when no hooks
   // are enabled, so emissions without listeners stay cheap.
-  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
+  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
   // P6.4 task-fit subsetting: refuse out-of-subset verbs by name
   // before any hook or dispatch sees them.
   if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!)) {
@@ -688,9 +689,9 @@ async function execToolBlockInner(
     }
   }
   if (/^UNSUPPORTED_TOOL|<tool_calls>/i.test(content.trim())) return { done: false, note: "Error: unsupported tool call. Use the exact tool grammar from the system prompt." };
-  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
+  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
   if (requestedVerb) {
-    try { assertTool(ctx.capabilities, requestedVerb); }
+    try { assertTool(ctx.capabilities, requestedVerb === "move" ? "edit" : requestedVerb); }
     catch (error) { console.error(`RA permission denied: ${String(error)}`); return { done: false, note: `Error: ${String(error)}` }; }
   }
   // P8 W1-B1: the approval gate. `ask` (agent frontmatter or config)
@@ -773,12 +774,17 @@ async function execToolBlockInner(
     return out.blocked ? `Error: hook '${out.blockedBy}' blocked ${verb} ${path}: ${out.reason ?? "denied"}` : null;
   };
 
+  // Whole-file applies serialize per path (write-guard): concurrent
+  // agents queue in arrival order; the stale-read check inside each
+  // apply then decides who still holds a fresh baseline.
+  const applyLocked = (path: string, fn: () => string): Promise<string> =>
+    tools.withPathWriteLock(tools.safePath(ctx.cwd, path), fn);
   const write = content.match(/^WRITE[ \t]+([^\n]+)\n(`{3,})[^\n]*\n([\s\S]*)^\2[ \t]*$/im);
   if (write) {
     const writePath = write[1].trim().replace(/^["\']|["\']$/g, "");
     const d = await gateEdit("write", "write", writePath, tools.previewWrite(ctx, writePath, write[3].replace(/\n$/, "")), () => preEdit("write", writePath));
     if (d) return { done: false, note: d };
-    return { done: false, note: tools.toolWrite(ctx, writePath, write[3].replace(/\n$/, "")) };
+    return { done: false, note: await applyLocked(writePath, () => tools.toolWrite(ctx, writePath, write[3].replace(/\n$/, ""))) };
   }
   // P4.4 edit-format enforcement: the profile's format is the only one
   // accepted. Diff profiles apply via toolApplyEdit; whole-file profiles
@@ -790,7 +796,7 @@ async function execToolBlockInner(
     if (harness.profile.editFormat === "diff") {
       const d = await gateEdit("edit", "edit", editVerb[1], tools.previewApplyEdit(ctx, editVerb[1], editVerb[2], harness.profile), () => preEdit("edit", editVerb[1]));
       if (d) return { done: false, note: d };
-      return { done: false, note: tools.toolApplyEdit(ctx, editVerb[1], editVerb[2], harness.profile) };
+      return { done: false, note: await applyLocked(editVerb[1], () => tools.toolApplyEdit(ctx, editVerb[1], editVerb[2], harness.profile)) };
     }
   }
   const edit = content.match(
@@ -799,7 +805,7 @@ async function execToolBlockInner(
   if (edit) {
     const d = await gateEdit("edit", "edit", edit[1], tools.previewEdit(ctx, edit[1], edit[2], edit[3]), () => preEdit("edit", edit[1]));
     if (d) return { done: false, note: d };
-    return { done: false, note: tools.toolEdit(ctx, edit[1], edit[2], edit[3]) };
+    return { done: false, note: await applyLocked(edit[1], () => tools.toolEdit(ctx, edit[1], edit[2], edit[3])) };
   }
   const multiedit = content.match(/^MULTIEDIT\s+(\S+)\s*\n([\s\S]*)/im);
   if (multiedit) {
@@ -816,7 +822,29 @@ async function execToolBlockInner(
     if (!ops.length) return { done: false, note: "Error: MULTIEDIT had no edit blocks" };
     const d = await gateEdit("edit", "multiedit", multiedit[1], tools.previewMultiEdit(ctx, multiedit[1], ops), () => preEdit("multiedit", multiedit[1]));
     if (d) return { done: false, note: d };
-    return { done: false, note: tools.toolMultiEdit(ctx, multiedit[1], ops) };
+    return { done: false, note: await applyLocked(multiedit[1], () => tools.toolMultiEdit(ctx, multiedit[1], ops)) };
+  }
+  const move = content.match(/^MOVE[ \t]+(\S+)[ \t]+(\S+)/im);
+  if (move) {
+    const d = await denied("edit", "edit");
+    if (d) return { done: false, note: d };
+    const pe = await preEdit("move", move[2]!);
+    if (pe) return { done: false, note: pe };
+    // Destination approval (patch-move guard): always routed through
+    // the broker — prompt interactively, mode-auto in auto runs,
+    // named fail-closed denial headless.
+    const approved = await askApproval({
+      tool: "move",
+      summary: `move ${move[1]} -> ${move[2]}`,
+      detail: `Rename ${move[1]} to ${move[2]}. The destination is approved explicitly; moves onto agent state are refused by the tool regardless.`,
+      reason: "edit-review",
+    });
+    if (approved) return { done: false, note: approved };
+    const note = await tools.withPathWriteLocks(
+      [tools.safePath(ctx.cwd, move[1]!), tools.safePath(ctx.cwd, move[2]!)],
+      () => tools.toolMove(ctx, move[1]!, move[2]!, { destinationApproved: true }),
+    );
+    return { done: false, note };
   }
   const read = content.match(/^READ\s+(\S+)/im);
   if (read) {
@@ -1033,7 +1061,7 @@ async function execToolBlockInner(
   if (fence) {
     const d = await gateEdit("write", "write", fence[1], tools.previewWrite(ctx, fence[1], fence[2].trim()), () => preEdit("write", fence[1]));
     if (d) return { done: false, note: d };
-    return { done: false, note: tools.toolWrite(ctx, fence[1], fence[2].trim()) };
+    return { done: false, note: await tools.withPathWriteLock(tools.safePath(ctx.cwd, fence[1]), () => tools.toolWrite(ctx, fence[1], fence[2].trim())) };
   }
   // ponytail: bare-fence recovery — models that answer with a raw fenced file
   // (no WRITE verb, no "file:" label). Only when the agent may write and a
@@ -1048,14 +1076,14 @@ async function execToolBlockInner(
     if (fenceAll && innerWrite && innerWrite[2].trim()) {
       const d = await gateEdit("write", "write", innerWrite[1]!, tools.previewWrite(ctx, innerWrite[1]!, innerWrite[2]), () => preEdit("write", innerWrite[1]!));
       if (!d) {
-        return { done: false, note: tools.toolWrite(ctx, innerWrite[1]!, innerWrite[2]) + `\nRA: wrote ${innerWrite[1]} (WRITE was nested inside the fence)` };
+        return { done: false, note: await tools.withPathWriteLock(tools.safePath(ctx.cwd, innerWrite[1]!), () => tools.toolWrite(ctx, innerWrite[1]!, innerWrite[2])) + `\nRA: wrote ${innerWrite[1]} (WRITE was nested inside the fence)` };
       }
     }
     const name = content.match(/\b([\w.-]+\.(?:py|js|ts|tsx|jsx|sh|md|json|html|css|go|rs|java|c|cpp|rb|toml|yaml|yml))\b/);
     if (fenceAll && name && inner.trim() && !innerWrite) {
       const d = await gateEdit("write", "write", name[1]!, tools.previewWrite(ctx, name[1]!, inner), () => preEdit("write", name[1]!));
       if (!d) {
-        return { done: false, note: tools.toolWrite(ctx, name[1]!, inner) + `\nRA: wrote ${name[1]} from an unlabeled fence — use WRITE <path> for tracked edits.` };
+        return { done: false, note: await tools.withPathWriteLock(tools.safePath(ctx.cwd, name[1]!), () => tools.toolWrite(ctx, name[1]!, inner)) + `\nRA: wrote ${name[1]} from an unlabeled fence — use WRITE <path> for tracked edits.` };
       }
     }
   }
@@ -1526,7 +1554,10 @@ async function executeTaskAgent(
   env: Record<string, string>, maxSteps: number,
   opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[]; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset } = {},
 ): Promise<TaskResult> {
-  ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
+  // readFingerprints reset per run: optimistic-concurrency baselines are
+  // per agent session, so a subagent never inherits (and silently
+  // refreshes) its parent's read baseline.
+  ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal(), readFingerprints: undefined };
   const initialWrites = ctx.mutations!.count;
   // Continuation runs inherit edits from earlier runs — the no-edits guard
   // only applies when nothing has been written for this task yet.

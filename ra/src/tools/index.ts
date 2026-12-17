@@ -1,6 +1,6 @@
-import { runCommand, assertFileAccess, type SandboxConfig } from "../sandbox.ts";
+import { runCommand, assertFileAccess, isControlRelPath, type SandboxConfig } from "../sandbox.ts";
 import { assertTool, type AgentCapabilities } from "../permission.ts";
-import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, realpathSync, lstatSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, realpathSync, lstatSync, renameSync } from "node:fs";
 import { join, relative, resolve, dirname, sep } from "node:path";
 import { redact } from "../../../anubis/src/redact.ts";
 import { snapshotFile } from "../server/checkpoint.ts";
@@ -9,6 +9,12 @@ import { diagnoseFile, formatDiagnostics, findLspServer, hasLspServer, LspClient
 import { isLocalUrl } from "../airgap.ts";
 import { applyProfileEdit } from "../harness/wiring.ts";
 import type { HarnessProfile } from "../harness/matrix.ts";
+import {
+  recordFingerprint, recordFingerprintIfAbsent, recordWrittenFingerprint, staleReadRefusal, forgetFingerprint,
+  type ReadFingerprints,
+} from "../write-guard.ts";
+
+export { withPathWriteLock, withPathWriteLocks } from "../write-guard.ts";
 
 export interface ToolContext {
   cwd: string;
@@ -24,6 +30,12 @@ export interface ToolContext {
   capabilities?: AgentCapabilities;
   sandbox?: SandboxConfig;
   history?: Array<{ role: "user" | "assistant" | "system"; content: string }>;
+  /**
+   * Optimistic-concurrency read fingerprints (write-guard.ts): what
+   * this session last read per absolute path. Per agent run — the
+   * runner resets it per run so parallel agents never share a baseline.
+   */
+  readFingerprints?: ReadFingerprints;
   /** P6.4: session-side full tool outputs for OUTPUT retrieval. */
   toolOutputs?: import("../tool-output.ts").ToolOutputStore;
 }
@@ -116,10 +128,15 @@ export function toolRead(ctx: ToolContext, path: string, offset = 1, limit = 200
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "read");
   assertFileAccess(abs, false, ctx.cwd);
-  if (!existsSync(abs)) return `Error: file not found: ${path}`;
+  if (!existsSync(abs)) {
+    recordFingerprint(ctx, abs, null);
+    return `Error: file not found: ${path}`;
+  }
   const st = statSync(abs);
   if (st.isDirectory()) return listDir(ctx, path);
-  const lines = readFileSync(abs, "utf-8").split("\n");
+  const raw = readFileSync(abs);
+  recordFingerprint(ctx, abs, raw);
+  const lines = raw.toString("utf-8").split("\n");
   const slice = lines.slice(Math.max(0, offset - 1), offset - 1 + limit);
   return redact(slice.map((l, i) => `${offset + i}|${l}`).join("\n")).text;
 }
@@ -138,6 +155,8 @@ export function toolWrite(ctx: ToolContext, path: string, content: string): stri
   // Empty content is almost always a truncated or malformed tool call, not
   // intent. Fail loudly so the model retries with the actual content.
   if (!content.trim()) return `Error: WRITE to ${path} had empty content; emit the full file body inside the tool call`;
+  const stale = staleReadRefusal(ctx, abs, path);
+  if (stale) return stale;
   mkdirSync(dirname(abs), { recursive: true });
   // Snapshot before overwrite so the change is undoable.
   captureBaseline(ctx, abs);
@@ -145,6 +164,7 @@ export function toolWrite(ctx: ToolContext, path: string, content: string): stri
   // vibeguard: never write raw secrets into the project tree
   const safe = redact(content).text;
   writeFileSync(abs, safe, "utf-8");
+  recordWrittenFingerprint(ctx, abs, safe);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
   return `Wrote ${relative(ctx.cwd, abs)} (${safe.length} bytes)`;
@@ -154,6 +174,8 @@ export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr:
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "edit");
   assertFileAccess(abs, true, ctx.cwd);
+  const stale = staleReadRefusal(ctx, abs, path);
+  if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
   const content = readFileSync(abs, "utf-8");
@@ -161,7 +183,9 @@ export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr:
   if (!oldStr || content.split(oldStr).length !== 2) return `Error: old_string must match exactly once in ${path}`;
   captureBaseline(ctx, abs);
   snapshotFile(ctx.cwd, path);
-  writeFileSync(abs, redact(content.replace(oldStr, newStr)).text, "utf-8");
+  const edited = redact(content.replace(oldStr, newStr)).text;
+  writeFileSync(abs, edited, "utf-8");
+  recordWrittenFingerprint(ctx, abs, edited);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
   return `Edited ${relative(ctx.cwd, abs)}`;
@@ -182,6 +206,8 @@ export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, 
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "edit");
   assertFileAccess(abs, true, ctx.cwd);
+  const stale = staleReadRefusal(ctx, abs, path);
+  if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
   const content = readFileSync(abs, "utf-8");
@@ -191,7 +217,9 @@ export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, 
   }
   captureBaseline(ctx, abs);
   snapshotFile(ctx.cwd, path);
-  writeFileSync(abs, redact(applied.content).text, "utf-8");
+  const edited = redact(applied.content).text;
+  writeFileSync(abs, edited, "utf-8");
+  recordWrittenFingerprint(ctx, abs, edited);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
   return `Edited ${relative(ctx.cwd, abs)}`;
@@ -206,6 +234,8 @@ export function toolMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): st
   const abs = safePath(ctx.cwd, path);
   assertTool(ctx.capabilities, "multiedit");
   assertFileAccess(abs, true, ctx.cwd);
+  const stale = staleReadRefusal(ctx, abs, path);
+  if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
   let content = readFileSync(abs, "utf-8");
@@ -216,10 +246,68 @@ export function toolMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): st
   }
   captureBaseline(ctx, abs);
   snapshotFile(ctx.cwd, path);
-  writeFileSync(abs, redact(content).text, "utf-8");
+  const edited = redact(content).text;
+  writeFileSync(abs, edited, "utf-8");
+  recordWrittenFingerprint(ctx, abs, edited);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
   return `Edited ${relative(ctx.cwd, abs)} (${ops.length} edits)`;
+}
+
+
+/**
+ * MOVE (patch-move guard, 2026-12-06 meta-watch): rename a file.
+ * The destination is the dangerous half, so it is guarded by name:
+ * destination approval is required (dispatch routes it through the
+ * ApprovalBroker; direct callers must pass destinationApproved),
+ * moves onto agent state (.ra/.git/.agents/.codex, AGENTS.md/RA.md,
+ * credential files, the installed runtime) are refused, an existing
+ * destination is never clobbered, and a source changed since this
+ * session read it is a stale-read refusal like any other edit.
+ * Capability verb is "edit" (PROVISIONAL: no separate move verb, so
+ * whitelists/subsets that allow editing keep working).
+ */
+export function toolMove(
+  ctx: ToolContext,
+  src: string,
+  dest: string,
+  opts: { destinationApproved?: boolean } = {},
+): string {
+  const srcAbs = safePath(ctx.cwd, src);
+  const destAbs = safePath(ctx.cwd, dest);
+  assertTool(ctx.capabilities, "edit");
+  const rel = (abs: string) => relative(realpathSync(ctx.cwd), abs);
+  if (isControlRelPath(rel(destAbs))) {
+    return `Error: move refused (agent-state destination): ${dest} is agent state/control territory — moves onto it are never allowed. Pick a destination inside the project tree.`;
+  }
+  if (isControlRelPath(rel(srcAbs))) {
+    return `Error: move refused (agent-state source): ${src} is agent state/control territory — it cannot be moved by the agent.`;
+  }
+  try {
+    assertFileAccess(srcAbs, true, ctx.cwd);
+    assertFileAccess(destAbs, true, ctx.cwd);
+  } catch (e) {
+    return `Error: move refused (protected path): ${e instanceof Error ? e.message : String(e)}`;
+  }
+  if (!opts.destinationApproved) {
+    return `Error: move refused (destination approval required): MOVE ${src} -> ${dest} needs destination approval before it applies.`;
+  }
+  if (!existsSync(srcAbs)) return `Error: file not found: ${src}`;
+  if (statSync(srcAbs).isDirectory()) return `Error: ${src} is a directory; MOVE renames files only`;
+  if (existsSync(destAbs)) return `Error: move refused (destination exists): ${dest} already exists — refusing to clobber it. Move it aside or pick another destination.`;
+  const stale = staleReadRefusal(ctx, srcAbs, src) ?? staleReadRefusal(ctx, destAbs, dest);
+  if (stale) return stale;
+  const raw = readFileSync(srcAbs);
+  captureBaseline(ctx, srcAbs);
+  captureBaseline(ctx, destAbs);
+  snapshotFile(ctx.cwd, src);
+  mkdirSync(dirname(destAbs), { recursive: true });
+  renameSync(srcAbs, destAbs);
+  forgetFingerprint(ctx, srcAbs);
+  recordWrittenFingerprint(ctx, destAbs, raw);
+  if (ctx.mutations) ctx.mutations.count++;
+  if (ctx.filesWritten && !ctx.filesWritten.includes(destAbs)) ctx.filesWritten.push(destAbs);
+  return `Moved ${relative(ctx.cwd, srcAbs)} -> ${relative(ctx.cwd, destAbs)}`;
 }
 
 // ------------------------------------------------------------------
@@ -238,9 +326,14 @@ function readForPreview(ctx: ToolContext, path: string): { abs: string; content:
   } catch (e) {
     return { error: `Error: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if (!existsSync(abs)) return { error: `Error: file not found: ${path}` };
+  if (!existsSync(abs)) {
+    recordFingerprintIfAbsent(ctx, abs, null);
+    return { error: `Error: file not found: ${path}` };
+  }
   if (statSync(abs).isDirectory()) return { error: `Error: ${path} is a directory; use LIST on it or READ a file inside it` };
-  return { abs, content: readFileSync(abs, "utf-8") };
+  const raw = readFileSync(abs);
+  recordFingerprintIfAbsent(ctx, abs, raw);
+  return { abs, content: raw.toString("utf-8") };
 }
 
 export function previewWrite(ctx: ToolContext, path: string, content: string): EditPreview {
@@ -252,7 +345,9 @@ export function previewWrite(ctx: ToolContext, path: string, content: string): E
     return { ok: false, error: `Error: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (!content.trim()) return { ok: false, error: `Error: WRITE to ${path} had empty content; emit the full file body inside the tool call` };
-  return { ok: true, oldText: existsSync(abs) ? readFileSync(abs, "utf-8") : "", newText: redact(content).text };
+  const raw = existsSync(abs) ? readFileSync(abs) : null;
+  recordFingerprintIfAbsent(ctx, abs, raw);
+  return { ok: true, oldText: raw?.toString("utf-8") ?? "", newText: redact(content).text };
 }
 
 export function previewEdit(ctx: ToolContext, path: string, oldStr: string, newStr: string): EditPreview {

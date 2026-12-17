@@ -29,6 +29,7 @@
 // (agent.ts caller-owned StageTimer, like repairTotals).
 
 import { createHash } from "node:crypto";
+import type { CompactionPolicyKind } from "../compaction.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { outputReserve } from "../../../anubis/src/context-limits.ts";
 import type { HarnessProfile } from "./matrix.ts";
@@ -46,9 +47,9 @@ import {
 
 export const RESOLVED_CONFIG_SCHEMA = 1;
 
-/** Compaction policy kinds a caller can record (P11.3). */
-export type CompactionPolicyKind = "auto-threshold" | "none" | "prune";
-export const COMPACTION_POLICY_KINDS: readonly CompactionPolicyKind[] = ["auto-threshold", "none", "prune"];
+/** Compaction policy kinds a caller can record (P11.3). Single
+ * source in compaction.ts, where the live loop enforces them. */
+export { COMPACTION_POLICY_KINDS, type CompactionPolicyKind } from "../compaction.ts";
 /** Reasoning-in-history modes a caller can record (P11.3/P11.4). */
 export type ReasoningInHistory = "keep" | "strip";
 
@@ -209,13 +210,15 @@ export interface ResolvedConfig {
     };
     compactionPolicy: {
       /** Policy kind (P11.3 Lens deltas): "auto-threshold" = summary
-       * compaction at the profile threshold (RA today); "none" = no
-       * compaction (mini-swe fragment); "prune" = prune old tool
-       * outputs first, summary-compact only if still over threshold
-       * (opencode fragment). Caller-recorded when given, else derived
-       * from the profile threshold; numbers stay in
-       * context.compaction (not duplicated here). Scaffolding record:
-       * the live compaction loop does not yet enforce none/prune. */
+       * compaction at the profile threshold (RA default); "none" = no
+       * compaction (mini-swe fragment; critical-pressure checkpoint
+       * still guards); "prune" = prune old tool outputs at the same
+       * triggers, no summary compaction (opencode-inspired fragment).
+       * Caller-recorded when given, else derived from the profile
+       * threshold; numbers stay in context.compaction (not duplicated
+       * here). Enforced live by the agent loop when passed as the
+       * runTaskAgent compactionPolicy option (opt-in; unset = the
+       * auto-threshold default). */
       kind: "auto-threshold" | "none" | "prune" | "none-recorded";
       trigger: "fraction-of-context-budget" | "never" | "unknown";
       /** Model that summarises, when recorded; null = not recorded. */

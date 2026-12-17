@@ -58,8 +58,9 @@ export interface ArmRunConfig {
   tools: string[];
   maxSteps: number;
   /** Compaction policy kind (P11.3); absent = profile-derived
-   * auto-threshold. Scaffolding record — live loop enforcement of
-   * none/prune is a named residual, not claimed here. */
+   * auto-threshold. Enforced live when a runner passes it as the
+   * runTaskAgent compactionPolicy option; this planner stays
+   * record-only (live ablation runs need director budget). */
   compactionPolicy?: CompactionPolicyKind;
   /** Reasoning-in-history mode (P11.3); absent = not recorded. */
   reasoningInHistory?: ReasoningInHistory;
@@ -170,7 +171,7 @@ export const ABLATION_VARIABLES = {
     fields: ["tools.verbs", "settings.disabledFeatures"],
   },
   "compaction-policy": {
-    describe: "compaction policy kind (auto-threshold summary vs none vs prune-then-compact; scaffolding record, live enforcement residual)",
+    describe: "compaction policy kind (auto-threshold summary vs none vs prune-only; enforced live via the runTaskAgent compactionPolicy option)",
     fields: ["settings.compactionPolicy.kind", "settings.compactionPolicy.trigger", "settings.disabledFeatures"],
   },
   "reasoning-in-history": {

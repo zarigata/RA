@@ -30,6 +30,11 @@ export interface ContextStats {
   compactions: number;
   /** P6.4: one record per compaction (survival-contract evidence). */
   compactionEvents?: import("./compaction.ts").CompactionEvent[];
+  /** P11.3: opt-in compaction policy in force; absent = default
+   * auto-threshold (default run record unchanged). */
+  compactionPolicy?: import("./compaction.ts").CompactionPolicyKind;
+  /** P11.3: prune passes performed (prune policy only). */
+  prunes?: number;
   /** Context-pressure escalations to a bigger-window model. */
   escalations: number;
 }

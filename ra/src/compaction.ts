@@ -363,3 +363,104 @@ export interface CompactionEvent {
   /** Verbatim rules carried through the fold. */
   verbatimRules: number;
 }
+
+// ------------------------------------------------- compaction policy (P11.3)
+//
+// Live enforcement of the compaction-policy ablation variable.
+// Default (unset / "auto-threshold") is the summary compaction above,
+// unchanged. The two opt-in arms exist so a one-variable ablation
+// measures a real behaviour difference, not a record-only label:
+//
+// - "none": no compaction at either trigger site (mini-swe fragment).
+//   Safety is NOT removed with it: the adaptive loop's
+//   critical-pressure checkpoint (and low-context wrap-up) still
+//   fire, so a none-arm run checkpoints/resumes instead of silently
+//   overflowing the window.
+// - "prune": at the same trigger points, old tool-output bodies are
+//   pruned instead of summary-compacted (opencode-inspired fragment;
+//   RA's arm is prune-ONLY — no summary fallback, or the variable
+//   would measure two changes). If nothing is prunable the history
+//   is left untouched and the critical checkpoint remains the guard.
+
+/** Compaction policy kinds a run can enforce (P11.3). */
+export type CompactionPolicyKind = "auto-threshold" | "none" | "prune";
+export const COMPACTION_POLICY_KINDS: readonly CompactionPolicyKind[] = ["auto-threshold", "none", "prune"];
+
+/**
+ * Validate an opt-in compaction policy by name. Unset resolves to
+ * the default "auto-threshold"; a present-but-unknown value is
+ * REFUSED (throws, naming the value) — never silently coerced to a
+ * valid arm, which would mislabel the run record.
+ */
+export function resolveCompactionPolicy(value: unknown): CompactionPolicyKind {
+  if (value === undefined) return "auto-threshold";
+  if (value === "auto-threshold" || value === "none" || value === "prune") return value;
+  throw new Error(
+    `Invalid compactionPolicy: ${JSON.stringify(String(value)).slice(0, 80)} (expected "auto-threshold" | "none" | "prune")`,
+  );
+}
+
+/** Tool-result bodies at or below this size are never pruned: small
+ * results (errors, confirmations) carry signal out of proportion to
+ * their size. PROVISIONAL bound, retunable from ablation traces. */
+export const PRUNE_MIN_TOOL_RESULT_CHARS = 1_000;
+
+export interface PruneResult {
+  messages: CompactionMessage[];
+  /** Tool-result messages whose body was replaced by a marker. */
+  pruned: number;
+  /** Characters removed across all pruned bodies. */
+  charsRemoved: number;
+}
+
+/**
+ * Pure: prune old tool outputs from the middle of the history.
+ *
+ * Precise contract (message shapes are the loop's {role, content}[]):
+ * - Head anchor (system + first user/task message) and the verbatim
+ *   tail (newest `verbatimTail` messages, min 2 — same rule as
+ *   planCompactionV2) are kept byte-for-byte.
+ * - In the middle span, ONLY user messages shaped "Tool result:\n…"
+ *   with content longer than PRUNE_MIN_TOOL_RESULT_CHARS are pruned.
+ *   User/assistant turns are never dropped or rewritten wholesale.
+ * - A pruned body is replaced by an honest marker naming the policy,
+ *   the removed size, and the body's first line (identity), so the
+ *   model knows output was removed and can re-run the tool. A
+ *   trailing loop instruction ("Continue …" / "Watchdog: …") after
+ *   the tool body is preserved verbatim.
+ * - Already-pruned markers are left alone (idempotent).
+ * Returns null when nothing is prunable. Input is never mutated.
+ */
+export function pruneToolOutputs(
+  messages: CompactionMessage[],
+  opts: { verbatimTail: number },
+): PruneResult | null {
+  let idx = 0;
+  if (messages[0]?.role === "system") idx = 1;
+  const firstUser = messages.findIndex((m, i) => i >= idx && m.role === "user");
+  if (firstUser >= 0) idx = firstUser + 1;
+  const tailCount = Math.max(2, opts.verbatimTail);
+  const tailStart = Math.max(idx, messages.length - tailCount);
+  let pruned = 0;
+  let charsRemoved = 0;
+  const out = messages.map((m, i) => {
+    if (i < idx || i >= tailStart) return m;
+    if (m.role !== "user" || !m.content.startsWith("Tool result:\n")) return m;
+    if (m.content.length <= PRUNE_MIN_TOOL_RESULT_CHARS) return m;
+    if (m.content.startsWith("Tool result:\n[pruned")) return m;
+    const body = m.content.slice("Tool result:\n".length);
+    // Preserve a trailing loop instruction appended after the body.
+    const suffixAt = body.search(/\n(?:Continue |Watchdog:)/);
+    const kept = suffixAt >= 0 ? body.slice(suffixAt) : "";
+    const removed = suffixAt >= 0 ? body.slice(0, suffixAt) : body;
+    const firstLine = removed.split("\n", 1)[0]!.slice(0, 120);
+    const marker =
+      `Tool result:\n[pruned by compaction policy "prune": ${removed.length} chars of old tool output removed` +
+      `${firstLine ? `; began: ${firstLine}` : ""}. Re-run the tool if you need it again.]${kept}`;
+    pruned++;
+    charsRemoved += m.content.length - marker.length;
+    return { role: m.role, content: marker };
+  });
+  if (pruned === 0) return null;
+  return { messages: out, pruned, charsRemoved };
+}

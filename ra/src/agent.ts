@@ -80,9 +80,12 @@ import {
   buildReinjectionSet,
   COMPACTION_NARRATIVE_PROMPT,
   planCompactionV2,
+  pruneToolOutputs,
   renderReinjection,
+  resolveCompactionPolicy,
   type CompactionEvent,
   type CompactionPlanV2,
+  type CompactionPolicyKind,
 } from "./compaction.ts";
 import { shapeToolOutput, ToolOutputStore } from "./tool-output.ts";
 import { subsetAllows, subsetRefusal, toolSubsetForRole, type ToolSubset } from "./tool-subsets.ts";
@@ -1376,6 +1379,17 @@ export interface RunTaskAgentOptions {
    * readable even when the run throws. Absent = internal timer,
    * snapshot attached to the result. */
   stageTimings?: StageTimer;
+  /**
+   * P11.3 compaction-policy ablation variable, enforced live.
+   * Absent / "auto-threshold" = summary compaction at the profile
+   * threshold (default, unchanged). "none" = no compaction at either
+   * trigger site; the critical-pressure checkpoint still guards
+   * against silent overflow. "prune" = prune old tool outputs at the
+   * same triggers instead of summary-compacting (no summary
+   * fallback). Unknown values are refused by name before the run
+   * starts — never coerced to a valid arm.
+   */
+  compactionPolicy?: CompactionPolicyKind;
 }
 
 export async function runTaskAgent(
@@ -1384,6 +1398,9 @@ export async function runTaskAgent(
 ): Promise<TaskResult> {
   if (!/^[a-z][a-z0-9_-]{0,63}$/i.test(role)) throw new Error(`Invalid agent role: ${role}`);
   const opts = typeof maxStepsOrOpts === "number" ? { maxSteps: maxStepsOrOpts } : maxStepsOrOpts;
+  // P11.3: refuse a hostile/mistyped compaction policy by name before
+  // any model call — a coerced arm would mislabel the run record.
+  resolveCompactionPolicy(opts.compactionPolicy);
   const maxSteps = opts.maxSteps ?? 16;
   return withAgentRun({ limits: config.agent_limits, tree: activeTracker, renderer: activeStreamRenderer, signal: ctx.signal }, () =>
     withAgentScope(role, task, () => runAdaptive(role, task, config, ctx, env, maxSteps, opts)));
@@ -1412,7 +1429,12 @@ async function runAdaptive(
   const repairTotals = runOpts.repairTotals ?? { attempts: 0, failures: 0 };
   const stageTimer = runOpts.stageTimings ?? new StageTimer();
   const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated, toolCallAttempts: repairTotals.attempts, toolCallFailures: repairTotals.failures, ...(stageTimer.measured ? { stageTimings: stageTimer.snapshot() } : {}) });
-  const stats: ContextStats = { windowTokens: 0, usedTokens: 0, source: "", resumes: 0, compactions: 0, escalations: 0 };
+  const stats: ContextStats = { windowTokens: 0, usedTokens: 0, source: "", resumes: 0, compactions: 0, escalations: 0,
+    // P11.3: name the opt-in arm on the run record; absent = default
+    // auto-threshold, record byte-identical to before.
+    ...(runOpts.compactionPolicy && runOpts.compactionPolicy !== "auto-threshold"
+      ? { compactionPolicy: runOpts.compactionPolicy }
+      : {}) };
   const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
   // P6.4: stats ride both paths — legacy compaction events must land
   // in the run record too, never vanish with the non-adaptive branch.
@@ -1423,7 +1445,7 @@ async function runAdaptive(
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy });
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1438,7 +1460,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1461,7 +1483,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[] } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[]; compactionPolicy?: CompactionPolicyKind } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1917,6 +1939,23 @@ async function executeTaskAgent(
       void runImportedHooksFor("context.compact", { trigger, summarize: plan.summarize.length, cwd: ctx.cwd }, ctx.cwd);
     } catch { /* compaction is best-effort */ }
   };
+  // P11.3: the opt-in arm in force for this run (validated in
+  // runTaskAgent; unset = auto-threshold, the path above unchanged).
+  const compactionPolicy = resolveCompactionPolicy(opts.compactionPolicy);
+  /** P11.3 prune arm: replace old tool-output bodies with honest
+   * markers at a compaction trigger point. No summary call, no
+   * PreCompact hook (that payload is summary-specific); the pass is
+   * counted on the run record and named to the renderer. Returns
+   * false when nothing was prunable — history untouched, and the
+   * critical-pressure checkpoint remains the overflow guard. */
+  const performPrune = (renderer: ((text: string) => void) | undefined): boolean => {
+    const result = pruneToolOutputs(messages, { verbatimTail: harness.profile.compaction.verbatimTail });
+    if (!result) return false;
+    messages.splice(0, messages.length, ...result.messages);
+    if (opts.stats) opts.stats.prunes = (opts.stats.prunes ?? 0) + 1;
+    renderer?.(`\n\x1b[2m[RA compaction policy "prune": ${result.pruned} old tool output(s) pruned · ${result.charsRemoved} chars removed · no summary compaction]\x1b[0m\n`);
+    return true;
+  };
   let lowWarned = false;
   let spawnDisabled = false;
   let effectiveSteps = steps;
@@ -1978,7 +2017,10 @@ async function executeTaskAgent(
       });
       if (start.blocked) return `Subagent spawn blocked by hook '${start.blockedBy}': ${start.reason ?? "denied"}`;
     }
-    const result = await runTaskAgent(subRole, subTask, config, ctx, env, 4);
+    // P11.3: subagents inherit the arm — a compacting subagent inside
+    // a none/prune run would confound the variable.
+    const result = await runTaskAgent(subRole, subTask, config, ctx, env,
+      opts.compactionPolicy ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy } : 4);
     if (hooks.hasHooks("SubagentStop")) {
       await hooks.fire("SubagentStop", {
         subagent: { role: subRole, kind: "llm", model: result.model, harnessProfile: result.harness, taskId: subRole },
@@ -2043,13 +2085,21 @@ async function executeTaskAgent(
         thresholdChars: Math.max(8_000, thresholdTokens * 4),
         verbatimTail: harness.profile.compaction.verbatimTail,
       });
-      if (plan && i - lastCompactStep >= 3) {
+      // P11.3 arms: "none" skips compaction entirely (the pressure
+      // checks below still checkpoint at critical — no silent
+      // overflow); "prune" prunes tool outputs at this same trigger
+      // instead of summary-compacting.
+      if (plan && i - lastCompactStep >= 3 && compactionPolicy !== "none") {
         lastCompactStep = i;
-        await performCompaction(plan, i, thresholdTokens, {
-          tokensUsed: ledger.usedTokens(messages),
-          tokensRemaining: ledger.remaining(messages),
-          contextPressure: pressure,
-        }, renderer, "auto");
+        if (compactionPolicy === "prune") {
+          performPrune(renderer);
+        } else {
+          await performCompaction(plan, i, thresholdTokens, {
+            tokensUsed: ledger.usedTokens(messages),
+            tokensRemaining: ledger.remaining(messages),
+            contextPressure: pressure,
+          }, renderer, "auto");
+        }
       }
       const after = ledger.pressure(messages);
       if (after === "critical") return checkpoint("low-context");
@@ -2063,14 +2113,20 @@ async function executeTaskAgent(
         messages.push({ role: "user", content: lowContextNotice(remaining) });
         renderer?.(`\n\x1b[2m[RA context low: ~${remaining} tokens left — wrapping up for a continuation run]\x1b[0m\n`);
       }
-    } else if (!compacted) {
+    } else if (!compacted && compactionPolicy !== "none") {
+      // Legacy single-shot site; P11.3 arms apply here too ("none"
+      // above, "prune" instead of the summary fold, same latch).
       const plan = planCompactionV2(messages, {
         thresholdChars: COMPACTION_THRESHOLD_CHARS,
         verbatimTail: harness.profile.compaction.verbatimTail,
       });
       if (plan) {
         compacted = true;
-        await performCompaction(plan, i, Math.floor(COMPACTION_THRESHOLD_CHARS / 4), undefined, renderer, "manual-threshold");
+        if (compactionPolicy === "prune") {
+          performPrune(renderer);
+        } else {
+          await performCompaction(plan, i, Math.floor(COMPACTION_THRESHOLD_CHARS / 4), undefined, renderer, "manual-threshold");
+        }
       }
     }
     const keepAlive = env.OLLAMA_KEEP_ALIVE ?? "30m";

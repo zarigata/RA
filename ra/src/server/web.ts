@@ -2634,6 +2634,10 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #compare-out .pill{white-space:normal;overflow-wrap:anywhere}
   #compare-out h3,#compare-out .compare-totals,#compare-out .note{overflow-wrap:anywhere}
   #tree-section ul.tree{padding-left:.55rem}
+  /* ROADMAP 496: indent stops accumulating past 4 levels narrow —
+     a 128-deep chain otherwise indents labels off a 420px screen
+     (rig: 271/384 clipped). Guide border stays; labels keep width. */
+  #tree-section ul.tree ul.tree ul.tree ul.tree ul.tree{padding-left:0}
   #tree-section li,#node-panel li{overflow-wrap:anywhere}
   #tree-section .node-btn{max-width:100%;overflow-wrap:anywhere}
   #tree-section .model,#tree-section .status{overflow-wrap:anywhere}
@@ -2652,6 +2656,12 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
 .pill-error,.pill-failed,.pill-cancelled,.pill-conflict{color:var(--err);border-color:var(--err)}
 ul.tree{list-style:none;margin:.15rem 0;padding-left:1rem;border-left:1px solid var(--line)}
 ul.tree>li{margin:.25rem 0;font-size:.85rem}
+/* ROADMAP 496: same indent cap on desktop (past 8 levels) + unbroken
+   task/model labels wrap at every width, not just narrow. */
+#tree-section ul.tree ul.tree ul.tree ul.tree ul.tree ul.tree ul.tree ul.tree ul.tree{padding-left:0}
+#tree-section li{overflow-wrap:anywhere}
+#tree-section .node-btn{max-width:100%;overflow-wrap:anywhere}
+#tree-section .model,#tree-section .status{overflow-wrap:anywhere}
 .role{font-weight:700;color:var(--brass2)}.model{color:var(--dim);font-family:var(--font-mono);font-size:.76rem}
 .status{color:var(--dim);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em}
 .dot{display:inline-block;width:.5rem;height:.5rem;border-radius:50%;margin-right:.4rem;background:var(--saved);vertical-align:middle}

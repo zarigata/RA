@@ -53,7 +53,7 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
   let editReview: "review" | "auto" = opts.editReview ?? session.editReview ?? config.edit_review ?? "auto";
   if (opts.model) { session.modelOverride = opts.model; config.model = opts.model; }
   else if (session.modelOverride) config.model = session.modelOverride;
-  if (session.inProgress) { session.inProgress = undefined; console.log(`${APP_NAME}: previous turn was interrupted — session restored (/rewind returns to the last checkpoint)."); }
+  if (session.inProgress) { session.inProgress = undefined; console.log(`${APP_NAME}: previous turn was interrupted — session restored (/rewind returns to the last checkpoint).`); }
   const persistPrefs = () => {
     session.effort = effort;
     session.permissionMode = permissionMode;

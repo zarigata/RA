@@ -2330,3 +2330,40 @@ checklist, queued under P12.5):
     filename, help no-rewrap cosmetic, director eyeball
     slices 1-18. Next: agent/profile prose or model-prompt
     identity, director eyeball first.
+  - Slice 19 DONE 2026-12-17 (director eyeball owed slices 1-19,
+    crew eyeball provisional): queued `bun build --compile`
+    failure FIXED. Reproduced on clean `a0b59dc` (bun 1.4.4,
+    exit 1, parse error `ra/src/tui/legacy.ts:93:22`). Root
+    cause was NOT a compiler quirk: slice 10 (`a937f63`) turned
+    the interrupted-turn string at legacy.ts:56 into a template
+    literal but kept the old closing `"`, leaving the whole
+    module unparseable (73 backticks, odd) — the non-TTY /
+    `RA_LEGACY_TUI=1` path was broken too; source-text-only
+    prose pins never imported the module, so help/version
+    stayed green. Fix is one character (closing `"` -> backtick),
+    no behaviour change beyond restoring parse. Proof:
+    `bun build --compile ra/src/cli.ts` exit 0 (217 modules,
+    2.5 s); compiled `--version` byte-identical to source
+    (exit 0), `--help` identical except 2 config-discovery
+    lines (compiled binary cannot see repo config, prints
+    unconfigured — pre-existing, not this slice); argv0
+    feverbug/ra/anubis all print identical FeverBug version;
+    hostile parity bin vs source: unknown command exit 2
+    identical out/err, `--version extra` exit 2 identical,
+    splash identical, 5k-char arg exit 2. Regression pin
+    `ra/tests/legacy-tui-parse.test.ts` 3 tests (registered in
+    offline-tests.txt): real import of legacy.ts + app.ts and
+    whole-CLI `bun build --target bun` bundle parse smoke
+    (same frontend as --compile; full compile in tests too
+    heavy/cache-dependent at ~112 MB, so bundle+import pins
+    the construct class); negative control pre-fix 0 pass /
+    3 fail. Full ra offline list 2 chunks temp-HOME 3,849
+    pass / 3 fail — 2 pack-inventory temp-HOME env (solo
+    real-HOME 7/0) + 1 brand-inventory drift (regen, solo
+    12/0) -> effective 3,852/0; anubis full 394 pass / 5 skip
+    / 0 fail across 42 files; brand-inventory regen.
+    Residuals: agent/profile prose data, model-prompt identity
+    lines, flow-SVG legacy filename, help no-rewrap cosmetic,
+    compiled-binary config discovery, director eyeball
+    slices 1-19. Next: agent/profile prose or model-prompt
+    identity, director eyeball first.

@@ -41,6 +41,9 @@ export interface ContextStats {
   /** P11.3: assistant turns whose inline reasoning was stripped
    * from history (strip arm only, counted when > 0). */
   reasoningStripped?: number;
+  /** P11.3: opt-in tool-set preset in force; absent = not opted in
+   * (current behaviour, default run record unchanged). */
+  toolSet?: import("./tool-set.ts").ToolSetPreset;
   /** Context-pressure escalations to a bigger-window model. */
   escalations: number;
 }

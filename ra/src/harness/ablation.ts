@@ -30,6 +30,7 @@ import {
   isArmId,
   type ArmId,
 } from "./arms.ts";
+import type { ToolSetPreset } from "../tool-set.ts";
 import type {
   EditFormat,
   HarnessProfile,
@@ -67,6 +68,11 @@ export interface ArmRunConfig {
    * reasoningInHistory option; this planner stays record-only
    * (live ablation runs need director budget). */
   reasoningInHistory?: ReasoningInHistory;
+  /** Tool-set preset (P11.3); absent = the config's tools as listed.
+   * Enforced live when a runner passes it as the runTaskAgent
+   * toolSet option; this planner stays record-only (live ablation
+   * runs need director budget). */
+  toolSet?: ToolSetPreset;
 }
 
 /** Base run config for an arm (generic/bare/minimal). */
@@ -170,7 +176,7 @@ export const ABLATION_VARIABLES = {
     fields: ["context.compaction.thresholdFrac"],
   },
   "tool-set": {
-    describe: "tool-set size (generic typed tool set vs minimal read/search/edit/execute/test vs bash-only preset)",
+    describe: "tool-set size (generic typed tool set vs minimal read/search/edit/execute/test vs bash-only preset; enforced live via the runTaskAgent toolSet option)",
     fields: ["tools.verbs", "settings.disabledFeatures"],
   },
   "compaction-policy": {
@@ -302,6 +308,7 @@ function applyVariable(
       variant.tools = value === "minimal" ? [...MINIMAL_ARM_TOOLS]
         : value === "bash-only" ? [...BASH_ONLY_ARM_TOOLS]
         : [...GENERIC_ARM_TOOLS];
+      variant.toolSet = value;
       return { variant };
     }
     case "compaction-policy": {

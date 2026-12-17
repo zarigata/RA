@@ -667,7 +667,7 @@ export function pickModelByRoleFit(
 // ------------------------------------------------------------ prompting
 
 /** Tool/edit-format guidance lines for the system prompt, per profile. */
-export function harnessHintLines(profile: HarnessProfile): string[] {
+export function harnessHintLines(profile: HarnessProfile, opts: { editTools?: boolean } = {}): string[] {
   const editLine =
     profile.editFormat === "search-replace"
       ? "EDIT uses <<<<<<< OLD … ======= … >>>>>>> NEW search-replace blocks (unified diffs are rejected)."
@@ -686,5 +686,7 @@ export function harnessHintLines(profile: HarnessProfile): string[] {
         : profile.toolCall.format === "xml-invoke"
           ? "Tool calls may be XML <invoke name=\"READ\">…</invoke> blocks."
           : "Tool calls use the RA text verbs shown below.";
-  return [formatLine, editLine];
+  // A run offered no WRITE/EDIT verb (e.g. bash-only tool set) must
+  // not be told how EDIT works — that would re-offer a refused tool.
+  return opts.editTools === false ? [formatLine] : [formatLine, editLine];
 }

@@ -58,8 +58,9 @@ export const MINIMAL_ARM_TOOLS = ["read", "grep", "edit", "bash", "test", "done"
  * single bash tool vs RA generic's 11 typed verbs). Ablation
  * preset only — not an arm: `done` rides along as the completion
  * verb every RA run ends with (same convention as the minimal
- * arm), so the one WORK tool is bash. Recorded/mocked scaffolding;
- * no live scaffold runs bash-only yet.
+ * arm), so the one WORK tool is bash. Enforced live via the
+ * runTaskAgent toolSet opt-in (ra/src/tool-set.ts); the bench
+ * scaffold field is not wired yet (no live ablation runner).
  */
 export const BASH_ONLY_ARM_TOOLS = ["bash", "done"] as const;
 

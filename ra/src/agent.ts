@@ -95,6 +95,7 @@ import {
   type ReasoningInHistory,
 } from "./reasoning-history.ts";
 import { subsetAllows, subsetRefusal, toolSubsetForRole, type ToolSubset } from "./tool-subsets.ts";
+import { intersectToolSet, resolveToolSet, type ToolSetPreset } from "./tool-set.ts";
 import { assumedModelFor, type IdentityConfig } from "./harness/identity.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
 import {
@@ -224,6 +225,7 @@ export function buildToolHint(
   mcpTools?: Array<McpTool & { server: string }>,
   profile?: HarnessProfile,
   subset?: ToolSubset,
+  opts?: { editTools?: boolean },
 ): string {
   // P6.4: the hint only advertises verbs the role's task-fit subset
   // allows (intersected with the agent frontmatter whitelist).
@@ -297,7 +299,9 @@ Agents: ${taskCatalogHint()}`);
   if (want("DONE")) sections.push("Or: DONE — when finished, with a short summary.");
   const footer = [
     ...(want("WRITE") || want("EDIT") ? ["Use WRITE for new files and EDIT for changes, so edits are tracked and undoable. Do not create or edit files with BASH."] : []),
-    ...(profile ? harnessHintLines(profile) : []),
+    // P11.3: a tool-set preset run offered no edit verb must not be
+    // told how EDIT works; unset runs keep the legacy hint verbatim.
+    ...(profile ? harnessHintLines(profile, { editTools: opts?.editTools }) : []),
     "Return exactly one tool call, then stop and wait for the real result. Never simulate tool results or claim a file was written before the tool confirms it.",
     "Always produce real content.",
   ].join(" ");
@@ -315,11 +319,11 @@ ${footer}
  * primary profile's tool/edit hint; this note supersedes that hint for
  * the fallback model so prompt guidance and P4.4 enforcement agree.
  */
-export function fallbackHintNote(fromProfileId: string, toProfile: HarnessProfile, candidate: string): string {
+export function fallbackHintNote(fromProfileId: string, toProfile: HarnessProfile, candidate: string, opts: { editTools?: boolean } = {}): string {
   return [
     `[RA harness update: the previous model became unavailable; this turn now runs on ${candidate} under harness profile ${toProfile.id} (was ${fromProfileId}).`,
     `The tool/edit-format guidance below supersedes the earlier hint for the rest of this run:`,
-    ...harnessHintLines(toProfile),
+    ...harnessHintLines(toProfile, opts),
     `]`,
   ].join("\n");
 }
@@ -1407,6 +1411,19 @@ export interface RunTaskAgentOptions {
    * Unknown values are refused by name before the run starts.
    */
   reasoningInHistory?: ReasoningInHistory;
+  /**
+   * P11.3 tool-set ablation variable, enforced live. Absent =
+   * current behaviour, run record unchanged. A preset INTERSECTS
+   * with the run's tools (frontmatter whitelist, --allowedTools,
+   * role/config permissions, parent capabilities, read-only mode) —
+   * it only ever narrows: hint, MCP gating, and execution refusal
+   * all follow the intersected capability set, so e.g. a bash-only
+   * run is offered only BASH/DONE and a typed READ/EDIT call is
+   * refused, not executed. "generic" is the bench generic set and
+   * narrows a normal run (no task/mcp/web verbs). Unknown values
+   * are refused by name before the run starts.
+   */
+  toolSet?: ToolSetPreset;
 }
 
 export async function runTaskAgent(
@@ -1419,6 +1436,7 @@ export async function runTaskAgent(
   // any model call — a coerced arm would mislabel the run record.
   resolveCompactionPolicy(opts.compactionPolicy);
   resolveReasoningInHistory(opts.reasoningInHistory);
+  resolveToolSet(opts.toolSet);
   const maxSteps = opts.maxSteps ?? 16;
   return withAgentRun({ limits: config.agent_limits, tree: activeTracker, renderer: activeStreamRenderer, signal: ctx.signal }, () =>
     withAgentScope(role, task, () => runAdaptive(role, task, config, ctx, env, maxSteps, opts)));
@@ -1455,7 +1473,9 @@ async function runAdaptive(
       : {}),
     // P11.3: same opt-in stamping for reasoning-in-history (both arms
     // stamp when opted in; absent = record unchanged).
-    ...(runOpts.reasoningInHistory ? { reasoningInHistory: runOpts.reasoningInHistory } : {}) };
+    ...(runOpts.reasoningInHistory ? { reasoningInHistory: runOpts.reasoningInHistory } : {}),
+    // P11.3: same opt-in stamping for the tool-set preset.
+    ...(runOpts.toolSet ? { toolSet: runOpts.toolSet } : {}) };
   const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
   // P6.4: stats ride both paths — legacy compaction events must land
   // in the run record too, never vanish with the non-adaptive branch.
@@ -1466,7 +1486,7 @@ async function runAdaptive(
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet });
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1481,7 +1501,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1504,7 +1524,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[]; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[]; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1715,14 +1735,19 @@ async function executeTaskAgent(
   const toolSubset = toolSubsetForRole(opts.toolRole ?? role);
   let temperature = meta.temperature ?? harness.profile.temperature;
   // P8 W1-B4: --allowedTools intersects the agent whitelist (never widens).
-  const toolWhitelist = opts.allowedTools?.length
+  const baseWhitelist = opts.allowedTools?.length
     ? (meta.tools ? meta.tools.filter((t) => opts.allowedTools!.includes(t.toLowerCase())) : opts.allowedTools)
     : meta.tools;
+  // P11.3 tool-set preset: intersect into the whitelist BEFORE
+  // resolveCapabilities, so hint/MCP/execution refusal all enforce
+  // it and role/config/parent/read-only narrowing still applies.
+  const toolWhitelist = opts.toolSet ? intersectToolSet(baseWhitelist, opts.toolSet) : baseWhitelist;
   ctx = { ...ctx, capabilities: resolveCapabilities(config, agentPerms ?? {}, toolWhitelist, bashPatterns, ctx.capabilities), sandbox: config.sandbox };
   needsEdit = needsEdit && (ctx.capabilities!.tools.has("write") || ctx.capabilities!.tools.has("edit"));
   const mcpRt = ctx.capabilities!.tools.has("mcp") ? await getMcpRuntime(config, ctx) : { tools: [], call: async () => "Error: MCP is not permitted" };
   const allowed = [...ctx.capabilities!.tools];
-  const hint = buildToolHint(allowed, mcpRt.tools, harness.profile, toolSubset);
+  const hint = buildToolHint(allowed, mcpRt.tools, harness.profile, toolSubset,
+    opts.toolSet ? { editTools: allowed.includes("write") || allowed.includes("edit") } : undefined);
   const accessMode = ctx.capabilities!.readOnly ? "\nThis operation is read-only, including all delegated agents. Inspect and propose; do not modify files." : "";
   const system = `${loadAgentPrompt(role, ctx.cwd)}${accessMode}${languageDirective()}${loadProjectMemory(ctx.cwd)}\nProject files (top level):\n${tools.listDir(ctx, ".").slice(0, 4000)}\n${hint}`;
 
@@ -2050,8 +2075,8 @@ async function executeTaskAgent(
     // P11.3: subagents inherit the arm — a compacting subagent inside
     // a none/prune run would confound the variable.
     const result = await runTaskAgent(subRole, subTask, config, ctx, env,
-      opts.compactionPolicy || opts.reasoningInHistory
-        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory }
+      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet
+        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet }
         : 4);
     if (hooks.hasHooks("SubagentStop")) {
       await hooks.fire("SubagentStop", {
@@ -2296,7 +2321,8 @@ async function executeTaskAgent(
             // before the retry so guidance matches enforcement.
             let hintRefreshed = false;
             if (harness.profile.id !== hintProfileId) {
-              messages.push({ role: "system", content: fallbackHintNote(hintProfileId, harness.profile, candidate) });
+              messages.push({ role: "system", content: fallbackHintNote(hintProfileId, harness.profile, candidate,
+                opts.toolSet ? { editTools: ctx.capabilities!.tools.has("write") || ctx.capabilities!.tools.has("edit") } : undefined) });
               hintProfileId = harness.profile.id;
               hintRefreshed = true;
             }

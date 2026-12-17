@@ -88,6 +88,12 @@ import {
   type CompactionPolicyKind,
 } from "./compaction.ts";
 import { shapeToolOutput, ToolOutputStore } from "./tool-output.ts";
+import {
+  resolveReasoningInHistory,
+  stripReasoningBlocks,
+  stripReasoningFromHistory,
+  type ReasoningInHistory,
+} from "./reasoning-history.ts";
 import { subsetAllows, subsetRefusal, toolSubsetForRole, type ToolSubset } from "./tool-subsets.ts";
 import { assumedModelFor, type IdentityConfig } from "./harness/identity.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
@@ -1390,6 +1396,17 @@ export interface RunTaskAgentOptions {
    * starts — never coerced to a valid arm.
    */
   compactionPolicy?: CompactionPolicyKind;
+  /**
+   * P11.3 reasoning-in-history ablation variable, enforced live.
+   * Absent = current behaviour, run record unchanged. "keep" =
+   * explicit current behaviour (inline reasoning tags stay in the
+   * assistant history copy; Anthropic thinking blocks re-emitted).
+   * "strip" = inline reasoning blocks removed from the history copy
+   * (seeded + each turn; the live completion is untouched) and
+   * Anthropic thinking blocks neither re-emitted nor stored.
+   * Unknown values are refused by name before the run starts.
+   */
+  reasoningInHistory?: ReasoningInHistory;
 }
 
 export async function runTaskAgent(
@@ -1401,6 +1418,7 @@ export async function runTaskAgent(
   // P11.3: refuse a hostile/mistyped compaction policy by name before
   // any model call — a coerced arm would mislabel the run record.
   resolveCompactionPolicy(opts.compactionPolicy);
+  resolveReasoningInHistory(opts.reasoningInHistory);
   const maxSteps = opts.maxSteps ?? 16;
   return withAgentRun({ limits: config.agent_limits, tree: activeTracker, renderer: activeStreamRenderer, signal: ctx.signal }, () =>
     withAgentScope(role, task, () => runAdaptive(role, task, config, ctx, env, maxSteps, opts)));
@@ -1434,7 +1452,10 @@ async function runAdaptive(
     // auto-threshold, record byte-identical to before.
     ...(runOpts.compactionPolicy && runOpts.compactionPolicy !== "auto-threshold"
       ? { compactionPolicy: runOpts.compactionPolicy }
-      : {}) };
+      : {}),
+    // P11.3: same opt-in stamping for reasoning-in-history (both arms
+    // stamp when opted in; absent = record unchanged).
+    ...(runOpts.reasoningInHistory ? { reasoningInHistory: runOpts.reasoningInHistory } : {}) };
   const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
   // P6.4: stats ride both paths — legacy compaction events must land
   // in the run record too, never vanish with the non-adaptive branch.
@@ -1445,7 +1466,7 @@ async function runAdaptive(
     resumes++;
     stats.resumes = resumes;
     const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy });
+    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory });
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1460,7 +1481,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy });
+      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory });
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1483,7 +1504,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[]; compactionPolicy?: CompactionPolicyKind } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[]; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory } = {},
 ): Promise<TaskResult> {
   ctx = { ...ctx, filesWritten: ctx.filesWritten ?? [], mutations: ctx.mutations ?? { count: 0 }, toolOutputs: ctx.toolOutputs ?? new ToolOutputStore(), signal: runSignal() };
   const initialWrites = ctx.mutations!.count;
@@ -1749,9 +1770,18 @@ async function executeTaskAgent(
   // P5.6: profile whose hint the system prompt currently carries. A
   // fallback that re-resolves a different profile refreshes it in-band.
   let hintProfileId = harness.profile.id;
+  // P11.3 strip arm: seeded assistant turns lose inline reasoning
+  // before the first call (input history objects never mutated).
+  const seededHistory = currentScope()?.depth === 0 ? ctx.history ?? [] : [];
+  const strippedSeed = opts.reasoningInHistory === "strip"
+    ? stripReasoningFromHistory(seededHistory)
+    : null;
+  if (strippedSeed && strippedSeed.strippedTurns > 0 && opts.stats) {
+    opts.stats.reasoningStripped = (opts.stats.reasoningStripped ?? 0) + strippedSeed.strippedTurns;
+  }
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
     { role: "system", content: system },
-    ...(currentScope()?.depth === 0 ? ctx.history ?? [] : []),
+    ...(strippedSeed ? strippedSeed.messages : seededHistory),
     { role: "user", content: `Task: ${task}\nProject cwd: ${ctx.cwd}` },
   ];
 
@@ -2020,7 +2050,9 @@ async function executeTaskAgent(
     // P11.3: subagents inherit the arm — a compacting subagent inside
     // a none/prune run would confound the variable.
     const result = await runTaskAgent(subRole, subTask, config, ctx, env,
-      opts.compactionPolicy ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy } : 4);
+      opts.compactionPolicy || opts.reasoningInHistory
+        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory }
+        : 4);
     if (hooks.hasHooks("SubagentStop")) {
       await hooks.fire("SubagentStop", {
         subagent: { role: subRole, kind: "llm", model: result.model, harnessProfile: result.harness, taskId: subRole },
@@ -2176,6 +2208,10 @@ async function executeTaskAgent(
         ...(thinkingBudget != null ? { thinkingBudget, maxTokens: thinkingBudget + 8192 } : {}),
         ...(typeof effortParams.params.reasoning_effort === "string" ? { reasoningEffort: effortParams.params.reasoning_effort } : {}),
         ...(typeof effortParams.params.think === "boolean" ? { think: effortParams.params.think } : {}),
+        // P11.3 strip arm: Anthropic thinking blocks are not
+        // re-emitted/stored (other clients ignore the flag; their
+        // reasoning fields never enter history — reasoning-history.ts).
+        ...(opts.reasoningInHistory === "strip" ? { stripReasoningHistory: true } : {}),
         // Reserve the window the registry promised (num_ctx) — without it
         // native Ollama silently truncates to its small server default.
         ...(adaptive && ledger ? { contextTokens: ledger.windowTokens } : {}),
@@ -2359,7 +2395,17 @@ async function executeTaskAgent(
         `budget exceeded: run cost $${opts.usageTotals.costUsd.toFixed(4)} exceeds --max-budget-usd $${opts.maxBudgetUsd} (tokens in ${opts.usageTotals.tokensIn}, out ${opts.usageTotals.tokensOut}). Next: raise the cap, or narrow the task.`,
       );
     }
-    messages.push({ role: "assistant", content: last });
+    // P11.3 strip arm: the HISTORY copy loses inline reasoning; `last`
+    // itself (tool execution, output, accounting) is untouched.
+    if (opts.reasoningInHistory === "strip") {
+      const stripped = stripReasoningBlocks(last);
+      if (stripped.stripped && opts.stats) {
+        opts.stats.reasoningStripped = (opts.stats.reasoningStripped ?? 0) + 1;
+      }
+      messages.push({ role: "assistant", content: stripped.content });
+    } else {
+      messages.push({ role: "assistant", content: last });
+    }
     // P8 W1-M8: steering notes queued mid-run join the conversation
     // before the next tool call, labelled as user steering.
     if (opts.steerPoll) {

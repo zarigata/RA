@@ -35,6 +35,12 @@ export interface ContextStats {
   compactionPolicy?: import("./compaction.ts").CompactionPolicyKind;
   /** P11.3: prune passes performed (prune policy only). */
   prunes?: number;
+  /** P11.3: opt-in reasoning-in-history arm in force; absent = not
+   * opted in (current behaviour, default run record unchanged). */
+  reasoningInHistory?: import("./reasoning-history.ts").ReasoningInHistory;
+  /** P11.3: assistant turns whose inline reasoning was stripped
+   * from history (strip arm only, counted when > 0). */
+  reasoningStripped?: number;
   /** Context-pressure escalations to a bigger-window model. */
   escalations: number;
 }

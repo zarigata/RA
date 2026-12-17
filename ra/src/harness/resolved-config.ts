@@ -50,8 +50,11 @@ export const RESOLVED_CONFIG_SCHEMA = 1;
 /** Compaction policy kinds a caller can record (P11.3). Single
  * source in compaction.ts, where the live loop enforces them. */
 export { COMPACTION_POLICY_KINDS, type CompactionPolicyKind } from "../compaction.ts";
-/** Reasoning-in-history modes a caller can record (P11.3/P11.4). */
-export type ReasoningInHistory = "keep" | "strip";
+/** Reasoning-in-history modes a caller can record (P11.3/P11.4).
+ * Single source in reasoning-history.ts, where the live loop
+ * enforces them. */
+export { REASONING_IN_HISTORY_MODES, type ReasoningInHistory } from "../reasoning-history.ts";
+import type { ReasoningInHistory } from "../reasoning-history.ts";
 
 // ---------------------------------------------------------------- redaction
 
@@ -227,8 +230,10 @@ export interface ResolvedConfig {
     /** Reasoning-in-history (P11.3/P11.4): whether model reasoning
      * text is kept in the history sent on later turns ("keep",
      * claude-code fragment) or stripped ("strip"). "not-recorded"
-     * when the caller does not know — never assumed. Scaffolding
-     * record: no live loop knob enforces this yet. */
+     * when the caller does not know — never assumed. Enforced live
+     * by the agent loop when passed as the runTaskAgent
+     * reasoningInHistory option (opt-in; unset = current behaviour,
+     * recorded here as not-recorded). */
     reasoningInHistory: "keep" | "strip" | "not-recorded";
     samplingExtra: {
       topP: number | null;

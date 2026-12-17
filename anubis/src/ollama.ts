@@ -93,6 +93,14 @@ export interface StreamChatOptions {
   reasoningEffort?: string;
   /** P6.4: native Ollama `think` toggle for thinking-capable models. */
   think?: boolean;
+  /**
+   * P11.3 reasoning-in-history strip arm: do not carry model
+   * reasoning into later-turn history. Only the Anthropic client
+   * acts on it (its stored thinking blocks are neither re-emitted
+   * nor stored); OpenAI-compat/Ollama reasoning fields are never
+   * parsed into history in the first place.
+   */
+  stripReasoningHistory?: boolean;
 }
 
 /**

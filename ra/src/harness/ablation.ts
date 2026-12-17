@@ -62,7 +62,10 @@ export interface ArmRunConfig {
    * runTaskAgent compactionPolicy option; this planner stays
    * record-only (live ablation runs need director budget). */
   compactionPolicy?: CompactionPolicyKind;
-  /** Reasoning-in-history mode (P11.3); absent = not recorded. */
+  /** Reasoning-in-history mode (P11.3); absent = not recorded.
+   * Enforced live when a runner passes it as the runTaskAgent
+   * reasoningInHistory option; this planner stays record-only
+   * (live ablation runs need director budget). */
   reasoningInHistory?: ReasoningInHistory;
 }
 
@@ -175,7 +178,7 @@ export const ABLATION_VARIABLES = {
     fields: ["settings.compactionPolicy.kind", "settings.compactionPolicy.trigger", "settings.disabledFeatures"],
   },
   "reasoning-in-history": {
-    describe: "reasoning-in-history (keep vs strip model reasoning in later-turn history; scaffolding record, live enforcement residual)",
+    describe: "reasoning-in-history (keep vs strip model reasoning in later-turn history; enforced live via the runTaskAgent reasoningInHistory option)",
     fields: ["settings.reasoningInHistory"],
   },
   "max-steps": {

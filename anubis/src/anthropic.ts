@@ -389,7 +389,7 @@ export class AnthropicClient extends OllamaClient {
   async chat(
     model: string,
     messages: ChatMessage[],
-    opts: { maxTokens?: number; timeoutMs?: number; temperature?: number; thinkingBudget?: number } = {},
+    opts: { maxTokens?: number; timeoutMs?: number; temperature?: number; thinkingBudget?: number; stripReasoningHistory?: boolean } = {},
   ): Promise<ChatResult> {
     this.gateProviderCall(model, messages, opts.maxTokens);
     const timeoutMs = opts.timeoutMs ?? 180_000;
@@ -400,7 +400,8 @@ export class AnthropicClient extends OllamaClient {
       const req = buildAnthropicRequest(this.acfg.baseURL, this.acfg.apiKey, model, messages, {
         ...opts,
         ...(thinking ? { thinkingBudget: thinking.budgetTokens } : {}),
-        thinkingBlocks: this.thinkingBlocks,
+        // P11.3 strip arm: stored thinking blocks stay out of history.
+        thinkingBlocks: opts.stripReasoningHistory ? undefined : this.thinkingBlocks,
       });
       const res = await fetch(req.url, {
         method: "POST",
@@ -453,7 +454,8 @@ export class AnthropicClient extends OllamaClient {
         ...opts,
         stream: true,
         ...(thinking ? { thinkingBudget: thinking.budgetTokens } : {}),
-        thinkingBlocks: this.thinkingBlocks,
+        // P11.3 strip arm: stored thinking blocks stay out of history.
+        thinkingBlocks: opts.stripReasoningHistory ? undefined : this.thinkingBlocks,
       });
       const res = await fetch(req.url, {
         method: "POST",
@@ -540,7 +542,9 @@ export class AnthropicClient extends OllamaClient {
         .sort((a, b) => a[0] - b[0])
         .map(([, rec]) => (rec.kind === "text" ? null : rec.raw))
         .filter((b): b is AnthropicContentBlock => b != null);
-      if (rawThinking.length) this.thinkingBlocks.set(content, rawThinking);
+      // P11.3 strip arm: do not store either — a later keep-arm call
+      // on this client must not resurrect stripped reasoning.
+      if (rawThinking.length && !opts.stripReasoningHistory) this.thinkingBlocks.set(content, rawThinking);
       const usage: ChatUsage | null =
         inputTokens != null || outputTokens != null
           ? {

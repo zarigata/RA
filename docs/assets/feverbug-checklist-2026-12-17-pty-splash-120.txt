@@ -1,0 +1,6 @@
+╭ FeverBug TUI ────────────────────────────────────────── ╮
+│ FEVERBUG                                                │
+│ Code like it's 1999. Think like it's tomorrow.          │
+│ v26961.0  ·  theme: Stone                               │
+│ RA prefer small@local → big@cloud  (localhost fallback) │
+╰ ───────────────────────────────────────────────────────── ╯

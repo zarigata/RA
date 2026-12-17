@@ -10,11 +10,21 @@ if command -v cygpath >/dev/null 2>&1; then
 else
   SELF="$0"
 fi
-TARGET="$(readlink "$SELF" 2>/dev/null || echo "$SELF")"
-case "$TARGET" in
-  /*) ;;
-  *) TARGET="$(cd "$(dirname "$SELF")" && pwd -P)/$TARGET" ;;
-esac
+LINK="$(readlink "$SELF" 2>/dev/null || true)"
+if [ -n "$LINK" ]; then
+  # Symlink target: relative links resolve against the link's directory.
+  case "$LINK" in
+    /*) TARGET="$LINK" ;;
+    *) TARGET="$(cd "$(dirname "$SELF")/$(dirname "$LINK")" && pwd -P)/$(basename "$LINK")" ;;
+  esac
+else
+  # Direct invocation: $SELF is absolute, cwd-relative, or a bare PATH name.
+  case "$SELF" in
+    /*) TARGET="$SELF" ;;
+    */*) TARGET="$(cd "$(dirname "$SELF")" && pwd -P)/$(basename "$SELF")" ;;
+    *) TARGET="$(command -v "$SELF")" ;;
+  esac
+fi
 ANUBIS_HOME="$(cd "$(dirname "$TARGET")/.." && pwd -P)"
 RA_ROOT="$(cd "$ANUBIS_HOME/.." && pwd -P)"
 export ANUBIS_HOME RA_HOME="$RA_ROOT"

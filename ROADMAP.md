@@ -2276,3 +2276,49 @@ checklist, queued under P12.5):
     checklist, agent/profile prose data, model-prompt identity
     lines, flow-SVG legacy filename. Next: (d) checklist,
     director eyeball on slices 1-17 first.
+  - Slice 18 DONE 2026-12-17 (director eyeball owed slices 1-18,
+    crew eyeball provisional): P12.5(d) doc test checklist
+    executed against `c29e8fd`, actual results in
+    `docs/FEVERBUG-CHECKLIST.md`. Checklist EXPOSED one defect,
+    fixed same slice: `./anubis/bin/{anubis,feverbug,ra}`
+    relative-path invocation spewed a `cd:` error to stderr
+    (launcher resolved non-symlink relative `$0` against its
+    own dir, not cwd; absolute invocation — the only mode
+    earlier tests used — was clean). All three identical
+    launchers fixed (symlink target vs link dir, relative vs
+    cwd, bare name via `command -v`), pinned by new
+    `ra/tests/feverbug-checklist.test.ts` 6 tests (registered
+    in offline-tests.txt: invocation modes stderr-empty +
+    byte-identical stdout, JSON shapes sessions/agents/
+    history/cost/usage + `last --json` null/exit 1, legacy
+    one-liner prefixes/exit codes, seeded `~/.ra` upgrade
+    byte-unchanged). Checklist results: --help/--version all
+    5 launchers identical exit 0; JSON shapes unchanged, no
+    brand fields; NDJSON provider-dead run 4/4 JSON lines
+    exit 4 (no simulated success); legacy+new commands work
+    (`prefer`/`home`/`splash` etc exit 0, `result`/`lane`/
+    `intent` no-run exit 1 clean); PTY 40/80/120 help+splash
+    exit 0 no garble (help does not rewrap, terminal wraps —
+    known, cosmetic); browser dark/light/CRT x 375/768/1440
+    (6 combos) overflow 0, zero console errors, AA computed
+    in board-feverbug; offline clean-env launch exit 0;
+    security/approval/cancel/resume scoped suites green
+    (mocked/recorded only, no paid runs; headless-flags
+    session-continuity temp-HOME solo fail reproduces on
+    clean `c29e8fd`, real-HOME 10/0, passed in full-list run);
+    upgrade from seeded RA state loads under feverbug, files
+    byte-unchanged/none removed/added. Captures:
+    `docs/assets/feverbug-checklist-2026-12-17-board-
+    {dark,light,crt}-{375,768,1440}.png` (6) +
+    `-pty-{help,splash}-{40,80,120}.txt` (6). Proof: full ra
+    offline list 2 chunks temp-HOME 3,847 pass / 2 fail —
+    both pack-inventory temp-HOME env (solo real-HOME 7/0)
+    -> effective 3,849/0; anubis full 394 pass / 5 skip /
+    0 fail across 42 files; brand-inventory regen.
+    `verify-release.sh` result recorded in the follow-up
+    commit on the committed tree. (d) is now complete;
+    P12.5 checkbox stays OPEN: residuals agent/profile prose
+    data, model-prompt identity lines, flow-SVG legacy
+    filename, help no-rewrap cosmetic, director eyeball
+    slices 1-18. Next: agent/profile prose or model-prompt
+    identity, director eyeball first.

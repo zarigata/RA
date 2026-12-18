@@ -2247,6 +2247,32 @@ minimal arm); token hunger ≠ score. Queue, in order:
   0 fail across 41 files. No UI changed, no captures.
   Residuals: per-entry Lens read, grok-build unverified, no
   live ablation runner without director budget.
+  *Lens re-attempt + stationarity guard 2026-12-18 (loop
+  iteration, `63545c7`):* per-entry Lens read retried via public
+  text (Lens Space README only, leaderboard raw README crawled
+  2026-12-18, entry-file search — no entry bodies); still
+  unread, banked honestly in `docs/HARNESS_LENS_AUDIT.md` with
+  new secondary fragments (grok-build compaction 85% +
+  stationarity guard + no turn cap + permission modes; pi four
+  tools/no permissions/auto-compact/reasoning-kept; opencode 17
+  tools + model-aware edit, compaction reports in conflict,
+  recorded unresolved; mini-swe ~100-line bash-only). Delta
+  landed: `stationarity` stall trigger — 8 consecutive
+  identical tool signatures stall even when each succeeds and
+  mutates (PROVISIONAL bound = reported grok nudge point;
+  hostile bounds fall back to default; intervention resets).
+  +5 tests `ra/tests/stall-stationarity.test.ts` (registered;
+  negative control 4/5 fail pre-fix); scoped stationarity+
+  escalation+drift+kinds **51/0**; full ra offline list 2
+  chunks temp-HOME **2,759/2 + 2,225/3, 2 skip** — pack-
+  inventory temp-HOME x2, brand drift (regen), daemon-SSE +
+  pagination contention, solo re-runs **48/0 + 12/0** →
+  effective **4,989/0**, 2 skip; anubis **410 pass / 5 skip /
+  0 fail** across 43 files. No UI changed, no captures.
+  Residuals: per-entry Lens read (live browser/export);
+  grok-build prompt/tools unverified; stationarity not yet an
+  ablation variable/resolved-config field; no live ablation
+  runner without director budget.
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

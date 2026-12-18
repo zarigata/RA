@@ -1411,13 +1411,13 @@ if (args[0] === "sessions") {
 }
 
 if (args[0] === "session") {
-  const SESSION_USAGE = "ra session list [--limit N] [--offset N] [--json]|show <id>|fork <id> [--at N]|rewind <id> --to N|redo <id>|import <file>|export <id> [--json]|delete <id>";
+  const SESSION_USAGE = "ra session list [--limit N] [--offset N] [--json]|show <id>|fork <id> [--at N]|rewind <id> --to N|redo <id>|import <file> [--from claude-code|codex]|export <id> [--json]|delete <id>";
   const sub = args[1];
   if (!sub || !["list", "show", "fork", "rewind", "redo", "import", "export", "delete"].includes(sub)) {
     console.error(`ra session: unknown subcommand '${sub ?? ""}'. Usage: ${SESSION_USAGE}`);
     process.exit(EXIT.USAGE);
   }
-  const sessionPositionals = validateFlags({ value: ["--at", "--to", "--limit", "--offset"], bool: ["--json"], maxPositional: 2, usage: SESSION_USAGE });
+  const sessionPositionals = validateFlags({ value: ["--at", "--to", "--limit", "--offset", "--from"], bool: ["--json"], maxPositional: 2, usage: SESSION_USAGE });
   const sess = await import("./server/session.ts");
   const asJson = args.includes("--json");
   const pageReq = sessionPageFlags("session list", SESSION_USAGE, sess.SESSION_PAGE_LIMIT_MAX, sess.SESSION_PAGE_OFFSET_MAX);
@@ -1498,10 +1498,33 @@ if (args[0] === "session") {
   }
   if (sub === "import") {
     if (!target) { console.error(`ra session import: missing file. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    const fromRaw = flagValue("--from");
+    if (fromRaw !== undefined && fromRaw !== "claude-code" && fromRaw !== "codex") {
+      console.error(`ra session import: --from needs claude-code|codex (got '${fromRaw}'). Usage: ${SESSION_USAGE}`);
+      process.exit(EXIT.USAGE);
+    }
     try {
       const { readFileSync } = await import("node:fs");
-      const imported = sess.importSession(readFileSync(target, "utf-8"), process.cwd());
-      console.log(asJson ? JSON.stringify({ ok: true, action: "import", id: imported.id, messages: imported.messages.length }, null, 2) : `${APP_NAME} session imported: ${imported.id} (${imported.messages.length} messages)\nNext: ra --session ${imported.id}`);
+      // Read-only: the source file is only read, never written —
+      // foreign transcripts stay byte-identical after import.
+      const { session: imported, foreign } = await sess.importSessionWithReport(
+        readFileSync(target, "utf-8"),
+        process.cwd(),
+        fromRaw as "claude-code" | "codex" | undefined,
+      );
+      if (asJson) {
+        console.log(JSON.stringify({
+          ok: true, action: "import", id: imported.id, messages: imported.messages.length,
+          ...(foreign ? { foreign } : {}),
+        }, null, 2));
+      } else if (foreign) {
+        const dropped = foreign.droppedFields.length ? `\n  dropped by name: ${foreign.droppedFields.join(", ")}` : "";
+        const lines = foreign.droppedLines ? `\n  unparseable lines dropped: ${foreign.droppedLines}` : "";
+        const trunc = foreign.truncatedMessages ? `\n  oldest messages truncated by cap: ${foreign.truncatedMessages}` : "";
+        console.log(`${APP_NAME} session imported from ${foreign.source}: ${imported.id} (${imported.messages.length} messages, original untouched)${dropped}${lines}${trunc}\nNext: ra --session ${imported.id}`);
+      } else {
+        console.log(`${APP_NAME} session imported: ${imported.id} (${imported.messages.length} messages)\nNext: ra --session ${imported.id}`);
+      }
       process.exit(0);
     } catch (e) {
       console.error(`ra session import: ${e instanceof Error ? e.message : String(e)}`);

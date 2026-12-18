@@ -695,16 +695,66 @@ export async function redoSession(session: Session): Promise<{ restored: string[
  * Import a session from exported JSON (P8 W1-B2): validates through
  * the same normalizer as disk loads; an id collision gets a fresh
  * id (import never overwrites a live session).
+ *
+ * Cross-harness import (ROADMAP line 500): when the file is not an
+ * RA export, a foreign harness transcript (Claude Code / Codex
+ * JSONL) is parsed read-only with named field mapping — unknown
+ * fields dropped by name in the report, original file untouched
+ * (this path only ever sees text). `force` pins the foreign shape
+ * (`ra session import --from claude-code|codex`).
  */
+export async function importSessionWithReport(
+  jsonText: string,
+  fallbackCwd: string,
+  force?: "claude-code" | "codex",
+): Promise<{ session: Session; foreign: import("./foreign-session.ts").ForeignImportReport | null }> {
+  if (!force) {
+    let parsed: unknown;
+    let jsonOk = true;
+    try {
+      parsed = JSON.parse(jsonText.replace(/^﻿/, ""));
+    } catch {
+      jsonOk = false;
+    }
+    if (jsonOk) {
+      const session = normalizeSession(parsed, fallbackCwd);
+      // A JSON object with a messages array is an RA export even when
+      // empty; anything else falls through to the foreign parser.
+      if (session && isObjWithMessages(parsed)) {
+        if (findSession(session.id)) session.id = newSessionId();
+        if (session.id === session.cwd && findSession(session.id)) session.id = newSessionId();
+        saveSession(session);
+        return { session, foreign: null };
+      }
+    }
+  }
+  const { parseForeignSession } = await import("./foreign-session.ts");
+  const foreign = parseForeignSession(jsonText, fallbackCwd, force);
+  if (!foreign) {
+    throw new Error(
+      "session import: not an RA session export and not a recognized foreign transcript (Claude Code / Codex JSONL). " +
+      "Next: import a file written by ra session export --json, or a Claude Code / Codex session transcript (pin the shape with --from claude-code|codex).",
+    );
+  }
+  const session = foreign.session;
+  if (findSession(session.id)) session.id = newSessionId();
+  saveSession(session);
+  return { session, foreign: foreign.report };
+}
+
+function isObjWithMessages(v: unknown): boolean {
+  return !!v && typeof v === "object" && !Array.isArray(v) && Array.isArray((v as Record<string, unknown>).messages);
+}
+
 export function importSession(jsonText: string, fallbackCwd: string): Session {
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonText.replace(/^﻿/, ""));
   } catch (e) {
-    throw new Error(`session import: invalid JSON (${e instanceof Error ? e.message : String(e)}). Next: import a session file written by ra session export --json.`);
+    throw new Error(`session import: invalid JSON (${e instanceof Error ? e.message : String(e)}). Next: import a session file written by ra session export --json, or use ra session import on a Claude Code / Codex transcript.`);
   }
   const session = normalizeSession(parsed, fallbackCwd);
-  if (!session) throw new Error("session import: not a session object (expected id/cwd/messages). Next: import a session file written by ra session export --json.");
+  if (!session || !isObjWithMessages(parsed)) throw new Error("session import: not a session object (expected id/cwd/messages). Next: import a session file written by ra session export --json, or use ra session import on a Claude Code / Codex transcript.");
   if (findSession(session.id)) session.id = newSessionId();
   if (session.id === session.cwd && findSession(session.id)) session.id = newSessionId();
   saveSession(session);

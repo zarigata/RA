@@ -1,0 +1,36 @@
+$ ra session import claude.jsonl   (Claude Code transcript, auto-detected)
+FeverBug session imported from claude-code: imported-claude-code-cc-smoke (2 messages, original untouched)
+  dropped by name: version
+Next: ra --session imported-claude-code-cc-smoke
+exit=0
+
+$ ra session import codex.jsonl --json   (Codex rollout, auto-detected)
+{
+  "ok": true,
+  "action": "import",
+  "id": "imported-codex-cx-smoke",
+  "messages": 1,
+  "foreign": {
+    "source": "codex",
+    "mappedFields": [
+      "response_item.message.content",
+      "response_item.message.role",
+      "session_meta.cwd",
+      "session_meta.id",
+      "timestamp"
+    ],
+    "droppedFields": [
+      "session_meta.originator"
+    ],
+    "droppedLines": 0,
+    "truncatedMessages": 0,
+    "messages": 1
+  }
+}
+exit=0
+
+$ ra session import claude.jsonl --from bogus
+ra session import: --from needs claude-code|codex (got 'bogus'). Usage: ra session list [--limit N] [--offset N] [--json]|show <id>|fork <id> [--at N]|rewind <id> --to N|redo <id>|import <file> [--from claude-code|codex]|export <id> [--json]|delete <id>
+exit=2
+
+source files sha256 before/after import: identical (read-only; pinned by test)

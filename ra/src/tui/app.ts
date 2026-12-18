@@ -441,8 +441,8 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (!onboarded || session.simpleMode) push("info", t("TIP: {0}", TIPS[tipIndex++ % TIPS.length]));
   };
   const reply = (text: string) => {
-    if (remoteOk) void remote!.appendMessage(session, "assistant", text);
-    else appendMessage(session, "assistant", text);
+    if (remoteOk) void remote!.appendMessage(session, "assistant", text, { model: config.model });
+    else appendMessage(session, "assistant", text, { model: config.model });
     const norm = (s: string) => s.replace(/\s+/g, " ");
     const streamed = streamedThisTurn;
     streamedThisTurn = "";
@@ -1047,6 +1047,15 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         config.model = arg;
         persistSessionPrefs();
         push("info", t("model → {0} (saved to session; harness re-resolves per model)", arg));
+        // ROADMAP 798: a typo'd model used to persist silently and fail
+        // obscurely next turn. Warn by name when no profile matches
+        // (inferred/generic harness) — never refuse: custom-endpoint
+        // model ids are legitimate.
+        const { resolveHarnessDetailed } = await import("../harness/matrix.ts");
+        const res = resolveHarnessDetailed(arg);
+        if (res.source !== "exact" && res.source !== "alias") {
+          push("activity", t("no harness profile matches '{0}' — generic harness applies until a profile exists; check the spelling if turns fail (ra models lists known ids)", arg));
+        }
         scheduleRender();
         return true;
       }

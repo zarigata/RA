@@ -233,6 +233,7 @@ ra/tests/session-index.test.ts
 ra/tests/session-list-surfaces.test.ts
 ra/tests/headless-flags.test.ts
 ra/tests/model-effort.test.ts
+ra/tests/model-switch-parity.test.ts
 ra/tests/init-trust-mcp.test.ts
 ra/tests/front-door-misc.test.ts
 ra/tests/foreign-session-import.test.ts

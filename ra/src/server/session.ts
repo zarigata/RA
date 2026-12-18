@@ -9,6 +9,20 @@ export interface Message {
   role: "user" | "assistant" | "system";
   content: string;
   ts: number;
+  /** Model that produced this message (assistant turns), stamped at
+   *  append time so a mid-task /model switch never rewrites who wrote
+   *  earlier turns (ROADMAP 798). Absent = unattributed (old sessions,
+   *  surfaces with no model in hand) — never guessed. */
+  model?: string;
+}
+
+/** Attribution strings are display data: trim, cap, no control chars.
+ *  Anything else is dropped, never stored (hostile session files). */
+export function sanitizeModelAttribution(model: unknown): string | undefined {
+  if (typeof model !== "string") return undefined;
+  const clean = model.trim();
+  if (!clean || clean.length > 200 || /[\u0000-\u001f\u007f]/.test(clean)) return undefined;
+  return clean;
 }
 
 export interface SessionCheckpointMark {
@@ -68,10 +82,12 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
       if (!m || typeof m !== "object") continue;
       const mm = m as Record<string, unknown>;
       if (typeof mm.content !== "string" || typeof mm.role !== "string" || !ROLES.has(mm.role)) continue;
+      const model = sanitizeModelAttribution(mm.model);
       messages.push({
         role: mm.role as Message["role"],
         content: mm.content,
         ts: typeof mm.ts === "number" && Number.isFinite(mm.ts) ? mm.ts : 0,
+        ...(model ? { model } : {}),
       });
     }
   }
@@ -101,7 +117,8 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
         if (!m || typeof m !== "object") continue;
         const mm = m as Record<string, unknown>;
         if (typeof mm.content === "string" && typeof mm.role === "string" && ROLES.has(mm.role)) {
-          msgs.push({ role: mm.role as Message["role"], content: mm.content, ts: typeof mm.ts === "number" ? mm.ts : 0 });
+          const model = sanitizeModelAttribution(mm.model);
+          msgs.push({ role: mm.role as Message["role"], content: mm.content, ts: typeof mm.ts === "number" ? mm.ts : 0, ...(model ? { model } : {}) });
         }
       }
       redoStack.push({ messages: msgs, checkpointId: rr.checkpointId, ts: typeof rr.ts === "number" ? rr.ts : 0 });
@@ -191,8 +208,9 @@ export function saveSession(session: Session): void {
   indexDirtyPaths.add(p);
 }
 
-export function appendMessage(session: Session, role: Message["role"], content: string): void {
-  session.messages.push({ role, content, ts: Date.now() });
+export function appendMessage(session: Session, role: Message["role"], content: string, opts?: { model?: string }): void {
+  const model = sanitizeModelAttribution(opts?.model);
+  session.messages.push({ role, content, ts: Date.now(), ...(model ? { model } : {}) });
   if (session.messages.length > 200) session.messages = session.messages.slice(-200);
   saveSession(session);
 }
@@ -895,7 +913,7 @@ export function exportSession(session: Session): string {
   ];
   for (const m of session.messages) {
     const safe = redact(m.content).text;
-    lines.push(`## ${m.role}`);
+    lines.push(m.model ? `## ${m.role} (${m.model})` : `## ${m.role}`);
     lines.push("");
     lines.push(safe);
     lines.push("");

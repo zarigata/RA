@@ -3960,7 +3960,7 @@ if (args[0] === "run") {
     if (runSession) {
       const sess = await import("./server/session.ts");
       delete runSession.inProgress;
-      sess.appendMessage(runSession, "assistant", result.summary.slice(0, 4000));
+      sess.appendMessage(runSession, "assistant", result.summary.slice(0, 4000), runModel ? { model: runModel } : undefined);
       sess.saveSession(runSession);
     }
     // P8 W1-B3: plan outcomes — plan-only prints the artifact and

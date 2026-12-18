@@ -73,7 +73,7 @@ export class RemoteClient {
   }
 
   /** Append a message to the session on the daemon only (not locally). */
-  async appendMessage(session: Session, role: Message["role"], content: string): Promise<void> {
+  async appendMessage(session: Session, role: Message["role"], content: string, opts?: { model?: string }): Promise<void> {
     // Send to daemon only — the caller handles local append separately.
     // A timeout here does not prove the daemon missed it (the write may
     // still land); the caller's local state is consistent either way.
@@ -81,7 +81,7 @@ export class RemoteClient {
       await this.fetchBounded("/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd: session.cwd, role, content }),
+        body: JSON.stringify({ cwd: session.cwd, role, content, ...(opts?.model ? { model: opts.model } : {}) }),
       }, this.timeoutMs);
     } catch {
       // daemon unreachable — caller's local state is still consistent

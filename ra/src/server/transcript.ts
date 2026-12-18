@@ -53,6 +53,9 @@ export interface TranscriptMessage {
   truncated: boolean;
   /** Secrets redacted out of this message. */
   redactions: number;
+  /** Model that produced this message, when stamped (advanced data;
+   *  absent = unattributed, never inferred from the session model). */
+  model?: string;
 }
 
 export interface Transcript {
@@ -96,6 +99,7 @@ function shapeMessage(m: Message, index: number, now: number): TranscriptMessage
     content: truncated ? text.slice(0, TRANSCRIPT_CHAR_CAP) : text,
     truncated,
     redactions: count,
+    ...(m.model ? { model: m.model } : {}),
   };
 }
 

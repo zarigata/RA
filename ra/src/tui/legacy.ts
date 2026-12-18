@@ -96,9 +96,9 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
   };
   const reply = (text: string) => {
     if (remoteOk) {
-      void remote!.appendMessage(session, "assistant", text);
+      void remote!.appendMessage(session, "assistant", text, { model: config.model });
     } else {
-      appendMessage(session, "assistant", text);
+      appendMessage(session, "assistant", text, { model: config.model });
     }
     if (!opts.headless) {
       const norm = (s: string) => s.replace(/\s+/g, " ");

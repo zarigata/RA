@@ -137,6 +137,35 @@ describe("harness resolution", () => {
     expect(m4.notes).toContain("bench only on a served route");
   });
 
+  test("matrix evidence refresh 2026-12-10: ergo/glm-5.4/step-5 dated tiers", () => {
+    const ergo = resolveHarness("ergo-1.0");
+    expect(ergo.evalStatus).toBe("smoke-passed");
+    expect(ergo.notes).toContain("DeepSWE 74.2 [maker]");
+    expect(ergo.notes).toContain("141K out/task");
+    expect(ergo.notes).toContain("maker score never tunes");
+    // Verbosity shaping target: tighter than the 10k mid-cloud default.
+    expect(ergo.toolOutput.headTailChars).toBe(6_000);
+    expect(ergo.toolOutput.headTailChars).toBeLessThan(10_000);
+    expect(resolveHarness("amazon-ergo").id).toBe("ergo-1.0");
+    expect(resolveHarness("ergo-2.0").id).not.toBe("ergo-1.0");
+    const glm = resolveHarness("glm-5.4");
+    expect(glm.family).toBe("zhipu-glm");
+    expect(glm.evalStatus).toBe("smoke-passed");
+    expect(glm.notes).toContain("Loop Transformer flagship");
+    expect(glm.notes).toContain("GLM Coding Plan [maker/plan tier]");
+    expect(glm.notes).toContain("not a benchmark score");
+    expect(resolveHarness("glm").id).not.toBe("glm-5.4");
+    const step = resolveHarness("step-5");
+    expect(step.family).toBe("stepfun");
+    expect(step.evalStatus).toBe("smoke-passed");
+    expect(step.notes).toContain("Evidence refresh 2026-12-10");
+    expect(step.notes).toContain("$1/$2.70 per Mtok confirmed [maker pricing tier]");
+    expect(step.notes).toContain("price is not a score");
+    expect(resolveHarness("stepfun/step-5").id).toBe("step-5");
+    expect(resolveHarness("step-6").id).not.toBe("step-5");
+    for (const p of [ergo, glm, step]) expect(validateProfile(p)).toEqual([]);
+  });
+
   test("RA's configured lanes resolve to their families", () => {
     expect(resolveHarness("ollama-lan/qwen3.8:latest").id).toBe("qwen3.8-27b");
     expect(resolveHarness("gpt-5.6-sol").id).toBe("gpt-5.6-sol");

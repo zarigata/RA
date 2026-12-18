@@ -7,6 +7,19 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-18, matrix evidence refresh 2026-12-10 queue)
+
+125 profiles (no new profiles; evidence refresh only, dated
+2026-12-10 meta-watch). `ergo-1.0`: DeepSWE 74.2 [maker],
+verbose 141K out/task [maker] — maker score never tunes;
+verbosity flagged as tool-output shaping target, head+tail
+tightened 10k -> 6k PROVISIONAL until live cells measure it.
+`glm-5.4`: Loop Transformer flagship, included in GLM Coding
+Plan [maker/plan tier] — distribution, not a benchmark score.
+`step-5`: 600B/27B, $1/$2.70 per Mtok confirmed [maker pricing
+tier]. Smoke-passed only — not tuned. Smoke gate:
+**6018/6018 across 125 profiles**.
+
 ## Coverage (2026-12-18, matrix-refresh 2026-12-07 queue)
 
 125 profiles. +`mai-code-1-flash` (Microsoft MAI, 5B active,

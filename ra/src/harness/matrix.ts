@@ -701,7 +701,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     contextWindow: 1_000_000,
     contextBudget: 320_000,
     roles: { planner: 4, builder: 4, critic: 4, scout: 3 },
-    notes: "OpenRouter #29 (0.60%, rising). Newest GLM; inherits 5.3 shape until live evals differentiate.",
+    notes: "OpenRouter #29 (0.60%, rising). Newest GLM; inherits 5.3 shape until live evals differentiate. Evidence refresh 2026-12-10 (meta-watch): Loop Transformer flagship; included in GLM Coding Plan [maker/plan tier] — plan inclusion is distribution, not a benchmark score; no tuned claim until live evals.",
   }),
   profile("qwen3.8-flash", "Qwen3.8 Flash (hosted)", "qwen", "mid-cloud", ["qwen3.8-flash"], {
     costTier: "low",
@@ -825,7 +825,11 @@ profile("gpt-5.4-mini", "GPT-5.4 Mini", "openai", "mid-cloud", ["gpt-5.4-mini"],
   }),
 profile("ergo-1.0", "Amazon Ergo 1.0", "generic", "mid-cloud", ["ergo-1.0", "amazon-ergo"], {
     roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
-    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #16, 1.25%, new entrant (865B tokens/30d); coding record thin — provisional. Smoke-passed only — not tuned until live evals land. 2026-12-06: 1.1T/55B open weights (2026-12-01), TB 4.1 33.9% [I], usage #23 in week one (0.74%/1.83T) — frontier-adjacent volume lane.",
+    // Evidence refresh 2026-12-10: verbose 141K out/task [maker] —
+    // tool-output shaping target; tighter head+tail than the 10k
+    // mid-cloud default, PROVISIONAL until live cells measure it.
+    toolOutput: { headTailChars: 6_000, errorContextLines: 1 },
+    notes: "P4.3 slice 2 (2026-12-04): OpenRouter #16, 1.25%, new entrant (865B tokens/30d); coding record thin — provisional. Smoke-passed only — not tuned until live evals land. 2026-12-06: 1.1T/55B open weights (2026-12-01), TB 4.1 33.9% [I], usage #23 in week one (0.74%/1.83T) — frontier-adjacent volume lane. Evidence refresh 2026-12-10 (meta-watch): DeepSWE 74.2 [maker], verbose 141K out/task [maker] — maker score never tunes; verbosity is the tool-output shaping target (head+tail tightened PROVISIONAL).",
   }),
   profile("deepseek-v4-flash-0731", "DeepSeek V4 Flash 0731", "deepseek", "mid-cloud", ["deepseek-v4-flash-0731", "v4-flash-0731"], {
     costTier: "low",
@@ -927,7 +931,7 @@ profile("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", "deepseek", "mid
     contextWindow: 1_000_000,
     contextBudget: 320_000,
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
-    notes: "P4.3 slice 3 (2026-12-04): usage tier: StepFun GA 2026-11-30 replacing Preview (Nov OpenRouter #7, 6.27T in week of Nov 9; Preview FrontierCode-AA 25.1%, coding index 53.3). Smoke-passed only — not tuned until live evals land. 2026-12-06 refresh: 600B/27B MoE $1.00/$2.70; AA 40.4 [I], TB 4.1 44.4% [M].",
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: StepFun GA 2026-11-30 replacing Preview (Nov OpenRouter #7, 6.27T in week of Nov 9; Preview FrontierCode-AA 25.1%, coding index 53.3). Smoke-passed only — not tuned until live evals land. 2026-12-06 refresh: 600B/27B MoE $1.00/$2.70; AA 40.4 [I], TB 4.1 44.4% [M]. Evidence refresh 2026-12-10 (meta-watch): 600B/27B, $1/$2.70 per Mtok confirmed [maker pricing tier] — price is not a score; smoke-passed only.",
   }),
   profile("gpt-6-astra", "GPT-6 Astra", "openai", "frontier-cloud", ["gpt-6-astra"], {
     reasoning: "max",

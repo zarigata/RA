@@ -403,6 +403,13 @@ const FAMILY_DEFAULTS: Record<string, ProfilePatch> = {
     promptStyle: "compact",
     toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
   },
+  microsoft: {
+    // Matrix-refresh 2026-12-07: MAI-Code-1-Flash, new family.
+    // Dialect unproven on a served route — conservative
+    // code-specialist shape PROVISIONAL until live cells.
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
   generic: {},
 };
 
@@ -1089,6 +1096,25 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     roles: { planner: 3, builder: 4, critic: 3, scout: 4 },
     notes: "P6.4 coverage (2026-12-05): BenchLeader SWE-bench Verified (Epoch) #17/#18 on 2026-12-05 — top-20 gap closed; new Typesafe family, conservative defaults until live evals.",
   }),
+  // ---- Matrix-refresh candidates 2026-12-07 (meta-watch delta=2
+  // below threshold + web sweep; EXTENDED 2026-12-08). Smoke-passed
+  // only — not tuned until live evals land.
+  profile("mai-code-1-flash", "MAI-Code-1-Flash (Microsoft)", "microsoft", "code-specialized", ["mai-code-1-flash"], {
+    costTier: "low",
+    latencyTier: "fast",
+    roles: { planner: 2, builder: 4, critic: 2, scout: 4 },
+    notes: "Matrix-refresh 2026-12-07 (meta-watch): Microsoft MAI, 5B active, Copilot/VS Code built-in — new microsoft family. Maker/usage evidence only, no benchmark score on file; bare 'mai'/'mai-code' are deliberately not aliases (unrelated mai-* and future mai-code-* ids must not claim this profile; they infer the microsoft family only). Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("jev-router", "Jev Router (Typesafe)", "typesafe", "mid-cloud", ["jev-router"], {
+    costTier: "low",
+    roles: { planner: 4, builder: 2, critic: 3, scout: 4 },
+    notes: "Matrix-refresh 2026-12-07 (meta-watch, EXTENDED 2026-12-08): Typesafe router product at usage #7 / 5.74T [usage tier, secondary] — router-class profile extending jev-1.13/1.14, planner/scout shape; usage volume is not a benchmark score. Bare 'jev' stays with jev-1.14. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("nemotron-cascade-14b", "Nemotron Cascade 14B (local)", "nvidia", "local-large", ["nemotron-cascade-14b"], {
+    costTier: "free-local",
+    roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
+    notes: "Matrix-refresh 2026-12-07 (meta-watch): NVIDIA open 14B, NeurIPS Best Paper; beats R1-0528 teacher on coding [maker numbers] — local-lane candidate, bench on LAN Ollama via P6.3 before any tuned claim. Smoke-passed only — not tuned until live evals land.",
+  }),
   // ---- Matrix-refresh wave 2026-12-06 (meta-watch delta=4 + release
   // sweep Nov 29–Dec 6; META_LOG 2026-12-06). step-5 + solar-mini-4.5
   // already profiled (slices 2/3) — evidence refreshed in place above.
@@ -1097,7 +1123,7 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     contextWindow: 1_000_000,
     contextBudget: 320_000,
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
-    notes: "Matrix-refresh 2026-12-06: 2.74T/66B MoE, 1M ctx, $0.80/$3.10 (2026-12-03); BenchLeader Index 70.0 #22 [I]; weights promised, API-closed today — profile rides the hosted lane.",
+    notes: "Matrix-refresh 2026-12-06: 2.74T/66B MoE, 1M ctx, $0.80/$3.10 (2026-12-03); BenchLeader Index 70.0 #22 [I]; weights promised, API-closed today — profile rides the hosted lane. Evidence refresh 2026-12-07 (meta-watch, EXTENDED 2026-12-08): API live, Agent Arena #1 open at 1,194 pts, $0.35/task [secondary]; weights-release claims conflicting — bench only on a served route, no tuned claim from arena points.",
   }),
   profile("flint-1.1", "Flint 1.1 (Recursive)", "recursive", "code-specialized", ["flint-1.1", "flint"], {
     contextWindow: 262_000,
@@ -1183,6 +1209,7 @@ const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
   { family: "upstage", needles: ["solar"] },
   { family: "bonsai", needles: ["bonsai"] },
   { family: "cognition", needles: ["devin"] },
+  { family: "microsoft", needles: ["mai-code"] },
 ];
 
 function inferTier(bare: string): HarnessTier {

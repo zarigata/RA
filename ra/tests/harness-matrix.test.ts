@@ -21,9 +21,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 + P6.4 coverage fill: exactly 122 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(122);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(122);
+  test("top-100 + P6.4 coverage fill: exactly 125 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(125);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(125);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -97,6 +97,44 @@ describe("harness resolution", () => {
     const neon = resolveHarness("gemini-4-neon");
     expect(neon.notes).toContain("coding spend #2 at 11.9%");
     expect(neon.notes).toContain("not a benchmark score");
+  });
+
+  test("matrix-refresh 2026-12-07: mai-code/jev-router/nemotron-cascade + minimax-m4 evidence", () => {
+    const mai = resolveHarness("mai-code-1-flash");
+    expect(mai.id).toBe("mai-code-1-flash");
+    expect(mai.family).toBe("microsoft");
+    expect(mai.tier).toBe("code-specialized");
+    expect(mai.evalStatus).toBe("smoke-passed");
+    expect(resolveHarness("microsoft/mai-code-1-flash").id).toBe("mai-code-1-flash");
+    expect(unknownModelWarning("mai-code-1-flash")).toBeNull();
+    // Bare "mai" must not claim the profile.
+    expect(resolveHarness("mai-2").id).not.toBe("mai-code-1-flash");
+    expect(resolveHarness("domain-model").id).not.toBe("mai-code-1-flash");
+    const maiNext = resolveHarnessDetailed("mai-code-2");
+    expect(maiNext.source).toBe("inferred");
+    expect(maiNext.profile.family).toBe("microsoft");
+    const router = resolveHarness("jev-router");
+    expect(router.family).toBe("typesafe");
+    expect(router.evalStatus).toBe("smoke-passed");
+    expect(router.notes).toContain("usage #7 / 5.74T");
+    expect(router.notes).toContain("not a benchmark score");
+    // Bare "jev" stays with the model profile, not the router.
+    expect(resolveHarness("jev").id).toBe("jev-1.14");
+    expect(resolveHarness("jev-1.13").id).toBe("jev-1.14");
+    const cascade = resolveHarness("nemotron-cascade-14b");
+    expect(cascade.family).toBe("nvidia");
+    expect(cascade.tier).toBe("local-large");
+    expect(cascade.evalStatus).toBe("smoke-passed");
+    expect(cascade.notes).toContain("[maker numbers]");
+    // Exact id wins; a future cascade size infers nvidia only and
+    // must not claim the 14B local profile.
+    expect(resolveHarness("ollama/nemotron-cascade-14b:latest").id).toBe("nemotron-cascade-14b");
+    expect(resolveHarness("nemotron-cascade-32b").id).not.toBe("nemotron-cascade-14b");
+    expect(resolveHarness("nemotron").id).toBe("nemotron-3-ultra");
+    const m4 = resolveHarness("minimax-m4");
+    expect(m4.notes).toContain("Agent Arena #1 open at 1,194 pts");
+    expect(m4.notes).toContain("[secondary]");
+    expect(m4.notes).toContain("bench only on a served route");
   });
 
   test("RA's configured lanes resolve to their families", () => {
@@ -286,9 +324,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 122 profiles pass the offline gate", () => {
+  test("all 125 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(122);
+    expect(report.totals.profiles).toBe(125);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -305,12 +343,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 122 profiles; --json is parseable", () => {
+  test("list prints 125 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("122 profiles");
+    expect(text.stdout).toContain("125 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(122);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(125);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

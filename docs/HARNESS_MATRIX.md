@@ -7,6 +7,24 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-18, matrix-refresh 2026-12-07 queue)
+
+125 profiles. +`mai-code-1-flash` (Microsoft MAI, 5B active,
+Copilot/VS Code built-in; new `microsoft` family,
+code-specialized; maker/usage evidence only; bare `mai`/
+`mai-code` are not aliases — future `mai-code-*` ids infer the
+family only), +`jev-router` (Typesafe router product, usage
+#7 / 5.74T [usage tier, secondary] — volume, not a benchmark
+score; bare `jev` stays with `jev-1.14`), +`nemotron-cascade-14b`
+(NVIDIA open 14B, NeurIPS Best Paper, beats R1-0528 teacher on
+coding [maker numbers]; local-large lane, bench on LAN Ollama
+via P6.3; future cascade sizes infer `nvidia` only). Evidence
+refresh, dated 2026-12-07 meta-watch (EXTENDED 2026-12-08):
+`minimax-m4` API live, Agent Arena #1 open 1,194 pts $0.35/task
+[secondary], weights claims conflicting — bench only on a
+served route. Smoke-passed only — not tuned. Smoke gate:
+**6018/6018 across 125 profiles**.
+
 ## Coverage (2026-12-18, matrix-refresh 2026-12-09 queue)
 
 122 profiles. +`swe-2` (Devin SWE-2, new `cognition` family,

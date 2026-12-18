@@ -2222,6 +2222,19 @@ body[data-mode="advanced"] #starter-mode{display:none}
 .composer-skill[hidden]{display:none}
 .composer-skill-text{color:var(--text);font-size:var(--fs-sm);flex:1 1 16rem}
 .composer-skill-text strong{color:var(--brass2)}
+/* Attach-a-picture chips (W1-M4 residual): FeverBug violet frame,
+   lime remove affordance on hover/focus; wraps at narrow widths so
+   names never clip the composer. No motion to reduce (state only). */
+.composer-attachments{display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s3);padding:0;list-style:none}
+.composer-attachments[hidden]{display:none}
+.attachment-chip{display:inline-flex;align-items:center;gap:var(--s2);max-width:100%;background:var(--panel2);border:1px solid var(--brand-violet);border-left:3px solid var(--brand-lime);border-radius:var(--radius);padding:.35rem .4rem .35rem .7rem;font-size:var(--fs-sm)}
+.attachment-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14rem}
+.attachment-chip-size{color:var(--dim);font-size:var(--fs-xs);white-space:nowrap}
+.attachment-chip-remove{font:inherit;font-size:var(--fs-xs);font-weight:600;min-height:2rem;padding:.25rem .6rem;border-radius:var(--radius);border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer}
+.attachment-chip-remove:hover{border-color:var(--brand-lime)}
+.composer.drag-over{border-color:var(--brand-lime);outline:2px dashed var(--brand-violet);outline-offset:-6px}
+#attach-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+@media(max-width:640px){.attachment-chip{flex:1 1 100%}.attachment-chip-name{max-width:none;flex:1}}
 .skill-remove-out{margin-top:var(--s4)}
 .skill-remove-out:empty{margin-top:0}
 #skills-registry .skill-remove-btn{white-space:nowrap}
@@ -3085,6 +3098,9 @@ function markGuardSaved(field) {
   guardBaselines.set(field, typeof field.value === 'string' ? field.value : '');
 }
 function unsavedGuardCount() {
+  // Attached-but-unsent pictures are unsaved work too (declared below;
+  // only read on beforeunload, after the whole script has run).
+  if (typeof composerAttachments !== 'undefined' && composerAttachments.length) return 1;
   const pairs = [];
   for (const field of Array.from(guardedFields)) {
     if (!field.isConnected) { guardedFields.delete(field); continue; }
@@ -3822,6 +3838,142 @@ if (composerSkillRemove) composerSkillRemove.addEventListener('click', () => {
   composer.focus();
 });
 
+// Attach a picture (W1-M4 residual): picker button, drag/drop onto
+// the composer, and paste all feed ONE add path. Chips show name +
+// size with a Remove button before anything is sent; nothing uploads
+// until Run posts {attachments:[{name,dataBase64}]} and the server
+// re-validates (sniff + caps) — the checks here only fail fast in
+// plain words. Pictures live in page memory only, never stored (P7).
+let composerAttachments = [];
+const ATTACH_MAX_COUNT = 4;
+const ATTACH_MAX_BYTES = 5 * 1024 * 1024;
+function attachSizeText(n) {
+  return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+}
+function renderComposerAttachments() {
+  const host = document.getElementById('composer-attachments');
+  if (!host) return;
+  host.hidden = !composerAttachments.length;
+  host.textContent = '';
+  composerAttachments.forEach((att, i) => {
+    const chip = el('li', 'attachment-chip');
+    chip.appendChild(el('span', 'attachment-chip-name', att.name));
+    chip.appendChild(el('span', 'attachment-chip-size', attachSizeText(att.size)));
+    const remove = el('button', 'attachment-chip-remove', 'Remove');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', 'Remove picture ' + att.name + ' from your next request');
+    remove.addEventListener('click', () => {
+      composerAttachments.splice(i, 1);
+      renderComposerAttachments();
+      starterSay('Picture removed', att.name + ' will not be sent. Your words are unchanged.');
+      const btn = document.getElementById('attach-btn');
+      if (btn) btn.focus();
+    });
+    chip.appendChild(remove);
+    host.appendChild(chip);
+  });
+}
+function clearComposerAttachments() {
+  composerAttachments = [];
+  renderComposerAttachments();
+}
+function addComposerFiles(files) {
+  const list = Array.from(files || []);
+  if (!list.length) return;
+  const refused = [];
+  let pending = list.length;
+  const settle = () => {
+    pending -= 1;
+    if (pending > 0) return;
+    renderComposerAttachments();
+    if (refused.length) {
+      starterSay('Some pictures were not attached', refused.join(' ') + ' Nothing has been sent yet — press Run when you are ready.');
+    } else if (composerAttachments.length) {
+      starterSay('Picture attached', composerAttachments.map((a) => a.name).join(', ') + ' will go with your next request. Remove a picture in the composer to take it back — nothing has been sent yet.');
+    }
+  };
+  for (const file of list) {
+    const name = String(file && file.name || 'picture');
+    if (!file || ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].indexOf(String(file.type || '')) < 0) {
+      refused.push(name + ' is not a png, jpeg, gif or webp picture.');
+      settle();
+      continue;
+    }
+    if (file.size > ATTACH_MAX_BYTES) {
+      refused.push(name + ' is ' + attachSizeText(file.size) + ' — pictures can be at most 5 MB each.');
+      settle();
+      continue;
+    }
+    if (composerAttachments.length >= ATTACH_MAX_COUNT) {
+      refused.push(name + ' was left out — at most 4 pictures per request.');
+      settle();
+      continue;
+    }
+    if (composerAttachments.some((a) => a.name === name && a.size === file.size)) {
+      refused.push(name + ' is already attached.');
+      settle();
+      continue;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result || '');
+      const comma = url.indexOf(',');
+      if (comma < 0) { refused.push(name + ' could not be read.'); settle(); return; }
+      if (composerAttachments.length >= ATTACH_MAX_COUNT) {
+        refused.push(name + ' was left out — at most 4 pictures per request.');
+        settle();
+        return;
+      }
+      composerAttachments.push({ name: name, size: file.size, dataBase64: url.slice(comma + 1) });
+      settle();
+    };
+    reader.onerror = () => { refused.push(name + ' could not be read.'); settle(); };
+    reader.readAsDataURL(file);
+  }
+}
+const attachBtn = document.getElementById('attach-btn');
+const attachInput = document.getElementById('attach-input');
+if (attachBtn && attachInput) {
+  attachBtn.addEventListener('click', () => attachInput.click());
+  attachInput.addEventListener('change', () => {
+    addComposerFiles(attachInput.files);
+    attachInput.value = '';
+  });
+}
+const composerBox = composer.closest('.composer');
+if (composerBox) {
+  composerBox.addEventListener('dragover', (event) => {
+    if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) {
+      event.preventDefault();
+      composerBox.classList.add('drag-over');
+    }
+  });
+  composerBox.addEventListener('dragleave', () => composerBox.classList.remove('drag-over'));
+  composerBox.addEventListener('drop', (event) => {
+    composerBox.classList.remove('drag-over');
+    const files = event.dataTransfer && event.dataTransfer.files;
+    if (files && files.length) {
+      event.preventDefault();
+      addComposerFiles(files);
+    }
+  });
+}
+composer.addEventListener('paste', (event) => {
+  const items = event.clipboardData && event.clipboardData.items;
+  if (!items) return;
+  const files = [];
+  for (const item of Array.from(items)) {
+    if (item.kind === 'file' && String(item.type || '').indexOf('image/') === 0) {
+      const f = item.getAsFile();
+      if (f) files.push(f.name ? f : new File([f], 'pasted-picture.png', { type: f.type }));
+    }
+  }
+  if (files.length) {
+    event.preventDefault();
+    addComposerFiles(files);
+  }
+});
+
 // Run: posts to /api/run, then polls /api/run for honest status.
 // Approvals park server-side; this page is the approval surface —
 // nothing is allowed until a button here says so.
@@ -3957,13 +4109,16 @@ async function pollRun() {
 }
 async function runComposer() {
   const text = composer.value.trim();
-  if (!text) { starterSay('Tell ${BRAND.proseName} what to build first', 'Write a sentence or two above — or tap one of the starter ideas — then press Run.'); composer.focus(); return; }
+  if (!text) { starterSay('Tell ${BRAND.proseName} what to build first', composerAttachments.length ? 'Your picture is attached — add a sentence saying what to look at or do with it, then press Run.' : 'Write a sentence or two above — or tap one of the starter ideas — then press Run.'); composer.focus(); return; }
   const btn = document.getElementById('run-btn');
   btn.disabled = true;
   document.getElementById('starter-status').dataset.userMessage = '1';
   starterSay('Sending your request…', 'Handing your words to ${BRAND.proseName} on this computer.');
   try {
-    const r = await apiFetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(composerSkill ? { prompt: composer.value, skill: composerSkill.name } : { prompt: composer.value }) });
+    const runBody = { prompt: composer.value };
+    if (composerSkill) runBody.skill = composerSkill.name;
+    if (composerAttachments.length) runBody.attachments = composerAttachments.map((a) => ({ name: a.name, dataBase64: a.dataBase64 }));
+    const r = await apiFetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(runBody) });
     const body = await r.json().catch(() => ({}));
     if (body.run) applyRunSnapshot(body.run);
     // Accepted run: the words now live in FeverBug's saved conversation,
@@ -3971,6 +4126,7 @@ async function runComposer() {
     // the guard armed — those words went nowhere.
     if (r.ok && body.run) {
       markGuardSaved(composer);
+      clearComposerAttachments();
       if (composerSkill) { clearComposerSkill(); loadSkills(); }
     }
     if (!r.ok && typeof body.error === 'string' && body.error.indexOf('skill_') === 0) clearComposerSkill();
@@ -6269,6 +6425,8 @@ const ICON_PLAY = `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="
 const ICON_STOP = `<svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><rect x="2" y="2" width="10" height="10" fill="currentColor"/></svg>`;
 const ICON_UNDO = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3 2.5 6.5 6 10" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 6.5h6a4 4 0 0 1 0 8H7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`;
 const ICON_SPARK = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1l1.7 5.3L15 8l-5.3 1.7L8 15l-1.7-5.3L1 8l5.3-1.7z" fill="currentColor"/></svg>`;
+// Crafted picture glyph for Attach (frame + sun + hills), currentColor.
+const ICON_PICTURE = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.5" y="2.5" width="13" height="11" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="5.2" cy="6" r="1.4" fill="currentColor"/><path d="M2 12.5 6 8.5l2.6 2.6L11 8.7l3 3.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`;
 
 const STARTER_TEMPLATES: Array<{ label: string; text: string }> = [
   { label: "A landing page for…", text: "Build a landing page for " },
@@ -6366,12 +6524,15 @@ export function renderStarter(state: BoardState): string {
 <div class="composer">
 <label for="composer-input">Describe it like you would to a helpful colleague</label>
 <div class="composer-skill" id="composer-skill" hidden aria-live="polite"><span class="composer-skill-text" id="composer-skill-text"></span><button type="button" class="btn btn-small" id="composer-skill-remove" aria-label="Do not use this skill for the next run">Remove skill</button></div>
+<ul class="composer-attachments" id="composer-attachments" hidden aria-live="polite" aria-label="Pictures attached to your next request"></ul>
 <textarea id="composer-input" rows="5" maxlength="50000" placeholder="For example: a one-page website for my bakery, with opening hours and a big photo at the top" aria-describedby="composer-hint composer-count"></textarea>
-<div class="composer-meta"><span id="composer-hint">Tip: say what it is for, who will use it, and what “done” looks like. Or press Improve my words and ${BRAND.proseName} will help you sharpen it. While words here are unsent, this page will warn you before a reload or close can lose them.</span><span id="composer-count">0 / 50,000</span></div>
+<div class="composer-meta"><span id="composer-hint">Tip: say what it is for, who will use it, and what “done” looks like. You can attach up to 4 pictures (png, jpeg, gif or webp, 5 MB each) — press Attach a picture, drop them here, or paste one in. Or press Improve my words and ${BRAND.proseName} will help you sharpen it. While words here are unsent, this page will warn you before a reload or close can lose them.</span><span id="composer-count">0 / 50,000</span></div>
 <ul class="template-chips" aria-label="Starter ideas">${chips}</ul>
 <div class="composer-actions">
 <button type="button" class="btn btn-primary" id="run-btn" aria-label="Run what I wrote">${ICON_PLAY}Run</button>
 <button type="button" class="btn" id="promptup-btn" aria-label="Improve my words with PromptUp">${ICON_SPARK}Improve my words</button>
+<button type="button" class="btn" id="attach-btn" aria-label="Attach a picture to your next request" aria-describedby="composer-hint">${ICON_PICTURE}Attach a picture</button>
+<input type="file" id="attach-input" accept="image/png,image/jpeg,image/gif,image/webp" multiple tabindex="-1" aria-hidden="true">
 <button type="button" class="btn" id="stop-btn" disabled aria-label="Stop the current work" title="Nothing is running from this page">${ICON_STOP}Stop</button>
 <button type="button" class="btn" id="undo-btn" aria-expanded="false" aria-controls="undo-panel">${ICON_UNDO}Undo</button>
 <p class="action-note" id="stop-note">Stop lights up while work you started here is running. Before ${BRAND.proseName} changes files or runs commands, it asks you here first.</p>
@@ -6991,7 +7152,7 @@ export async function handleSkillsApi(deps: BoardApiDeps = {}): Promise<Response
 }
 
 type PromptValidation =
-  | { ok: true; prompt: string; skill?: unknown }
+  | { ok: true; prompt: string; skill?: unknown; attachments?: unknown }
   | { ok: false; response: Response };
 
 async function readPromptBody(req: Request): Promise<PromptValidation> {
@@ -7042,7 +7203,8 @@ async function readPromptBody(req: Request): Promise<PromptValidation> {
     };
   }
   const skill = body && typeof body === "object" ? (body as { skill?: unknown }).skill : undefined;
-  return { ok: true, prompt, ...(skill !== undefined ? { skill } : {}) };
+  const attachments = body && typeof body === "object" ? (body as { attachments?: unknown }).attachments : undefined;
+  return { ok: true, prompt, ...(skill !== undefined ? { skill } : {}), ...(attachments !== undefined ? { attachments } : {}) };
 }
 
 /**
@@ -7212,7 +7374,7 @@ function boardWorkflowManager(deps: BoardApiDeps): BoardWorkflowManager {
 }
 
 /**
- * POST /api/run {prompt, skill?} — starter composer Run (P9 queue #1;
+ * POST /api/run {prompt, skill?, attachments?} — starter composer Run (P9 queue #1;
  * optional skill name from "Use this skill", resolved server-side).
  * Starts the real pipeline through the session/permission machinery:
  * ApprovalBroker in "ask" mode with this page as the surface. 202 on
@@ -7227,9 +7389,27 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
   // @file inlines (TUI parity), refusals placeholder honestly. A skill
   // body is author content and is never expanded; the expanded user
   // text is what $ARGUMENTS receives. Title/record keep the raw words.
-  const { expandMentionsWithImages } = await import("../tools/index.ts");
+  const { expandMentionsWithImages, validateUploadedImages } = await import("../tools/index.ts");
   const expanded = expandMentionsWithImages(validated.prompt, deps.cwd ?? process.cwd());
-  let executorPrompt = expanded.text;
+  // W1-M4 residual: composer picker/drag/paste uploads validate through
+  // the same seam as @mention attach (sniff, shared 4/5 MiB caps,
+  // refusal-by-name). A non-list attachments field is a malformed
+  // request, refused plainly before anything starts; individual bad
+  // pictures are named in the run message like refused mentions.
+  if (validated.attachments !== undefined && !Array.isArray(validated.attachments)) {
+    return apiJson(
+      { ok: false, error: "attachments_invalid", message: `Those pictures could not be read as a list. Remove them, attach them again, and press Run. Nothing was started.` },
+      400,
+    );
+  }
+  const uploaded = validateUploadedImages(validated.attachments, expanded.images.length);
+  const userText = uploaded.placeholders.length
+    ? `${expanded.text}\n${uploaded.placeholders.join("\n")}`
+    : expanded.text;
+  const allImages = [...expanded.images, ...uploaded.images];
+  const allAttached = [...expanded.attached, ...uploaded.attached];
+  const allRefused = [...expanded.refused, ...uploaded.refused];
+  let executorPrompt = userText;
   let skillRun: { name: string; source: string; plainName: string } | null = null;
   if (validated.skill !== undefined) {
     // "Use this skill": resolve server-side from the daemon-cwd
@@ -7263,7 +7443,7 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
       });
       const resolved = resolveBoardSkillRun(
         validated.skill,
-        expanded.text,
+        userText,
         { skills: withBodies, diagnostics: registry.diagnostics },
         mod.substituteSkillArguments as (body: string, args: string) => string,
       );
@@ -7289,9 +7469,9 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
             recordPrompt: `Using the ${skillRun.name} skill: ${validated.prompt}`,
           }
         : { title: validated.prompt, recordPrompt: validated.prompt }),
-      ...(expanded.images.length ? { images: expanded.images } : {}),
-      ...(expanded.attached.length ? { attachedImages: expanded.attached } : {}),
-      ...(expanded.refused.length ? { refusedMentions: expanded.refused } : {}),
+      ...(allImages.length ? { images: allImages } : {}),
+      ...(allAttached.length ? { attachedImages: allAttached } : {}),
+      ...(allRefused.length ? { refusedMentions: allRefused } : {}),
     },
   );
   if (!snapshot) {

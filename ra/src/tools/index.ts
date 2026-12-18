@@ -850,6 +850,104 @@ export function expandMentions(input: string, cwd: string): string {
   return expandMentionsWithImages(input, cwd).text;
 }
 
+export interface UploadedImages {
+  images: ExpandedMentions["images"];
+  /** Display names actually attached, in upload order. */
+  attached: string[];
+  /** Honest refusal notes ("name — reason"), in upload order. */
+  refused: string[];
+  /** Prompt placeholder lines (attached + refused), in upload order —
+   *  the only trace history/transcripts keep; base64 never persists. */
+  placeholders: string[];
+}
+
+/** Display name for an uploaded image: basename only (a client-supplied
+ *  path is never echoed back or used as a path), control chars stripped,
+ *  capped. Empty/hostile names become a plain fallback. */
+function uploadedImageName(raw: unknown): string {
+  const base = typeof raw === "string" ? raw.split(/[\\/]/).pop() ?? "" : "";
+  const clean = base.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
+  return clean || "picture";
+}
+
+/**
+ * Validate images uploaded from the Board composer picker / drag-drop /
+ * paste (W1-M4 residual) through the SAME seam as @mention attach:
+ * magic-byte sniff (client-declared mime and filename are never
+ * trusted), svg/bmp refused, MAX_IMAGE_BYTES per image and
+ * MAX_ATTACHED_IMAGES per turn shared with mentions (`alreadyAttached`
+ * counts images the @mention expansion already took), identical bytes
+ * attached twice refused as a double-attach. Every refusal is named;
+ * nothing throws on hostile shapes. PROVISIONAL caps inherited from
+ * the mention seam (director may retune both together).
+ */
+export function validateUploadedImages(raw: unknown, alreadyAttached = 0): UploadedImages {
+  const out: UploadedImages = { images: [], attached: [], refused: [], placeholders: [] };
+  if (!Array.isArray(raw)) return out;
+  const seen = new Set<string>();
+  const refuse = (name: string, reason: string) => {
+    out.refused.push(`${name} — ${reason}`);
+    out.placeholders.push(`[image not attached: ${name} — ${reason}]`);
+  };
+  // Bound the walk itself: a hostile list cannot make validation
+  // decode thousands of payloads (cap is 4 attached; a few refusals
+  // of headroom so honest mistakes are still named).
+  for (const entry of raw.slice(0, MAX_ATTACHED_IMAGES + 8)) {
+    const e = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null;
+    const name = uploadedImageName(e?.name);
+    if (!e || typeof e.dataBase64 !== "string" || !e.dataBase64) {
+      refuse(name, "no picture data arrived");
+      continue;
+    }
+    if (/\.(svg|bmp)$/i.test(name)) {
+      refuse(name, "svg/bmp aren't sent to vision models; convert to png/jpeg/webp");
+      continue;
+    }
+    const data = e.dataBase64;
+    // Strict base64, length-checked BEFORE decode so an oversize
+    // payload is refused without allocating its decoded copy.
+    const maxEncoded = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
+    if (data.length > maxEncoded) {
+      refuse(name, `over the ${MAX_IMAGE_BYTES / 1048576} MB attachment cap`);
+      continue;
+    }
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 !== 0) {
+      refuse(name, "picture data was not readable");
+      continue;
+    }
+    const buf = Buffer.from(data, "base64");
+    if (buf.length === 0) {
+      refuse(name, "the file is empty");
+      continue;
+    }
+    if (buf.length > MAX_IMAGE_BYTES) {
+      refuse(name, `${(buf.length / 1048576).toFixed(1)} MB exceeds the ${MAX_IMAGE_BYTES / 1048576} MB attachment cap`);
+      continue;
+    }
+    const mime = sniffImageMime(buf);
+    if (!mime) {
+      refuse(name, "file contents aren't a png/jpeg/gif/webp image");
+      continue;
+    }
+    if (seen.has(data)) {
+      refuse(name, "already attached — the same picture twice");
+      continue;
+    }
+    if (alreadyAttached + out.images.length >= MAX_ATTACHED_IMAGES) {
+      refuse(name, `at most ${MAX_ATTACHED_IMAGES} images per turn`);
+      continue;
+    }
+    seen.add(data);
+    out.images.push({ mime, dataBase64: data });
+    out.attached.push(name);
+    out.placeholders.push(`[image attached: ${name} (${mime}, ${buf.length < 1024 ? `${buf.length} B` : `${(buf.length / 1024).toFixed(1)} KB`})]`);
+  }
+  if (raw.length > MAX_ATTACHED_IMAGES + 8) {
+    refuse("extra pictures", `at most ${MAX_ATTACHED_IMAGES} images per turn`);
+  }
+  return out;
+}
+
 export function listDir(ctx: ToolContext, dir = "."): string {
   const abs = safePath(ctx.cwd, dir);
   if (!existsSync(abs)) return `Error: not found: ${dir}`;

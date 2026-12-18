@@ -614,10 +614,12 @@ flag contract, and model/effort switching. These items are
   provider payload (png/jpeg/gif/webp, sniffed by content;
   vision-capable model required) in the TUI, CLI `ra run` / `ra task`,
   slash roles (`/code`, `/quick`, …), and the Board composer (user
-  words only — skill bodies are never expanded). Caps: 4 images /
-  5 MiB per turn; oversize, unsupported, missing, or
-  project-escaping mentions are refused by name, never inlined as
-  binary. `@file` mentions and `@file#L37-42` ranges expand on the
+  words only — skill bodies are never expanded). The Board composer
+  also has an **Attach a picture** button (file picker, drag/drop, or
+  paste) with removable chips before you press Run. Caps: 4 images /
+  5 MiB per turn, shared across mentions and uploads; oversize,
+  unsupported, missing, or project-escaping mentions and bad uploads
+  are refused by name, never inlined as binary. `@file` mentions and `@file#L37-42` ranges expand on the
   same surfaces. Bench/IDE task prompts stay literal.
 
 ## Contributing

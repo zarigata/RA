@@ -323,8 +323,12 @@ export const MAX_REQUEST_BODY_BYTES = 1_048_576;
  *  headroom over the worst legitimate payload:
  *  - control (stop/deny/approval/undo/skills confirm+remove):
  *    ids, tokens, names only — 16 KiB.
- *  - prompt (/api/run, /api/promptup): 50,000-char limit; worst
- *    JSON is control-char escapes at 6 bytes/char = 300 KB — 384 KiB.
+ *  - prompt (/api/promptup): 50,000-char limit; worst JSON is
+ *    control-char escapes at 6 bytes/char = 300 KB — 384 KiB.
+ *  - run (/api/run): prompt as above PLUS composer picture uploads
+ *    (W1-M4 residual): 4 images x 5 MiB base64 = 27,962,028 bytes —
+ *    28 MiB cap, sized to the attach contract, still hard-bounded;
+ *    the handler re-validates count/size/sniff before any use.
  *  - workflow preview/launch: 32 inputs x 4,000 chars; worst JSON
  *    escapes 768 KB — 768 KiB + frame headroom via 800 KiB.
  *  - skills import preview: 256 KiB SKILL.md paste; quote/backslash
@@ -358,7 +362,7 @@ export const ROUTE_BODY_CAPS: Readonly<Record<string, number>> = {
   "/api/skills/show": 16_384,
   "/api/skills/edit/load": 16_384,
   "/api/skills/edit": 65_536,
-  "/api/run": 393_216,
+  "/api/run": 29_360_128,
   "/api/promptup": 393_216,
   "/api/workflows/preview": 819_200,
   "/api/workflows/launch": 819_200,

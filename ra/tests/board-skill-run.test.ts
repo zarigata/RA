@@ -265,7 +265,9 @@ describe("Board surface", () => {
     expect(CLIENT_JS).toContain("'Use this skill'");
     expect(CLIENT_JS).toContain("skill-use-btn");
     expect(CLIENT_JS).toContain("useSkill(s.name, s.plainName || s.name)");
-    expect(CLIENT_JS).toContain("composerSkill ? { prompt: composer.value, skill: composerSkill.name }");
+    // Run posts the skill NAME only (never a body/path); picture
+    // attachments ride the same body when present (W1-M4 residual).
+    expect(CLIENT_JS).toContain("if (composerSkill) runBody.skill = composerSkill.name;");
     // Arming announces and focuses; it never posts anything itself.
     const useFn = CLIENT_JS.slice(CLIENT_JS.indexOf("function useSkill"), CLIENT_JS.indexOf("function clearComposerSkill"));
     expect(useFn).toContain("composer.focus()");

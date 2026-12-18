@@ -164,7 +164,9 @@ const oversized = () => "x".repeat(MAX_REQUEST_BODY_BYTES + 1);
 describe("daemon body cap (live)", () => {
   test("oversized POSTs answer 413 JSON with limit + plainMessage + security headers", async () => {
     for (const path of ["/api/run", "/api/promptup", "/api/tree/event", "/session", "/api/skills/import/preview"]) {
-      const res = await raw("POST", path, { body: oversized(), headers: { "Content-Type": "application/json" } });
+      // Per-route oversized: /api/run's cap is picture-sized (W1-M4
+      // composer uploads), the rest are at/below the global cap.
+      const res = await raw("POST", path, { body: "x".repeat(requestBodyCap(path, "POST") + 1), headers: { "Content-Type": "application/json" } });
       expect(res.status, path).toBe(413);
       const parsed = JSON.parse(res.body);
       expect(parsed.ok).toBe(false);
@@ -179,7 +181,7 @@ describe("daemon body cap (live)", () => {
   });
 
   test("chunked oversized body (no Content-Length) is also 413", async () => {
-    const res = await raw("POST", "/api/run", { body: oversized(), chunked: true, headers: { "Content-Type": "application/json" } });
+    const res = await raw("POST", "/api/promptup", { body: oversized(), chunked: true, headers: { "Content-Type": "application/json" } });
     expect(res.status).toBe(413);
     expect(JSON.parse(res.body).error).toBe("body_too_large");
   });
@@ -226,23 +228,23 @@ describe("daemon body cap (live)", () => {
   });
 
   test("precedence: 401 / 403 / 405 / 404 / OPTIONS all beat 413", async () => {
-    const unauth = await raw("POST", "/api/run", { body: oversized(), port: TOKEN_PORT, headers: { "Content-Type": "application/json" } });
+    const unauth = await raw("POST", "/api/promptup", { body: oversized(), port: TOKEN_PORT, headers: { "Content-Type": "application/json" } });
     expect(unauth.status).toBe(401);
-    const driveBy = await raw("POST", "/api/run", {
+    const driveBy = await raw("POST", "/api/promptup", {
       body: oversized(),
       headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
     });
     expect(driveBy.status).toBe(403);
-    const wrongVerb = await raw("PUT", "/api/run", { body: oversized(), headers: { "Content-Type": "application/json" } });
+    const wrongVerb = await raw("PUT", "/api/promptup", { body: oversized(), headers: { "Content-Type": "application/json" } });
     expect(wrongVerb.status).toBe(405);
     const unknown = await raw("POST", "/no-such-route", { body: oversized(), headers: { "Content-Type": "application/json" } });
     expect(unknown.status).toBe(404);
-    const options = await raw("OPTIONS", "/api/run");
+    const options = await raw("OPTIONS", "/api/promptup");
     expect(options.status).toBe(204);
   });
 
   test("authenticated oversized POST on token server is 413 (cap after auth, not instead of it)", async () => {
-    const res = await raw("POST", "/api/run", {
+    const res = await raw("POST", "/api/promptup", {
       body: oversized(),
       port: TOKEN_PORT,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
@@ -252,12 +254,13 @@ describe("daemon body cap (live)", () => {
 });
 
 describe("per-route body caps (2026-12-15)", () => {
-  test("cap table: control < tree < prompt < skill-import < workflow < global; fallback is global, never uncapped", () => {
+  test("cap table: control < tree < prompt < skill-import < workflow < global; /api/run picture-sized exception; fallback is global, never uncapped", () => {
     for (const p of ["/api/run/stop", "/api/run/approval", "/api/undo", "/api/skills/import/confirm", "/api/skills/remove/confirm", "/api/workflows/approval"]) {
       expect(requestBodyCap(p, "POST"), p).toBe(16_384);
     }
     expect(requestBodyCap("/api/tree/event", "POST")).toBe(65_536);
-    expect(requestBodyCap("/api/run", "POST")).toBe(393_216);
+    // W1-M4 residual: composer picture uploads (4 x 5 MiB base64).
+    expect(requestBodyCap("/api/run", "POST")).toBe(29_360_128);
     expect(requestBodyCap("/api/promptup", "POST")).toBe(393_216);
     expect(requestBodyCap("/api/skills/import/preview", "POST")).toBe(655_360);
     expect(requestBodyCap("/api/workflows/launch", "POST")).toBe(819_200);
@@ -265,9 +268,9 @@ describe("per-route body caps (2026-12-15)", () => {
     expect(requestBodyCap("/session", "DELETE")).toBe(16_384);
     expect(requestBodyCap("/no-such-route", "POST")).toBe(MAX_REQUEST_BODY_BYTES);
     expect(requestBodyCap("", "POST")).toBe(MAX_REQUEST_BODY_BYTES);
-    for (const cap of Object.values(ROUTE_BODY_CAPS)) {
-      expect(cap).toBeGreaterThan(0);
-      expect(cap).toBeLessThan(MAX_REQUEST_BODY_BYTES);
+    for (const [path, cap] of Object.entries(ROUTE_BODY_CAPS)) {
+      expect(cap, path).toBeGreaterThan(0);
+      if (path !== "/api/run") expect(cap, path).toBeLessThan(MAX_REQUEST_BODY_BYTES);
     }
   });
 

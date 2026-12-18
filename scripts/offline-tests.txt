@@ -335,3 +335,4 @@ ra/tests/code-mode.test.ts
 ra/tests/image-attach.test.ts
 ra/tests/image-mention-surfaces.test.ts
 ra/tests/image-subagent-inherit.test.ts
+ra/tests/board-image-attach.test.ts

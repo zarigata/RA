@@ -348,7 +348,7 @@ describe("ROADMAP 802: workflow step + Board workflow attribution", () => {
     expect(runner).toContain("attributionFromModels(result.results.map((r) => r.model))");
     const board = readFileSync(new URL("../src/server/board-workflow.ts", import.meta.url), "utf8");
     expect(board).toContain("model: attributionFromStepOutputs(record.steps)");
-    expect(board).toContain('this.record("assistant", this.result, outcome.model)');
+    expect(board).toContain('this.record("assistant", this.result, outcome.model, outcome.toolCalls)');
   });
 });
 

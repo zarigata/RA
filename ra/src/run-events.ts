@@ -21,6 +21,8 @@
 // chars/4 estimates otherwise; costUsd is the priced estimate (0 for
 // unpriced/free lanes — the token counts are the honest currency).
 
+import { redact } from "../../anubis/src/redact.ts";
+
 export type RunEvent =
   | { type: "run.start"; runId: string; at: string; task: string; cwd: string; stages: string[] }
   // P8 W1-B1: approval prompts/decisions stream alongside tool events.
@@ -70,6 +72,48 @@ export function collectToolCallEvent(list: CollectedToolCall[], e: AgentRunEvent
     const last = list[list.length - 1];
     if (last && last.tool === e.tool) last.files = [...(last.files ?? []), ...e.files];
   }
+}
+
+/** PROVISIONAL caps (director may retune): bound recorded growth. */
+export const SESSION_TOOL_CALLS_MAX = 64;
+export const SESSION_TOOL_OBSERVATION_MAX = 2000;
+export const SESSION_TOOL_FILES_MAX = 32;
+
+const TOOL_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/i;
+
+/**
+ * Validate + bound untrusted tool-call records (disk, import, caller,
+ * workflow step outputs). Malformed entries drop by shape, never
+ * coerce; observations are redacted here so no path can persist a
+ * secret-shaped note. Single source — session.ts re-exports it.
+ */
+export function sanitizeToolCalls(raw: unknown): CollectedToolCall[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CollectedToolCall[] = [];
+  for (const entry of raw.slice(0, SESSION_TOOL_CALLS_MAX)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const e = entry as Record<string, unknown>;
+    if (typeof e.tool !== "string" || !TOOL_NAME_RE.test(e.tool)) continue;
+    if (e.status !== "done" && e.status !== "error") continue;
+    const files = Array.isArray(e.files)
+      ? e.files.filter((f): f is string => typeof f === "string" && f.length > 0 && f.length <= 512)
+        .slice(0, SESSION_TOOL_FILES_MAX)
+      : [];
+    let observation: string | undefined;
+    if (typeof e.observation === "string" && e.observation) {
+      const safe = redact(e.observation).text.replace(/__VIBEGUARD_\d+__/g, "[redacted]");
+      observation = safe.length > SESSION_TOOL_OBSERVATION_MAX
+        ? `${safe.slice(0, SESSION_TOOL_OBSERVATION_MAX)}…[truncated at ${SESSION_TOOL_OBSERVATION_MAX} chars]`
+        : safe;
+    }
+    out.push({
+      tool: e.tool.toLowerCase(),
+      status: e.status,
+      ...(files.length ? { files } : {}),
+      ...(observation ? { observation } : {}),
+    });
+  }
+  return out;
 }
 
 export interface RunEventSink {

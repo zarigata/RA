@@ -29,6 +29,7 @@ import { runLayeredMoa, type LayeredMoaResult } from "../moa/layers.ts";
 import { packRoot, packToLegionConfig, type ProjectPack } from "../packs/pack.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { attributionFromModels, attributionFromMoaError, attributionFromStepOutputs, sanitizeModelAttribution } from "../model-attribution.ts";
+import { collectToolCallEvent, sanitizeToolCalls, type CollectedToolCall } from "../run-events.ts";
 import { defaultRunsDir, saveRunRecord } from "./runs.ts";
 import {
   WorkflowConfigError,
@@ -147,10 +148,21 @@ function liveWorkflowLane(config: RaConfig, approvals?: import("../approvals.ts"
     const { loadEnv } = await import("../../../anubis/src/env.ts");
     const role = roleMap[task.role] ?? "general";
     const cfg: RaConfig = { ...config, agent: { ...config.agent, [role]: { ...config.agent?.[role], model } } };
-    const result = await runTaskAgent(role, prompt, cfg, { cwd }, loadEnv(ANUBIS_HOME), approvals ? { approvals } : 16);
+    // P11.2 residual: collect the agent loop's executed tool calls so
+    // the step output (and Board session turn) carry them. On throw,
+    // calls executed before the failure ride the error for salvage.
+    const toolCalls: CollectedToolCall[] = [];
+    const onEvent = (e: Parameters<typeof collectToolCallEvent>[1]) => collectToolCallEvent(toolCalls, e);
+    let result;
+    try {
+      result = await runTaskAgent(role, prompt, cfg, { cwd }, loadEnv(ANUBIS_HOME), approvals ? { approvals, onEvent } : { maxSteps: 16, onEvent });
+    } catch (e) {
+      if (toolCalls.length && e && typeof e === "object") (e as { toolCalls?: CollectedToolCall[] }).toolCalls = toolCalls;
+      throw e;
+    }
     const tokensIn = Math.ceil(prompt.length / 4);
     const tokensOut = Math.ceil(result.output.length / 4);
-    return { text: result.output, tokensIn, tokensOut, costUsd: estimateCost(model, tokensIn, tokensOut) };
+    return { text: result.output, tokensIn, tokensOut, costUsd: estimateCost(model, tokensIn, tokensOut), ...(toolCalls.length ? { toolCalls } : {}) };
   };
 }
 
@@ -740,6 +752,9 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
           ...((step?.kind ?? "agent") === "agent" && result.status !== "denied" && sanitizeModelAttribution(result.model)
             ? { model: sanitizeModelAttribution(result.model) }
             : {}),
+          // P11.2 residual: executed tool calls, sanitized (redacted,
+          // capped) before they persist in the run record.
+          ...(sanitizeToolCalls(result.toolCalls).length ? { toolCalls: sanitizeToolCalls(result.toolCalls) } : {}),
         };
         outputs.set(slot, out);
         spent += out.tokensIn + out.tokensOut;
@@ -797,6 +812,9 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
         ms: children.reduce((s, c) => Math.max(s, c.ms), 0),
         children,
         ...(attributionFromStepOutputs(children) ? { model: attributionFromStepOutputs(children) } : {}),
+        ...(sanitizeToolCalls(children.flatMap((c) => c.toolCalls ?? [])).length
+          ? { toolCalls: sanitizeToolCalls(children.flatMap((c) => c.toolCalls ?? [])) }
+          : {}),
       };
       outputs.set(step.id, out);
       // forEach refs name the template child id; alias it to the

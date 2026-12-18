@@ -354,6 +354,7 @@ export class LegionLead {
           status: "denied",
           summary: `tool '${tool.name}' denied by hook '${pre.blockedBy}': ${pre.reason ?? "denied"}`,
           artifacts: [],
+          toolCalls: [{ tool: tool.name, status: "error", observation: `denied by hook '${pre.blockedBy}': ${pre.reason ?? "denied"}` }],
           tokensIn: 0,
           tokensOut: 0,
           costUsd: 0,
@@ -400,6 +401,10 @@ export class LegionLead {
         status: "done",
         summary: compressReturn(summary),
         artifacts: outcome.artifacts,
+        // P11.2 residual: the executed call itself, so workflow/Board
+        // trajectories carry it. Cache hits above record none (the
+        // tool did not run); observation is sanitized at stamp time.
+        toolCalls: [{ tool: tool.name, status: "done", observation: outcome.summary }],
         tokensIn: 0,
         tokensOut: 0,
         costUsd: 0,
@@ -578,6 +583,7 @@ export class LegionLead {
         costUsd: this.usageCost(model, usage),
         ...appendedFields(usage),
         ...(outcome.tokensEstimated ? { tokensEstimated: true } : {}),
+        ...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
         ms: Date.now() - t0,
         cacheHit: false,
         model,
@@ -590,11 +596,14 @@ export class LegionLead {
       // recording a clean zero (ROADMAP 509).
       const usage = usageFromError(e, task.id);
       this.settleUsage(task.id, model, usage, false);
+      // Tool calls executed before the failure still happened (P11.2).
+      const salvagedCalls = (e as { toolCalls?: unknown } | null)?.toolCalls;
       return {
         taskId: task.id,
         status: "error",
         summary: e instanceof Error ? e.message : String(e),
         artifacts: [],
+        ...(Array.isArray(salvagedCalls) && salvagedCalls.length ? { toolCalls: salvagedCalls } : {}),
         tokensIn: usage.tokensIn,
         tokensOut: usage.tokensOut,
         costUsd: this.usageCost(model, usage),

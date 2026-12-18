@@ -5,6 +5,9 @@ import { redact } from "../../../anubis/src/redact.ts";
 import { formatTable } from "../table.ts";
 import { BRAND } from "../brand.ts";
 import { sanitizeModelAttribution } from "../model-attribution.ts";
+import { sanitizeToolCalls } from "../run-events.ts";
+
+export { sanitizeToolCalls, SESSION_TOOL_CALLS_MAX, SESSION_TOOL_OBSERVATION_MAX, SESSION_TOOL_FILES_MAX } from "../run-events.ts";
 
 export { attributionFromModels, sanitizeModelAttribution } from "../model-attribution.ts";
 
@@ -24,47 +27,6 @@ export interface SessionToolCall {
   files?: string[];
   /** Redacted, capped tool-result note. */
   observation?: string;
-}
-
-/** PROVISIONAL caps (director may retune): bound session growth. */
-export const SESSION_TOOL_CALLS_MAX = 64;
-export const SESSION_TOOL_OBSERVATION_MAX = 2000;
-export const SESSION_TOOL_FILES_MAX = 32;
-
-const TOOL_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/i;
-
-/**
- * Validate + bound untrusted tool-call records (disk, import, caller).
- * Malformed entries drop by shape, never coerce; observations are
- * redacted here so no path can persist a secret-shaped note.
- */
-export function sanitizeToolCalls(raw: unknown): SessionToolCall[] {
-  if (!Array.isArray(raw)) return [];
-  const out: SessionToolCall[] = [];
-  for (const entry of raw.slice(0, SESSION_TOOL_CALLS_MAX)) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const e = entry as Record<string, unknown>;
-    if (typeof e.tool !== "string" || !TOOL_NAME_RE.test(e.tool)) continue;
-    if (e.status !== "done" && e.status !== "error") continue;
-    const files = Array.isArray(e.files)
-      ? e.files.filter((f): f is string => typeof f === "string" && f.length > 0 && f.length <= 512)
-        .slice(0, SESSION_TOOL_FILES_MAX)
-      : [];
-    let observation: string | undefined;
-    if (typeof e.observation === "string" && e.observation) {
-      const safe = redact(e.observation).text.replace(/__VIBEGUARD_\d+__/g, "[redacted]");
-      observation = safe.length > SESSION_TOOL_OBSERVATION_MAX
-        ? `${safe.slice(0, SESSION_TOOL_OBSERVATION_MAX)}…[truncated at ${SESSION_TOOL_OBSERVATION_MAX} chars]`
-        : safe;
-    }
-    out.push({
-      tool: e.tool.toLowerCase(),
-      status: e.status,
-      ...(files.length ? { files } : {}),
-      ...(observation ? { observation } : {}),
-    });
-  }
-  return out;
 }
 
 function copyMessage(m: Message): Message {

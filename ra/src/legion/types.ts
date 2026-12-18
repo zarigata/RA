@@ -5,6 +5,7 @@
 // requested in prose.
 
 import type { UsageReport } from "./usage.ts";
+import type { CollectedToolCall } from "../run-events.ts";
 
 export type { UsageReport };
 
@@ -77,6 +78,14 @@ export interface SubagentResult {
   level?: string;
   /** P7: routing journal record id ("why this model" for this spawn). */
   routingId?: string;
+  /**
+   * Tool calls this task actually executed (P11.2 residual): tool
+   * workers record their own call (cache hits / hook denials record
+   * none / an error call), LLM lanes report the agent loop's calls.
+   * Absent = none recorded — never invented. Sanitized (redacted,
+   * capped) where stamped into run/session records.
+   */
+  toolCalls?: CollectedToolCall[];
 }
 
 export interface LegionRunReport {
@@ -138,4 +147,6 @@ export type LlmRunner = (input: {
   appendedUsage?: UsageReport[];
   /** True when tokensIn/Out include estimates, not provider reports. */
   tokensEstimated?: boolean;
+  /** Tool calls the lane's agent loop executed (P11.2 residual). */
+  toolCalls?: CollectedToolCall[];
 }>;

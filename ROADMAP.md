@@ -1890,6 +1890,34 @@ minimal arm); token hunger ≠ score. Queue, in order:
   read was flagged by a security check and not processed —
   that residual needs a director/parent call before a crew
   touches it.
+  *Board workflow recording DONE 2026-12-18 (loop iteration):*
+  executed tool calls now flow Legion -> step output -> Board
+  session turn. Tool workers record their own call (cache hit =
+  none, hook denial = error call); live workflow lane collects the
+  agent loop's calls via `onEvent`/`collectToolCallEvent` (error-
+  carried calls salvage in the lead, like usage); `StepOutput`
+  stamps them sanitized (redacted/capped — `sanitizeToolCalls`
+  moved to `ra/src/run-events.ts` as single source, session.ts
+  re-exports), parallel parents aggregate children;
+  `BoardWorkflowResult.toolCalls` aggregates steps (re-sanitized,
+  executor output never trusted raw) and stamps the recorded
+  assistant turn, so ATIF export carries workflow trajectories.
+  Honest absences pinned: recorded-lane agent steps, gates and
+  cache hits record none. Proof: +6
+  `ra/tests/workflow-tool-calls.test.ts` registered offline
+  (tool/cache, lane pass-through + error salvage, step/parallel/
+  gate shapes, secret observation redacted pre-persist, Board
+  record + empty case); negative control lead stamp neutered
+  3 fail, restored 6/0; neighbours 113/0 (1 contention timeout
+  first run, settled); full ra offline temp-HOME 4 chunks 5,021
+  pass / 2 skip / 4 fail across 353 files — pack-inventory
+  temp-HOME x2 + brand-inventory drift (regen) + 1 source pin
+  updated to the new record call, solo rerun 43/0 -> effective
+  5,025/0/2skip; anubis 411 pass / 5 skip / 0 fail, 43 files.
+  No visible surface changed, no screenshots. Residuals: slash-
+  command-internal tools and MoA-step calls record none yet;
+  board submission / live runner / atif-scan stay gated; P10.6
+  bun-bootstrap still needs director/parent call.
 - [ ] **P11.3 — Harness Lens audit.** Read top-pack entries
   (mini-swe, opencode, claude-code, pi, grok-build) prompts /
   tools / compaction vs RA generic; queue each delta as a P10.4

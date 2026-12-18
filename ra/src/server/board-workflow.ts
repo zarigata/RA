@@ -39,7 +39,8 @@ import { buildPlan } from "../workflows/validate.ts";
 import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts";
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
 import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainPlanCommand, plainProgressLine, plainQuotedSlugs, plainStepRole, plainStepTitle, plainStepTool, plainWriteScope, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
-import { appendMessage, loadSession, saveSession } from "./session.ts";
+import { appendMessage, loadSession, saveSession, type SessionToolCall } from "./session.ts";
+import { sanitizeToolCalls } from "../run-events.ts";
 import { attributionFromStepOutputs } from "../model-attribution.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
@@ -506,6 +507,9 @@ export interface BoardWorkflowResult {
   /** Attribution from actual per-step models (ROADMAP 802); absent =
    *  no model ran / unknown, never guessed. */
   model?: string;
+  /** Tool calls the workflow's steps actually executed (P11.2
+   *  residual), aggregated across steps; absent = none recorded. */
+  toolCalls?: SessionToolCall[];
 }
 
 export type BoardWorkflowExecutor = (ctx: {
@@ -574,7 +578,7 @@ export interface BoardWorkflowManagerOptions {
   /** True while another Board run owns the page (composer run). */
   busyElsewhere?: () => boolean;
   cancelActive?: () => boolean;
-  recordSession?: (role: "user" | "assistant", content: string, model?: string) => void;
+  recordSession?: (role: "user" | "assistant", content: string, model?: string, toolCalls?: SessionToolCall[]) => void;
   tokenTtlMs?: number;
   approvalTimeoutMs?: number;
   now?: () => number;
@@ -620,6 +624,12 @@ async function defaultExecutor(ctx: Parameters<BoardWorkflowExecutor>[0]): Promi
     tokensOut: record.totals.tokensOut,
     costUsd: record.totals.costUsd,
     model: attributionFromStepOutputs(record.steps),
+    // P11.2 residual: aggregate executed calls across steps (parallel
+    // parents already carry their children's, so top level suffices);
+    // sanitized again here — executor output is never trusted raw.
+    ...(sanitizeToolCalls(record.steps.flatMap((s) => s.toolCalls ?? [])).length
+      ? { toolCalls: sanitizeToolCalls(record.steps.flatMap((s) => s.toolCalls ?? [])) }
+      : {}),
   };
 }
 
@@ -977,11 +987,11 @@ export class BoardWorkflowManager {
     }
   }
 
-  private record(role: "user" | "assistant", content: string, model?: string): void {
+  private record(role: "user" | "assistant", content: string, model?: string, toolCalls?: SessionToolCall[]): void {
     try {
-      if (this.opts.recordSession) return this.opts.recordSession(role, content, model);
+      if (this.opts.recordSession) return this.opts.recordSession(role, content, model, toolCalls);
       const session = loadSession(this.opts.cwd);
-      appendMessage(session, role, content.slice(0, 4000), model ? { model } : undefined);
+      appendMessage(session, role, content.slice(0, 4000), role === "assistant" && (model || toolCalls?.length) ? { ...(model ? { model } : {}), ...(toolCalls?.length ? { toolCalls } : {}) } : undefined);
       saveSession(session);
     } catch {
       // Session bookkeeping must never break the run itself.
@@ -1055,7 +1065,7 @@ export class BoardWorkflowManager {
           this.plainError = `It stopped before finishing (${outcome.stepsDone} of ${outcome.stepsTotal} steps finished). Advanced mode shows the exact record.`;
           this.setMessage("That did not finish cleanly.");
         }
-        if (this.result) this.record("assistant", this.result, outcome.model);
+        if (this.result) this.record("assistant", this.result, outcome.model, outcome.toolCalls);
       } catch (e) {
         const text = clean(e instanceof Error ? e.message : String(e), 1000);
         if (this.stopRequested) {

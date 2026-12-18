@@ -13,6 +13,7 @@
 // enforces budgets at run time; it does not sandbox the definition.
 
 import type { SubagentRole } from "../legion/types.ts";
+import type { CollectedToolCall } from "../run-events.ts";
 
 export const WORKFLOW_ROLES: SubagentRole[] = ["scout", "builder", "critic", "verify", "docs", "planner"];
 
@@ -218,6 +219,13 @@ export interface StepOutput {
    *  Absent = no model ran (tool/gate/branch/skipped/denied) or the
    *  model is unknown — never guessed from the step definition. */
   model?: string;
+  /**
+   * Tool calls this step actually executed (P11.2 residual),
+   * sanitized (redacted, capped) at stamp time. Absent = none
+   * recorded (gate/branch/skipped/recorded lane/MoA) — never
+   * invented. Parallel parents aggregate their children's.
+   */
+  toolCalls?: CollectedToolCall[];
   /** Parallel children outputs, when the step fanned out. */
   children?: StepOutput[];
 }

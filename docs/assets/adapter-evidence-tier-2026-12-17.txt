@@ -1,0 +1,13 @@
+$ ra harness show inkling-2-mini (temp HOME, 2026-12-17)
+Inkling 2 Mini (local) (inkling-2-mini)
+  family generic · tier local-large · eval smoke-passed
+  context window 1,000,000 · budget 96,000 · pressure low 0.65 / critical 0.88
+  prompt compact · tools json-fence (repair aggressive ×3) · edits search-replace
+  temperature 0.15 · reasoning medium · retry ×4 · self-review always
+  compaction @40% window · verbatim tail 6 · re-inject ≤5 files · tool output 8000 chars head+tail
+  roles planner 3 builder 3 critic 2 scout 4 (best: scout)
+  cost free-local · latency balanced
+  checkpoint unknown
+  evidence adapter inkling-2-mini-codex-adapted (trained in codex, 2026-12-03) — harness-paired, not bare-model: LoRA trained inside Codex: +8 pass@3 Pro hard, −33% tokens [maker card] — adapter+harness number, not bare-model, does not transfer to the FeverBug harness
+  notes: P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 55.4; Thinking Machines 26B-A5B local sibling of the profiled Inkling 2 Small. Smoke-passed only — not tuned until live evals land.
+exit=0

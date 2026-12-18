@@ -301,7 +301,7 @@ evals land. Board proof: `docs/assets/ra-board-harness-100-2026-12-04.png`
 | 93 | `gpt-oss-120b` | benchmark: Aider Polyglot 41.8% | local-large |
 | 94 | `ornith-1.5-397b` | benchmark: BenchLM Ollama #1, 63.2 (hosted lane) | mid-cloud |
 | 95 | `qwen3.8-flash-next` | benchmark: BenchLM 60.3 | mid-cloud |
-| 96 | `inkling-2-mini` | benchmark: BenchLM 55.4; 26B-A5B local | local-large |
+| 96 | `inkling-2-mini` | benchmark: BenchLM 55.4; 26B-A5B local; adapter evidence below | local-large |
 | 97 | `qwen4-35b-a3b` | benchmark: BenchLM 52.3 | local-large |
 | 98 | `qwen3.6-27b` | benchmark: BenchLM 43.2 | local-large |
 | 99 | `laguna-s-2.1` | benchmark: BenchLM 42.7; Poolside coding lab | code-specialized |
@@ -344,6 +344,22 @@ each tuning pays (P4.10). Slice 1 (2026-12-04): matrix expanded 25 → 50,
 smoke gate 1090/1090; live-eval plan + parked paid ask in
 `benchmarks/RESULTS.md` (live runs blocked on Ollama reachability from
 the build VM — see RESULTS for the exact unblock).
+
+**Evidence tiers (2026-12-17, ROADMAP 518):** every score states what
+it measures — `bare-model` (model alone), `harness-paired`
+(model+harness as a pair; RA's own profile-vs-generic bench legs), or
+`adapter` (weights/LoRA trained inside a specific harness). Adapter
+numbers belong to adapter+harness: they are never cited as bare-model
+scores, do not transfer to a different harness, and the selector gate
+refuses adapter-tier records as tuned/selection evidence by name.
+Adapter rows live on the profile (`adapterEvidence`, rendered by
+`ra harness show`) and must name adapter id + training harness +
+date + claim with source label; incomplete rows fail schema
+validation (smoke gate).
+
+| profile | tier | adapter | training harness | date | claim |
+|---|---|---|---|---|---|
+| `inkling-2-mini` | adapter | `inkling-2-mini-codex-adapted` | codex | 2026-12-03 | LoRA trained inside Codex: +8 pass@3 Pro hard, −33% tokens [maker card] — harness-paired, not bare-model |
 
 ## CLI
 

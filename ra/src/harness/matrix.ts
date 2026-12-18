@@ -69,6 +69,29 @@ export interface ProfileRemoval {
   note?: string;
 }
 
+/**
+ * Evidence tier (meta-watch 2026-12-10, ROADMAP 518): what a score
+ * actually measures. `bare-model` = the model alone; `harness-paired`
+ * = model+harness as a pair (RA's own profile-vs-generic bench legs);
+ * `adapter` = weights (LoRA) trained inside a specific harness — the
+ * number belongs to adapter+harness, never to the bare model, and
+ * does not transfer to a different harness. Adapter rows must name
+ * the adapter and its training harness; the selector gate refuses
+ * adapter-tier records as bare-model/tuned evidence.
+ */
+export type EvidenceTier = "bare-model" | "harness-paired" | "adapter";
+
+export interface AdapterEvidence {
+  /** Adapter id as published, e.g. "inkling-2-mini-codex-adapted". */
+  adapterId: string;
+  /** Harness the adapter was trained inside, e.g. "codex". */
+  trainingHarness: string;
+  /** ISO date the evidence was published/read (YYYY-MM-DD). */
+  date: string;
+  /** Claim verbatim-ish with its source label, e.g. "[maker card]". */
+  claim: string;
+}
+
 export interface HarnessProfile {
   /** Canonical profile id, e.g. "claude-opus-5.5". */
   id: string;
@@ -119,6 +142,8 @@ export interface HarnessProfile {
   checkpoint?: ProfileCheckpoint;
   /** Vendor-scheduled removal date + successor; absent = none known. */
   removal?: ProfileRemoval;
+  /** Adapter-tier evidence rows; absent = none known. Never bare-model. */
+  adapterEvidence?: AdapterEvidence[];
 }
 
 type ProfilePatch = Partial<Omit<HarnessProfile, "id" | "model" | "family" | "tier" | "aliases">>;
@@ -361,6 +386,7 @@ function profile(
     toolOutput: merged.toolOutput!,
     ...(merged.checkpoint ? { checkpoint: merged.checkpoint } : {}),
     ...(merged.removal ? { removal: merged.removal } : {}),
+    ...(merged.adapterEvidence ? { adapterEvidence: merged.adapterEvidence } : {}),
   };
 }
 
@@ -886,6 +912,12 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     contextWindow: 1_000_000,
     roles: { planner: 3, builder: 3, critic: 2, scout: 4 },
     notes: "P4.3 slice 3 (2026-12-04): benchmark tier: BenchLM Ollama score 55.4; Thinking Machines 26B-A5B local sibling of the profiled Inkling 2 Small. Smoke-passed only — not tuned until live evals land.",
+    adapterEvidence: [{
+      adapterId: "inkling-2-mini-codex-adapted",
+      trainingHarness: "codex",
+      date: "2026-12-03",
+      claim: "LoRA trained inside Codex: +8 pass@3 Pro hard, −33% tokens [maker card] — adapter+harness number, not bare-model, does not transfer to the FeverBug harness",
+    }],
   }),
   profile("qwen4-35b-a3b", "Qwen4 35B-A3B (local)", "qwen", "local-large", ["qwen4:35b-a3b", "qwen4-35b-a3b", "tsdata-qwen4-uncensored", "tsdata-qwen4", "qwen4"], {
     contextWindow: 1_000_000,
@@ -1268,6 +1300,28 @@ export function validateProfile(p: HarnessProfile): string[] {
       errors.push("removal.note must be a string of at most 500 chars");
     }
   }
+  if (p.adapterEvidence !== undefined) {
+    if (!Array.isArray(p.adapterEvidence) || p.adapterEvidence.length === 0 || p.adapterEvidence.length > 8) {
+      errors.push("adapterEvidence must be an array of 1..8 rows (absent = none known)");
+    } else {
+      for (const [i, row] of p.adapterEvidence.entries()) {
+        const at = `adapterEvidence[${i}]`;
+        if (!row || typeof row !== "object") { errors.push(`${at} must be an object`); continue; }
+        if (typeof row.adapterId !== "string" || !row.adapterId.trim() || row.adapterId.length > 128) {
+          errors.push(`${at}.adapterId must name the adapter (non-empty, at most 128 chars)`);
+        }
+        if (typeof row.trainingHarness !== "string" || !row.trainingHarness.trim() || row.trainingHarness.length > 64) {
+          errors.push(`${at}.trainingHarness must name the training harness (non-empty, at most 64 chars)`);
+        }
+        if (!isRemovalDate(row.date)) {
+          errors.push(`${at}.date must be a real calendar date (YYYY-MM-DD)`);
+        }
+        if (typeof row.claim !== "string" || !row.claim.trim() || row.claim.length > 500) {
+          errors.push(`${at}.claim must carry the claim + source label (non-empty, at most 500 chars)`);
+        }
+      }
+    }
+  }
   return errors;
 }
 
@@ -1301,6 +1355,9 @@ export function formatProfile(p: HarnessProfile): string {
     ...(p.removal
       ? [`  removal scheduled ${p.removal.date}${p.removal.successor ? ` · successor ${p.removal.successor}` : " · no successor recorded"}${p.removal.note ? ` — ${p.removal.note}` : ""}`]
       : []),
+    ...(p.adapterEvidence ?? []).map(
+      (row) => `  evidence adapter ${row.adapterId} (trained in ${row.trainingHarness}, ${row.date}) — harness-paired, not bare-model: ${row.claim}`,
+    ),
     ...(p.notes ? [`  notes: ${p.notes}`] : []),
   ].join("\n");
 }
@@ -1336,6 +1393,7 @@ const PATCH_KEYS = [
   "compaction",
   "toolOutput",
   "checkpoint",
+  "adapterEvidence",
 ] as const;
 
 /** Fields of `p` that differ from its merged defaults — its patch. */

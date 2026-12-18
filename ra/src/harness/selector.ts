@@ -22,6 +22,9 @@
 //   invalid comparators — the historical Qwen4 TB gate bug);
 // - benefit: profile pass@1 strictly above generic pass@1;
 // - current: dated within EVIDENCE_FRESHNESS_DAYS of selection;
+// - right tier (ROADMAP 518): adapter-tier numbers (weights trained
+//   inside another harness) are harness-paired to that harness — they
+//   are never bare-model evidence and never earn tuned/selection here;
 // - same config: when the evidence carries a profile fingerprint it
 //   must match the candidate's current fingerprint (a profile edited
 //   since its evidence was earned has not earned its new settings).
@@ -36,7 +39,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 import type { BenchSummary } from "../bench/run.ts";
-import { genericProfile, type HarnessProfile } from "./matrix.ts";
+import { genericProfile, type EvidenceTier, type HarnessProfile } from "./matrix.ts";
 import { judgeLeg } from "../bench/validity.ts";
 
 /** PROVISIONAL (director may retune): evidence older than this is stale. */
@@ -75,6 +78,13 @@ export interface ProfileEvidence {
   genericCleanTasks?: number;
   /** P10.2: summary disagrees with its raw rows — rows win, evidence void. */
   rowsMismatch?: string;
+  /** ROADMAP 518: what the numbers measure. Absent = harness-paired
+   * (RA's own profile-vs-generic legs). `adapter` is refused by name:
+   * adapter+harness scores are not bare-model evidence. */
+  evidenceTier?: EvidenceTier;
+  /** Adapter id + training harness, required when tier is `adapter`. */
+  adapterId?: string;
+  trainingHarness?: string;
 }
 
 export interface HarnessSelection {
@@ -135,6 +145,15 @@ export function judgeEvidence(
   if (ev.profileId !== candidate.id) return { valid: false, why: `evidence is for '${ev.profileId}', not '${candidate.id}'` };
   if (opts.taskFamily && ev.taskFamily !== opts.taskFamily) {
     return { valid: false, why: `evidence task-family '${ev.taskFamily}' != requested '${opts.taskFamily}'` };
+  }
+  if (ev.evidenceTier !== undefined && ev.evidenceTier !== "bare-model" && ev.evidenceTier !== "harness-paired" && ev.evidenceTier !== "adapter") {
+    return { valid: false, why: `run ${ev.runId} carries unknown evidence tier '${String(ev.evidenceTier)}' — refused, never coerced` };
+  }
+  if (ev.evidenceTier === "adapter") {
+    const pairing = ev.adapterId && ev.trainingHarness
+      ? `adapter '${ev.adapterId}' trained in '${ev.trainingHarness}'`
+      : "adapter without a named adapter id + training harness";
+    return { valid: false, why: `run ${ev.runId} is adapter-tier evidence (${pairing}) — harness-paired to its training harness, never bare-model evidence, cannot earn tuned/selection` };
   }
   if (!ev.live) return { valid: false, why: `run ${ev.runId} is recorded-lane, not live` };
   if (!(ev.genericMedianTokens > 0)) {
@@ -234,6 +253,8 @@ export function evidenceFromSummaries(summaries: BenchSummary[]): ProfileEvidenc
         genericTasks: generic.tasks,
         profileCleanTasks: score.cleanTasks,
         genericCleanTasks: generic.cleanTasks,
+        // RA bench legs measure profile+harness vs generic+harness.
+        evidenceTier: "harness-paired",
       });
     }
   }

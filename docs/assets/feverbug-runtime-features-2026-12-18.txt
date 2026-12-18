@@ -1,0 +1,16 @@
+# Local degraded-load warning proof (ROADMAP 796) — 2026-12-18, recorded/mocked lane
+# Fake Ollama serve (/api/tags: sabi-noema-1.5 + qwen3-coder:30b; /api/show num_ctx 131072), ra doctor:
+✓ Small Ollama (@local, 2 models, profile model present)
+    sabi-noema-1.5 — ctx 32K·capped(256K·probe)
+      served 131072 (ollama-parameters) · local floor bind
+      ⚠ local degraded-load warning: sabi-noema-1.5 (profile sabi-noema-1.5) requires runtime feature "loopres-second-pass" that RA cannot verify on this local runtime — stock vLLM/SGLang/llama.cpp/Ollama load Noema-1.5 without the LoopRes second pass through layers 16-47 — a third of compute silently gone, answers still plausible, bench numbers under-rate the model. Verify: run Sabi's per-runtime patch and confirm the startup log shows loopres = R=2, then set RA_VERIFIED_RUNTIME_FEATURES=loopres-second-pass Bench numbers from this serve may under-rate the model until verified.
+      served 131072 (ollama-parameters) · local floor bind
+○ provider health (recorded): fakegw — last recorded probe OK · 36m ago · via probe — 3 served models @ gw.example
+○ provider health (recorded): feverdream — last recorded probe OK · 36m ago · via probe — 2 served models @ <endpoint>
+doctor exit: 0
+
+# ra harness config sabi-noema-1.5 (generic-default selected, candidate hazard stamped):
+resolved config: sabi-noema-1.5 → profile generic (candidate sabi-noema-1.5, generic)
+  runtime features required: loopres-second-pass (unverified: loopres-second-pass — a stock local runtime may silently degrade these; verify + set RA_VERIFIED_RUNTIME_FEATURES)
+# with RA_VERIFIED_RUNTIME_FEATURES=loopres-second-pass:
+  runtime features required: loopres-second-pass (operator-verified)

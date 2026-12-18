@@ -54,6 +54,10 @@ export interface ContextStats {
   localFloorVerdict?: string;
   /** Named verdict reason (model, served, required). */
   localFloorReason?: string;
+  /** Local degraded-load warnings (ROADMAP 796): profile-required
+   * runtime features RA could not verify on the local serve, named
+   * with the verify step. Absent = none required / verified / cloud. */
+  runtimeFeatureWarnings?: string[];
 }
 
 export interface HandoffInput {

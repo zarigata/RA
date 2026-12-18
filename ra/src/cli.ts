@@ -2003,6 +2003,7 @@ if (args[0] === "harness") {
     const { buildToolHint } = await import("./agent.ts");
     const { TOOL_VERBS } = await import("./permission.ts");
     const { genericProfile } = await import("./harness/matrix.ts");
+    const { verifiedRuntimeFeatures } = await import("./harness/runtime-features.ts");
     let localSettings: ReturnType<typeof settingsInputsFromRaConfig> = {};
     try { localSettings = settingsInputsFromRaConfig(loadRaConfig(ANUBIS_HOME), { RA_SANDBOX: process.env.RA_SANDBOX }); } catch { /* not-recorded */ }
     const snapshot = (profile: import("./harness/matrix.ts").HarnessProfile, selection?: import("./harness/selector.ts").HarnessSelection) =>
@@ -2014,6 +2015,7 @@ if (args[0] === "harness") {
         systemPromptSource: "tool-hint",
         toolVerbs: [...TOOL_VERBS],
         ...(ctxFlag ? { givenContextTokens: Number(ctxFlag) } : {}),
+        verifiedRuntimeFeatures: verifiedRuntimeFeatures(),
         ...localSettings,
       });
     try {

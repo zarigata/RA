@@ -108,6 +108,30 @@ export interface ProfileRemoval {
  */
 export type EvidenceTier = "bare-model" | "harness-paired" | "adapter";
 
+/**
+ * Required runtime feature (meta-watch 2026-12-18, ROADMAP 796):
+ * some open weights only run at full strength on a patched runtime —
+ * stock llama.cpp/vLLM/SGLang/Ollama load them silently degraded
+ * (Sabi Noema-1.5 LoopRes: a third of compute gone, answers still
+ * plausible), so bench numbers under-rate the model and nothing
+ * names why. A profile declares the feature it needs, what silently
+ * degrades without it, and how the operator verifies the patched
+ * runtime is actually in force. Local discovery/doctor and agent
+ * bind warn BY NAME when RA cannot verify the feature; the operator
+ * who verified it (e.g. startup log) records that via
+ * RA_VERIFIED_RUNTIME_FEATURES. Absent = no known requirement,
+ * behaviour unchanged. Warning-only: never refuses a bind, never
+ * part of the profile fingerprint (evidence is not voided by it).
+ */
+export interface RuntimeFeatureRequirement {
+  /** Stable feature id, e.g. "loopres-second-pass". */
+  feature: string;
+  /** What silently degrades on a stock runtime. */
+  degraded: string;
+  /** How the operator verifies the patched runtime is in force. */
+  verify: string;
+}
+
 export interface AdapterEvidence {
   /** Adapter id as published, e.g. "inkling-2-mini-codex-adapted". */
   adapterId: string;
@@ -173,6 +197,9 @@ export interface HarnessProfile {
   adapterEvidence?: AdapterEvidence[];
   /** Effort knee from sweep evidence; absent = none known. */
   effortKnee?: EffortKnee;
+  /** Runtime features the weights need to run undegraded locally;
+   * absent = none known. See RuntimeFeatureRequirement. */
+  requiredRuntimeFeatures?: RuntimeFeatureRequirement[];
 }
 
 type ProfilePatch = Partial<Omit<HarnessProfile, "id" | "model" | "family" | "tier" | "aliases">>;
@@ -417,6 +444,7 @@ function profile(
     ...(merged.removal ? { removal: merged.removal } : {}),
     ...(merged.adapterEvidence ? { adapterEvidence: merged.adapterEvidence } : {}),
     ...(merged.effortKnee ? { effortKnee: merged.effortKnee } : {}),
+    ...(merged.requiredRuntimeFeatures ? { requiredRuntimeFeatures: merged.requiredRuntimeFeatures } : {}),
   };
 }
 
@@ -552,6 +580,11 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
   }),
   profile("sabi-noema-1.5", "Sabi Noema-1.5 27B (local)", "sabi", "local-large", ["sabi-noema-1.5"], {
     roles: { planner: 4, builder: 5, critic: 3, scout: 3 },
+    requiredRuntimeFeatures: [{
+      feature: "loopres-second-pass",
+      degraded: "stock vLLM/SGLang/llama.cpp/Ollama load Noema-1.5 without the LoopRes second pass through layers 16-47 — a third of compute silently gone, answers still plausible, bench numbers under-rate the model",
+      verify: "run Sabi's per-runtime patch and confirm the startup log shows loopres = R=2, then set RA_VERIFIED_RUNTIME_FEATURES=loopres-second-pass",
+    }],
     notes: "Meta-watch 2026-12-18: open-weight 27B (Apache 2.0, Dec 17) on Qwen3.8-27B + LoopRes second pass through layers 16-47. SILENT-DEGRADATION HAZARD: stock vLLM/SGLang/llama.cpp load it without the second pass (a third of compute gone, answers still plausible) — needs Sabi's per-runtime patch, verified via startup log (loopres = R=2). Maker numbers only [vendor harness]: TB 2.1 78.7 vs base 73.0, tau2 tool use 92.1, DeepSWE 50.4. Bare 'noema-1.5' deliberately NOT an alias (unrelated NoemaAI namesakes). Smoke-passed only — not tuned until live evals land.",
   }),
   profile("devstral-24b", "Devstral 24B (local)", "mistral", "local-large", ["devstral"], {
@@ -1366,6 +1399,28 @@ export function validateProfile(p: HarnessProfile): string[] {
       }
     }
   }
+  if (p.requiredRuntimeFeatures !== undefined) {
+    if (!Array.isArray(p.requiredRuntimeFeatures) || p.requiredRuntimeFeatures.length === 0 || p.requiredRuntimeFeatures.length > 4) {
+      errors.push("requiredRuntimeFeatures must be an array of 1..4 rows (absent = none known)");
+    } else {
+      const seen = new Set<string>();
+      for (const [i, row] of p.requiredRuntimeFeatures.entries()) {
+        const at = `requiredRuntimeFeatures[${i}]`;
+        if (!row || typeof row !== "object") { errors.push(`${at} must be an object`); continue; }
+        if (typeof row.feature !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(row.feature)) {
+          errors.push(`${at}.feature must be a lowercase slug of at most 64 chars`);
+        } else if (seen.has(row.feature)) {
+          errors.push(`${at}.feature duplicates an earlier row`);
+        } else seen.add(row.feature);
+        if (typeof row.degraded !== "string" || !row.degraded.trim() || row.degraded.length > 500) {
+          errors.push(`${at}.degraded must name what silently degrades (non-empty, at most 500 chars)`);
+        }
+        if (typeof row.verify !== "string" || !row.verify.trim() || row.verify.length > 500) {
+          errors.push(`${at}.verify must name how the operator verifies the runtime (non-empty, at most 500 chars)`);
+        }
+      }
+    }
+  }
   if (p.effortKnee !== undefined) {
     const k = p.effortKnee;
     const levels = ["none", "low", "medium", "high", "max"];
@@ -1440,6 +1495,9 @@ export function formatProfile(p: HarnessProfile): string {
     ...(p.adapterEvidence ?? []).map(
       (row) => `  evidence adapter ${row.adapterId} (trained in ${row.trainingHarness}, ${row.date}) — harness-paired, not bare-model: ${row.claim}`,
     ),
+    ...(p.requiredRuntimeFeatures ?? []).map(
+      (row) => `  requires runtime feature ${row.feature} — degraded without it: ${row.degraded}; verify: ${row.verify}`,
+    ),
     ...(p.notes ? [`  notes: ${p.notes}`] : []),
   ].join("\n");
 }
@@ -1476,6 +1534,7 @@ const PATCH_KEYS = [
   "toolOutput",
   "checkpoint",
   "adapterEvidence",
+  "requiredRuntimeFeatures",
 ] as const;
 
 /** Fields of `p` that differ from its merged defaults — its patch. */

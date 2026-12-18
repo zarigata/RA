@@ -33,6 +33,7 @@ import type { CompactionPolicyKind } from "../compaction.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { outputReserve } from "../../../anubis/src/context-limits.ts";
 import type { HarnessProfile } from "./matrix.ts";
+import { runtimeFeatureRequirements } from "./runtime-features.ts";
 import { profileFingerprint, type HarnessSelection } from "./selector.ts";
 import {
   completionRepairBound,
@@ -142,6 +143,12 @@ export interface ResolvedConfig {
     servedContextSource: string | null;
     /** Local context-floor verdict at bind; null when not assessed. */
     localFloorVerdict: string | null;
+    /** Runtime features the profile requires to run undegraded on a
+     * local serve (ROADMAP 796); empty = none known. */
+    requiredRuntimeFeatures: string[];
+    /** Required features with no operator verification recorded —
+     * a stock local runtime may silently degrade these. */
+    unverifiedRuntimeFeatures: string[];
     outputReserveTokens: number;
     pressure: { low: number; critical: number };
     compaction: { thresholdFrac: number; verbatimTail: number; reinjectFiles: number };
@@ -291,6 +298,9 @@ export interface ResolvedConfigInput {
   servedContextSource?: string;
   /** Local context-floor verdict at bind, when assessed. */
   localFloorVerdict?: string;
+  /** Operator-verified runtime features (ROADMAP 796); absent =
+   * none recorded, so required features stamp as unverified. */
+  verifiedRuntimeFeatures?: readonly string[];
   maxSteps?: number;
   maxOutputTokens?: number;
   chatTimeoutMs?: number;
@@ -436,6 +446,17 @@ export function buildResolvedConfig(input: ResolvedConfigInput): ResolvedConfig 
       servedContextTokens: positiveOrNull(input.servedContextTokens),
       servedContextSource: input.servedContextSource ? scrubConfigString(input.servedContextSource) : null,
       localFloorVerdict: input.localFloorVerdict ? scrubConfigString(input.localFloorVerdict) : null,
+      // Requirements belong to the served weights (candidate), not
+      // the selected harness: generic-default selection must not
+      // mask a degraded-load hazard (ROADMAP 796). Union both.
+      requiredRuntimeFeatures: [...new Set([
+        ...runtimeFeatureRequirements(p).map((row) => row.feature),
+        ...runtimeFeatureRequirements(sel?.candidate).map((row) => row.feature),
+      ])],
+      unverifiedRuntimeFeatures: [...new Set([
+        ...runtimeFeatureRequirements(p).map((row) => row.feature),
+        ...runtimeFeatureRequirements(sel?.candidate).map((row) => row.feature),
+      ])].filter((feature) => !(input.verifiedRuntimeFeatures ?? []).includes(feature)),
       outputReserveTokens: outputReserve(p.contextBudget),
       pressure: { low: p.pressure.low, critical: p.pressure.critical },
       compaction: { ...p.compaction },
@@ -771,6 +792,9 @@ export function formatResolvedConfig(c: ResolvedConfig): string {
       : `  system prompt (${sp.source}): ${sp.chars} chars ≈ ${sp.estTokens} tokens (chars/4 est) · sha256 ${sp.sha256}`,
     `  context: window ${c.context.windowTokens} · budget ${c.context.budgetTokens} · effective ${fmtVal(c.context.effectiveWindowTokens)} · served ${fmtVal(c.context.servedContextTokens)}${c.context.servedContextSource ? ` (${c.context.servedContextSource})` : ""}${c.context.localFloorVerdict ? ` · local floor ${c.context.localFloorVerdict}` : ""} · output reserve ${c.context.outputReserveTokens} · pressure ${c.context.pressure.low}/${c.context.pressure.critical}`,
     `  compaction: threshold ${c.context.compaction.thresholdFrac} · verbatim tail ${c.context.compaction.verbatimTail} · reinject ${c.context.compaction.reinjectFiles} · tool output ${c.context.toolOutput.headTailChars} chars/${c.context.toolOutput.errorContextLines} error lines`,
+    ...(c.context.requiredRuntimeFeatures.length
+      ? [`  runtime features required: ${c.context.requiredRuntimeFeatures.join(", ")}${c.context.unverifiedRuntimeFeatures.length ? ` (unverified: ${c.context.unverifiedRuntimeFeatures.join(", ")} — a stock local runtime may silently degrade these; verify + set RA_VERIFIED_RUNTIME_FEATURES)` : " (operator-verified)"}`]
+      : []),
     `  tools: ${fmtVal(c.tools.verbs)} · call format ${c.tools.toolCallFormat} · repair ${c.tools.repair} (max ${c.tools.maxRepairAttempts}) · edit ${c.tools.editFormat} · prompt ${c.tools.promptStyle}`,
     `  reasoning: profile ${c.reasoning.profileLevel} → effort ${c.reasoning.effortLevel} (${c.reasoning.effortLabel}) · applied: ${c.reasoning.applied}${c.reasoning.supported ? "" : " (unsupported on this wire)"}`,
     `  sampling: temperature ${c.sampling.temperature} (${c.sampling.source})`,

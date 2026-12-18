@@ -462,6 +462,22 @@ export async function doctorReport(): Promise<DoctorReport> {
         });
         say(`      served ${served.servedTokens ?? "unknown"} (${served.source}) · local floor ${floor.verdict}${floor.verdict === "bind" ? "" : ` — ${floor.reason}`}`);
         info(`context.floor.${m}`, `local context floor ${m}`, `${floor.verdict} served=${served.servedTokens ?? "unknown"} source=${served.source} required=${floor.requiredTokens}`);
+        // Local degraded-load warning (ROADMAP 796): a discovered
+        // model whose profile requires a runtime feature stock
+        // servers silently drop (LoopRes class) is named here at
+        // discovery, before any bench number under-rates it.
+        const { resolveHarness } = await import("./harness/matrix.ts");
+        const { assessRuntimeFeatures, verifiedRuntimeFeatures } = await import("./harness/runtime-features.ts");
+        const runtimeFeatures = assessRuntimeFeatures({
+          profile: resolveHarness(m),
+          model: m,
+          lane: "local",
+          verifiedFeatures: verifiedRuntimeFeatures(),
+        });
+        for (const warning of runtimeFeatures.warnings) {
+          say(`      ⚠ ${warning.reason}`);
+          info(`runtime.feature.${m}`, `local degraded-load ${m}`, warning.reason);
+        }
       }
     } catch { /* registry display is best-effort */ }
   } catch (e) {

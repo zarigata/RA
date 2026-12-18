@@ -107,6 +107,7 @@ import { subsetAllows, subsetRefusal, toolSubsetForRole, type ToolSubset } from 
 import { intersectToolSet, resolveToolSet, type ToolSetPreset } from "./tool-set.ts";
 import { assumedModelFor, type IdentityConfig } from "./harness/identity.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
+import { assessRuntimeFeatures, verifiedRuntimeFeatures } from "./harness/runtime-features.ts";
 import {
   buildHookRuntime,
   daemonHookTreeEmitter,
@@ -2054,6 +2055,30 @@ async function executeTaskAgent(
     return assessment;
   };
   const floorAssessment = await assessFloor(client, model, harness.profile.contextBudget);
+  // Local degraded-load warning (ROADMAP 796): a profile may require
+  // a runtime feature stock local servers silently drop (LoopRes
+  // class). Warn by name at bind + stamp the run record; never
+  // refuse — the model still answers, bench numbers just under-rate
+  // it until the operator verifies the patched runtime
+  // (RA_VERIFIED_RUNTIME_FEATURES). Cloud/no-feature runs unchanged.
+  if (client.kind === "local") {
+    const runtimeFeatures = assessRuntimeFeatures({
+      // Candidate, not selected: generic-default selection (P10.1)
+      // must not mask a degraded-load hazard of the served weights.
+      profile: harness.selection.candidate,
+      model,
+      lane: "local",
+      verifiedFeatures: verifiedRuntimeFeatures(),
+    });
+    if (runtimeFeatures.warnings.length) {
+      if (opts.stats) {
+        opts.stats.runtimeFeatureWarnings = runtimeFeatures.warnings.map((w) => w.reason);
+      }
+      for (const warning of runtimeFeatures.warnings) {
+        scopedRenderer()?.(`\n\x1b[2m[RA ${warning.reason}]\x1b[0m\n`);
+      }
+    }
+  }
   if (floorAssessment?.verdict === "refuse") {
     return {
       role,

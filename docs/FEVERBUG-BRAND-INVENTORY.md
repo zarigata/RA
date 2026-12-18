@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4033 tracked text files (plus filename matches);
-51005 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4034 tracked text files (plus filename matches);
+51017 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,9 +19,9 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8296 |
-| internal-id | 6403 |
-| historical | 36270 |
+| brand-label | 8302 |
+| internal-id | 6408 |
+| historical | 36271 |
 | gated | 36 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
@@ -49,13 +49,13 @@ single count.
 | theme | 4 | 11 | 0 | 0 | 15 |
 | install-update-release | 113 | 151 | 0 | 1 | 265 |
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
-| social-release-assets | 2114 | 2369 | 372 | 0 | 4855 |
+| social-release-assets | 2117 | 2369 | 373 | 0 | 4859 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
 | tests | 3016 | 1246 | 0 | 11 | 4273 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
-| other-source | 1106 | 1009 | 0 | 2 | 2117 |
-| other | 92 | 373 | 0 | 0 | 465 |
+| other-source | 1109 | 1013 | 0 | 2 | 2124 |
+| other | 92 | 374 | 0 | 0 | 466 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,13 +66,13 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33312 |
+| ra | 33319 |
 | anubis | 4616 |
 | legacyPath | 4325 |
-| raEnv | 3833 |
+| raEnv | 3837 |
 | egyptian | 2804 |
 | anubisEnv | 1343 |
-| filename | 497 |
+| filename | 498 |
 | relicAgent | 145 |
 | relic | 130 |
 
@@ -169,7 +169,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
-| `scripts/offline-tests.txt` | 297 |
+| `scripts/offline-tests.txt` | 298 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 207 |
 | `anubis/test.sh` | 145 |

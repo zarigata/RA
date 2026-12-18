@@ -2195,13 +2195,58 @@ minimal arm); token hunger ≠ score. Queue, in order:
   effective 4,970/0, 2 skip; anubis full 410 pass / 5 skip /
   0 fail across 43 files. No UI changed, no captures.
   Residuals: per-entry Lens read, grok-build unverified, no
-  live ablation runner without director budget; next residual
-  class named, not attempted: profile-field variables
-  (tool-dialect/edit-protocol/reasoning-effort/truncation/
-  review-loop/retry-backoff/compaction-threshold) still mutate
-  `variant.profile` only while the live lane forces the
-  registry profile by id, so those variants would run the
-  registry profile under their variant label.
+  live ablation runner without director budget.
+  *Profile-field bench seam closed 2026-12-18 (loop iteration,
+  `2beeefe`):* last named mislabel class — tool-dialect /
+  edit-protocol / reasoning-effort / truncation / review-loop /
+  retry-backoff / compaction-threshold mutated `variant.profile`
+  only, while the live lane forced the registry profile by id.
+  Now one seam for all seven (they share the resolved profile):
+  leaf `ra/src/profile-overrides.ts` (value sets/bounds
+  single-sourced with the planner; hostile/unknown-key/empty
+  refused by name, never coerced); `runTaskAgent` opt-in
+  `profileOverrides` applied to the resolved profile (forced or
+  per-model, re-applied on provider fallback, inherited by
+  continuations/escalation/subagent spawns, selection
+  fingerprint/reason re-stamped to the effective profile, run
+  record stamps the overrides only when opted in) so hint
+  dialect/edit sections, edit-format refusal, effort decision,
+  tool-output shaping, self-review gate, retry bounds, and
+  compaction threshold all read the effective profile.
+  `ScaffoldPolicies.profileOverrides` end-to-end mirroring
+  prompt/delegation: version gains
+  `+profile=tool-dialect:…,retry-backoff:…` (ablation-variable
+  order), scaffold hint + resolved-config stamp + retryBudgets
+  built from the effective profile, meta/row/summary stamps,
+  resume suffix mismatch, both lanes re-validate hand-built
+  scaffolds before replay/model call. Bridge
+  `scaffoldPoliciesFromArmRunConfig` diffs `variant.profile`
+  against its registry/arm base: base = no policy, one-field
+  variant = exactly that override, any difference outside the
+  seven fields (temperature/context/repair/…) or an unknown
+  profile id / arm-profile mismatch refuses by name (field names
+  only, values never echoed) rather than dropping it; minimal-arm
+  review-loop/retry invariants refuse at bridge, buildScaffold,
+  and runBench pre-stamp (zero lane calls). Explicit-default
+  override values carry as opt-in markers (scaffold cannot know
+  its leg's registry values; behaviour identical). Unset =
+  version/prompt/options/records byte-identical. Proof:
+  `ra/tests/profile-overrides.test.ts` 9/0 (new, registered in
+  `scripts/offline-tests.txt`; resolver hostile matrix, apply
+  purity, diff/refusal matrix, fake-provider hint dialect/edit +
+  stamp + hostile zero model calls) +
+  `ra/tests/bench-scaffold-policies.test.ts` 29/0 (+5: resolver/
+  suffix, bridge all seven variables + confounded/unknown/
+  minimal refusals, runBench stamps + resolved effective fields,
+  minimal-leg + hostile-lane refusals, resume same/different);
+  negative control pre-fix src 21 pass / 9 fail / 1 error;
+  scoped neighbours 135/0; full ra offline temp-HOME 4 chunks
+  4,531 pass / 3 fail — pack-inventory temp-HOME x2 +
+  brand-inventory drift, solo real-HOME 19/0 after regen ->
+  effective 4,534/0; anubis offline list 401 pass / 2 skip /
+  0 fail across 41 files. No UI changed, no captures.
+  Residuals: per-entry Lens read, grok-build unverified, no
+  live ablation runner without director budget.
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

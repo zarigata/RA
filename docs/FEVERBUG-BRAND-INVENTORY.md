@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4043 tracked text files (plus filename matches);
-51068 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4045 tracked text files (plus filename matches);
+51076 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8325 |
-| internal-id | 6436 |
+| brand-label | 8331 |
+| internal-id | 6438 |
 | historical | 36271 |
 | gated | 36 |
 
@@ -51,11 +51,11 @@ single count.
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
 | social-release-assets | 2119 | 2373 | 373 | 0 | 4865 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 3036 | 1261 | 0 | 11 | 4308 |
+| tests | 3042 | 1262 | 0 | 11 | 4315 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1110 | 1018 | 0 | 2 | 2130 |
-| other | 92 | 378 | 0 | 0 | 470 |
+| other | 92 | 379 | 0 | 0 | 471 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,8 +66,8 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33347 |
-| anubis | 4620 |
+| ra | 33354 |
+| anubis | 4621 |
 | legacyPath | 4325 |
 | raEnv | 3854 |
 | egyptian | 2806 |
@@ -169,7 +169,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
-| `scripts/offline-tests.txt` | 302 |
+| `scripts/offline-tests.txt` | 303 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 207 |
 | `anubis/test.sh` | 145 |

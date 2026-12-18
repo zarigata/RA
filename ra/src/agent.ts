@@ -50,6 +50,7 @@ export type SteerPollResult = Array<string | SteerNote>;
 import { isAirgapped, localizeModel } from "./airgap.ts";
 import { loadMcpTools, callMcpPooled, mcpConfigFingerprint, mcpToolCachePath, refreshMcpToolsOnCall, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
+import { renderMcpCatalog, searchMcpCatalog } from "./tool-catalog.ts";
 import { resolveAgentFile, taskCatalogHint } from "./agents/catalog.ts";
 import { toolSkill } from "./skills.ts";
 import { toolRepoMap } from "./repomap.ts";
@@ -316,10 +317,10 @@ new text 2
   if (want("TASK")) sections.push(`Or: TASK <role> <task>   (spawn a subagent)
 Agents: ${taskCatalogHint()}`);
   if (mcpTools && mcpTools.length) {
-    const lines = mcpTools
-      .slice(0, 20)
-      .map((t) => `  ${t.server}.${t.name}${t.description ? ` — ${t.description.slice(0, 100)}` : ""}`);
-    sections.push(`Or: MCP <server.tool> <json-args>   (configured MCP tools:\n${lines.join("\n")})`);
+    // ROADMAP 516: large catalogs pin a head + MCPSEARCH discovery
+    // instead of silently truncating at 20 (small = legacy verbatim).
+    const catalog = renderMcpCatalog(mcpTools);
+    if (catalog) sections.push(catalog);
   }
   if (want("DONE")) sections.push("Or: DONE — when finished, with a short summary.");
   const footer = [
@@ -540,7 +541,7 @@ export function loadProjectMemory(cwd: string): string {
  * single verb (the normal case) return [content] unchanged.
  */
 export function splitToolBlocks(content: string): string[] {
-  const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
+  const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
   const lines = content.split("\n");
   const starts: number[] = [];
   let inFence = false;
@@ -578,9 +579,11 @@ export interface HarnessToolContext {
   questionSurface?: (question: string, options: string[]) => Promise<string | null>;
   /** P8 W1-M8: steer inbox poll — returns queued steering notes for this run. */
   steerPoll?: () => SteerPollResult;
+  /** ROADMAP 516: full MCP catalog for MCPSEARCH discovery. */
+  mcpTools?: Array<McpTool & { server: string }>;
 }
 
-const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
+const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
 
 /**
  * Validate a PreToolUse hook's updatedInput against the tool grammar:
@@ -667,10 +670,10 @@ async function execToolBlockInner(
   // Imported-hook runtime (Wave A): emit tool.execute.before for every
   // well-formed tool call. No-op (one manifest stat, cached) when no hooks
   // are enabled, so emissions without listeners stay cheap.
-  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
+  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
   // P6.4 task-fit subsetting: refuse out-of-subset verbs by name
   // before any hook or dispatch sees them.
-  if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!)) {
+  if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!.toLowerCase() === "mcpsearch" ? "MCP" : verbMatch[1]!)) {
     return { done: false, note: subsetRefusal(harness.toolSubset, verbMatch[1]!) };
   }
   if (verbMatch) {
@@ -713,9 +716,9 @@ async function execToolBlockInner(
     }
   }
   if (/^UNSUPPORTED_TOOL|<tool_calls>/i.test(content.trim())) return { done: false, note: "Error: unsupported tool call. Use the exact tool grammar from the system prompt." };
-  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
+  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
   if (requestedVerb) {
-    try { assertTool(ctx.capabilities, requestedVerb === "move" ? "edit" : requestedVerb); }
+    try { assertTool(ctx.capabilities, requestedVerb === "move" ? "edit" : requestedVerb === "mcpsearch" ? "mcp" : requestedVerb); }
     catch (error) { console.error(`RA permission denied: ${String(error)}`); return { done: false, note: `Error: ${String(error)}` }; }
   }
   // P8 W1-B1: the approval gate. `ask` (agent frontmatter or config)
@@ -960,6 +963,12 @@ async function execToolBlockInner(
       }
     }
     return { done: false, note: await tools.toolBash(ctx, cmd) };
+  }
+  const mcpSearch = content.match(/^MCPSEARCH[ \t]+([\s\S]+?)\s*$/im) ?? (/^MCPSEARCH\s*$/im.test(content.trim()) ? [content, ""] : null);
+  if (mcpSearch) {
+    const d = await denied("mcp");
+    if (d) return { done: false, note: d };
+    return { done: false, note: searchMcpCatalog(harness?.mcpTools ?? [], mcpSearch[1] ?? "") };
   }
   const mcp = content.match(/^MCP\s+(\S+)(?:[ \t]+([\s\S]+?))?\s*$/im);
   if (mcp) {
@@ -2760,7 +2769,7 @@ async function executeTaskAgent(
     }
 
     const filesBefore = ctx.filesWritten?.length ?? 0;
-    const execTool = () => execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel }, toolSubset, approvals, editReview: opts.editReview ?? config.edit_review ?? "auto", questionSurface: opts.questionSurface, steerPoll: opts.steerPoll });
+    const execTool = () => execToolBlock(ctx, last, config, agentPerms, spawn, bashPatterns, mcpRt.call, { profile: harness.profile, repairState, hooks, hookAgent: { role, model: usedModel }, toolSubset, approvals, editReview: opts.editReview ?? config.edit_review ?? "auto", questionSurface: opts.questionSurface, steerPoll: opts.steerPoll, mcpTools: mcpRt.tools });
     const tool = await (opts.stageTimings ? opts.stageTimings.time("tool", execTool) : execTool());
     // P5.4 NDJSON events: one step.tool per executed tool call, plus a
     // step.edit when the call mutated files. DONE is stage completion

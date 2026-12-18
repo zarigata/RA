@@ -61,6 +61,7 @@ ra/tests/compaction-contract.test.ts
 ra/tests/compaction-policy.test.ts
 ra/tests/tool-output.test.ts
 ra/tests/defaults-discipline.test.ts
+ra/tests/tool-catalog.test.ts
 ra/tests/tool-subsets.test.ts
 ra/tests/tool-set-preset.test.ts
 ra/tests/bench-scaffold-policies.test.ts

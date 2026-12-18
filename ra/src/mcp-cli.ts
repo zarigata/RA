@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { resolveConfigPath, type RaConfig } from "../../anubis/src/config.ts";
-import { isHttpConfig, McpClient, McpHttpClient, McpSseClient, toolAllowed, toolFilterOf, type McpServerEntry } from "./mcp.ts";
+import { isHttpConfig, McpClient, McpHttpClient, McpSseClient, mcpVersionWarning, toolAllowed, toolFilterOf, type McpServerEntry } from "./mcp.ts";
 import { BRAND } from "./brand.ts";
 
 export interface McpServerRow {
@@ -17,6 +17,9 @@ export interface McpServerRow {
   tools: string[] | null;
   status: "up" | "down" | "unknown";
   error?: string;
+  /** Named stale/pin-mismatch version warning (supply-chain guard). */
+  warning?: string;
+  version?: string;
 }
 
 function readConfigFile(path: string): Record<string, unknown> {
@@ -73,7 +76,8 @@ export async function probeMcpServer(name: string, entry: McpServerEntry, cwd: s
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs)),
     ]);
     const filter = toolFilterOf(entry);
-    return { name, kind, target, tools: tools.filter((t) => toolAllowed(filter, t.name)).map((t) => t.name), status: "up" };
+    const warning = mcpVersionWarning(name, entry, client.serverInfo) ?? undefined;
+    return { name, kind, target, tools: tools.filter((t) => toolAllowed(filter, t.name)).map((t) => t.name), status: "up", warning, version: client.serverInfo.version };
   } catch (e) {
     return { name, kind, target, tools: null, status: "down", error: e instanceof Error ? e.message : String(e) };
   } finally {
@@ -94,7 +98,8 @@ export function formatMcpRows(rows: McpServerRow[]): string {
   const lines = [`${BRAND.proseName} MCP servers`];
   for (const r of rows) {
     lines.push(`  ${r.status === "up" ? "✓" : "✗"} ${r.name} (${r.kind}) ${r.target}`);
-    if (r.status === "up") lines.push(`      tools: ${r.tools?.length ? r.tools.join(", ") : "(none)"}`);
+    if (r.status === "up") lines.push(`      tools: ${r.tools?.length ? r.tools.join(", ") : "(none)"}${r.version ? ` (server v${r.version})` : ""}`);
+    if (r.warning) lines.push(`      warning: ${r.warning}`);
     else lines.push(`      down: ${r.error ?? "unreachable"} — next: ra mcp debug ${r.name}`);
   }
   return lines.join("\n");

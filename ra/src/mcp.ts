@@ -10,14 +10,22 @@ export interface McpTool {
   inputSchema?: Record<string, unknown>;
 }
 
-export interface McpServerConfig {
+/** Supply-chain version expectations for an MCP server (ROADMAP MCP guard). */
+export interface McpVersionExpectation {
+  /** Exact serverInfo.version expected; mismatch is named at startup. */
+  versionPin?: string;
+  /** Minimum serverInfo.version; older is named stale at startup. */
+  minVersion?: string;
+}
+
+export interface McpServerConfig extends McpVersionExpectation {
   command: string;
   args?: string[];
   env?: Record<string, string>;
 }
 
 /** SSE/HTTP MCP server config (Streamable HTTP transport). */
-export interface McpHttpServerConfig {
+export interface McpHttpServerConfig extends McpVersionExpectation {
   url: string;
   /** `"sse"` selects the legacy SSE transport (GET stream + endpoint event). */
   type?: "sse" | "streamableHttp";
@@ -77,6 +85,159 @@ export function toolAllowed(filter: McpToolFilter | undefined, tool: string): bo
   return true;
 }
 
+// ---- MCP resilience + supply-chain guard (ROADMAP 2026-12-06/08/09) --------
+// A user-configured loopback/private MCP server is legitimate (local dev
+// servers); the SSRF risk is a PUBLIC endpoint redirecting (or an SSE
+// `endpoint` event pointing) INTO loopback/private/metadata space, where
+// the request would carry the user's headers/OAuth token. Those hops are
+// refused by name. Redirects are followed manually so every hop is checked.
+
+export type McpHostClass = "public" | "private" | "invalid";
+
+/** Parse an IPv4 literal in dotted, decimal, hex, or octal form; null if not one. */
+function parseIpv4(host: string): number[] | null {
+  const parts = host.split(".");
+  if (parts.length > 4) return null;
+  const nums: number[] = [];
+  for (const p of parts) {
+    if (!/^(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)$/i.test(p)) return null;
+    const n = /^0x/i.test(p) ? parseInt(p, 16) : /^0[0-7]+$/.test(p) ? parseInt(p, 8) : Number(p);
+    if (!Number.isSafeInteger(n) || n < 0) return null;
+    nums.push(n);
+  }
+  // inet_aton shorthand: last part spans the remaining bytes.
+  const last = nums.pop()!;
+  if (nums.some((n) => n > 255)) return null;
+  const tailBytes = 4 - nums.length;
+  if (last >= 256 ** tailBytes) return null;
+  for (let i = tailBytes - 1; i >= 0; i--) nums.push(Math.floor(last / 256 ** i) % 256);
+  return nums;
+}
+
+function isPrivateIpv4([a, b]: number[]): boolean {
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0) ||
+    (a === 198 && (b === 18 || b === 19)) || a >= 240;
+}
+
+/** Classify a URL hostname as public / private (loopback, RFC1918, link-local,
+ *  CGNAT, metadata, ULA, mDNS/internal names, encoded IP forms) / invalid. */
+export function classifyMcpHost(rawUrl: string): McpHostClass {
+  let url: URL;
+  try { url = new URL(rawUrl); } catch { return "invalid"; }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "invalid";
+  let host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (!host) return "invalid";
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return "private";
+  const v4 = parseIpv4(host);
+  if (v4) return isPrivateIpv4(v4) ? "private" : "public";
+  if (host.includes(":")) {
+    // IPv6: loopback, unspecified, ULA fc00::/7, link-local fe80::/10,
+    // IPv4-mapped/compatible forms defer to the embedded IPv4.
+    const mapped = host.match(/::(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) { const m = parseIpv4(mapped[1]!); return m && isPrivateIpv4(m) ? "private" : "public"; }
+    // URL parsers normalise ::ffff:127.0.0.1 to ::ffff:7f00:1.
+    const mappedHex = host.match(/::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1]!, 16), lo = parseInt(mappedHex[2]!, 16);
+      return isPrivateIpv4([hi >> 8, hi & 255, lo >> 8, lo & 255]) ? "private" : "public";
+    }
+    if (host === "::1" || host === "::") return "private";
+    const first = parseInt(host.split(":")[0] || "0", 16);
+    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return "private";
+    return "public";
+  }
+  return "public";
+}
+
+/** Refuse a hop from a public MCP endpoint into private space (SSRF), a
+ *  scheme downgrade, or a non-http(s) target — each named. Hops that stay
+ *  within the class the user configured are allowed. */
+export function assertMcpHopAllowed(fromUrl: string, toUrl: string): void {
+  const to = classifyMcpHost(toUrl);
+  if (to === "invalid") throw new Error(`MCP SSRF guard: refused hop to invalid/non-http(s) URL '${toUrl.slice(0, 120)}'`);
+  let from: URL, dest: URL;
+  try { from = new URL(fromUrl); dest = new URL(toUrl); } catch { throw new Error("MCP SSRF guard: refused unparseable hop"); }
+  if (classifyMcpHost(fromUrl) === "public" && to === "private")
+    throw new Error(`MCP SSRF guard: refused public->private hop to '${dest.host}' (loopback/private/metadata destinations are blocked)`);
+  if (from.protocol === "https:" && dest.protocol === "http:" && classifyMcpHost(fromUrl) === "public")
+    throw new Error(`MCP SSRF guard: refused https->http downgrade hop to '${dest.host}'`);
+}
+
+type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;
+
+/** fetch with manual, guarded redirects (max 5). 307/308 resend the body;
+ *  other redirect codes on a JSON-RPC POST are refused by name rather than
+ *  silently downgraded to GET. */
+export async function fetchMcpGuarded(url: string, init: RequestInit, fetchImpl: FetchImpl = fetch): Promise<Response> {
+  let current = url;
+  for (let hop = 0; hop <= 5; hop++) {
+    const res = await fetchImpl(current, { ...init, redirect: "manual" });
+    if (res.status < 300 || res.status >= 400) return res;
+    const location = res.headers.get("location");
+    if (!location) return res;
+    const next = new URL(location, current).toString();
+    assertMcpHopAllowed(current, next);
+    if (res.status !== 307 && res.status !== 308)
+      throw new Error(`MCP HTTP: refused ${res.status} redirect to '${new URL(next).host}' (only 307/308 preserve the JSON-RPC POST)`);
+    current = next;
+  }
+  throw new Error("MCP HTTP: too many redirects (>5)");
+}
+
+/** Auth-walled MCP endpoint (401/403): named so startup can start sign-in
+ *  guidance instead of a generic failure. */
+export class McpAuthError extends Error {
+  constructor(public status: number, url: string) {
+    super(`MCP auth-walled (HTTP ${status}) at ${url.slice(0, 120)}: sign-in required — configure oauth/tokenEnvVar or run the server's sign-in flow`);
+    this.name = "McpAuthError";
+  }
+}
+
+export interface McpServerInfo { name?: string; version?: string }
+
+function cleanVersion(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const s = v.replace(/[^\w.+-]/g, "").slice(0, 64);
+  return s || undefined;
+}
+
+/** Extract sanitised serverInfo from an initialize result (hostile-safe). */
+export function serverInfoOf(result: unknown): McpServerInfo {
+  const info = (result as { serverInfo?: { name?: unknown; version?: unknown } })?.serverInfo;
+  const name = typeof info?.name === "string" ? info.name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 80) : undefined;
+  return { name: name || undefined, version: cleanVersion(info?.version) };
+}
+
+/** Numeric dotted-version compare; non-numeric tails compare lexically. */
+export function compareMcpVersions(a: string, b: string): number {
+  const pa = a.split(/[.-]/), pb = b.split(/[.-]/);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? "0", y = pb[i] ?? "0";
+    const nx = /^\d+$/.test(x) ? Number(x) : NaN, ny = /^\d+$/.test(y) ? Number(y) : NaN;
+    if (!Number.isNaN(nx) && !Number.isNaN(ny)) { if (nx !== ny) return nx < ny ? -1 : 1; }
+    else if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/** Named staleness/pin warning for a server, or null when it matches (or no
+ *  expectation is configured — unpinned stays quiet, version is reported in
+ *  diagnostics instead of warning every startup). */
+export function mcpVersionWarning(server: string, cfg: McpVersionExpectation, info: McpServerInfo): string | null {
+  const pin = cleanVersion(cfg.versionPin), min = cleanVersion(cfg.minVersion);
+  if (!pin && !min) return null;
+  if (!info.version)
+    return `MCP server '${server}' reported no version; expected ${pin ? `pin ${pin}` : `>= ${min}`} — supply-chain check cannot pass`;
+  if (pin && info.version !== pin)
+    return `MCP server '${server}' version ${info.version} does not match pinned ${pin} — possible supply-chain drift; update the pin deliberately`;
+  if (min && compareMcpVersions(info.version, min) < 0)
+    return `MCP server '${server}' version ${info.version} is stale (minimum ${min}) — upgrade the server; old MCP servers carry patched advisories`;
+  return null;
+}
+
 interface JsonRpcResponse {
   jsonrpc: "2.0";
   id: number;
@@ -85,6 +246,7 @@ interface JsonRpcResponse {
 }
 
 export class McpClient {
+  serverInfo: McpServerInfo = {};
   private managed: ManagedCommand | null = null;
   private nextId = 1;
   private pending = new Map<number, { resolve: (r: JsonRpcResponse) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
@@ -109,7 +271,8 @@ export class McpClient {
       }
     });
     void this.managed.finished.then(() => this.failAll(new Error("MCP server exited")), error => this.failAll(new Error(String(error))));
-    await this.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ra", version: "1.0.0" } });
+    const init = await this.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ra", version: "1.0.0" } });
+    this.serverInfo = serverInfoOf(init.result);
     this.send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
   }
   private failAll(error: Error) { for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(error); } this.pending.clear(); }
@@ -217,7 +380,7 @@ export class McpOAuthManager {
     if (this.oauth.clientSecret) body.set("client_secret", this.oauth.clientSecret);
     if (this.oauth.redirectUri) body.set("redirect_uri", this.oauth.redirectUri);
 
-    const res = await fetch(tokenUrl, {
+    const res = await fetchMcpGuarded(tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
@@ -240,6 +403,7 @@ export class McpOAuthManager {
  * is either a single JSON-RPC response or an SSE stream of messages.
  */
 export class McpHttpClient {
+  serverInfo: McpServerInfo = {};
   private nextId = 1;
   private oauthManager: McpOAuthManager | null = null;
 
@@ -251,11 +415,12 @@ export class McpHttpClient {
 
   async start(): Promise<void> {
     // Handshake: initialize.
-    await this.request("initialize", {
+    const init = await this.request("initialize", {
       protocolVersion: "2024-11-05",
       capabilities: {},
       clientInfo: { name: "ra", version: "1.0.0" },
     });
+    this.serverInfo = serverInfoOf(init.result);
     await this.notify("notifications/initialized", {});
   }
 
@@ -269,12 +434,13 @@ export class McpHttpClient {
       const token = this.oauthManager.resolveToken();
       if (token) headers["Authorization"] = `Bearer ${token}`;
     }
-    const res = await fetch(this.config.url, {
+    const res = await fetchMcpGuarded(this.config.url, {
       method: "POST",
       headers,
       body: JSON.stringify(msg),
       signal: this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
     });
+    if (res.status === 401 || res.status === 403) throw new McpAuthError(res.status, this.config.url);
     if (!res.ok) throw new Error(`MCP HTTP error: ${res.status} ${res.statusText}`);
     if (res.status === 202 || res.status === 204) return null;
     const contentType = res.headers.get("content-type") ?? "";
@@ -352,6 +518,7 @@ export class McpHttpClient {
  * error, never a silent partial connection. Hand-rolled on fetch — no deps.
  */
 export class McpSseClient {
+  serverInfo: McpServerInfo = {};
   private nextId = 1;
   private endpoint = "";
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -370,11 +537,12 @@ export class McpSseClient {
       Accept: "text/event-stream",
       ...(this.config.headers ?? {}),
     };
-    const res = await fetch(this.config.url, {
+    const res = await fetchMcpGuarded(this.config.url, {
       method: "GET",
       headers,
       signal: this.signal ? AbortSignal.any([this.signal]) : undefined,
     });
+    if (res.status === 401 || res.status === 403) throw new McpAuthError(res.status, this.config.url);
     if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
       // Fail-closed with a self-describing error: a server that answers JSON
       // on GET is a streamable-HTTP server, not legacy SSE.
@@ -397,7 +565,9 @@ export class McpSseClient {
               const ep = evt.event === "endpoint" ? evt.data.find((d) => d.trim().length) : undefined;
               if (ep) {
                 // Resolve endpoint URLs relative to the SSE root (spec convention).
-                resolve(new URL(ep.trim(), this.config.url).toString());
+                const epUrl = new URL(ep.trim(), this.config.url).toString();
+                try { assertMcpHopAllowed(this.config.url, epUrl); } catch (e) { reject(e instanceof Error ? e : new Error(String(e))); return; }
+                resolve(epUrl);
                 return;
               }
             }
@@ -466,12 +636,13 @@ export class McpSseClient {
     const oauth = this.config.oauth ? new McpOAuthManager(this.config.oauth) : null;
     const token = oauth?.resolveToken();
     if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(this.endpoint, {
+    const res = await fetchMcpGuarded(this.endpoint, {
       method: "POST",
       headers,
       body: JSON.stringify(message),
       signal: this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs),
     });
+    if (res.status === 401 || res.status === 403) throw new McpAuthError(res.status, this.endpoint);
     // Legacy SSE accepts 202/204 for notifications; JSON bodies can also ride
     // the POST response directly (belt-and-braces for hybrid servers).
     if (res.status === 202 || res.status === 204) return;
@@ -497,11 +668,12 @@ export class McpSseClient {
 
   async start(): Promise<void> {
     await this.openStream();
-    await this.request("initialize", {
+    const init = await this.request("initialize", {
       protocolVersion: "2024-11-05",
       capabilities: {},
       clientInfo: { name: "ra", version: "1.0.0" },
     });
+    this.serverInfo = serverInfoOf(init.result);
     await this.post({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
   }
 
@@ -526,34 +698,80 @@ export class McpSseClient {
   }
 }
 
+export interface McpLoadDiagnostic {
+  server: string;
+  status: "up" | "dropped" | "auth-walled" | "stale-version";
+  detail: string;
+}
+
+export interface McpLoadOptions {
+  /** Total startup budget across ALL servers (parallel); default 5000ms
+   *  PROVISIONAL. A server that misses it is dropped by name, never waited on. */
+  budgetMs?: number;
+  onDiagnostic?: (d: McpLoadDiagnostic) => void;
+}
+
+/** Hostile/huge tool lists are capped; excess is dropped by name. */
+export const MCP_MAX_TOOLS_PER_SERVER = 512;
+
 /**
- * Connect to all configured MCP servers and return their tools, tagged with
- * the server name. Per-server `tools.allow/deny` entries (imported from
- * Cline autoApprove / Codex enabled_tools/disabled_tools) are enforced HERE:
- * denied tools never materialize into the agent's tool set. Servers that
- * fail to start are skipped (logged to stderr).
+ * Connect to all configured MCP servers IN PARALLEL inside one startup
+ * budget and return their tools, tagged with the server name. Dead, slow,
+ * and auth-walled servers are dropped BY NAME (diagnostic + stderr) instead
+ * of stalling session start; stale/pin-mismatched versions are named at
+ * startup. Per-server `tools.allow/deny` is enforced HERE: denied tools
+ * never materialize into the agent's tool set. Reconnect-on-call already
+ * holds in the agent runtime (fresh client per call); pooled connections
+ * and saved tool lists remain ROADMAP residuals.
  */
 export async function loadMcpTools(
   servers: Record<string, McpServerEntry>, context: CommandContext = { cwd: process.cwd() },
+  opts: McpLoadOptions = {},
 ): Promise<Array<McpTool & { server: string }>> {
-  const out: Array<McpTool & { server: string }> = [];
-  for (const [name, cfg] of Object.entries(servers)) {
-    context.signal?.throwIfAborted();
+  const budgetMs = Math.min(Math.max(opts.budgetMs ?? 5000, 1), 120_000);
+  const emit = (d: McpLoadDiagnostic) => {
+    try { opts.onDiagnostic?.(d); } catch { /* diagnostics never break startup */ }
+    if (d.status !== "up") console.error(d.detail);
+  };
+  const loadOne = async (name: string, cfg: McpServerEntry): Promise<Array<McpTool & { server: string }>> => {
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), budgetMs);
+    const signal = context.signal ? AbortSignal.any([context.signal, deadline.signal]) : deadline.signal;
     const client = isHttpConfig(cfg)
-      ? cfg.type === "sse" ? new McpSseClient(cfg, context.signal) : new McpHttpClient(cfg, context.signal)
-      : new McpClient(cfg, context);
+      ? cfg.type === "sse" ? new McpSseClient(cfg, signal) : new McpHttpClient(cfg, signal)
+      : new McpClient(cfg, { ...context, signal });
     try {
-      await client.start();
+      const work = (async () => {
+        await client.start();
+        return client.listTools();
+      })();
+      const tools = await Promise.race([
+        work,
+        new Promise<never>((_, rej) => deadline.signal.addEventListener("abort",
+          () => rej(new Error(`MCP server '${name}' dropped: exceeded ${budgetMs}ms startup budget (slow/dead server; session starts without it)`)), { once: true })),
+      ]);
+      const warning = mcpVersionWarning(name, cfg, client.serverInfo);
+      if (warning) emit({ server: name, status: "stale-version", detail: warning });
       const filter = toolFilterOf(cfg);
-      for (const tool of await client.listTools()) {
-        if (!toolAllowed(filter, tool.name)) continue;
-        out.push({ ...tool, server: name });
-      }
+      const allowed = tools.filter((t) => t && typeof t.name === "string" && toolAllowed(filter, t.name));
+      if (allowed.length > MCP_MAX_TOOLS_PER_SERVER)
+        emit({ server: name, status: "dropped", detail: `MCP server '${name}': tool list capped at ${MCP_MAX_TOOLS_PER_SERVER} (${allowed.length} offered)` });
+      emit({ server: name, status: "up", detail: `MCP server '${name}' up${client.serverInfo.version ? ` v${client.serverInfo.version}` : ""}: ${Math.min(allowed.length, MCP_MAX_TOOLS_PER_SERVER)} tools` });
+      return allowed.slice(0, MCP_MAX_TOOLS_PER_SERVER).map((tool) => ({ ...tool, server: name }));
+    } catch (error) {
+      context.signal?.throwIfAborted();
+      if (error instanceof McpAuthError)
+        emit({ server: name, status: "auth-walled", detail: `MCP server '${name}' dropped: ${error.message}` });
+      else
+        emit({ server: name, status: "dropped", detail: `MCP server '${name}' dropped: ${error instanceof Error ? error.message : String(error)}` });
+      return [];
+    } finally {
+      clearTimeout(timer);
+      await client.close().catch(() => {});
     }
-    catch (error) { context.signal?.throwIfAborted(); console.error(`MCP server '${name}' failed: ${String(error)}`); }
-    finally { await client.close(); }
-  }
-  return out;
+  };
+  const perServer = await Promise.all(Object.entries(servers).map(([name, cfg]) => loadOne(name, cfg)));
+  return perServer.flat();
 }
 
 /**

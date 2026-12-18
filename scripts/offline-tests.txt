@@ -109,6 +109,7 @@ ra/tests/legion.test.ts
 ra/tests/legion-usage-accounting.test.ts
 ra/tests/local-context-floor-run.test.ts
 ra/tests/mcp.test.ts
+ra/tests/mcp-resilience.test.ts
 ra/tests/moa-args.test.ts
 ra/tests/moa-layers.test.ts
 ra/tests/non-tty.test.ts

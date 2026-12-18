@@ -111,6 +111,7 @@ ra skills show <name> [--cwd DIR] [--json] # frontmatter + body, with provenance
 ra skills run <name> [args...] [--json]    # body with $ARGUMENTS substituted, labelled source + path
 ra skills new <name> [--json]              # scaffold ~/.ra/skills/<name>/SKILL.md
 ra skills import <path|https-url> [--project] [--force] [--yes] [--json] # validate-then-install a skill dir, lone SKILL.md, or fetched SKILL.md
+ra skills export <name> <dest-dir> [--force] [--json] # write <dest>/<name>/ portable folder shape (RA fields dropped by name)
 ra skills remove <name> [--project] [--yes] [--json] # plan-then-delete one user/project copy (bundled refused)
 ```
 
@@ -186,6 +187,29 @@ flagged by name. Tamper-evident, not tamper-proof: the manifest is a
 local file you own. (PROVISIONAL choices, director may overturn:
 collision-anywhere needs `--force`; caps above; lone file must carry
 its frontmatter name.)
+
+### Portable context: foreign fields dropped by name, export round-trips
+
+Claude Code / Codex (agentskills.io) skill shapes import under one
+honesty rule: fields RA maps (`name`, `description`, `when-to-use`,
+`license`, `compatibility`, `metadata`) are kept verbatim with the body
+byte-preserved; fields RA does **not** honour (`allowed-tools`,
+`disable-model-invocation`, `model`, `context`, `agent`, `hooks`, …)
+and unknown fields are **dropped by name** — named in the import
+warnings, the `--json` `droppedFields` list, and the provenance
+manifest — never silently kept as a false promise and never silently
+vanished. A Codex `agents/openai.yaml` sidecar installs inert and is
+named as not honoured. The source is never modified. (PROVISIONAL
+field sets, director may overturn.)
+
+`ra skills export <name> <dest-dir> [--force]` writes the portable
+folder shape `<dest>/<name>/SKILL.md` plus support files (inert,
+symlinks refused, same caps family as import): portable fields kept
+verbatim, RA-native `when-to-use` and unknown fields dropped by name
+in the report, `.ra-import.json` excluded by name, a missing
+frontmatter `name:` synthesized from the folder and named. Existing
+target refuses without `--force`; the original skill is untouched.
+Export → import round-trips losslessly.
 
 ### Importing from a URL (hash before install)
 

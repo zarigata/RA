@@ -10,6 +10,7 @@ import { extractHookCommands } from "./hook-shim.ts";
 import { hookDefsDigest, shortDigest, treeDigest } from "./digest.ts";
 import { evaluateInstallPolicy, readInstallPolicy, resolvedSourceForEntry } from "./source-policy.ts";
 import { parseRulePaths } from "../rules.ts";
+import { droppedFieldsNote, portableImportSkillMd } from "../skills-portable.ts";
 import { BRAND } from "../brand.ts";
 import type { RooMode } from "./roo-modes.ts";
 import type { StoreEntry } from "./stores.ts";
@@ -143,6 +144,10 @@ export function claudeSettingsToImport(data: Record<string, unknown>): {
   if (typeof data.model === "string") {
     settings.model = data.model;
     notes.push(`model noted: ${data.model}`);
+  }
+  const unknownKeys = Object.keys(data).filter((k) => !["permissions", "env", "model"].includes(k));
+  if (unknownKeys.length) {
+    notes.push(`settings keys not mapped, dropped by name: ${unknownKeys.join(", ")}`);
   }
   return { settings, permissionRules, notes };
 }
@@ -336,9 +341,20 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
   let settingsRecord: ImportRecord["settings"] | undefined;
 
   if (entry.kind === "skill") {
-    // Copy the whole skill dir (SKILL.md + assets); frontmatter is already compatible.
+    // Copy the whole skill dir (SKILL.md + assets), then apply the
+    // portable-context rule: foreign frontmatter fields RA does not
+    // honour drop BY NAME in the report (original untouched).
     targetPath = join(home, ".ra", "skills", entry.name);
     cpSync(entry.path, targetPath, { recursive: true });
+    try {
+      const mdPath = join(targetPath, "SKILL.md");
+      const portable = portableImportSkillMd(readFileSync(mdPath, "utf-8"));
+      if (portable.droppedFields.length) {
+        writeFileSync(mdPath, portable.text, "utf-8");
+        const dropNote = droppedFieldsNote(portable.droppedFields);
+        if (dropNote) report.push(dropNote);
+      }
+    } catch { /* no readable SKILL.md: discovery refuses it by name later */ }
   } else if (entry.kind === "agent") {
     targetPath = join(home, ".ra", "agents", `${entry.name}.md`);
     mkdirSync(join(home, ".ra", "agents"), { recursive: true });

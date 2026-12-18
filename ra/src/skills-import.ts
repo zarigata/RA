@@ -42,6 +42,9 @@ import {
   type SkillDiscoveryOptions,
 } from "./skills.ts";
 import {
+  droppedFieldsNote, portableImportSkillMd, type DroppedField,
+} from "./skills-portable.ts";
+import {
   IMPORT_MANIFEST, sha256Hex,
   type ImportedFileRecord, type SkillImportManifest,
 } from "./skills-provenance.ts";
@@ -87,6 +90,8 @@ export interface SkillImportResult {
   sourceKind: "dir" | "file" | "url" | "paste";
   files: string[];
   scripts: string[];
+  /** Foreign frontmatter fields dropped by name (portable-context). */
+  droppedFields: DroppedField[];
   warnings: string[];
 }
 
@@ -370,8 +375,23 @@ function checkCollision(name: string, cwd: string, opts: SkillImportOptions): st
 
 /** Atomic stage-then-rename install of already-validated files. */
 function installValidated(args: InstallArgs): SkillImportResult {
-  const { name, files, cwd, opts } = args;
+  const { name, cwd, opts } = args;
+  // Portable-context conformance: foreign frontmatter fields RA does
+  // not honour are dropped BY NAME from the installed SKILL.md (body
+  // byte-preserved) and reported — never silently kept or vanished.
+  let droppedFields: DroppedField[] = [];
+  const files = args.files.map((f) => {
+    if (f.rel !== "SKILL.md") return f;
+    const portable = portableImportSkillMd(f.data.toString("utf-8"));
+    droppedFields = portable.droppedFields;
+    return { rel: f.rel, data: Buffer.from(portable.text, "utf-8") };
+  });
   const warnings = [...args.warnings, ...checkCollision(name, cwd, opts)];
+  const dropNote = droppedFieldsNote(droppedFields);
+  if (dropNote) warnings.push(dropNote);
+  if (files.some((f) => f.rel === "agents/openai.yaml")) {
+    warnings.push("carries agents/openai.yaml (Codex interface/policy sidecar) — installed inert; RA does not honour its policy/interface settings");
+  }
   const targetParent = targetParentFor(cwd, opts);
   const targetDir = join(targetParent, name);
   const targetExists = existsSync(targetDir);
@@ -407,6 +427,7 @@ function installValidated(args: InstallArgs): SkillImportResult {
       importedAt: (opts.now?.() ?? new Date()).toISOString(),
       untrusted: true,
       scripts,
+      ...(droppedFields.length ? { droppedFields } : {}),
       files: records,
     };
     writeFileSync(join(stageDir, IMPORT_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
@@ -431,6 +452,7 @@ function installValidated(args: InstallArgs): SkillImportResult {
     sourceKind: args.sourceKind,
     files: files.map((f) => f.rel),
     scripts,
+    droppedFields,
     warnings,
   };
 }

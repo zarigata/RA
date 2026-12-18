@@ -39,6 +39,8 @@ export interface SkillImportManifest {
   untrusted: true;
   /** Relative paths under scripts/ (installed inert, never run by RA). */
   scripts: string[];
+  /** Foreign frontmatter fields dropped by name on import (portable-context). */
+  droppedFields?: Array<{ field: string; reason: string }>;
   /** Board edit annotation (2026-12-15): an edited import is
    *  user-modified. Recorded file hashes are deliberately NOT
    *  refreshed on edit, so the changed-since-import flag stays. */

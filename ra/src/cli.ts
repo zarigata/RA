@@ -405,7 +405,7 @@ Configure:
 Extend:
   ra pack list|show|validate|proof [--json]  Project runtime packs (P4.7): fleet tool/suite declarations + offline proof
   ra hooks list|validate|test <event> [--json]  Lifecycle hooks (P4.8): blocking gates around agent actions
-  ra skills list|show|run|new|import|remove [--json]  Native skills (P9.4): bundled + user + project SKILL.md registry; import validates then installs with provenance; remove deletes one user/project copy (bundled refused)
+  ra skills list|show|run|new|import|export|remove [--json]  Native skills (P9.4): bundled + user + project SKILL.md registry; import validates then installs with provenance (foreign fields dropped by name); export writes the portable folder shape; remove deletes one user/project copy (bundled refused)
   ra promptup [--json] [--cwd DIR] [--no-project] "<prompt>"  PromptUp (P9.5): local-first prompt improvement + project AGENTS.md rules, before/after
   ra mcp list|status|add|remove|debug|auth  MCP server management
   ra github install          Install the ${APP_NAME} GitHub Action (/ra comment trigger)
@@ -2683,15 +2683,18 @@ if (args[0] === "skills") {
   const positional = validateFlags({
     value: ["--cwd"],
     bool: ["--json", "--project", "--force", "--yes"],
-    usage: "ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes]|remove <name> [--project] [--yes] [--cwd DIR] [--json]",
+    usage: "ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes]|export <name> <dest-dir> [--force]|remove <name> [--project] [--yes] [--cwd DIR] [--json]",
   });
   const asJson = args.includes("--json");
   const skillCwd = flagValue("--cwd") ?? process.cwd();
   const sub = positional[0] ?? "list";
   const { discoverSkills, getSkill, scaffoldSkill, substituteSkillArguments } = await import("./skills.ts");
-  const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes]|remove <name> [--project] [--yes] [--cwd DIR] [--json]";
-  if (sub !== "import" && sub !== "remove" && (args.includes("--project") || args.includes("--force") || args.includes("--yes"))) {
-    usageFail(`ra skills ${sub}: --project/--force/--yes only apply to import/remove. ${usage}`);
+  const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes]|export <name> <dest-dir> [--force]|remove <name> [--project] [--yes] [--cwd DIR] [--json]";
+  if (sub !== "import" && sub !== "remove" && sub !== "export" && (args.includes("--project") || args.includes("--force") || args.includes("--yes"))) {
+    usageFail(`ra skills ${sub}: --project/--force/--yes only apply to import/export/remove. ${usage}`);
+  }
+  if (sub === "export" && (args.includes("--project") || args.includes("--yes"))) {
+    usageFail(`ra skills export: --project/--yes do not apply to export (only --force). ${usage}`);
   }
   if (sub === "remove" && args.includes("--force")) {
     usageFail(`ra skills remove: --force does not apply to remove (removal is confirmed, never forced). ${usage}`);
@@ -2847,6 +2850,32 @@ if (args[0] === "skills") {
     } catch (e) {
       console.error(e instanceof Error ? e.message : String(e));
       process.exit(e instanceof SkillImportError && e.kind === "invalid" ? EXIT.CONFIG : EXIT.USAGE);
+    }
+  }
+  if (sub === "export") {
+    // Portable-context export (skills-export.ts): <dest>/<name>/SKILL.md
+    // portable shape, RA-native fields dropped by name, original untouched.
+    const name = positional[1];
+    const dest = positional[2];
+    if (!name || !dest || positional.length > 3) {
+      console.error(`Usage: ra skills export <name> <dest-dir> [--force] [--cwd DIR] [--json] — writes <dest-dir>/<name>/ in the portable skill folder shape`);
+      process.exit(EXIT.USAGE);
+    }
+    const { exportSkill, SkillExportError } = await import("./skills-export.ts");
+    try {
+      const result = exportSkill(name, dest, { cwd: skillCwd, force: args.includes("--force") });
+      console.log(
+        asJson
+          ? JSON.stringify(result, null, 2)
+          : [
+              `skill '${result.name}' exported (${result.source}) to ${result.exportedPath} (${result.files.length} file${result.files.length === 1 ? "" : "s"})`,
+              ...result.warnings.map((w) => `note: ${w}`),
+            ].join("\n"),
+      );
+      process.exit(EXIT.OK);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(e instanceof SkillExportError && e.kind === "invalid" ? EXIT.CONFIG : EXIT.USAGE);
     }
   }
   if (sub === "remove") {

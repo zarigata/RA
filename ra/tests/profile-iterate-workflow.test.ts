@@ -42,6 +42,7 @@ function score(perTask: Record<string, { n: number; c: number }>, medianTokens =
     medianWallMs: 500,
     totalCostUsd: 0,
     perTask,
+    mergeability: { graded: 0, passingGraded: 0, passingMergeable: 0, rate: null, violationsByKind: { "scope-creep": 0, "test-weakening": 0, "scope-delete": 0, style: 0 } },
   };
 }
 

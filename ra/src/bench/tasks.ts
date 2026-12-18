@@ -29,6 +29,11 @@ export interface BenchTaskMeta {
   difficulty: "easy" | "medium" | "hard";
   timeoutMs: number;
   expectedFiles: string[];
+  /** Mergeability scope extensions (ROADMAP 2026-12-10): extra glob
+   * patterns a mergeable patch may touch/delete beyond expectedFiles
+   * (e.g. rename tasks delete their sources). New test files are
+   * always in scope; existing tests never are. */
+  mergeability?: { allowTouch?: string[]; allowDelete?: string[] };
   /** P6.4 harvest provenance (ownwork tasks). */
   provenance?: { repo: string; commit: string; parent: string; harvestedAt: string };
 }
@@ -74,6 +79,22 @@ function loadTask(dir: string, suite: BenchSuite): BenchTask {
   if (!["easy", "medium", "hard"].includes(meta.difficulty)) problems.push(`meta.difficulty '${meta.difficulty}' invalid`);
   if (!(meta.timeoutMs > 0)) problems.push("meta.timeoutMs must be positive");
   if (!Array.isArray(meta.expectedFiles) || !meta.expectedFiles.length) problems.push("meta.expectedFiles must be a non-empty list");
+  if (meta.mergeability !== undefined) {
+    const m = meta.mergeability as Record<string, unknown>;
+    if (!m || typeof m !== "object" || Array.isArray(m)) problems.push("meta.mergeability must be an object");
+    else {
+      for (const key of Object.keys(m)) {
+        if (key !== "allowTouch" && key !== "allowDelete") problems.push(`meta.mergeability.${key} unknown`);
+      }
+      for (const key of ["allowTouch", "allowDelete"] as const) {
+        const v = m[key];
+        if (v === undefined) continue;
+        if (!Array.isArray(v) || v.some((p) => typeof p !== "string" || !p || p.startsWith("/") || p.split("/").includes(".."))) {
+          problems.push(`meta.mergeability.${key} must be relative glob patterns without ..`);
+        }
+      }
+    }
+  }
   for (const part of ["task.md", "verify.ts", "fixture", "solution"]) {
     if (!existsSync(join(dir, part))) problems.push(`${part} missing`);
   }

@@ -9,5 +9,10 @@
     "photo-002.jpg",
     "photo-003.jpg",
     "manifest.txt"
-  ]
+  ],
+  "mergeability": {
+    "allowDelete": [
+      "img_*.jpg"
+    ]
+  }
 }

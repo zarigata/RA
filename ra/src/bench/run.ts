@@ -61,6 +61,7 @@ import {
   type UsageProvenance,
 } from "../harness/resolved-config.ts";
 import { paretoReport } from "./pareto.ts";
+import { gradeMergeability, summarizeMergeability, type MergeabilityGrade, type MergeabilitySummary } from "./mergeability.ts";
 import {
   cleanupWorktree,
   copyTree,
@@ -520,6 +521,10 @@ export interface BenchRow {
   /** P11.3 residual: opt-in scaffold policies this cell ran under.
    * Absent = not opted in (legacy/plain rows unchanged). */
   scaffoldPolicies?: ScaffoldPolicies;
+  /** Mergeability grade vs the fixture (scope discipline, no test
+   * weakening, style) — beside pass, never folded into it. Absent on
+   * legacy rows = ungraded, never mergeable-by-default. */
+  mergeability?: MergeabilityGrade;
 }
 
 export interface ProfileScore {
@@ -558,6 +563,9 @@ export interface ProfileScore {
   unknownUsageRows: number;
   totalCostUsd: number;
   perTask: Record<string, { n: number; c: number }>;
+  /** Mergeability beside pass@1: rate over verifier-passing graded
+   * rows (null = none), violations named by kind. */
+  mergeability: MergeabilitySummary;
 }
 
 function comb(n: number, k: number): number {
@@ -638,6 +646,7 @@ export function scoreRows(rows: BenchRow[]): ProfileScore[] {
       unknownUsageRows: rs.filter((r) => !judgeRow(r).usageKnown).length,
       totalCostUsd: rs.reduce((s, r) => s + r.costUsd, 0),
       perTask,
+      mergeability: summarizeMergeability(rs, (r) => rowPassCounts(r as BenchRow)),
     };
   });
 }
@@ -1224,6 +1233,11 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             ? { pass: false, checks: [] as { name: string; pass: boolean }[], error: laneError }
             : await verifyTimer.time("verification", () => runVerify(task, worktree));
           spent += laneResult.costUsd;
+          // Mergeability: grade the worktree against the fixture
+          // beside the verifier verdict (scope/test-weakening/style).
+          // Graded even on lane error — partial work is still evidence;
+          // a grader failure is named in the grade, never a pass.
+          const mergeability = gradeMergeability(task, worktree);
           const failedChecks = verify.checks.filter((c) => !c.pass).map((c) => c.name);
           const row: BenchRow = {
             ts: new Date().toISOString(),
@@ -1239,6 +1253,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
             live: !!opts.live,
             runIndex,
             pass: verify.pass,
+            mergeability,
             tokensIn: laneResult.tokensIn,
             tokensOut: laneResult.tokensOut,
             tokensEstimated: laneResult.tokensEstimated,

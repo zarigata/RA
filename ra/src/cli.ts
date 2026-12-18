@@ -1545,13 +1545,13 @@ if (args[0] === "session") {
 }
 
 if (args[0] === "mcp") {
-  const MCP_USAGE = "ra mcp list|status|add <name> (--command <cmd> [--args a,b] | --url <url>)|remove <name>|debug <name>|auth <name> [--env VAR]|skills <name> (list|show <skill>|approve <skill>|revoke <skill>) [--json]";
+  const MCP_USAGE = "ra mcp list|status|add <name> (--command <cmd> [--args a,b] | --url <url>)|remove <name>|debug <name>|auth <name> [--env VAR]|skills <name> (list|show <skill>|approve <skill>|revoke <skill>)|tasks <name> (start <operation> [label] [--args '{json}']|status <ticket>|collect <ticket>|cancel <ticket>|forget <ticket>|list) [--json]";
   const sub = args[1];
-  if (!sub || !["list", "status", "add", "remove", "debug", "auth", "skills"].includes(sub)) {
+  if (!sub || !["list", "status", "add", "remove", "debug", "auth", "skills", "tasks"].includes(sub)) {
     console.error(`ra mcp: unknown subcommand '${sub ?? ""}'. Usage: ${MCP_USAGE}`);
     process.exit(EXIT.USAGE);
   }
-  validateFlags({ value: ["--command", "--args", "--url", "--env"], bool: ["--json"], maxPositional: sub === "skills" ? 4 : 2, usage: MCP_USAGE });
+  validateFlags({ value: ["--command", "--args", "--url", "--env"], bool: ["--json"], maxPositional: sub === "tasks" ? 5 : sub === "skills" ? 4 : 2, usage: MCP_USAGE });
   const mcpCli = await import("./mcp-cli.ts");
   const asJson = args.includes("--json");
   let mcpConfig: import("../../anubis/src/config.ts").RaConfig;
@@ -1623,6 +1623,76 @@ if (args[0] === "mcp") {
       process.exit(1);
     } catch (e) {
       console.error(`ra mcp skills: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(EXIT.RUNTIME);
+    }
+  }
+  if (sub === "tasks") {
+    // Tasks-over-MCP: start returns a ticket at once (agent keeps
+    // working), status is one poll, collect by ticket name when done.
+    const entry = mcpCli.mcpServersOf(mcpConfig)[name];
+    if (!entry) { console.error(`ra mcp tasks: server '${name}' not found. Next: ra mcp list.`); process.exit(EXIT.RUNTIME); }
+    const action = args[3];
+    const target = args[4];
+    const label = args[5];
+    if (!action || !["start", "status", "collect", "cancel", "forget", "list"].includes(action) ||
+        (action !== "list" && !target) || (action !== "start" && label)) {
+      console.error(`ra mcp tasks: usage: ra mcp tasks <server> start <operation> [label] [--args '{json}']|status <ticket>|collect <ticket>|cancel <ticket>|forget <ticket>|list [--json]`);
+      process.exit(EXIT.USAGE);
+    }
+    const mt = await import("./mcp-tasks.ts");
+    const fmtTicket = (t: import("./mcp-tasks.ts").McpTaskTicket) =>
+      `${name}/${t.name} ${t.status}${t.statusMessage ? ` — ${t.statusMessage}` : ""} (operation ${t.operation}, task ${t.taskId}, expires ${new Date(t.expiresAt).toISOString()})`;
+    try {
+      if (action === "list") {
+        const tickets = mt.listMcpTaskTickets(name, entry);
+        console.log(asJson ? JSON.stringify({ server: name, tickets }, null, 2)
+          : [`${APP_NAME} MCP task tickets on ${name} (${tickets.length}):`,
+             ...tickets.map((t) => `  ${fmtTicket(t)}${t.expired ? " [expired]" : ""}`),
+             `Next: ra mcp tasks ${name} status <ticket> (one poll), then collect <ticket> when completed.`].join("\n"));
+        process.exit(0);
+      }
+      if (action === "forget") {
+        const ok = mt.forgetMcpTask(name, entry, target!);
+        console.log(asJson ? JSON.stringify({ ok, action, server: name, ticket: target }, null, 2)
+          : ok ? `${APP_NAME} MCP task ticket forgotten: ${name}/${target} (server task untouched).`
+               : `ra mcp tasks forget: unknown ticket '${target}' on ${name}.`);
+        process.exit(ok ? 0 : 1);
+      }
+      if (action === "start") {
+        let opArgs: Record<string, unknown> = {};
+        const rawArgs = flagValue("--args");
+        if (rawArgs !== undefined) {
+          try { opArgs = JSON.parse(rawArgs) as Record<string, unknown>; }
+          catch { console.error(`ra mcp tasks start: --args must be a JSON object, e.g. --args '{"width":800}'`); process.exit(EXIT.USAGE); }
+          if (!opArgs || typeof opArgs !== "object" || Array.isArray(opArgs)) {
+            console.error(`ra mcp tasks start: --args must be a JSON object, e.g. --args '{"width":800}'`);
+            process.exit(EXIT.USAGE);
+          }
+        }
+        const ticket = await mt.startMcpTask(name, entry, target!, opArgs, label);
+        console.log(asJson ? JSON.stringify({ ok: true, action, server: name, ticket }, null, 2)
+          : `${APP_NAME} MCP task started: ${fmtTicket(ticket)}.\nNext: ra mcp tasks ${name} status ${ticket.name} (polls once, never blocks), then collect ${ticket.name}.`);
+        process.exit(0);
+      }
+      if (action === "status" || action === "cancel") {
+        const ticket = action === "status"
+          ? await mt.pollMcpTask(name, entry, target!)
+          : await mt.cancelMcpTask(name, entry, target!);
+        console.log(asJson ? JSON.stringify({ ok: true, action, server: name, ticket }, null, 2)
+          : `${APP_NAME} MCP task ${action === "status" ? "status" : "cancelled"}: ${fmtTicket(ticket)}${ticket.status === "completed" ? `\nNext: ra mcp tasks ${name} collect ${ticket.name}.` : ""}`);
+        process.exit(0);
+      }
+      const collected = await mt.collectMcpTask(name, entry, target!);
+      if (!collected.ready) {
+        console.log(asJson ? JSON.stringify({ ready: false, server: name, ticket: collected.ticket }, null, 2)
+          : `ra mcp tasks collect: ${fmtTicket(collected.ticket)} — not ready, result not fetched.\nNext: poll again later with ra mcp tasks ${name} status ${collected.ticket.name}.`);
+        process.exit(1);
+      }
+      console.log(asJson ? JSON.stringify({ ready: true, server: name, ticket: collected.ticket, result: collected.result }, null, 2)
+        : `${APP_NAME} MCP task collected: ${fmtTicket(collected.ticket)} (${collected.resultBytes} bytes)\n${JSON.stringify(collected.result, null, 2)}`);
+      process.exit(0);
+    } catch (e) {
+      console.error(`ra mcp tasks: ${e instanceof Error ? e.message : String(e)}`);
       process.exit(EXIT.RUNTIME);
     }
   }

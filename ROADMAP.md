@@ -516,7 +516,7 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
 - [ ] Tool-catalog economy (2026-12-06 meta-watch): omit echoed tool catalogs, defer tool-search indexing, pinned-tools + search discovery for large catalogs (Codex 0.174, OpenCode Code Mode). Proof = per-turn catalog tokens drop measurably on bench with zero task-success regression.
 - [ ] Matrix-refresh candidates 2026-12-07 (meta-watch delta=2 below threshold + web sweep; EXTENDED 2026-12-08): `mai-code-1-flash` (Microsoft MAI, 5B active, Copilot/VS Code built-in — new family, no profile), `jev-router` (Typesafe router product at usage #7 / 5.74T — router-class profile, extends jev-1.13/1.14), `nemotron-cascade-14b` (NVIDIA open 14B, NeurIPS Best Paper, beats R1-0528 teacher on coding [maker numbers] — local-lane candidate, bench on LAN Ollama via P6.3); `minimax-m4` evidence refresh (API live, Agent Arena #1 open 1,194 pts $0.35/task [secondary], weights release claims conflicting — bench only on a served route). Proof = profiles land through the smoke gate, HARNESS_MATRIX.md rows carry dated evidence tiers.
 - [ ] Code Mode slice — programmatic tool composition (2026-12-07 meta-watch): model-authored ephemeral JS tool script (parallel calls, chained results, only script output returns to context) behind a pre-run classifier review, with per-call permission rules + PreToolUse hooks still enforced inside and hook-timeout fail-closed (Claude Code Code Mode shape; independent measurements 15–77% input-token drops, task-dependent, Anthropic publishes none). RA's saved workflows are lead-authored plan-in-code; this is the model-authored ephemeral form. Proof = recorded-lane bench: same tasks via script vs direct calls, token delta measured with zero task-success regression; hook-timeout-inside-script refuses by name (test).
-- [ ] MCP Tasks + Skills client (2026-12-07 meta-watch, extends MCP resilience item): Skills-over-MCP client (`skills/list`/`skills/get`, SEP-2640 Beta) with digest-bound approval — approving a server approves instructions it can rewrite, so skill content is pinned by digest and revoked on change (512-entry / 16 MiB limits enforced); Tasks client (SEP-2663 Beta→Core) for long server ops (ticket + poll, agent keeps working). Proof = fake MCP server suite: skill loads only after digest approval, changed skill re-prompts, task ticket completes out-of-band and is collected by name.
+- [x] MCP Tasks + Skills client (2026-12-07 meta-watch, extends MCP resilience item): Skills-over-MCP client (`skills/list`/`skills/get`, SEP-2640 Beta) with digest-bound approval — approving a server approves instructions it can rewrite, so skill content is pinned by digest and revoked on change (512-entry / 16 MiB limits enforced); Tasks client (SEP-2663 Beta→Core) for long server ops (ticket + poll, agent keeps working). Proof = fake MCP server suite: skill loads only after digest approval, changed skill re-prompts, task ticket completes out-of-band and is collected by name.
   *Partial 1 2026-12-18 (loop iteration, Skills-over-MCP):* generic
   pooled JSON-RPC request (`requestMethod` on stdio/HTTP/SSE transports +
   `McpConnectionPool.request`, same abort/liveness/evict bookkeeping as
@@ -544,6 +544,41 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   no screenshots. **Item stays open:** Tasks client (ticket + poll)
   remains; approved MCP skills are not yet auto-surfaced into agent
   context (explicit CLI load only, PROVISIONAL until director call).
+  *Partial 2 / DONE 2026-12-18 (loop iteration, Tasks-over-MCP):*
+  `ra/src/mcp-tasks.ts` mirroring Skills patterns over the pooled
+  `requestMethod`: `tasks/create` returns a ticket at once (agent keeps
+  working), `tasks/get` is one caller-driven poll (never a busy loop),
+  `tasks/result` gated on completed status (never blocks on a running
+  op), `tasks/cancel`. Tolerant Beta shapes PROVISIONAL ({task:{...}} or
+  direct, taskId|id|ticket, status synonyms normalised, unknown status
+  refused by name, id-mismatch refused). Tickets persist
+  `~/.ra/mcp-tasks.json` (0600 atomic, server + config-fingerprint bound
+  so repointing voids them; corrupt store fails closed by name and is
+  never clobbered; duplicate label refused before the server call;
+  unknown/expired refused by name; 512-ticket / 64 KiB args / 1 MiB
+  secret-scrubbed result caps). CLI `ra mcp tasks <server>
+  (start <operation> [label] [--args json]|status|collect|cancel|forget
+  <ticket>|list)` + help/completions registry. Proof:
+  `ra/tests/mcp-tasks.test.ts` 7/0 registered offline (fake pool + real
+  stdio fixture: ticket issued, poll working->completed out-of-band,
+  collect by name, not-ready collect never calls tasks/result, unknown/
+  expired/config-voided, duplicate, failed/cancelled, corrupt-store,
+  hostile/oversize, pool liveness); negative control collect-gate+expiry
+  neutered 2 fail, restored 7/0; MCP neighbours 67/0 across 7 files;
+  CLI end-to-end on fixture captured
+  `docs/assets/feverbug-mcp-tasks-2026-12-18.txt`; full ra offline
+  temp-HOME 4 chunks 4,730 pass / 2 skip / 5 fail — cli-help registry
+  (fixed in slice, solo 24/0), pack-inventory temp-HOME x2 (solo
+  real-HOME green), brand-inventory drift (regen in close-out),
+  sessions-pagination hostile-window 5s timeout solo-repeated under
+  fleet load (pre-existing, named in earlier iterations, NOT proven
+  green); anubis full 410 pass / 5 skip / 0. No Board/TUI surface
+  changed, no screenshots. **Item closed:** Skills + Tasks proof met.
+- [ ] Approved MCP skills auto-surface (residual of MCP Tasks + Skills,
+  2026-12-18): digest-approved MCP skills are explicit-CLI-load only;
+  auto-surfacing them into agent context is PROVISIONAL until director
+  call. Proof = approved skill appears in agent context, changed bytes
+  withhold + re-prompt in-run.
 - [x] Org effort-lock ceiling (2026-12-09 meta-watch; **DONE 2026-12-10**, `8674ee2`): `intelligence.effort_ceiling` (alias `effortCeiling`; disagreeing spellings refused by name) caps profile floors and user `--effort` alike in `effortFor`; clamps named in the decision label, the TaskResult effort record (`clampedByCeiling`/`requestedLevel`/`ceiling`) and the Board Band; under-ceiling labels byte-identical; `ra config validate` names every profile whose reasoning exceeds the ceiling. Proof = model-effort tests (leverage max→medium named, user-high→low wire proof, under-ceiling untouched, validate naming); full ra 1646/0, anubis 394/5skip/0.
 - [ ] Portable-context conformance (2026-12-10 meta-watch): OpenAI/Microsoft/Nvidia/Notion's Dec 7 Interoperable Context letter commits to MCP + AGENTS.md + Agent Skills + Agent Plugins portability. RA reads AGENTS.md and ships skills/plugins; the gap is proof. Scope: foreign skill/plugin/session import fixtures (Claude Code + Codex shapes) import losslessly with unknown fields dropped by name; RA skills export in the portable folder shape. Proof = fixture foreign skill + session import with transcript/settings mapped, originals untouched (extends the Dec 5 cross-harness session import item).
 - [x] Profile-staleness audit (2026-12-10 meta-watch; **DONE 2026-12-11**): `ra harness audit [--served-file F|--provider NAME] [--max-age-days N] [--json]` — evidence-bearing profiles (live bench summaries or live-eval claim) checked for stale evidence (cap 14d PROVISIONAL), missing evidence, superseded served ids (newer stem-version served, own id unresolvable), retirement (not-served), and unmapped served ids (inference-only resolution named); fresh served profiles silent; exit 1 on findings. Proof = `ra/tests/harness-audit.test.ts` 13/13 (fixture bumped id names stale profile, current silent; CLI exit codes); live run on this repo: 9 evidence-bearing profiles clean on evidence age, and against the stale Dec-5 model map correctly named kimi-k3.1-pro/laguna-s-2.1/minimax-m3.1-flash as not-served (map predates the NVIDIA catalogue — refresh via `ra provider probe` on the captain's key route). Dialect-drift detection remains future scope (needs per-dialect evidence dates).

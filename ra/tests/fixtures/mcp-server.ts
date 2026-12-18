@@ -33,6 +33,17 @@ rl.on("line", (line) => {
       description: "Check before deploy",
       content: process.env.MCP_SKILL_BODY || "Run tests, then deploy.",
     } });
+  } else if (msg.method === "tasks/create") {
+    globalThis.__taskPolls = 0;
+    respond(msg.id, { task: { taskId: "task-1", status: "working", ttl: 3600000, pollInterval: 1000, statusMessage: "rendering" } });
+  } else if (msg.method === "tasks/get") {
+    globalThis.__taskPolls = (globalThis.__taskPolls || 0) + 1;
+    const done = globalThis.__taskPolls >= 1; // fresh process per CLI call: create=working, first poll=completed
+    respond(msg.id, { task: { taskId: msg.params?.taskId, status: done ? "completed" : "working", statusMessage: done ? "done" : "rendering" } });
+  } else if (msg.method === "tasks/result") {
+    respond(msg.id, { content: [{ type: "text", text: "render done" }] });
+  } else if (msg.method === "tasks/cancel") {
+    respond(msg.id, { task: { taskId: msg.params?.taskId, status: "cancelled" } });
   } else if (msg.method === "tools/call") {
     const text = msg.params?.arguments?.text ?? "";
     respond(msg.id, { content: [{ type: "text", text: `echo: ${text}` }] });

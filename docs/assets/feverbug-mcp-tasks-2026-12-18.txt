@@ -1,0 +1,36 @@
+$ ra mcp tasks fixture start render hero --args {"width":800}
+FeverBug MCP task started: fixture/hero working — rendering (operation render, task task-1, expires 2026-12-18T06:52:00.102Z).
+Next: ra mcp tasks fixture status hero (polls once, never blocks), then collect hero.
+exit=0
+
+$ ra mcp tasks fixture status hero
+FeverBug MCP task status: fixture/hero completed — done (operation render, task task-1, expires 2026-12-18T06:52:00.102Z)
+Next: ra mcp tasks fixture collect hero.
+exit=0
+
+$ ra mcp tasks fixture collect hero
+FeverBug MCP task collected: fixture/hero completed — done (operation render, task task-1, expires 2026-12-18T06:52:00.102Z) (50 bytes)
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "render done"
+    }
+  ]
+}
+exit=0
+
+$ ra mcp tasks fixture list
+FeverBug MCP task tickets on fixture (1):
+  fixture/hero completed — done (operation render, task task-1, expires 2026-12-18T06:52:00.102Z)
+Next: ra mcp tasks fixture status <ticket> (one poll), then collect <ticket> when completed.
+exit=0
+
+$ ra mcp tasks fixture status nope
+ra mcp tasks: MCP tasks refused by name: unknown ticket 'nope' on server 'fixture' — start one with ra mcp tasks fixture start <operation>, or ra mcp tasks fixture list
+exit=1
+
+$ ra mcp tasks fixture forget hero
+FeverBug MCP task ticket forgotten: fixture/hero (server task untouched).
+exit=0
+

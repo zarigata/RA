@@ -5,6 +5,7 @@ import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { settledPool, checkRun, runSignal } from "./execution.ts";
 import { redact } from "../../anubis/src/redact.ts";
+import { sanitizeToolCalls, toolCallsFromError, type CollectedToolCall } from "./run-events.ts";
 import { BRAND } from "./brand.ts";
 
 export interface SwarmTask { id: string; prompt: string; model?: string; files?: string[] }
@@ -19,6 +20,9 @@ export interface SwarmResult {
   model?: string;
   files?: string[];
   error?: string;
+  /** P11.2 residual: executed tool calls, sanitized before the
+   *  manifest persists. Absent when none ran / not collected. */
+  toolCalls?: CollectedToolCall[];
 }
 export interface SwarmManifest {
   id: string;
@@ -40,7 +44,7 @@ export interface SwarmOptions {
   baseBranch?: string;
   worktreeRoot?: string;
   concurrency?: number;
-  runAgent: (worktree: string, task: SwarmTask) => Promise<string | { output: string; model: string }>;
+  runAgent: (worktree: string, task: SwarmTask) => Promise<string | { output: string; model: string; toolCalls?: CollectedToolCall[] }>;
   onProgress?: (message: string) => void;
   /** Legacy programmatic hook; the CLI always uses transactional apply. */
   mergeBranch?: (branch: string) => boolean;
@@ -194,6 +198,8 @@ export async function startSwarm(options: SwarmOptions, input: unknown): Promise
       checkRun();
       result.output = typeof answer === "string" ? answer : answer.output;
       result.model = typeof answer === "string" ? undefined : answer.model;
+      const answerCalls = typeof answer === "string" ? [] : sanitizeToolCalls(answer.toolCalls);
+      if (answerCalls.length) result.toolCalls = answerCalls;
       mustGit(["add", "--all"], result.worktree);
       const files = mustGit(["diff", "--cached", "--name-only", "-z"], result.worktree, true).split("\0").filter(Boolean);
       if (!files.length) throw new Error("Agent produced no changed files; no commit was created");
@@ -210,6 +216,8 @@ export async function startSwarm(options: SwarmOptions, input: unknown): Promise
     } catch (e) {
       result.status = runSignal()?.aborted ? "cancelled" : "failed";
       result.error = redact(String(e)).text;
+      const salvaged = toolCallsFromError(e);
+      if (salvaged && !result.toolCalls) result.toolCalls = salvaged;
       options.onProgress?.(`${task.id}: ${result.status} · ${result.error}`);
     }
     save(manifest);

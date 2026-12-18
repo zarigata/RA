@@ -10,6 +10,7 @@ import { startSwarm, applySwarm, loadSwarm, listSwarms, formatSwarm } from "../s
 import { UsageError } from "../exit-codes.ts";
 import { BRAND } from "../brand.ts";
 import { withAgentRun, currentScope } from "../execution.ts";
+import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, type CollectedToolCall } from "../run-events.ts";
 
 export function agentCatalog(config: RaConfig, cwd = process.cwd()) {
   return visibleCatalog(cwd).map((entry) => {
@@ -93,7 +94,16 @@ export async function swarmCommand(args: string[], cwd: string, config: RaConfig
         const cfg: RaConfig = task.model ? { ...config, agent: { ...config.agent, ptah: { model: task.model } } } : config;
         if (task.model && "tier_models" in cfg) Object.assign(cfg, { tier_models: undefined });
         const ownership = task.files ? `\nOnly change these owned paths: ${task.files.join(", ")}.` : "";
-        return runTaskAgent("ptah", `${task.prompt}${ownership}\nUse file tools for edits, verify the result, and do not run git commands; RA handles the branch and commit.`, cfg, { cwd: worktree }, env);
+        // P11.2 residual: collect executed calls for the manifest +
+        // the recording slash turn (salvaged onto the throw).
+        const calls: CollectedToolCall[] = [];
+        try {
+          const r = await runTaskAgent("ptah", `${task.prompt}${ownership}\nUse file tools for edits, verify the result, and do not run git commands; RA handles the branch and commit.`, cfg, { cwd: worktree }, env, { onEvent: (e) => collectToolCallEvent(calls, e) });
+          return calls.length ? { ...r, toolCalls: calls } : r;
+        } catch (e) {
+          attachToolCalls(e, calls);
+          throw e;
+        }
       },
     }, tasks);
     const scope = currentScope();
@@ -101,5 +111,6 @@ export async function swarmCommand(args: string[], cwd: string, config: RaConfig
     return manifest;
   });
   const result = merge && data.status === "ready" ? applySwarm(cwd, data.id) : data;
-  return { data: result, text: formatSwarm(result), code: result.status === "ready" || result.status === "applied" ? 0 : result.status === "cancelled" ? 130 : 1 };
+  const toolCalls = sanitizeToolCalls(result.results.flatMap((r) => r.toolCalls ?? []));
+  return { data: result, text: formatSwarm(result), code: result.status === "ready" || result.status === "applied" ? 0 : result.status === "cancelled" ? 130 : 1, ...(toolCalls.length ? { toolCalls } : {}) };
 }

@@ -1918,6 +1918,42 @@ minimal arm); token hunger ≠ score. Queue, in order:
   command-internal tools and MoA-step calls record none yet;
   board submission / live runner / atif-scan stay gated; P10.6
   bun-bootstrap still needs director/parent call.
+  *Slash + MoA recording DONE 2026-12-18 (loop iteration):* both
+  sub-paths closed. MoA: layered proposers/critics collect via
+  `onEvent`/`collectToolCallEvent` on the live runner (injected
+  seam may return `TaskResult.toolCalls`; recorded handlers return
+  none), `ProposalResult.toolCalls` sanitized at stamp, failed
+  cards salvage error-carried calls; classic role team same;
+  workflow MoA step stamps the sanitized aggregate (partial-error
+  results too), so Board session turns/ATIF carry MoA trajectories.
+  Synthesis is plain chat — executes no tools, records none. Slash:
+  `CommandContext.reply(text, toolCalls?)`; role commands
+  (/plan incl. plan-run prefix + blocked gate, /code, /review,
+  /critique, /docs), skill + custom commands (pre-exec !`cmd` bash
+  recorded), /quick /pipeline /again stamp `runFullDevTask`
+  toolCalls, /moa /team aggregate card calls, /swarm stamps
+  sanitized calls on the persisted manifest + reply, /ls and
+  /todos-done record their direct tool; TUI error turns salvage
+  error-carried calls (`toolCallsFromError`/`attachToolCalls` in
+  run-events.ts). Honest absences pinned: /help and other
+  display-only commands, recorded MoA lane, plain cards record
+  none; TUI `!cmd` shell output already rides its user message
+  (no assistant turn to stamp). Proof: +10
+  `ra/tests/slash-moa-tool-calls.test.ts` registered offline
+  (MoA card sanitize/secret/hostile, failed-card salvage, recorded
+  workflow MoA absence, fake-provider /review READ, /ls+/help,
+  custom pre-exec secret redacted pre-persist, swarm manifest,
+  error-salvage shapes, wiring pins); negative control card stamp
+  + slash collector neutered 2 fail, restored 10/0; neighbours
+  123/0; full ra offline temp-HOME 4 chunks 5,032 pass / 2 skip /
+  3 fail across 354 files — pack-inventory temp-HOME x2 +
+  brand-inventory drift (regen), solo-proven 19/0 -> effective
+  5,035/0/2skip; anubis 411 pass / 5 skip / 0 fail, 43 files.
+  No visible surface changed, no screenshots. Residuals: board
+  submission / live runner / atif-scan stay gated; P10.6
+  bun-bootstrap still needs director/parent call. Tool-call
+  recording programme complete across Board, CLI/TUI chat,
+  workflow, MoA and slash surfaces.
 - [ ] **P11.3 — Harness Lens audit.** Read top-pack entries
   (mini-swe, opencode, claude-code, pi, grok-build) prompts /
   tools / compaction vs RA generic; queue each delta as a P10.4

@@ -24,7 +24,7 @@ import { dispatchCommand, PALETTE_COMMANDS, loadCustomCommands, customCommandDir
 import { runOrchestratorTurn, runTaskAgent, onGlobalHook, setActiveSubagentTracker, getActiveSubagentTracker, setActiveStreamRenderer, abortActiveTurn, getLiveContextState } from "../agent.ts";
 import { activeRunCount } from "../execution.ts";
 import { expandMentionsWithImages } from "../tools/index.ts";
-import { collectToolCallEvent, type CollectedToolCall } from "../run-events.ts";
+import { collectToolCallEvent, toolCallsFromError, type CollectedToolCall } from "../run-events.ts";
 import { loadUsage, buildReport, formatCost, setPriceOverrides, priceOverridesFromConfig } from "../../../anubis/src/cost.ts";
 import { startLegacyTui, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
@@ -1335,7 +1335,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     } catch (e) {
       streamedThisTurn = "";
       streaming = null;
-      reply(`Error: ${String(e)}`);
+      reply(`Error: ${String(e)}`, toolCallsFromError(e));
     } finally {
       busy = false;
       statusText = "";
@@ -1398,7 +1398,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     } catch (e) {
       streamedThisTurn = "";
       streaming = null;
-      reply(`Error: ${String(e)}`);
+      reply(`Error: ${String(e)}`, turnToolCalls.length ? turnToolCalls : toolCallsFromError(e));
     } finally {
       busy = false;
       statusText = "";

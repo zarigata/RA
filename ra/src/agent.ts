@@ -203,6 +203,11 @@ export interface TaskResult {
   stageTimings?: StageTimings;
   /** Attempted calls repair could not make executable (numerator). */
   toolCallFailures?: number;
+  /** P11.2 residual: executed tool calls, populated only by wrappers
+   *  that collected them via onEvent (MoA layers/team, swarm) or a
+   *  test seam. Absent = not collected / none executed; recording
+   *  surfaces sanitize before persist. Never invented. */
+  toolCalls?: import("./run-events.ts").CollectedToolCall[];
   /** P7: the routing decision that selected this run's level+model
    *  (inputs, candidates, chosen, rejected reasons) — "why this model". */
   routing?: RoutingJournalRecord;

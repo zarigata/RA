@@ -8,7 +8,7 @@ import { loadSession, saveSession, appendMessage, formatReattach, getActiveSessi
 import { RemoteClient } from "../server/remote.ts";
 import { SubagentTree } from "./tree.ts";
 import { PluginHost } from "../plugins/host.ts";
-import { collectToolCallEvent, type CollectedToolCall } from "../run-events.ts";
+import { collectToolCallEvent, toolCallsFromError, type CollectedToolCall } from "../run-events.ts";
 import { dispatchCommand, PALETTE_COMMANDS } from "../commands/index.ts";
 import { runOrchestratorTurn, onGlobalHook, setActiveSubagentTracker, getActiveSubagentTracker, setActiveStreamRenderer, abortActiveTurn } from "../agent.ts";
 import { expandMentionsWithImages } from "../tools/index.ts";
@@ -276,7 +276,7 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
         const cmd = PALETTE_COMMANDS[parseInt(input, 10) - 1];
         if (cmd) {
           try { await handleInput(cmd, config, session, plugins, ctx, reply, remote, remoteOk, subagentTree, frontDoor); }
-          catch (e) { reply(`Error: ${String(e)}`); }
+          catch (e) { reply(`Error: ${String(e)}`, toolCallsFromError(e)); }
         }
         continue;
       }
@@ -284,7 +284,7 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
       rl.setPrompt(`\x1b[32m${APP_NAME}\x1b[0m › `);
       try {
         await handleInput(input, config, session, plugins, ctx, reply, remote, remoteOk, subagentTree, frontDoor);
-      } catch (e) { reply(`Error: ${String(e)}`); }
+      } catch (e) { reply(`Error: ${String(e)}`, toolCallsFromError(e)); }
     }
     busy = false;
     rl.prompt();
@@ -455,7 +455,7 @@ async function handleInput(
     session.inProgress = undefined;
     reply(out, turnToolCalls);
   } catch (e) {
-    reply(`Error: ${String(e)}`);
+    reply(`Error: ${String(e)}`, toolCallsFromError(e));
   }
   saveSession(session);
 }

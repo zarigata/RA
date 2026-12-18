@@ -6,6 +6,7 @@ import { loadEnv } from "../../anubis/src/env.ts";
 import { ANUBIS_HOME } from "./paths.ts";
 import { redact } from "../../anubis/src/redact.ts";
 import { roleDisplayName, roleKeyFromDisplayName } from "../../anubis/src/ui.ts";
+import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, toolCallsFromError, type CollectedToolCall } from "./run-events.ts";
 
 export interface TeamResult {
   status: "completed" | "partial" | "failed" | "cancelled";
@@ -39,13 +40,22 @@ export async function runMoaTeam(task: string, config: RaConfig, ctx: ToolContex
     options.onProgress?.(`MOA read-only proposals: ${roles.map((r) => roleDisplayName(r)).join(", ")} · concurrency ${concurrency}`);
     const settled = await settledPool(roles, concurrency, async role => {
       options.onProgress?.(`${roleDisplayName(role)}: started`);
-      const result = await runTaskAgent(role, `Provide your role's independent proposal or review for this goal. This is read-only; do not implement it.\n\nGoal: ${task}`, readonly, ctx, env);
+      // P11.2 residual: record executed tool calls like MoA layers.
+      const calls: CollectedToolCall[] = [];
+      let result: TaskResult;
+      try {
+        result = await runTaskAgent(role, `Provide your role's independent proposal or review for this goal. This is read-only; do not implement it.\n\nGoal: ${task}`, readonly, ctx, env, { onEvent: (e) => collectToolCallEvent(calls, e) });
+      } catch (e) {
+        attachToolCalls(e, calls);
+        throw e;
+      }
       options.onProgress?.(`${roleDisplayName(role)}: completed [${result.model}]`);
-      return result;
+      const clean = sanitizeToolCalls(calls);
+      return clean.length ? { ...result, toolCalls: clean } : result;
     });
     const results: TeamResult["results"] = settled.map((r, i) => r.status === "fulfilled"
       ? { ...r.value, status: "completed" }
-      : { role: roles[i], model: config.agent?.[roles[i]]?.model ?? config.model, output: "", status: runSignal()?.aborted ? "cancelled" : "failed", error: redact(String(r.reason)).text });
+      : { role: roles[i], model: config.agent?.[roles[i]]?.model ?? config.model, output: "", status: runSignal()?.aborted ? "cancelled" : "failed", error: redact(String(r.reason)).text, ...(toolCallsFromError(r.reason) ? { toolCalls: toolCallsFromError(r.reason) } : {}) });
     const successful = results.filter(r => r.status === "completed");
     let synthesis = "", error: string | undefined;
     if (successful.length && !runSignal()?.aborted) {

@@ -19,6 +19,7 @@ import { TeamBoard } from "../teams/board.ts";
 import { orderModelsByRoleFit, pickModelByRoleFit, resolveRunHarness } from "../harness/wiring.ts";
 import { UsageError } from "../exit-codes.ts";
 import { buildHookRuntime, daemonHookTreeEmitter, newHookSessionId, summarize } from "../hooks/index.ts";
+import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, toolCallsFromError, type CollectedToolCall } from "../run-events.ts";
 
 /** Rough token estimate (~4 chars/token) — same heuristic as cost.ts. */
 const estTokens = (text: string): number => Math.ceil(text.length / 4);
@@ -65,6 +66,10 @@ export interface ProposalResult extends MoAResult {
   /** Cost derived from the token counts above (price-table estimate). */
   estCostUsd: number;
   error?: string;
+  /** P11.2 residual: tool calls this card's agent actually executed,
+   *  sanitized (redacted/capped). Absent when none ran — recorded
+   *  lanes, hook-blocked cards and plain answers record none. */
+  toolCalls?: CollectedToolCall[];
 }
 
 export interface LayeredMoaResult {
@@ -287,7 +292,20 @@ export async function runLayeredMoa(
     throw new Error(`Unknown model(s) in --models: ${unknown.join(", ")}. Configured: ${[...known].join(", ")}`);
   }
   const concurrency = options.concurrency ?? config.moa?.concurrency ?? 4;
-  const run = options.runAgent ?? runTaskAgent;
+  // P11.2 residual: the live runner collects each card's executed
+  // tool calls via onEvent (salvaged onto the throw on failure).
+  // An injected runAgent (recorded/test seam) may return toolCalls
+  // on its TaskResult; recorded handlers return none — honest.
+  const run = options.runAgent ?? (async (role: string, task: string, cfg: RaConfig, ctx: ToolContext, env: Record<string, string>) => {
+    const calls: CollectedToolCall[] = [];
+    try {
+      const r = await runTaskAgent(role, task, cfg, ctx, env, { onEvent: (e) => collectToolCallEvent(calls, e) });
+      return calls.length ? { ...r, toolCalls: calls } : r;
+    } catch (e) {
+      attachToolCalls(e, calls);
+      throw e;
+    }
+  });
   // Hoisted so a hard throw after partial work can carry the results
   // that actually ran (ROADMAP 803) instead of losing them.
   const results: ProposalResult[] = [];
@@ -338,12 +356,14 @@ export async function runLayeredMoa(
         const tokensIn = r.tokensIn ?? estTokens(task) + 500;
         const tokensOut = r.tokensOut ?? estTokens(r.output);
         const estimated = !measured;
+        const cardCalls = sanitizeToolCalls(r.toolCalls);
         const card: ProposalResult = {
           layer, role: source, model, output: r.output,
           status: "completed", ms: Date.now() - t0,
           tokensIn, tokensOut, estimated, lane: laneForModel(model),
           estTokensIn: tokensIn, estTokensOut: tokensOut,
           estCostUsd: isFree(model) ? 0 : Number(estimateCost(model, tokensIn, tokensOut).toFixed(4)),
+          ...(cardCalls.length ? { toolCalls: cardCalls } : {}),
         };
         board?.completeCard(source, { model, ms: card.ms, note: r.output.slice(0, 300), tokensIn, tokensOut, tokensEstimated: estimated, lane: card.lane });
         options.onProgress?.(`${source}: completed [${model}] ${(card.ms / 1000).toFixed(1)}s`);
@@ -352,7 +372,8 @@ export async function runLayeredMoa(
         const err = redact(String(e)).text;
         board?.failCard(source, err);
         options.onProgress?.(`${source}: failed — ${err.slice(0, 120)}`);
-        return { layer, role: source, model, output: "", status: runSignal()?.aborted ? "cancelled" : "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, lane: laneForModel(model), estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
+        const salvaged = toolCallsFromError(e);
+        return { layer, role: source, model, output: "", status: runSignal()?.aborted ? "cancelled" : "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, lane: laneForModel(model), estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err, ...(salvaged ? { toolCalls: salvaged } : {}) };
       }
     };
 

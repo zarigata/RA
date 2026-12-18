@@ -478,7 +478,11 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
       // ROADMAP 803: hard error after partial MoA work stamps the
       // completed partial results; pre-flight refusals stay bare.
       const model = attributionFromMoaError(e);
-      const out: StepOutput = { stepId: step.id, kind: "moa", status: "error", summary: e instanceof Error ? e.message : String(e), artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: Date.now() - t, ...(model ? { model } : {}) };
+      // P11.2 residual: calls executed by partial MoA cards ride too.
+      const partialCalls = sanitizeToolCalls(
+        ((e as { results?: Array<{ toolCalls?: unknown }> } | null)?.results ?? []).flatMap((r) => r.toolCalls ?? []),
+      );
+      const out: StepOutput = { stepId: step.id, kind: "moa", status: "error", summary: e instanceof Error ? e.message : String(e), artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: Date.now() - t, ...(model ? { model } : {}), ...(partialCalls.length ? { toolCalls: partialCalls } : {}) };
       await emitStep(step, nodeId, runId, "error", out);
       return out;
     }
@@ -511,6 +515,11 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
       ms: Date.now() - t,
       // ROADMAP 802: actual per-result models (fallbacks included).
       ...(attributionFromModels(result.results.map((r) => r.model)) ? { model: attributionFromModels(result.results.map((r) => r.model)) } : {}),
+      // P11.2 residual: executed MoA card calls, sanitized aggregate
+      // (recorded lane returns none — honest absence).
+      ...(sanitizeToolCalls(result.results.flatMap((r) => r.toolCalls ?? [])).length
+        ? { toolCalls: sanitizeToolCalls(result.results.flatMap((r) => r.toolCalls ?? [])) }
+        : {}),
     };
     await emitStep(step, nodeId, runId, out.status === "done" ? "done" : "error", out);
     return out;

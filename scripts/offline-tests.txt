@@ -346,3 +346,4 @@ ra/tests/board-image-attach.test.ts
 ra/tests/session-tool-calls.test.ts
 ra/tests/chat-tool-calls.test.ts
 ra/tests/workflow-tool-calls.test.ts
+ra/tests/slash-moa-tool-calls.test.ts

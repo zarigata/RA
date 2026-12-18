@@ -15,6 +15,7 @@ import { ANUBIS_HOME } from "../paths.ts";
 import { BRAND } from "../brand.ts";
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
 import { listDir, expandMentionsWithImages } from "../tools/index.ts";
+import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, type CollectedToolCall } from "../run-events.ts";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -94,7 +95,9 @@ export interface CommandContext {
   session: Session;
   plugins: PluginHost;
   ctx: ToolContext;
-  reply: (text: string) => void;
+  /** P11.2 residual: second arg carries tool calls the command
+   *  actually executed, stamped on the recorded assistant turn. */
+  reply: (text: string, toolCalls?: CollectedToolCall[]) => void;
   /** P8 W1: front-door run options (broker, effort, mode, model). */
   runOpts?: import("../agent.ts").RunTaskAgentOptions;
   /** P8 W1-B3: plan surface for /plan and plan mode. */
@@ -129,7 +132,7 @@ const HELP_PRO = `${BRAND.proseName} — commands:
  * model receives. Runs via /bin/sh in the project cwd with a short timeout;
  * failures degrade to a note, never abort the command.
  */
-export async function expandPreExec(prompt: string, cwd: string, timeoutMs = 10_000): Promise<string> {
+export async function expandPreExec(prompt: string, cwd: string, timeoutMs = 10_000, calls?: CollectedToolCall[]): Promise<string> {
   // ponytail: regex over the whole body — a `!` inside a fenced code block
   // would also be executed. Ceiling accepted (fixture shape: bare `!`cmd` `
   // list items); upgrade path is fence-aware scanning.
@@ -150,8 +153,11 @@ export async function expandPreExec(prompt: string, cwd: string, timeoutMs = 10_
       } finally {
         clearTimeout(timer);
       }
+      // P11.2 residual: the shell snippet really ran — record it.
+      calls?.push({ tool: "bash", status: "done", observation: `$ ${cmd}\n${text}`.slice(0, 4000) });
     } catch (e) {
       text = `(command failed: ${String(e).slice(0, 120)})`;
+      calls?.push({ tool: "bash", status: "error", observation: `$ ${cmd}\n${text}` });
     }
     out = out.replace(m[0], text);
   }
@@ -180,6 +186,32 @@ export function allowedToolsToPerms(specs: string[]): Record<string, "allow" | "
   const perms: Record<string, "allow" | "deny"> = {};
   for (const v of verbs) perms[v] = allow.has(v) ? "allow" : "deny";
   return perms;
+}
+
+/**
+ * P11.2 residual: run a slash-command agent collecting its executed
+ * tool calls into `calls` (salvaged onto the throw on failure, so
+ * the TUI error turn still records what ran). Merges with any
+ * caller-supplied onEvent instead of replacing it.
+ */
+async function runCollecting(
+  calls: CollectedToolCall[],
+  role: string,
+  task: string,
+  c: CommandContext,
+  extra: Partial<import("../agent.ts").RunTaskAgentOptions> = {},
+) {
+  const prior = extra.onEvent ?? c.runOpts?.onEvent;
+  try {
+    return await runTaskAgent(role, task, c.config, c.ctx, loadEnv(ANUBIS_HOME), {
+      ...c.runOpts,
+      ...extra,
+      onEvent: (e) => { collectToolCallEvent(calls, e); prior?.(e); },
+    });
+  } catch (e) {
+    attachToolCalls(e, calls);
+    throw e;
+  }
 }
 
 export async function dispatchCommand(raw: string, c: CommandContext): Promise<boolean> {
@@ -234,7 +266,10 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     }
     case "ls": {
       const dir = arg || ".";
-      c.reply(`${BRAND.proseName} ls ${dir}\n${listDir(c.ctx, dir)}`);
+      const listing = listDir(c.ctx, dir);
+      // Direct tool execution, recorded like the assistant-lane
+      // read/list shortcuts (P11.2 residual).
+      c.reply(`${BRAND.proseName} ls ${dir}\n${listing}`, [{ tool: "list", status: listing.startsWith("Error:") ? "error" : "done", observation: listing.slice(0, 4000) }]);
       return true;
     }
     case "env": {
@@ -512,7 +547,8 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     case "todos": {
       const { listTodos, formatTodos, toolTodo } = await import("../tools/index.ts");
       if (/^(done|rm)\s+\d+/.test(arg)) {
-        c.reply(`${BRAND.proseName} todos\n${toolTodo(c.ctx, arg)}`);
+        const out = toolTodo(c.ctx, arg);
+        c.reply(`${BRAND.proseName} todos\n${out}`, [{ tool: "todo", status: out.startsWith("Error:") ? "error" : "done", observation: out.slice(0, 4000) }]);
         return true;
       }
       c.reply(`${BRAND.proseName} todos\n${formatTodos(listTodos(c.ctx))}\n\n/todos done <id> to complete · the agent manages items via TODO add/done`);
@@ -531,15 +567,16 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const task = arg || "survey project";
       if (!c.planSurface) return runRole("thoth", task, c);
       const expandedPlan = expandMentionsWithImages(task, c.ctx.cwd);
-      const planRun = await runTaskAgent("thoth", `Write a concrete numbered plan for this task. Plan only — do not execute.\n\nTask: ${expandedPlan.text}`, c.config, c.ctx, loadEnv(ANUBIS_HOME), { ...c.runOpts, permissionMode: "read-only", ...(expandedPlan.images.length ? { images: expandedPlan.images } : {}) });
+      const planCalls: CollectedToolCall[] = [];
+      const planRun = await runCollecting(planCalls, "thoth", `Write a concrete numbered plan for this task. Plan only — do not execute.\n\nTask: ${expandedPlan.text}`, c, { permissionMode: "read-only", ...(expandedPlan.images.length ? { images: expandedPlan.images } : {}) });
       const { makePlan, gatePlan } = await import("../plan-mode.ts");
       const gate = await gatePlan(makePlan(task, planRun.output), { surface: c.planSurface });
       if (gate.blocked) {
-        c.reply(gate.blocked);
+        c.reply(gate.blocked, planCalls.length ? planCalls : undefined);
         return true;
       }
       c.reply(`plan approved${gate.plan.edited ? " (edited)" : ""} — executing`);
-      return runRole("ptah", `${expandedPlan.text}\n\n[approved plan — execute it]\n${gate.plan.body}`, c, expandedPlan.images);
+      return runRole("ptah", `${expandedPlan.text}\n\n[approved plan — execute it]\n${gate.plan.body}`, c, expandedPlan.images, planCalls);
     }
     case "code":
       return runRole("ptah", arg || "implement from plan", c);
@@ -588,7 +625,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         steerPoll: c.runOpts?.steerPoll,
         planGate: c.planSurface ? { surface: c.planSurface } : undefined,
       });
-      c.reply(`Files: ${result.filesWritten.join(", ") || "(none)"}`);
+      c.reply(`Files: ${result.filesWritten.join(", ") || "(none)"}`, sanitizeToolCalls(result.toolCalls).length ? sanitizeToolCalls(result.toolCalls) : undefined);
       return true;
     }
     case "agents": {
@@ -599,7 +636,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
     case "swarm": {
       const { swarmCommand, commandWords } = await import("./teams.ts");
       const result = await swarmCommand(commandWords(arg), c.ctx.cwd, c.config, c.reply);
-      c.reply(result.text);
+      c.reply(result.text, "toolCalls" in result ? result.toolCalls : undefined);
       return true;
     }
     case "moa":
@@ -651,15 +688,15 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
           recordSkillUse(skill.name, "slash");
           const words = arg.split(/\s+/).filter(Boolean);
           const prompt = body.replace(/\$ARGUMENTS/g, arg).replace(/\$(\d+)/g, (_, n) => words[Number(n) - 1] ?? "");
-          const result = await runTaskAgent("anubis", prompt, c.config, c.ctx, loadEnv(ANUBIS_HOME), c.runOpts);
-          c.reply(`## /${skill.name}\n${result.output}`);
+          const skillCalls: CollectedToolCall[] = [];
+          const result = await runCollecting(skillCalls, "anubis", prompt, c);
+          c.reply(`## /${skill.name}\n${result.output}`, skillCalls.length ? skillCalls : undefined);
           return true;
         }
       }
       // Custom slash commands (Markdown-defined)
       const custom = loadCustomCommands(customCommandDirs(c.ctx.cwd)).find((cc) => cc.name === slashCmd);
       if (custom) {
-        const env = loadEnv(ANUBIS_HOME);
         // $ARGUMENTS / $1..$N substitution from the user's input.
         let prompt = custom.prompt;
         const hasPlaceholders = /\$ARGUMENTS|\$\d/.test(prompt);
@@ -673,7 +710,8 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         }
         // Claude Code `` !`cmd` `` pre-execution: run the shell snippets and
         // inline their (bounded) output into the prompt before the model sees it.
-        prompt = await expandPreExec(prompt, c.ctx.cwd);
+        const customCalls: CollectedToolCall[] = [];
+        prompt = await expandPreExec(prompt, c.ctx.cwd, 10_000, customCalls);
         // `allowed-tools:` frontmatter gates the turn (Claude semantics):
         // temporarily narrow the config's tool permissions for this command's
         // run only, restoring the original block afterwards.
@@ -685,8 +723,8 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
           };
         }
         try {
-          const result = await runTaskAgent(custom.agent ?? "anubis", prompt, c.config, c.ctx, env, c.runOpts);
-          c.reply(`## ${custom.name}\n${result.output}`);
+          const result = await runCollecting(customCalls, custom.agent ?? "anubis", prompt, c);
+          c.reply(`## ${custom.name}\n${result.output}`, customCalls.length ? customCalls : undefined);
         } finally {
           if (custom.allowedTools) (c.config as RaConfig).permission = originalPermission;
         }
@@ -698,7 +736,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
   }
 }
 
-async function runRole(role: string, task: string, c: CommandContext, preAttached?: import("../../../anubis/src/ollama.ts").ChatImage[]): Promise<boolean> {
+async function runRole(role: string, task: string, c: CommandContext, preAttached?: import("../../../anubis/src/ollama.ts").ChatImage[], prefixCalls: CollectedToolCall[] = []): Promise<boolean> {
   if (!task) { c.reply(`Usage: /${role} <task>`); return true; }
   // W1-M4 residual: slash args are user words — @img.png attaches,
   // @file inlines (TUI parity). Pre-attached = already expanded by
@@ -709,10 +747,10 @@ async function runRole(role: string, task: string, c: CommandContext, preAttache
   const tier = classifyTier(task, role === "ptah" ? "code" : role === "thoth" ? "plan" : undefined);
   const tierModels = (c.config as RaConfig & { tier_models?: Record<string, string> }).tier_models;
   c.reply(`${c.session.simpleMode ? "Working on it…" : `[${roleDisplayName(role)}] tier=${tier} model=${tierModels ? tierModel(tier, tierModels) : resolveRoleModel(role, c.config).model}`}`);
-  const env = loadEnv(ANUBIS_HOME);
-  const result = await runTaskAgent(role, runTask, c.config, c.ctx, env, { ...c.runOpts, ...(runImages?.length ? { images: runImages } : {}) });
+  const calls: CollectedToolCall[] = [...prefixCalls];
+  const result = await runCollecting(calls, role, runTask, c, { ...(runImages?.length ? { images: runImages } : {}) });
   const fbNote = (result.fallbacks ?? []).map((f) => `↪ fallback: ${f.from} unavailable → ${f.to}`).join("\n");
-  c.reply(`## ${roleDisplayName(result.role)} (${result.model})\n${result.output}${fbNote ? `\n\n${fbNote}` : ""}`);
+  c.reply(`## ${roleDisplayName(result.role)} (${result.model})\n${result.output}${fbNote ? `\n\n${fbNote}` : ""}`, calls.length ? calls : undefined);
   return true;
 }
 
@@ -735,9 +773,11 @@ async function runFullDev(task: string, stages: string[], c: CommandContext): Pr
     steerPoll: c.runOpts?.steerPoll,
     planGate: c.planSurface ? { surface: c.planSurface } : undefined,
   });
+  const fullDevCalls = sanitizeToolCalls(result.toolCalls);
   c.reply(
     `Files: ${result.filesWritten.join(", ") || "(none)"}\n` +
       (result.filesWritten.length ? "" : result.summary.slice(0, 800)),
+    fullDevCalls.length ? fullDevCalls : undefined,
   );
   return true;
 }
@@ -759,23 +799,27 @@ async function runMoa(task: string, c: CommandContext): Promise<boolean> {
   if (!prompt) { c.reply("Usage: /moa <task>"); return true; }
   if (flags.roles) {
     const { runMoaTeam, formatTeam } = await import("../team.ts");
-    c.reply(formatTeam(await runMoaTeam(prompt, c.config, c.ctx, {
+    const team = await runMoaTeam(prompt, c.config, c.ctx, {
       roles: flags.roles.split(","),
       concurrency: flags.concurrency ? Number(flags.concurrency) : undefined,
       onProgress: c.reply,
-    })));
+    });
+    const teamCalls = sanitizeToolCalls(team.results.flatMap((r) => r.toolCalls ?? []));
+    c.reply(formatTeam(team), teamCalls.length ? teamCalls : undefined);
     return true;
   }
   const { runLayeredMoa, formatLayered } = await import("../moa/layers.ts");
   const boardName = flags.team ?? (prompt.slice(0, 24).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "moa");
-  c.reply(formatLayered(await runLayeredMoa(prompt, c.config, c.ctx, {
+  const layered = await runLayeredMoa(prompt, c.config, c.ctx, {
     layers: flags.layers ? Number(flags.layers) : undefined,
     models: flags.models?.split(",").map((s) => s.trim()).filter(Boolean),
     budgetUsd: flags.budget ? Number(flags.budget) : undefined,
     team: flags.team,
     boardName,
     onProgress: c.reply,
-  })));
+  });
+  const layeredCalls = sanitizeToolCalls(layered.results.flatMap((r) => r.toolCalls ?? []));
+  c.reply(formatLayered(layered), layeredCalls.length ? layeredCalls : undefined);
   return true;
 }
 
@@ -796,7 +840,9 @@ async function runTeam(arg: string, c: CommandContext): Promise<boolean> {
     return true;
   }
   const { runLayeredMoa, formatLayered } = await import("../moa/layers.ts");
-  c.reply(formatLayered(await runLayeredMoa(prompt, c.config, c.ctx, { team: name, boardName: name, onProgress: c.reply })));
+  const layered = await runLayeredMoa(prompt, c.config, c.ctx, { team: name, boardName: name, onProgress: c.reply });
+  const layeredCalls = sanitizeToolCalls(layered.results.flatMap((r) => r.toolCalls ?? []));
+  c.reply(formatLayered(layered), layeredCalls.length ? layeredCalls : undefined);
   return true;
 }
 

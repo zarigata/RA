@@ -116,6 +116,26 @@ export function sanitizeToolCalls(raw: unknown): CollectedToolCall[] {
   return out;
 }
 
+/**
+ * Salvage executed tool calls a failing run attached to its error
+ * (P11.2 residual: slash-command / MoA wrappers collect via onEvent
+ * and ride the throw, like the Legion lead). Sanitized here so no
+ * caller can persist a hostile/secret-bearing shape; undefined when
+ * the error carries none — never invented.
+ */
+export function toolCallsFromError(e: unknown): CollectedToolCall[] | undefined {
+  const raw = (e as { toolCalls?: unknown } | null)?.toolCalls;
+  const clean = sanitizeToolCalls(raw);
+  return clean.length ? clean : undefined;
+}
+
+/** Attach collected calls to a thrown error for salvage upstream. */
+export function attachToolCalls(e: unknown, calls: CollectedToolCall[]): void {
+  if (calls.length && e && typeof e === "object") {
+    (e as { toolCalls?: CollectedToolCall[] }).toolCalls = calls;
+  }
+}
+
 export interface RunEventSink {
   emit(event: RunEvent): void;
   /** Totals accumulated from step.done events (for run.end on failure paths). */

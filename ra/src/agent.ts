@@ -48,6 +48,7 @@ import type { SteerNote } from "./steer.ts";
 /** Steering poll yield: legacy plain text (local "user") or an attributed note. */
 export type SteerPollResult = Array<string | SteerNote>;
 import { isAirgapped, localizeModel } from "./airgap.ts";
+import { formatCodeModeNote, runCodeScript } from "./code-mode.ts";
 import { loadMcpTools, callMcpPooled, mcpConfigFingerprint, mcpToolCachePath, refreshMcpToolsOnCall, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
 import { renderMcpCatalog, searchMcpCatalog } from "./tool-catalog.ts";
@@ -305,6 +306,7 @@ new text 2
   if (want("BASH")) sections.push("Or: BASH command here");
   if (want("BASH_BG")) sections.push("Or: BASH_BG command here   (background job for long builds/servers; poll with BASH_POLL <id>)");
   if (want("BASH_POLL")) sections.push("Or: BASH_POLL <id> [kill]   (background job output/status)");
+  if (want("CODE")) sections.push("Or: CODE then a fenced js script that composes tool() calls in code (parallel via Promise.all, chained results, only the script return value comes back):\nCODE\n\\`\\`\\`js\nconst hits = await tool(\"GREP TODO\"); return hits.split('\\n').length + ' hits';\n\\`\\`\\`\nEvery tool() call is permission- and hook-gated exactly like a direct call; a refused call throws inside the script. No import/process/fetch — compose tools only.");
   if (want("QUESTION")) sections.push("Or: QUESTION <question>\\nOPTIONS: a | b | c   (ask the user a structured question; headless runs auto-resolve)");
   if (want("LSPDEFS")) sections.push("Or: LSPDEFS path/to/file SymbolName   (go-to-definition via LSP, outline fallback)");
   if (want("LSPREFS")) sections.push("Or: LSPREFS path/to/file SymbolName   (find references via LSP, grep fallback)");
@@ -541,7 +543,7 @@ export function loadProjectMemory(cwd: string): string {
  * single verb (the normal case) return [content] unchanged.
  */
 export function splitToolBlocks(content: string): string[] {
-  const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
+  const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
   const lines = content.split("\n");
   const starts: number[] = [];
   let inFence = false;
@@ -583,7 +585,7 @@ export interface HarnessToolContext {
   mcpTools?: Array<McpTool & { server: string }>;
 }
 
-const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
+const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
 
 /**
  * Validate a PreToolUse hook's updatedInput against the tool grammar:
@@ -670,7 +672,7 @@ async function execToolBlockInner(
   // Imported-hook runtime (Wave A): emit tool.execute.before for every
   // well-formed tool call. No-op (one manifest stat, cached) when no hooks
   // are enabled, so emissions without listeners stay cheap.
-  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
+  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
   // P6.4 task-fit subsetting: refuse out-of-subset verbs by name
   // before any hook or dispatch sees them.
   if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!.toLowerCase() === "mcpsearch" ? "MCP" : verbMatch[1]!.toLowerCase() === "agentsearch" ? "TASK" : verbMatch[1]!)) {
@@ -716,7 +718,7 @@ async function execToolBlockInner(
     }
   }
   if (/^UNSUPPORTED_TOOL|<tool_calls>/i.test(content.trim())) return { done: false, note: "Error: unsupported tool call. Use the exact tool grammar from the system prompt." };
-  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
+  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
   if (requestedVerb) {
     try { assertTool(ctx.capabilities, requestedVerb === "move" ? "edit" : requestedVerb === "mcpsearch" ? "mcp" : requestedVerb === "agentsearch" ? "task" : requestedVerb); }
     catch (error) { console.error(`RA permission denied: ${String(error)}`); return { done: false, note: `Error: ${String(error)}` }; }
@@ -742,7 +744,7 @@ async function execToolBlockInner(
   };
   const denied = async (tool: string, verb = tool, diffPreview?: string): Promise<string | null> => {
     try { assertTool(ctx.capabilities, verb); } catch (e) { console.error(`RA permission denied: ${String(e)}`); return `Error: ${String(e)}`; }
-    const agentLevel = agentPerms?.[tool] ?? (tool === "write" ? agentPerms?.edit : undefined);
+    const agentLevel = agentPerms?.[tool] ?? (tool === "write" ? agentPerms?.edit : tool === "code" ? agentPerms?.bash : undefined);
     if (agentLevel === "deny") {
       return `Error: tool '${tool}' is not permitted for this agent`;
     }
@@ -757,7 +759,7 @@ async function execToolBlockInner(
         return askApproval({ tool, summary: approvalSummary(tool), detail: summarize(content, 400), diffPreview, reason: "permission-ask" });
       }
     }
-    if (broker.mode === "read-only" && ["write", "edit", "multiedit", "bash", "test", "todo", "task", "mcp"].includes(verb)) {
+    if (broker.mode === "read-only" && ["write", "edit", "multiedit", "bash", "code", "test", "todo", "task", "mcp"].includes(verb)) {
       return `Error: tool '${tool}' denied: permission mode is read-only (fix: switch mode with /mode ask, or re-run without --permission-mode read-only)`;
     }
     return null;
@@ -915,6 +917,21 @@ async function execToolBlockInner(
     const d = await denied("grep");
     if (d) return { done: false, note: d };
     return { done: false, note: await tools.toolGrep(ctx, grep[1], grep[2] ?? "**/*") };
+  }
+  const codeBlock = content.match(/^CODE[ \t]*\n(`{3,})[^\n]*\n([\s\S]*)^\1[ \t]*$/im);
+  if (/^CODE\b/i.test(content.trim())) {
+    if (!codeBlock) {
+      return { done: false, note: "Error: CODE needs a fenced js script: CODE on its own line, then a ```js fence containing a script that calls tool(\"...\") and returns its result." };
+    }
+    const d = await denied("code", "code");
+    if (d) return { done: false, note: d };
+    // Code Mode: every inner tool() call re-enters execToolBlock, so
+    // per-call permissions, subset, capabilities and PreToolUse
+    // hooks (incl. hook-timeout fail-closed) apply inside the script
+    // exactly as for direct calls. Only script output returns.
+    const result = await runCodeScript(ctx, codeBlock[2], (text) =>
+      execToolBlock(ctx, text, config, agentPerms, spawn, bashPatterns, mcpCall, harness));
+    return { done: false, note: formatCodeModeNote(result) };
   }
   const bash = content.match(/^BASH[ \t]+([\s\S]+)/im);
   if (bash) {

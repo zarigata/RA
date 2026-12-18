@@ -25,7 +25,7 @@ const ALWAYS = ["output", "done", "question"];
 export const ROLE_TOOL_SUBSETS: Record<string, string[]> = {
   scout: [...READ_TOOLS, "webfetch", "websearch", "skill", "todo", "mcp", ...ALWAYS],
   planner: [...READ_TOOLS, "webfetch", "websearch", "skill", "todo", "task", "mcp", ...ALWAYS],
-  builder: ["write", "edit", "multiedit", "move", "read", "outline", "diagnose", "glob", "grep", "bash", "bash_bg", "bash_poll", "test", "todo", "task", "mcp", ...ALWAYS],
+  builder: ["write", "edit", "multiedit", "move", "read", "outline", "diagnose", "glob", "grep", "bash", "code", "bash_bg", "bash_poll", "test", "todo", "task", "mcp", ...ALWAYS],
   critic: [...READ_TOOLS, ...ALWAYS],
   verify: ["read", "grep", "glob", "test", "bash", "bash_bg", "bash_poll", ...ALWAYS],
   docs: ["read", "write", "edit", "move", "glob", "grep", ...ALWAYS],

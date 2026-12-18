@@ -5,14 +5,14 @@ import { guardCheck, type CheckFailureOptions } from "./check-failure.ts";
 
 export type Permission = "allow" | "ask" | "deny";
 
-export const TOOL_VERBS = ["write", "edit", "multiedit", "read", "outline", "diagnose", "glob", "grep", "bash", "bash_bg", "bash_poll", "test", "webfetch", "websearch", "skill", "repomap", "todo", "task", "mcp", "question", "lspdefs", "lsprefs", "done"] as const;
+export const TOOL_VERBS = ["write", "edit", "multiedit", "read", "outline", "diagnose", "glob", "grep", "bash", "bash_bg", "bash_poll", "test", "webfetch", "websearch", "skill", "repomap", "todo", "task", "mcp", "question", "lspdefs", "lsprefs", "code", "done"] as const;
 export interface BashRule { pattern: string; level: Permission }
 export interface AgentCapabilities {
   readonly tools: ReadonlySet<string>;
   readonly readOnly: boolean;
   readonly bashLayers: ReadonlyArray<{ rules: ReadonlyArray<BashRule>; fallback: Permission }>;
 }
-const permissionVerb = (verb: string) => verb === "multiedit" ? "edit" : verb === "outline" ? "read" : verb === "diagnose" || verb === "test" || verb === "bash_bg" || verb === "bash_poll" ? "bash" : verb === "repomap" || verb === "lspdefs" || verb === "lsprefs" ? "read" : verb;
+const permissionVerb = (verb: string) => verb === "multiedit" ? "edit" : verb === "outline" ? "read" : verb === "code" ? "bash" : verb === "diagnose" || verb === "test" || verb === "bash_bg" || verb === "bash_poll" ? "bash" : verb === "repomap" || verb === "lspdefs" || verb === "lsprefs" ? "read" : verb;
 
 /** A child can narrow its inherited capabilities, never expand them. */
 export function resolveCapabilities(config: RaConfig, role: Record<string, Permission> = {}, whitelist?: string[], bashRules: BashRule[] = [], parent?: AgentCapabilities): AgentCapabilities {
@@ -33,7 +33,7 @@ export function resolveCapabilities(config: RaConfig, role: Record<string, Permi
   const names = whitelist?.map(t => t.toLowerCase());
   const tools = new Set(TOOL_VERBS.filter(verb => verb === "done" ||
     ((!names || names.includes(verb)) && roleAllows(verb) && (!parent || parent.tools.has(verb)) &&
-      !(readOnly && ["write", "edit", "multiedit", "todo", "mcp", "bash_bg"].includes(verb)))));
+      !(readOnly && ["write", "edit", "multiedit", "todo", "mcp", "bash_bg", "code"].includes(verb)))));
   return { tools, readOnly, bashLayers: [...(parent?.bashLayers ?? []), { rules: bashRules, fallback: level("bash") }] };
 }
 
@@ -110,7 +110,7 @@ export function assertBash(capabilities: AgentCapabilities | undefined, command:
 /** Map a tool name to its permission rule. Defaults to "allow" when unset. */
 export function toolPermission(config: RaConfig, tool: string): Permission {
   const rules = config.permission?.tool ?? {};
-  return rules[tool] ?? (tool === "write" ? rules.edit : undefined) ?? rules["*"] ?? "allow";
+  return rules[tool] ?? (tool === "write" ? rules.edit : tool === "code" ? rules.bash : undefined) ?? rules["*"] ?? "allow";
 }
 
 /**

@@ -1,0 +1,6 @@
+Code Mode recorded-lane proof (recorded (canned tool notes, no model run); chars/4 estimate)
+task: read 4 files, report which contain TODO
+answer matches direct calls: true
+direct: 2144 est tokens returned to context
+script: 98 est tokens returned to context (95% fewer)
+ledger: read:ok, read:ok, read:ok, read:ok; sandbox: Linux bubblewrap/workspace-write; network=shared (netns unavailable)

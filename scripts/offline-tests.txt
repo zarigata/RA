@@ -111,6 +111,7 @@ ra/tests/local-context-floor-run.test.ts
 ra/tests/mcp.test.ts
 ra/tests/mcp-resilience.test.ts
 ra/tests/mcp-pool.test.ts
+ra/tests/mcp-tool-cache.test.ts
 ra/tests/moa-args.test.ts
 ra/tests/moa-layers.test.ts
 ra/tests/non-tty.test.ts

@@ -2,6 +2,9 @@
 // Spawns a server process, performs the JSON-RPC handshake, lists and calls tools.
 
 import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { spawnCommand, type ManagedCommand, type CommandContext } from "./sandbox.ts";
 import { BRAND } from "./brand.ts";
 
@@ -701,7 +704,7 @@ export class McpSseClient {
 
 export interface McpLoadDiagnostic {
   server: string;
-  status: "up" | "dropped" | "auth-walled" | "stale-version";
+  status: "up" | "dropped" | "auth-walled" | "stale-version" | "cached" | "cache-stale" | "cache-corrupt";
   detail: string;
 }
 
@@ -710,10 +713,193 @@ export interface McpLoadOptions {
    *  PROVISIONAL. A server that misses it is dropped by name, never waited on. */
   budgetMs?: number;
   onDiagnostic?: (d: McpLoadDiagnostic) => void;
+  /** Saved tool-list cache file. Opt-in here (direct callers/tests stay
+   *  stateless); the agent session-start path passes mcpToolCachePath().
+   *  null/undefined = no cache reads or writes. */
+  cachePath?: string | null;
+  /** Saved lists older than this are stale: named, never served, live-loaded
+   *  instead. Default 7 days PROVISIONAL. */
+  cacheMaxAgeMs?: number;
+  /** Background-refresh a cache hit (default true): session start returns
+   *  the saved list immediately; the refresh updates the cache for the
+   *  next session / reconnect-on-call. */
+  refreshCached?: boolean;
+  /** Clock injection for tests. */
+  now?: number;
 }
 
 /** Hostile/huge tool lists are capped; excess is dropped by name. */
 export const MCP_MAX_TOOLS_PER_SERVER = 512;
+
+// ---- Saved MCP tool lists (ROADMAP MCP resilience residual) ---------------
+// Sessions start without waiting on slow/dead MCP servers: a successful
+// tools/list is persisted per server, keyed by the sha256 config
+// fingerprint (hash only — raw config, env, headers, tokens are NEVER
+// written to the cache; tool descriptions/schemas are secret-scrubbed and
+// size-capped before saving). On the next start a fingerprint-matching,
+// fresh-enough saved list is served immediately and refreshed in the
+// background; reconnect-on-call (refreshMcpToolsOnCall) also refreshes it.
+// Config change / staleness / corruption are handled BY NAME and fall back
+// to the budgeted live load — a bad cache can never crash session start.
+// Servers removed from config are pruned from the cache by name. The
+// allow/deny filter is re-applied on every cache read, so a tampered
+// cache cannot resurrect a denied tool.
+
+export const MCP_TOOL_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MCP_TOOL_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+const MCP_TOOL_CACHE_MAX_SERVERS = 64;
+
+/** Default saved-list location: RA_MCP_TOOL_CACHE_PATH wins ("off" disables),
+ *  else ~/.ra/mcp-tool-cache.json (legacy state dir, brand compat). */
+export function mcpToolCachePath(): string | null {
+  const env = process.env.RA_MCP_TOOL_CACHE_PATH;
+  if (env === "off" || env === "none") return null;
+  return env || join(homedir(), ".ra", "mcp-tool-cache.json");
+}
+
+export interface McpToolCacheEntry {
+  fingerprint: string;
+  savedAt: number;
+  serverInfo?: McpServerInfo;
+  tools: McpTool[];
+}
+
+/** Scrub obvious secret shapes from server-supplied text before persisting. */
+function scrubMcpText(text: string): string {
+  return text
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [redacted]")
+    .replace(/\b(sk|ghp|gho|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}/g, "[redacted]")
+    .replace(/\b(api[_-]?key|access[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*\S+/gi, "$1=[redacted]");
+}
+
+function scrubMcpValue(value: unknown, depth: number): unknown {
+  if (typeof value === "string") return scrubMcpText(value).slice(0, 2000);
+  if (depth > 6 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.slice(0, 128).map((v) => scrubMcpValue(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 128))
+    out[k.slice(0, 128)] = scrubMcpValue(v, depth + 1);
+  return out;
+}
+
+/** Hostile-safe tool list: valid unique names, capped count/description/
+ *  schema size, secret shapes scrubbed. Used on cache write AND read. */
+export function sanitizeMcpTools(tools: unknown): McpTool[] {
+  if (!Array.isArray(tools)) return [];
+  const seen = new Set<string>();
+  const out: McpTool[] = [];
+  for (const raw of tools) {
+    if (out.length >= MCP_MAX_TOOLS_PER_SERVER) break;
+    const t = raw as McpTool | null;
+    if (!t || typeof t.name !== "string") continue;
+    const name = t.name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 128);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const tool: McpTool = { name };
+    if (typeof t.description === "string" && t.description)
+      tool.description = scrubMcpText(t.description).slice(0, 2000);
+    if (t.inputSchema && typeof t.inputSchema === "object" && !Array.isArray(t.inputSchema)) {
+      const schema = scrubMcpValue(t.inputSchema, 0) as Record<string, unknown>;
+      if (JSON.stringify(schema).length <= 16_384) tool.inputSchema = schema;
+    }
+    out.push(tool);
+  }
+  return out;
+}
+
+/** Read the cache file. Missing = empty (normal first run). Corrupt,
+ *  wrong-shape, or oversize = empty + a named diagnostic; never throws. */
+export function readMcpToolCache(
+  path: string, onDiagnostic?: (d: McpLoadDiagnostic) => void,
+): Record<string, McpToolCacheEntry> {
+  let raw: string;
+  try {
+    if (statSync(path).size > MCP_TOOL_CACHE_MAX_BYTES) throw new Error("oversize");
+    raw = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return {};
+    onDiagnostic?.({ server: "(cache)", status: "cache-corrupt",
+      detail: `MCP saved tool cache '${path}' unreadable/oversize — ignored by name, live-loading instead (cache will be rewritten)` });
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(raw) as { version?: unknown; servers?: unknown };
+    if (parsed?.version !== 1 || !parsed.servers || typeof parsed.servers !== "object" || Array.isArray(parsed.servers))
+      throw new Error("shape");
+    const out: Record<string, McpToolCacheEntry> = {};
+    for (const [name, entry] of Object.entries(parsed.servers as Record<string, unknown>).slice(0, MCP_TOOL_CACHE_MAX_SERVERS)) {
+      const e = entry as Partial<McpToolCacheEntry> | null;
+      if (!e || typeof e.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(e.fingerprint) ||
+          typeof e.savedAt !== "number" || !Number.isFinite(e.savedAt) || !Array.isArray(e.tools)) {
+        onDiagnostic?.({ server: name, status: "cache-corrupt",
+          detail: `MCP server '${name}': saved tool list entry corrupt — dropped by name, live-loading instead` });
+        continue;
+      }
+      out[name] = { fingerprint: e.fingerprint, savedAt: e.savedAt,
+        serverInfo: e.serverInfo ? serverInfoOf({ serverInfo: e.serverInfo }) : undefined,
+        tools: sanitizeMcpTools(e.tools) };
+    }
+    return out;
+  } catch {
+    onDiagnostic?.({ server: "(cache)", status: "cache-corrupt",
+      detail: `MCP saved tool cache '${path}' corrupt — ignored by name, live-loading instead (cache will be rewritten)` });
+    return {};
+  }
+}
+
+function writeMcpToolCache(path: string, servers: Record<string, McpToolCacheEntry>): boolean {
+  try {
+    const names = Object.keys(servers);
+    if (names.length > MCP_TOOL_CACHE_MAX_SERVERS) {
+      // Keep the most recently saved; oldest dropped (bounded file).
+      for (const name of names.sort((a, b) => servers[a]!.savedAt - servers[b]!.savedAt)
+        .slice(0, names.length - MCP_TOOL_CACHE_MAX_SERVERS)) delete servers[name];
+    }
+    const body = `${JSON.stringify({ version: 1, servers }, null, 2)}\n`;
+    if (body.length > MCP_TOOL_CACHE_MAX_BYTES) return false;
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.tmp-${process.pid}`;
+    writeFileSync(tmp, body, { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, path);
+    return true;
+  } catch { return false; } // cache write failure never breaks a session
+}
+
+/** Persist one server's tool list (sanitized; fingerprint hash only).
+ *  Merges with the existing file; returns false instead of throwing. */
+export function saveMcpToolCacheEntry(
+  path: string, server: string, fingerprint: string, tools: McpTool[],
+  serverInfo?: McpServerInfo, now = Date.now(),
+): boolean {
+  const servers = readMcpToolCache(path);
+  servers[server] = { fingerprint, savedAt: now,
+    serverInfo: serverInfo ? serverInfoOf({ serverInfo }) : undefined,
+    tools: sanitizeMcpTools(tools) };
+  return writeMcpToolCache(path, servers);
+}
+
+/** Drop cache entries for servers no longer configured, by name. */
+export function pruneMcpToolCache(path: string, keep: Iterable<string>): string[] {
+  const keepSet = new Set(keep);
+  const servers = readMcpToolCache(path);
+  const gone = Object.keys(servers).filter((name) => !keepSet.has(name));
+  if (!gone.length) return [];
+  for (const name of gone) delete servers[name];
+  writeMcpToolCache(path, servers);
+  return gone;
+}
+
+// Background cache refreshes (cache-hit load + reconnect-on-call). Tracked
+// so tests/shutdown can flush; failures are diagnostics, never rejections.
+const pendingCacheRefreshes = new Set<Promise<void>>();
+function trackCacheRefresh(work: Promise<void>): void {
+  pendingCacheRefreshes.add(work);
+  void work.finally(() => pendingCacheRefreshes.delete(work));
+}
+/** Await all in-flight saved-list refreshes (tests, graceful shutdown). */
+export async function flushMcpToolCacheRefreshes(): Promise<void> {
+  while (pendingCacheRefreshes.size) await Promise.allSettled([...pendingCacheRefreshes]);
+}
 
 /**
  * Connect to all configured MCP servers IN PARALLEL inside one startup
@@ -721,20 +907,41 @@ export const MCP_MAX_TOOLS_PER_SERVER = 512;
  * and auth-walled servers are dropped BY NAME (diagnostic + stderr) instead
  * of stalling session start; stale/pin-mismatched versions are named at
  * startup. Per-server `tools.allow/deny` is enforced HERE: denied tools
- * never materialize into the agent's tool set. Reconnect-on-call + pooled
- * connections hold in the agent runtime (McpConnectionPool below); saved
- * tool lists remain a ROADMAP residual.
+ * never materialize into the agent's tool set. With `cachePath` set, a
+ * saved tool list (fingerprint-matching, fresh) is served immediately —
+ * session start does not wait on the server at all — and refreshed in the
+ * background; live loads (re)save the list. Reconnect-on-call + pooled
+ * connections hold in the agent runtime (McpConnectionPool below).
  */
 export async function loadMcpTools(
   servers: Record<string, McpServerEntry>, context: CommandContext = { cwd: process.cwd() },
   opts: McpLoadOptions = {},
 ): Promise<Array<McpTool & { server: string }>> {
   const budgetMs = Math.min(Math.max(opts.budgetMs ?? 5000, 1), 120_000);
+  const now = opts.now ?? Date.now();
   const emit = (d: McpLoadDiagnostic) => {
     try { opts.onDiagnostic?.(d); } catch { /* diagnostics never break startup */ }
-    if (d.status !== "up") console.error(d.detail);
+    if (d.status === "dropped" || d.status === "auth-walled" || d.status === "stale-version")
+      console.error(d.detail);
   };
-  const loadOne = async (name: string, cfg: McpServerEntry): Promise<Array<McpTool & { server: string }>> => {
+  const cachePath = opts.cachePath ?? null;
+  const cache = cachePath ? readMcpToolCache(cachePath, emit) : {};
+  if (cachePath) {
+    const gone = Object.keys(cache).filter((n) => !(n in servers));
+    for (const name of gone) {
+      delete cache[name];
+      emit({ server: name, status: "dropped",
+        detail: `MCP server '${name}' dropped from saved tool cache: no longer configured` });
+    }
+    if (gone.length) writeMcpToolCache(cachePath, cache);
+  }
+  const present = (name: string, cfg: McpServerEntry, tools: McpTool[]) => {
+    const filter = toolFilterOf(cfg);
+    return sanitizeMcpTools(tools)
+      .filter((t) => toolAllowed(filter, t.name))
+      .map((tool) => ({ ...tool, server: name }));
+  };
+  const loadLive = async (name: string, cfg: McpServerEntry): Promise<Array<McpTool & { server: string }>> => {
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), budgetMs);
     const signal = context.signal ? AbortSignal.any([context.signal, deadline.signal]) : deadline.signal;
@@ -753,12 +960,14 @@ export async function loadMcpTools(
       ]);
       const warning = mcpVersionWarning(name, cfg, client.serverInfo);
       if (warning) emit({ server: name, status: "stale-version", detail: warning });
-      const filter = toolFilterOf(cfg);
-      const allowed = tools.filter((t) => t && typeof t.name === "string" && toolAllowed(filter, t.name));
-      if (allowed.length > MCP_MAX_TOOLS_PER_SERVER)
-        emit({ server: name, status: "dropped", detail: `MCP server '${name}': tool list capped at ${MCP_MAX_TOOLS_PER_SERVER} (${allowed.length} offered)` });
-      emit({ server: name, status: "up", detail: `MCP server '${name}' up${client.serverInfo.version ? ` v${client.serverInfo.version}` : ""}: ${Math.min(allowed.length, MCP_MAX_TOOLS_PER_SERVER)} tools` });
-      return allowed.slice(0, MCP_MAX_TOOLS_PER_SERVER).map((tool) => ({ ...tool, server: name }));
+      const clean = sanitizeMcpTools(tools);
+      if (Array.isArray(tools) && tools.length > MCP_MAX_TOOLS_PER_SERVER)
+        emit({ server: name, status: "dropped", detail: `MCP server '${name}': tool list capped at ${MCP_MAX_TOOLS_PER_SERVER} (${tools.length} offered)` });
+      const shown = present(name, cfg, clean);
+      emit({ server: name, status: "up", detail: `MCP server '${name}' up${client.serverInfo.version ? ` v${client.serverInfo.version}` : ""}: ${shown.length} tools` });
+      if (cachePath)
+        saveMcpToolCacheEntry(cachePath, name, mcpConfigFingerprint(cfg, context), clean, client.serverInfo, now);
+      return shown;
     } catch (error) {
       context.signal?.throwIfAborted();
       if (error instanceof McpAuthError)
@@ -770,6 +979,36 @@ export async function loadMcpTools(
       clearTimeout(timer);
       await client.close().catch(() => {});
     }
+  };
+  const loadOne = async (name: string, cfg: McpServerEntry): Promise<Array<McpTool & { server: string }>> => {
+    const entry = cachePath ? cache[name] : undefined;
+    if (entry) {
+      const maxAge = opts.cacheMaxAgeMs ?? MCP_TOOL_CACHE_MAX_AGE_MS;
+      if (entry.fingerprint !== mcpConfigFingerprint(cfg, context)) {
+        emit({ server: name, status: "cache-stale",
+          detail: `MCP server '${name}': saved tool list invalidated (config changed) — live-loading` });
+      } else if (now - entry.savedAt > maxAge || entry.savedAt > now + 60_000) {
+        emit({ server: name, status: "cache-stale",
+          detail: `MCP server '${name}': saved tool list stale (saved ${new Date(entry.savedAt).toISOString()}) — live-loading` });
+      } else {
+        const shown = present(name, cfg, entry.tools);
+        emit({ server: name, status: "cached",
+          detail: `MCP server '${name}' tools from saved list (${shown.length} tools, saved ${new Date(entry.savedAt).toISOString()}); session start not waiting on the server` });
+        if (opts.refreshCached !== false) {
+          // Background refresh: updates the saved list for the next
+          // session; a dead/slow server is named but the cached list
+          // already served stands for this session.
+          trackCacheRefresh((async () => {
+            const fresh = await loadLive(name, cfg).catch(() => []);
+            if (!fresh.length)
+              emit({ server: name, status: "dropped",
+                detail: `MCP server '${name}': saved-list refresh failed — cached tools kept for this session, reconnect-on-call will retry` });
+          })());
+        }
+        return shown;
+      }
+    }
+    return loadLive(name, cfg);
   };
   const perServer = await Promise.all(Object.entries(servers).map(([name, cfg]) => loadOne(name, cfg)));
   return perServer.flat();
@@ -817,6 +1056,7 @@ export async function loadMcpTools(
 /** Structural client shape the pool needs (all three transports satisfy it). */
 export interface McpPooledClient {
   start(): Promise<void>;
+  listTools?(): Promise<McpTool[]>;
   callTool(name: string, args: Record<string, unknown>): Promise<string>;
   close(): Promise<void>;
   serverInfo?: McpServerInfo;
@@ -976,6 +1216,42 @@ export class McpConnectionPool {
     return raceAbort(work, context.signal);
   }
 
+  /**
+   * Refresh one server's saved tool list over its pooled connection
+   * (reconnect-on-call: acquire starts/reconnects the client first).
+   * Returns the sanitized tools, or null by name on failure — never
+   * throws into a tool call, never evicts on a list failure alone
+   * (the call path owns eviction).
+   */
+  async refreshTools(
+    server: string, cfg: McpServerEntry,
+    context: CommandContext = { cwd: process.cwd() },
+    cachePath: string | null = mcpToolCachePath(),
+    onDiagnostic?: (d: McpLoadDiagnostic) => void,
+  ): Promise<McpTool[] | null> {
+    try {
+      const entry = this.acquire(server, cfg, context);
+      entry.inFlight++;
+      try {
+        const client = await entry.ready;
+        if (!client.listTools) return null;
+        const tools = sanitizeMcpTools(await client.listTools());
+        if (cachePath)
+          saveMcpToolCacheEntry(cachePath, server, mcpConfigFingerprint(cfg, context), tools, client.serverInfo);
+        onDiagnostic?.({ server, status: "up",
+          detail: `MCP server '${server}' saved tool list refreshed on call: ${tools.length} tools` });
+        return tools;
+      } finally {
+        entry.inFlight--;
+        if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {});
+      }
+    } catch (error) {
+      onDiagnostic?.({ server, status: "dropped",
+        detail: `MCP server '${server}': saved-list refresh on call failed (${error instanceof Error ? error.message : String(error)}) — cached tools kept` });
+      return null;
+    }
+  }
+
   /** Close every pooled connection (shutdown/tests). In-flight stdio/SSE
    *  calls fail by name via client close; HTTP calls may still land. */
   async closeAll(): Promise<void> {
@@ -998,6 +1274,33 @@ export function callMcpPooled(
 
 /** Close/reset the process-wide pool (daemon shutdown, tests). */
 export function closeMcpPool(): Promise<void> { return mcpPool.closeAll(); }
+
+// Reconnect-on-call saved-list refresh, throttled per server+fingerprint
+// (PROVISIONAL 60s) so a chatty run does not tools/list on every verb.
+const lastCallRefresh = new Map<string, number>();
+export const MCP_CALL_REFRESH_THROTTLE_MS = 60_000;
+
+/**
+ * Fire-and-forget saved-list refresh after a pooled tool call. Tracked by
+ * flushMcpToolCacheRefreshes(); resolves to the refreshed tools (or null
+ * when throttled/failed) so the caller can swap its in-session list.
+ */
+export function refreshMcpToolsOnCall(
+  server: string, cfg: McpServerEntry,
+  context: CommandContext = { cwd: process.cwd() },
+  opts: { cachePath?: string | null; force?: boolean; now?: number;
+    onDiagnostic?: (d: McpLoadDiagnostic) => void } = {},
+): Promise<McpTool[] | null> {
+  const now = opts.now ?? Date.now();
+  const key = `${server}\0${mcpConfigFingerprint(cfg, context)}`;
+  if (!opts.force && now - (lastCallRefresh.get(key) ?? -Infinity) < MCP_CALL_REFRESH_THROTTLE_MS)
+    return Promise.resolve(null);
+  lastCallRefresh.set(key, now);
+  const work = mcpPool.refreshTools(server, cfg, context,
+    opts.cachePath === undefined ? mcpToolCachePath() : opts.cachePath, opts.onDiagnostic);
+  trackCacheRefresh(work.then(() => undefined));
+  return work;
+}
 
 /**
  * Lazy MCP tool search: connect to servers only when a query is issued, and

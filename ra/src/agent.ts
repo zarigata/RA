@@ -47,7 +47,7 @@ import type { SteerNote } from "./steer.ts";
 /** Steering poll yield: legacy plain text (local "user") or an attributed note. */
 export type SteerPollResult = Array<string | SteerNote>;
 import { isAirgapped, localizeModel } from "./airgap.ts";
-import { loadMcpTools, callMcpPooled, mcpConfigFingerprint, toolFilterOf, toolAllowed } from "./mcp.ts";
+import { loadMcpTools, callMcpPooled, mcpConfigFingerprint, mcpToolCachePath, refreshMcpToolsOnCall, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
 import { resolveAgentFile, taskCatalogHint } from "./agents/catalog.ts";
 import { toolSkill } from "./skills.ts";
@@ -1123,7 +1123,10 @@ export async function getMcpRuntime(config: RaConfig, context: ToolContext = { c
   const servers = (config.mcp ?? {}) as Record<string, McpServerEntry>;
   // Hash-only runtime key: raw server config (env/headers/secrets) is never retained as a plaintext key.
   const key = mcpConfigFingerprint(servers, context);
-  const list = mcpRuntime && mcpRuntimeKey === key ? mcpRuntime.tools : Object.keys(servers).length ? await loadMcpTools(servers, context) : [];
+  // Saved tool lists: session start serves the persisted list without
+  // waiting on slow/dead servers (background + on-call refresh keep it
+  // current); cachePath null (RA_MCP_TOOL_CACHE_PATH=off) = live load.
+  const list = mcpRuntime && mcpRuntimeKey === key ? mcpRuntime.tools : Object.keys(servers).length ? await loadMcpTools(servers, context, { cachePath: mcpToolCachePath() }) : [];
   mcpRuntime = {
     tools: list,
     call: async (name, args) => {
@@ -1144,7 +1147,17 @@ export async function getMcpRuntime(config: RaConfig, context: ToolContext = { c
       // context.signal is per-call only inside the pool — it cannot poison
       // the shared client. A failed call is never silently re-executed;
       // the next call reconnects (see McpConnectionPool in mcp.ts).
-      return callMcpPooled(server, cfg, tool, args, context);
+      const result = await callMcpPooled(server, cfg, tool, args, context);
+      // Reconnect-on-call refreshes the saved list (throttled, background):
+      // swap this server's in-session tools when the fresh list lands.
+      void refreshMcpToolsOnCall(server, cfg, context).then((fresh) => {
+        if (!fresh) return;
+        const filter = toolFilterOf(cfg);
+        const kept = list.filter((t) => t.server !== server);
+        list.length = 0;
+        list.push(...kept, ...fresh.filter((t) => toolAllowed(filter, t.name)).map((t) => ({ ...t, server })));
+      }).catch(() => {});
+      return result;
     },
   };
   mcpRuntimeKey = key;

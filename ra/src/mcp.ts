@@ -1,6 +1,7 @@
 // Minimal MCP (Model Context Protocol) stdio client.
 // Spawns a server process, performs the JSON-RPC handshake, lists and calls tools.
 
+import { createHash } from "node:crypto";
 import { spawnCommand, type ManagedCommand, type CommandContext } from "./sandbox.ts";
 import { BRAND } from "./brand.ts";
 
@@ -720,9 +721,9 @@ export const MCP_MAX_TOOLS_PER_SERVER = 512;
  * and auth-walled servers are dropped BY NAME (diagnostic + stderr) instead
  * of stalling session start; stale/pin-mismatched versions are named at
  * startup. Per-server `tools.allow/deny` is enforced HERE: denied tools
- * never materialize into the agent's tool set. Reconnect-on-call already
- * holds in the agent runtime (fresh client per call); pooled connections
- * and saved tool lists remain ROADMAP residuals.
+ * never materialize into the agent's tool set. Reconnect-on-call + pooled
+ * connections hold in the agent runtime (McpConnectionPool below); saved
+ * tool lists remain a ROADMAP residual.
  */
 export async function loadMcpTools(
   servers: Record<string, McpServerEntry>, context: CommandContext = { cwd: process.cwd() },
@@ -773,6 +774,230 @@ export async function loadMcpTools(
   const perServer = await Promise.all(Object.entries(servers).map(([name, cfg]) => loadOne(name, cfg)));
   return perServer.flat();
 }
+
+// ---- Pooled MCP connections (ROADMAP MCP resilience, pooled-connection
+// residual) ---------------------------------------------------------------
+// One shared, already-started client per configured server, reused across
+// tool calls and sessions/subagents in this process, instead of the old
+// fresh-client-per-call (spawn + handshake + close on every MCP verb).
+// Verified transport multiplexing: stdio and SSE demux responses by
+// JSON-RPC id (pending maps above), streamable HTTP is stateless per POST —
+// concurrent calls on one pooled client are safe on all three.
+//
+// Design decisions (PROVISIONAL, director may revert):
+// - Pool key = server name + sha256 fingerprint of the full config
+//   (command/args/env or url/type/headers/oauth incl. the RESOLVED
+//   tokenEnvVar value, hashed only) plus spawn context (cwd, sandbox,
+//   read-only capability). A config change therefore never serves a client
+//   built from stale config/headers/env: the old entry is retired (closed
+//   once its in-flight calls settle) and the next call starts fresh.
+//   Raw config/secrets never appear in keys, logs, or diagnostics — hash only.
+// - Per-session isolation is unchanged: allow/deny + capability checks stay
+//   in the caller (agent.ts) and run on EVERY call before the pool is
+//   touched; pooling shares transport, never permissions.
+// - Abort signals are per-CALL, never per-client: pooled clients are built
+//   WITHOUT any run's signal (the old per-call client died with its run),
+//   so one aborted run cannot poison the pool. An abort rejects that caller
+//   promptly; the underlying call may still complete server-side (it is not
+//   silently cancelled or re-executed) and the connection stays pooled.
+// - NO silent retry: a failing tools/call is never re-executed on a fresh
+//   connection — it may already have run server-side. A transport failure
+//   evicts+closes the entry; the NEXT call reconnects (reconnect-on-call).
+//   A JSON-RPC error RESPONSE (tools/call error) proves the connection is
+//   alive and does not evict.
+// - Bounded: at most MCP_POOL_MAX_ENTRIES pooled clients; adding beyond the
+//   cap evicts+closes the least-recently-used IDLE entry, or refuses the new
+//   server by name when every entry is busy (hostile hundreds-of-servers
+//   configs cannot spawn unbounded processes).
+// - No idle timer (PROVISIONAL): entries live until eviction, config change,
+//   failure, or closeMcpPool() (wired into daemon graceful shutdown; tests
+//   and embedders call it directly). loadMcpTools startup probing is
+//   deliberately NOT pooled — its budget/drop diagnostics stay as landed.
+
+/** Structural client shape the pool needs (all three transports satisfy it). */
+export interface McpPooledClient {
+  start(): Promise<void>;
+  callTool(name: string, args: Record<string, unknown>): Promise<string>;
+  close(): Promise<void>;
+  serverInfo?: McpServerInfo;
+}
+
+/** Builds an UNSTARTED client. The context passed carries no abort signal. */
+export type McpClientFactory = (cfg: McpServerEntry, context: CommandContext) => McpPooledClient;
+
+export const MCP_POOL_MAX_ENTRIES = 32;
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
+}
+
+/**
+ * Hash-only fingerprint of an MCP server config + spawn context. Includes
+ * secret-bearing fields (env, headers, oauth clientSecret, resolved
+ * tokenEnvVar value) in the HASH INPUT only — the output is a sha256 hex
+ * digest, safe for keys/logs; raw values are never retained or printed.
+ */
+export function mcpConfigFingerprint(cfg: McpServerEntry | Record<string, McpServerEntry>, context: CommandContext = { cwd: process.cwd() }): string {
+  const tokenEnvVar = isHttpConfig(cfg as McpServerEntry) ? (cfg as McpHttpServerConfig).oauth?.tokenEnvVar : undefined;
+  const input = stableStringify({
+    cfg,
+    cwd: context.cwd,
+    sandbox: context.sandbox ?? null,
+    readOnly: context.capabilities?.readOnly === true,
+    resolvedToken: tokenEnvVar ? (process.env[tokenEnvVar] ?? null) : null,
+  });
+  return createHash("sha256").update(input).digest("hex");
+}
+
+function defaultMcpClientFactory(cfg: McpServerEntry, context: CommandContext): McpPooledClient {
+  // Deliberately NO signal: a pooled client must outlive any single run.
+  return isHttpConfig(cfg)
+    ? cfg.type === "sse" ? new McpSseClient(cfg) : new McpHttpClient(cfg)
+    : new McpClient(cfg, { cwd: context.cwd, sandbox: context.sandbox, capabilities: context.capabilities });
+}
+
+interface McpPoolEntry {
+  key: string;
+  server: string;
+  client: McpPooledClient;
+  ready: Promise<McpPooledClient>;
+  inFlight: number;
+  lastUsed: number;
+  retired: boolean;
+}
+
+/** Reject `work` for THIS caller when `signal` aborts; `work` itself keeps
+ *  running (never cancelled, never re-executed) so the pool is not poisoned. */
+function raceAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason instanceof Error ? signal.reason : new Error("MCP call aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+      (e) => { signal.removeEventListener("abort", onAbort); reject(e); },
+    );
+  });
+}
+
+export class McpConnectionPool {
+  private entries = new Map<string, McpPoolEntry>();
+  private seq = 0;
+
+  constructor(
+    private factory: McpClientFactory = defaultMcpClientFactory,
+    private maxEntries: number = MCP_POOL_MAX_ENTRIES,
+  ) {}
+
+  get size(): number { return this.entries.size; }
+  /** Pooled server names (names only — never config or fingerprints). */
+  names(): string[] { return [...this.entries.values()].map((e) => e.server); }
+
+  private evict(entry: McpPoolEntry): void {
+    if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key);
+    void entry.client.close().catch(() => {});
+  }
+
+  /** Retire a stale-config entry: no new calls route to it; it closes when
+   *  its in-flight calls settle (immediately when idle). */
+  private retire(entry: McpPoolEntry): void {
+    entry.retired = true;
+    if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key);
+    if (entry.inFlight === 0) void entry.client.close().catch(() => {});
+  }
+
+  private acquire(server: string, cfg: McpServerEntry, context: CommandContext): McpPoolEntry {
+    const key = `${server}\0${mcpConfigFingerprint(cfg, context)}`;
+    const hit = this.entries.get(key);
+    if (hit) { hit.lastUsed = ++this.seq; return hit; }
+    // Same server, different fingerprint = config changed: retire stale.
+    for (const entry of [...this.entries.values()])
+      if (entry.server === server) this.retire(entry);
+    if (this.entries.size >= this.maxEntries) {
+      const idle = [...this.entries.values()]
+        .filter((e) => e.inFlight === 0)
+        .sort((a, b) => a.lastUsed - b.lastUsed)[0];
+      if (!idle)
+        throw new Error(`MCP pool full (${this.maxEntries} pooled connections, all busy): server '${server}' refused by name — close idle MCP servers or raise the pool cap deliberately`);
+      this.evict(idle);
+    }
+    const client = this.factory(cfg, context);
+    const entry: McpPoolEntry = {
+      key, server, client, inFlight: 0, lastUsed: ++this.seq, retired: false,
+      ready: (async () => { await client.start(); return client; })(),
+    };
+    // A failed start evicts itself even if every waiter already aborted.
+    entry.ready.catch(() => { if (this.entries.get(key) === entry) this.evict(entry); });
+    this.entries.set(key, entry);
+    return entry;
+  }
+
+  /**
+   * Call a tool on the pooled connection for `server`, starting (once) and
+   * reusing it across calls. Allow/deny + capability enforcement is the
+   * caller's job and must happen before this, on every call.
+   */
+  async call(
+    server: string, cfg: McpServerEntry, tool: string,
+    args: Record<string, unknown>, context: CommandContext = { cwd: process.cwd() },
+  ): Promise<string> {
+    context.signal?.throwIfAborted();
+    const entry = this.acquire(server, cfg, context);
+    entry.inFlight++;
+    const work = (async () => {
+      const client = await entry.ready;
+      return client.callTool(tool, args);
+    })();
+    // Settlement bookkeeping rides the UNDERLYING call, not the caller's
+    // abort race, so an aborted caller cannot corrupt in-flight accounting
+    // or skip eviction of a connection that later proves dead.
+    work.then(
+      () => { entry.inFlight--; if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {}); },
+      (error) => {
+        entry.inFlight--;
+        const message = error instanceof Error ? error.message : String(error);
+        if (/^MCP tools\/call error:/.test(message)) {
+          // Server answered with a JSON-RPC error: connection is alive.
+          if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {});
+          return;
+        }
+        // Transport/auth/start failure: evict+close; next call reconnects.
+        // The failing call itself is NEVER retried (may have executed).
+        if (this.entries.get(entry.key) === entry) this.evict(entry);
+        else if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {});
+      },
+    );
+    return raceAbort(work, context.signal);
+  }
+
+  /** Close every pooled connection (shutdown/tests). In-flight stdio/SSE
+   *  calls fail by name via client close; HTTP calls may still land. */
+  async closeAll(): Promise<void> {
+    const all = [...this.entries.values()];
+    this.entries.clear();
+    await Promise.allSettled(all.map((e) => e.client.close()));
+  }
+}
+
+/** Process-wide pool used by the agent runtime. */
+export const mcpPool = new McpConnectionPool();
+
+/** Call a tool via the process-wide pooled connection. */
+export function callMcpPooled(
+  server: string, cfg: McpServerEntry, tool: string,
+  args: Record<string, unknown>, context: CommandContext = { cwd: process.cwd() },
+): Promise<string> {
+  return mcpPool.call(server, cfg, tool, args, context);
+}
+
+/** Close/reset the process-wide pool (daemon shutdown, tests). */
+export function closeMcpPool(): Promise<void> { return mcpPool.closeAll(); }
 
 /**
  * Lazy MCP tool search: connect to servers only when a query is issued, and

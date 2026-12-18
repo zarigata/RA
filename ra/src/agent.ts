@@ -47,7 +47,7 @@ import type { SteerNote } from "./steer.ts";
 /** Steering poll yield: legacy plain text (local "user") or an attributed note. */
 export type SteerPollResult = Array<string | SteerNote>;
 import { isAirgapped, localizeModel } from "./airgap.ts";
-import { loadMcpTools, McpClient, McpHttpClient, McpSseClient, isHttpConfig, toolFilterOf, toolAllowed } from "./mcp.ts";
+import { loadMcpTools, callMcpPooled, mcpConfigFingerprint, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
 import { resolveAgentFile, taskCatalogHint } from "./agents/catalog.ts";
 import { toolSkill } from "./skills.ts";
@@ -1121,7 +1121,8 @@ let mcpRuntimeKey: string | null = null;
 /** Connect configured MCP servers once and cache the tool list + caller. */
 export async function getMcpRuntime(config: RaConfig, context: ToolContext = { cwd: process.cwd() }): Promise<McpRuntime> {
   const servers = (config.mcp ?? {}) as Record<string, McpServerEntry>;
-  const key = JSON.stringify([servers, context.cwd, context.sandbox]);
+  // Hash-only runtime key: raw server config (env/headers/secrets) is never retained as a plaintext key.
+  const key = mcpConfigFingerprint(servers, context);
   const list = mcpRuntime && mcpRuntimeKey === key ? mcpRuntime.tools : Object.keys(servers).length ? await loadMcpTools(servers, context) : [];
   mcpRuntime = {
     tools: list,
@@ -1137,15 +1138,13 @@ export async function getMcpRuntime(config: RaConfig, context: ToolContext = { c
       if (!toolAllowed(toolFilterOf(cfg), tool)) {
         throw new Error(`MCP tool '${tool}' on server '${server}' is not permitted by the server's tool allowlist`);
       }
-      const client = isHttpConfig(cfg)
-        ? cfg.type === "sse" ? new McpSseClient(cfg, context.signal) : new McpHttpClient(cfg, context.signal)
-        : new McpClient(cfg, context);
-      try {
-        await client.start();
-        return await client.callTool(tool, args);
-      } finally {
-        await client.close();
-      }
+      // Pooled connection (one shared started client per server+config,
+      // reused across calls/sessions). Allow/deny + capability checks above
+      // run on EVERY call, so pooling shares transport, never permissions.
+      // context.signal is per-call only inside the pool — it cannot poison
+      // the shared client. A failed call is never silently re-executed;
+      // the next call reconnects (see McpConnectionPool in mcp.ts).
+      return callMcpPooled(server, cfg, tool, args, context);
     },
   };
   mcpRuntimeKey = key;

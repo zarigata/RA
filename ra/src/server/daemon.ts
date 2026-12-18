@@ -18,6 +18,7 @@ import { listWorkflowRuns } from "../workflows/runs.ts";
 import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError } from "./run-compare.ts";
 import { BoardRunManager } from "./board-run.ts";
 import { BoardWorkflowManager } from "./board-workflow.ts";
+import { closeMcpPool } from "../mcp.ts";
 
 export interface DaemonOptions {
   port?: number;
@@ -1491,6 +1492,9 @@ export function startDaemon(opts: DaemonOptions = {}) {
       let stoppedWorkflow = false;
       try { stoppedRun = boardRun.stop(); } catch { /* wind-down continues */ }
       try { stoppedWorkflow = boardWorkflow.stop(); } catch { /* wind-down continues */ }
+      // Close pooled MCP connections so stdio server processes do not
+      // outlive the daemon (bounded: shutdown must never hang on them).
+      try { await Promise.race([closeMcpPool(), new Promise((r) => setTimeout(r, 2_000))]); } catch { /* wind-down continues */ }
       sseHub.broadcast("shutdown", {
         reason: cleanReason,
         message: `${BRAND.proseName} daemon is shutting down.`,

@@ -598,7 +598,44 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   reachability is the proxy until a director-approved live lane
   benches catalog economy on real tasks.
 - [ ] Matrix-refresh candidates 2026-12-07 (meta-watch delta=2 below threshold + web sweep; EXTENDED 2026-12-08): `mai-code-1-flash` (Microsoft MAI, 5B active, Copilot/VS Code built-in — new family, no profile), `jev-router` (Typesafe router product at usage #7 / 5.74T — router-class profile, extends jev-1.13/1.14), `nemotron-cascade-14b` (NVIDIA open 14B, NeurIPS Best Paper, beats R1-0528 teacher on coding [maker numbers] — local-lane candidate, bench on LAN Ollama via P6.3); `minimax-m4` evidence refresh (API live, Agent Arena #1 open 1,194 pts $0.35/task [secondary], weights release claims conflicting — bench only on a served route). Proof = profiles land through the smoke gate, HARNESS_MATRIX.md rows carry dated evidence tiers.
-- [ ] Code Mode slice — programmatic tool composition (2026-12-07 meta-watch): model-authored ephemeral JS tool script (parallel calls, chained results, only script output returns to context) behind a pre-run classifier review, with per-call permission rules + PreToolUse hooks still enforced inside and hook-timeout fail-closed (Claude Code Code Mode shape; independent measurements 15–77% input-token drops, task-dependent, Anthropic publishes none). RA's saved workflows are lead-authored plan-in-code; this is the model-authored ephemeral form. Proof = recorded-lane bench: same tasks via script vs direct calls, token delta measured with zero task-success regression; hook-timeout-inside-script refuses by name (test).
+- [x] Code Mode slice — programmatic tool composition (2026-12-07 meta-watch): model-authored ephemeral JS tool script (parallel calls, chained results, only script output returns to context) behind a pre-run classifier review, with per-call permission rules + PreToolUse hooks still enforced inside and hook-timeout fail-closed (Claude Code Code Mode shape; independent measurements 15–77% input-token drops, task-dependent, Anthropic publishes none). RA's saved workflows are lead-authored plan-in-code; this is the model-authored ephemeral form. Proof = recorded-lane bench: same tasks via script vs direct calls, token delta measured with zero task-success regression; hook-timeout-inside-script refuses by name (test).
+  **DONE 2026-12-18** (`42df4b4`): new `CODE` verb (fenced js script,
+  builder subset only, permission falls back to bash) + `ra/src/code-mode.ts`.
+  Pre-run classifier review refuses import/require/process/Bun/Deno/
+  globalThis/fetch/eval/Function/constructor/__proto__/Reflect/Proxy by
+  name (strings/comments stripped, template `${}` scanned; 64 KiB cap).
+  Script runs in a `bun -e` child under the same OS sandbox as BASH
+  (spawnCommand bwrap/Seatbelt, credential masks, scrubbed env, hard
+  timeout kill — the boundary if the classifier is escaped; classifier
+  is a review gate, labelled as such). Every `tool(text)` call inside
+  re-enters execToolBlock, so per-call permission rules, capability/
+  subset checks and PreToolUse hooks apply inside exactly as direct;
+  a refused call throws inside the script with the refusal named
+  (catchable; uncaught ends the script with it). Budgets PROVISIONAL:
+  32 calls, 30 s wall, 32 KiB output (redacted, truncation named),
+  nested CODE and DONE refused by name; only script output + per-call
+  ledger return to context. Proof: recorded-lane fixture
+  (`benchmarks/code-mode-proof.ts`, canned notes, chars/4 estimates,
+  no model run) — same answer as direct calls, 2,144 → 98 est tokens
+  returned (95% fewer), artifact
+  `docs/assets/feverbug-code-mode-proof-2026-12-18.txt`;
+  hook-timeout-inside-script refuses by name through real HookRuntime +
+  execToolBlock (slow PreToolUse hook, tool never ran, marker absent).
+  `ra/tests/code-mode.test.ts` 12/0 registered offline (classifier
+  corpus, parallel/chained, refused-throw, budgets, infinite-loop
+  kill, output cap/redaction, bash:deny denies CODE); negative
+  controls classifier-neutered 2 fail, refused-throw-neutered 1 fail,
+  restored 12/0; neighbours 131/0 effective (1 Board-hook contention
+  timeout solo-green 44/0); full ra offline temp-HOME 4 chunks
+  4,840 pass / 2 skip / 3 fail — pack-inventory temp-HOME x2 (solo
+  real-HOME 7/0) + brand-inventory drift (regen, solo green) ->
+  effective 4,843/0; anubis 410 pass / 5 skip / 0. No Board/TUI
+  surface changed, no captures. Residuals PROVISIONAL: budgets and
+  builder-only subset are defaults the director may overturn; live
+  task-success/token delta on real tasks unmeasured (recorded fixture
+  is the proxy until a director-approved live lane benches it);
+  netns unavailable on this VM so sandbox network=shared here
+  (classifier refuses fetch; WEBFETCH stays the gated network path).
 - [x] MCP Tasks + Skills client (2026-12-07 meta-watch, extends MCP resilience item): Skills-over-MCP client (`skills/list`/`skills/get`, SEP-2640 Beta) with digest-bound approval — approving a server approves instructions it can rewrite, so skill content is pinned by digest and revoked on change (512-entry / 16 MiB limits enforced); Tasks client (SEP-2663 Beta→Core) for long server ops (ticket + poll, agent keeps working). Proof = fake MCP server suite: skill loads only after digest approval, changed skill re-prompts, task ticket completes out-of-band and is collected by name.
   *Partial 1 2026-12-18 (loop iteration, Skills-over-MCP):* generic
   pooled JSON-RPC request (`requestMethod` on stdio/HTTP/SSE transports +

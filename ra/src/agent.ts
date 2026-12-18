@@ -306,7 +306,7 @@ new text 2
   if (want("BASH")) sections.push("Or: BASH command here");
   if (want("BASH_BG")) sections.push("Or: BASH_BG command here   (background job for long builds/servers; poll with BASH_POLL <id>)");
   if (want("BASH_POLL")) sections.push("Or: BASH_POLL <id> [kill]   (background job output/status)");
-  if (want("CODE")) sections.push("Or: CODE then a fenced js script that composes tool() calls in code (parallel via Promise.all, chained results, only the script return value comes back):\nCODE\n\\`\\`\\`js\nconst hits = await tool(\"GREP TODO\"); return hits.split('\\n').length + ' hits';\n\\`\\`\\`\nEvery tool() call is permission- and hook-gated exactly like a direct call; a refused call throws inside the script. No import/process/fetch — compose tools only.");
+  if (want("CODE")) sections.push("Or: CODE then a fenced js script that composes tool() calls in code (parallel via Promise.all, chained results, only the script return value comes back):\nCODE\n```js\nconst hits = await tool(\"GREP TODO\"); return hits.split('\\n').length + ' hits';\n```\nEvery tool() call is permission- and hook-gated exactly like a direct call; a refused call throws inside the script. No import/process/fetch — compose tools only.");
   if (want("QUESTION")) sections.push("Or: QUESTION <question>\\nOPTIONS: a | b | c   (ask the user a structured question; headless runs auto-resolve)");
   if (want("LSPDEFS")) sections.push("Or: LSPDEFS path/to/file SymbolName   (go-to-definition via LSP, outline fallback)");
   if (want("LSPREFS")) sections.push("Or: LSPREFS path/to/file SymbolName   (find references via LSP, grep fallback)");

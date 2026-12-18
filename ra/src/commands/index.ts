@@ -14,7 +14,7 @@ import { loadEnv } from "../../../anubis/src/env.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { BRAND } from "../brand.ts";
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
-import { listDir } from "../tools/index.ts";
+import { listDir, expandMentionsWithImages } from "../tools/index.ts";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -530,7 +530,8 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       // plan-only report (nothing executes).
       const task = arg || "survey project";
       if (!c.planSurface) return runRole("thoth", task, c);
-      const planRun = await runTaskAgent("thoth", `Write a concrete numbered plan for this task. Plan only — do not execute.\n\nTask: ${task}`, c.config, c.ctx, loadEnv(ANUBIS_HOME), { ...c.runOpts, permissionMode: "read-only" });
+      const expandedPlan = expandMentionsWithImages(task, c.ctx.cwd);
+      const planRun = await runTaskAgent("thoth", `Write a concrete numbered plan for this task. Plan only — do not execute.\n\nTask: ${expandedPlan.text}`, c.config, c.ctx, loadEnv(ANUBIS_HOME), { ...c.runOpts, permissionMode: "read-only", ...(expandedPlan.images.length ? { images: expandedPlan.images } : {}) });
       const { makePlan, gatePlan } = await import("../plan-mode.ts");
       const gate = await gatePlan(makePlan(task, planRun.output), { surface: c.planSurface });
       if (gate.blocked) {
@@ -538,7 +539,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         return true;
       }
       c.reply(`plan approved${gate.plan.edited ? " (edited)" : ""} — executing`);
-      return runRole("ptah", `${task}\n\n[approved plan — execute it]\n${gate.plan.body}`, c);
+      return runRole("ptah", `${expandedPlan.text}\n\n[approved plan — execute it]\n${gate.plan.body}`, c, expandedPlan.images);
     }
     case "code":
       return runRole("ptah", arg || "implement from plan", c);
@@ -574,6 +575,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       }
       c.reply(`${BRAND.proseName} full-dev → ${plan.stages.join(" → ")}`);
       const result = await runFullDevTask(last.task, {
+        expandMentions: true,
         root: ANUBIS_HOME,
         stages: plan.stages,
         cwd,
@@ -696,13 +698,19 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
   }
 }
 
-async function runRole(role: string, task: string, c: CommandContext): Promise<boolean> {
+async function runRole(role: string, task: string, c: CommandContext, preAttached?: import("../../../anubis/src/ollama.ts").ChatImage[]): Promise<boolean> {
   if (!task) { c.reply(`Usage: /${role} <task>`); return true; }
+  // W1-M4 residual: slash args are user words — @img.png attaches,
+  // @file inlines (TUI parity). Pre-attached = already expanded by
+  // the caller (/plan execution); never expand twice.
+  const expanded = preAttached ? null : expandMentionsWithImages(task, c.ctx.cwd);
+  const runTask = expanded ? expanded.text : task;
+  const runImages = preAttached ?? expanded?.images;
   const tier = classifyTier(task, role === "ptah" ? "code" : role === "thoth" ? "plan" : undefined);
   const tierModels = (c.config as RaConfig & { tier_models?: Record<string, string> }).tier_models;
   c.reply(`${c.session.simpleMode ? "Working on it…" : `[${roleDisplayName(role)}] tier=${tier} model=${tierModels ? tierModel(tier, tierModels) : resolveRoleModel(role, c.config).model}`}`);
   const env = loadEnv(ANUBIS_HOME);
-  const result = await runTaskAgent(role, task, c.config, c.ctx, env, c.runOpts);
+  const result = await runTaskAgent(role, runTask, c.config, c.ctx, env, { ...c.runOpts, ...(runImages?.length ? { images: runImages } : {}) });
   const fbNote = (result.fallbacks ?? []).map((f) => `↪ fallback: ${f.from} unavailable → ${f.to}`).join("\n");
   c.reply(`## ${roleDisplayName(result.role)} (${result.model})\n${result.output}${fbNote ? `\n\n${fbNote}` : ""}`);
   return true;
@@ -714,6 +722,7 @@ async function runFullDev(task: string, stages: string[], c: CommandContext): Pr
   if (!plan) { c.reply("Invalid pipeline stages"); return true; }
   c.reply(`${BRAND.proseName} full-dev → ${plan.stages.join(" → ")}`);
   const result = await runFullDevTask(task, {
+    expandMentions: true,
     root: ANUBIS_HOME,
     stages: plan.stages,
     cwd: c.ctx.cwd,

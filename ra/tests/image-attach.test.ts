@@ -127,12 +127,16 @@ describe("expandMentionsWithImages", () => {
     expect(r.text).toContain("2|world");
   });
 
-  test("missing file, email token, and path escape stay untouched", () => {
+  test("email token untouched; missing/escaping image mentions named honestly", () => {
+    // 2026-12-18 residual slice: a missing or project-escaping image
+    // mention placeholders by name (never silent, never an existence
+    // oracle for outside paths) instead of staying literal.
     const r = expandMentionsWithImages("mail a@b.com about @missing.png and @../outside.png", dir);
     expect(r.images).toHaveLength(0);
     expect(r.text).toContain("a@b.com");
-    expect(r.text).toContain("@missing.png");
-    expect(r.text).toContain("@../outside.png");
+    expect(r.text).toContain("[image not attached: missing.png");
+    expect(r.text).toContain("[image not attached: ../outside.png");
+    expect(r.refused).toHaveLength(2);
   });
 
   test("expandMentions (string API) placeholders images instead of garbage", () => {
@@ -142,7 +146,7 @@ describe("expandMentionsWithImages", () => {
   });
 
   test("empty and huge inputs are safe", () => {
-    expect(expandMentionsWithImages("", dir)).toEqual({ text: "", images: [], attached: [] });
+    expect(expandMentionsWithImages("", dir)).toEqual({ text: "", images: [], attached: [], refused: [] });
     const big = "x".repeat(200_000) + " @shot.png";
     const r = expandMentionsWithImages(big, dir);
     expect(r.images).toHaveLength(1);

@@ -107,6 +107,9 @@ export interface BoardRunSnapshot {
   personalSecretEnvRemoved: string[];
   /** Per-human steering attribution recorded for the run. */
   steeringAttribution: Array<{ steerer: string; ts: number }>;
+  /** W1-M4 residual: image paths attached from @mentions in the
+   *  user's words (empty when none). Refusals are named in message. */
+  attachedImages: string[];
 }
 
 export interface BoardRunResult {
@@ -120,6 +123,9 @@ export type BoardRunExecutor = (ctx: {
   prompt: string;
   cwd: string;
   approvals: ApprovalBroker;
+  /** W1-M4 residual: images attached from @mentions in the user's
+   *  words (placeholder text is already in prompt). */
+  images?: import("../../../anubis/src/ollama.ts").ChatImage[];
   /** ROADMAP 506: present when this Board is a shared surface
    *  (remote bind) — the run executes under the service identity. */
   sharedSurface?: SharedSurfaceRunOptions;
@@ -167,13 +173,14 @@ function clean(text: string, max: number): string {
 let runSeq = 0;
 
 /** Default executor: the real `ra run` pipeline, Board broker attached. */
-async function defaultExecutor(ctx: { prompt: string; cwd: string; approvals: ApprovalBroker; sharedSurface?: SharedSurfaceRunOptions }): Promise<BoardRunResult> {
+async function defaultExecutor(ctx: { prompt: string; cwd: string; approvals: ApprovalBroker; sharedSurface?: SharedSurfaceRunOptions; images?: import("../../../anubis/src/ollama.ts").ChatImage[] }): Promise<BoardRunResult> {
   const { runFullDevTask } = await import("../../../anubis/src/runner.ts");
   const result = await runFullDevTask(ctx.prompt, {
     root: ANUBIS_HOME,
     cwd: ctx.cwd,
     quiet: true,
     approvals: ctx.approvals,
+    ...(ctx.images?.length ? { images: ctx.images } : {}),
     ...(ctx.sharedSurface ? { sharedSurface: ctx.sharedSurface } : {}),
   });
   return { summary: result.summary ?? "", filesWritten: result.filesWritten ?? [], ...(result.sharedSurface ? { sharedSurface: result.sharedSurface } : {}) };
@@ -198,6 +205,8 @@ export class BoardRunManager {
   private approvalsDecided = 0;
   private skill: { name: string; source: string; plainName: string } | null = null;
   private launchedBy: string | null = null;
+  private attachedImages: string[] = [];
+  private mentionNote = "";
   private sharedStamp: SharedRunStamp | null = null;
   private parked = new Map<string, ParkedApproval>();
   private stopRequested = false;
@@ -236,6 +245,7 @@ export class BoardRunManager {
       launchedBy: this.launchedBy,
       personalSecretEnvRemoved: this.sharedStamp ? [...this.sharedStamp.personalSecretEnvRemoved] : [],
       steeringAttribution: this.sharedStamp ? this.sharedStamp.steering.map((a) => ({ ...a })) : [],
+      attachedImages: [...this.attachedImages],
     };
   }
 
@@ -260,10 +270,10 @@ export class BoardRunManager {
     if (!this.busy) return;
     if (this.parked.size > 0) {
       this.status = "waiting-approval";
-      this.message = `${BRAND.proseName} needs your okay before it goes on. Nothing happens until you decide below.`;
+      this.message = `${BRAND.proseName} needs your okay before it goes on. Nothing happens until you decide below.${this.mentionNote}`;
     } else {
       this.status = "running";
-      this.message = `${BRAND.proseName} is working on it. This page updates itself — you can stop it any time.`;
+      this.message = `${BRAND.proseName} is working on it. This page updates itself — you can stop it any time.${this.mentionNote}`;
     }
   }
 
@@ -308,6 +318,11 @@ export class BoardRunManager {
       recordPrompt?: string;
       /** Human launching a shared-surface run (attribution, ROADMAP 506). */
       launchedBy?: string;
+      /** W1-M4 residual: images attached from @mentions in the user's
+       *  words + their paths + honest refusal notes. */
+      images?: import("../../../anubis/src/ollama.ts").ChatImage[];
+      attachedImages?: string[];
+      refusedMentions?: string[];
     } = {},
   ): BoardRunSnapshot | null {
     if (this.busy || this.opts.busyElsewhere?.()) return null;
@@ -329,7 +344,12 @@ export class BoardRunManager {
     this.approvalsDecided = 0;
     this.stopRequested = false;
     this.status = "running";
-    this.message = `${BRAND.proseName} is working on it. This page updates itself — you can stop it any time.`;
+    this.attachedImages = (opts.attachedImages ?? []).map((f) => clean(String(f), 200));
+    const notes: string[] = [];
+    if (this.attachedImages.length) notes.push(`Attached image${this.attachedImages.length === 1 ? "" : "s"}: ${this.attachedImages.join(", ")}.`);
+    for (const r of (opts.refusedMentions ?? []).slice(0, 4)) notes.push(`Could not attach ${clean(String(r), 200)}.`);
+    this.mentionNote = notes.length ? ` ${notes.join(" ")}` : "";
+    this.message = `${BRAND.proseName} is working on it. This page updates itself — you can stop it any time.${this.mentionNote}`;
     this.record("user", opts.recordPrompt ?? prompt);
 
     const executor = this.opts.executor ?? defaultExecutor;
@@ -339,6 +359,7 @@ export class BoardRunManager {
           prompt,
           cwd: this.opts.cwd,
           approvals: this.broker(),
+          ...(opts.images?.length ? { images: opts.images } : {}),
           ...(this.opts.sharedSurface
             ? { sharedSurface: { surface: "board-remote" as const, ...(this.launchedBy ? { launchedBy: this.launchedBy } : {}), ...(this.opts.serviceEnvNames ? { serviceEnvNames: this.opts.serviceEnvNames } : {}) } }
             : {}),
@@ -348,27 +369,27 @@ export class BoardRunManager {
         this.summary = result.summary ? clean(result.summary, SUMMARY_MAX) : null;
         if (this.stopRequested) {
           this.status = "stopped";
-          this.message = `Stopped. Anything ${BRAND.proseName} already changed stays changed — Undo above can put files back.`;
+          this.message = `Stopped. Anything ${BRAND.proseName} already changed stays changed — Undo above can put files back.${this.mentionNote}`;
         } else if (!this.summary) {
           this.status = "failed";
           this.error = `The run finished without a summary, so ${BRAND.proseName} cannot say what it did. Check Recent work, or run it again from the terminal for full output.`;
-          this.message = "That did not finish cleanly.";
+          this.message = `That did not finish cleanly.${this.mentionNote}`;
         } else {
           this.status = "done";
-          this.message = this.filesWritten.length
+          this.message = (this.filesWritten.length
             ? `Done — ${this.filesWritten.length} file${this.filesWritten.length === 1 ? "" : "s"} changed. Read the result below.`
-            : "Done — no files were changed. Read the result below.";
+            : "Done — no files were changed. Read the result below.") + this.mentionNote;
         }
         if (this.summary) this.record("assistant", this.summary);
       } catch (e) {
         const text = clean(e instanceof Error ? e.message : String(e), 1000);
         if (this.stopRequested) {
           this.status = "stopped";
-          this.message = `Stopped. Anything ${BRAND.proseName} already changed stays changed — Undo above can put files back.`;
+          this.message = `Stopped. Anything ${BRAND.proseName} already changed stays changed — Undo above can put files back.${this.mentionNote}`;
         } else {
           this.status = "failed";
           this.error = text;
-          this.message = "That did not finish cleanly. The reason is below — nothing was hidden.";
+          this.message = `That did not finish cleanly. The reason is below — nothing was hidden.${this.mentionNote}`;
         }
       } finally {
         // No approval may outlive its run.

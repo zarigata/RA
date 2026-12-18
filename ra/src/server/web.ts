@@ -7222,7 +7222,14 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
   const validated = await readPromptBody(req);
   if (!validated.ok) return validated.response;
   const manager = boardRunManager(deps);
-  let executorPrompt = validated.prompt;
+  // W1-M4 residual: expand @mentions in the USER'S words only, against
+  // the daemon cwd — @img.png attaches as a provider payload image,
+  // @file inlines (TUI parity), refusals placeholder honestly. A skill
+  // body is author content and is never expanded; the expanded user
+  // text is what $ARGUMENTS receives. Title/record keep the raw words.
+  const { expandMentionsWithImages } = await import("../tools/index.ts");
+  const expanded = expandMentionsWithImages(validated.prompt, deps.cwd ?? process.cwd());
+  let executorPrompt = expanded.text;
   let skillRun: { name: string; source: string; plainName: string } | null = null;
   if (validated.skill !== undefined) {
     // "Use this skill": resolve server-side from the daemon-cwd
@@ -7256,7 +7263,7 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
       });
       const resolved = resolveBoardSkillRun(
         validated.skill,
-        validated.prompt,
+        expanded.text,
         { skills: withBodies, diagnostics: registry.diagnostics },
         mod.substituteSkillArguments as (body: string, args: string) => string,
       );
@@ -7274,13 +7281,18 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
   }
   const snapshot = manager.start(
     executorPrompt,
-    skillRun
-      ? {
-          title: validated.prompt,
-          skill: skillRun,
-          recordPrompt: `Using the ${skillRun.name} skill: ${validated.prompt}`,
-        }
-      : {},
+    {
+      ...(skillRun
+        ? {
+            title: validated.prompt,
+            skill: skillRun,
+            recordPrompt: `Using the ${skillRun.name} skill: ${validated.prompt}`,
+          }
+        : { title: validated.prompt, recordPrompt: validated.prompt }),
+      ...(expanded.images.length ? { images: expanded.images } : {}),
+      ...(expanded.attached.length ? { attachedImages: expanded.attached } : {}),
+      ...(expanded.refused.length ? { refusedMentions: expanded.refused } : {}),
+    },
   );
   if (!snapshot) {
     return apiJson(

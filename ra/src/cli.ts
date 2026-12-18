@@ -3915,6 +3915,11 @@ if (args[0] === "run") {
       stages: runAgent ? [runAgent] : runQuick ? ["thoth", "ptah"] : undefined,
       cwd: runCwd,
       quiet: true,
+      expandMentions: true,
+      onMentions: (info: { attached: string[]; refused: string[] }) => {
+        for (const f of info.attached) console.error(`${APP_NAME} run: attached image ${f}`);
+        for (const r of info.refused) console.error(`${APP_NAME} run: image not attached: ${r}`);
+      },
       ...(sink ? { onEvent: sink.emit, runId } : {}),
       ...(runModel ? { modelOverride: runModel } : {}),
       ...(runMaxTurns ? { maxSteps: runMaxTurns } : {}),
@@ -4099,6 +4104,11 @@ if (task) {
       stages,
       cwd: flagValue("--cwd") ?? process.cwd(),
       quiet: asJson,
+      expandMentions: true,
+      onMentions: (info: { attached: string[]; refused: string[] }) => {
+        for (const f of info.attached) console.error(`${APP_NAME} task: attached image ${f}`);
+        for (const r of info.refused) console.error(`${APP_NAME} task: image not attached: ${r}`);
+      },
       ...(flagValue("--model") ? { modelOverride: flagValue("--model") } : {}),
       ...(flagValue("--effort") ? { effort: flagValue("--effort") as "low" | "standard" | "high" } : {}),
       ...(args.includes("--auto-approve") ? { permissionMode: "auto" as const } : flagValue("--permission-mode") ? { permissionMode: flagValue("--permission-mode") as "ask" | "auto" | "read-only" | "plan" } : {}),

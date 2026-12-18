@@ -610,11 +610,15 @@ flag contract, and model/effort switching. These items are
 - **Share links, voice input, desktop app** — non-goals for V1.0.
   The Board web UI is the visual surface; transcripts export via
   `ra session export` / `ra export`.
-- **Image attach** — `@img.png` mentions in the TUI attach the image
-  to the provider payload (png/jpeg/gif/webp, sniffed by content;
-  vision-capable model required). CLI `ra run` and the Board composer
-  don't expand `@mentions` yet. `@file` mentions and `@file#L37-42`
-  ranges work in the TUI.
+- **Image attach** — `@img.png` mentions attach the image to the
+  provider payload (png/jpeg/gif/webp, sniffed by content;
+  vision-capable model required) in the TUI, CLI `ra run` / `ra task`,
+  slash roles (`/code`, `/quick`, …), and the Board composer (user
+  words only — skill bodies are never expanded). Caps: 4 images /
+  5 MiB per turn; oversize, unsupported, missing, or
+  project-escaping mentions are refused by name, never inlined as
+  binary. `@file` mentions and `@file#L37-42` ranges expand on the
+  same surfaces. Bench/IDE task prompts stay literal.
 
 ## Contributing
 

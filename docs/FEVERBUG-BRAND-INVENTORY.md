@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4029 tracked text files (plus filename matches);
-50938 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4030 tracked text files (plus filename matches);
+50952 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8271 |
-| internal-id | 6369 |
+| brand-label | 8275 |
+| internal-id | 6379 |
 | historical | 36262 |
 | gated | 36 |
 
@@ -41,21 +41,21 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 835 | 711 | 505 | 10 | 2061 |
-| cli-help-version-startup | 745 | 400 | 0 | 4 | 1149 |
+| readme-docs-wiki | 836 | 711 | 505 | 10 | 2062 |
+| cli-help-version-startup | 747 | 400 | 0 | 4 | 1151 |
 | prompts-agents | 31 | 19 | 0 | 0 | 50 |
-| board-browser | 82 | 73 | 0 | 0 | 155 |
+| board-browser | 82 | 76 | 0 | 0 | 158 |
 | session-export-logs | 36 | 20 | 30 | 0 | 86 |
 | theme | 4 | 11 | 0 | 0 | 15 |
 | install-update-release | 113 | 151 | 0 | 1 | 265 |
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
 | social-release-assets | 2114 | 2369 | 370 | 0 | 4853 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 2994 | 1222 | 0 | 11 | 4227 |
+| tests | 2995 | 1224 | 0 | 11 | 4230 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
-| other-source | 1106 | 1005 | 0 | 2 | 2113 |
-| other | 92 | 370 | 0 | 0 | 462 |
+| other-source | 1106 | 1009 | 0 | 2 | 2117 |
+| other | 92 | 371 | 0 | 0 | 463 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,11 +66,11 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33286 |
-| anubis | 4606 |
+| ra | 33291 |
+| anubis | 4614 |
 | legacyPath | 4322 |
 | raEnv | 3816 |
-| egyptian | 2795 |
+| egyptian | 2796 |
 | anubisEnv | 1343 |
 | filename | 495 |
 | relicAgent | 145 |
@@ -130,7 +130,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 |---|---:|
 | `anubis/test.sh` | 922 |
 | `ra/src/cli.ts` | 513 |
-| `ra/src/cli-help.ts` | 136 |
+| `ra/src/cli-help.ts` | 138 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-120.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-40.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-80.txt` | 105 |
@@ -144,10 +144,10 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 82 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 82 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 82 |
+| `README.md` | 76 |
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-120.txt` | 75 |
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-40.txt` | 75 |
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-80.txt` | 75 |
-| `README.md` | 75 |
 | `ra/tests/plain-defaults.test.ts` | 70 |
 | `ra/src/intelligence-config.ts` | 59 |
 | `ra/src/i18n.ts` | 57 |
@@ -169,14 +169,14 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
-| `scripts/offline-tests.txt` | 294 |
+| `scripts/offline-tests.txt` | 295 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 207 |
 | `anubis/test.sh` | 145 |
 | `anubis/src/config.ts` | 117 |
 | `ra/src/cli-help.ts` | 91 |
 | `docs/ADAPTIVE_HYBRID.md` | 87 |
-| `ra/src/commands/index.ts` | 81 |
+| `ra/src/commands/index.ts` | 82 |
 | `ra/tests/config-discovery-compiled.test.ts` | 72 |
 
 ## Top historical files (untouched)

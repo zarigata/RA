@@ -750,6 +750,10 @@ export interface ExpandedMentions {
   images: import("../../../anubis/src/ollama.ts").ChatImage[];
   /** Paths actually attached, in mention order (for the transcript note). */
   attached: string[];
+  /** Honest refusal notes ("path — reason") for image/binary mentions
+   *  that were NOT attached, in mention order. Surfaces name these to
+   *  the user; the placeholder in `text` names them to the model. */
+  refused: string[];
 }
 
 /**
@@ -758,58 +762,82 @@ export interface ExpandedMentions {
  * image files attach as provider payload images with a text placeholder
  * in the prompt (the placeholder is what history/transcripts keep — the
  * base64 never persists). Oversize / over-count / unsupported-format /
- * fake-image mentions become honest "not attached" placeholders; binary
- * files are never inlined as utf-8 garbage. Unresolvable mentions are
- * left as-is (so the model can still see the token).
+ * fake-image / missing / project-escaping image mentions become honest
+ * "not attached" placeholders (recorded in `refused`); binary files are
+ * never inlined as utf-8 garbage. Unresolvable non-image mentions are
+ * left as-is (so the model can still see the token). Sentence
+ * punctuation after a mention ("@shot.png?") is not part of the path.
  */
 export function expandMentionsWithImages(input: string, cwd: string): ExpandedMentions {
   const images: ExpandedMentions["images"] = [];
   const attached: string[] = [];
-  const text = input.replace(/@([^\s@]+)/g, (full, rawPath: string) => {
+  const refused: string[] = [];
+  const refuse = (path: string, reason: string, suffix: string) => {
+    refused.push(`${path} — ${reason}`);
+    return `[image not attached: ${path} — ${reason}]${suffix}`;
+  };
+  const text = input.replace(/@([^\s@]+)/g, (full, rawToken: string) => {
     // Skip email-like tokens and bare @.
-    if (!rawPath || rawPath.includes("@")) return full;
+    if (!rawToken || rawToken.includes("@")) return full;
+    // Trailing sentence punctuation is prose, not path ("@shot.png?").
+    const punctM = rawToken.match(/^(.*?)([.,;:!?)\]]+)$/);
+    const rawPath = punctM ? punctM[1]! : rawToken;
+    const suffix = punctM ? punctM[2]! : "";
+    if (!rawPath) return full;
     const rangeM = rawPath.match(/^(.+?)#L(\d+)(?:-(\d+))?$/);
     const path = rangeM ? rangeM[1]! : rawPath;
+    const imageish = IMAGE_EXT.test(path);
     try {
       const abs = safePath(cwd, path);
-      if (!existsSync(abs) || statSync(abs).isDirectory()) return full;
+      if (!existsSync(abs) || statSync(abs).isDirectory()) {
+        // A missing image mention is named honestly (the user asked for
+        // a picture; silence would let the model hallucinate one).
+        // Missing non-image mentions stay literal (@scope/pkg, typos).
+        if (imageish && !existsSync(abs)) return refuse(path, "file not found in this project", suffix);
+        return full;
+      }
       const size = statSync(abs).size;
-      if (IMAGE_EXT.test(path)) {
-        if (rangeM) return `[image not attached: ${path} — line ranges don't apply to images; mention it without #L]`;
-        if (/\.(svg|bmp)$/i.test(path)) return `[image not attached: ${path} — svg/bmp aren't sent to vision models; convert to png/jpeg/webp]`;
-        if (size > MAX_IMAGE_BYTES) return `[image not attached: ${path} — ${(size / 1048576).toFixed(1)} MB exceeds the ${MAX_IMAGE_BYTES / 1048576} MB attachment cap]`;
-        const buf = readFileSync(abs);
-        const mime = sniffImageMime(buf);
-        if (!mime) return `[image not attached: ${path} — file contents aren't a png/jpeg/gif/webp image]`;
-        if (images.length >= MAX_ATTACHED_IMAGES) return `[image not attached: ${path} — at most ${MAX_ATTACHED_IMAGES} images per turn]`;
+      const attach = (mime: string, buf: Buffer) => {
+        if (size > MAX_IMAGE_BYTES) return refuse(path, `${(size / 1048576).toFixed(1)} MB exceeds the ${MAX_IMAGE_BYTES / 1048576} MB attachment cap`, suffix);
+        if (images.length >= MAX_ATTACHED_IMAGES) return refuse(path, `at most ${MAX_ATTACHED_IMAGES} images per turn`, suffix);
         images.push({ mime, dataBase64: buf.toString("base64") });
         attached.push(path);
-        return `[image attached: ${path} (${mime}, ${size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KB`})]`;
+        return `[image attached: ${path} (${mime}, ${size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KB`})]${suffix}`;
+      };
+      if (imageish) {
+        if (rangeM) return refuse(path, "line ranges don't apply to images; mention it without #L", suffix);
+        if (/\.(svg|bmp)$/i.test(path)) return refuse(path, "svg/bmp aren't sent to vision models; convert to png/jpeg/webp", suffix);
+        if (size > MAX_IMAGE_BYTES) return refuse(path, `${(size / 1048576).toFixed(1)} MB exceeds the ${MAX_IMAGE_BYTES / 1048576} MB attachment cap`, suffix);
+        const buf = readFileSync(abs);
+        const mime = sniffImageMime(buf);
+        if (!mime) return refuse(path, "file contents aren't a png/jpeg/gif/webp image", suffix);
+        return attach(mime, buf);
       }
       const buf = readFileSync(abs);
       // A sniffed image under a non-image name attaches the same way.
       const sniffed = rangeM ? null : sniffImageMime(buf);
-      if (sniffed) {
-        if (size > MAX_IMAGE_BYTES) return `[image not attached: ${path} — ${(size / 1048576).toFixed(1)} MB exceeds the ${MAX_IMAGE_BYTES / 1048576} MB attachment cap]`;
-        if (images.length >= MAX_ATTACHED_IMAGES) return `[image not attached: ${path} — at most ${MAX_ATTACHED_IMAGES} images per turn]`;
-        images.push({ mime: sniffed, dataBase64: buf.toString("base64") });
-        attached.push(path);
-        return `[image attached: ${path} (${sniffed}, ${size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KB`})]`;
-      }
+      if (sniffed) return attach(sniffed, buf);
       // Binary guard: NUL bytes in the head = not text; never inline garbage.
-      if (buf.subarray(0, 8192).includes(0)) return `[binary file not inlined: ${path} (${size} B)]`;
+      if (buf.subarray(0, 8192).includes(0)) {
+        refused.push(`${path} — binary file not inlined (${size} B)`);
+        return `[binary file not inlined: ${path} (${size} B)]${suffix}`;
+      }
       const content = buf.toString("utf-8");
-      if (!rangeM) return `\`\`\`${path}\n${content}\n\`\`\``;
+      if (!rangeM) return `\`\`\`${path}\n${content}\n\`\`\`${suffix}`;
       const start = Math.max(1, Number(rangeM[2]));
       const end = rangeM[3] ? Math.max(start, Number(rangeM[3])) : start;
       const lines = content.split("\n");
       const slice = lines.slice(start - 1, end).map((l, i) => `${start + i}|${l}`).join("\n");
-      return `\`\`\`${path}#L${start}-${Math.min(end, lines.length)}\n${slice}\n\`\`\``;
+      return `\`\`\`${path}#L${start}-${Math.min(end, lines.length)}\n${slice}\n\`\`\`${suffix}`;
     } catch {
+      // safePath escape (../, symlink out) or unreadable: never read
+      // outside the project, and never distinguish escape from missing
+      // (no existence oracle for paths outside the project).
+      if (imageish) return refuse(path, "file not found in this project", suffix);
       return full;
     }
   });
-  return { text, images, attached };
+  return { text, images, attached, refused };
 }
 
 /**

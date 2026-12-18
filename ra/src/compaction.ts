@@ -32,6 +32,10 @@ import { loadMemoryChain, loadRules } from "./rules.ts";
 export interface CompactionMessage {
   role: "system" | "user" | "assistant";
   content: string;
+  /** W1-M4: attached images ride the task-anchor message; head/tail
+   *  are kept by reference through compaction and prune, so images
+   *  survive the fold (pinned in image-mention-surfaces.test.ts). */
+  images?: import("../../anubis/src/ollama.ts").ChatImage[];
 }
 
 export interface CompactionPlanV2 {

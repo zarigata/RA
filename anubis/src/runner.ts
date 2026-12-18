@@ -51,6 +51,12 @@ export interface RunResult {
   sharedSurface?: SharedRunStamp;
   /** ROADMAP 632: long-horizon caps + reconciled totals (absent unless opted in). */
   longHorizon?: LongHorizonRecord;
+  /** W1-M4 residual: image paths attached via @mention expansion
+   *  (absent when no expansion ran or nothing attached). */
+  attachedImages?: string[];
+  /** W1-M4 residual: honest refusal notes for image mentions that
+   *  were not attached (absent when none). */
+  refusedMentions?: string[];
 }
 
 export function loadConfig(root: string): RaConfig {
@@ -178,6 +184,22 @@ export interface RunFullDevTaskOptions {
    *  pipeline checkpoint after every stage; resume skips completed
    *  stages with totals reconciled. Absent = unchanged. */
   longHorizon?: { caps?: LongHorizonCaps; checkpointPath?: string; resumeCheckpoint?: string };
+  /** W1-M4 residual: expand @mentions in the task against cwd before
+   *  stages run — @img.png attaches as a provider payload image on
+   *  every stage, @file inlines (TUI parity). Opt-in per surface:
+   *  user-word entry points (CLI run/task, /quick) set it; bench/IDE
+   *  prompts stay literal so recorded tasks never silently change.
+   *  The original task string remains the run identity (checkpoint
+   *  matching, last-run, history, plan artifact); only stage prompts
+   *  see the expanded text. */
+  expandMentions?: boolean;
+  /** W1-M4 residual: pre-attached images (Board expands only the
+   *  user's words, then threads the payload here). Rides every stage
+   *  like expandMentions attachments. */
+  images?: import("./ollama.ts").ChatImage[];
+  /** Called once after mention expansion with attached/refused notes
+   *  (CLI names them on stderr; stdout contracts stay clean). */
+  onMentions?: (info: { attached: string[]; refused: string[] }) => void;
 }
 
 export async function runFullDevTask(
@@ -186,6 +208,23 @@ export async function runFullDevTask(
 ): Promise<RunResult> {
   const root = opts.root ?? join(import.meta.dir, "..");
   const workDir = opts.cwd ?? process.cwd();
+  // W1-M4 residual: one expansion, reused seam (tools/index.ts), before
+  // any stage runs. `task` itself is never rewritten (identity above).
+  let stageTask = task;
+  let stageImages = opts.images;
+  let attachedImages: string[] | undefined;
+  let refusedMentions: string[] | undefined;
+  if (opts.expandMentions) {
+    const { expandMentionsWithImages } = await import("../../ra/src/tools/index.ts");
+    const expanded = expandMentionsWithImages(task, workDir);
+    stageTask = expanded.text;
+    if (expanded.images.length) stageImages = [...(stageImages ?? []), ...expanded.images];
+    if (expanded.attached.length) attachedImages = expanded.attached;
+    if (expanded.refused.length) refusedMentions = expanded.refused;
+    if (expanded.attached.length || expanded.refused.length) {
+      opts.onMentions?.({ attached: expanded.attached, refused: expanded.refused });
+    }
+  }
   // ROADMAP 506: on a shared surface the personal-secret env is
   // dropped by name before anything loads it (config overrides and
   // stage runs alike); the stamp rides the run record.
@@ -309,7 +348,7 @@ export async function runFullDevTask(
     const stageT0 = Date.now();
     const prior = outputs.map((o) => `[${o.stage}]: ${o.content.slice(-6000)}`).join("\n");
     const sessionCtx = outputs.length === 0 && opts.sessionContext ? `\n\nPrior session conversation (continue from it):\n${opts.sessionContext.slice(-8000)}` : "";
-    const prompt = `User goal: ${task}\n\nYour assignment (${stage}): ${ROLE_PROMPTS[stage] ?? "Complete your assigned role."}${sessionCtx}${prior ? `\n\nPrior work (verify against actual files):\n${prior}` : ""}`;
+    const prompt = `User goal: ${stageTask}\n\nYour assignment (${stage}): ${ROLE_PROMPTS[stage] ?? "Complete your assigned role."}${sessionCtx}${prior ? `\n\nPrior work (verify against actual files):\n${prior}` : ""}`;
     let stageFallbacks: RunResult["outputs"][number]["fallbacks"];
     let stageStatus: "done" | "degraded" | "failed" = "done";
     let stageTokensIn = 0;
@@ -338,6 +377,7 @@ export async function runFullDevTask(
           ...(opts.effort ? { effort: opts.effort } : {}),
           ...(opts.questionSurface ? { questionSurface: opts.questionSurface } : {}),
           ...(steerPoll ? { steerPoll } : {}),
+          ...(stageImages?.length ? { images: stageImages } : {}),
         });
       stageTokensIn = result.tokensIn ?? 0;
       stageTokensOut = result.tokensOut ?? 0;
@@ -492,7 +532,7 @@ export async function runFullDevTask(
     console.log("again: ra again --quick --verify");
   }
 
-  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, ...(planArtifact ? { plan: planArtifact, planStatus, ...(planBlocked ? { planBlocked } : {}) } : {}), ...(sharedStamp ? { sharedSurface: sharedStamp } : {}), ...(lhActive ? { longHorizon: { caps: lhCaps, totals: lhTotalsNow(), ...(lhCheckpointPath ? { checkpointPath: lhCheckpointPath } : {}), ...(lhResumedFrom ? { resumedFrom: lhResumedFrom } : {}) } } : {}) };
+  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, ...(planArtifact ? { plan: planArtifact, planStatus, ...(planBlocked ? { planBlocked } : {}) } : {}), ...(sharedStamp ? { sharedSurface: sharedStamp } : {}), ...(lhActive ? { longHorizon: { caps: lhCaps, totals: lhTotalsNow(), ...(lhCheckpointPath ? { checkpointPath: lhCheckpointPath } : {}), ...(lhResumedFrom ? { resumedFrom: lhResumedFrom } : {}) } } : {}), ...(attachedImages ? { attachedImages } : {}), ...(refusedMentions ? { refusedMentions } : {}) };
   });
 }
 

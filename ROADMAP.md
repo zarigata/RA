@@ -538,6 +538,34 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   turn; deferred search indexing for skills/agents catalogs; recorded-
   lane bench token-delta proof (no paid runs) still owed — item stays
   open on those.
+  *Partial 2 2026-12-18 (loop iteration, `4ee54b9`, agent catalog):*
+  gap verified — TASK hint echoed all 76 role names every turn
+  (1101 chars / ~276 est. tokens), over-budget categories collapsed
+  to a human-only /agents pointer, descriptions never shown; skills
+  already deferred (SKILL list on demand, one hint line). Now
+  `renderAgentCatalogHint`/`searchAgentCatalog`
+  (`ra/src/agents/catalog.ts`): catalogs <=20 legacy grouped
+  verbatim; larger pin the core head (8), name per-category counts,
+  advertise `AGENTSEARCH <query>` — ranked discovery over
+  role/category/description (exact > prefix > substring > category
+  > description, every term must match, 20-result cap with
+  remainder named, hostile empty/huge bounded, hidden system agents
+  never surfaced even if passed in). Verb wired through split/hook/
+  subset/capability gates (rides the `task` entry; critic refused
+  by name, planner allowed) and dispatch over the visible catalog.
+  Shipped hint 283 chars / ~71 est. tokens (was 1101/~276), every
+  one of 76 agents reachable by exact-role search (test-pinned).
+  Proof: `ra/tests/agent-catalog-economy.test.ts` +15 registered
+  offline; scoped neighbours 44/0 + 48/0; negative control
+  threshold-neutered 5 fail, restored 15/0; full ra offline
+  temp-HOME 4 chunks 4774 pass / 2 skip / 3 fail — fails all
+  solo-proven outside slice (pack-inventory temp-HOME x2, solo
+  real-HOME 7/0; brand-inventory drift regen in slice, solo 12/0)
+  -> effective 4777/0; anubis full 410 pass / 5 skip / 0 fail
+  across 43 files. No Board/TUI surface changed, no captures.
+  Residuals: native verb catalog still echoed in full every turn;
+  recorded-lane bench token-delta proof (no paid runs) still owed —
+  item stays open on those.
 - [ ] Matrix-refresh candidates 2026-12-07 (meta-watch delta=2 below threshold + web sweep; EXTENDED 2026-12-08): `mai-code-1-flash` (Microsoft MAI, 5B active, Copilot/VS Code built-in — new family, no profile), `jev-router` (Typesafe router product at usage #7 / 5.74T — router-class profile, extends jev-1.13/1.14), `nemotron-cascade-14b` (NVIDIA open 14B, NeurIPS Best Paper, beats R1-0528 teacher on coding [maker numbers] — local-lane candidate, bench on LAN Ollama via P6.3); `minimax-m4` evidence refresh (API live, Agent Arena #1 open 1,194 pts $0.35/task [secondary], weights release claims conflicting — bench only on a served route). Proof = profiles land through the smoke gate, HARNESS_MATRIX.md rows carry dated evidence tiers.
 - [ ] Code Mode slice — programmatic tool composition (2026-12-07 meta-watch): model-authored ephemeral JS tool script (parallel calls, chained results, only script output returns to context) behind a pre-run classifier review, with per-call permission rules + PreToolUse hooks still enforced inside and hook-timeout fail-closed (Claude Code Code Mode shape; independent measurements 15–77% input-token drops, task-dependent, Anthropic publishes none). RA's saved workflows are lead-authored plan-in-code; this is the model-authored ephemeral form. Proof = recorded-lane bench: same tasks via script vs direct calls, token delta measured with zero task-success regression; hook-timeout-inside-script refuses by name (test).
 - [x] MCP Tasks + Skills client (2026-12-07 meta-watch, extends MCP resilience item): Skills-over-MCP client (`skills/list`/`skills/get`, SEP-2640 Beta) with digest-bound approval — approving a server approves instructions it can rewrite, so skill content is pinned by digest and revoked on change (512-entry / 16 MiB limits enforced); Tasks client (SEP-2663 Beta→Core) for long server ops (ticket + poll, agent keeps working). Proof = fake MCP server suite: skill loads only after digest approval, changed skill re-prompts, task ticket completes out-of-band and is collected by name.

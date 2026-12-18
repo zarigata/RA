@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4040 tracked text files (plus filename matches);
-51056 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4041 tracked text files (plus filename matches);
+51062 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8316 |
-| internal-id | 6433 |
+| brand-label | 8321 |
+| internal-id | 6434 |
 | historical | 36271 |
 | gated | 36 |
 
@@ -51,10 +51,10 @@ single count.
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
 | social-release-assets | 2119 | 2373 | 373 | 0 | 4865 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 3026 | 1259 | 0 | 11 | 4296 |
+| tests | 3032 | 1260 | 0 | 11 | 4303 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
-| other-source | 1111 | 1018 | 0 | 2 | 2131 |
+| other-source | 1110 | 1018 | 0 | 2 | 2130 |
 | other | 92 | 377 | 0 | 0 | 469 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
@@ -66,8 +66,8 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33337 |
-| anubis | 4618 |
+| ra | 33342 |
+| anubis | 4619 |
 | legacyPath | 4325 |
 | raEnv | 3854 |
 | egyptian | 2806 |

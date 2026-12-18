@@ -2061,6 +2061,36 @@ minimal arm); token hunger ≠ score. Queue, in order:
   enforcement of uncapped bound not implemented; no live
   ablation runner without director budget (bench seam now wired
   for it).
+  *Max-steps bench seam closed 2026-12-18 (loop iteration,
+  `e1c17a6`):* gap verified — the max-steps ablation variant moved
+  `limits.maxSteps` in resolved-config, but the bench seam dropped
+  it: `scaffoldPoliciesFromArmRunConfig` carried only the three
+  policies and `buildScaffold` always stamped `BENCH_MAX_STEPS`
+  (24), so a variant run through the seam would silently execute
+  24 steps under its variant label. Now `ScaffoldPolicies.maxSteps`
+  (integer 1..256, same bound as the planner; hostile refused by
+  name, never clamped): unset = pinned bound, version/records
+  byte-identical; set = `scaffold.maxSteps` carries it into the
+  live lane, version gains `+maxsteps=N`, meta/row/summary stamp
+  it, resolved-config stamps the opted bound, resume mismatch
+  refuses via the existing suffix check. Bridge includes the bound
+  only when non-default (base arm = no policy); both lanes validate
+  a hand-built scaffold's bound before any model call. Explicit
+  pinned bound = plain behaviour, suffix still marks the opt-in.
+  Uncapped stays unrepresented by design. Proof:
+  `ra/tests/bench-scaffold-policies.test.ts` 14/0 (+2 tests:
+  resolver hostile matrix, scaffold bound/arm/explicit-default,
+  lane hostile bounds, bridge variant + hostile, runBench stamps
+  + resolved limit); negative control pre-fix src 6 pass / 8 fail;
+  scoped neighbours 90/0 + 110/0; full ra offline temp-HOME
+  4 chunks 4,948 pass / 2 skip / 4 fail — pack-inventory
+  temp-HOME x2 + sessions-pagination 5 s contention timeout +
+  brand-inventory drift, all solo-proven outside slice (real-HOME
+  31/0, brand regen + 12/0) -> effective 4,952/0, 2 skip; anubis
+  full 410 pass / 5 skip / 0 fail across 43 files. No UI changed,
+  no captures. Residuals unchanged: per-entry Lens read,
+  grok-build unverified, no live ablation runner without director
+  budget.
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

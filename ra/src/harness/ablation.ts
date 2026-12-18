@@ -193,7 +193,7 @@ export const ABLATION_VARIABLES = {
     fields: ["settings.reasoningInHistory"],
   },
   "max-steps": {
-    describe: "loop bound (max steps; board runs uncapped, RA bench bound is pinned — uncapped is not represented, budget gates own that call)",
+    describe: "loop bound (max steps 1..256; enforced live via the bench scaffold maxSteps policy — scaffoldPoliciesFromArmRunConfig → Scaffold.maxSteps → live lane; uncapped is not represented, budget gates own that call)",
     fields: ["limits.maxSteps"],
   },
 } as const;

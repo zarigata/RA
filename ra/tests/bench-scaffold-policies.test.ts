@@ -48,6 +48,9 @@ describe("resolveScaffoldPolicies", () => {
     expect(resolveScaffoldPolicies({ toolSet: "bash-only" })).toEqual({ toolSet: "bash-only" });
     expect(resolveScaffoldPolicies({ compactionPolicy: "none", reasoningInHistory: "keep", toolSet: "generic" }))
       .toEqual({ compactionPolicy: "none", reasoningInHistory: "keep", toolSet: "generic" });
+    expect(resolveScaffoldPolicies({ maxSteps: 1 })).toEqual({ maxSteps: 1 });
+    expect(resolveScaffoldPolicies({ maxSteps: 256 })).toEqual({ maxSteps: 256 });
+    expect(resolveScaffoldPolicies({ maxSteps: undefined })).toEqual({});
   });
 
   test("hostile values refused by name, never coerced (incl. huge/empty/wrong-type)", () => {
@@ -62,6 +65,10 @@ describe("resolveScaffoldPolicies", () => {
     }
     expect(() => resolveScaffoldPolicies({ compaction: "prune" })).toThrow(/Invalid scaffoldPolicies key: "compaction"/);
     expect(() => resolveScaffoldPolicies({ ["k".repeat(10_000)]: "prune" })).toThrow(/Invalid scaffoldPolicies key/);
+    for (const bad of [0, -1, 257, 1.5, NaN, Infinity, "8", "", null, true, {}, [8]]) {
+      expect(() => resolveScaffoldPolicies({ maxSteps: bad })).toThrow(/Invalid maxSteps/);
+    }
+    expect(() => resolveScaffoldPolicies({ maxSteps: 0 })).toThrow(/Invalid maxSteps: "0"/);
   });
 
   test("suffix deterministic, empty when unset", () => {
@@ -70,6 +77,7 @@ describe("resolveScaffoldPolicies", () => {
       .toBe("+compaction=prune+toolset=bash-only");
     expect(scaffoldPolicySuffix({ compactionPolicy: "none", reasoningInHistory: "strip", toolSet: "minimal" }))
       .toBe("+compaction=none+reasoning=strip+toolset=minimal");
+    expect(scaffoldPolicySuffix({ maxSteps: 8 })).toBe("+maxsteps=8");
   });
 });
 
@@ -108,7 +116,28 @@ describe("buildScaffold policies", () => {
     expect(scaffoldPolicyRunOptions(all)).toEqual({ compactionPolicy: "none", reasoningInHistory: "keep", toolSet: "generic" });
   });
 
+  test("maxSteps policy: scaffold bound carries it, prompt/tools untouched, default explicit = plain bound", () => {
+    const plain = buildScaffold(task, genericProfile());
+    const sc = buildScaffold(task, genericProfile(), { maxSteps: 8 });
+    expect(sc.maxSteps).toBe(8);
+    expect(sc.version).toBe(`${SCAFFOLD_VERSION}+maxsteps=8`);
+    expect(sc.system).toBe(plain.system);
+    expect(sc.tools).toEqual(plain.tools);
+    expect(scaffoldPolicyRunOptions(sc)).toEqual({ maxSteps: 8 });
+    const arm = buildScaffold(task, minimalProfile(), { maxSteps: 256 });
+    expect(arm.maxSteps).toBe(256);
+    expect(arm.version).toBe(`${SCAFFOLD_VERSION}+minimal+maxsteps=256`);
+    // Explicit pinned bound: same behaviour as unset, suffix still
+    // marks the opt-in so the record cannot pass as a plain row.
+    const explicit = buildScaffold(task, genericProfile(), { maxSteps: plain.maxSteps });
+    expect(explicit.maxSteps).toBe(plain.maxSteps);
+    expect(explicit.version).toBe(`${SCAFFOLD_VERSION}+maxsteps=${plain.maxSteps}`);
+    expect(scaffoldPolicyRunOptions(explicit)).toEqual({});
+  });
+
   test("hostile policies throw at build time (before any lane/model call)", () => {
+    expect(() => buildScaffold(task, genericProfile(), { maxSteps: 0 })).toThrow(/Invalid maxSteps/);
+    expect(() => buildScaffold(task, genericProfile(), { maxSteps: "8" } as never)).toThrow(/Invalid maxSteps/);
     expect(() => buildScaffold(task, genericProfile(), { toolSet: "banana" } as never)).toThrow(/Invalid toolSet.*banana/);
     expect(() => buildScaffold(task, genericProfile(), { compactionPolicy: "x".repeat(10_000) } as never))
       .toThrow(/Invalid compactionPolicy/);
@@ -125,6 +154,11 @@ describe("lane seams", () => {
     await expect(liveLane({} as RaConfig, {})(input)).rejects.toThrow(/Invalid toolSet.*banana/);
     const hostile2 = { ...buildScaffold(task, genericProfile()), compactionPolicy: null } as unknown as Scaffold;
     await expect(liveLane({} as RaConfig, {})({ ...input, scaffold: hostile2 })).rejects.toThrow(/Invalid compactionPolicy/);
+    for (const bound of [0, -3, 257, NaN, Infinity, "8"]) {
+      const hostileBound = { ...buildScaffold(task, genericProfile()), maxSteps: bound } as unknown as Scaffold;
+      await expect(recordedLane()({ ...input, scaffold: hostileBound })).rejects.toThrow(/Invalid maxSteps/);
+      await expect(liveLane({} as RaConfig, {})({ ...input, scaffold: hostileBound })).rejects.toThrow(/Invalid maxSteps/);
+    }
   });
 });
 
@@ -146,6 +180,18 @@ describe("ablation bridge (record-only)", () => {
     // Base arm carries no policies.
     expect(scaffoldPoliciesFromArmRunConfig(armRunConfig("generic"))).toEqual({});
     expect(scaffoldPoliciesFromArmRunConfig(armRunConfig("minimal"))).toEqual({});
+    // Max-steps variant: exactly its bound, and the scaffold runs it.
+    const plan = planAblation(armRunConfig("generic"), "max-steps", 8);
+    if (!plan.ok) throw new Error(`plan refused: ${plan.errors.join("; ")}`);
+    expect(plan.changedFields).toEqual(["limits.maxSteps"]);
+    const policies = scaffoldPoliciesFromArmRunConfig(plan.variant);
+    expect(policies).toEqual({ maxSteps: 8 });
+    const sc = buildScaffold(task, plan.variant.profile, policies);
+    expect(sc.maxSteps).toBe(8);
+    expect(scaffoldPolicyRunOptions(sc)).toEqual({ maxSteps: 8 });
+    // Hostile hand-built bound refuses at the bridge, never coerced.
+    expect(() => scaffoldPoliciesFromArmRunConfig({ ...armRunConfig("generic"), maxSteps: 0 }))
+      .toThrow(/Invalid maxSteps/);
   });
 });
 
@@ -198,6 +244,17 @@ describe("runBench stamping (recorded lane)", () => {
     expect(cfg.settings.compactionPolicy.kind).toBe("prune");
     expect(cfg.settings.reasoningInHistory).toBe("strip");
     expect(cfg.tools.verbs).toEqual(["bash", "done"]);
+  }, 60_000);
+
+  test("maxSteps opted in: scaffold bound, stamps, resolved-config limit all carry it", async () => {
+    const { summary, rows, meta, seen } = await recordedRun({ maxSteps: 8 });
+    const version = `${SCAFFOLD_VERSION}+maxsteps=8`;
+    expect(summary.scaffoldVersion).toBe(version);
+    expect(summary.scaffoldPolicies).toEqual({ maxSteps: 8 });
+    expect(meta?.scaffoldPolicies).toEqual({ maxSteps: 8 });
+    expect(rows[0]!.scaffoldPolicies).toEqual({ maxSteps: 8 });
+    expect(seen[0]!.maxSteps).toBe(8);
+    expect(summary.resolvedConfigs!.generic!.limits.maxSteps).toBe(8);
   }, 60_000);
 
   test("hostile run policies refused before controls/lane (zero lane calls)", async () => {

@@ -115,14 +115,21 @@ export interface Scaffold {
   toolSet?: ToolSetPreset;
 }
 
-/** The three opt-in run policies a bench scaffold can carry (P11.3). */
+/** The opt-in run policies a bench scaffold can carry (P11.3).
+ * maxSteps is the loop bound itself: unset = BENCH_MAX_STEPS (the
+ * pinned bench bound, records unchanged); set = scaffold.maxSteps
+ * carries it into the live lane and the resolved-config stamp, so a
+ * max-steps ablation variant runs the bound it is labelled with
+ * instead of silently running the default. */
 export interface ScaffoldPolicies {
   compactionPolicy?: CompactionPolicyKind;
   reasoningInHistory?: ReasoningInHistory;
   toolSet?: ToolSetPreset;
+  maxSteps?: number;
 }
 
-const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet"] as const;
+const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet", "maxSteps"] as const;
+const SCAFFOLD_POLICY_KEYS_TEXT = "compactionPolicy | reasoningInHistory | toolSet | maxSteps";
 
 /**
  * Validate opt-in scaffold policies by name. Unset/empty resolves to
@@ -134,14 +141,14 @@ export function resolveScaffoldPolicies(input: unknown): ScaffoldPolicies {
   if (input === undefined) return {};
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     throw new Error(
-      `Invalid scaffoldPolicies: ${JSON.stringify(String(input)).slice(0, 80)} (expected an object with compactionPolicy | reasoningInHistory | toolSet)`,
+      `Invalid scaffoldPolicies: ${JSON.stringify(String(input)).slice(0, 80)} (expected an object with ${SCAFFOLD_POLICY_KEYS_TEXT})`,
     );
   }
   const out: ScaffoldPolicies = {};
   for (const key of Object.keys(input)) {
     if (!(SCAFFOLD_POLICY_KEYS as readonly string[]).includes(key)) {
       throw new Error(
-        `Invalid scaffoldPolicies key: ${JSON.stringify(key).slice(0, 80)} (expected compactionPolicy | reasoningInHistory | toolSet)`,
+        `Invalid scaffoldPolicies key: ${JSON.stringify(key).slice(0, 80)} (expected ${SCAFFOLD_POLICY_KEYS_TEXT})`,
       );
     }
   }
@@ -153,6 +160,17 @@ export function resolveScaffoldPolicies(input: unknown): ScaffoldPolicies {
   if (reasoning !== undefined) out.reasoningInHistory = reasoning;
   const toolSet = resolveToolSet(raw.toolSet);
   if (toolSet !== undefined) out.toolSet = toolSet;
+  if (raw.maxSteps !== undefined) {
+    // Same bound the ablation planner accepts (1..256; uncapped is
+    // not represented). A coerced/clamped bound would mislabel the
+    // run record, so hostile values refuse by name.
+    if (typeof raw.maxSteps !== "number" || !Number.isInteger(raw.maxSteps) || raw.maxSteps < 1 || raw.maxSteps > 256) {
+      throw new Error(
+        `Invalid maxSteps: ${JSON.stringify(String(raw.maxSteps)).slice(0, 80)} (expected an integer loop bound in 1..256)`,
+      );
+    }
+    out.maxSteps = raw.maxSteps;
+  }
   return out;
 }
 
@@ -163,6 +181,7 @@ export function scaffoldPolicySuffix(policies: ScaffoldPolicies): string {
   if (policies.compactionPolicy !== undefined) parts.push(`compaction=${policies.compactionPolicy}`);
   if (policies.reasoningInHistory !== undefined) parts.push(`reasoning=${policies.reasoningInHistory}`);
   if (policies.toolSet !== undefined) parts.push(`toolset=${policies.toolSet}`);
+  if (policies.maxSteps !== undefined) parts.push(`maxsteps=${policies.maxSteps}`);
   return parts.length ? `+${parts.join("+")}` : "";
 }
 
@@ -173,10 +192,18 @@ export function scaffoldPolicySuffix(policies: ScaffoldPolicies): string {
  * model call, never coerced.
  */
 export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
+  // The bound lives on scaffold.maxSteps (single source the live
+  // lane passes to runTaskAgent). Validate it even at the default,
+  // so a hand-built scaffold with a hostile bound (0/NaN/huge) is
+  // refused by name in both lanes before any model call; surface it
+  // as a policy only when it differs from the pinned bench bound
+  // (explicit default = same behaviour as unset).
+  resolveScaffoldPolicies({ maxSteps: scaffold.maxSteps });
   return resolveScaffoldPolicies({
     ...(scaffold.compactionPolicy !== undefined ? { compactionPolicy: scaffold.compactionPolicy } : {}),
     ...(scaffold.reasoningInHistory !== undefined ? { reasoningInHistory: scaffold.reasoningInHistory } : {}),
     ...(scaffold.toolSet !== undefined ? { toolSet: scaffold.toolSet } : {}),
+    ...(scaffold.maxSteps !== BENCH_MAX_STEPS ? { maxSteps: scaffold.maxSteps } : {}),
   });
 }
 
@@ -187,12 +214,15 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
  * runner (director budget gates any live run).
  */
 export function scaffoldPoliciesFromArmRunConfig(
-  cfg: Pick<ArmRunConfig, "compactionPolicy" | "reasoningInHistory" | "toolSet">,
+  cfg: Pick<ArmRunConfig, "compactionPolicy" | "reasoningInHistory" | "toolSet" | "maxSteps">,
 ): ScaffoldPolicies {
   return resolveScaffoldPolicies({
     ...(cfg.compactionPolicy !== undefined ? { compactionPolicy: cfg.compactionPolicy } : {}),
     ...(cfg.reasoningInHistory !== undefined ? { reasoningInHistory: cfg.reasoningInHistory } : {}),
     ...(cfg.toolSet !== undefined ? { toolSet: cfg.toolSet } : {}),
+    // ArmRunConfig always carries a bound; only a non-default bound
+    // is an opt-in (base arm = pinned bench bound = no policy).
+    ...(cfg.maxSteps !== BENCH_MAX_STEPS ? { maxSteps: cfg.maxSteps } : {}),
   });
 }
 
@@ -219,6 +249,8 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies
   // leaves version/prompt/tools byte-identical to before.
   const resolved = resolveScaffoldPolicies(policies);
   const suffix = scaffoldPolicySuffix(resolved);
+  const { maxSteps: policyMaxSteps, ...carriedPolicies } = resolved;
+  const maxSteps = policyMaxSteps ?? BENCH_MAX_STEPS;
   const user = [
     `Task ${task.meta.id} (${task.meta.suite}, ${task.meta.difficulty}):`,
     "",
@@ -232,10 +264,10 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies
       system: ARM_INSTRUCTION,
       user,
       tools: profile.id === "minimal" ? MINIMAL_ARM_TOOLS : BENCH_TOOLS,
-      maxSteps: BENCH_MAX_STEPS,
+      maxSteps,
       profileHint: "",
       armId: profile.id,
-      ...resolved,
+      ...carriedPolicies,
     };
   }
   const profileHint = buildToolHint([...BENCH_TOOLS], [], profile);
@@ -244,10 +276,10 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies
     system: SCAFFOLD_HEAD + profileHint,
     user,
     tools: BENCH_TOOLS,
-    maxSteps: BENCH_MAX_STEPS,
+    maxSteps,
     profileHint,
     armId: profile.id === "generic" ? "generic" : "profile",
-    ...resolved,
+    ...carriedPolicies,
   };
 }
 
@@ -701,7 +733,7 @@ export interface BenchRunOptions {
   signal?: AbortSignal;
   /**
    * P11.3 residual: opt-in run policies for every cell's scaffold
-   * (compactionPolicy/reasoningInHistory/toolSet). Validated by name
+   * (compactionPolicy/reasoningInHistory/toolSet/maxSteps). Validated by name
    * before controls or any model call; unset = plain scaffold,
    * version and records unchanged. Live lane enforces them via
    * runTaskAgent options; recorded lane stamps only (no model ran).
@@ -1137,7 +1169,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
         toolVerbs: scaffoldPolicies.toolSet
           ? intersectToolSet(pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS], scaffoldPolicies.toolSet)!
           : pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS],
-        maxSteps: BENCH_MAX_STEPS,
+        maxSteps: scaffoldPolicies.maxSteps ?? BENCH_MAX_STEPS,
         ...(scaffoldPolicies.compactionPolicy !== undefined ? { compactionPolicy: scaffoldPolicies.compactionPolicy } : {}),
         ...(scaffoldPolicies.reasoningInHistory !== undefined ? { reasoningInHistory: scaffoldPolicies.reasoningInHistory } : {}),
         ...benchSettingsInputs(opts, liveLaneInputs),

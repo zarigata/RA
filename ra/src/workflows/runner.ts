@@ -28,6 +28,7 @@ import type { LegionTask, LlmRunner, TreeEmitter } from "../legion/types.ts";
 import { runLayeredMoa, type LayeredMoaResult } from "../moa/layers.ts";
 import { packRoot, packToLegionConfig, type ProjectPack } from "../packs/pack.ts";
 import { ANUBIS_HOME } from "../paths.ts";
+import { attributionFromModels, attributionFromStepOutputs, sanitizeModelAttribution } from "../model-attribution.ts";
 import { defaultRunsDir, saveRunRecord } from "./runs.ts";
 import {
   WorkflowConfigError,
@@ -488,6 +489,8 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
       tokensOut,
       costUsd: result.actualCostUsd,
       ms: Date.now() - t,
+      // ROADMAP 802: actual per-result models (fallbacks included).
+      ...(attributionFromModels(result.results.map((r) => r.model)) ? { model: attributionFromModels(result.results.map((r) => r.model)) } : {}),
     };
     await emitStep(step, nodeId, runId, out.status === "done" ? "done" : "error", out);
     return out;
@@ -723,6 +726,12 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
           costUsd: result.costUsd,
           ms: result.ms,
           testStatus: result.testStatus,
+          // ROADMAP 802: stamp only when a model actually ran — a
+          // denied spawn may carry the would-be model, tool steps
+          // run no model; both stay unattributed.
+          ...((step?.kind ?? "agent") === "agent" && result.status !== "denied" && sanitizeModelAttribution(result.model)
+            ? { model: sanitizeModelAttribution(result.model) }
+            : {}),
         };
         outputs.set(slot, out);
         spent += out.tokensIn + out.tokensOut;
@@ -779,6 +788,7 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
         costUsd: children.reduce((s, c) => s + c.costUsd, 0),
         ms: children.reduce((s, c) => Math.max(s, c.ms), 0),
         children,
+        ...(attributionFromStepOutputs(children) ? { model: attributionFromStepOutputs(children) } : {}),
       };
       outputs.set(step.id, out);
       // forEach refs name the template child id; alias it to the

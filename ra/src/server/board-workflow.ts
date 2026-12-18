@@ -40,6 +40,7 @@ import type { ChildStep, WorkflowDef, WorkflowStep } from "../workflows/types.ts
 import { makePendingApproval, type PendingApproval } from "./board-run.ts";
 import { plainApprovalText, plainDisplayName, plainInputName, plainMessageText, plainPathLabel, plainPlanCommand, plainProgressLine, plainQuotedSlugs, plainStepRole, plainStepTitle, plainStepTool, plainWriteScope, plainStructuredDefault, plainWorkflowDescription, plainWorkflowInputHelp } from "./plain-words.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
+import { attributionFromStepOutputs } from "../model-attribution.ts";
 
 export type WorkflowLaunchMode = "recorded" | "live";
 export type BoardWorkflowStatus = "idle" | "running" | "waiting-approval" | "done" | "failed" | "stopped";
@@ -502,6 +503,9 @@ export interface BoardWorkflowResult {
   tokensIn: number;
   tokensOut: number;
   costUsd: number;
+  /** Attribution from actual per-step models (ROADMAP 802); absent =
+   *  no model ran / unknown, never guessed. */
+  model?: string;
 }
 
 export type BoardWorkflowExecutor = (ctx: {
@@ -570,7 +574,7 @@ export interface BoardWorkflowManagerOptions {
   /** True while another Board run owns the page (composer run). */
   busyElsewhere?: () => boolean;
   cancelActive?: () => boolean;
-  recordSession?: (role: "user" | "assistant", content: string) => void;
+  recordSession?: (role: "user" | "assistant", content: string, model?: string) => void;
   tokenTtlMs?: number;
   approvalTimeoutMs?: number;
   now?: () => number;
@@ -615,6 +619,7 @@ async function defaultExecutor(ctx: Parameters<BoardWorkflowExecutor>[0]): Promi
     tokensIn: record.totals.tokensIn,
     tokensOut: record.totals.tokensOut,
     costUsd: record.totals.costUsd,
+    model: attributionFromStepOutputs(record.steps),
   };
 }
 
@@ -972,11 +977,11 @@ export class BoardWorkflowManager {
     }
   }
 
-  private record(role: "user" | "assistant", content: string): void {
+  private record(role: "user" | "assistant", content: string, model?: string): void {
     try {
-      if (this.opts.recordSession) return this.opts.recordSession(role, content);
+      if (this.opts.recordSession) return this.opts.recordSession(role, content, model);
       const session = loadSession(this.opts.cwd);
-      appendMessage(session, role, content.slice(0, 4000));
+      appendMessage(session, role, content.slice(0, 4000), model ? { model } : undefined);
       saveSession(session);
     } catch {
       // Session bookkeeping must never break the run itself.
@@ -1050,7 +1055,7 @@ export class BoardWorkflowManager {
           this.plainError = `It stopped before finishing (${outcome.stepsDone} of ${outcome.stepsTotal} steps finished). Advanced mode shows the exact record.`;
           this.setMessage("That did not finish cleanly.");
         }
-        if (this.result) this.record("assistant", this.result);
+        if (this.result) this.record("assistant", this.result, outcome.model);
       } catch (e) {
         const text = clean(e instanceof Error ? e.message : String(e), 1000);
         if (this.stopRequested) {

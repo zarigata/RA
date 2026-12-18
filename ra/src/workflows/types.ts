@@ -213,6 +213,11 @@ export interface StepOutput {
   costUsd: number;
   ms: number;
   testStatus?: "pass" | "fail" | "unknown";
+  /** Model attribution for steps a model actually ran (ROADMAP 802):
+   *  agent = lead result model, MoA/parallel = joined attribution.
+   *  Absent = no model ran (tool/gate/branch/skipped/denied) or the
+   *  model is unknown — never guessed from the step definition. */
+  model?: string;
   /** Parallel children outputs, when the step fanned out. */
   children?: StepOutput[];
 }

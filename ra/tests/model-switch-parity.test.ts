@@ -260,3 +260,94 @@ describe("ROADMAP 801: Board/CLI run attribution from actual stage models", () =
     expect(cli).toContain("sess.attributionFromModels((result.outputs ?? []).map((o) => o.model)) ?? runModel");
   });
 });
+
+describe("ROADMAP 802: workflow step + Board workflow attribution", () => {
+  test("step-output attribution folds children, splits joins, drops +N more tails", async () => {
+    const { attributionFromStepOutputs } = await import("../src/model-attribution.ts");
+    expect(attributionFromStepOutputs([
+      { model: "glm-5.3 + qwen4" },
+      { model: "glm-5.3", children: [{ model: "recorded-a" }] },
+      { model: "x +3 more" },
+      {},
+    ])).toBe("glm-5.3 + qwen4 + recorded-a + x");
+    for (const bad of [[], null, undefined, "glm-5.3", 42, [null, {}, { model: 7 }, { model: "a\nb" }, { children: "x" }]]) {
+      expect(attributionFromStepOutputs(bad)).toBeUndefined();
+    }
+    // Self-referential children terminate (depth-bounded).
+    const loop: Record<string, unknown> = { model: "glm-5.3" };
+    loop.children = [loop];
+    expect(attributionFromStepOutputs([loop])).toBe("glm-5.3");
+  });
+
+  test("recorded workflow: agent/MoA/parallel steps stamped, tool/gate unattributed", async () => {
+    const { defineWorkflow, runWorkflow } = await import("../src/workflows/index.ts");
+    const cwd = mkdtempSync(join(tmpdir(), "ra-wf-attr-"));
+    const runs = mkdtempSync(join(tmpdir(), "ra-wf-attr-runs-"));
+    try {
+      const def = defineWorkflow({
+        name: "attr-wf", description: "attribution", budgetTokens: 100_000,
+        steps: [
+          { kind: "tool", id: "inv", tool: "glob", args: { pattern: "*.ts" } },
+          { kind: "parallel", id: "scouts", inputs: ["inv"], steps: [
+            { kind: "agent", id: "s-a", role: "scout", prompt: "count {inv.summary}", budgetTokens: 5_000 },
+          ] },
+          { kind: "moa", id: "review", prompt: "Review {scouts.summary}", layers: 1, budgetTokens: 50_000, inputs: ["scouts"] },
+          { kind: "gate", id: "ok", check: { kind: "step-status", step: "review", status: "done" } },
+        ],
+        recordedHandlers: { "s-a": () => "found files" },
+      });
+      const record = await runWorkflow(def, { cwd, inputs: {}, runsDir: runs });
+      expect(record.status).toBe("completed");
+      const byId = new Map(record.steps.map((s) => [s.stepId, s]));
+      expect(byId.get("inv")!.model).toBeUndefined();
+      expect(byId.get("ok")!.model).toBeUndefined();
+      const scout = byId.get("scouts")!.children![0]!;
+      expect(typeof scout.model).toBe("string");
+      expect(scout.model!.length).toBeGreaterThan(0);
+      expect(byId.get("scouts")!.model).toBe(scout.model);
+      expect(byId.get("review")!.model).toContain("recorded-");
+      const { attributionFromStepOutputs } = await import("../src/model-attribution.ts");
+      expect(attributionFromStepOutputs(record.steps)).toContain("recorded-");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(runs, { recursive: true, force: true });
+    }
+  });
+
+  test("Board workflow stamps assistant record with executor model; user turn unstamped", async () => {
+    const { BoardWorkflowManager } = await import("../src/server/board-workflow.ts");
+    const def = {
+      name: "attr-board", description: "attribution", budgetTokens: 10_000,
+      steps: [{ kind: "agent", id: "look", role: "scout", prompt: "look", budgetTokens: 5_000 }],
+    } as never;
+    const recorded: Array<[string, string, string | undefined]> = [];
+    const mgr = new BoardWorkflowManager({
+      cwd: "/tmp",
+      loadWorkflows: async () => ({ workflows: [{ def, file: "/w/attr-board.ts" }], failures: [] }),
+      executor: async () => ({
+        recordId: "wf-attr-1", status: "completed", result: "All good.",
+        stepsDone: 1, stepsTotal: 1, tokensIn: 10, tokensOut: 5, costUsd: 0,
+        model: "glm-5.3 + recorded-a",
+      }),
+      recordSession: (role, content, model) => recorded.push([role, content, model]),
+      cancelActive: () => true,
+    });
+    const preview = await mgr.preview("attr-board", {}, undefined);
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) return;
+    const out = await mgr.launch(preview.token);
+    expect(out.ok).toBe(true);
+    for (let i = 0; i < 100 && mgr.snapshot().status === "running"; i++) await Bun.sleep(10);
+    expect(recorded[0]![2]).toBeUndefined();
+    expect(recorded[1]).toEqual(["assistant", "All good.", "glm-5.3 + recorded-a"]);
+  });
+
+  test("runner/board source pins: denied + tool steps never stamped", () => {
+    const runner = readFileSync(new URL("../src/workflows/runner.ts", import.meta.url), "utf8");
+    expect(runner).toContain('result.status !== "denied"');
+    expect(runner).toContain("attributionFromModels(result.results.map((r) => r.model))");
+    const board = readFileSync(new URL("../src/server/board-workflow.ts", import.meta.url), "utf8");
+    expect(board).toContain("model: attributionFromStepOutputs(record.steps)");
+    expect(board).toContain('this.record("assistant", this.result, outcome.model)');
+  });
+});

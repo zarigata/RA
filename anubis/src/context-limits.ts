@@ -10,6 +10,13 @@ import type { RaConfig } from "./config.ts";
 import type { OllamaClient } from "./ollama.ts";
 import { estimateTokensFromChars } from "./cost.ts";
 
+/** Anthropic Messages max_tokens is REQUIRED on every request; when
+ * no caller cap is set the native client sends this default (and the
+ * agent's thinking-budget companion adds it as headroom). Single
+ * source so the wire, the agent, and the resolved-config settings
+ * record (P11.4) can never disagree on the sent cap. */
+export const ANTHROPIC_DEFAULT_MAX_TOKENS = 8192;
+
 export type ContextSource = "config" | "probe" | "table" | "default";
 
 export interface ContextInfo {

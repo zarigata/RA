@@ -1,6 +1,6 @@
 import { withAgentRun, withAgentScope, currentScope, checkRun, runSignal, reserveCall, scopedRenderer, cancelRuns } from "./execution.ts";
 import { normalizeToolText } from "../../anubis/src/tool-call.ts";
-import { AnthropicClient } from "../../anubis/src/anthropic.ts";
+import { AnthropicClient, ANTHROPIC_DEFAULT_MAX_TOKENS } from "../../anubis/src/anthropic.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { AGENTS_DIR, ANUBIS_HOME } from "./paths.ts";
@@ -2661,7 +2661,7 @@ async function executeTaskAgent(
         onToken,
         // Anthropic requires budget_tokens < max_tokens: raise the
         // output cap with the budget or high effort crashes the call.
-        ...(thinkingBudget != null ? { thinkingBudget, maxTokens: thinkingBudget + 8192 } : {}),
+        ...(thinkingBudget != null ? { thinkingBudget, maxTokens: thinkingBudget + ANTHROPIC_DEFAULT_MAX_TOKENS } : {}),
         ...(typeof effortParams.params.reasoning_effort === "string" ? { reasoningEffort: effortParams.params.reasoning_effort } : {}),
         ...(typeof effortParams.params.think === "boolean" ? { think: effortParams.params.think } : {}),
         // P11.3 strip arm: Anthropic thinking blocks are not

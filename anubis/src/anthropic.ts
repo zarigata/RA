@@ -22,6 +22,7 @@ import {
   providerTimeoutError,
   wrapTransportError,
 } from "./provider-error.ts";
+import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "./context-limits.ts";
 
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 export const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
@@ -43,7 +44,8 @@ export type AnthropicContentBlock = { type: string; [k: string]: unknown };
  * leave it unset, so default to a generous mid cap.
  * ponytail: fixed 8192 — long-generation jobs should pass maxTokens
  * explicitly; revisit when per-model output caps get wired into profiles. */
-const DEFAULT_MAX_TOKENS = 8192;
+const DEFAULT_MAX_TOKENS = ANTHROPIC_DEFAULT_MAX_TOKENS;
+export { ANTHROPIC_DEFAULT_MAX_TOKENS };
 
 /** A usable key: set and not the .env.example placeholder. */
 export function hasAnthropicKey(env: Record<string, string | undefined>): boolean {

@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
 import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
+import { isClaudeModel } from "../../../anubis/src/model-id.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
 import { resolveCompactionPolicy, type CompactionPolicyKind } from "../compaction.ts";
 import { resolveReasoningInHistory, type ReasoningInHistory } from "../reasoning-history.ts";
@@ -687,13 +688,17 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
  * compaction summary model stamp ONLY for the default live lane
  * (liveConfig/liveEnv supplied): a recorded replay or a custom lane
  * does not run under them, so they stay not-recorded there. Output
- * cap stays unstamped — the agent sends max_tokens only as a
- * wire-dependent thinking-budget companion, not a bench-set limit.
+ * Output cap (P11.4 residual closed): on the default live lane a
+ * claude/* model rides the native Anthropic wire, which always
+ * sends max_tokens (client default / thinking companion) — the wire
+ * kind stamps so the record derives that sent cap instead of falsely
+ * claiming not-sent. Recorded/custom lanes run nothing here, and a
+ * gateway-served Claude weights id sends no cap: both stay unstamped.
  */
 export function benchSettingsInputs(
   opts: Pick<BenchRunOptions, "budgetUsd" | "model">,
   live?: { config: RaConfig; env: Record<string, string> },
-): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "chatTimeoutMs" | "runTimeoutMs" | "compactionSummaryModel" | "disabledFeatures"> {
+): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "chatTimeoutMs" | "runTimeoutMs" | "compactionSummaryModel" | "disabledFeatures" | "outputWireKind"> {
   const out: ReturnType<typeof benchSettingsInputs> = {
     disabledFeatures: ["mcp", "web-fetch", "web-search"],
   };
@@ -712,6 +717,7 @@ export function benchSettingsInputs(
     // Live lane pins every model slot, compaction summaries included,
     // to the cell's served model.
     out.compactionSummaryModel = opts.model;
+    if (isClaudeModel(opts.model)) out.outputWireKind = "anthropic";
   }
   // The bench budget gate outranks the config session cap as the cap
   // this run actually stops at.

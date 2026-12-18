@@ -2000,6 +2000,7 @@ if (args[0] === "harness") {
     if (ctxFlag != null && !/^\d+$/.test(ctxFlag)) { console.error(`ra harness ${sub}: --context-window needs a token count`); process.exit(EXIT.USAGE); }
     const { resolveRunHarness, resolveForcedHarness } = await import("./harness/wiring.ts");
     const { buildResolvedConfig, diffResolvedConfigs, behaviourChanges, formatResolvedConfig, formatConfigDiff, settingsInputsFromRaConfig } = await import("./harness/resolved-config.ts");
+    const { isClaudeModel } = await import("../../anubis/src/model-id.ts");
     const { buildToolHint } = await import("./agent.ts");
     const { TOOL_VERBS } = await import("./permission.ts");
     const { genericProfile } = await import("./harness/matrix.ts");
@@ -2015,6 +2016,10 @@ if (args[0] === "harness") {
         systemPromptSource: "tool-hint",
         toolVerbs: [...TOOL_VERBS],
         ...(ctxFlag ? { givenContextTokens: Number(ctxFlag) } : {}),
+        // P11.4 residual: a claude/* target rides the native
+        // Anthropic wire in a run from here, which always sends
+        // max_tokens — stamp the wire so the sent cap derives.
+        ...(isClaudeModel(target) ? { outputWireKind: "anthropic" } : {}),
         verifiedRuntimeFeatures: verifiedRuntimeFeatures(),
         ...localSettings,
       });

@@ -11,6 +11,8 @@ import {
   wrapTransportError,
 } from "./provider-error.ts";
 import { assertProviderCallAllowed, isPolicyDenial } from "./provider-gateway.ts";
+import { isClaudeModel } from "./model-id.ts";
+export { isClaudeModel };
 
 export { ProviderError, providerKindOf };
 export type { ProviderErrorKind } from "./provider-error.ts";
@@ -918,10 +920,6 @@ function isCloudModel(configured: string): boolean {
   return configured.startsWith("ollama-cloud/") || configured.startsWith("cloud/") || isClaudeModel(configured);
 }
 
-/** claude/* and anthropic/* ids are cloud models served by the native client. */
-export function isClaudeModel(configured: string): boolean {
-  return /^(claude|anthropic)\//i.test(configured);
-}
 
 /** Small Ollama: the configured LAN box first (OLLAMA_LAN_URL), then localhost.
  * RA_LOCAL_ONLY=1 drops the hardcoded localhost fallback — for harnesses and

@@ -32,7 +32,7 @@ import type { StationarityBound } from "../stationarity.ts";
 import { createHash } from "node:crypto";
 import type { CompactionPolicyKind } from "../compaction.ts";
 import { redact } from "../../../anubis/src/redact.ts";
-import { outputReserve } from "../../../anubis/src/context-limits.ts";
+import { ANTHROPIC_DEFAULT_MAX_TOKENS, outputReserve } from "../../../anubis/src/context-limits.ts";
 import type { HarnessProfile } from "./matrix.ts";
 import { runtimeFeatureRequirements } from "./runtime-features.ts";
 import { profileFingerprint, type HarnessSelection } from "./selector.ts";
@@ -223,10 +223,16 @@ export interface ResolvedConfig {
        * "profile-assumed" = profile default, nobody verified it. */
       windowSource: "given" | "profile-assumed";
       givenWindowTokens: number | null;
-      /** "given" = an output cap was actually set/sent;
-       * "not-sent-provider-default" = provider default decides. */
-      outputSource: "given" | "not-sent-provider-default";
+      /** "given" = a caller/board output cap was set;
+       * "wire-default" = no caller cap, but the wire itself always
+       * sends one (Anthropic max_tokens is required — P11.4 residual);
+       * "not-sent-provider-default" = no cap sent, provider decides. */
+      outputSource: "given" | "wire-default" | "not-sent-provider-default";
       givenOutputTokens: number | null;
+      /** Output cap actually sent on the wire, when known: the given
+       * cap, or the Anthropic wire default (thinking-budget companion
+       * when a budget rides). Null = none sent / wire not recorded. */
+      sentOutputTokens: number | null;
     };
     compactionPolicy: {
       /** Policy kind (P11.3 Lens deltas): "auto-threshold" = summary
@@ -323,6 +329,12 @@ export interface ResolvedConfigInput {
   givenContextTokens?: number;
   /** Longest reply given to the harness (board/caller). */
   givenOutputTokens?: number;
+  /** Wire kind the caller KNOWS the run rides (e.g. "anthropic" for
+   * a claude/* model — pickClientForModel routes those to the native
+   * Messages client, which always sends max_tokens). Absent = wire
+   * not recorded; profile family alone never derives a sent cap (a
+   * Claude profile behind an OpenAI-compat gateway sends none). */
+  outputWireKind?: string;
   compactionSummaryModel?: string;
   /** Compaction policy kind in force (P11.3); absent = derived. */
   compactionPolicy?: CompactionPolicyKind;
@@ -514,16 +526,42 @@ export function buildResolvedConfig(input: ResolvedConfigInput): ResolvedConfig 
       endpointClass: input.routing?.endpointClass ?? "unknown",
     },
     completion: { criteria: scrubList(criteria, 16) },
-    settings: buildSettingsRecord(input, p),
+    settings: buildSettingsRecord(input, p, effort),
   };
 }
 
 /** P11.4 settings record: derived only from known facts. Invalid
  * numeric inputs (NaN/Infinity/negative/out-of-range) become null —
  * a hostile caller cannot stamp a plausible-looking limit. */
-function buildSettingsRecord(input: ResolvedConfigInput, p: HarnessProfile): ResolvedConfig["settings"] {
+function buildSettingsRecord(
+  input: ResolvedConfigInput,
+  p: HarnessProfile,
+  effort?: EffortDecision,
+): ResolvedConfig["settings"] {
   const givenWindow = positiveOrNull(input.givenContextTokens) ?? positiveOrNull(input.usableWindowTokens);
   const givenOutput = positiveOrNull(input.givenOutputTokens) ?? positiveOrNull(input.maxOutputTokens);
+  // P11.4 residual: the Anthropic wire REQUIRES max_tokens, so a run
+  // the caller knows rides it always sends a cap even with no caller
+  // limit — stamping "not-sent" there was false. The sent value is
+  // the agent's thinking-budget companion (budget + default headroom)
+  // when an effort budget rides, else the client default. Only an
+  // explicitly recorded wire derives this; the wire string itself
+  // never stamps (enum + number only, hostile input cannot leak).
+  const wire = typeof input.outputWireKind === "string" ? input.outputWireKind.toLowerCase().slice(0, 64) : "";
+  const anthropicWire = wire.includes("anthropic") || wire.includes("claude");
+  // Budget from the effort decision ON THE RECORDED WIRE (the agent
+  // maps effort by live wire kind, not profile family — a generic
+  // profile on a claude/* model still rides a thinking budget).
+  const thinking = anthropicWire && effort
+    ? providerEffortParams(effort, "anthropic").params.thinking as { budget_tokens?: unknown } | undefined
+    : undefined;
+  const thinkingBudget = typeof thinking?.budget_tokens === "number"
+    && Number.isInteger(thinking.budget_tokens) && thinking.budget_tokens > 0
+    ? thinking.budget_tokens
+    : null;
+  const wireSentOutput = anthropicWire
+    ? (thinkingBudget !== null ? thinkingBudget + ANTHROPIC_DEFAULT_MAX_TOKENS : ANTHROPIC_DEFAULT_MAX_TOKENS)
+    : null;
   const disabled = new Set<string>(scrubList(input.disabledFeatures, 32).filter(Boolean));
   if (p.retry.selfReview === "none") disabled.add("self-review");
   if (input.toolVerbs !== undefined && !input.toolVerbs.includes("task")) disabled.add("delegation");
@@ -551,8 +589,11 @@ function buildSettingsRecord(input: ResolvedConfigInput, p: HarnessProfile): Res
     contextLimits: {
       windowSource: givenWindow !== null ? "given" : "profile-assumed",
       givenWindowTokens: givenWindow,
-      outputSource: givenOutput !== null ? "given" : "not-sent-provider-default",
+      outputSource: givenOutput !== null ? "given"
+        : wireSentOutput !== null ? "wire-default"
+        : "not-sent-provider-default",
       givenOutputTokens: givenOutput,
+      sentOutputTokens: givenOutput ?? wireSentOutput,
     },
     compactionPolicy: {
       kind: policyKind,
@@ -822,7 +863,7 @@ export function formatResolvedConfig(c: ResolvedConfig): string {
     `  limits: max steps ${fmtVal(c.limits.maxSteps)} · max output tokens ${fmtVal(c.limits.maxOutputTokens)} · chat timeout ${fmtVal(c.limits.chatTimeoutMs)}ms · run timeout ${fmtVal(c.limits.runTimeoutMs)}ms · task timeout ${fmtVal(c.limits.taskTimeoutMs)}ms`,
     `  routing: pinned ${c.routing.pinned} · fallback ${c.routing.fallbackAllowed ? "allowed" : "off"} · capability router ${c.routing.capabilityRouter ? "on" : "off"} · endpoint class ${c.routing.endpointClass}`,
     `  completion: ${c.completion.criteria.join("; ")}`,
-    `  settings: window ${c.settings.contextLimits.windowSource}${c.settings.contextLimits.givenWindowTokens !== null ? ` (${c.settings.contextLimits.givenWindowTokens})` : ""} · output ${c.settings.contextLimits.outputSource}${c.settings.contextLimits.givenOutputTokens !== null ? ` (${c.settings.contextLimits.givenOutputTokens})` : ""} · compaction ${c.settings.compactionPolicy.kind}/${c.settings.compactionPolicy.trigger} · summary model ${fmtVal(c.settings.compactionPolicy.summaryModel)}`,
+    `  settings: window ${c.settings.contextLimits.windowSource}${c.settings.contextLimits.givenWindowTokens !== null ? ` (${c.settings.contextLimits.givenWindowTokens})` : ""} · output ${c.settings.contextLimits.outputSource}${c.settings.contextLimits.sentOutputTokens !== null ? ` (${c.settings.contextLimits.sentOutputTokens})` : ""} · compaction ${c.settings.compactionPolicy.kind}/${c.settings.compactionPolicy.trigger} · summary model ${fmtVal(c.settings.compactionPolicy.summaryModel)}`,
     `  settings: sampling top_p ${fmtVal(c.settings.samplingExtra.topP)} · top_k ${fmtVal(c.settings.samplingExtra.topK)} · seed ${fmtVal(c.settings.samplingExtra.seed)} · reasoning-in-history ${c.settings.reasoningInHistory} · stationarity ${c.settings.stationarity} · disabled ${fmtVal(c.settings.disabledFeatures)}`,
     `  settings: permissions approval ${c.settings.permissions.approval} · sandbox ${c.settings.permissions.sandbox} · network ${c.settings.permissions.network} · loop max-steps ${c.settings.loopBounds.maxStepsSource} · caps ${c.settings.loopBounds.capsSource} (tokens ${fmtVal(c.settings.loopBounds.tokenCapTokens)}, cost $${fmtVal(c.settings.loopBounds.costCapUsd)})`,
   ];

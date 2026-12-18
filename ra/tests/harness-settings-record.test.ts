@@ -35,6 +35,7 @@ describe("settings record (P11.4)", () => {
       givenWindowTokens: null,
       outputSource: "not-sent-provider-default",
       givenOutputTokens: null,
+      sentOutputTokens: null,
     });
     expect(c.settings.compactionPolicy.kind).toBe("auto-threshold");
     expect(c.settings.compactionPolicy.trigger).toBe("fraction-of-context-budget");
@@ -60,7 +61,7 @@ describe("settings record (P11.4)", () => {
     });
     expect(explicit.settings.contextLimits).toEqual({
       windowSource: "given", givenWindowTokens: 131_072,
-      outputSource: "given", givenOutputTokens: 32_768,
+      outputSource: "given", givenOutputTokens: 32_768, sentOutputTokens: 32_768,
     });
     const probed = buildResolvedConfig({
       servedModel: MODEL, profile: genericProfile(),
@@ -353,7 +354,7 @@ describe("caller wiring (P11.4 residual)", () => {
     const cfg = JSON.parse(json.out).config;
     expect(cfg.settings.contextLimits).toEqual({
       windowSource: "given", givenWindowTokens: 131_072,
-      outputSource: "not-sent-provider-default", givenOutputTokens: null,
+      outputSource: "not-sent-provider-default", givenOutputTokens: null, sentOutputTokens: null,
     });
     expect(["ask", "auto", "read-only", "plan"]).toContain(cfg.settings.permissions.approval);
     expect(cfg.settings.permissions.sandbox).not.toBe("unknown");

@@ -29,6 +29,33 @@ export type CostTier = "free-local" | "low" | "mid" | "high" | "frontier";
 export type LatencyTier = "fast" | "balanced" | "slow";
 export type EvalStatus = "provisional" | "smoke-passed" | "live-eval";
 
+/**
+ * Effort knee (ROADMAP 628, 2026-12-13 meta-watch): effort is a
+ * routing axis with a knee, not max-by-default. A knee is recorded
+ * ONLY where sweep evidence exists — absent = no knee known, current
+ * behaviour, never an invented knee. Evidence tiers: "vendor"
+ * numbers are labelled vendor and do NOT move routing until an RA
+ * bench reproduces them; "recorded" (fixture/recorded-lane bench)
+ * and "live" knees cap volume-role default effort in effortFor.
+ * Points carry the sweep rows behind the knee ($/task + pass rate)
+ * so records/Board can show the $/task table with its label.
+ */
+export type EffortKneeEvidence = "vendor" | "recorded" | "live";
+export interface EffortKneePoint {
+  level: ReasoningLevel;
+  /** Pass rate 0..1 at this level, when the sweep reports one. */
+  passRate?: number;
+  /** Mean USD per task at this level, when the sweep reports one. */
+  usdPerTask?: number;
+}
+export interface EffortKnee {
+  level: ReasoningLevel;
+  evidence: EffortKneeEvidence;
+  /** Provenance label, e.g. "vendor sweep 2026-12-11, TB 4.1". */
+  source: string;
+  points?: EffortKneePoint[];
+}
+
 export interface RoleFit {
   planner: number; // 0..5
   builder: number;
@@ -144,6 +171,8 @@ export interface HarnessProfile {
   removal?: ProfileRemoval;
   /** Adapter-tier evidence rows; absent = none known. Never bare-model. */
   adapterEvidence?: AdapterEvidence[];
+  /** Effort knee from sweep evidence; absent = none known. */
+  effortKnee?: EffortKnee;
 }
 
 type ProfilePatch = Partial<Omit<HarnessProfile, "id" | "model" | "family" | "tier" | "aliases">>;
@@ -387,6 +416,7 @@ function profile(
     ...(merged.checkpoint ? { checkpoint: merged.checkpoint } : {}),
     ...(merged.removal ? { removal: merged.removal } : {}),
     ...(merged.adapterEvidence ? { adapterEvidence: merged.adapterEvidence } : {}),
+    ...(merged.effortKnee ? { effortKnee: merged.effortKnee } : {}),
   };
 }
 
@@ -429,6 +459,16 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     // 67.3%/$4.40 per TB 4.1 task — medium is the $/point knee, so the
     // profile floor is high, not max (PROVISIONAL until RA live cells).
     reasoning: "high",
+    effortKnee: {
+      level: "medium",
+      evidence: "vendor",
+      source: "vendor effort sweep 2026-12-11, TB 4.1 (META_LOG 2026-12-12/13)",
+      points: [
+        { level: "low", passRate: 0.497, usdPerTask: 0.68 },
+        { level: "medium", passRate: 0.624, usdPerTask: 1.31 },
+        { level: "max", passRate: 0.673, usdPerTask: 4.4 },
+      ],
+    },
     notes: "Shipped 2026-12-11. TB 4.1 67.3% @ $4.40/task [vendor, no independent reproduction yet; board leader Copilot Fusion 71.2%]. $8/$40 per Mtok, persistent mode to 24h/problem. Default in Codex CLI 0.177.3, GA in Copilot/Bedrock. Inference-only resolution until a served route exists.",
   }),
   profile("gpt-6.2-astra", "GPT-6.2 Astra", "openai", "frontier-cloud", ["gpt-6.2", "gpt-6", "gpt-5.6"], {
@@ -1318,6 +1358,44 @@ export function validateProfile(p: HarnessProfile): string[] {
         }
         if (typeof row.claim !== "string" || !row.claim.trim() || row.claim.length > 500) {
           errors.push(`${at}.claim must carry the claim + source label (non-empty, at most 500 chars)`);
+        }
+      }
+    }
+  }
+  if (p.effortKnee !== undefined) {
+    const k = p.effortKnee;
+    const levels = ["none", "low", "medium", "high", "max"];
+    if (!k || typeof k !== "object") {
+      errors.push("effortKnee must be an object (absent = no knee known)");
+    } else {
+      if (!levels.includes(k.level)) errors.push("effortKnee.level must be a reasoning level");
+      if (!["vendor", "recorded", "live"].includes(k.evidence)) {
+        errors.push("effortKnee.evidence must be vendor|recorded|live");
+      }
+      if (typeof k.source !== "string" || !k.source.trim() || k.source.length > 500) {
+        errors.push("effortKnee.source must name the sweep provenance (non-empty, at most 500 chars)");
+      }
+      if (k.points !== undefined) {
+        if (!Array.isArray(k.points) || k.points.length === 0 || k.points.length > 5) {
+          errors.push("effortKnee.points must be an array of 1..5 rows (absent = knee level only)");
+        } else {
+          const seen = new Set<string>();
+          for (const [i, pt] of k.points.entries()) {
+            const at = `effortKnee.points[${i}]`;
+            if (!pt || typeof pt !== "object") { errors.push(`${at} must be an object`); continue; }
+            if (!levels.includes(pt.level)) errors.push(`${at}.level must be a reasoning level`);
+            else if (seen.has(pt.level)) errors.push(`${at}.level duplicates an earlier point`);
+            else seen.add(pt.level);
+            if (pt.passRate !== undefined && !(typeof pt.passRate === "number" && Number.isFinite(pt.passRate) && pt.passRate >= 0 && pt.passRate <= 1)) {
+              errors.push(`${at}.passRate must be a finite rate in 0..1`);
+            }
+            if (pt.usdPerTask !== undefined && !(typeof pt.usdPerTask === "number" && Number.isFinite(pt.usdPerTask) && pt.usdPerTask >= 0 && pt.usdPerTask <= 1_000_000)) {
+              errors.push(`${at}.usdPerTask must be a finite USD/task in 0..1000000`);
+            }
+          }
+          if (levels.includes(k.level) && !seen.has(k.level)) {
+            errors.push("effortKnee.level must be one of effortKnee.points when points are recorded");
+          }
         }
       }
     }

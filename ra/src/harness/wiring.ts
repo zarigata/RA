@@ -27,6 +27,7 @@ import {
   listHarnessProfiles,
   resolveHarnessDetailed,
   validateProfile,
+  type EffortKneeEvidence,
   type HarnessProfile,
   type HarnessResolutionSource,
   type RoleFit,
@@ -261,6 +262,22 @@ export interface EffortDecision {
   clampedByCeiling: boolean;
   /** The ceiling in force, when one is configured. */
   ceiling?: EffortLevel;
+  /**
+   * Effort-knee summary (ROADMAP 628), present only when the profile
+   * carries sweep evidence. `applied` = this decision was capped at
+   * the knee. Vendor knees never apply (labelled, awaiting RA bench
+   * reproduction); leverage roles and explicit user --effort are
+   * never knee-capped. $/task figures ride with their evidence tier.
+   */
+  knee?: {
+    level: EffortLevel;
+    evidence: EffortKneeEvidence;
+    applied: boolean;
+    /** Sweep $/task at the knee level, when recorded. */
+    usdPerTaskAtKnee?: number;
+    /** Sweep $/task at the pre-knee requested level, when recorded. */
+    usdPerTaskAtRequested?: number;
+  };
 }
 
 /**
@@ -313,6 +330,42 @@ export function effortFor(profile: HarnessProfile, role: string, userEffort?: Us
       provenance = `volume; profile ${profile.reasoning}`;
     }
   }
+  // ROADMAP 628 effort knee: a recorded/live knee caps the
+  // volume-role DEFAULT at the knee (effort past the knee buys
+  // $/task, not pass@1, on the sweep evidence). Hard rules: vendor
+  // knees never move routing (labelled vendor until RA bench
+  // reproduces them); leverage roles keep their high floor (a knee
+  // never lowers a safety/review-class lane below baseline);
+  // explicit user --effort is honoured untouched; the org ceiling
+  // below still caps everything, knee included. Absent knee =
+  // byte-identical decision.
+  const knee = profile.effortKnee;
+  const preKneeRequested = requested;
+  let kneeApplied = false;
+  if (
+    knee && knee.evidence !== "vendor" && workClass === "volume" &&
+    !(userEffort === "low" || userEffort === "high") &&
+    effortRankOf(requested) > effortRankOf(knee.level)
+  ) {
+    requested = knee.level;
+    kneeApplied = true;
+    provenance = `${provenance}; capped at effort knee ${knee.level} (${knee.evidence} evidence: ${knee.source}), requested ${preKneeRequested}`;
+  }
+  const kneeSummary = knee
+    ? {
+        knee: {
+          level: knee.level,
+          evidence: knee.evidence,
+          applied: kneeApplied,
+          ...(knee.points?.find((pt) => pt.level === knee.level)?.usdPerTask !== undefined
+            ? { usdPerTaskAtKnee: knee.points.find((pt) => pt.level === knee.level)!.usdPerTask }
+            : {}),
+          ...(knee.points?.find((pt) => pt.level === preKneeRequested)?.usdPerTask !== undefined
+            ? { usdPerTaskAtRequested: knee.points.find((pt) => pt.level === preKneeRequested)!.usdPerTask }
+            : {}),
+        },
+      }
+    : {};
   // P6.4 org ceiling: caps the requested level (floors and user
   // overrides alike); a clamp names itself, an under-ceiling
   // decision is byte-identical to the no-ceiling label.
@@ -324,6 +377,7 @@ export function effortFor(profile: HarnessProfile, role: string, userEffort?: Us
       requestedLevel: requested,
       clampedByCeiling: true,
       ceiling,
+      ...kneeSummary,
     };
   }
   return {
@@ -333,6 +387,7 @@ export function effortFor(profile: HarnessProfile, role: string, userEffort?: Us
     requestedLevel: requested,
     clampedByCeiling: false,
     ...(ceiling !== undefined ? { ceiling } : {}),
+    ...kneeSummary,
   };
 }
 

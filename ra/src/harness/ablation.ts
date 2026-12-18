@@ -154,7 +154,7 @@ export const ABLATION_VARIABLES = {
     describe: "reasoning effort level",
     fields: [
       "reasoning.profileLevel", "reasoning.effortLevel", "reasoning.effortLabel",
-      "reasoning.applied", "reasoning.supported", "reasoning.clampedByCeiling",
+      "reasoning.applied", "reasoning.supported", "reasoning.clampedByCeiling", "reasoning.knee",
     ],
   },
   truncation: {

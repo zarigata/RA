@@ -22,6 +22,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
+import { effortKneeTable, kneeLabel, type EffortKneeRow } from "../effort-knee.ts";
 import { effortFor, profileSummary, providerEffortParams, providerKindForProfile, resolveRunHarness } from "../harness/wiring.ts";
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessionSummaries, type Session } from "./session.ts";
@@ -413,6 +414,8 @@ export interface BandState {
   totalNodes: number;
   /** P5.1-prep: per-lane usage windows from the lane ledger. */
   lanes: LaneBandState[];
+  /** ROADMAP 628: $/task effort-knee table rows (evidence-labelled). */
+  effortKnees: EffortKneeRow[];
   /** P7 M5: intelligence strip (mode/level/route/escalations/tribunal). */
   intelligence: BandIntelligence | null;
 }
@@ -741,7 +744,10 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
       ? (() => {
           const p = resolveRunHarness(active.model).profile;
           const eff = effortFor(p, active.role === "thoth" ? "planner" : active.role, userEffort, effortCeiling);
-          return `${eff.level} → ${providerEffortParams(eff, providerKindForProfile(p)).label}${eff.clampedByCeiling ? ` (clamped by effort_ceiling=${eff.ceiling}, requested ${eff.requestedLevel})` : ""}`;
+          const knee = eff.knee
+            ? ` · ${eff.knee.usdPerTaskAtKnee !== undefined ? `$${eff.knee.usdPerTaskAtKnee.toFixed(2)}/task at knee ${eff.knee.level}` : `knee ${eff.knee.level}`} (${eff.knee.evidence}${eff.knee.applied ? ", applied" : eff.knee.evidence === "vendor" ? ", not routing — awaiting RA bench" : ""})`
+            : "";
+          return `${eff.level} → ${providerEffortParams(eff, providerKindForProfile(p)).label}${eff.clampedByCeiling ? ` (clamped by effort_ceiling=${eff.ceiling}, requested ${eff.requestedLevel})` : ""}${knee}`;
         })()
       : null,
     testStatus: tests,
@@ -753,6 +759,7 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
     runningNodes: all.filter((n) => n.status === "running").length,
     totalNodes: all.length,
     lanes: lanesOverride ?? loadLaneBandStates(now),
+    effortKnees: effortKneeTable(listHarnessProfiles()).rows,
     intelligence: intelligence ?? null,
   };
 }
@@ -1617,7 +1624,10 @@ function renderBand(band: BandState): string {
       const fillPct = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
       const bar = `<span class="lane-bar${hot ? " hot" : ""}"><i data-pct="${fillPct}"></i></span>`;
       return `<div class="stat stat-lane"><span class="stat-label"><span class="lbl-full">lane · ${escapeHtml(l.lane)}</span><span class="lbl-short">${escapeHtml(l.lane)}</span></span><span class="stat-value" title="${escapeHtml(`${value} — ${sub}`)}">${escapeHtml(value)}</span><span class="stat-sub">${escapeHtml(sub)}</span>${bar}</div>`;
-    }).join("")
+    }).join("") +
+    (band.effortKnees ?? []).map((k) =>
+      stat(`$/task · ${k.profileId}`, "$/task", kneeLabel(k), k.source),
+    ).join("")
   );
 }
 
@@ -3245,6 +3255,10 @@ function renderBand(band) {
     ['tests', 'tests', band.testStatus.toUpperCase(), band.testDetail],
     ['agents', 'agents', band.runningNodes + ' running', band.totalNodes + ' nodes total'],
   ];
+  for (const k of band.effortKnees || []) {
+    const usd = k.usdPerTaskAtKnee != null ? '$' + k.usdPerTaskAtKnee.toFixed(2) + '/task at knee ' + k.kneeLevel : 'knee ' + k.kneeLevel + ' ($/task not recorded)';
+    stats.push(['$/task · ' + k.profileId, '$/task', usd + ' (' + k.evidence + (k.routingActive ? '' : ', not routing — awaiting RA bench') + ')', k.source]);
+  }
   if (band.intelligence) {
     stats.push(['intelligence', 'intel', band.intelligence.mode + (band.intelligence.level ? ' · ' + band.intelligence.level : ''), band.intelligence.model ? band.intelligence.model + ' (' + (band.intelligence.localOrCloud || '?') + ')' : 'no routing decision yet']);
     stats.push(['escalations', 'esc', String(band.intelligence.escalations), band.intelligence.lastEscalation || 'none recorded']);

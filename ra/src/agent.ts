@@ -153,6 +153,8 @@ export interface TaskResult {
    *  org ceiling (intelligence.effort_ceiling) clamped the level,
    *  clampedByCeiling/requestedLevel/ceiling name it — never silent. */
   effort?: { level: string; applied: string; supported: boolean; decision?: string; clampedByCeiling?: boolean; requestedLevel?: string; ceiling?: string;
+    /** ROADMAP 628 effort knee summary, when the profile carries sweep evidence ($/task rides with its evidence tier). */
+    knee?: { level: string; evidence: string; applied: boolean; usdPerTaskAtKnee?: number; usdPerTaskAtRequested?: number };
     /** ROADMAP 504 per-turn tiers: turns run / mechanical turns capped to low. */
     perTurn?: { turns: number; cheapTurns: number } };
   /** P6.4 task-fit tool subset in force for this run. */
@@ -2213,6 +2215,7 @@ async function executeTaskAgent(
         supported: params.supported,
         decision: eff.label,
         ...(eff.clampedByCeiling ? { clampedByCeiling: true, requestedLevel: eff.requestedLevel, ceiling: eff.ceiling } : {}),
+        ...(eff.knee ? { knee: eff.knee } : {}),
         ...(turnEffortStats.turns > 0 ? { perTurn: { ...turnEffortStats } } : {}),
       },
       toolSubset: { role: toolSubset.role, verbs: toolSubset.verbs ? [...toolSubset.verbs].sort() : "full", label: toolSubset.label },

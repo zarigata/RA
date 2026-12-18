@@ -165,6 +165,8 @@ export interface ResolvedConfig {
     applied: string;
     supported: boolean;
     clampedByCeiling: boolean;
+    /** ROADMAP 628 effort knee, when the profile carries sweep evidence. */
+    knee?: { level: string; evidence: string; applied: boolean; usdPerTaskAtKnee?: number; usdPerTaskAtRequested?: number };
   };
   sampling: {
     temperature: number;
@@ -454,6 +456,7 @@ export function buildResolvedConfig(input: ResolvedConfigInput): ResolvedConfig 
       applied: scrubConfigString(applied.label),
       supported: applied.supported,
       clampedByCeiling: effort.clampedByCeiling,
+      ...(effort.knee ? { knee: effort.knee } : {}),
     },
     sampling: {
       temperature: input.temperature ?? p.temperature,

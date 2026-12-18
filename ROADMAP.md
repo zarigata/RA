@@ -566,6 +566,37 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   Residuals: native verb catalog still echoed in full every turn;
   recorded-lane bench token-delta proof (no paid runs) still owed —
   item stays open on those.
+  *Partial 3 2026-12-18 (loop iteration, `a5566b3`, recorded
+  proof + native decision):* both named residuals closed.
+  `ra/src/catalog-economy.ts` + `benchmarks/catalog-economy-proof.ts`
+  render deterministic fixture catalogs through current code vs
+  legacy counterfactuals (recorded evidence, chars/4 estimated
+  tokens, no model run): MCP current bounded ~227 est. tokens/turn
+  at 512 tools vs legacy truncated 430 (492 tools invisible) vs
+  naive full echo 10,804; agents current 71 vs legacy echo 1,390
+  at 512 (76 shipped: 71 vs 197 fixture); small catalogs (<=20)
+  current == legacy, no economy tax; every fixture entry reachable
+  by exact-name search (reachability proxy, NOT task success).
+  Native verb catalog measured 1836 chars / ~459 est. tokens and
+  stays inline by decision (PROVISIONAL): it is the grammar itself,
+  deferral would cost a discovery turn and strip format examples
+  dialect models need; role whitelists/subsets already trim it per
+  run; `NATIVE_HINT_BUDGET_CHARS` 2100 pin stops silent growth.
+  Proof artifact `docs/assets/ra-catalog-economy-proof-2026-12-18.txt`;
+  `ra/tests/catalog-economy.test.ts` +10 registered offline
+  (boundedness, invisibility counts, reachability, budget pin,
+  shipped-catalog delta, hostile size clamp, determinism);
+  negative control renders neutered to legacy/full-echo 3 fail,
+  restored 10/0; scoped neighbours 39/0; full ra offline
+  temp-HOME 4 chunks 4378 pass / 3 fail — pack-inventory
+  temp-HOME x2 + brand-inventory drift, all solo-proven outside
+  slice (real-HOME 19/0 incl. regen) -> effective 4381/0 (first
+  full run reboot-killed at chunk 3, re-run); anubis temp-HOME
+  401 pass / 2 skip / 0 fail across 41 files. No Board/TUI surface
+  changed, no captures. **Item stays open on one director-gated
+  residual:** live task-success regression is unmeasured — recorded
+  reachability is the proxy until a director-approved live lane
+  benches catalog economy on real tasks.
 - [ ] Matrix-refresh candidates 2026-12-07 (meta-watch delta=2 below threshold + web sweep; EXTENDED 2026-12-08): `mai-code-1-flash` (Microsoft MAI, 5B active, Copilot/VS Code built-in — new family, no profile), `jev-router` (Typesafe router product at usage #7 / 5.74T — router-class profile, extends jev-1.13/1.14), `nemotron-cascade-14b` (NVIDIA open 14B, NeurIPS Best Paper, beats R1-0528 teacher on coding [maker numbers] — local-lane candidate, bench on LAN Ollama via P6.3); `minimax-m4` evidence refresh (API live, Agent Arena #1 open 1,194 pts $0.35/task [secondary], weights release claims conflicting — bench only on a served route). Proof = profiles land through the smoke gate, HARNESS_MATRIX.md rows carry dated evidence tiers.
 - [ ] Code Mode slice — programmatic tool composition (2026-12-07 meta-watch): model-authored ephemeral JS tool script (parallel calls, chained results, only script output returns to context) behind a pre-run classifier review, with per-call permission rules + PreToolUse hooks still enforced inside and hook-timeout fail-closed (Claude Code Code Mode shape; independent measurements 15–77% input-token drops, task-dependent, Anthropic publishes none). RA's saved workflows are lead-authored plan-in-code; this is the model-authored ephemeral form. Proof = recorded-lane bench: same tasks via script vs direct calls, token delta measured with zero task-success regression; hook-timeout-inside-script refuses by name (test).
 - [x] MCP Tasks + Skills client (2026-12-07 meta-watch, extends MCP resilience item): Skills-over-MCP client (`skills/list`/`skills/get`, SEP-2640 Beta) with digest-bound approval — approving a server approves instructions it can rewrite, so skill content is pinned by digest and revoked on change (512-entry / 16 MiB limits enforced); Tasks client (SEP-2663 Beta→Core) for long server ops (ticket + poll, agent keeps working). Proof = fake MCP server suite: skill loads only after digest approval, changed skill re-prompts, task ticket completes out-of-band and is collected by name.

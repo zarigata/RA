@@ -1474,7 +1474,10 @@ export interface RunTaskAgentOptions {
   /** P8 W1-B5: user reasoning-effort override (low/standard/high). */
   effort?: import("./harness/wiring.ts").UserEffort;
   /** W1-M4: images attached to the task turn (@img.png mentions) — ride
-   *  the first user message to the provider; never persisted to history. */
+   *  the first user message to the provider; never persisted to history.
+   *  Subagent spawns inherit them (PROVISIONAL inherit-all, caps already
+   *  bounded at attach time) so a delegated task referencing the image
+   *  is not blind; the child task text names the inheritance. */
   images?: import("../../anubis/src/ollama.ts").ChatImage[];
   /** P8 W1-B1: approval broker for ask prompts + edit review. */
   approvals?: ApprovalBroker;
@@ -2366,9 +2369,19 @@ async function executeTaskAgent(
     }
     // P11.3: subagents inherit the arm — a compacting subagent inside
     // a none/prune run would confound the variable.
-    const result = await runTaskAgent(subRole, subTask, config, ctx, env,
-      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet
-        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet }
+    // W1-M4 residual: subagents also inherit attached images — the
+    // parent model may delegate precisely because of what it saw, and
+    // a blind child would hallucinate the visual. PROVISIONAL
+    // inherit-all (attach caps already bound count/size); the child
+    // task text names it so the payload is never a silent surprise.
+    // Nested spawns re-inherit through the child's own opts.images.
+    const inherited = opts.images?.length ? opts.images : undefined;
+    const childTask = inherited
+      ? `${subTask}\n\n[${inherited.length} image(s) attached to the parent turn are included with this task.]`
+      : subTask;
+    const result = await runTaskAgent(subRole, childTask, config, ctx, env,
+      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet || inherited
+        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet, ...(inherited ? { images: inherited } : {}) }
         : 4);
     if (hooks.hasHooks("SubagentStop")) {
       await hooks.fire("SubagentStop", {

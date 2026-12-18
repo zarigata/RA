@@ -40,6 +40,7 @@ import { canRunTool, toolPermission, resolveCapabilities, assertTool, assertBash
 import { CheckUnavailableError, guardCheck, checkFailureMode } from "./check-failure.ts";
 import { ApprovalBroker, brokerFromConfig, bashPrefixFor, editDiffPreview, type ApprovalRequest, type PermissionMode } from "./approvals.ts";
 import { BudgetError } from "./exit-codes.ts";
+import { assessModelSwitch, classifyTurn, prefixTokensEst, turnEffort } from "./cache-routing.ts";
 import { isAirgapped, localizeModel } from "./airgap.ts";
 import { loadMcpTools, McpClient, McpHttpClient, McpSseClient, isHttpConfig, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
@@ -146,7 +147,9 @@ export interface TaskResult {
    *  provider, and whether the provider could honour it. When the
    *  org ceiling (intelligence.effort_ceiling) clamped the level,
    *  clampedByCeiling/requestedLevel/ceiling name it — never silent. */
-  effort?: { level: string; applied: string; supported: boolean; decision?: string; clampedByCeiling?: boolean; requestedLevel?: string; ceiling?: string };
+  effort?: { level: string; applied: string; supported: boolean; decision?: string; clampedByCeiling?: boolean; requestedLevel?: string; ceiling?: string;
+    /** ROADMAP 504 per-turn tiers: turns run / mechanical turns capped to low. */
+    perTurn?: { turns: number; cheapTurns: number } };
   /** P6.4 task-fit tool subset in force for this run. */
   toolSubset?: { role: string; verbs: string[] | "full"; label: string };
   /**
@@ -211,6 +214,10 @@ export interface FallbackEvent {
   profile?: string;
   /** True when the in-band hint refresh note was injected for this failover (P5.6). */
   hintRefreshed?: boolean;
+  /** ROADMAP 504 cache-boundary accounting for this switch. */
+  cacheBoundary?: "same-model" | "cache-boundary" | "mid-prefix";
+  cacheRepayTokensEst?: number;
+  switchJustification?: string;
 }
 
 /**
@@ -2127,6 +2134,13 @@ async function executeTaskAgent(
         ...localTierFallbacks,
       ])].filter((m) => !candidatePolicyRejection(m, intelligence, config));
   const fallbackEvents: FallbackEvent[] = [];
+  // ROADMAP 504: cache-boundary + per-turn effort state. A fresh run
+  // starts at a boundary; compaction rebuilds the prefix (boundary
+  // again); every completed turn moves mid-prefix.
+  let atCacheBoundary = true;
+  let prevTurnVerb: string | undefined;
+  let prevTurnNote: string | undefined;
+  const turnEffortStats = { turns: 0, cheapTurns: 0 };
   const withFallbacks = (r: TaskResult): TaskResult => {
     const eff = effortFor(harness.profile, role === "thoth" ? "planner" : role, opts.effort ?? config.effort, intelligence.effortCeiling);
     const params = providerEffortParams(eff, providerKindForProfile(harness.profile));
@@ -2142,6 +2156,7 @@ async function executeTaskAgent(
         supported: params.supported,
         decision: eff.label,
         ...(eff.clampedByCeiling ? { clampedByCeiling: true, requestedLevel: eff.requestedLevel, ceiling: eff.ceiling } : {}),
+        ...(turnEffortStats.turns > 0 ? { perTurn: { ...turnEffortStats } } : {}),
       },
       toolSubset: { role: toolSubset.role, verbs: toolSubset.verbs ? [...toolSubset.verbs].sort() : "full", label: toolSubset.label },
       ...(fallbackEvents.length > 0 ? { fallbacks: [...fallbackEvents] } : {}),
@@ -2248,9 +2263,9 @@ async function executeTaskAgent(
       if (plan && i - lastCompactStep >= 3 && compactionPolicy !== "none") {
         lastCompactStep = i;
         if (compactionPolicy === "prune") {
-          performPrune(renderer);
+          performPrune(renderer); atCacheBoundary = true;
         } else {
-          await performCompaction(plan, i, thresholdTokens, {
+          atCacheBoundary = true; await performCompaction(plan, i, thresholdTokens, {
             tokensUsed: ledger.usedTokens(messages),
             tokensRemaining: ledger.remaining(messages),
             contextPressure: pressure,
@@ -2279,9 +2294,9 @@ async function executeTaskAgent(
       if (plan) {
         compacted = true;
         if (compactionPolicy === "prune") {
-          performPrune(renderer);
+          performPrune(renderer); atCacheBoundary = true;
         } else {
-          await performCompaction(plan, i, Math.floor(COMPACTION_THRESHOLD_CHARS / 4), undefined, renderer, "manual-threshold");
+          atCacheBoundary = true; await performCompaction(plan, i, Math.floor(COMPACTION_THRESHOLD_CHARS / 4), undefined, renderer, "manual-threshold");
         }
       }
     }
@@ -2291,7 +2306,18 @@ async function executeTaskAgent(
     // OpenAI-compat reasoning_effort / Ollama think). The April
     // lesson: an effort default nobody can see is a silent nerf.
     const effortRole = role === "thoth" ? "planner" : role;
-    const effort = effortFor(harness.profile, effortRole, opts.effort ?? config.effort, intelligence.effortCeiling);
+    const baseEffort = effortFor(harness.profile, effortRole, opts.effort ?? config.effort, intelligence.effortCeiling);
+    // ROADMAP 504 per-turn tier: mechanical turns cap at low without
+    // a respawn; explicit user effort and leverage roles never cap.
+    const turnClass = classifyTurn({ step: i, prevVerb: prevTurnVerb, prevNote: prevTurnNote });
+    const tier = turnEffort({
+      baseLevel: baseEffort.level, kind: turnClass.kind, why: turnClass.why,
+      explicitUserEffort: (opts.effort ?? config.effort) === "low" || (opts.effort ?? config.effort) === "high",
+      leverageRole: baseEffort.workClass === "leverage",
+    });
+    turnEffortStats.turns++;
+    if (tier.capped) turnEffortStats.cheapTurns++;
+    const effort = tier.capped ? { ...baseEffort, level: tier.level, label: tier.label } : baseEffort;
     // Wire kind from the live client (a Claude model behind an
     // OpenAI-compat gateway takes reasoning_effort, not a thinking
     // budget); profile family is the fallback.
@@ -2435,7 +2461,18 @@ async function executeTaskAgent(
               hintRefreshed = true;
             }
             const r = await withRetry(chat, transientRetriesFor(harness.profile), 600, { onWait: (ms) => opts.stageTimings?.add("retry", ms) });
-            fallbackEvents.push({ from: primary, to: candidate, reason, ms: Date.now() - t0, profile: harness.profile.id, ...(hintRefreshed ? { hintRefreshed } : {}) });
+            // ROADMAP 504: a fallback switch mid-prefix re-pays the
+            // prompt cache — allowed here (provider failure/quota/
+            // policy is the named justification) and recorded with
+            // the estimated re-pay, never silent.
+            const switchVerdict = assessModelSwitch({
+              currentModel: primary, candidateModel: candidate,
+              prefixTokensEst: prefixTokensEst(messages), atCacheBoundary,
+              justification: quotaHit ? "quota-exhausted" : policyHit ? "policy-denial" : "provider-failure",
+            });
+            fallbackEvents.push({ from: primary, to: candidate, reason, ms: Date.now() - t0, profile: harness.profile.id, ...(hintRefreshed ? { hintRefreshed } : {}),
+              cacheBoundary: switchVerdict.boundary, cacheRepayTokensEst: switchVerdict.cacheRepayTokensEst,
+              ...(switchVerdict.justification ? { switchJustification: switchVerdict.justification } : {}) });
             // P7 §17 F: failure classified (L1), approved alternative
             // named, run state (messages) preserved across the fallback.
             recordProviderFailure(
@@ -2481,6 +2518,7 @@ async function executeTaskAgent(
       if (isPolicyDenial(e)) return checkpoint("policy-blocked", e.message);
       throw e;
     }
+    atCacheBoundary = false;
     checkRun();
     renderer?.("\n");
     // Extended-thinking channel (Anthropic parity): thinking streams are
@@ -2564,6 +2602,8 @@ async function executeTaskAgent(
         }
       }
     }
+    prevTurnVerb = last.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
+    prevTurnNote = tool.note;
     if (tool.note.startsWith("Error:")) toolErrors++;
     // P7 M3: fingerprint this attempt + stall observation. Test
     // evidence in the tool note (failing counts) feeds both stall

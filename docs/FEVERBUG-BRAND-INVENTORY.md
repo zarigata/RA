@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 3994 tracked text files (plus filename matches);
-50638 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 3996 tracked text files (plus filename matches);
+50641 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,9 +19,9 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8038 |
+| brand-label | 8039 |
 | internal-id | 6307 |
-| historical | 36257 |
+| historical | 36259 |
 | gated | 36 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
@@ -41,7 +41,7 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 827 | 711 | 503 | 10 | 2051 |
+| readme-docs-wiki | 827 | 711 | 505 | 10 | 2053 |
 | cli-help-version-startup | 720 | 400 | 0 | 4 | 1124 |
 | prompts-agents | 31 | 19 | 0 | 0 | 50 |
 | board-browser | 80 | 73 | 0 | 0 | 153 |
@@ -54,7 +54,7 @@ single count.
 | tests | 2902 | 1196 | 0 | 11 | 4109 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35354 | 0 | 35354 |
-| other-source | 1044 | 985 | 0 | 2 | 2031 |
+| other-source | 1045 | 985 | 0 | 2 | 2032 |
 | other | 92 | 354 | 0 | 0 | 446 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
@@ -66,8 +66,8 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33057 |
-| anubis | 4593 |
+| ra | 33059 |
+| anubis | 4594 |
 | legacyPath | 4318 |
 | raEnv | 3794 |
 | egyptian | 2764 |
@@ -195,7 +195,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `benchmarks/tasks/ownwork/ow-cacd0b00/solution/ra/src/cli.ts` | 359 |
 | `benchmarks/tasks/ownwork/ow-8303f48a/fixture/ra/src/cli.ts` | 355 |
 | `benchmarks/tasks/ownwork/ow-8303f48a/solution/ra/src/cli.ts` | 355 |
-| `CHANGELOG.md` | 326 |
+| `CHANGELOG.md` | 328 |
 | `benchmarks/tasks/ownwork/ow-64976a29/fixture/docs/CURSOR-RA-CLI-SETUP.md` | 313 |
 | `benchmarks/tasks/ownwork/ow-64976a29/solution/docs/CURSOR-RA-CLI-SETUP.md` | 313 |
 

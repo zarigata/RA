@@ -105,6 +105,7 @@ import {
 } from "./reasoning-history.ts";
 import { subsetAllows, subsetRefusal, toolSubsetForRole, type ToolSubset } from "./tool-subsets.ts";
 import { intersectToolSet, resolveToolSet, type ToolSetPreset } from "./tool-set.ts";
+import { resolveSystemInstruction, systemInstructionFingerprint } from "./system-instruction.ts";
 import { assumedModelFor, type IdentityConfig } from "./harness/identity.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
 import { assessRuntimeFeatures, verifiedRuntimeFeatures } from "./harness/runtime-features.ts";
@@ -1537,6 +1538,16 @@ export interface RunTaskAgentOptions {
    * are refused by name before the run starts.
    */
   toolSet?: ToolSetPreset;
+  /**
+   * P11.3 prompt ablation variable, enforced live. Absent =
+   * current behaviour, run record unchanged. Set = replaces ONLY
+   * the role-prompt head of the system text; access-mode,
+   * language directive, project memory, project files, and the
+   * tool hint stay pinned. Non-empty string, at most 8000 chars
+   * (planner cap); hostile values refused by name before the run
+   * starts, raw text never echoed or stamped (hash+chars only).
+   */
+  systemInstruction?: string;
   /** ROADMAP 506: this run was launched from a shared surface
    *  (Board remote, chat bridge). It executes under the surface's
    *  service identity, personal-secret env is dropped by name
@@ -1580,6 +1591,7 @@ export async function runTaskAgent(
   resolveCompactionPolicy(opts.compactionPolicy);
   resolveReasoningInHistory(opts.reasoningInHistory);
   resolveToolSet(opts.toolSet);
+  resolveSystemInstruction(opts.systemInstruction);
   const maxSteps = opts.maxSteps ?? 16;
   // ROADMAP 632: resolve long-horizon caps/checkpoint/resume before
   // any model call; hostile caps and mismatched/done/breached
@@ -1712,7 +1724,9 @@ async function runAdaptive(
     // stamp when opted in; absent = record unchanged).
     ...(runOpts.reasoningInHistory ? { reasoningInHistory: runOpts.reasoningInHistory } : {}),
     // P11.3: same opt-in stamping for the tool-set preset.
-    ...(runOpts.toolSet ? { toolSet: runOpts.toolSet } : {}) };
+    ...(runOpts.toolSet ? { toolSet: runOpts.toolSet } : {}),
+    // P11.3: prompt opt-in stamps hash+chars only, never raw text.
+    ...(runOpts.systemInstruction ? { systemInstruction: systemInstructionFingerprint(runOpts.systemInstruction) } : {}) };
   const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
   // P6.4: stats ride both paths — legacy compaction events must land
   // in the run record too, never vanish with the non-adaptive branch.
@@ -1724,7 +1738,7 @@ async function runAdaptive(
     stats.resumes = resumes;
     const contTask = buildContinuationTask(objective, result.handoff ?? "", resumes, policy.resumeLimit);
     lhContinuations = (lh?.continuationsBase ?? 0) + resumes;
-    result = await runSegment(() => executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective, longHorizonState: lh, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet, images: runOpts.images }));
+    result = await runSegment(() => executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective, longHorizonState: lh, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet, systemInstruction: runOpts.systemInstruction, images: runOpts.images }));
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1739,7 +1753,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(objective, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await runSegment(() => executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective, longHorizonState: lh, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet, images: runOpts.images }));
+      const escalated = await runSegment(() => executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective, longHorizonState: lh, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet, systemInstruction: runOpts.systemInstruction, images: runOpts.images }));
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1762,7 +1776,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => SteerPollResult; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset; longHorizonState?: LongHorizonState; images?: import("../../anubis/src/ollama.ts").ChatImage[] } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => SteerPollResult; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset; systemInstruction?: string; longHorizonState?: LongHorizonState; images?: import("../../anubis/src/ollama.ts").ChatImage[] } = {},
 ): Promise<TaskResult> {
   // readFingerprints reset per run: optimistic-concurrency baselines are
   // per agent session, so a subagent never inherits (and silently
@@ -1990,7 +2004,7 @@ async function executeTaskAgent(
   const hint = buildToolHint(allowed, mcpRt.tools, harness.profile, toolSubset,
     opts.toolSet ? { editTools: allowed.includes("write") || allowed.includes("edit") } : undefined);
   const accessMode = ctx.capabilities!.readOnly ? "\nThis operation is read-only, including all delegated agents. Inspect and propose; do not modify files." : "";
-  const system = `${loadAgentPrompt(role, ctx.cwd)}${accessMode}${languageDirective()}${loadProjectMemory(ctx.cwd)}\nProject files (top level):\n${tools.listDir(ctx, ".").slice(0, 4000)}\n${hint}`;
+  const system = `${opts.systemInstruction ?? loadAgentPrompt(role, ctx.cwd)}${accessMode}${languageDirective()}${loadProjectMemory(ctx.cwd)}\nProject files (top level):\n${tools.listDir(ctx, ".").slice(0, 4000)}\n${hint}`;
 
   let rootOutput = "";
   // The active client can change mid-loop: cross-provider failover (quota,
@@ -2405,8 +2419,8 @@ async function executeTaskAgent(
       ? `${subTask}\n\n[${inherited.length} image(s) attached to the parent turn are included with this task.]`
       : subTask;
     const result = await runTaskAgent(subRole, childTask, config, ctx, env,
-      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet || inherited
-        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet, ...(inherited ? { images: inherited } : {}) }
+      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet || opts.systemInstruction || inherited
+        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet, systemInstruction: opts.systemInstruction, ...(inherited ? { images: inherited } : {}) }
         : 4);
     if (hooks.hasHooks("SubagentStop")) {
       await hooks.fire("SubagentStop", {

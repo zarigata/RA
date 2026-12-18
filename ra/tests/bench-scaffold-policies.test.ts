@@ -32,7 +32,12 @@ import {
 import { loadSuite } from "../src/bench/tasks.ts";
 import { genericProfile } from "../src/harness/matrix.ts";
 import { bareProfile, minimalProfile } from "../src/harness/arms.ts";
-import { armRunConfig, planAblation } from "../src/harness/ablation.ts";
+import { armRunConfig, planAblation, profileRunConfig } from "../src/harness/ablation.ts";
+import { ARM_INSTRUCTION, GENERIC_SCAFFOLD_HEAD } from "../src/harness/arms.ts";
+import { systemInstructionFingerprint } from "../src/system-instruction.ts";
+import { createHash } from "node:crypto";
+
+const PROMPT_VARIANT = "VARIANT HEAD: solve it like a lighthouse keeper.";
 import type { RaConfig } from "../../anubis/src/config.ts";
 
 const TASKS_ROOT = join(import.meta.dir, "..", "..", "benchmarks", "tasks");
@@ -51,6 +56,8 @@ describe("resolveScaffoldPolicies", () => {
     expect(resolveScaffoldPolicies({ maxSteps: 1 })).toEqual({ maxSteps: 1 });
     expect(resolveScaffoldPolicies({ maxSteps: 256 })).toEqual({ maxSteps: 256 });
     expect(resolveScaffoldPolicies({ maxSteps: undefined })).toEqual({});
+    expect(resolveScaffoldPolicies({ systemInstruction: PROMPT_VARIANT })).toEqual({ systemInstruction: PROMPT_VARIANT });
+    expect(resolveScaffoldPolicies({ systemInstruction: undefined })).toEqual({});
   });
 
   test("hostile values refused by name, never coerced (incl. huge/empty/wrong-type)", () => {
@@ -69,6 +76,17 @@ describe("resolveScaffoldPolicies", () => {
       expect(() => resolveScaffoldPolicies({ maxSteps: bad })).toThrow(/Invalid maxSteps/);
     }
     expect(() => resolveScaffoldPolicies({ maxSteps: 0 })).toThrow(/Invalid maxSteps: "0"/);
+    for (const bad of ["", "   ", "x".repeat(8_001), null, 0, true, {}, ["head"]]) {
+      expect(() => resolveScaffoldPolicies({ systemInstruction: bad })).toThrow(/Invalid systemInstruction/);
+    }
+    // Secret-shaped over-cap text: length named, raw text absent.
+    try {
+      resolveScaffoldPolicies({ systemInstruction: `sk-${"a".repeat(8_100)}` });
+      throw new Error("must refuse");
+    } catch (e) {
+      expect(String(e)).toContain("8103 chars");
+      expect(String(e)).not.toContain("sk-aaa");
+    }
   });
 
   test("suffix deterministic, empty when unset", () => {
@@ -78,6 +96,13 @@ describe("resolveScaffoldPolicies", () => {
     expect(scaffoldPolicySuffix({ compactionPolicy: "none", reasoningInHistory: "strip", toolSet: "minimal" }))
       .toBe("+compaction=none+reasoning=strip+toolset=minimal");
     expect(scaffoldPolicySuffix({ maxSteps: 8 })).toBe("+maxsteps=8");
+    // Prompt suffix: deterministic sha256-16 after maxsteps, no raw text.
+    const hash = createHash("sha256").update(PROMPT_VARIANT).digest("hex").slice(0, 16);
+    expect(hash).toBe(systemInstructionFingerprint(PROMPT_VARIANT).sha256);
+    expect(scaffoldPolicySuffix({ systemInstruction: PROMPT_VARIANT })).toBe(`+prompt=${hash}`);
+    expect(scaffoldPolicySuffix({ maxSteps: 8, systemInstruction: PROMPT_VARIANT }))
+      .toBe(`+maxsteps=8+prompt=${hash}`);
+    expect(scaffoldPolicySuffix({ systemInstruction: PROMPT_VARIANT })).not.toContain("lighthouse");
   });
 });
 
@@ -90,6 +115,7 @@ describe("buildScaffold policies", () => {
     expect("compactionPolicy" in plain).toBe(false);
     expect("reasoningInHistory" in plain).toBe(false);
     expect("toolSet" in plain).toBe(false);
+    expect("systemInstruction" in plain).toBe(false);
     expect(buildScaffold(task, bareProfile()).version).toBe(`${SCAFFOLD_VERSION}+bare`);
     expect(buildScaffold(task, minimalProfile()).version).toBe(`${SCAFFOLD_VERSION}+minimal`);
     expect(scaffoldPolicyRunOptions(plain)).toEqual({});
@@ -135,12 +161,39 @@ describe("buildScaffold policies", () => {
     expect(scaffoldPolicyRunOptions(explicit)).toEqual({});
   });
 
+  test("systemInstruction policy: head replaced, hint pinned; bare/minimal whole; explicit default carried", () => {
+    const plain = buildScaffold(task, genericProfile());
+    const hash = systemInstructionFingerprint(PROMPT_VARIANT).sha256;
+    const sc = buildScaffold(task, genericProfile(), { systemInstruction: PROMPT_VARIANT });
+    expect(sc.system).toBe(PROMPT_VARIANT + plain.profileHint);
+    expect(sc.system).not.toContain(GENERIC_SCAFFOLD_HEAD);
+    expect(sc.profileHint).toBe(plain.profileHint);
+    expect(sc.version).toBe(`${SCAFFOLD_VERSION}+prompt=${hash}`);
+    expect(sc.version).not.toContain("lighthouse");
+    expect(scaffoldPolicyRunOptions(sc)).toEqual({ systemInstruction: PROMPT_VARIANT });
+    for (const [profile, arm] of [[bareProfile(), "bare"], [minimalProfile(), "minimal"]] as const) {
+      const armSc = buildScaffold(task, profile, { systemInstruction: PROMPT_VARIANT });
+      expect(armSc.system).toBe(PROMPT_VARIANT);
+      expect(armSc.version).toBe(`${SCAFFOLD_VERSION}+${arm}+prompt=${hash}`);
+      expect(scaffoldPolicyRunOptions(armSc)).toEqual({ systemInstruction: PROMPT_VARIANT });
+    }
+    // Explicit arm default via direct policy: suffix marks opt-in
+    // and run options always carry it (scaffold cannot know which
+    // arm default it was built against; behaviour identical).
+    const explicit = buildScaffold(task, genericProfile(), { systemInstruction: GENERIC_SCAFFOLD_HEAD });
+    expect(explicit.system).toBe(plain.system);
+    expect(explicit.version).toBe(`${SCAFFOLD_VERSION}+prompt=${systemInstructionFingerprint(GENERIC_SCAFFOLD_HEAD).sha256}`);
+    expect(scaffoldPolicyRunOptions(explicit)).toEqual({ systemInstruction: GENERIC_SCAFFOLD_HEAD });
+  });
+
   test("hostile policies throw at build time (before any lane/model call)", () => {
     expect(() => buildScaffold(task, genericProfile(), { maxSteps: 0 })).toThrow(/Invalid maxSteps/);
     expect(() => buildScaffold(task, genericProfile(), { maxSteps: "8" } as never)).toThrow(/Invalid maxSteps/);
     expect(() => buildScaffold(task, genericProfile(), { toolSet: "banana" } as never)).toThrow(/Invalid toolSet.*banana/);
     expect(() => buildScaffold(task, genericProfile(), { compactionPolicy: "x".repeat(10_000) } as never))
       .toThrow(/Invalid compactionPolicy/);
+    expect(() => buildScaffold(task, genericProfile(), { systemInstruction: "  " }))
+      .toThrow(/Invalid systemInstruction/);
   });
 });
 
@@ -154,6 +207,9 @@ describe("lane seams", () => {
     await expect(liveLane({} as RaConfig, {})(input)).rejects.toThrow(/Invalid toolSet.*banana/);
     const hostile2 = { ...buildScaffold(task, genericProfile()), compactionPolicy: null } as unknown as Scaffold;
     await expect(liveLane({} as RaConfig, {})({ ...input, scaffold: hostile2 })).rejects.toThrow(/Invalid compactionPolicy/);
+    const hostilePrompt = { ...buildScaffold(task, genericProfile()), systemInstruction: "x".repeat(8_001) } as unknown as Scaffold;
+    await expect(recordedLane()({ ...input, scaffold: hostilePrompt })).rejects.toThrow(/Invalid systemInstruction/);
+    await expect(liveLane({} as RaConfig, {})({ ...input, scaffold: hostilePrompt })).rejects.toThrow(/Invalid systemInstruction/);
     for (const bound of [0, -3, 257, NaN, Infinity, "8"]) {
       const hostileBound = { ...buildScaffold(task, genericProfile()), maxSteps: bound } as unknown as Scaffold;
       await expect(recordedLane()({ ...input, scaffold: hostileBound })).rejects.toThrow(/Invalid maxSteps/);
@@ -192,6 +248,31 @@ describe("ablation bridge (record-only)", () => {
     // Hostile hand-built bound refuses at the bridge, never coerced.
     expect(() => scaffoldPoliciesFromArmRunConfig({ ...armRunConfig("generic"), maxSteps: 0 }))
       .toThrow(/Invalid maxSteps/);
+    // Prompt variant: exactly its instruction, scaffold head carries it.
+    const promptPlan = planAblation(armRunConfig("generic"), "prompt", PROMPT_VARIANT);
+    if (!promptPlan.ok) throw new Error(`plan refused: ${promptPlan.errors.join("; ")}`);
+    const promptPolicies = scaffoldPoliciesFromArmRunConfig(promptPlan.variant);
+    expect(promptPolicies).toEqual({ systemInstruction: PROMPT_VARIANT });
+    const promptSc = buildScaffold(task, promptPlan.variant.profile, promptPolicies);
+    expect(promptSc.system.startsWith(PROMPT_VARIANT)).toBe(true);
+    expect(scaffoldPolicyRunOptions(promptSc)).toEqual({ systemInstruction: PROMPT_VARIANT });
+    // Base arms + bare base carry no prompt policy.
+    expect(scaffoldPoliciesFromArmRunConfig(armRunConfig("bare"))).toEqual({});
+    // Bare/minimal variant carries; profile custom head carries
+    // (dropping it would run the generic head under its label).
+    const barePlan = planAblation(armRunConfig("bare"), "prompt", PROMPT_VARIANT);
+    if (!barePlan.ok) throw new Error(`plan refused: ${barePlan.errors.join("; ")}`);
+    expect(scaffoldPoliciesFromArmRunConfig(barePlan.variant)).toEqual({ systemInstruction: PROMPT_VARIANT });
+    expect(scaffoldPoliciesFromArmRunConfig(profileRunConfig(genericProfile(), PROMPT_VARIANT)))
+      .toEqual({ systemInstruction: PROMPT_VARIANT });
+    expect(scaffoldPoliciesFromArmRunConfig(profileRunConfig(genericProfile(), GENERIC_SCAFFOLD_HEAD))).toEqual({});
+    expect(armRunConfig("minimal").systemInstruction).toBe(ARM_INSTRUCTION);
+    // Hostile hand-built instruction refuses at the bridge.
+    for (const bad of ["", "  ", "x".repeat(8_001), null, 42]) {
+      expect(() => scaffoldPoliciesFromArmRunConfig(
+        { ...armRunConfig("generic"), systemInstruction: bad } as never,
+      )).toThrow(/Invalid systemInstruction/);
+    }
   });
 });
 
@@ -255,6 +336,51 @@ describe("runBench stamping (recorded lane)", () => {
     expect(rows[0]!.scaffoldPolicies).toEqual({ maxSteps: 8 });
     expect(seen[0]!.maxSteps).toBe(8);
     expect(summary.resolvedConfigs!.generic!.limits.maxSteps).toBe(8);
+  }, 60_000);
+
+  test("systemInstruction opted in: stamps, scaffold head, resolved prompt hash/chars", async () => {
+    const { summary, rows, meta, seen } = await recordedRun({ systemInstruction: PROMPT_VARIANT });
+    const hash = systemInstructionFingerprint(PROMPT_VARIANT).sha256;
+    const version = `${SCAFFOLD_VERSION}+prompt=${hash}`;
+    expect(summary.scaffoldVersion).toBe(version);
+    expect(summary.scaffoldPolicies).toEqual({ systemInstruction: PROMPT_VARIANT });
+    expect(meta?.scaffoldPolicies).toEqual({ systemInstruction: PROMPT_VARIANT });
+    expect(rows[0]!.scaffoldVersion).toBe(version);
+    expect(rows[0]!.scaffoldPolicies).toEqual({ systemInstruction: PROMPT_VARIANT });
+    expect(seen[0]!.system.startsWith(PROMPT_VARIANT)).toBe(true);
+    expect(scaffoldPolicyRunOptions(seen[0]!)).toEqual({ systemInstruction: PROMPT_VARIANT });
+    // Resolved-config: instruction+hint measured, source provided,
+    // hash/chars only — raw variant text absent from the snapshot.
+    const cfg = summary.resolvedConfigs!.generic!;
+    const measured = PROMPT_VARIANT + seen[0]!.profileHint;
+    expect(cfg.systemPrompt.source).toBe("provided");
+    expect(cfg.systemPrompt.chars).toBe(measured.length);
+    expect(cfg.systemPrompt.sha256)
+      .toBe(createHash("sha256").update(measured).digest("hex").slice(0, 16));
+    expect(JSON.stringify(cfg)).not.toContain("lighthouse");
+  }, 60_000);
+
+  test("resume under different prompt refuses; same prompt resumes", async () => {
+    const policies = { systemInstruction: PROMPT_VARIANT };
+    const { summary, cwd } = await recordedRun(policies);
+    const base = {
+      suite: "tb" as const,
+      model: "recorded/qwen3-coder-30b",
+      profileIds: ["generic"],
+      runs: 1,
+      taskIds: ["tb-dedupe"],
+      lane: recordedLane(),
+      cwd,
+      tasksRoot: TASKS_ROOT,
+      statusPath: join(cwd, "eval-status.json"),
+      resume: summary.runId,
+    };
+    await expect(runBench({ ...base })).rejects.toThrow(/scaffoldVersion|scaffoldPolicies/);
+    await expect(runBench({ ...base, scaffoldPolicies: { systemInstruction: "A different head entirely." } }))
+      .rejects.toThrow(/scaffoldVersion|scaffoldPolicies/);
+    const resumed = await runBench({ ...base, scaffoldPolicies: policies });
+    expect(resumed.summary.scaffoldPolicies).toEqual(policies);
+    expect(resumed.rows.length).toBe(1);
   }, 60_000);
 
   test("hostile run policies refused before controls/lane (zero lane calls)", async () => {

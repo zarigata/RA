@@ -44,6 +44,10 @@ export interface ContextStats {
   /** P11.3: opt-in tool-set preset in force; absent = not opted in
    * (current behaviour, default run record unchanged). */
   toolSet?: import("./tool-set.ts").ToolSetPreset;
+  /** P11.3: opt-in system instruction in force, hash+chars only
+   * (raw text never stamps); absent = not opted in (current
+   * behaviour, default run record unchanged). */
+  systemInstruction?: { sha256: string; chars: number };
   /** Context-pressure escalations to a bigger-window model. */
   escalations: number;
   /** Local-lane context floor: served window read from the host at

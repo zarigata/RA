@@ -30,6 +30,7 @@ import { buildToolHint, runTaskAgent } from "../agent.ts";
 import { resolveCompactionPolicy, type CompactionPolicyKind } from "../compaction.ts";
 import { resolveReasoningInHistory, type ReasoningInHistory } from "../reasoning-history.ts";
 import { intersectToolSet, resolveToolSet, type ToolSetPreset } from "../tool-set.ts";
+import { resolveSystemInstruction, systemInstructionFingerprint } from "../system-instruction.ts";
 import type { ArmRunConfig } from "../harness/ablation.ts";
 import { RA_ROOT } from "../paths.ts";
 import { checkpointTagFromModelId, genericProfile, isCheckpointTag, type HarnessProfile } from "../harness/matrix.ts";
@@ -113,6 +114,10 @@ export interface Scaffold {
   compactionPolicy?: CompactionPolicyKind;
   reasoningInHistory?: ReasoningInHistory;
   toolSet?: ToolSetPreset;
+  /** P11.3 residual: opt-in system instruction (prompt ablation
+   * variable). Scaffold.system already carries it as the head;
+   * this field is what the live lane passes to runTaskAgent. */
+  systemInstruction?: string;
 }
 
 /** The opt-in run policies a bench scaffold can carry (P11.3).
@@ -120,16 +125,24 @@ export interface Scaffold {
  * pinned bench bound, records unchanged); set = scaffold.maxSteps
  * carries it into the live lane and the resolved-config stamp, so a
  * max-steps ablation variant runs the bound it is labelled with
- * instead of silently running the default. */
+ * instead of silently running the default.
+ * systemInstruction is the prompt variable: unset = arm default
+ * head; set = scaffold.system head AND the live lane's
+ * runTaskAgent option, so a prompt variant runs the instruction
+ * it is labelled with. Version suffix + resolved-config carry
+ * hash+chars only; the raw text stamps in scaffoldPolicies
+ * (operator-supplied measurement config in local artifacts, so
+ * the run stays reproducible/resumable). */
 export interface ScaffoldPolicies {
   compactionPolicy?: CompactionPolicyKind;
   reasoningInHistory?: ReasoningInHistory;
   toolSet?: ToolSetPreset;
   maxSteps?: number;
+  systemInstruction?: string;
 }
 
-const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet", "maxSteps"] as const;
-const SCAFFOLD_POLICY_KEYS_TEXT = "compactionPolicy | reasoningInHistory | toolSet | maxSteps";
+const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet", "maxSteps", "systemInstruction"] as const;
+const SCAFFOLD_POLICY_KEYS_TEXT = "compactionPolicy | reasoningInHistory | toolSet | maxSteps | systemInstruction";
 
 /**
  * Validate opt-in scaffold policies by name. Unset/empty resolves to
@@ -171,6 +184,8 @@ export function resolveScaffoldPolicies(input: unknown): ScaffoldPolicies {
     }
     out.maxSteps = raw.maxSteps;
   }
+  const systemInstruction = resolveSystemInstruction(raw.systemInstruction);
+  if (systemInstruction !== undefined) out.systemInstruction = systemInstruction;
   return out;
 }
 
@@ -182,6 +197,8 @@ export function scaffoldPolicySuffix(policies: ScaffoldPolicies): string {
   if (policies.reasoningInHistory !== undefined) parts.push(`reasoning=${policies.reasoningInHistory}`);
   if (policies.toolSet !== undefined) parts.push(`toolset=${policies.toolSet}`);
   if (policies.maxSteps !== undefined) parts.push(`maxsteps=${policies.maxSteps}`);
+  // Prompt opt-in: hash only — raw text never rides the version.
+  if (policies.systemInstruction !== undefined) parts.push(`prompt=${systemInstructionFingerprint(policies.systemInstruction).sha256}`);
   return parts.length ? `+${parts.join("+")}` : "";
 }
 
@@ -204,6 +221,12 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
     ...(scaffold.reasoningInHistory !== undefined ? { reasoningInHistory: scaffold.reasoningInHistory } : {}),
     ...(scaffold.toolSet !== undefined ? { toolSet: scaffold.toolSet } : {}),
     ...(scaffold.maxSteps !== BENCH_MAX_STEPS ? { maxSteps: scaffold.maxSteps } : {}),
+    // Prompt always carries when set (unlike the maxSteps default
+    // drop): the scaffold does not know which arm default it was
+    // built against, and dropping an explicit-default instruction
+    // would lose the opt-in marker in lane options; behaviour is
+    // identical either way, the marker is the honest record.
+    ...(scaffold.systemInstruction !== undefined ? { systemInstruction: scaffold.systemInstruction } : {}),
   });
 }
 
@@ -214,8 +237,19 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
  * runner (director budget gates any live run).
  */
 export function scaffoldPoliciesFromArmRunConfig(
-  cfg: Pick<ArmRunConfig, "compactionPolicy" | "reasoningInHistory" | "toolSet" | "maxSteps">,
+  cfg: Pick<ArmRunConfig, "armId" | "compactionPolicy" | "reasoningInHistory" | "toolSet" | "maxSteps" | "systemInstruction">,
 ): ScaffoldPolicies {
+  // ArmRunConfig always carries an instruction; only one that
+  // differs from the arm default is an opt-in (base arm = default
+  // head = no policy). A profile config's custom head therefore
+  // carries — dropping it would run the generic head under the
+  // profile label. Hostile hand-built text refuses in the
+  // resolver below even when it equals no default.
+  // Validate even a would-be-default value: a hand-built hostile
+  // instruction (empty/huge/wrong type) refuses at the bridge.
+  resolveSystemInstruction(cfg.systemInstruction);
+  if (cfg.systemInstruction === undefined) throw new Error("Invalid systemInstruction: undefined (expected a non-empty string)");
+  const defaultInstruction = cfg.armId === "bare" || cfg.armId === "minimal" ? ARM_INSTRUCTION : GENERIC_SCAFFOLD_HEAD;
   return resolveScaffoldPolicies({
     ...(cfg.compactionPolicy !== undefined ? { compactionPolicy: cfg.compactionPolicy } : {}),
     ...(cfg.reasoningInHistory !== undefined ? { reasoningInHistory: cfg.reasoningInHistory } : {}),
@@ -223,6 +257,7 @@ export function scaffoldPoliciesFromArmRunConfig(
     // ArmRunConfig always carries a bound; only a non-default bound
     // is an opt-in (base arm = pinned bench bound = no policy).
     ...(cfg.maxSteps !== BENCH_MAX_STEPS ? { maxSteps: cfg.maxSteps } : {}),
+    ...(cfg.systemInstruction !== defaultInstruction ? { systemInstruction: cfg.systemInstruction } : {}),
   });
 }
 
@@ -261,7 +296,8 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies
   if (profile.id === "bare" || profile.id === "minimal") {
     return {
       version: `${SCAFFOLD_VERSION}+${profile.id}${suffix}`,
-      system: ARM_INSTRUCTION,
+      // Prompt opt-in replaces the whole single instruction.
+      system: resolved.systemInstruction ?? ARM_INSTRUCTION,
       user,
       tools: profile.id === "minimal" ? MINIMAL_ARM_TOOLS : BENCH_TOOLS,
       maxSteps,
@@ -273,7 +309,8 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies
   const profileHint = buildToolHint([...BENCH_TOOLS], [], profile);
   return {
     version: `${SCAFFOLD_VERSION}${suffix}`,
-    system: SCAFFOLD_HEAD + profileHint,
+    // Prompt opt-in replaces the head; tool hint stays pinned.
+    system: (resolved.systemInstruction ?? SCAFFOLD_HEAD) + profileHint,
     user,
     tools: BENCH_TOOLS,
     maxSteps,
@@ -733,7 +770,7 @@ export interface BenchRunOptions {
   signal?: AbortSignal;
   /**
    * P11.3 residual: opt-in run policies for every cell's scaffold
-   * (compactionPolicy/reasoningInHistory/toolSet/maxSteps). Validated by name
+   * (compactionPolicy/reasoningInHistory/toolSet/maxSteps/systemInstruction). Validated by name
    * before controls or any model call; unset = plain scaffold,
    * version and records unchanged. Live lane enforces them via
    * runTaskAgent options; recorded lane stamps only (no model ran).
@@ -1159,10 +1196,18 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
         servedModel: opts.model,
         profile: pr,
         selection: resolveForcedHarness(pr.id).selection,
-        systemPromptText: pr.id === "bare" || pr.id === "minimal"
-          ? ARM_INSTRUCTION
-          : buildToolHint([...BENCH_TOOLS], [], pr),
-        systemPromptSource: pr.id === "bare" || pr.id === "minimal" ? "provided" : "tool-hint",
+        // P11.3 residual: a prompt opt-in stamps instruction+hint
+        // (generic/profile) or the whole instruction (bare/minimal)
+        // as provided — resolved-config hashes it, raw text never
+        // stamps there. Unset = previous stamp byte-identical.
+        systemPromptText: scaffoldPolicies.systemInstruction !== undefined
+          ? (pr.id === "bare" || pr.id === "minimal"
+            ? scaffoldPolicies.systemInstruction
+            : scaffoldPolicies.systemInstruction + buildToolHint([...BENCH_TOOLS], [], pr))
+          : pr.id === "bare" || pr.id === "minimal"
+            ? ARM_INSTRUCTION
+            : buildToolHint([...BENCH_TOOLS], [], pr),
+        systemPromptSource: scaffoldPolicies.systemInstruction !== undefined || pr.id === "bare" || pr.id === "minimal" ? "provided" : "tool-hint",
         // P11.3 residual: a toolSet preset narrows the effective
         // verbs (preset ∩ scaffold tools) — stamp what the live
         // lane will actually offer, not the un-narrowed set.

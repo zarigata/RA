@@ -31,6 +31,7 @@ import {
   type ArmId,
 } from "./arms.ts";
 import type { ToolSetPreset } from "../tool-set.ts";
+import { MAX_SYSTEM_INSTRUCTION_CHARS } from "../system-instruction.ts";
 import type {
   EditFormat,
   HarnessProfile,
@@ -55,6 +56,11 @@ export interface ArmRunConfig {
   /** Arm identity, or "profile" for a registry profile under test. */
   armId: ArmId | "profile";
   profile: HarnessProfile;
+  /** System instruction head (generic/profile: head + pinned tool
+   * hint; bare/minimal: whole system text). A non-default value is
+   * enforced live via the bench seam (scaffoldPoliciesFromArmRunConfig
+   * → Scaffold → live lane → runTaskAgent systemInstruction);
+   * this planner stays record-only. */
   systemInstruction: string;
   tools: string[];
   maxSteps: number;
@@ -139,7 +145,7 @@ export function resolvedConfigForRunConfig(
 
 export const ABLATION_VARIABLES = {
   prompt: {
-    describe: "prompt length/role instructions (system instruction text)",
+    describe: "prompt length/role instructions (system instruction text; enforced live via the bench scaffold systemInstruction policy — scaffoldPoliciesFromArmRunConfig → Scaffold.system + live lane → runTaskAgent systemInstruction, replacing only the role-prompt head, tool hint pinned)",
     fields: ["systemPrompt.source", "systemPrompt.chars", "systemPrompt.estTokens", "systemPrompt.sha256"],
   },
   "tool-dialect": {
@@ -211,7 +217,9 @@ const TOOL_CALL_FORMATS: readonly ToolCallFormat[] = ["native", "xml-invoke", "j
 const EDIT_FORMATS: readonly EditFormat[] = ["search-replace", "diff", "whole-file"];
 const REASONING_LEVELS: readonly ReasoningLevel[] = ["none", "low", "medium", "high", "max"];
 const SELF_REVIEWS: readonly SelfReview[] = ["none", "on-failure", "always"];
-export const MAX_PROMPT_CHARS = 8_000;
+/** Planner prompt cap — single source in system-instruction.ts
+ * (the live resolver enforces the same bound). */
+export const MAX_PROMPT_CHARS = MAX_SYSTEM_INSTRUCTION_CHARS;
 
 function cloneConfig(cfg: ArmRunConfig): ArmRunConfig {
   return {

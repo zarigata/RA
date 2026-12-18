@@ -51,7 +51,7 @@ import { isAirgapped, localizeModel } from "./airgap.ts";
 import { loadMcpTools, callMcpPooled, mcpConfigFingerprint, mcpToolCachePath, refreshMcpToolsOnCall, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
 import { renderMcpCatalog, searchMcpCatalog } from "./tool-catalog.ts";
-import { resolveAgentFile, taskCatalogHint } from "./agents/catalog.ts";
+import { resolveAgentFile, searchAgentCatalog, taskCatalogHint, visibleCatalog } from "./agents/catalog.ts";
 import { toolSkill } from "./skills.ts";
 import { toolRepoMap } from "./repomap.ts";
 import { loadRules, loadMemoryChain } from "./rules.ts";
@@ -541,7 +541,7 @@ export function loadProjectMemory(cwd: string): string {
  * single verb (the normal case) return [content] unchanged.
  */
 export function splitToolBlocks(content: string): string[] {
-  const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
+  const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
   const lines = content.split("\n");
   const starts: number[] = [];
   let inFence = false;
@@ -583,7 +583,7 @@ export interface HarnessToolContext {
   mcpTools?: Array<McpTool & { server: string }>;
 }
 
-const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
+const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
 
 /**
  * Validate a PreToolUse hook's updatedInput against the tool grammar:
@@ -670,10 +670,10 @@ async function execToolBlockInner(
   // Imported-hook runtime (Wave A): emit tool.execute.before for every
   // well-formed tool call. No-op (one manifest stat, cached) when no hooks
   // are enabled, so emissions without listeners stay cheap.
-  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
+  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
   // P6.4 task-fit subsetting: refuse out-of-subset verbs by name
   // before any hook or dispatch sees them.
-  if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!.toLowerCase() === "mcpsearch" ? "MCP" : verbMatch[1]!)) {
+  if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!.toLowerCase() === "mcpsearch" ? "MCP" : verbMatch[1]!.toLowerCase() === "agentsearch" ? "TASK" : verbMatch[1]!)) {
     return { done: false, note: subsetRefusal(harness.toolSubset, verbMatch[1]!) };
   }
   if (verbMatch) {
@@ -716,9 +716,9 @@ async function execToolBlockInner(
     }
   }
   if (/^UNSUPPORTED_TOOL|<tool_calls>/i.test(content.trim())) return { done: false, note: "Error: unsupported tool call. Use the exact tool grammar from the system prompt." };
-  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
+  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
   if (requestedVerb) {
-    try { assertTool(ctx.capabilities, requestedVerb === "move" ? "edit" : requestedVerb === "mcpsearch" ? "mcp" : requestedVerb); }
+    try { assertTool(ctx.capabilities, requestedVerb === "move" ? "edit" : requestedVerb === "mcpsearch" ? "mcp" : requestedVerb === "agentsearch" ? "task" : requestedVerb); }
     catch (error) { console.error(`RA permission denied: ${String(error)}`); return { done: false, note: `Error: ${String(error)}` }; }
   }
   // P8 W1-B1: the approval gate. `ask` (agent frontmatter or config)
@@ -1032,6 +1032,12 @@ async function execToolBlockInner(
     const d = await denied("todo");
     if (d) return { done: false, note: d };
     return { done: false, note: tools.toolTodo(ctx, todo[1].trim()) };
+  }
+  const agentSearch = content.match(/^AGENTSEARCH[ \t]+([\s\S]+?)\s*$/im) ?? (/^AGENTSEARCH\s*$/im.test(content.trim()) ? [content, ""] : null);
+  if (agentSearch) {
+    const d = await denied("task");
+    if (d) return { done: false, note: d };
+    return { done: false, note: searchAgentCatalog(visibleCatalog(ctx.cwd), agentSearch[1] ?? "") };
   }
   const task = content.match(/^TASK\s+(\S+)\s+([\s\S]+)/im);
   if (task) {

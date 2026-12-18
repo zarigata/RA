@@ -122,29 +122,116 @@ export function findAgent(role: string, cwd = process.cwd()): CatalogEntry | nul
 }
 
 /**
- * Compact agent directory for the TASK tool hint, grouped by category.
- * Hard token budget (default 1200) — beyond it, categories collapse to a count
- * so 76 agents can never blow up the system prompt (Claude Code lesson).
+ * Compact agent directory for the TASK tool hint (ROADMAP 516
+ * tool-catalog economy, agent-catalog half). Small catalogs render
+ * grouped by category verbatim; large ones pin the core head, name
+ * per-category counts, and advertise `AGENTSEARCH <query>` — ranked
+ * discovery over role/category/description — instead of echoing
+ * every role name every turn (76 roles ~= 276 est. tokens) or
+ * collapsing over-budget categories to a human-only /agents pointer
+ * the model cannot follow. PROVISIONAL constants mirror the MCP
+ * catalog: inline 20, pinned 8, search results 20. The token budget
+ * still binds: over-budget hints shed the pinned line, then counts,
+ * but always keep the search verb so every agent stays reachable.
  */
+export const AGENT_INLINE_MAX = 20;
+export const AGENT_PINNED = 8;
+export const AGENT_SEARCH_MAX = 20;
+
 export function taskCatalogHint(cwd = process.cwd(), budgetTokens = 1200): string {
+  return renderAgentCatalogHint(visibleCatalog(cwd), budgetTokens);
+}
+
+/** Pure form of taskCatalogHint over a supplied visible catalog. */
+export function renderAgentCatalogHint(entries: CatalogEntry[], budgetTokens = 1200): string {
   const groups = new Map<string, string[]>();
-  for (const e of visibleCatalog(cwd)) {
+  for (const e of entries) {
     if (!groups.has(e.category)) groups.set(e.category, []);
     groups.get(e.category)!.push(e.role);
   }
-  const lines: string[] = [];
-  let used = 0;
   const order = [...groups.entries()].sort((a, b) => (a[0] === "core" ? -1 : b[0] === "core" ? 1 : a[0].localeCompare(b[0])));
-  for (const [category, roles] of order) {
-    const line = `${category}: ${roles.join(", ")}`;
-    if (used + estTokens(line) > budgetTokens) {
-      lines.push(`${category}: …${roles.length} agents (see /agents)`);
-      continue;
+  if (entries.length <= AGENT_INLINE_MAX) {
+    const lines: string[] = [];
+    let used = 0;
+    for (const [category, roles] of order) {
+      const line = `${category}: ${roles.join(", ")}`;
+      if (used + estTokens(line) > budgetTokens) {
+        lines.push(`${category}: …${roles.length} agents (see /agents)`);
+        continue;
+      }
+      lines.push(line);
+      used += estTokens(line);
     }
-    lines.push(line);
-    used += estTokens(line);
+    return lines.join("\n");
   }
-  return lines.join("\n");
+  const core = entries.filter((e) => e.category === "core");
+  const pinned = (core.length ? core : entries).slice(0, AGENT_PINNED);
+  const pinnedRoles = new Set(pinned.map((e) => e.role));
+  const pinnedLine = `${pinned[0]!.category}: ${pinned.map((e) => e.role).join(", ")} (pinned)`;
+  const counts = order
+    .map(([category, roles]) => [category, roles.filter((r) => !pinnedRoles.has(r)).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([category, n]) => `${category} ${n}`)
+    .join(", ");
+  const countsLine = `more by category: ${counts}`;
+  const searchLine = `Or: AGENTSEARCH <query>   (search all ${entries.length} agents by role/category/description, then spawn with TASK <role> <task>)`;
+  for (const lines of [[pinnedLine, countsLine, searchLine], [countsLine, searchLine], [searchLine]]) {
+    const hint = lines.join("\n");
+    if (estTokens(hint) <= budgetTokens) return hint;
+  }
+  return searchLine;
+}
+
+/**
+ * Ranked discovery over the visible agent catalog (hidden system
+ * agents are never surfaced, even if passed in). Every term must
+ * match somewhere (role/category/description); exact-role hits rank
+ * first. Bounded query and result count; no match names the catalog
+ * size and categories instead of returning silence.
+ */
+export function searchAgentCatalog(entries: CatalogEntry[], rawQuery: string): string {
+  const visible = entries.filter((e) => e.mode !== "hidden");
+  const query = rawQuery.replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!visible.length) return "Error: no agents are configured in this run.";
+  if (!query) return `Error: AGENTSEARCH needs a query (searches ${visible.length} agents by role/category/description).`;
+  const terms = query.toLowerCase().split(" ").filter(Boolean).slice(0, 8);
+  const score = (e: CatalogEntry): number => {
+    const role = e.role.toLowerCase();
+    const category = e.category.toLowerCase();
+    const desc = e.description.toLowerCase();
+    let s = 0;
+    for (const term of terms) {
+      if (role === term) s += 100;
+      else if (role.startsWith(term)) s += 50;
+      else if (role.includes(term)) s += 30;
+      if (category === term) s += 20;
+      else if (category.includes(term)) s += 10;
+      if (desc.includes(term)) s += 5;
+    }
+    return s;
+  };
+  const hits = visible
+    .map((e, i) => ({ e, i, s: score(e) }))
+    .filter((h) => terms.every((term) =>
+      h.e.role.toLowerCase().includes(term) ||
+      h.e.category.toLowerCase().includes(term) ||
+      h.e.description.toLowerCase().includes(term)))
+    .sort((a, b) => b.s - a.s || a.i - b.i);
+  if (!hits.length) {
+    const categories = [...new Set(visible.map((e) => e.category))].sort().join(", ");
+    return `No agent matches "${query}" (${visible.length} agents configured; categories: ${categories}). Try a shorter term from a role name or its description.`;
+  }
+  const shown = hits.slice(0, AGENT_SEARCH_MAX);
+  const more = hits.length - shown.length;
+  return [
+    `Agents matching "${query}" (${hits.length} of ${visible.length}):`,
+    ...shown.map(({ e }) => {
+      const desc = e.description.replace(/\s+/g, " ").trim().slice(0, 200);
+      return `  ${e.role} (${e.category})${desc ? ` — ${desc}` : ""}`;
+    }),
+    ...(more > 0 ? [`  …and ${more} more — narrow the query.`] : []),
+    "Spawn one with: TASK <role> <task>",
+  ].join("\n");
 }
 
 /** Human-readable grouped listing for `ra agents` and the /agents command. */

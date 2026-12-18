@@ -64,11 +64,13 @@ describe("agent library integrity", () => {
 });
 
 describe("TASK catalog hint budget", () => {
-  test("hint lists agents grouped by category within the token cap", () => {
+  test("hint pins core + category counts + AGENTSEARCH within the token cap (ROADMAP 516)", () => {
     const hint = taskCatalogHint();
     expect(hint).toContain("core:");
-    expect(hint).toContain("research:");
-    expect(hint).toContain("implement:");
+    expect(hint).toContain("(pinned)");
+    expect(hint).toContain("more by category:");
+    expect(hint).toContain("research");
+    expect(hint).toContain("AGENTSEARCH <query>");
     expect(estTokens(hint)).toBeLessThanOrEqual(1200);
   });
 
@@ -80,9 +82,10 @@ describe("TASK catalog hint budget", () => {
     expect(estTokens(h)).toBeLessThanOrEqual(2000);
   });
 
-  test("collapsed categories when the budget is tiny", () => {
+  test("tiny budget sheds pinned/counts but keeps AGENTSEARCH reachable", () => {
     const hint = taskCatalogHint(undefined, 10);
-    expect(hint).toMatch(/…\d+ agents \(see \/agents\)/);
+    expect(hint).toContain("AGENTSEARCH <query>");
+    expect(hint).not.toContain("(pinned)");
   });
 });
 

@@ -19,7 +19,7 @@ import { cancelRuns } from "../execution.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
-import { appendMessage, attributionFromModels, loadSession, saveSession } from "./session.ts";
+import { appendMessage, attributionFromModels, loadSession, saveSession, type SessionToolCall } from "./session.ts";
 import { plainApprovalText, plainFileName, plainMessageText } from "./plain-words.ts";
 import { normalizeSteerer, serviceIdentityFor, type SharedRunStamp, type SharedSurfaceRunOptions } from "../shared-surface.ts";
 
@@ -120,6 +120,9 @@ export interface BoardRunResult {
   model?: string;
   /** ROADMAP 506 stamp from the pipeline, on shared-surface runs. */
   sharedSurface?: SharedRunStamp;
+  /** P11.2 residual: tool calls the run executed, stamped on the
+   *  recorded assistant turn (session store redacts+caps). */
+  toolCalls?: SessionToolCall[];
 }
 
 export type BoardRunExecutor = (ctx: {
@@ -141,7 +144,7 @@ export interface BoardRunManagerOptions {
   /** Injectable for tests; default cancels active agent runs. */
   cancelActive?: () => boolean;
   /** Injectable for tests; default appends to the cwd session store. */
-  recordSession?: (role: "user" | "assistant", content: string, model?: string) => void;
+  recordSession?: (role: "user" | "assistant", content: string, model?: string, toolCalls?: SessionToolCall[]) => void;
   /** A pending approval nobody decides is denied after this long. */
   approvalTimeoutMs?: number;
   /** True while another Board run owns the page (workflow launcher). */
@@ -187,7 +190,7 @@ async function defaultExecutor(ctx: { prompt: string; cwd: string; approvals: Ap
     ...(ctx.sharedSurface ? { sharedSurface: ctx.sharedSurface } : {}),
   });
   const model = attributionFromModels((result.outputs ?? []).map((o) => o.model));
-  return { summary: result.summary ?? "", filesWritten: result.filesWritten ?? [], ...(model ? { model } : {}), ...(result.sharedSurface ? { sharedSurface: result.sharedSurface } : {}) };
+  return { summary: result.summary ?? "", filesWritten: result.filesWritten ?? [], ...(model ? { model } : {}), ...(result.sharedSurface ? { sharedSurface: result.sharedSurface } : {}), ...(result.toolCalls?.length ? { toolCalls: result.toolCalls } : {}) };
 }
 
 interface ParkedApproval {
@@ -290,11 +293,11 @@ export class BoardRunManager {
     }
   }
 
-  private record(role: "user" | "assistant", content: string, model?: string): void {
+  private record(role: "user" | "assistant", content: string, model?: string, toolCalls?: SessionToolCall[]): void {
     try {
-      if (this.opts.recordSession) return this.opts.recordSession(role, content, model);
+      if (this.opts.recordSession) return this.opts.recordSession(role, content, model, toolCalls);
       const session = loadSession(this.opts.cwd);
-      appendMessage(session, role, content.slice(0, 4000), role === "assistant" && model ? { model } : undefined);
+      appendMessage(session, role, content.slice(0, 4000), role === "assistant" && (model || toolCalls?.length) ? { ...(model ? { model } : {}), ...(toolCalls?.length ? { toolCalls } : {}) } : undefined);
       if (role === "user") {
         session.inProgress = { task: content.slice(0, 500), ts: Date.now() };
         saveSession(session);
@@ -384,7 +387,7 @@ export class BoardRunManager {
             ? `Done — ${this.filesWritten.length} file${this.filesWritten.length === 1 ? "" : "s"} changed. Read the result below.`
             : "Done — no files were changed. Read the result below.") + this.mentionNote;
         }
-        if (this.summary) this.record("assistant", this.summary, result.model);
+        if (this.summary) this.record("assistant", this.summary, result.model, result.toolCalls);
       } catch (e) {
         const text = clean(e instanceof Error ? e.message : String(e), 1000);
         if (this.stopRequested) {

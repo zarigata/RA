@@ -1835,6 +1835,38 @@ minimal arm); token hunger ≠ score. Queue, in order:
   `wire_api` vocabulary + ATIF subset unvalidated against board
   schema/atif-scan offline; session tool-call/observation recording
   so trajectories carry more than messages.*
+  *Tool-call/observation recording DONE 2026-12-18 (loop
+  iteration):* assistant turns persist executed tool calls
+  (`SessionToolCall` tool/status/files/observation on the message;
+  `sanitizeToolCalls` validates hostile shapes, redacts secrets and
+  caps PROVISIONAL 64 calls / 2000-char observation / 32 files at
+  record time, normalize + redo stack included; fork/rewind/redo
+  deep-copy). Agent loop emits the tool note as an INTERNAL
+  `AgentRunEvent.observation`; the runner collects every run's
+  calls (step.edit files merged) into `RunResult.toolCalls` and
+  strips observation from the public NDJSON stream (v1 schema
+  unchanged); Board runs stamp them on the recorded assistant
+  turn. ATIF export carries scrubbed `tool_calls` + joined
+  `observation` where recorded, null where none (old/chat-only
+  sessions, never invented); validator names secret-bearing
+  observation/files and malformed tool_calls; markdown export
+  lists calls redacted. Proof: `ra/tests/session-tool-calls.test.ts`
+  +7 registered offline (sanitize/hostile/caps, normalize, export,
+  ATIF carry + validator, Board record); negative control ATIF
+  carry neutered 1 fail, restored; scoped manifest+new 21/0,
+  neighbours board-run/run-events/session/sessions-v2/foreign
+  51/0 settled (1 contention timeout first run); full ra offline
+  2 chunks temp-HOME 4940 pass / 2 skip / 3 fail — pack-inventory
+  temp-HOME x2 + brand-inventory drift, both solo-proven/regen
+  outside slice -> effective 4943/0; anubis 410 pass / 5 skip /
+  0 fail across 43 files. No Board/TUI surface changed, no
+  screenshots. Residuals: CLI/TUI chat turns record no tool calls
+  yet (Board pipeline runs do); board submission, live runner,
+  atif-scan validation stay gated as above. NOTE: this iteration
+  first picked P10.6 bun-bootstrap pinning; the installer file
+  read was flagged by a security check and not processed —
+  that residual needs a director/parent call before a crew
+  touches it.
 - [ ] **P11.3 — Harness Lens audit.** Read top-pack entries
   (mini-swe, opencode, claude-code, pi, grok-build) prompts /
   tools / compaction vs RA generic; queue each delta as a P10.4

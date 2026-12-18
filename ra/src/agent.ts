@@ -2841,7 +2841,7 @@ async function executeTaskAgent(
     if (opts.onEvent) {
       const verb = last.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
       if (verb && verb !== "done") {
-        opts.onEvent({ type: "step.tool", step: i, tool: verb, status: tool.note.startsWith("Error:") ? "error" : "done" });
+        opts.onEvent({ type: "step.tool", step: i, tool: verb, status: tool.note.startsWith("Error:") ? "error" : "done", observation: tool.note.slice(0, 4000) });
         const edited = (ctx.filesWritten ?? []).slice(filesBefore);
         if ((verb === "write" || verb === "edit" || verb === "multiedit") && edited.length) {
           opts.onEvent({ type: "step.edit", step: i, tool: verb, files: edited });

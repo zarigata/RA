@@ -37,9 +37,15 @@ export type RunEvent =
       tokensIn: number; tokensOut: number; costUsd: number; filesWritten: string[]; error?: string;
     };
 
-/** Tool/edit events as the agent loop emits them (runner stamps runId/stage). */
+/**
+ * Tool/edit events as the agent loop emits them (runner stamps
+ * runId/stage). `observation` is INTERNAL (P11.2 residual): the
+ * runner records it into the session tool-call log and strips it
+ * before forwarding to the public NDJSON stream, whose v1 schema
+ * above is unchanged — tool-result text never widens that surface.
+ */
 export type AgentRunEvent =
-  | { type: "step.tool"; step: number; tool: string; status: "done" | "error" }
+  | { type: "step.tool"; step: number; tool: string; status: "done" | "error"; observation?: string }
   | { type: "step.edit"; step: number; tool: string; files: string[] };
 
 export interface RunEventSink {

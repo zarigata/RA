@@ -57,6 +57,11 @@ export interface RunResult {
   /** W1-M4 residual: honest refusal notes for image mentions that
    *  were not attached (absent when none). */
   refusedMentions?: string[];
+  /** P11.2 residual: tool calls executed across stages, in order,
+   *  for session recording (absent when none ran). Observations are
+   *  raw tool notes here — the session store redacts+caps at record
+   *  time; they never enter the public NDJSON stream. */
+  toolCalls?: Array<{ tool: string; status: "done" | "error"; files?: string[]; observation?: string }>;
 }
 
 export function loadConfig(root: string): RaConfig {
@@ -318,6 +323,21 @@ export async function runFullDevTask(
   // P5.4 NDJSON: run.start opens the stream; step.done closes each stage.
   const runId = opts.runId ?? `run-${Date.now().toString(36)}`;
   const emit = opts.onEvent;
+  // P11.2 residual: collect executed tool calls for the session
+  // record on every run (not only NDJSON ones); step.edit files
+  // merge into the call that produced them. The internal
+  // observation field is stripped before any public forwarding.
+  const toolCalls: NonNullable<RunResult["toolCalls"]> = [];
+  const collectToolEvent = (stage: string) => (e: import("../../ra/src/run-events.ts").AgentRunEvent) => {
+    if (e.type === "step.tool") {
+      toolCalls.push({ tool: e.tool, status: e.status, ...(e.observation ? { observation: e.observation } : {}) });
+      emit?.({ type: "step.tool", runId, at: new Date().toISOString(), stage, step: e.step, tool: e.tool, status: e.status });
+    } else {
+      const last = toolCalls[toolCalls.length - 1];
+      if (last && last.tool === e.tool) last.files = [...(last.files ?? []), ...e.files];
+      emit?.({ type: "step.edit", runId, at: new Date().toISOString(), stage, step: e.step, tool: e.tool, files: e.files });
+    }
+  };
   let runTokensIn = lhPrior.tokensIn;
   let runTokensOut = lhPrior.tokensOut;
   let runCostUsd = lhPrior.costUsd;
@@ -361,7 +381,7 @@ export async function runFullDevTask(
       const result = await runTaskAgent(stage, prompt, config, { cwd: workDir, filesWritten }, env,
         {
           softStepLimit: advisory,
-          onEvent: emit ? (e) => emit({ ...e, runId, at: new Date().toISOString(), stage }) : undefined,
+          onEvent: collectToolEvent(stage),
           ...(opts.modelOverride ? { modelOverride: opts.modelOverride } : {}),
           ...(opts.maxSteps ? { maxSteps: opts.maxSteps } : {}),
           ...(opts.maxBudgetUsd !== undefined ? { maxBudgetUsd: Math.max(0, opts.maxBudgetUsd - runCostUsd) } : {}),
@@ -532,7 +552,7 @@ export async function runFullDevTask(
     console.log("again: ra again --quick --verify");
   }
 
-  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, ...(planArtifact ? { plan: planArtifact, planStatus, ...(planBlocked ? { planBlocked } : {}) } : {}), ...(sharedStamp ? { sharedSurface: sharedStamp } : {}), ...(lhActive ? { longHorizon: { caps: lhCaps, totals: lhTotalsNow(), ...(lhCheckpointPath ? { checkpointPath: lhCheckpointPath } : {}), ...(lhResumedFrom ? { resumedFrom: lhResumedFrom } : {}) } } : {}), ...(attachedImages ? { attachedImages } : {}), ...(refusedMentions ? { refusedMentions } : {}) };
+  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, ...(planArtifact ? { plan: planArtifact, planStatus, ...(planBlocked ? { planBlocked } : {}) } : {}), ...(sharedStamp ? { sharedSurface: sharedStamp } : {}), ...(lhActive ? { longHorizon: { caps: lhCaps, totals: lhTotalsNow(), ...(lhCheckpointPath ? { checkpointPath: lhCheckpointPath } : {}), ...(lhResumedFrom ? { resumedFrom: lhResumedFrom } : {}) } } : {}), ...(attachedImages ? { attachedImages } : {}), ...(refusedMentions ? { refusedMentions } : {}), ...(toolCalls.length ? { toolCalls } : {}) };
   });
 }
 

@@ -8,6 +8,74 @@ import { sanitizeModelAttribution } from "../model-attribution.ts";
 
 export { attributionFromModels, sanitizeModelAttribution } from "../model-attribution.ts";
 
+/**
+ * One tool call an assistant turn actually executed (P11.2 residual,
+ * 2026-12-18): recorded so ATIF trajectory export carries tool
+ * calls/observations, not messages only. Observation is the tool
+ * result note, secret-redacted and capped at record time (P7:
+ * secrets stripped before persistence, not just before export).
+ * Absent on a message = none recorded (old sessions, chat-only
+ * surfaces) — never invented at export.
+ */
+export interface SessionToolCall {
+  tool: string;
+  status: "done" | "error";
+  /** Files this call mutated (edit/write verbs), when known. */
+  files?: string[];
+  /** Redacted, capped tool-result note. */
+  observation?: string;
+}
+
+/** PROVISIONAL caps (director may retune): bound session growth. */
+export const SESSION_TOOL_CALLS_MAX = 64;
+export const SESSION_TOOL_OBSERVATION_MAX = 2000;
+export const SESSION_TOOL_FILES_MAX = 32;
+
+const TOOL_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/i;
+
+/**
+ * Validate + bound untrusted tool-call records (disk, import, caller).
+ * Malformed entries drop by shape, never coerce; observations are
+ * redacted here so no path can persist a secret-shaped note.
+ */
+export function sanitizeToolCalls(raw: unknown): SessionToolCall[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SessionToolCall[] = [];
+  for (const entry of raw.slice(0, SESSION_TOOL_CALLS_MAX)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const e = entry as Record<string, unknown>;
+    if (typeof e.tool !== "string" || !TOOL_NAME_RE.test(e.tool)) continue;
+    if (e.status !== "done" && e.status !== "error") continue;
+    const files = Array.isArray(e.files)
+      ? e.files.filter((f): f is string => typeof f === "string" && f.length > 0 && f.length <= 512)
+        .slice(0, SESSION_TOOL_FILES_MAX)
+      : [];
+    let observation: string | undefined;
+    if (typeof e.observation === "string" && e.observation) {
+      const safe = redact(e.observation).text.replace(/__VIBEGUARD_\d+__/g, "[redacted]");
+      observation = safe.length > SESSION_TOOL_OBSERVATION_MAX
+        ? `${safe.slice(0, SESSION_TOOL_OBSERVATION_MAX)}…[truncated at ${SESSION_TOOL_OBSERVATION_MAX} chars]`
+        : safe;
+    }
+    out.push({
+      tool: e.tool.toLowerCase(),
+      status: e.status,
+      ...(files.length ? { files } : {}),
+      ...(observation ? { observation } : {}),
+    });
+  }
+  return out;
+}
+
+function copyMessage(m: Message): Message {
+  return {
+    ...m,
+    ...(m.toolCalls?.length
+      ? { toolCalls: m.toolCalls.map((t) => ({ ...t, ...(t.files ? { files: [...t.files] } : {}) })) }
+      : {}),
+  };
+}
+
 export interface Message {
   role: "user" | "assistant" | "system";
   content: string;
@@ -17,6 +85,8 @@ export interface Message {
    *  earlier turns (ROADMAP 798). Absent = unattributed (old sessions,
    *  surfaces with no model in hand) — never guessed. */
   model?: string;
+  /** Tool calls executed during this turn (P11.2 residual). */
+  toolCalls?: SessionToolCall[];
 }
 
 export interface SessionCheckpointMark {
@@ -77,11 +147,13 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
       const mm = m as Record<string, unknown>;
       if (typeof mm.content !== "string" || typeof mm.role !== "string" || !ROLES.has(mm.role)) continue;
       const model = sanitizeModelAttribution(mm.model);
+      const toolCalls = sanitizeToolCalls(mm.toolCalls);
       messages.push({
         role: mm.role as Message["role"],
         content: mm.content,
         ts: typeof mm.ts === "number" && Number.isFinite(mm.ts) ? mm.ts : 0,
         ...(model ? { model } : {}),
+        ...(toolCalls.length ? { toolCalls } : {}),
       });
     }
   }
@@ -112,7 +184,8 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
         const mm = m as Record<string, unknown>;
         if (typeof mm.content === "string" && typeof mm.role === "string" && ROLES.has(mm.role)) {
           const model = sanitizeModelAttribution(mm.model);
-          msgs.push({ role: mm.role as Message["role"], content: mm.content, ts: typeof mm.ts === "number" ? mm.ts : 0, ...(model ? { model } : {}) });
+          const toolCalls = sanitizeToolCalls(mm.toolCalls);
+          msgs.push({ role: mm.role as Message["role"], content: mm.content, ts: typeof mm.ts === "number" ? mm.ts : 0, ...(model ? { model } : {}), ...(toolCalls.length ? { toolCalls } : {}) });
         }
       }
       redoStack.push({ messages: msgs, checkpointId: rr.checkpointId, ts: typeof rr.ts === "number" ? rr.ts : 0 });
@@ -202,9 +275,10 @@ export function saveSession(session: Session): void {
   indexDirtyPaths.add(p);
 }
 
-export function appendMessage(session: Session, role: Message["role"], content: string, opts?: { model?: string }): void {
+export function appendMessage(session: Session, role: Message["role"], content: string, opts?: { model?: string; toolCalls?: SessionToolCall[] }): void {
   const model = sanitizeModelAttribution(opts?.model);
-  session.messages.push({ role, content, ts: Date.now(), ...(model ? { model } : {}) });
+  const toolCalls = sanitizeToolCalls(opts?.toolCalls);
+  session.messages.push({ role, content, ts: Date.now(), ...(model ? { model } : {}), ...(toolCalls.length ? { toolCalls } : {}) });
   if (session.messages.length > 200) session.messages = session.messages.slice(-200);
   saveSession(session);
 }
@@ -619,7 +693,7 @@ export function forkSession(source: Session, atMessage?: number): Session {
   const fork: Session = {
     id: newSessionId(),
     cwd: source.cwd,
-    messages: source.messages.slice(0, cut).map((m) => ({ ...m })),
+    messages: source.messages.slice(0, cut).map(copyMessage),
     simpleMode: source.simpleMode,
     ...(source.modelOverride ? { modelOverride: source.modelOverride } : {}),
     ...(source.effort ? { effort: source.effort } : {}),
@@ -682,7 +756,7 @@ export async function rewindSession(session: Session, messageIndex: number): Pro
   }
   const redoCp = snapshotFiles(session.cwd, [...knownFiles], `pre-rewind ${new Date().toISOString()}`);
   const removed = session.messages.slice(target);
-  session.redoStack = [...(session.redoStack ?? []), { messages: removed.map((m) => ({ ...m })), checkpointId: redoCp.id, ts: Date.now() }];
+  session.redoStack = [...(session.redoStack ?? []), { messages: removed.map(copyMessage), checkpointId: redoCp.id, ts: Date.now() }];
   session.messages = session.messages.slice(0, target);
   const restored = restoreCheckpoint(session.cwd, mark.checkpointId);
   if (!restored) throw new Error(`rewind: checkpoint ${mark.checkpointId} is missing from the store — conversation truncated, files unchanged. Next: inspect with ra checkpoints.`);
@@ -697,7 +771,7 @@ export async function redoSession(session: Session): Promise<{ restored: string[
   const entry = stack[stack.length - 1];
   if (!entry) return null;
   session.redoStack = stack.slice(0, -1);
-  session.messages = [...session.messages, ...entry.messages.map((m) => ({ ...m }))];
+  session.messages = [...session.messages, ...entry.messages.map(copyMessage)];
   const restored = restoreCheckpoint(session.cwd, entry.checkpointId) ?? { restored: [], deleted: [] };
   saveSession(session);
   return { restored: restored.restored, deleted: restored.deleted, messagesRestored: entry.messages.length };
@@ -911,6 +985,16 @@ export function exportSession(session: Session): string {
     lines.push("");
     lines.push(safe);
     lines.push("");
+    const toolCalls = sanitizeToolCalls(m.toolCalls);
+    if (toolCalls.length) {
+      lines.push("Tool calls:");
+      for (const t of toolCalls) {
+        const files = t.files?.length ? ` (${t.files.map((f) => redact(f).text).join(", ")})` : "";
+        lines.push(`- ${t.tool} [${t.status}]${files}`);
+        if (t.observation) lines.push(`  - observation: ${t.observation.replace(/\s+/g, " ").slice(0, 500)}`);
+      }
+      lines.push("");
+    }
   }
   return lines.join("\n");
 }

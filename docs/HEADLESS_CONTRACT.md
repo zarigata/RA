@@ -62,8 +62,11 @@ leak), `agent {name, version, model_name}`, `steps[]`
 (`step_id`, ISO `timestamp` or null, `source`
 system|user|agent, redacted `message`), `final_metrics`.
 
-Honesty: RA sessions persist messages only, so `tool_calls`,
-`observation`, and per-step `metrics` are `null` — never invented.
+Honesty: assistant turns record the tool calls they executed
+(tool, status, mutated files, redacted+capped observation), so
+`tool_calls`/`observation` carry recorded evidence where present
+and stay `null` where none was recorded (old/chat-only sessions) —
+never invented. Per-step `metrics` stay `null`.
 Token/cost totals are `null` (measured outside the harness per
 P11.1, never self-reported as zero). Secrets, endpoints, credential
 assignments, and bearer tokens are redacted from every message;
@@ -74,6 +77,6 @@ the session cwd is withheld.
 - Live headless runner behind the contract (director budget).
 - Published release artifact + real sha256 pin at submission time.
 - Board-schema validation of `wire_api` vocabulary and the ATIF
-  subset against atif-scan; tool-call/observation recording in
-  sessions so trajectories carry more than messages.
+  subset against atif-scan. (Tool-call/observation recording in
+  sessions landed 2026-12-18.)
 - Actual board submission: director's word only.

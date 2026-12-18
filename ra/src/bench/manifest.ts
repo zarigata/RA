@@ -24,7 +24,7 @@
 import { createHash } from "node:crypto";
 import { redact } from "../../../anubis/src/redact.ts";
 import { scrubConfigString } from "../harness/resolved-config.ts";
-import type { Session } from "../server/session.ts";
+import { sanitizeToolCalls, type Session } from "../server/session.ts";
 
 export const MANIFEST_SCHEMA = 1;
 export const ATIF_SCHEMA_VERSION = "ATIF-v1.0-ra-subset";
@@ -293,15 +293,23 @@ export function scrubTrajectoryText(input: string): string {
   return s;
 }
 
+export interface AtifToolCall {
+  tool: string;
+  status: "done" | "error";
+  /** Mutated files, scrubbed like message text. */
+  files?: string[];
+}
+
 export interface AtifStep {
   step_id: number;
   timestamp: string | null;
   source: "system" | "user" | "agent";
   message: string;
-  /** RA sessions record messages only; tool calls/observations are
-   * not persisted per-message, so they stay null — never invented. */
-  tool_calls: null;
-  observation: null;
+  /** Tool calls recorded on this turn (P11.2 residual); null when
+   * none were recorded — never invented for old/chat-only sessions. */
+  tool_calls: AtifToolCall[] | null;
+  /** Joined recorded tool observations, scrubbed; null when none. */
+  observation: string | null;
   metrics: null;
 }
 
@@ -340,13 +348,24 @@ export function sessionToAtif(session: Session, opts: { version: string }): Atif
     const message = scrubbed.length > MAX_ATIF_MESSAGE_CHARS
       ? `${scrubbed.slice(0, MAX_ATIF_MESSAGE_CHARS)}…[truncated at ${MAX_ATIF_MESSAGE_CHARS} chars]`
       : scrubbed;
+    const recorded = sanitizeToolCalls(m?.toolCalls);
+    const observations = recorded
+      .map((t) => t.observation)
+      .filter((o): o is string => !!o)
+      .map((o) => scrubTrajectoryText(o));
     return {
       step_id: i + 1,
       timestamp: typeof m?.ts === "number" && Number.isFinite(m.ts) && m.ts > 0 ? new Date(m.ts).toISOString() : null,
       source: SOURCE_MAP[m?.role as keyof typeof SOURCE_MAP] ?? "agent",
       message,
-      tool_calls: null,
-      observation: null,
+      tool_calls: recorded.length
+        ? recorded.map((t) => ({
+            tool: t.tool,
+            status: t.status,
+            ...(t.files?.length ? { files: t.files.map((f) => scrubTrajectoryText(f)) } : {}),
+          }))
+        : null,
+      observation: observations.length ? observations.join("\n") : null,
       metrics: null,
     };
   });
@@ -368,7 +387,7 @@ export function sessionToAtif(session: Session, opts: { version: string }): Atif
     },
     notes: [
       "exported from a recorded RA session; secrets/endpoints redacted, cwd and raw session id withheld",
-      "tool_calls/observation/metrics null: RA sessions persist messages only — nothing invented",
+      "tool_calls/observation carry recorded turn tool calls where present, null where none were recorded — nothing invented; metrics null",
       "token/cost totals null: measured outside the harness, never self-reported as zero",
     ],
   };
@@ -394,6 +413,21 @@ export function validateAtif(raw: unknown): string[] {
       if (!["system", "user", "agent"].includes(String(st.source))) errors.push(`atif.steps[${i}].source: invalid`);
       if (typeof st.message !== "string") errors.push(`atif.steps[${i}].message: must be a string`);
       else if (redact(st.message).count > 0) errors.push(`atif.steps[${i}].message: contains a secret-shaped value — redact before export`);
+      if (st.tool_calls !== null && st.tool_calls !== undefined) {
+        if (!Array.isArray(st.tool_calls)) errors.push(`atif.steps[${i}].tool_calls: must be an array or null`);
+        else st.tool_calls.forEach((t, j) => {
+          const tc = t && typeof t === "object" ? (t as Record<string, unknown>) : null;
+          if (!tc || typeof tc.tool !== "string" || !tc.tool) errors.push(`atif.steps[${i}].tool_calls[${j}].tool: missing`);
+          if (!tc || (tc.status !== "done" && tc.status !== "error")) errors.push(`atif.steps[${i}].tool_calls[${j}].status: invalid`);
+          if (tc && tc.files !== undefined && (!Array.isArray(tc.files) || tc.files.some((f) => typeof f !== "string" || redact(f).count > 0))) {
+            errors.push(`atif.steps[${i}].tool_calls[${j}].files: must be redacted strings`);
+          }
+        });
+      }
+      if (st.observation !== null && st.observation !== undefined) {
+        if (typeof st.observation !== "string") errors.push(`atif.steps[${i}].observation: must be a string or null`);
+        else if (redact(st.observation).count > 0) errors.push(`atif.steps[${i}].observation: contains a secret-shaped value — redact before export`);
+      }
     });
   }
   const fm = a.final_metrics && typeof a.final_metrics === "object" ? (a.final_metrics as Record<string, unknown>) : null;

@@ -176,7 +176,7 @@ export const ABLATION_VARIABLES = {
     fields: ["reviewRetry.maxAttempts", "reviewRetry.transientRetries", "reviewRetry.completionRepairBound", "completion.criteria"],
   },
   delegation: {
-    describe: "delegation (task verb on/off)",
+    describe: "delegation (task verb on/off; enforced live via the bench scaffold delegation policy — scaffoldPoliciesFromArmRunConfig reads cfg.tools → Scaffold.tools + task-inclusive hint → live lane capability boundary; bare/minimal forbid it, toolSet presets cannot combine)",
     fields: ["tools.verbs", "settings.disabledFeatures"],
   },
   // P11.3 Lens-audit deltas: top-pack harnesses differ most visibly

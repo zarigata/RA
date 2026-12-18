@@ -118,6 +118,11 @@ export interface Scaffold {
    * variable). Scaffold.system already carries it as the head;
    * this field is what the live lane passes to runTaskAgent. */
   systemInstruction?: string;
+  /** P11.3 residual: opt-in delegation (task verb). True only on
+   * generic/profile legs, with "task" in tools (the live lane's
+   * capability boundary); false = explicit-off marker, tools
+   * unchanged. Present only when opted in. */
+  delegation?: boolean;
 }
 
 /** The opt-in run policies a bench scaffold can carry (P11.3).
@@ -132,17 +137,24 @@ export interface Scaffold {
  * it is labelled with. Version suffix + resolved-config carry
  * hash+chars only; the raw text stamps in scaffoldPolicies
  * (operator-supplied measurement config in local artifacts, so
- * the run stays reproducible/resumable). */
+ * the run stays reproducible/resumable).
+ * delegation is the task-verb variable: unset = bench tool set
+ * (no task verb, records unchanged); true = "task" joins
+ * scaffold.tools on generic/profile legs so the live lane's
+ * capability boundary actually offers delegation under the
+ * variant label; false = explicit-off marker (suffix only,
+ * behaviour = plain, like an explicit-default prompt). */
 export interface ScaffoldPolicies {
   compactionPolicy?: CompactionPolicyKind;
   reasoningInHistory?: ReasoningInHistory;
   toolSet?: ToolSetPreset;
   maxSteps?: number;
   systemInstruction?: string;
+  delegation?: boolean;
 }
 
-const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet", "maxSteps", "systemInstruction"] as const;
-const SCAFFOLD_POLICY_KEYS_TEXT = "compactionPolicy | reasoningInHistory | toolSet | maxSteps | systemInstruction";
+const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet", "maxSteps", "systemInstruction", "delegation"] as const;
+const SCAFFOLD_POLICY_KEYS_TEXT = "compactionPolicy | reasoningInHistory | toolSet | maxSteps | systemInstruction | delegation";
 
 /**
  * Validate opt-in scaffold policies by name. Unset/empty resolves to
@@ -186,6 +198,25 @@ export function resolveScaffoldPolicies(input: unknown): ScaffoldPolicies {
   }
   const systemInstruction = resolveSystemInstruction(raw.systemInstruction);
   if (systemInstruction !== undefined) out.systemInstruction = systemInstruction;
+  if (raw.delegation !== undefined) {
+    // Boolean only — a coerced truthy would offer (or withhold)
+    // the task verb under a label that never asked for it.
+    if (typeof raw.delegation !== "boolean") {
+      throw new Error(
+        `Invalid delegation: ${JSON.stringify(String(raw.delegation)).slice(0, 80)} (expected a boolean)`,
+      );
+    }
+    out.delegation = raw.delegation;
+  }
+  // Every toolSet preset excludes the task verb, and the agent
+  // intersects the preset into the whitelist — delegation=true
+  // beside a preset would silently lose the verb it is labelled
+  // with. delegation=false strips nothing, so it may combine.
+  if (out.delegation === true && out.toolSet !== undefined) {
+    throw new Error(
+      `Invalid scaffoldPolicies: delegation=true cannot combine with toolSet=${out.toolSet} (the preset intersection strips the task verb)`,
+    );
+  }
   return out;
 }
 
@@ -199,6 +230,7 @@ export function scaffoldPolicySuffix(policies: ScaffoldPolicies): string {
   if (policies.maxSteps !== undefined) parts.push(`maxsteps=${policies.maxSteps}`);
   // Prompt opt-in: hash only — raw text never rides the version.
   if (policies.systemInstruction !== undefined) parts.push(`prompt=${systemInstructionFingerprint(policies.systemInstruction).sha256}`);
+  if (policies.delegation !== undefined) parts.push(`delegation=${policies.delegation ? "on" : "off"}`);
   return parts.length ? `+${parts.join("+")}` : "";
 }
 
@@ -216,7 +248,7 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
   // as a policy only when it differs from the pinned bench bound
   // (explicit default = same behaviour as unset).
   resolveScaffoldPolicies({ maxSteps: scaffold.maxSteps });
-  return resolveScaffoldPolicies({
+  const options = resolveScaffoldPolicies({
     ...(scaffold.compactionPolicy !== undefined ? { compactionPolicy: scaffold.compactionPolicy } : {}),
     ...(scaffold.reasoningInHistory !== undefined ? { reasoningInHistory: scaffold.reasoningInHistory } : {}),
     ...(scaffold.toolSet !== undefined ? { toolSet: scaffold.toolSet } : {}),
@@ -227,7 +259,29 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
     // would lose the opt-in marker in lane options; behaviour is
     // identical either way, the marker is the honest record.
     ...(scaffold.systemInstruction !== undefined ? { systemInstruction: scaffold.systemInstruction } : {}),
+    // Delegation likewise always carries when set: false is the
+    // explicit-off marker, true is what the tools check below
+    // holds the scaffold to.
+    ...(scaffold.delegation !== undefined ? { delegation: scaffold.delegation } : {}),
   });
+  // Delegation consistency, both lanes, before any model call or
+  // replay: the label and the capability boundary must agree. A
+  // hand-built scaffold claiming delegation without the task verb
+  // would run plain under a delegation label; one carrying the
+  // verb unmarked would delegate under a plain label. No existing
+  // path builds either (buildScaffold is the only constructor).
+  if (!Array.isArray(scaffold.tools) || scaffold.tools.length > 64
+    || scaffold.tools.some((t) => typeof t !== "string" || t.length > 64)) {
+    throw new Error("Invalid scaffold tools: expected an array of at most 64 short verb strings");
+  }
+  const hasTask = scaffold.tools.includes("task");
+  if (options.delegation === true && !hasTask) {
+    throw new Error("Invalid scaffold: delegation=true but tools lacks \"task\" (the variant would run without the task verb it is labelled with)");
+  }
+  if (hasTask && options.delegation !== true) {
+    throw new Error("Invalid scaffold: tools includes \"task\" but delegation is not true (unmarked delegation row)");
+  }
+  return options;
 }
 
 /**
@@ -237,7 +291,7 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
  * runner (director budget gates any live run).
  */
 export function scaffoldPoliciesFromArmRunConfig(
-  cfg: Pick<ArmRunConfig, "armId" | "compactionPolicy" | "reasoningInHistory" | "toolSet" | "maxSteps" | "systemInstruction">,
+  cfg: Pick<ArmRunConfig, "armId" | "compactionPolicy" | "reasoningInHistory" | "toolSet" | "maxSteps" | "systemInstruction" | "tools">,
 ): ScaffoldPolicies {
   // ArmRunConfig always carries an instruction; only one that
   // differs from the arm default is an opt-in (base arm = default
@@ -249,6 +303,21 @@ export function scaffoldPoliciesFromArmRunConfig(
   // instruction (empty/huge/wrong type) refuses at the bridge.
   resolveSystemInstruction(cfg.systemInstruction);
   if (cfg.systemInstruction === undefined) throw new Error("Invalid systemInstruction: undefined (expected a non-empty string)");
+  // Delegation rides cfg.tools: the planner's delegation variable
+  // adds/removes the task verb there, and only there. Task present
+  // = delegation opt-in; absent = no policy (a delegation=false
+  // variant on a task-carrying base is planner no-op territory —
+  // the bridge sees only final tools, so it cannot and does not
+  // invent an explicit-off marker). Hostile hand-built tools
+  // refuse by name without echoing raw content.
+  if (!Array.isArray(cfg.tools) || cfg.tools.length > 64
+    || cfg.tools.some((t) => typeof t !== "string" || t.length > 64)) {
+    throw new Error("Invalid tools: expected an array of at most 64 short verb strings");
+  }
+  const delegation = cfg.tools.includes("task");
+  if (delegation && (cfg.armId === "bare" || cfg.armId === "minimal")) {
+    throw new Error(`Invalid tools: ${cfg.armId} arm forbids delegation (task verb present); ablate delegation from generic or a profile`);
+  }
   const defaultInstruction = cfg.armId === "bare" || cfg.armId === "minimal" ? ARM_INSTRUCTION : GENERIC_SCAFFOLD_HEAD;
   return resolveScaffoldPolicies({
     ...(cfg.compactionPolicy !== undefined ? { compactionPolicy: cfg.compactionPolicy } : {}),
@@ -258,6 +327,7 @@ export function scaffoldPoliciesFromArmRunConfig(
     // is an opt-in (base arm = pinned bench bound = no policy).
     ...(cfg.maxSteps !== BENCH_MAX_STEPS ? { maxSteps: cfg.maxSteps } : {}),
     ...(cfg.systemInstruction !== defaultInstruction ? { systemInstruction: cfg.systemInstruction } : {}),
+    ...(delegation ? { delegation: true } : {}),
   });
 }
 
@@ -294,6 +364,13 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies
     `Files you are expected to produce or change: ${task.meta.expectedFiles.join(", ")}.`,
   ].join("\n");
   if (profile.id === "bare" || profile.id === "minimal") {
+    // Arm invariant: the planner forbids delegation on bare/minimal;
+    // a hand-built policy must not sneak the task verb in either.
+    // delegation=false is a harmless explicit-off marker — allowed
+    // with its suffix, tools byte-identical.
+    if (resolved.delegation === true) {
+      throw new Error(`Invalid delegation: ${profile.id} arm forbids delegation (no task verb); ablate delegation from generic or a profile`);
+    }
     return {
       version: `${SCAFFOLD_VERSION}+${profile.id}${suffix}`,
       // Prompt opt-in replaces the whole single instruction.
@@ -306,13 +383,19 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies
       ...carriedPolicies,
     };
   }
-  const profileHint = buildToolHint([...BENCH_TOOLS], [], profile);
+  // Delegation opt-in: task verb joins the capability boundary and
+  // the hint is built from the same verb list, so the TASK section
+  // buildToolHint advertises matches what the lane offers. Unset /
+  // false = BENCH_TOOLS and hint byte-identical.
+  const tools = resolved.delegation === true ? [...BENCH_TOOLS, "task"] : BENCH_TOOLS;
+  const profileHint = buildToolHint([...tools], [], profile);
   return {
     version: `${SCAFFOLD_VERSION}${suffix}`,
-    // Prompt opt-in replaces the head; tool hint stays pinned.
+    // Prompt opt-in replaces the head; tool hint stays pinned
+    // (delegation aside, it advertises exactly the offered verbs).
     system: (resolved.systemInstruction ?? SCAFFOLD_HEAD) + profileHint,
     user,
-    tools: BENCH_TOOLS,
+    tools,
     maxSteps,
     profileHint,
     armId: profile.id === "generic" ? "generic" : "profile",
@@ -770,7 +853,7 @@ export interface BenchRunOptions {
   signal?: AbortSignal;
   /**
    * P11.3 residual: opt-in run policies for every cell's scaffold
-   * (compactionPolicy/reasoningInHistory/toolSet/maxSteps/systemInstruction). Validated by name
+   * (compactionPolicy/reasoningInHistory/toolSet/maxSteps/systemInstruction/delegation). Validated by name
    * before controls or any model call; unset = plain scaffold,
    * version and records unchanged. Live lane enforces them via
    * runTaskAgent options; recorded lane stamps only (no model ran).
@@ -1114,6 +1197,16 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   }
   const profiles = opts.profileIds.map((id) => resolveForcedHarness(id).profile);
   if (!profiles.length) throw new BenchError("at least one profile is required (--profile <id> or --generic)");
+  // P11.3 residual: delegation=true on a bare/minimal leg refuses
+  // before controls, the meta stamp, or any cell — the stamp is
+  // built before buildScaffold would refuse, and a stamped
+  // delegation row for an arm that cannot delegate would lie.
+  if (scaffoldPolicies.delegation === true) {
+    const arm = profiles.find((pr) => pr.id === "bare" || pr.id === "minimal");
+    if (arm) {
+      throw new Error(`Invalid delegation: ${arm.id} arm forbids delegation (no task verb); ablate delegation from generic or a profile`);
+    }
+  }
 
   // Wave pacing (P5.1-prep): refuse to start a live wave that would
   // blow its lane window — schedule after the reset instead. The
@@ -1192,7 +1285,14 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       // P10.4: bare/minimal legs stamp their single instruction +
       // arm tool allowlist instead — the generic-vs-bare diff then
       // measures generic overhead from traces, not assumption.
-      resolvedConfigs: Object.fromEntries(profiles.map((pr) => [pr.id, buildResolvedConfig({
+      resolvedConfigs: Object.fromEntries(profiles.map((pr) => {
+        // P11.3 residual: delegation=true (generic/profile only —
+        // bare/minimal refused above) adds the task verb to the
+        // stamped verbs and the measured hint, so toolVerbs tells
+        // the truth and disabledFeatures drops "delegation".
+        const armTools = pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS];
+        const scaffoldTools = scaffoldPolicies.delegation === true ? [...armTools, "task"] : armTools;
+        return [pr.id, buildResolvedConfig({
         servedModel: opts.model,
         profile: pr,
         selection: resolveForcedHarness(pr.id).selection,
@@ -1203,17 +1303,18 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
         systemPromptText: scaffoldPolicies.systemInstruction !== undefined
           ? (pr.id === "bare" || pr.id === "minimal"
             ? scaffoldPolicies.systemInstruction
-            : scaffoldPolicies.systemInstruction + buildToolHint([...BENCH_TOOLS], [], pr))
+            : scaffoldPolicies.systemInstruction + buildToolHint(scaffoldTools, [], pr))
           : pr.id === "bare" || pr.id === "minimal"
             ? ARM_INSTRUCTION
-            : buildToolHint([...BENCH_TOOLS], [], pr),
+            : buildToolHint(scaffoldTools, [], pr),
         systemPromptSource: scaffoldPolicies.systemInstruction !== undefined || pr.id === "bare" || pr.id === "minimal" ? "provided" : "tool-hint",
         // P11.3 residual: a toolSet preset narrows the effective
         // verbs (preset ∩ scaffold tools) — stamp what the live
         // lane will actually offer, not the un-narrowed set.
+        // (delegation=true + toolSet already refused in resolver.)
         toolVerbs: scaffoldPolicies.toolSet
-          ? intersectToolSet(pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS], scaffoldPolicies.toolSet)!
-          : pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS],
+          ? intersectToolSet(armTools, scaffoldPolicies.toolSet)!
+          : scaffoldTools,
         maxSteps: scaffoldPolicies.maxSteps ?? BENCH_MAX_STEPS,
         ...(scaffoldPolicies.compactionPolicy !== undefined ? { compactionPolicy: scaffoldPolicies.compactionPolicy } : {}),
         ...(scaffoldPolicies.reasoningInHistory !== undefined ? { reasoningInHistory: scaffoldPolicies.reasoningInHistory } : {}),
@@ -1224,7 +1325,8 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
           "independent verifier checks pass (finalTest)",
           `completion-repair nudges bounded by profile retry budget`,
         ],
-      })])),
+        })];
+      })),
     };
     if (writeArtifacts) {
       mkdirSync(runsDir, { recursive: true });

@@ -58,6 +58,15 @@ describe("resolveScaffoldPolicies", () => {
     expect(resolveScaffoldPolicies({ maxSteps: undefined })).toEqual({});
     expect(resolveScaffoldPolicies({ systemInstruction: PROMPT_VARIANT })).toEqual({ systemInstruction: PROMPT_VARIANT });
     expect(resolveScaffoldPolicies({ systemInstruction: undefined })).toEqual({});
+    expect(resolveScaffoldPolicies({ delegation: true })).toEqual({ delegation: true });
+    expect(resolveScaffoldPolicies({ delegation: false })).toEqual({ delegation: false });
+    expect(resolveScaffoldPolicies({ delegation: undefined })).toEqual({});
+    // delegation=false strips nothing, so a toolSet may combine;
+    // other policies combine with delegation=true freely.
+    expect(resolveScaffoldPolicies({ delegation: false, toolSet: "bash-only" }))
+      .toEqual({ delegation: false, toolSet: "bash-only" });
+    expect(resolveScaffoldPolicies({ delegation: true, compactionPolicy: "prune", maxSteps: 8 }))
+      .toEqual({ delegation: true, compactionPolicy: "prune", maxSteps: 8 });
   });
 
   test("hostile values refused by name, never coerced (incl. huge/empty/wrong-type)", () => {
@@ -87,6 +96,16 @@ describe("resolveScaffoldPolicies", () => {
       expect(String(e)).toContain("8103 chars");
       expect(String(e)).not.toContain("sk-aaa");
     }
+    for (const bad of ["true", "on", "", 1, 0, null, {}, [true], "x".repeat(10_000)]) {
+      expect(() => resolveScaffoldPolicies({ delegation: bad })).toThrow(/Invalid delegation/);
+    }
+    expect(() => resolveScaffoldPolicies({ delegation: "yes" })).toThrow(/Invalid delegation: "yes"/);
+    // Every preset excludes the task verb; the agent intersection
+    // would strip it, so delegation=true + toolSet refuses by name.
+    for (const preset of ["generic", "minimal", "bash-only"] as const) {
+      expect(() => resolveScaffoldPolicies({ delegation: true, toolSet: preset }))
+        .toThrow(new RegExp(`delegation=true cannot combine with toolSet=${preset}`));
+    }
   });
 
   test("suffix deterministic, empty when unset", () => {
@@ -103,6 +122,10 @@ describe("resolveScaffoldPolicies", () => {
     expect(scaffoldPolicySuffix({ maxSteps: 8, systemInstruction: PROMPT_VARIANT }))
       .toBe(`+maxsteps=8+prompt=${hash}`);
     expect(scaffoldPolicySuffix({ systemInstruction: PROMPT_VARIANT })).not.toContain("lighthouse");
+    expect(scaffoldPolicySuffix({ delegation: true })).toBe("+delegation=on");
+    expect(scaffoldPolicySuffix({ delegation: false })).toBe("+delegation=off");
+    expect(scaffoldPolicySuffix({ systemInstruction: PROMPT_VARIANT, delegation: true }))
+      .toBe(`+prompt=${hash}+delegation=on`);
   });
 });
 
@@ -116,6 +139,9 @@ describe("buildScaffold policies", () => {
     expect("reasoningInHistory" in plain).toBe(false);
     expect("toolSet" in plain).toBe(false);
     expect("systemInstruction" in plain).toBe(false);
+    expect("delegation" in plain).toBe(false);
+    expect(plain.tools).not.toContain("task");
+    expect(plain.profileHint).not.toContain("TASK <role>");
     expect(buildScaffold(task, bareProfile()).version).toBe(`${SCAFFOLD_VERSION}+bare`);
     expect(buildScaffold(task, minimalProfile()).version).toBe(`${SCAFFOLD_VERSION}+minimal`);
     expect(scaffoldPolicyRunOptions(plain)).toEqual({});
@@ -186,6 +212,45 @@ describe("buildScaffold policies", () => {
     expect(scaffoldPolicyRunOptions(explicit)).toEqual({ systemInstruction: GENERIC_SCAFFOLD_HEAD });
   });
 
+  test("delegation policy: task verb + TASK hint on generic/profile; false = marker only; bare/minimal true refuses", () => {
+    const plain = buildScaffold(task, genericProfile());
+    const sc = buildScaffold(task, genericProfile(), { delegation: true });
+    expect(sc.tools).toEqual([...plain.tools, "task"]);
+    expect(sc.profileHint).toContain("TASK <role> <task>");
+    expect(sc.system).toBe(GENERIC_SCAFFOLD_HEAD + sc.profileHint);
+    expect(sc.version).toBe(`${SCAFFOLD_VERSION}+delegation=on`);
+    expect(sc.delegation).toBe(true);
+    expect(scaffoldPolicyRunOptions(sc)).toEqual({ delegation: true });
+    // Profile leg (non-generic id) delegates the same way.
+    const profileLeg = buildScaffold(task, { ...genericProfile(), id: "profile-leg" }, { delegation: true });
+    expect(profileLeg.armId).toBe("profile");
+    expect(profileLeg.tools).toContain("task");
+    expect(profileLeg.profileHint).toContain("TASK <role> <task>");
+    // Explicit false: behaviour = plain, suffix + marker carry.
+    const off = buildScaffold(task, genericProfile(), { delegation: false });
+    expect(off.tools).toEqual(plain.tools);
+    expect(off.system).toBe(plain.system);
+    expect(off.profileHint).toBe(plain.profileHint);
+    expect(off.version).toBe(`${SCAFFOLD_VERSION}+delegation=off`);
+    expect(scaffoldPolicyRunOptions(off)).toEqual({ delegation: false });
+    for (const [profile, arm] of [[bareProfile(), "bare"], [minimalProfile(), "minimal"]] as const) {
+      expect(() => buildScaffold(task, profile, { delegation: true }))
+        .toThrow(new RegExp(`Invalid delegation: ${arm} arm forbids delegation`));
+      // Explicit-off on an arm: allowed, tools byte-identical.
+      const armPlain = buildScaffold(task, profile);
+      const armOff = buildScaffold(task, profile, { delegation: false });
+      expect(armOff.tools).toEqual(armPlain.tools);
+      expect(armOff.system).toBe(armPlain.system);
+      expect(armOff.version).toBe(`${SCAFFOLD_VERSION}+${arm}+delegation=off`);
+      expect(scaffoldPolicyRunOptions(armOff)).toEqual({ delegation: false });
+    }
+    // Prompt + delegation combine: head replaced, TASK hint pinned.
+    const both = buildScaffold(task, genericProfile(), { systemInstruction: PROMPT_VARIANT, delegation: true });
+    expect(both.system).toBe(PROMPT_VARIANT + both.profileHint);
+    expect(both.profileHint).toContain("TASK <role> <task>");
+    expect(scaffoldPolicyRunOptions(both)).toEqual({ systemInstruction: PROMPT_VARIANT, delegation: true });
+  });
+
   test("hostile policies throw at build time (before any lane/model call)", () => {
     expect(() => buildScaffold(task, genericProfile(), { maxSteps: 0 })).toThrow(/Invalid maxSteps/);
     expect(() => buildScaffold(task, genericProfile(), { maxSteps: "8" } as never)).toThrow(/Invalid maxSteps/);
@@ -194,6 +259,10 @@ describe("buildScaffold policies", () => {
       .toThrow(/Invalid compactionPolicy/);
     expect(() => buildScaffold(task, genericProfile(), { systemInstruction: "  " }))
       .toThrow(/Invalid systemInstruction/);
+    expect(() => buildScaffold(task, genericProfile(), { delegation: "on" } as never))
+      .toThrow(/Invalid delegation/);
+    expect(() => buildScaffold(task, genericProfile(), { delegation: true, toolSet: "minimal" }))
+      .toThrow(/delegation=true cannot combine with toolSet=minimal/);
   });
 });
 
@@ -214,6 +283,34 @@ describe("lane seams", () => {
       const hostileBound = { ...buildScaffold(task, genericProfile()), maxSteps: bound } as unknown as Scaffold;
       await expect(recordedLane()({ ...input, scaffold: hostileBound })).rejects.toThrow(/Invalid maxSteps/);
       await expect(liveLane({} as RaConfig, {})({ ...input, scaffold: hostileBound })).rejects.toThrow(/Invalid maxSteps/);
+    }
+  });
+
+  test("delegation label/tools mismatch refused by both lanes before replay/model call", async () => {
+    const plain = buildScaffold(task, genericProfile());
+    const input = { task, worktree: tmpTracker.dir("ra-scaffold-deleg-"), scaffold: plain, profile: genericProfile(), model: "recorded/x" };
+    // Labelled delegation, no task verb: would run plain mislabelled.
+    const labelledNoVerb = { ...plain, delegation: true } as Scaffold;
+    await expect(recordedLane()({ ...input, scaffold: labelledNoVerb }))
+      .rejects.toThrow(/delegation=true but tools lacks "task"/);
+    await expect(liveLane({} as RaConfig, {})({ ...input, scaffold: labelledNoVerb }))
+      .rejects.toThrow(/delegation=true but tools lacks "task"/);
+    // Task verb unmarked (unset and explicit-off): would delegate
+    // under a plain/off label.
+    for (const marker of [{}, { delegation: false }]) {
+      const unmarked = { ...plain, ...marker, tools: [...plain.tools, "task"] } as Scaffold;
+      await expect(recordedLane()({ ...input, scaffold: unmarked }))
+        .rejects.toThrow(/tools includes "task" but delegation is not true/);
+      await expect(liveLane({} as RaConfig, {})({ ...input, scaffold: unmarked }))
+        .rejects.toThrow(/tools includes "task" but delegation is not true/);
+    }
+    // Hostile delegation value / tools shape refused by name.
+    const hostileValue = { ...plain, delegation: "on" } as unknown as Scaffold;
+    await expect(recordedLane()({ ...input, scaffold: hostileValue })).rejects.toThrow(/Invalid delegation/);
+    await expect(liveLane({} as RaConfig, {})({ ...input, scaffold: hostileValue })).rejects.toThrow(/Invalid delegation/);
+    for (const tools of ["task", null, [42], ["x".repeat(10_000)], Array.from({ length: 10_000 }, () => "read")]) {
+      const hostileTools = { ...plain, tools } as unknown as Scaffold;
+      await expect(recordedLane()({ ...input, scaffold: hostileTools })).rejects.toThrow(/Invalid scaffold tools/);
     }
   });
 });
@@ -272,6 +369,49 @@ describe("ablation bridge (record-only)", () => {
       expect(() => scaffoldPoliciesFromArmRunConfig(
         { ...armRunConfig("generic"), systemInstruction: bad } as never,
       )).toThrow(/Invalid systemInstruction/);
+    }
+  });
+
+  test("delegation variant: cfg.tools task verb bridges to exactly {delegation:true}", () => {
+    const plan = planAblation(armRunConfig("generic"), "delegation", true);
+    if (!plan.ok) throw new Error(`plan refused: ${plan.errors.join("; ")}`);
+    expect(plan.changedFields).toEqual(["tools.verbs", "settings.disabledFeatures"]);
+    expect(plan.variant.tools).toContain("task");
+    const policies = scaffoldPoliciesFromArmRunConfig(plan.variant);
+    expect(policies).toEqual({ delegation: true });
+    const sc = buildScaffold(task, plan.variant.profile, policies);
+    expect(sc.tools).toContain("task");
+    expect(sc.profileHint).toContain("TASK <role> <task>");
+    expect(scaffoldPolicyRunOptions(sc)).toEqual({ delegation: true });
+    // Profile base delegates too; base arms carry no policy.
+    const profilePlan = planAblation(profileRunConfig(genericProfile(), GENERIC_SCAFFOLD_HEAD), "delegation", true);
+    if (!profilePlan.ok) throw new Error(`plan refused: ${profilePlan.errors.join("; ")}`);
+    expect(scaffoldPoliciesFromArmRunConfig(profilePlan.variant)).toEqual({ delegation: true });
+    // Planner no-ops delegation=false on a task-less base; the
+    // bridge sees only final tools and invents no off marker.
+    const noop = planAblation(armRunConfig("generic"), "delegation", false);
+    expect(noop.ok).toBe(false);
+    expect(scaffoldPoliciesFromArmRunConfig(armRunConfig("generic"))).toEqual({});
+    // Hand-built bare/minimal config carrying task refuses at bridge.
+    for (const arm of ["bare", "minimal"] as const) {
+      const cfg = armRunConfig(arm);
+      expect(() => scaffoldPoliciesFromArmRunConfig({ ...cfg, tools: [...cfg.tools, "task"] }))
+        .toThrow(new RegExp(`Invalid tools: ${arm} arm forbids delegation`));
+    }
+    // Task verb beside a toolSet preset: resolver combo refusal.
+    const generic = armRunConfig("generic");
+    expect(() => scaffoldPoliciesFromArmRunConfig({ ...generic, tools: [...generic.tools, "task"], toolSet: "minimal" }))
+      .toThrow(/delegation=true cannot combine with toolSet=minimal/);
+    // Hostile hand-built tools refuse by name, raw content not echoed.
+    for (const tools of ["task", null, undefined, [42], [null], ["x".repeat(10_000)], Array.from({ length: 10_000 }, () => "read")]) {
+      expect(() => scaffoldPoliciesFromArmRunConfig({ ...generic, tools } as never))
+        .toThrow(/Invalid tools: expected an array of at most 64/);
+    }
+    try {
+      scaffoldPoliciesFromArmRunConfig({ ...generic, tools: [`sk-${"a".repeat(10_000)}`] } as never);
+      throw new Error("must refuse");
+    } catch (e) {
+      expect(String(e)).not.toContain("sk-aaa");
     }
   });
 });
@@ -358,6 +498,81 @@ describe("runBench stamping (recorded lane)", () => {
     expect(cfg.systemPrompt.sha256)
       .toBe(createHash("sha256").update(measured).digest("hex").slice(0, 16));
     expect(JSON.stringify(cfg)).not.toContain("lighthouse");
+  }, 60_000);
+
+  test("delegation opted in: stamps, scaffold task verb, resolved verbs/disabledFeatures truthful", async () => {
+    const { summary, rows, meta, seen } = await recordedRun({ delegation: true });
+    const version = `${SCAFFOLD_VERSION}+delegation=on`;
+    expect(summary.scaffoldVersion).toBe(version);
+    expect(summary.scaffoldPolicies).toEqual({ delegation: true });
+    expect(meta?.scaffoldVersion).toBe(version);
+    expect(meta?.scaffoldPolicies).toEqual({ delegation: true });
+    expect(rows[0]!.scaffoldVersion).toBe(version);
+    expect(rows[0]!.scaffoldPolicies).toEqual({ delegation: true });
+    expect(seen[0]!.tools).toContain("task");
+    expect(seen[0]!.profileHint).toContain("TASK <role> <task>");
+    expect(scaffoldPolicyRunOptions(seen[0]!)).toEqual({ delegation: true });
+    const cfg = summary.resolvedConfigs!.generic!;
+    expect(cfg.tools.verbs).toContain("task");
+    expect(cfg.settings.disabledFeatures).not.toContain("delegation");
+    // Measured prompt is the task-inclusive hint the lane offers.
+    expect(cfg.systemPrompt.chars).toBe(seen[0]!.profileHint.length);
+    expect(cfg.systemPrompt.sha256)
+      .toBe(createHash("sha256").update(seen[0]!.profileHint).digest("hex").slice(0, 16));
+  }, 60_000);
+
+  test("delegation explicit-off + plain: no task verb, disabledFeatures names delegation", async () => {
+    const off = await recordedRun({ delegation: false });
+    expect(off.summary.scaffoldVersion).toBe(`${SCAFFOLD_VERSION}+delegation=off`);
+    expect(off.summary.scaffoldPolicies).toEqual({ delegation: false });
+    expect(off.seen[0]!.tools).not.toContain("task");
+    const offCfg = off.summary.resolvedConfigs!.generic!;
+    expect(offCfg.tools.verbs).not.toContain("task");
+    expect(offCfg.settings.disabledFeatures).toContain("delegation");
+    const plain = await recordedRun();
+    expect(plain.summary.resolvedConfigs!.generic!.settings.disabledFeatures).toContain("delegation");
+    expect(plain.summary.resolvedConfigs!.generic!.tools.verbs).toEqual(offCfg.tools.verbs);
+  }, 60_000);
+
+  test("delegation=true on bare/minimal leg refuses before lane (zero lane calls)", async () => {
+    for (const arm of ["bare", "minimal"]) {
+      let laneCalls = 0;
+      const lane: BenchLane = async () => { laneCalls++; throw new Error("lane must not run"); };
+      await expect(runBench({
+        suite: "tb",
+        model: "recorded/x",
+        profileIds: [arm],
+        taskIds: ["tb-dedupe"],
+        lane,
+        cwd: tmpTracker.dir("ra-scaffold-deleg-arm-"),
+        tasksRoot: TASKS_ROOT,
+        scaffoldPolicies: { delegation: true },
+      })).rejects.toThrow(new RegExp(`Invalid delegation: ${arm} arm forbids delegation`));
+      expect(laneCalls).toBe(0);
+    }
+  }, 60_000);
+
+  test("resume under different delegation refuses; same delegation resumes", async () => {
+    const policies = { delegation: true } as const;
+    const { summary, cwd } = await recordedRun(policies);
+    const base = {
+      suite: "tb" as const,
+      model: "recorded/qwen3-coder-30b",
+      profileIds: ["generic"],
+      runs: 1,
+      taskIds: ["tb-dedupe"],
+      lane: recordedLane(),
+      cwd,
+      tasksRoot: TASKS_ROOT,
+      statusPath: join(cwd, "eval-status.json"),
+      resume: summary.runId,
+    };
+    await expect(runBench({ ...base })).rejects.toThrow(/scaffoldVersion|scaffoldPolicies/);
+    await expect(runBench({ ...base, scaffoldPolicies: { delegation: false } }))
+      .rejects.toThrow(/scaffoldVersion|scaffoldPolicies/);
+    const resumed = await runBench({ ...base, scaffoldPolicies: policies });
+    expect(resumed.summary.scaffoldPolicies).toEqual(policies);
+    expect(resumed.rows.length).toBe(1);
   }, 60_000);
 
   test("resume under different prompt refuses; same prompt resumes", async () => {

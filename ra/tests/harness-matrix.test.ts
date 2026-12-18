@@ -11,6 +11,8 @@ import {
   listHarnessProfiles,
   pressureState,
   resolveHarness,
+  resolveHarnessDetailed,
+  unknownModelWarning,
   validateProfile,
 } from "../src/harness/matrix.ts";
 import { applyEdit, repairToolCall } from "../src/harness/repair.ts";
@@ -19,9 +21,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 + P6.4 coverage fill: exactly 121 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(121);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(121);
+  test("top-100 + P6.4 coverage fill: exactly 122 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(122);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(122);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -67,6 +69,34 @@ describe("harness resolution", () => {
     expect(resolveHarness("gpt-6.3-astra").id).toBe("gpt-6.3-astra");
     expect(resolveHarness("openai/gpt-6.3").id).toBe("gpt-6.3-astra");
     expect(resolveHarness("gpt-6.2-astra").id).toBe("gpt-6.2-astra");
+  });
+
+  test("matrix-refresh 2026-12-09: swe-2 profile + harness-paired evidence labels", () => {
+    const swe = resolveHarness("swe-2");
+    expect(swe.id).toBe("swe-2");
+    expect(swe.family).toBe("cognition");
+    expect(swe.tier).toBe("code-specialized");
+    expect(swe.evalStatus).toBe("smoke-passed"); // smoke only, never "tuned"
+    expect(resolveHarness("cognition/swe-2").id).toBe("swe-2");
+    expect(resolveHarness("devin-swe-2").id).toBe("swe-2");
+    expect(unknownModelWarning("swe-2")).toBeNull();
+    // Bare "swe" must not claim the profile: benchmark/unrelated ids
+    // stay inferred, and a future devin-* id infers the family only.
+    expect(resolveHarness("swe-bench").id).not.toBe("swe-2");
+    expect(resolveHarness("swe-1").id).not.toBe("swe-2");
+    const devinNext = resolveHarnessDetailed("devin-next-9");
+    expect(devinNext.source).toBe("inferred");
+    expect(devinNext.profile.family).toBe("cognition");
+    // Harness-paired scores are labelled as such, never bare-model.
+    expect(swe.notes).toContain("TB 2.1 92.8 is harness-paired");
+    expect(swe.notes).toContain("never cited as a bare-model score");
+    const d1017 = resolveHarness("deepseek-v4.1-flash-1017");
+    expect(d1017.notes).toContain("TB 2.1 95.5 is harness-paired");
+    expect(d1017.notes).toContain("TransHarness [paper]");
+    expect(d1017.notes).toContain("77.3T");
+    const neon = resolveHarness("gemini-4-neon");
+    expect(neon.notes).toContain("coding spend #2 at 11.9%");
+    expect(neon.notes).toContain("not a benchmark score");
   });
 
   test("RA's configured lanes resolve to their families", () => {
@@ -256,9 +286,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 121 profiles pass the offline gate", () => {
+  test("all 122 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(121);
+    expect(report.totals.profiles).toBe(122);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -275,12 +305,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 121 profiles; --json is parseable", () => {
+  test("list prints 122 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("121 profiles");
+    expect(text.stdout).toContain("122 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(121);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(122);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

@@ -396,6 +396,13 @@ const FAMILY_DEFAULTS: Record<string, ProfilePatch> = {
     promptStyle: "compact",
     toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
   },
+  cognition: {
+    // Matrix-refresh 2026-12-09: Devin SWE-2, new family. Dialect
+    // unproven on a served route — conservative code-specialist shape
+    // (compact + aggressive repair) PROVISIONAL until live cells.
+    promptStyle: "compact",
+    toolCall: { format: "native", repair: "aggressive", maxRepairAttempts: 3 },
+  },
   generic: {},
 };
 
@@ -518,7 +525,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
   profile("gemini-4-neon", "Gemini 4 Neon", "google", "mid-cloud", ["gemini-4-neon", "gemini-3.5", "gemini-3-flash"], {
     costTier: "low",
     roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
-    notes: "Price weapon ($3/$15 vs Opus 5.5 $4/$20). Gemini 3.5 Flash: Epoch Verified #3 (79.3%).",
+    notes: "Price weapon ($3/$15 vs Opus 5.5 $4/$20). Gemini 3.5 Flash: Epoch Verified #3 (79.3%). Evidence refresh 2026-12-09 (meta-watch): OpenRouter Implementation-category coding spend #2 at 11.9% through Dec 7 [usage tier, secondary] — paid coding spend, not a benchmark score.",
   }),
   profile("gemini-3-pro", "Gemini 3 Pro", "google", "frontier-cloud", ["gemini-3-pro", "gemini-3.1-pro"], {
     contextWindow: 1_000_000,
@@ -715,6 +722,10 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     costTier: "low",
     notes: "xAI dedicated coding model (256K, early access). Diff edits + always self-review until live evals land.",
   }),
+  profile("swe-2", "Devin SWE-2", "cognition", "code-specialized", ["swe-2", "devin-swe-2"], {
+    roles: { planner: 3, builder: 5, critic: 3, scout: 3 },
+    notes: "Matrix-refresh 2026-12-09 (meta-watch): Devin SWE-2, new cognition family. TB 2.1 92.8 is harness-paired evidence (model inside the Devin harness) — never cited as a bare-model score and no routing/effort knee is derived from it. Bare 'swe' is deliberately not an alias (SWE-bench and unrelated swe-* ids must not claim this profile). Smoke-passed only — not tuned until live evals land.",
+  }),
   profile("codestral-2508", "Codestral 25.08", "mistral", "code-specialized", ["codestral"], {
     contextWindow: 256_000,
     checkpoint: { tag: "2508" },
@@ -885,7 +896,7 @@ profile("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", "deepseek", "mid
     costTier: "low",
     roles: { planner: 3, builder: 5, critic: 2, scout: 4 },
     checkpoint: { tag: "1017" },
-    notes: "P4.3 slice 3 (2026-12-04): usage tier: OpenRouter #1, 36.94% daily share (Tidelines 2026-12-03), BenchLeader weekly 43.0%; Oct-17 checkpoint lane distinct from base V4.1 Flash. Smoke-passed only — not tuned until live evals land.",
+    notes: "P4.3 slice 3 (2026-12-04): usage tier: OpenRouter #1, 36.94% daily share (Tidelines 2026-12-03), BenchLeader weekly 43.0%; Oct-17 checkpoint lane distinct from base V4.1 Flash. Evidence refresh 2026-12-09 (meta-watch): TB 2.1 95.5 is harness-paired evidence (1017 + TransHarness [paper]) — never cited as a bare-model score; OpenRouter coding tokens #1 at 77.3T trailing 7 days read Dec 9 [usage tier]. Smoke-passed only — not tuned until live evals land.",
   }),
   profile("deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214", "deepseek", "mid-cloud", ["deepseek-v4.1-flash-1214", "v4.1-flash-1214"], {
     costTier: "low",
@@ -1171,6 +1182,7 @@ const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
   { family: "recursive", needles: ["flint"] },
   { family: "upstage", needles: ["solar"] },
   { family: "bonsai", needles: ["bonsai"] },
+  { family: "cognition", needles: ["devin"] },
 ];
 
 function inferTier(bare: string): HarnessTier {

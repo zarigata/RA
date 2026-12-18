@@ -7,6 +7,21 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-18, matrix-refresh 2026-12-09 queue)
+
+122 profiles. +`swe-2` (Devin SWE-2, new `cognition` family,
+code-specialized; TB 2.1 92.8 is **harness-paired** evidence —
+model inside the Devin harness — never cited as a bare-model
+score; bare `swe` is not an alias, so SWE-bench/unrelated
+`swe-*` ids never claim it; future `devin-*` ids infer the
+family only). Evidence refresh, dated 2026-12-09 meta-watch:
+`deepseek-v4.1-flash-1017` TB 2.1 95.5 **harness-paired**
+(1017 + TransHarness [paper]), OpenRouter coding tokens #1
+77.3T; `gemini-4-neon` OpenRouter coding spend #2 at 11.9%
+through Dec 7 (usage tier, not a benchmark score).
+Smoke-passed only — not tuned. Smoke gate: **5865/5865
+across 122 profiles**.
+
 ## Coverage (2026-12-18, daily meta-watch)
 
 121 profiles. +`sabi-noema-1.5` (open-weight 27B, Apache 2.0,

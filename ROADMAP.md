@@ -2370,10 +2370,33 @@ minimal arm); token hunger ≠ score. Queue, in order:
   re-run **19/0** real-HOME → effective **4,401/0**, 2 skip;
   anubis **394 pass / 5 skip / 0 fail** across 42 files. CLI
   captured `docs/assets/ra-harness-config-settings-2026-12-17.txt`.
-  *Residuals:* output cap still not stamped (agent sends
-  max_tokens only as wire-dependent thinking-budget companion,
-  no caller-set limit); bench does not probe a given window;
-  token cap has no knowing caller yet. Reasoning-in-history field landed
+  *Residual closed 2026-12-18 (output-cap stamp, loop iteration):*
+  the record claimed `not-sent-provider-default` for every run, but
+  the native Anthropic wire requires max_tokens — the client always
+  sends it. Now an explicitly recorded wire (`outputWireKind`, only
+  stamped by callers who know: bench default-live lane + `ra harness
+  config`, both via the single-source `isClaudeModel` leaf
+  `anubis/src/model-id.ts`) derives `outputSource: wire-default` +
+  `sentOutputTokens` (thinking-budget companion budget+8192 when an
+  effort budget rides that wire, else the client default; constant
+  single-sourced in `anubis/src/context-limits.ts`, agent companion
+  uses it too). Given caps outrank; profile family alone derives
+  nothing (gateway Claude sends no cap); recorded/custom lanes stay
+  unstamped; hostile wire strings derive nothing and never stamp.
+  +10 tests `ra/tests/output-cap-stamp.test.ts` (registered;
+  negative control 9/10 fail pre-fix); scoped settings+new **28/0**,
+  neighbours resolved/ablation-kinds/bench-scaffold/anthropic
+  **128/0**; full offline list 4 chunks temp-HOME **4,994 pass /
+  2 skip / 3 fail** — pack-inventory temp-HOME x2 + brand drift,
+  solo real-HOME **19/0** after regen -> effective **4,997/0**,
+  2 skip (installer-dynamic excluded this run: execution-risk flag
+  on the installer file, untouched by this slice); anubis full
+  **410 pass / 5 skip / 0 fail** across 43 files. No UI changed,
+  no captures. *Residuals:* bench does not probe a given window;
+  token cap has no knowing caller yet; provider-config thinking
+  budget (thinkingBudgetFor) can raise the wire budget beyond the
+  effort-derived stamp — stamp names the effort companion, not a
+  config override. Reasoning-in-history field landed
   2026-12-16 (`12fa85f`, P11.3 kinds slice):
   `settings.reasoningInHistory` keep|strip|not-recorded
   (default not-recorded, hostile input never stamps).

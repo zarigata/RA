@@ -16,6 +16,7 @@ import { detectIntent } from "./intent.ts";
 import { attributeSteering, beginSharedSurfaceRun, normalizeSteerer, type SharedRunStamp, type SharedSurfaceRunOptions } from "../../ra/src/shared-surface.ts";
 import type { SteerNote } from "../../ra/src/steer.ts";
 import { HELLO_PY_STUB, ensureHelloPyBody } from "./hello-py.ts";
+import { checkCaps, hasCaps, pipelineCheckpoint, readCheckpoint, resolveCaps, writeCheckpoint, type LongHorizonCaps, type LongHorizonRecord, type PipelineStageRecord } from "../../ra/src/long-horizon.ts";
 
 const ROLE_PROMPTS: Record<string, string> = {
   thoth: "Plan the user's task; inspect existing files if needed. Do not implement or edit files. Finish with a concise plan.",
@@ -48,6 +49,8 @@ export interface RunResult {
   planBlocked?: string;
   /** ROADMAP 506: shared-surface service-identity stamp (absent on local runs). */
   sharedSurface?: SharedRunStamp;
+  /** ROADMAP 632: long-horizon caps + reconciled totals (absent unless opted in). */
+  longHorizon?: LongHorizonRecord;
 }
 
 export function loadConfig(root: string): RaConfig {
@@ -170,6 +173,11 @@ export interface RunFullDevTaskOptions {
    *  service identity stamp, personal-secret env dropped by name
    *  before config/env load, steering attributed per human. */
   sharedSurface?: SharedSurfaceRunOptions;
+  /** ROADMAP 632: whole-run caps (wall/tokens/cost) enforced per-turn
+   *  inside stages (remaining budget passed down) and between stages;
+   *  pipeline checkpoint after every stage; resume skips completed
+   *  stages with totals reconciled. Absent = unchanged. */
+  longHorizon?: { caps?: LongHorizonCaps; checkpointPath?: string; resumeCheckpoint?: string };
 }
 
 export async function runFullDevTask(
@@ -221,6 +229,36 @@ export async function runFullDevTask(
   if (opts.planGate && !stages.includes("thoth")) stages = ["thoth", ...stages];
   const plan = planPipeline(task, stages);
   if (!plan) throw new Error("invalid pipeline stages");
+  // ROADMAP 632: resolve caps/checkpoint/resume before any stage runs.
+  let lhCaps: LongHorizonCaps = {};
+  let lhCheckpointPath: string | undefined;
+  let lhResumedFrom: string | undefined;
+  let lhPrior = { tokensIn: 0, tokensOut: 0, costUsd: 0, elapsedMs: 0 };
+  let lhCompleted: PipelineStageRecord[] = [];
+  if (opts.longHorizon) {
+    const explicit = resolveCaps(opts.longHorizon.caps);
+    lhCaps = explicit;
+    lhCheckpointPath = opts.longHorizon.checkpointPath ?? opts.longHorizon.resumeCheckpoint;
+    lhResumedFrom = opts.longHorizon.resumeCheckpoint;
+    if (opts.longHorizon.resumeCheckpoint) {
+      const cp = readCheckpoint(opts.longHorizon.resumeCheckpoint);
+      if (cp.kind !== "pipeline") throw new Error(`Long-horizon resume refused: checkpoint '${opts.longHorizon.resumeCheckpoint}' is an ${cp.kind} checkpoint, not a pipeline checkpoint.`);
+      if (task.trim() && task.trim() !== cp.task.trim()) throw new Error(`Long-horizon resume refused: task does not match checkpoint task ('${cp.task.slice(0, 120)}'). Next: pass the original task, or start a fresh checkpoint.`);
+      if (cp.status === "done") throw new Error(`Long-horizon resume refused: checkpoint '${opts.longHorizon.resumeCheckpoint}' is already done. Next: start a fresh run.`);
+      if (JSON.stringify(cp.stages) !== JSON.stringify(plan.stages)) throw new Error(`Long-horizon resume refused: checkpoint stages [${cp.stages.join(",")}] do not match this run's stages [${plan.stages.join(",")}]. Next: resume with the same --agent/--quick stage selection.`);
+      const doneStages = cp.completed.map((c) => c.stage);
+      if (JSON.stringify(doneStages) !== JSON.stringify(plan.stages.slice(0, doneStages.length))) throw new Error(`Long-horizon resume refused: completed stages [${doneStages.join(",")}] are not a prefix of [${plan.stages.join(",")}].`);
+      lhCaps = { ...cp.caps, ...explicit };
+      lhPrior = cp.totals;
+      lhCompleted = cp.completed;
+      const breach = checkCaps(lhCaps, lhPrior);
+      if (breach) {
+        const { BudgetError } = await import("../../ra/src/exit-codes.ts");
+        throw new BudgetError(`Long-horizon resume refused: checkpoint totals already breach the caps — ${breach.message}`);
+      }
+    }
+  }
+  const lhActive = !!opts.longHorizon;
 
   const { withAgentRun } = await import("../../ra/src/execution.ts");
   const { runTaskAgent, getActiveSubagentTracker, getActiveStreamRenderer } = await import("../../ra/src/agent.ts");
@@ -241,15 +279,29 @@ export async function runFullDevTask(
   // P5.4 NDJSON: run.start opens the stream; step.done closes each stage.
   const runId = opts.runId ?? `run-${Date.now().toString(36)}`;
   const emit = opts.onEvent;
-  let runTokensIn = 0;
-  let runTokensOut = 0;
-  let runCostUsd = 0;
+  let runTokensIn = lhPrior.tokensIn;
+  let runTokensOut = lhPrior.tokensOut;
+  let runCostUsd = lhPrior.costUsd;
+  // ROADMAP 632: resumed stages are prior work, not re-run.
+  for (const c of lhCompleted) outputs.push({ stage: c.stage, model: c.model, content: c.content });
+  const lhTotalsNow = () => ({ tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, elapsedMs: lhPrior.elapsedMs + (Date.now() - t0) });
+  const writeLh = (status: "running" | "done" | "cap-breach") => {
+    if (!lhActive || !lhCheckpointPath) return;
+    writeCheckpoint(lhCheckpointPath, pipelineCheckpoint({
+      task, stages: plan.stages,
+      completed: outputs.map((o) => {
+        const prev = lhCompleted.find((c) => c.stage === o.stage);
+        return prev && prev.content === o.content ? prev : { stage: o.stage, model: o.model, content: o.content, tokensIn: 0, tokensOut: 0, costUsd: 0 };
+      }),
+      caps: lhCaps, totals: lhTotalsNow(), status,
+    }));
+  };
   let planArtifact: import("../../ra/src/plan-mode.ts").PlanArtifact | undefined;
   let planStatus: RunResult["planStatus"];
   let planBlocked: string | undefined;
   emit?.({ type: "run.start", runId, at: new Date().toISOString(), task, cwd: workDir, stages: plan.stages });
 
-  for (const stage of plan.stages) {
+  for (const stage of plan.stages.slice(lhCompleted.length)) {
     const assignment = resolveRoleModel(stage, config);
     let content = "";
     let usedModel = assignment.model;
@@ -274,6 +326,11 @@ export async function runFullDevTask(
           ...(opts.modelOverride ? { modelOverride: opts.modelOverride } : {}),
           ...(opts.maxSteps ? { maxSteps: opts.maxSteps } : {}),
           ...(opts.maxBudgetUsd !== undefined ? { maxBudgetUsd: Math.max(0, opts.maxBudgetUsd - runCostUsd) } : {}),
+          ...(lhActive && hasCaps(lhCaps) ? { longHorizon: { caps: {
+            ...(lhCaps.maxWallMs !== undefined ? { maxWallMs: Math.max(0, Math.floor(lhCaps.maxWallMs - lhTotalsNow().elapsedMs)) } : {}),
+            ...(lhCaps.maxTokens !== undefined ? { maxTokens: Math.max(0, lhCaps.maxTokens - (runTokensIn + runTokensOut)) } : {}),
+            ...(lhCaps.maxCostUsd !== undefined ? { maxCostUsd: Math.max(0, lhCaps.maxCostUsd - runCostUsd) } : {}),
+          } } } : {}),
           ...(opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
           ...(opts.approvals ? { approvals: opts.approvals } : {}),
           ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
@@ -314,6 +371,15 @@ export async function runFullDevTask(
         usedModel = assignment.model;
         usedHost = "skipped";
         stageStatus = "degraded";
+      } else if (e instanceof Error && e.name === "BudgetError") {
+        // ROADMAP 632 / W1-B4: cap breach keeps its BudgetError identity
+        // (exit 5) and checkpoints as cap-breach for a raised-cap resume.
+        // The incomplete stage is NOT marked completed (resume re-runs
+        // it), but its spend reconciles into the checkpoint totals.
+        const spent = (e as { longHorizonTotals?: { tokensIn: number; tokensOut: number; costUsd: number } }).longHorizonTotals;
+        if (spent) { runTokensIn += spent.tokensIn; runTokensOut += spent.tokensOut; runCostUsd += spent.costUsd; }
+        writeLh("cap-breach");
+        throw e;
       } else {
         stageStatus = "failed";
         emit?.({
@@ -342,6 +408,18 @@ export async function runFullDevTask(
     if (opts.maxBudgetUsd !== undefined && runCostUsd > opts.maxBudgetUsd) {
       const { BudgetError } = await import("../../ra/src/exit-codes.ts");
       throw new BudgetError(`budget exceeded: run cost $${runCostUsd.toFixed(4)} exceeds --max-budget-usd $${opts.maxBudgetUsd} after stage ${stage}. Next: raise the cap, or narrow the task.`);
+    }
+    // ROADMAP 632: whole-run caps between stages + checkpoint, so a
+    // kill between stages resumes from the next stage with totals intact.
+    if (lhActive) {
+      lhCompleted = [...lhCompleted.filter((c) => c.stage !== stage),
+        { stage, model: usedModel, content, tokensIn: stageTokensIn, tokensOut: stageTokensOut, costUsd: stageCostUsd }];
+      const breach = checkCaps(lhCaps, lhTotalsNow());
+      writeLh(breach ? "cap-breach" : "running");
+      if (breach) {
+        const { BudgetError } = await import("../../ra/src/exit-codes.ts");
+        throw new BudgetError(breach.message);
+      }
     }
     // P8 W1-B3: plan gate — thoth's plan is a reviewable artifact;
     // ptah does not run until it is approved.
@@ -377,6 +455,7 @@ export async function runFullDevTask(
     }
   }
 
+  writeLh(outputs.length >= plan.stages.length ? "done" : "running");
   const summary = outputs.map((o) => `## ${o.stage}\n${o.content}`).join("\n\n");
   const last = saveLastRun({
     task,
@@ -413,7 +492,7 @@ export async function runFullDevTask(
     console.log("again: ra again --quick --verify");
   }
 
-  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, ...(planArtifact ? { plan: planArtifact, planStatus, ...(planBlocked ? { planBlocked } : {}) } : {}), ...(sharedStamp ? { sharedSurface: sharedStamp } : {}) };
+  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, ...(planArtifact ? { plan: planArtifact, planStatus, ...(planBlocked ? { planBlocked } : {}) } : {}), ...(sharedStamp ? { sharedSurface: sharedStamp } : {}), ...(lhActive ? { longHorizon: { caps: lhCaps, totals: lhTotalsNow(), ...(lhCheckpointPath ? { checkpointPath: lhCheckpointPath } : {}), ...(lhResumedFrom ? { resumedFrom: lhResumedFrom } : {}) } } : {}) };
   });
 }
 

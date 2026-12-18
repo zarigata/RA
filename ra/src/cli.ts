@@ -335,7 +335,7 @@ Usage:
   ra --remote <URL>          Connect TUI to a running daemon (or set RA_REMOTE env)
 
 Run:
-  ra run "..." [--model ID] [--max-turns N] [--max-budget-usd X] [--prompt-file FILE] [--session ID|--continue] [--output-schema FILE] [--bare] [--permission-mode MODE] [--auto-approve] [--edit-review review|auto] [--effort E] [--plan|--approve-plan] [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]  Headless full-dev (no TUI, for CI/scripting)
+  ra run "..." [--model ID] [--max-turns N] [--max-budget-usd X] [--max-wall-seconds S] [--max-tokens N] [--checkpoint FILE|--resume-checkpoint FILE] [--prompt-file FILE] [--session ID|--continue] [--output-schema FILE] [--bare] [--permission-mode MODE] [--auto-approve] [--edit-review review|auto] [--effort E] [--plan|--approve-plan] [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]  Headless full-dev (no TUI, for CI/scripting)
   ra session list|show|fork|rewind|redo|import|export|delete  Session management (rewind restores files)
   ra moa "task" [--roles A,B] [--concurrency N] [--layers N] [--models a,b] [--budget USD] [--team NAME] [--timeout <seconds>] [--json]  Layered mixture: cross-model proposals + critics + synthesis
   ra team list|status NAME|mail NAME  Persistent team boards (~/.ra/teams)
@@ -3681,9 +3681,9 @@ if (args[0] === "again") {
 }
 
 if (args[0] === "run") {
-  const RUN_USAGE = 'ra run "task" [--model M] [--agent ROLE] [--max-turns N] [--max-budget-usd X] [--prompt-file F] [--session ID|--continue] [--allowedTools a,b] [--permission-mode ask|auto|read-only|plan] [--auto-approve] [--edit-review review|auto] [--effort low|standard|high] [--plan] [--approve-plan] [--output-schema F] [--bare] [--config K=V] [--quick] [--verify] [--json] [--format ndjson|json|human] [--cwd DIR]';
+  const RUN_USAGE = 'ra run "task" [--model M] [--agent ROLE] [--max-turns N] [--max-budget-usd X] [--max-wall-seconds S] [--max-tokens N] [--checkpoint FILE|--resume-checkpoint FILE] [--prompt-file F] [--session ID|--continue] [--allowedTools a,b] [--permission-mode ask|auto|read-only|plan] [--auto-approve] [--edit-review review|auto] [--effort low|standard|high] [--plan] [--approve-plan] [--output-schema F] [--bare] [--config K=V] [--quick] [--verify] [--json] [--format ndjson|json|human] [--cwd DIR]';
   const runPositional = validateFlags({
-    value: ["--format", "--cwd", "--model", "--agent", "--max-turns", "--max-budget-usd", "--prompt-file", "--session", "--allowedTools", "--permission-mode", "--edit-review", "--effort", "--output-schema", "--config"],
+    value: ["--format", "--cwd", "--model", "--agent", "--max-turns", "--max-budget-usd", "--max-wall-seconds", "--max-tokens", "--checkpoint", "--resume-checkpoint", "--prompt-file", "--session", "--allowedTools", "--permission-mode", "--edit-review", "--effort", "--output-schema", "--config"],
     bool: ["--quick", "--verify", "--json", "--continue", "--auto-approve", "--plan", "--approve-plan", "--bare"],
     maxPositional: 1,
     usage: RUN_USAGE,
@@ -3746,6 +3746,32 @@ if (args[0] === "run") {
     console.error(`${APP_NAME} run: --max-budget-usd needs a USD amount >= 0 (got '${maxBudgetRaw}'). Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
+  // ROADMAP 632 long-horizon caps + checkpoint/resume.
+  const maxWallRaw = flagValue("--max-wall-seconds");
+  const runMaxWallMs = maxWallRaw === undefined ? undefined : Number(maxWallRaw) * 1000;
+  if (runMaxWallMs !== undefined && (!Number.isFinite(runMaxWallMs) || runMaxWallMs < 0 || !Number.isInteger(runMaxWallMs))) {
+    console.error(`${APP_NAME} run: --max-wall-seconds needs a number of seconds >= 0 (got '${maxWallRaw}'). Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const maxTokensRaw = flagValue("--max-tokens");
+  const runMaxTokens = maxTokensRaw === undefined ? undefined : Number(maxTokensRaw);
+  if (runMaxTokens !== undefined && (!Number.isInteger(runMaxTokens) || runMaxTokens < 0)) {
+    console.error(`${APP_NAME} run: --max-tokens needs an integer >= 0 (got '${maxTokensRaw}'). Usage: ${RUN_USAGE}`);
+    process.exit(EXIT.USAGE);
+  }
+  const runCheckpoint = flagValue("--checkpoint");
+  const runResumeCheckpoint = flagValue("--resume-checkpoint");
+  if (runResumeCheckpoint) {
+    // Fail fast (usage) on an unreadable/malformed checkpoint instead
+    // of dying mid-run; kind/task/stage matching is the runner's check.
+    try { (await import("./long-horizon.ts")).readCheckpoint(runResumeCheckpoint); }
+    catch (e) { console.error(`${APP_NAME} run: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.USAGE); }
+  }
+  const runLongHorizon = (runMaxWallMs !== undefined || runMaxTokens !== undefined || runCheckpoint || runResumeCheckpoint)
+    ? { caps: { ...(runMaxWallMs !== undefined ? { maxWallMs: runMaxWallMs } : {}), ...(runMaxTokens !== undefined ? { maxTokens: runMaxTokens } : {}), ...(runMaxBudget !== undefined ? { maxCostUsd: runMaxBudget } : {}) },
+        ...(runCheckpoint ? { checkpointPath: runCheckpoint } : {}),
+        ...(runResumeCheckpoint ? { resumeCheckpoint: runResumeCheckpoint } : {}) }
+    : undefined;
   const { isPermissionMode } = await import("./approvals.ts");
   const permissionModeRaw = flagValue("--permission-mode");
   if (permissionModeRaw !== undefined && !isPermissionMode(permissionModeRaw)) {
@@ -3893,6 +3919,7 @@ if (args[0] === "run") {
       ...(runModel ? { modelOverride: runModel } : {}),
       ...(runMaxTurns ? { maxSteps: runMaxTurns } : {}),
       ...(runMaxBudget !== undefined ? { maxBudgetUsd: runMaxBudget } : {}),
+      ...(runLongHorizon ? { longHorizon: runLongHorizon } : {}),
       ...(runAllowedTools ? { allowedTools: runAllowedTools } : {}),
       ...(runBroker ? { approvals: runBroker } : runPermissionMode ? { permissionMode: runPermissionMode } : {}),
       ...(editReviewRaw ? { editReview: editReviewRaw as "review" | "auto" } : {}),

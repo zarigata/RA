@@ -40,6 +40,7 @@ import { canRunTool, toolPermission, resolveCapabilities, assertTool, assertBash
 import { CheckUnavailableError, guardCheck, checkFailureMode } from "./check-failure.ts";
 import { ApprovalBroker, brokerFromConfig, bashPrefixFor, editDiffPreview, type ApprovalRequest, type PermissionMode } from "./approvals.ts";
 import { BudgetError } from "./exit-codes.ts";
+import { agentCheckpoint, checkCaps, hasCaps, readCheckpoint, resolveCaps, writeCheckpoint, type LongHorizonCaps, type LongHorizonRecord, type LongHorizonTotals } from "./long-horizon.ts";
 import { assessModelSwitch, classifyTurn, prefixTokensEst, turnEffort } from "./cache-routing.ts";
 import { attributeSteering, beginSharedSurfaceRun, normalizeSteerer, type SharedRunStamp, type SharedSurfaceRunOptions } from "./shared-surface.ts";
 import type { SteerNote } from "./steer.ts";
@@ -215,6 +216,10 @@ export interface TaskResult {
    *  only), append-only per-human steering attribution. Absent on
    *  local runs, whose records are unchanged. */
   sharedSurface?: SharedRunStamp;
+  /** ROADMAP 632: long-horizon caps + totals (+ checkpoint/resume
+   *  provenance, breach) — present only when caps/checkpoint opted
+   *  in; default run record unchanged. */
+  longHorizon?: LongHorizonRecord;
 }
 
 export interface FallbackEvent {
@@ -1500,7 +1505,30 @@ export interface RunTaskAgentOptions {
    *  attributed to a named human in the run record. Absent = local
    *  run, unchanged. */
   sharedSurface?: SharedSurfaceRunOptions;
+  /** ROADMAP 632 persistent-mode long-horizon: opt-in caps
+   *  (wall/tokens/cost, enforced by name per turn + between
+   *  continuations), checkpoint file written after every segment
+   *  (atomic; survives process death), and resume from an agent
+   *  checkpoint (prior totals/elapsed reconciled into the caps;
+   *  explicit caps override checkpoint caps per-field). Absent =
+   *  unchanged behaviour and record. Subagent spawns do not inherit
+   *  caps (named residual). */
+  longHorizon?: { caps?: LongHorizonCaps; checkpointPath?: string; resumeCheckpoint?: string };
 }
+
+/** ROADMAP 632 internal long-horizon state threaded through segments. */
+interface LongHorizonState {
+  caps: LongHorizonCaps;
+  checkpointPath?: string;
+  resumedFrom?: string;
+  objective: string;
+  prior: LongHorizonTotals;
+  continuationsBase: number;
+  startedAt: number;
+}
+const lhElapsed = (lh: LongHorizonState) => lh.prior.elapsedMs + (Date.now() - lh.startedAt);
+const lhTotals = (lh: LongHorizonState, u: { tokensIn: number; tokensOut: number; costUsd: number }): LongHorizonTotals =>
+  ({ tokensIn: u.tokensIn, tokensOut: u.tokensOut, costUsd: u.costUsd, elapsedMs: lhElapsed(lh) });
 
 export async function runTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
@@ -1514,6 +1542,40 @@ export async function runTaskAgent(
   resolveReasoningInHistory(opts.reasoningInHistory);
   resolveToolSet(opts.toolSet);
   const maxSteps = opts.maxSteps ?? 16;
+  // ROADMAP 632: resolve long-horizon caps/checkpoint/resume before
+  // any model call; hostile caps and mismatched/done/breached
+  // checkpoints are refused by name, never silently restarted.
+  let lh: LongHorizonState | undefined;
+  let effectiveTask = task;
+  if (opts.longHorizon) {
+    const explicit = resolveCaps(opts.longHorizon.caps);
+    let caps = explicit;
+    let prior: LongHorizonTotals = { tokensIn: 0, tokensOut: 0, costUsd: 0, elapsedMs: 0 };
+    let continuationsBase = 0;
+    let objective = task;
+    if (opts.longHorizon.resumeCheckpoint) {
+      const cp = readCheckpoint(opts.longHorizon.resumeCheckpoint);
+      if (cp.kind !== "agent") throw new Error(`Long-horizon resume refused: checkpoint '${opts.longHorizon.resumeCheckpoint}' is a ${cp.kind} checkpoint, not an agent checkpoint. Next: resume it with the pipeline runner, or point at an agent checkpoint.`);
+      if (cp.role !== role) throw new Error(`Long-horizon resume refused: checkpoint role '${cp.role}' does not match run role '${role}'.`);
+      if (task.trim() && task.trim() !== cp.objective.trim()) throw new Error(`Long-horizon resume refused: task does not match checkpoint objective (checkpoint: '${cp.objective.slice(0, 120)}'). Next: pass the original task, or start a fresh checkpoint.`);
+      if (cp.status === "done") throw new Error(`Long-horizon resume refused: checkpoint '${opts.longHorizon.resumeCheckpoint}' is already done. Next: start a fresh run.`);
+      caps = { ...cp.caps, ...explicit };
+      prior = cp.totals;
+      continuationsBase = cp.continuations;
+      objective = cp.objective;
+      const breach = checkCaps(caps, prior);
+      if (breach) throw new BudgetError(`Long-horizon resume refused: checkpoint totals already breach the caps — ${breach.message}`);
+      effectiveTask = cp.handoff
+        ? buildContinuationTask(cp.objective, cp.handoff, cp.continuations + 1, cp.continuations + 1)
+        : cp.objective;
+    }
+    lh = {
+      caps,
+      checkpointPath: opts.longHorizon.checkpointPath ?? opts.longHorizon.resumeCheckpoint,
+      resumedFrom: opts.longHorizon.resumeCheckpoint,
+      objective, prior, continuationsBase, startedAt: Date.now(),
+    };
+  }
   // ROADMAP 506: shared-surface runs load no personal-secret env
   // and stamp the service identity + per-human steering
   // attribution on the run record. The wrapper below is the only
@@ -1542,7 +1604,7 @@ export async function runTaskAgent(
     };
   }
   const result = await withAgentRun({ limits: config.agent_limits, tree: activeTracker, renderer: activeStreamRenderer, signal: ctx.signal }, () =>
-    withAgentScope(role, task, () => runAdaptive(role, task, config, ctx, runEnv, maxSteps, runOpts)));
+    withAgentScope(role, effectiveTask, () => runAdaptive(role, effectiveTask, config, ctx, runEnv, maxSteps, runOpts, lh)));
   return sharedStamp ? { ...result, sharedSurface: sharedStamp } : result;
 }
 
@@ -1557,18 +1619,50 @@ export async function runTaskAgent(
 async function runAdaptive(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number, runOpts: RunTaskAgentOptions = {},
+  lh?: LongHorizonState,
 ): Promise<TaskResult> {
   const policy = contextPolicy(config);
+  const objective = lh?.objective ?? task;
   const adaptive = policy.adaptive && process.env.RA_NO_ADAPTIVE !== "1";
   // P5.4: token/cost totals accumulate across continuations so the
   // NDJSON step.done for the stage reports the whole stage's spend.
-  const usageTotals = { tokensIn: 0, tokensOut: 0, costUsd: 0, estimated: false };
+  // ROADMAP 632: resumed runs seed prior totals so caps reconcile
+  // across process death — a resume never resets the meter.
+  const usageTotals = { tokensIn: lh?.prior.tokensIn ?? 0, tokensOut: lh?.prior.tokensOut ?? 0, costUsd: lh?.prior.costUsd ?? 0, estimated: false };
   // P6.4: repair counters accumulate across continuations like usage.
   // Bench seam: a caller-owned totals object accumulates even when the
   // run throws mid-cell (dead cells still attempted tool calls).
   const repairTotals = runOpts.repairTotals ?? { attempts: 0, failures: 0 };
   const stageTimer = runOpts.stageTimings ?? new StageTimer();
-  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated, toolCallAttempts: repairTotals.attempts, toolCallFailures: repairTotals.failures, ...(stageTimer.measured ? { stageTimings: stageTimer.snapshot() } : {}) });
+  const lhRecord = (): LongHorizonRecord | undefined => lh ? {
+    caps: lh.caps, totals: lhTotals(lh, usageTotals),
+    ...(lh.checkpointPath ? { checkpointPath: lh.checkpointPath } : {}),
+    ...(lh.resumedFrom ? { resumedFrom: lh.resumedFrom } : {}),
+    ...(() => { const b = checkCaps(lh.caps, lhTotals(lh, usageTotals)); return b ? { breach: { kind: b.kind, cap: b.cap, actual: b.actual } } : {}; })(),
+  } : undefined;
+  const attachUsage = (r: TaskResult): TaskResult => ({ ...r, tokensIn: usageTotals.tokensIn, tokensOut: usageTotals.tokensOut, costUsd: usageTotals.costUsd, tokensEstimated: usageTotals.estimated, toolCallAttempts: repairTotals.attempts, toolCallFailures: repairTotals.failures, ...(stageTimer.measured ? { stageTimings: stageTimer.snapshot() } : {}), ...(lh ? { longHorizon: lhRecord() } : {}) });
+  // ROADMAP 632: checkpoint after every segment (and on cap breach)
+  // so process death loses at most the in-flight segment.
+  let lhContinuations = lh?.continuationsBase ?? 0;
+  const writeLhCheckpoint = (status: "resumable" | "done" | "partial" | "cap-breach", handoff: string) => {
+    if (!lh?.checkpointPath) return;
+    writeCheckpoint(lh.checkpointPath, agentCheckpoint({
+      role, objective, handoff, caps: lh.caps, totals: lhTotals(lh, usageTotals),
+      continuations: lhContinuations, status,
+    }));
+  };
+  const runSegment = async (fn: () => Promise<TaskResult>): Promise<TaskResult> => {
+    try {
+      const r = await fn();
+      writeLhCheckpoint(r.status === "resumable" ? "resumable" : r.status === "partial" ? "partial" : "done", r.handoff ?? "");
+      return r;
+    } catch (e) {
+      if (lh && e instanceof BudgetError && checkCaps(lh.caps, lhTotals(lh, usageTotals))) {
+        writeLhCheckpoint("cap-breach", "");
+      }
+      throw e;
+    }
+  };
   const stats: ContextStats = { windowTokens: 0, usedTokens: 0, source: "", resumes: 0, compactions: 0, escalations: 0,
     // P11.3: name the opt-in arm on the run record; absent = default
     // auto-threshold, record byte-identical to before.
@@ -1583,14 +1677,15 @@ async function runAdaptive(
   const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
   // P6.4: stats ride both paths — legacy compaction events must land
   // in the run record too, never vanish with the non-adaptive branch.
-  if (!adaptive) return attachStats(await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals, repairTotals, stageTimings: stageTimer }));
-  let result = await executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective: task, stats, usageTotals, repairTotals, stageTimings: stageTimer });
+  if (!adaptive) return attachStats(await runSegment(() => executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective, stats, usageTotals, repairTotals, stageTimings: stageTimer, longHorizonState: lh })));
+  let result = await runSegment(() => executeTaskAgent(role, task, config, ctx, env, maxSteps, { ...runOpts, continuation: 0, objective, stats, usageTotals, repairTotals, stageTimings: stageTimer, longHorizonState: lh }));
   let resumes = 0;
   while (result.status === "resumable" && resumes < policy.resumeLimit) {
     resumes++;
     stats.resumes = resumes;
-    const contTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-    result = await executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective: task, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet });
+    const contTask = buildContinuationTask(objective, result.handoff ?? "", resumes, policy.resumeLimit);
+    lhContinuations = (lh?.continuationsBase ?? 0) + resumes;
+    result = await runSegment(() => executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective, longHorizonState: lh, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet }));
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1604,8 +1699,8 @@ async function runAdaptive(
       stats.escalations++;
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
-      const escTask = buildContinuationTask(task, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective: task, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet });
+      const escTask = buildContinuationTask(objective, result.handoff ?? "", resumes, policy.resumeLimit);
+      const escalated = await runSegment(() => executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective, longHorizonState: lh, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet }));
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1628,7 +1723,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => SteerPollResult; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => SteerPollResult; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset; longHorizonState?: LongHorizonState } = {},
 ): Promise<TaskResult> {
   // readFingerprints reset per run: optimistic-concurrency baselines are
   // per agent session, so a subagent never inherits (and silently
@@ -2622,6 +2717,19 @@ async function executeTaskAgent(
     }
     // P8 W1-B4: --max-budget-usd hard cap. Breach stops the run by
     // name (BudgetError, exit 5) — never a silent overspend.
+    // ROADMAP 632: long-horizon caps (wall/tokens/cost) enforced by
+    // name at the same per-turn accounting point — breach is a
+    // BudgetError (exit 5), never silent overrun.
+    if (opts.longHorizonState && hasCaps(opts.longHorizonState.caps) && opts.usageTotals) {
+      const breach = checkCaps(opts.longHorizonState.caps, lhTotals(opts.longHorizonState, opts.usageTotals));
+      if (breach) {
+        const err = new BudgetError(breach.message) as BudgetError & { longHorizonTotals?: LongHorizonTotals };
+        // Stage-local spend rides the error so a pipeline runner can
+        // reconcile its checkpoint totals even though no result landed.
+        err.longHorizonTotals = lhTotals(opts.longHorizonState, opts.usageTotals);
+        throw err;
+      }
+    }
     if (opts.maxBudgetUsd !== undefined && opts.usageTotals && opts.usageTotals.costUsd > opts.maxBudgetUsd) {
       throw new BudgetError(
         `budget exceeded: run cost $${opts.usageTotals.costUsd.toFixed(4)} exceeds --max-budget-usd $${opts.maxBudgetUsd} (tokens in ${opts.usageTotals.tokensIn}, out ${opts.usageTotals.tokensOut}). Next: raise the cap, or narrow the task.`,

@@ -35,11 +35,15 @@ export const COMMAND_HELP: CommandHelp[] = [
   {
     name: "run", group: "Run",
     summary: "Headless full-dev run (no TUI, for CI/scripting)",
-    usage: 'ra run "task" [--model ID] [--max-turns N] [--max-budget-usd X] [--prompt-file FILE] [--session ID|--continue] [--output-schema FILE] [--bare] [--permission-mode MODE] [--auto-approve] [--edit-review review|auto] [--effort low|standard|high] [--plan|--approve-plan] [--allowedTools a,b] [--config K=V] [--agent NAME] [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]',
+    usage: 'ra run "task" [--model ID] [--max-turns N] [--max-budget-usd X] [--max-wall-seconds S] [--max-tokens N] [--checkpoint FILE|--resume-checkpoint FILE] [--prompt-file FILE] [--session ID|--continue] [--output-schema FILE] [--bare] [--permission-mode MODE] [--auto-approve] [--edit-review review|auto] [--effort low|standard|high] [--plan|--approve-plan] [--allowedTools a,b] [--config K=V] [--agent NAME] [--quick] [--verify] [--json] [--format ndjson] [--cwd DIR]',
     flags: [
       { flag: "--model ID", description: "Pin the run model (harness re-resolves per model; unknown model exits 2 by name)" },
       { flag: "--max-turns N", description: "Cap agent turns per stage" },
       { flag: "--max-budget-usd X", description: "Hard spend cap; breach exits 5 with the spent total" },
+      { flag: "--max-wall-seconds S", description: "Long-horizon wall-clock cap for the whole run (incl. resumed segments); breach exits 5 naming elapsed vs cap" },
+      { flag: "--max-tokens N", description: "Long-horizon total token cap (in+out) for the whole run; breach exits 5 naming totals" },
+      { flag: "--checkpoint FILE", description: "Write a long-horizon checkpoint after every stage (atomic; survives process death)" },
+      { flag: "--resume-checkpoint FILE", description: "Resume from a checkpoint: completed stages skipped, totals reconciled into the caps; task/stages must match, done/breached checkpoints refused by name" },
       { flag: "--prompt-file FILE", description: "Read the task from FILE ('-' or piped stdin also work)" },
       { flag: "--session ID", description: "Run inside a stored session (history rides along; rewind checkpoint marked)" },
       { flag: "--continue", description: "Continue the newest session" },

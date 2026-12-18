@@ -28,6 +28,7 @@
 // summary / row stamping (bench/run.ts), the agent run seam
 // (agent.ts caller-owned StageTimer, like repairTotals).
 
+import type { StationarityBound } from "../stationarity.ts";
 import { createHash } from "node:crypto";
 import type { CompactionPolicyKind } from "../compaction.ts";
 import { redact } from "../../../anubis/src/redact.ts";
@@ -251,6 +252,14 @@ export interface ResolvedConfig {
      * reasoningInHistory option (opt-in; unset = current behaviour,
      * recorded here as not-recorded). */
     reasoningInHistory: "keep" | "strip" | "not-recorded";
+    /** Stationarity guard bound (P11.3 grok-build delta): integer
+     * identical-step bound in force, "off" = trigger disabled
+     * (also derives disabledFeatures "stationarity"), or
+     * "not-recorded" when the caller did not opt in — the tracker
+     * default (8) then applies but interventions follow the
+     * intelligence-block gating, so stamping 8 would overclaim.
+     * Enforced live via the runTaskAgent stationarity option. */
+    stationarity: number | "off" | "not-recorded";
     samplingExtra: {
       topP: number | null;
       topK: number | null;
@@ -320,6 +329,8 @@ export interface ResolvedConfigInput {
   /** Reasoning-in-history mode in force (P11.3/P11.4); absent =
    * not recorded. */
   reasoningInHistory?: ReasoningInHistory;
+  /** Stationarity bound in force (P11.3); absent = not recorded. */
+  stationarity?: StationarityBound;
   topP?: number;
   topK?: number;
   seed?: number;
@@ -522,6 +533,14 @@ function buildSettingsRecord(input: ResolvedConfigInput, p: HarnessProfile): Res
     ? input.compactionPolicy
     : p.compaction.thresholdFrac > 0 ? "auto-threshold" : "none-recorded";
   if (policyKind === "none") disabled.add("compaction");
+  // P11.3 stationarity: only the known vocabulary stamps; hostile
+  // input stays not-recorded, "off" derives the disabled feature.
+  const stationarity = input.stationarity === "off"
+    || (typeof input.stationarity === "number" && Number.isInteger(input.stationarity)
+      && input.stationarity >= 2 && input.stationarity <= 256)
+    ? input.stationarity
+    : "not-recorded" as const;
+  if (stationarity === "off") disabled.add("stationarity");
   const perm = (v: string | undefined) => {
     const s = v === undefined ? "" : scrubConfigString(v).trim();
     return s ? s : "unknown";
@@ -545,6 +564,7 @@ function buildSettingsRecord(input: ResolvedConfigInput, p: HarnessProfile): Res
     reasoningInHistory: input.reasoningInHistory === "keep" || input.reasoningInHistory === "strip"
       ? input.reasoningInHistory
       : "not-recorded",
+    stationarity,
     samplingExtra: {
       topP: typeof input.topP === "number" && Number.isFinite(input.topP) && input.topP >= 0 && input.topP <= 1 ? input.topP : null,
       topK: typeof input.topK === "number" && Number.isInteger(input.topK) && input.topK > 0 ? input.topK : null,
@@ -803,7 +823,7 @@ export function formatResolvedConfig(c: ResolvedConfig): string {
     `  routing: pinned ${c.routing.pinned} · fallback ${c.routing.fallbackAllowed ? "allowed" : "off"} · capability router ${c.routing.capabilityRouter ? "on" : "off"} · endpoint class ${c.routing.endpointClass}`,
     `  completion: ${c.completion.criteria.join("; ")}`,
     `  settings: window ${c.settings.contextLimits.windowSource}${c.settings.contextLimits.givenWindowTokens !== null ? ` (${c.settings.contextLimits.givenWindowTokens})` : ""} · output ${c.settings.contextLimits.outputSource}${c.settings.contextLimits.givenOutputTokens !== null ? ` (${c.settings.contextLimits.givenOutputTokens})` : ""} · compaction ${c.settings.compactionPolicy.kind}/${c.settings.compactionPolicy.trigger} · summary model ${fmtVal(c.settings.compactionPolicy.summaryModel)}`,
-    `  settings: sampling top_p ${fmtVal(c.settings.samplingExtra.topP)} · top_k ${fmtVal(c.settings.samplingExtra.topK)} · seed ${fmtVal(c.settings.samplingExtra.seed)} · reasoning-in-history ${c.settings.reasoningInHistory} · disabled ${fmtVal(c.settings.disabledFeatures)}`,
+    `  settings: sampling top_p ${fmtVal(c.settings.samplingExtra.topP)} · top_k ${fmtVal(c.settings.samplingExtra.topK)} · seed ${fmtVal(c.settings.samplingExtra.seed)} · reasoning-in-history ${c.settings.reasoningInHistory} · stationarity ${c.settings.stationarity} · disabled ${fmtVal(c.settings.disabledFeatures)}`,
     `  settings: permissions approval ${c.settings.permissions.approval} · sandbox ${c.settings.permissions.sandbox} · network ${c.settings.permissions.network} · loop max-steps ${c.settings.loopBounds.maxStepsSource} · caps ${c.settings.loopBounds.capsSource} (tokens ${fmtVal(c.settings.loopBounds.tokenCapTokens)}, cost $${fmtVal(c.settings.loopBounds.costCapUsd)})`,
   ];
   return lines.join("\n");

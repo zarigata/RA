@@ -134,8 +134,8 @@ Deltas queued from this re-attempt:
    invisible until the step bound. Landed 2026-12-18 as the
    `stationarity` stall trigger (8 consecutive identical tool
    signatures, PROVISIONAL bound matching the reported nudge
-   point; intervention resets the streak). Not yet an ablation
-   variable / resolved-config field — residual.
+   point; intervention resets the streak). Ablation variable +
+   resolved-config field + bench seam landed same day (below).
 8. **Model-aware edit protocol / prompt selection** (opencode):
    candidate `edit-protocol` target values now exist
    (apply-patch vs search-replace by model family); RA profiles
@@ -155,7 +155,11 @@ Deltas queued from this re-attempt:
   (compaction/stationarity/permissions secondary-sourced above).
 - arXiv preamble/compaction fragments are that study's pinned
   versions, not the board's current versions — directional only.
-- Stationarity guard is live in the stall detector but is not
-  yet an ablation variable or resolved-config field.
+- Stationarity ablation variable landed 2026-12-18: integer
+  2..256 or `off`, moves `settings.stationarity` (+ derived
+  `disabledFeatures` when off), bench scaffold policy, live
+  enforcement via `runTaskAgent stationarity` (opt-in arms a
+  local watchdog nudge when intelligence is unconfigured;
+  configured runs use the existing intervention path).
 - Live ablation runs of any kind above need director budget;
   planning/recorded lanes only.

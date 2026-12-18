@@ -224,6 +224,7 @@ describe("one-variable ablation planner (P10.4)", () => {
     ["compaction-policy", "none"],
     ["reasoning-in-history", "keep"],
     ["max-steps", 48],
+    ["stationarity", 4],
   ];
 
   test("every variable kind plans from generic with only its declared fields moved", () => {

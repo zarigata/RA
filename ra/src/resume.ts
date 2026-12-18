@@ -51,6 +51,9 @@ export interface ContextStats {
   /** P11.3: opt-in profile-field overrides in force; absent = not
    * opted in (registry/arm profile as resolved, record unchanged). */
   profileOverrides?: import("./profile-overrides.ts").ProfileOverrides;
+  /** P11.3: opt-in stationarity bound in force; absent = not opted
+   * in (tracker default, record unchanged). */
+  stationarity?: import("./stationarity.ts").StationarityBound;
   /** Context-pressure escalations to a bigger-window model. */
   escalations: number;
   /** Local-lane context floor: served window read from the host at

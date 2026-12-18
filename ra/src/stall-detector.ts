@@ -115,10 +115,11 @@ export class StallTracker {
 
   constructor(thresholds: Partial<StallThresholds> = {}) {
     this.thresholds = { ...DEFAULT_STALL_THRESHOLDS, ...thresholds };
-    // Hostile/non-finite stationarity bound falls back to the
-    // default; a bound under 2 would stall every second step.
+    // Hostile stationarity bound falls back to the default; a bound
+    // under 2 would stall every second step. +Infinity is the one
+    // explicit "off" (P11.3 opt-in; never fires), not hostile.
     const m = this.thresholds.maxIdenticalSteps;
-    if (!Number.isInteger(m) || m < 2 || m > 256) {
+    if (m !== Number.POSITIVE_INFINITY && (!Number.isInteger(m) || m < 2 || m > 256)) {
       this.thresholds.maxIdenticalSteps = DEFAULT_STALL_THRESHOLDS.maxIdenticalSteps;
     }
   }

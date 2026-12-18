@@ -30,6 +30,7 @@ import { buildToolHint, runTaskAgent } from "../agent.ts";
 import { resolveCompactionPolicy, type CompactionPolicyKind } from "../compaction.ts";
 import { resolveReasoningInHistory, type ReasoningInHistory } from "../reasoning-history.ts";
 import { intersectToolSet, resolveToolSet, type ToolSetPreset } from "../tool-set.ts";
+import { resolveStationarity, type StationarityBound } from "../stationarity.ts";
 import { resolveSystemInstruction, systemInstructionFingerprint } from "../system-instruction.ts";
 import {
   applyProfileOverrides,
@@ -137,6 +138,10 @@ export interface Scaffold {
    * into runTaskAgent options, which applies them to the forced
    * registry/arm profile. Present only when opted in. */
   profileOverrides?: ProfileOverrides;
+  /** P11.3 residual: opt-in stationarity bound (identical-step
+   * stall guard). Present only when opted in; live lane spreads it
+   * into runTaskAgent options. */
+  stationarity?: StationarityBound;
 }
 
 /** The opt-in run policies a bench scaffold can carry (P11.3).
@@ -165,7 +170,11 @@ export interface Scaffold {
  * applies them to that profile, so a variant runs the fields it
  * is labelled with instead of silently running the registry
  * profile. The bridge diffs variant.profile against its base
- * and refuses any difference outside the seven fields. */
+ * and refuses any difference outside the seven fields.
+ * stationarity is the identical-step guard variable: unset = not
+ * recorded (tracker default, intelligence-gated interventions);
+ * set = the live lane passes it to runTaskAgent, which enforces
+ * the bound (local watchdog when intelligence is unconfigured). */
 export interface ScaffoldPolicies {
   compactionPolicy?: CompactionPolicyKind;
   reasoningInHistory?: ReasoningInHistory;
@@ -174,10 +183,11 @@ export interface ScaffoldPolicies {
   systemInstruction?: string;
   delegation?: boolean;
   profileOverrides?: ProfileOverrides;
+  stationarity?: StationarityBound;
 }
 
-const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet", "maxSteps", "systemInstruction", "delegation", "profileOverrides"] as const;
-const SCAFFOLD_POLICY_KEYS_TEXT = "compactionPolicy | reasoningInHistory | toolSet | maxSteps | systemInstruction | delegation | profileOverrides";
+const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet", "maxSteps", "systemInstruction", "delegation", "profileOverrides", "stationarity"] as const;
+const SCAFFOLD_POLICY_KEYS_TEXT = "compactionPolicy | reasoningInHistory | toolSet | maxSteps | systemInstruction | delegation | profileOverrides | stationarity";
 
 /**
  * Validate opt-in scaffold policies by name. Unset/empty resolves to
@@ -237,6 +247,8 @@ export function resolveScaffoldPolicies(input: unknown): ScaffoldPolicies {
   // with. delegation=false strips nothing, so it may combine.
   const profileOverrides = resolveProfileOverrides(raw.profileOverrides);
   if (profileOverrides !== undefined) out.profileOverrides = profileOverrides;
+  const stationarity = resolveStationarity(raw.stationarity);
+  if (stationarity !== undefined) out.stationarity = stationarity;
   if (out.delegation === true && out.toolSet !== undefined) {
     throw new Error(
       `Invalid scaffoldPolicies: delegation=true cannot combine with toolSet=${out.toolSet} (the preset intersection strips the task verb)`,
@@ -257,6 +269,7 @@ export function scaffoldPolicySuffix(policies: ScaffoldPolicies): string {
   if (policies.systemInstruction !== undefined) parts.push(`prompt=${systemInstructionFingerprint(policies.systemInstruction).sha256}`);
   if (policies.delegation !== undefined) parts.push(`delegation=${policies.delegation ? "on" : "off"}`);
   if (policies.profileOverrides !== undefined) parts.push(`profile=${profileOverridesLabel(policies.profileOverrides)}`);
+  if (policies.stationarity !== undefined) parts.push(`stationarity=${policies.stationarity}`);
   return parts.length ? `+${parts.join("+")}` : "";
 }
 
@@ -294,6 +307,7 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
     // registry values, and dropping them would lose the opt-in
     // marker in lane options; behaviour is identical either way.
     ...(scaffold.profileOverrides !== undefined ? { profileOverrides: scaffold.profileOverrides } : {}),
+    ...(scaffold.stationarity !== undefined ? { stationarity: scaffold.stationarity } : {}),
   });
   // Delegation consistency, both lanes, before any model call or
   // replay: the label and the capability boundary must agree. A
@@ -322,7 +336,7 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
  * runner (director budget gates any live run).
  */
 export function scaffoldPoliciesFromArmRunConfig(
-  cfg: Pick<ArmRunConfig, "armId" | "profile" | "compactionPolicy" | "reasoningInHistory" | "toolSet" | "maxSteps" | "systemInstruction" | "tools">,
+  cfg: Pick<ArmRunConfig, "armId" | "profile" | "compactionPolicy" | "reasoningInHistory" | "toolSet" | "maxSteps" | "systemInstruction" | "tools" | "stationarity">,
 ): ScaffoldPolicies {
   // ArmRunConfig always carries an instruction; only one that
   // differs from the arm default is an opt-in (base arm = default
@@ -392,6 +406,7 @@ export function scaffoldPoliciesFromArmRunConfig(
     ...(cfg.systemInstruction !== defaultInstruction ? { systemInstruction: cfg.systemInstruction } : {}),
     ...(delegation ? { delegation: true } : {}),
     ...(profileOverrides !== undefined ? { profileOverrides } : {}),
+    ...(cfg.stationarity !== undefined ? { stationarity: cfg.stationarity } : {}),
   });
 }
 
@@ -1416,6 +1431,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
         maxSteps: scaffoldPolicies.maxSteps ?? BENCH_MAX_STEPS,
         ...(scaffoldPolicies.compactionPolicy !== undefined ? { compactionPolicy: scaffoldPolicies.compactionPolicy } : {}),
         ...(scaffoldPolicies.reasoningInHistory !== undefined ? { reasoningInHistory: scaffoldPolicies.reasoningInHistory } : {}),
+        ...(scaffoldPolicies.stationarity !== undefined ? { stationarity: scaffoldPolicies.stationarity } : {}),
         ...benchSettingsInputs(opts, liveLaneInputs),
         routing: { pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass: opts.live ? "unknown" : "recorded" },
         completionCriteria: [

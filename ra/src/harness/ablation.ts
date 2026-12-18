@@ -31,6 +31,11 @@ import {
   type ArmId,
 } from "./arms.ts";
 import type { ToolSetPreset } from "../tool-set.ts";
+import {
+  STATIONARITY_MAX,
+  STATIONARITY_MIN,
+  type StationarityBound,
+} from "../stationarity.ts";
 import { MAX_SYSTEM_INSTRUCTION_CHARS } from "../system-instruction.ts";
 import {
   EDIT_FORMATS,
@@ -94,6 +99,12 @@ export interface ArmRunConfig {
    * → Scaffold → live lane); this planner stays record-only
    * (live ablation runs need director budget). */
   toolSet?: ToolSetPreset;
+  /** Stationarity bound (P11.3 grok-build delta); absent = not
+   * recorded (tracker default, intelligence-gated interventions).
+   * Enforced live via the runTaskAgent stationarity option (bench
+   * seam: scaffoldPoliciesFromArmRunConfig → Scaffold → live lane);
+   * this planner stays record-only. */
+  stationarity?: StationarityBound;
 }
 
 /** Base run config for an arm (generic/bare/minimal). */
@@ -143,6 +154,7 @@ export function resolvedConfigForRunConfig(
     maxSteps: cfg.maxSteps,
     compactionPolicy: cfg.compactionPolicy,
     reasoningInHistory: cfg.reasoningInHistory,
+    stationarity: cfg.stationarity,
     routing: { pinned: true, fallbackAllowed: false, capabilityRouter: false, endpointClass },
     completionCriteria: [
       ...defaultCompletionCriteria(cfg.profile),
@@ -211,6 +223,10 @@ export const ABLATION_VARIABLES = {
   "max-steps": {
     describe: "loop bound (max steps 1..256; enforced live via the bench scaffold maxSteps policy — scaffoldPoliciesFromArmRunConfig → Scaffold.maxSteps → live lane; uncapped is not represented, budget gates own that call)",
     fields: ["limits.maxSteps"],
+  },
+  stationarity: {
+    describe: "stationarity guard (consecutive identical tool steps that stall, integer 2..256 or off; grok-build delta, RA default bound 8; enforced live via the runTaskAgent stationarity option — opt-in arms a local watchdog nudge when intelligence is unconfigured, existing intervention path when configured; off also derives disabledFeatures)",
+    fields: ["settings.stationarity", "settings.disabledFeatures"],
   },
 } as const;
 
@@ -353,6 +369,14 @@ function applyVariable(
       variant.maxSteps = value;
       return { variant };
     }
+    case "stationarity": {
+      if (value !== "off" && (typeof value !== "number" || !Number.isInteger(value)
+        || value < STATIONARITY_MIN || value > STATIONARITY_MAX)) {
+        return { errors: [`stationarity value must be an integer identical-step bound in ${STATIONARITY_MIN}..${STATIONARITY_MAX} or off`] };
+      }
+      variant.stationarity = value as StationarityBound;
+      return { variant };
+    }
   }
 }
 
@@ -460,6 +484,9 @@ export function parseAblationValue(variable: AblationVariable, raw: string): Abl
     case "truncation":
     case "retry-backoff":
     case "max-steps":
+      return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : null;
+    case "stationarity":
+      if (raw.trim() === "off") return "off";
       return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : null;
     case "compaction":
       return /^\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : null;

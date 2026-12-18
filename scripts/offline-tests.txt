@@ -3,6 +3,7 @@ ra/tests/intelligence-gateway.test.ts
 ra/tests/intelligence-routing.test.ts
 ra/tests/escalation.test.ts
 ra/tests/stall-stationarity.test.ts
+ra/tests/stationarity-ablation.test.ts
 ra/tests/experience.test.ts
 ra/tests/tribunal.test.ts
 ra/tests/p7-section17a.test.ts

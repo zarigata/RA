@@ -1473,6 +1473,9 @@ export interface RunTaskAgentOptions {
   modelOverride?: string;
   /** P8 W1-B5: user reasoning-effort override (low/standard/high). */
   effort?: import("./harness/wiring.ts").UserEffort;
+  /** W1-M4: images attached to the task turn (@img.png mentions) — ride
+   *  the first user message to the provider; never persisted to history. */
+  images?: import("../../anubis/src/ollama.ts").ChatImage[];
   /** P8 W1-B1: approval broker for ask prompts + edit review. */
   approvals?: ApprovalBroker;
   /** P8 W1-B1: permission mode when no broker is supplied. */
@@ -2084,10 +2087,10 @@ async function executeTaskAgent(
   if (strippedSeed && strippedSeed.strippedTurns > 0 && opts.stats) {
     opts.stats.reasoningStripped = (opts.stats.reasoningStripped ?? 0) + strippedSeed.strippedTurns;
   }
-  const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+  const messages: Array<{ role: "system" | "user" | "assistant"; content: string; images?: import("../../anubis/src/ollama.ts").ChatImage[] }> = [
     { role: "system", content: system },
     ...(strippedSeed ? strippedSeed.messages : seededHistory),
-    { role: "user", content: `Task: ${task}\nProject cwd: ${ctx.cwd}` },
+    { role: "user", content: `Task: ${task}\nProject cwd: ${ctx.cwd}`, ...(opts.images?.length ? { images: opts.images } : {}) },
   ];
 
   let last = "";
@@ -3168,7 +3171,7 @@ export async function runOrchestratorTurn(
   // directly on the small model — no repo scan, no forced plan phase, no
   // subagents/MoA. Read-only tools (read/search/web) stay available in a
   // small tool loop; WRITE/EDIT/BASH are gated via assistantCapabilities.
-  return runAssistantTurn(userText, config, ctx, env, lane.reason);
+  return runAssistantTurn(userText, config, ctx, env, lane.reason, runOpts.images);
 }
 
 /** One assistant-lane turn: conversational system prompt + read-only tool loop. */
@@ -3178,6 +3181,7 @@ async function runAssistantTurn(
   ctx: ToolContext,
   env: Record<string, string>,
   laneReason: string,
+  images?: import("../../anubis/src/ollama.ts").ChatImage[],
 ): Promise<string> {
   return withAgentRun({ limits: config.agent_limits, tree: activeTracker, signal: ctx.signal, renderer: activeStreamRenderer }, () =>
     withAgentScope("general", userText, async scope => {
@@ -3222,10 +3226,10 @@ async function runAssistantTurn(
       const hint = buildToolHint(ASSISTANT_TOOLS, [], aHarness.profile);
       const system = `${assistantSystemPrompt(ctx.cwd)}\n${hint}`;
       const aCtx: ToolContext = { ...ctx, capabilities };
-      const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+      const messages: Array<{ role: "system" | "user" | "assistant"; content: string; images?: import("../../anubis/src/ollama.ts").ChatImage[] }> = [
         { role: "system", content: system },
         ...(ctx.history ?? []),
-        { role: "user", content: userText },
+        { role: "user", content: userText, ...(images?.length ? { images } : {}) },
       ];
       let last = "";
       // Small tool loop: the model may fetch (READ/WEBFETCH/WEBSEARCH/…) then

@@ -23,7 +23,7 @@ import { PluginHost } from "../plugins/host.ts";
 import { dispatchCommand, PALETTE_COMMANDS, loadCustomCommands, customCommandDirs } from "../commands/index.ts";
 import { runOrchestratorTurn, runTaskAgent, onGlobalHook, setActiveSubagentTracker, getActiveSubagentTracker, setActiveStreamRenderer, abortActiveTurn, getLiveContextState } from "../agent.ts";
 import { activeRunCount } from "../execution.ts";
-import { expandMentions } from "../tools/index.ts";
+import { expandMentionsWithImages } from "../tools/index.ts";
 import { loadUsage, buildReport, formatCost, setPriceOverrides, priceOverridesFromConfig } from "../../../anubis/src/cost.ts";
 import { startLegacyTui, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
@@ -1356,7 +1356,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     };
     try {
       const enhanced = await plugins.appendPrompt(rawInput);
-      const withFiles = expandMentions(enhanced, opts.cwd);
+      // W1-M4: @image mentions attach to the provider payload; the text
+      // keeps only the placeholder (history never stores base64).
+      const expanded = expandMentionsWithImages(enhanced, opts.cwd);
+      const withFiles = expanded.text;
+      if (expanded.images.length) Object.assign(runOpts, { images: expanded.images });
       // P8 W1-B3: plan mode — thoth proposes, the user approves/edits,
       // only then does execution run (with the approved plan as context).
       if (permissionMode === "plan") {

@@ -724,22 +724,81 @@ export function formatTodos(todos: TodoItem[]): string {
   return todos.map((t) => `${t.done ? "\u2611" : "\u2610"} #${t.id} ${t.text}`).join("\n");
 }
 
+/** Sniff an image media type from magic bytes — never trust the filename
+ *  (a renamed binary must not ride to the provider as a fake image, and a
+ *  real PNG with a wrong extension still attaches honestly). */
+export function sniffImageMime(buf: Uint8Array): string | null {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.length >= 6 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
+  if (buf.length >= 12
+    && buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46
+    && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return "image/webp";
+  return null;
+}
+
+/** Attachment caps (PROVISIONAL, director may retune): vision payloads are
+ *  the fattest thing a turn can carry — bound count and bytes, placeholder
+ *  the rest honestly instead of silently dropping or blowing the window. */
+export const MAX_ATTACHED_IMAGES = 4;
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
+
+export interface ExpandedMentions {
+  text: string;
+  images: import("../../../anubis/src/ollama.ts").ChatImage[];
+  /** Paths actually attached, in mention order (for the transcript note). */
+  attached: string[];
+}
+
 /**
- * Expand `@path` mentions in a prompt into the referenced file's content.
- * A mention like `@src/foo.ts` is replaced with a fenced block of that file.
- * Unresolvable mentions are left as-is (so the model can still see the token).
+ * Expand `@path` mentions in a prompt (W1-M4 image attach): text files
+ * inline as fenced blocks (`@file#L37-42` attaches only those lines),
+ * image files attach as provider payload images with a text placeholder
+ * in the prompt (the placeholder is what history/transcripts keep — the
+ * base64 never persists). Oversize / over-count / unsupported-format /
+ * fake-image mentions become honest "not attached" placeholders; binary
+ * files are never inlined as utf-8 garbage. Unresolvable mentions are
+ * left as-is (so the model can still see the token).
  */
-export function expandMentions(input: string, cwd: string): string {
-  return input.replace(/@([^\s@]+)/g, (full, rawPath: string) => {
+export function expandMentionsWithImages(input: string, cwd: string): ExpandedMentions {
+  const images: ExpandedMentions["images"] = [];
+  const attached: string[] = [];
+  const text = input.replace(/@([^\s@]+)/g, (full, rawPath: string) => {
     // Skip email-like tokens and bare @.
     if (!rawPath || rawPath.includes("@")) return full;
-    // P8 W1-M4: @file#L37-42 line ranges attach only those lines.
     const rangeM = rawPath.match(/^(.+?)#L(\d+)(?:-(\d+))?$/);
     const path = rangeM ? rangeM[1]! : rawPath;
     try {
       const abs = safePath(cwd, path);
       if (!existsSync(abs) || statSync(abs).isDirectory()) return full;
-      const content = readFileSync(abs, "utf-8");
+      const size = statSync(abs).size;
+      if (IMAGE_EXT.test(path)) {
+        if (rangeM) return `[image not attached: ${path} — line ranges don't apply to images; mention it without #L]`;
+        if (/\.(svg|bmp)$/i.test(path)) return `[image not attached: ${path} — svg/bmp aren't sent to vision models; convert to png/jpeg/webp]`;
+        if (size > MAX_IMAGE_BYTES) return `[image not attached: ${path} — ${(size / 1048576).toFixed(1)} MB exceeds the ${MAX_IMAGE_BYTES / 1048576} MB attachment cap]`;
+        const buf = readFileSync(abs);
+        const mime = sniffImageMime(buf);
+        if (!mime) return `[image not attached: ${path} — file contents aren't a png/jpeg/gif/webp image]`;
+        if (images.length >= MAX_ATTACHED_IMAGES) return `[image not attached: ${path} — at most ${MAX_ATTACHED_IMAGES} images per turn]`;
+        images.push({ mime, dataBase64: buf.toString("base64") });
+        attached.push(path);
+        return `[image attached: ${path} (${mime}, ${size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KB`})]`;
+      }
+      const buf = readFileSync(abs);
+      // A sniffed image under a non-image name attaches the same way.
+      const sniffed = rangeM ? null : sniffImageMime(buf);
+      if (sniffed) {
+        if (size > MAX_IMAGE_BYTES) return `[image not attached: ${path} — ${(size / 1048576).toFixed(1)} MB exceeds the ${MAX_IMAGE_BYTES / 1048576} MB attachment cap]`;
+        if (images.length >= MAX_ATTACHED_IMAGES) return `[image not attached: ${path} — at most ${MAX_ATTACHED_IMAGES} images per turn]`;
+        images.push({ mime: sniffed, dataBase64: buf.toString("base64") });
+        attached.push(path);
+        return `[image attached: ${path} (${sniffed}, ${size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KB`})]`;
+      }
+      // Binary guard: NUL bytes in the head = not text; never inline garbage.
+      if (buf.subarray(0, 8192).includes(0)) return `[binary file not inlined: ${path} (${size} B)]`;
+      const content = buf.toString("utf-8");
       if (!rangeM) return `\`\`\`${path}\n${content}\n\`\`\``;
       const start = Math.max(1, Number(rangeM[2]));
       const end = rangeM[3] ? Math.max(start, Number(rangeM[3])) : start;
@@ -750,6 +809,17 @@ export function expandMentions(input: string, cwd: string): string {
       return full;
     }
   });
+  return { text, images, attached };
+}
+
+/**
+ * Expand `@path` mentions in a prompt into the referenced file's content.
+ * A mention like `@src/foo.ts` is replaced with a fenced block of that file;
+ * image mentions become placeholders (use expandMentionsWithImages to also
+ * get the payload images). Unresolvable mentions are left as-is.
+ */
+export function expandMentions(input: string, cwd: string): string {
+  return expandMentionsWithImages(input, cwd).text;
 }
 
 export function listDir(ctx: ToolContext, dir = "."): string {

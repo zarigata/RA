@@ -610,9 +610,11 @@ flag contract, and model/effort switching. These items are
 - **Share links, voice input, desktop app** — non-goals for V1.0.
   The Board web UI is the visual surface; transcripts export via
   `ra session export` / `ra export`.
-- **Image attach in the TUI** — image paths render as placeholders
-  with dimensions; attaching image bytes to provider payloads is
-  not in V1.0. `@file` mentions and `@file#L37-42` ranges are.
+- **Image attach** — `@img.png` mentions in the TUI attach the image
+  to the provider payload (png/jpeg/gif/webp, sniffed by content;
+  vision-capable model required). CLI `ra run` and the Board composer
+  don't expand `@mentions` yet. `@file` mentions and `@file#L37-42`
+  ranges work in the TUI.
 
 ## Contributing
 

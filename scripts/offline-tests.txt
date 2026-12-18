@@ -332,3 +332,4 @@ ra/tests/effort-knee.test.ts
 ra/tests/long-horizon.test.ts
 ra/tests/catalog-economy.test.ts
 ra/tests/code-mode.test.ts
+ra/tests/image-attach.test.ts

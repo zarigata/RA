@@ -79,13 +79,21 @@ export function toAnthropicPayload(
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n") || undefined;
   const out: Array<{ role: "user" | "assistant"; content: string | AnthropicContentBlock[] }> = [];
   for (const m of messages) {
-    if (m.role === "system" || !m.content.trim()) continue;
+    // Empty text drops (API rejects empty text blocks) — unless the turn
+    // carries attached images, which are content on their own (W1-M4).
+    if (m.role === "system" || (!m.content.trim() && !m.images?.length)) continue;
     // Interleaved thinking: raw blocks (thinking/redacted, stream order)
     // replace the assistant string — the text becomes a trailing text block.
     const raw = m.role === "assistant" ? thinkingBlocks?.get(m.content) : undefined;
+    const imageBlocks = (m.images ?? []).map((img) => ({
+      type: "image",
+      source: { type: "base64", media_type: img.mime, data: img.dataBase64 },
+    }) as AnthropicContentBlock);
     const blockContent = raw
       ? [...raw, { type: "text", text: m.content } as AnthropicContentBlock]
-      : (m.content as string | AnthropicContentBlock[]);
+      : imageBlocks.length
+        ? [...imageBlocks, ...(m.content.trim() ? [{ type: "text", text: m.content } as AnthropicContentBlock] : [])]
+        : (m.content as string | AnthropicContentBlock[]);
     const last = out[out.length - 1];
     if (last && last.role === m.role) {
       last.content = typeof last.content === "string" && typeof blockContent === "string"

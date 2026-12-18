@@ -10,7 +10,7 @@ import { SubagentTree } from "./tree.ts";
 import { PluginHost } from "../plugins/host.ts";
 import { dispatchCommand, PALETTE_COMMANDS } from "../commands/index.ts";
 import { runOrchestratorTurn, onGlobalHook, setActiveSubagentTracker, getActiveSubagentTracker, setActiveStreamRenderer, abortActiveTurn } from "../agent.ts";
-import { expandMentions } from "../tools/index.ts";
+import { expandMentionsWithImages } from "../tools/index.ts";
 import { loadUsage, buildReport, formatReport, formatCost } from "../../../anubis/src/cost.ts";
 
 export interface TuiOptions {
@@ -422,8 +422,10 @@ async function handleInput(
   }
 
   try {
-    // @-mention file picker: inline referenced files into the prompt.
-    const withFiles = expandMentions(enhanced, ctx.cwd);
+    // @-mention file picker: inline referenced files into the prompt;
+    // @image mentions attach to the provider payload (W1-M4).
+    const expanded = expandMentionsWithImages(enhanced, ctx.cwd);
+    const withFiles = expanded.text;
     if (!remoteOk) {
       const { markCheckpoint } = await import("../server/session.ts");
       const { listCheckpoints } = await import("../server/checkpoint.ts");
@@ -432,7 +434,10 @@ async function handleInput(
       session.inProgress = { task: input.slice(0, 120), ts: Date.now() };
       saveSession(session);
     }
-    const out = await runOrchestratorTurn(withFiles, config, ctx, frontDoor?.runOpts());
+    const out = await runOrchestratorTurn(withFiles, config, ctx, {
+      ...frontDoor?.runOpts(),
+      ...(expanded.images.length ? { images: expanded.images } : {}),
+    });
     session.inProgress = undefined;
     reply(out);
   } catch (e) {

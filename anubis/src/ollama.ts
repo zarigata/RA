@@ -24,10 +24,65 @@ export interface OllamaConfig {
   openaiCompat?: boolean;
 }
 
+/** One attached image riding a chat message (W1-M4 image attach). */
+export interface ChatImage {
+  /** Sniffed media type, e.g. "image/png" — never trusted from a filename. */
+  mime: string;
+  /** Raw base64 payload (no data: prefix). */
+  dataBase64: string;
+}
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
+  /**
+   * Attached images (user turns). Absent/empty = text-only, wire payload
+   * byte-identical to before. Encoded per client at the wire seam:
+   * OpenAI-compat content parts, native Ollama `images[]`, Anthropic
+   * image blocks. Never persisted into session history (text placeholder
+   * only) so transcripts stay small and greppable.
+   */
+  images?: ChatImage[];
 }
+
+/**
+ * Map messages onto the OpenAI-compatible wire shape. Messages without
+ * images pass through untouched (same object — byte-identical payload);
+ * a message with images becomes content parts: text first (dropped when
+ * empty), then one image_url data-URL part per image.
+ */
+export function toOpenAIWireMessages(messages: ChatMessage[]): unknown[] {
+  return messages.map((m) => {
+    if (!m.images?.length) return m;
+    return {
+      role: m.role,
+      content: [
+        ...(m.content ? [{ type: "text", text: m.content }] : []),
+        ...m.images.map((img) => ({
+          type: "image_url",
+          image_url: { url: `data:${img.mime};base64,${img.dataBase64}` },
+        })),
+      ],
+    };
+  });
+}
+
+/**
+ * Map messages onto the native Ollama /api/chat wire shape: content stays
+ * a string and images ride the per-message `images` array of raw base64
+ * (the native vision contract). Image-free messages pass through untouched.
+ */
+export function toNativeWireMessages(messages: ChatMessage[]): unknown[] {
+  return messages.map((m) => {
+    if (!m.images?.length) return m;
+    return { role: m.role, content: m.content, images: m.images.map((img) => img.dataBase64) };
+  });
+}
+
+/** Rough per-image token estimate for budget gating (PROVISIONAL flat
+ *  figure — providers tile images differently; the gate only needs to
+ *  not be blind to attachments). */
+export const IMAGE_TOKEN_ESTIMATE = 1024;
 
 export interface ChatUsage {
   prompt_tokens: number;
@@ -338,7 +393,10 @@ export class OllamaClient {
    * into provider errors (the agent layer must tell policy from outage).
    */
   protected gateProviderCall(model: string, messages?: ChatMessage[], maxTokens?: number): void {
-    const estTokensIn = messages ? Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4) : undefined;
+    const estTokensIn = messages
+      ? Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4)
+        + messages.reduce((n, m) => n + (m.images?.length ?? 0) * IMAGE_TOKEN_ESTIMATE, 0)
+      : undefined;
     assertProviderCallAllowed({
       baseURL: this.cfg.baseURL,
       kind: this.cfg.kind,
@@ -544,7 +602,7 @@ export class OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify({
           model,
-          messages,
+          messages: toOpenAIWireMessages(messages),
           max_tokens: opts.maxTokens,
           ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
         }),
@@ -599,7 +657,7 @@ export class OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify({
           model,
-          messages,
+          messages: toNativeWireMessages(messages),
           stream: false,
           ...(opts.keepAlive ? { keep_alive: opts.keepAlive } : {}),
           ...nativeOptions(opts),
@@ -667,7 +725,7 @@ export class OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify({
           model,
-          messages,
+          messages: toNativeWireMessages(messages),
           stream: true,
           ...(ka != null ? { keep_alive: ka } : {}),
           ...(opts.think != null ? { think: opts.think } : {}),
@@ -757,7 +815,7 @@ export class OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify({
           model,
-          messages,
+          messages: toOpenAIWireMessages(messages),
           stream: true,
           ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
           ...(opts.maxTokens != null ? { max_tokens: opts.maxTokens } : {}),

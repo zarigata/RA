@@ -517,6 +517,33 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
 - [ ] Matrix-refresh candidates 2026-12-07 (meta-watch delta=2 below threshold + web sweep; EXTENDED 2026-12-08): `mai-code-1-flash` (Microsoft MAI, 5B active, Copilot/VS Code built-in — new family, no profile), `jev-router` (Typesafe router product at usage #7 / 5.74T — router-class profile, extends jev-1.13/1.14), `nemotron-cascade-14b` (NVIDIA open 14B, NeurIPS Best Paper, beats R1-0528 teacher on coding [maker numbers] — local-lane candidate, bench on LAN Ollama via P6.3); `minimax-m4` evidence refresh (API live, Agent Arena #1 open 1,194 pts $0.35/task [secondary], weights release claims conflicting — bench only on a served route). Proof = profiles land through the smoke gate, HARNESS_MATRIX.md rows carry dated evidence tiers.
 - [ ] Code Mode slice — programmatic tool composition (2026-12-07 meta-watch): model-authored ephemeral JS tool script (parallel calls, chained results, only script output returns to context) behind a pre-run classifier review, with per-call permission rules + PreToolUse hooks still enforced inside and hook-timeout fail-closed (Claude Code Code Mode shape; independent measurements 15–77% input-token drops, task-dependent, Anthropic publishes none). RA's saved workflows are lead-authored plan-in-code; this is the model-authored ephemeral form. Proof = recorded-lane bench: same tasks via script vs direct calls, token delta measured with zero task-success regression; hook-timeout-inside-script refuses by name (test).
 - [ ] MCP Tasks + Skills client (2026-12-07 meta-watch, extends MCP resilience item): Skills-over-MCP client (`skills/list`/`skills/get`, SEP-2640 Beta) with digest-bound approval — approving a server approves instructions it can rewrite, so skill content is pinned by digest and revoked on change (512-entry / 16 MiB limits enforced); Tasks client (SEP-2663 Beta→Core) for long server ops (ticket + poll, agent keeps working). Proof = fake MCP server suite: skill loads only after digest approval, changed skill re-prompts, task ticket completes out-of-band and is collected by name.
+  *Partial 1 2026-12-18 (loop iteration, Skills-over-MCP):* generic
+  pooled JSON-RPC request (`requestMethod` on stdio/HTTP/SSE transports +
+  `McpConnectionPool.request`, same abort/liveness/evict bookkeeping as
+  tool calls, method names validated) and `ra/src/mcp-skills.ts`:
+  `skills/list` (512-entry cap, bad/duplicate names refused by name,
+  descriptions secret-scrubbed, declared digest advisory only) +
+  `skills/get` (16 MiB cap, name-mismatch/empty refused by name, tolerant
+  Beta shapes PROVISIONAL). Digest-bound approval: content loads ONLY when
+  fetched bytes match the sha256 pin from an explicit approve act
+  (`~/.ra/mcp-skill-approvals.json`, 0600 atomic, bound to server +
+  config fingerprint so repointing voids pins; corrupt store fails
+  closed; changed bytes = content withheld + old/new digests named).
+  CLI `ra mcp skills <server> (list|show|approve|revoke)` + help/completions
+  registry. Proof: `ra/tests/mcp-skills.test.ts` 8/0 registered offline
+  (fake pool + real stdio fixture: withhold/approve/load, changed-bytes
+  re-prompt, revoke, config-void, corrupt-store, caps/hostile shapes,
+  pool liveness); negative control pin-check neutered 5 fail, restored
+  8/0; MCP neighbours 60/0 across 6 files; CLI end-to-end on fixture
+  (list/show-withheld exit 1/approve/show/revoke) captured
+  `docs/assets/feverbug-mcp-skills-2026-12-18.txt`; full ra offline
+  temp-HOME 4 chunks 4,275 pass / 3 fail — pack-inventory temp-HOME x2
+  (solo real-HOME 7/0) + tmp-leak on the new test file (fixed, solo
+  13/0) -> effective 4,278/0; anubis offline-list 401 pass / 2 skip / 0
+  across 41 files; brand-inventory regen. No Board/TUI surface changed,
+  no screenshots. **Item stays open:** Tasks client (ticket + poll)
+  remains; approved MCP skills are not yet auto-surfaced into agent
+  context (explicit CLI load only, PROVISIONAL until director call).
 - [x] Org effort-lock ceiling (2026-12-09 meta-watch; **DONE 2026-12-10**, `8674ee2`): `intelligence.effort_ceiling` (alias `effortCeiling`; disagreeing spellings refused by name) caps profile floors and user `--effort` alike in `effortFor`; clamps named in the decision label, the TaskResult effort record (`clampedByCeiling`/`requestedLevel`/`ceiling`) and the Board Band; under-ceiling labels byte-identical; `ra config validate` names every profile whose reasoning exceeds the ceiling. Proof = model-effort tests (leverage max→medium named, user-high→low wire proof, under-ceiling untouched, validate naming); full ra 1646/0, anubis 394/5skip/0.
 - [ ] Portable-context conformance (2026-12-10 meta-watch): OpenAI/Microsoft/Nvidia/Notion's Dec 7 Interoperable Context letter commits to MCP + AGENTS.md + Agent Skills + Agent Plugins portability. RA reads AGENTS.md and ships skills/plugins; the gap is proof. Scope: foreign skill/plugin/session import fixtures (Claude Code + Codex shapes) import losslessly with unknown fields dropped by name; RA skills export in the portable folder shape. Proof = fixture foreign skill + session import with transcript/settings mapped, originals untouched (extends the Dec 5 cross-harness session import item).
 - [x] Profile-staleness audit (2026-12-10 meta-watch; **DONE 2026-12-11**): `ra harness audit [--served-file F|--provider NAME] [--max-age-days N] [--json]` — evidence-bearing profiles (live bench summaries or live-eval claim) checked for stale evidence (cap 14d PROVISIONAL), missing evidence, superseded served ids (newer stem-version served, own id unresolvable), retirement (not-served), and unmapped served ids (inference-only resolution named); fresh served profiles silent; exit 1 on findings. Proof = `ra/tests/harness-audit.test.ts` 13/13 (fixture bumped id names stale profile, current silent; CLI exit codes); live run on this repo: 9 evidence-bearing profiles clean on evidence age, and against the stale Dec-5 model map correctly named kimi-k3.1-pro/laguna-s-2.1/minimax-m3.1-flash as not-served (map predates the NVIDIA catalogue — refresh via `ra provider probe` on the captain's key route). Dialect-drift detection remains future scope (needs per-dialect evidence dates).

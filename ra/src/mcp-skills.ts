@@ -1,0 +1,245 @@
+// mcp-skills.ts — Skills-over-MCP client (ROADMAP 2026-12-07 meta-watch,
+// SEP-2640 Beta shape: skills/list + skills/get).
+//
+// Trust model: approving a server must NOT approve instructions it can
+// rewrite later. A skill's content is pinned by sha256 digest at explicit
+// approval time; loading returns content ONLY when the fetched bytes still
+// match the pin. No pin = needs-approval (content withheld), changed bytes
+// = needs-reapproval (content withheld, old/new digests named). Approval is
+// bound to server name + config fingerprint (hash only), so repointing the
+// server config at a different endpoint voids prior approvals by name.
+//
+// Limits (ROADMAP): 512 entries per list, 16 MiB per skill content.
+// PROVISIONAL: list/get result shapes are tolerant (Beta spec) —
+// {skills:[...]} or bare array; {skill:{...}} or direct object;
+// content|body|instructions|text. Unknown fields dropped by name-count.
+
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  mcpConfigFingerprint, mcpPool, scrubMcpText,
+  type McpConnectionPool, type McpServerEntry,
+} from "./mcp.ts";
+import type { CommandContext } from "./sandbox.ts";
+
+export const MCP_SKILLS_MAX_ENTRIES = 512;
+export const MCP_SKILL_MAX_BYTES = 16 * 1024 * 1024;
+const APPROVALS_MAX_BYTES = 4 * 1024 * 1024;
+const APPROVALS_MAX_ENTRIES = 4096;
+const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
+
+export interface McpSkillSummary {
+  name: string;
+  description?: string;
+  /** Server-declared digest if it sent a well-formed one (advisory only;
+   *  the pin that matters is computed locally over fetched content). */
+  declaredDigest?: string;
+}
+
+export interface McpSkillList {
+  skills: McpSkillSummary[];
+  /** Entries refused by name (bad/duplicate name, non-object), capped. */
+  refused: string[];
+  truncated: boolean;
+}
+
+export interface McpSkill {
+  name: string;
+  description: string;
+  content: string;
+  /** Locally computed `sha256:<hex>` over name/description/content. */
+  digest: string;
+  bytes: number;
+}
+
+export type McpSkillLoad =
+  | { status: "approved"; skill: McpSkill }
+  | { status: "needs-approval"; name: string; digest: string; bytes: number; description: string }
+  | { status: "changed"; name: string; digest: string; approvedDigest: string; bytes: number; description: string };
+
+export class McpSkillError extends Error {}
+
+export function mcpSkillDigest(name: string, description: string, content: string): string {
+  return `sha256:${createHash("sha256").update(`${name}\0${description}\0${content}`).digest("hex")}`;
+}
+
+function cleanText(v: unknown, cap: number): string {
+  return typeof v === "string" ? scrubMcpText(v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")).slice(0, cap) : "";
+}
+
+/** Hostile-safe skills/list parse: valid unique names, caps, scrubbed text. */
+export function parseMcpSkillList(result: unknown): McpSkillList {
+  const raw = Array.isArray(result) ? result
+    : (result as { skills?: unknown } | null)?.skills;
+  if (!Array.isArray(raw))
+    throw new McpSkillError("MCP skills/list error: server returned no skills array (Skills-over-MCP unsupported or malformed)");
+  const skills: McpSkillSummary[] = [];
+  const refused: string[] = [];
+  const seen = new Set<string>();
+  let truncated = false;
+  for (const entry of raw) {
+    if (skills.length >= MCP_SKILLS_MAX_ENTRIES) { truncated = true; break; }
+    const e = entry as { name?: unknown; description?: unknown; digest?: unknown } | null;
+    const name = typeof e?.name === "string" ? e.name.trim() : "";
+    if (!e || typeof e !== "object" || !NAME_RE.test(name) || name.length > 128) {
+      if (refused.length < 32) refused.push(name.slice(0, 64) || "(unnamed)");
+      continue;
+    }
+    if (seen.has(name)) { if (refused.length < 32) refused.push(`${name} (duplicate)`); continue; }
+    seen.add(name);
+    const summary: McpSkillSummary = { name };
+    const description = cleanText(e.description, 2000);
+    if (description) summary.description = description;
+    if (typeof e.digest === "string" && /^sha256:[0-9a-f]{64}$/i.test(e.digest.trim()))
+      summary.declaredDigest = e.digest.trim().toLowerCase();
+    skills.push(summary);
+  }
+  return { skills, refused, truncated };
+}
+
+/** Hostile-safe skills/get parse. Throws McpSkillError by name on bad shape,
+ *  name mismatch (server answering a different skill than asked), or size. */
+export function parseMcpSkill(result: unknown, requestedName: string): McpSkill {
+  const wrapped = (result as { skill?: unknown } | null)?.skill;
+  const e = (wrapped && typeof wrapped === "object" ? wrapped : result) as
+    { name?: unknown; description?: unknown; content?: unknown; body?: unknown; instructions?: unknown; text?: unknown } | null;
+  if (!e || typeof e !== "object")
+    throw new McpSkillError(`MCP skills/get error: server returned no skill object for '${requestedName}'`);
+  const name = typeof e.name === "string" && e.name.trim() ? e.name.trim() : requestedName;
+  if (name !== requestedName)
+    throw new McpSkillError(`MCP skills/get error: server answered skill '${name.slice(0, 64)}' for requested '${requestedName}' — refused by name`);
+  const contentRaw = [e.content, e.body, e.instructions, e.text].find((v) => typeof v === "string");
+  if (typeof contentRaw !== "string" || !contentRaw.trim())
+    throw new McpSkillError(`MCP skills/get error: skill '${requestedName}' has no content/body/instructions text`);
+  const bytes = Buffer.byteLength(contentRaw, "utf8");
+  if (bytes > MCP_SKILL_MAX_BYTES)
+    throw new McpSkillError(`MCP skills/get error: skill '${requestedName}' is ${bytes} bytes, over the 16 MiB limit — refused by name`);
+  const description = cleanText(e.description, 2000);
+  // Content is instructions the user approves verbatim: NOT scrubbed (the
+  // digest must cover exactly what would enter context), only size-capped.
+  return { name, description, content: contentRaw, digest: mcpSkillDigest(name, description, contentRaw), bytes };
+}
+
+// ---- Digest-bound approval store -------------------------------------------
+
+export interface McpSkillApproval { digest: string; approvedAt: number }
+
+export function mcpSkillApprovalsPath(): string | null {
+  const env = process.env.RA_MCP_SKILL_APPROVALS_PATH;
+  if (env === "off" || env === "none") return null;
+  return env || join(homedir(), ".ra", "mcp-skill-approvals.json");
+}
+
+function approvalKey(server: string, fingerprint: string, skill: string): string {
+  return `${server}\0${fingerprint}\0${skill}`;
+}
+
+/** Missing = empty. Corrupt/oversize = empty (approvals fail CLOSED: every
+ *  skill needs re-approval; never throws, never invents an approval). */
+export function readMcpSkillApprovals(path: string): Record<string, McpSkillApproval> {
+  try {
+    if (statSync(path).size > APPROVALS_MAX_BYTES) return {};
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as { version?: unknown; approvals?: unknown };
+    if (parsed?.version !== 1 || !parsed.approvals || typeof parsed.approvals !== "object" || Array.isArray(parsed.approvals))
+      return {};
+    const out: Record<string, McpSkillApproval> = {};
+    for (const [key, value] of Object.entries(parsed.approvals as Record<string, unknown>).slice(0, APPROVALS_MAX_ENTRIES)) {
+      const a = value as Partial<McpSkillApproval> | null;
+      if (a && typeof a.digest === "string" && /^sha256:[0-9a-f]{64}$/.test(a.digest) &&
+          typeof a.approvedAt === "number" && Number.isFinite(a.approvedAt))
+        out[key] = { digest: a.digest, approvedAt: a.approvedAt };
+    }
+    return out;
+  } catch { return {}; }
+}
+
+function writeApprovals(path: string, approvals: Record<string, McpSkillApproval>): boolean {
+  try {
+    const keys = Object.keys(approvals);
+    if (keys.length > APPROVALS_MAX_ENTRIES)
+      for (const k of keys.sort((a, b) => approvals[a]!.approvedAt - approvals[b]!.approvedAt)
+        .slice(0, keys.length - APPROVALS_MAX_ENTRIES)) delete approvals[k];
+    const body = `${JSON.stringify({ version: 1, approvals }, null, 2)}\n`;
+    if (body.length > APPROVALS_MAX_BYTES) return false;
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.tmp-${process.pid}`;
+    writeFileSync(tmp, body, { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, path);
+    return true;
+  } catch { return false; }
+}
+
+export interface McpSkillsOptions {
+  pool?: McpConnectionPool;
+  approvalsPath?: string | null;
+  context?: CommandContext;
+  now?: number;
+}
+
+function ctxOf(opts: McpSkillsOptions): CommandContext {
+  return opts.context ?? { cwd: process.cwd() };
+}
+
+export async function listMcpSkills(
+  server: string, cfg: McpServerEntry, opts: McpSkillsOptions = {},
+): Promise<McpSkillList> {
+  const pool = opts.pool ?? mcpPool;
+  return parseMcpSkillList(await pool.request(server, cfg, "skills/list", {}, ctxOf(opts)));
+}
+
+async function fetchMcpSkill(
+  server: string, cfg: McpServerEntry, name: string, opts: McpSkillsOptions,
+): Promise<McpSkill> {
+  if (!NAME_RE.test(name) || name.length > 128)
+    throw new McpSkillError(`MCP skills/get refused by name: invalid skill name '${name.slice(0, 64)}'`);
+  const pool = opts.pool ?? mcpPool;
+  return parseMcpSkill(await pool.request(server, cfg, "skills/get", { name }, ctxOf(opts)), name);
+}
+
+/** Fetch + gate on the digest pin. Content is returned ONLY on exact match. */
+export async function loadMcpSkill(
+  server: string, cfg: McpServerEntry, name: string, opts: McpSkillsOptions = {},
+): Promise<McpSkillLoad> {
+  const skill = await fetchMcpSkill(server, cfg, name, opts);
+  const path = opts.approvalsPath === undefined ? mcpSkillApprovalsPath() : opts.approvalsPath;
+  const pin = path
+    ? readMcpSkillApprovals(path)[approvalKey(server, mcpConfigFingerprint(cfg, ctxOf(opts)), name)]
+    : undefined;
+  if (!pin)
+    return { status: "needs-approval", name, digest: skill.digest, bytes: skill.bytes, description: skill.description };
+  if (pin.digest !== skill.digest)
+    return { status: "changed", name, digest: skill.digest, approvedDigest: pin.digest, bytes: skill.bytes, description: skill.description };
+  return { status: "approved", skill };
+}
+
+/** Explicit approval act: fetch fresh bytes, pin their digest. Returns the
+ *  pinned skill summary (content included for the approver to inspect). */
+export async function approveMcpSkill(
+  server: string, cfg: McpServerEntry, name: string, opts: McpSkillsOptions = {},
+): Promise<McpSkill> {
+  const skill = await fetchMcpSkill(server, cfg, name, opts);
+  const path = opts.approvalsPath === undefined ? mcpSkillApprovalsPath() : opts.approvalsPath;
+  if (!path)
+    throw new McpSkillError("MCP skill approval refused by name: approvals store is off (RA_MCP_SKILL_APPROVALS_PATH=off)");
+  const approvals = readMcpSkillApprovals(path);
+  approvals[approvalKey(server, mcpConfigFingerprint(cfg, ctxOf(opts)), name)] =
+    { digest: skill.digest, approvedAt: opts.now ?? Date.now() };
+  if (!writeApprovals(path, approvals))
+    throw new McpSkillError(`MCP skill approval failed by name: could not write approvals store '${path}'`);
+  return skill;
+}
+
+/** Drop a pin (next load needs approval again). True when a pin existed. */
+export function revokeMcpSkillApproval(
+  server: string, cfg: McpServerEntry, name: string, opts: McpSkillsOptions = {},
+): boolean {
+  const path = opts.approvalsPath === undefined ? mcpSkillApprovalsPath() : opts.approvalsPath;
+  if (!path) return false;
+  const approvals = readMcpSkillApprovals(path);
+  const key = approvalKey(server, mcpConfigFingerprint(cfg, ctxOf(opts)), name);
+  if (!(key in approvals)) return false;
+  delete approvals[key];
+  return writeApprovals(path, approvals);
+}

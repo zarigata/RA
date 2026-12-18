@@ -1,0 +1,21 @@
+$ ra mcp skills fixture list
+FeverBug MCP skills on fixture (1):
+  deploy-check — Check before deploy
+  refused by name: bad name!
+Next: ra mcp skills fixture show <skill> (content only after digest approval).
+exit=0
+
+$ ra mcp skills fixture show deploy-check  # before approval
+ra mcp skills show: fixture/deploy-check not approved yet (digest sha256:25a8c349f8ab794ebc65448d8ec9a58b06bac81cab5c5a605d11fe013ff169c9) — content withheld.
+Next: inspect the server, then ra mcp skills fixture approve deploy-check to pin these exact bytes.
+exit=1
+
+$ ra mcp skills fixture approve deploy-check
+FeverBug MCP skill approved: fixture/deploy-check pinned at sha256:25a8c349f8ab794ebc65448d8ec9a58b06bac81cab5c5a605d11fe013ff169c9 (23 bytes). Changed bytes will need re-approval.
+exit=0
+
+$ ra mcp skills fixture show deploy-check  # after approval
+# deploy-check (approved sha256:25a8c349f8ab794ebc65448d8ec9a58b06bac81cab5c5a605d11fe013ff169c9)
+
+Run tests, then deploy.
+exit=0

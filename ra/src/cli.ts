@@ -1545,13 +1545,13 @@ if (args[0] === "session") {
 }
 
 if (args[0] === "mcp") {
-  const MCP_USAGE = "ra mcp list|status|add <name> (--command <cmd> [--args a,b] | --url <url>)|remove <name>|debug <name>|auth <name> [--env VAR] [--json]";
+  const MCP_USAGE = "ra mcp list|status|add <name> (--command <cmd> [--args a,b] | --url <url>)|remove <name>|debug <name>|auth <name> [--env VAR]|skills <name> (list|show <skill>|approve <skill>|revoke <skill>) [--json]";
   const sub = args[1];
-  if (!sub || !["list", "status", "add", "remove", "debug", "auth"].includes(sub)) {
+  if (!sub || !["list", "status", "add", "remove", "debug", "auth", "skills"].includes(sub)) {
     console.error(`ra mcp: unknown subcommand '${sub ?? ""}'. Usage: ${MCP_USAGE}`);
     process.exit(EXIT.USAGE);
   }
-  validateFlags({ value: ["--command", "--args", "--url", "--env"], bool: ["--json"], maxPositional: 2, usage: MCP_USAGE });
+  validateFlags({ value: ["--command", "--args", "--url", "--env"], bool: ["--json"], maxPositional: sub === "skills" ? 4 : 2, usage: MCP_USAGE });
   const mcpCli = await import("./mcp-cli.ts");
   const asJson = args.includes("--json");
   let mcpConfig: import("../../anubis/src/config.ts").RaConfig;
@@ -1574,6 +1574,58 @@ if (args[0] === "mcp") {
     process.exit(rows.some((r) => r.status === "down") ? 1 : 0);
   }
   if (!name) { console.error(`ra mcp ${sub}: missing server name. Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
+  if (sub === "skills") {
+    // Skills-over-MCP, digest-bound approval: content shows only when the
+    // fetched bytes match the approved pin; approve is the explicit act.
+    const entry = mcpCli.mcpServersOf(mcpConfig)[name];
+    if (!entry) { console.error(`ra mcp skills: server '${name}' not found. Next: ra mcp list.`); process.exit(EXIT.RUNTIME); }
+    const action = args[3];
+    const skillName = args[4];
+    if (!action || !["list", "show", "approve", "revoke"].includes(action) || (action !== "list" && !skillName)) {
+      console.error(`ra mcp skills: usage: ra mcp skills <server> list|show <skill>|approve <skill>|revoke <skill> [--json]`);
+      process.exit(EXIT.USAGE);
+    }
+    const ms = await import("./mcp-skills.ts");
+    try {
+      if (action === "list") {
+        const list = await ms.listMcpSkills(name, entry);
+        console.log(asJson ? JSON.stringify({ server: name, ...list }, null, 2)
+          : [`${APP_NAME} MCP skills on ${name} (${list.skills.length}${list.truncated ? ", truncated at 512" : ""}):`,
+             ...list.skills.map((sk) => `  ${sk.name}${sk.description ? ` — ${sk.description}` : ""}`),
+             ...(list.refused.length ? [`  refused by name: ${list.refused.join(", ")}`] : []),
+             `Next: ra mcp skills ${name} show <skill> (content only after digest approval).`].join("\n"));
+        process.exit(0);
+      }
+      if (action === "revoke") {
+        const ok = ms.revokeMcpSkillApproval(name, entry, skillName!);
+        console.log(asJson ? JSON.stringify({ ok, action, server: name, skill: skillName }, null, 2)
+          : ok ? `${APP_NAME} MCP skill approval revoked: ${name}/${skillName} (next load needs approval again).`
+               : `ra mcp skills revoke: no approval pin for ${name}/${skillName}.`);
+        process.exit(ok ? 0 : 1);
+      }
+      if (action === "approve") {
+        const skill = await ms.approveMcpSkill(name, entry, skillName!);
+        console.log(asJson ? JSON.stringify({ ok: true, action, server: name, skill: skill.name, digest: skill.digest, bytes: skill.bytes }, null, 2)
+          : `${APP_NAME} MCP skill approved: ${name}/${skill.name} pinned at ${skill.digest} (${skill.bytes} bytes). Changed bytes will need re-approval.`);
+        process.exit(0);
+      }
+      const load = await ms.loadMcpSkill(name, entry, skillName!);
+      if (load.status === "approved") {
+        console.log(asJson ? JSON.stringify({ status: load.status, server: name, skill: load.skill }, null, 2)
+          : `# ${load.skill.name} (approved ${load.skill.digest})\n\n${load.skill.content}`);
+        process.exit(0);
+      }
+      const detail = load.status === "changed"
+        ? `changed since approval (approved ${load.approvedDigest}, now ${load.digest}) — content withheld`
+        : `not approved yet (digest ${load.digest}) — content withheld`;
+      console.log(asJson ? JSON.stringify({ ...load, server: name }, null, 2)
+        : `ra mcp skills show: ${name}/${load.name} ${detail}.\nNext: inspect the server, then ra mcp skills ${name} approve ${load.name} to pin these exact bytes.`);
+      process.exit(1);
+    } catch (e) {
+      console.error(`ra mcp skills: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(EXIT.RUNTIME);
+    }
+  }
   if (sub === "add") {
     const command = flagValue("--command");
     const url = flagValue("--url");

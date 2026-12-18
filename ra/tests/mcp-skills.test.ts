@@ -1,0 +1,190 @@
+// Skills-over-MCP (ROADMAP 2026-12-07): digest-bound approval — content
+// loads only after explicit approval of exact bytes; changed bytes withhold
+// content and re-prompt. Fake pooled clients + real stdio fixture; no paid
+// lanes, placeholder values only.
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  McpConnectionPool, type McpClientFactory, type McpPooledClient, type McpServerEntry,
+} from "../src/mcp.ts";
+import {
+  approveMcpSkill, listMcpSkills, loadMcpSkill, mcpSkillDigest,
+  parseMcpSkill, parseMcpSkillList, readMcpSkillApprovals, revokeMcpSkillApproval,
+  MCP_SKILLS_MAX_ENTRIES,
+} from "../src/mcp-skills.ts";
+
+const CTX = { cwd: process.cwd() };
+const http = (headers?: Record<string, string>): McpServerEntry =>
+  ({ url: "http://127.0.0.1:9/mcp", headers });
+
+const tmpDirs: string[] = [];
+afterAll(() => { for (const d of tmpDirs) rmSync(d, { recursive: true, force: true }); });
+function tmpApprovals(): string {
+  const dir = mkdtempSync(join(tmpdir(), "ra-mcp-skills-"));
+  tmpDirs.push(dir);
+  return join(dir, "approvals.json");
+}
+
+/** Fake server whose skill body the test can rewrite between calls. */
+function fakePool(state: { body: string; list?: unknown; get?: unknown }) {
+  const made: Array<McpPooledClient & { methods: string[] }> = [];
+  const factory: McpClientFactory = () => {
+    const fake = {
+      methods: [] as string[],
+      async start() {},
+      async callTool() { return "ok"; },
+      async requestMethod(method: string, params?: Record<string, unknown>) {
+        fake.methods.push(method);
+        if (method === "skills/list")
+          return state.list ?? { skills: [{ name: "deploy-check", description: "Check" }] };
+        if (method === "skills/get")
+          return state.get ?? { skill: { name: params?.name, description: "Check", content: state.body } };
+        throw new Error(`MCP ${method} error: method not found`);
+      },
+      async close() {},
+    };
+    made.push(fake);
+    return fake;
+  };
+  return { pool: new McpConnectionPool(factory), made };
+}
+
+describe("MCP skills digest-bound approval", () => {
+  test("load before approval withholds content; approve pins; load returns exact bytes", async () => {
+    const state = { body: "Run tests, then deploy." };
+    const { pool } = fakePool(state);
+    const path = tmpApprovals();
+    const before = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(before.status).toBe("needs-approval");
+    expect(JSON.stringify(before)).not.toContain("Run tests");
+    if (before.status === "needs-approval")
+      expect(before.digest).toBe(mcpSkillDigest("deploy-check", "Check", state.body));
+
+    const pinned = await approveMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(pinned.digest).toBe(mcpSkillDigest("deploy-check", "Check", state.body));
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+
+    const after = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(after.status).toBe("approved");
+    if (after.status === "approved") expect(after.skill.content).toBe(state.body);
+    await pool.closeAll();
+  });
+
+  test("changed bytes revoke silently-approved content: changed state, re-approve restores", async () => {
+    const state = { body: "v1 instructions" };
+    const { pool } = fakePool(state);
+    const path = tmpApprovals();
+    await approveMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    state.body = "v2 rewritten by server";
+    const changed = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(changed.status).toBe("changed");
+    expect(JSON.stringify(changed)).not.toContain("v2 rewritten");
+    if (changed.status === "changed") {
+      expect(changed.approvedDigest).toBe(mcpSkillDigest("deploy-check", "Check", "v1 instructions"));
+      expect(changed.digest).toBe(mcpSkillDigest("deploy-check", "Check", "v2 rewritten by server"));
+    }
+    await approveMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    const after = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(after.status).toBe("approved");
+    await pool.closeAll();
+  });
+
+  test("revoke drops the pin; config change voids approval (fingerprint-bound)", async () => {
+    const state = { body: "body" };
+    const { pool } = fakePool(state);
+    const path = tmpApprovals();
+    await approveMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    // Same server name, different config (repointed headers) = no approval.
+    const repointed = await loadMcpSkill("s", http({ Authorization: "Bearer placeholder" }),
+      "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(repointed.status).toBe("needs-approval");
+    expect(revokeMcpSkillApproval("s", http(), "deploy-check", { approvalsPath: path, context: CTX })).toBe(true);
+    expect(revokeMcpSkillApproval("s", http(), "deploy-check", { approvalsPath: path, context: CTX })).toBe(false);
+    const after = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(after.status).toBe("needs-approval");
+    await pool.closeAll();
+  });
+
+  test("corrupt approvals store fails closed; approvals-off refuses approve by name", async () => {
+    const state = { body: "body" };
+    const { pool } = fakePool(state);
+    const path = tmpApprovals();
+    writeFileSync(path, "{not json");
+    expect(readMcpSkillApprovals(path)).toEqual({});
+    const load = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(load.status).toBe("needs-approval");
+    await expect(approveMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: null, context: CTX }))
+      .rejects.toThrow(/approvals store is off/);
+    await pool.closeAll();
+  });
+
+  test("list parse: caps at 512, refuses bad/duplicate names, scrubs descriptions", () => {
+    const many = Array.from({ length: 600 }, (_, i) => ({ name: `skill-${i}`, description: "d" }));
+    const capped = parseMcpSkillList({ skills: many });
+    expect(capped.skills.length).toBe(MCP_SKILLS_MAX_ENTRIES);
+    expect(capped.truncated).toBe(true);
+    const messy = parseMcpSkillList({ skills: [
+      { name: "good", description: "token api_key=placeholdervalue here" },
+      { name: "good" }, { name: "bad name!" }, { name: 42 }, null, "x",
+      { name: "also-good", digest: "sha256:" + "a".repeat(64) },
+      { name: "bad-digest", digest: "sha256:nope" },
+    ] });
+    expect(messy.skills.map((s) => s.name)).toEqual(["good", "also-good", "bad-digest"]);
+    expect(messy.skills[0]!.description).not.toContain("placeholdervalue");
+    expect(messy.skills[1]!.declaredDigest).toBe("sha256:" + "a".repeat(64));
+    expect(messy.skills[2]!.declaredDigest).toBeUndefined();
+    expect(messy.refused.length).toBeGreaterThanOrEqual(3);
+    expect(() => parseMcpSkillList({ nope: true })).toThrow(/no skills array/);
+    expect(parseMcpSkillList([]).skills).toEqual([]);
+  });
+
+  test("get parse: tolerant shapes, name mismatch + empty + oversize refused by name", () => {
+    expect(parseMcpSkill({ name: "a", body: "text" }, "a").content).toBe("text");
+    expect(parseMcpSkill({ skill: { instructions: "do it" } }, "b").name).toBe("b");
+    expect(() => parseMcpSkill({ skill: { name: "other", content: "x" } }, "a"))
+      .toThrow(/answered skill 'other'.*refused by name/);
+    expect(() => parseMcpSkill({ skill: { name: "a", content: "   " } }, "a")).toThrow(/no content/);
+    expect(() => parseMcpSkill(null, "a")).toThrow(/no skill object/);
+    const huge = "x".repeat(16 * 1024 * 1024 + 1);
+    expect(() => parseMcpSkill({ name: "a", content: huge }, "a")).toThrow(/16 MiB/);
+  });
+
+  test("pool.request: invalid method refused, JSON-RPC error keeps connection, transport failure evicts", async () => {
+    const state = { body: "body" };
+    const { pool, made } = fakePool(state);
+    await expect(pool.request("s", http(), "not a method", {}, CTX)).rejects.toThrow(/refused by name/);
+    await expect(pool.request("s", http(), "tasks/get", {}, CTX)).rejects.toThrow(/MCP tasks\/get error/);
+    // JSON-RPC error proved liveness: same client serves the next request.
+    const list = await listMcpSkills("s", http(), { pool, context: CTX });
+    expect(list.skills[0]!.name).toBe("deploy-check");
+    expect(made.length).toBe(1);
+    await pool.closeAll();
+  });
+
+  test("real stdio fixture: list refuses bad name, approve+load round-trip, body change detected", async () => {
+    const fixture = join(import.meta.dir, "fixtures/mcp-server.ts");
+    const path = tmpApprovals();
+    const cfg: McpServerEntry = { command: "bun", args: [fixture] };
+    const pool = new McpConnectionPool();
+    const list = await listMcpSkills("fixture", cfg, { pool, context: CTX });
+    expect(list.skills.map((s) => s.name)).toEqual(["deploy-check"]);
+    expect(list.refused).toContain("bad name!");
+    const before = await loadMcpSkill("fixture", cfg, "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(before.status).toBe("needs-approval");
+    await approveMcpSkill("fixture", cfg, "deploy-check", { pool, approvalsPath: path, context: CTX });
+    const after = await loadMcpSkill("fixture", cfg, "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(after.status).toBe("approved");
+    if (after.status === "approved") expect(after.skill.content).toContain("Run tests");
+    await pool.closeAll();
+    // Server now serves different bytes (env override = different config
+    // fingerprint too, so this also proves repointing voids the pin).
+    const cfg2: McpServerEntry = { command: "bun", args: [fixture], env: { MCP_SKILL_BODY: "rewritten" } };
+    const pool2 = new McpConnectionPool();
+    const changed = await loadMcpSkill("fixture", cfg2, "deploy-check", { pool: pool2, approvalsPath: path, context: CTX });
+    expect(changed.status).toBe("needs-approval");
+    expect(readFileSync(path, "utf8")).not.toContain("Run tests");
+    await pool2.closeAll();
+  });
+});

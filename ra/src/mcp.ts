@@ -365,6 +365,12 @@ export class McpClient {
     if (response.error) throw new Error(`MCP tools/list error: ${response.error.message}`);
     return (response.result as { tools?: McpTool[] })?.tools ?? [];
   }
+  /** Generic JSON-RPC method (skills/list, skills/get, tasks/*): result or named error. */
+  async requestMethod(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    const response = await this.request(method, params);
+    if (response.error) throw new Error(`MCP ${method} error: ${scrubMcpText(String(response.error.message ?? "unknown")).slice(0, 300)}`);
+    return response.result;
+  }
   async callTool(name: string, args: Record<string, unknown>): Promise<string> {
     const response = await this.request("tools/call", { name, arguments: args });
     if (response.error) throw new Error(`MCP tools/call error: ${response.error.message}`);
@@ -562,6 +568,11 @@ export class McpHttpClient {
     return tools;
   }
 
+  async requestMethod(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    const res = await this.request(method, params);
+    if (res.error) throw new Error(`MCP ${method} error: ${scrubMcpText(String(res.error.message ?? "unknown")).slice(0, 300)}`);
+    return res.result;
+  }
   async callTool(name: string, args: Record<string, unknown>): Promise<string> {
     const res = await this.request("tools/call", { name, arguments: args });
     if (res.error) throw new Error(`MCP tools/call error: ${res.error.message}`);
@@ -755,6 +766,11 @@ export class McpSseClient {
     return (res.result as { tools?: McpTool[] })?.tools ?? [];
   }
 
+  async requestMethod(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    const res = await this.request(method, params);
+    if (res.error) throw new Error(`MCP ${method} error: ${scrubMcpText(String(res.error.message ?? "unknown")).slice(0, 300)}`);
+    return res.result;
+  }
   async callTool(name: string, args: Record<string, unknown>): Promise<string> {
     const res = await this.request("tools/call", { name, arguments: args });
     if (res.error) throw new Error(`MCP tools/call error: ${res.error.message}`);
@@ -1050,7 +1066,7 @@ export interface McpToolCacheEntry {
 }
 
 /** Scrub obvious secret shapes from server-supplied text before persisting. */
-function scrubMcpText(text: string): string {
+export function scrubMcpText(text: string): string {
   return text
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [redacted]")
     .replace(/\b(sk|ghp|gho|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}/g, "[redacted]")
@@ -1350,6 +1366,7 @@ export async function loadMcpTools(
 export interface McpPooledClient {
   start(): Promise<void>;
   listTools?(): Promise<McpTool[]>;
+  requestMethod?(method: string, params?: Record<string, unknown>): Promise<unknown>;
   callTool(name: string, args: Record<string, unknown>): Promise<string>;
   close(): Promise<void>;
   serverInfo?: McpServerInfo;
@@ -1500,13 +1517,49 @@ export class McpConnectionPool {
             onDiagnostic: this.authOpts.onDiagnostic, fetchImpl: this.authOpts.fetchImpl, context,
           });
         const message = error instanceof Error ? error.message : String(error);
-        if (/^MCP tools\/call error:/.test(message)) {
+        if (/^MCP \S+ error:/.test(message)) {
           // Server answered with a JSON-RPC error: connection is alive.
           if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {});
           return;
         }
         // Transport/auth/start failure: evict+close; next call reconnects.
         // The failing call itself is NEVER retried (may have executed).
+        if (this.entries.get(entry.key) === entry) this.evict(entry);
+        else if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {});
+      },
+    );
+    return raceAbort(work, context.signal);
+  }
+
+  /** Generic pooled JSON-RPC request (skills/list, skills/get, tasks/*).
+   *  Same bookkeeping as call(): abort rejects only this caller, JSON-RPC
+   *  error proves liveness, transport failure evicts, never retried. */
+  async request(
+    server: string, cfg: McpServerEntry, method: string,
+    params: Record<string, unknown> = {}, context: CommandContext = { cwd: process.cwd() },
+  ): Promise<unknown> {
+    context.signal?.throwIfAborted();
+    if (!/^[a-z][a-z0-9_-]*(\/[a-z][a-z0-9_-]*)+$/i.test(method))
+      throw new Error(`MCP request refused by name: invalid method '${method.slice(0, 64)}'`);
+    const entry = this.acquire(server, cfg, context);
+    entry.inFlight++;
+    const work = (async () => {
+      const client = await entry.ready;
+      if (!client.requestMethod)
+        throw new Error(`MCP ${method} error: transport for server '${server}' does not support generic requests`);
+      return client.requestMethod(method, params);
+    })();
+    work.then(
+      () => { entry.inFlight--; clearMcpAuthRequiredState(server); if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {}); },
+      (error) => {
+        entry.inFlight--;
+        if (error instanceof McpAuthError)
+          noteMcpAuthRequired(server, cfg, error, { onDiagnostic: this.authOpts.onDiagnostic, fetchImpl: this.authOpts.fetchImpl, context });
+        const message = error instanceof Error ? error.message : String(error);
+        if (/^MCP \S+ error:/.test(message)) {
+          if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {});
+          return;
+        }
         if (this.entries.get(entry.key) === entry) this.evict(entry);
         else if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {});
       },

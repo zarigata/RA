@@ -1,0 +1,20 @@
+Catalog economy proof — evidence: recorded (chars/4 estimated tokens; deterministic fixtures; no model run)
+Native verb hint: 1836 chars / ~459 est. tokens (budget 2100 chars, within: true)
+
+scenario      entries  current  legacy  full-echo  legacy-invisible  reachable
+mcp-0               0        0       0          0                 0  0/0
+agents-0            0        0       0          0                 0  0/0
+mcp-5               5      120     120        120                 0  5/5
+agents-5            5       19      19         19                 0  5/5
+mcp-20             20      430     430        430                 0  20/20
+agents-20          20       57      57         57                 0  20/20
+mcp-21             21      226     430        451                 1  21/21
+agents-21          21       57      59         59                 0  21/21
+mcp-76             76      226     430       1602                56  76/76
+agents-76          76       71     197        197                 0  76/76
+mcp-200           200      227     430       4216               180  200/200
+agents-200        200       71     532        532                 0  200/200
+mcp-512           512      227     430      10804               492  512/512
+agents-512        512       71    1390       1390                 0  512/512
+
+Token columns are estimated tokens per turn (recorded fixtures, no model run; reachability is exact-name search, not task success).

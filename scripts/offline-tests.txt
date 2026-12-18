@@ -330,3 +330,4 @@ ra/tests/bench-mergeability.test.ts
 ra/tests/portable-context.test.ts
 ra/tests/effort-knee.test.ts
 ra/tests/long-horizon.test.ts
+ra/tests/catalog-economy.test.ts

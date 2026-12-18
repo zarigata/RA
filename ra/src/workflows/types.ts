@@ -242,6 +242,11 @@ export interface WorkflowRunRecord {
   startedAt: string;
   endedAt?: string;
   budgetTokens: number;
+  /** Joined attribution over step models (ROADMAP 803), stamped at
+   *  every checkpoint from actual step outputs. Absent = no model
+   *  ran yet / none ran — never guessed from the definition. Old
+   *  records lack it; readers derive from steps. */
+  model?: string;
   steps: StepOutput[];
   totals: {
     steps: number;

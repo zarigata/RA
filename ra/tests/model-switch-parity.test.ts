@@ -351,3 +351,79 @@ describe("ROADMAP 802: workflow step + Board workflow attribution", () => {
     expect(board).toContain('this.record("assistant", this.result, outcome.model)');
   });
 });
+
+describe("ROADMAP 803: MoA hard-error + CLI workflow attribution (802 residuals)", () => {
+  test("hard-error attribution stamps completed partials only; hostile shapes bare", async () => {
+    const { attributionFromMoaError } = await import("../src/model-attribution.ts");
+    const { LayeredMoaError } = await import("../src/moa/layers.ts");
+    const err = new LayeredMoaError("board exploded", [
+      { status: "completed", model: "glm-5.3" },
+      { status: "failed", model: "would-be" },
+      { status: "cancelled", model: "never-finished" },
+      { status: "completed", model: "glm-5.3" },
+      { status: "completed", model: "qwen4" },
+    ] as never);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toBe("board exploded");
+    expect(attributionFromMoaError(err)).toBe("glm-5.3 + qwen4");
+    for (const bad of [null, undefined, "x", 42, new Error("plain"), { results: "x" },
+      { results: [{ status: "failed", model: "m" }] },
+      { results: [{ status: "completed", model: "a\nb" }, null, { model: "m" }] },
+      { results: [] }]) {
+      expect(attributionFromMoaError(bad)).toBeUndefined();
+    }
+    // Huge partial list is bounded, result within the 200-char cap.
+    const huge = { results: Array.from({ length: 500 }, (_, i) => ({ status: "completed", model: `model-${i}-with-a-long-name` })) };
+    const out = attributionFromMoaError(huge)!;
+    expect(out.length).toBeLessThanOrEqual(200);
+    expect(out).toContain("more");
+  });
+
+  test("recorded workflow record carries top-level model; tool-only record bare", async () => {
+    const { defineWorkflow, runWorkflow } = await import("../src/workflows/index.ts");
+    const { attributionFromStepOutputs } = await import("../src/model-attribution.ts");
+    const cwd = mkdtempSync(join(tmpdir(), "ra-wf-803-"));
+    const runs = mkdtempSync(join(tmpdir(), "ra-wf-803-runs-"));
+    try {
+      const def = defineWorkflow({
+        name: "attr-803", description: "attribution", budgetTokens: 100_000,
+        steps: [
+          { kind: "tool", id: "inv", tool: "glob", args: { pattern: "*.ts" } },
+          { kind: "moa", id: "review", prompt: "Review {inv.summary}", layers: 1, budgetTokens: 50_000, inputs: ["inv"] },
+        ],
+      });
+      const record = await runWorkflow(def, { cwd, inputs: {}, runsDir: runs });
+      expect(record.status).toBe("completed");
+      expect(record.model).toBe(attributionFromStepOutputs(record.steps));
+      expect(record.model).toContain("recorded-");
+      // Checkpointed record on disk carries it too.
+      const { listWorkflowRuns } = await import("../src/workflows/index.ts");
+      const listed = listWorkflowRuns(runs).find((r) => r.id === record.id);
+      expect(listed?.model).toBe(record.model);
+
+      const toolOnly = defineWorkflow({
+        name: "attr-803-tool", description: "no model", budgetTokens: 10_000,
+        steps: [{ kind: "tool", id: "inv", tool: "glob", args: { pattern: "*.ts" } }],
+      });
+      const bare = await runWorkflow(toolOnly, { cwd, inputs: {}, runsDir: runs });
+      expect(bare.model).toBeUndefined();
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(runs, { recursive: true, force: true });
+    }
+  });
+
+  test("source pins: layers carry partials, runner stamps, CLI prints models", () => {
+    const layers = readFileSync(new URL("../src/moa/layers.ts", import.meta.url), "utf8");
+    expect(layers).toContain("new LayeredMoaError(");
+    expect(layers).toContain("if (results.length) throw");
+    const runner = readFileSync(new URL("../src/workflows/runner.ts", import.meta.url), "utf8");
+    expect(runner).toContain("attributionFromMoaError(e)");
+    expect(runner).toContain("record.model = model");
+    const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+    expect(cli).toContain("models: ${runModel(r)}");
+    expect(cli).toContain("models: ${runModel(record)}");
+    // Pre-803 records derive from steps, never from the definition.
+    expect(cli).toContain("r.model ?? attributionFromStepOutputs(r.steps)");
+  });
+});

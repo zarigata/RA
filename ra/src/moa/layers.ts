@@ -85,6 +85,19 @@ export interface LayeredMoaResult {
   boardPath?: string;
 }
 
+/** Hard error after partial MoA work (ROADMAP 803): carries the
+ *  results completed before the throw so callers can attribute the
+ *  models that actually ran. Pre-flight refusals (validation,
+ *  budget, unknown model) stay plain Errors — no model ran. */
+export class LayeredMoaError extends Error {
+  readonly results: ProposalResult[];
+  constructor(message: string, results: ProposalResult[]) {
+    super(message);
+    this.name = "LayeredMoaError";
+    this.results = results;
+  }
+}
+
 // ---- pure planning + analysis ----
 
 export interface LayerPlan {
@@ -275,6 +288,9 @@ export async function runLayeredMoa(
   }
   const concurrency = options.concurrency ?? config.moa?.concurrency ?? 4;
   const run = options.runAgent ?? runTaskAgent;
+  // Hoisted so a hard throw after partial work can carry the results
+  // that actually ran (ROADMAP 803) instead of losing them.
+  const results: ProposalResult[] = [];
 
   return withAgentRun({ label: "moa", task, limits: config.agent_limits, tree: getActiveSubagentTracker(), signal: ctx.signal, parallel: true }, async () => {
     const env = loadEnv(ANUBIS_HOME);
@@ -282,7 +298,6 @@ export async function runLayeredMoa(
     if (board) {
       board.begin(task, `layered mixture · ${plan.models.length} models × ${plan.layers} layers · est $${estCostUsd.toFixed(4)}`);
     }
-    const results: ProposalResult[] = [];
     // Native lifecycle hooks (P4.8): every MoA agent (proposer, critic,
     // synthesis) is a subagent — SubagentStart gates it, SubagentStop
     // observes it. The agents themselves run through runTaskAgent, so
@@ -430,6 +445,11 @@ export async function runLayeredMoa(
       if (synthesis) board.postMail("coordinator", "synthesis", synthesis.slice(0, 2000));
     }
     return { status, task, models: plan.models, critics: plan.critics, layers: plan.layers, results, synthesis, agreement, estimatedCostUsd: estCostUsd, actualCostUsd, usage, error, stats: runStats(), boardPath: board?.dir };
+  }).catch((e: unknown) => {
+    // ROADMAP 803: partial results survive a hard throw; with none,
+    // the original error propagates untouched (no model ran).
+    if (results.length) throw new LayeredMoaError(e instanceof Error ? e.message : String(e), [...results]);
+    throw e;
   });
 }
 

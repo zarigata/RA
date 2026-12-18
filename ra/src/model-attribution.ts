@@ -38,6 +38,22 @@ export function attributionFromModels(models: unknown): string | undefined {
   return out;
 }
 
+/** Attribution from a MoA hard error (ROADMAP 803): when the layered
+ *  mixture throws after some proposals completed, the error carries
+ *  the partial results — stamp only completed ones (a model that
+ *  produced output), never failed/blocked would-be models and never
+ *  the planned model list. Hostile/absent shapes = unattributed. */
+export function attributionFromMoaError(error: unknown): string | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const results = (error as { results?: unknown }).results;
+  if (!Array.isArray(results)) return undefined;
+  return attributionFromModels(
+    results.slice(0, 64)
+      .filter((r) => r && typeof r === "object" && (r as { status?: unknown }).status === "completed")
+      .map((r) => (r as { model?: unknown }).model),
+  );
+}
+
 /** Attribution over workflow step outputs (ROADMAP 802): each step's
  *  `model` may itself be a joined attribution (MoA/parallel), so split
  *  joins back apart before dedupe — "a + b" beside "a" stamps

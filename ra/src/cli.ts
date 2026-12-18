@@ -3028,6 +3028,11 @@ if (args[0] === "workflow") {
   const asJson = args.includes("--json");
   const sub = args[1] && !args[1].startsWith("--") ? args[1] : "list";
   const wf = await import("./workflows/index.ts");
+  // ROADMAP 803: run attribution — top-level record model, deriving
+  // from actual step models for pre-803 records. Absent = no model ran.
+  const { attributionFromStepOutputs } = await import("./model-attribution.ts");
+  const runModel = (r: { model?: string; steps?: unknown }): string | undefined =>
+    r.model ?? attributionFromStepOutputs(r.steps);
   const positional = (idx: number): string | undefined => wfPositional[idx + 1];
   try {
     if (sub === "list") {
@@ -3092,7 +3097,7 @@ if (args[0] === "workflow") {
       console.log(
         asJson
           ? JSON.stringify({ runs }, null, 2)
-          : runs.map((r) => `${r.id}  ${r.workflow}  ${r.status}  ${r.totals.tokensIn + r.totals.tokensOut} tok · $${r.totals.costUsd.toFixed(4)} · ${r.totals.wallMs}ms · ${r.startedAt}`).join("\n") || "no workflow runs recorded yet",
+          : runs.map((r) => `${r.id}  ${r.workflow}  ${r.status}  ${r.totals.tokensIn + r.totals.tokensOut} tok · $${r.totals.costUsd.toFixed(4)} · ${r.totals.wallMs}ms · ${r.startedAt}${runModel(r) ? ` · models: ${runModel(r)}` : ""}`).join("\n") || "no workflow runs recorded yet",
       );
       process.exit(EXIT.OK);
     }
@@ -3160,7 +3165,7 @@ if (args[0] === "workflow") {
       console.log(
         asJson
           ? JSON.stringify(record, null, 2)
-          : `workflow ${record.workflow}: ${record.status} · ${record.totals.done}/${record.totals.steps} steps done · ${record.totals.skipped} skipped · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms\nrecord: ${record.id} (ra workflow runs)${record.result ? `\nresult: ${record.result.slice(0, 400)}` : ""}`,
+          : `workflow ${record.workflow}: ${record.status} · ${record.totals.done}/${record.totals.steps} steps done · ${record.totals.skipped} skipped · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms${runModel(record) ? ` · models: ${runModel(record)}` : ""}\nrecord: ${record.id} (ra workflow runs)${record.result ? `\nresult: ${record.result.slice(0, 400)}` : ""}`,
       );
       process.exit(record.status === "completed" ? EXIT.OK : EXIT.RUNTIME);
     }

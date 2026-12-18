@@ -28,7 +28,7 @@ import type { LegionTask, LlmRunner, TreeEmitter } from "../legion/types.ts";
 import { runLayeredMoa, type LayeredMoaResult } from "../moa/layers.ts";
 import { packRoot, packToLegionConfig, type ProjectPack } from "../packs/pack.ts";
 import { ANUBIS_HOME } from "../paths.ts";
-import { attributionFromModels, attributionFromStepOutputs, sanitizeModelAttribution } from "../model-attribution.ts";
+import { attributionFromModels, attributionFromMoaError, attributionFromStepOutputs, sanitizeModelAttribution } from "../model-attribution.ts";
 import { defaultRunsDir, saveRunRecord } from "./runs.ts";
 import {
   WorkflowConfigError,
@@ -238,6 +238,11 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
   };
   const checkpoint = () => {
     record.steps = def.steps.map((s) => outputs.get(s.id)).filter((o): o is StepOutput => !!o);
+    // ROADMAP 803: top-level attribution from actual step models, so
+    // CLI runs list + record readers need not re-derive. Absent when
+    // no model has run — never guessed from the definition.
+    const model = attributionFromStepOutputs(record.steps);
+    if (model) record.model = model; else delete record.model;
     record.totals.wallMs = Date.now() - t0;
     saveRunRecord(record, opts.runsDir ?? defaultRunsDir());
   };
@@ -458,7 +463,10 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
           : {}),
       });
     } catch (e) {
-      const out: StepOutput = { stepId: step.id, kind: "moa", status: "error", summary: e instanceof Error ? e.message : String(e), artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: Date.now() - t };
+      // ROADMAP 803: hard error after partial MoA work stamps the
+      // completed partial results; pre-flight refusals stay bare.
+      const model = attributionFromMoaError(e);
+      const out: StepOutput = { stepId: step.id, kind: "moa", status: "error", summary: e instanceof Error ? e.message : String(e), artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: Date.now() - t, ...(model ? { model } : {}) };
       await emitStep(step, nodeId, runId, "error", out);
       return out;
     }

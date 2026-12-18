@@ -1051,11 +1051,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         // obscurely next turn. Warn by name when no profile matches
         // (inferred/generic harness) — never refuse: custom-endpoint
         // model ids are legitimate.
-        const { resolveHarnessDetailed } = await import("../harness/matrix.ts");
-        const res = resolveHarnessDetailed(arg);
-        if (res.source !== "exact" && res.source !== "alias") {
-          push("activity", t("no harness profile matches '{0}' — generic harness applies until a profile exists; check the spelling if turns fail (ra models lists known ids)", arg));
-        }
+        const { unknownModelWarning } = await import("../harness/matrix.ts");
+        const warning = unknownModelWarning(arg);
+        if (warning) push("activity", warning);
         scheduleRender();
         return true;
       }

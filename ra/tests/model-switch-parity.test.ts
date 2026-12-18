@@ -22,7 +22,8 @@ import {
   saveSession,
 } from "../src/server/session.ts";
 import { buildTranscript } from "../src/server/transcript.ts";
-import { resolveHarnessDetailed } from "../src/harness/matrix.ts";
+import { resolveHarnessDetailed, unknownModelWarning } from "../src/harness/matrix.ts";
+import { readFileSync } from "node:fs";
 import { resolveRunHarness } from "../src/harness/wiring.ts";
 import { buildReport, formatSessionUsage } from "../../anubis/src/cost.ts";
 
@@ -180,5 +181,28 @@ describe("hostile attribution", () => {
       deleteSession(loadSession(cwd).id);
       rmSync(cwd, { recursive: true });
     }
+  });
+});
+
+describe("ROADMAP 800: unknown-model warning parity (798 residual)", () => {
+  test("exact and alias ids do not warn", () => {
+    expect(unknownModelWarning(MODEL_A)).toBeNull();
+    expect(unknownModelWarning(MODEL_B)).toBeNull();
+  });
+  test("unknown/typo/empty/huge ids warn by name, never refuse", () => {
+    const w = unknownModelWarning("totally-unknown-model-xyz")!;
+    expect(w).toContain("totally-unknown-model-xyz");
+    expect(w).toContain("generic harness");
+    expect(w).toContain("ra models");
+    expect(unknownModelWarning("")).toContain("no harness profile matches ''");
+    expect(unknownModelWarning("x".repeat(5000))).toContain("generic harness");
+  });
+  test("both TUI front doors use the shared helper (no silent surface)", () => {
+    for (const f of ["../src/tui/app.ts", "../src/tui/legacy.ts"]) {
+      const src = readFileSync(new URL(f, import.meta.url), "utf8");
+      expect(src).toContain("unknownModelWarning(arg)");
+    }
+    const legacy = readFileSync(new URL("../src/tui/legacy.ts", import.meta.url), "utf8");
+    expect(legacy).toContain("/model <id> switches");
   });
 });

@@ -1233,6 +1233,22 @@ export function resolveHarnessDetailed(
   };
 }
 
+/**
+ * ROADMAP 800 (798 residual): warning for a model id no profile matches
+ * (inferred/generic harness), or null when exact/alias. Shared by every
+ * /model surface so typo'd ids never persist silently on one front door
+ * while warning on another. Never a refusal: custom-endpoint ids are
+ * legitimate. Empty/blank ids warn too (they resolve inferred).
+ */
+export function unknownModelWarning(
+  modelId: string,
+  profiles: HarnessProfile[] = HARNESS_PROFILES,
+): string | null {
+  const res = resolveHarnessDetailed(modelId, profiles);
+  if (res.source === "exact" || res.source === "alias") return null;
+  return `no harness profile matches '${modelId}' — generic harness applies until a profile exists; check the spelling if turns fail (ra models lists known ids)`;
+}
+
 /** Resolve the harness profile for a model id (provider-prefixed or bare). */
 export function resolveHarness(modelId: string): HarnessProfile {
   return resolveHarnessDetailed(modelId).profile;

@@ -362,7 +362,17 @@ async function handleInput(
       else reply(`edit review: ${st.editReview} — /review on|off`);
       return;
     }
-    if (cmd === "/model" && arg) { frontDoor.setModel(arg); reply(`model → ${arg} (saved to session)`); return; }
+    if (cmd === "/model") {
+      if (!arg) { reply(`model: ${st.model} — /model <id> switches (ra models lists known ids)`); return; }
+      frontDoor.setModel(arg);
+      reply(`model → ${arg} (saved to session)`);
+      // ROADMAP 800: parity with the main TUI (798) — warn by name on
+      // typo'd/unknown ids, never refuse (custom endpoints legitimate).
+      const { unknownModelWarning } = await import("../harness/matrix.ts");
+      const warning = unknownModelWarning(arg);
+      if (warning) reply(warning);
+      return;
+    }
     if (cmd === "/fork") {
       const { forkSession } = await import("../server/session.ts");
       const fork = forkSession(session);

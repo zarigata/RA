@@ -8,7 +8,7 @@
 // fallbacks below would never be reached. On timeout the existing
 // catch-fallbacks apply (local session/list, false, no-op).
 
-import { loadSession, saveSession, appendMessage, type Session, type Message } from "./session.ts";
+import { loadSession, saveSession, appendMessage, type Session, type Message, type SessionToolCall } from "./session.ts";
 
 /** Startup probe bound — health() gates TUI startup, keep it short. */
 export const REMOTE_HEALTH_TIMEOUT_MS = 3_000;
@@ -73,7 +73,7 @@ export class RemoteClient {
   }
 
   /** Append a message to the session on the daemon only (not locally). */
-  async appendMessage(session: Session, role: Message["role"], content: string, opts?: { model?: string }): Promise<void> {
+  async appendMessage(session: Session, role: Message["role"], content: string, opts?: { model?: string; toolCalls?: SessionToolCall[] }): Promise<void> {
     // Send to daemon only — the caller handles local append separately.
     // A timeout here does not prove the daemon missed it (the write may
     // still land); the caller's local state is consistent either way.
@@ -81,7 +81,7 @@ export class RemoteClient {
       await this.fetchBounded("/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd: session.cwd, role, content, ...(opts?.model ? { model: opts.model } : {}) }),
+        body: JSON.stringify({ cwd: session.cwd, role, content, ...(opts?.model ? { model: opts.model } : {}), ...(opts?.toolCalls?.length ? { toolCalls: opts.toolCalls } : {}) }),
       }, this.timeoutMs);
     } catch {
       // daemon unreachable — caller's local state is still consistent

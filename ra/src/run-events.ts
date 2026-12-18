@@ -48,6 +48,30 @@ export type AgentRunEvent =
   | { type: "step.tool"; step: number; tool: string; status: "done" | "error"; observation?: string }
   | { type: "step.edit"; step: number; tool: string; files: string[] };
 
+/** One executed tool call as recorded on a session turn (P11.2). */
+export interface CollectedToolCall {
+  tool: string;
+  status: "done" | "error";
+  files?: string[];
+  observation?: string;
+}
+
+/**
+ * Fold one agent-loop event into a turn's tool-call log: step.tool
+ * appends, step.edit merges its files into the call that produced
+ * them. Single source for the pipeline runner and CLI/TUI chat
+ * turns so every surface records the same shape. Sanitizing,
+ * redaction and caps happen at record time (session.ts).
+ */
+export function collectToolCallEvent(list: CollectedToolCall[], e: AgentRunEvent): void {
+  if (e.type === "step.tool") {
+    list.push({ tool: e.tool, status: e.status, ...(e.observation ? { observation: e.observation } : {}) });
+  } else {
+    const last = list[list.length - 1];
+    if (last && last.tool === e.tool) last.files = [...(last.files ?? []), ...e.files];
+  }
+}
+
 export interface RunEventSink {
   emit(event: RunEvent): void;
   /** Totals accumulated from step.done events (for run.end on failure paths). */

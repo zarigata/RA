@@ -24,6 +24,7 @@ import { dispatchCommand, PALETTE_COMMANDS, loadCustomCommands, customCommandDir
 import { runOrchestratorTurn, runTaskAgent, onGlobalHook, setActiveSubagentTracker, getActiveSubagentTracker, setActiveStreamRenderer, abortActiveTurn, getLiveContextState } from "../agent.ts";
 import { activeRunCount } from "../execution.ts";
 import { expandMentionsWithImages } from "../tools/index.ts";
+import { collectToolCallEvent, type CollectedToolCall } from "../run-events.ts";
 import { loadUsage, buildReport, formatCost, setPriceOverrides, priceOverridesFromConfig } from "../../../anubis/src/cost.ts";
 import { startLegacyTui, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
@@ -440,9 +441,10 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   const tip = () => {
     if (!onboarded || session.simpleMode) push("info", t("TIP: {0}", TIPS[tipIndex++ % TIPS.length]));
   };
-  const reply = (text: string) => {
-    if (remoteOk) void remote!.appendMessage(session, "assistant", text, { model: config.model });
-    else appendMessage(session, "assistant", text, { model: config.model });
+  const reply = (text: string, toolCalls?: CollectedToolCall[]) => {
+    const opts = { model: config.model, ...(toolCalls?.length ? { toolCalls } : {}) };
+    if (remoteOk) void remote!.appendMessage(session, "assistant", text, opts);
+    else appendMessage(session, "assistant", text, opts);
     const norm = (s: string) => s.replace(/\s+/g, " ");
     const streamed = streamedThisTurn;
     streamedThisTurn = "";
@@ -1297,10 +1299,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         const role = roleKeyFromDisplayName(agentM[1], visibleCatalog(opts.cwd).map((e) => e.role));
         statusText = t("{0} working…", roleDisplayName(role));
         scheduleRender();
-        const result = await runTaskAgent(role, agentM[2].trim() || t("Introduce yourself as the {0} agent in one short paragraph.", role), config, { cwd: opts.cwd, filesWritten: [] }, loadEnv(ANUBIS_HOME), runOpts);
+        const turnToolCalls: CollectedToolCall[] = [];
+        const result = await runTaskAgent(role, agentM[2].trim() || t("Introduce yourself as the {0} agent in one short paragraph.", role), config, { cwd: opts.cwd, filesWritten: [] }, loadEnv(ANUBIS_HOME), { ...runOpts, onEvent: (e) => collectToolCallEvent(turnToolCalls, e) });
         streamedThisTurn = "";
         noteContextStats(result.context);
-        reply(result.output);
+        reply(result.output, turnToolCalls);
       } else if (input.startsWith("/")) {
         const handled = await dispatchCommand(input, { config, session, plugins, ctx, reply, runOpts, planSurface });
         if (handled) saveSession(session);
@@ -1352,6 +1355,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     statusText = t("orchestrating…");
     beginTurnTelemetry();
     scheduleRender();
+    const turnToolCalls: CollectedToolCall[] = [];
     const runOpts = {
       modelOverride: config.model,
       effort,
@@ -1360,6 +1364,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       editReview,
       questionSurface,
       steerPoll,
+      onEvent: (e: Parameters<typeof collectToolCallEvent>[1]) => collectToolCallEvent(turnToolCalls, e),
     };
     try {
       const enhanced = await plugins.appendPrompt(rawInput);
@@ -1384,12 +1389,12 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         push("info", t("plan approved{0} — executing", gate.plan.edited ? " (edited)" : ""));
         const out = await runOrchestratorTurn(`${withFiles}\n\n[approved plan — execute it]\n${gate.plan.body}`, config, ctx, { ...runOpts, permissionMode: "ask" });
         streamedThisTurn = "";
-        reply(out);
+        reply(out, turnToolCalls);
         return;
       }
       const out = await runOrchestratorTurn(withFiles, config, ctx, runOpts);
       streamedThisTurn = "";
-      reply(out);
+      reply(out, turnToolCalls);
     } catch (e) {
       streamedThisTurn = "";
       streaming = null;

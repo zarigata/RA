@@ -1423,7 +1423,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
       const session = loadSession(dir);
       const role = (body.role as Session["messages"][number]["role"]) ?? "user";
       const content = String(body.content ?? "");
-      appendMessage(session, role, content, { model: typeof body.model === "string" ? body.model : undefined });
+      appendMessage(session, role, content, { model: typeof body.model === "string" ? body.model : undefined, toolCalls: body.toolCalls as never });
       broadcastState();
       return json({ session }, 200, cookieHeaders);
     }

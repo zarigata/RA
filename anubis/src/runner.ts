@@ -16,6 +16,7 @@ import { detectIntent } from "./intent.ts";
 import { attributeSteering, beginSharedSurfaceRun, normalizeSteerer, type SharedRunStamp, type SharedSurfaceRunOptions } from "../../ra/src/shared-surface.ts";
 import type { SteerNote } from "../../ra/src/steer.ts";
 import { HELLO_PY_STUB, ensureHelloPyBody } from "./hello-py.ts";
+import { collectToolCallEvent } from "../../ra/src/run-events.ts";
 import { checkCaps, hasCaps, pipelineCheckpoint, readCheckpoint, resolveCaps, writeCheckpoint, type LongHorizonCaps, type LongHorizonRecord, type PipelineStageRecord } from "../../ra/src/long-horizon.ts";
 
 const ROLE_PROMPTS: Record<string, string> = {
@@ -329,12 +330,10 @@ export async function runFullDevTask(
   // observation field is stripped before any public forwarding.
   const toolCalls: NonNullable<RunResult["toolCalls"]> = [];
   const collectToolEvent = (stage: string) => (e: import("../../ra/src/run-events.ts").AgentRunEvent) => {
+    collectToolCallEvent(toolCalls, e);
     if (e.type === "step.tool") {
-      toolCalls.push({ tool: e.tool, status: e.status, ...(e.observation ? { observation: e.observation } : {}) });
       emit?.({ type: "step.tool", runId, at: new Date().toISOString(), stage, step: e.step, tool: e.tool, status: e.status });
     } else {
-      const last = toolCalls[toolCalls.length - 1];
-      if (last && last.tool === e.tool) last.files = [...(last.files ?? []), ...e.files];
       emit?.({ type: "step.edit", runId, at: new Date().toISOString(), stage, step: e.step, tool: e.tool, files: e.files });
     }
   };

@@ -57,7 +57,7 @@ export function raHandlers(): Record<string, Handler> {
       const session = loadSession(cwd);
       const role = (p.role as "user" | "assistant" | "system") ?? "user";
       const content = String(p.content ?? "");
-      appendMessage(session, role, content, { model: typeof p.model === "string" ? p.model : undefined });
+      appendMessage(session, role, content, { model: typeof p.model === "string" ? p.model : undefined, toolCalls: p.toolCalls as never });
       return { session };
     },
     "ra/run": async (p) => {

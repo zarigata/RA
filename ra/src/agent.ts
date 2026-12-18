@@ -3180,9 +3180,17 @@ export async function runOrchestratorTurn(
 ): Promise<string> {
   const env = loadEnv(ANUBIS_HOME);
 
-  if (userText.startsWith("read ")) return tools.toolRead(ctx, userText.slice(5).trim());
+  // P11.2 residual: direct read/list shortcuts are executed tools —
+  // record them on the turn like any other tool call.
+  if (userText.startsWith("read ")) {
+    const out = await tools.toolRead(ctx, userText.slice(5).trim());
+    runOpts.onEvent?.({ type: "step.tool", step: 0, tool: "read", status: out.startsWith("Error:") ? "error" : "done", observation: out.slice(0, 4000) });
+    return out;
+  }
   if (/^ls(?:\s|$)/.test(userText) || userText === "list") {
-    return tools.listDir(ctx, userText.replace(/^ls\s*/, "") || ".");
+    const out = await tools.listDir(ctx, userText.replace(/^ls\s*/, "") || ".");
+    runOpts.onEvent?.({ type: "step.tool", step: 0, tool: "list", status: out.startsWith("Error:") ? "error" : "done", observation: out.slice(0, 4000) });
+    return out;
   }
 
   // Assistant lane (plan step 2): conversational/research asks take a cheap
@@ -3209,7 +3217,7 @@ export async function runOrchestratorTurn(
   // directly on the small model — no repo scan, no forced plan phase, no
   // subagents/MoA. Read-only tools (read/search/web) stay available in a
   // small tool loop; WRITE/EDIT/BASH are gated via assistantCapabilities.
-  return runAssistantTurn(userText, config, ctx, env, lane.reason, runOpts.images);
+  return runAssistantTurn(userText, config, ctx, env, lane.reason, runOpts.images, runOpts.onEvent);
 }
 
 /** One assistant-lane turn: conversational system prompt + read-only tool loop. */
@@ -3220,6 +3228,7 @@ async function runAssistantTurn(
   env: Record<string, string>,
   laneReason: string,
   images?: import("../../anubis/src/ollama.ts").ChatImage[],
+  onEvent?: (event: AgentRunEvent) => void,
 ): Promise<string> {
   return withAgentRun({ limits: config.agent_limits, tree: activeTracker, signal: ctx.signal, renderer: activeStreamRenderer }, () =>
     withAgentScope("general", userText, async scope => {
@@ -3300,6 +3309,12 @@ async function runAssistantTurn(
         messages.push({ role: "assistant", content: res.content });
         last = res.content;
         const tool = await execToolBlock(aCtx, res.content, config, null, undefined, [], undefined, { profile: aHarness.profile, repairState: aRepairState, hooks, hookAgent: { role: "general", model: res.model } });
+        // P11.2 residual: assistant-lane tool calls record on the
+        // turn exactly like coding-loop ones (DONE is completion).
+        if (onEvent) {
+          const verb = res.content.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
+          if (verb && verb !== "done") onEvent({ type: "step.tool", step: i, tool: verb, status: tool.note.startsWith("Error:") ? "error" : "done", observation: tool.note.slice(0, 4000) });
+        }
         if (tool.done) {
           // Native Stop gate (P4.8): block → continue with the reason
           // (loop guard caps refusals; the 3-call lane cap bounds it too).

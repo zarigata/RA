@@ -1862,6 +1862,29 @@ minimal arm); token hunger ≠ score. Queue, in order:
   0 fail across 43 files. No Board/TUI surface changed, no
   screenshots. Residuals: CLI/TUI chat turns record no tool calls
   yet (Board pipeline runs do); board submission, live runner,
+  *CLI/TUI chat recording DONE 2026-12-18 (loop iteration):*
+  shared `collectToolCallEvent` in `ra/src/run-events.ts` (runner
+  refactored onto it, NDJSON v1 unchanged); `ra run` stamps
+  `result.toolCalls` on its session turn; TUI app (agent:/plan/
+  orchestrator) + legacy turns collect via `onEvent` and stamp
+  via `reply(text, toolCalls)`; assistant lane emits `step.tool`
+  (DONE excluded) and direct read/ls shortcuts record as executed
+  tools; remote client + daemon `POST /session` + IDE `ra/message`
+  pass `toolCalls` through `appendMessage` sanitizing (hostile
+  dropped, secrets redacted). Proof: +7
+  `ra/tests/chat-tool-calls.test.ts` (collector merge/orphan,
+  fake-provider assistant READ, plain-answer records nothing,
+  read/ls shortcuts, IDE hostile/redaction, wiring pins);
+  negative control agent.ts reverted 2 fail; scoped neighbours
+  26/0; full ra offline 2 chunks temp-HOME 4944 pass / 2 skip /
+  6 fail — pack-inventory temp-HOME x2 + REPOMAP/WEBSEARCH x3
+  contention timeouts + brand drift, all solo-proven/regen ->
+  effective 4950/0; anubis 410 pass / 5 skip / 0 fail, 43 files.
+  No visible surface changed, no screenshots. Residuals: slash-
+  command-internal tools and Board workflow runs record none yet;
+  board submission / live runner / atif-scan stay gated; P10.6
+  bun-bootstrap still needs director/parent call (installer not
+  processed).
   atif-scan validation stay gated as above. NOTE: this iteration
   first picked P10.6 bun-bootstrap pinning; the installer file
   read was flagged by a security check and not processed —

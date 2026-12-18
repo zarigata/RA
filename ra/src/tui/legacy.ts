@@ -8,6 +8,7 @@ import { loadSession, saveSession, appendMessage, formatReattach, getActiveSessi
 import { RemoteClient } from "../server/remote.ts";
 import { SubagentTree } from "./tree.ts";
 import { PluginHost } from "../plugins/host.ts";
+import { collectToolCallEvent, type CollectedToolCall } from "../run-events.ts";
 import { dispatchCommand, PALETTE_COMMANDS } from "../commands/index.ts";
 import { runOrchestratorTurn, onGlobalHook, setActiveSubagentTracker, getActiveSubagentTracker, setActiveStreamRenderer, abortActiveTurn } from "../agent.ts";
 import { expandMentionsWithImages } from "../tools/index.ts";
@@ -94,11 +95,12 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
       .join("\n");
     return `\x1b[2m╭ context ─────────────\n${top}\n  TOTAL: ${tokens} tok · $${total.toFixed(4)}\n╰─\x1b[0m`;
   };
-  const reply = (text: string) => {
+  const reply = (text: string, toolCalls?: CollectedToolCall[]) => {
+    const opts = { model: config.model, ...(toolCalls?.length ? { toolCalls } : {}) };
     if (remoteOk) {
-      void remote!.appendMessage(session, "assistant", text, { model: config.model });
+      void remote!.appendMessage(session, "assistant", text, opts);
     } else {
-      appendMessage(session, "assistant", text, { model: config.model });
+      appendMessage(session, "assistant", text, opts);
     }
     if (!opts.headless) {
       const norm = (s: string) => s.replace(/\s+/g, " ");
@@ -330,7 +332,7 @@ async function handleInput(
   session: ReturnType<typeof loadSession>,
   plugins: PluginHost,
   ctx: { cwd: string },
-  reply: (t: string) => void,
+  reply: (t: string, toolCalls?: CollectedToolCall[]) => void,
   remote: RemoteClient | null,
   remoteOk: boolean,
   _subagentTree: SubagentTree,
@@ -444,12 +446,14 @@ async function handleInput(
       session.inProgress = { task: input.slice(0, 120), ts: Date.now() };
       saveSession(session);
     }
+    const turnToolCalls: CollectedToolCall[] = [];
     const out = await runOrchestratorTurn(withFiles, config, ctx, {
       ...frontDoor?.runOpts(),
       ...(expanded.images.length ? { images: expanded.images } : {}),
+      onEvent: (e) => collectToolCallEvent(turnToolCalls, e),
     });
     session.inProgress = undefined;
-    reply(out);
+    reply(out, turnToolCalls);
   } catch (e) {
     reply(`Error: ${String(e)}`);
   }

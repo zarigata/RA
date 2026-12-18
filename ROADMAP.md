@@ -2273,6 +2273,51 @@ minimal arm); token hunger ≠ score. Queue, in order:
   grok-build prompt/tools unverified; stationarity not yet an
   ablation variable/resolved-config field; no live ablation
   runner without director budget.
+  *Stationarity ablation variable closed 2026-12-18 (loop
+  iteration, `3321eb5`):* leaf `ra/src/stationarity.ts` (bound
+  integer 2..256 or `off`, default 8; hostile refused by name,
+  never clamped). Planner kind `stationarity`: integer moves
+  exactly `settings.stationarity`, `off` also derives
+  `settings.disabledFeatures` (declared group); no-op/hostile/
+  confounded refused; CLI `ra harness ablate --variable
+  stationarity --value 4|off` plans (exit 2 on banana).
+  Resolved-config `settings.stationarity` = bound|`off`|
+  `not-recorded` (unset stamps not-recorded — tracker default
+  applies but interventions are intelligence-gated, stamping 8
+  would overclaim; hostile input stamps not-recorded). Live
+  enforcement: `runTaskAgent stationarity` opt-in (unset =
+  byte-identical behaviour/record; rides continuations,
+  escalation, subagent spawns; run record stamps bound).
+  PROVISIONAL choice recorded: opt-in arms a LOCAL watchdog
+  nudge when intelligence is unconfigured (no memory/mentor
+  escalation, no extra model call) — otherwise a bench variant
+  would silently run unguarded under its label, the mislabel
+  class the earlier seams closed; configured runs use the
+  existing intervention path at the opted bound; `off` disables
+  only this trigger (tracker +Infinity, other triggers intact).
+  Bench seam: `ScaffoldPolicies.stationarity` end-to-end
+  (suffix `+stationarity=N|off`, bridge from variant, both lanes
+  re-validate hand-built scaffolds, meta/row/summary +
+  resolved-config stamp, resume mismatch via suffix). Proof:
+  +14 tests `ra/tests/stationarity-ablation.test.ts`
+  (registered; resolver/hostile, planner fields/no-op/
+  confounded, resolved hostile/off, bench bridge/suffix/
+  runBench recorded stamps, fake-provider watchdog bound-3 vs
+  unset vs off vs hostile-zero-calls; negative control 11/14
+  fail on pre-fix wiring, 3 leaf-resolver units pass);
+  harness-arms census updated; scoped stationarity+arms+
+  stall **43/0**, neighbours kinds/settings/resolved/bench-
+  scaffold/escalation/drift **119/0**; CLI ablate 4/off plan,
+  banana exit 2; full ra offline temp-HOME 4 chunks
+  **1,344/0 + 1,291/2 + 1,014/2 + 899/1** — pack-inventory
+  temp-HOME x2 + tools-ra76 WEBSEARCH timeouts x2 + brand
+  drift, all solo-proven outside slice (real-HOME pack+brand
+  **19/0** after regen, tools-ra76 solo **16/0**) -> effective
+  **4,553/0**; anubis full **410 pass / 5 skip / 0 fail**
+  across 43 files. No UI changed, no captures. Residuals:
+  per-entry Lens read (live browser/export); grok-build
+  prompt/tools unverified; no live ablation runner without
+  director budget.
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

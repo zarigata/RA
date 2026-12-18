@@ -2142,6 +2142,66 @@ minimal arm); token hunger ≠ score. Queue, in order:
   (temp- and real-HOME identical). No UI changed, no captures.
   Residuals unchanged: per-entry Lens read, grok-build
   unverified, no live ablation runner without director budget.
+  *Delegation bench seam closed 2026-12-18 (loop iteration,
+  `11d9eae`):* same mislabel class — the delegation ablation
+  variable added/removed the `task` verb in `variant.tools`,
+  but the bench seam ignored `cfg.tools` entirely:
+  `buildScaffold` always stamped `BENCH_TOOLS`/`MINIMAL_ARM_TOOLS`
+  (no task), the live lane enforces capabilities from
+  `scaffold.tools`, and the resolved-config stamp derived
+  `disabledFeatures: delegation` from task-less `toolVerbs` — a
+  delegation=true variant would silently run without the task
+  verb under its variant label, stamp included. Now
+  `ScaffoldPolicies.delegation` end-to-end, mirroring
+  prompt/maxSteps: boolean only (hostile refused by name, never
+  coerced); unset = version/prompt/tools/records byte-identical;
+  true = `task` joins `scaffold.tools` on generic/profile legs
+  with the profile hint built from the same verb list
+  (`buildToolHint` advertises its TASK section when allowed, so
+  hint matches offered verbs), version gains `+delegation=on`;
+  false = explicit-off marker (`+delegation=off`, behaviour =
+  plain, allowed on bare/minimal too — PROVISIONAL choice,
+  recorded here). Refusals by name: delegation=true + any
+  toolSet preset (every preset excludes task and the agent
+  intersection would strip it; false+toolSet strips nothing and
+  combines), delegation=true on bare/minimal at build, bridge
+  and runBench (before controls/meta stamp — stamp precedes
+  scaffold build), hand-built scaffold label/tools mismatch in
+  both lanes before replay/model call (true without task, task
+  unmarked/off, hostile tools shape; no existing path builds
+  either). Bridge reads `cfg.tools` (task present =
+  `{delegation:true}`; absent = no policy — a delegation=false
+  variant on a task-carrying base is planner no-op territory,
+  bridge sees only final tools and invents no off marker;
+  hostile tools refused without echoing raw content).
+  Resolved-config stamp: `toolVerbs` includes task and the
+  measured hint is task-inclusive when delegation=true, so
+  `disabledFeatures` drops `delegation` truthfully;
+  meta/row/summary stamps + resume suffix mismatch via existing
+  machinery. Ablation describe states live enforcement via the
+  bench seam. Proof: `ra/tests/bench-scaffold-policies.test.ts`
+  24/0 (+7: resolver hostile/combo matrix, scaffold
+  tools/hint/version/arm refusals, lane mismatch both
+  directions, bridge variant/base/hostile, runBench stamps +
+  resolved verbs/disabledFeatures + bare/minimal refusal +
+  resume same/different delegation); negative control pre-fix
+  src 13 pass / 11 fail; scoped neighbours 243 pass / 2
+  contention fails (bench Board 5 s timeout + tool-set
+  fake-provider), both solo green (32/0, 13/0) -> effective
+  245/0; full ra offline temp-HOME 4 chunks 4,966 pass / 2 skip
+  / 4 fail — pack-inventory temp-HOME x2 + webfetch +
+  brand-inventory drift, all solo-proven outside slice
+  (real-HOME pack+brand 19/0 after regen, webfetch 3/0) ->
+  effective 4,970/0, 2 skip; anubis full 410 pass / 5 skip /
+  0 fail across 43 files. No UI changed, no captures.
+  Residuals: per-entry Lens read, grok-build unverified, no
+  live ablation runner without director budget; next residual
+  class named, not attempted: profile-field variables
+  (tool-dialect/edit-protocol/reasoning-effort/truncation/
+  review-loop/retry-backoff/compaction-threshold) still mutate
+  `variant.profile` only while the live lane forces the
+  registry profile by id, so those variants would run the
+  registry profile under their variant label.
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

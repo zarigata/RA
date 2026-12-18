@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4043 tracked text files (plus filename matches);
-51066 total RA / Relic / Anubis / Egyptian occurrences.
+51068 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,7 +19,7 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8323 |
+| brand-label | 8325 |
 | internal-id | 6436 |
 | historical | 36271 |
 | gated | 36 |
@@ -51,7 +51,7 @@ single count.
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
 | social-release-assets | 2119 | 2373 | 373 | 0 | 4865 |
 | logs-observability | 18 | 4 | 0 | 0 | 22 |
-| tests | 3034 | 1261 | 0 | 11 | 4306 |
+| tests | 3036 | 1261 | 0 | 11 | 4308 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1110 | 1018 | 0 | 2 | 2130 |
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33345 |
+| ra | 33347 |
 | anubis | 4620 |
 | legacyPath | 4325 |
 | raEnv | 3854 |

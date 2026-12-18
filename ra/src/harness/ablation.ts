@@ -32,6 +32,16 @@ import {
 } from "./arms.ts";
 import type { ToolSetPreset } from "../tool-set.ts";
 import { MAX_SYSTEM_INSTRUCTION_CHARS } from "../system-instruction.ts";
+import {
+  EDIT_FORMATS,
+  HEAD_TAIL_CHARS_MAX,
+  HEAD_TAIL_CHARS_MIN,
+  REASONING_LEVELS,
+  RETRY_MAX_ATTEMPTS_MAX,
+  RETRY_MAX_ATTEMPTS_MIN,
+  SELF_REVIEWS,
+  TOOL_CALL_FORMATS,
+} from "../profile-overrides.ts";
 import type {
   EditFormat,
   HarnessProfile,
@@ -149,30 +159,30 @@ export const ABLATION_VARIABLES = {
     fields: ["systemPrompt.source", "systemPrompt.chars", "systemPrompt.estTokens", "systemPrompt.sha256"],
   },
   "tool-dialect": {
-    describe: "native tool calls vs text dialect (toolCall.format)",
+    describe: "native tool calls vs text dialect (toolCall.format; enforced live via the bench scaffold profileOverrides policy — scaffoldPoliciesFromArmRunConfig diffs variant.profile vs its registry/arm base → live lane → runTaskAgent profileOverrides applied to the resolved profile, hint dialect section included)",
     fields: ["tools.toolCallFormat"],
   },
   "edit-protocol": {
-    describe: "edit protocol (editFormat)",
+    describe: "edit protocol (editFormat; enforced live via the bench scaffold profileOverrides policy — hint edit section + edit-format refusal follow the overridden profile)",
     fields: ["tools.editFormat"],
   },
   "reasoning-effort": {
-    describe: "reasoning effort level",
+    describe: "reasoning effort level (enforced live via the bench scaffold profileOverrides policy — the effort decision reads the overridden profile reasoning)",
     fields: [
       "reasoning.profileLevel", "reasoning.effortLevel", "reasoning.effortLabel",
       "reasoning.applied", "reasoning.supported", "reasoning.clampedByCeiling", "reasoning.knee",
     ],
   },
   truncation: {
-    describe: "context/output truncation (tool-output head/tail budget)",
+    describe: "context/output truncation (tool-output head/tail budget; enforced live via the bench scaffold profileOverrides policy — tool-output shaping reads the overridden budget)",
     fields: ["context.toolOutput.headTailChars"],
   },
   "review-loop": {
-    describe: "review/verification loop (self-review policy)",
+    describe: "review/verification loop (self-review policy; enforced live via the bench scaffold profileOverrides policy — the self-review gate reads the overridden profile)",
     fields: ["reviewRetry.selfReview", "completion.criteria", "settings.disabledFeatures"],
   },
   "retry-backoff": {
-    describe: "retry/backoff budget (max attempts; transient + completion bounds and the criteria naming them derive)",
+    describe: "retry/backoff budget (max attempts; transient + completion bounds and the criteria naming them derive; enforced live via the bench scaffold profileOverrides policy — both bounds read the overridden profile)",
     fields: ["reviewRetry.maxAttempts", "reviewRetry.transientRetries", "reviewRetry.completionRepairBound", "completion.criteria"],
   },
   delegation: {
@@ -183,7 +193,7 @@ export const ABLATION_VARIABLES = {
   // in compaction policy and tool-set size (docs/HARNESS_LENS_AUDIT.md);
   // these kinds make those deltas one-variable ablatable.
   compaction: {
-    describe: "compaction threshold (fraction of context budget at which history compacts)",
+    describe: "compaction threshold (fraction of context budget at which history compacts; enforced live via the bench scaffold profileOverrides policy — the threshold computation reads the overridden profile)",
     fields: ["context.compaction.thresholdFrac"],
   },
   "tool-set": {
@@ -213,10 +223,8 @@ export function isAblationVariable(v: unknown): v is AblationVariable {
 
 export type AblationValue = string | number | boolean;
 
-const TOOL_CALL_FORMATS: readonly ToolCallFormat[] = ["native", "xml-invoke", "json-fence", "ra-text"];
-const EDIT_FORMATS: readonly EditFormat[] = ["search-replace", "diff", "whole-file"];
-const REASONING_LEVELS: readonly ReasoningLevel[] = ["none", "low", "medium", "high", "max"];
-const SELF_REVIEWS: readonly SelfReview[] = ["none", "on-failure", "always"];
+// Profile-field value sets/bounds single-sourced from
+// profile-overrides.ts (the live resolver enforces the same).
 /** Planner prompt cap — single source in system-instruction.ts
  * (the live resolver enforces the same bound). */
 export const MAX_PROMPT_CHARS = MAX_SYSTEM_INSTRUCTION_CHARS;
@@ -268,8 +276,8 @@ function applyVariable(
       return { variant };
     }
     case "truncation": {
-      if (typeof value !== "number" || !Number.isInteger(value) || value < 1_000 || value > 100_000) {
-        return { errors: ["truncation value must be an integer head/tail char budget in 1000..100000"] };
+      if (typeof value !== "number" || !Number.isInteger(value) || value < HEAD_TAIL_CHARS_MIN || value > HEAD_TAIL_CHARS_MAX) {
+        return { errors: [`truncation value must be an integer head/tail char budget in ${HEAD_TAIL_CHARS_MIN}..${HEAD_TAIL_CHARS_MAX}`] };
       }
       variant.profile.toolOutput.headTailChars = value;
       return { variant };
@@ -285,8 +293,8 @@ function applyVariable(
       return { variant };
     }
     case "retry-backoff": {
-      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 10) {
-        return { errors: ["retry-backoff value must be an integer max-attempts in 1..10"] };
+      if (typeof value !== "number" || !Number.isInteger(value) || value < RETRY_MAX_ATTEMPTS_MIN || value > RETRY_MAX_ATTEMPTS_MAX) {
+        return { errors: [`retry-backoff value must be an integer max-attempts in ${RETRY_MAX_ATTEMPTS_MIN}..${RETRY_MAX_ATTEMPTS_MAX}`] };
       }
       if (base.armId === "minimal" && value !== 1) {
         return { errors: ["minimal arm is single-attempt; ablate retry-backoff from generic or a profile"] };

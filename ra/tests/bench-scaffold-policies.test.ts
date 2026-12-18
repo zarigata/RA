@@ -67,6 +67,9 @@ describe("resolveScaffoldPolicies", () => {
       .toEqual({ delegation: false, toolSet: "bash-only" });
     expect(resolveScaffoldPolicies({ delegation: true, compactionPolicy: "prune", maxSteps: 8 }))
       .toEqual({ delegation: true, compactionPolicy: "prune", maxSteps: 8 });
+    expect(resolveScaffoldPolicies({ profileOverrides: { editFormat: "diff" } }))
+      .toEqual({ profileOverrides: { editFormat: "diff" } });
+    expect(resolveScaffoldPolicies({ profileOverrides: undefined })).toEqual({});
   });
 
   test("hostile values refused by name, never coerced (incl. huge/empty/wrong-type)", () => {
@@ -100,6 +103,9 @@ describe("resolveScaffoldPolicies", () => {
       expect(() => resolveScaffoldPolicies({ delegation: bad })).toThrow(/Invalid delegation/);
     }
     expect(() => resolveScaffoldPolicies({ delegation: "yes" })).toThrow(/Invalid delegation: "yes"/);
+    for (const bad of ["diff", null, 42, true, [], {}, { temperature: 1 }, { reasoning: "banana" }, { retryMaxAttempts: 99 }]) {
+      expect(() => resolveScaffoldPolicies({ profileOverrides: bad })).toThrow(/Invalid profileOverrides/);
+    }
     // Every preset excludes the task verb; the agent intersection
     // would strip it, so delegation=true + toolSet refuses by name.
     for (const preset of ["generic", "minimal", "bash-only"] as const) {
@@ -115,6 +121,8 @@ describe("resolveScaffoldPolicies", () => {
     expect(scaffoldPolicySuffix({ compactionPolicy: "none", reasoningInHistory: "strip", toolSet: "minimal" }))
       .toBe("+compaction=none+reasoning=strip+toolset=minimal");
     expect(scaffoldPolicySuffix({ maxSteps: 8 })).toBe("+maxsteps=8");
+    expect(scaffoldPolicySuffix({ profileOverrides: { retryMaxAttempts: 5, toolCallFormat: "xml-invoke" } }))
+      .toBe("+profile=tool-dialect:xml-invoke,retry-backoff:5");
     // Prompt suffix: deterministic sha256-16 after maxsteps, no raw text.
     const hash = createHash("sha256").update(PROMPT_VARIANT).digest("hex").slice(0, 16);
     expect(hash).toBe(systemInstructionFingerprint(PROMPT_VARIANT).sha256);
@@ -414,6 +422,86 @@ describe("ablation bridge (record-only)", () => {
       expect(String(e)).not.toContain("sk-aaa");
     }
   });
+
+  test("profile-field variants: cfg.profile diff bridges to exactly its one override", () => {
+    const cases = [
+      ["tool-dialect", "xml-invoke", { toolCallFormat: "xml-invoke" }],
+      ["edit-protocol", "diff", { editFormat: "diff" }],
+      ["reasoning-effort", "high", { reasoning: "high" }],
+      ["truncation", 2000, { toolOutputHeadTailChars: 2000 }],
+      ["review-loop", "always", { selfReview: "always" }],
+      ["retry-backoff", 7, { retryMaxAttempts: 7 }],
+      ["compaction", 0.3, { compactionThresholdFrac: 0.3 }],
+    ] as const;
+    for (const [variable, value, expected] of cases) {
+      const plan = planAblation(armRunConfig("generic"), variable, value);
+      if (!plan.ok) throw new Error(`plan refused: ${plan.errors.join("; ")}`);
+      const policies = scaffoldPoliciesFromArmRunConfig(plan.variant);
+      expect(policies).toEqual({ profileOverrides: expected });
+      // Scaffold from the REGISTRY profile + policies (the live
+      // flow) carries the override into lane options.
+      const sc = buildScaffold(task, genericProfile(), policies);
+      expect(sc.profileOverrides).toEqual(expected);
+      expect(scaffoldPolicyRunOptions(sc)).toEqual({ profileOverrides: expected });
+      expect(sc.version).toContain("+profile=");
+    }
+    // Dialect/edit hint sections follow the effective profile.
+    const dialect = buildScaffold(task, genericProfile(),
+      { profileOverrides: { toolCallFormat: "xml-invoke", editFormat: "diff" } });
+    expect(dialect.profileHint).toContain('XML <invoke name="READ">');
+    expect(dialect.profileHint).toContain("EDIT takes a unified diff");
+    const plain = buildScaffold(task, genericProfile());
+    expect(plain.profileHint).toContain("native function calls");
+    expect(dialect.version).toBe(`${SCAFFOLD_VERSION}+profile=tool-dialect:xml-invoke,edit-protocol:diff`);
+    // Profile base variant bridges the same way; base arms carry none.
+    const profilePlan = planAblation(
+      profileRunConfig(genericProfile(), GENERIC_SCAFFOLD_HEAD), "retry-backoff", 5);
+    if (!profilePlan.ok) throw new Error(`plan refused: ${profilePlan.errors.join("; ")}`);
+    expect(scaffoldPoliciesFromArmRunConfig(profilePlan.variant))
+      .toEqual({ profileOverrides: { retryMaxAttempts: 5 } });
+    expect(scaffoldPoliciesFromArmRunConfig(armRunConfig("bare"))).toEqual({});
+    // Difference outside the seven fields refuses by name (the seam
+    // cannot carry it; dropping it would mislabel the variant).
+    const confounded = armRunConfig("generic");
+    const confoundedProfile = JSON.parse(JSON.stringify(confounded.profile));
+    confoundedProfile.temperature = 1.9;
+    confoundedProfile.editFormat = "diff";
+    expect(() => scaffoldPoliciesFromArmRunConfig({ ...confounded, profile: confoundedProfile }))
+      .toThrow(/outside the seven ablatable profile fields \(temperature\)/);
+    // Unknown profile id / arm-profile mismatch: no provable base.
+    const unknown = JSON.parse(JSON.stringify(genericProfile()));
+    unknown.id = "no-such-profile";
+    expect(() => scaffoldPoliciesFromArmRunConfig(
+      profileRunConfig(unknown, GENERIC_SCAFFOLD_HEAD))).toThrow(/not a registry\/arm profile/);
+    expect(() => scaffoldPoliciesFromArmRunConfig({ ...armRunConfig("generic"), profile: unknown }))
+      .toThrow(/arm\/profile mismatch/);
+    expect(() => scaffoldPoliciesFromArmRunConfig({ ...armRunConfig("generic"), profile: null } as never))
+      .toThrow(/Invalid profile/);
+    // Hostile ablatable value in a hand-built variant refuses.
+    const hostile = JSON.parse(JSON.stringify(genericProfile()));
+    hostile.reasoning = "banana";
+    expect(() => scaffoldPoliciesFromArmRunConfig({ ...armRunConfig("generic"), profile: hostile }))
+      .toThrow(/Invalid profileOverrides\.reasoning/);
+    // Minimal invariants: planner refuses review/retry variants;
+    // a hand-built minimal variant carrying them refuses at bridge.
+    expect(planAblation(armRunConfig("minimal"), "review-loop", "always").ok).toBe(false);
+    expect(planAblation(armRunConfig("minimal"), "retry-backoff", 3).ok).toBe(false);
+    for (const mutate of [
+      (pr: { retry: { selfReview: string } }) => { pr.retry.selfReview = "always"; },
+      (pr: { retry: { maxAttempts: number } }) => { pr.retry.maxAttempts = 3; },
+    ]) {
+      const cfg = armRunConfig("minimal");
+      const pr = JSON.parse(JSON.stringify(cfg.profile));
+      mutate(pr);
+      expect(() => scaffoldPoliciesFromArmRunConfig({ ...cfg, profile: pr }))
+        .toThrow(/Invalid profileOverrides: minimal arm/);
+    }
+    // Other profile fields may ablate from minimal (planner allows).
+    const minPlan = planAblation(armRunConfig("minimal"), "edit-protocol", "diff");
+    if (!minPlan.ok) throw new Error(`plan refused: ${minPlan.errors.join("; ")}`);
+    expect(scaffoldPoliciesFromArmRunConfig(minPlan.variant))
+      .toEqual({ profileOverrides: { editFormat: "diff" } });
+  });
 });
 
 describe("runBench stamping (recorded lane)", () => {
@@ -631,6 +719,93 @@ describe("runBench stamping (recorded lane)", () => {
     };
     await expect(runBench({ ...base })).rejects.toThrow(/scaffoldVersion|scaffoldPolicies/);
     await expect(runBench({ ...base, scaffoldPolicies: { compactionPolicy: "prune" } }))
+      .rejects.toThrow(/scaffoldVersion|scaffoldPolicies/);
+    const resumed = await runBench({ ...base, scaffoldPolicies: policies });
+    expect(resumed.summary.scaffoldPolicies).toEqual(policies);
+    expect(resumed.rows.length).toBe(1);
+  }, 60_000);
+
+  test("profileOverrides opted in: stamps, scaffold hint, resolved effective profile", async () => {
+    const policies = { profileOverrides: {
+      toolCallFormat: "xml-invoke", editFormat: "diff", reasoning: "high",
+      toolOutputHeadTailChars: 2000, selfReview: "always", retryMaxAttempts: 7,
+      compactionThresholdFrac: 0.3,
+    } } as const;
+    const { summary, rows, meta, seen } = await recordedRun(policies);
+    const version = `${SCAFFOLD_VERSION}+profile=tool-dialect:xml-invoke,edit-protocol:diff,reasoning-effort:high,truncation:2000,review-loop:always,retry-backoff:7,compaction-threshold:0.3`;
+    expect(summary.scaffoldVersion).toBe(version);
+    expect(summary.scaffoldPolicies).toEqual(policies);
+    expect(meta?.scaffoldVersion).toBe(version);
+    expect(meta?.scaffoldPolicies).toEqual(policies);
+    expect(meta?.retryBudgets?.generic).toBe(7);
+    expect(rows[0]!.scaffoldVersion).toBe(version);
+    expect(rows[0]!.scaffoldPolicies).toEqual(policies);
+    expect(seen[0]!.profileHint).toContain('XML <invoke name="READ">');
+    expect(seen[0]!.profileHint).toContain("EDIT takes a unified diff");
+    expect(scaffoldPolicyRunOptions(seen[0]!)).toEqual(policies);
+    // Resolved-config stamps the EFFECTIVE profile, not registry.
+    const cfg = summary.resolvedConfigs!.generic!;
+    expect(cfg.tools.toolCallFormat).toBe("xml-invoke");
+    expect(cfg.tools.editFormat).toBe("diff");
+    expect(cfg.reasoning.profileLevel).toBe("high");
+    expect(cfg.context.toolOutput.headTailChars).toBe(2000);
+    expect(cfg.context.compaction.thresholdFrac).toBe(0.3);
+    expect(cfg.reviewRetry.selfReview).toBe("always");
+    expect(cfg.reviewRetry.maxAttempts).toBe(7);
+    expect(cfg.systemPrompt.chars).toBe(seen[0]!.profileHint.length);
+  }, 60_000);
+
+  test("profileOverrides minimal-leg invariants refuse before lane (zero lane calls)", async () => {
+    for (const profileOverrides of [{ selfReview: "always" }, { retryMaxAttempts: 3 }] as const) {
+      let laneCalls = 0;
+      const lane: BenchLane = async () => { laneCalls++; throw new Error("lane must not run"); };
+      await expect(runBench({
+        suite: "tb",
+        model: "recorded/x",
+        profileIds: ["minimal"],
+        taskIds: ["tb-dedupe"],
+        lane,
+        cwd: tmpTracker.dir("ra-scaffold-profover-min-"),
+        tasksRoot: TASKS_ROOT,
+        scaffoldPolicies: { profileOverrides },
+      })).rejects.toThrow(/Invalid profileOverrides: minimal arm/);
+      expect(laneCalls).toBe(0);
+    }
+    // buildScaffold refuses the same hand-built policy directly.
+    expect(() => buildScaffold(task, minimalProfile(), { profileOverrides: { selfReview: "always" } }))
+      .toThrow(/minimal arm has no critique\/review loop/);
+    expect(() => buildScaffold(task, minimalProfile(), { profileOverrides: { retryMaxAttempts: 3 } }))
+      .toThrow(/minimal arm is single-attempt/);
+  }, 60_000);
+
+  test("hostile profileOverrides on hand-built scaffold refused in both lanes", async () => {
+    const plain = buildScaffold(task, genericProfile());
+    const input = { task, worktree: tmpTracker.dir("ra-scaffold-profover-lane-"),
+      profile: genericProfile(), model: "recorded/x" };
+    for (const bad of [{ reasoning: "banana" }, {}, { temperature: 1 }, "diff", null]) {
+      const hostile = { ...plain, profileOverrides: bad } as unknown as Scaffold;
+      await expect(recordedLane()({ ...input, scaffold: hostile })).rejects.toThrow(/Invalid profileOverrides/);
+      await expect(liveLane({} as RaConfig, {})({ ...input, scaffold: hostile })).rejects.toThrow(/Invalid profileOverrides/);
+    }
+  }, 60_000);
+
+  test("resume under different profileOverrides refuses; same overrides resume", async () => {
+    const policies = { profileOverrides: { editFormat: "diff" } } as const;
+    const { summary, cwd } = await recordedRun(policies);
+    const base = {
+      suite: "tb" as const,
+      model: "recorded/qwen3-coder-30b",
+      profileIds: ["generic"],
+      runs: 1,
+      taskIds: ["tb-dedupe"],
+      lane: recordedLane(),
+      cwd,
+      tasksRoot: TASKS_ROOT,
+      statusPath: join(cwd, "eval-status.json"),
+      resume: summary.runId,
+    };
+    await expect(runBench({ ...base })).rejects.toThrow(/scaffoldVersion|scaffoldPolicies/);
+    await expect(runBench({ ...base, scaffoldPolicies: { profileOverrides: { editFormat: "whole-file" } } }))
       .rejects.toThrow(/scaffoldVersion|scaffoldPolicies/);
     const resumed = await runBench({ ...base, scaffoldPolicies: policies });
     expect(resumed.summary.scaffoldPolicies).toEqual(policies);

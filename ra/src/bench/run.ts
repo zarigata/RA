@@ -31,12 +31,20 @@ import { resolveCompactionPolicy, type CompactionPolicyKind } from "../compactio
 import { resolveReasoningInHistory, type ReasoningInHistory } from "../reasoning-history.ts";
 import { intersectToolSet, resolveToolSet, type ToolSetPreset } from "../tool-set.ts";
 import { resolveSystemInstruction, systemInstructionFingerprint } from "../system-instruction.ts";
+import {
+  applyProfileOverrides,
+  profileOverridesBetween,
+  profileOverridesLabel,
+  resolveProfileOverrides,
+  type ProfileOverrides,
+} from "../profile-overrides.ts";
 import type { ArmRunConfig } from "../harness/ablation.ts";
 import { RA_ROOT } from "../paths.ts";
 import { checkpointTagFromModelId, genericProfile, isCheckpointTag, type HarnessProfile } from "../harness/matrix.ts";
 import { classifyFailure, isInfraFailureClass, legUnexecutableRate, legExactUnexecutableRate, type FailureClass } from "../harness/failures.ts";
 import { resolveForcedHarness } from "../harness/wiring.ts";
 import {
+  armProfile,
   ARM_INSTRUCTION,
   ARM_MAX_STEPS,
   GENERIC_ARM_TOOLS,
@@ -123,6 +131,12 @@ export interface Scaffold {
    * capability boundary); false = explicit-off marker, tools
    * unchanged. Present only when opted in. */
   delegation?: boolean;
+  /** P11.3 residual: opt-in profile-field overrides (the seven
+   * profile-mutating ablation variables). The scaffold hint is
+   * built from the effective profile; the live lane spreads these
+   * into runTaskAgent options, which applies them to the forced
+   * registry/arm profile. Present only when opted in. */
+  profileOverrides?: ProfileOverrides;
 }
 
 /** The opt-in run policies a bench scaffold can carry (P11.3).
@@ -143,7 +157,15 @@ export interface Scaffold {
  * scaffold.tools on generic/profile legs so the live lane's
  * capability boundary actually offers delegation under the
  * variant label; false = explicit-off marker (suffix only,
- * behaviour = plain, like an explicit-default prompt). */
+ * behaviour = plain, like an explicit-default prompt).
+ * profileOverrides is the profile-field variable class
+ * (tool-dialect/edit-protocol/reasoning-effort/truncation/
+ * review-loop/retry-backoff/compaction-threshold): unset = the
+ * registry/arm profile runs as forced; set = the live lane
+ * applies them to that profile, so a variant runs the fields it
+ * is labelled with instead of silently running the registry
+ * profile. The bridge diffs variant.profile against its base
+ * and refuses any difference outside the seven fields. */
 export interface ScaffoldPolicies {
   compactionPolicy?: CompactionPolicyKind;
   reasoningInHistory?: ReasoningInHistory;
@@ -151,10 +173,11 @@ export interface ScaffoldPolicies {
   maxSteps?: number;
   systemInstruction?: string;
   delegation?: boolean;
+  profileOverrides?: ProfileOverrides;
 }
 
-const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet", "maxSteps", "systemInstruction", "delegation"] as const;
-const SCAFFOLD_POLICY_KEYS_TEXT = "compactionPolicy | reasoningInHistory | toolSet | maxSteps | systemInstruction | delegation";
+const SCAFFOLD_POLICY_KEYS = ["compactionPolicy", "reasoningInHistory", "toolSet", "maxSteps", "systemInstruction", "delegation", "profileOverrides"] as const;
+const SCAFFOLD_POLICY_KEYS_TEXT = "compactionPolicy | reasoningInHistory | toolSet | maxSteps | systemInstruction | delegation | profileOverrides";
 
 /**
  * Validate opt-in scaffold policies by name. Unset/empty resolves to
@@ -212,6 +235,8 @@ export function resolveScaffoldPolicies(input: unknown): ScaffoldPolicies {
   // intersects the preset into the whitelist — delegation=true
   // beside a preset would silently lose the verb it is labelled
   // with. delegation=false strips nothing, so it may combine.
+  const profileOverrides = resolveProfileOverrides(raw.profileOverrides);
+  if (profileOverrides !== undefined) out.profileOverrides = profileOverrides;
   if (out.delegation === true && out.toolSet !== undefined) {
     throw new Error(
       `Invalid scaffoldPolicies: delegation=true cannot combine with toolSet=${out.toolSet} (the preset intersection strips the task verb)`,
@@ -231,6 +256,7 @@ export function scaffoldPolicySuffix(policies: ScaffoldPolicies): string {
   // Prompt opt-in: hash only — raw text never rides the version.
   if (policies.systemInstruction !== undefined) parts.push(`prompt=${systemInstructionFingerprint(policies.systemInstruction).sha256}`);
   if (policies.delegation !== undefined) parts.push(`delegation=${policies.delegation ? "on" : "off"}`);
+  if (policies.profileOverrides !== undefined) parts.push(`profile=${profileOverridesLabel(policies.profileOverrides)}`);
   return parts.length ? `+${parts.join("+")}` : "";
 }
 
@@ -263,6 +289,11 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
     // explicit-off marker, true is what the tools check below
     // holds the scaffold to.
     ...(scaffold.delegation !== undefined ? { delegation: scaffold.delegation } : {}),
+    // Profile overrides always carry when set (explicit-default
+    // values included): the scaffold does not know its leg's
+    // registry values, and dropping them would lose the opt-in
+    // marker in lane options; behaviour is identical either way.
+    ...(scaffold.profileOverrides !== undefined ? { profileOverrides: scaffold.profileOverrides } : {}),
   });
   // Delegation consistency, both lanes, before any model call or
   // replay: the label and the capability boundary must agree. A
@@ -291,7 +322,7 @@ export function scaffoldPolicyRunOptions(scaffold: Scaffold): ScaffoldPolicies {
  * runner (director budget gates any live run).
  */
 export function scaffoldPoliciesFromArmRunConfig(
-  cfg: Pick<ArmRunConfig, "armId" | "compactionPolicy" | "reasoningInHistory" | "toolSet" | "maxSteps" | "systemInstruction" | "tools">,
+  cfg: Pick<ArmRunConfig, "armId" | "profile" | "compactionPolicy" | "reasoningInHistory" | "toolSet" | "maxSteps" | "systemInstruction" | "tools">,
 ): ScaffoldPolicies {
   // ArmRunConfig always carries an instruction; only one that
   // differs from the arm default is an opt-in (base arm = default
@@ -319,6 +350,38 @@ export function scaffoldPoliciesFromArmRunConfig(
     throw new Error(`Invalid tools: ${cfg.armId} arm forbids delegation (task verb present); ablate delegation from generic or a profile`);
   }
   const defaultInstruction = cfg.armId === "bare" || cfg.armId === "minimal" ? ARM_INSTRUCTION : GENERIC_SCAFFOLD_HEAD;
+  // Profile-field variables ride cfg.profile: the planner clones
+  // the base profile and moves one field, so the bridge diffs the
+  // variant against its registry/arm base. Base = variant = no
+  // policy; a difference inside the seven fields = exactly those
+  // overrides; a difference outside them (or an unknown profile
+  // id / arm-profile mismatch, where no base can be proven)
+  // refuses by name — dropping it would run the registry profile
+  // under the variant label. Minimal-arm invariants mirror the
+  // planner: no review loop, single attempt.
+  if (!cfg.profile || typeof cfg.profile !== "object" || typeof cfg.profile.id !== "string") {
+    throw new Error("Invalid profile: expected a harness profile object with an id");
+  }
+  if ((cfg.armId === "generic" || cfg.armId === "bare" || cfg.armId === "minimal") && cfg.profile.id !== cfg.armId) {
+    throw new Error(`Invalid profile: ${cfg.armId} arm config carries profile '${cfg.profile.id.slice(0, 80)}' (arm/profile mismatch)`);
+  }
+  let baseProfile: HarnessProfile;
+  try {
+    baseProfile = cfg.armId === "generic" ? genericProfile()
+      : cfg.armId === "bare" || cfg.armId === "minimal" ? armProfile(cfg.armId)
+      : resolveForcedHarness(cfg.profile.id).profile;
+  } catch {
+    throw new Error(`Invalid profile: '${cfg.profile.id.slice(0, 80)}' is not a registry/arm profile, so no base can be proven for the profile-field diff`);
+  }
+  const profileOverrides = profileOverridesBetween(baseProfile, cfg.profile);
+  if (cfg.armId === "minimal" && profileOverrides) {
+    if (profileOverrides.selfReview !== undefined && profileOverrides.selfReview !== "none") {
+      throw new Error("Invalid profileOverrides: minimal arm has no critique/review loop; ablate review-loop from generic or a profile");
+    }
+    if (profileOverrides.retryMaxAttempts !== undefined && profileOverrides.retryMaxAttempts !== 1) {
+      throw new Error("Invalid profileOverrides: minimal arm is single-attempt; ablate retry-backoff from generic or a profile");
+    }
+  }
   return resolveScaffoldPolicies({
     ...(cfg.compactionPolicy !== undefined ? { compactionPolicy: cfg.compactionPolicy } : {}),
     ...(cfg.reasoningInHistory !== undefined ? { reasoningInHistory: cfg.reasoningInHistory } : {}),
@@ -328,6 +391,7 @@ export function scaffoldPoliciesFromArmRunConfig(
     ...(cfg.maxSteps !== BENCH_MAX_STEPS ? { maxSteps: cfg.maxSteps } : {}),
     ...(cfg.systemInstruction !== defaultInstruction ? { systemInstruction: cfg.systemInstruction } : {}),
     ...(delegation ? { delegation: true } : {}),
+    ...(profileOverrides !== undefined ? { profileOverrides } : {}),
   });
 }
 
@@ -371,6 +435,16 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies
     if (resolved.delegation === true) {
       throw new Error(`Invalid delegation: ${profile.id} arm forbids delegation (no task verb); ablate delegation from generic or a profile`);
     }
+    // Minimal-arm invariants mirror the planner (no review loop,
+    // single attempt); a hand-built policy must not sneak either in.
+    if (profile.id === "minimal" && resolved.profileOverrides) {
+      if (resolved.profileOverrides.selfReview !== undefined && resolved.profileOverrides.selfReview !== "none") {
+        throw new Error("Invalid profileOverrides: minimal arm has no critique/review loop; ablate review-loop from generic or a profile");
+      }
+      if (resolved.profileOverrides.retryMaxAttempts !== undefined && resolved.profileOverrides.retryMaxAttempts !== 1) {
+        throw new Error("Invalid profileOverrides: minimal arm is single-attempt; ablate retry-backoff from generic or a profile");
+      }
+    }
     return {
       version: `${SCAFFOLD_VERSION}+${profile.id}${suffix}`,
       // Prompt opt-in replaces the whole single instruction.
@@ -388,7 +462,13 @@ export function buildScaffold(task: BenchTask, profile: HarnessProfile, policies
   // buildToolHint advertises matches what the lane offers. Unset /
   // false = BENCH_TOOLS and hint byte-identical.
   const tools = resolved.delegation === true ? [...BENCH_TOOLS, "task"] : BENCH_TOOLS;
-  const profileHint = buildToolHint([...tools], [], profile);
+  // Profile-field opt-in: the hint's dialect/edit sections are
+  // built from the effective profile, so the scaffold prompt the
+  // recorded lane measures (and the stamp) matches what the live
+  // lane's agent will advertise. Unset = registry profile, hint
+  // byte-identical.
+  const effectiveProfile = applyProfileOverrides(profile, resolved.profileOverrides);
+  const profileHint = buildToolHint([...tools], [], effectiveProfile);
   return {
     version: `${SCAFFOLD_VERSION}${suffix}`,
     // Prompt opt-in replaces the head; tool hint stays pinned
@@ -1207,6 +1287,17 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       throw new Error(`Invalid delegation: ${arm.id} arm forbids delegation (no task verb); ablate delegation from generic or a profile`);
     }
   }
+  // P11.3 residual: minimal-arm profile invariants refuse before
+  // controls/meta stamp for the same reason (a stamped review-loop
+  // row for an arm that cannot review would lie).
+  if (scaffoldPolicies.profileOverrides && profiles.some((pr) => pr.id === "minimal")) {
+    if (scaffoldPolicies.profileOverrides.selfReview !== undefined && scaffoldPolicies.profileOverrides.selfReview !== "none") {
+      throw new Error("Invalid profileOverrides: minimal arm has no critique/review loop; ablate review-loop from generic or a profile");
+    }
+    if (scaffoldPolicies.profileOverrides.retryMaxAttempts !== undefined && scaffoldPolicies.profileOverrides.retryMaxAttempts !== 1) {
+      throw new Error("Invalid profileOverrides: minimal arm is single-attempt; ablate retry-backoff from generic or a profile");
+    }
+  }
 
   // Wave pacing (P5.1-prep): refuse to start a live wave that would
   // blow its lane window — schedule after the reset instead. The
@@ -1276,7 +1367,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       startedAt: now.toISOString(),
       cwd,
       profileFingerprints: Object.fromEntries(profiles.map((pr) => [pr.id, profileFingerprint(pr)])),
-      retryBudgets: Object.fromEntries(profiles.map((pr) => [pr.id, pr.retry.maxAttempts])),
+      retryBudgets: Object.fromEntries(profiles.map((pr) => [pr.id, applyProfileOverrides(pr, scaffoldPolicies.profileOverrides).retry.maxAttempts])),
       // P10.3: fully resolved redacted config per leg at the served
       // model. System-prompt measurement is the profile-derived
       // tool-hint section the runner injects (the full live prompt
@@ -1292,9 +1383,16 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
         // the truth and disabledFeatures drops "delegation".
         const armTools = pr.id === "minimal" ? [...MINIMAL_ARM_TOOLS] : [...BENCH_TOOLS];
         const scaffoldTools = scaffoldPolicies.delegation === true ? [...armTools, "task"] : armTools;
+        // P11.3 residual: profile-field opt-in stamps the EFFECTIVE
+        // profile (dialect/edit/reasoning/truncation/review/retry/
+        // compaction fields + hint), so the resolved-config record
+        // describes the profile the live lane will actually run.
+        // Selection still names the forced registry profile; the
+        // scaffoldPolicies stamp + version suffix carry the delta.
+        const effectiveProfile = applyProfileOverrides(pr, scaffoldPolicies.profileOverrides);
         return [pr.id, buildResolvedConfig({
         servedModel: opts.model,
-        profile: pr,
+        profile: effectiveProfile,
         selection: resolveForcedHarness(pr.id).selection,
         // P11.3 residual: a prompt opt-in stamps instruction+hint
         // (generic/profile) or the whole instruction (bare/minimal)
@@ -1303,10 +1401,10 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
         systemPromptText: scaffoldPolicies.systemInstruction !== undefined
           ? (pr.id === "bare" || pr.id === "minimal"
             ? scaffoldPolicies.systemInstruction
-            : scaffoldPolicies.systemInstruction + buildToolHint(scaffoldTools, [], pr))
+            : scaffoldPolicies.systemInstruction + buildToolHint(scaffoldTools, [], effectiveProfile))
           : pr.id === "bare" || pr.id === "minimal"
             ? ARM_INSTRUCTION
-            : buildToolHint(scaffoldTools, [], pr),
+            : buildToolHint(scaffoldTools, [], effectiveProfile),
         systemPromptSource: scaffoldPolicies.systemInstruction !== undefined || pr.id === "bare" || pr.id === "minimal" ? "provided" : "tool-hint",
         // P11.3 residual: a toolSet preset narrows the effective
         // verbs (preset ∩ scaffold tools) — stamp what the live

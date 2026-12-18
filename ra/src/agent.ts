@@ -106,6 +106,13 @@ import {
 import { subsetAllows, subsetRefusal, toolSubsetForRole, type ToolSubset } from "./tool-subsets.ts";
 import { intersectToolSet, resolveToolSet, type ToolSetPreset } from "./tool-set.ts";
 import { resolveSystemInstruction, systemInstructionFingerprint } from "./system-instruction.ts";
+import {
+  applyProfileOverrides,
+  profileOverridesLabel,
+  resolveProfileOverrides,
+  type ProfileOverrides,
+} from "./profile-overrides.ts";
+import { profileFingerprint } from "./harness/selector.ts";
 import { assumedModelFor, type IdentityConfig } from "./harness/identity.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
 import { assessRuntimeFeatures, verifiedRuntimeFeatures } from "./harness/runtime-features.ts";
@@ -1548,6 +1555,20 @@ export interface RunTaskAgentOptions {
    * starts, raw text never echoed or stamped (hash+chars only).
    */
   systemInstruction?: string;
+  /**
+   * P11.3 profile-field ablation variables, enforced live. Absent =
+   * the resolved registry/arm profile runs as-is, run record
+   * unchanged. Set = the seven ablatable profile fields
+   * (toolCall.format, editFormat, reasoning,
+   * toolOutput.headTailChars, retry.selfReview, retry.maxAttempts,
+   * compaction.thresholdFrac) override the resolved profile for
+   * the whole run — hint, edit refusal, effort, shaping,
+   * self-review, retry bounds, and compaction threshold all read
+   * the effective profile; re-applied on provider fallback and
+   * inherited by continuations/escalation/subagent spawns.
+   * Hostile values refused by name before the run starts.
+   */
+  profileOverrides?: ProfileOverrides;
   /** ROADMAP 506: this run was launched from a shared surface
    *  (Board remote, chat bridge). It executes under the surface's
    *  service identity, personal-secret env is dropped by name
@@ -1592,6 +1613,7 @@ export async function runTaskAgent(
   resolveReasoningInHistory(opts.reasoningInHistory);
   resolveToolSet(opts.toolSet);
   resolveSystemInstruction(opts.systemInstruction);
+  resolveProfileOverrides(opts.profileOverrides);
   const maxSteps = opts.maxSteps ?? 16;
   // ROADMAP 632: resolve long-horizon caps/checkpoint/resume before
   // any model call; hostile caps and mismatched/done/breached
@@ -1726,7 +1748,9 @@ async function runAdaptive(
     // P11.3: same opt-in stamping for the tool-set preset.
     ...(runOpts.toolSet ? { toolSet: runOpts.toolSet } : {}),
     // P11.3: prompt opt-in stamps hash+chars only, never raw text.
-    ...(runOpts.systemInstruction ? { systemInstruction: systemInstructionFingerprint(runOpts.systemInstruction) } : {}) };
+    ...(runOpts.systemInstruction ? { systemInstruction: systemInstructionFingerprint(runOpts.systemInstruction) } : {}),
+    // P11.3: profile-field opt-in stamps the overrides in force.
+    ...(runOpts.profileOverrides ? { profileOverrides: runOpts.profileOverrides } : {}) };
   const attachStats = (r: TaskResult): TaskResult => attachUsage({ ...r, context: { ...stats } });
   // P6.4: stats ride both paths — legacy compaction events must land
   // in the run record too, never vanish with the non-adaptive branch.
@@ -1738,7 +1762,7 @@ async function runAdaptive(
     stats.resumes = resumes;
     const contTask = buildContinuationTask(objective, result.handoff ?? "", resumes, policy.resumeLimit);
     lhContinuations = (lh?.continuationsBase ?? 0) + resumes;
-    result = await runSegment(() => executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective, longHorizonState: lh, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet, systemInstruction: runOpts.systemInstruction, images: runOpts.images }));
+    result = await runSegment(() => executeTaskAgent(role, contTask, config, ctx, env, resumeStepBudget(maxSteps, resumes), { continuation: resumes, objective, longHorizonState: lh, stats, harnessProfileId: runOpts.harnessProfileId, pinModel: runOpts.pinModel, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, modelOverride: runOpts.modelOverride, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet, systemInstruction: runOpts.systemInstruction, profileOverrides: runOpts.profileOverrides, images: runOpts.images }));
   }
   if (result.status === "resumable" && !runOpts.pinModel) {
     // Context exhausted even after continuations: escalate once to a model
@@ -1753,7 +1777,7 @@ async function runAdaptive(
       const reason = `context exhausted after ${resumes} continuation${resumes === 1 ? "" : "s"}`;
       emitGlobalHook("model.fallback", { from: result.model, to: esc, reason });
       const escTask = buildContinuationTask(objective, result.handoff ?? "", resumes, policy.resumeLimit);
-      const escalated = await runSegment(() => executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective, longHorizonState: lh, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet, systemInstruction: runOpts.systemInstruction, images: runOpts.images }));
+      const escalated = await runSegment(() => executeTaskAgent(role, escTask, config, ctx, env, maxSteps, { continuation: resumes + 1, objective, longHorizonState: lh, modelOverride: esc, stats, harnessProfileId: runOpts.harnessProfileId, toolRole: runOpts.toolRole, onEvent: runOpts.onEvent, usageTotals, repairTotals, stageTimings: stageTimer, experienceStore: runOpts.experienceStore, mentorTransport: runOpts.mentorTransport, tribunalTransport: runOpts.tribunalTransport, effort: runOpts.effort, approvals: runOpts.approvals, permissionMode: runOpts.permissionMode, editReview: runOpts.editReview, allowedTools: runOpts.allowedTools, maxBudgetUsd: runOpts.maxBudgetUsd, questionSurface: runOpts.questionSurface, steerPoll: runOpts.steerPoll, compactionPolicy: runOpts.compactionPolicy, reasoningInHistory: runOpts.reasoningInHistory, toolSet: runOpts.toolSet, systemInstruction: runOpts.systemInstruction, profileOverrides: runOpts.profileOverrides, images: runOpts.images }));
       return attachStats({ ...escalated, escalations: [...(result.escalations ?? []), { from: result.model, to: esc, reason }] });
     }
     return attachStats({
@@ -1776,7 +1800,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => SteerPollResult; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset; systemInstruction?: string; longHorizonState?: LongHorizonState; images?: import("../../anubis/src/ollama.ts").ChatImage[] } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => SteerPollResult; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset; systemInstruction?: string; profileOverrides?: ProfileOverrides; longHorizonState?: LongHorizonState; images?: import("../../anubis/src/ollama.ts").ChatImage[] } = {},
 ): Promise<TaskResult> {
   // readFingerprints reset per run: optimistic-concurrency baselines are
   // per agent session, so a subagent never inherits (and silently
@@ -1981,9 +2005,27 @@ async function executeTaskAgent(
   // self-review). Throws on a corrupted profile — never silently defaults.
   // P4.10: a forced profile (bench constant-scaffold runs) wins over
   // per-model resolution and sticks across fallbacks below.
-  let harness: ResolvedHarness = opts.harnessProfileId
+  // P11.3 profile-field overrides: applied to whichever profile
+  // resolution produced (forced bench profile or per-model), with
+  // the selection record re-stamped to the effective profile so
+  // fingerprint/reason never claim the registry profile ran.
+  const withProfileOverrides = (h: ResolvedHarness): ResolvedHarness => {
+    if (!opts.profileOverrides) return h;
+    const profile = applyProfileOverrides(h.profile, opts.profileOverrides);
+    return {
+      ...h,
+      profile,
+      selection: {
+        ...h.selection,
+        profile,
+        reason: `${h.selection.reason}; profile overrides ${profileOverridesLabel(opts.profileOverrides)}`,
+        fingerprint: profileFingerprint(profile),
+      },
+    };
+  };
+  let harness: ResolvedHarness = withProfileOverrides(opts.harnessProfileId
     ? resolveForcedHarness(opts.harnessProfileId)
-    : harnessForModel(configured);
+    : harnessForModel(configured));
   const repairState: RepairRunState = newRepairRunState(opts.repairTotals);
   // P6.4 task-fit subset: Legion passes its subagent role via
   // opts.toolRole; standalone runs map the agent role.
@@ -2419,8 +2461,8 @@ async function executeTaskAgent(
       ? `${subTask}\n\n[${inherited.length} image(s) attached to the parent turn are included with this task.]`
       : subTask;
     const result = await runTaskAgent(subRole, childTask, config, ctx, env,
-      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet || opts.systemInstruction || inherited
-        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet, systemInstruction: opts.systemInstruction, ...(inherited ? { images: inherited } : {}) }
+      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet || opts.systemInstruction || opts.profileOverrides || inherited
+        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet, systemInstruction: opts.systemInstruction, profileOverrides: opts.profileOverrides, ...(inherited ? { images: inherited } : {}) }
         : 4);
     if (hooks.hasHooks("SubagentStop")) {
       await hooks.fire("SubagentStop", {
@@ -2680,7 +2722,7 @@ async function executeTaskAgent(
             // streak, and record the profile id on the fallback event.
             // P4.10 exception: a forced bench profile sticks (the profile is
             // the variable under test; swapping it would confound the cell).
-            if (!opts.harnessProfileId) harness = harnessForModel(candidate);
+            if (!opts.harnessProfileId) harness = withProfileOverrides(harnessForModel(candidate));
             // Local context floor: a fallback bind is a bind — a known
             // below-floor local candidate is skipped by name, never
             // silently bound (unknown warns inside assessFloor).

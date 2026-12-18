@@ -19,7 +19,7 @@ import { cancelRuns } from "../execution.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
-import { appendMessage, loadSession, saveSession } from "./session.ts";
+import { appendMessage, attributionFromModels, loadSession, saveSession } from "./session.ts";
 import { plainApprovalText, plainFileName, plainMessageText } from "./plain-words.ts";
 import { normalizeSteerer, serviceIdentityFor, type SharedRunStamp, type SharedSurfaceRunOptions } from "../shared-surface.ts";
 
@@ -115,6 +115,9 @@ export interface BoardRunSnapshot {
 export interface BoardRunResult {
   summary: string;
   filesWritten: string[];
+  /** ROADMAP 801: actual model(s) that produced the summary, stamped
+   *  on the recorded assistant turn. Absent = unattributed. */
+  model?: string;
   /** ROADMAP 506 stamp from the pipeline, on shared-surface runs. */
   sharedSurface?: SharedRunStamp;
 }
@@ -138,7 +141,7 @@ export interface BoardRunManagerOptions {
   /** Injectable for tests; default cancels active agent runs. */
   cancelActive?: () => boolean;
   /** Injectable for tests; default appends to the cwd session store. */
-  recordSession?: (role: "user" | "assistant", content: string) => void;
+  recordSession?: (role: "user" | "assistant", content: string, model?: string) => void;
   /** A pending approval nobody decides is denied after this long. */
   approvalTimeoutMs?: number;
   /** True while another Board run owns the page (workflow launcher). */
@@ -183,7 +186,8 @@ async function defaultExecutor(ctx: { prompt: string; cwd: string; approvals: Ap
     ...(ctx.images?.length ? { images: ctx.images } : {}),
     ...(ctx.sharedSurface ? { sharedSurface: ctx.sharedSurface } : {}),
   });
-  return { summary: result.summary ?? "", filesWritten: result.filesWritten ?? [], ...(result.sharedSurface ? { sharedSurface: result.sharedSurface } : {}) };
+  const model = attributionFromModels((result.outputs ?? []).map((o) => o.model));
+  return { summary: result.summary ?? "", filesWritten: result.filesWritten ?? [], ...(model ? { model } : {}), ...(result.sharedSurface ? { sharedSurface: result.sharedSurface } : {}) };
 }
 
 interface ParkedApproval {
@@ -286,11 +290,11 @@ export class BoardRunManager {
     }
   }
 
-  private record(role: "user" | "assistant", content: string): void {
+  private record(role: "user" | "assistant", content: string, model?: string): void {
     try {
-      if (this.opts.recordSession) return this.opts.recordSession(role, content);
+      if (this.opts.recordSession) return this.opts.recordSession(role, content, model);
       const session = loadSession(this.opts.cwd);
-      appendMessage(session, role, content.slice(0, 4000));
+      appendMessage(session, role, content.slice(0, 4000), role === "assistant" && model ? { model } : undefined);
       if (role === "user") {
         session.inProgress = { task: content.slice(0, 500), ts: Date.now() };
         saveSession(session);
@@ -380,7 +384,7 @@ export class BoardRunManager {
             ? `Done — ${this.filesWritten.length} file${this.filesWritten.length === 1 ? "" : "s"} changed. Read the result below.`
             : "Done — no files were changed. Read the result below.") + this.mentionNote;
         }
-        if (this.summary) this.record("assistant", this.summary);
+        if (this.summary) this.record("assistant", this.summary, result.model);
       } catch (e) {
         const text = clean(e instanceof Error ? e.message : String(e), 1000);
         if (this.stopRequested) {

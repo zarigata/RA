@@ -25,6 +25,32 @@ export function sanitizeModelAttribution(model: unknown): string | undefined {
   return clean;
 }
 
+/** Attribution for a multi-stage run (ROADMAP 801): the pipeline result
+ *  carries the actual per-stage models (fallbacks included), so stamp
+ *  those — unique, order-preserving, joined " + ". Over the 200-char
+ *  cap, trailing models collapse to "+N more" (named, never silently
+ *  dropped). No usable model = undefined: unattributed, never guessed
+ *  from config. PROVISIONAL join format, director may retune. */
+export function attributionFromModels(models: unknown): string | undefined {
+  if (!Array.isArray(models)) return undefined;
+  const unique: string[] = [];
+  for (const m of models.slice(0, 64)) {
+    const clean = sanitizeModelAttribution(m);
+    if (clean && !unique.includes(clean)) unique.push(clean);
+  }
+  if (!unique.length) return undefined;
+  let out = unique[0];
+  for (let i = 1; i < unique.length; i++) {
+    const rest = unique.length - i;
+    const suffix = ` +${rest} more`;
+    if (out.length + 3 + unique[i].length > 200) {
+      return out.length + suffix.length <= 200 ? out + suffix : out;
+    }
+    out += ` + ${unique[i]}`;
+  }
+  return out;
+}
+
 export interface SessionCheckpointMark {
   /** Checkpoint id in the checkpoint store (file state). */
   checkpointId: string;

@@ -3960,7 +3960,11 @@ if (args[0] === "run") {
     if (runSession) {
       const sess = await import("./server/session.ts");
       delete runSession.inProgress;
-      sess.appendMessage(runSession, "assistant", result.summary.slice(0, 4000), runModel ? { model: runModel } : undefined);
+      // ROADMAP 801: stamp the actual per-stage models (fallbacks
+      // included), not just an explicit --model; empty outputs fall
+      // back to --model, else unattributed — never guessed.
+      const runAttribution = sess.attributionFromModels((result.outputs ?? []).map((o) => o.model)) ?? runModel;
+      sess.appendMessage(runSession, "assistant", result.summary.slice(0, 4000), runAttribution ? { model: runAttribution } : undefined);
       sess.saveSession(runSession);
     }
     // P8 W1-B3: plan outcomes — plan-only prints the artifact and

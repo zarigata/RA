@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendMessage,
+  attributionFromModels,
   deleteSession,
   exportSession,
   loadSession,
@@ -204,5 +205,58 @@ describe("ROADMAP 800: unknown-model warning parity (798 residual)", () => {
     }
     const legacy = readFileSync(new URL("../src/tui/legacy.ts", import.meta.url), "utf8");
     expect(legacy).toContain("/model <id> switches");
+  });
+});
+
+describe("ROADMAP 801: Board/CLI run attribution from actual stage models", () => {
+  test("unique order-preserving join; duplicates collapse", () => {
+    expect(attributionFromModels(["glm-5.3", "qwen4", "glm-5.3"])).toBe("glm-5.3 + qwen4");
+    expect(attributionFromModels([" qwen4 "])).toBe("qwen4");
+  });
+  test("empty/hostile input is unattributed, never guessed", () => {
+    for (const bad of [[], null, undefined, "qwen4", 42, [null, "", "  ", "a\nb", "x".repeat(201), {}]]) {
+      expect(attributionFromModels(bad)).toBeUndefined();
+    }
+    expect(attributionFromModels([null, "qwen4", "a\tb"])).toBe("qwen4");
+  });
+  test("over-cap lists collapse trailing models by name, result within cap", () => {
+    const many = Array.from({ length: 20 }, (_, i) => `model-${i}-${"m".repeat(30)}`);
+    const out = attributionFromModels(many)!;
+    expect(out.length).toBeLessThanOrEqual(200);
+    expect(out).toContain("more");
+    expect(sanitizeModelAttribution(out)).toBe(out);
+  });
+  test("Board run stamps assistant record with executor model; user turn unstamped", async () => {
+    const { BoardRunManager } = await import("../src/server/board-run.ts");
+    const recorded: Array<[string, string, string | undefined]> = [];
+    const mgr = new BoardRunManager({
+      cwd: "/tmp",
+      executor: async () => ({ summary: "did it", filesWritten: [], model: "glm-5.3 + qwen4" }),
+      recordSession: (role, content, model) => recorded.push([role, content, model]),
+      cancelActive: () => true,
+    });
+    mgr.start("task");
+    for (let i = 0; i < 50 && mgr.snapshot().status === "running"; i++) await Bun.sleep(10);
+    expect(mgr.snapshot().status).toBe("done");
+    expect(recorded).toEqual([["user", "task", undefined], ["assistant", "did it", "glm-5.3 + qwen4"]]);
+  });
+  test("Board run without executor model stays unattributed", async () => {
+    const { BoardRunManager } = await import("../src/server/board-run.ts");
+    const recorded: Array<[string, string, string | undefined]> = [];
+    const mgr = new BoardRunManager({
+      cwd: "/tmp",
+      executor: async () => ({ summary: "did it", filesWritten: [] }),
+      recordSession: (role, content, model) => recorded.push([role, content, model]),
+      cancelActive: () => true,
+    });
+    mgr.start("task");
+    for (let i = 0; i < 50 && mgr.snapshot().status === "running"; i++) await Bun.sleep(10);
+    expect(recorded[1]).toEqual(["assistant", "did it", undefined]);
+  });
+  test("default executors + CLI derive attribution from actual outputs (source pin)", () => {
+    const board = readFileSync(new URL("../src/server/board-run.ts", import.meta.url), "utf8");
+    expect(board).toContain("attributionFromModels((result.outputs ?? []).map((o) => o.model))");
+    const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+    expect(cli).toContain("sess.attributionFromModels((result.outputs ?? []).map((o) => o.model)) ?? runModel");
   });
 });

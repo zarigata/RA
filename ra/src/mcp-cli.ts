@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { resolveConfigPath, type RaConfig } from "../../anubis/src/config.ts";
-import { isHttpConfig, McpClient, McpHttpClient, McpSseClient, mcpVersionWarning, toolAllowed, toolFilterOf, type McpServerEntry } from "./mcp.ts";
+import { flushMcpAuthAutoStarts, isHttpConfig, McpAuthError, McpClient, McpHttpClient, McpSseClient, mcpVersionWarning, mcpAuthRequiredState, noteMcpAuthRequired, toolAllowed, toolFilterOf, type McpServerEntry } from "./mcp.ts";
 import { BRAND } from "./brand.ts";
 
 export interface McpServerRow {
@@ -15,7 +15,7 @@ export interface McpServerRow {
   kind: "stdio" | "http";
   target: string;
   tools: string[] | null;
-  status: "up" | "down" | "unknown";
+  status: "up" | "down" | "unknown" | "auth-required";
   error?: string;
   /** Named stale/pin-mismatch version warning (supply-chain guard). */
   warning?: string;
@@ -79,6 +79,15 @@ export async function probeMcpServer(name: string, entry: McpServerEntry, cwd: s
     const warning = mcpVersionWarning(name, entry, client.serverInfo) ?? undefined;
     return { name, kind, target, tools: tools.filter((t) => toolAllowed(filter, t.name)).map((t) => t.name), status: "up", warning, version: client.serverInfo.version };
   } catch (e) {
+    if (e instanceof McpAuthError) {
+      // Named auth-required state + sign-in auto-start; the probe reports
+      // the exact next step instead of a generic down.
+      noteMcpAuthRequired(name, entry, e);
+      await flushMcpAuthAutoStarts();
+      const settled = mcpAuthRequiredState(name);
+      return { name, kind, target, tools: null, status: "auth-required",
+        error: `${settled?.nextStep ?? e.message} (auto-start: ${settled?.autoStart ?? "unavailable"})` };
+    }
     return { name, kind, target, tools: null, status: "down", error: e instanceof Error ? e.message : String(e) };
   } finally {
     await client.close().catch(() => {});
@@ -100,7 +109,8 @@ export function formatMcpRows(rows: McpServerRow[]): string {
     lines.push(`  ${r.status === "up" ? "✓" : "✗"} ${r.name} (${r.kind}) ${r.target}`);
     if (r.status === "up") lines.push(`      tools: ${r.tools?.length ? r.tools.join(", ") : "(none)"}${r.version ? ` (server v${r.version})` : ""}`);
     if (r.warning) lines.push(`      warning: ${r.warning}`);
-    else lines.push(`      down: ${r.error ?? "unreachable"} — next: ra mcp debug ${r.name}`);
+    else if (r.status === "auth-required") lines.push(`      auth-required: ${r.error ?? "sign-in required"}`);
+    else if (r.status !== "up") lines.push(`      down: ${r.error ?? "unreachable"} — next: ra mcp debug ${r.name}`);
   }
   return lines.join("\n");
 }

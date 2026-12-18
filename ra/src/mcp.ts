@@ -191,13 +191,79 @@ export async function fetchMcpGuarded(url: string, init: RequestInit, fetchImpl:
   throw new Error("MCP HTTP: too many redirects (>5)");
 }
 
-/** Auth-walled MCP endpoint (401/403): named so startup can start sign-in
- *  guidance instead of a generic failure. */
+/** Redact an MCP URL for logs/errors/diagnostics: userinfo stripped, query
+ *  values replaced (keys kept), length capped. A token in ?token= or
+ *  user:pass@ must never reach a log line. */
+export function redactMcpUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    url.username = ""; url.password = "";
+    for (const key of [...url.searchParams.keys()]) url.searchParams.set(key, "[redacted]");
+    return url.toString().slice(0, 160);
+  } catch {
+    return scrubMcpText(raw.replace(/[\u0000-\u001f\u007f]/g, "")).slice(0, 120);
+  }
+}
+
+/** Sanitised WWW-Authenticate challenge from a 401/403 (RFC 6750 / MCP
+ *  OAuth): only named, capped, secret-scrubbed fields survive — the raw
+ *  header is server-controlled and never echoed. */
+export interface McpAuthChallenge {
+  scheme?: string;
+  realm?: string;
+  error?: string;
+  scope?: string;
+  /** Protected-resource metadata URL (http/https only, redacted). */
+  resourceMetadata?: string;
+}
+
+export function parseMcpAuthChallenge(header: string | null | undefined): McpAuthChallenge | undefined {
+  if (!header || typeof header !== "string") return undefined;
+  const clean = header.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 2048);
+  const schemeMatch = clean.trim().match(/^([A-Za-z][\w-]{0,31})\b/);
+  const params = new Map<string, string>();
+  for (const m of clean.matchAll(/([A-Za-z_][\w-]{0,63})\s*=\s*(?:"([^"]{0,512})"|([^,\s]{1,512}))/g))
+    if (!params.has(m[1]!.toLowerCase())) params.set(m[1]!.toLowerCase(), m[2] ?? m[3] ?? "");
+  const field = (key: string) => {
+    const v = params.get(key);
+    return v ? scrubMcpText(v.replace(/^"+|"+$/g, "")).slice(0, 200) || undefined : undefined;
+  };
+  let resourceMetadata: string | undefined;
+  const rm = params.get("resource_metadata");
+  if (rm) {
+    try {
+      const u = new URL(rm);
+      if (u.protocol === "http:" || u.protocol === "https:") resourceMetadata = redactMcpUrl(rm);
+    } catch { /* malformed/hostile metadata URL dropped by name */ }
+  }
+  const challenge: McpAuthChallenge = {
+    scheme: schemeMatch?.[1], realm: field("realm"), error: field("error"),
+    scope: field("scope"), resourceMetadata,
+  };
+  return Object.values(challenge).some(Boolean) ? challenge : undefined;
+}
+
+/** Auth-walled MCP endpoint (401/403): named so startup can auto-start the
+ *  sign-in flow instead of a generic failure. Carries the sanitised
+ *  challenge; the URL is redacted before it can reach any log. */
 export class McpAuthError extends Error {
-  constructor(public status: number, url: string) {
-    super(`MCP auth-walled (HTTP ${status}) at ${url.slice(0, 120)}: sign-in required — configure oauth/tokenEnvVar or run the server's sign-in flow`);
+  constructor(public status: number, url: string, public challenge?: McpAuthChallenge) {
+    const bits = [
+      challenge?.realm ? `realm "${challenge.realm}"` : "",
+      challenge?.error ? `error ${challenge.error}` : "",
+      challenge?.resourceMetadata ? `resource metadata ${challenge.resourceMetadata}` : "",
+    ].filter(Boolean).join(", ");
+    super(`MCP auth-required (HTTP ${status}) at ${redactMcpUrl(url)}${bits ? ` (${bits})` : ""}: sign-in required`);
     this.name = "McpAuthError";
   }
+}
+
+/** Build the auth error from a 401/403 response: parse the challenge, then
+ *  cancel the body unread — a huge/hostile auth body is never buffered. */
+function mcpAuthErrorFromResponse(res: Response, url: string): McpAuthError {
+  const challenge = parseMcpAuthChallenge(res.headers.get("www-authenticate"));
+  try { void res.body?.cancel().catch(() => {}); } catch { /* already closed */ }
+  return new McpAuthError(res.status, url, challenge);
 }
 
 export interface McpServerInfo { name?: string; version?: string }
@@ -444,7 +510,7 @@ export class McpHttpClient {
       body: JSON.stringify(msg),
       signal: this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
     });
-    if (res.status === 401 || res.status === 403) throw new McpAuthError(res.status, this.config.url);
+    if (res.status === 401 || res.status === 403) throw mcpAuthErrorFromResponse(res, this.config.url);
     if (!res.ok) throw new Error(`MCP HTTP error: ${res.status} ${res.statusText}`);
     if (res.status === 202 || res.status === 204) return null;
     const contentType = res.headers.get("content-type") ?? "";
@@ -541,12 +607,14 @@ export class McpSseClient {
       Accept: "text/event-stream",
       ...(this.config.headers ?? {}),
     };
+    const openToken = this.config.oauth ? new McpOAuthManager(this.config.oauth).resolveToken() : null;
+    if (openToken) headers["Authorization"] = `Bearer ${openToken}`;
     const res = await fetchMcpGuarded(this.config.url, {
       method: "GET",
       headers,
       signal: this.signal ? AbortSignal.any([this.signal]) : undefined,
     });
-    if (res.status === 401 || res.status === 403) throw new McpAuthError(res.status, this.config.url);
+    if (res.status === 401 || res.status === 403) throw mcpAuthErrorFromResponse(res, this.config.url);
     if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
       // Fail-closed with a self-describing error: a server that answers JSON
       // on GET is a streamable-HTTP server, not legacy SSE.
@@ -646,7 +714,7 @@ export class McpSseClient {
       body: JSON.stringify(message),
       signal: this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs),
     });
-    if (res.status === 401 || res.status === 403) throw new McpAuthError(res.status, this.endpoint);
+    if (res.status === 401 || res.status === 403) throw mcpAuthErrorFromResponse(res, this.endpoint);
     // Legacy SSE accepts 202/204 for notifications; JSON bodies can also ride
     // the POST response directly (belt-and-braces for hybrid servers).
     if (res.status === 202 || res.status === 204) return;
@@ -704,7 +772,7 @@ export class McpSseClient {
 
 export interface McpLoadDiagnostic {
   server: string;
-  status: "up" | "dropped" | "auth-walled" | "stale-version" | "cached" | "cache-stale" | "cache-corrupt";
+  status: "up" | "dropped" | "auth-walled" | "auth-required" | "stale-version" | "cached" | "cache-stale" | "cache-corrupt";
   detail: string;
 }
 
@@ -726,10 +794,227 @@ export interface McpLoadOptions {
   refreshCached?: boolean;
   /** Clock injection for tests. */
   now?: number;
+  /** Fetch injection for the 401 sign-in auto-start (metadata discovery). */
+  authFetchImpl?: FetchImpl;
+  /** Disable 401 sign-in auto-start (state still named). Default: enabled. */
+  authAutoStart?: boolean;
 }
 
 /** Hostile/huge tool lists are capped; excess is dropped by name. */
 export const MCP_MAX_TOOLS_PER_SERVER = 512;
+
+
+// ---- MCP 401 sign-in auto-start (ROADMAP MCP resilience, final residual) --
+// A 401/403 on connect/list/call no longer just drops the server with
+// generic guidance: the challenge is parsed, a NAMED auth-required state
+// is recorded per server+config-fingerprint with the exact next step, and
+// the existing sign-in flow is auto-started — OAuth PKCE authorization URL
+// built from the configured metadata URL (or the challenge's
+// resource_metadata chain) when oauth.clientId is configured, otherwise
+// the `ra mcp auth <name> --env VAR` flow is named verbatim. Auto-start is
+// fire-and-forget and tracked: session start / tool calls NEVER wait on
+// it, a 401 loop re-starts at most once per cooldown (PROVISIONAL 5 min),
+// and no token/secret/clientSecret ever enters state, diagnostics, or
+// errors. A later success (token supplied, sign-in completed) clears the
+// state — recovery is the normal reconnect path, fingerprint change and
+// all. PROVISIONAL: the authorization URL is surfaced, not opened —
+// headless/daemon runs must not spawn browsers; the director opens it.
+
+export const MCP_AUTH_AUTOSTART_COOLDOWN_MS = 5 * 60 * 1000;
+
+export interface McpAuthRequiredState {
+  server: string;
+  status: "auth-required";
+  httpStatus: number;
+  challenge?: McpAuthChallenge;
+  /** Exact next step for the human (command / env var / sign-in URL). */
+  nextStep: string;
+  /** OAuth authorization URL once auto-start built one (no secrets in it). */
+  signInUrl?: string;
+  autoStart: "pending" | "started" | "cooldown" | "unavailable" | "disabled";
+  attempts: number;
+  firstSeenAt: number;
+  lastSeenAt: number;
+}
+
+const mcpAuthStates = new Map<string, McpAuthRequiredState & { lastAutoStartAt: number }>();
+
+/** Latest named auth-required state for a server, if any. */
+export function mcpAuthRequiredState(server: string): McpAuthRequiredState | undefined {
+  let latest: (McpAuthRequiredState & { lastAutoStartAt: number }) | undefined;
+  for (const st of mcpAuthStates.values())
+    if (st.server === server && (!latest || st.lastSeenAt > latest.lastSeenAt)) latest = st;
+  if (!latest) return undefined;
+  const { lastAutoStartAt: _ignored, ...pub } = latest;
+  return pub;
+}
+
+export function listMcpAuthRequiredStates(): McpAuthRequiredState[] {
+  return [...new Set([...mcpAuthStates.values()].map((st) => st.server))]
+    .map((name) => mcpAuthRequiredState(name)!).filter(Boolean);
+}
+
+/** Clear a server's auth-required state (success/recovery, tests). */
+export function clearMcpAuthRequiredState(server: string): void {
+  for (const [key, st] of [...mcpAuthStates]) if (st.server === server) mcpAuthStates.delete(key);
+}
+
+function mcpAuthEnvName(server: string): string {
+  const base = server.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "MCP";
+  return `${base}_TOKEN`;
+}
+
+/** The exact next step for an auth-walled server, from its config shape.
+ *  Names env vars and commands only — never values. */
+export function mcpAuthNextStep(server: string, cfg: McpServerEntry, challenge?: McpAuthChallenge): string {
+  if (!isHttpConfig(cfg))
+    return `MCP server '${server}' is stdio and reported auth-required — check its env/credentials in config, then ra mcp status`;
+  const oauth = cfg.oauth;
+  if (oauth?.tokenEnvVar)
+    return process.env[oauth.tokenEnvVar]
+      ? `the token in ${oauth.tokenEnvVar} was rejected — refresh it (set ${oauth.tokenEnvVar} to a new token), then ra mcp status`
+      : `set ${oauth.tokenEnvVar} to your token (export ${oauth.tokenEnvVar}, or add it to anubis/.env), then ra mcp status`;
+  const authHeader = Object.entries(cfg.headers ?? {})
+    .find(([k, v]) => k.toLowerCase() === "authorization" && /^\{env:([A-Z][A-Z0-9_]*)\}$/.test(v));
+  if (authHeader) {
+    const varName = authHeader[1].match(/^\{env:([A-Z][A-Z0-9_]*)\}$/)![1]!;
+    return process.env[varName]
+      ? `the token in ${varName} was rejected — refresh it (set ${varName} to a new token), then ra mcp status`
+      : `set ${varName} to your token (export ${varName}, or add it to anubis/.env), then ra mcp status`;
+  }
+  if (oauth?.clientId && (oauth.metadataUrl || challenge?.resourceMetadata))
+    return `open the sign-in URL ${BRAND.proseName} auto-started for '${server}' (see the auth-required diagnostic), complete sign-in, then ra mcp status`;
+  if (oauth?.clientId)
+    return `set oauth.metadataUrl for '${server}' in config so sign-in can auto-start, or run: ra mcp auth ${server} --env ${mcpAuthEnvName(server)}`;
+  return `run: ra mcp auth ${server} --env ${mcpAuthEnvName(server)}  then set ${mcpAuthEnvName(server)} to your token and run ra mcp status`;
+}
+
+export interface McpSignInStart {
+  kind: "oauth" | "env-token" | "auth-command" | "unavailable";
+  signInUrl?: string;
+  nextStep: string;
+}
+
+async function fetchMcpAuthJson(url: string, fetchImpl: FetchImpl): Promise<Record<string, unknown>> {
+  const res = await fetchMcpGuarded(url, {
+    method: "GET", headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(5000),
+  }, fetchImpl);
+  if (!res.ok) throw new Error(`auth metadata fetch failed: HTTP ${res.status} at ${redactMcpUrl(url)}`);
+  const text = await res.text();
+  if (text.length > 65_536) throw new Error(`auth metadata at ${redactMcpUrl(url)} exceeds 64KiB — refused by name`);
+  const parsed = JSON.parse(text) as unknown;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new Error(`auth metadata at ${redactMcpUrl(url)} is not a JSON object — refused by name`);
+  return parsed as Record<string, unknown>;
+}
+
+/**
+ * Start the existing sign-in flow for an auth-walled server. With
+ * oauth.clientId + metadata (configured metadataUrl, or the challenge's
+ * resource_metadata -> authorization_servers chain) this discovers the
+ * authorization endpoint (guarded fetch, hop-checked, size-capped) and
+ * builds the PKCE authorization URL. Otherwise it names the env-token /
+ * `ra mcp auth` next step. Never throws secrets into errors; failures are
+ * named `unavailable` with the manual next step preserved.
+ */
+export async function startMcpSignIn(
+  server: string, cfg: McpServerEntry,
+  opts: { challenge?: McpAuthChallenge; fetchImpl?: FetchImpl } = {},
+): Promise<McpSignInStart> {
+  const nextStep = mcpAuthNextStep(server, cfg, opts.challenge);
+  if (!isHttpConfig(cfg) || !cfg.oauth?.clientId)
+    return { kind: nextStep.startsWith("run:") ? "auth-command" : "env-token", nextStep };
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  try {
+    let metadataUrl = cfg.oauth.metadataUrl;
+    if (!metadataUrl && opts.challenge?.resourceMetadata) {
+      const resource = await fetchMcpAuthJson(opts.challenge.resourceMetadata, fetchImpl);
+      const servers = Array.isArray(resource.authorization_servers) ? resource.authorization_servers : [];
+      const issuer = servers.find((v): v is string => typeof v === "string" && /^https?:\/\//.test(v));
+      if (!issuer) throw new Error("resource metadata names no authorization server");
+      assertMcpHopAllowed(opts.challenge.resourceMetadata, issuer);
+      metadataUrl = `${issuer.replace(/\/$/, "")}/.well-known/oauth-authorization-server`;
+    }
+    if (!metadataUrl) return { kind: "unavailable", nextStep };
+    const metadata = await fetchMcpAuthJson(metadataUrl, fetchImpl);
+    const endpoint = metadata.authorization_endpoint;
+    if (typeof endpoint !== "string" || !/^https?:\/\//.test(endpoint))
+      throw new Error(`auth metadata at ${redactMcpUrl(metadataUrl)} names no http(s) authorization_endpoint`);
+    assertMcpHopAllowed(metadataUrl, endpoint);
+    const manager = new McpOAuthManager(cfg.oauth);
+    const verifier = McpOAuthManager.generateCodeVerifier();
+    const challenge = await McpOAuthManager.deriveCodeChallenge(verifier);
+    const state = McpOAuthManager.generateCodeVerifier().slice(0, 32);
+    const signInUrl = `${manager.buildAuthUrl(endpoint, challenge)}&state=${state}`;
+    return { kind: "oauth", signInUrl,
+      nextStep: `open the sign-in URL to authorize '${server}', complete sign-in, then ra mcp status: ${signInUrl}` };
+  } catch (error) {
+    return { kind: "unavailable",
+      nextStep: `sign-in auto-start unavailable (${scrubMcpText(error instanceof Error ? error.message : String(error)).slice(0, 200)}); manual next step: ${nextStep}` };
+  }
+}
+
+const pendingAuthAutoStarts = new Set<Promise<void>>();
+/** Await in-flight sign-in auto-starts (tests, graceful shutdown). */
+export async function flushMcpAuthAutoStarts(): Promise<void> {
+  while (pendingAuthAutoStarts.size) await Promise.allSettled([...pendingAuthAutoStarts]);
+}
+
+/**
+ * Record a 401/403 as a named auth-required state and auto-start sign-in
+ * (fire-and-forget, cooldown-guarded against 401 loops). Returns the state
+ * synchronously; the caller's session/call is never blocked or crashed.
+ * The error's message gains the exact next step exactly once.
+ */
+export function noteMcpAuthRequired(
+  server: string, cfg: McpServerEntry, error: McpAuthError,
+  opts: { onDiagnostic?: (d: McpLoadDiagnostic) => void; fetchImpl?: FetchImpl;
+    now?: number; autoStart?: boolean; context?: CommandContext } = {},
+): McpAuthRequiredState {
+  const now = opts.now ?? Date.now();
+  const key = `${server}\0${mcpConfigFingerprint(cfg, opts.context)}`;
+  const existing = mcpAuthStates.get(key);
+  const nextStep = mcpAuthNextStep(server, cfg, error.challenge);
+  const state: McpAuthRequiredState & { lastAutoStartAt: number } = existing ?? {
+    server, status: "auth-required", httpStatus: error.status, challenge: error.challenge,
+    nextStep, autoStart: "pending", attempts: 0, firstSeenAt: now, lastSeenAt: now,
+    lastAutoStartAt: -Infinity,
+  };
+  state.httpStatus = error.status;
+  state.challenge = error.challenge ?? state.challenge;
+  state.nextStep = state.signInUrl ? state.nextStep : nextStep;
+  state.attempts++;
+  state.lastSeenAt = now;
+  mcpAuthStates.set(key, state);
+  if (!error.message.includes("Next:"))
+    error.message = `${error.message}. Next: ${state.signInUrl ? `open the sign-in URL for '${server}', then ra mcp status` : nextStep}`;
+  const emit = (detail: string) => {
+    try { opts.onDiagnostic?.({ server, status: "auth-required", detail }); } catch { /* diagnostics never break a session */ }
+  };
+  if (opts.autoStart === false) {
+    state.autoStart = "disabled";
+    emit(`MCP server '${server}' auth-required (HTTP ${error.status}): ${nextStep}`);
+  } else if (now - state.lastAutoStartAt < MCP_AUTH_AUTOSTART_COOLDOWN_MS) {
+    state.autoStart = "cooldown";
+    emit(`MCP server '${server}' auth-required (HTTP ${error.status}, attempt ${state.attempts}): sign-in already auto-started — ${state.nextStep}`);
+  } else {
+    state.lastAutoStartAt = now;
+    state.autoStart = "pending";
+    const work = (async () => {
+      const started = await startMcpSignIn(server, cfg, { challenge: error.challenge, fetchImpl: opts.fetchImpl });
+      if (mcpAuthStates.get(key) !== state) return; // cleared/recovered meanwhile
+      state.nextStep = started.nextStep;
+      if (started.signInUrl) state.signInUrl = started.signInUrl;
+      state.autoStart = started.kind === "oauth" ? "started" : "unavailable";
+      emit(`MCP server '${server}' auth-required (HTTP ${error.status}): ${started.nextStep}`);
+    })().catch(() => { /* startMcpSignIn names its own failures */ });
+    pendingAuthAutoStarts.add(work);
+    void work.finally(() => pendingAuthAutoStarts.delete(work));
+  }
+  const { lastAutoStartAt: _ignored, ...pub } = state;
+  return pub;
+}
 
 // ---- Saved MCP tool lists (ROADMAP MCP resilience residual) ---------------
 // Sessions start without waiting on slow/dead MCP servers: a successful
@@ -921,7 +1206,7 @@ export async function loadMcpTools(
   const now = opts.now ?? Date.now();
   const emit = (d: McpLoadDiagnostic) => {
     try { opts.onDiagnostic?.(d); } catch { /* diagnostics never break startup */ }
-    if (d.status === "dropped" || d.status === "auth-walled" || d.status === "stale-version")
+    if (d.status === "dropped" || d.status === "auth-walled" || d.status === "auth-required" || d.status === "stale-version")
       console.error(d.detail);
   };
   const cachePath = opts.cachePath ?? null;
@@ -964,14 +1249,22 @@ export async function loadMcpTools(
       if (Array.isArray(tools) && tools.length > MCP_MAX_TOOLS_PER_SERVER)
         emit({ server: name, status: "dropped", detail: `MCP server '${name}': tool list capped at ${MCP_MAX_TOOLS_PER_SERVER} (${tools.length} offered)` });
       const shown = present(name, cfg, clean);
+      clearMcpAuthRequiredState(name); // recovered: sign-in/token now works
       emit({ server: name, status: "up", detail: `MCP server '${name}' up${client.serverInfo.version ? ` v${client.serverInfo.version}` : ""}: ${shown.length} tools` });
       if (cachePath)
         saveMcpToolCacheEntry(cachePath, name, mcpConfigFingerprint(cfg, context), clean, client.serverInfo, now);
       return shown;
     } catch (error) {
       context.signal?.throwIfAborted();
-      if (error instanceof McpAuthError)
+      if (error instanceof McpAuthError) {
+        // Named auth-required state + sign-in auto-start (fire-and-forget;
+        // session start already proceeded without this server).
+        noteMcpAuthRequired(name, cfg, error, {
+          onDiagnostic: emit, fetchImpl: opts.authFetchImpl, now: opts.now,
+          autoStart: opts.authAutoStart, context,
+        });
         emit({ server: name, status: "auth-walled", detail: `MCP server '${name}' dropped: ${error.message}` });
+      }
       else
         emit({ server: name, status: "dropped", detail: `MCP server '${name}' dropped: ${error instanceof Error ? error.message : String(error)}` });
       return [];
@@ -1133,6 +1426,7 @@ export class McpConnectionPool {
   constructor(
     private factory: McpClientFactory = defaultMcpClientFactory,
     private maxEntries: number = MCP_POOL_MAX_ENTRIES,
+    private authOpts: { fetchImpl?: FetchImpl; onDiagnostic?: (d: McpLoadDiagnostic) => void } = {},
   ) {}
 
   get size(): number { return this.entries.size; }
@@ -1198,9 +1492,13 @@ export class McpConnectionPool {
     // abort race, so an aborted caller cannot corrupt in-flight accounting
     // or skip eviction of a connection that later proves dead.
     work.then(
-      () => { entry.inFlight--; if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {}); },
+      () => { entry.inFlight--; clearMcpAuthRequiredState(server); if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {}); },
       (error) => {
         entry.inFlight--;
+        if (error instanceof McpAuthError)
+          noteMcpAuthRequired(server, cfg, error, {
+            onDiagnostic: this.authOpts.onDiagnostic, fetchImpl: this.authOpts.fetchImpl, context,
+          });
         const message = error instanceof Error ? error.message : String(error);
         if (/^MCP tools\/call error:/.test(message)) {
           // Server answered with a JSON-RPC error: connection is alive.
@@ -1236,6 +1534,7 @@ export class McpConnectionPool {
         const client = await entry.ready;
         if (!client.listTools) return null;
         const tools = sanitizeMcpTools(await client.listTools());
+        clearMcpAuthRequiredState(server);
         if (cachePath)
           saveMcpToolCacheEntry(cachePath, server, mcpConfigFingerprint(cfg, context), tools, client.serverInfo);
         onDiagnostic?.({ server, status: "up",
@@ -1246,8 +1545,14 @@ export class McpConnectionPool {
         if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {});
       }
     } catch (error) {
-      onDiagnostic?.({ server, status: "dropped",
-        detail: `MCP server '${server}': saved-list refresh on call failed (${error instanceof Error ? error.message : String(error)}) — cached tools kept` });
+      if (error instanceof McpAuthError)
+        noteMcpAuthRequired(server, cfg, error, {
+          onDiagnostic: onDiagnostic ?? this.authOpts.onDiagnostic,
+          fetchImpl: this.authOpts.fetchImpl, context,
+        });
+      else
+        onDiagnostic?.({ server, status: "dropped",
+          detail: `MCP server '${server}': saved-list refresh on call failed (${error instanceof Error ? error.message : String(error)}) — cached tools kept` });
       return null;
     }
   }

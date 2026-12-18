@@ -100,8 +100,9 @@ describe("budgeted parallel load: dead/slow/auth-walled drop by name", () => {
       const by = Object.fromEntries(diags.map((d) => [d.server, d]));
       expect(by.slow!.status).toBe("dropped");
       expect(by.slow!.detail).toMatch(/'slow' dropped.*startup budget/);
-      expect(by.walled!.status).toBe("auth-walled");
-      expect(by.walled!.detail).toMatch(/auth-walled \(HTTP 401\).*sign-in required/);
+      const walled = diags.find((d) => d.server === "walled" && d.status === "auth-walled")!;
+      expect(walled.detail).toMatch(/auth-required \(HTTP 401\).*sign-in required.*Next: run: ra mcp auth walled/);
+      expect(diags.some((d) => d.server === "walled" && d.status === "auth-required")).toBe(true);
       expect(by.dead!.status).toBe("dropped");
       expect(by.good!.status).toBe("up");
       expect(by.good!.detail).toContain("v1.0.0");

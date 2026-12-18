@@ -2393,10 +2393,35 @@ minimal arm); token hunger ≠ score. Queue, in order:
   on the installer file, untouched by this slice); anubis full
   **410 pass / 5 skip / 0 fail** across 43 files. No UI changed,
   no captures. *Residuals:* bench does not probe a given window;
-  token cap has no knowing caller yet; provider-config thinking
-  budget (thinkingBudgetFor) can raise the wire budget beyond the
-  effort-derived stamp — stamp names the effort companion, not a
-  config override. Reasoning-in-history field landed
+  token cap has no knowing caller yet.
+  *Residual closed 2026-12-18 (provider-config thinking, loop
+  iteration, `b2f9383`):* config thinking rode the bare 8192
+  max_tokens default — a budget >= 8192 crashed every native
+  Anthropic call at request build, a smaller one ate reply
+  headroom, and the stamp named only the effort companion. New
+  leaf `anubis/src/thinking-budget.ts` single-sources the config
+  shapes, validity band (1024..262144, ceiling PROVISIONAL) and
+  companion rule (explicit cap verbatim; else valid budget + 8192;
+  else default) across wire builder, agent effort seam, provider
+  budget gate and the settings stamp. Bench live lane + `ra
+  harness config` stamp the config budget for the named claude/*
+  model (`settingsInputsFromRaConfig` model arg); effort budget
+  still wins (wire precedence pinned); hostile config (non-object,
+  string budget, over-ceiling) never stamps and never leaks.
+  Explicit-cap collision and over-ceiling still fail fast by name
+  (two old collision pins updated deliberately). +5 tests
+  `ra/tests/output-cap-stamp.test.ts`, +1 net anubis; negative
+  control 6 fail pre-fix; scoped 89/0; full ra offline list 4
+  chunks temp-HOME **5,000 pass / 2 skip / 3 fail** — pack-
+  inventory temp-HOME x2 + brand drift, solo real-HOME **19/0**
+  after regen -> effective **5,003/0**, 2 skip (installer-dynamic
+  excluded: execution-risk flag on the installer file, untouched);
+  anubis full **411 pass / 5 skip / 0 fail** across 43 files;
+  bun build + --version clean. No UI changed, no captures.
+  *Residuals:* bench does not probe a given window; token cap has
+  no knowing caller yet; companion headroom applies to
+  `thinking: true` too (4096 -> sent 12288, was 8192) PROVISIONAL.
+  Reasoning-in-history field landed
   2026-12-16 (`12fa85f`, P11.3 kinds slice):
   `settings.reasoningInHistory` keep|strip|not-recorded
   (default not-recorded, hostile input never stamps).

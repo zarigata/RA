@@ -17,6 +17,13 @@
 //   regression-growth     failing-test count rising across observations
 //   reasoning-loop        ≥ maxReasoningWithoutEdits reasoning-heavy
 //                         steps with no edits
+//   stationarity          ≥ maxIdenticalSteps consecutive steps with
+//                         the identical tool signature, mutations or
+//                         not (P11.3 grok-build delta: its guard
+//                         nudges at 8 identical steps; RA's other
+//                         triggers all reset on mutation, so an
+//                         identical succeeding write loop was
+//                         invisible until the step bound)
 
 import { createHash } from "node:crypto";
 import type { FailureFingerprint } from "./failure-fingerprint.ts";
@@ -32,6 +39,8 @@ export interface StallThresholds {
   reasoningCharsThreshold: number;
   /** Signature similarity at/above which two failures count as the same. */
   similarityThreshold: number;
+  /** Consecutive identical tool signatures that count as stationary. */
+  maxIdenticalSteps: number;
 }
 
 export const DEFAULT_STALL_THRESHOLDS: StallThresholds = {
@@ -41,6 +50,7 @@ export const DEFAULT_STALL_THRESHOLDS: StallThresholds = {
   regressionGrowthThreshold: 2,
   reasoningCharsThreshold: 2000,
   similarityThreshold: 0.85,
+  maxIdenticalSteps: 8,
 };
 
 export type StallTrigger =
@@ -48,7 +58,8 @@ export type StallTrigger =
   | "dead-approach"
   | "no-progress"
   | "regression-growth"
-  | "reasoning-loop";
+  | "reasoning-loop"
+  | "stationarity";
 
 export interface StepObservation {
   step: number;
@@ -74,6 +85,7 @@ export interface StallVerdict {
     fingerprintClass?: string;
     fingerprintCount: number;
     noProgressCycles: number;
+    identicalSteps: number;
     reasoningWithoutEdits: number;
     failingTestsNow?: number | null;
     failingTestsBest?: number | null;
@@ -98,9 +110,17 @@ export class StallTracker {
   private lastFailing: number | null = null;
   private lastMutationStep = -1;
   private lastImprovementStep = -1;
+  private lastSignature: string | null = null;
+  private identicalSteps = 0;
 
   constructor(thresholds: Partial<StallThresholds> = {}) {
     this.thresholds = { ...DEFAULT_STALL_THRESHOLDS, ...thresholds };
+    // Hostile/non-finite stationarity bound falls back to the
+    // default; a bound under 2 would stall every second step.
+    const m = this.thresholds.maxIdenticalSteps;
+    if (!Number.isInteger(m) || m < 2 || m > 256) {
+      this.thresholds.maxIdenticalSteps = DEFAULT_STALL_THRESHOLDS.maxIdenticalSteps;
+    }
   }
 
   /** All fingerprints seen (for run records / experience provenance). */
@@ -141,6 +161,15 @@ export class StallTracker {
       this.lastFailing = obs.failingTests;
     }
 
+    // Stationarity streak: identical consecutive signatures only;
+    // a missing signature breaks the streak (no evidence, no claim).
+    if (obs.toolSignature && obs.toolSignature === this.lastSignature) {
+      this.identicalSteps += 1;
+    } else {
+      this.identicalSteps = obs.toolSignature ? 1 : 0;
+    }
+    this.lastSignature = obs.toolSignature ?? null;
+
     let fpEntry: { fp: FailureFingerprint; count: number; firstStep: number; mutationsSince: number; toolSignatures: Set<string> } | undefined;
     if (obs.fingerprint) {
       const key = this.fingerprintKey(obs.fingerprint);
@@ -176,6 +205,7 @@ export class StallTracker {
     const base = {
       fingerprintCount: fpEntry?.count ?? 0,
       noProgressCycles: this.noProgressCycles,
+      identicalSteps: this.identicalSteps,
       reasoningWithoutEdits: this.reasoningWithoutEdits,
       failingTestsNow: this.lastFailing,
       failingTestsBest: this.bestFailing,
@@ -197,6 +227,16 @@ export class StallTracker {
       return verdict(
         "regression-growth",
         `failing tests rose from best ${this.bestFailing} to ${this.lastFailing} (≥ +${this.thresholds.regressionGrowthThreshold}) — the approach is making things worse`,
+        obs.fingerprint,
+      );
+    }
+
+    // Stationarity fires even mid-mutation: the identical call
+    // succeeding repeatedly is the loop, progress or not.
+    if (this.identicalSteps >= this.thresholds.maxIdenticalSteps) {
+      return verdict(
+        "stationarity",
+        `${this.identicalSteps} consecutive identical tool steps (threshold ${this.thresholds.maxIdenticalSteps}) — the same call repeated is not converging, change approach or finish`,
         obs.fingerprint,
       );
     }
@@ -247,6 +287,8 @@ export class StallTracker {
   /** Reset cycle counters after an intervention (memory hit / mentor guidance / strategy change). */
   noteIntervention(): void {
     this.noProgressCycles = 0;
+    this.identicalSteps = 0;
+    this.lastSignature = null;
     this.reasoningWithoutEdits = 0;
     // Fingerprint history is evidence and survives; mutations-since
     // resets so a post-intervention repeat is judged on new behaviour.

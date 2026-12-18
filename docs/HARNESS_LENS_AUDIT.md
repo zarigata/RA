@@ -83,16 +83,79 @@ plans each and proves pinning from resolved-config diffs.
    2026-12-16; uncapped is deliberately not represented — budget
    gates own that call.
 
+## Re-attempt 2026-12-18 (loop iteration) — still no per-entry read
+
+Sources tried this iteration, public text only: the Lens Space
+page (README text only — views listed, no entry bodies), the
+leaderboard raw README (crawled 2026-12-18; confirms Lens covers
+every board harness except fx, claims source-linked; board
+settings live in its `docs/harness-settings.md`, not fetched as
+an entry), and web search for per-entry files (no indexed entry
+bodies returned). **Per-entry Lens detail remains unread**; the
+fragments below are secondary public sources, labelled as such,
+language/measurements only — nothing copied wholesale, no live
+or paid runs.
+
+New verified fragments vs the 2026-12-16 table:
+
+- **grok-build** (was entirely unverified): a secondary source-code
+  read (Substack deep-dive, crawled 2026-12-18) reports no
+  default turn budget, auto-compaction at 85% of window with the
+  summary prepared in the background, a stationarity guard
+  (identical consecutive steps hashed order-insensitively; nudge
+  at 8, stop at 12; reads/planning at 4/8; succeeding-but-
+  changeless calls stop at 4), and six permission modes. Board
+  pin per a secondary summary: Grok Build 1.0.77. Prompt text
+  and exact tool list still **unverified** — do not guess.
+- **pi**: four default tools are read/write/edit/bash; no
+  permission prompts, sandbox, subagents or plan mode by design
+  (Lens-author summary + profile essay, secondary). Auto-
+  compaction on by default and reasoning is kept in history
+  (`reasoning_content` resent) per the HF harness-adapters
+  correction reported 2026-12-01-ish (InfoQ summary) — this
+  resolves pi's reasoning-in-history as `keep`, directional.
+- **opencode**: 17 tools, model-aware edit surface (apply_patch
+  for GPT-family, search/replace otherwise), system prompt
+  selected by model-id substring (secondary source audit
+  summary). Compaction reports **conflict**: the arXiv fragment
+  said prune+auto-compaction in that study's config; HF adapter
+  reporting says OpenCode does not auto-compact by default.
+  Recorded as a conflict, not resolved — config-dependent.
+- **mini-swe-agent**: ~100-line core loop, single bash tool,
+  history never compacted, step+cost caps (secondary audit
+  summary; consistent with the arXiv fragment).
+- **claude-code**: no new fragment this iteration beyond the
+  2026-12-16 table.
+
+Deltas queued from this re-attempt:
+
+7. **Stationarity guard** (grok-build): RA's stall triggers all
+   reset on mutation, so an identical succeeding write loop was
+   invisible until the step bound. Landed 2026-12-18 as the
+   `stationarity` stall trigger (8 consecutive identical tool
+   signatures, PROVISIONAL bound matching the reported nudge
+   point; intervention resets the streak). Not yet an ablation
+   variable / resolved-config field — residual.
+8. **Model-aware edit protocol / prompt selection** (opencode):
+   candidate `edit-protocol` target values now exist
+   (apply-patch vs search-replace by model family); RA profiles
+   already pin edit format per profile, so this is a profile-
+   authoring delta, not a new kind. No change claimed.
+9. **Compaction threshold value** (grok-build 0.85 vs RA 0.55):
+   existing `compaction` variable can plan 0.85; recorded/mocked
+   only until director budgets a live arm.
+
+
 ## Residuals
 
 - Full Lens per-entry read (all five, prompts/tools/compaction/
   permissions with source links) — blocked on JS-only Space
   offline; retry with live browser or Lens export.
-- grok-build prompt/tools/compaction entirely unverified.
+- grok-build prompt text + exact tool list unverified
+  (compaction/stationarity/permissions secondary-sourced above).
 - arXiv preamble/compaction fragments are that study's pinned
   versions, not the board's current versions — directional only.
-- Live enforcement of the scaffolding kinds above (bash-only
-  scaffold, compaction none/prune in the live loop,
-  reasoning-in-history keep/strip in history assembly, uncapped
-  loop bound): not implemented, not claimed. The kinds plan and
-  record only (recorded/mocked lane).
+- Stationarity guard is live in the stall detector but is not
+  yet an ablation variable or resolved-config field.
+- Live ablation runs of any kind above need director budget;
+  planning/recorded lanes only.

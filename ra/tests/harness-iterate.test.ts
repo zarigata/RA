@@ -461,7 +461,7 @@ describe("proposal build / apply / revert", () => {
       const mod = (await import(tempPath)) as typeof import("../src/harness/matrix.ts");
       const reloaded = mod.listHarnessProfiles().find((p) => p.id === target.id)!;
       expect(profileHash(reloaded)).toBe(profileHash(target));
-      expect(mod.listHarnessProfiles()).toHaveLength(120);
+      expect(mod.listHarnessProfiles()).toHaveLength(121);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -7,6 +7,16 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-18, daily meta-watch)
+
+121 profiles. +`sabi-noema-1.5` (open-weight 27B, Apache 2.0,
+Dec 17; Qwen3.8-27B + LoopRes second pass — stock runtimes
+silently skip it without Sabi's patch; maker numbers only,
+TB 2.1 78.7 vendor harness). Alias pins prove it does not fall
+into its qwen3.8-27b base and bare `noema-1.5` (unrelated
+NoemaAI namesakes) never claims it. Smoke-passed only — not
+tuned. Smoke gate: **5814/5814 across 121 profiles**.
+
 ## Coverage (2026-12-17, daily meta-watch)
 
 120 profiles. +`deepseek-v4.1-flash-1214` (Dec-14 checkpoint

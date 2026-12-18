@@ -6,6 +6,113 @@
 
 ---
 
+## 2026-12-18 — Perplexity writer+critic agent; Sabi Noema-1.5 local 27B with silent-degradation trap; DeepSeek split deepens
+
+Web sweep Dec 17-18 (sources linked; vendor numbers labelled).
+Headline: **orchestration is the product** — Perplexity's new coding
+agent tops AA's Coding Agent Index with a writer+critic pair, not a
+single model; and the strongest new local model can silently run at
+two-thirds depth in a stock runtime. Both are RA-shaped problems.
+
+### 1. Perplexity for Engineering (Dec 17) — EXTENDED (harness > model)
+
+- Coding agent in Mac app + CLI (macOS/Linux), Pro/Max/Enterprise:
+  switch frontier models mid-task on one shared harness ("Code
+  Mode"), pair writer+reviewer, import chats/skills/remote MCP from
+  Claude Code and Codex, Connected Devices (laptop/workstation/GPU
+  server), persistent Teammates. Windows/browser "soon" [vendor].
+- AA Coding Agent Index v2.1: Perplexity CLI **60.2** (Gemini 4
+  Carbon writes, Claude Opus 5.5 reviews) vs Copilot Fusion 60.1,
+  Antigravity/Neon 58.6, Claude Code/Fable 5.2 58.5 — AA's own page
+  read Dec 18 shows the same 60.2/60.1; AA itself called it a tie
+  at 60. Cost claim [vendor]: Opus 5.5 high $3.04/task vs $4.31 in
+  Claude Code, TB 4.1 pass 56% vs 55%.
+  [On The Wire](https://onthewire.ai/article/perplexity-launches-perplexity-for-engineering-a-coding-agent-that-can-switch-mo) ·
+  [ETN](https://etn.media/articles/2026-12-18-perplexitys-coding-agent-bets-on-orchestration-what-leaders-should-believe) ·
+  [Dealroom](https://dealroom.co/news/183106-perplexity-ships-coding-agent-that-switches-models-mid-task/)
+- RA read: writer+critic pairing + model-switch-mid-task on a
+  model-agnostic harness is RA's tribunal/MoA thesis CONFIRMED by a
+  frontier entrant; the differentiator left is evidence (typed
+  errors, provenance, budgets) + local lane. Queue: mid-task model
+  switch UX parity check (session state survives switch, harness
+  re-resolves per model — verify + pin, or queue the gap).
+
+### 2. Sabi Noema-1.5 (Dec 17) — new local family, silent-degradation hazard
+
+- Open-weight 27B (Apache 2.0), built on Qwen3.8-27B + LoopRes:
+  router sends each token through layers 16-47 a second time
+  (96 layer visits/token). Stock vLLM/SGLang/llama.cpp load it
+  silently WITHOUT the second pass — a third of the compute gone,
+  answers still plausible. Needs Sabi patches per runtime; verify
+  via startup log lines ("loopres = R=2" etc). GGUF Q4_K_M 16 GB;
+  realistic agent minimum ~24 GB GPU / 32 GB unified [secondary].
+- Maker numbers [vendor harness, closed models via OpenRouter max
+  effort]: TB 2.1 78.7 (base Qwen3.8-27B 73.0, Haiku 5.5 70.8),
+  tau2-bench tool use 92.1, DeepSWE 50.4 (GPT-6 Luna 62.0 ahead),
+  SWE Multilingual 77.3, MCPMark 76.4. Not independent; no profile
+  number cited as bare-model truth.
+  [i10X](https://i10x.ai/news/sabi-noema-1-5-local-coding-model-loopres-llama-cpp-patch)
+- RA action: `sabi-noema-1.5` profile lands today (local-large,
+  distinct from qwen3.8-27b base and from unrelated NoemaAI
+  namesakes; notes carry the LoopRes patch requirement).
+  Smoke-passed only, not tuned. Queue: local-runtime degraded-load
+  warning — when a profile declares required runtime features
+  (e.g. LoopRes), RA's local discovery should warn by name that a
+  stock runtime silently under-runs it.
+
+### 3. Usage — DeepSeek split EXTENDED, sources disagree by window
+
+- BenchLeader (OpenRouter, week to Dec 18): 1017 **25.2%**,
+  1214 **21.4%** (was 12.4% Dec 17), Muse Ember 1.1 7.0%,
+  Opus 5.5 3.3%; Claude Code busiest app 19.6T/week; T3 Code turns
+  Claude Code 61.3% / Codex 21.0% (30d to Dec 17).
+  [BenchLeader usage](https://www.benchleader.com/usage)
+- Daily-window trackers read hotter (1214 ~49% of tracked daily
+  tokens) — different window/denominator, NOT merged with the
+  weekly shares above. Direction agrees: 1214 is eating 1017.
+  [Tidelines](https://tidelines.ai/openrouter-rankings)
+- OpenRouter Universe 2026 (Dec 17): 3.2 quadrillion tokens in
+  2026, 27x 2025; most-used DeepSeek V4.1 Flash, top spend Claude
+  Opus 5.5 (8%). Cheap Flash volume / frontier spend CONFIRMED.
+  [AIFire](https://www.aifire.co/p/openrouter-universe-2026-shows-how-ai-usage-grew)
+
+### 4. Harness pace + boards
+
+- Dec 17 releases: Claude Code 2.1.352, Codex CLI 0.179.0,
+  OpenCode 2.6.3 (2.6.0 same day, breaking); December to Dec 18:
+  157 stable releases across 17/21 tracked agents. Pace CONFIRMED.
+  [tesseract](https://tesseract.dev/reports/coding-agents/month/2026-12/) ·
+  [AgentVera changelog](https://agentvera.dev/en/agent-changelog/)
+- Boards: no TB 4.1 / SWE-bench Verified/Pro / Aider / LiveCodeBench
+  move found Dec 17-18 — Copilot Fusion 71.2% TB top stands from
+  Dec 17 read; stale boards still not cited.
+- MCP/skills: Skills-over-MCP (SEP-2640) spreading — n8n workflows-
+  in-skills preview Dec 15, Cloudflare MCP portals pass skills
+  through (Dec 14; permission stops at server level, not per-skill).
+  RA's approved-skills auto-surface residual stays director-gated;
+  per-skill permission granularity noted for that call.
+  [Beyond the News](https://beyondthe.news/dossiers/n8n-skills-over-mcp-github-sync-reviewed-updates-december-2026) ·
+  [vibefix](https://vibefix.work/en/explore/cloudflare-mcp-portals-skills-over-mcp-december-2026)
+
+### 5. Local scene
+
+- Ollama v0.40.24 (Dec 18), llama.cpp v1.2.0 (Dec 16), ggml v1.3.0
+  — runtimes moving again after the quiet Dec 14-17 stretch
+  CORRECTED. No new Ollama library coding pick displaces Dec 4
+  picks yet; Noema-1.5 is GGUF/patch-route, not an Ollama tag.
+  [Local Model Watch](https://localmodelwatch.tsuchitsuchi.com/en/engines-en/)
+
+### Queue added today
+
+- `sabi-noema-1.5` profile (landed today, smoke only) + local
+  degraded-load warning for profiles with required runtime
+  features (LoopRes class).
+- Mid-task model-switch parity: verify session/harness behaviour
+  on switch vs Perplexity shape; pin or queue gap.
+- Watch: Perplexity AA number independent replication; Noema-1.5
+  upstream LoopRes support (llama.cpp/vLLM/MLX) + independent
+  numbers before any tuned claim.
+
 ## 2026-12-17 — DeepSeek 1214 official TB corrects vendor; usage splits three ways; harness release pace
 
 Web sweep Dec 16-17 (sources linked; vendor numbers labelled).

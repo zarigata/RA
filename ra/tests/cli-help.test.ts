@@ -4,7 +4,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMMAND_GROUPS, COMMAND_HELP, COMMAND_NAMES, COMMAND_SUBCOMMANDS, commandsByGroup, didYouMean, formatCommandHelp, subcommandsFor } from "../src/cli-help.ts";
 import { forceNoColor, noColorForced, stripAnsi } from "../src/cli-output.ts";
@@ -120,13 +121,44 @@ describe("--json coverage", () => {
   });
 
   test("sessions --json is metadata only (no transcript bodies)", () => {
-    const r = run("sessions", "--json");
-    expect(r.code).toBe(0);
-    expect(r.out).not.toContain('"content"');
-    const body = JSON.parse(r.out);
-    expect(Array.isArray(body.sessions)).toBe(true);
-    for (const s of body.sessions) {
-      expect(Object.keys(s).sort()).toEqual(["created", "cwd", "id", "messages", "model", "status"]);
+    // Isolated temp-HOME store (2026-12-18): the real store reached
+    // 6,454 sessions / 1.24 MB of JSON, over spawnSync's 1 MB maxBuffer
+    // — the spawn was killed (status null) and this test failed on
+    // any well-used machine. Seed transcript bodies so the
+    // metadata-only assertion still has something to exclude.
+    const home = mkdtempSync(join(tmpdir(), "ra-cli-help-sess-"));
+    try {
+      const dir = join(home, ".ra", "sessions");
+      mkdirSync(dir, { recursive: true });
+      for (let i = 1; i <= 3; i++) {
+        writeFileSync(join(dir, `sess-${i}.json`), JSON.stringify({
+          id: `sess-${i}`,
+          cwd: `/tmp/proj-${i}`,
+          messages: [{ role: "user", content: `transcript body ${i}`, ts: 1 }],
+          simpleMode: false,
+          created: 1_000 + i,
+          updated: 2_000 + i,
+          modelOverride: `model-${i}`,
+        }));
+      }
+      const spawned = spawnSync(process.execPath, [CLI, "sessions", "--json"], {
+        encoding: "utf-8",
+        timeout: 60_000,
+        env: { ...process.env, HOME: home },
+      });
+      expect(spawned.status).toBe(0);
+      const out = spawned.stdout ?? "";
+      expect(out).not.toContain('"content"');
+      expect(out).not.toContain("transcript body");
+      const body = JSON.parse(out);
+      expect(Array.isArray(body.sessions)).toBe(true);
+      expect(body.sessions.length).toBe(3);
+      expect(body.total).toBe(3);
+      for (const s of body.sessions) {
+        expect(Object.keys(s).sort()).toEqual(["created", "cwd", "id", "messages", "model", "status"]);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

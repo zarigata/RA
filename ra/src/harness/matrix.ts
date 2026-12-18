@@ -550,6 +550,10 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
     notes: "24GB-class local pick (262K, vision). FeverBug's configured small model family (qwen3.8:latest). Feverdream served ids (inferred mapping): qwen38-super, tsdata-qwen3.8 (route BROKEN 2026-12-05: gateway 'model qwen3.8 does not exist'), tsdata-qwen3.8-27b-uncensored.",
   }),
+  profile("sabi-noema-1.5", "Sabi Noema-1.5 27B (local)", "sabi", "local-large", ["sabi-noema-1.5"], {
+    roles: { planner: 4, builder: 5, critic: 3, scout: 3 },
+    notes: "Meta-watch 2026-12-18: open-weight 27B (Apache 2.0, Dec 17) on Qwen3.8-27B + LoopRes second pass through layers 16-47. SILENT-DEGRADATION HAZARD: stock vLLM/SGLang/llama.cpp load it without the second pass (a third of compute gone, answers still plausible) — needs Sabi's per-runtime patch, verified via startup log (loopres = R=2). Maker numbers only [vendor harness]: TB 2.1 78.7 vs base 73.0, tau2 tool use 92.1, DeepSWE 50.4. Bare 'noema-1.5' deliberately NOT an alias (unrelated NoemaAI namesakes). Smoke-passed only — not tuned until live evals land.",
+  }),
   profile("devstral-24b", "Devstral 24B (local)", "mistral", "local-large", ["devstral"], {
     editFormat: "search-replace",
     roles: { planner: 3, builder: 4, critic: 2, scout: 3 },

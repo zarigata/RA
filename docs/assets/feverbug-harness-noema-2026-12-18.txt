@@ -1,0 +1,42 @@
+RA daily 2026-12-18 — Sabi Noema-1.5 profile + sessions spawn isolation (logic step, CLI capture)
+FeverBug harness matrix — 121 profiles (P4.3 top-100 + P6.4 coverage fill)
+  claude-opus-5.5        frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  claude-opus-5          frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+sabi-noema-1.5 → generic (mid-cloud, exact match)
+selection: candidate sabi-noema-1.5 fp 5ddb302fe617bfd6 — generic default: profile 'sabi-noema-1.5' has no current valid live evidence of benefit over generic (no paired live evidence on record); explicit experimental override preserves operator choice
+Generic (mid-cloud defaults) (generic)
+  family generic · tier mid-cloud · eval provisional
+  context window 256,000 · budget 160,000 · pressure low 0.72 / critical 0.9
+  prompt markdown · tools native (repair lenient ×2) · edits search-replace
+  temperature 0.2 · reasoning medium · retry ×3 · self-review on-failure
+  compaction @55% window · verbatim tail 6 · re-inject ≤5 files · tool output 10000 chars head+tail
+  roles planner 4 builder 4 critic 3 scout 4 (best: builder)
+  cost mid · latency fast
+  checkpoint unknown
+  notes: Constant-scaffold baseline for bench A/B (P4.10). Not a tuned profile.
+noema-1.5 → generic (mid-cloud, inferred match)
+selection: candidate noema-1.5 fp c172fcb5669b36f9 — generic default: profile 'noema-1.5' has no current valid live evidence of benefit over generic (no paired live evidence on record); explicit experimental override preserves operator choice
+{
+  "sessions": [
+    {
+      "id": "/tmp/ra-sess-bMpox4",
+      "cwd": "/tmp/ra-sess-bMpox4",
+      "created": 1797596622325,
+      "messages": 2,
+      "model": null,
+      "status": "saved"
+    },
+    {
+      "id": "/tmp",
+      "cwd": "/tmp",
+      "created": 1797532115398,
+      "messages": 16,
+      "model": null,
+      "status": "saved"
+    }
+  ],
+  "total": 6454,
+  "offset": 0,
+  "limit": 2,
+  "truncated": true
+}

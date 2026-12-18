@@ -49,7 +49,9 @@ describe("piped CLI output (spawned)", () => {
     { argv: ["config", "show", "--json"], json: true },
     { argv: ["config", "validate", "--json"], json: true },
     { argv: ["splash"] },
-    { argv: ["sessions", "--json"], json: true },
+    // --limit bounds the page: the unbounded list passed spawnSync's
+    // 1 MB maxBuffer on a 6,454-session real store (2026-12-18).
+    { argv: ["sessions", "--limit", "5", "--json"], json: true },
     { argv: ["completions", "bash"] },
     { argv: ["boguscmd"] },
   ];

@@ -161,6 +161,7 @@ ra/tests/subagents.test.ts
 ra/tests/swarm.test.ts
 ra/tests/swarm-discovery.test.ts
 ra/tests/symbols.test.ts
+ra/tests/system-instruction.test.ts
 ra/tests/tools-ra76.test.ts
 ra/tests/tree.test.ts
 ra/tests/tui-history.test.ts

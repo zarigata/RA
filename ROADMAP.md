@@ -2091,6 +2091,57 @@ minimal arm); token hunger ≠ score. Queue, in order:
   no captures. Residuals unchanged: per-entry Lens read,
   grok-build unverified, no live ablation runner without director
   budget.
+  *Prompt bench seam closed 2026-12-18 (loop iteration,
+  `7cf3a96`):* same mislabel class — the prompt ablation variant
+  set `ArmRunConfig.systemInstruction`, but the bench seam
+  dropped it (`scaffoldPoliciesFromArmRunConfig` carried no
+  instruction, `buildScaffold` always used the arm default head,
+  live lane never passed `scaffold.system` to `runTaskAgent`),
+  so a variant would silently run the default instruction under
+  its variant label. Now `ScaffoldPolicies.systemInstruction`
+  end-to-end: new leaf resolver `ra/src/system-instruction.ts`
+  (non-empty, <=8000 chars — planner `MAX_PROMPT_CHARS`
+  re-exports its cap, one source; hostile refused by name with
+  type/length only, raw text never echoed, valid text verbatim);
+  `runTaskAgent` opt-in replaces ONLY the role-prompt head
+  (access-mode/language/project-memory/files/tool-hint pinned),
+  rides continuations/escalation/subagent spawns, run record
+  stamps hash+chars only (`ContextStats.systemInstruction`);
+  scaffold system = instruction+hint (generic/profile) or whole
+  instruction (bare/minimal), version gains `+prompt=<sha256-16>`
+  after `+maxsteps=` (hash only, deterministic); bridge carries
+  the instruction only when it differs from the arm default
+  (profile custom head carries; base arms = no policy; hostile
+  hand-built refuses at bridge); both lanes re-validate before
+  any model call/replay, live lane spreads it into run options;
+  resolved-config stamps instruction+hint / whole instruction
+  as `provided` (hash/chars there, raw text only in local
+  `scaffoldPolicies` meta/row/summary stamps — operator-supplied
+  measurement config, kept so runs stay reproducible/resumable);
+  resume under a different prompt refuses via the suffix check,
+  same prompt resumes. Explicit arm-default instruction via
+  direct policy: suffix marks opt-in and run options always
+  carry it (scaffold cannot know its arm default; behaviour
+  identical). Unset = version/prompt/options/records
+  byte-identical. Proof: `ra/tests/system-instruction.test.ts`
+  8/0 (new, registered in `scripts/offline-tests.txt`; resolver
+  hostile matrix + no-echo, fake-provider head swap with
+  files/hint/read-only pinned, subagent inheritance, hostile
+  zero model calls) + `ra/tests/bench-scaffold-policies.test.ts`
+  17/0 (+3: scaffold systems/explicit-default, bridge
+  base/variant/profile-custom/hostile, runBench stamps +
+  resolved hash/chars + resume same/different prompt, lane
+  hostile); negative control pre-fix src 12 pass / 13 fail;
+  scoped neighbours 140 pass / 1 contention timeout
+  (bench Board 5 s), solo 32/0 -> effective 141/0; full ra
+  offline temp-HOME 4 chunks 4,508 pass / 5 fail — pack-inventory
+  temp-HOME x2 + webfetch + daemon-SSE-cap + brand-inventory
+  drift, all solo-proven outside slice (real-HOME 7/0, 46/0,
+  17/0; brand regen + 12/0) -> effective 4,513/0; anubis
+  offline list 401 pass / 2 skip / 0 fail across 41 files
+  (temp- and real-HOME identical). No UI changed, no captures.
+  Residuals unchanged: per-entry Lens read, grok-build
+  unverified, no live ablation runner without director budget.
 - [x] **P11.4 — Settings-record parity.** Resolved-config (P10.3)
   gains their settings-record fields where missing:
   context/output given-vs-assumed, compaction policy, sampling,

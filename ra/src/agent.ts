@@ -41,6 +41,11 @@ import { CheckUnavailableError, guardCheck, checkFailureMode } from "./check-fai
 import { ApprovalBroker, brokerFromConfig, bashPrefixFor, editDiffPreview, type ApprovalRequest, type PermissionMode } from "./approvals.ts";
 import { BudgetError } from "./exit-codes.ts";
 import { assessModelSwitch, classifyTurn, prefixTokensEst, turnEffort } from "./cache-routing.ts";
+import { attributeSteering, beginSharedSurfaceRun, normalizeSteerer, type SharedRunStamp, type SharedSurfaceRunOptions } from "./shared-surface.ts";
+import type { SteerNote } from "./steer.ts";
+
+/** Steering poll yield: legacy plain text (local "user") or an attributed note. */
+export type SteerPollResult = Array<string | SteerNote>;
 import { isAirgapped, localizeModel } from "./airgap.ts";
 import { loadMcpTools, McpClient, McpHttpClient, McpSseClient, isHttpConfig, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
@@ -203,6 +208,11 @@ export interface TaskResult {
    *  run, the longest consecutive streak, and the bound in force.
    *  Present only when at least one blank reply occurred. */
   blankReplyGuard?: { bound: number; replies: number; maxStreak: number };
+  /** ROADMAP 506: present only on shared-surface runs — service
+   *  identity stamp, personal-secret env names dropped (names
+   *  only), append-only per-human steering attribution. Absent on
+   *  local runs, whose records are unchanged. */
+  sharedSurface?: SharedRunStamp;
 }
 
 export interface FallbackEvent {
@@ -560,7 +570,7 @@ export interface HarnessToolContext {
   /** P8 W1-M9: structured question surface (TUI prompt); absent = headless policy. */
   questionSurface?: (question: string, options: string[]) => Promise<string | null>;
   /** P8 W1-M8: steer inbox poll — returns queued steering notes for this run. */
-  steerPoll?: () => string[];
+  steerPoll?: () => SteerPollResult;
 }
 
 const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|TASK|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
@@ -1425,7 +1435,7 @@ export interface RunTaskAgentOptions {
   /** P8 W1-M9: structured question surface. */
   questionSurface?: (question: string, options: string[]) => Promise<string | null>;
   /** P8 W1-M8: steer inbox poll for this run. */
-  steerPoll?: () => string[];
+  steerPoll?: () => SteerPollResult;
   /** P6.4 bench seam: caller-owned repair counters (attempted/failed
    * tool calls), accumulated across the run incl. failure paths. */
   repairTotals?: { attempts: number; failures: number };
@@ -1469,6 +1479,13 @@ export interface RunTaskAgentOptions {
    * are refused by name before the run starts.
    */
   toolSet?: ToolSetPreset;
+  /** ROADMAP 506: this run was launched from a shared surface
+   *  (Board remote, chat bridge). It executes under the surface's
+   *  service identity, personal-secret env is dropped by name
+   *  before the run loads it, and every steering input must be
+   *  attributed to a named human in the run record. Absent = local
+   *  run, unchanged. */
+  sharedSurface?: SharedSurfaceRunOptions;
 }
 
 export async function runTaskAgent(
@@ -1483,8 +1500,36 @@ export async function runTaskAgent(
   resolveReasoningInHistory(opts.reasoningInHistory);
   resolveToolSet(opts.toolSet);
   const maxSteps = opts.maxSteps ?? 16;
-  return withAgentRun({ limits: config.agent_limits, tree: activeTracker, renderer: activeStreamRenderer, signal: ctx.signal }, () =>
-    withAgentScope(role, task, () => runAdaptive(role, task, config, ctx, env, maxSteps, opts)));
+  // ROADMAP 506: shared-surface runs load no personal-secret env
+  // and stamp the service identity + per-human steering
+  // attribution on the run record. The wrapper below is the only
+  // steering door, so attribution cannot be skipped or rewritten:
+  // an unnamed/reserved steerer on a shared surface is refused by
+  // name before the note reaches the conversation.
+  let sharedStamp: SharedRunStamp | undefined;
+  let runEnv = env;
+  let runOpts = opts;
+  if (opts.sharedSurface) {
+    const begun = beginSharedSurfaceRun(opts.sharedSurface, env);
+    sharedStamp = begun.stamp;
+    runEnv = begun.env;
+    const innerPoll = opts.steerPoll;
+    runOpts = {
+      ...opts,
+      steerPoll: () => {
+        const notes = innerPoll ? innerPoll() : [];
+        return notes.map((note) => {
+          const from = typeof note === "string" ? "user" : note.from;
+          const ts = typeof note === "string" ? Date.now() : note.ts;
+          sharedStamp = attributeSteering(sharedStamp!, from, ts);
+          return typeof note === "string" ? note : { ...note, from: normalizeSteerer(from, { requireHuman: true }) };
+        });
+      },
+    };
+  }
+  const result = await withAgentRun({ limits: config.agent_limits, tree: activeTracker, renderer: activeStreamRenderer, signal: ctx.signal }, () =>
+    withAgentScope(role, task, () => runAdaptive(role, task, config, ctx, runEnv, maxSteps, runOpts)));
+  return sharedStamp ? { ...result, sharedSurface: sharedStamp } : result;
 }
 
 /**
@@ -1569,7 +1614,7 @@ async function runAdaptive(
 async function executeTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxSteps: number,
-  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => string[]; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset } = {},
+  opts: { continuation?: number; modelOverride?: string; objective?: string; stats?: ContextStats; softStepLimit?: boolean; harnessProfileId?: string; pinModel?: boolean; toolRole?: string; onEvent?: (event: AgentRunEvent) => void; usageTotals?: { tokensIn: number; tokensOut: number; costUsd: number; estimated: boolean }; repairTotals?: { attempts: number; failures: number }; stageTimings?: StageTimer; experienceStore?: ExperienceStore; mentorTransport?: MentorTransport; tribunalTransport?: ModelReviewTransport; effort?: import("./harness/wiring.ts").UserEffort; approvals?: ApprovalBroker; permissionMode?: PermissionMode; editReview?: "review" | "auto"; allowedTools?: string[]; maxBudgetUsd?: number; questionSurface?: (question: string, options: string[]) => Promise<string | null>; steerPoll?: () => SteerPollResult; compactionPolicy?: CompactionPolicyKind; reasoningInHistory?: ReasoningInHistory; toolSet?: ToolSetPreset } = {},
 ): Promise<TaskResult> {
   // readFingerprints reset per run: optimistic-concurrency baselines are
   // per agent session, so a subagent never inherits (and silently
@@ -2579,10 +2624,15 @@ async function executeTaskAgent(
       messages.push({ role: "assistant", content: last });
     }
     // P8 W1-M8: steering notes queued mid-run join the conversation
-    // before the next tool call, labelled as user steering.
+    // before the next tool call, labelled with their steerer
+    // (ROADMAP 506 attribution; legacy plain text stays "user").
     if (opts.steerPoll) {
       for (const note of opts.steerPoll()) {
-        messages.push({ role: "user", content: `[steering from user mid-run] ${note}` });
+        if (typeof note === "string") {
+          messages.push({ role: "user", content: `[steering from user mid-run] ${note}` });
+        } else {
+          messages.push({ role: "user", content: `[steering from ${normalizeSteerer(note.from)} mid-run] ${note.text}` });
+        }
       }
     }
 

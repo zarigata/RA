@@ -13,6 +13,8 @@ import { isUserCancel } from "./ollama.ts";
 import { saveLastRun, formatResultLine, formatLaneLine, formatIntentLine, formatPreferLine, type StageTiming } from "./last-run.ts";
 import { appendHistory } from "./history.ts";
 import { detectIntent } from "./intent.ts";
+import { attributeSteering, beginSharedSurfaceRun, normalizeSteerer, type SharedRunStamp, type SharedSurfaceRunOptions } from "../../ra/src/shared-surface.ts";
+import type { SteerNote } from "../../ra/src/steer.ts";
 import { HELLO_PY_STUB, ensureHelloPyBody } from "./hello-py.ts";
 
 const ROLE_PROMPTS: Record<string, string> = {
@@ -44,6 +46,8 @@ export interface RunResult {
   plan?: import("../../ra/src/plan-mode.ts").PlanArtifact;
   planStatus?: "approved" | "rejected" | "awaiting" | "plan-only";
   planBlocked?: string;
+  /** ROADMAP 506: shared-surface service-identity stamp (absent on local runs). */
+  sharedSurface?: SharedRunStamp;
 }
 
 export function loadConfig(root: string): RaConfig {
@@ -161,7 +165,11 @@ export interface RunFullDevTaskOptions {
   configOverrides?: Record<string, string>;
   /** P8 W1-M9/M8: question surface + steer poll (TUI). */
   questionSurface?: (question: string, options: string[]) => Promise<string | null>;
-  steerPoll?: () => string[];
+  steerPoll?: () => Array<string | SteerNote>;
+  /** ROADMAP 506: shared-surface launch (Board remote, chat bridge) —
+   *  service identity stamp, personal-secret env dropped by name
+   *  before config/env load, steering attributed per human. */
+  sharedSurface?: SharedSurfaceRunOptions;
 }
 
 export async function runFullDevTask(
@@ -170,7 +178,23 @@ export async function runFullDevTask(
 ): Promise<RunResult> {
   const root = opts.root ?? join(import.meta.dir, "..");
   const workDir = opts.cwd ?? process.cwd();
-  const env = loadEnv(root);
+  // ROADMAP 506: on a shared surface the personal-secret env is
+  // dropped by name before anything loads it (config overrides and
+  // stage runs alike); the stamp rides the run record.
+  let sharedStamp: SharedRunStamp | undefined;
+  let env = loadEnv(root);
+  if (opts.sharedSurface) {
+    const begun = beginSharedSurfaceRun(opts.sharedSurface, env);
+    sharedStamp = begun.stamp;
+    env = begun.env;
+  }
+  const steerPoll = sharedStamp
+    ? () => (opts.steerPoll ? opts.steerPoll() : []).map((note) => {
+        const from = typeof note === "string" ? "user" : note.from;
+        sharedStamp = attributeSteering(sharedStamp!, from, typeof note === "string" ? Date.now() : note.ts);
+        return typeof note === "string" ? note : { ...note, from: normalizeSteerer(from, { requireHuman: true }) };
+      })
+    : opts.steerPoll;
   if (opts.bare) process.env.RA_BARE = "1";
   let config: RaConfig;
   if (opts.bare) {
@@ -256,7 +280,7 @@ export async function runFullDevTask(
           ...(opts.editReview ? { editReview: opts.editReview } : {}),
           ...(opts.effort ? { effort: opts.effort } : {}),
           ...(opts.questionSurface ? { questionSurface: opts.questionSurface } : {}),
-          ...(opts.steerPoll ? { steerPoll: opts.steerPoll } : {}),
+          ...(steerPoll ? { steerPoll } : {}),
         });
       stageTokensIn = result.tokensIn ?? 0;
       stageTokensOut = result.tokensOut ?? 0;
@@ -389,7 +413,7 @@ export async function runFullDevTask(
     console.log("again: ra again --quick --verify");
   }
 
-  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, ...(planArtifact ? { plan: planArtifact, planStatus, ...(planBlocked ? { planBlocked } : {}) } : {}) };
+  return { task, stages: plan.stages, outputs, summary, filesWritten, tokensIn: runTokensIn, tokensOut: runTokensOut, costUsd: runCostUsd, ...(planArtifact ? { plan: planArtifact, planStatus, ...(planBlocked ? { planBlocked } : {}) } : {}), ...(sharedStamp ? { sharedSurface: sharedStamp } : {}) };
   });
 }
 

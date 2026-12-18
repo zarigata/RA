@@ -21,6 +21,7 @@ import { loadRaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { appendMessage, loadSession, saveSession } from "./session.ts";
 import { plainApprovalText, plainFileName, plainMessageText } from "./plain-words.ts";
+import { normalizeSteerer, serviceIdentityFor, type SharedRunStamp, type SharedSurfaceRunOptions } from "../shared-surface.ts";
 
 export type BoardRunStatus = "idle" | "running" | "waiting-approval" | "done" | "failed" | "stopped";
 
@@ -97,17 +98,31 @@ export interface BoardRunSnapshot {
   privateFile: boolean;
   /** Skill this run follows (Board "Use this skill"), else null. */
   skill: { name: string; source: string; plainName: string } | null;
+  /** ROADMAP 506: service identity id on shared-surface (remote
+   *  Board) runs, e.g. "svc:board-remote"; null on local runs. */
+  serviceIdentity: string | null;
+  /** Human who launched a shared-surface run, when named. */
+  launchedBy: string | null;
+  /** Personal-secret env names dropped for the run (names only). */
+  personalSecretEnvRemoved: string[];
+  /** Per-human steering attribution recorded for the run. */
+  steeringAttribution: Array<{ steerer: string; ts: number }>;
 }
 
 export interface BoardRunResult {
   summary: string;
   filesWritten: string[];
+  /** ROADMAP 506 stamp from the pipeline, on shared-surface runs. */
+  sharedSurface?: SharedRunStamp;
 }
 
 export type BoardRunExecutor = (ctx: {
   prompt: string;
   cwd: string;
   approvals: ApprovalBroker;
+  /** ROADMAP 506: present when this Board is a shared surface
+   *  (remote bind) — the run executes under the service identity. */
+  sharedSurface?: SharedSurfaceRunOptions;
 }) => Promise<BoardRunResult>;
 
 export interface BoardRunManagerOptions {
@@ -122,6 +137,13 @@ export interface BoardRunManagerOptions {
   approvalTimeoutMs?: number;
   /** True while another Board run owns the page (workflow launcher). */
   busyElsewhere?: () => boolean;
+  /** ROADMAP 506: true when the daemon serves a shared surface
+   *  (non-loopback/remote Board). Runs then execute under the
+   *  svc:board-remote service identity with personal-secret env
+   *  dropped; loopback Board runs stay local and unchanged. */
+  sharedSurface?: boolean;
+  /** Operator-declared service credential env names for remote runs. */
+  serviceEnvNames?: string[];
 }
 
 export const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
@@ -145,15 +167,16 @@ function clean(text: string, max: number): string {
 let runSeq = 0;
 
 /** Default executor: the real `ra run` pipeline, Board broker attached. */
-async function defaultExecutor(ctx: { prompt: string; cwd: string; approvals: ApprovalBroker }): Promise<BoardRunResult> {
+async function defaultExecutor(ctx: { prompt: string; cwd: string; approvals: ApprovalBroker; sharedSurface?: SharedSurfaceRunOptions }): Promise<BoardRunResult> {
   const { runFullDevTask } = await import("../../../anubis/src/runner.ts");
   const result = await runFullDevTask(ctx.prompt, {
     root: ANUBIS_HOME,
     cwd: ctx.cwd,
     quiet: true,
     approvals: ctx.approvals,
+    ...(ctx.sharedSurface ? { sharedSurface: ctx.sharedSurface } : {}),
   });
-  return { summary: result.summary ?? "", filesWritten: result.filesWritten ?? [] };
+  return { summary: result.summary ?? "", filesWritten: result.filesWritten ?? [], ...(result.sharedSurface ? { sharedSurface: result.sharedSurface } : {}) };
 }
 
 interface ParkedApproval {
@@ -174,6 +197,8 @@ export class BoardRunManager {
   private error: string | null = null;
   private approvalsDecided = 0;
   private skill: { name: string; source: string; plainName: string } | null = null;
+  private launchedBy: string | null = null;
+  private sharedStamp: SharedRunStamp | null = null;
   private parked = new Map<string, ParkedApproval>();
   private stopRequested = false;
   private approvalSeq = 0;
@@ -207,6 +232,10 @@ export class BoardRunManager {
       plainError: plainError?.text ?? null,
       privateFile: !!plainSummary?.privateFile || !!plainError?.privateFile,
       skill: this.skill ? { ...this.skill } : null,
+      serviceIdentity: this.opts.sharedSurface ? serviceIdentityFor("board-remote").id : null,
+      launchedBy: this.launchedBy,
+      personalSecretEnvRemoved: this.sharedStamp ? [...this.sharedStamp.personalSecretEnvRemoved] : [],
+      steeringAttribution: this.sharedStamp ? this.sharedStamp.steering.map((a) => ({ ...a })) : [],
     };
   }
 
@@ -277,12 +306,21 @@ export class BoardRunManager {
       skill?: { name: string; source: string; plainName: string };
       /** Session-record words when they differ from the executor prompt. */
       recordPrompt?: string;
+      /** Human launching a shared-surface run (attribution, ROADMAP 506). */
+      launchedBy?: string;
     } = {},
   ): BoardRunSnapshot | null {
     if (this.busy || this.opts.busyElsewhere?.()) return null;
     this.runId = `board-${Date.now().toString(36)}-${++runSeq}`;
     this.title = clean((opts.title ?? prompt).trim().replace(/\s+/g, " "), TITLE_MAX);
     this.skill = opts.skill ? { ...opts.skill } : null;
+    // Shared-surface attribution names the human; a reserved/empty
+    // name is refused by name before anything runs. Local runs keep
+    // no launcher record (unchanged).
+    this.launchedBy = this.opts.sharedSurface && opts.launchedBy !== undefined
+      ? normalizeSteerer(opts.launchedBy, { requireHuman: true })
+      : null;
+    this.sharedStamp = null;
     this.startedAt = Date.now();
     this.finishedAt = null;
     this.summary = null;
@@ -297,7 +335,15 @@ export class BoardRunManager {
     const executor = this.opts.executor ?? defaultExecutor;
     void (async () => {
       try {
-        const result = await executor({ prompt, cwd: this.opts.cwd, approvals: this.broker() });
+        const result = await executor({
+          prompt,
+          cwd: this.opts.cwd,
+          approvals: this.broker(),
+          ...(this.opts.sharedSurface
+            ? { sharedSurface: { surface: "board-remote" as const, ...(this.launchedBy ? { launchedBy: this.launchedBy } : {}), ...(this.opts.serviceEnvNames ? { serviceEnvNames: this.opts.serviceEnvNames } : {}) } }
+            : {}),
+        });
+        if (result.sharedSurface) this.sharedStamp = result.sharedSurface;
         this.filesWritten = (result.filesWritten ?? []).map((f) => clean(String(f), 500));
         this.summary = result.summary ? clean(result.summary, SUMMARY_MAX) : null;
         if (this.stopRequested) {

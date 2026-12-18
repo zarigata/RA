@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { RA_GLOBAL } from "../../anubis/src/config.ts";
+import { normalizeSteerer } from "./shared-surface.ts";
 
 export interface SteerNote {
   text: string;
@@ -20,25 +21,56 @@ function steerPath(key: string): string {
 }
 
 export function sendSteer(key: string, text: string, from = "user"): SteerNote {
-  const note: SteerNote = { text, from, ts: Date.now() };
+  // Attribution is normalised at the door (ROADMAP 506): control
+  // chars/label brackets stripped, capped, reserved service/system
+  // names refused — a steerer can never impersonate the service
+  // identity or break out of the [steering from …] label. The
+  // legacy local default "user" stays valid here; shared-surface
+  // runs additionally require a named human (shared-surface.ts).
+  const note: SteerNote = { text, from: normalizeSteerer(from), ts: Date.now() };
   const p = steerPath(key);
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(p, `${JSON.stringify(note)}\n`, { flag: "a" });
   return note;
 }
 
-/** Drain queued steering notes for a run (each note delivered once). */
-export function drainSteer(key: string): string[] {
+/**
+ * Drain queued steering notes with attribution preserved (each
+ * note delivered once). Malformed lines are dropped individually —
+ * one corrupt line never silently eats the other steerers' notes.
+ * A note whose `from` cannot be normalised (empty/reserved) is
+ * dropped rather than re-attributed to someone else.
+ */
+export function drainSteerNotes(key: string): SteerNote[] {
   const p = steerPath(key);
   if (!existsSync(p)) return [];
-  let notes: SteerNote[] = [];
+  let lines: string[] = [];
   try {
-    notes = readFileSync(p, "utf-8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as SteerNote);
+    lines = readFileSync(p, "utf-8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
   writeFileSync(p, "", "utf-8");
-  return notes.map((n) => n.text);
+  const notes: SteerNote[] = [];
+  for (const line of lines) {
+    try {
+      const raw = JSON.parse(line) as Partial<SteerNote>;
+      if (typeof raw.text !== "string") continue;
+      notes.push({
+        text: raw.text,
+        from: normalizeSteerer(raw.from ?? "user"),
+        ts: typeof raw.ts === "number" && Number.isFinite(raw.ts) ? raw.ts : 0,
+      });
+    } catch {
+      continue;
+    }
+  }
+  return notes;
+}
+
+/** Drain queued steering notes for a run (each note delivered once). */
+export function drainSteer(key: string): string[] {
+  return drainSteerNotes(key).map((n) => n.text);
 }
 
 /** Build the resume prompt for a finished subagent (context preserved). */

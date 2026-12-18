@@ -145,6 +145,7 @@ ra/tests/search.test.ts
 ra/tests/selfheal.test.ts
 ra/tests/session.test.ts
 ra/tests/setup.test.ts
+ra/tests/shared-surface.test.ts
 ra/tests/skill-strict.test.ts
 ra/tests/startup-perf.test.ts
 ra/tests/subagents.test.ts

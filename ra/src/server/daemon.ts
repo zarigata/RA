@@ -944,6 +944,10 @@ export function startDaemon(opts: DaemonOptions = {}) {
   const boardRun: BoardRunManager = new BoardRunManager({
     cwd,
     busyElsewhere: () => boardWorkflow.busy,
+    // ROADMAP 506: a non-loopback (remote) Board is a shared
+    // surface — runs execute under svc:board-remote with
+    // personal-secret env dropped. Loopback stays a local run.
+    sharedSurface: auth.enforced,
   });
   const sseHub = new SseHub(opts.maxSseSubscribers, opts.maxSseQueuedBytes);
   const authFailures = new AuthFailureLimiter(opts.authFailureLimit, opts.authFailureWindowMs);

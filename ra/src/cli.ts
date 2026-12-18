@@ -2006,7 +2006,7 @@ if (args[0] === "harness") {
     const { genericProfile } = await import("./harness/matrix.ts");
     const { verifiedRuntimeFeatures } = await import("./harness/runtime-features.ts");
     let localSettings: ReturnType<typeof settingsInputsFromRaConfig> = {};
-    try { localSettings = settingsInputsFromRaConfig(loadRaConfig(ANUBIS_HOME), { RA_SANDBOX: process.env.RA_SANDBOX }); } catch { /* not-recorded */ }
+    try { localSettings = settingsInputsFromRaConfig(loadRaConfig(ANUBIS_HOME), { RA_SANDBOX: process.env.RA_SANDBOX }, target); } catch { /* not-recorded */ }
     const snapshot = (profile: import("./harness/matrix.ts").HarnessProfile, selection?: import("./harness/selector.ts").HarnessSelection) =>
       buildResolvedConfig({
         servedModel: target,

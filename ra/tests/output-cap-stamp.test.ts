@@ -14,7 +14,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { genericProfile } from "../src/harness/matrix.ts";
-import { buildResolvedConfig, formatResolvedConfig } from "../src/harness/resolved-config.ts";
+import { buildResolvedConfig, formatResolvedConfig, settingsInputsFromRaConfig } from "../src/harness/resolved-config.ts";
 import { benchSettingsInputs } from "../src/bench/run.ts";
 import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "../../anubis/src/context-limits.ts";
 import { buildAnthropicRequest } from "../../anubis/src/anthropic.ts";
@@ -104,6 +104,80 @@ describe("output cap stamp (P11.4 residual)", () => {
     expect(isClaudeModel("gateway/claude-sonnet-4-5")).toBe(false);
     expect(isClaudeModel("claude-sonnet-4-5")).toBe(false);
     expect(isClaudeModel("")).toBe(false);
+  });
+
+  test("provider-config thinking stamps the companion when no effort budget rides", () => {
+    const p = { ...genericProfile(), reasoning: "none" as const, tier: "local-small" as const };
+    const c = limits({
+      servedModel: "claude/x", profile: p, outputWireKind: "anthropic",
+      providerThinkingBudgetTokens: 20000,
+    });
+    expect(c.outputSource).toBe("wire-default");
+    expect(c.sentOutputTokens).toBe(20000 + ANTHROPIC_DEFAULT_MAX_TOKENS);
+    // Single source: the wire builder sends the stamped number.
+    const req = buildAnthropicRequest("https://example.invalid/v1", "k", "m",
+      [{ role: "user", content: "hi" }], { thinkingBudget: 20000 });
+    expect(req.body.max_tokens).toBe(c.sentOutputTokens);
+  });
+
+  test("effort budget wins over provider-config thinking (wire precedence)", () => {
+    // Generic builder/volume effort budget is 8192; config 20000 must
+    // NOT stamp — per-call effort overrides config on the wire.
+    const c = limits({
+      servedModel: "claude/x", profile: genericProfile(), outputWireKind: "anthropic",
+      providerThinkingBudgetTokens: 20000,
+    });
+    expect(c.sentOutputTokens).toBe(8192 + ANTHROPIC_DEFAULT_MAX_TOKENS);
+  });
+
+  test("hostile provider thinking budgets never stamp; no wire, no stamp", () => {
+    const p = { ...genericProfile(), reasoning: "none" as const, tier: "local-small" as const };
+    for (const bad of [0, -5, 512, 4096.5, 999_999, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const c = limits({
+        servedModel: "claude/x", profile: p, outputWireKind: "anthropic",
+        providerThinkingBudgetTokens: bad,
+      });
+      expect(c.sentOutputTokens).toBe(ANTHROPIC_DEFAULT_MAX_TOKENS);
+    }
+    const noWire = limits({
+      servedModel: "gateway/x", profile: p, providerThinkingBudgetTokens: 20000,
+    });
+    expect(noWire.outputSource).toBe("not-sent-provider-default");
+    expect(noWire.sentOutputTokens).toBeNull();
+  });
+
+  test("settingsInputsFromRaConfig reads provider thinking for the named model only", () => {
+    const cfg = {
+      provider: {
+        claude: {
+          options: { thinking: 6000, apiKey: "{env:ANTHROPIC_API_KEY}" },
+          models: { "claude-sonnet-4-5": { thinking: 20000 } },
+        },
+      },
+    };
+    expect(settingsInputsFromRaConfig(cfg, {}, "claude/claude-sonnet-4-5").providerThinkingBudgetTokens).toBe(20000);
+    expect(settingsInputsFromRaConfig(cfg, {}, "claude/claude-haiku-4-5").providerThinkingBudgetTokens).toBe(6000);
+    expect(settingsInputsFromRaConfig(cfg, {}, "anthropic/claude-sonnet-4-5").providerThinkingBudgetTokens).toBeUndefined();
+    expect(settingsInputsFromRaConfig(cfg, {}, "gateway/claude-sonnet-4-5").providerThinkingBudgetTokens).toBeUndefined();
+    expect(settingsInputsFromRaConfig(cfg).providerThinkingBudgetTokens).toBeUndefined();
+    // thinking: true -> the 4096 default budget.
+    const boolCfg = { provider: { claude: { options: { thinking: true } } } };
+    expect(settingsInputsFromRaConfig(boolCfg, {}, "claude/x").providerThinkingBudgetTokens).toBe(4096);
+    // Hostile blocks resolve to not-recorded, never throw, never leak.
+    for (const provider of [null, "x", [], { claude: "x" }, { claude: { options: { thinking: "high" } } },
+      { claude: { models: { x: { thinking: 999_999 } } } }, { claude: { models: { x: "y" } } }]) {
+      const out = settingsInputsFromRaConfig({ provider }, {}, "claude/x");
+      expect(out.providerThinkingBudgetTokens).toBeUndefined();
+      expect(JSON.stringify(out)).not.toContain("apiKey");
+    }
+  });
+
+  test("bench live inputs carry provider thinking; recorded lane does not", () => {
+    const config = { provider: { claude: { options: { thinking: 20000 } } } };
+    const live = { config, env: {} } as Parameters<typeof benchSettingsInputs>[1];
+    expect(benchSettingsInputs({ model: "claude/claude-sonnet-4-5" }, live).providerThinkingBudgetTokens).toBe(20000);
+    expect(benchSettingsInputs({ model: "claude/claude-sonnet-4-5" }).providerThinkingBudgetTokens).toBeUndefined();
+    expect(benchSettingsInputs({ model: "gateway/claude-sonnet-4-5" }, live).providerThinkingBudgetTokens).toBeUndefined();
   });
 
   test("CLI config: claude/* target stamps wire-default, gateway target does not", () => {

@@ -32,7 +32,8 @@ import type { StationarityBound } from "../stationarity.ts";
 import { createHash } from "node:crypto";
 import type { CompactionPolicyKind } from "../compaction.ts";
 import { redact } from "../../../anubis/src/redact.ts";
-import { ANTHROPIC_DEFAULT_MAX_TOKENS, outputReserve } from "../../../anubis/src/context-limits.ts";
+import { outputReserve } from "../../../anubis/src/context-limits.ts";
+import { anthropicSentMaxTokens, providerThinkingBudgetTokens, validThinkingBudget } from "../../../anubis/src/thinking-budget.ts";
 import type { HarnessProfile } from "./matrix.ts";
 import { runtimeFeatureRequirements } from "./runtime-features.ts";
 import { profileFingerprint, type HarnessSelection } from "./selector.ts";
@@ -335,6 +336,11 @@ export interface ResolvedConfigInput {
    * not recorded; profile family alone never derives a sent cap (a
    * Claude profile behind an OpenAI-compat gateway sends none). */
   outputWireKind?: string;
+  /** Provider-config thinking budget the caller KNOWS is in force for
+   * this model (provider.claude thinking). Only rides when no effort
+   * budget does — per-call effort wins on the wire, config is the
+   * fallback. Absent/hostile = not recorded. */
+  providerThinkingBudgetTokens?: number;
   compactionSummaryModel?: string;
   /** Compaction policy kind in force (P11.3); absent = derived. */
   compactionPolicy?: CompactionPolicyKind;
@@ -366,6 +372,7 @@ export interface RaConfigSettingsSource {
   budget?: { session_usd?: unknown } | null;
   agent_limits?: { timeout_ms?: unknown } | null;
   airgap?: unknown;
+  provider?: unknown;
 }
 
 const APPROVAL_MODES = ["ask", "auto", "read-only", "plan"] as const;
@@ -389,7 +396,8 @@ const NETWORK_MODES = ["deny", "allow"] as const;
 export function settingsInputsFromRaConfig(
   config: RaConfigSettingsSource | null | undefined,
   env: Record<string, string | undefined> = {},
-): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "runTimeoutMs"> {
+  model?: string,
+): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "runTimeoutMs" | "providerThinkingBudgetTokens"> {
   const cfg = config ?? {};
   const approvalRaw = cfg.permission?.mode;
   const approval = (APPROVAL_MODES as readonly unknown[]).includes(approvalRaw)
@@ -412,7 +420,13 @@ export function settingsInputsFromRaConfig(
         : undefined;
   const costCapUsd = positiveOrNull(cfg.budget?.session_usd);
   const runTimeoutMs = positiveOrNull(cfg.agent_limits?.timeout_ms);
+  // Provider-config thinking for THIS model, when the caller names
+  // one: the budget a claude/* run from this config would ride when
+  // no effort budget overrides it. Only the valid number stamps —
+  // provider names/keys/endpoints never reach the snapshot.
+  const providerThinking = model ? providerThinkingBudgetTokens(cfg.provider, model) : null;
   return {
+    ...(providerThinking !== null ? { providerThinkingBudgetTokens: providerThinking } : {}),
     permissions: {
       approval,
       ...(sandbox !== undefined ? { sandbox } : {}),
@@ -555,12 +569,15 @@ function buildSettingsRecord(
   const thinking = anthropicWire && effort
     ? providerEffortParams(effort, "anthropic").params.thinking as { budget_tokens?: unknown } | undefined
     : undefined;
-  const thinkingBudget = typeof thinking?.budget_tokens === "number"
-    && Number.isInteger(thinking.budget_tokens) && thinking.budget_tokens > 0
-    ? thinking.budget_tokens
-    : null;
+  const effortThinkingBudget = validThinkingBudget(thinking?.budget_tokens);
+  // Provider-config thinking is the wire fallback when no effort
+  // budget rides (client: per-call override > config). Stamping only
+  // the effort companion understated the sent cap for config-thinking
+  // runs — and pre-companion-fix those runs crashed at build when
+  // the config budget reached the bare default.
+  const thinkingBudget = effortThinkingBudget ?? validThinkingBudget(input.providerThinkingBudgetTokens);
   const wireSentOutput = anthropicWire
-    ? (thinkingBudget !== null ? thinkingBudget + ANTHROPIC_DEFAULT_MAX_TOKENS : ANTHROPIC_DEFAULT_MAX_TOKENS)
+    ? anthropicSentMaxTokens({ thinkingBudget: thinkingBudget ?? undefined })
     : null;
   const disabled = new Set<string>(scrubList(input.disabledFeatures, 32).filter(Boolean));
   if (p.retry.selfReview === "none") disabled.add("self-review");

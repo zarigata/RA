@@ -23,6 +23,15 @@ import {
   wrapTransportError,
 } from "./provider-error.ts";
 import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "./context-limits.ts";
+import {
+  MAX_THINKING_BUDGET,
+  MIN_THINKING_BUDGET,
+  anthropicSentMaxTokens,
+  thinkingBudgetFor,
+  type AnthropicThinkingConfig,
+} from "./thinking-budget.ts";
+
+export { MIN_THINKING_BUDGET, thinkingBudgetFor, type AnthropicThinkingConfig };
 
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 export const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
@@ -30,21 +39,11 @@ export const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
 /** Default Claude models (models.dev naming), registered by key alone. */
 export const DEFAULT_ANTHROPIC_MODELS = ["claude-sonnet-4-5", "claude-haiku-4-5"];
 
-/** Anthropic requires thinking budgets of at least 1024 tokens. */
-export const MIN_THINKING_BUDGET = 1024;
-
-/** Budget used when config says just `thinking: true`. Must stay below the
- * default max_tokens (8192) — the API demands budget_tokens < max_tokens. */
-const DEFAULT_THINKING_BUDGET = 4096;
-
 /** A raw /v1/messages content block (thinking blocks are passed through opaquely). */
 export type AnthropicContentBlock = { type: string; [k: string]: unknown };
 
-/** max_tokens is REQUIRED on every Messages request; RA callers usually
- * leave it unset, so default to a generous mid cap.
- * ponytail: fixed 8192 — long-generation jobs should pass maxTokens
- * explicitly; revisit when per-model output caps get wired into profiles. */
-const DEFAULT_MAX_TOKENS = ANTHROPIC_DEFAULT_MAX_TOKENS;
+/** max_tokens is REQUIRED on every Messages request; the sent value
+ * follows anthropicSentMaxTokens (thinking-budget.ts). */
 export { ANTHROPIC_DEFAULT_MAX_TOKENS };
 
 /** A usable key: set and not the .env.example placeholder. */
@@ -111,39 +110,13 @@ export function toAnthropicPayload(
   return { system, messages: out };
 }
 
-export interface AnthropicThinkingConfig {
-  /** Requested thinking budget in tokens (>= 1024, < max_tokens). */
-  budgetTokens: number;
-  /** Where the budget came from (error messages name the misconfigured spot). */
-  source: string;
-}
-
-/**
- * Resolve the extended-thinking budget for one model from provider config:
- * `provider.claude.models.<model>.thinking` (true | number | {budget_tokens})
- * wins over the provider-level `options.thinking`. Nothing configured → null
- * (thinking is opt-in: it bills output tokens). Pure — unit-tested.
- * ponytail: config booleans/numbers only — no string ("high"/"medium")
- * effort aliases; map those in config if they ever matter.
- */
-export function thinkingBudgetFor(model: string, def?: ProviderDef): AnthropicThinkingConfig | null {
-  const read = (v: unknown, source: string): AnthropicThinkingConfig | null => {
-    if (v === true) return { budgetTokens: DEFAULT_THINKING_BUDGET, source };
-    if (typeof v === "number" && Number.isFinite(v)) return { budgetTokens: v, source };
-    if (v && typeof v === "object") {
-      const n = (v as { budget_tokens?: unknown }).budget_tokens;
-      if (typeof n === "number" && Number.isFinite(n)) return { budgetTokens: n, source };
-    }
-    return null;
-  };
-  return read((def?.models ?? {})[model]?.thinking, `provider model entry thinking (${model})`)
-    ?? read(def?.options?.thinking, "provider options thinking");
-}
-
 /** Fail fast on budgets the Messages API would reject anyway (>= 1024, < max_tokens). */
 export function validateThinkingBudget(budget: number, maxTokens: number, source: string): void {
   if (!Number.isInteger(budget) || budget < MIN_THINKING_BUDGET) {
     throw new Error(`anthropic thinking budget_tokens must be an integer >= ${MIN_THINKING_BUDGET} (got ${budget}; ${source})`);
+  }
+  if (budget > MAX_THINKING_BUDGET) {
+    throw new Error(`anthropic thinking budget_tokens (${budget}) exceeds the ${MAX_THINKING_BUDGET} ceiling — ${source}`);
   }
   if (budget >= maxTokens) {
     throw new Error(`anthropic thinking budget_tokens (${budget}) must be < max_tokens (${maxTokens}); raise maxTokens — ${source}`);
@@ -173,7 +146,9 @@ export function buildAnthropicRequest(
   opts: { temperature?: number; maxTokens?: number; stream?: boolean; thinkingBudget?: number; thinkingBlocks?: ReadonlyMap<string, AnthropicContentBlock[]> } = {},
 ): AnthropicRequest {
   const { system, messages: mapped } = toAnthropicPayload(messages, opts.thinkingBlocks);
-  const max_tokens = opts.maxTokens != null && opts.maxTokens > 0 ? Math.floor(opts.maxTokens) : DEFAULT_MAX_TOKENS;
+  // Companion rule (thinking-budget.ts): explicit cap verbatim, else a
+  // valid thinking budget + default headroom, else the client default.
+  const max_tokens = anthropicSentMaxTokens(opts);
   return {
     url: `${baseURL.replace(/\/$/, "")}/messages`,
     headers: {
@@ -401,9 +376,11 @@ export class AnthropicClient extends OllamaClient {
     messages: ChatMessage[],
     opts: { maxTokens?: number; timeoutMs?: number; temperature?: number; thinkingBudget?: number; stripReasoningHistory?: boolean } = {},
   ): Promise<ChatResult> {
-    this.gateProviderCall(model, messages, opts.maxTokens);
-    const timeoutMs = opts.timeoutMs ?? 180_000;
     const thinking = this.thinkingBudgetFor(model, opts.thinkingBudget);
+    // Budget gate sees the cap actually sent (companion included).
+    const sentMaxTokens = anthropicSentMaxTokens({ maxTokens: opts.maxTokens, thinkingBudget: thinking?.budgetTokens });
+    this.gateProviderCall(model, messages, sentMaxTokens);
+    const timeoutMs = opts.timeoutMs ?? 180_000;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -446,9 +423,11 @@ export class AnthropicClient extends OllamaClient {
    * ever adopt Anthropic-native tool schemas. */
   async nativeChatStream(model: string, messages: ChatMessage[], opts: StreamChatOptions = {}): Promise<ChatResult> {
     opts.signal?.throwIfAborted();
-    this.gateProviderCall(model, messages, opts.maxTokens);
-    const timeoutMs = opts.timeoutMs ?? 180_000;
     const thinking = this.thinkingBudgetFor(model, opts.thinkingBudget);
+    // Budget gate sees the cap actually sent (companion included).
+    const sentMaxTokens = anthropicSentMaxTokens({ maxTokens: opts.maxTokens, thinkingBudget: thinking?.budgetTokens });
+    this.gateProviderCall(model, messages, sentMaxTokens);
+    const timeoutMs = opts.timeoutMs ?? 180_000;
     const ctrl = new AbortController();
     if (opts.signal) opts.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);

@@ -698,14 +698,15 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
 export function benchSettingsInputs(
   opts: Pick<BenchRunOptions, "budgetUsd" | "model">,
   live?: { config: RaConfig; env: Record<string, string> },
-): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "chatTimeoutMs" | "runTimeoutMs" | "compactionSummaryModel" | "disabledFeatures" | "outputWireKind"> {
+): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "chatTimeoutMs" | "runTimeoutMs" | "compactionSummaryModel" | "disabledFeatures" | "outputWireKind" | "providerThinkingBudgetTokens"> {
   const out: ReturnType<typeof benchSettingsInputs> = {
     disabledFeatures: ["mcp", "web-fetch", "web-search"],
   };
   if (live) {
-    const fromConfig = settingsInputsFromRaConfig(live.config, live.env);
+    const fromConfig = settingsInputsFromRaConfig(live.config, live.env, opts.model);
     out.permissions = fromConfig.permissions;
     if (fromConfig.costCapUsd !== undefined) out.costCapUsd = fromConfig.costCapUsd;
+    if (fromConfig.providerThinkingBudgetTokens !== undefined) out.providerThinkingBudgetTokens = fromConfig.providerThinkingBudgetTokens;
     // Live lane floors (single source with liveLane above): run
     // deadline is max(config, floor); chat leash is the env override
     // when it parses positive, else the lane default — a garbage env

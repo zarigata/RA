@@ -302,11 +302,27 @@ describe("thinking budget validation (fail fast, API rules)", () => {
     expect(() => validateThinkingBudget(9000, 8192, "t")).toThrow(/< max_tokens/);
   });
 
-  test("buildAnthropicRequest validates before the call (default 8192 cap collides)", () => {
-    // `thinking: true` default 4096 fits; a 9000 budget with the default
-    // max_tokens 8192 must fail at request build, not on the wire.
-    expect(() => buildAnthropicRequest("https://x/v1", "k", "m", [{ role: "user", content: "x" }], { thinkingBudget: 9000 }))
+  test("buildAnthropicRequest: no explicit cap -> thinking companion raises max_tokens", () => {
+    // P11.4 residual: provider-config thinking got the bare 8192
+    // default, so a 9000 budget crashed every call at build. Now the
+    // companion rule (budget + 8192 headroom, same as the agent
+    // effort seam) applies whenever no explicit cap is given.
+    const req = buildAnthropicRequest("https://x/v1", "k", "m", [{ role: "user", content: "x" }], { thinkingBudget: 9000 });
+    expect(req.body.max_tokens).toBe(9000 + 8192);
+    expect(req.body.thinking).toEqual({ type: "enabled", budget_tokens: 9000 });
+    const small = buildAnthropicRequest("https://x/v1", "k", "m", [{ role: "user", content: "x" }], { thinkingBudget: 4096 });
+    expect(small.body.max_tokens).toBe(4096 + 8192);
+  });
+
+  test("buildAnthropicRequest validates before the call (explicit cap collides)", () => {
+    // An EXPLICIT cap is verbatim: a budget at/over it still fails at
+    // request build, not on the wire. Over-ceiling budgets too.
+    expect(() => buildAnthropicRequest("https://x/v1", "k", "m", [{ role: "user", content: "x" }], { thinkingBudget: 9000, maxTokens: 8192 }))
       .toThrow(/max_tokens/);
+    expect(() => buildAnthropicRequest("https://x/v1", "k", "m", [{ role: "user", content: "x" }], { thinkingBudget: 999_999 }))
+      .toThrow(/ceiling/);
+    expect(() => buildAnthropicRequest("https://x/v1", "k", "m", [{ role: "user", content: "x" }], { thinkingBudget: 4096.5 }))
+      .toThrow(/>= 1024/);
   });
 });
 
@@ -497,9 +513,15 @@ describe("AnthropicClient extended thinking (interleaved blocks, tool-turn prese
     const c = client({ models: { "claude-sonnet-4-5": { thinking: 500 } } }); // < 1024
     await expect(c.nativeChatStream("claude-sonnet-4-5", [{ role: "user", content: "go" }]))
       .rejects.toThrow(/>= 1024/);
-    const c2 = client({ options: { thinking: 20000 } }); // >= default max_tokens 8192
-    await expect(c2.nativeChatStream("claude-sonnet-4-5", [{ role: "user", content: "go" }]))
-      .rejects.toThrow(/max_tokens/);
+    // Config budget past the bare default no longer crashes: the
+    // companion cap rides (20000 + 8192) and thinking is sent.
+    const c2 = client({ options: { thinking: 20000 } });
+    await c2.nativeChatStream("claude-sonnet-4-5", [{ role: "user", content: "go" }]);
+    expect(lastRequest!.body.max_tokens).toBe(20000 + 8192);
+    expect(lastRequest!.body.thinking).toEqual({ type: "enabled", budget_tokens: 20000 });
+    const c3 = client({ options: { thinking: 999_999 } }); // over ceiling
+    await expect(c3.nativeChatStream("claude-sonnet-4-5", [{ role: "user", content: "go" }]))
+      .rejects.toThrow(/ceiling/);
   });
 
   test("thinking parsing is server-driven: blocks parse whenever the server streams them", async () => {

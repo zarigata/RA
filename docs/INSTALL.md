@@ -23,9 +23,12 @@ cd ~/RA && ./install
 ra doctor
 ```
 
-`./install` checks for Bun (installs it if missing), links
-`feverbug` (plus legacy `ra` / `anubis`) onto your PATH, and runs a
-first-run setup scan. Re-running is safe.
+The one-liner installs Bun if missing — a pinned release zip,
+SHA256-verified before anything executes (never a piped remote
+script; `RA_BUN_VERSION` / `RA_BUN_SHA256` override the pin).
+`./install` requires Bun on PATH, links `feverbug` (plus legacy
+`ra` / `anubis`) onto your PATH, and runs a first-run setup scan.
+Re-running is safe.
 
 ## Windows
 

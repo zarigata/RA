@@ -60,9 +60,109 @@ if ! needs git; then
 fi
 
 if ! needs bun; then
-  say "installing bun"
-  curl -fsSL https://bun.sh/install | bash
+  # P10.6(c) bun bootstrap pinning/verification: never pipe a remote
+  # script to a shell. Download the pinned Bun release zip, verify its
+  # SHA256 (operator RA_BUN_SHA256 exact pin wins; otherwise the
+  # release's SHASUMS256.txt line — same-origin integrity + version
+  # pinning, labelled as such), extract, and version-verify before the
+  # binary is ever executed. Any mismatch refuses by name and installs
+  # nothing. PROVISIONAL pin (director may bump): 1.4.5; override with
+  # RA_BUN_VERSION=x.y.z. RA_BUN_DOWNLOAD_BASE (https:// or file://
+  # only, no embedded credentials) serves CI/mirrors. An existing bun
+  # on PATH is never touched or upgraded by this installer.
+  BUN_PIN_VERSION="1.4.5"
+  BUN_VERSION="${RA_BUN_VERSION:-$BUN_PIN_VERSION}"
+  [[ "$BUN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || die "RA_BUN_VERSION must be a plain version like $BUN_PIN_VERSION (got: $BUN_VERSION)"
+  BUN_ARCH="$(uname -m)"
+  BUN_TARGET=""
+  case "$OS/$BUN_ARCH" in
+    Darwin/arm64)  BUN_TARGET="darwin-aarch64" ;;
+    Darwin/x86_64)
+      BUN_TARGET="darwin-x64"
+      # Baseline (no AVX2) is the safe default unless AVX2 is proven.
+      sysctl -n machdep.cpu.leaf7_features 2>/dev/null | grep -q "AVX2" \
+        || BUN_TARGET="darwin-x64-baseline"
+      ;;
+    Linux/x86_64|Linux/aarch64|Linux/arm64)
+      if [[ "$BUN_ARCH" == "x86_64" ]]; then BUN_TARGET="linux-x64"; else BUN_TARGET="linux-aarch64"; fi
+      if [[ "$FLAVOR" == "apk" ]] || ldd --version 2>&1 | grep -qi "musl"; then
+        BUN_TARGET="$BUN_TARGET-musl"
+      fi
+      if [[ "$BUN_ARCH" == "x86_64" ]] && ! grep -qw "avx2" /proc/cpuinfo 2>/dev/null; then
+        BUN_TARGET="$BUN_TARGET-baseline"
+      fi
+      ;;
+    *) die "unsupported architecture for bun bootstrap: $OS/$BUN_ARCH — install bun manually, then re-run" ;;
+  esac
+  BUN_ASSET="bun-$BUN_TARGET.zip"
+  BUN_BASE="${RA_BUN_DOWNLOAD_BASE:-https://github.com/oven-sh/bun/releases/download/bun-v$BUN_VERSION}"
+  case "$BUN_BASE" in
+    https://*|file://*) ;;
+    *) die "RA_BUN_DOWNLOAD_BASE must start with https:// or file:// (got: $BUN_BASE)" ;;
+  esac
+  case "$BUN_BASE" in
+    *://*@*) die "RA_BUN_DOWNLOAD_BASE must not embed credentials" ;;
+  esac
+  needs curl || die "curl is required to bootstrap bun — install curl (or bun), then re-run"
   export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
+  BUN_TMP="$(mktemp -d)" || die "could not create a temp dir for the bun bootstrap"
+  trap 'rm -rf "$BUN_TMP"' EXIT
+  say "installing bun $BUN_VERSION ($BUN_TARGET, checksum-verified)"
+  BUN_CURL_OPTS=(-fsSL)
+  [[ "$BUN_BASE" == https://* ]] && BUN_CURL_OPTS+=(--proto '=https' --tlsv1.2)
+  curl "${BUN_CURL_OPTS[@]}" -o "$BUN_TMP/$BUN_ASSET" "$BUN_BASE/$BUN_ASSET" \
+    || die "bun download failed: $BUN_BASE/$BUN_ASSET (offline, or pinned version $BUN_VERSION has no $BUN_TARGET build?)"
+  if [[ -n "${RA_BUN_SHA256:-}" ]]; then
+    BUN_EXPECTED="$(printf '%s' "$RA_BUN_SHA256" | tr 'A-F' 'a-f')"
+    [[ "$BUN_EXPECTED" =~ ^[0-9a-f]{64}$ ]] \
+      || die "RA_BUN_SHA256 must be 64 hex characters"
+  else
+    curl "${BUN_CURL_OPTS[@]}" -o "$BUN_TMP/SHASUMS256.txt" "$BUN_BASE/SHASUMS256.txt" \
+      || die "bun checksum download failed: $BUN_BASE/SHASUMS256.txt — refusing to install unverified bun"
+    BUN_EXPECTED="$(awk -v a="$BUN_ASSET" '$2 == a || $2 == "*" a { print tolower($1); exit }' "$BUN_TMP/SHASUMS256.txt")"
+    [[ "$BUN_EXPECTED" =~ ^[0-9a-f]{64}$ ]] \
+      || die "SHASUMS256.txt has no valid SHA256 line for $BUN_ASSET — refusing to install unverified bun"
+  fi
+  if needs sha256sum; then
+    BUN_ACTUAL="$(sha256sum "$BUN_TMP/$BUN_ASSET" | awk '{ print tolower($1) }')"
+  elif needs shasum; then
+    BUN_ACTUAL="$(shasum -a 256 "$BUN_TMP/$BUN_ASSET" | awk '{ print tolower($1) }')"
+  elif needs openssl; then
+    BUN_ACTUAL="$(openssl dgst -sha256 "$BUN_TMP/$BUN_ASSET" | awk '{ print tolower($NF) }')"
+  else
+    die "no SHA256 tool found (sha256sum, shasum, or openssl) — refusing to install unverified bun"
+  fi
+  [[ "$BUN_ACTUAL" == "$BUN_EXPECTED" ]] \
+    || die "bun checksum mismatch for $BUN_ASSET (expected $BUN_EXPECTED, got $BUN_ACTUAL) — refusing to install unverified bun"
+  mkdir -p "$BUN_TMP/extract"
+  if needs unzip; then
+    unzip -q -o "$BUN_TMP/$BUN_ASSET" -d "$BUN_TMP/extract" \
+      || die "bun archive extraction failed ($BUN_ASSET)"
+  elif needs python3; then
+    python3 -m zipfile -e "$BUN_TMP/$BUN_ASSET" "$BUN_TMP/extract" \
+      || die "bun archive extraction failed ($BUN_ASSET)"
+  elif needs busybox; then
+    busybox unzip -q -o "$BUN_TMP/$BUN_ASSET" -d "$BUN_TMP/extract" \
+      || die "bun archive extraction failed ($BUN_ASSET)"
+  else
+    die "no unzip tool found (unzip, python3, or busybox) — install one (or bun), then re-run"
+  fi
+  BUN_EXTRACTED="$BUN_TMP/extract/bun-$BUN_TARGET/bun"
+  [[ -f "$BUN_EXTRACTED" ]] \
+    || die "bun archive $BUN_ASSET did not contain bun-$BUN_TARGET/bun — refusing to install"
+  mkdir -p "$BUN_INSTALL/bin"
+  cp "$BUN_EXTRACTED" "$BUN_INSTALL/bin/.bun.tmp" \
+    && chmod 755 "$BUN_INSTALL/bin/.bun.tmp" \
+    && mv "$BUN_INSTALL/bin/.bun.tmp" "$BUN_INSTALL/bin/bun" \
+    || die "could not install bun into $BUN_INSTALL/bin"
+  BUN_GOT="$("$BUN_INSTALL/bin/bun" --version 2>/dev/null || true)"
+  if [[ "$BUN_GOT" != "$BUN_VERSION" ]]; then
+    rm -f "$BUN_INSTALL/bin/bun"
+    die "installed bun reports version '${BUN_GOT:-unknown}', expected pinned $BUN_VERSION — removed it, refusing to continue"
+  fi
+  rm -rf "$BUN_TMP"
+  trap - EXIT
   export PATH="$BUN_INSTALL/bin:$PATH"
   needs bun || die "bun installed but not on PATH — open a new shell and re-run"
 fi

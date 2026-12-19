@@ -251,16 +251,20 @@ describe("installer acceptance static pins (scripts read, never executed)", () =
     expect(install).toContain("ln -sfn");
   });
 
-  test("no unpinned pipe-to-shell beyond the known bun bootstrap (residual)", () => {
+  test("no pipe-to-shell anywhere in the installer (bun bootstrap pinned+verified)", () => {
     // Executable lines only — the header comment documents the
-    // curl|bash one-liner users run to fetch this script itself.
+    // curl|bash one-liner users run to fetch this script itself
+    // (release/commit pinning for that one-liner is its own residual).
     const execLines = installRa.split("\n").filter((l) => !l.trimStart().startsWith("#")).join("\n");
     const pipes = execLines.match(/curl[^\n]*\|\s*(bash|sh)/g) ?? [];
-    // Exactly one: the bun installer. Pinning/verifying it is queued
-    // residual work — this pin stops new ones appearing silently.
-    expect(pipes.length).toBe(1);
-    expect(pipes[0]).toContain("bun.sh");
-    // ./install only PRINTS the bun one-liner as advice; never pipes.
+    // Zero: the bun bootstrap downloads a pinned release zip and
+    // verifies its SHA256 before executing anything (dynamic proof in
+    // installer-bun-bootstrap.test.ts). This pin stops new
+    // pipe-to-shells appearing silently.
+    expect(pipes).toEqual([]);
+    expect(installRa).not.toContain("bun.sh/install");
+    expect(installRa).toContain("SHASUMS256.txt");
+    // ./install advice never recommends a pipe either.
     const installExec = install.split("\n").filter((l) => !l.trimStart().startsWith("#") && !l.includes("echo")).join("\n");
     expect(installExec.match(/curl[^\n]*\|\s*(bash|sh)/g) ?? []).toEqual([]);
     // No sudo-everything, no rm -rf of user paths in either script.

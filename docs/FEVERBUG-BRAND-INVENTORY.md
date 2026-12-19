@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4055 tracked text files (plus filename matches);
-51124 total RA / Relic / Anubis / Egyptian occurrences.
+51136 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -20,7 +20,7 @@ single count.
 | Category | Occurrences |
 |---|---:|
 | brand-label | 8366 |
-| internal-id | 6451 |
+| internal-id | 6463 |
 | historical | 36271 |
 | gated | 36 |
 
@@ -47,7 +47,7 @@ single count.
 | board-browser | 82 | 76 | 0 | 0 | 158 |
 | session-export-logs | 36 | 20 | 30 | 0 | 86 |
 | theme | 4 | 11 | 0 | 0 | 15 |
-| install-update-release | 113 | 151 | 0 | 1 | 265 |
+| install-update-release | 113 | 162 | 0 | 1 | 276 |
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
 | social-release-assets | 2119 | 2373 | 373 | 0 | 4865 |
 | logs-observability | 18 | 5 | 0 | 0 | 23 |
@@ -55,7 +55,7 @@ single count.
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1114 | 1017 | 0 | 2 | 2133 |
-| other | 92 | 385 | 0 | 0 | 477 |
+| other | 92 | 386 | 0 | 0 | 478 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,10 +66,10 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33387 |
+| ra | 33388 |
 | anubis | 4633 |
 | legacyPath | 4325 |
-| raEnv | 3854 |
+| raEnv | 3865 |
 | egyptian | 2812 |
 | anubisEnv | 1340 |
 | filename | 498 |
@@ -169,7 +169,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
-| `scripts/offline-tests.txt` | 309 |
+| `scripts/offline-tests.txt` | 310 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 208 |
 | `anubis/test.sh` | 145 |

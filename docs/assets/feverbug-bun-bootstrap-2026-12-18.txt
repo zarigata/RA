@@ -1,0 +1,41 @@
+FeverBug bun bootstrap — pinned + checksum-verified (P10.6c)
+Fixture evidence only: fake file:// Bun release (script stub
+reporting 1.4.5), disposable HOME, system tools minus bun.
+No network, no real Bun download. Date: 2026-12-18.
+
+$ install-ra.sh   # checksum correct (fixture file:// release, temp HOME, no bun on PATH)
+==> FEVERBUG (formerly RA) one-liner install
+==> detected: Linux (apt-get)
+==> installing bun 1.4.5 (linux-x64, checksum-verified)
+==> cloning FeverBug → <fixture>/home-good/RA
+==> running ./install (non-interactive; configure endpoints later with: feverbug doctor)
+Created <fixture>/home-good/RA/anubis/.env
+FeverBug installed → <fixture>/home-good/custom-bin/ra (legacy command, same CLI)
+FEVERBUG (formerly RA) → <fixture>/home-good/custom-bin/feverbug (same CLI)
+Config: <fixture>/home-good/RA/anubis/ra.json
+Global: <fixture>/home-good/.ra
+
+  ra                 # interactive TUI
+  ra demo            # one-shot FeverBug TUI full-dev
+  ra selfcheck       # splash + LAN/localhost ping (no LLM)
+  ra doctor          # LAN + cloud health check
+  ./test.sh          # full bash gate
+
+ra-fixture 0.0.0
+==> adding <fixture>/home-good/custom-bin to PATH
+ra-fixture 0.0.0
+==> done. Type \033[1mfeverbug\033[0m to start (legacy ra/anubis same CLI; open a new shell to pick up PATH)
+==> next: feverbug doctor  → add OLLAMA_LAN_URL / OLLAMA_API_KEY in <fixture>/home-good/RA/anubis/.env
+exit: 0
+
+$ <home>/.bun/bin/bun --version
+1.4.5
+
+$ install-ra.sh   # checksum mismatch (fixture file:// release, temp HOME, no bun on PATH)
+==> FEVERBUG (formerly RA) one-liner install
+==> detected: Linux (apt-get)
+==> installing bun 1.4.5 (linux-x64, checksum-verified)
+install-ra: bun checksum mismatch for bun-linux-x64.zip (expected 0000000000000000000000000000000000000000000000000000000000000000, got 3cc38c95ab4063f0aaff4f5d7ca291be164e5279f91ebc336e530f990be4e313) — refusing to install unverified bun
+exit: 1
+
+bun present: no (refused, nothing installed)

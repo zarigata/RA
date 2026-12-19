@@ -3741,15 +3741,15 @@ initMode();
     { key: 'splash', btn: document.getElementById('ui-splash-toggle'), note: document.getElementById('ui-splash-note'), label: 'Startup splash' },
   ];
   if (!status || rows.some(function (r) { return !r.btn; })) return;
-  var state = null;
+  var settings = null;
   function paint() {
-    if (!state) return;
+    if (!settings) return;
     for (var i = 0; i < rows.length; i++) {
-      var r = rows[i], s = state[r.key];
+      var r = rows[i], s = settings[r.key];
       var on = s.config === true;
       r.btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       r.btn.textContent = on ? 'On' : 'Off';
-      r.btn.disabled = !state.writable;
+      r.btn.disabled = !settings.writable;
       if (r.note) {
         r.note.textContent = s.source === 'env'
           ? 'A launch setting on this computer is deciding this right now (' + (s.effective ? 'on' : 'off') + '), so this switch is saved but will not change what you see until that launch setting goes away.'
@@ -3757,13 +3757,13 @@ initMode();
       }
     }
     var fileEl = document.getElementById('display-file');
-    if (fileEl) fileEl.textContent = state.file ? 'Saved in ' + state.file + ' (ui.egyptian / ui.splash).' : 'No config file yet.';
+    if (fileEl) fileEl.textContent = settings.file ? 'Saved in ' + settings.file + ' (ui.egyptian / ui.splash).' : 'No config file yet.';
   }
   function load() {
     apiFetch('/api/ui-settings').then(function (r) { return r.json(); }).then(function (body) {
       if (!body || !body.ok) throw new Error('unavailable');
-      state = body.settings; paint();
-      status.textContent = state.writable ? '' : state.plainMessage;
+      settings = body.settings; paint();
+      status.textContent = settings.writable ? '' : settings.plainMessage;
     }).catch(function () {
       status.textContent = 'These switches could not be loaded just now. Nothing was changed — reload the page to try again.';
       for (var i = 0; i < rows.length; i++) rows[i].btn.disabled = true;
@@ -3772,8 +3772,8 @@ initMode();
   for (var i = 0; i < rows.length; i++) {
     (function (r) {
       r.btn.addEventListener('click', function () {
-        if (!state || !state.writable) return;
-        var next = state[r.key].config !== true;
+        if (!settings || !settings.writable) return;
+        var next = settings[r.key].config !== true;
         r.btn.disabled = true;
         var payload = {}; payload[r.key] = next;
         apiFetch('/api/ui-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
@@ -3783,9 +3783,9 @@ initMode();
               status.textContent = (body && body.plainMessage) || 'That switch could not be saved. Nothing was changed.';
               paint(); return;
             }
-            state = body.settings; paint();
+            settings = body.settings; paint();
             status.textContent = r.label + ' is now ' + (next ? 'on' : 'off') + ' in your settings.'
-              + (state[r.key].source === 'env' ? ' A launch setting still decides what you see for now.' : ' Reload the page to see it here; new terminal windows pick it up on their own.');
+              + (settings[r.key].source === 'env' ? ' A launch setting still decides what you see for now.' : ' Reload the page to see it here; new terminal windows pick it up on their own.');
           })
           .catch(function () {
             status.textContent = 'That switch could not be saved — the connection dropped. Reload the page to see what is actually saved.';

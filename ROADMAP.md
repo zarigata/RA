@@ -1548,17 +1548,24 @@ stays unmerged.
     section both modes; negative control guards neutered 3 fail,
     restored); neighbours ui-config-optin/plain-defaults/
     board-options 73/0, board-feverbug+brand-inventory (regen)+
-    config-edit settled green; full ra offline chunk 1/4 temp-HOME
-    **1,392 pass / 0 fail** — remaining chunks + anubis NOT run
-    this iteration (loop clock; slice touches no anubis code),
-    owed a settled full run next iteration, no full-battery green
-    claimed. Captures `docs/assets/feverbug-display-settings-
+    config-edit settled green; full battery completed next
+    iteration 2026-12-19 (fresh full ra offline list, temp-HOME,
+    4 chunks 80/80/80/78 files: **1,366/0 + 1,237/2 + 1,111/1 +
+    984/2 = 4,698 pass / 5 fail**; anubis **405 pass / 2 skip /
+    0 fail**, 41 files). Fails settled honestly: 2 pack-inventory
+    temp-HOME env fails (solo real-HOME 7/0), 1 WEBSEARCH keyless
+    timeout under contention (solo temp-HOME 4/0), 1 brand-
+    inventory drift (regen), and 1 REAL slice-4 regression —
+    display-settings client local `state` shadowed the live-state
+    drift guard (`state.writable`); renamed local to `settings`,
+    guard untouched, board-live-state solo green after. Effective
+    **4,701 pass / 2 known-env fail**. Captures `docs/assets/feverbug-display-settings-
     2026-12-19-{desktop,after,narrow}.png` (live daemon, temp HOME
     + RA_CONFIG fixture: splash On from config, Egyptian click
     flips aria-pressed + writes config, narrow overflow 0, no
     console errors; crew eyeball provisional). Residuals: director
     eyeball = craft gate; large front-end craft checkpoint (1)-(4)
-    still owed; full battery completion owed (above).
+    still owed.
 - [ ] **P10.6 — Benchmark protocol adapter, security scan,
   installer/endpoint acceptance.** (a) Benchmark protocol adapter
   per `docs/muse/RA-BENCHMARK-PROTOCOL.md`, dry-run/mock first

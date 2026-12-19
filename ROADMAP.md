@@ -1077,6 +1077,30 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     files. No Board/TUI surface changed, no screenshots.
     Residual: live fetch quality unmeasured (mocked lane only,
     by design).
+  - [x] **W1-m residual: external-bench download offline honesty**
+    **DONE 2026-12-19 (loop iteration):** gap verified —
+    `downloadCached` (HumanEval+/MBPP+ dataset fetch) had no fetch
+    seam, no timeout, unbounded `arrayBuffer()` body, and wrote
+    directly to the cache path, so an interrupted download left a
+    partial file that `existsSync` trusted forever (cache poison).
+    Now injectable fetch seam, named timeout with stalled-body abort
+    race, streamed 64MiB cap + 120s timeout PROVISIONAL, empty body
+    refused, zero-byte cache re-downloaded, atomic .part-then-rename
+    with cleanup on failure, traversal file names refused pre-fetch,
+    every failure names status/cause + next step and caches nothing.
+    Proof: `ra/tests/bench-download-offline.test.ts` +6 registered
+    offline (exact bytes + cache-hit zero fetch, zero-byte poison,
+    HTTP error, stalled-body timeout, oversize, empty/throw/
+    traversal; fake fetch only, mocked lane labelled), negative
+    control pre-fix 0 pass / 6 fail (hit real network), scoped with
+    bench-external 23/0. Full offline list temp-HOME 4 chunks
+    5,237 pass / 2 skip / 3 fail — 2 pack-inventory temp-HOME env
+    (solo real-HOME 7/0) + 1 brand-inventory drift (regen, solo
+    12/0) -> effective 5,238 pass / 2 skip / 2 known env fail
+    (baseline 5,232 + 6 new; anubis files ride the same list).
+    No Board/TUI surface changed, no screenshots. Residual: live
+    dataset download unmeasured (mocked lane only, by design);
+    non-zero partial cache from pre-fix builds still trusted.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

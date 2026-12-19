@@ -363,3 +363,4 @@ ra/tests/side-call-usage.test.ts
 ra/tests/chat-rate-limit-headers.test.ts
 ra/tests/websearch-offline.test.ts
 ra/tests/webfetch-offline.test.ts
+ra/tests/bench-download-offline.test.ts

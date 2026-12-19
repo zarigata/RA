@@ -3,7 +3,7 @@
 // No LLM calls here — pure data plumbing, so offline tests cover it with
 // fixture files instead of the network.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, cpSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, cpSync, readdirSync, renameSync, statSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -30,16 +30,73 @@ export interface ExternalTask {
   };
 }
 
-/** Download once into the cache dir; returns the local path. */
-export async function downloadCached(url: string, cacheDir: string, file: string): Promise<string> {
-  const p = join(cacheDir, file);
-  if (!existsSync(p)) {
-    mkdirSync(cacheDir, { recursive: true });
-    const res = await fetch(url, { redirect: "follow" });
-    if (!res.ok) throw new Error(`download failed (${res.status}): ${url}`);
-    writeFileSync(p, Buffer.from(await res.arrayBuffer()));
+export type DownloadFetch = (input: string, init?: RequestInit) => Promise<Response>;
+/** PROVISIONAL caps: dataset .gz files are a few MB; 64MiB/120s is headroom, not a target. */
+export const DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024;
+export const DOWNLOAD_TIMEOUT_MS = 120_000;
+
+/**
+ * Download once into the cache dir; returns the local path.
+ * Offline honesty (W1-m residual, sibling of WEBSEARCH/WEBFETCH):
+ * injectable fetch seam, named timeout (stalled body races the abort),
+ * streamed size cap, empty body refused, zero-byte cache treated as
+ * poison and re-downloaded, atomic .part-then-rename so an interrupted
+ * download never leaves a trusted partial file. Failures name a next step.
+ */
+export async function downloadCached(
+  url: string, cacheDir: string, file: string,
+  opts: { fetchImpl?: DownloadFetch; timeoutMs?: number; maxBytes?: number } = {},
+): Promise<string> {
+  if (!file || file.includes("/") || file.includes("\\") || file === "." || file === "..") {
+    throw new Error(`download refused: '${file.slice(0, 80)}' is not a plain cache file name. Next: pass a bare file name inside the cache dir.`);
   }
-  return p;
+  const p = join(cacheDir, file);
+  if (existsSync(p) && statSync(p).size > 0) return p;
+  mkdirSync(cacheDir, { recursive: true });
+  const timeoutMs = opts.timeoutMs ?? DOWNLOAD_TIMEOUT_MS;
+  const maxBytes = opts.maxBytes ?? DOWNLOAD_MAX_BYTES;
+  const shown = url.slice(0, 200);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const part = join(cacheDir, `.${file}.part-${process.pid}`);
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(url, { redirect: "follow", signal: ctrl.signal });
+    if (!res.ok) throw new Error(`download failed (HTTP ${res.status}): ${shown}. Next: check the URL/network and retry; nothing was cached.`);
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = res.body?.getReader?.();
+    if (reader) {
+      for (;;) {
+        const { done, value } = await Promise.race([
+          reader.read(),
+          new Promise<never>((_r, reject) => {
+            if (ctrl.signal.aborted) reject(new Error("aborted"));
+            else ctrl.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          }),
+        ]);
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) throw new Error(`download refused: body exceeds ${maxBytes} bytes: ${shown}. Next: verify the dataset URL; nothing was cached.`);
+        chunks.push(value);
+      }
+    } else {
+      const buf = new Uint8Array(await res.arrayBuffer());
+      total = buf.byteLength;
+      if (total > maxBytes) throw new Error(`download refused: body exceeds ${maxBytes} bytes: ${shown}. Next: verify the dataset URL; nothing was cached.`);
+      chunks.push(buf);
+    }
+    if (total === 0) throw new Error(`download refused: empty body from ${shown}. Next: check the URL/network and retry; nothing was cached.`);
+    writeFileSync(part, Buffer.concat(chunks));
+    renameSync(part, p);
+    return p;
+  } catch (e) {
+    rmSync(part, { force: true });
+    if (ctrl.signal.aborted) throw new Error(`download timed out after ${timeoutMs}ms: ${shown}. Next: retry on a better connection; nothing was cached.`);
+    if (e instanceof Error && /^(download (failed|refused)|download timed out)/.test(e.message)) throw e;
+    throw new Error(`download failed: ${shown}: ${String(e).slice(0, 200)}. Next: check the URL/network and retry; nothing was cached.`);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function readJsonlGz(path: string): unknown[] {

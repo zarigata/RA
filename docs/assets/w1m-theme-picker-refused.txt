@@ -1,0 +1,16 @@
+TUI /theme picker rows (temp HOME: 1 malformed ~/.ra/themes/mine.json)
+  theme:stone  Stone · accent #c89b4b
+  theme:papyrus  Papyrus · accent #8a6414
+  theme:obsidian  Obsidian · accent #38bdf8
+  theme:emerald  Emerald · accent #34d399
+  theme:desert  Desert · accent #f59e0b
+  theme:neon  Neon · accent #00ffcc
+  theme:classic  Classic · accent #00ffff
+  theme:monochrome  Monochrome · accent #cccccc
+  theme:cyberpunk  Cyberpunk · accent #06b6d4
+  theme:royal  Royal · accent #c084fc
+  theme:sunset  Sunset · accent #fb923c
+  theme:nord  Nord · accent #88c0d0
+  theme:pharaonic  Pharaonic · accent #fbbf24
+  theme-refused:mine.json  refused — malformed JSON · fix in ~/.ra/themes (ra doctor)
+Activating the refused row explains in chat; theme unchanged. Crew eyeball provisional.

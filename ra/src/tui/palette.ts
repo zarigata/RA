@@ -3,7 +3,8 @@
 // sessions, models, and themes. Every item carries an action the app executes.
 
 import { fuzzyFilter, type FuzzyItem } from "./fuzzy.ts";
-import { roleDisplayName } from "../../../anubis/src/ui.ts";
+import { roleDisplayName, type UserThemeProblem } from "../../../anubis/src/ui.ts";
+import { scrubEndpointText } from "../../../anubis/src/endpoint-errors.ts";
 import { BRAND } from "../brand.ts";
 
 export type PaletteAction =
@@ -16,6 +17,7 @@ export type PaletteAction =
   | { type: "promptup" }
   | { type: "insert"; text: string }
   | { type: "theme"; theme: string }
+  | { type: "theme-problem"; file: string; reason: string }
   | { type: "model"; slot: "big" | "small"; model: string }
   | { type: "session"; id: string }
   | { type: "exit" };
@@ -30,6 +32,41 @@ export interface PaletteEntry {
 export interface PaletteRow {
   entry: PaletteEntry;
   indices: number[];
+}
+
+export const THEME_PROBLEM_ENTRY_CAP = 8;
+
+/**
+ * Refused user theme files as palette rows (W1-m residual). Doctor
+ * named them; the picker — where the user actually looks for their
+ * theme — silently omitted them. One informational row per refused
+ * file (capped, honest +N summary row), scrubbed like doctor (a file
+ * or extra field can be named like a credential), activating a row
+ * explains instead of switching. No problems = no rows, so the
+ * no-user-themes palette is byte-identical.
+ */
+export function themeProblemEntries(problems: UserThemeProblem[]): PaletteEntry[] {
+  const list = Array.isArray(problems) ? problems : [];
+  const entries: PaletteEntry[] = list.slice(0, THEME_PROBLEM_ENTRY_CAP).map((p) => {
+    const file = scrubEndpointText(String(p?.file ?? "(unnamed file)"), 80) || "(unnamed file)";
+    const reason = scrubEndpointText(String(p?.reason ?? "refused"), 160) || "refused";
+    return {
+      label: `theme-refused:${file}`,
+      category: "theme" as const,
+      detail: `refused — ${reason} · fix in ~/.ra/themes (ra doctor)`,
+      action: { type: "theme-problem" as const, file, reason },
+    };
+  });
+  const more = list.length - entries.length;
+  if (more > 0) {
+    entries.push({
+      label: `theme-refused:+${more} more`,
+      category: "theme",
+      detail: `${more} more refused theme file(s) not shown (cap ${THEME_PROBLEM_ENTRY_CAP}) — run ra doctor`,
+      action: { type: "theme-problem", file: `+${more} more`, reason: "run ra doctor for the full list" },
+    });
+  }
+  return entries;
 }
 
 /** Build the item list in source-priority order (commands first). */

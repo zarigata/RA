@@ -12,7 +12,7 @@ import { execSync } from "node:child_process";
 import { APP_NAME } from "../../../anubis/src/tui.ts";
 import { BRAND } from "../brand.ts";
 import { RA_VERSION } from "../../../anubis/src/version.ts";
-import { getPalette, listPalettes, roleDisplayName, roleKeyFromDisplayName, splashEnabled, type ColorPalette } from "../../../anubis/src/ui.ts";
+import { getPalette, listPalettes, loadUserThemes, roleDisplayName, roleKeyFromDisplayName, splashEnabled, type ColorPalette } from "../../../anubis/src/ui.ts";
 import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides } from "../../../anubis/src/config.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
@@ -28,7 +28,7 @@ import { collectToolCallEvent, toolCallsFromError, type CollectedToolCall } from
 import { loadUsage, buildReport, formatCost, setPriceOverrides, priceOverridesFromConfig } from "../../../anubis/src/cost.ts";
 import { startLegacyTui, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
-import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, sessionPaletteEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
+import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, sessionPaletteEntries, themeProblemEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
 import { readablePalette } from "./theme.ts";
 import { loadSkillsForTui, loadSkillForTui, editSkillForTui, createSkillForTui, removeSkillForTui, importSkillForTui, pasteSkillForTui, emptySkillNewForm, emptySkillImportForm, emptySkillPasteForm, skillNewFormKey, skillImportFormKey, skillPasteFormKey, skillNewPreviewDecision, skillRemovePreviewDecision, skillImportPreviewDecision, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, skillBrowserKey, filterSkills, type SkillSummary, type SkillView, type SkillNewForm, type SkillNewPreviewView, type SkillRemovePreviewView, type SkillImportForm, type SkillPasteForm, type SkillImportPreviewView, type PromptUpResult } from "./native.ts";
@@ -506,12 +506,17 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     detail: `${e.category} · ${e.description || t("delegate a task")}`,
     action: { type: "insert" as const, text: `agent:${roleDisplayName(e.role).replace(/ /g, "-")} ` },
   }));
-  const themeEntries = (): PaletteEntry[] => listPalettes().map((p) => ({
-    label: `theme:${p.name.toLowerCase()}`,
-    category: "theme" as const,
-    detail: t("{0} · accent {1}", p.name, p.accent),
-    action: { type: "theme" as const, theme: p.name.toLowerCase() },
-  }));
+  const themeEntries = (): PaletteEntry[] => [
+    ...listPalettes().map((p) => ({
+      label: `theme:${p.name.toLowerCase()}`,
+      category: "theme" as const,
+      detail: t("{0} · accent {1}", p.name, p.accent),
+      action: { type: "theme" as const, theme: p.name.toLowerCase() },
+    })),
+    // W1-m residual: refused ~/.ra/themes files name themselves here,
+    // where the user looks for their theme — not only in ra doctor.
+    ...themeProblemEntries(loadUserThemes().problems),
+  ];
   /** §4.4: the setup: group leads the palette when no model lane exists. */
   const setupEntries = (): PaletteEntry[] => [
     { label: "setup: run model setup", category: "command", detail: t("find local AI servers and pick small/big"), action: { type: "setup" as const, mode: "run" } },
@@ -939,6 +944,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (type === "command") { void submit(String(a.command)); return; }
     if (type === "insert") { editor.text = insertAtCursor(String(a.text)); editor.cursor += String(a.text).length; scheduleRender(); return; }
     if (type === "theme") { setTheme(String(a.theme), true); push("info", t("theme → {0} (saved)", String(a.theme))); scheduleRender(); return; }
+    if (type === "theme-problem") { push("info", t("theme file {0} was refused: {1} — fix or remove it in ~/.ra/themes, then reopen /theme (ra doctor lists all)", String(a.file), String(a.reason))); scheduleRender(); return; }
     if (type === "setup") { void openSetupWizard(a.mode === "rescan"); return; }
     if (type === "model") {
       if (a.slot === "small") config.small_model = String(a.model); else config.model = String(a.model);
@@ -966,7 +972,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   const mainMenuEntries = (): MenuEntry[] => [
     { label: t("Search everything"), detail: t("commands · files · agents · models · themes"), run: { type: "palette" } },
     { label: t("Explorer"), detail: t("files · agents · sessions · web"), run: { type: "explorer" } },
-    { label: t("Themes"), detail: t("{0} looks, live preview", listPalettes().length), submenu: themeEntries().map((e) => ({ label: e.label, detail: e.detail, run: e.action as unknown as Record<string, unknown> })) },
+    { label: t("Themes"), detail: (() => { const refused = loadUserThemes().problems.length; return refused ? t("{0} looks, live preview · {1} theme file(s) refused", listPalettes().length, refused) : t("{0} looks, live preview", listPalettes().length); })(), submenu: themeEntries().map((e) => ({ label: e.label, detail: e.detail, run: e.action as unknown as Record<string, unknown> })) },
     { label: t("Models"), submenu: modelEntries().slice(0, 20).map((e) => ({ label: e.label, detail: e.detail, run: e.action as unknown as Record<string, unknown> })) },
     { label: t("Agents"), submenu: agentEntries().map((e) => ({ label: e.label, detail: e.detail, run: e.action as unknown as Record<string, unknown> })) },
     { separator: true, label: "" },

@@ -69,7 +69,7 @@ function htmlWith(rows: TaskRow[], total = rows.length): string {
 function boardSection(html: string): string {
   const start = html.indexOf('id="board-section"');
   expect(start).toBeGreaterThan(-1);
-  const end = html.indexOf('id="tree-section"', start);
+  const end = html.indexOf("</section>", start);
   expect(end).toBeGreaterThan(start);
   return html.slice(start, end);
 }

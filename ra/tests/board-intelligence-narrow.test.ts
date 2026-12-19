@@ -111,7 +111,7 @@ function htmlWith(snap: IntelligenceSnapshot | null, hb: HybridBenchBoardInfo | 
 function intelSection(html: string): string {
   const start = html.indexOf('id="intelligence-section"');
   expect(start).toBeGreaterThan(-1);
-  const end = html.indexOf('id="providers-section"', start);
+  const end = html.indexOf("</section>", start);
   expect(end).toBeGreaterThan(start);
   return html.slice(start, end);
 }

@@ -64,7 +64,7 @@ function htmlWith(rows: ProviderRow[], configured: string[] = []): string {
 function providersSection(html: string): string {
   const start = html.indexOf('id="providers-section"');
   expect(start).toBeGreaterThan(-1);
-  const end = html.indexOf('id="auth-audit-section"', start);
+  const end = html.indexOf("</section>", start);
   expect(end).toBeGreaterThan(start);
   return html.slice(start, end);
 }

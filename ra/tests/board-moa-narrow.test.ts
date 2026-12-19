@@ -82,7 +82,7 @@ function htmlWith(boards: MoaBoardView[]): string {
 function moaSection(html: string): string {
   const start = html.indexOf('id="moa-section"');
   expect(start).toBeGreaterThan(-1);
-  const end = html.indexOf('id="swarm-section"', start);
+  const end = html.indexOf("</section>", start);
   expect(end).toBeGreaterThan(start);
   return html.slice(start, end);
 }

@@ -76,7 +76,10 @@ function htmlWith(audit: AuthAuditSnapshot | null): string {
 function auditSection(html: string): string {
   const start = html.indexOf('id="auth-audit-section"');
   expect(start).toBeGreaterThan(-1);
-  const end = html.indexOf('id="harness-section"', start);
+  // Bound at this section's own close, never the next section's id:
+  // P6.5 inserted loop-health between auth-audit and harness, and a
+  // next-id slice silently swallowed its labelled rows (4 fails).
+  const end = html.indexOf("</section>", start);
   expect(end).toBeGreaterThan(start);
   return html.slice(start, end);
 }
@@ -210,6 +213,13 @@ describe("Sign-in guard narrow stacked rows (server rows)", () => {
   test("totals + secret-free note unchanged", () => {
     expect(section).toContain("3 refusal(s) since this daemon started");
     expect(section).toContain("Tokens, headers and query strings are never recorded.");
+  });
+
+  test("section slice is isolated: no neighbouring section bleeds in", () => {
+    const s = auditSection(htmlWith(snapshot([entry({})])));
+    expect(s).not.toContain('id="loop-health-section"');
+    expect(s).not.toContain('id="harness-section"');
+    expect(s.split('data-label="').length - 1).toBe(4);
   });
 
   test("empty refusals: colspan row honest, carries no data-label", () => {

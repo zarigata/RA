@@ -11,6 +11,8 @@ import {
   wrapTransportError,
 } from "./provider-error.ts";
 import { assertProviderCallAllowed, isPolicyDenial } from "./provider-gateway.ts";
+import { parseProviderRateLimit, type ProviderRateLimit } from "./endpoint-errors.ts";
+export type { ProviderRateLimit };
 import { isClaudeModel } from "./model-id.ts";
 export { isClaudeModel };
 
@@ -115,6 +117,10 @@ export interface ChatResult {
    * content.
    */
   thinking?: string;
+  /** Provider-reported rate-limit snapshot from response headers
+   * (ROADMAP 517), when the provider sent sane x-ratelimit or
+   * anthropic-ratelimit headers. Absent = ledger-only surfaces. */
+  rateLimit?: ProviderRateLimit;
 }
 
 export interface StreamChatOptions {
@@ -628,6 +634,7 @@ export class OllamaClient {
         model,
         ...(data.model && data.model !== model ? { reportedModel: data.model } : {}),
         usage: data.usage ?? null,
+        ...(() => { const rateLimit = parseProviderRateLimit(res.headers); return rateLimit ? { rateLimit } : {}; })(),
       };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -777,7 +784,8 @@ export class OllamaClient {
         if (!output.trim()) throw providerEmptyError(`nativeChatStream: empty response from ${model} (stream ended with no content and no completion marker)`);
         throw new ProviderError("server", `nativeChatStream: stream ended before completion for ${model} (no done marker; ${output.length} chars received) — truncated reply refused`, { endpointClass: "mid-stream-disconnect" });
       }
-      return { content: output, model, ...(reportedModel ? { reportedModel } : {}), usage };
+      const rateLimit = parseProviderRateLimit(res.headers);
+      return { content: output, model, ...(reportedModel ? { reportedModel } : {}), usage, ...(rateLimit ? { rateLimit } : {}) };
     } catch (e) {
       // A bare local-timeout abort carries no reason; user/run cancellations carry one.
       if (opts.signal?.aborted) throw new Error(opts.signal.reason ? String(opts.signal.reason) : `model call aborted after ${timeoutMs}ms timeout (model=${model})`);

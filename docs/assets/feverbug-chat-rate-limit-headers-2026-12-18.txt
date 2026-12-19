@@ -1,0 +1,5 @@
+FeverBug chat rate-limit headers proof (fake gateway, recorded/mocked lane, no model spend)
+ChatResult.rateLimit: {"tokenCap":1000000,"remainingTokens":812345,"remainingRequests":377,"resetAt":"2026-12-19T04:00:00.000Z"}
+volume lane ledger usedTokens: 150 (RA count, snapshot not merged)
+volume lane: provider-reported: 812,345 tok left · 377 req left · resets in 1h 00m (observed 2026-12-19T03:00:00.000Z)
+leverage lane providerReported: null

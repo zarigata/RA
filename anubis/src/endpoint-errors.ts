@@ -165,6 +165,63 @@ export function parseRetryHints(
   return hints;
 }
 
+/**
+ * Provider-reported rate-limit snapshot from response headers
+ * (ROADMAP 517 residual): caps + remaining + reset, labelled
+ * provider-reported wherever rendered — never ledger arithmetic.
+ */
+export interface ProviderRateLimit {
+  tokenCap?: number;
+  requestCap?: number;
+  remainingTokens?: number;
+  remainingRequests?: number;
+  resetAt?: string;
+}
+
+function limitNum(headers: EndpointHeaderBag | undefined, names: string[]): number | undefined {
+  for (const name of names) {
+    const raw = headerValue(headers, name);
+    if (raw == null || !raw.trim()) continue;
+    const n = Number(raw);
+    // Hostile headers (negative/huge/non-numeric) are dropped, never folded.
+    if (Number.isFinite(n) && n >= 0 && n <= 1e15) return Math.floor(n);
+  }
+  return undefined;
+}
+
+/**
+ * Parse `x-ratelimit-*` (OpenAI-compat gateways) and
+ * `anthropic-ratelimit-*` headers off any provider response — probe
+ * or chat. Reset comes only from reset headers (epoch s/ms or ISO);
+ * `retry-after` is error pacing (parseRetryHints), not a healthy
+ * response's window reset. Returns undefined when no sane field is
+ * present, so absent headers stay ledger-only.
+ */
+export function parseProviderRateLimit(headers?: EndpointHeaderBag): ProviderRateLimit | undefined {
+  const out: ProviderRateLimit = {};
+  const tokenCap = limitNum(headers, ["x-ratelimit-limit-tokens", "anthropic-ratelimit-tokens-limit"]);
+  if (tokenCap != null) out.tokenCap = tokenCap;
+  const requestCap = limitNum(headers, ["x-ratelimit-limit-requests", "anthropic-ratelimit-requests-limit"]);
+  if (requestCap != null) out.requestCap = requestCap;
+  const remainingTokens = limitNum(headers, ["x-ratelimit-remaining-tokens", "anthropic-ratelimit-tokens-remaining"]);
+  if (remainingTokens != null) out.remainingTokens = remainingTokens;
+  const remainingRequests = limitNum(headers, ["x-ratelimit-remaining-requests", "anthropic-ratelimit-requests-remaining"]);
+  if (remainingRequests != null) out.remainingRequests = remainingRequests;
+  const reset = headerValue(headers, "x-ratelimit-reset")
+    ?? headerValue(headers, "x-ratelimit-reset-requests")
+    ?? headerValue(headers, "anthropic-ratelimit-requests-reset")
+    ?? headerValue(headers, "anthropic-ratelimit-tokens-reset");
+  if (reset) {
+    const n = Number(reset);
+    if (Number.isFinite(n) && n > 0) out.resetAt = new Date(n > 1e12 ? n : n * 1000).toISOString();
+    else {
+      const when = Date.parse(reset);
+      if (Number.isFinite(when)) out.resetAt = new Date(when).toISOString();
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 interface ClassInfo { retryable: boolean; message: string; action: string }
 
 const CLASS_INFO: Record<EndpointFailureClass, ClassInfo> = {

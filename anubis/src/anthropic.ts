@@ -23,6 +23,7 @@ import {
   wrapTransportError,
 } from "./provider-error.ts";
 import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "./context-limits.ts";
+import { parseProviderRateLimit } from "./endpoint-errors.ts";
 import {
   MAX_THINKING_BUDGET,
   MIN_THINKING_BUDGET,
@@ -404,7 +405,8 @@ export class AnthropicClient extends OllamaClient {
         throw providerEmptyError(`anthropic chat: malformed messages response from ${model} (not a JSON object)`, "anthropic");
       }
       if (data.error) throw new ProviderError("server", `anthropic chat: ${data.error.message ?? data.error.type}`, { provider: "anthropic" });
-      return mapAnthropicResponse(data, model);
+      const rateLimit = parseProviderRateLimit(res.headers);
+      return { ...mapAnthropicResponse(data, model), ...(rateLimit ? { rateLimit } : {}) };
     } catch (e) {
       throw this.wrapError(e, "chat", timeoutMs, model);
     } finally {
@@ -542,11 +544,13 @@ export class AnthropicClient extends OllamaClient {
               total_tokens: (inputTokens ?? 0) + (outputTokens ?? 0),
             }
           : null;
+      const rateLimit = parseProviderRateLimit(res.headers);
       return {
         content,
         ...(thinkingText ? { thinking: thinkingText } : {}),
         model: claudeModelId(model),
         usage,
+        ...(rateLimit ? { rateLimit } : {}),
       };
     } catch (e) {
       // A bare local-timeout abort carries no reason; user/run cancellations carry one.

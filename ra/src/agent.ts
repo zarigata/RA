@@ -1393,7 +1393,7 @@ async function compactConversation(plan: CompactionPlan, config: RaConfig, usage
     { role: "user", content: `Summarize this agent conversation so work can continue with full fidelity:\n\n${transcript}` },
   ], { signal: reserveCall(), contextTokens: smallUsable }));
   recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
-  recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length }, undefined, res.rateLimit);
   recordSpend(res.reportedModel ?? res.model, client, res.usage, { in: transcript.length, out: res.content.length });
   appendSideCallUsage(usageTotals, { model: res.reportedModel ?? res.model, usage: res.usage, promptChars: transcript.length, contentChars: res.content.length });
   recordDuty({ taskSummary: "compaction summarize", duty: "compress", model: res.model, reason: "L1 Anubis compress duty: small-model conversation summary" }, sharedRoutingJournal());
@@ -1423,7 +1423,7 @@ async function compactConversationV2(
     { role: "user", content: `Conversation span to summarize:\n\n${transcript}` },
   ], { signal: reserveCall(), contextTokens: smallUsable }));
   recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
-  recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
+  recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length }, undefined, res.rateLimit);
   recordSpend(res.reportedModel ?? res.model, client, res.usage, { in: transcript.length, out: res.content.length });
   appendSideCallUsage(usageTotals, { model: res.reportedModel ?? res.model, usage: res.usage, promptChars: transcript.length, contentChars: res.content.length });
   recordDuty({ taskSummary: "compaction narrative (survival contract)", duty: "compress", model: res.model, reason: "L1 Anubis compress duty: small-model narrative sections; deterministic parts computed locally" }, sharedRoutingJournal());
@@ -2277,7 +2277,7 @@ async function executeTaskAgent(
       { role: "user", content: prompt },
     ], { temperature: 0.1, signal: reserveCall() });
     recordChatUsage(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length }, ctx.cwd);
-    recordLaneFromChat(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length });
+    recordLaneFromChat(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length }, undefined, res.rateLimit);
     recordSpend(picked.model, picked.client, res.usage, { in: prompt.length, out: res.content.length });
     return { content: res.content, model: picked.model, usage: res.usage };
   });
@@ -2321,7 +2321,7 @@ async function executeTaskAgent(
       { role: "user", content: prompt },
     ], { temperature: 0.2, signal: reserveCall() });
     recordChatUsage(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length }, ctx.cwd);
-    recordLaneFromChat(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length });
+    recordLaneFromChat(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length }, undefined, res.rateLimit);
     recordSpend(picked.model, picked.client, res.usage, { in: prompt.length, out: res.content.length });
     return { content: res.content, usage: res.usage, model: picked.model };
   });
@@ -2920,7 +2920,7 @@ async function executeTaskAgent(
     const inChars = messages.reduce((n, m) => n + m.content.length, 0);
     const accountedModel = res.reportedModel ?? res.model;
     recordChatUsage(accountedModel, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, ctx.cwd, harness.profile.id);
-    recordLaneFromChat(accountedModel, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length });
+    recordLaneFromChat(accountedModel, activeClient.kind === "cloud", res.usage, { in: inChars, out: last.length }, undefined, res.rateLimit);
     recordSpend(accountedModel, activeClient, res.usage, { in: inChars, out: last.length });
     // P5.4: accumulate the same accounting recordChatUsage persists, so
     // NDJSON step.done reports this stage's real spend.
@@ -3446,7 +3446,7 @@ async function runAssistantTurn(
         recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, {
           in: messages.reduce((n, m) => n + m.content.length, 0),
           out: res.content.length,
-        });
+        }, undefined, res.rateLimit);
         recordSpend(res.reportedModel ?? res.model, client, res.usage, {
           in: messages.reduce((n, m) => n + m.content.length, 0),
           out: res.content.length,
@@ -3565,7 +3565,7 @@ export async function aggregateMoa(task: string, results: MoAResult[], config: R
   recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, {
     in: prompt.length,
     out: res.content.length,
-  });
+  }, undefined, res.rateLimit);
   recordSpend(res.reportedModel ?? res.model, client, res.usage, {
     in: prompt.length,
     out: res.content.length,

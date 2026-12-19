@@ -21,6 +21,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { writeJsonAtomic, estimateTokensFromChars, tagModel, addTokenCounts } from "../../anubis/src/cost.ts";
 import { LANES, laneForModel, type Lane } from "./lanes.ts";
+import type { ProviderRateLimit } from "../../anubis/src/endpoint-errors.ts";
 
 /** Named config failure for lane windows (CLI maps it to exit 3). */
 export class LaneConfigError extends Error {
@@ -474,6 +475,7 @@ export function recordLaneFromChat(
   usage: { prompt_tokens?: number; completion_tokens?: number } | null,
   approxChars?: { in: number; out: number },
   ledger: LaneLedger = sharedLaneLedger(),
+  rateLimit?: ProviderRateLimit,
 ): void {
   const tagged = tagModel(model, cloud);
   let inn = usage?.prompt_tokens ?? 0;
@@ -485,6 +487,13 @@ export function recordLaneFromChat(
     estimated = true;
   }
   if (inn || out) ledger.record(tagged, { tokensIn: inn, tokensOut: out, estimated });
+  // Chat-response headers refresh the provider-reported snapshot for
+  // this model's lane (ROADMAP 517 residual — was probe-only). Cloud
+  // only: local windows are RA's own. Snapshot stays beside the
+  // ledger, never in its arithmetic; hostile values drop in
+  // recordGatewayCaps. A healthy response never marks exhaustion —
+  // only a 429 hint does (recordLaneHintFromError).
+  if (cloud && rateLimit) ledger.recordGatewayCaps(laneForModel(tagged), rateLimit);
 }
 
 /**

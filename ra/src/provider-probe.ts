@@ -15,7 +15,7 @@
 import { join } from "node:path";
 import { writeJsonAtomic } from "../../anubis/src/cost.ts";
 import { providerErrorFromStatus, RA_USER_AGENT, rateLimitHints } from "../../anubis/src/provider-error.ts";
-import { classifyEndpointFailure, formatEndpointFailure, type EndpointFailureClass } from "../../anubis/src/endpoint-errors.ts";
+import { classifyEndpointFailure, formatEndpointFailure, parseProviderRateLimit, type EndpointFailureClass } from "../../anubis/src/endpoint-errors.ts";
 import { resolveRunHarness, type HarnessResolutionSource } from "./harness/wiring.ts";
 import { assumedModelFor, suspectIdentity, type IdentityConfig } from "./harness/identity.ts";
 import { laneForModel, LANES, type Lane } from "./lanes.ts";
@@ -77,14 +77,6 @@ function expandEnv(raw: string, env: Record<string, string | undefined>): { valu
   const missing = [...raw.matchAll(/\{env:([A-Z0-9_]+)\}/g)].find((m) => !env[m[1]!]);
   if (missing) return { missing: missing[1]! };
   return { value: raw.replace(/\{env:([A-Z0-9_]+)\}/g, (_, k) => env[k]!) };
-}
-
-function headerNum(headers: Headers, name: string): number | undefined {
-  const raw = headers.get(name);
-  if (raw == null || !raw.trim()) return undefined;
-  const n = Number(raw);
-  // Hostile headers (negative/huge/non-numeric) are dropped, never folded.
-  return Number.isFinite(n) && n >= 0 && n <= 1e15 ? Math.floor(n) : undefined;
 }
 
 export interface ProbeOptions {
@@ -166,13 +158,13 @@ async function probeProviderInner(
   }
 
   const hints = rateLimitHints(res.headers);
+  // One parser for caps/remaining/reset (chat responses share it);
+  // probe additionally keeps retry-after pacing hints.
+  const parsed = parseProviderRateLimit(res.headers);
   const rateLimit: ProbeResult["rateLimit"] = {
     ...(hints.retryAfterMs != null ? { retryAfterMs: hints.retryAfterMs } : {}),
     ...(hints.resetAt ? { resetAt: hints.resetAt } : {}),
-    ...(headerNum(res.headers, "x-ratelimit-limit-tokens") != null ? { tokenCap: headerNum(res.headers, "x-ratelimit-limit-tokens") } : {}),
-    ...(headerNum(res.headers, "x-ratelimit-limit-requests") != null ? { requestCap: headerNum(res.headers, "x-ratelimit-limit-requests") } : {}),
-    ...(headerNum(res.headers, "x-ratelimit-remaining-tokens") != null ? { remainingTokens: headerNum(res.headers, "x-ratelimit-remaining-tokens") } : {}),
-    ...(headerNum(res.headers, "x-ratelimit-remaining-requests") != null ? { remainingRequests: headerNum(res.headers, "x-ratelimit-remaining-requests") } : {}),
+    ...(parsed ?? {}),
   };
 
   const laneOrder: Record<Lane, number> = { leverage: 0, volume: 1, local: 2 };

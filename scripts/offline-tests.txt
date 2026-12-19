@@ -189,6 +189,7 @@ tests/aggregator.test.ts
 tests/anthropic-client.test.ts
 tests/backtest.test.ts
 tests/catalog.test.ts
+tests/chat-body-cap.test.ts
 tests/config-malformed.test.ts
 tests/config.test.ts
 tests/context-limits.test.ts

@@ -9,8 +9,9 @@
 // byte cap enforced during download, parse only a bounded complete
 // body, error bodies read as a capped prefix. Callers keep their
 // existing error semantics and map ProviderBodyError kinds onto
-// them. Chat/streaming paths deliberately do NOT use this — they
-// need per-path design (incremental parse, idle vs total deadline).
+// them. Non-streaming chat success bodies use the chat cap below;
+// streaming paths deliberately do NOT use this — they need per-path
+// design (incremental parse, idle vs total deadline).
 
 /**
  * Metadata body cap PROVISIONAL: model lists and /api/show payloads
@@ -18,6 +19,12 @@
  * under 1MiB. Anything larger is hostile or broken.
  */
 export const PROVIDER_METADATA_MAX_BYTES = 1_048_576;
+/**
+ * Non-streaming chat body cap PROVISIONAL: a full completion plus
+ * thinking/tool-call JSON is far under 16MiB even at the largest
+ * max_tokens RA sends; anything larger is hostile or broken.
+ */
+export const PROVIDER_CHAT_MAX_BYTES = 16_777_216;
 /**
  * Error-body prefix cap PROVISIONAL: providerErrorFromStatus scans
  * the first 16KiB for reset hints and scrubs/caps the message;
@@ -95,7 +102,7 @@ export async function readCappedBodyText(
       if (total + chunk.byteLength > cap) {
         throw new ProviderBodyError(
           "oversize",
-          `provider response body exceeded the ${cap}-byte metadata cap`,
+          `provider response body exceeded the ${cap}-byte cap`,
         );
       }
       total += chunk.byteLength;

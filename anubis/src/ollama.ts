@@ -15,6 +15,7 @@ import { parseProviderRateLimit, type ProviderRateLimit } from "./endpoint-error
 export type { ProviderRateLimit };
 import { isClaudeModel } from "./model-id.ts";
 import {
+  PROVIDER_CHAT_MAX_BYTES,
   ProviderBodyError,
   discardBody,
   readCappedBodyJson,
@@ -664,9 +665,13 @@ export class OllamaClient {
           ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
         }),
       });
-      if (!res.ok) throw providerErrorFromStatus("chat", res.status, await res.text(), undefined, res.headers);
-      const data = (await res.json().catch(() => {
-        throw providerEmptyError(`chat: provider returned malformed JSON for ${model} (expected a chat completion)`);
+      if (!res.ok) throw providerErrorFromStatus("chat", res.status, await readErrorBodyText(res), undefined, res.headers);
+      const data = (await readCappedBodyJson(res, PROVIDER_CHAT_MAX_BYTES).catch((e: unknown) => {
+        throw providerEmptyError(
+          e instanceof ProviderBodyError && e.kind === "oversize"
+            ? `chat: provider reply exceeded the chat body cap for ${model}`
+            : `chat: provider returned malformed JSON for ${model} (expected a chat completion)`,
+        );
       })) as {
         choices: Array<{ message: { content: string; tool_calls?: StreamToolCall[] } }>;
         model: string;
@@ -721,9 +726,13 @@ export class OllamaClient {
           ...nativeOptions(opts),
         }),
       });
-      if (!res.ok) throw providerErrorFromStatus("nativeChat", res.status, await res.text(), undefined, res.headers);
-      const data = (await res.json().catch(() => {
-        throw providerEmptyError(`nativeChat: provider returned malformed JSON for ${model} (expected a chat reply)`);
+      if (!res.ok) throw providerErrorFromStatus("nativeChat", res.status, await readErrorBodyText(res), undefined, res.headers);
+      const data = (await readCappedBodyJson(res, PROVIDER_CHAT_MAX_BYTES).catch((e: unknown) => {
+        throw providerEmptyError(
+          e instanceof ProviderBodyError && e.kind === "oversize"
+            ? `nativeChat: provider reply exceeded the chat body cap for ${model}`
+            : `nativeChat: provider returned malformed JSON for ${model} (expected a chat reply)`,
+        );
       })) as {
         message?: { content: string };
         model: string;
@@ -790,7 +799,7 @@ export class OllamaClient {
           ...nativeOptions(opts),
         }),
       });
-      if (!res.ok) throw providerErrorFromStatus("nativeChatStream", res.status, await res.text(), undefined, res.headers);
+      if (!res.ok) throw providerErrorFromStatus("nativeChatStream", res.status, await readErrorBodyText(res), undefined, res.headers);
       if (!res.body) throw providerEmptyError(`nativeChatStream: provider returned no response body for ${model}`);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -881,7 +890,7 @@ export class OllamaClient {
           ...(opts.reasoningEffort != null ? { reasoning_effort: opts.reasoningEffort } : {}),
         }),
       });
-      if (!res.ok) throw providerErrorFromStatus("chatStream", res.status, await res.text(), undefined, res.headers);
+      if (!res.ok) throw providerErrorFromStatus("chatStream", res.status, await readErrorBodyText(res), undefined, res.headers);
       if (!res.body) throw providerEmptyError(`chatStream: provider returned no response body for ${model}`);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -1360,12 +1369,17 @@ export async function warmOllama(
   const base = client.baseURL.replace(/\/v1$/, "");
   const ka = keepAliveMs(keepAlive);
   const t0 = Date.now();
+  // Deadline PROVISIONAL 180s (chat parity; cold load ~55s observed):
+  // warm previously had no deadline and buffered the reply unbounded.
   const res = await fetch(`${base}/api/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(180_000),
     body: JSON.stringify({ model, prompt: "", keep_alive: ka ?? 1_800_000 }),
   });
-  if (!res.ok) throw providerErrorFromStatus("warm", res.status, await res.text(), undefined, res.headers);
-  await res.json();
+  if (!res.ok) throw providerErrorFromStatus("warm", res.status, await readErrorBodyText(res), undefined, res.headers);
+  // Completion read (loaded = body arrived), capped; parse errors keep
+  // the old throw-on-malformed semantics via ProviderBodyError.
+  await readCappedBodyJson(res);
   return { model, ms: Date.now() - t0, loaded: true };
 }

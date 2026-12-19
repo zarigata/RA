@@ -25,6 +25,7 @@ import {
 import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "./context-limits.ts";
 import { parseProviderRateLimit } from "./endpoint-errors.ts";
 import {
+  PROVIDER_CHAT_MAX_BYTES,
   ProviderBodyError,
   readCappedBodyJson,
   readErrorBodyText,
@@ -408,9 +409,14 @@ export class AnthropicClient extends OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify(req.body),
       });
-      if (!res.ok) throw providerErrorFromStatus("anthropic chat", res.status, await res.text(), "anthropic", res.headers);
-      const data = (await res.json().catch(() => {
-        throw providerEmptyError(`anthropic chat: provider returned malformed JSON for ${model} (expected a messages reply)`, "anthropic");
+      if (!res.ok) throw providerErrorFromStatus("anthropic chat", res.status, await readErrorBodyText(res), "anthropic", res.headers);
+      const data = (await readCappedBodyJson(res, PROVIDER_CHAT_MAX_BYTES).catch((e: unknown) => {
+        throw providerEmptyError(
+          e instanceof ProviderBodyError && e.kind === "oversize"
+            ? `anthropic chat: provider reply exceeded the chat body cap for ${model}`
+            : `anthropic chat: provider returned malformed JSON for ${model} (expected a messages reply)`,
+          "anthropic",
+        );
       })) as AnthropicMessagesResponse;
       if (!data || typeof data !== "object" || Array.isArray(data)) {
         throw providerEmptyError(`anthropic chat: malformed messages response from ${model} (not a JSON object)`, "anthropic");
@@ -465,7 +471,7 @@ export class AnthropicClient extends OllamaClient {
         signal: ctrl.signal,
         body: JSON.stringify(req.body),
       });
-      if (!res.ok) throw providerErrorFromStatus("anthropic chatStream", res.status, await res.text(), "anthropic", res.headers);
+      if (!res.ok) throw providerErrorFromStatus("anthropic chatStream", res.status, await readErrorBodyText(res), "anthropic", res.headers);
       if (!res.body) throw providerEmptyError(`anthropic chatStream: provider returned no response body for ${model}`, "anthropic");
       const reader = res.body.getReader();
       const dec = new TextDecoder();

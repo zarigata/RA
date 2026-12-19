@@ -119,7 +119,7 @@ const KNOWN_KEYS = new Set([
   "$schema", "model", "small_model", "agent", "profile", "profiles", "tier_models",
   "provider", "plugin", "moa", "teams", "routing", "capability_router", "budget",
   "agent_limits", "sandbox", "pipeline", "permission", "mcp", "airgap", "fallbacks",
-  "theme", "keybinds", "context", "legion", "hooks", "intelligence", "plugin_runtime",
+  "theme", "keybinds", "context", "legion", "hooks", "intelligence", "plugin_runtime", "ui",
 ]);
 
 function typeName(v: unknown): string {
@@ -162,6 +162,15 @@ export function validateConfigData(data: unknown, file: string): ConfigIssue[] {
 
   str("model"); str("small_model"); str("profile"); str("theme"); str("$schema");
   if (cfg.airgap !== undefined && typeof cfg.airgap !== "boolean") err("airgap", "a boolean", cfg.airgap);
+  // P10.5 slice 3: ui display opt-ins — strict booleans, named errors.
+  if (cfg.ui !== undefined) {
+    const ui = cfg.ui as Record<string, unknown> | null;
+    if (!ui || typeof ui !== "object" || Array.isArray(ui)) err("ui", "an object { egyptian?, splash? }", cfg.ui);
+    else {
+      if (ui.egyptian !== undefined && typeof ui.egyptian !== "boolean") err("ui.egyptian", "a boolean", ui.egyptian);
+      if (ui.splash !== undefined && typeof ui.splash !== "boolean") err("ui.splash", "a boolean", ui.splash);
+    }
+  }
   obj("agent"); obj("profiles"); obj("provider"); obj("moa"); obj("teams"); obj("routing");
   obj("capability_router"); obj("budget"); obj("agent_limits"); obj("sandbox"); obj("pipeline");
   obj("permission"); obj("mcp"); obj("fallbacks"); obj("keybinds"); obj("context"); obj("tier_models"); obj("legion");
@@ -632,6 +641,14 @@ export function buildConfigSchema(): Record<string, unknown> {
       diff_style: { type: "string", enum: ["stacked", "side-by-side"] },
       statusline: { type: "string", description: "TUI statusline template ({cwd} {branch} {model} {effort} {cost} {mode})" },
       airgap: { type: "boolean" },
+      ui: {
+        type: "object",
+        description: "Display opt-ins (plain/no-splash default; RA_EGYPTIAN/RA_SPLASH env wins, RA_NO_SPLASH force-off wins over all)",
+        properties: {
+          egyptian: { type: "boolean" },
+          splash: { type: "boolean" },
+        },
+      },
       keybinds: { type: "object", additionalProperties: { type: "string" } },
       permission: {
         type: "object",

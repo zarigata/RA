@@ -53,6 +53,18 @@
     "airgap": {
       "type": "boolean"
     },
+    "ui": {
+      "type": "object",
+      "description": "Display opt-ins (plain/no-splash default; RA_EGYPTIAN/RA_SPLASH env wins, RA_NO_SPLASH force-off wins over all)",
+      "properties": {
+        "egyptian": {
+          "type": "boolean"
+        },
+        "splash": {
+          "type": "boolean"
+        }
+      }
+    },
     "keybinds": {
       "type": "object",
       "additionalProperties": {

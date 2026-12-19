@@ -1,6 +1,6 @@
 // src/config.ts — load ra.json with anubis.json fallback + profile merge
 
-import { readFileSync, existsSync, mkdirSync, writeFileSync, renameSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import type { RouterConfig } from "./router.ts";
@@ -97,6 +97,14 @@ export interface RaConfig extends RouterConfig {
   fallbacks?: { default?: string[]; models?: Record<string, string[]> };
   /** UI theme/palette name (maps to a ColorPalette in ui.ts). */
   theme?: string;
+  /**
+   * P10.5 slice 3 display opt-ins (hieroglyphs/god-names, startup
+   * splash). Plain/no-splash is the default; explicit env
+   * (RA_EGYPTIAN/RA_SPLASH) wins over these, RA_NO_SPLASH force-off
+   * wins over everything. Strict booleans only — anything else is
+   * ignored (fail plain). See loadUiOptIns + ui.ts gates.
+   */
+  ui?: { egyptian?: boolean; splash?: boolean };
   /** Keybind overrides: maps key combo (e.g. "ctrl+p") to a command or action. */
   keybinds?: Record<string, string>;
   /**
@@ -246,6 +254,62 @@ export function resolveConfigPath(
   opts: ConfigDiscoveryOptions = {},
 ): string {
   return configCandidates(root, env, opts).find((c) => c.selected)!.path;
+}
+
+/** P10.5 slice 3: config-file display opt-ins (`ui.egyptian`/`ui.splash`). */
+export interface UiOptInConfig {
+  egyptian?: boolean;
+  splash?: boolean;
+}
+
+/**
+ * Pure extraction of ui opt-ins from parsed config data. Strict
+ * booleans only — hostile/wrong-typed values are dropped, never
+ * coerced, so a bad config fails plain instead of enabling styling.
+ */
+export function uiOptInsFromConfigData(data: unknown): UiOptInConfig {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return {};
+  const ui = (data as Record<string, unknown>).ui;
+  if (!ui || typeof ui !== "object" || Array.isArray(ui)) return {};
+  const rec = ui as Record<string, unknown>;
+  const out: UiOptInConfig = {};
+  if (typeof rec.egyptian === "boolean") out.egyptian = rec.egyptian;
+  if (typeof rec.splash === "boolean") out.splash = rec.splash;
+  return out;
+}
+
+let uiOptInCache: { path: string; mtimeMs: number; size: number; value: UiOptInConfig } | null = null;
+
+/**
+ * Read ui opt-ins from the config file discovery selects, for the
+ * ui.ts display gates. NEVER throws: missing/corrupt/oversized
+ * config = plain defaults (a display gate must not crash a surface
+ * or enable styling on bad input). Cwd-tier config is
+ * project-supplied (a cloned repo can ship ra.json), so its opt-ins
+ * are ignored — same trust law as executable keys; env/root/home/xdg
+ * tiers are the user's own. Cached by path+mtime+size so gate calls
+ * on render paths stay cheap and edits are picked up without restart.
+ */
+export function loadUiOptIns(
+  env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
+  opts: ConfigDiscoveryOptions & { root?: string } = {},
+): UiOptInConfig {
+  try {
+    const selected = configCandidates(opts.root ?? RA_HOME, env, opts).find((c) => c.selected)!;
+    if (!selected.exists || selected.source === "cwd") return {};
+    const st = statSync(selected.path);
+    if (st.size > 1_000_000) return {};
+    if (uiOptInCache && uiOptInCache.path === selected.path
+      && uiOptInCache.mtimeMs === st.mtimeMs && uiOptInCache.size === st.size) {
+      return uiOptInCache.value;
+    }
+    const parsed: unknown = JSON.parse(readFileSync(selected.path, "utf-8").replace(/^\uFEFF/, ""));
+    const value = uiOptInsFromConfigData(parsed);
+    uiOptInCache = { path: selected.path, mtimeMs: st.mtimeMs, size: st.size, value };
+    return value;
+  } catch {
+    return {};
+  }
 }
 
 export function loadRaConfig(root = RA_HOME, opts: ConfigDiscoveryOptions = {}): RaConfig {

@@ -173,6 +173,7 @@ ra/tests/tree.test.ts
 ra/tests/tui-history.test.ts
 ra/tests/tui-upgrade.test.ts
 ra/tests/plain-defaults.test.ts
+ra/tests/ui-config-optin.test.ts
 ra/tests/tui.test.ts
 ra/tests/web-ui.test.ts
 ra/tests/workflows.test.ts

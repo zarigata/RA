@@ -3,7 +3,7 @@
 
 import { truncateVisible } from "./markdown.ts";
 import { t } from "../i18n.ts";
-import type { StatusKind } from "../../../anubis/src/ui.ts";
+import { egyptianStylingEnabled, type StatusKind, type UiOptInConfig } from "../../../anubis/src/ui.ts";
 import { BRAND } from "../brand.ts";
 
 export interface TuiGlyphs {
@@ -59,9 +59,12 @@ export function useAsciiGlyphs(env: Record<string, string | undefined> = process
 export function getTuiGlyphs(
   ascii = false,
   env: Record<string, string | undefined> = process.env,
+  config?: UiOptInConfig | null,
 ): TuiGlyphs {
   if (ascii) return ASCII_GLYPHS;
-  if (env.RA_EGYPTIAN === "1" || env.RA_EGYPTIAN === "true") {
+  // P10.5 slice 3: one central gate (env > ra.json ui.egyptian > plain),
+  // no duplicate env check here.
+  if (egyptianStylingEnabled(env, config)) {
     return { ...UNICODE_GLYPHS, brand: "𓂀" };
   }
   return UNICODE_GLYPHS;

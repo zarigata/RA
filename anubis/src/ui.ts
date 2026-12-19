@@ -1,5 +1,9 @@
 // src/ui.ts — UI customization and color palettes (pure, testable)
 
+import { loadUiOptIns, type UiOptInConfig } from "./config.ts";
+
+export type { UiOptInConfig };
+
 export interface ColorPalette {
   name: string;
   foreground: string;
@@ -218,23 +222,49 @@ export function formatBox(title: string, content: string, style: UiConfig["borde
  */
 const truthy = (v: string | undefined) => v === "1" || v === "true";
 
-/** Egyptian styling (hieroglyphs, god-name display) — opt-in only. */
+/**
+ * Config opt-ins for a gate call (P10.5 slice 3). An explicitly passed
+ * config wins; otherwise the ra.json `ui.*` opt-ins are consulted ONLY
+ * when the caller is on the real process env — callers injecting a
+ * synthetic env (tests, recorded lanes) stay hermetic and env-only
+ * unless they pass config themselves. Precedence (PROVISIONAL):
+ * explicit env > config > plain default; empty env value = unset.
+ */
+function gateConfig(
+  env: Record<string, string | undefined>,
+  config: UiOptInConfig | null | undefined,
+): UiOptInConfig {
+  if (config !== undefined) return config ?? {};
+  return env === process.env ? loadUiOptIns(env) : {};
+}
+
+/** Egyptian styling (hieroglyphs, god-name display) — opt-in only
+ *  (RA_EGYPTIAN=1, or `ui.egyptian: true` in ra.json). */
 export function egyptianStylingEnabled(
   env: Record<string, string | undefined> = process.env,
+  config?: UiOptInConfig | null,
 ): boolean {
-  return truthy(env.RA_EGYPTIAN);
+  if (env.RA_EGYPTIAN !== undefined && env.RA_EGYPTIAN !== "") {
+    return truthy(env.RA_EGYPTIAN);
+  }
+  return gateConfig(env, config).egyptian === true;
 }
 
 /**
  * Startup splash — OFF by default (no startup delay/animation).
- * Opt in with RA_SPLASH=1; RA_NO_SPLASH (any value) always force-off,
- * preserving the pre-P10.5 escape hatch.
+ * Opt in with RA_SPLASH=1 or `ui.splash: true` in ra.json;
+ * RA_NO_SPLASH (any non-empty value) always force-off, winning over
+ * env opt-in and config alike (pre-P10.5 escape hatch preserved).
  */
 export function splashEnabled(
   env: Record<string, string | undefined> = process.env,
+  config?: UiOptInConfig | null,
 ): boolean {
   if (env.RA_NO_SPLASH !== undefined && env.RA_NO_SPLASH !== "") return false;
-  return truthy(env.RA_SPLASH);
+  if (env.RA_SPLASH !== undefined && env.RA_SPLASH !== "") {
+    return truthy(env.RA_SPLASH);
+  }
+  return gateConfig(env, config).splash === true;
 }
 
 /**
@@ -257,8 +287,9 @@ export const ROLE_DISPLAY_NAMES: Record<string, string> = {
 export function roleDisplayName(
   role: string,
   env: Record<string, string | undefined> = process.env,
+  config?: UiOptInConfig | null,
 ): string {
-  if (egyptianStylingEnabled(env)) return role;
+  if (egyptianStylingEnabled(env, config)) return role;
   return ROLE_DISPLAY_NAMES[role.toLowerCase()] ?? role;
 }
 
@@ -309,8 +340,9 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
 export function levelDisplayName(
   level: string,
   env: Record<string, string | undefined> = process.env,
+  config?: UiOptInConfig | null,
 ): string {
-  if (egyptianStylingEnabled(env)) return level;
+  if (egyptianStylingEnabled(env, config)) return level;
   return LEVEL_DISPLAY_NAMES[level.toLowerCase()] ?? level;
 }
 

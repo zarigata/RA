@@ -55,7 +55,8 @@ import { loadMcpTools, callMcpPooled, mcpConfigFingerprint, mcpToolCachePath, re
 import type { McpServerEntry, McpTool } from "./mcp.ts";
 import { renderMcpCatalog, searchMcpCatalog } from "./tool-catalog.ts";
 import { resolveAgentFile, searchAgentCatalog, taskCatalogHint, visibleCatalog } from "./agents/catalog.ts";
-import { toolSkill } from "./skills.ts";
+import { discoverSkills, toolSkill } from "./skills.ts";
+import { renderSkillCatalog, searchSkillCatalog, type CatalogSkill } from "./skill-catalog.ts";
 import { toolRepoMap } from "./repomap.ts";
 import { loadRules, loadMemoryChain } from "./rules.ts";
 import { resolveLane, assistantCapabilities, ASSISTANT_TOOLS, assistantSystemPrompt, resolveAssistantModel } from "./lane.ts";
@@ -268,7 +269,7 @@ export function buildToolHint(
   mcpTools?: Array<McpTool & { server: string }>,
   profile?: HarnessProfile,
   subset?: ToolSubset,
-  opts?: { editTools?: boolean },
+  opts?: { editTools?: boolean; skills?: CatalogSkill[] },
 ): string {
   // P6.4: the hint only advertises verbs the role's task-fit subset
   // allows (intersected with the agent frontmatter whitelist).
@@ -329,7 +330,13 @@ new text 2
   if (want("LSPREFS")) sections.push("Or: LSPREFS path/to/file SymbolName   (find references via LSP, grep fallback)");
   if (want("WEBFETCH")) sections.push("Or: WEBFETCH https://example.com");
   if (want("WEBSEARCH")) sections.push("Or: WEBSEARCH <query>   (web search; needs BRAVE_SEARCH_API_KEY or TAVILY_API_KEY)");
-  if (want("SKILL")) sections.push("Or: SKILL name|list   (load a skill's instructions)");
+  if (want("SKILL")) {
+    // ROADMAP 516 residual: bounded skill catalog in the hint so
+    // skills are discoverable without a guessed SKILL list turn;
+    // no catalog supplied (bench/legacy callers) keeps the old line.
+    const catalog = opts?.skills ? renderSkillCatalog(opts.skills) : null;
+    sections.push(catalog ?? "Or: SKILL name|list   (load a skill's instructions)");
+  }
   if (want("REPOMAP")) sections.push("Or: REPOMAP   (ranked repo overview: files + symbols)");
   if (want("TEST")) sections.push("Or: TEST [target]   (run the project test suite in the sandbox)");
   if (want("TODO")) sections.push("Or: TODO add <text> / TODO done <id> / TODO list");
@@ -560,7 +567,7 @@ export function loadProjectMemory(cwd: string): string {
  * single verb (the normal case) return [content] unchanged.
  */
 export function splitToolBlocks(content: string): string[] {
-  const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
+  const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILLSEARCH|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
   const lines = content.split("\n");
   const starts: number[] = [];
   let inFence = false;
@@ -602,7 +609,7 @@ export interface HarnessToolContext {
   mcpTools?: Array<McpTool & { server: string }>;
 }
 
-const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
+const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILLSEARCH|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i;
 
 /**
  * Validate a PreToolUse hook's updatedInput against the tool grammar:
@@ -689,10 +696,10 @@ async function execToolBlockInner(
   // Imported-hook runtime (Wave A): emit tool.execute.before for every
   // well-formed tool call. No-op (one manifest stat, cached) when no hooks
   // are enabled, so emissions without listeners stay cheap.
-  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
+  const verbMatch = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILLSEARCH|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i);
   // P6.4 task-fit subsetting: refuse out-of-subset verbs by name
   // before any hook or dispatch sees them.
-  if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!.toLowerCase() === "mcpsearch" ? "MCP" : verbMatch[1]!.toLowerCase() === "agentsearch" ? "TASK" : verbMatch[1]!)) {
+  if (verbMatch && harness?.toolSubset && !subsetAllows(harness.toolSubset, verbMatch[1]!.toLowerCase() === "mcpsearch" ? "MCP" : verbMatch[1]!.toLowerCase() === "agentsearch" ? "TASK" : verbMatch[1]!.toLowerCase() === "skillsearch" ? "SKILL" : verbMatch[1]!)) {
     return { done: false, note: subsetRefusal(harness.toolSubset, verbMatch[1]!) };
   }
   if (verbMatch) {
@@ -735,9 +742,9 @@ async function execToolBlockInner(
     }
   }
   if (/^UNSUPPORTED_TOOL|<tool_calls>/i.test(content.trim())) return { done: false, note: "Error: unsupported tool call. Use the exact tool grammar from the system prompt." };
-  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
+  const requestedVerb = content.trim().match(/^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILLSEARCH|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/i)?.[1]?.toLowerCase();
   if (requestedVerb) {
-    try { assertTool(ctx.capabilities, requestedVerb === "move" ? "edit" : requestedVerb === "mcpsearch" ? "mcp" : requestedVerb === "agentsearch" ? "task" : requestedVerb); }
+    try { assertTool(ctx.capabilities, requestedVerb === "move" ? "edit" : requestedVerb === "mcpsearch" ? "mcp" : requestedVerb === "agentsearch" ? "task" : requestedVerb === "skillsearch" ? "skill" : requestedVerb); }
     catch (error) { console.error(`RA permission denied: ${String(error)}`); return { done: false, note: `Error: ${String(error)}` }; }
   }
   // P8 W1-B1: the approval gate. `ask` (agent frontmatter or config)
@@ -1040,6 +1047,12 @@ async function execToolBlockInner(
     if (d) return { done: false, note: d };
     const airgap = config ? isAirgapped(config) : false;
     return { done: false, note: await tools.toolWebSearch(websearch[1].trim(), process.env, airgap) };
+  }
+  const skillSearch = content.match(/^SKILLSEARCH[ \t]+([\s\S]+?)\s*$/im) ?? (/^SKILLSEARCH\s*$/im.test(content.trim()) ? [content, ""] : null);
+  if (skillSearch) {
+    const d = await denied("skill");
+    if (d) return { done: false, note: d };
+    return { done: false, note: searchSkillCatalog(discoverSkills(ctx.cwd).skills, skillSearch[1] ?? "") };
   }
   const skill = content.match(/^SKILL\s+(.+)/im);
   if (skill) {
@@ -2070,8 +2083,9 @@ async function executeTaskAgent(
   needsEdit = needsEdit && (ctx.capabilities!.tools.has("write") || ctx.capabilities!.tools.has("edit"));
   const mcpRt = ctx.capabilities!.tools.has("mcp") ? await getMcpRuntime(config, ctx) : { tools: [], call: async () => "Error: MCP is not permitted" };
   const allowed = [...ctx.capabilities!.tools];
+  const hintSkills = allowed.includes("skill") ? discoverSkills(ctx.cwd).skills : undefined;
   const hint = buildToolHint(allowed, mcpRt.tools, harness.profile, toolSubset,
-    opts.toolSet ? { editTools: allowed.includes("write") || allowed.includes("edit") } : undefined);
+    { ...(opts.toolSet ? { editTools: allowed.includes("write") || allowed.includes("edit") } : {}), ...(hintSkills ? { skills: hintSkills } : {}) });
   const accessMode = ctx.capabilities!.readOnly ? "\nThis operation is read-only, including all delegated agents. Inspect and propose; do not modify files." : "";
   const system = `${opts.systemInstruction ?? loadAgentPrompt(role, ctx.cwd)}${accessMode}${languageDirective()}${loadProjectMemory(ctx.cwd)}\nProject files (top level):\n${tools.listDir(ctx, ".").slice(0, 4000)}\n${hint}`;
 

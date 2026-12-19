@@ -374,8 +374,14 @@ export function toolSkill(ctx: { cwd: string }, arg: string, config?: RaConfig):
   if (!a || a === "list") {
     const { skills, diagnostics } = discoverSkills(ctx.cwd);
     if (!skills.length && !diagnostics.length) return "No skills found (.ra/skills/, .agents/skills/, ~/.ra/skills/ or bundled, with SKILL.md files).";
-    const lines = [`Skills (${skills.length}):`, ...skills.map((s) => `  ${s.name} [${s.source}] — ${s.description.slice(0, 100)}`)];
-    for (const d of diagnostics) lines.push(`  ! ${d.name} [${d.source}] refused: ${d.problem} (${d.path})`);
+    // ROADMAP 516 residual: bound the echo — a huge catalog must not
+    // flood one tool result; SKILLSEARCH reaches the rest by name.
+    const LIST_MAX = 50;
+    const shown = skills.slice(0, LIST_MAX);
+    const lines = [`Skills (${skills.length}):`, ...shown.map((s) => `  ${s.name} [${s.source}] — ${s.description.slice(0, 100)}`)];
+    if (skills.length > shown.length) lines.push(`  …and ${skills.length - shown.length} more — find one with SKILLSEARCH <query>.`);
+    for (const d of diagnostics.slice(0, LIST_MAX)) lines.push(`  ! ${d.name} [${d.source}] refused: ${d.problem} (${d.path})`);
+    if (diagnostics.length > LIST_MAX) lines.push(`  …and ${diagnostics.length - LIST_MAX} more refused skills not shown.`);
     return lines.join("\n");
   }
   const name = a.split(/\s+/)[0]!;

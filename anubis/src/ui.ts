@@ -1,5 +1,9 @@
-// src/ui.ts — UI customization and color palettes (pure, testable)
+// src/ui.ts — UI customization and color palettes (testable; user theme
+// files are the one filesystem read, user-tier only — see loadUserThemes)
 
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { loadUiOptIns, type UiOptInConfig } from "./config.ts";
 
 export type { UiOptInConfig };
@@ -189,12 +193,135 @@ export function statusColor(palette: ColorPalette, kind: StatusKind): string {
   }
 }
 
-export function getPalette(name: string): ColorPalette {
-  return PALETTES[name.toLowerCase()] ?? PALETTES["stone"];
+/**
+ * W1-m user theme files (PROVISIONAL design, 2026-12-19).
+ *
+ * User-tier only: `~/.ra/themes/*.json`. There is deliberately NO
+ * cwd/project tier — a cloned repo must never silently retheme the
+ * user's surfaces (same trust law as hooks/mcp). A theme file is
+ * colours only: exactly the ColorPalette fields, strict `#rrggbb`
+ * hex, name `^[A-Za-z][A-Za-z0-9_-]{0,31}$`. Extra fields (including
+ * secret-shaped ones), missing fields, bad hex, malformed JSON,
+ * non-objects, oversize (>16 KiB) and non-regular files are refused
+ * BY FILENAME in `problems` and skipped — never a crash, never
+ * silently enabled. Caps: at most 32 files considered (sorted by
+ * filename; excess named in `problems`). A name colliding with a
+ * builtin is refused (builtins are never shadowed, so picker/config
+ * names stay unambiguous); duplicate user names: first sorted file
+ * wins, later ones refused by name. Contrast: foreground on
+ * background below WCAG 4.5:1 is refused by name (anubis cannot
+ * import ra/src/tui/theme.ts readablePalette — dependency runs the
+ * other way — so the floor is enforced here by refusal; muted is
+ * still adapted at paint time by readablePalette in the TUI).
+ * With no user themes, getPalette/listPalettes are byte-identical
+ * to the builtin-only behaviour; default stays stone.
+ */
+export interface UserThemeProblem {
+  file: string;
+  reason: string;
 }
 
-export function listPalettes(): ColorPalette[] {
-  return Object.values(PALETTES);
+export interface UserThemesResult {
+  themes: ColorPalette[];
+  problems: UserThemeProblem[];
+}
+
+export interface UserThemeOptions {
+  /** Home directory for the ~/.ra tier (default os.homedir()). */
+  home?: string;
+  /** Explicit themes directory (tests); overrides `home`. */
+  dir?: string;
+}
+
+export const USER_THEME_MAX_FILES = 32;
+export const USER_THEME_MAX_BYTES = 16 * 1024;
+export const USER_THEME_CONTRAST_FLOOR = 4.5;
+
+const THEME_FIELDS = ["name", "foreground", "background", "accent", "muted", "success", "warning", "error"] as const;
+const THEME_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+const THEME_HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function userThemesDir(opts: UserThemeOptions = {}): string {
+  return opts.dir ?? join(opts.home ?? homedir(), ".ra", "themes");
+}
+
+function luminance(hex: string): number {
+  const lin = [1, 3, 5].map((i) => {
+    const s = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * lin[0]! + 0.7152 * lin[1]! + 0.0722 * lin[2]!;
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = luminance(a) >= luminance(b) ? [luminance(a), luminance(b)] : [luminance(b), luminance(a)];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+export function loadUserThemes(opts: UserThemeOptions = {}): UserThemesResult {
+  const themes: ColorPalette[] = [];
+  const problems: UserThemeProblem[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync(userThemesDir(opts)).filter((f) => f.toLowerCase().endsWith(".json")).sort();
+  } catch {
+    return { themes, problems }; // no themes dir = no user themes, not an error
+  }
+  const seen = new Set<string>();
+  entries.forEach((file, index) => {
+    const refuse = (reason: string) => problems.push({ file, reason });
+    if (index >= USER_THEME_MAX_FILES) return refuse(`over ${USER_THEME_MAX_FILES}-file cap, skipped`);
+    const path = join(userThemesDir(opts), file);
+    let raw: string;
+    try {
+      const st = statSync(path);
+      if (!st.isFile()) return refuse("not a regular file");
+      if (st.size > USER_THEME_MAX_BYTES) return refuse(`over ${USER_THEME_MAX_BYTES}-byte cap (${st.size} bytes)`);
+      raw = readFileSync(path, "utf8");
+    } catch {
+      return refuse("unreadable");
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return refuse("malformed JSON");
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return refuse("not a JSON object");
+    const obj = parsed as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    const extra = keys.filter((k) => !(THEME_FIELDS as readonly string[]).includes(k));
+    if (extra.length) return refuse(`unexpected field(s): ${extra.sort().join(", ")} (colours only)`);
+    const missing = THEME_FIELDS.filter((k) => !(k in obj));
+    if (missing.length) return refuse(`missing field(s): ${missing.join(", ")}`);
+    const name = obj["name"];
+    if (typeof name !== "string" || !THEME_NAME_RE.test(name)) return refuse("invalid name (letters/digits/_/-, max 32, starts with a letter)");
+    const id = name.toLowerCase();
+    if (id in PALETTES) return refuse(`name "${name}" collides with a builtin theme`);
+    if (seen.has(id)) return refuse(`duplicate theme name "${name}" (first file wins)`);
+    const palette = { name } as ColorPalette;
+    for (const field of THEME_FIELDS.slice(1)) {
+      const value = obj[field];
+      if (typeof value !== "string" || !THEME_HEX_RE.test(value)) return refuse(`field "${field}" is not strict #rrggbb hex`);
+      palette[field] = value.toLowerCase();
+    }
+    if (contrast(palette.foreground, palette.background) < USER_THEME_CONTRAST_FLOOR) {
+      return refuse(`foreground/background contrast below ${USER_THEME_CONTRAST_FLOOR}:1 floor`);
+    }
+    seen.add(id);
+    themes.push(palette);
+  });
+  return { themes, problems };
+}
+
+export function getPalette(name: string, opts: UserThemeOptions = {}): ColorPalette {
+  const id = name.toLowerCase();
+  if (PALETTES[id]) return PALETTES[id];
+  return loadUserThemes(opts).themes.find((t) => t.name.toLowerCase() === id) ?? PALETTES["stone"]!;
+}
+
+export function listPalettes(opts: UserThemeOptions = {}): ColorPalette[] {
+  return [...Object.values(PALETTES), ...loadUserThemes(opts).themes];
 }
 
 export function formatBox(title: string, content: string, style: UiConfig["borderStyle"] = "rounded"): string {

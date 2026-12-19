@@ -21,6 +21,7 @@ import {
   readCappedBodyJson,
   readErrorBodyText,
   resolveMetadataTimeoutMs,
+  StreamBounds,
 } from "./provider-body.ts";
 export { isClaudeModel };
 
@@ -172,6 +173,12 @@ export interface StreamChatOptions {
    * parsed into history in the first place.
    */
   stripReasoningHistory?: boolean;
+  /**
+   * Streaming idle-gap deadline override (ms with no bytes before
+   * the stream is refused by name). Invalid values fall back to
+   * PROVIDER_STREAM_IDLE_MS. Test seam + slow-local-model escape.
+   */
+  streamIdleMs?: number;
 }
 
 /**
@@ -802,6 +809,7 @@ export class OllamaClient {
       if (!res.ok) throw providerErrorFromStatus("nativeChatStream", res.status, await readErrorBodyText(res), undefined, res.headers);
       if (!res.body) throw providerEmptyError(`nativeChatStream: provider returned no response body for ${model}`);
       const reader = res.body.getReader();
+      const guard = new StreamBounds("nativeChatStream", opts.streamIdleMs, () => ctrl.abort());
       const dec = new TextDecoder();
       let buf = "";
       // W2 stream-integrity tracking: a stream that ends without its
@@ -826,12 +834,16 @@ export class OllamaClient {
         }
       };
       for (;;) {
-        const { done, value } = await reader.read();
+        const { done, value } = await guard.read(reader);
         if (done) break;
         buf += dec.decode(value, { stream: true });
         const lines = buf.split("\n");
         buf = lines.pop() ?? "";
-        for (const line of lines) applyLine(line);
+        guard.checkFrame(buf.length);
+        for (const line of lines) {
+          guard.checkFrame(line.length);
+          applyLine(line);
+        }
       }
       if (buf.trim()) applyLine(buf);
       if (malformed > 0) {
@@ -893,6 +905,7 @@ export class OllamaClient {
       if (!res.ok) throw providerErrorFromStatus("chatStream", res.status, await readErrorBodyText(res), undefined, res.headers);
       if (!res.body) throw providerEmptyError(`chatStream: provider returned no response body for ${model}`);
       const reader = res.body.getReader();
+      const guard = new StreamBounds("chatStream", opts.streamIdleMs, () => ctrl.abort());
       const dec = new TextDecoder();
       let buf = "";
       // W2 stream-integrity tracking: [DONE] is the completion
@@ -919,7 +932,7 @@ export class OllamaClient {
           return;
         }
         const frame = parsed as { choices?: Array<{ delta?: Record<string, unknown>; finish_reason?: unknown }> };
-        frameShapes.add(JSON.stringify({ keys: Object.keys(frame), delta: Object.keys(frame.choices?.[0]?.delta ?? {}), finish: frame.choices?.[0]?.finish_reason }));
+        if (frameShapes.size < 64) frameShapes.add(JSON.stringify({ keys: Object.keys(frame), delta: Object.keys(frame.choices?.[0]?.delta ?? {}), finish: frame.choices?.[0]?.finish_reason })); // diagnostic set, capped
         const part = parseSSEFrame(p); // throws typed ProviderError on error frames
         if (!part) return;
         if (part.done) sawDone = true;
@@ -932,12 +945,14 @@ export class OllamaClient {
         }
       };
       for (;;) {
-        const { done, value } = await reader.read();
+        const { done, value } = await guard.read(reader);
         if (done) break;
         buf += dec.decode(value, { stream: true });
         const frames = buf.split(/\r?\n\r?\n/);
         buf = frames.pop() ?? "";
+        guard.checkFrame(buf.length);
         for (const frame of frames) {
+          guard.checkFrame(frame.length);
           for (const line of frame.split("\n")) {
             if (!line.startsWith("data:")) continue;
             handlePayload(line.slice(5));

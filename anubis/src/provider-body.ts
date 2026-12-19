@@ -10,8 +10,8 @@
 // body, error bodies read as a capped prefix. Callers keep their
 // existing error semantics and map ProviderBodyError kinds onto
 // them. Non-streaming chat success bodies use the chat cap below;
-// streaming paths deliberately do NOT use this — they need per-path
-// design (incremental parse, idle vs total deadline).
+// Streaming paths use StreamBounds below (frame/total/idle bounds
+// around their incremental parsers).
 
 /**
  * Metadata body cap PROVISIONAL: model lists and /api/show payloads
@@ -38,7 +38,12 @@ export const PROVIDER_ERROR_MAX_BYTES = 65_536;
  */
 export const PROVIDER_METADATA_TIMEOUT_CEILING_MS = 60_000;
 
-export type ProviderBodyErrorKind = "oversize" | "malformed";
+export type ProviderBodyErrorKind =
+  | "oversize"
+  | "malformed"
+  | "stream-frame-oversize"
+  | "stream-total-oversize"
+  | "stream-idle";
 
 export class ProviderBodyError extends Error {
   readonly kind: ProviderBodyErrorKind;
@@ -201,4 +206,106 @@ export async function readErrorBodyText(res: Response): Promise<string> {
 /** Cancel an unread body (non-2xx metadata answers we do not parse). */
 export async function discardBody(res: Response): Promise<void> {
   await cancelBody(res);
+}
+
+/**
+ * Streaming frame cap PROVISIONAL: one unframed line/frame (NDJSON
+ * line or SSE frame) is a token delta or one tool-call chunk; 1MiB
+ * is far above any legit delta. A peer that never sends a frame
+ * boundary is refused here instead of buffering without bound.
+ */
+export const PROVIDER_STREAM_FRAME_MAX_CHARS = 1_048_576;
+/**
+ * Streaming total cap PROVISIONAL: accumulated wire bytes for one
+ * streamed reply, same 16MiB as the non-streaming chat cap. This
+ * also bounds accumulated content/thinking/tool-call arguments,
+ * which can never exceed the wire bytes that carried them.
+ */
+export const PROVIDER_STREAM_TOTAL_MAX_BYTES = PROVIDER_CHAT_MAX_BYTES;
+/**
+ * Streaming idle-gap deadline PROVISIONAL: no bytes for this long
+ * mid-stream = wedged/slow-drip peer, refused by name well before
+ * a long total deadline. 120s leaves room for local prefill and
+ * thinking pauses (Anthropic also sends ping frames); the total
+ * deadline still bounds a peer that drips just under the gap.
+ */
+export const PROVIDER_STREAM_IDLE_MS = 120_000;
+
+/**
+ * Bounds for one streaming reply: idle-gap deadline per read,
+ * total wire-byte cap, per-frame buffered-char cap. Throws
+ * ProviderBodyError with a named kind, distinct from malformed
+ * frames and provider errors; body content is never echoed.
+ * Well-behaved streams are untouched (checks only, no rewriting).
+ */
+export class StreamBounds {
+  private total = 0;
+  private reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  private readonly idleMs: number;
+  constructor(
+    private readonly label: string,
+    idleMs?: number,
+    private readonly onIdle?: () => void,
+  ) {
+    this.idleMs =
+      typeof idleMs === "number" && Number.isFinite(idleMs) && idleMs > 0
+        ? Math.floor(idleMs)
+        : PROVIDER_STREAM_IDLE_MS;
+  }
+
+  /** Refuse an over-cap buffered frame/line/remainder. */
+  checkFrame(chars: number): void {
+    if (chars > PROVIDER_STREAM_FRAME_MAX_CHARS) {
+      void this.reader?.cancel().catch(() => {});
+      throw new ProviderBodyError(
+        "stream-frame-oversize",
+        `${this.label}: provider stream frame exceeded the ${PROVIDER_STREAM_FRAME_MAX_CHARS}-char frame cap — reply refused`,
+      );
+    }
+  }
+
+  /** One bounded read: idle race + chunk shape + total accounting. */
+  async read(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+  ): Promise<ReadableStreamReadResult<Uint8Array>> {
+    this.reader = reader;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const idle = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new ProviderBodyError(
+            "stream-idle",
+            `${this.label}: provider stream idle deadline exceeded (no bytes for ${this.idleMs}ms) — reply refused`,
+          ),
+        );
+        this.onIdle?.();
+      }, this.idleMs);
+    });
+    try {
+      const step = await Promise.race([reader.read(), idle]);
+      if (!step.done) {
+        const chunk: unknown = step.value;
+        if (!(chunk instanceof Uint8Array)) {
+          throw new ProviderBodyError("malformed", `${this.label}: provider stream had a non-byte chunk`);
+        }
+        if (this.total + chunk.byteLength > PROVIDER_STREAM_TOTAL_MAX_BYTES) {
+          throw new ProviderBodyError(
+            "stream-total-oversize",
+            `${this.label}: provider stream exceeded the ${PROVIDER_STREAM_TOTAL_MAX_BYTES}-byte total cap — reply refused`,
+          );
+        }
+        this.total += chunk.byteLength;
+      }
+      return step;
+    } catch (e) {
+      try {
+        await reader.cancel();
+      } catch {
+        /* already gone */
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 }

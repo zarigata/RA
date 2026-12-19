@@ -30,6 +30,7 @@ import {
   readCappedBodyJson,
   readErrorBodyText,
   resolveMetadataTimeoutMs,
+  StreamBounds,
 } from "./provider-body.ts";
 import {
   MAX_THINKING_BUDGET,
@@ -474,6 +475,7 @@ export class AnthropicClient extends OllamaClient {
       if (!res.ok) throw providerErrorFromStatus("anthropic chatStream", res.status, await readErrorBodyText(res), "anthropic", res.headers);
       if (!res.body) throw providerEmptyError(`anthropic chatStream: provider returned no response body for ${model}`, "anthropic");
       const reader = res.body.getReader();
+      const guard = new StreamBounds("anthropic chatStream", opts.streamIdleMs, () => ctrl.abort());
       const dec = new TextDecoder();
       let buf = "";
       // W2 stream-integrity: message_stop is the completion contract;
@@ -527,12 +529,16 @@ export class AnthropicClient extends OllamaClient {
         }
       };
       for (;;) {
-        const { done, value } = await reader.read();
+        const { done, value } = await guard.read(reader);
         if (done) break;
         buf += dec.decode(value, { stream: true });
         const frames = buf.split(/\r?\n\r?\n/);
         buf = frames.pop() ?? "";
-        for (const frame of frames) for (const line of frame.split(/\r?\n/)) apply(line);
+        guard.checkFrame(buf.length);
+        for (const frame of frames) {
+          guard.checkFrame(frame.length);
+          for (const line of frame.split(/\r?\n/)) apply(line);
+        }
       }
       for (const line of buf.split(/\r?\n/)) apply(line); // tail without trailing blank line
       if (malformed > 0) {

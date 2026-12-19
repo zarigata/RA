@@ -1986,6 +1986,42 @@ stays unmerged.
   no captures. *Residuals:* signed `.asc` verification, live
   bootstrap vs real GitHub release, release-tag pinning (no tags
   published — director publish call); P10.6 stays open on those.
+  **(c) SIGNED SHASUMS VERIFICATION DONE 2026-12-19 (loop
+  iteration, `bf2eac8`):** `RA_BUN_GPG_KEYRING=/path/to/keyring.gpg`
+  makes the bun bootstrap fetch `SHASUMS256.txt.asc` and verify it
+  against that operator-supplied keyring (gpgv preferred, else gpg
+  with isolated homedir + trust-model always — the keyring itself is
+  the trust anchor) before the checksum line is trusted; tampered
+  SHASUMS, missing .asc, foreign-key signature, missing/empty
+  keyring, and keyring-without-gnupg all refuse by name and install
+  nothing — verification is never silently skipped. No signing key
+  is embedded (an unverified embedded key would be theatre, and no
+  verified Bun fingerprint is on record), so
+  `RA_BUN_REQUIRE_SIGNATURE=1` without a keyring refuses naming the
+  missing piece; hostile values refused, `0`/empty = unset. Exact
+  `RA_BUN_SHA256` pin + keyring = two anchors that must agree
+  (disagreement refuses by name); unset = previous checksum flow
+  byte-identical. `docs/INSTALL.md` documents both knobs. Capture
+  `docs/assets/feverbug-bun-signature-2026-12-19.txt` (file://
+  fixture release + fixture gpg key, temp HOME: verified install,
+  then tampered-SHASUMS refusal exit 1, nothing installed).
+  *Proof:* `ra/tests/installer-bun-bootstrap.test.ts` +7 (18/0;
+  real keygen/detach-sign fixture, skipIf no gnupg; negative
+  control pre-fix installer 11 pass / 7 fail); neighbours
+  installer-dynamic+commit-pin 22/0; full ra offline temp-HOME
+  4 chunks **5,160 pass / 2 skip / 4 fail** across 359 files —
+  pack-inventory temp-HOME x2 (solo real-HOME 7/0),
+  sessions-pagination 5 s contention timeout (solo 36/0 with
+  brand), brand-inventory drift (regen) -> effective
+  **5,164/0/2skip**; anubis **414 pass / 5 skip / 0 fail** 43
+  files. No UI changed, no screenshots. *Residuals:* live
+  bootstrap + signed verification vs the real GitHub release
+  unproven (fixture only, no network in loop; whether upstream
+  publishes SHASUMS256.txt.asc for the pinned release is unverified
+  — operator keyring route works wherever a signed file exists);
+  embedding a verified upstream fingerprint is a director/operator
+  call once one is sourced; release-tag pinning still director
+  publish call; P10.6 stays open on those.
 
 ## P11 — HF Harness Leaderboard adoption (director order 2026-12-16 15:48 -03)
 

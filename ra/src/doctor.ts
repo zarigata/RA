@@ -13,6 +13,7 @@ import {
 } from "../../anubis/src/endpoint-errors.ts";
 import type { ProviderHealthRow } from "./provider-health.ts";
 import type { UserThemesResult } from "../../anubis/src/ui.ts";
+import { mutedAdaptation } from "./tui/theme.ts";
 
 /**
  * Doctor exit code = worst check severity (P4.5 contract): a config
@@ -204,6 +205,18 @@ export function userThemeDoctorChecks(result: UserThemesResult): DoctorCheck[] {
   const themes = Array.isArray(result?.themes) ? result.themes : [];
   const problems = Array.isArray(result?.problems) ? result.problems : [];
   const names = themes.map((t) => scrubEndpointText(String(t?.name ?? ""), 40)).filter(Boolean);
+  // W1-m residual: muted below the 4.5:1 floor is adapted (recolored)
+  // at TUI paint time by readablePalette — name it here instead of a
+  // plain pass, so authored-vs-painted muted is never a mystery.
+  // Status unchanged: adaptation is the designed behaviour, and
+  // refusing would be stricter for user themes than builtins.
+  const adapted = themes.flatMap((t) => {
+    const a = mutedAdaptation(t);
+    return a?.adapted ? [`${scrubEndpointText(String(t?.name ?? ""), 40) || "(unnamed theme)"} ${a.ratio.toFixed(2)}:1`] : [];
+  });
+  const adaptedNote = adapted.length
+    ? `muted adapted for readability in the TUI (authored muted/background below 4.5:1): ${adapted.slice(0, USER_THEME_PROBLEM_CAP).join(", ")}${adapted.length > USER_THEME_PROBLEM_CAP ? `; +${adapted.length - USER_THEME_PROBLEM_CAP} more adapted theme(s) not shown (cap ${USER_THEME_PROBLEM_CAP})` : ""}`
+    : "";
   if (!problems.length) {
     if (!themes.length) {
       return [{
@@ -219,7 +232,7 @@ export function userThemeDoctorChecks(result: UserThemesResult): DoctorCheck[] {
       category: "config",
       name: `user themes (${themes.length} loaded: ${names.join(", ")})`,
       status: "pass",
-      detail: "all ~/.ra/themes/*.json files accepted",
+      detail: adaptedNote ? `all ~/.ra/themes/*.json files accepted; ${adaptedNote}` : "all ~/.ra/themes/*.json files accepted",
     }];
   }
   const shown = problems.slice(0, USER_THEME_PROBLEM_CAP).map((p) =>
@@ -231,7 +244,7 @@ export function userThemeDoctorChecks(result: UserThemesResult): DoctorCheck[] {
     category: "config",
     name: `user themes (${themes.length} loaded, ${problems.length} refused)`,
     status: "fail",
-    detail: `${shown.join("; ")}${more > 0 ? `; +${more} more refused file(s) not shown (cap ${USER_THEME_PROBLEM_CAP})` : ""}`,
+    detail: `${shown.join("; ")}${more > 0 ? `; +${more} more refused file(s) not shown (cap ${USER_THEME_PROBLEM_CAP})` : ""}${adaptedNote ? `; ${adaptedNote}` : ""}`,
     fix: "fix or remove the refused file(s) in ~/.ra/themes — refused themes are skipped, builtin themes are unaffected (schema: docs/THEMES.md)",
   }];
 }

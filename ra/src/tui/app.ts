@@ -30,7 +30,7 @@ import { startLegacyTui, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
 import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, sessionPaletteEntries, themeProblemEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
-import { readablePalette } from "./theme.ts";
+import { readablePalette, mutedAdaptation } from "./theme.ts";
 import { loadSkillsForTui, loadSkillForTui, editSkillForTui, createSkillForTui, removeSkillForTui, importSkillForTui, pasteSkillForTui, emptySkillNewForm, emptySkillImportForm, emptySkillPasteForm, skillNewFormKey, skillImportFormKey, skillPasteFormKey, skillNewPreviewDecision, skillRemovePreviewDecision, skillImportPreviewDecision, runPromptUpForTui, skillDetail, promptUpDecision, applyPromptUpDecision, skillViewDecision, skillBrowserKey, filterSkills, type SkillSummary, type SkillView, type SkillNewForm, type SkillNewPreviewView, type SkillRemovePreviewView, type SkillImportForm, type SkillPasteForm, type SkillImportPreviewView, type PromptUpResult } from "./native.ts";
 import { renderMarkdown, visibleWidth, truncateVisible } from "./markdown.ts";
 import { decodeKeys, type Key } from "./keys.ts";
@@ -510,7 +510,10 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     ...listPalettes().map((p) => ({
       label: `theme:${p.name.toLowerCase()}`,
       category: "theme" as const,
-      detail: t("{0} · accent {1}", p.name, p.accent),
+      // W1-m residual: mark themes whose authored muted is recolored
+      // at paint time for readability (builtins included, e.g.
+      // Pharaonic) — adaptation named where the theme is picked.
+      detail: t("{0} · accent {1}", p.name, p.accent) + (mutedAdaptation(p)?.adapted ? t(" · muted adapted for readability") : ""),
       action: { type: "theme" as const, theme: p.name.toLowerCase() },
     })),
     // W1-m residual: refused ~/.ra/themes files name themselves here,

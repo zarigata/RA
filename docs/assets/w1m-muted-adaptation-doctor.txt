@@ -1,0 +1,11 @@
+# W1-m residual capture 2026-12-19T09:49:00Z — temp HOME, Dim theme authored muted=#101018 on background #101018 (1.00:1), Fever muted readable. Crew eyeball provisional; director eyeball = craft gate.
+$ HOME=<temp> ra doctor --json | config.user-themes check
+[
+  {
+    "id": "config.user-themes",
+    "category": "config",
+    "name": "user themes (2 loaded: Dim, Fever)",
+    "status": "pass",
+    "detail": "all ~/.ra/themes/*.json files accepted; muted adapted for readability in the TUI (authored muted/background below 4.5:1): Dim 1.00:1"
+  }
+]

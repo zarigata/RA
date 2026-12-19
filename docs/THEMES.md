@@ -32,6 +32,13 @@ never a crash, never silently enabled):
   with a builtin theme name, and must be unique across your files
   (first file in sorted order wins; later duplicates are refused).
 - Foreground on background must clear a WCAG 4.5:1 contrast floor.
+- `muted` below 4.5:1 on `background` is not refused — the TUI
+  adapts it at paint time (blended toward the foreground until it
+  clears 4.5:1, same as builtin themes like Pharaonic). The painted
+  muted then differs from the authored value: `ra doctor` names
+  adapted themes with their authored ratio, and the `/theme` picker
+  marks them "muted adapted for readability". Author muted at or
+  above 4.5:1 to keep it exactly as written.
 - Caps: at most 32 files considered (sorted by filename), each at
   most 16 KiB, regular files only. Malformed JSON is refused.
 

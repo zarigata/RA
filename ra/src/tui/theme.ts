@@ -85,3 +85,19 @@ export function readablePalette(palette: ColorPalette): ColorPalette {
   }
   return { ...palette, foreground, muted };
 }
+
+/**
+ * Authored muted/background contrast + whether readablePalette will
+ * recolor muted at paint time (W1-m residual). Adaptation is silent
+ * by design in the paint path; doctor and the /theme picker use this
+ * to name it, so a user theme whose muted differs from authored is
+ * explained instead of mysterious. Null for unparseable/hostile
+ * palettes (never throws, never invents a ratio).
+ */
+export function mutedAdaptation(palette: ColorPalette): { ratio: number; adapted: boolean } | null {
+  const hex = /^#[0-9a-fA-F]{6}$/;
+  if (!palette || typeof palette.muted !== "string" || typeof palette.background !== "string") return null;
+  if (!hex.test(palette.muted) || !hex.test(palette.background)) return null;
+  const ratio = contrastRatio(palette.muted, palette.background);
+  return { ratio, adapted: ratio < BODY_CONTRAST_FLOOR };
+}

@@ -14,6 +14,13 @@ import { assertProviderCallAllowed, isPolicyDenial } from "./provider-gateway.ts
 import { parseProviderRateLimit, type ProviderRateLimit } from "./endpoint-errors.ts";
 export type { ProviderRateLimit };
 import { isClaudeModel } from "./model-id.ts";
+import {
+  ProviderBodyError,
+  discardBody,
+  readCappedBodyJson,
+  readErrorBodyText,
+  resolveMetadataTimeoutMs,
+} from "./provider-body.ts";
 export { isClaudeModel };
 
 export { ProviderError, providerKindOf };
@@ -448,31 +455,50 @@ export class OllamaClient {
         return this.availableModels.length > 0;
       }
       const base = this.cfg.baseURL.replace(/\/v1$/, "");
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-      const res = await fetch(`${base}/api/tags`, { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (!res.ok) return false;
-      const data = (await res.json()) as { models?: Array<{ name: string }> };
-      this.availableModels = (data.models ?? []).map((m) => m.name);
+      // Deadline covers headers AND body (the old code cleared the
+      // timer before res.json(), so a slow-drip body hung the probe);
+      // body is capped and names shape-filtered like listNativeModels.
+      const res = await fetch(`${base}/api/tags`, {
+        signal: AbortSignal.timeout(resolveMetadataTimeoutMs(timeoutMs, 3000)),
+      });
+      if (!res.ok) {
+        await discardBody(res);
+        return false;
+      }
+      const data = (await readCappedBodyJson(res)) as { models?: Array<{ name?: unknown }> };
+      this.availableModels = (Array.isArray(data?.models) ? data.models : [])
+        .map((m) => m?.name)
+        .filter((n): n is string => typeof n === "string" && n.length > 0 && n.length <= 256)
+        .slice(0, 4096);
       return this.availableModels.length > 0;
     } catch {
       return false;
     }
   }
 
-  async listNativeModels(): Promise<string[]> {
+  async listNativeModels(timeoutMs = 5000): Promise<string[]> {
     this.gateProviderCall("(list)");
     const base = this.cfg.baseURL.replace(/\/v1$/, "");
     let res: Response;
     try {
-      res = await fetch(`${base}/api/tags`);
+      // Was the one metadata path with NO deadline: a wedged host
+      // hung the caller forever. Default matches listModels (5s).
+      res = await fetch(`${base}/api/tags`, {
+        signal: AbortSignal.timeout(resolveMetadataTimeoutMs(timeoutMs, 5000)),
+      });
     } catch (e) {
       throw wrapTransportError(e, "listNativeModels");
     }
-    if (!res.ok) throw providerErrorFromStatus("listNativeModels", res.status, "", undefined, res.headers);
-    const data = (await res.json().catch(() => {
-      throw providerEmptyError("listNativeModels: provider returned malformed JSON (expected a model list)");
+    if (!res.ok) {
+      await discardBody(res);
+      throw providerErrorFromStatus("listNativeModels", res.status, "", undefined, res.headers);
+    }
+    const data = (await readCappedBodyJson(res).catch((e: unknown) => {
+      throw providerEmptyError(
+        e instanceof ProviderBodyError && e.kind === "oversize"
+          ? "listNativeModels: provider model list exceeded the metadata body cap"
+          : "listNativeModels: provider returned malformed JSON (expected a model list)",
+      );
     })) as { models?: Array<{ name: string }> };
     return (Array.isArray(data?.models) ? data.models : [])
       .map((m) => m?.name)
@@ -484,15 +510,19 @@ export class OllamaClient {
     let res: Response;
     try {
       res = await fetch(`${this.cfg.baseURL}/models`, {
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(resolveMetadataTimeoutMs(timeoutMs, 5000)),
         headers: { Authorization: `Bearer ${this.cfg.apiKey}`, "User-Agent": RA_USER_AGENT },
       });
     } catch (e) {
       throw wrapTransportError(e, "listModels");
     }
-    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text(), undefined, res.headers);
-    const data = (await res.json().catch(() => {
-      throw providerEmptyError("listModels: provider returned malformed JSON (expected a model list)");
+    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await readErrorBodyText(res), undefined, res.headers);
+    const data = (await readCappedBodyJson(res).catch((e: unknown) => {
+      throw providerEmptyError(
+        e instanceof ProviderBodyError && e.kind === "oversize"
+          ? "listModels: provider model list exceeded the metadata body cap"
+          : "listModels: provider returned malformed JSON (expected a model list)",
+      );
     })) as { data?: Array<{ id: string }> };
     return (Array.isArray(data?.data) ? data.data : [])
       .map((m) => m?.id)
@@ -519,22 +549,29 @@ export class OllamaClient {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model }),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(resolveMetadataTimeoutMs(timeoutMs, 3000)),
         });
-        if (!res.ok) return null;
-        const data = (await res.json()) as { model_info?: Record<string, unknown> };
-        for (const [k, v] of Object.entries(data.model_info ?? {})) {
+        if (!res.ok) {
+          await discardBody(res);
+          return null;
+        }
+        const data = (await readCappedBodyJson(res)) as { model_info?: Record<string, unknown> };
+        const info = data?.model_info;
+        for (const [k, v] of Object.entries(info && typeof info === "object" ? info : {})) {
           if (/\.context_length$/.test(k) && typeof v === "number" && v > 0) return Math.floor(v);
         }
         return null;
       }
       const res = await fetch(`${this.cfg.baseURL}/models`, {
         headers: { Authorization: `Bearer ${this.cfg.apiKey}`, "User-Agent": RA_USER_AGENT },
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(resolveMetadataTimeoutMs(timeoutMs, 3000)),
       });
-      if (!res.ok) return null;
-      const data = (await res.json()) as { data?: Array<Record<string, unknown>> };
-      const entry = (data.data ?? []).find((m) => m.id === model);
+      if (!res.ok) {
+        await discardBody(res);
+        return null;
+      }
+      const data = (await readCappedBodyJson(res)) as { data?: Array<Record<string, unknown>> };
+      const entry = (Array.isArray(data?.data) ? data.data : []).find((m) => m?.id === model);
       for (const key of ["max_context_length", "context_length", "context_window", "max_model_len"]) {
         const v = entry?.[key];
         if (typeof v === "number" && v > 0) return Math.floor(v);
@@ -567,21 +604,33 @@ export class OllamaClient {
         const base = this.cfg.baseURL.replace(/\/v1$/, "");
         const res = await fetch(`${base}/api/show`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": `application/json` },
           body: JSON.stringify({ model }),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(resolveMetadataTimeoutMs(timeoutMs, 3000)),
         });
-        if (!res.ok) return unknown(`/api/show answered HTTP ${res.status}`);
-        const data: unknown = await res.json().catch(() => null);
+        if (!res.ok) {
+          await discardBody(res);
+          return unknown(`/api/show answered HTTP ${res.status}`);
+        }
+        const data: unknown = await readCappedBodyJson(res).catch((e: unknown) =>
+          e instanceof ProviderBodyError && e.kind === "oversize" ? "__oversize__" : null,
+        );
+        if (data === "__oversize__") return unknown("/api/show response exceeded the metadata body cap");
         if (data === null) return unknown("/api/show returned malformed JSON");
         return parseOllamaShowServedContext(data);
       }
       const res = await fetch(`${this.cfg.baseURL}/models`, {
         headers: { Authorization: `Bearer ${this.cfg.apiKey}`, "User-Agent": RA_USER_AGENT },
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(resolveMetadataTimeoutMs(timeoutMs, 3000)),
       });
-      if (!res.ok) return unknown(`/v1/models answered HTTP ${res.status}`);
-      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        await discardBody(res);
+        return unknown(`/v1/models answered HTTP ${res.status}`);
+      }
+      const data: unknown = await readCappedBodyJson(res).catch((e: unknown) =>
+        e instanceof ProviderBodyError && e.kind === "oversize" ? "__oversize__" : null,
+      );
+      if (data === "__oversize__") return unknown("/v1/models response exceeded the metadata body cap");
       if (!data || typeof data !== "object") return unknown("/v1/models returned malformed JSON");
       const list = (data as { data?: unknown }).data;
       const entry = Array.isArray(list)

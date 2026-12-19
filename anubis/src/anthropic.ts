@@ -25,6 +25,12 @@ import {
 import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "./context-limits.ts";
 import { parseProviderRateLimit } from "./endpoint-errors.ts";
 import {
+  ProviderBodyError,
+  readCappedBodyJson,
+  readErrorBodyText,
+  resolveMetadataTimeoutMs,
+} from "./provider-body.ts";
+import {
   MAX_THINKING_BUDGET,
   MIN_THINKING_BUDGET,
   anthropicSentMaxTokens,
@@ -353,14 +359,19 @@ export class AnthropicClient extends OllamaClient {
     try {
       res = await fetch(`${this.baseURL}/models`, {
         headers: this.headers(),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(resolveMetadataTimeoutMs(timeoutMs, 5000)),
       });
     } catch (e) {
       throw wrapTransportError(e, "listModels", "anthropic");
     }
-    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await res.text(), "anthropic", res.headers);
-    const data = (await res.json().catch(() => {
-      throw providerEmptyError("listModels: provider returned malformed JSON (expected a model list)", "anthropic");
+    if (!res.ok) throw providerErrorFromStatus("listModels", res.status, await readErrorBodyText(res), "anthropic", res.headers);
+    const data = (await readCappedBodyJson(res).catch((e: unknown) => {
+      throw providerEmptyError(
+        e instanceof ProviderBodyError && e.kind === "oversize"
+          ? "listModels: provider model list exceeded the metadata body cap"
+          : "listModels: provider returned malformed JSON (expected a model list)",
+        "anthropic",
+      );
     })) as { data?: Array<{ id: string }> };
     return (Array.isArray(data?.data) ? data.data : [])
       .map((m) => m?.id)

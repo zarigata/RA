@@ -196,6 +196,7 @@ export function parseOllamaStreamLine(
     model?: string;
     eval_count?: number;
     prompt_eval_count?: number;
+    error?: string;
   };
   try {
     j = JSON.parse(l);
@@ -205,6 +206,9 @@ export function parseOllamaStreamLine(
   // W2: valid JSON that is not an object ("null", "5", "[]") is a
   // malformed stream line, not a crash on property access.
   if (!j || typeof j !== "object" || Array.isArray(j)) return null;
+  // Parity with SSE/anthropic: a mid-stream provider error frame
+  // throws, never swallowed as an empty token.
+  if (j.error) throw new ProviderError("server", `Provider stream error: ${typeof j.error === "string" ? j.error : JSON.stringify(j.error)}`);
   const usage =
     j.done && (j.eval_count != null || j.prompt_eval_count != null)
       ? {
@@ -833,17 +837,24 @@ export class OllamaClient {
           opts.onToken?.(part.token);
         }
       };
-      for (;;) {
-        const { done, value } = await guard.read(reader);
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const lines = buf.split("\n");
-        buf = lines.pop() ?? "";
-        guard.checkFrame(buf.length);
-        for (const line of lines) {
-          guard.checkFrame(line.length);
-          applyLine(line);
+      try {
+        for (;;) {
+          const { done, value } = await guard.read(reader);
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop() ?? "";
+          guard.checkFrame(buf.length);
+          for (const line of lines) {
+            guard.checkFrame(line.length);
+            applyLine(line);
+          }
         }
+      } catch (e) {
+        // Apply-side throw (error frame, onToken): tear the
+        // socket down now, not at the total deadline.
+        guard.abandon();
+        throw e;
       }
       if (buf.trim()) applyLine(buf);
       if (malformed > 0) {
@@ -944,20 +955,27 @@ export class OllamaClient {
           opts.onToken?.(part.token);
         }
       };
-      for (;;) {
-        const { done, value } = await guard.read(reader);
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const frames = buf.split(/\r?\n\r?\n/);
-        buf = frames.pop() ?? "";
-        guard.checkFrame(buf.length);
-        for (const frame of frames) {
-          guard.checkFrame(frame.length);
-          for (const line of frame.split("\n")) {
-            if (!line.startsWith("data:")) continue;
-            handlePayload(line.slice(5));
+      try {
+        for (;;) {
+          const { done, value } = await guard.read(reader);
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const frames = buf.split(/\r?\n\r?\n/);
+          buf = frames.pop() ?? "";
+          guard.checkFrame(buf.length);
+          for (const frame of frames) {
+            guard.checkFrame(frame.length);
+            for (const line of frame.split("\n")) {
+              if (!line.startsWith("data:")) continue;
+              handlePayload(line.slice(5));
+            }
           }
         }
+      } catch (e) {
+        // Apply-side throw (error frame, onToken): tear the
+        // socket down now, not at the total deadline.
+        guard.abandon();
+        throw e;
       }
       for (const line of buf.split(/\r?\n/)) {
         if (line.startsWith("data:")) handlePayload(line.slice(5));

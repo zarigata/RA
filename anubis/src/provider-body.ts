@@ -245,12 +245,28 @@ export class StreamBounds {
   constructor(
     private readonly label: string,
     idleMs?: number,
-    private readonly onIdle?: () => void,
+    private readonly onTeardown?: () => void,
   ) {
     this.idleMs =
       typeof idleMs === "number" && Number.isFinite(idleMs) && idleMs > 0
         ? Math.floor(idleMs)
         : PROVIDER_STREAM_IDLE_MS;
+  }
+
+  /**
+   * Tear the stream down after the consume loop threw outside a
+   * read (error frame, caller onToken throw): cancel the reader
+   * and abort the socket now instead of holding the connection
+   * until the total deadline. Idempotent, best-effort, never
+   * throws — the original error is the one that propagates.
+   */
+  abandon(): void {
+    void this.reader?.cancel().catch(() => {});
+    try {
+      this.onTeardown?.();
+    } catch {
+      /* teardown is best-effort */
+    }
   }
 
   /** Refuse an over-cap buffered frame/line/remainder. */
@@ -278,7 +294,7 @@ export class StreamBounds {
             `${this.label}: provider stream idle deadline exceeded (no bytes for ${this.idleMs}ms) — reply refused`,
           ),
         );
-        this.onIdle?.();
+        this.onTeardown?.();
       }, this.idleMs);
     });
     try {

@@ -528,17 +528,24 @@ export class AnthropicClient extends OllamaClient {
           opts.onToken?.(part.token);
         }
       };
-      for (;;) {
-        const { done, value } = await guard.read(reader);
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const frames = buf.split(/\r?\n\r?\n/);
-        buf = frames.pop() ?? "";
-        guard.checkFrame(buf.length);
-        for (const frame of frames) {
-          guard.checkFrame(frame.length);
-          for (const line of frame.split(/\r?\n/)) apply(line);
+      try {
+        for (;;) {
+          const { done, value } = await guard.read(reader);
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const frames = buf.split(/\r?\n\r?\n/);
+          buf = frames.pop() ?? "";
+          guard.checkFrame(buf.length);
+          for (const frame of frames) {
+            guard.checkFrame(frame.length);
+            for (const line of frame.split(/\r?\n/)) apply(line);
+          }
         }
+      } catch (e) {
+        // Apply-side throw (error frame, onToken): tear the
+        // socket down now, not at the total deadline.
+        guard.abandon();
+        throw e;
       }
       for (const line of buf.split(/\r?\n/)) apply(line); // tail without trailing blank line
       if (malformed > 0) {

@@ -575,11 +575,10 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       modelCatalog = listHarnessProfiles().map((p) => p.id);
     } catch { /* matrix unavailable */ }
     try {
-      const key = process.env.OLLAMA_API_KEY;
-      if (!key) return;
-      const res = await fetch("https://ollama.com/api/tags", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(6000) });
-      const j = await res.json() as { models?: Array<{ name: string }> };
-      modelCatalog = [...new Set([...modelCatalog, ...(j.models ?? []).map((m) => m.name)])];
+      const { fetchOllamaTagNames } = await import("../ollama-tags.ts");
+      const names = await fetchOllamaTagNames(process.env.OLLAMA_API_KEY);
+      if (names.length === 0) return;
+      modelCatalog = [...new Set([...modelCatalog, ...names])];
       if (paletteOpen) { refreshPalette(); scheduleRender(); }
     } catch { /* offline */ }
   })();

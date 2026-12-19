@@ -141,7 +141,36 @@ export interface SkillUrlImportOptions extends SkillImportOptions {
   timeoutMs?: number;
 }
 
-export const URL_IMPORT_CAPS = { maxRedirects: 5, timeoutMs: 15_000 } as const;
+export const URL_IMPORT_CAPS = {
+  maxRedirects: 5,
+  timeoutMs: 15_000,
+  // PROVISIONAL ceiling: an injected timeout can never disable the
+  // deadline guard (invalid values fall back to timeoutMs).
+  timeoutCeilingMs: 60_000,
+} as const;
+
+function resolveUrlTimeoutMs(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return URL_IMPORT_CAPS.timeoutMs;
+  return Math.min(Math.floor(value), URL_IMPORT_CAPS.timeoutCeilingMs);
+}
+
+/** Best-effort cancel of an unread response body; never awaited. */
+function cancelBody(body: AsyncIterable<Uint8Array> | null): void {
+  try {
+    const it = body?.[Symbol.asyncIterator]?.();
+    void it?.return?.()?.catch(() => {});
+  } catch { /* already gone */ }
+}
+
+/**
+ * Fetcher error text is untrusted: it may embed the full URL incl.
+ * a signed query. Strip query/fragment runs and cap length before
+ * the message reaches the user; plain reasons survive untouched.
+ */
+function sanitizeFetchError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  return raw.replace(/[?#][^\s'"]*/g, "").slice(0, 200);
+}
 
 interface StagedFile { rel: string; data: Buffer }
 
@@ -639,7 +668,7 @@ export async function fetchSkillFromUrl(
   checkUrlPolicy(start!);
 
   const fetcher = opts.fetcher ?? defaultFetcher;
-  const timeoutMs = opts.timeoutMs ?? URL_IMPORT_CAPS.timeoutMs;
+  const timeoutMs = resolveUrlTimeoutMs(opts.timeoutMs);
   const controller = new AbortController();
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -678,10 +707,11 @@ export async function fetchSkillFromUrl(
         );
       } catch (e) {
         if (e instanceof SkillImportError) throw e;
-        refuse("invalid", `ra skills import: fetching ${redactSkillUrl(current)} failed (${e instanceof Error ? e.message : String(e)}) — nothing installed`);
+        refuse("invalid", `ra skills import: fetching ${redactSkillUrl(current)} failed (${sanitizeFetchError(e)}) — nothing installed`);
       }
       const status = response!.status;
       if (status >= 300 && status < 400) {
+        cancelBody(response!.body);
         const location = response!.headers.get("location");
         if (!location) {
           refuse("invalid", `ra skills import: ${redactSkillUrl(current)} answered HTTP ${status} with no Location to follow — nothing installed`);
@@ -705,6 +735,7 @@ export async function fetchSkillFromUrl(
         continue;
       }
       if (status !== 200) {
+        cancelBody(response!.body);
         refuse("invalid", `ra skills import: ${redactSkillUrl(current)} answered HTTP ${status} — only a 200 SKILL.md can be imported (nothing installed)`);
       }
       break;
@@ -722,17 +753,27 @@ export async function fetchSkillFromUrl(
     const chunks: Buffer[] = [];
     let total = 0;
     const iterator = response!.body![Symbol.asyncIterator]();
-    for (;;) {
-      const step = await race(iterator.next(), "downloading");
-      if (step.done) break;
-      const chunk = Buffer.from(step.value);
-      total += chunk.length;
-      if (total > IMPORT_CAPS.skillMdBytes) {
-        controller.abort();
-        try { await iterator.return?.(); } catch { /* already aborting */ }
-        refuse("invalid", `ra skills import: ${redactSkillUrl(current)} exceeds the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap while downloading — aborted, nothing installed`);
+    try {
+      for (;;) {
+        const step = await race(iterator.next(), "downloading");
+        if (step.done) break;
+        // Hostile chunk shapes refuse by name, never crash; the cap
+        // is checked on byteLength BEFORE copying the chunk.
+        if (!(step.value instanceof Uint8Array)) {
+          refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent a malformed body chunk — nothing installed`);
+        }
+        total += step.value.byteLength;
+        if (total > IMPORT_CAPS.skillMdBytes) {
+          controller.abort();
+          refuse("invalid", `ra skills import: ${redactSkillUrl(current)} exceeds the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap while downloading — aborted, nothing installed`);
+        }
+        chunks.push(Buffer.from(step.value));
       }
-      chunks.push(chunk);
+    } catch (e) {
+      // Timeout / over-cap / malformed: release the body iterator
+      // instead of leaving a dangling download behind.
+      try { void iterator.return?.()?.catch(() => {}); } catch { /* already gone */ }
+      throw e;
     }
     const data = Buffer.concat(chunks);
     // Content-Type is never trusted; the body must pass the contract.

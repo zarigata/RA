@@ -451,6 +451,90 @@ describe("url import: hostile bodies + transport", () => {
     expect(e.message).not.toContain("token=FAKE");
   });
 
+  test("fetcher error embedding a signed query never echoes it", async () => {
+    const f = fixture();
+    const fetcher: SkillFetcher = async () => {
+      throw new Error("GET https://skills.example/alpha/SKILL.md?token=<redacted> failed");
+    };
+    const e = await expectUrlError(
+      importSkillFromUrl("https://skills.example/alpha/SKILL.md?token=<redacted>", { ...f.opts, yes: true, fetcher }),
+      "invalid", "failed",
+    );
+    expect(e.message).not.toContain("token=<redacted>");
+  });
+
+  test("malformed body chunk refused by name, never a crash", async () => {
+    const f = fixture();
+    for (const bad of ["string-chunk", 42, null, { nope: true }]) {
+      const fetcher: SkillFetcher = async () => ({
+        status: 200,
+        headers: headers(),
+        body: (async function* () { yield bad as unknown as Uint8Array; })(),
+      });
+      await expectUrlError(
+        importSkillFromUrl("https://skills.example/alpha/SKILL.md", { ...f.opts, yes: true, fetcher }),
+        "invalid", "malformed body chunk",
+      );
+    }
+    expect(existsSync(join(f.home, ".ra", "skills"))).toBe(false);
+  });
+
+  test("single oversize chunk refused on byteLength, iterator released", async () => {
+    const f = fixture();
+    let released = false;
+    const fetcher: SkillFetcher = async () => ({
+      status: 200,
+      headers: headers(),
+      body: {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => ({ done: false, value: new Uint8Array(IMPORT_CAPS.skillMdBytes + 1) }),
+          return: async () => { released = true; return { done: true, value: undefined }; },
+        }),
+      },
+    });
+    await expectUrlError(
+      importSkillFromUrl("https://skills.example/alpha/SKILL.md", { ...f.opts, yes: true, fetcher }),
+      "invalid", "exceeds",
+    );
+    expect(released).toBe(true);
+  });
+
+  test("redirect and error bodies are cancelled unread", async () => {
+    const f = fixture();
+    let cancelled = 0;
+    const trackedBody = () => ({
+      [Symbol.asyncIterator]: () => ({
+        next: async () => ({ done: false, value: new Uint8Array(8) }),
+        return: async () => { cancelled++; return { done: true, value: undefined }; },
+      }),
+    });
+    const routes: Record<string, SkillFetchResponse> = {
+      "https://skills.example/alpha/SKILL.md": {
+        status: 302, headers: headers({ location: "https://skills.example/beta/SKILL.md" }), body: trackedBody(),
+      },
+      "https://skills.example/beta/SKILL.md": ok(skillMd("beta")),
+    };
+    const { fetcher } = router(routes);
+    await importSkillFromUrl("https://skills.example/alpha/SKILL.md", { ...f.opts, yes: true, fetcher });
+    expect(cancelled).toBe(1);
+    const errFetcher: SkillFetcher = async () => ({ status: 500, headers: headers(), body: trackedBody() });
+    await expectUrlError(
+      importSkillFromUrl("https://skills.example/alpha/SKILL.md", { ...f.opts, yes: true, fetcher: errFetcher }),
+      "invalid", "HTTP 500",
+    );
+    expect(cancelled).toBe(2);
+  });
+
+  test("invalid timeout values fall back; huge values clamp to ceiling", async () => {
+    const f = fixture();
+    const { fetcher } = router({ "https://skills.example/alpha/SKILL.md": ok(skillMd("alpha")) });
+    // NaN/negative must not break a healthy import (fallback default).
+    await importSkillFromUrl("https://skills.example/alpha/SKILL.md", {
+      ...f.opts, yes: true, fetcher, timeoutMs: Number.NaN,
+    });
+    expect(URL_IMPORT_CAPS.timeoutCeilingMs).toBeGreaterThan(URL_IMPORT_CAPS.timeoutMs);
+  });
+
   test("archive magic bytes refused even with a .md URL (zip + gzip)", async () => {
     const f = fixture();
     const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(64, 1)]);

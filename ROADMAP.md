@@ -907,6 +907,30 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   subagent spawns do not inherit caps; elapsed excludes dead time
   between death and resume (cap bounds work, not calendar,
   PROVISIONAL); plan-only pipeline checkpoint stays "running".
+  *Subagent-inheritance residual closed 2026-12-19 (loop iteration,
+  `c12633e`):* spawns inherit the REMAINING caps — `remainingCaps`
+  (`ra/src/long-horizon.ts`) derives wall/token/cost left after
+  parent spend (unset stays unset, exhausted floors at 0, hostile
+  totals fail closed to 0, integer caps floor), wired in the spawn
+  seam beside remaining-USD; nested spawns re-derive from the
+  child's own state; the checkpoint file never inherits. A child
+  breaching its inherited cap stops inside its own turn, its
+  reconciled totals append to the parent before the named rethrow
+  (`budget exceeded during subagent spawn (inherited remaining
+  caps): ...`), so the parent checkpoint never under-reports.
+  Proof: +5 tests `ra/tests/long-horizon.test.ts` 17/0 (pure
+  remaining/hostile, fake-provider within-cap reconcile 2700 tok,
+  child breach at remaining 600 with checkpoint totals 1800,
+  nested grandchild bounded at 200); negative control wiring
+  stashed 15 pass / 2 fail, restored; neighbours side-call-usage +
+  image-subagent-inherit + legion-usage 28/0; full ra offline
+  temp-HOME 4 chunks 5,209 pass / 2 skip / 2 fail — both
+  pack-inventory temp-HOME env (solo temp-HOME 5/2, real-HOME 7/0)
+  -> effective 5,211/0/2skip across 368 files; anubis 420 pass /
+  5 skip / 0 fail across 44 files; brand-inventory regen 12/0.
+  No UI surface changed, no screenshots. Residuals: in-flight call
+  overrun, dead-time exclusion, plan-only checkpoint (above);
+  escalation/budget-downshift runtime-feature re-warn (914).
 - [x] Matrix-refresh candidate 2026-12-17 (daily meta-watch; **DONE same day**: `deepseek-v4.1-flash-1214` profile, checkpoint pin 1214, 120 profiles, smoke 5763/5763, official TB 57.0% vs vendor 61.1% labelled, alias pins vs 1017/base): Dec-14 checkpoint now #2 by OpenRouter tokens (12.4%) with no dated profile — floating-base evidence must never describe it. Watch queued: Sakana Fugu Max v2 independent numbers before any profile.
 - [x] Matrix-refresh candidate 2026-12-18 (daily meta-watch; **DONE same day**: `sabi-noema-1.5` profile, 121 profiles, smoke 5814/5814; open-weight 27B on Qwen3.8-27B + LoopRes, maker numbers labelled vendor, bare `noema-1.5` namesake pin; baseline reds fixed same slice: cli-help/non-tty sessions spawns isolated/bounded after the 6,454-session real store passed spawnSync maxBuffer, brand-inventory regen). Smoke-passed only — not tuned.
 - [x] Local degraded-load warning (2026-12-18 meta-watch): profiles may declare required runtime features (Sabi LoopRes class — stock llama.cpp/vLLM/SGLang silently run a third shallower); local discovery/doctor warns by name when a served local model needs a runtime feature RA cannot verify, instead of letting bench numbers under-rate it silently. Proof = fixture profile with required feature + stock-runtime discovery emits named warning; no-feature profiles unchanged.

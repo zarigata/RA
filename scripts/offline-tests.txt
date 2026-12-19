@@ -86,6 +86,7 @@ ra/tests/diagnostics.test.ts
 ra/tests/diff.test.ts
 ra/tests/doctor-categories.test.ts
 ra/tests/doctor-endpoint-health.test.ts
+ra/tests/doctor-user-themes.test.ts
 ra/tests/edge-boot.test.ts
 ra/tests/edge-concurrency.test.ts
 ra/tests/eval.test.ts

@@ -12,6 +12,7 @@ import {
   type EndpointFailureClass,
 } from "../../anubis/src/endpoint-errors.ts";
 import type { ProviderHealthRow } from "./provider-health.ts";
+import type { UserThemesResult } from "../../anubis/src/ui.ts";
 
 /**
  * Doctor exit code = worst check severity (P4.5 contract): a config
@@ -183,6 +184,56 @@ export function providerHealthDoctorChecks(rows: ProviderHealthRow[], now: numbe
     });
   }
   return checks;
+}
+
+const USER_THEME_PROBLEM_CAP = 8;
+
+/**
+ * User theme files as a doctor check (W1-m residual). Refused theme
+ * files were API-only (`loadUserThemes().problems`) — a user whose
+ * theme silently never appears had no surface naming why. Doctor is
+ * that surface: none = info (optional feature, named absence),
+ * loaded-only = pass with names, any refused = config-class fail
+ * (same law as packs/hooks: fix the file, then re-run; builtins are
+ * never shadowed and stay usable meanwhile). Filenames and reasons
+ * pass the endpoint scrubber — a theme file can be named, or carry
+ * an extra field named, like a credential, and doctor --json is
+ * paste-safe by contract. Detail is capped; the count never lies.
+ */
+export function userThemeDoctorChecks(result: UserThemesResult): DoctorCheck[] {
+  const themes = Array.isArray(result?.themes) ? result.themes : [];
+  const problems = Array.isArray(result?.problems) ? result.problems : [];
+  const names = themes.map((t) => scrubEndpointText(String(t?.name ?? ""), 40)).filter(Boolean);
+  if (!problems.length) {
+    if (!themes.length) {
+      return [{
+        id: "config.user-themes",
+        category: "config",
+        name: "user themes",
+        status: "info",
+        detail: "none in ~/.ra/themes/*.json (optional colours-only JSON; see docs/THEMES.md)",
+      }];
+    }
+    return [{
+      id: "config.user-themes",
+      category: "config",
+      name: `user themes (${themes.length} loaded: ${names.join(", ")})`,
+      status: "pass",
+      detail: "all ~/.ra/themes/*.json files accepted",
+    }];
+  }
+  const shown = problems.slice(0, USER_THEME_PROBLEM_CAP).map((p) =>
+    `${scrubEndpointText(String(p?.file ?? "(unnamed file)"), 80) || "(unnamed file)"}: ${scrubEndpointText(String(p?.reason ?? "refused"), 160) || "refused"}`,
+  );
+  const more = problems.length - shown.length;
+  return [{
+    id: "config.user-themes",
+    category: "config",
+    name: `user themes (${themes.length} loaded, ${problems.length} refused)`,
+    status: "fail",
+    detail: `${shown.join("; ")}${more > 0 ? `; +${more} more refused file(s) not shown (cap ${USER_THEME_PROBLEM_CAP})` : ""}`,
+    fix: "fix or remove the refused file(s) in ~/.ra/themes — refused themes are skipped, builtin themes are unaffected (schema: docs/THEMES.md)",
+  }];
 }
 
 /** Category for a check id — one mapping so ids and categories never drift. */
@@ -395,6 +446,31 @@ export async function doctorReport(): Promise<DoctorReport> {
   } catch {
     check("config.valid", "config valid", false, "run `ra config validate`");
   }
+  // User themes (W1-m residual): refused ~/.ra/themes/*.json files
+  // are named here instead of silently never appearing in the picker.
+  try {
+    const { loadUserThemes } = await import("../../anubis/src/ui.ts");
+    for (const c of userThemeDoctorChecks(loadUserThemes())) {
+      checks.push(c);
+      const mark = c.status === "pass" ? marks.pass : c.status === "fail" ? marks.fail : marks.idle;
+      say(`${mark} ${c.name}${c.detail ? ` — ${c.detail}` : ""}`);
+      if (c.status === "fail") {
+        if (c.fix) say(`  → ${c.fix}`);
+        ok = false;
+      }
+    }
+  } catch {
+    const c: DoctorCheck = {
+      id: "config.user-themes",
+      category: "config",
+      name: "user themes",
+      status: "info",
+      detail: "user themes could not be read — treating as none (builtin themes unaffected)",
+    };
+    checks.push(c);
+    say(`${marks.idle} ${c.name} — ${c.detail}`);
+  }
+
   const { profileNotableRegex } = await import("../../anubis/src/ping.ts");
   const notable = profileNotableRegex(config ?? undefined);
 

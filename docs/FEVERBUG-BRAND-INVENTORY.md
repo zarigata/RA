@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4055 tracked text files (plus filename matches);
-51136 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4057 tracked text files (plus filename matches);
+51203 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8366 |
-| internal-id | 6463 |
+| brand-label | 8406 |
+| internal-id | 6490 |
 | historical | 36271 |
 | gated | 36 |
 
@@ -41,7 +41,7 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 838 | 711 | 511 | 10 | 2070 |
+| readme-docs-wiki | 838 | 713 | 511 | 10 | 2072 |
 | cli-help-version-startup | 748 | 401 | 0 | 4 | 1153 |
 | prompts-agents | 31 | 19 | 0 | 0 | 50 |
 | board-browser | 82 | 76 | 0 | 0 | 158 |
@@ -49,9 +49,9 @@ single count.
 | theme | 4 | 11 | 0 | 0 | 15 |
 | install-update-release | 113 | 162 | 0 | 1 | 276 |
 | package-metadata | 34 | 4 | 0 | 8 | 46 |
-| social-release-assets | 2119 | 2373 | 373 | 0 | 4865 |
+| social-release-assets | 2140 | 2376 | 373 | 0 | 4889 |
 | logs-observability | 18 | 5 | 0 | 0 | 23 |
-| tests | 3070 | 1268 | 0 | 11 | 4349 |
+| tests | 3089 | 1290 | 0 | 11 | 4390 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1114 | 1017 | 0 | 2 | 2133 |
@@ -66,10 +66,10 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33388 |
-| anubis | 4633 |
-| legacyPath | 4325 |
-| raEnv | 3865 |
+| ra | 33422 |
+| anubis | 4644 |
+| legacyPath | 4327 |
+| raEnv | 3885 |
 | egyptian | 2812 |
 | anubisEnv | 1340 |
 | filename | 498 |

@@ -370,7 +370,7 @@ export async function doctorReport(): Promise<DoctorReport> {
     checks.push({ id, category: categoryForCheck(id), name, status: "info", ...(detail ? { detail } : {}) });
   };
 
-  check("runtime.bun", "bun installed", !!Bun.version, "re-run the FeverBug one-liner installer (pinned, checksum-verified bun bootstrap), or install Bun from https://bun.sh/docs/installation");
+  check("runtime.bun", "bun installed", !!Bun.version, `re-run the ${BRAND.proseName} one-liner installer (pinned, checksum-verified bun bootstrap), or install Bun from https://bun.sh/docs/installation`);
   check("install.ra-home", `${BRAND.proseName} home`, existsSync(ANUBIS_HOME), "re-run ./install");
   check("config.ra-json", "ra.json", existsSync(`${ANUBIS_HOME}/ra.json`), "missing config");
 

@@ -53,6 +53,7 @@ describe("README FEVERBUG body prose (P12.5c slice 15)", () => {
   const ALLOWED_RA = [
     "github.com/zarigata/RA",
     "raw.githubusercontent.com/zarigata/RA/main/install-ra.sh",
+    "raw.githubusercontent.com/zarigata/RA/<commit>/install-ra.sh",
     "formerly RA — Relic Agent",
     "cd RA",
     "~/Desktop/RA-Tests",

@@ -1923,6 +1923,29 @@ stays unmerged.
   built — operator exact pin is the strong route); live bootstrap
   against the real GitHub release unproven (fixture only, no
   network in loop); P10.6 stays open on those.
+  **(c) ONE-LINER COMMIT PINNING DONE 2026-12-19 (loop iteration,
+  `cb2dd60`):** `RA_REPO_COMMIT=<full 40-char hash>` pins the
+  one-liner install to one exact commit — validated before any
+  clone/fetch (abbreviated/hostile refused by name, empty = unset),
+  pin wins over `RA_REPO_REF`, fetched and HEAD-verified BEFORE
+  `./install` runs (mismatch/unknown commit refuse named, nothing
+  installed), installed commit + tree `install-ra.sh` sha256
+  printed for audit; explicit pin authorizes update move-back
+  (dirty tree still refused without `RA_INSTALL_FORCE=1`); unset =
+  moving main, unchanged. README documents the pinned form (fetch
+  script at `<commit>`, read it, `RA_REPO_COMMIT` same commit).
+  *Proof:* `ra/tests/installer-commit-pin.test.ts` +6 registered
+  offline (fresh pin to older commit, update move-back, unknown
+  commit, hostile matrix, pin-vs-ref, README/header pins;
+  negative control pre-fix 0/6); scoped installer trio 33/0 after
+  ahead-check fix; full ra offline temp-HOME 4 chunks **4,680
+  pass / 6 fail** — pack-inventory temp-HOME x2 + brand drift +
+  README allowlist (all fixed/regen, solo green) + WEBSEARCH x2
+  5 s network timeouts persisting solo, pre-existing/untouched;
+  anubis **405 pass / 2 skip / 0 fail** 41 files. No UI changed,
+  no captures. *Residuals:* signed `.asc` verification, live
+  bootstrap vs real GitHub release, release-tag pinning (no tags
+  published — director publish call); P10.6 stays open on those.
 
 ## P11 — HF Harness Leaderboard adoption (director order 2026-12-16 15:48 -03)
 

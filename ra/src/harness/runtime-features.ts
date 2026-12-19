@@ -127,3 +127,32 @@ export function assessRuntimeFeatures(input: {
   }
   return { verdict: warnings.length ? "warn-unverified" : "ok", warnings, verified };
 }
+
+/** Cap on stamped warnings per run record (PROVISIONAL): distinct
+ * (model, feature) pairs are few; the cap only bounds a hostile or
+ * pathological rebind loop. */
+export const MAX_RUNTIME_FEATURE_WARNINGS = 16;
+
+/**
+ * Append one warning reason to a run record's stamped list, deduped
+ * by exact reason. Continuation/escalation segments re-enter the
+ * agent bind with a fresh per-segment dedupe set but SHARED run
+ * stats, so without this the same (model, feature) warning stamps
+ * (and renders) once per segment. Returns the new list, or null
+ * when the reason is already stamped, empty/hostile, or the cap is
+ * reached — the caller renders only on a non-null return, so the
+ * operator sees each distinct warning exactly once per run while a
+ * genuinely new rebind (escalation/downshift onto another degraded
+ * model) still warns by name.
+ */
+export function appendRuntimeFeatureWarning(
+  existing: readonly string[] | undefined,
+  reason: string,
+): string[] | null {
+  if (typeof reason !== "string" || !reason.trim()) return null;
+  const list = Array.isArray(existing)
+    ? existing.filter((r) => typeof r === "string" && r.trim())
+    : [];
+  if (list.includes(reason) || list.length >= MAX_RUNTIME_FEATURE_WARNINGS) return null;
+  return [...list, reason];
+}

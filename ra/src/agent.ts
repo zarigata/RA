@@ -119,7 +119,7 @@ import {
 import { profileFingerprint } from "./harness/selector.ts";
 import { assumedModelFor, type IdentityConfig } from "./harness/identity.ts";
 import type { HarnessProfile } from "./harness/matrix.ts";
-import { assessRuntimeFeatures, verifiedRuntimeFeatures } from "./harness/runtime-features.ts";
+import { appendRuntimeFeatureWarning, assessRuntimeFeatures, verifiedRuntimeFeatures } from "./harness/runtime-features.ts";
 import {
   buildHookRuntime,
   daemonHookTreeEmitter,
@@ -2161,8 +2161,11 @@ async function executeTaskAgent(
   // (RA_VERIFIED_RUNTIME_FEATURES). Cloud/no-feature runs unchanged.
   // One warning per (model, feature) per run: the primary bind and
   // any fallback bind share this set, so failover to a degraded-load
-  // model warns by name (residual closed) without repeating a
-  // warning the primary already raised for the same serve.
+  // model warns by name without repeating a warning the primary
+  // already raised for the same serve. Budget-downshift and
+  // context-escalation rebinds resolve before this bind (fresh
+  // segment), so they warn here too; appendRuntimeFeatureWarning
+  // dedupes against shared run stats across segments.
   const warnedRuntimeFeatures = new Set<string>();
   const warnRuntimeFeatures = (
     profile: Parameters<typeof assessRuntimeFeatures>[0]["profile"],
@@ -2178,11 +2181,20 @@ async function executeTaskAgent(
       const key = `${modelId}\0${warning.feature}`;
       if (warnedRuntimeFeatures.has(key)) continue;
       warnedRuntimeFeatures.add(key);
+      // Dedupe against the SHARED run stats too: continuation /
+      // escalation segments re-enter this bind with a fresh set
+      // above, and the same warning must stamp + render once per
+      // run. A rebind onto a different degraded model (budget
+      // downshift / context escalation resolve before this bind;
+      // fallback binds call in above) carries a distinct reason
+      // and still warns by name.
       if (opts.stats) {
-        opts.stats.runtimeFeatureWarnings = [
-          ...(opts.stats.runtimeFeatureWarnings ?? []),
+        const stamped = appendRuntimeFeatureWarning(
+          opts.stats.runtimeFeatureWarnings,
           warning.reason,
-        ];
+        );
+        if (!stamped) continue;
+        opts.stats.runtimeFeatureWarnings = stamped;
       }
       scopedRenderer()?.(`\n\x1b[2m[RA ${warning.reason}]\x1b[0m\n`);
     }

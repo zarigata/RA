@@ -254,7 +254,11 @@ export function formatReport(reports: CostReport[], now: number = Date.now()): s
 }
 
 export function usagePath(): string {
-  return join(homedir(), ".ra", "usage.json");
+  // RA_USAGE_PATH override (same convention as RA_LATENCY_PATH /
+  // RA_BUDGETS_PATH / RA_QUOTA_PATH): Bun's os.homedir() ignores
+  // runtime HOME changes, so tests and sandboxed runs need an
+  // explicit path to isolate the spend ledger.
+  return process.env.RA_USAGE_PATH ?? join(homedir(), ".ra", "usage.json");
 }
 
 /**

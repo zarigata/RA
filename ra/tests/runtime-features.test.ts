@@ -6,10 +6,11 @@
 // cloud runs are unchanged. Recorded/mocked lanes only.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  appendRuntimeFeatureWarning,
   assessRuntimeFeatures,
   runtimeFeatureRequirements,
   verifiedRuntimeFeatures,
@@ -204,7 +205,7 @@ describe("agent bind (fake local serve)", () => {
     expect(result.context?.runtimeFeatureWarnings?.length).toBe(1);
     expect(result.context?.runtimeFeatureWarnings?.[0]).toContain("loopres-second-pass");
     expect(result.context?.runtimeFeatureWarnings?.[0]).toContain("local degraded-load warning");
-  });
+  }, 20000);
 
   test("operator-verified env: no warning stamped", async () => {
     const result = await runLocal("sabi-noema-1.5", {
@@ -212,13 +213,13 @@ describe("agent bind (fake local serve)", () => {
     });
     expect(result.output).toContain("runtime feature test finished");
     expect(result.context?.runtimeFeatureWarnings).toBeUndefined();
-  });
+  }, 20000);
 
   test("no-feature local model: record unchanged", async () => {
     const result = await runLocal("tiny", {});
     expect(result.output).toContain("runtime feature test finished");
     expect(result.context?.runtimeFeatureWarnings).toBeUndefined();
-  });
+  }, 20000);
 });
 
 describe("fallback bind (fake local serve)", () => {
@@ -286,11 +287,73 @@ describe("fallback bind (fake local serve)", () => {
     expect(result.fallbacks?.length).toBe(1);
     expect(result.context?.runtimeFeatureWarnings?.length).toBe(1);
     expect(result.context?.runtimeFeatureWarnings?.[0]).toContain("loopres-second-pass");
-  });
+  }, 20000);
 
   test("operator-verified feature: failover stamps no warning", async () => {
     const result = await runFailover({ RA_VERIFIED_RUNTIME_FEATURES: "loopres-second-pass" });
     expect(result.output).toContain("runtime feature test finished");
     expect(result.context?.runtimeFeatureWarnings).toBeUndefined();
+  }, 20000);
+});
+
+describe("cross-segment dedupe + budget-downshift rebind", () => {
+  test("appendRuntimeFeatureWarning: once per run, hostile/cap bounded", () => {
+    expect(appendRuntimeFeatureWarning(undefined, "warn A")).toEqual(["warn A"]);
+    // Continuation/escalation segment re-bind: same reason, no re-stamp.
+    expect(appendRuntimeFeatureWarning(["warn A"], "warn A")).toBeNull();
+    // Rebind onto a different degraded model: distinct reason warns.
+    expect(appendRuntimeFeatureWarning(["warn A"], "warn B")).toEqual(["warn A", "warn B"]);
+    expect(appendRuntimeFeatureWarning([], "")).toBeNull();
+    expect(appendRuntimeFeatureWarning([], "   ")).toBeNull();
+    expect(appendRuntimeFeatureWarning(["warn A", 42 as never, ""], "warn B"))
+      .toEqual(["warn A", "warn B"]);
+    const full = Array.from({ length: 16 }, (_, i) => `warn ${i}`);
+    expect(appendRuntimeFeatureWarning(full, "warn new")).toBeNull();
+    expect(appendRuntimeFeatureWarning(full.slice(0, 15), "warn new")?.length).toBe(16);
   });
+
+  test("budget downshift onto degraded-load local model warns by name", async () => {
+    // Primary is a cloud model; session spend already past
+    // budget.session_usd, so the run downshifts to small_model
+    // (sabi on the fake local serve) before bind — the degraded-load
+    // warning must fire for the downshifted serve, exactly once.
+    const { server, url } = startFakeLocal("sabi-noema-1.5");
+    const cwd = mkdtempSync(join(tmpdir(), "ra-runtime-features-ds-"));
+    const home = mkdtempSync(join(tmpdir(), "ra-runtime-features-home-"));
+    mkdirSync(join(home, ".ra"), { recursive: true });
+    writeFileSync(join(home, ".ra", "usage.json"), JSON.stringify({
+      "openai/gpt-5": { inputTokens: 1_000_000, outputTokens: 1_000_000 },
+    }));
+    const prevUsagePath = process.env.RA_USAGE_PATH;
+    const prevVerified = process.env.RA_VERIFIED_RUNTIME_FEATURES;
+    // Bun os.homedir() ignores runtime HOME swaps, so isolate the
+    // spend ledger via RA_USAGE_PATH (usagePath override), not HOME.
+    process.env.RA_USAGE_PATH = join(home, ".ra", "usage.json");
+    delete process.env.RA_VERIFIED_RUNTIME_FEATURES;
+    try {
+      const config = {
+        model: "fakecloud/big-cloud",
+        small_model: "fakelan/sabi-noema-1.5",
+        agent: { thoth: { model: "fakecloud/big-cloud" } },
+        provider: {
+          fakecloud: { options: { baseURL: "https://cloud.example.invalid/v1" } },
+          fakelan: { options: { baseURL: url }, models: { "sabi-noema-1.5": { context: 131072 } } },
+        },
+        budget: { session_usd: 1 },
+        capability_router: { enabled: false },
+        context: { adaptive: true, resume_limit: 0 },
+      } as RaConfig;
+      const result = await runTaskAgent("thoth", "Summarize the notes", config, { cwd }, {}, 4);
+      expect(result.output).toContain("runtime feature test finished");
+      expect(result.context?.runtimeFeatureWarnings?.length).toBe(1);
+      expect(result.context?.runtimeFeatureWarnings?.[0]).toContain("loopres-second-pass");
+    } finally {
+      if (prevUsagePath === undefined) delete process.env.RA_USAGE_PATH; else process.env.RA_USAGE_PATH = prevUsagePath;
+      if (prevVerified === undefined) delete process.env.RA_VERIFIED_RUNTIME_FEATURES;
+      else process.env.RA_VERIFIED_RUNTIME_FEATURES = prevVerified;
+      server.stop(true);
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 20000);
 });

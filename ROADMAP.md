@@ -2625,6 +2625,30 @@ minimal arm); token hunger ≠ score. Queue, in order:
   full 414 pass / 5 skip / 0 fail across 43 files. No UI changed,
   no captures. *Residuals:* bench does not probe a given window;
   companion headroom PROVISIONAL as above.
+  *Residual closed 2026-12-18 (bench given-window probe, loop
+  iteration):* the default live lane now probes the pinned
+  model's window once before the meta stamp — same client pick +
+  live probe the agent loop runs at bind (`pickClientForModel` +
+  `modelMaxContextLive` + `usableContext`) — and stamps
+  `givenContextTokens` (real max) + `usableWindowTokens`
+  (server-capped) ONLY when the window was config-pinned (no
+  client pick needed) or host-probed; table/default windows are
+  assumptions and stamp nothing, so `windowSource` stays
+  profile-assumed rather than overclaiming given. Pick/probe
+  failure (endpoint down, OFFLINE denial, no key) stamps nothing
+  and never blocks the bench; recorded/custom lanes never probe;
+  resume keeps the original stamp. +7 tests
+  `ra/tests/bench-given-window.test.ts` (registered; negative
+  control pre-fix src 0 pass / 1 error); scoped neighbours 70/0;
+  full ra offline temp-HOME 4 chunks 5,042 pass / 2 skip / 3 fail
+  — pack-inventory temp-HOME x2 + brand-inventory drift, solo
+  real-HOME 19/0 after regen -> effective 5,045/0, 2 skip
+  (installer-dynamic + installer-bun-bootstrap excluded:
+  execution-risk flag on the installer file, untouched); anubis
+  full 414 pass / 5 skip / 0 fail across 43 files. No UI changed,
+  no captures. *Residuals:* companion headroom PROVISIONAL as
+  above; live probe against a real endpoint unproven in loop
+  (fixture deps only, no paid runs).
   Reasoning-in-history field landed
   2026-12-16 (`12fa85f`, P11.3 kinds slice):
   `settings.reasoningInHistory` keep|strip|not-recorded

@@ -27,6 +27,15 @@ import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
 import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
 import { isClaudeModel } from "../../../anubis/src/model-id.ts";
+import {
+  contextPolicy,
+  modelKind,
+  modelMaxContext,
+  modelMaxContextLive,
+  usableContext,
+  type ContextInfo,
+} from "../../../anubis/src/context-limits.ts";
+import { pickClientForModel, type OllamaClient, type ProviderDef } from "../../../anubis/src/ollama.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
 import { resolveCompactionPolicy, type CompactionPolicyKind } from "../compaction.ts";
 import { resolveReasoningInHistory, type ReasoningInHistory } from "../reasoning-history.ts";
@@ -697,8 +706,8 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
  */
 export function benchSettingsInputs(
   opts: Pick<BenchRunOptions, "budgetUsd" | "model">,
-  live?: { config: RaConfig; env: Record<string, string> },
-): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "tokenCapTokens" | "chatTimeoutMs" | "runTimeoutMs" | "compactionSummaryModel" | "disabledFeatures" | "outputWireKind" | "providerThinkingBudgetTokens"> {
+  live?: { config: RaConfig; env: Record<string, string>; givenWindow?: BenchGivenWindow },
+): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "tokenCapTokens" | "chatTimeoutMs" | "runTimeoutMs" | "compactionSummaryModel" | "disabledFeatures" | "outputWireKind" | "providerThinkingBudgetTokens" | "givenContextTokens" | "usableWindowTokens"> {
   const out: ReturnType<typeof benchSettingsInputs> = {
     disabledFeatures: ["mcp", "web-fetch", "web-search"],
   };
@@ -724,11 +733,86 @@ export function benchSettingsInputs(
     // to the cell's served model.
     out.compactionSummaryModel = opts.model;
     if (isClaudeModel(opts.model)) out.outputWireKind = "anthropic";
+    // Given window (P11.4 residual): only a probed/config window the
+    // caller actually measured stamps as given — table/default
+    // windows stay profile-assumed (probeBenchGivenWindow enforces).
+    if (live.givenWindow) {
+      out.givenContextTokens = live.givenWindow.givenContextTokens;
+      out.usableWindowTokens = live.givenWindow.usableWindowTokens;
+    }
   }
   // The bench budget gate outranks the config session cap as the cap
   // this run actually stops at.
   if (opts.budgetUsd !== undefined) out.costCapUsd = opts.budgetUsd;
   return out;
+}
+
+/** A context window the bench caller genuinely measured for the
+ * pinned model: `givenContextTokens` is the model's real max,
+ * `usableWindowTokens` the server-capped window the agent ledger
+ * plans against. Only config-pinned or host-probed windows qualify. */
+export interface BenchGivenWindow {
+  givenContextTokens: number;
+  usableWindowTokens: number;
+  source: "config" | "probe";
+}
+
+export interface BenchWindowProbeDeps {
+  pickClient?: (
+    model: string,
+    env: Record<string, string>,
+    providers?: Record<string, ProviderDef>,
+  ) => Promise<{ client: OllamaClient; model: string }>;
+  probeMax?: (client: OllamaClient, model: string, config: RaConfig) => Promise<ContextInfo>;
+}
+
+/**
+ * P11.4 residual: probe the given window for the default live lane,
+ * once, before the meta stamp — the same client pick + live probe
+ * the agent loop runs at bind (pickClientForModel +
+ * modelMaxContextLive + usableContext), so the settings record can
+ * stamp windowSource "given" only when a real window was measured.
+ * A config-pinned window needs no client at all. Table/default
+ * windows are assumptions and stamp nothing (profile-assumed stays
+ * honest). Any failure (endpoint down, OFFLINE policy denial, no
+ * key) stamps nothing and never blocks the bench: the cells fail
+ * on their own if the endpoint is truly dead, and a stamp probe
+ * must not become a new gate. Recorded/custom lanes never call
+ * this — no model runs there.
+ */
+export async function probeBenchGivenWindow(
+  model: string,
+  config: RaConfig,
+  env: Record<string, string>,
+  deps: BenchWindowProbeDeps = {},
+): Promise<BenchGivenWindow | undefined> {
+  try {
+    const pinned = modelMaxContext(model, config);
+    if (pinned.source === "config") {
+      // No client kind known without picking one; modelKind is the
+      // same router the ledger cap uses, so the usable stamp matches.
+      const usable = usableContext(pinned, model, modelKind(model, config), contextPolicy(config));
+      return { givenContextTokens: pinned.windowTokens, usableWindowTokens: usable.windowTokens, source: "config" };
+    }
+    const pick = deps.pickClient ?? pickClientForModel;
+    const { client, model: served } = await pick(
+      model,
+      env,
+      config.provider as Record<string, ProviderDef> | undefined,
+    );
+    const probe = deps.probeMax ?? modelMaxContextLive;
+    const max = await probe(client, served, config);
+    if (max.source !== "probe" && max.source !== "config") return undefined;
+    if (!Number.isFinite(max.windowTokens) || max.windowTokens <= 0) return undefined;
+    const usable = usableContext(max, served, client.kind, contextPolicy(config));
+    return {
+      givenContextTokens: Math.floor(max.windowTokens),
+      usableWindowTokens: usable.windowTokens,
+      source: max.source,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 // ----------------------------------------------------------------- scoring
@@ -1369,9 +1453,18 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   // before the meta stamp, so the stamped permissions/timeouts/caps
   // are the ones the lane will actually run under (no second load
   // that could drift). Recorded/custom lanes load nothing.
-  const liveLaneInputs = opts.live && !opts.lane
-    ? { config: loadRaConfig(), env: loadEnv() }
-    : undefined;
+  const liveLaneInputs: { config: RaConfig; env: Record<string, string>; givenWindow?: BenchGivenWindow } | undefined =
+    opts.live && !opts.lane
+      ? { config: loadRaConfig(), env: loadEnv() }
+      : undefined;
+  // P11.4 residual: probe the given window once for the default
+  // live lane so the settings stamp can claim "given" only when a
+  // real window was measured. Resume keeps the original meta stamp
+  // (no re-probe, no drift); recorded/custom lanes never probe.
+  if (liveLaneInputs && !meta) {
+    const givenWindow = await probeBenchGivenWindow(opts.model, liveLaneInputs.config, liveLaneInputs.env);
+    if (givenWindow) liveLaneInputs.givenWindow = givenWindow;
+  }
 
   // Meta sidecar before the first cell: a kill from here on leaves a
   // resumable run, never an orphan rows file.

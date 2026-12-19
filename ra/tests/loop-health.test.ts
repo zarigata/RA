@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readLoopHealth, LOOP_HEALTH_FILE_BYTES } from "../src/meta-watch/loop-health.ts";
-import { renderLoopHealth } from "../src/server/web.ts";
+import { BOARD_CSS, renderLoopHealth } from "../src/server/web.ts";
 import { allowedMethods, DAEMON_ROUTES } from "../src/server/daemon.ts";
 
 function fixture(): string {
@@ -141,6 +141,13 @@ describe("renderLoopHealth", () => {
     expect(html).toContain("1 corrupt record(s) skipped");
     expect(html).toContain("recorded/synthetic");
     expect(html).toContain("/api/loop-health");
+  });
+});
+
+describe("narrow CSS", () => {
+  test("stacked-card rules scoped to the section", () => {
+    expect(BOARD_CSS).toContain("#loop-health-section td::before{content:attr(data-label)");
+    expect(BOARD_CSS).toContain("#loop-health-section .table-scroll-inner{overflow-x:visible}");
   });
 });
 

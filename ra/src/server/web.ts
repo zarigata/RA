@@ -2646,6 +2646,23 @@ td.num,th.num{text-align:right;font-family:var(--font-mono)}
   #hook-history-section td:first-child::before{display:none}
   #hook-history-section .pill{white-space:normal;overflow-wrap:anywhere}
 }
+/* ---- Loop health stacked rows (narrow, P6.5): same stacked-card
+   pattern as hook history; data-labels carry column names. */
+@media(max-width:900px){
+  #loop-health-section .table-scroll-inner{overflow-x:visible}
+  #loop-health-section .table-scroll[data-more-right="true"]::after{display:none}
+  #loop-health-section table{display:block;min-width:0;width:100%}
+  #loop-health-section thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #loop-health-section tbody{display:block}
+  #loop-health-section tbody tr{display:block;background:var(--panel2);border:1px solid var(--line);border-top:2px solid var(--brass);border-radius:var(--radius);padding:var(--s3) var(--s4);margin-bottom:var(--s3)}
+  #loop-health-section tbody tr[hidden]{display:none}
+  #loop-health-section td{display:block;background:transparent;border-bottom:1px solid var(--line-soft);padding:.45rem 0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:none;position:static;box-shadow:none;text-align:left}
+  #loop-health-section td:last-child{border-bottom:none}
+  #loop-health-section td::before{content:attr(data-label);display:block;color:var(--dim);font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem}
+  #loop-health-section td:first-child{font-size:var(--fs-md);font-weight:700;color:var(--text);white-space:normal;overflow-wrap:anywhere}
+  #loop-health-section td:first-child::before{display:none}
+  #loop-health-section .pill{white-space:normal;overflow-wrap:anywhere}
+}
 /* ---- Intelligence stacked rows (narrow, P9) ----
    The eight intelligence tables (ladder, escalations, tribunal,
    budget lanes, memories, success rates, provider health, hybrid

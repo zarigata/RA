@@ -1,0 +1,6 @@
+FeverBug 26966.5 — update check failed: timed out after 50ms
+Next: check your network, or update manually with git pull in the FeverBug clone.
+FeverBug 26966.5 — update check failed: network down
+Next: check your network, or update manually with git pull in the FeverBug clone.
+FeverBug 26966.5 → 99999.0.0 available.
+Next: ra update --apply (fast-forwards the clone), or git pull in the FeverBug clone.

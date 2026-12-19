@@ -1177,6 +1177,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (mocked lane only, by design); remaining raw fetch surfaces:
     ollama.ts/anthropic.ts provider paths, remote.ts session body,
     tree-event posters.
+  - [x] **W1-m residual: remote-daemon client offline honesty**
+    **DONE 2026-12-19 (loop iteration; queued same iteration; audit of the three remaining
+    raw fetch surfaces: ollama/anthropic chat paths stream legit
+    long completions so blanket caps/deadlines there are unsafe
+    this slice, tree-event posters are 8 scattered no-timeout sites
+    needing a shared poster first — both stay residual; remote.ts
+    is the smallest coherent gap): `RemoteClient` has AbortSignal
+    timeouts but no fetch seam, unbounded `res.json()` buffering
+    (a hostile/wedged daemon can stream a session body forever
+    inside the timeout window), and hostile shapes trusted —
+    `body.session` cast straight to `Session` bypassing
+    `normalizeSession`, `body.sessions` entries returned unchecked.
+    Fix: injectable fetch seam, one named deadline racing fetch AND
+    body (hanging impl ignoring abort still falls back), streamed
+    caps PROVISIONAL (health/delete 64KiB, list 4MiB, session
+    32MiB), plain-object body required, session via
+    `normalizeSession`, list entries validated/dropped, append body
+    cancelled unread, existing fallbacks/APIs preserved, nothing
+    echoed. Hostile pins + negative control; mocked lane only.
+    Proof: `ra/tests/remote-offline.test.ts` +13 registered
+    offline (fake fetch only, mocked lane labelled), negative
+    control pre-fix 0 pass / 1 fail. Full offline list temp-HOME
+    nice'd: ra 4 chunks 4,799 pass / 3 fail — 2 pack-inventory
+    temp-HOME env + 1 brand-inventory drift (regen staged; solo
+    real-HOME brand+pack+remote-offline 32/0) -> effective 4,800
+    pass / 2 known env fail; anubis 435 pass / 2 skip / 0 fail
+    across 43 files. No Board/TUI surface changed, no screenshots.
+    Residual: live remote daemon unmeasured (mocked lane only, by
+    design); remaining raw fetch surfaces: ollama.ts/anthropic.ts
+    provider paths (streaming — needs per-path design), tree-event
+    posters (8 no-timeout sites, shared poster first).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

@@ -1237,18 +1237,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     provider paths (streaming — needs per-path design); tui/app.ts
     ollama.com tags + skills-import.ts fetch already signalled,
     unaudited for body caps.
-  - [ ] **W1-m residual: ollama.com tags + skills-import fetch body-cap audit**
-    Queued 2026-12-19 (loop iteration; from the tree-event residual
-    above). Audit both signalled fetch surfaces end-to-end: deadline
-    covers body, body size cap before parse, parsed-shape
-    validation, offline error honesty (no hang, no unbounded
-    memory, no crash on hostile/huge/malformed body, secrets never
-    logged). ollama.ts/anthropic.ts provider streaming paths stay
-    untouched (separate per-path design residual). *Proof plan:*
-    hostile tests (empty/huge/malformed body, slow body past
-    deadline, non-2xx, hostile shape) on mocked lane only +
-    negative control, scoped neighbours, full ra offline list +
-    anubis exact numbers.
+  - [x] **W1-m residual: ollama.com tags + skills-import fetch body-cap audit**
+    **DONE 2026-12-19 (loop iteration; queued same iteration from
+    the tree-event residual above):** tui/app.ts tags fetch had a
+    signal but unbounded `res.json()`, no status check, trusted
+    shape (non-string names polluted the palette catalog); fix is
+    one shared probe `ra/src/ollama-tags.ts` (zero imports): named
+    6s PROVISIONAL deadline racing fetch AND body, streamed 1MiB
+    PROVISIONAL cap before parse, 2xx-only, plain-object/array/
+    entry shape validation, count/name caps, dedupe, injectable
+    fetch seam, never throws, key header-only never echoed.
+    skills-import.ts already had deadline-racing-body + streamed
+    cap + shape validation; gaps closed: injected timeoutMs
+    clamped (invalid falls back, 60s PROVISIONAL ceiling),
+    redirect/non-200 bodies cancelled unread, hostile chunk
+    shapes refuse by name (cap checked on byteLength before copy),
+    body iterator released on timeout/over-cap, fetcher error text
+    sanitised so a signed query can never echo. Proof:
+    `ra/tests/ollama-tags-offline.test.ts` 12/0 registered offline
+    + 5 hostile cases in skills-import-url (fake fetch only,
+    mocked lane labelled), negative control guards neutered
+    45 pass / 3 fail -> restored 48/0, neighbours brand+tree-event
+    +remote+skills-import 64/1 brand drift (regen --write staged;
+    tracked-file count, solo 12/0 after). Full offline list
+    temp-HOME nice'd 4 chunks: 5,316 pass / 2 skip / 4 fail — 2
+    pack-inventory temp-HOME env (solo real-HOME green) + 1 brand
+    tracked-count drift (regen staged) + 1 chunk timeout under
+    fleet load (settled rerun 1,197/0) -> effective 5,318 pass /
+    2 skip / 2 known env fail; anubis 444 pass / 5 skip / 0 fail
+    across 45 files. No Board/TUI surface visibly changed (palette
+    catalog contents only), no screenshots. Residual: live
+    ollama.com tags unmeasured (mocked lane only, by design);
+    remaining raw fetch surfaces: ollama.ts/anthropic.ts provider
+    paths (streaming — needs per-path design).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

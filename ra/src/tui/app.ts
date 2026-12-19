@@ -2253,6 +2253,14 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       }
       // Pick list — defaults from §5.5, ping before save
       const pick = pickDefaults(all, {});
+      // Local degraded-load: name an unverified runtime-feature
+      // requirement on the pick before the user confirms it.
+      try {
+        const { setupRuntimeFeatureWarnings } = await import("../setup.ts");
+        for (const warning of setupRuntimeFeatureWarnings(pick, env)) {
+          pushScan(t("  {0} degraded-load: {1} requires runtime feature \"{2}\" RA cannot verify — see ra doctor", mark(false), warning.model, warning.feature));
+        }
+      } catch { /* warning surface is best-effort; pick still proceeds */ }
       modal.found = all;
       modal.small = pick.small;
       modal.big = pick.big;

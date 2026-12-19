@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4082 tracked text files (plus filename matches);
-51619 total RA / Relic / Anubis / Egyptian occurrences.
+51637 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8594 |
-| internal-id | 6716 |
+| brand-label | 8599 |
+| internal-id | 6729 |
 | historical | 36273 |
 | gated | 36 |
 
@@ -42,7 +42,7 @@ single count.
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
 | readme-docs-wiki | 841 | 717 | 511 | 10 | 2079 |
-| cli-help-version-startup | 754 | 416 | 0 | 4 | 1174 |
+| cli-help-version-startup | 756 | 416 | 0 | 4 | 1176 |
 | prompts-agents | 31 | 19 | 0 | 0 | 50 |
 | board-browser | 102 | 100 | 0 | 0 | 202 |
 | session-export-logs | 36 | 20 | 30 | 0 | 86 |
@@ -51,10 +51,10 @@ single count.
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
 | social-release-assets | 2164 | 2389 | 375 | 0 | 4928 |
 | logs-observability | 18 | 5 | 0 | 0 | 23 |
-| tests | 3201 | 1400 | 0 | 11 | 4612 |
+| tests | 3204 | 1412 | 0 | 11 | 4627 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
-| other-source | 1127 | 1039 | 0 | 2 | 2168 |
+| other-source | 1127 | 1040 | 0 | 2 | 2169 |
 | other | 92 | 397 | 0 | 0 | 489 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
@@ -66,11 +66,11 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33527 |
+| ra | 33531 |
 | anubis | 4673 |
 | legacyPath | 4367 |
-| raEnv | 4000 |
-| egyptian | 2937 |
+| raEnv | 4012 |
+| egyptian | 2939 |
 | anubisEnv | 1340 |
 | filename | 500 |
 | relicAgent | 145 |

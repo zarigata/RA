@@ -2158,23 +2158,38 @@ async function executeTaskAgent(
   // refuse — the model still answers, bench numbers just under-rate
   // it until the operator verifies the patched runtime
   // (RA_VERIFIED_RUNTIME_FEATURES). Cloud/no-feature runs unchanged.
-  if (client.kind === "local") {
-    const runtimeFeatures = assessRuntimeFeatures({
-      // Candidate, not selected: generic-default selection (P10.1)
-      // must not mask a degraded-load hazard of the served weights.
-      profile: harness.selection.candidate,
-      model,
+  // One warning per (model, feature) per run: the primary bind and
+  // any fallback bind share this set, so failover to a degraded-load
+  // model warns by name (residual closed) without repeating a
+  // warning the primary already raised for the same serve.
+  const warnedRuntimeFeatures = new Set<string>();
+  const warnRuntimeFeatures = (
+    profile: Parameters<typeof assessRuntimeFeatures>[0]["profile"],
+    modelId: string,
+  ) => {
+    const assessment = assessRuntimeFeatures({
+      profile,
+      model: modelId,
       lane: "local",
       verifiedFeatures: verifiedRuntimeFeatures(),
     });
-    if (runtimeFeatures.warnings.length) {
+    for (const warning of assessment.warnings) {
+      const key = `${modelId}\0${warning.feature}`;
+      if (warnedRuntimeFeatures.has(key)) continue;
+      warnedRuntimeFeatures.add(key);
       if (opts.stats) {
-        opts.stats.runtimeFeatureWarnings = runtimeFeatures.warnings.map((w) => w.reason);
+        opts.stats.runtimeFeatureWarnings = [
+          ...(opts.stats.runtimeFeatureWarnings ?? []),
+          warning.reason,
+        ];
       }
-      for (const warning of runtimeFeatures.warnings) {
-        scopedRenderer()?.(`\n\x1b[2m[RA ${warning.reason}]\x1b[0m\n`);
-      }
+      scopedRenderer()?.(`\n\x1b[2m[RA ${warning.reason}]\x1b[0m\n`);
     }
+  };
+  if (client.kind === "local") {
+    // Candidate, not selected: generic-default selection (P10.1)
+    // must not mask a degraded-load hazard of the served weights.
+    warnRuntimeFeatures(harness.selection.candidate, model);
   }
   if (floorAssessment?.verdict === "refuse") {
     return {
@@ -2833,6 +2848,14 @@ async function executeTaskAgent(
               renderer?.(`\n\x1b[2m[RA fallback skipped: ${candFloor.reason}]\x1b[0m\n`);
               lastErr = new Error(candFloor.reason);
               continue;
+            }
+            // Local degraded-load: a fallback bind is a bind — failover
+            // onto weights needing an unverified runtime feature warns
+            // by name + stamps the record, never silently degrades.
+            // Candidate profile (not a forced bench profile): the
+            // hazard is in the served weights either way.
+            if (picked.client.kind === "local") {
+              warnRuntimeFeatures(harnessForModel(candidate).selection.candidate, picked.model);
             }
             repairState.attempts = 0;
             temperature = meta.temperature ?? harness.profile.temperature;

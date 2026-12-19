@@ -7,6 +7,52 @@ import { loadEnv } from "../../anubis/src/env.ts";
 import { ANUBIS_HOME } from "./paths.ts";
 import { EXIT } from "./exit-codes.ts";
 import { BRAND } from "./brand.ts";
+import { resolveHarness } from "./harness/matrix.ts";
+import { assessRuntimeFeatures, verifiedRuntimeFeatures } from "./harness/runtime-features.ts";
+
+export interface SetupRuntimeFeatureWarning {
+  lane: "small" | "big";
+  /** Lane value as picked, e.g. "ollama-lan/sabi-noema-1.5". */
+  model: string;
+  feature: string;
+  reason: string;
+}
+
+/**
+ * Local degraded-load warnings for a setup pick (ROADMAP residual):
+ * a picked local model whose profile requires a runtime feature
+ * stock servers silently drop (LoopRes class) is named at pick
+ * time — before the first run/bench under-rates it. Warn, never
+ * refuse or re-pick (PROVISIONAL, same law as doctor/agent bind);
+ * operator verification via RA_VERIFIED_RUNTIME_FEATURES silences
+ * by feature. Same model on both lanes warns once.
+ */
+export function setupRuntimeFeatureWarnings(
+  pick: { small?: string; big?: string },
+  env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
+): SetupRuntimeFeatureWarning[] {
+  const verified = verifiedRuntimeFeatures(env);
+  const out: SetupRuntimeFeatureWarning[] = [];
+  const seen = new Set<string>();
+  for (const lane of ["small", "big"] as const) {
+    const model = pick[lane];
+    if (!model) continue;
+    const bare = model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
+    const assessment = assessRuntimeFeatures({
+      profile: resolveHarness(bare),
+      model: bare,
+      lane: "local",
+      verifiedFeatures: verified,
+    });
+    for (const warning of assessment.warnings) {
+      const key = `${bare}\0${warning.feature}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ lane, model, feature: warning.feature, reason: warning.reason });
+    }
+  }
+  return out;
+}
 
 export interface SetupFlags {
   rescan?: boolean;
@@ -76,7 +122,8 @@ export async function runSetup(flags: SetupFlags, deps: SetupDeps = {}): Promise
       currentBigOk: flags.rescan ? false : currentBigOk,
     });
     const { configPath } = saveSetupChoice({ root, found: all, small: pick.small, big: pick.big });
-    const result = setupResult({ ok: true, configPath, small: pick.small, big: pick.big, found: all });
+    const warnings = setupRuntimeFeatureWarnings(pick, env).map((w) => `${w.lane}: ${w.reason}`);
+    const result = setupResult({ ok: true, configPath, small: pick.small, big: pick.big, found: all, warnings });
     log(JSON.stringify(result, null, 2));
     return { result, code: 0 };
   }
@@ -118,7 +165,9 @@ export async function runSetup(flags: SetupFlags, deps: SetupDeps = {}): Promise
   const saved = saveSetupChoice({ root, found: all, small: pick.small, big: pick.big });
   log(`${mark(true)} saved → ${saved.configPath}  (${(now() - t0) / 1000 < 1 ? "<1" : ((now() - t0) / 1000).toFixed(1)}s)`);
   log(setupSummary(all, { small: pick.small, big: pick.big }));
-  const result = setupResult({ ok: true, configPath: saved.configPath, small: pick.small, big: pick.big, found: all });
+  const warnings = setupRuntimeFeatureWarnings(pick, env).map((w) => `${w.lane}: ${w.reason}`);
+  for (const warning of warnings) log(`${mark(false)} warning: ${warning}`);
+  const result = setupResult({ ok: true, configPath: saved.configPath, small: pick.small, big: pick.big, found: all, warnings });
   return { result, code: 0 };
 }
 

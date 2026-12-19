@@ -88,3 +88,52 @@ describe("runSetup --check", () => {
     expect(printed.join("\n")).toContain("no small model");
   });
 });
+
+describe("runSetup runtime-feature warnings (degraded-load residual)", () => {
+  let root: string;
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), "ra-setup-rf-")); delete process.env.RA_CONFIG; });
+  afterEach(() => { rmSync(root, { recursive: true, force: true }); delete process.env.RA_CONFIG; });
+  const sabiUp: ScanFn = async (_host, port) => (port === 11434 ? ["sabi-noema-1.5"] : null);
+
+  test("json pick of a degraded-load model warns by name, once across lanes", async () => {
+    const printed: string[] = [];
+    const { result, code } = await runSetup(
+      { json: true, noLan: true },
+      { env: noLanEnv, root, scanFn: sabiUp, log: (l) => printed.push(l) },
+    );
+    expect(code).toBe(0);
+    expect(result.warnings?.length).toBe(1);
+    expect(result.warnings?.[0]).toContain("loopres-second-pass");
+    expect(result.warnings?.[0]).toContain("local degraded-load warning");
+    expect(JSON.parse(printed.join("\n")).warnings).toEqual(result.warnings);
+  });
+
+  test("operator-verified feature silences the setup warning", async () => {
+    const { result } = await runSetup(
+      { json: true, noLan: true },
+      { env: { ...noLanEnv, RA_VERIFIED_RUNTIME_FEATURES: "loopres-second-pass" }, root, scanFn: sabiUp, log: () => {} },
+    );
+    expect(result.warnings).toBeUndefined();
+  });
+
+  test("no-feature pick: warnings absent, result shape unchanged", async () => {
+    const { result } = await runSetup(
+      { json: true, noLan: true },
+      { env: noLanEnv, root, scanFn: ollamaUp, log: () => {} },
+    );
+    expect(result.warnings).toBeUndefined();
+    expect("warnings" in result).toBe(false);
+  });
+
+  test("text flow logs the warning by name", async () => {
+    const printed: string[] = [];
+    const { result, code } = await runSetup(
+      { noLan: true },
+      { env: noLanEnv, root, scanFn: sabiUp, log: (l) => printed.push(l) },
+    );
+    expect(code).toBe(0);
+    expect(result.warnings?.length).toBe(1);
+    expect(printed.join("\n")).toContain("warning:");
+    expect(printed.join("\n")).toContain("loopres-second-pass");
+  });
+});

@@ -39,6 +39,7 @@ export interface SetupResult {
   found: Array<{ host: string; port: number; provider: string; name: string; models: string[]; ms: number }>;
   skipped?: boolean;
   reason?: string; // why LAN was skipped / why not ok
+  warnings?: string[]; // named non-fatal warnings about the pick (absent = none)
 }
 
 const LOCAL: Array<{ host: string; port: number; label: string }> = LAN_PORTS.map((d) => ({
@@ -215,7 +216,7 @@ export function saveSetupChoice(choice: SaveChoice): { configPath: string } {
 }
 
 /** Headless / --json result object (§5.5). */
-export function setupResult(args: { ok: boolean; configPath?: string; small?: string; big?: string; found: SetupFound[]; skipped?: boolean; reason?: string }): SetupResult {
+export function setupResult(args: { ok: boolean; configPath?: string; small?: string; big?: string; found: SetupFound[]; skipped?: boolean; reason?: string; warnings?: string[] }): SetupResult {
   return {
     ok: args.ok,
     configPath: args.configPath,
@@ -224,6 +225,7 @@ export function setupResult(args: { ok: boolean; configPath?: string; small?: st
     found: args.found.map((f) => ({ host: f.host, port: f.port, provider: f.provider, name: f.name, models: f.models, ms: f.ms })),
     skipped: args.skipped,
     reason: args.reason,
+    ...(args.warnings?.length ? { warnings: [...args.warnings] } : {}),
   };
 }
 

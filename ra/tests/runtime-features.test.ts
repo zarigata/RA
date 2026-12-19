@@ -220,3 +220,77 @@ describe("agent bind (fake local serve)", () => {
     expect(result.context?.runtimeFeatureWarnings).toBeUndefined();
   });
 });
+
+describe("fallback bind (fake local serve)", () => {
+  // Primary tiny 500s; fallback sabi serves. The degraded-load
+  // warning must fire at the fallback bind, not only primary bind.
+  function startFailover() {
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/v1/models") {
+          return Response.json({ data: [
+            { id: "tiny", max_context_length: 131072 },
+            { id: "sabi-noema-1.5", max_context_length: 131072 },
+          ] });
+        }
+        if (url.pathname === "/v1/chat/completions") {
+          const body = await req.json().catch(() => ({})) as { model?: string };
+          if (body.model !== "sabi-noema-1.5") {
+            return new Response("boom", { status: 500 });
+          }
+          const payload = JSON.stringify({
+            model: "sabi-noema-1.5",
+            choices: [{ delta: { content: "DONE runtime feature test finished" } }],
+            usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+          });
+          return new Response(`data: ${payload}\n\ndata: [DONE]\n\n`, {
+            headers: { "Content-Type": "text/event-stream" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    return { server, url: `http://localhost:${server.port}/v1` };
+  }
+
+  async function runFailover(env: Record<string, string | undefined>) {
+    const { server, url } = startFailover();
+    const cwd = mkdtempSync(join(tmpdir(), "ra-runtime-features-fb-"));
+    const prev = process.env.RA_VERIFIED_RUNTIME_FEATURES;
+    if (env.RA_VERIFIED_RUNTIME_FEATURES === undefined) delete process.env.RA_VERIFIED_RUNTIME_FEATURES;
+    else process.env.RA_VERIFIED_RUNTIME_FEATURES = env.RA_VERIFIED_RUNTIME_FEATURES;
+    try {
+      const config = {
+        model: "fakelan/tiny",
+        small_model: "fakelan/tiny",
+        agent: { thoth: { model: "fakelan/tiny" } },
+        provider: { fakelan: { options: { baseURL: url }, models: { tiny: { context: 131072 }, "sabi-noema-1.5": { context: 131072 } } } },
+        fallbacks: { models: { "fakelan/tiny": ["fakelan/sabi-noema-1.5"] } },
+        capability_router: { enabled: false },
+        context: { adaptive: true, resume_limit: 0 },
+      } as RaConfig;
+      return await runTaskAgent("thoth", "Summarize the notes", config, { cwd }, {}, 4);
+    } finally {
+      if (prev === undefined) delete process.env.RA_VERIFIED_RUNTIME_FEATURES;
+      else process.env.RA_VERIFIED_RUNTIME_FEATURES = prev;
+      server.stop(true);
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+
+  test("failover onto degraded-load model warns + stamps record", async () => {
+    const result = await runFailover({});
+    expect(result.output).toContain("runtime feature test finished");
+    expect(result.fallbacks?.length).toBe(1);
+    expect(result.context?.runtimeFeatureWarnings?.length).toBe(1);
+    expect(result.context?.runtimeFeatureWarnings?.[0]).toContain("loopres-second-pass");
+  });
+
+  test("operator-verified feature: failover stamps no warning", async () => {
+    const result = await runFailover({ RA_VERIFIED_RUNTIME_FEATURES: "loopres-second-pass" });
+    expect(result.output).toContain("runtime feature test finished");
+    expect(result.context?.runtimeFeatureWarnings).toBeUndefined();
+  });
+});

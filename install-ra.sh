@@ -82,6 +82,14 @@ if ! needs bun; then
   # RA_BUN_VERSION=x.y.z. RA_BUN_DOWNLOAD_BASE (https:// or file://
   # only, no embedded credentials) serves CI/mirrors. An existing bun
   # on PATH is never touched or upgraded by this installer.
+  # Signed checksums (P10.6c): RA_BUN_GPG_KEYRING=/path/to/keyring.gpg
+  # makes the installer also fetch SHASUMS256.txt.asc and verify it
+  # against that operator-supplied keyring (gpgv, else gpg) before the
+  # checksum line is trusted — any failure refuses by name and installs
+  # nothing; verification is never silently skipped. No signing key is
+  # embedded (an unverified embedded key would be theatre), so
+  # RA_BUN_REQUIRE_SIGNATURE=1 without a keyring refuses and names the
+  # missing piece. Unset, behaviour is exactly the checksum flow above.
   BUN_PIN_VERSION="1.4.5"
   BUN_VERSION="${RA_BUN_VERSION:-$BUN_PIN_VERSION}"
   [[ "$BUN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
@@ -116,6 +124,21 @@ if ! needs bun; then
   case "$BUN_BASE" in
     *://*@*) die "RA_BUN_DOWNLOAD_BASE must not embed credentials" ;;
   esac
+  BUN_KEYRING="${RA_BUN_GPG_KEYRING:-}"
+  case "${RA_BUN_REQUIRE_SIGNATURE:-}" in
+    ""|0) ;;
+    1)
+      [[ -n "$BUN_KEYRING" ]] \
+        || die "RA_BUN_REQUIRE_SIGNATURE=1 needs RA_BUN_GPG_KEYRING=/path/to/keyring.gpg (no bun signing key is embedded — supply a keyring you trust) — refusing to install bun without signature verification"
+      ;;
+    *) die "RA_BUN_REQUIRE_SIGNATURE must be 1, 0, or unset (got: ${RA_BUN_REQUIRE_SIGNATURE})" ;;
+  esac
+  if [[ -n "$BUN_KEYRING" ]]; then
+    [[ -f "$BUN_KEYRING" && -s "$BUN_KEYRING" ]] \
+      || die "RA_BUN_GPG_KEYRING must name a non-empty keyring file (got: $BUN_KEYRING) — refusing to install bun without signature verification"
+    needs gpgv || needs gpg \
+      || die "RA_BUN_GPG_KEYRING is set but neither gpgv nor gpg is on PATH — refusing to skip bun signature verification (install gnupg, or unset RA_BUN_GPG_KEYRING)"
+  fi
   needs curl || die "curl is required to bootstrap bun — install curl (or bun), then re-run"
   export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
   BUN_TMP="$(mktemp -d)" || die "could not create a temp dir for the bun bootstrap"
@@ -125,16 +148,42 @@ if ! needs bun; then
   [[ "$BUN_BASE" == https://* ]] && BUN_CURL_OPTS+=(--proto '=https' --tlsv1.2)
   curl "${BUN_CURL_OPTS[@]}" -o "$BUN_TMP/$BUN_ASSET" "$BUN_BASE/$BUN_ASSET" \
     || die "bun download failed: $BUN_BASE/$BUN_ASSET (offline, or pinned version $BUN_VERSION has no $BUN_TARGET build?)"
+  BUN_PIN_SHA=""
   if [[ -n "${RA_BUN_SHA256:-}" ]]; then
-    BUN_EXPECTED="$(printf '%s' "$RA_BUN_SHA256" | tr 'A-F' 'a-f')"
-    [[ "$BUN_EXPECTED" =~ ^[0-9a-f]{64}$ ]] \
+    BUN_PIN_SHA="$(printf '%s' "$RA_BUN_SHA256" | tr 'A-F' 'a-f')"
+    [[ "$BUN_PIN_SHA" =~ ^[0-9a-f]{64}$ ]] \
       || die "RA_BUN_SHA256 must be 64 hex characters"
-  else
+  fi
+  if [[ -z "$BUN_PIN_SHA" || -n "$BUN_KEYRING" ]]; then
+    # SHASUMS is fetched when there is no exact pin, and also when a
+    # keyring is set (the signed file must agree with the pin — two
+    # independent anchors, either disagreeing refuses).
     curl "${BUN_CURL_OPTS[@]}" -o "$BUN_TMP/SHASUMS256.txt" "$BUN_BASE/SHASUMS256.txt" \
       || die "bun checksum download failed: $BUN_BASE/SHASUMS256.txt — refusing to install unverified bun"
+    if [[ -n "$BUN_KEYRING" ]]; then
+      curl "${BUN_CURL_OPTS[@]}" -o "$BUN_TMP/SHASUMS256.txt.asc" "$BUN_BASE/SHASUMS256.txt.asc" \
+        || die "bun checksum signature download failed: $BUN_BASE/SHASUMS256.txt.asc — refusing to install bun without signature verification"
+      if needs gpgv; then
+        gpgv --quiet --keyring "$BUN_KEYRING" \
+          "$BUN_TMP/SHASUMS256.txt.asc" "$BUN_TMP/SHASUMS256.txt" 2>/dev/null \
+          || die "bun SHASUMS256.txt signature verification failed against RA_BUN_GPG_KEYRING — refusing to install unverified bun"
+      else
+        mkdir -p "$BUN_TMP/gnupg" && chmod 700 "$BUN_TMP/gnupg"
+        gpg --batch --quiet --homedir "$BUN_TMP/gnupg" --no-default-keyring \
+          --keyring "$BUN_KEYRING" --trust-model always \
+          --verify "$BUN_TMP/SHASUMS256.txt.asc" "$BUN_TMP/SHASUMS256.txt" 2>/dev/null \
+          || die "bun SHASUMS256.txt signature verification failed against RA_BUN_GPG_KEYRING — refusing to install unverified bun"
+      fi
+      say "bun checksum signature verified (SHASUMS256.txt.asc)"
+    fi
     BUN_EXPECTED="$(awk -v a="$BUN_ASSET" '$2 == a || $2 == "*" a { print tolower($1); exit }' "$BUN_TMP/SHASUMS256.txt")"
     [[ "$BUN_EXPECTED" =~ ^[0-9a-f]{64}$ ]] \
       || die "SHASUMS256.txt has no valid SHA256 line for $BUN_ASSET — refusing to install unverified bun"
+    if [[ -n "$BUN_PIN_SHA" && "$BUN_PIN_SHA" != "$BUN_EXPECTED" ]]; then
+      die "RA_BUN_SHA256 pin does not match the signed SHASUMS256.txt line for $BUN_ASSET — refusing to install unverified bun"
+    fi
+  else
+    BUN_EXPECTED="$BUN_PIN_SHA"
   fi
   if needs sha256sum; then
     BUN_ACTUAL="$(sha256sum "$BUN_TMP/$BUN_ASSET" | awk '{ print tolower($1) }')"

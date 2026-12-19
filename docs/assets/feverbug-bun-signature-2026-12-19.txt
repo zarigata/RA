@@ -1,0 +1,35 @@
+P10.6(c) signed bun checksums — fixture capture 2026-12-19 (file:// fake release, temp HOME, fixture gpg key; no network, no real bun release)
+$ RA_BUN_GPG_KEYRING=<operator keyring> RA_BUN_REQUIRE_SIGNATURE=1 bash install-ra.sh  # file:// fixture release, temp HOME, no bun on PATH
+==> FEVERBUG (formerly RA) one-liner install
+==> detected: Linux (apt-get)
+==> installing bun 1.4.5 (linux-x64, checksum-verified)
+==> bun checksum signature verified (SHASUMS256.txt.asc)
+==> cloning FeverBug → <tmp>/home/RA
+==> installed commit: 3cfb5f8f851708b24c13086d2b4441ec95f27e48
+==> running ./install (non-interactive; configure endpoints later with: feverbug doctor)
+Created <tmp>/home/RA/anubis/.env
+FeverBug installed → <tmp>/home/bin/ra (legacy command, same CLI)
+FEVERBUG (formerly RA) → <tmp>/home/bin/feverbug (same CLI)
+Config: <tmp>/home/RA/anubis/ra.json
+Global: <tmp>/home/.ra
+
+  ra                 # interactive TUI
+  ra demo            # one-shot FeverBug TUI full-dev
+  ra selfcheck       # splash + LAN/localhost ping (no LLM)
+  ra doctor          # LAN + cloud health check
+  ./test.sh          # full bash gate
+
+ra-fixture 0.0.0
+==> adding <tmp>/home/bin to PATH
+ra-fixture 0.0.0
+==> done. Type \033[1mfeverbug\033[0m to start (legacy ra/anubis same CLI; open a new shell to pick up PATH)
+==> next: feverbug doctor  → add OLLAMA_LAN_URL / OLLAMA_API_KEY in <tmp>/home/RA/anubis/.env
+
+[exit 0]
+$ # SHASUMS256.txt tampered after signing, fresh HOME, same command
+==> FEVERBUG (formerly RA) one-liner install
+==> detected: Linux (apt-get)
+==> installing bun 1.4.5 (linux-x64, checksum-verified)
+install-ra: bun SHASUMS256.txt signature verification failed against RA_BUN_GPG_KEYRING — refusing to install unverified bun
+
+[exit 1; bun installed: False]

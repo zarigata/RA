@@ -26,6 +26,11 @@ ra doctor
 The one-liner installs Bun if missing — a pinned release zip,
 SHA256-verified before anything executes (never a piped remote
 script; `RA_BUN_VERSION` / `RA_BUN_SHA256` override the pin).
+For signed checksums, set `RA_BUN_GPG_KEYRING=/path/to/keyring.gpg`
+(a keyring you trust — no signing key is embedded): the installer
+then also verifies `SHASUMS256.txt.asc` against it and refuses by
+name on any failure; `RA_BUN_REQUIRE_SIGNATURE=1` makes a missing
+keyring a refusal instead of a silent skip.
 `./install` requires Bun on PATH, links `feverbug` (plus legacy
 `ra` / `anubis`) onto your PATH, and runs a first-run setup scan.
 Re-running is safe.

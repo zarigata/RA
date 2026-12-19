@@ -138,7 +138,7 @@ function git(cwd: string, args: string[]): void {
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
 }
 
-function makeFixture(): Fixture {
+function makeFixture(excludeFromFarm: string[] = []): Fixture {
   const root = mkdtempSync(join(tmpdir(), "ra-bun-bootstrap-"));
   const src = join(root, "src");
   const home = join(root, "home");
@@ -166,6 +166,7 @@ function makeFixture(): Fixture {
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir)) {
       if (name === "bun" || name.startsWith("bun-") || name === "ra" || name === "anubis" || name === "feverbug") continue;
+      if (excludeFromFarm.includes(name)) continue;
       const dest = join(farm, name);
       if (!existsSync(dest)) {
         try { symlinkSync(join(dir, name), dest); } catch { /* dangling/race: skip */ }
@@ -232,6 +233,57 @@ function runInstaller(fx: Fixture, extraEnv: Record<string, string | undefined> 
 }
 
 const installedBun = (fx: Fixture) => join(fx.home, ".bun", "bin", "bun");
+
+// --- signed-checksum fixture (P10.6c .asc verification) -------------
+const HAS_GPG =
+  spawnSync("gpg", ["--version"], { encoding: "utf-8" }).status === 0 &&
+  spawnSync("gpgv", ["--version"], { encoding: "utf-8" }).status === 0;
+
+function gpgHome(fx: Fixture, name: string): string {
+  const home = join(fx.root, name);
+  mkdirSync(home, { recursive: true });
+  chmodSync(home, 0o700);
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", GNUPGHOME: home, HOME: fx.home };
+  const gen = spawnSync(
+    "gpg",
+    ["--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+     "--quick-generate-key", "Fixture Signer <fixture@example.invalid>", "ed25519", "sign", "never"],
+    { encoding: "utf-8", timeout: RUN_TIMEOUT_MS, env },
+  );
+  if (gen.status !== 0) throw new Error(`gpg keygen failed: ${gen.stderr}`);
+  return home;
+}
+
+// Detach-sign the fixture SHASUMS256.txt; returns the public keyring
+// path an operator would pass as RA_BUN_GPG_KEYRING.
+function signShasums(
+  fx: Fixture,
+  opts: { tamperAfterSign?: boolean; wrongKeyring?: boolean } = {},
+): string {
+  const signHome = gpgHome(fx, "gnupg-sign");
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", GNUPGHOME: signHome, HOME: fx.home };
+  const sign = spawnSync(
+    "gpg",
+    ["--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--armor",
+     "--detach-sign", "-o", join(fx.release, "SHASUMS256.txt.asc"),
+     join(fx.release, "SHASUMS256.txt")],
+    { encoding: "utf-8", timeout: RUN_TIMEOUT_MS, env },
+  );
+  if (sign.status !== 0) throw new Error(`gpg sign failed: ${sign.stderr}`);
+  if (opts.tamperAfterSign) {
+    const p = join(fx.release, "SHASUMS256.txt");
+    writeFileSync(p, `${readFileSync(p, "utf-8")}# tampered after signing\n`);
+  }
+  const keyHome = opts.wrongKeyring ? gpgHome(fx, "gnupg-other") : signHome;
+  const exp = spawnSync("gpg", ["--batch", "--export"], {
+    timeout: RUN_TIMEOUT_MS,
+    env: { ...env, GNUPGHOME: keyHome },
+  });
+  if (exp.status !== 0 || !exp.stdout?.length) throw new Error("gpg export failed");
+  const keyring = join(fx.root, "keyring.gpg");
+  writeFileSync(keyring, exp.stdout);
+  return keyring;
+}
 
 describe("bun bootstrap pinning/verification (file:// fake release, no bun on PATH)", () => {
   test("1. pinned release installs after checksum verification; clone completes", () => {
@@ -384,4 +436,103 @@ describe("bun bootstrap pinning/verification (file:// fake release, no bun on PA
     expect(installer).toContain(`BUN_PIN_VERSION="${PIN}"`);
     expect(installer).toContain("SHASUMS256.txt");
   });
+
+  test.skipIf(!HAS_GPG)("12. signed SHASUMS verifies against operator keyring and installs", () => {
+    const fx = makeFixture();
+    try {
+      writeRelease(fx);
+      const keyring = signShasums(fx);
+      const r = runInstaller(fx, { RA_BUN_GPG_KEYRING: keyring, RA_BUN_REQUIRE_SIGNATURE: "1" });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("bun checksum signature verified (SHASUMS256.txt.asc)");
+      expect(spawnSync(installedBun(fx), ["--version"], { encoding: "utf-8" }).stdout.trim()).toBe(PIN);
+    } finally { fx.cleanup(); }
+  }, TEST_TIMEOUT_MS);
+
+  test.skipIf(!HAS_GPG)("13. SHASUMS tampered after signing refuses, installs nothing, never clones", () => {
+    const fx = makeFixture();
+    try {
+      writeRelease(fx);
+      const keyring = signShasums(fx, { tamperAfterSign: true });
+      const r = runInstaller(fx, { RA_BUN_GPG_KEYRING: keyring });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("signature verification failed against RA_BUN_GPG_KEYRING");
+      expect(existsSync(installedBun(fx))).toBe(false);
+      expect(existsSync(fx.dest)).toBe(false);
+    } finally { fx.cleanup(); }
+  }, TEST_TIMEOUT_MS);
+
+  test.skipIf(!HAS_GPG)("14. missing .asc refuses by name (never silently skipped)", () => {
+    const fx = makeFixture();
+    try {
+      writeRelease(fx);
+      const keyring = signShasums(fx);
+      rmSync(join(fx.release, "SHASUMS256.txt.asc"));
+      const r = runInstaller(fx, { RA_BUN_GPG_KEYRING: keyring });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("checksum signature download failed");
+      expect(existsSync(installedBun(fx))).toBe(false);
+    } finally { fx.cleanup(); }
+  }, TEST_TIMEOUT_MS);
+
+  test.skipIf(!HAS_GPG)("15. signature from a key outside the keyring refuses", () => {
+    const fx = makeFixture();
+    try {
+      writeRelease(fx);
+      const keyring = signShasums(fx, { wrongKeyring: true });
+      const r = runInstaller(fx, { RA_BUN_GPG_KEYRING: keyring });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("signature verification failed");
+      expect(existsSync(installedBun(fx))).toBe(false);
+    } finally { fx.cleanup(); }
+  }, TEST_TIMEOUT_MS);
+
+  test("16. require-signature without keyring / hostile value / bad keyring refuse by name", () => {
+    const fx = makeFixture();
+    try {
+      writeRelease(fx);
+      const noKeyring = runInstaller(fx, { RA_BUN_REQUIRE_SIGNATURE: "1" });
+      expect(noKeyring.code).toBe(1);
+      expect(noKeyring.out).toContain("needs RA_BUN_GPG_KEYRING");
+      const hostile = runInstaller(fx, { RA_BUN_REQUIRE_SIGNATURE: "yes" });
+      expect(hostile.code).toBe(1);
+      expect(hostile.out).toContain("RA_BUN_REQUIRE_SIGNATURE must be 1, 0, or unset");
+      const missing = runInstaller(fx, { RA_BUN_GPG_KEYRING: join(fx.root, "nope.gpg") });
+      expect(missing.code).toBe(1);
+      expect(missing.out).toContain("must name a non-empty keyring file");
+      const empty = join(fx.root, "empty.gpg");
+      writeFileSync(empty, "");
+      const emptyRun = runInstaller(fx, { RA_BUN_GPG_KEYRING: empty });
+      expect(emptyRun.code).toBe(1);
+      expect(emptyRun.out).toContain("must name a non-empty keyring file");
+      expect(existsSync(installedBun(fx))).toBe(false);
+    } finally { fx.cleanup(); }
+  }, TEST_TIMEOUT_MS);
+
+  test.skipIf(!HAS_GPG)("17. exact pin + keyring: agreeing anchors install, disagreeing pin refuses", () => {
+    const fx = makeFixture();
+    try {
+      const sha = writeRelease(fx);
+      const keyring = signShasums(fx);
+      const disagree = runInstaller(fx, { RA_BUN_GPG_KEYRING: keyring, RA_BUN_SHA256: "f".repeat(64) });
+      expect(disagree.code).toBe(1);
+      expect(disagree.out).toContain("pin does not match the signed SHASUMS256.txt line");
+      expect(existsSync(installedBun(fx))).toBe(false);
+      const agree = runInstaller(fx, { RA_BUN_GPG_KEYRING: keyring, RA_BUN_SHA256: sha });
+      expect(agree.code).toBe(0);
+      expect(agree.out).toContain("bun checksum signature verified");
+    } finally { fx.cleanup(); }
+  }, TEST_TIMEOUT_MS);
+
+  test.skipIf(!HAS_GPG)("18. keyring set but no gpgv/gpg on PATH refuses instead of skipping", () => {
+    const fx = makeFixture(["gpgv", "gpg"]);
+    try {
+      writeRelease(fx);
+      const keyring = signShasums(fx);
+      const r = runInstaller(fx, { RA_BUN_GPG_KEYRING: keyring });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("neither gpgv nor gpg is on PATH");
+      expect(existsSync(installedBun(fx))).toBe(false);
+    } finally { fx.cleanup(); }
+  }, TEST_TIMEOUT_MS);
 });

@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4078 tracked text files (plus filename matches);
-51594 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4080 tracked text files (plus filename matches);
+51612 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8587 |
-| internal-id | 6698 |
+| brand-label | 8592 |
+| internal-id | 6711 |
 | historical | 36273 |
 | gated | 36 |
 
@@ -42,20 +42,20 @@ single count.
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
 | readme-docs-wiki | 841 | 717 | 511 | 10 | 2079 |
-| cli-help-version-startup | 753 | 413 | 0 | 4 | 1170 |
+| cli-help-version-startup | 754 | 416 | 0 | 4 | 1174 |
 | prompts-agents | 31 | 19 | 0 | 0 | 50 |
 | board-browser | 102 | 100 | 0 | 0 | 202 |
 | session-export-logs | 36 | 20 | 30 | 0 | 86 |
-| theme | 6 | 12 | 0 | 0 | 18 |
+| theme | 7 | 16 | 0 | 0 | 23 |
 | install-update-release | 118 | 181 | 0 | 1 | 300 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
-| social-release-assets | 2163 | 2385 | 375 | 0 | 4923 |
+| social-release-assets | 2163 | 2388 | 375 | 0 | 4926 |
 | logs-observability | 18 | 5 | 0 | 0 | 23 |
-| tests | 3198 | 1396 | 0 | 11 | 4605 |
+| tests | 3201 | 1398 | 0 | 11 | 4610 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1127 | 1038 | 0 | 2 | 2167 |
-| other | 92 | 395 | 0 | 0 | 487 |
+| other | 92 | 396 | 0 | 0 | 488 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,9 +66,9 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33514 |
-| anubis | 4670 |
-| legacyPath | 4358 |
+| ra | 33524 |
+| anubis | 4672 |
+| legacyPath | 4364 |
 | raEnv | 4000 |
 | egyptian | 2937 |
 | anubisEnv | 1340 |
@@ -169,7 +169,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-120.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-40.txt` | 343 |
 | `docs/assets/feverbug-prose-residuals-after-2026-12-17-80.txt` | 343 |
-| `scripts/offline-tests.txt` | 319 |
+| `scripts/offline-tests.txt` | 320 |
 | `docs/CURSOR-RA-CLI-SETUP.md` | 221 |
 | `ra/src/cli.ts` | 208 |
 | `anubis/test.sh` | 145 |

@@ -698,7 +698,7 @@ export function liveLane(config: RaConfig, env: Record<string, string>): BenchLa
 export function benchSettingsInputs(
   opts: Pick<BenchRunOptions, "budgetUsd" | "model">,
   live?: { config: RaConfig; env: Record<string, string> },
-): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "chatTimeoutMs" | "runTimeoutMs" | "compactionSummaryModel" | "disabledFeatures" | "outputWireKind" | "providerThinkingBudgetTokens"> {
+): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "tokenCapTokens" | "chatTimeoutMs" | "runTimeoutMs" | "compactionSummaryModel" | "disabledFeatures" | "outputWireKind" | "providerThinkingBudgetTokens"> {
   const out: ReturnType<typeof benchSettingsInputs> = {
     disabledFeatures: ["mcp", "web-fetch", "web-search"],
   };
@@ -706,6 +706,11 @@ export function benchSettingsInputs(
     const fromConfig = settingsInputsFromRaConfig(live.config, live.env, opts.model);
     out.permissions = fromConfig.permissions;
     if (fromConfig.costCapUsd !== undefined) out.costCapUsd = fromConfig.costCapUsd;
+    // Session token cap (intelligence.budgets.session_tokens) is
+    // armed on the gateway for the live lane's runs; recorded/custom
+    // lanes run nothing under it, so it stamps live-only like the
+    // permissions above.
+    if (fromConfig.tokenCapTokens !== undefined) out.tokenCapTokens = fromConfig.tokenCapTokens;
     if (fromConfig.providerThinkingBudgetTokens !== undefined) out.providerThinkingBudgetTokens = fromConfig.providerThinkingBudgetTokens;
     // Live lane floors (single source with liveLane above): run
     // deadline is max(config, floor); chat leash is the env override

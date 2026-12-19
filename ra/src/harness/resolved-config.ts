@@ -370,6 +370,7 @@ export interface RaConfigSettingsSource {
   permission?: { mode?: unknown } | null;
   sandbox?: { mode?: unknown; network?: unknown } | null;
   budget?: { session_usd?: unknown } | null;
+  intelligence?: { budgets?: { session_tokens?: unknown } | null } | null;
   agent_limits?: { timeout_ms?: unknown } | null;
   airgap?: unknown;
   provider?: unknown;
@@ -397,7 +398,7 @@ export function settingsInputsFromRaConfig(
   config: RaConfigSettingsSource | null | undefined,
   env: Record<string, string | undefined> = {},
   model?: string,
-): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "runTimeoutMs" | "providerThinkingBudgetTokens"> {
+): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "tokenCapTokens" | "runTimeoutMs" | "providerThinkingBudgetTokens"> {
   const cfg = config ?? {};
   const approvalRaw = cfg.permission?.mode;
   const approval = (APPROVAL_MODES as readonly unknown[]).includes(approvalRaw)
@@ -419,6 +420,19 @@ export function settingsInputsFromRaConfig(
         ? (networkRaw as string)
         : undefined;
   const costCapUsd = positiveOrNull(cfg.budget?.session_usd);
+  // Token cap in force (P11.4 residual): intelligence.budgets
+  // .session_tokens is armed on the provider gateway by
+  // installIntelligencePolicy at every production entry point, so a
+  // run from this config stops at it — session scope mirrors the
+  // session_usd cost cap above (PROVISIONAL: task/daily/monthly
+  // token caps stay unstamped, one loop-bound field). Hostile or
+  // non-object shapes stamp nothing; resolveIntelligence refuses
+  // invalid budgets at run entry, so an invalid value is never the
+  // cap in force.
+  const budgetsRaw = cfg.intelligence?.budgets;
+  const tokenCapTokens = budgetsRaw && typeof budgetsRaw === "object" && !Array.isArray(budgetsRaw)
+    ? positiveOrNull(budgetsRaw.session_tokens)
+    : null;
   const runTimeoutMs = positiveOrNull(cfg.agent_limits?.timeout_ms);
   // Provider-config thinking for THIS model, when the caller names
   // one: the budget a claude/* run from this config would ride when
@@ -433,6 +447,7 @@ export function settingsInputsFromRaConfig(
       ...(network !== undefined ? { network } : {}),
     },
     ...(costCapUsd !== null ? { costCapUsd } : {}),
+    ...(tokenCapTokens !== null ? { tokenCapTokens } : {}),
     ...(runTimeoutMs !== null ? { runTimeoutMs } : {}),
   };
 }

@@ -2604,6 +2604,27 @@ minimal arm); token hunger ≠ score. Queue, in order:
   *Residuals:* bench does not probe a given window; token cap has
   no knowing caller yet; companion headroom applies to
   `thinking: true` too (4096 -> sent 12288, was 8192) PROVISIONAL.
+  *Residual closed 2026-12-18 (token-cap knowing caller, loop
+  iteration):* `settingsInputsFromRaConfig` now reads
+  `intelligence.budgets.session_tokens` — the cap
+  `installIntelligencePolicy` arms on the provider gateway at
+  every production entry point — into `tokenCapTokens` (session
+  scope mirrors `budget.session_usd`; task/daily/monthly token
+  caps stay unstamped, PROVISIONAL one-field choice). Hostile /
+  non-object / non-positive shapes stamp nothing (invalid budgets
+  are refused at run entry, never the cap in force). Bench
+  forwards it on the default live lane only (recorded/custom lanes
+  run nothing under it); `ra harness config` inherits via the
+  existing spread. +1 test `harness-settings-record` (19/0;
+  negative control 18 pass / 1 fail pre-fix); full ra offline
+  temp-HOME 4 chunks 5,035 pass / 2 skip / 3 fail — pack-inventory
+  temp-HOME x2 (solo real-HOME 7/0) + sessions 5 s contention
+  timeout (solo 33/0) -> effective 5,038/0, 2 skip
+  (installer-dynamic + installer-bun-bootstrap excluded:
+  execution-risk flag on the installer file, untouched); anubis
+  full 414 pass / 5 skip / 0 fail across 43 files. No UI changed,
+  no captures. *Residuals:* bench does not probe a given window;
+  companion headroom PROVISIONAL as above.
   Reasoning-in-history field landed
   2026-12-16 (`12fa85f`, P11.3 kinds slice):
   `settings.reasoningInHistory` keep|strip|not-recorded

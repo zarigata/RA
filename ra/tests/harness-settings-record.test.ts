@@ -254,6 +254,36 @@ describe("caller wiring (P11.4 residual)", () => {
     expect(settingsInputsFromRaConfig({}, { RA_SANDBOX: "banana" }).permissions?.sandbox).toBeUndefined();
   });
 
+  test("token cap knowing caller: intelligence.budgets.session_tokens stamps, hostile never", () => {
+    const capped = settingsInputsFromRaConfig({
+      intelligence: { budgets: { session_tokens: 2_000_000, task_tokens: 50_000 } },
+    } as never);
+    expect(capped.tokenCapTokens).toBe(2_000_000);
+    const cfg = buildResolvedConfig({ servedModel: MODEL, profile: genericProfile(), ...capped });
+    expect(cfg.settings.loopBounds.tokenCapTokens).toBe(2_000_000);
+    expect(cfg.settings.loopBounds.capsSource).toBe("given");
+    // Absent / zero / hostile shapes stamp nothing (invalid budgets
+    // are refused at run entry, never the cap in force).
+    for (const bad of [
+      {}, { intelligence: null }, { intelligence: "x" },
+      { intelligence: { budgets: null } }, { intelligence: { budgets: [1] } },
+      { intelligence: { budgets: { session_tokens: 0 } } },
+      { intelligence: { budgets: { session_tokens: -5 } } },
+      { intelligence: { budgets: { session_tokens: Number.NaN } } },
+      { intelligence: { budgets: { session_tokens: "2000000" } } },
+      { intelligence: { budgets: { session_tokens: Number.POSITIVE_INFINITY } } },
+    ]) {
+      expect(settingsInputsFromRaConfig(bad as never).tokenCapTokens).toBeUndefined();
+    }
+    // Bench: live lane forwards the cap, recorded lane never stamps it.
+    const live = benchSettingsInputs(
+      { model: MODEL },
+      { config: { intelligence: { budgets: { session_tokens: 750_000 } } } as never, env: {} },
+    );
+    expect(live.tokenCapTokens).toBe(750_000);
+    expect(benchSettingsInputs({ model: MODEL, budgetUsd: 2.5 }).tokenCapTokens).toBeUndefined();
+  });
+
   test("benchSettingsInputs: recorded/custom lane knows budget + scaffold only", () => {
     const recorded = benchSettingsInputs({ model: MODEL, budgetUsd: 2.5 });
     expect(recorded.costCapUsd).toBe(2.5);

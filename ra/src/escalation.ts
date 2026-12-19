@@ -21,6 +21,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { estimateCost } from "../../anubis/src/cost.ts";
+import { BudgetError } from "./exit-codes.ts";
 import { currentBudgetLedger } from "../../anubis/src/provider-gateway.ts";
 import { redact } from "../../anubis/src/redact.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
@@ -629,6 +630,9 @@ export async function runEscalation(input: {
     result = await input.transport(sel.model, prompt);
   } catch (e) {
     input.controller.endMentor();
+    // Budget breach = hard stop, not a failed mentor call to route
+    // around with more spend (ROADMAP 509 residual).
+    if (e instanceof BudgetError) throw e;
     return deny(`mentor call failed: ${e instanceof Error ? e.message : String(e)}`, `escalation to ${sel.model} failed at the mentor call — local strategy change continues (${e instanceof Error ? e.message : String(e)})`);
   }
   input.controller.endMentor();

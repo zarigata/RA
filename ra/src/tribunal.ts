@@ -36,6 +36,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { diffLines } from "./diff.ts";
+import { BudgetError } from "./exit-codes.ts";
 import { runIndependentVerification, sanitizeText, type VerificationResult } from "./escalation.ts";
 import type { Level, ResolvedIntelligence } from "./intelligence-config.ts";
 import { newJournalId, type RoutingJournal } from "./routing-journal.ts";
@@ -544,6 +545,10 @@ async function modelReview(input: {
     // here and the deterministic verdict stands.
     reply = await input.transport(reviewerModel, prompt);
   } catch (e) {
+    // A budget breach is a hard stop (exit 5), not an unavailable
+    // reviewer — swallowing it would let the run keep spending
+    // past its cap (ROADMAP 509 residual).
+    if (e instanceof BudgetError) throw e;
     return { info: { status: "skipped", reviewerModel, level, reason: `model review unavailable (gateway/budget/provider): ${e instanceof Error ? e.message.slice(0, 160) : String(e)}` } };
   }
   let parsed: { verdict?: string; findings?: Array<{ severity?: string; detail?: string }> };

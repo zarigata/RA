@@ -7,7 +7,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runTaskAgent } from "../src/agent.ts";
-import { appendSideCallUsage, type UsageTotals } from "../src/side-call-usage.ts";
+import { appendSideCallUsage, budgetBreachMessage, type UsageTotals } from "../src/side-call-usage.ts";
+import { BudgetError } from "../src/exit-codes.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
 
 const fresh = (): UsageTotals => ({ tokensIn: 0, tokensOut: 0, costUsd: 0, estimated: false });
@@ -52,12 +53,14 @@ describe("appendSideCallUsage (pure)", () => {
 });
 
 function startProvider() {
+  let chatCalls = 0;
   const server = Bun.serve({
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/v1/models") return Response.json({ data: [{ id: "tiny" }, { id: "big" }] });
       if (url.pathname === "/v1/chat/completions") {
+        chatCalls++;
         const body = (await req.json()) as { model?: string; messages?: Array<{ role: string; content: string }> };
         const assistantText = (body.messages ?? []).filter((m) => m.role === "assistant").map((m) => m.content).join("\n");
         const reply = assistantText.includes("WRITE fixed.txt") ? "DONE fixed.txt created" : "WRITE fixed.txt\n```\nfixed\n```";
@@ -67,7 +70,7 @@ function startProvider() {
       return new Response("not found", { status: 404 });
     },
   });
-  return { server, url: `http://localhost:${server.port}/v1` };
+  return { server, url: `http://localhost:${server.port}/v1`, chatCalls: () => chatCalls };
 }
 
 function config(url: string, modelReview: boolean): RaConfig {
@@ -121,11 +124,94 @@ describe("tribunal side-call spend in run totals (fake provider)", () => {
   }, 30_000);
 });
 
+
+describe("budgetBreachMessage (pure)", () => {
+  test("exactly at cap allowed; over cap names context; absent/hostile cap never claims breach", () => {
+    const t = { tokensIn: 10, tokensOut: 5, costUsd: 1, estimated: false };
+    expect(budgetBreachMessage(t, 1)).toBeNull();
+    expect(budgetBreachMessage({ ...t, costUsd: 1.5 }, 1)).toContain("budget exceeded: run cost $1.5000 exceeds --max-budget-usd $1");
+    expect(budgetBreachMessage({ ...t, costUsd: 1.5 }, 1, "tribunal side call")).toContain("budget exceeded during tribunal side call:");
+    expect(budgetBreachMessage(t, undefined)).toBeNull();
+    expect(budgetBreachMessage(undefined, 0)).toBeNull();
+    expect(budgetBreachMessage({ ...t, costUsd: 99 }, Number.NaN)).toBeNull();
+    expect(budgetBreachMessage({ ...t, costUsd: 99 }, Number.POSITIVE_INFINITY)).toBeNull();
+  });
+});
+
+describe("side-call budget breach surfaces at the side call (fake provider)", () => {
+  const runReviewed = async (opts: Record<string, unknown>, usage: { prompt_tokens: number; completion_tokens: number }, model = "anthropic/claude-sonnet-4-5") => {
+    const { server, url, chatCalls } = startProvider();
+    const cwd = mkdtempSync(join(tmpdir(), "ra-sidecall-budget-"));
+    writeFileSync(join(cwd, "app.txt"), "x\n");
+    let transportCalls = 0;
+    try {
+      const promise = runTaskAgent("ptah", "Create fixed.txt so the verification passes", config(url, true), { cwd }, {}, {
+        maxSteps: 12,
+        ...opts,
+        tribunalTransport: async () => {
+          transportCalls++;
+          return { model, content: JSON.stringify({ verdict: "pass", findings: [] }), usage };
+        },
+      } as never);
+      return { promise, chatCalls, transportCalls: () => transportCalls, cleanup: () => { server.stop(true); rmSync(cwd, { recursive: true, force: true }); } };
+    } catch (e) {
+      server.stop(true); rmSync(cwd, { recursive: true, force: true });
+      throw e;
+    }
+  };
+
+  test("tribunal spend over --max-budget-usd throws BudgetError at the tribunal, no further main turn", async () => {
+    // Main model is unpriced ($0); only the tribunal side call spends
+    // ($10.50 at table prices). Pre-fix the run completed DONE over cap.
+    const r = await runReviewed({ maxBudgetUsd: 1 }, { prompt_tokens: 1_000_000, completion_tokens: 500_000 });
+    try {
+      await expect(r.promise).rejects.toBeInstanceOf(BudgetError);
+      await expect(r.promise).rejects.toThrow(/budget exceeded during tribunal side call: run cost \$10\.5000 exceeds --max-budget-usd \$1/);
+      expect(r.transportCalls()).toBe(1);
+      expect(r.chatCalls()).toBe(2); // WRITE + DONE only — breach stopped any next turn
+    } finally { r.cleanup(); }
+  }, 30_000);
+
+  test("tribunal tokens over long-horizon cap throw at the tribunal", async () => {
+    const r = await runReviewed(
+      { longHorizon: { caps: { maxTokens: 1000 }, checkpointPath: join(tmpdir(), `ra-sidecall-lh-${Date.now()}.json`) } },
+      { prompt_tokens: 1000, completion_tokens: 500 },
+      "fakelan/big",
+    );
+    try {
+      await expect(r.promise).rejects.toThrow(/budget exceeded during tribunal side call: long-horizon token cap exceeded/);
+      expect(r.chatCalls()).toBe(2);
+    } finally { r.cleanup(); }
+  }, 30_000);
+
+  test("side spend under the cap completes normally", async () => {
+    const r = await runReviewed({ maxBudgetUsd: 100 }, { prompt_tokens: 1000, completion_tokens: 500 });
+    try {
+      const result = await r.promise;
+      expect(result.tribunal?.modelReview.status).toBe("applied");
+      expect(result.costUsd ?? 0).toBeGreaterThan(0);
+      expect(result.costUsd ?? 0).toBeLessThan(100);
+    } finally { r.cleanup(); }
+  }, 30_000);
+});
+
 describe("wiring pins", () => {
   const agent = readFileSync(join(import.meta.dir, "../src/agent.ts"), "utf-8");
   test("mentor + compaction append through the same helper", () => {
     expect(agent).toContain("const mentorTransport: MentorTransport = async");
     expect(agent).toContain("compactConversationV2(plan, config, ctx.filesWritten ?? [], opts.usageTotals)");
     expect(agent.match(/appendSideCallUsage\(/g)?.length).toBeGreaterThanOrEqual(4);
+  });
+  test("every side-spend site asserts budget pre/post; swallowing catches rethrow BudgetError", () => {
+    for (const ctx of ["tribunal side call", "mentor side call", "compaction side call", "subagent spawn"]) {
+      expect(agent).toContain(`assertRunBudget("${ctx} (refused before spend)")`);
+      expect(agent).toContain(`assertRunBudget("${ctx}")`);
+    }
+    expect(agent).toContain("childBudgetUsd");
+    expect(agent).toContain("if (e instanceof BudgetError) throw e;");
+    const tribunal = readFileSync(join(import.meta.dir, "../src/tribunal.ts"), "utf-8");
+    const escalation = readFileSync(join(import.meta.dir, "../src/escalation.ts"), "utf-8");
+    expect(tribunal).toContain("if (e instanceof BudgetError) throw e;");
+    expect(escalation).toContain("if (e instanceof BudgetError) throw e;");
   });
 });

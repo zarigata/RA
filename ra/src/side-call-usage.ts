@@ -62,3 +62,23 @@ export function appendSideCallUsage(
   if (estimated) totals.estimated = true;
   return { tokensIn, tokensOut, costUsd, estimated };
 }
+
+/**
+ * ROADMAP 509 residual: a side call that pushes the run over
+ * --max-budget-usd must surface at that side call, not at the next
+ * main-turn accounting point (which would spend one more main turn
+ * first — or, on the DONE turn, never surface at all). Pure breach
+ * check shared by the main loop and every side-call append site.
+ * Breach = strictly over, matching the main loop (exactly-at-cap is
+ * allowed). No cap / no totals / non-finite cap = no breach claim.
+ */
+export function budgetBreachMessage(
+  totals: UsageTotals | undefined,
+  maxBudgetUsd: number | undefined,
+  context?: string,
+): string | null {
+  if (!totals || maxBudgetUsd === undefined || !Number.isFinite(maxBudgetUsd)) return null;
+  if (!(totals.costUsd > maxBudgetUsd)) return null;
+  const where = context ? ` during ${context}` : "";
+  return `budget exceeded${where}: run cost $${totals.costUsd.toFixed(4)} exceeds --max-budget-usd $${maxBudgetUsd} (tokens in ${totals.tokensIn}, out ${totals.tokensOut}). Next: raise the cap, or narrow the task.`;
+}

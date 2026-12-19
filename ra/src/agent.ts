@@ -10,7 +10,7 @@ import { pickOllamaEndpoint, pickModel, pickClientForModel, resolveModelFallback
 import { blankReplyError, isBlankReplyError } from "../../anubis/src/provider-error.ts";
 import { recordChatUsage, estimateCost, estimateTokensFromChars } from "../../anubis/src/cost.ts";
 import { recordLaneFromChat, recordLaneHintFromError, sharedLaneLedger } from "./usage-lanes.ts";
-import { appendSideCallUsage, type UsageTotals } from "./side-call-usage.ts";
+import { appendSideCallUsage, budgetBreachMessage, type UsageTotals } from "./side-call-usage.ts";
 import { installIntelligencePolicy, endpointClassForModel, type Level, type ResolvedIntelligence } from "./intelligence-config.ts";
 import { routeIntelligence, recordProviderFailure, recordDuty, candidatePolicyRejection } from "./routing-engine.ts";
 import { buildCapabilityRegistry, type CapabilityRegistry } from "./capability-registry.ts";
@@ -2285,9 +2285,32 @@ async function executeTaskAgent(
   // exactly once, whichever transport served it (injected mocks
   // included — they stand in for a real call). A failed call appends
   // nothing: no completion, no invented spend.
+  // ROADMAP 509 residual: budget caps are enforced at EVERY spend
+  // append, not only the main-turn accounting point — a tribunal /
+  // mentor / compaction / subagent call that breaches the cap stops
+  // the run by name at that call (BudgetError, exit 5), before any
+  // further main turn spends. Pre-checks refuse side spend when the
+  // run is already over (e.g. a long-horizon wall cap crossed while
+  // tools ran). Exactly-at-cap stays allowed (strictly-over breach).
+  const assertRunBudget = (context?: string): void => {
+    if (opts.longHorizonState && hasCaps(opts.longHorizonState.caps) && opts.usageTotals) {
+      const breach = checkCaps(opts.longHorizonState.caps, lhTotals(opts.longHorizonState, opts.usageTotals));
+      if (breach) {
+        const err = new BudgetError(context ? `budget exceeded during ${context}: ${breach.message}` : breach.message) as BudgetError & { longHorizonTotals?: LongHorizonTotals };
+        // Stage-local spend rides the error so a pipeline runner can
+        // reconcile its checkpoint totals even though no result landed.
+        err.longHorizonTotals = lhTotals(opts.longHorizonState, opts.usageTotals);
+        throw err;
+      }
+    }
+    const usd = budgetBreachMessage(opts.usageTotals, opts.maxBudgetUsd, context);
+    if (usd) throw new BudgetError(usd);
+  };
   const tribunalTransport: ModelReviewTransport = async (reviewerModel, prompt) => {
+    assertRunBudget("tribunal side call (refused before spend)");
     const reply = await rawTribunalTransport(reviewerModel, prompt);
     appendSideCallUsage(opts.usageTotals, { model: reply.model, usage: reply.usage, promptChars: prompt.length, contentChars: reply.content.length });
+    assertRunBudget("tribunal side call");
     return reply;
   };
   const runRecordId = `run-${Date.now().toString(36)}-${role}`;
@@ -2303,8 +2326,10 @@ async function executeTaskAgent(
     return { content: res.content, usage: res.usage, model: picked.model };
   });
   const mentorTransport: MentorTransport = async (mentorModel, prompt) => {
+    assertRunBudget("mentor side call (refused before spend)");
     const reply = await rawMentorTransport(mentorModel, prompt);
     appendSideCallUsage(opts.usageTotals, { model: reply.model, usage: reply.usage, promptChars: prompt.length, contentChars: reply.content.length });
+    assertRunBudget("mentor side call");
     return reply;
   };
   const p7ResultFields = (): Partial<TaskResult> => ({
@@ -2385,8 +2410,10 @@ async function executeTaskAgent(
         })
       : null;
     if (preCompact?.blocked) return;
+    assertRunBudget("compaction side call (refused before spend)");
     try {
       const { text, schemaOk, verbatimRules } = await compactConversationV2(plan, config, ctx.filesWritten ?? [], opts.usageTotals);
+      assertRunBudget("compaction side call");
       messages.splice(0, messages.length,
         ...plan.head,
         { role: "user", content: `[Earlier conversation compacted — structured summary (P6.4 survival contract)]\n${text}` },
@@ -2409,7 +2436,11 @@ async function executeTaskAgent(
       emitCompactionTreeEvent(event, currentScope()?.node?.id);
       renderer?.(`\n\x1b[2m[RA compaction: ${plan.summarize.length} messages folded · ${plan.verbatimTail.length} kept verbatim · re-injected ${reinjection.length} item(s) · ${verbatimRules} rule(s) carried]\x1b[0m\n`);
       void runImportedHooksFor("context.compact", { trigger, summarize: plan.summarize.length, cwd: ctx.cwd }, ctx.cwd);
-    } catch { /* compaction is best-effort */ }
+    } catch (e) {
+      // Compaction is best-effort, but a budget breach is a hard stop,
+      // never a fold failure to swallow (ROADMAP 509 residual).
+      if (e instanceof BudgetError) throw e;
+    }
   };
   // P11.3: the opt-in arm in force for this run (validated in
   // runTaskAgent; unset = auto-threshold, the path above unchanged).
@@ -2506,13 +2537,19 @@ async function executeTaskAgent(
     // inherit-all (attach caps already bound count/size); the child
     // task text names it so the payload is never a silent surprise.
     // Nested spawns re-inherit through the child's own opts.images.
+    assertRunBudget("subagent spawn (refused before spend)");
     const inherited = opts.images?.length ? opts.images : undefined;
     const childTask = inherited
       ? `${subTask}\n\n[${inherited.length} image(s) attached to the parent turn are included with this task.]`
       : subTask;
+    // The child gets only the REMAINING budget, so its own main/side
+    // turns stop at the parent's cap instead of re-spending it whole.
+    const childBudgetUsd = opts.maxBudgetUsd !== undefined && opts.usageTotals
+      ? Math.max(0, opts.maxBudgetUsd - opts.usageTotals.costUsd)
+      : undefined;
     const result = await runTaskAgent(subRole, childTask, config, ctx, env,
-      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet || opts.systemInstruction || opts.profileOverrides || opts.stationarity !== undefined || inherited
-        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet, systemInstruction: opts.systemInstruction, profileOverrides: opts.profileOverrides, stationarity: opts.stationarity, ...(inherited ? { images: inherited } : {}) }
+      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet || opts.systemInstruction || opts.profileOverrides || opts.stationarity !== undefined || inherited || childBudgetUsd !== undefined
+        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet, systemInstruction: opts.systemInstruction, profileOverrides: opts.profileOverrides, stationarity: opts.stationarity, ...(inherited ? { images: inherited } : {}), ...(childBudgetUsd !== undefined ? { maxBudgetUsd: childBudgetUsd } : {}) }
         : 4);
     if (hooks.hasHooks("SubagentStop")) {
       await hooks.fire("SubagentStop", {
@@ -2533,6 +2570,7 @@ async function executeTaskAgent(
       opts.usageTotals.costUsd += clean(result.costUsd);
       if (result.tokensEstimated) opts.usageTotals.estimated = true;
     }
+    assertRunBudget("subagent spawn");
     return result.output;
   };
   // Checkpoint: end this run cleanly carrying a handoff packet (objective,
@@ -2899,21 +2937,7 @@ async function executeTaskAgent(
     // ROADMAP 632: long-horizon caps (wall/tokens/cost) enforced by
     // name at the same per-turn accounting point — breach is a
     // BudgetError (exit 5), never silent overrun.
-    if (opts.longHorizonState && hasCaps(opts.longHorizonState.caps) && opts.usageTotals) {
-      const breach = checkCaps(opts.longHorizonState.caps, lhTotals(opts.longHorizonState, opts.usageTotals));
-      if (breach) {
-        const err = new BudgetError(breach.message) as BudgetError & { longHorizonTotals?: LongHorizonTotals };
-        // Stage-local spend rides the error so a pipeline runner can
-        // reconcile its checkpoint totals even though no result landed.
-        err.longHorizonTotals = lhTotals(opts.longHorizonState, opts.usageTotals);
-        throw err;
-      }
-    }
-    if (opts.maxBudgetUsd !== undefined && opts.usageTotals && opts.usageTotals.costUsd > opts.maxBudgetUsd) {
-      throw new BudgetError(
-        `budget exceeded: run cost $${opts.usageTotals.costUsd.toFixed(4)} exceeds --max-budget-usd $${opts.maxBudgetUsd} (tokens in ${opts.usageTotals.tokensIn}, out ${opts.usageTotals.tokensOut}). Next: raise the cap, or narrow the task.`,
-      );
-    }
+    assertRunBudget();
     // P11.3 strip arm: the HISTORY copy loses inline reasoning; `last`
     // itself (tool execution, output, accounting) is untouched.
     if (opts.reasoningInHistory === "strip") {

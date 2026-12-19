@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
 import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, BOARD_FAVICON_SVG, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, THEME_INIT_JS, renderBoard, type TreeEvent } from "./web.ts";
+import { readLoopHealth } from "../meta-watch/loop-health.ts";
 import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, isTokenCookieExpired, presentedTokenDetail, resolveAuth, shouldRenewTokenCookie, tokenCookieHeader, tokenMatches, type PresentedToken, type ResolvedAuth } from "./auth.ts";
 import { checkpointContent } from "./checkpoint.ts";
 import { BRAND } from "../brand.ts";
@@ -226,6 +227,7 @@ export const DAEMON_ROUTES: Readonly<Record<string, readonly string[]>> = {
   "/api/state": ["GET"],
   "/api/board": ["GET"],
   "/api/auth-audit": ["GET"],
+  "/api/loop-health": ["GET"],
   "/api/diff": ["GET"],
   "/api/workflow-runs": ["GET"],
   "/api/workflow-compare": ["GET"],
@@ -1301,6 +1303,12 @@ export function startDaemon(opts: DaemonOptions = {}) {
     // headers, or query strings — see auth.ts).
     if (method === "GET" && path === "/api/auth-audit") {
       return json({ ok: true, audit: authAudit.snapshot() }, 200, cookieHeaders);
+    }
+
+    // GET /api/loop-health — P6.5 self-improvement loop health
+    // (read-only disk records; auth-gated like every non-health route).
+    if (method === "GET" && path === "/api/loop-health") {
+      return json({ ok: true, loopHealth: readLoopHealth(existsSync(join(cwd, "benchmarks", "runs")) ? cwd : undefined) }, 200, cookieHeaders);
     }
 
     // GET /api/diff?file=REL[&cwd=DIR] — checkpoint → current line diff.

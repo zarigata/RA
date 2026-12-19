@@ -35,6 +35,7 @@ import type { WorkflowRunRecord } from "../workflows/types.ts";
 import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError, type WorkflowRunDiff, type WorkflowRunSummary } from "./run-compare.ts";
 import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalStatusStore } from "../bench/status.ts";
 import { defaultGateStatePath, loadGateState, type GateStateEntry } from "../harness/iterate.ts";
+import { readLoopHealth, type LoopHealth } from "../meta-watch/loop-health.ts";
 import { RA_ROOT } from "../paths.ts";
 import { BRAND, brandFaviconSvg } from "../brand.ts";
 import { buildReport, isFree, isSubscriptionCovered, loadUsage, priceFor, priceTableFreshness, type PriceTableFreshness } from "../../../anubis/src/cost.ts";
@@ -599,6 +600,8 @@ export interface BoardState extends WebState {
   authAudit?: AuthAuditSnapshot | null;
   /** Per-rule shadow history from the hook audit log (P9 640, advanced only). */
   hookHistory?: HookAuditHistory | null;
+  /** P6.5 self-improvement loop health (advanced only, read-only). */
+  loopHealth?: LoopHealth | null;
 }
 
 export interface HybridBenchBoardInfo {
@@ -1207,6 +1210,7 @@ export function buildBoardState(
     hybridBench,
     authAudit,
     hookHistory: loadHookAuditHistory(),
+    loopHealth: readLoopHealth(benchRoot(cwd)),
     ...liveBandAndTasks(fullTree, intelligence),
     moa,
     swarm: readSwarms(cwd),
@@ -1537,6 +1541,28 @@ export function renderHookHistory(history: HookAuditHistory | null | undefined):
   const more = history.rulesTotal > history.rules.length ? ` · showing ${history.rules.length} of ${history.rulesTotal} rules` : "";
   const skipped = history.skipped ? ` · ${history.skipped} malformed line(s) skipped` : "";
   return `<section class="wide" id="hook-history-section"><h2><span class="kicker">Hooks</span>Shadow rules — history</h2><p class="note">${history.shadowTotal} shadow verdict(s) across ${history.recordsRead} audit record(s), ${scope}${more}${skipped}. Shadow verdicts never blocked or changed anything; when a rule's would-block count looks right, promote it to <code>mode: "enforce"</code> (docs/HOOKS.md). Reasons are never shown here.</p><div class="table-scroll"><table><thead><tr><th>Rule</th><th class="num">Would-block</th><th class="num">Would-modify</th><th class="num">Blocked (enforce)</th><th>Last seen</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+/** Advanced "Loop health" (P6.5, PROVISIONAL ahead of P6.1 cadence):
+ *  last meta-watch run, movers queued, proposals awaiting the human
+ *  apply-proposal gate — real disk records only, honest empty. */
+export function renderLoopHealth(health: LoopHealth | null | undefined): string {
+  if (!health) return `<section class="wide" id="loop-health-section"><h2><span class="kicker">Loop</span>Self-improvement loop health</h2><p class="empty">Loop health unavailable (state built without loop records).</p></section>`;
+  const last = health.lastRun
+    ? `last run <strong>${escapeHtml(health.lastRun.board)}</strong> ${escapeHtml(health.lastRun.date)} · fetched ${escapeHtml(health.lastRun.fetchedAt.slice(0, 16).replace("T", " "))} UTC · ${health.lastRun.rows} row(s) · delta ${health.lastRun.delta === null ? "— (no baseline)" : health.lastRun.delta} · verdict ${health.lastRun.verdict ?? "—"}`
+    : "no meta-watch run on disk yet";
+  const corrupt = health.corrupt ? ` · ${health.corrupt} corrupt record(s) skipped` : "";
+  const boards = health.boards.map((b) =>
+    `<tr><td class="mono" data-label="Board">${escapeHtml(b.board)}</td><td data-label="Latest">${escapeHtml(b.date)}</td><td class="num" data-label="Rows">${b.rows}</td><td class="num" data-label="Delta">${b.delta === null ? "—" : b.delta}</td><td data-label="Verdict">${b.verdict ?? "—"}</td><td class="num" data-label="Snapshots">${b.snapshots}</td></tr>`).join("");
+  const boardTable = boards
+    ? `<div class="table-scroll"><table><thead><tr><th>Board</th><th>Latest</th><th class="num">Rows</th><th class="num">Delta</th><th>Verdict</th><th class="num">Snapshots</th></tr></thead><tbody>${boards}</tbody></table></div>${health.boardsTotal > health.boards.length ? `<p class="note">Showing ${health.boards.length} of ${health.boardsTotal} board(s).</p>` : ""}`
+    : `<p class="empty">No meta-watch snapshots yet — the loop has not recorded a run.</p>`;
+  const pending = health.gatePending.map((p) =>
+    `<tr><td class="mono" data-label="Proposal">${escapeHtml(p.id)}</td><td class="mono" data-label="Profile">${escapeHtml(p.profileId)}</td><td data-label="Created">${escapeHtml(p.createdAt.slice(0, 16).replace("T", " "))}</td><td data-label="Evidence">${p.live ? "live" : "recorded/synthetic"}</td><td class="num" data-label="Failures">${p.totalFailures}</td></tr>`).join("");
+  const gate = pending
+    ? `<div class="table-scroll"><table><thead><tr><th>Proposal</th><th>Profile</th><th>Created</th><th>Evidence</th><th class="num">Failures</th></tr></thead><tbody>${pending}</tbody></table></div>${health.gatePendingTotal > health.gatePending.length ? `<p class="note">Showing ${health.gatePending.length} of ${health.gatePendingTotal} pending proposal(s).</p>` : ""}`
+    : `<p class="empty">No proposals awaiting the gate.</p>`;
+  return `<section class="wide" id="loop-health-section"><h2><span class="kicker">Loop</span>Self-improvement loop health</h2><p class="note">${last} · <strong>${health.candidatesQueued}</strong> candidate board(s) queued (latest verdict above threshold) · <strong>${health.gatePendingTotal}</strong> gate verdict(s) pending of ${health.proposalsTotal} proposal(s) on disk${corrupt}. Read-only: nothing here applies itself — <code>apply-proposal</code> stays the single human gate. <code>GET /api/loop-health</code></p>${boardTable}${gate}</section>`;
 }
 
 function renderSessions(state: WebState): string {
@@ -6850,7 +6876,7 @@ export function renderBoard(
 <div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>
 ${renderStarter(state)}
 <div id="band" role="region" aria-label="Live telemetry band">${renderBand(state.band)}</div>
-<nav id="advanced-nav" aria-label="Advanced Board sections"><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#auth-audit-section">Sign-in guard</a><a href="#harness-section">Harness</a><a href="#skills-section">Skills</a><a href="#workflows-section">Workflows</a><a href="#sessions-section">Sessions</a></nav>
+<nav id="advanced-nav" aria-label="Advanced Board sections"><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#auth-audit-section">Sign-in guard</a><a href="#loop-health-section">Loop</a><a href="#harness-section">Harness</a><a href="#skills-section">Skills</a><a href="#workflows-section">Workflows</a><a href="#sessions-section">Sessions</a></nav>
 <div id="advanced-mode">
 <main>
 <section class="wide" id="board-section"><h2><span class="kicker">Board</span>Past tasks</h2>
@@ -6867,6 +6893,7 @@ ${renderHookHistory(state.hookHistory)}
 <section class="wide" id="intelligence-section"><h2><span class="kicker">Intelligence</span>Adaptive hybrid — ladder · routing · tribunal</h2>${renderIntelligence(state.intelligence, state.hybridBench)}</section>
 <section id="providers-section"><h2><span class="kicker">Providers</span>Health · cost · latency</h2>${renderProviders(state.providers, state.band.priceTable)}</section>
 <section class="wide" id="auth-audit-section"><h2><span class="kicker">Security</span>Sign-in guard</h2><div id="auth-audit">${renderAuthAudit(state.authAudit)}</div></section>
+${renderLoopHealth(state.loopHealth)}
 <section class="wide" id="harness-section"><h2><span class="kicker">Harness</span>Harness matrix</h2>${renderHarnessRows(state.harnessRows, state.smoke, state.bench)}</section>
 <section class="wide" id="skills-section"><h2><span class="kicker">Skills</span>Native skills registry</h2>${renderSkillsRegistry()}</section>
 <section class="wide" id="workflows-section"><h2><span class="kicker">Workflows</span>Saved workflow launcher</h2>

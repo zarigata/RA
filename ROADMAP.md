@@ -1319,10 +1319,10 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     fetch only, mocked lane), negative control cancel neutered
     7 pass / 2 fail -> restored, neighbours legion 38/0, targeted
     offline-drift+brand+cli-help+legion-run 54/1 brand drift ->
-    regen 12/0. Full ra offline list chunk 0/4 temp-HOME nice'd
-    1,419 pass / 0 fail across 89 files; remaining chunks stopped
-    for the iteration clock under fleet load (294s chunk) —
-    full-list close-out unproven this iteration, next crew re-runs.
+    regen 12/0. Full ra offline list 4 chunks temp-HOME nice'd
+    4,839 pass / 2 fail — both pack-inventory temp-HOME env (solo
+    real-HOME 7/0) -> effective 4,841 pass / 0; anubis offline
+    list 444 pass / 2 skip / 0 fail across 44 files.
     No visible surface changed, no screenshots. Residual:
     chat/streaming provider paths (ollama + anthropic chat/stream
     error-text and body bounds — per-path design: incremental

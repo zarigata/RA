@@ -1819,6 +1819,43 @@ stays unmerged.
   dir **394 pass / 5 skip / 0 fail** 42 files. *Residuals:* bun
   bootstrap + release pinning/checksum still queued/blocked above,
   live installer smoke gated; P10.6 stays open.
+  **(c) BUN BOOTSTRAP PINNING DONE 2026-12-18 (loop iteration,
+  `b607631`+`b16ab60`):** gap was `curl -fsSL https://bun.sh/install
+  | bash` — unpinned version, unverified remote script piped to a
+  shell. Now install-ra.sh downloads the pinned Bun release zip
+  (PROVISIONAL pin 1.4.5, director may bump; `RA_BUN_VERSION=x.y.z`
+  override, hostile values refused by name) for the detected target
+  (darwin/linux × arm64/x64, musl, AVX2-baseline fallback), verifies
+  SHA256 before executing anything (operator `RA_BUN_SHA256` exact
+  pin wins; otherwise the release `SHASUMS256.txt` line — same-origin
+  integrity + version pinning, labelled as such, not a signature),
+  extracts (unzip/python3/busybox), installs to `$BUN_INSTALL/bin`,
+  and version-verifies the binary (wrong version = removed +
+  refused). Mismatch/missing checksum line/missing archive entry/
+  http-or-credentialed `RA_BUN_DOWNLOAD_BASE` (https/file only, for
+  CI/mirrors) all refuse by name and install nothing; existing bun
+  on PATH untouched. Doctor/`./install` hints no longer recommend
+  pipe-to-shell; endpoint-errors static pin tightened to zero
+  executable pipe-to-shell (the documented FeverBug one-liner header
+  comment is the sole remaining pipe — release/commit pinning for it
+  stays queued). Capture
+  `docs/assets/feverbug-bun-bootstrap-2026-12-18.txt` (fixture
+  file:// release, temp HOME, no bun on PATH: verified install +
+  mismatch refusal). *Proof:* `ra/tests/installer-bun-bootstrap.test.ts`
+  +11 registered offline (dynamic fixture matrix incl. hostile
+  version/base/hash, wrong-version removal, existing-bun untouched,
+  static pins); scoped bootstrap+dynamic 27/0, neighbours 45/0;
+  negative control pre-fix 1 pass / 10 fail; full ra offline list
+  2 chunks temp-HOME 5,060 pass / 2 skip / 4 fail — pack-inventory
+  temp-HOME x2 (solo real-HOME 7/0) + brand drift + doctor-prose
+  (both fixed in slice, solo 31/0) -> effective 5,064/0
+  (= 5,053 prior + 11 new); anubis full 414 pass / 5 skip / 0 fail
+  across 43 files. No UI changed, no screenshots. *Residuals:*
+  FeverBug one-liner release/commit pinning + artifact checksum
+  still queued; SHASUMS same-origin (signed .asc verification not
+  built — operator exact pin is the strong route); live bootstrap
+  against the real GitHub release unproven (fixture only, no
+  network in loop); P10.6 stays open on those.
 
 ## P11 — HF Harness Leaderboard adoption (director order 2026-12-16 15:48 -03)
 

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { runTaskAgent } from "../src/agent.ts";
 import {
   agentCheckpoint, checkCaps, parseCheckpoint, pipelineCheckpoint,
-  readCheckpoint, resolveCaps, writeCheckpoint,
+  readCheckpoint, remainingCaps, resolveCaps, writeCheckpoint,
 } from "../src/long-horizon.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
 
@@ -227,6 +227,102 @@ describe("agent long-horizon (fake provider)", () => {
       await expect(runTaskAgent("thoth", OBJECTIVE, config(fake.url), { cwd }, {},
         { maxSteps: 4, longHorizon: { resumeCheckpoint: cp } })).rejects.toThrow(/role 'ptah' does not match/);
       expect(fake.calls()).toBe(0);
+    } finally { fake.server.stop(true); rmSync(cwd, { recursive: true, force: true }); }
+  });
+});
+
+// ---- subagent cap inheritance (632 residual) ----
+
+describe("remainingCaps", () => {
+  test("child inherits what is left, unset stays unset, exhausted floors at 0", () => {
+    const totals = { tokensIn: 600, tokensOut: 300, costUsd: 0.25, elapsedMs: 1500.7 };
+    expect(remainingCaps({ maxTokens: 2000, maxWallMs: 5000, maxCostUsd: 1 }, totals))
+      .toEqual({ maxTokens: 1100, maxWallMs: 3499, maxCostUsd: 0.75 });
+    expect(remainingCaps({}, totals)).toEqual({});
+    expect(remainingCaps({ maxTokens: 900 }, totals)).toEqual({ maxTokens: 0 });
+    expect(remainingCaps({ maxTokens: 100 }, totals)).toEqual({ maxTokens: 0 });
+  });
+
+  test("hostile totals fail closed to 0 remaining, never mint budget", () => {
+    const bad = { tokensIn: Number.NaN, tokensOut: 0, costUsd: -1, elapsedMs: Number.POSITIVE_INFINITY };
+    expect(remainingCaps({ maxTokens: 2000, maxWallMs: 5000, maxCostUsd: 1 }, bad))
+      .toEqual({ maxTokens: 0, maxWallMs: 0, maxCostUsd: 0 });
+  });
+});
+
+function startSpawnFake(nested = false) {
+  let n = 0;
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") return Response.json({ data: [{ id: "tiny" }] });
+      if (url.pathname === "/v1/chat/completions") {
+        const body = JSON.stringify(await req.json());
+        n++;
+        let content: string;
+        if (body.includes("Subagent explore result") || body.includes("Subagent scout result")) {
+          content = "DONE final answer.";
+        } else if (body.includes("GRANDCHILDJOB")) content = "DONE grandchild done.";
+        else if (body.includes("CHILDJOB")) content = nested ? "TASK scout GRANDCHILDJOB nested job" : "DONE child done.";
+        else content = "TASK explore CHILDJOB delegated job";
+        const payload = JSON.stringify({
+          model: "tiny", choices: [{ delta: { content } }],
+          usage: { prompt_tokens: 800, completion_tokens: 100, total_tokens: 900 },
+        });
+        return new Response(`data: ${payload}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+  return { server, url: `http://localhost:${server.port}/v1`, calls: () => n };
+}
+
+describe("subagent long-horizon inheritance (fake provider)", () => {
+  test("within remaining caps: spawn completes, totals reconcile once", async () => {
+    const fake = startSpawnFake();
+    const cwd = mkdtempSync(join(tmpdir(), "ra-lh-spawn-"));
+    try {
+      const r = await runTaskAgent("thoth", OBJECTIVE, config(fake.url), { cwd }, {},
+        { maxSteps: 4, longHorizon: { caps: { maxTokens: 100_000 } } });
+      expect(r.output).toContain("final answer");
+      expect(fake.calls()).toBe(3); // parent, child, parent
+      expect(r.longHorizon?.totals.tokensIn).toBe(2400);
+      expect(r.longHorizon?.totals.tokensOut).toBe(300);
+    } finally { fake.server.stop(true); rmSync(cwd, { recursive: true, force: true }); }
+  });
+
+  test("child stops inside its own turn at the REMAINING cap, breach named as inherited", async () => {
+    const fake = startSpawnFake();
+    const cwd = mkdtempSync(join(tmpdir(), "ra-lh-spawn-"));
+    const cp = join(cwd, "cp.json");
+    try {
+      // Parent turn spends 900 of 1500; child inherits 600, its 900
+      // turn breaches there — not discovered later at parent append.
+      await expect(runTaskAgent("thoth", OBJECTIVE, config(fake.url), { cwd }, {},
+        { maxSteps: 4, longHorizon: { caps: { maxTokens: 1500 }, checkpointPath: cp } }))
+        .rejects.toThrow(/subagent spawn \(inherited remaining caps\): long-horizon token cap exceeded: 900 tokens exceeds maxTokens 600/);
+      expect(fake.calls()).toBe(2); // no parent wrap-up turn after breach
+      // Child spend appended before rethrow: checkpoint reconciles
+      // parent 900 + child 900, never under-reports the breach.
+      const saved = readCheckpoint(cp);
+      if (saved.kind === "agent") {
+        expect(saved.status).toBe("cap-breach");
+        expect(saved.totals.tokensIn + saved.totals.tokensOut).toBe(1800);
+      } else throw new Error("expected agent checkpoint");
+    } finally { fake.server.stop(true); rmSync(cwd, { recursive: true, force: true }); }
+  });
+
+  test("nested spawn re-derives remaining from the child, grandchild bounded too", async () => {
+    const fake = startSpawnFake(true);
+    const cwd = mkdtempSync(join(tmpdir(), "ra-lh-spawn-"));
+    try {
+      // 2000 cap: parent 900 -> child inherits 1100, spends 900 ->
+      // grandchild inherits 200, its 900 turn breaches by name.
+      await expect(runTaskAgent("thoth", OBJECTIVE, config(fake.url), { cwd }, {},
+        { maxSteps: 4, longHorizon: { caps: { maxTokens: 2000 } } }))
+        .rejects.toThrow(/inherited remaining caps.*900 tokens exceeds maxTokens 200/);
+      expect(fake.calls()).toBe(3);
     } finally { fake.server.stop(true); rmSync(cwd, { recursive: true, force: true }); }
   });
 });

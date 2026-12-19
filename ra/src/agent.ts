@@ -42,7 +42,7 @@ import { canRunTool, toolPermission, resolveCapabilities, assertTool, assertBash
 import { CheckUnavailableError, guardCheck, checkFailureMode } from "./check-failure.ts";
 import { ApprovalBroker, brokerFromConfig, bashPrefixFor, editDiffPreview, type ApprovalRequest, type PermissionMode } from "./approvals.ts";
 import { BudgetError } from "./exit-codes.ts";
-import { agentCheckpoint, checkCaps, hasCaps, readCheckpoint, resolveCaps, writeCheckpoint, type LongHorizonCaps, type LongHorizonRecord, type LongHorizonTotals } from "./long-horizon.ts";
+import { agentCheckpoint, checkCaps, hasCaps, readCheckpoint, remainingCaps, resolveCaps, writeCheckpoint, type LongHorizonCaps, type LongHorizonRecord, type LongHorizonTotals } from "./long-horizon.ts";
 import { assessModelSwitch, classifyTurn, prefixTokensEst, turnEffort } from "./cache-routing.ts";
 import { attributeSteering, beginSharedSurfaceRun, normalizeSteerer, type SharedRunStamp, type SharedSurfaceRunOptions } from "./shared-surface.ts";
 import type { SteerNote } from "./steer.ts";
@@ -1619,8 +1619,9 @@ export interface RunTaskAgentOptions {
    *  (atomic; survives process death), and resume from an agent
    *  checkpoint (prior totals/elapsed reconciled into the caps;
    *  explicit caps override checkpoint caps per-field). Absent =
-   *  unchanged behaviour and record. Subagent spawns do not inherit
-   *  caps (named residual). */
+   *  unchanged behaviour and record. Subagent spawns inherit the
+   *  REMAINING caps (wall/tokens/cost left after parent spend), never
+   *  the checkpoint file. */
   longHorizon?: { caps?: LongHorizonCaps; checkpointPath?: string; resumeCheckpoint?: string };
 }
 
@@ -2576,10 +2577,39 @@ async function executeTaskAgent(
     const childBudgetUsd = opts.maxBudgetUsd !== undefined && opts.usageTotals
       ? Math.max(0, opts.maxBudgetUsd - opts.usageTotals.costUsd)
       : undefined;
-    const result = await runTaskAgent(subRole, childTask, config, ctx, env,
-      opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet || opts.systemInstruction || opts.profileOverrides || opts.stationarity !== undefined || inherited || childBudgetUsd !== undefined
-        ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet, systemInstruction: opts.systemInstruction, profileOverrides: opts.profileOverrides, stationarity: opts.stationarity, ...(inherited ? { images: inherited } : {}), ...(childBudgetUsd !== undefined ? { maxBudgetUsd: childBudgetUsd } : {}) }
-        : 4);
+    // ROADMAP 632 residual: long-horizon caps inherit the same way —
+    // the child gets the wall/token/cost REMAINING after parent spend
+    // (nested spawns re-derive from the child's own state), so a
+    // child stops inside its own turns instead of the parent only
+    // discovering the overrun at append time. No checkpoint file:
+    // the parent's checkpoint stays the parent's.
+    const childCaps = opts.longHorizonState && hasCaps(opts.longHorizonState.caps) && opts.usageTotals
+      ? remainingCaps(opts.longHorizonState.caps, lhTotals(opts.longHorizonState, opts.usageTotals))
+      : undefined;
+    let result: TaskResult;
+    try {
+      result = await runTaskAgent(subRole, childTask, config, ctx, env,
+        opts.compactionPolicy || opts.reasoningInHistory || opts.toolSet || opts.systemInstruction || opts.profileOverrides || opts.stationarity !== undefined || inherited || childBudgetUsd !== undefined || childCaps
+          ? { maxSteps: 4, compactionPolicy: opts.compactionPolicy, reasoningInHistory: opts.reasoningInHistory, toolSet: opts.toolSet, systemInstruction: opts.systemInstruction, profileOverrides: opts.profileOverrides, stationarity: opts.stationarity, ...(inherited ? { images: inherited } : {}), ...(childBudgetUsd !== undefined ? { maxBudgetUsd: childBudgetUsd } : {}), ...(childCaps ? { longHorizon: { caps: childCaps } } : {}) }
+          : 4);
+    } catch (e) {
+      // A child that breached its inherited cap still spent: append
+      // its reconciled totals to the parent before rethrowing, or
+      // the parent record/checkpoint under-reports the run.
+      const childTotals = (e as { longHorizonTotals?: LongHorizonTotals })?.longHorizonTotals;
+      if (opts.usageTotals && childTotals) {
+        const clean = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+        opts.usageTotals.tokensIn += clean(childTotals.tokensIn);
+        opts.usageTotals.tokensOut += clean(childTotals.tokensOut);
+        opts.usageTotals.costUsd += clean(childTotals.costUsd);
+      }
+      if (e instanceof BudgetError && childCaps && !e.message.startsWith("budget exceeded during subagent spawn")) {
+        const wrapped = new BudgetError(`budget exceeded during subagent spawn (inherited remaining caps): ${e.message}`) as BudgetError & { longHorizonTotals?: LongHorizonTotals };
+        if (opts.longHorizonState && opts.usageTotals) wrapped.longHorizonTotals = lhTotals(opts.longHorizonState, opts.usageTotals);
+        throw wrapped;
+      }
+      throw e;
+    }
     if (hooks.hasHooks("SubagentStop")) {
       await hooks.fire("SubagentStop", {
         subagent: { role: subRole, kind: "llm", model: result.model, harnessProfile: result.harness, taskId: subRole },

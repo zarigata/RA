@@ -74,6 +74,30 @@ export function hasCaps(caps: LongHorizonCaps): boolean {
 
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(4));
 
+/** Caps a subagent spawn inherits: what is LEFT of the parent's caps
+ *  after the parent's spend so far, never the whole cap re-spent.
+ *  Unset parent caps stay unset; exhausted caps floor at 0 (the
+ *  child's first spend breaches by name, exactly-at-cap semantics
+ *  preserved). Hostile totals (non-finite/negative) fail closed to
+ *  0 remaining rather than minting fresh budget. Integer caps floor
+ *  so a fractional elapsed/token remainder never rounds up. */
+export function remainingCaps(caps: LongHorizonCaps, totals: LongHorizonTotals): LongHorizonCaps {
+  const left = (cap: number, spent: number, integer: boolean): number => {
+    if (!Number.isFinite(spent) || spent < 0) return 0;
+    const r = Math.max(0, cap - spent);
+    return integer ? Math.floor(r) : r;
+  };
+  const out: LongHorizonCaps = {};
+  if (caps.maxWallMs !== undefined) out.maxWallMs = left(caps.maxWallMs, totals.elapsedMs, true);
+  if (caps.maxTokens !== undefined) {
+    const spent = Number.isFinite(totals.tokensIn) && Number.isFinite(totals.tokensOut)
+      ? totals.tokensIn + totals.tokensOut : Number.NaN;
+    out.maxTokens = left(caps.maxTokens, spent, true);
+  }
+  if (caps.maxCostUsd !== undefined) out.maxCostUsd = left(caps.maxCostUsd, totals.costUsd, false);
+  return out;
+}
+
 /** First breached cap, or null. Breach = strictly over, matching the
  *  existing --max-budget-usd semantics (exactly-at-cap is allowed). */
 export function checkCaps(caps: LongHorizonCaps, totals: LongHorizonTotals): CapBreach | null {

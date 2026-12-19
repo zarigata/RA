@@ -8,6 +8,7 @@ import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
 import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
+import { probeLiveness } from "./liveness-probe.ts";
 
 // Startup-speed budget (P4.5): heavy modules (TUI, runner, benchmark,
 // doctor) load lazily at their dispatch sites so --help / status /
@@ -3192,13 +3193,9 @@ if (args[0] === "web") {
     }
   };
   const probeHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  let alreadyUp = false;
-  try {
-    const r = await fetch(`http://${probeHost}:${port}/health`, { signal: AbortSignal.timeout(600) });
-    alreadyUp = r.ok;
-  } catch {
-    alreadyUp = false;
-  }
+  // Bounded probe: deadline races the fetch, body cancelled unread
+  // (W1-m residual — a wedged /health must not hold the socket).
+  const alreadyUp = (await probeLiveness(`http://${probeHost}:${port}/health`, { timeoutMs: 600 })).ok;
   if (alreadyUp) {
     const url = `http://${probeHost}:${port}/`;
     console.log(`${APP_NAME} Board already running at ${url}`);

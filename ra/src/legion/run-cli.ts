@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
 import { EXIT } from "../exit-codes.ts";
+import { probeLiveness } from "../liveness-probe.ts";
 import { packRoot, packToLegionConfig, type ProjectPack } from "../packs/pack.ts";
 import { ANUBIS_HOME } from "../paths.ts";
 import { createRunEventSink, newRunId, type RunEvent } from "../run-events.ts";
@@ -132,12 +133,9 @@ export async function assertLiveProvider(
 }
 
 async function defaultProbe(url: string): Promise<boolean> {
-  try {
-    await fetch(url, { signal: AbortSignal.timeout(1500) });
-    return true; // any HTTP answer means something is listening
-  } catch {
-    return false;
-  }
+  // Any HTTP answer means something is listening; the shared probe
+  // bounds the exchange and cancels the unread body (W1-m residual).
+  return (await probeLiveness(url, { timeoutMs: 1500 })).up;
 }
 
 /**

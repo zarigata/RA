@@ -14,6 +14,22 @@ import { join } from "node:path";
 
 const ctx = { cwd: process.cwd() } as Parameters<typeof execToolBlock>[0];
 
+// W1-m residual: WEBSEARCH tests must never hit the live network in
+// the offline list — fake lite-DDG fetch + search keys cleared.
+const LITE_FIXTURE = `<a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com" class='result-link'>Example</a><td class='result-snippet'>Snippet.</td>`;
+async function withFakeKeylessSearch<T>(fn: () => Promise<T>): Promise<T> {
+  const realFetch = globalThis.fetch;
+  const saved = { BRAVE_SEARCH_API_KEY: process.env.BRAVE_SEARCH_API_KEY, TAVILY_API_KEY: process.env.TAVILY_API_KEY };
+  delete process.env.BRAVE_SEARCH_API_KEY;
+  delete process.env.TAVILY_API_KEY;
+  globalThis.fetch = (async () => new Response(LITE_FIXTURE, { status: 200 })) as typeof fetch;
+  try { return await fn(); } finally {
+    globalThis.fetch = realFetch;
+    if (saved.BRAVE_SEARCH_API_KEY !== undefined) process.env.BRAVE_SEARCH_API_KEY = saved.BRAVE_SEARCH_API_KEY;
+    if (saved.TAVILY_API_KEY !== undefined) process.env.TAVILY_API_KEY = saved.TAVILY_API_KEY;
+  }
+}
+
 describe("SKILL tool", () => {
   test("finds the vendored skills in this repo (22 on disk)", () => {
     const skills = listSkills(process.cwd());
@@ -93,9 +109,10 @@ describe("REPOMAP tool", () => {
 });
 
 describe("WEBSEARCH tool", () => {
-  test("no key → keyless results or clear guidance (M10)", async () => {
-    const out = await toolWebSearch("q", {}, false);
-    expect(out).toMatch(/websearch \(keyless duckduckgo\)|BRAVE_SEARCH_API_KEY or TAVILY_API_KEY/);
+  test("no key → keyless results or clear guidance (M10, fake fetch)", async () => {
+    const out = await withFakeKeylessSearch(() => toolWebSearch("q", {}, false));
+    expect(out).toContain("websearch (keyless duckduckgo): q");
+    expect(out).toContain("https://example.com");
   });
 
   test("airgap → blocked", async () => {
@@ -119,10 +136,9 @@ describe("execToolBlock wiring (ra.76 verbs)", () => {
     expect(note.note).toContain("repo map");
   });
 
-  test("WEBSEARCH without a key works keyless or names the exact key (M10)", async () => {
-    const note = await execToolBlock(ctx, "WEBSEARCH ollama docs");
-    // Keyless DuckDuckGo path: results, or a named-key hint — never a crash.
-    expect(note.note).toMatch(/websearch \(keyless duckduckgo\)|BRAVE_SEARCH_API_KEY|TAVILY_API_KEY/);
+  test("WEBSEARCH without a key works keyless (M10, fake fetch)", async () => {
+    const note = await withFakeKeylessSearch(() => execToolBlock(ctx, "WEBSEARCH ollama docs"));
+    expect(note.note).toContain("websearch (keyless duckduckgo): ollama docs");
   });
 
   test("TEST runs the detected runner (bun test in this repo) and reports exit status", async () => {

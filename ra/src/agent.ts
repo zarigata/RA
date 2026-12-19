@@ -329,7 +329,7 @@ new text 2
   if (want("LSPDEFS")) sections.push("Or: LSPDEFS path/to/file SymbolName   (go-to-definition via LSP, outline fallback)");
   if (want("LSPREFS")) sections.push("Or: LSPREFS path/to/file SymbolName   (find references via LSP, grep fallback)");
   if (want("WEBFETCH")) sections.push("Or: WEBFETCH https://example.com");
-  if (want("WEBSEARCH")) sections.push("Or: WEBSEARCH <query>   (web search; needs BRAVE_SEARCH_API_KEY or TAVILY_API_KEY)");
+  if (want("WEBSEARCH")) sections.push("Or: WEBSEARCH <query>   (web search; keyless works, BRAVE_SEARCH_API_KEY/TAVILY_API_KEY improve it)");
   if (want("SKILL")) {
     // ROADMAP 516 residual: bounded skill catalog in the hint so
     // skills are discoverable without a guessed SKILL list turn;

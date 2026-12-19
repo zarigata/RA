@@ -535,9 +535,14 @@ function safePathOrNull(cwd: string, p: string): string | null {
  * WEBSEARCH tool (ra.76) — optional key-based web search (Brave or Tavily),
  * airgap-aware, zero hard dependencies. Returns top results with snippets.
  */
-export async function toolWebSearch(query: string, env: Record<string, string | undefined> = process.env, airgap = false, timeoutMs = 15000): Promise<string> {
-  const q = query.trim();
-  if (!q) return "Error: WEBSEARCH needs a query";
+/** PROVISIONAL query cap: bounds URL/body size on hostile input. */
+export const WEBSEARCH_QUERY_CAP = 500;
+export type WebSearchFetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+export async function toolWebSearch(query: string, env: Record<string, string | undefined> = process.env, airgap = false, timeoutMs = 15000, fetchImpl: WebSearchFetch = fetch): Promise<string> {
+  const raw = query.trim();
+  if (!raw) return "Error: WEBSEARCH needs a query";
+  const q = raw.slice(0, WEBSEARCH_QUERY_CAP);
   if (airgap) return "Error: websearch blocked in air-gapped mode";
   const brave = env.BRAVE_SEARCH_API_KEY;
   const tavily = env.TAVILY_API_KEY;
@@ -545,33 +550,34 @@ export async function toolWebSearch(query: string, env: Record<string, string | 
     // P8 W1-M10: keyless path (DuckDuckGo lite) so search works with
     // no key; keyed providers above stay the quality path. A keyless
     // failure names the exact keys that would fix it.
-    return keylessWebSearch(q, timeoutMs);
+    return keylessWebSearch(q, timeoutMs, fetchImpl);
   }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     if (brave) {
       const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=5`;
-      const res = await fetch(url, { headers: { Accept: "application/json", "X-Subscription-Token": brave }, signal: ctrl.signal });
-      if (!res.ok) return `Error: Brave search HTTP ${res.status}`;
+      const res = await fetchImpl(url, { headers: { Accept: "application/json", "X-Subscription-Token": brave }, signal: ctrl.signal });
+      if (!res.ok) return `Error: Brave search HTTP ${res.status}. Next: check BRAVE_SEARCH_API_KEY, or unset it to use the keyless path, or WEBFETCH a known URL.`;
       const j = await res.json() as { web?: Array<{ title?: string; url?: string; description?: string }> };
       const hits = j.web ?? [];
       if (!hits.length) return `(no results for: ${q})`;
       return [`websearch (brave): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title ?? h.url}\n   ${h.url ?? ""}\n   ${(h.description ?? "").replace(/<[^>]+>/g, "").slice(0, 200)}`)].join("\n");
     }
-    const res = await fetch("https://api.tavily.com/search", {
+    const res = await fetchImpl("https://api.tavily.com/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ api_key: tavily, query: q, max_results: 5 }),
       signal: ctrl.signal,
     });
-    if (!res.ok) return `Error: Tavily search HTTP ${res.status}`;
+    if (!res.ok) return `Error: Tavily search HTTP ${res.status}. Next: check TAVILY_API_KEY, or unset it to use the keyless path, or WEBFETCH a known URL.`;
     const j = await res.json() as { results?: Array<{ title?: string; url?: string; content?: string }> };
     const hits = j.results ?? [];
     if (!hits.length) return `(no results for: ${q})`;
     return [`websearch (tavily): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title ?? h.url}\n   ${h.url ?? ""}\n   ${(h.content ?? "").slice(0, 200)}`)].join("\n");
   } catch (e) {
-    return `Error: websearch failed: ${String(e)}`;
+    if (ctrl.signal.aborted) return `Error: websearch timed out after ${timeoutMs}ms. Next: retry, unset the search key to use the keyless path, or WEBFETCH a known URL.`;
+    return `Error: websearch failed: ${String(e)}. Next: check the search key/network, or WEBFETCH a known URL.`;
   } finally {
     clearTimeout(timer);
   }
@@ -596,11 +602,11 @@ export function parseDuckDuckGoLite(html: string): Array<{ title: string; url: s
   return out;
 }
 
-async function keylessWebSearch(q: string, timeoutMs: number): Promise<string> {
+async function keylessWebSearch(q: string, timeoutMs: number, fetchImpl: WebSearchFetch): Promise<string> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`, {
+    const res = await fetchImpl(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`, {
       headers: { "User-Agent": "Mozilla/5.0 (compatible; RA/1.0)" },
       signal: ctrl.signal,
     });
@@ -609,6 +615,7 @@ async function keylessWebSearch(q: string, timeoutMs: number): Promise<string> {
     if (!hits.length) return `(no keyless results for: ${q} — set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY for the keyed path)`;
     return [`websearch (keyless duckduckgo): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`)].join("\n");
   } catch (e) {
+    if (ctrl.signal.aborted) return `Error: keyless websearch timed out after ${timeoutMs}ms. Next: retry, set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY for the keyed path, or use WEBFETCH on a known URL.`;
     return `Error: keyless websearch failed: ${String(e)}. Next: set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY, or use WEBFETCH on a known URL.`;
   } finally {
     clearTimeout(timer);

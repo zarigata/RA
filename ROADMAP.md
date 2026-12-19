@@ -1270,6 +1270,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     ollama.com tags unmeasured (mocked lane only, by design);
     remaining raw fetch surfaces: ollama.ts/anthropic.ts provider
     paths (streaming — needs per-path design).
+  - [x] **W1-m residual: provider metadata fetch body-cap audit**
+    **DONE 2026-12-19 (loop iteration, ae306ec; queued same
+    iteration from the ollama-tags residual above):** anubis
+    non-streaming metadata paths audited — listNativeModels had NO
+    deadline (wedged host hung caller forever), probe cleared its
+    timer before the body read (slow-drip body hung it) and trusted
+    name shape, every path buffered res.json()/res.text()
+    unbounded. Fix is one bounded reader `anubis/src/provider-body.ts`:
+    streamed 1MiB PROVISIONAL metadata cap before parse, 64KiB
+    error-body prefix, timeout clamp (invalid -> fallback, 60s
+    PROVISIONAL ceiling), oversize/malformed named by kind, body
+    never echoed. Wired into OllamaClient probe/listNativeModels
+    (new 5s default deadline)/listModels/showContext/
+    showServedContext + AnthropicClient listModels; old error
+    semantics preserved (probe=false, list=typed ProviderError,
+    show=null, served=unknown-with-detail, oversize named).
+    Proof: `anubis/tests/provider-metadata-body.test.ts` 9/0
+    hostile localhost servers (wedged, slow-drip, oversize,
+    malformed, huge error body; mocked lane), registered in
+    offline-tests.txt; negative control pre-fix clients 6 pass /
+    3 fail -> restored 9/0; neighbours 159/0; bun build clean;
+    anubis full 453 pass / 5 skip / 0 fail across 46 files; ra
+    offline list 4 chunks temp-HOME nice'd 4,829 pass / 3 fail —
+    2 pack-inventory temp-HOME env (solo real-HOME 19/0 with
+    brand) + 1 offline-list registration for the new test file
+    (fixed, solo 12/0) -> effective 4,830 pass / 2 known env
+    fail. No visible surface changed, no screenshots. Residual:
+    chat/streaming provider paths (ollama + anthropic chat/stream
+    error-text and body bounds — per-path design: incremental
+    parse, idle vs total deadline); legion defaultProbe + cli
+    health probe leave bodies uncancelled (minor, deadline-bound).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

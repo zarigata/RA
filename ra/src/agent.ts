@@ -1,5 +1,6 @@
 import { withAgentRun, withAgentScope, currentScope, checkRun, runSignal, reserveCall, scopedRenderer, cancelRuns } from "./execution.ts";
 import { normalizeToolText } from "../../anubis/src/tool-call.ts";
+import { postTreeEvent } from "./tree-event.ts";
 import { AnthropicClient } from "../../anubis/src/anthropic.ts";
 import { anthropicSentMaxTokens } from "../../anubis/src/thinking-budget.ts";
 import { readFileSync, existsSync } from "node:fs";
@@ -1458,11 +1459,9 @@ function emitCompactionTreeEvent(event: CompactionEvent, parentNodeId?: string):
     kind: "compaction",
     result: `re-injected: ${event.reinjected.join(", ") || "none"} · rules carried: ${event.verbatimRules} · schema ${event.schemaOk ? "ok" : "missed (raw under Intent)"} · threshold ${event.thresholdTokens} tok`.slice(0, 500),
   };
-  void fetch(`http://127.0.0.1:${port}/api/tree/event`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  }).catch(() => { /* no daemon: the run record still carries the event */ });
+  // Shared deadline-bounded poster (tree-event.ts): no daemon or a
+  // wedged daemon is not an error; the run record carries the event.
+  void postTreeEvent(port, body);
 }
 
 export interface RunTaskAgentOptions {

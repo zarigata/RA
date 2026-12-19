@@ -7,6 +7,7 @@ import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
 import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
+import { treeEventEmitter } from "./tree-event.ts";
 
 // Startup-speed budget (P4.5): heavy modules (TUI, runner, benchmark,
 // doctor) load lazily at their dispatch sites so --help / status /
@@ -1061,13 +1062,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         const budgetFlag = flagValue("--budget");
         if (budgetFlag != null && !/^\d+(\.\d+)?$/.test(budgetFlag)) { console.error("ra bench run: --budget needs a USD amount"); process.exit(EXIT.USAGE); }
         const port = portFlag("--port", "ra bench run --port N") ?? 8080;
-        const emitTree = async (event: Record<string, unknown>) => {
-          try {
-            await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
-          } catch {
-            /* no daemon listening: the bench still runs */
-          }
-        };
+        const emitTree = treeEventEmitter(port); /* deadline-bounded poster (tree-event.ts): no daemon listening: the bench still runs */
         const pacing = args.includes("--live") && !args.includes("--no-pace")
           ? { ledger: (await import("./usage-lanes.ts")).sharedLaneLedger(loadRaConfig(ANUBIS_HOME)) }
           : undefined;
@@ -1125,13 +1120,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         profileIds.push(resolveRunHarness(model).selection.candidateId);
       }
       const port = portFlag("--port", "ra bench run --port N") ?? 8080;
-      const emitTree = async (event: Record<string, unknown>) => {
-        try {
-          await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
-        } catch {
-          /* no daemon listening: the bench still runs */
-        }
-      };
+      const emitTree = treeEventEmitter(port); /* deadline-bounded poster (tree-event.ts): no daemon listening: the bench still runs */
       // ROADMAP 518 residual: --adapter <profileId>=<adapterId>@<trainingHarness>
       // (repeatable) declares a leg ran adapter weights; the summary
       // stamps it and selector/tuned refuse adapter legs. Resume
@@ -2345,13 +2334,7 @@ if (args[0] === "legion") {
     const { writeFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const cwd = process.cwd();
-    const emitTree = async (event: Record<string, unknown>) => {
-      try {
-        await fetch("http://127.0.0.1:8080/api/tree/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
-      } catch {
-        /* no daemon listening: the pilot still runs */
-      }
-    };
+    const emitTree = treeEventEmitter(8080); /* deadline-bounded poster (tree-event.ts): no daemon listening: the pilot still runs */
     console.log("Legion pilot: single-agent baseline on P4.3 slice 2 (50 → 75)…");
     const baseline = await runPilot("baseline", { cwd, emitTree });
     await revertPilotFiles(cwd);
@@ -2398,13 +2381,7 @@ if (args[0] === "legion") {
     const mode = args.includes("--live") ? "live" : "recorded";
     const cwd = flagVal("--cwd") ? resolve(flagVal("--cwd")!) : process.cwd();
     const port = portFlag("--port", "ra legion run --port N") ?? 8080;
-    const emitTree = async (event: Record<string, unknown>) => {
-      try {
-        await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
-      } catch {
-        /* no daemon listening: the run still records to ~/.ra/legion/runs */
-      }
-    };
+    const emitTree = treeEventEmitter(port); /* deadline-bounded poster (tree-event.ts): no daemon listening: the run still records to ~/.ra/legion/runs */
     try {
       const { runLegionTask } = await import("./legion/run-cli.ts");
       let pack;
@@ -2546,13 +2523,7 @@ if (args[0] === "pack") {
       const { runFleetProof, renderProofReport } = await import("./packs/proof.ts");
       const { writeFileSync } = await import("node:fs");
       const { join } = await import("node:path");
-      const emitTree = async (event: Record<string, unknown>) => {
-        try {
-          await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
-        } catch {
-          /* no daemon listening: the proof still runs */
-        }
-      };
+      const emitTree = treeEventEmitter(port); /* deadline-bounded poster (tree-event.ts): no daemon listening: the proof still runs */
       console.log(`Fleet pack proof: ${pack.name} test-surface inventory (read-only; recorded LLM lanes)…`);
       const result = await runFleetProof(pack, { emitTree });
       const date = new Date().toISOString().slice(0, 10);
@@ -3164,13 +3135,7 @@ if (args[0] === "workflow") {
         process.exit(EXIT.OK);
       }
       const port = portFlag("--port", "ra workflow run --port N") ?? 8080;
-      const emitTree = async (event: Record<string, unknown>) => {
-        try {
-          await fetch(`http://127.0.0.1:${port}/api/tree/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) });
-        } catch {
-          /* no daemon listening: the workflow still runs */
-        }
-      };
+      const emitTree = treeEventEmitter(port); /* deadline-bounded poster (tree-event.ts): no daemon listening: the workflow still runs */
       const mode = args.includes("--live") ? "live" : "recorded";
       if (!asJson) console.log(`workflow ${def.name}: running (${mode} lanes${pack ? `, pack ${pack.name}` : ""})…`);
       const record = await wf.runWorkflow(def, {

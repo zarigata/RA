@@ -1208,6 +1208,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     design); remaining raw fetch surfaces: ollama.ts/anthropic.ts
     provider paths (streaming — needs per-path design), tree-event
     posters (8 no-timeout sites, shared poster first).
+  - [x] **W1-m residual: tree-event posters offline honesty**
+    **DONE 2026-12-19 (loop iteration; queued same iteration from
+    the remote-daemon residual above):** all 8 hand-rolled
+    /api/tree/event posters (cli.ts bench x2/pilot/legion/pack
+    proof/workflow, hooks/runtime.ts annotations, agent.ts
+    compaction nodes) had NO timeout, and the cli.ts emitters are
+    awaited inline — a wedged daemon stalled the run itself. Fix:
+    one shared poster `ra/src/tree-event.ts` (zero imports, cli
+    startup budget held): named 1.5s PROVISIONAL deadline racing
+    the fetch even if abort is ignored (injected values clamp to
+    60s ceiling), response body cancelled unread, hostile
+    port/non-plain-object/circular/BigInt dropped pre-fetch,
+    serialized cap 65_536 matching the daemon route cap, fetch
+    seam injectable, never throws/rejects, 2xx-only true. All 8
+    sites rewired, APIs/ports preserved (pilot stays hardcoded
+    8080). Proof: `ra/tests/tree-event-offline.test.ts` 13/0
+    registered offline (fake fetch only, mocked lane labelled;
+    incl. no-raw-poster source pin), negative control deadline
+    neutered 10 pass / 3 fail -> restored 13/0, neighbours 37/0.
+    Full offline list temp-HOME nice'd 4 chunks: 5,300 pass /
+    2 skip / 3 fail — 2 pack-inventory temp-HOME env + 1
+    brand-inventory drift (regen --write staged; solo real-HOME
+    pack+brand+tree-event 32/0) -> effective 5,301 pass / 2 skip /
+    2 known env fail; anubis 444 pass / 5 skip / 0 fail across
+    45 files. No Board/TUI surface changed, no screenshots.
+    Residual: remaining raw fetch surfaces: ollama.ts/anthropic.ts
+    provider paths (streaming — needs per-path design); tui/app.ts
+    ollama.com tags + skills-import.ts fetch already signalled,
+    unaudited for body caps.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

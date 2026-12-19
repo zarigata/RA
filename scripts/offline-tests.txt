@@ -175,6 +175,7 @@ ra/tests/symbols.test.ts
 ra/tests/system-instruction.test.ts
 ra/tests/tools-ra76.test.ts
 ra/tests/tree.test.ts
+ra/tests/tree-event-offline.test.ts
 ra/tests/tui-history.test.ts
 ra/tests/tui-upgrade.test.ts
 ra/tests/plain-defaults.test.ts

@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { ConfigError, type RaConfig } from "../../../anubis/src/config.ts";
 import { matcherMatches, validateHooksConfig } from "./config.ts";
 import { BRAND } from "../brand.ts";
+import { postTreeEvent } from "../tree-event.ts";
 import { runHook } from "./runner.ts";
 import {
   STOP_BLOCK_LIMIT,
@@ -250,13 +251,8 @@ export function buildHookRuntime(
  * Legion pilot's emitTree: no daemon listening is not an error.
  */
 export function daemonHookTreeEmitter(port = Number(process.env.RA_DAEMON_PORT ?? 8080)): HookTreeEmitter {
-  return async (event) => {
-    try {
-      await fetch(`http://127.0.0.1:${port}/api/tree/event`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(event),
-      });
-    } catch { /* no daemon: hooks still gate, the Board just doesn't show it */ }
-  };
+  // Shared deadline-bounded poster (tree-event.ts): no daemon or a
+  // wedged daemon never stalls hook gating; the Board just doesn't
+  // show the annotation.
+  return async (event) => { await postTreeEvent(port, event); };
 }

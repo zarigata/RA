@@ -7,8 +7,8 @@
 // plain, never crash, never enable styling. Cwd-tier (project-supplied)
 // config cannot opt in — same trust law as executable keys.
 
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -99,7 +99,13 @@ describe("uiOptInsFromConfigData (pure extraction, fail plain)", () => {
 });
 
 describe("loadUiOptIns (disk loader, never throws)", () => {
-  const tmp = () => mkdtempSync(join(tmpdir(), "ra-ui-optin-"));
+  const dirs: string[] = [];
+  const tmp = () => {
+    const d = mkdtempSync(join(tmpdir(), "ra-ui-optin-"));
+    dirs.push(d);
+    return d;
+  };
+  afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
   test("reads ui opt-ins from $RA_CONFIG file", () => {
     const dir = tmp();

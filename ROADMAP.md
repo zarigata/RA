@@ -1493,6 +1493,39 @@ stays unmerged.
     demand, or keep header/status chrome? (4) Plain brand mark
     `◆`/diamond favicon acceptable, or commission a real mark?
     (5) Egyptian opt-in env-only fine, or a settings toggle?
+  - [x] Small slice 3 2026-12-19: config-file opt-in (closes the
+    env-only residual; answers (5) with a config toggle, settings UI
+    still craft-gated). `ui.egyptian` / `ui.splash` strict booleans
+    in ra.json honoured through the one central gate
+    (`egyptianStylingEnabled`/`splashEnabled`/`roleDisplayName`/
+    `levelDisplayName` in `anubis/src/ui.ts`; Board/TUI/CLI/runner
+    all route there, chrome.ts duplicate env check unified onto the
+    gate). Precedence PROVISIONAL: explicit env > config > plain
+    default; `RA_NO_SPLASH` force-off wins over everything; empty
+    env value = unset; unset config = plain/no-splash byte-identical.
+    Hostile config fails plain, never crashes/enables: wrong types
+    dropped (`uiOptInsFromConfigData`), loader never throws,
+    missing/corrupt/>1 MB config ignored, cwd-tier (project-supplied)
+    opt-ins ignored per trust law, mtime-cached; synthetic-env
+    callers stay hermetic unless they pass config. `ra config
+    validate` + published schema know `ui.*`. *Proof:*
+    `ra/tests/ui-config-optin.test.ts` +20 registered offline
+    (precedence matrix, force-off, hostile values, loader tiers,
+    wiring pins; negative control fails pre-fix); scoped with
+    plain-defaults **44/0**; full ra offline list temp-HOME chunked
+    **4,674 pass / 6 fail** — 2 known pack-inventory temp-HOME env
+    fails, 2 contention timeouts + tmp-leak pin (new test cleanup,
+    fixed) + brand-inventory drift (regen) all settled-rerun green
+    (chunk2 1,062/1→fixed, chunk3 930/1→fixed, solo 37/0) —
+    effective **4,678 pass / 2 known-env fail**; anubis **405 pass /
+    2 skip / 0 fail** across 41 files. Captures
+    `docs/assets/ra-board-egyptian-config-optin{,-narrow}-
+    2026-12-19.png` (live daemon, temp HOME, `RA_CONFIG` with
+    `ui.egyptian:true` only — hieroglyph eye in Board h1, narrow
+    overflow 0, no console errors; crew eyeball provisional).
+    Residuals: no settings-UI toggle yet (config file + env only);
+    director eyeball = craft gate; large front-end still NOT
+    started, craft checkpoint (1)-(4) above still owed.
 - [ ] **P10.6 — Benchmark protocol adapter, security scan,
   installer/endpoint acceptance.** (a) Benchmark protocol adapter
   per `docs/muse/RA-BENCHMARK-PROTOCOL.md`, dry-run/mock first

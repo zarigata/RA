@@ -10,6 +10,7 @@ import { pickOllamaEndpoint, pickModel, pickClientForModel, resolveModelFallback
 import { blankReplyError, isBlankReplyError } from "../../anubis/src/provider-error.ts";
 import { recordChatUsage, estimateCost, estimateTokensFromChars } from "../../anubis/src/cost.ts";
 import { recordLaneFromChat, recordLaneHintFromError, sharedLaneLedger } from "./usage-lanes.ts";
+import { appendSideCallUsage, type UsageTotals } from "./side-call-usage.ts";
 import { installIntelligencePolicy, endpointClassForModel, type Level, type ResolvedIntelligence } from "./intelligence-config.ts";
 import { routeIntelligence, recordProviderFailure, recordDuty, candidatePolicyRejection } from "./routing-engine.ts";
 import { buildCapabilityRegistry, type CapabilityRegistry } from "./capability-registry.ts";
@@ -1377,7 +1378,7 @@ export function planCompaction(
 }
 
 /** Best-effort: run the hidden compaction agent on the small lane. */
-async function compactConversation(plan: CompactionPlan, config: RaConfig): Promise<string> {
+async function compactConversation(plan: CompactionPlan, config: RaConfig, usageTotals?: UsageTotals): Promise<string> {
   const env = loadEnv(ANUBIS_HOME);
   const { client, model } = await pickClientForModel(config.small_model ?? config.model, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
   // The summarizer is a small model with its own (small!) window — cap the
@@ -1394,6 +1395,7 @@ async function compactConversation(plan: CompactionPlan, config: RaConfig): Prom
   recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
   recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
   recordSpend(res.reportedModel ?? res.model, client, res.usage, { in: transcript.length, out: res.content.length });
+  appendSideCallUsage(usageTotals, { model: res.reportedModel ?? res.model, usage: res.usage, promptChars: transcript.length, contentChars: res.content.length });
   recordDuty({ taskSummary: "compaction summarize", duty: "compress", model: res.model, reason: "L1 Anubis compress duty: small-model conversation summary" }, sharedRoutingJournal());
   return res.content;
 }
@@ -1407,6 +1409,7 @@ async function compactConversationV2(
   plan: CompactionPlanV2,
   config: RaConfig,
   filesWritten: string[],
+  usageTotals?: UsageTotals,
 ): Promise<{ text: string; schemaOk: boolean; verbatimRules: number }> {
   const env = loadEnv(ANUBIS_HOME);
   const { client, model } = await pickClientForModel(config.small_model ?? config.model, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
@@ -1422,6 +1425,7 @@ async function compactConversationV2(
   recordChatUsage(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
   recordLaneFromChat(res.reportedModel ?? res.model, client.kind === "cloud", res.usage, { in: transcript.length, out: res.content.length });
   recordSpend(res.reportedModel ?? res.model, client, res.usage, { in: transcript.length, out: res.content.length });
+  appendSideCallUsage(usageTotals, { model: res.reportedModel ?? res.model, usage: res.usage, promptChars: transcript.length, contentChars: res.content.length });
   recordDuty({ taskSummary: "compaction narrative (survival contract)", duty: "compress", model: res.model, reason: "L1 Anubis compress duty: small-model narrative sections; deterministic parts computed locally" }, sharedRoutingJournal());
   const assembled = assembleStructuredSummary(plan, res.content, filesWritten);
   return { text: assembled.text, schemaOk: assembled.schemaOk, verbatimRules: assembled.summary.verbatimRules.length };
@@ -2266,25 +2270,43 @@ async function executeTaskAgent(
   if (p7Active && intelligence.verification.independentReview && !ctx.baseline) {
     ctx.baseline = new Map<string, string | null>();
   }
-  const tribunalTransport: ModelReviewTransport = opts.tribunalTransport ?? (async (reviewerModel, prompt) => {
+  const rawTribunalTransport: ModelReviewTransport = opts.tribunalTransport ?? (async (reviewerModel, prompt) => {
     const picked = await pickClientForModel(reviewerModel, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
     const res = await picked.client.nativeChatStream(picked.model, [
       { role: "system", content: "You are an independent code reviewer. Reply with one JSON object only, matching the requested schema exactly." },
       { role: "user", content: prompt },
     ], { temperature: 0.1, signal: reserveCall() });
+    recordChatUsage(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length }, ctx.cwd);
+    recordLaneFromChat(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length });
     recordSpend(picked.model, picked.client, res.usage, { in: prompt.length, out: res.content.length });
-    return { content: res.content, model: picked.model };
+    return { content: res.content, model: picked.model, usage: res.usage };
   });
+  // ROADMAP 509 residual: side-call spend enters the run totals
+  // exactly once, whichever transport served it (injected mocks
+  // included — they stand in for a real call). A failed call appends
+  // nothing: no completion, no invented spend.
+  const tribunalTransport: ModelReviewTransport = async (reviewerModel, prompt) => {
+    const reply = await rawTribunalTransport(reviewerModel, prompt);
+    appendSideCallUsage(opts.usageTotals, { model: reply.model, usage: reply.usage, promptChars: prompt.length, contentChars: reply.content.length });
+    return reply;
+  };
   const runRecordId = `run-${Date.now().toString(36)}-${role}`;
-  const mentorTransport: MentorTransport = opts.mentorTransport ?? (async (mentorModel, prompt) => {
+  const rawMentorTransport: MentorTransport = opts.mentorTransport ?? (async (mentorModel, prompt) => {
     const picked = await pickClientForModel(mentorModel, env, config.provider as Record<string, import("../../anubis/src/ollama.ts").ProviderDef> | undefined);
     const res = await picked.client.nativeChatStream(picked.model, [
       { role: "system", content: "You are a senior engineering mentor. Reply with one JSON object only, matching the requested schema exactly." },
       { role: "user", content: prompt },
     ], { temperature: 0.2, signal: reserveCall() });
+    recordChatUsage(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length }, ctx.cwd);
+    recordLaneFromChat(res.reportedModel ?? picked.model, picked.client.kind === "cloud", res.usage, { in: prompt.length, out: res.content.length });
     recordSpend(picked.model, picked.client, res.usage, { in: prompt.length, out: res.content.length });
     return { content: res.content, usage: res.usage, model: picked.model };
   });
+  const mentorTransport: MentorTransport = async (mentorModel, prompt) => {
+    const reply = await rawMentorTransport(mentorModel, prompt);
+    appendSideCallUsage(opts.usageTotals, { model: reply.model, usage: reply.usage, promptChars: prompt.length, contentChars: reply.content.length });
+    return reply;
+  };
   const p7ResultFields = (): Partial<TaskResult> => ({
     ...(fingerprintAttempts.length ? { failureFingerprints: fingerprintAttempts } : {}),
     ...(mentorEscalations.length ? { mentorEscalations } : {}),
@@ -2364,7 +2386,7 @@ async function executeTaskAgent(
       : null;
     if (preCompact?.blocked) return;
     try {
-      const { text, schemaOk, verbatimRules } = await compactConversationV2(plan, config, ctx.filesWritten ?? []);
+      const { text, schemaOk, verbatimRules } = await compactConversationV2(plan, config, ctx.filesWritten ?? [], opts.usageTotals);
       messages.splice(0, messages.length,
         ...plan.head,
         { role: "user", content: `[Earlier conversation compacted — structured summary (P6.4 survival contract)]\n${text}` },

@@ -491,7 +491,7 @@ function formalReview(input: { cwd: string; resolved: ResolvedIntelligence; file
 
 // ---------------------------------------------------------- model review
 
-export type ModelReviewTransport = (model: string, prompt: string) => Promise<{ content: string; model: string }>;
+export type ModelReviewTransport = (model: string, prompt: string) => Promise<{ content: string; model: string; usage?: { prompt_tokens?: number; completion_tokens?: number } | null }>;
 
 function renderDiffForReview(files: FileDiff[], cap = 6000): string {
   const parts: string[] = [];

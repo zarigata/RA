@@ -1390,6 +1390,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     uncancelled until total deadline (pre-existing, all paths);
     idle default 120s unmeasured against live slow local models
     (mocked lane only, PROVISIONAL).
+  - [x] **W1-m residual: apply-side stream throw teardown**
+    **DONE 2026-12-19 (loop iteration, 709b182; named residual of
+    the streaming-bounds slice above):** all three streaming
+    paths (ollama native NDJSON, ollama/OpenAI-compat SSE,
+    anthropic SSE) let an apply-side throw — provider error
+    frame, caller `onToken` throw — escape the consume loop with
+    the reader uncancelled and the socket held open until the
+    180s total deadline. Fix: `StreamBounds.abandon()` in
+    `anubis/src/provider-body.ts` (cancel reader + abort socket
+    via the renamed `onTeardown` callback, idempotent,
+    best-effort, never throws — original error propagates);
+    each read loop wrapped try/catch -> abandon -> rethrow.
+    Parity fix found in audit: native `parseOllamaStreamLine`
+    swallowed `{"error":...}` frames as empty tokens where
+    SSE/anthropic throw — now throws the same named
+    ProviderError. Well-behaved streams byte-identical.
+    Proof: `anubis/tests/stream-abandon.test.ts` 10/0 registered
+    offline (localhost fixture, mocked lane: per path error
+    frame + onToken throw against a hanging peer each reject
+    fast AND server-observed disconnect; native parse parity;
+    ok-stream controls), negative control abandon neutered
+    6 fail / 4 pass -> restored 10/0, scoped stream trio 36/0,
+    anubis offline list 481 pass / 2 skip / 0 fail across 47
+    files; ra neighbours provider-chaos-w2+offline-drift 34/0,
+    brand-inventory 12/0 (no regen needed), stream-touching ra
+    suites 85/0 across 7 files, ra offline chunk 1/4 temp-HOME
+    nice'd 1,419/0 across 89 files, chunks 2-4 unrun (hard
+    return clock; ra/ code untouched this slice). No visible
+    surface changed, no screenshots. Residual: ra chunks 2-4
+    unrun this iteration (clock); tail-apply throw after stream
+    end needs no teardown (socket already closed).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

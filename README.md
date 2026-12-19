@@ -324,6 +324,19 @@ Detects your OS and package-manager flavor, installs prerequisites (git, Bun), c
 curl -fsSL https://raw.githubusercontent.com/zarigata/RA/main/install-ra.sh | bash
 ~~~
 
+That tracks the moving `main` branch. For a pinned, verifiable
+install, fetch the installer at an exact commit and pin the tree to
+the same commit — the installer refuses to run `./install` unless
+HEAD matches the pin, and prints the installed commit plus the
+tree installer's sha256:
+
+~~~bash
+COMMIT=<full 40-character commit hash>
+curl -fsSL "https://raw.githubusercontent.com/zarigata/RA/<commit>/install-ra.sh" -o install-ra.sh
+# replace <commit> with $COMMIT, read the script, then:
+RA_REPO_COMMIT="$COMMIT" bash install-ra.sh
+~~~
+
 Then open a new shell (or `source ~/.zshrc`) and type:
 
 ~~~bash

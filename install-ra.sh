@@ -5,6 +5,10 @@
 # clones FeverBug (formerly RA), runs the repo's ./install, and puts
 # `feverbug` (plus legacy `ra` / `anubis`) on PATH.
 # Safe to re-run: existing clones are updated (git pull --ff-only).
+# Pinned install: fetch this script at a commit and set
+# RA_REPO_COMMIT=<full 40-char hash> — the tree is verified to be
+# exactly that commit before ./install runs (pin wins over
+# RA_REPO_REF). Unset, the moving main branch is installed.
 set -euo pipefail
 
 REPO_URL="https://github.com/zarigata/RA.git"
@@ -23,6 +27,14 @@ case "${RA_INSTALL_DIR:-}" in
   *) die "RA_INSTALL_DIR must be an absolute path (got: $RA_INSTALL_DIR)" ;;
 esac
 DEST_DIR="${RA_INSTALL_ROOT:-$HOME/RA}"
+# P10.6c: exact-commit pin. Validate before any clone/fetch so a
+# hostile or abbreviated value installs nothing.
+REPO_COMMIT=""
+if [[ -n "${RA_REPO_COMMIT:-}" ]]; then
+  REPO_COMMIT="$(printf '%s' "$RA_REPO_COMMIT" | tr 'A-F' 'a-f')"
+  [[ "$REPO_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
+    || die "RA_REPO_COMMIT must be a full 40-character commit hash (got: $RA_REPO_COMMIT)"
+fi
 
 say "FEVERBUG (formerly RA) one-liner install"
 
@@ -171,6 +183,7 @@ fi
 # RA_REPO_URL / RA_REPO_REF let CI (and forks) install a pinned tree instead
 # of main — unset, the public default applies.
 REPO_URL="${RA_REPO_URL:-$REPO_URL}"
+FETCH_REF="${REPO_COMMIT:-${RA_REPO_REF:-main}}"
 if [[ -d "$DEST_DIR/.git" ]]; then
   say "updating existing clone at $DEST_DIR"
   # An explicit RA_REPO_URL that disagrees with the clone's origin
@@ -182,7 +195,7 @@ if [[ -d "$DEST_DIR/.git" ]]; then
       die "existing clone at $DEST_DIR tracks $ORIGIN_URL but RA_REPO_URL is $REPO_URL — unset RA_REPO_URL to update it, or move the clone aside to install from the other repository"
     fi
   fi
-  git -C "$DEST_DIR" fetch -q origin "${RA_REPO_REF:-main}" || die "git fetch failed (offline, or ref '${RA_REPO_REF:-main}' does not exist?)"
+  git -C "$DEST_DIR" fetch -q origin "$FETCH_REF" || die "git fetch failed (offline, or ref '$FETCH_REF' does not exist?${REPO_COMMIT:+ RA_REPO_COMMIT pin not found in the remote})"
   # P10.6c: never silently destroy local work on update. A dirty tree
   # or local commits ahead of the fetched ref stop the update unless
   # the user explicitly forces it (RA_INSTALL_FORCE=1).
@@ -191,7 +204,10 @@ if [[ -d "$DEST_DIR/.git" ]]; then
       die "existing clone at $DEST_DIR has uncommitted changes — commit/stash them, or re-run with RA_INSTALL_FORCE=1 to discard"
     fi
     AHEAD="$(git -C "$DEST_DIR" rev-list --count FETCH_HEAD..HEAD 2>/dev/null || echo 0)"
-    if [[ "$AHEAD" != "0" ]]; then
+    # An explicit RA_REPO_COMMIT pin is the operator ordering this
+    # exact tree (incl. moving back); it authorizes the reset.
+    # A dirty tree above is still refused without RA_INSTALL_FORCE.
+    if [[ "$AHEAD" != "0" && -z "$REPO_COMMIT" ]]; then
       die "existing clone at $DEST_DIR has $AHEAD local commit(s) not on the fetched ref — push/branch them, or re-run with RA_INSTALL_FORCE=1 to discard"
     fi
   fi
@@ -204,12 +220,27 @@ else
   say "cloning FeverBug → $DEST_DIR"
   git clone -q --depth 1 "$REPO_URL" "$DEST_DIR" \
     || die "clone failed from $REPO_URL (offline, or repository does not exist / is not accessible?)"
-  if [[ -n "${RA_REPO_REF:-}" ]]; then
-    git -C "$DEST_DIR" fetch -q origin "$RA_REPO_REF" \
-      || die "fetch of RA_REPO_REF '$RA_REPO_REF' failed (ref does not exist?) — clone left at $DEST_DIR, fix the ref and re-run"
+  if [[ -n "${RA_REPO_REF:-}" || -n "$REPO_COMMIT" ]]; then
+    git -C "$DEST_DIR" fetch -q origin "$FETCH_REF" \
+      || die "fetch of '$FETCH_REF' failed (ref does not exist?${REPO_COMMIT:+ RA_REPO_COMMIT pin not found in the remote}) — clone left at $DEST_DIR, fix the pin/ref and re-run"
     git -C "$DEST_DIR" reset -q --hard FETCH_HEAD \
-      || die "checkout of RA_REPO_REF '$RA_REPO_REF' failed in $DEST_DIR"
+      || die "checkout of '$FETCH_REF' failed in $DEST_DIR"
   fi
+fi
+
+# ---- pin verification + artifact checksum (before ./install) --------------
+INSTALLED_COMMIT="$(git -C "$DEST_DIR" rev-parse HEAD 2>/dev/null || true)"
+[[ "$INSTALLED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "cannot read installed commit in $DEST_DIR — refusing to run ./install"
+if [[ -n "$REPO_COMMIT" && "$INSTALLED_COMMIT" != "$REPO_COMMIT" ]]; then
+  die "RA_REPO_COMMIT pin mismatch: wanted $REPO_COMMIT but $DEST_DIR is at $INSTALLED_COMMIT — refusing to run ./install"
+fi
+say "installed commit: $INSTALLED_COMMIT"
+if [[ -f "$DEST_DIR/install-ra.sh" ]]; then
+  if needs sha256sum; then INSTALLER_SHA="$(sha256sum "$DEST_DIR/install-ra.sh" | awk '{ print tolower($1) }')"
+  elif needs shasum; then INSTALLER_SHA="$(shasum -a 256 "$DEST_DIR/install-ra.sh" | awk '{ print tolower($1) }')"
+  elif needs openssl; then INSTALLER_SHA="$(openssl dgst -sha256 "$DEST_DIR/install-ra.sh" | awk '{ print tolower($NF) }')"
+  else INSTALLER_SHA=""; fi
+  [[ -n "$INSTALLER_SHA" ]] && say "install-ra.sh sha256: $INSTALLER_SHA"
 fi
 
 # ---- repo install (PATH links + .env) --------------------------------------

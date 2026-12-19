@@ -318,6 +318,7 @@ ra/tests/bench-external-bar.test.ts
 ra/tests/harness-ablation-kinds.test.ts
 ra/tests/installer-dynamic.test.ts
 ra/tests/installer-bun-bootstrap.test.ts
+ra/tests/installer-commit-pin.test.ts
 ra/tests/brand-inventory.test.ts
 ra/tests/brand-registry.test.ts
 ra/tests/board-feverbug.test.ts

@@ -1,0 +1,52 @@
+W1-m user themes — theme picker listing (text frame, crew eyeball provisional, director eyeball = craft gate)
+source: listPalettes() with HOME=/tmp/ra-theme-home containing fever.json (valid) + broken.json (refused)
+
+--- width 40 ---
+  Stone          fg #e8e2d6  bg #171512 
+  Papyrus        fg #26221a  bg #f4efe4 
+  Obsidian       fg #e2e8f0  bg #0f172a 
+  Emerald        fg #ecfdf5  bg #064e3b 
+  Desert         fg #fef3c7  bg #78350f 
+  Neon           fg #ffffff  bg #000000 
+  Classic        fg #c0c0c0  bg #000080 
+  Monochrome     fg #ffffff  bg #111111 
+  Cyberpunk      fg #f43f5e  bg #1e1b4b 
+  Royal          fg #f3e8ff  bg #3b0764 
+  Sunset         fg #fff7ed  bg #431407 
+  Nord           fg #eceff4  bg #2e3440 
+  Pharaonic      fg #fef08a  bg #3f2c00 
+  Fever          fg #f4f0ff  bg #14101f 
+
+--- width 80 ---
+  Stone          fg #e8e2d6  bg #171512  accent #c89b4b
+  Papyrus        fg #26221a  bg #f4efe4  accent #8a6414
+  Obsidian       fg #e2e8f0  bg #0f172a  accent #38bdf8
+  Emerald        fg #ecfdf5  bg #064e3b  accent #34d399
+  Desert         fg #fef3c7  bg #78350f  accent #f59e0b
+  Neon           fg #ffffff  bg #000000  accent #00ffcc
+  Classic        fg #c0c0c0  bg #000080  accent #00ffff
+  Monochrome     fg #ffffff  bg #111111  accent #cccccc
+  Cyberpunk      fg #f43f5e  bg #1e1b4b  accent #06b6d4
+  Royal          fg #f3e8ff  bg #3b0764  accent #c084fc
+  Sunset         fg #fff7ed  bg #431407  accent #fb923c
+  Nord           fg #eceff4  bg #2e3440  accent #88c0d0
+  Pharaonic      fg #fef08a  bg #3f2c00  accent #fbbf24
+  Fever          fg #f4f0ff  bg #14101f  accent #ac91ff
+
+--- width 120 ---
+  Stone          fg #e8e2d6  bg #171512  accent #c89b4b
+  Papyrus        fg #26221a  bg #f4efe4  accent #8a6414
+  Obsidian       fg #e2e8f0  bg #0f172a  accent #38bdf8
+  Emerald        fg #ecfdf5  bg #064e3b  accent #34d399
+  Desert         fg #fef3c7  bg #78350f  accent #f59e0b
+  Neon           fg #ffffff  bg #000000  accent #00ffcc
+  Classic        fg #c0c0c0  bg #000080  accent #00ffff
+  Monochrome     fg #ffffff  bg #111111  accent #cccccc
+  Cyberpunk      fg #f43f5e  bg #1e1b4b  accent #06b6d4
+  Royal          fg #f3e8ff  bg #3b0764  accent #c084fc
+  Sunset         fg #fff7ed  bg #431407  accent #fb923c
+  Nord           fg #eceff4  bg #2e3440  accent #88c0d0
+  Pharaonic      fg #fef08a  bg #3f2c00  accent #fbbf24
+  Fever          fg #f4f0ff  bg #14101f  accent #ac91ff
+
+problems (refused by name): [{"file":"broken.json","reason":"missing field(s): background, accent, muted, success, warning, error"}]

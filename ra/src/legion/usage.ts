@@ -10,7 +10,9 @@
 //
 // Reconciliation rules (no invisible spend, no double count):
 //   - every report carries an id; a repeated id is a duplicate report
-//     of the same spend and is ignored (counted, never re-added);
+//     of the same spend and is ignored (counted, never re-added) —
+//     ids are run-unique: the lead passes one shared registry across
+//     tasks, so the same id reported by two tasks counts once;
 //   - a report marked `inSession` (or whose id is the task itself) is
 //     already inside the base usage and is skipped, not re-added;
 //   - hostile numbers never poison totals: NaN/Infinity/negative
@@ -88,9 +90,14 @@ export function reconcileUsage(
   base: unknown,
   appended: readonly UsageReport[] | undefined,
   selfId?: string,
+  /** Shared run-wide registry of report ids already accounted for.
+   * The lead passes one set across every task in a run, so a spend
+   * re-reported by a second task (or salvaged from a failed task and
+   * re-reported by its retry) is never counted twice. Absent = a
+   * fresh per-call registry (single-task callers unchanged). */
+  seen: Set<string> = new Set<string>(),
 ): ReconciledUsage {
   const b = sanitiseUsage(base);
-  const seen = new Set<string>();
   let appendedTokensIn = 0;
   let appendedTokensOut = 0;
   let appendedCostUsd: number | undefined;
@@ -104,11 +111,19 @@ export function reconcileUsage(
       reportsIgnored++;
       continue;
     }
-    if (report.inSession || (selfId !== undefined && id === selfId) || seen.has(id)) {
+    if (seen.has(id)) {
       reportsIgnored++;
       continue;
     }
+    // First sight claims the id even when the report itself is
+    // skipped (in-session / self re-report): that spend is already
+    // inside some base usage, so a later appended re-report of the
+    // same id — same task or another — must not add it again.
     seen.add(id);
+    if (report.inSession || (selfId !== undefined && id === selfId)) {
+      reportsIgnored++;
+      continue;
+    }
     const u = sanitiseUsage(report);
     appendedTokensIn = add(appendedTokensIn, u.tokensIn);
     appendedTokensOut = add(appendedTokensOut, u.tokensOut);
@@ -138,7 +153,7 @@ export function reconcileUsage(
  * `usage` (base) and/or `appendedUsage` to the error they throw;
  * anything else reads as no reported spend.
  */
-export function usageFromError(err: unknown, selfId?: string): ReconciledUsage {
+export function usageFromError(err: unknown, selfId?: string, seen?: Set<string>): ReconciledUsage {
   const e = (err ?? {}) as { usage?: unknown; appendedUsage?: UsageReport[] };
-  return reconcileUsage(e.usage, Array.isArray(e.appendedUsage) ? e.appendedUsage : undefined, selfId);
+  return reconcileUsage(e.usage, Array.isArray(e.appendedUsage) ? e.appendedUsage : undefined, selfId, seen);
 }

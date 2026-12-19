@@ -221,12 +221,67 @@ describe("run record", () => {
       runLlm: async () => ({ text: "done", tokensIn: 10, tokensOut: 2, costUsd: 0.01, appendedUsage: [{ id: "nested-x", tokensIn: 3, tokensOut: 1, costUsd: 0.001 }] }),
     });
     expect(exit).toBe(0);
-    // planner + builder + verify each append 3/1.
-    expect(record.totals.appendedTokensIn).toBe(9);
-    expect(record.totals.appendedTokensOut).toBe(3);
+    // planner + builder + verify each report the SAME id "nested-x":
+    // run-wide dedupe counts that spend once, later reports ignored.
+    expect(record.totals.appendedTokensIn).toBe(3);
+    expect(record.totals.appendedTokensOut).toBe(1);
     expect(record.totals.tokensIn).toBe(record.results.reduce((s, r) => s + r.tokensIn, 0));
     const llm = record.results.filter((r) => r.appendedTokensIn !== undefined);
     expect(llm.length).toBe(3);
     expect(llm[0]!.usageReportsAppended).toBe(1);
+  });
+});
+
+describe("cross-task duplicate report ids (509 residual)", () => {
+  test("shared registry: same id across tasks counts once, in-session first sight claims it", () => {
+    const seen = new Set<string>();
+    const a = reconcileUsage({ tokensIn: 100, tokensOut: 0 }, [
+      { id: "shared-nested", tokensIn: 30, tokensOut: 5 },
+      { id: "in-base", tokensIn: 100, tokensOut: 0, inSession: true },
+    ], "task-a", seen);
+    const b = reconcileUsage({ tokensIn: 50, tokensOut: 0 }, [
+      { id: "shared-nested", tokensIn: 30, tokensOut: 5 }, // re-report by another task
+      { id: "in-base", tokensIn: 100, tokensOut: 0 }, // was in task-a's base
+      { id: "task-b-only", tokensIn: 7, tokensOut: 1 },
+    ], "task-b", seen);
+    expect(a.appendedTokensIn).toBe(30);
+    expect(b.appendedTokensIn).toBe(7);
+    expect(b.appendedTokensOut).toBe(1);
+    expect(b.reportsAppended).toBe(1);
+    expect(b.reportsIgnored).toBe(2);
+    // Error salvage shares the registry too (retry re-report ignored).
+    const err = Object.assign(new Error("x"), { appendedUsage: [{ id: "task-b-only", tokensIn: 7, tokensOut: 1 }] });
+    expect(usageFromError(err, "task-c", seen).appendedTokensIn).toBe(0);
+  });
+
+  test("LegionLead: two tasks reporting one nested spend count it once run-wide", async () => {
+    const dir = tmpProject();
+    const lead = new LegionLead({
+      project: "usage-cross-task",
+      cwd: dir,
+      config: { projectBudgetTokens: 1_000_000 },
+      runLlm: async ({ task }) => ({
+        text: task.id, tokensIn: 100, tokensOut: 10, costUsd: 0.1,
+        appendedUsage: [
+          { id: "shared-nested", tokensIn: 30, tokensOut: 5, costUsd: 0.03 },
+          { id: `${task.id}-own`, tokensIn: 1, tokensOut: 1 },
+        ],
+      }),
+    });
+    const tasks = [
+      { id: "planner", title: "plan", role: "planner" as const, prompt: "plan" },
+      { id: "builder", title: "build", role: "builder" as const, prompt: "build", after: ["planner"] },
+    ];
+    const report = await lead.run(tasks);
+    // Base 200/20 + shared 30/5 once + own 1/1 each.
+    expect(report.totals.tokensIn).toBe(232);
+    expect(report.totals.tokensOut).toBe(27);
+    expect(report.totals.appendedTokensIn).toBe(32);
+    const builder = report.results.find((r) => r.taskId === "builder")!;
+    expect(builder.usageReportsAppended).toBe(1);
+    expect(builder.usageReportsIgnored).toBe(1);
+    // A fresh run() resets the registry: same ids count again.
+    const again = await lead.run(tasks);
+    expect(again.totals.tokensIn).toBe(232);
   });
 });

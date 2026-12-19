@@ -100,6 +100,10 @@ export class LegionLead {
   readonly claims = new ScopeClaims();
   readonly scheduler: Scheduler;
   private leadId: string;
+  /** Run-wide appended-usage report ids already accounted for
+   * (ROADMAP 509 residual): reset per run(), shared across tasks
+   * so a spend re-reported by a second task counts once. */
+  private seenUsageReportIds = new Set<string>();
 
   constructor(private opts: LegionLeadOptions) {
     const { config, errors } = validateLegionConfig(opts.config ?? {});
@@ -161,6 +165,7 @@ export class LegionLead {
       throw new Error(`legion roster ${tasks.length} exceeds cap ${this.config.maxSubagents} (hard cap 128)`);
     }
     const started = Date.now();
+    this.seenUsageReportIds = new Set<string>();
     await this.emit({
       id: this.leadId,
       role: "lead",
@@ -571,7 +576,7 @@ export class LegionLead {
       // subagent reports (spend session messages don't carry) exactly
       // once; totals, budget settle and the lane ledger all see the
       // reconciled figure — no invisible spend, no double count.
-      const usage = reconcileUsage(outcome, outcome.appendedUsage, task.id);
+      const usage = reconcileUsage(outcome, outcome.appendedUsage, task.id, this.seenUsageReportIds);
       this.settleUsage(task.id, model, usage, outcome.tokensEstimated ?? false);
       return {
         taskId: task.id,
@@ -594,7 +599,7 @@ export class LegionLead {
       // A subagent that spent tokens and then failed still spent
       // them: salvage any usage the error carries instead of
       // recording a clean zero (ROADMAP 509).
-      const usage = usageFromError(e, task.id);
+      const usage = usageFromError(e, task.id, this.seenUsageReportIds);
       this.settleUsage(task.id, model, usage, false);
       // Tool calls executed before the failure still happened (P11.2).
       const salvagedCalls = (e as { toolCalls?: unknown } | null)?.toolCalls;

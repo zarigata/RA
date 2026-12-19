@@ -272,3 +272,25 @@ describe("ra usage CLI", () => {
     expect(readFileSync(join(home, ".ra", "usage-lanes.json"), "utf-8")).toContain("volume");
   });
 });
+
+describe("huge/hostile token counts (509 residual)", () => {
+  test("counts above 2^31 record in full instead of wrapping to zero", () => {
+    const ledger = new LaneLedger(path, windows({ volume: { tokenCap: 0, windowMs: 60_000 } }), () => T0);
+    ledger.record("feverdream/minimax-m2.5", { tokensIn: 3_000_000_000, tokensOut: 2_147_483_648, estimated: false }, T0);
+    ledger.record("feverdream/minimax-m2.5", { tokensIn: 1.2, tokensOut: Number.NaN, estimated: true }, T0);
+    const s = ledger.state("volume", T0);
+    expect(s.measuredTokens).toBe(5_147_483_648);
+    expect(s.estimatedTokens).toBe(2); // fractional ceils, NaN reads 0
+    expect(s.usedTokens).toBe(5_147_483_650);
+  });
+
+  test("absurd counts saturate at MAX_SAFE_INTEGER, never wrap or NaN", () => {
+    const ledger = new LaneLedger(path, windows(), () => T0);
+    ledger.record("feverdream/minimax-m2.5", { tokensIn: 1e30, tokensOut: Number.POSITIVE_INFINITY, estimated: false }, T0);
+    ledger.record("feverdream/minimax-m2.5", { tokensIn: 1e30, tokensOut: -5, estimated: false }, T0);
+    const s = ledger.state("volume", T0);
+    expect(s.measuredTokens).toBe(Number.MAX_SAFE_INTEGER);
+    expect(Number.isFinite(s.usedTokens)).toBe(true);
+    expect(s.capped).toBe(true);
+  });
+});

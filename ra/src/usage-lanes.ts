@@ -19,7 +19,7 @@ import { BRAND } from "./brand.ts";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { writeJsonAtomic, estimateTokensFromChars, tagModel } from "../../anubis/src/cost.ts";
+import { writeJsonAtomic, estimateTokensFromChars, tagModel, addTokenCounts } from "../../anubis/src/cost.ts";
 import { LANES, laneForModel, type Lane } from "./lanes.ts";
 
 /** Named config failure for lane windows (CLI maps it to exit 3). */
@@ -374,12 +374,16 @@ export class LaneLedger {
     const lane = laneForModel(model);
     this.rollover(lane, now);
     const w = this.file.lanes[lane];
+    // Saturating adds (ROADMAP 509 residual): the old bitwise
+    // coercion wrapped counts above 2^31 negative and the max(0, …)
+    // guard erased the spend, so pacing under-counted exactly when
+    // a window was most spent.
     if (usage.estimated) {
-      w.estimatedTokensIn += Math.max(0, usage.tokensIn | 0);
-      w.estimatedTokensOut += Math.max(0, usage.tokensOut | 0);
+      w.estimatedTokensIn = addTokenCounts(w.estimatedTokensIn, usage.tokensIn);
+      w.estimatedTokensOut = addTokenCounts(w.estimatedTokensOut, usage.tokensOut);
     } else {
-      w.tokensIn += Math.max(0, usage.tokensIn | 0);
-      w.tokensOut += Math.max(0, usage.tokensOut | 0);
+      w.tokensIn = addTokenCounts(w.tokensIn, usage.tokensIn);
+      w.tokensOut = addTokenCounts(w.tokensOut, usage.tokensOut);
     }
     w.requests += 1;
     w.updatedAt = now;

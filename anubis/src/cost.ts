@@ -283,7 +283,24 @@ export function loadUsage(): Record<string, UsageEntry> {
  * cannot produce corrupt rows. Full fix = lock file or per-process merge.
  */
 const finiteNonNeg = (v: unknown): number =>
-  typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(v, Number.MAX_SAFE_INTEGER) : 0;
+
+/**
+ * Hostile-input-proof one token count (ROADMAP 509 residual): NaN /
+ * Infinity / negative / non-number read as 0, fractional ceils (never
+ * under-count spend), absurd counts cap at MAX_SAFE_INTEGER. The old
+ * bitwise coercion wrapped counts above 2^31 negative, so the max(0, …)
+ * guard silently erased real spend from the ledgers.
+ */
+export function sanitiseTokenCount(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(Math.ceil(value), Number.MAX_SAFE_INTEGER);
+}
+
+/** Saturating token sum: totals stay exact integers, never wrap. */
+export function addTokenCounts(a: number, b: number): number {
+  return Math.min(sanitiseTokenCount(a) + sanitiseTokenCount(b), Number.MAX_SAFE_INTEGER);
+}
 
 /** Normalize one usage entry; wrong-typed counters become 0, never NaN/string-concat. */
 function normalizeUsageEntry(model: string, raw: unknown): UsageEntry {
@@ -404,8 +421,8 @@ export function addUsage(
   profile?: string,
 ): Record<string, UsageEntry> {
   const cur = usage[model] ?? { model, inputTokens: 0, outputTokens: 0 };
-  cur.inputTokens += Math.max(0, inputTokens | 0);
-  cur.outputTokens += Math.max(0, outputTokens | 0);
+  cur.inputTokens = addTokenCounts(cur.inputTokens, inputTokens);
+  cur.outputTokens = addTokenCounts(cur.outputTokens, outputTokens);
   if (profile) cur.profile = profile;
   usage[model] = cur;
   saveUsage(usage);
@@ -472,8 +489,8 @@ function recordSessionUsage(session: string, model: string, inputTokens: number,
   const data = loadSessionUsage();
   const perModel = data[session] ?? {};
   const cur = perModel[model] ?? { model, inputTokens: 0, outputTokens: 0 };
-  cur.inputTokens += Math.max(0, inputTokens | 0);
-  cur.outputTokens += Math.max(0, outputTokens | 0);
+  cur.inputTokens = addTokenCounts(cur.inputTokens, inputTokens);
+  cur.outputTokens = addTokenCounts(cur.outputTokens, outputTokens);
   perModel[model] = cur;
   data[session] = perModel;
   saveSessionUsage(data);

@@ -15,6 +15,8 @@ import {
   clearPriceOverrides,
   loadUsageJson,
   writeJsonAtomic,
+  sanitiseTokenCount,
+  addTokenCounts,
 } from "../src/cost.ts";
 
 describe("cost estimation", () => {
@@ -243,5 +245,36 @@ describe("per-provider price overrides (D2)", () => {
     setPriceOverrides(priceOverridesFromConfig({ provider: { x: { models: { y: { cost: { input: "bad", output: -1 } } } } } }));
     expect(priceFor("x/y")).toEqual({ in: 0, out: 0 });
     expect(priceFor("other/unknown")).toEqual({ in: 0, out: 0 });
+  });
+});
+
+describe("token-count sanitising (509 residual: no 2^31 wrap)", () => {
+  test("counts above 2^31 survive; hostile values read 0; fractional ceils", () => {
+    expect(sanitiseTokenCount(3_000_000_000)).toBe(3_000_000_000);
+    expect(sanitiseTokenCount(2_147_483_648)).toBe(2_147_483_648);
+    expect(sanitiseTokenCount(1.2)).toBe(2);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -5, 0, "100", null, undefined]) {
+      expect(sanitiseTokenCount(bad)).toBe(0);
+    }
+    expect(sanitiseTokenCount(1e30)).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  test("sums saturate at MAX_SAFE_INTEGER instead of wrapping", () => {
+    expect(addTokenCounts(3_000_000_000, 3_000_000_000)).toBe(6_000_000_000);
+    expect(addTokenCounts(Number.MAX_SAFE_INTEGER, 1e30)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(addTokenCounts(Number.NaN, 5)).toBe(5);
+  });
+
+  test("persisted huge counters load capped, never negative or NaN", () => {
+    const d = mkdtempSync(join(tmpdir(), "ra-cost-huge-"));
+    try {
+      const p = join(d, "usage.json");
+      writeFileSync(p, JSON.stringify({ m: { model: "m", inputTokens: 1e30, outputTokens: 3_000_000_000 } }));
+      const loaded = loadUsageJson(p);
+      expect(loaded.m!.inputTokens).toBe(Number.MAX_SAFE_INTEGER);
+      expect(loaded.m!.outputTokens).toBe(3_000_000_000);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

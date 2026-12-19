@@ -1,5 +1,7 @@
 // src/lan.ts — LAN host discovery (pure + IO, testable with mocks)
 
+import { probeJson, validModelNames, type ProbeFetch } from "./probe-fetch.ts";
+
 export interface LanPortDef {
   port: number;
   provider: string;
@@ -24,16 +26,14 @@ export async function scanHost(
   host: string,
   port: number,
   timeoutMs = 300,
+  fetchImpl?: ProbeFetch,
 ): Promise<string[] | null> {
-  const url = `http://${host}:${port}/v1/models`;
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    const res = await fetch(url, { signal: ctrl.signal });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { data?: Array<{ id: string }> };
-    return (data.data ?? []).map((m) => m.id);
+    const data = await probeJson(`http://${host}:${port}/v1/models`, { timeoutMs, fetchImpl });
+    const list = (data as { data?: unknown } | null)?.data;
+    if (!Array.isArray(list)) return null;
+    return validModelNames(list, (m) =>
+      m && typeof m === "object" ? (m as { id?: unknown }).id : undefined);
   } catch {
     return null;
   }

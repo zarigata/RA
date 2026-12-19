@@ -2,6 +2,7 @@
 
 import { RA_USER_AGENT } from "./provider-error.ts";
 import { BRAND } from "../../ra/src/brand.ts";
+import { probeJson, redactProbeUrl, validModelNames, type ProbeFetch } from "./probe-fetch.ts";
 
 export interface PingResult {
   name: string;
@@ -39,43 +40,41 @@ export function profileNotableRegex(
   return notableRegex(cfg?.small_model, cfg?.model, ...lanModels);
 }
 
-export async function pingUrl(name: string, url: string, timeoutMs = 3000, notable: RegExp = notableRegex()): Promise<PingResult> {
+export async function pingUrl(name: string, url: string, timeoutMs = 3000, notable: RegExp = notableRegex(), fetchImpl?: ProbeFetch): Promise<PingResult> {
   const base = url.replace(/\/v1\/?$/, "").replace(/\/$/, "");
+  const shown = redactProbeUrl(base);
   const t0 = Date.now();
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    const res = await fetch(`${base}/api/tags`, { signal: ctrl.signal });
-    clearTimeout(timer);
-    const ms = Date.now() - t0;
-    if (!res.ok) return { name, url: base, ok: false, ms, error: `HTTP ${res.status}` };
-    const data = (await res.json()) as { models?: Array<{ name?: string; model?: string }> };
-    const names = (data.models ?? [])
-      .map((m) => m.name ?? m.model ?? "")
-      .filter(Boolean);
-    return { name, url: base, ok: true, ms, models: names.length, notable: names.filter((n) => notable.test(n)).slice(0, 4) };
+    const data = await probeJson(`${base}/api/tags`, { timeoutMs, fetchImpl });
+    const models = (data as { models?: unknown } | null)?.models;
+    if (!Array.isArray(models)) {
+      return { name, url: shown, ok: false, ms: Date.now() - t0, error: "malformed response (no models list)" };
+    }
+    const names = validModelNames(models, (m) =>
+      m && typeof m === "object" ? ((m as { name?: unknown }).name ?? (m as { model?: unknown }).model) : undefined);
+    return { name, url: shown, ok: true, ms: Date.now() - t0, models: names.length, notable: names.filter((n) => notable.test(n)).slice(0, 4) };
   } catch (e) {
-    return { name, url: base, ok: false, ms: Date.now() - t0, error: String(e) };
+    return { name, url: shown, ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
   }
 }
 
-export async function pingCloud(baseURL: string, apiKey: string, timeoutMs = 5000): Promise<PingResult> {
+export async function pingCloud(baseURL: string, apiKey: string, timeoutMs = 5000, fetchImpl?: ProbeFetch): Promise<PingResult> {
   const base = baseURL.replace(/\/$/, "");
+  const shown = redactProbeUrl(base);
   const t0 = Date.now();
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    const res = await fetch(`${base}/models`, {
+    const data = await probeJson(`${base}/models`, {
+      timeoutMs,
+      fetchImpl,
       headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": RA_USER_AGENT },
-      signal: ctrl.signal,
     });
-    clearTimeout(timer);
-    const ms = Date.now() - t0;
-    if (!res.ok) return { name: "cloud", url: base, ok: false, ms, error: `HTTP ${res.status}` };
-    const data = (await res.json()) as { data?: unknown[] };
-    return { name: "cloud", url: base, ok: true, ms, models: data.data?.length ?? 0 };
+    const list = (data as { data?: unknown } | null)?.data;
+    if (!Array.isArray(list)) {
+      return { name: "cloud", url: shown, ok: false, ms: Date.now() - t0, error: "malformed response (no models list)" };
+    }
+    return { name: "cloud", url: shown, ok: true, ms: Date.now() - t0, models: list.length };
   } catch (e) {
-    return { name: "cloud", url: base, ok: false, ms: Date.now() - t0, error: String(e) };
+    return { name: "cloud", url: shown, ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
   }
 }
 

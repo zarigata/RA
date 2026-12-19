@@ -540,6 +540,31 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   truncation above 2^31 tokens; cross-task duplicate report ids;
   side-call budget breach surfaces at the next main-turn check, not
   mid-side-call.
+  *Ledger/dedupe residuals closed 2026-12-18 (loop iteration,
+  `f2e1ac1`):* the bitwise coercion in lane-ledger `record()` and
+  cost-ledger `addUsage`/`recordSessionUsage` wrapped counts above
+  2^31 negative, so the max(0, …) guard erased real spend exactly
+  when a window was most spent. Now shared `sanitiseTokenCount`/
+  `addTokenCounts` (`anubis/src/cost.ts`): NaN/Infinity/negative→0,
+  fractional ceils, absurd caps + sums saturate at
+  MAX_SAFE_INTEGER; persisted huge counters load capped.
+  Cross-task dedupe: `reconcileUsage`/`usageFromError` take a
+  shared run-wide report-id registry; `LegionLead` resets it per
+  `run()` and shares it across tasks (success + error-salvage
+  paths), first sight claims an id even when skipped as
+  in-session/self — the same nested spend re-reported by a second
+  task or a retry counts once (ids are run-unique by contract).
+  Proof: +7 tests (legion-usage cross-task/run-reset, usage-lanes
+  >2^31 + saturation, cost sanitise/saturate/load-cap; run-record
+  same-id expectation updated to count-once); scoped 55/0,
+  neighbours legion/legion-run/router-lanes/side-call/moa-usage
+  58/0; negative control pre-fix 6 fail + 1 error; full ra offline
+  temp-HOME 2 chunks 4,591 pass / 3 fail — pack-inventory
+  temp-HOME x2 (solo real-HOME 7/0) + brand-inventory drift
+  (regen, solo 12/0) -> effective 4,594/0; anubis full 414 pass /
+  5 skip / 0 across 43 files. No UI changed, no screenshots.
+  Residual: side-call budget breach surfaces at the next main-turn
+  check, not mid-side-call.
 - [ ] Tool-catalog economy (2026-12-06 meta-watch): omit echoed tool catalogs, defer tool-search indexing, pinned-tools + search discovery for large catalogs (Codex 0.174, OpenCode Code Mode). Proof = per-turn catalog tokens drop measurably on bench with zero task-success regression.
   *Partial 2026-12-18 (loop iteration, `d37d0a9`):* gap verified —
   MCP catalog silently truncated at 20 in the system prompt, tools

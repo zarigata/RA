@@ -1423,6 +1423,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     env fail. No visible surface changed, no screenshots.
     Residual: tail-apply throw after stream end needs no
     teardown (socket already closed).
+  - [x] **W1-m residual: update-check fetch body-cap audit**
+    **DONE 2026-12-19 (loop iteration, 0968ea3):** `ra update`'s
+    GitHub releases check (`ra/src/update.ts`) awaited fetch with
+    NO deadline and buffered `res.json()` unbounded — a wedged
+    endpoint or captive portal could hang the command forever or
+    stream until OOM; 404/non-ok dropped the body unread (socket
+    held); error text echoed raw to the terminal. Now: named
+    deadline (10s PROVISIONAL, 60s ceiling clamp) races fetch AND
+    body even if the fetch impl ignores abort, streamed 1MiB cap
+    (PROVISIONAL) enforced before parse, unread bodies cancelled,
+    `tag_name` shape-validated (string, <=128 chars), empty/
+    malformed/invalid-JSON named instead of silent up-to-date,
+    error text control-stripped + length-capped; honest 404/
+    offline wording byte-preserved. Proof:
+    `ra/tests/update-check-offline.test.ts` 10/0 registered
+    offline (mocked lane: happy/chunked, never-answering fetch,
+    slow-drip body, oversize+reader-cancel, 404/403 body-cancel,
+    hostile tag shapes, empty body, scrubbed offline error),
+    negative control cap+cancel neutered 2 fail -> restored 10/0,
+    neighbours init-trust-mcp+prose-residuals+offline-drift 29/0
+    combined; full ra offline list 4 chunks temp-HOME nice'd
+    4,848 pass / 3 fail — 2 pack-inventory (counts other projects'
+    live trees, env) + 1 brand-inventory drift (regen, 12/0) ->
+    effective 4,849 pass / 2 known env fail; anubis offline list
+    481 pass / 2 skip / 0 fail across 47 files. Capture
+    `docs/assets/w1m-update-check-bounds.txt` (mocked wedged/
+    offline/newer; crew eyeball provisional, director eyeball =
+    craft gate). Residual: none named for this surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

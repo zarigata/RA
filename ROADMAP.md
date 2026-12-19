@@ -1353,6 +1353,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     No visible surface changed, no screenshots. Residual:
     streaming frame/content bounds (incremental parse, idle vs
     total deadline — per-path design).
+  - [x] **W1-m residual: streaming frame/content bounds**
+    **DONE 2026-12-19 (loop iteration, 13819fc; queued from the
+    chat/warm residual above):** all three streaming paths audited
+    (ollama native NDJSON, ollama/OpenAI-compat SSE, anthropic
+    SSE) — each had only the 180s total deadline: unframed buffer
+    unbounded (peer never sends a boundary), accumulated
+    content/thinking/tool-call args unbounded, no idle-gap
+    deadline (slow-drip held the turn to the total deadline),
+    chatStream diagnostic frame-shape set unbounded. Fix is one
+    shared guard `StreamBounds` in `anubis/src/provider-body.ts`:
+    1MiB PROVISIONAL per-frame/line/remainder cap, 16MiB
+    PROVISIONAL total wire cap (= chat cap; also bounds content/
+    thinking/tool args, which cannot exceed wire bytes), 120s
+    PROVISIONAL idle-gap deadline per read (prefill/thinking
+    pauses + anthropic pings; `streamIdleMs` override seam,
+    invalid falls back), non-byte chunk refused, reader cancelled
+    + socket aborted on breach, named ProviderBodyError kinds
+    (stream-frame-oversize/stream-total-oversize/stream-idle)
+    distinct from malformed/provider errors, frame-shape set
+    capped at 64. Well-behaved streams byte-identical (checks
+    only). Proof: `anubis/tests/stream-bounds.test.ts` 16/0
+    registered offline (localhost fixture, mocked lane: all 3
+    paths x valid byte-identical, never-terminating oversize
+    frame, idle gap at 300ms override, ~19MiB accumulated
+    content, malformed mid-stream still malformed), negative
+    control guard neutered SSE subset 1 pass / 3 fail ->
+    restored, neighbours 102/0 across 5 files, anubis offline
+    list 471 pass / 2 skip / 0 fail across 46 files; ra offline
+    chunk 1/4 temp-HOME nice'd 1,419/0, remaining chunks not run
+    (hard return clock; ra/ code untouched this slice),
+    targeted brand-inventory+offline-drift 15/0 after brand
+    regen. No visible surface changed, no screenshots.
+    Residual: ra full-list chunks 2-4 unrun this iteration
+    (clock); error-frame throw inside apply still leaves reader
+    uncancelled until total deadline (pre-existing, all paths);
+    idle default 120s unmeasured against live slow local models
+    (mocked lane only, PROVISIONAL).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

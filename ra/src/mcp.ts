@@ -191,6 +191,61 @@ export async function fetchMcpGuarded(url: string, init: RequestInit, fetchImpl:
   throw new Error("MCP HTTP: too many redirects (>5)");
 }
 
+/** Offline-honesty caps for MCP HTTP/OAuth (PROVISIONAL, director may
+ *  retune): a broken or hostile server must not hang the client forever
+ *  or stream an unbounded body into memory. */
+export const MCP_HTTP_CAPS = {
+  timeoutMs: 10_000,
+  maxBodyBytes: 8 * 1024 * 1024,
+  oauthTimeoutMs: 10_000,
+  maxTokenBytes: 65_536,
+} as const;
+
+/** Read a response body with a hard byte cap; over-cap is refused by
+ *  name and the stream cancelled, never buffered unbounded. */
+async function readMcpBodyCapped(res: Response, cap: number, what: string): Promise<string> {
+  if (!res.body) {
+    const text = await res.text();
+    if (text.length > cap) throw new Error(`${what} exceeds ${cap} bytes — refused by name (nothing trusted)`);
+    return text;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0; let out = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > cap) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`${what} exceeds ${cap} bytes — refused by name (nothing trusted)`);
+    }
+    out += decoder.decode(value, { stream: true });
+  }
+  return out + decoder.decode();
+}
+
+/** Race work against a named deadline so a fetch impl that ignores the
+ *  abort signal still cannot hang the caller past the timeout. */
+async function raceMcpDeadline<T>(work: Promise<T>, timeoutMs: number, what: string, callerSignal?: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${timeoutMs} ms — check the server is reachable, then run: ra mcp status`)), timeoutMs);
+    if (callerSignal) {
+      onAbort = () => reject(new Error(`${what} cancelled by caller`));
+      if (callerSignal.aborted) onAbort();
+      else callerSignal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+  deadline.catch(() => {});
+  try { return await Promise.race([work, deadline]); }
+  finally {
+    if (timer) clearTimeout(timer);
+    if (callerSignal && onAbort) callerSignal.removeEventListener("abort", onAbort);
+  }
+}
+
 /** Redact an MCP URL for logs/errors/diagnostics: userinfo stripped, query
  *  values replaced (keys kept), length capped. A token in ?token= or
  *  user:pass@ must never reach a log line. */
@@ -446,6 +501,7 @@ export class McpOAuthManager {
     tokenUrl: string,
     code: string,
     verifier: string,
+    opts: { fetchImpl?: FetchImpl; timeoutMs?: number } = {},
   ): Promise<{ access_token: string; token_type?: string; expires_in?: number }> {
     const body = new URLSearchParams({
       grant_type: "authorization_code",
@@ -456,15 +512,38 @@ export class McpOAuthManager {
     if (this.oauth.clientSecret) body.set("client_secret", this.oauth.clientSecret);
     if (this.oauth.redirectUri) body.set("redirect_uri", this.oauth.redirectUri);
 
-    const res = await fetchMcpGuarded(tokenUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-    });
-    if (!res.ok) throw new Error(`OAuth token exchange failed: ${res.status}`);
-    const tokens = await res.json();
-    this.cachedToken = tokens.access_token;
-    return tokens;
+    const timeoutMs = opts.timeoutMs ?? MCP_HTTP_CAPS.oauthTimeoutMs;
+    let res: Response;
+    try {
+      res = await raceMcpDeadline(fetchMcpGuarded(tokenUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
+      }, opts.fetchImpl ?? fetch), timeoutMs, `OAuth token exchange at ${redactMcpUrl(tokenUrl)}`);
+    } catch (e) {
+      if (e instanceof Error && /timed out|cancelled|SSRF guard|refused|too many redirects/.test(e.message)) throw e;
+      // Never echo code/verifier/secret: cause only, scrubbed + bounded.
+      throw new Error(`OAuth token exchange at ${redactMcpUrl(tokenUrl)} failed (${scrubMcpText(e instanceof Error ? e.message : String(e)).slice(0, 200)}) — check the authorization server, then retry sign-in`);
+    }
+    if (!res.ok) throw new Error(`OAuth token exchange failed: HTTP ${res.status} at ${redactMcpUrl(tokenUrl)} — the code may be expired or already used; restart sign-in (response body not echoed)`);
+    const text = await raceMcpDeadline(
+      readMcpBodyCapped(res, MCP_HTTP_CAPS.maxTokenBytes, `OAuth token response from ${redactMcpUrl(tokenUrl)}`),
+      timeoutMs, `OAuth token exchange at ${redactMcpUrl(tokenUrl)}`);
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch {
+      throw new Error(`OAuth token exchange at ${redactMcpUrl(tokenUrl)} returned malformed JSON — refused by name (body not echoed)`);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      throw new Error(`OAuth token exchange at ${redactMcpUrl(tokenUrl)} returned a non-object body — refused by name`);
+    const tokens = parsed as Record<string, unknown>;
+    if (typeof tokens.access_token !== "string" || !tokens.access_token || tokens.access_token.length > 8192)
+      throw new Error(`OAuth token exchange at ${redactMcpUrl(tokenUrl)} returned no usable access_token — refused by name (nothing cached)`);
+    const out: { access_token: string; token_type?: string; expires_in?: number } = { access_token: tokens.access_token };
+    if (typeof tokens.token_type === "string" && tokens.token_type.length <= 64) out.token_type = tokens.token_type;
+    if (typeof tokens.expires_in === "number" && Number.isFinite(tokens.expires_in) && tokens.expires_in >= 0) out.expires_in = tokens.expires_in;
+    this.cachedToken = out.access_token;
+    return out;
   }
 
   /** Set a token directly (e.g. from a manual flow). */
@@ -483,7 +562,17 @@ export class McpHttpClient {
   private nextId = 1;
   private oauthManager: McpOAuthManager | null = null;
 
-  constructor(private config: McpHttpServerConfig, private signal?: AbortSignal) {
+  private fetchImpl: FetchImpl;
+  private timeoutMs: number;
+  private maxBodyBytes: number;
+  constructor(
+    private config: McpHttpServerConfig,
+    private signal?: AbortSignal,
+    opts: { fetchImpl?: FetchImpl; timeoutMs?: number; maxBodyBytes?: number } = {},
+  ) {
+    this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.timeoutMs = opts.timeoutMs ?? MCP_HTTP_CAPS.timeoutMs;
+    this.maxBodyBytes = opts.maxBodyBytes ?? MCP_HTTP_CAPS.maxBodyBytes;
     if (config.oauth) {
       this.oauthManager = new McpOAuthManager(config.oauth);
     }
@@ -501,6 +590,11 @@ export class McpHttpClient {
   }
 
   private async send(msg: unknown): Promise<JsonRpcResponse | null> {
+    return raceMcpDeadline(this.sendInner(msg), this.timeoutMs,
+      `MCP HTTP request to ${redactMcpUrl(this.config.url)}`, this.signal);
+  }
+
+  private async sendInner(msg: unknown): Promise<JsonRpcResponse | null> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       ...(this.config.headers ?? {}),
@@ -510,14 +604,23 @@ export class McpHttpClient {
       const token = this.oauthManager.resolveToken();
       if (token) headers["Authorization"] = `Bearer ${token}`;
     }
-    const res = await fetchMcpGuarded(this.config.url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(msg),
-      signal: this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
-    });
+    let res: Response;
+    try {
+      res = await fetchMcpGuarded(this.config.url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(msg),
+        signal: this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs),
+      }, this.fetchImpl);
+    } catch (e) {
+      if (e instanceof Error && /SSRF guard|refused|too many redirects/.test(e.message)) throw e;
+      if (this.signal?.aborted) throw new Error(`MCP HTTP request to ${redactMcpUrl(this.config.url)} cancelled by caller`);
+      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError"))
+        throw new Error(`MCP HTTP request to ${redactMcpUrl(this.config.url)} timed out after ${this.timeoutMs} ms — check the server is reachable, then run: ra mcp status`);
+      throw new Error(`MCP HTTP request to ${redactMcpUrl(this.config.url)} failed (${scrubMcpText(e instanceof Error ? e.message : String(e)).slice(0, 200)}) — check the server is reachable, then run: ra mcp status`);
+    }
     if (res.status === 401 || res.status === 403) throw mcpAuthErrorFromResponse(res, this.config.url);
-    if (!res.ok) throw new Error(`MCP HTTP error: ${res.status} ${res.statusText}`);
+    if (!res.ok) throw new Error(`MCP HTTP error: HTTP ${res.status} ${scrubMcpText(res.statusText ?? "").slice(0, 120)} at ${redactMcpUrl(this.config.url)} — check the server, then run: ra mcp status (response body not echoed)`);
     if (res.status === 202 || res.status === 204) return null;
     const contentType = res.headers.get("content-type") ?? "";
     if (contentType.includes("text/event-stream")) {
@@ -526,9 +629,15 @@ export class McpHttpClient {
       if (!reader) throw new Error("MCP HTTP: SSE stream without body");
       const decoder = new TextDecoder();
       let buffer = "";
+      let received = 0;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        received += value.byteLength;
+        if (received > this.maxBodyBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`MCP HTTP SSE stream from ${redactMcpUrl(this.config.url)} exceeds ${this.maxBodyBytes} bytes without our response — refused by name`);
+        }
         buffer += decoder.decode(value, { stream: true });
         // SSE events are delimited by double newlines
         const events = buffer.split("\n\n");
@@ -546,8 +655,16 @@ export class McpHttpClient {
       }
       return null;
     }
-    // Single JSON response
-    return await res.json() as JsonRpcResponse;
+    // Single JSON response: capped read, shape checked, body never echoed.
+    const text = await readMcpBodyCapped(res, this.maxBodyBytes, `MCP HTTP response from ${redactMcpUrl(this.config.url)}`);
+    if (!text.trim()) throw new Error(`MCP HTTP response from ${redactMcpUrl(this.config.url)} was empty (HTTP ${res.status}) — not a JSON-RPC response; check the server, then run: ra mcp status`);
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch {
+      throw new Error(`MCP HTTP response from ${redactMcpUrl(this.config.url)} was malformed JSON — refused by name (body not echoed)`);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      throw new Error(`MCP HTTP response from ${redactMcpUrl(this.config.url)} was not a JSON-RPC object — refused by name`);
+    return parsed as JsonRpcResponse;
   }
 
   private async request(method: string, params: unknown): Promise<JsonRpcResponse> {
@@ -563,7 +680,7 @@ export class McpHttpClient {
 
   async listTools(): Promise<McpTool[]> {
     const res = await this.request("tools/list", {});
-    if (res.error) throw new Error(`MCP tools/list error: ${res.error.message}`);
+    if (res.error) throw new Error(`MCP tools/list error: ${scrubMcpText(String(res.error.message ?? "unknown")).slice(0, 300)}`);
     const tools = (res.result as { tools?: McpTool[] })?.tools ?? [];
     return tools;
   }
@@ -575,7 +692,7 @@ export class McpHttpClient {
   }
   async callTool(name: string, args: Record<string, unknown>): Promise<string> {
     const res = await this.request("tools/call", { name, arguments: args });
-    if (res.error) throw new Error(`MCP tools/call error: ${res.error.message}`);
+    if (res.error) throw new Error(`MCP tools/call error: ${scrubMcpText(String(res.error.message ?? "unknown")).slice(0, 300)}`);
     const result = res.result as { content?: Array<{ type: string; text?: string }> };
     const text = (result.content ?? [])
       .filter((c) => c.type === "text" && c.text)

@@ -1,0 +1,6 @@
+# ra doctor user-themes capture 2026-12-19 (temp HOME: 1 valid Fever + 1 malformed broken.json; crew eyeball provisional, director eyeball = craft gate)
+
+✗ user themes (1 loaded, 1 refused) — broken.json: malformed JSON
+  → fix or remove the refused file(s) in ~/.ra/themes — refused themes are skipped, builtin themes are unaffected (schema: docs/THEMES.md)
+
+# exit code reflects worst severity (config-class theme refusal = 3 when it is the worst failure)

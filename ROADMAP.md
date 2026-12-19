@@ -1101,6 +1101,30 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     No Board/TUI surface changed, no screenshots. Residual: live
     dataset download unmeasured (mocked lane only, by design);
     non-zero partial cache from pre-fix builds still trusted.
+  - [x] **W1-m residual: models.dev catalog offline honesty**
+    **DONE 2026-12-19 (loop iteration):** gap verified —
+    `fetchCatalog` (`ra catalog`) was a bare `fetch(url)` + unbounded
+    `res.json()`: no timeout (hangs forever offline/slow), no size
+    cap, no fetch seam, bare `catalog fetch 503` error, malformed
+    shape trusted downstream. Now injectable fetch seam, named 30s
+    timeout racing a hanging fetch or stalled body even if the impl
+    ignores the abort signal, streamed 16MiB cap PROVISIONAL,
+    empty/malformed/non-object/no-provider bodies refused by name,
+    non-object provider entries dropped, HTTP/network failures name
+    status/cause (bounded) + next step, response body never echoed.
+    Proof: `anubis/tests/catalog.test.ts` +8 (12/0 file; fake fetch
+    only, mocked lane labelled), negative control pre-fix 4 pass /
+    8 fail (seam ignored, hit real network). Full offline list
+    temp-HOME: ra 4 chunks 4,772 pass / 4 fail — 2 pack-inventory
+    temp-HOME env (solo real-HOME green) + 1 brand-inventory drift
+    (regen, solo 24/0 with catalog) + 1 sessions-pagination 5s
+    timeout under cross-crew load (solo re-run 24/0 with slice
+    applied) -> effective 4,776/0 ra; anubis offline list 419 pass
+    / 2 skip / 0 fail across 42 files. VM reboot wiped first
+    battery logs mid-chunk-3; chunks 2-3 re-run, numbers above are
+    the re-run for those chunks. No Board/TUI surface changed, no
+    screenshots. Residual: live models.dev fetch unmeasured
+    (mocked lane only, by design).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

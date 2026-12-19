@@ -13,6 +13,7 @@ ra/tests/hybrid-bench.test.ts
 ra/tests/hybrid-live-lane.test.ts
 ra/tests/hybrid-resume.test.ts
 ra/tests/adapter-evidence-tier.test.ts
+ra/tests/adapter-provenance-summary.test.ts
 ra/tests/adaptive-run.test.ts
 ra/tests/agent-catalog-economy.test.ts
 ra/tests/agents-catalog.test.ts

@@ -653,7 +653,7 @@ if (args[0] === "security") {
 
 if (args[0] === "benchmark" || args[0] === "bench") {
   validateFlags({
-    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles", "--arms", "--seed", "--deadline-ms", "--artifact", "--file", "--task-file", "--trajectory-file", "--session-file", "--candidate", "--out"],
+    value: ["--cwd", "--suite", "--model", "--runs", "--budget", "--profile", "--tasks", "--endpoint", "--port", "--repo", "--n", "--limit", "--local-dir", "--cache-dir", "--local-model", "--cloud-model", "--local-endpoint-class", "--resume", "--run", "--profiles", "--arms", "--seed", "--deadline-ms", "--artifact", "--file", "--task-file", "--trajectory-file", "--session-file", "--candidate", "--out", "--adapter"],
     bool: ["--json", "--live", "--force", "--generic", "--coder", "--coder-first", "--ownwork", "--controls", "--no-pace", "--keep-scratch"],
     maxPositional: 2,
     usage: "ra bench list|controls|plan|summary|run --suite tb|pro|ownwork --model <id>|external <suite> --model <id>|hybrid plan|run|summary [--json]",
@@ -1132,6 +1132,20 @@ if (args[0] === "benchmark" || args[0] === "bench") {
           /* no daemon listening: the bench still runs */
         }
       };
+      // ROADMAP 518 residual: --adapter <profileId>=<adapterId>@<trainingHarness>
+      // (repeatable) declares a leg ran adapter weights; the summary
+      // stamps it and selector/tuned refuse adapter legs. Resume
+      // defaults to the meta stamp; runBench refuses mismatches.
+      const adapterProvenance: Record<string, { adapterId: string; trainingHarness: string }> = {};
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i]!;
+        if (a !== "--adapter" && !a.startsWith("--adapter=")) continue;
+        const spec = a.startsWith("--adapter=") ? a.slice("--adapter=".length) : (args[i + 1] ?? "");
+        const m = /^([^=@\s]+)=([^@\s]+)@([^@\s]+)$/.exec(spec);
+        if (!m) { console.error("ra bench run: --adapter needs <profileId>=<adapterId>@<trainingHarness>"); process.exit(EXIT.USAGE); }
+        if (adapterProvenance[m[1]!]) { console.error(`ra bench run: --adapter for '${m[1]}' given twice`); process.exit(EXIT.USAGE); }
+        adapterProvenance[m[1]!] = { adapterId: m[2]!, trainingHarness: m[3]! };
+      }
       const { runBench } = await import("./bench/run.ts");
       // P5.1-prep: live waves pace against lane windows (refuse +
       // exact reset time, exit 5) unless --no-pace opts out.
@@ -1152,6 +1166,9 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         keepScratch: args.includes("--keep-scratch"),
         cwd: benchCwd,
         resume,
+        adapterProvenance: Object.keys(adapterProvenance).length
+          ? adapterProvenance
+          : resumeMeta?.adapterProvenance,
       });
       if (asJson) {
         console.log(JSON.stringify(summary, null, 2));

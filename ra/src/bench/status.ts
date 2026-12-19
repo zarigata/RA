@@ -18,6 +18,7 @@ import { RA_ROOT } from "../paths.ts";
 import type { EvalStatus, HarnessProfile } from "../harness/matrix.ts";
 import type { BenchSuite } from "./tasks.ts";
 import { judgeLeg } from "./validity.ts";
+import type { AdapterProvenance } from "./adapter-provenance.ts";
 
 export interface TunedRecord {
   profileId: string;
@@ -104,6 +105,9 @@ export interface TransitionInput {
   medianTokens?: number;
   /** P10.2: tasks with judgeable rows (clean-rate denominator). */
   cleanTasks?: number;
+  /** ROADMAP 518: this leg ran adapter weights (trained inside
+   * another harness) — adapter-tier numbers never tune. */
+  adapterProvenance?: AdapterProvenance;
 }
 
 export interface TransitionDecision {
@@ -124,6 +128,12 @@ export function evaluateTransition(input: TransitionInput): TransitionDecision {
   // leg can never earn tuned, however it scores.
   if (input.profileId === "bare" || input.profileId === "minimal") {
     return { tuned: false, reason: `${input.profileId} arm runs never tune a profile (measurement arm, P10.4)` };
+  }
+  if (input.adapterProvenance) {
+    return {
+      tuned: false,
+      reason: `adapter-tier leg (adapter '${input.adapterProvenance.adapterId}' trained in '${input.adapterProvenance.trainingHarness}') — harness-paired to its training harness, never bare-model evidence, cannot tune`,
+    };
   }
   if (!input.live) {
     return { tuned: false, reason: "recorded-lane runs do not tune (live endpoint required)" };

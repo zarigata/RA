@@ -41,6 +41,7 @@ import { RA_ROOT } from "../paths.ts";
 import type { BenchSummary } from "../bench/run.ts";
 import { genericProfile, type EvidenceTier, type HarnessProfile } from "./matrix.ts";
 import { judgeLeg } from "../bench/validity.ts";
+import { adapterReadingFromSummary } from "../bench/adapter-provenance.ts";
 
 /** PROVISIONAL (director may retune): evidence older than this is stale. */
 export const EVIDENCE_FRESHNESS_DAYS = 90;
@@ -230,6 +231,14 @@ export function evidenceFromSummaries(summaries: BenchSummary[]): ProfileEvidenc
     if (!generic) continue;
     for (const score of s.scores) {
       if (score.profileId === "generic") continue;
+      // ROADMAP 518 residual: adapter provenance stamped on the
+      // summary (either leg — an adapter generic contaminates the
+      // comparison too) makes this adapter-tier evidence, refused
+      // by judgeEvidence. Malformed provenance on disk reads as
+      // unnamed adapter, never laundered to harness-paired.
+      const legAdapter = adapterReadingFromSummary(s, score.profileId);
+      const genericAdapter = adapterReadingFromSummary(s, "generic");
+      const adapter = legAdapter.kind !== "none" ? legAdapter : genericAdapter;
       out.push({
         profileId: score.profileId,
         taskFamily: s.suite,
@@ -253,8 +262,16 @@ export function evidenceFromSummaries(summaries: BenchSummary[]): ProfileEvidenc
         genericTasks: generic.tasks,
         profileCleanTasks: score.cleanTasks,
         genericCleanTasks: generic.cleanTasks,
-        // RA bench legs measure profile+harness vs generic+harness.
-        evidenceTier: "harness-paired",
+        // RA bench legs measure profile+harness vs generic+harness,
+        // unless a leg ran adapter weights (above).
+        ...(adapter.kind === "none"
+          ? { evidenceTier: "harness-paired" as const }
+          : {
+              evidenceTier: "adapter" as const,
+              ...(adapter.kind === "named"
+                ? { adapterId: adapter.adapterId, trainingHarness: adapter.trainingHarness }
+                : {}),
+            }),
       });
     }
   }

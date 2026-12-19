@@ -83,6 +83,12 @@ import {
 import { paretoReport } from "./pareto.ts";
 import { gradeMergeability, summarizeMergeability, type MergeabilityGrade, type MergeabilitySummary } from "./mergeability.ts";
 import {
+  adapterProvenanceKey,
+  adapterReadingFromSummary,
+  resolveAdapterProvenance,
+  type AdapterProvenanceMap,
+} from "./adapter-provenance.ts";
+import {
   cleanupWorktree,
   copyTree,
   defaultTasksRoot,
@@ -1050,6 +1056,15 @@ export interface BenchRunOptions {
    * runTaskAgent options; recorded lane stamps only (no model ran).
    */
   scaffoldPolicies?: ScaffoldPolicies;
+  /**
+   * ROADMAP 518 residual: legs that ran adapter weights (trained
+   * inside another harness), keyed by profile id. Validated by name
+   * before controls or any model call; stamped on meta + summary so
+   * the numbers can never pass as bare-model/harness-paired evidence
+   * (selector + tuned transitions refuse adapter legs). Unset =
+   * plain run, records byte-identical.
+   */
+  adapterProvenance?: AdapterProvenanceMap;
 }
 
 export interface BenchSummary {
@@ -1100,6 +1115,10 @@ export interface BenchSummary {
   /** P11.3 residual: opt-in scaffold policies for this run. Absent
    * = not opted in. */
   scaffoldPolicies?: ScaffoldPolicies;
+  /** ROADMAP 518 residual: per-leg adapter provenance. Absent = no
+   * adapter leg ran. Present = those legs' numbers are adapter-tier
+   * (harness-paired to the training harness, never bare-model). */
+  adapterProvenance?: AdapterProvenanceMap;
 }
 
 // ------------------------------------------------------------ checkpointing
@@ -1156,6 +1175,9 @@ export interface BenchRunMeta {
   /** P11.3 residual: opt-in scaffold policies at fire time. Absent
    * = not opted in; resume with different policies refuses. */
   scaffoldPolicies?: ScaffoldPolicies;
+  /** ROADMAP 518 residual: per-leg adapter provenance at fire time.
+   * Absent = no adapter leg; resume with different provenance refuses. */
+  adapterProvenance?: AdapterProvenanceMap;
 }
 
 export function benchCellKey(profileId: string, taskId: string, runIndex: number): string {
@@ -1251,6 +1273,18 @@ export function buildBenchSummary(
       cleanPassAt1: score.cleanPassAt1,
       medianTokens: score.medianTokens,
       cleanTasks: score.cleanTasks,
+      // ROADMAP 518 residual: an adapter leg never tunes. Meta on
+      // disk is untrusted — malformed provenance still refuses
+      // (unnamed), never laundered into a plain leg.
+      ...(() => {
+        const reading = adapterReadingFromSummary(meta, score.profileId);
+        if (reading.kind === "none") return {};
+        return {
+          adapterProvenance: reading.kind === "named"
+            ? { adapterId: reading.adapterId, trainingHarness: reading.trainingHarness }
+            : { adapterId: "(unnamed)", trainingHarness: "(unnamed)" },
+        };
+      })(),
     };
     if (opts.finalize) {
       const decision: TransitionDecision = applyTransition(opts.store ?? loadEvalStatusStore(), input);
@@ -1289,6 +1323,10 @@ export function buildBenchSummary(
     ...(meta.retryBudgets ? { retryBudgets: meta.retryBudgets } : {}),
     ...(meta.resolvedConfigs ? { resolvedConfigs: meta.resolvedConfigs } : {}),
     ...(meta.scaffoldPolicies ? { scaffoldPolicies: meta.scaffoldPolicies } : {}),
+    // ROADMAP 518 residual: provenance stamps verbatim (even if a
+    // hand-edited meta malformed it — summary readers refuse
+    // malformed provenance as unnamed adapter, never plain).
+    ...(meta.adapterProvenance ? { adapterProvenance: meta.adapterProvenance } : {}),
     ...(() => {
       // P10.3: median measured stage ms per leg; legs/stages with no
       // measured row stay absent rather than reporting 0.
@@ -1334,6 +1372,9 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
   // checks, controls, or any model call — hostile never coerced.
   const scaffoldPolicies = resolveScaffoldPolicies(opts.scaffoldPolicies);
   const hasPolicies = Object.keys(scaffoldPolicies).length > 0;
+  // ROADMAP 518 residual: adapter provenance validated by name
+  // before resume checks, controls, or any model call.
+  const adapterProvenance = resolveAdapterProvenance(opts.adapterProvenance, opts.profileIds);
   const runScaffoldVersion = `${SCAFFOLD_VERSION}${scaffoldPolicySuffix(scaffoldPolicies)}`;
 
   // Resume: the meta sidecar is the run's config of record. Any
@@ -1360,6 +1401,12 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
     const metaPolicies = resolveScaffoldPolicies(meta.scaffoldPolicies);
     if (scaffoldPolicySuffix(metaPolicies) !== scaffoldPolicySuffix(scaffoldPolicies)) {
       mismatch("scaffoldPolicies", scaffoldPolicySuffix(metaPolicies) || "(none)", scaffoldPolicySuffix(scaffoldPolicies) || "(none)");
+    }
+    // ROADMAP 518 residual: provenance is part of the measurement —
+    // resuming an adapter leg as plain (or vice versa) refuses.
+    const metaAdapter = resolveAdapterProvenance(meta.adapterProvenance, meta.profileIds);
+    if (adapterProvenanceKey(metaAdapter) !== adapterProvenanceKey(adapterProvenance)) {
+      mismatch("adapterProvenance", adapterProvenanceKey(metaAdapter) || "(none)", adapterProvenanceKey(adapterProvenance) || "(none)");
     }
     // P10.3: a profile edited between fire and resume is a different
     // measurement — refuse by name instead of mixing configs in one run.
@@ -1481,6 +1528,7 @@ export async function runBench(opts: BenchRunOptions): Promise<{ summary: BenchS
       // opted in — plain runs stamp the plain version as before.
       scaffoldVersion: runScaffoldVersion,
       ...(hasPolicies ? { scaffoldPolicies } : {}),
+      ...(adapterProvenance ? { adapterProvenance } : {}),
       taskIds: tasks.map((t) => t.meta.id),
       suiteTaskIds: allTasks.map((t) => t.meta.id),
       controls,

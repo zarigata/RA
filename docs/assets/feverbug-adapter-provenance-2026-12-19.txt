@@ -1,0 +1,17 @@
+$ ra bench run --suite tb --model recorded/inkling-2-mini --generic --profile inkling-2-mini --tasks tb-dedupe --adapter inkling-2-mini=inkling-2-mini-codex-adapted@codex  (recorded lane, temp cwd)
+bench-2026-12-19T03-23-26 · tb · recorded/inkling-2-mini · recorded · scaffold ra-bench-scaffold-v1
+  inkling-2-mini         pass@1 100.0% · pass@1 100.0% · median 459 tok / 123ms · $0.0000
+  generic                pass@1 100.0% · pass@1 100.0% · median 456 tok / 122ms · $0.0000
+  tuned[inkling-2-mini]: no — adapter-tier leg (adapter 'inkling-2-mini-codex-adapted' trained in 'codex') — harness-paired to its training harness, never bare-model evidence, cannot tune
+  tuned[generic]: no — generic baseline runs never tune a profile
+rows: benchmarks/runs/bench-2026-12-19T03-23-26.jsonl · summary: benchmarks/runs/bench-2026-12-19T03-23-26-summary.json
+exit=0
+
+summary adapterProvenance:
+  "adapterProvenance": {
+    "inkling-2-mini": {
+      "adapterId": "inkling-2-mini-codex-adapted",
+      "trainingHarness": "codex"
+    }
+  },
+  "stageTimingMedians": {

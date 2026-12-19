@@ -364,6 +364,7 @@ export const ROUTE_BODY_CAPS: Readonly<Record<string, number>> = {
   "/api/skills/show": 16_384,
   "/api/skills/edit/load": 16_384,
   "/api/skills/edit": 65_536,
+  "/api/ui-settings": 16_384,
   "/api/run": 29_360_128,
   "/api/promptup": 393_216,
   "/api/workflows/preview": 819_200,

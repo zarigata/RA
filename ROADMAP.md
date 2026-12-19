@@ -1526,6 +1526,39 @@ stays unmerged.
     Residuals: no settings-UI toggle yet (config file + env only);
     director eyeball = craft gate; large front-end still NOT
     started, craft checkpoint (1)-(4) above still owed.
+  - [x] Small slice 4 2026-12-19: settings-UI toggle (closes
+    slice 3's residual). Board "How FeverBug looks" Display section
+    (both modes, plain words, aria-pressed toggles, live status,
+    forced-colors + narrow first-class) over `GET|POST
+    /api/ui-settings` (`ra/src/server/board-ui-settings.ts`): only
+    `ui.egyptian`/`ui.splash` strict booleans writable, client never
+    names a path/key, other config keys preserved, candidate
+    schema-validated before atomic write, 16 KiB body cap. Trust
+    law: cwd-tier project config refused by name (gates ignore it —
+    writing there would silently do nothing), missing config
+    refused (setup owns creation), corrupt/oversized/non-object
+    refused, file byte-identical on every refusal. Honesty: read
+    model reports config vs effective vs deciding layer, so an env
+    override (RA_EGYPTIAN/RA_SPLASH/RA_NO_SPLASH) is named in the UI
+    instead of the toggle claiming an effect it cannot have; no
+    auto-reload (composer text safe), reload hint stated.
+    *Proof:* `ra/tests/board-ui-settings.test.ts` +17 registered
+    offline (read/write/hostile matrix, cwd/missing/corrupt,
+    validate-before-write, env layer, route+cap pins, rendered
+    section both modes; negative control guards neutered 3 fail,
+    restored); neighbours ui-config-optin/plain-defaults/
+    board-options 73/0, board-feverbug+brand-inventory (regen)+
+    config-edit settled green; full ra offline chunk 1/4 temp-HOME
+    **1,392 pass / 0 fail** — remaining chunks + anubis NOT run
+    this iteration (loop clock; slice touches no anubis code),
+    owed a settled full run next iteration, no full-battery green
+    claimed. Captures `docs/assets/feverbug-display-settings-
+    2026-12-19-{desktop,after,narrow}.png` (live daemon, temp HOME
+    + RA_CONFIG fixture: splash On from config, Egyptian click
+    flips aria-pressed + writes config, narrow overflow 0, no
+    console errors; crew eyeball provisional). Residuals: director
+    eyeball = craft gate; large front-end craft checkpoint (1)-(4)
+    still owed; full battery completion owed (above).
 - [ ] **P10.6 — Benchmark protocol adapter, security scan,
   installer/endpoint acceptance.** (a) Benchmark protocol adapter
   per `docs/muse/RA-BENCHMARK-PROTOCOL.md`, dry-run/mock first

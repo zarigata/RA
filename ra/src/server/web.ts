@@ -57,6 +57,7 @@ import { BoardSkillRemoveManager } from "./board-skills-remove.ts";
 import { BoardSkillNewManager } from "./board-skills-new.ts";
 import { showBoardSkill } from "./board-skills-show.ts";
 import { loadBoardSkillEdit, saveBoardSkillEdit } from "./board-skills-edit.ts";
+import { readUiSettings, writeUiSettings, type UiSettingsDeps } from "./board-ui-settings.ts";
 import type { SkillFetcher } from "../skills-import.ts";
 import type { ApprovalDecision } from "../approvals.ts";
 import type { AuthAuditSnapshot } from "./auth.ts";
@@ -2102,6 +2103,15 @@ body[data-mode="advanced"] #connection-notice[data-connection="stopped"] .conn-a
    Default (no JS, no saved pref) is starter. */
 body[data-mode="starter"] #advanced-mode,body[data-mode="starter"] #band,body[data-mode="starter"] #advanced-nav{display:none}
 body[data-mode="advanced"] #starter-mode{display:none}
+/* P10.5 slice 4: display settings — one section, both modes. */
+#display-section{max-width:56rem;margin:0 auto 1rem}
+.ui-setting-row{display:flex;align-items:center;gap:1rem;justify-content:space-between;padding:.6rem 0;border-top:1px solid var(--line)}
+.ui-setting-row p{margin:.15rem 0;color:var(--dim);font-size:var(--fs-sm)}
+.ui-setting-toggle{background:var(--panel);color:var(--dim);border:1px solid var(--line);border-radius:var(--radius);font:inherit;font-size:var(--fs-sm);font-weight:600;padding:.45rem .9rem;cursor:pointer;min-height:2.5rem;min-width:4.5rem;flex:none}
+.ui-setting-toggle[aria-pressed="true"]{background:var(--brand-lime);color:var(--brand-black);border-color:var(--brand-lime)}
+.ui-setting-toggle:disabled{cursor:not-allowed;opacity:.55}
+#display-status{color:var(--dim);font-size:var(--fs-sm);min-height:1.2em}
+body[data-mode="starter"] .display-advanced{display:none}
 /* ---- starter mode ---- */
 #starter-mode{max-width:56rem;margin:0 auto;padding:var(--s6) var(--s5) var(--s5)}
 .starter-hero h2{font-family:var(--font-display);font-size:var(--fs-2xl);font-weight:600;margin:0 0 var(--s2);line-height:1.2}
@@ -2844,6 +2854,7 @@ code{font-family:var(--font-mono);color:var(--brass2)}
   .skip-link:focus{outline:3px solid Highlight;outline-offset:-3px;text-decoration:underline}
   .mode-toggle,.theme-toggle{border-color:ButtonText}
   .theme-toggle button[aria-pressed="true"]{outline:3px solid Highlight;outline-offset:-3px;font-weight:700;text-decoration:underline}
+  .ui-setting-toggle[aria-pressed="true"]{outline:3px solid Highlight;outline-offset:-3px;font-weight:700;text-decoration:underline}
   :root[data-theme="crt"] header::after{display:none}
   :root[data-theme="crt"] .brand-mark{filter:none}
   /* pressed/selected: Highlight outline + weight + underline, not a
@@ -3721,6 +3732,70 @@ document.getElementById('mode-advanced').addEventListener('click', () => setMode
 const toAdvanced = document.getElementById('starter-to-advanced');
 if (toAdvanced) toAdvanced.addEventListener('click', () => { setMode('advanced', true); window.scrollTo(0, 0); });
 initMode();
+
+// ---- P10.5 slice 4: display settings toggles (ui.egyptian/ui.splash) ----
+(function initDisplaySettings() {
+  var status = document.getElementById('display-status');
+  var rows = [
+    { key: 'egyptian', btn: document.getElementById('ui-egyptian-toggle'), note: document.getElementById('ui-egyptian-note'), label: 'Egyptian styling' },
+    { key: 'splash', btn: document.getElementById('ui-splash-toggle'), note: document.getElementById('ui-splash-note'), label: 'Startup splash' },
+  ];
+  if (!status || rows.some(function (r) { return !r.btn; })) return;
+  var state = null;
+  function paint() {
+    if (!state) return;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], s = state[r.key];
+      var on = s.config === true;
+      r.btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      r.btn.textContent = on ? 'On' : 'Off';
+      r.btn.disabled = !state.writable;
+      if (r.note) {
+        r.note.textContent = s.source === 'env'
+          ? 'A launch setting on this computer is deciding this right now (' + (s.effective ? 'on' : 'off') + '), so this switch is saved but will not change what you see until that launch setting goes away.'
+          : '';
+      }
+    }
+    var fileEl = document.getElementById('display-file');
+    if (fileEl) fileEl.textContent = state.file ? 'Saved in ' + state.file + ' (ui.egyptian / ui.splash).' : 'No config file yet.';
+  }
+  function load() {
+    apiFetch('/api/ui-settings').then(function (r) { return r.json(); }).then(function (body) {
+      if (!body || !body.ok) throw new Error('unavailable');
+      state = body.settings; paint();
+      status.textContent = state.writable ? '' : state.plainMessage;
+    }).catch(function () {
+      status.textContent = 'These switches could not be loaded just now. Nothing was changed — reload the page to try again.';
+      for (var i = 0; i < rows.length; i++) rows[i].btn.disabled = true;
+    });
+  }
+  for (var i = 0; i < rows.length; i++) {
+    (function (r) {
+      r.btn.addEventListener('click', function () {
+        if (!state || !state.writable) return;
+        var next = state[r.key].config !== true;
+        r.btn.disabled = true;
+        var payload = {}; payload[r.key] = next;
+        apiFetch('/api/ui-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+          .then(function (res) { return res.json(); })
+          .then(function (body) {
+            if (!body || !body.ok) {
+              status.textContent = (body && body.plainMessage) || 'That switch could not be saved. Nothing was changed.';
+              paint(); return;
+            }
+            state = body.settings; paint();
+            status.textContent = r.label + ' is now ' + (next ? 'on' : 'off') + ' in your settings.'
+              + (state[r.key].source === 'env' ? ' A launch setting still decides what you see for now.' : ' Reload the page to see it here; new terminal windows pick it up on their own.');
+          })
+          .catch(function () {
+            status.textContent = 'That switch could not be saved — the connection dropped. Reload the page to see what is actually saved.';
+            paint();
+          });
+      });
+    })(rows[i]);
+  }
+  load();
+})();
 
 const composer = document.getElementById('composer-input');
 const composerCount = document.getElementById('composer-count');
@@ -6893,6 +6968,12 @@ export function renderBoard(
 <div id="transcript-panel" hidden role="region" aria-label="Conversation transcript"></div>
 ${renderStarter(state)}
 <div id="band" role="region" aria-label="Live telemetry band">${renderBand(state.band)}</div>
+<section id="display-section" aria-labelledby="display-heading"><h2 id="display-heading"><span class="kicker">Display</span>How ${BRAND.proseName} looks</h2>
+<p class="note">Plain is the default. These two old favourites only appear if you turn them on, and they are saved in your own settings file.</p>
+<div class="ui-setting-row"><div><strong>Egyptian styling</strong><p>Hieroglyphs and the old god-names for the team roles, instead of plain words like planner and builder.</p><p id="ui-egyptian-note"></p></div><button type="button" class="ui-setting-toggle" id="ui-egyptian-toggle" aria-pressed="false" aria-label="Egyptian styling" disabled>Off</button></div>
+<div class="ui-setting-row"><div><strong>Startup splash</strong><p>A short welcome screen when ${BRAND.proseName} starts in the terminal. Off means it starts straight away.</p><p id="ui-splash-note"></p></div><button type="button" class="ui-setting-toggle" id="ui-splash-toggle" aria-pressed="false" aria-label="Startup splash" disabled>Off</button></div>
+<p id="display-status" role="status" aria-live="polite"></p>
+<p class="note display-advanced"><span id="display-file"></span> <code>GET /api/ui-settings</code> · <code>POST /api/ui-settings {egyptian?, splash?}</code> — strict booleans only, env (RA_EGYPTIAN / RA_SPLASH / RA_NO_SPLASH) still wins over config.</p></section>
 <nav id="advanced-nav" aria-label="Advanced Board sections"><a href="#board-section">Board</a><a href="#tree-section">Tree</a><a href="#intelligence-section">Intelligence</a><a href="#moa-section">MoA</a><a href="#swarm-section">Swarm</a><a href="#diff-section">Checkpoints</a><a href="#providers-section">Providers</a><a href="#auth-audit-section">Sign-in guard</a><a href="#loop-health-section">Loop</a><a href="#harness-section">Harness</a><a href="#skills-section">Skills</a><a href="#workflows-section">Workflows</a><a href="#sessions-section">Sessions</a></nav>
 <div id="advanced-mode">
 <main>
@@ -6919,7 +7000,7 @@ ${renderLoopHealth(state.loopHealth)}
 <section class="wide" id="sessions-section"><h2><span class="kicker">Sessions</span><span id="session-count">${cappedCountLabel(state.sessions.length, state.sessionsTotal, "session(s)")}</span></h2>${renderConversationSearch(true)}<div id="sessions">${renderSessions(state)}</div><p class="empty" id="conversations-no-match-adv" hidden></p></section>
 </main>
 </div>
-<footer><span class="footer-starter">${BRAND.displayName} Board (formerly ${BRAND.formerly}) · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to ${BRAND.proseName} running on your own computer.</span><span class="footer-advanced">${BRAND.displayName} Board (formerly ${BRAND.formerly}) · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · run <code>POST /api/run {prompt, skill?}</code> (Use this skill resolves server-side) · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token) · make a skill <code>POST /api/skills/new/preview|confirm|deny</code> (plain words, shadow preview, one-time token) · read a skill <code>POST /api/skills/show</code> (name only, exact body, reading counts nothing) · edit a skill <code>POST /api/skills/edit/load</code> + <code>POST /api/skills/edit</code> (name only, hash-bound save, editing counts nothing)</span></footer>
+<footer><span class="footer-starter">${BRAND.displayName} Board (formerly ${BRAND.formerly}) · Starter keeps it in plain words — switch to Advanced for every dial, number and technical detail. This page talks only to ${BRAND.proseName} running on your own computer.</span><span class="footer-advanced">${BRAND.displayName} Board (formerly ${BRAND.formerly}) · Starter for plain words, Advanced for the full control plane · live via SSE <code>/api/events</code> · state <code>/api/state</code> · board <code>/api/board</code> · skills <code>/api/skills</code> · run <code>POST /api/run {prompt, skill?}</code> (Use this skill resolves server-side) · PromptUp <code>POST /api/promptup</code> · transcripts <code>GET /api/session-transcript?id=</code> (secrets redacted, caps labelled) · workflows <code>GET /api/workflows</code> (plan preview + approval before anything runs) · undo <code>POST /api/undo/preview</code> + <code>POST /api/undo</code> (one-time token, newest-first) · add a skill <code>POST /api/skills/import/preview|confirm|deny</code> (previewed bytes, one-time token) · remove a skill <code>POST /api/skills/remove/preview|confirm|deny</code> (shadow/reveal preview, one-time token) · make a skill <code>POST /api/skills/new/preview|confirm|deny</code> (plain words, shadow preview, one-time token) · read a skill <code>POST /api/skills/show</code> (name only, exact body, reading counts nothing) · edit a skill <code>POST /api/skills/edit/load</code> + <code>POST /api/skills/edit</code> (name only, hash-bound save, editing counts nothing) · display switches <code>GET|POST /api/ui-settings</code> (ui.egyptian/ui.splash, strict booleans)</span></footer>
 ${renderPalette()}
 <script type="application/json" id="ra-state">${embedded}</script>
 <script>${CLIENT_JS}</script>
@@ -7022,6 +7103,9 @@ export interface BoardApiDeps {
   skillImportFetcher?: SkillFetcher;
   /** Injectable for tests; default scans the session store by id. */
   findSessionById?: (id: string) => Session | null;
+  /** Injectable env/root for ui-settings config discovery (tests). */
+  uiSettingsEnv?: Record<string, string | undefined>;
+  uiSettingsRoot?: string;
 }
 
 export const PROMPT_MAX_CHARS = 50_000;
@@ -7973,6 +8057,27 @@ export async function handleSkillEditSaveApi(req: Request, deps: BoardApiDeps = 
   return apiJson({ ok: true, result: outcome.value });
 }
 
+function uiSettingsDeps(deps: BoardApiDeps): UiSettingsDeps {
+  return {
+    cwd: deps.cwd ?? process.cwd(),
+    ...(deps.home ? { home: deps.home } : {}),
+    ...(deps.uiSettingsEnv ? { env: deps.uiSettingsEnv } : {}),
+    ...(deps.uiSettingsRoot ? { root: deps.uiSettingsRoot } : {}),
+  };
+}
+
+export function handleUiSettingsApi(deps: BoardApiDeps = {}): Response {
+  return apiJson({ ok: true, settings: readUiSettings(uiSettingsDeps(deps)) });
+}
+
+export async function handleUiSettingsWriteApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  const body = await readJsonBody(req);
+  if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was changed.", plainMessage: `${BRAND.proseName} could not read that switch change, so nothing was saved.` }, 400);
+  const outcome = writeUiSettings(body, uiSettingsDeps(deps));
+  if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message, plainMessage: outcome.plainMessage }, outcome.status);
+  return apiJson({ ok: true, settings: outcome.state });
+}
+
 /** Board API route table: path -> verbs handleBoardApi answers.
  *  The daemon reads this for OPTIONS/405 Allow headers; a test pins
  *  it against handleBoardApi's null contract so the two cannot drift
@@ -8007,6 +8112,7 @@ export const BOARD_API_ROUTES: Readonly<Record<string, readonly string[]>> = {
   "/api/skills/show": ["POST"],
   "/api/skills/edit/load": ["POST"],
   "/api/skills/edit": ["POST"],
+  "/api/ui-settings": ["GET", "POST"],
 };
 
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
@@ -8039,5 +8145,7 @@ export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps 
   if (req.method === "POST" && url.pathname === "/api/skills/show") return handleSkillShowApi(req, deps);
   if (req.method === "POST" && url.pathname === "/api/skills/edit/load") return handleSkillEditLoadApi(req, deps);
   if (req.method === "POST" && url.pathname === "/api/skills/edit") return handleSkillEditSaveApi(req, deps);
+  if (req.method === "GET" && url.pathname === "/api/ui-settings") return handleUiSettingsApi(deps);
+  if (req.method === "POST" && url.pathname === "/api/ui-settings") return handleUiSettingsWriteApi(req, deps);
   return null;
 }

@@ -402,8 +402,10 @@ describe("webfetch tool", () => {
     expect(out).toContain("invalid URL");
   });
 
-  test("fetches and strips HTML tags", async () => {
-    const out = await toolWebFetch("https://example.com");
+  test("fetches and strips HTML tags (fake fetch, offline)", async () => {
+    const fake = async () =>
+      new Response("<html><body><h1>Example Domain</h1></body></html>", { status: 200 });
+    const out = await toolWebFetch("https://example.com", 15000, false, undefined, fake);
     expect(out).toContain("HTTP 200");
     expect(out).toContain("Example Domain");
     expect(out).not.toContain("<html");

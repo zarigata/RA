@@ -622,24 +622,33 @@ async function keylessWebSearch(q: string, timeoutMs: number, fetchImpl: WebSear
   }
 }
 
-export async function toolWebFetch(url: string, timeoutMs = 15000, airgap = false, signal?: AbortSignal): Promise<string> {
+/** PROVISIONAL caps: bound hostile URL echo + response-body memory. */
+export const WEBFETCH_URL_CAP = 2048;
+export const WEBFETCH_BODY_CAP = 262144;
+export const WEBFETCH_TEXT_CAP = 4000;
+
+export async function toolWebFetch(url: string, timeoutMs = 15000, airgap = false, signal?: AbortSignal, fetchImpl: WebSearchFetch = fetch): Promise<string> {
+  const raw = url.trim();
+  if (raw.length > WEBFETCH_URL_CAP) {
+    return `Error: URL too long (${raw.length} chars, cap ${WEBFETCH_URL_CAP}): ${raw.slice(0, 80)}… Next: shorten the URL or WEBSEARCH the topic.`;
+  }
   let u: URL;
   try {
-    u = new URL(url);
+    u = new URL(raw);
   } catch {
-    return `Error: invalid URL: ${url}`;
+    return `Error: invalid URL: ${raw.slice(0, 80)}${raw.length > 80 ? "…" : ""}. Next: pass a full http(s) URL, or WEBSEARCH the topic.`;
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") {
-    return `Error: unsupported protocol: ${u.protocol}`;
+    return `Error: unsupported protocol: ${u.protocol}. Next: use an http(s) URL.`;
   }
   if (airgap && !isLocalUrl(u.host)) {
-    return `Error: webfetch blocked in air-gapped mode (${u.host})`;
+    return `Error: webfetch blocked in air-gapped mode (${u.host}). Next: fetch a local URL, or leave air-gapped mode.`;
   }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(u.toString(), { signal: signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal, redirect: "follow" });
-    const text = await res.text();
+    const res = await fetchImpl(u.toString(), { signal: signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal, redirect: "follow" });
+    const { text, truncated } = await readBodyCapped(res, WEBFETCH_BODY_CAP, signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal);
     // Strip <script>/<style> to keep the payload lean for the model.
     const stripped = text
       .replace(/<script[\s\S]*?<\/script>/gi, "")
@@ -647,12 +656,54 @@ export async function toolWebFetch(url: string, timeoutMs = 15000, airgap = fals
       .replace(/<[^>]+>/g, " ")
       .replace(/\s+/g, " ")
       .trim();
-    return `HTTP ${res.status} ${u.host}\n${stripped.slice(0, 4000)}`;
+    const notes: string[] = [];
+    if (truncated) notes.push(`body truncated at ${WEBFETCH_BODY_CAP} bytes`);
+    if (stripped.length > WEBFETCH_TEXT_CAP) notes.push(`text truncated at ${WEBFETCH_TEXT_CAP} chars of ${stripped.length}`);
+    return `HTTP ${res.status} ${u.host}\n${stripped.slice(0, WEBFETCH_TEXT_CAP)}${notes.length ? `\n[${notes.join("; ")}]` : ""}`;
   } catch (e) {
-    return `Error: fetch failed: ${String(e)}`;
+    if (signal?.aborted) return `Error: webfetch cancelled (${u.host})`;
+    if (ctrl.signal.aborted) return `Error: webfetch timed out after ${timeoutMs}ms (${u.host}). Next: retry, or WEBSEARCH for an alternate source.`;
+    return `Error: webfetch failed (${u.host}): ${String(e).slice(0, 200)}. Next: check the URL/network, or WEBSEARCH the topic.`;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Read a response body up to `cap` bytes; never buffers unbounded,
+ *  and a stalled body cannot hang past the abort signal even if the
+ *  fetch implementation does not interrupt the read itself. */
+async function readBodyCapped(res: Response, cap: number, signal: AbortSignal): Promise<{ text: string; truncated: boolean }> {
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const text = await res.text();
+    return text.length > cap ? { text: text.slice(0, cap), truncated: true } : { text, truncated: false };
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let truncated = false;
+  for (;;) {
+    const { done, value } = await Promise.race([
+      reader.read(),
+      new Promise<never>((_resolve, reject) => {
+        if (signal.aborted) reject(new Error("aborted"));
+        else signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }),
+    ]).catch((e) => {
+      reader.cancel().catch(() => {});
+      throw e;
+    });
+    if (done) break;
+    if (!value) continue;
+    if (total + value.length > cap) {
+      chunks.push(value.slice(0, cap - total));
+      truncated = true;
+      await reader.cancel().catch(() => {});
+      break;
+    }
+    chunks.push(value);
+    total += value.length;
+  }
+  return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
 }
 
 export interface TodoItem {

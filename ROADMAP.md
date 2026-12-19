@@ -679,6 +679,40 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   residual:** live task-success regression is unmeasured — recorded
   reachability is the proxy until a director-approved live lane
   benches catalog economy on real tasks.
+  *Partial 4 2026-12-19 (loop iteration, `a070d32`, skill
+  catalog):* gap verified — skills were invisible in the system
+  prompt (hint said only `SKILL name|list`; the model had to guess
+  skills exist, spend a turn listing, and `SKILL list` echoed the
+  whole catalog unbounded). Now `ra/src/skill-catalog.ts` mirrors
+  the MCP/agent partials: catalogs <=20 named inline with
+  description + when-to-use, larger pin 8 + omitted count +
+  `SKILLSEARCH <query>` ranked discovery (exact > prefix >
+  substring > when-to-use > description, every term must match,
+  20-result cap, hostile empty/huge bounded). Verb wired through
+  split/hook/subset/capability gates (rides the `skill` entry;
+  critic refused by name, scout allowed) and dispatch over
+  discovered skills; run call-site passes the discovered catalog
+  when the skill capability is present — bench/legacy callers that
+  supply no catalog keep the legacy hint line byte-identical, so
+  bench determinism and the native-hint budget pin are untouched.
+  `SKILL list` echo bounded at 50 + remainder named with the
+  SKILLSEARCH pointer (diagnostics likewise). Capture
+  `docs/assets/feverbug-skill-catalog-2026-12-19.txt` (recorded
+  fixture, no model run). Proof: `ra/tests/skill-catalog.test.ts`
+  +13 registered offline (cap boundary, 200-skill render <1/5
+  full echo with exact-name reachability, ranking, hostile,
+  hint legacy/catalog, dispatch, subset gates, list bound);
+  negative control pre-fix wiring 8 pass / 5 fail; scoped
+  neighbours 136/0 across 8 files; bun build clean; brand
+  inventory regen solo 12/0. Full ra offline temp-HOME 4 chunks
+  5,105 pass / 2 skip / 8 fail across 361 files — 4 fails
+  board-auth-audit-narrow proven pre-existing on 5611cff
+  (worktree rerun 15/4, untouched by this slice), 1 chunk-02
+  5 s contention timeout, 3 chunk-01 fails unnamed in the tail
+  log (brand regen landed mid-battery; unproven, owed a settled
+  rerun); anubis 414 pass / 5 skip / 0 fail across 43 files. No Board/TUI surface
+  changed, no screenshots. Item stays open on the same
+  director-gated live task-success residual above.
 - [x] Matrix-refresh candidates 2026-12-07 (meta-watch delta=2 below threshold + web sweep; EXTENDED 2026-12-08): `mai-code-1-flash` (Microsoft MAI, 5B active, Copilot/VS Code built-in — new family, no profile), `jev-router` (Typesafe router product at usage #7 / 5.74T — router-class profile, extends jev-1.13/1.14), `nemotron-cascade-14b` (NVIDIA open 14B, NeurIPS Best Paper, beats R1-0528 teacher on coding [maker numbers] — local-lane candidate, bench on LAN Ollama via P6.3); `minimax-m4` evidence refresh (API live, Agent Arena #1 open 1,194 pts $0.35/task [secondary], weights release claims conflicting — bench only on a served route). Proof = profiles land through the smoke gate, HARNESS_MATRIX.md rows carry dated evidence tiers. **DONE 2026-12-18 (loop iteration):** `mai-code-1-flash` (new `microsoft` family + defaults/hint, code-specialized; bare `mai`/`mai-code` not aliases — future `mai-code-*` infer family only), `jev-router` (typesafe router-class, usage #7/5.74T [usage tier, not a score]; bare `jev` stays `jev-1.14`), `nemotron-cascade-14b` (nvidia local-large, [maker numbers], LAN-Ollama bench via P6.3 owed; future cascade sizes infer only) — 125 profiles, smoke 6018/6018; `minimax-m4` evidence refreshed (API live, Agent Arena #1 open 1,194 pts $0.35/task [secondary], weights conflicting, bench only on served route). Proof: harness-matrix 28/0 (1 new, alias-collision/hostile pins; negative control jev-router neutered 1 fail → restored), neighbours legion+iterate+selector+audit+resolved+brand-inventory 131/0, full ra offline 2 chunks 4,935 pass/2 skip/0 across 345 files, anubis 410 pass/5 skip/0 across 43 files, nice'd. No UI surface, no screenshots. Residual: all three smoke-passed only — live cells owed (director budget / LAN Ollama).
 - [x] Code Mode slice — programmatic tool composition (2026-12-07 meta-watch): model-authored ephemeral JS tool script (parallel calls, chained results, only script output returns to context) behind a pre-run classifier review, with per-call permission rules + PreToolUse hooks still enforced inside and hook-timeout fail-closed (Claude Code Code Mode shape; independent measurements 15–77% input-token drops, task-dependent, Anthropic publishes none). RA's saved workflows are lead-authored plan-in-code; this is the model-authored ephemeral form. Proof = recorded-lane bench: same tasks via script vs direct calls, token delta measured with zero task-success regression; hook-timeout-inside-script refuses by name (test).
   **DONE 2026-12-18** (`42df4b4`): new `CODE` verb (fenced js script,

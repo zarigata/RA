@@ -1,0 +1,25 @@
+== hint SKILL section, 60-skill catalog (recorded fixture, no model run) ==
+Or: SKILL <name>   (load a skill's instructions; 60 available, first 8 pinned below; 52 more not shown)
+  skill-0 — does workflow 0 with spreadsheets and reports
+  skill-1 — does workflow 1 with spreadsheets and reports
+  skill-2 — does workflow 2 with spreadsheets and reports
+  skill-3 — does workflow 3 with spreadsheets and reports
+  skill-4 — does workflow 4 with spreadsheets and reports
+  skill-5 — does workflow 5 with spreadsheets and reports
+  skill-6 — does workflow 6 with spreadsheets and reports
+  skill-7 — does workflow 7 with spreadsheets and reports
+Or: SKILLSEARCH <query>   (search all 60 skills by name/description, then load the match with SKILL <name>)
+
+== SKILLSEARCH closing ==
+Skills matching "closing" (1 of 60):
+  skill-42 — does workflow 42 with spreadsheets and reports Use when: closing the books
+Load one with: SKILL <name>
+
+== legacy hint (no catalog supplied) SKILL line ==
+Or: SKILL name|list   (load a skill's instructions)
+
+== small catalog (3) ==
+Or: SKILL <name>   (load a skill's instructions; 3 available:)
+  skill-0 — does workflow 0 with spreadsheets and reports
+  skill-1 — does workflow 1 with spreadsheets and reports
+  skill-2 — does workflow 2 with spreadsheets and reports

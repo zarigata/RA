@@ -565,6 +565,36 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   5 skip / 0 across 43 files. No UI changed, no screenshots.
   Residual: side-call budget breach surfaces at the next main-turn
   check, not mid-side-call.
+  *Side-call budget residual closed 2026-12-18 (loop iteration,
+  `49d0c12`):* caps were checked only at the main-turn accounting
+  point, so a tribunal/mentor/compaction/subagent call could push
+  the run over --max-budget-usd (or a long-horizon cap) and the
+  breach surfaced one main turn later — or never, on the DONE turn.
+  Now one `assertRunBudget(context)` in `executeTaskAgent` (USD via
+  pure `budgetBreachMessage`, long-horizon via `checkCaps` with
+  totals riding the error; exactly-at-cap allowed, main-turn
+  message unchanged) runs pre-spend (refuse when already over) and
+  post-append at every side-spend site: tribunal, mentor,
+  compaction, subagent spawn. Spawn children inherit only the
+  REMAINING budget. The three best-effort catches that would have
+  swallowed the throw (tribunal skipped-review, escalation
+  mentor-failed deny, compaction fold failure) rethrow BudgetError
+  — a hard stop is not an unavailable reviewer. Proof: +5 tests
+  `ra/tests/side-call-usage.test.ts` (11/0: pure at-cap/hostile-cap,
+  fake-provider tribunal $10.50 over a $1 cap throws BudgetError
+  naming the tribunal with zero further main turns, long-horizon
+  token cap same, under-cap completes, wiring/rethrow pins);
+  negative control side-asserts neutered 2 fail, restored 11/0;
+  neighbours side-call+tribunal+escalation+long-horizon+
+  compaction-policy+legion-usage 99/0; full ra offline temp-HOME
+  2 chunks 5,050 pass / 2 skip / 3 fail — pack-inventory temp-HOME
+  x2 (solo real-HOME 7/0) + brand-inventory drift (regen, solo
+  12/0) -> effective 5,053/0, 2 skip; anubis 414 pass / 5 skip /
+  0 fail across 43 files. No UI changed, no screenshots. Residual:
+  a side call already in flight cannot be un-spent — breach stops
+  the run when its usage lands, before any further spend; spawn
+  children bound by remaining USD only (long-horizon caps assert
+  on the parent at append).
 - [ ] Tool-catalog economy (2026-12-06 meta-watch): omit echoed tool catalogs, defer tool-search indexing, pinned-tools + search discovery for large catalogs (Codex 0.174, OpenCode Code Mode). Proof = per-turn catalog tokens drop measurably on bench with zero task-success regression.
   *Partial 2026-12-18 (loop iteration, `d37d0a9`):* gap verified —
   MCP catalog silently truncated at 20 in the system prompt, tools

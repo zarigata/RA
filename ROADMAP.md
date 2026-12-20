@@ -2506,6 +2506,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     audit (2026-12-20 meta-watch queue) or next W1-m audit
     surface (other stdin-searching tools / silent tail-slice
     consumers).
+  - [x] **W1-m residual: silent tail-slice consumers (BASH/BG/
+    TEST/sandbox-exec)** **DONE 2026-12-20 (loop iteration):**
+    audit verdict real — runCommand flags its 100k tail-slice
+    (rg slice) but BASH, BASH_BG/poll, TEST and `ra sandbox exec`
+    presented the tail as whole output; bg storage (64k), poll
+    display (4k) and TEST last-15-lines summary sliced silently
+    too, so dropped heads (early errors) were invisible to model
+    and human. Now shared `commandTruncationNotes` in sandbox.ts
+    names stdout/stderr truncation on all four surfaces; bg notes
+    stored on the job (every poll names capture + storage caps),
+    poll names shown-vs-stored chars, TEST names hidden lines
+    and tail-only summary when capture truncated. Small outputs
+    byte-clean (no notes). Proof:
+    `ra/tests/command-truncation-honesty.test.ts` 7/0 registered
+    offline (helper table, BASH huge stdout/stderr, bg+poll
+    triple truncation + second poll, small-output cleanliness,
+    TEST noisy/short, sandbox-exec text+data flags); negative
+    control pre-fix 0 pass (helper absent); neighbours
+    grep-rg/front-door/glob-walk 33/0; full ra offline temp-HOME
+    4 chunks 5,653 pass / 3 fail / 2 skip (2 pack-inventory
+    temp-HOME env + 1 brand drift; solo real-HOME brand+pack
+    19/0 after regen) -> effective 5,656/0; anubis full dir
+    temp-HOME 490/5skip/0 (49 files). Capture
+    `docs/assets/w1m-command-truncation-honesty.txt`. Non-UI, no
+    screenshot. Residual next: diagnostics.ts tail-slice parsing
+    (early diagnostics dropped unnamed) / mistral-5-nano profile
+    / MCP-skills GA parity audit (2026-12-20 meta-watch queue).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

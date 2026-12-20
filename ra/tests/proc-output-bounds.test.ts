@@ -5,7 +5,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PROC_OUTPUT_CAP_BYTES, readProcOutputCapped } from "../src/proc-output.ts";
+import { PROC_OUTPUT_CAP_BYTES, readProcOutputCapped, readTextCappedStrict } from "../src/proc-output.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { revertPilotFiles } from "../src/legion/pilot.ts";
 
 const enc = new TextEncoder();
 function streamOf(chunks: (string | Uint8Array)[]): ReadableStream<Uint8Array> {
@@ -102,5 +105,38 @@ describe("proc-output bounds", () => {
     // Bench: truncated verifier output is unjudged, never parsed.
     const bench = readFileSync(join(root, "bench/tasks.ts"), "utf-8");
     expect(bench).toContain("verifier output truncated");
+  });
+  test("strict stdin cap: at-cap ok, cap+1 refused whole by name, stream cancelled", async () => {
+    expect(await readTextCappedStrict(streamOf(["x".repeat(1024)]), 1024, "prompt")).toBe("x".repeat(1024));
+    await expect(readTextCappedStrict(streamOf(["x".repeat(1025)]), 1024, "prompt")).rejects.toThrow("prompt: input exceeds 1024 bytes — refused whole, never truncated");
+    // Multi-chunk accumulation counts bytes, not chunks; empty ok.
+    expect(await readTextCappedStrict(streamOf([]), 1024, "prompt")).toBe("");
+    await expect(readTextCappedStrict(streamOf(["a".repeat(600), "b".repeat(600)]), 1024, "prompt")).rejects.toThrow("exceeds 1024");
+    // Hostile endless writer: refusal fires without draining forever.
+    let pulls = 0;
+    const endless = new ReadableStream<Uint8Array>({ pull(c) { pulls++; c.enqueue(enc.encode("y".repeat(4096))); } });
+    await expect(readTextCappedStrict(endless, 8192, "prompt")).rejects.toThrow("exceeds 8192");
+    expect(pulls).toBeLessThan(10);
+  });
+
+  test("pilot revert failure is named, never silent (non-git dir)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-pilot-revert-"));
+    try {
+      await expect(revertPilotFiles(dir)).rejects.toThrow(/pilot revert failed \(git checkout exit \d+\)[\s\S]*comparison would be invalid/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("source pins: stdin prompt capped, git pipes drained+named, harvest maxBuffer", () => {
+    const root = join(import.meta.dir, "..", "src");
+    const cli = readFileSync(join(root, "cli.ts"), "utf-8");
+    expect(cli).not.toContain("new Response(Bun.stdin.stream()).text()");
+    expect(cli).toContain("readTextCappedStrict(Bun.stdin.stream(), CLI_PROMPT_MAX_BYTES");
+    expect(cli).toContain("maxBuffer: 16 * 1024 * 1024");
+    const lead = readFileSync(join(root, "legion/lead.ts"), "utf-8");
+    expect(lead).toContain("worktree isolation unavailable");
+    expect(lead).toContain("readProcOutputCapped(proc.stderr)");
+    const harvest = readFileSync(join(root, "bench/harvest.ts"), "utf-8");
+    expect(harvest).toContain("maxBuffer: 16 * 1024 * 1024");
+    expect(harvest).toContain("spawn error:");
   });
 });

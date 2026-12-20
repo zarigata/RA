@@ -130,11 +130,11 @@ for (const f of testFiles) {
   const dst = join(dir, f);
   if (existsSync(src)) { mkdirSync(dirname(dst), { recursive: true }); copyFileSync(src, dst); }
 }
-const r = spawnSync("bun", ["test", ...testFiles], { cwd: dir, encoding: "utf-8", timeout: 240000 });
+const r = spawnSync("bun", ["test", ...testFiles], { cwd: dir, encoding: "utf-8", timeout: 240000, maxBuffer: 16 * 1024 * 1024 });
 const out = (r.stdout ?? "") + (r.stderr ?? "");
 const passCount = Number(out.match(/(\\d+) pass/)?.[1] ?? 0);
 const failCount = Number(out.match(/(\\d+) fail/)?.[1] ?? 0);
-check("harvested tests pass", r.status === 0 && failCount === 0 && passCount > 0, out.slice(-400));
+check("harvested tests pass", r.status === 0 && failCount === 0 && passCount > 0, (r.error ? "spawn error: " + r.error.message + "; " : "") + out.slice(-400));
 console.log(JSON.stringify({ pass: checks.every((c) => c.pass), checks }));
 process.exit(checks.every((c) => c.pass) ? 0 : 1);
 `;

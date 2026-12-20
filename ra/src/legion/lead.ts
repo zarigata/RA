@@ -35,6 +35,7 @@ import { applyReuseLadder } from "./reuse-ladder.ts";
 import { Scheduler } from "./scheduler.ts";
 import { reconcileUsage, usageFromError, type ReconciledUsage } from "./usage.ts";
 import { runToolWorker, validateLegionConfig, type LegionConfig } from "./tool-workers.ts";
+import { readProcOutputCapped } from "../proc-output.ts";
 import type { LegionRunReport, LegionTask, LlmRunner, SubagentResult, SubagentRole, TreeEmitter } from "./types.ts";
 import { summarize, type HookRuntime } from "../hooks/index.ts";
 
@@ -133,8 +134,12 @@ export class LegionLead {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const code = await proc.exited;
-    if (code !== 0) return { cwd: this.opts.cwd };
+    const [, err, code] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr), proc.exited]);
+    if (code !== 0) {
+      // Named, never silent: fallback loses worktree isolation.
+      console.error(`legion: worktree isolation unavailable for task ${taskId} (git worktree add exit ${code}: ${err.text.trim().slice(-300) || "no stderr"}) — writer runs in the shared tree`);
+      return { cwd: this.opts.cwd };
+    }
     return { cwd: join(this.opts.cwd, rel), branch };
   }
 

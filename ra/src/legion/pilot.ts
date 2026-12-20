@@ -13,6 +13,7 @@
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { readTextFileBounded } from "../server/bounded-json.ts";
+import { readProcOutputCapped } from "../proc-output.ts";
 import { join } from "node:path";
 import type { HarnessTier } from "../harness/matrix.ts";
 import { LegionLead } from "./lead.ts";
@@ -320,7 +321,10 @@ export async function runPilot(
 export async function revertPilotFiles(cwd: string): Promise<void> {
   const paths = pilotPaths(cwd);
   const proc = Bun.spawn(["git", "checkout", "--", paths.matrixRel, paths.testRel], { cwd, stdout: "pipe", stderr: "pipe" });
-  await proc.exited;
+  // Drain capped + name failure: a silent failed revert would run the
+  // second mode on the first mode's tree and fake the comparison.
+  const [, err, code] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr), proc.exited]);
+  if (code !== 0) throw new Error(`pilot revert failed (git checkout exit ${code}): ${err.text.trim().slice(-400) || "no stderr"} — comparison would be invalid, refusing to continue`);
 }
 
 export function pilotDraftsExist(cwd: string): boolean {

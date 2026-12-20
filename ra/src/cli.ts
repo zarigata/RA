@@ -10,6 +10,7 @@ import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
 import { readFileBounded, readTextFileBounded } from "./server/bounded-json.ts";
+import { readTextCappedStrict } from "./proc-output.ts";
 
 /** W1-m residual (2026-12-20): cli.ts ad-hoc read caps, PROVISIONAL.
  * Every direct file read in this dispatcher was unbounded (two were
@@ -1819,12 +1820,13 @@ if (args[0] === "update") {
   console.log(formatUpdateCheck(check));
   if (!args.includes("--apply")) process.exit(check.error && !check.latest ? 1 : 0);
   const { spawnSync } = await import("node:child_process");
-  const status = spawnSync("git", ["-C", RA_ROOT, "status", "--porcelain"], { encoding: "utf-8" });
+  const status = spawnSync("git", ["-C", RA_ROOT, "status", "--porcelain"], { encoding: "utf-8", timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
+  if (status.error) { console.error(`ra update: git status could not run (${status.error.message}) — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
   if (status.status !== 0) { console.error(`ra update: ${RA_ROOT} is not a git clone — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
   if (status.stdout.trim()) { console.error(`ra update: the ${APP_NAME} clone has uncommitted changes — commit or stash them, then re-run ra update --apply.`); process.exit(EXIT.RUNTIME); }
-  const pull = spawnSync("git", ["-C", RA_ROOT, "pull", "--ff-only"], { encoding: "utf-8" });
+  const pull = spawnSync("git", ["-C", RA_ROOT, "pull", "--ff-only"], { encoding: "utf-8", timeout: 600000, maxBuffer: 16 * 1024 * 1024 });
   console.log((pull.stdout ?? "").trim());
-  if (pull.status !== 0) { console.error(`ra update: git pull failed (${(pull.stderr ?? "").trim().slice(0, 200)}). Next: resolve in ${RA_ROOT} with git status.`); process.exit(EXIT.RUNTIME); }
+  if (pull.status !== 0) { console.error(`ra update: git pull failed (${pull.error ? pull.error.message : (pull.stderr ?? "").trim().slice(0, 200)}). Next: resolve in ${RA_ROOT} with git status.`); process.exit(EXIT.RUNTIME); }
   console.log(APP_NAME + " updated. Next: ra doctor to verify the new build.");
   process.exit(0);
 }
@@ -2364,7 +2366,7 @@ if (args[0] === "legion") {
     const emitTree = treeEventEmitter(8080); /* deadline-bounded poster (tree-event.ts): no daemon listening: the pilot still runs */
     console.log("Legion pilot: single-agent baseline on P4.3 slice 2 (50 → 75)…");
     const baseline = await runPilot("baseline", { cwd, emitTree });
-    await revertPilotFiles(cwd);
+    try { await revertPilotFiles(cwd); } catch (e) { console.error(`ra legion pilot: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.RUNTIME); }
     console.log("Legion pilot: Legion run on the same task…");
     const legion = await runPilot("legion", { cwd, emitTree });
     const summary = {
@@ -3736,7 +3738,7 @@ if (args[0] === "run") {
     try {
       runTask = promptFile && promptFile !== "-"
         ? cliReadText(promptFile, CLI_PROMPT_MAX_BYTES, "ra run --prompt-file")
-        : await new Response(Bun.stdin.stream()).text();
+        : await readTextCappedStrict(Bun.stdin.stream(), CLI_PROMPT_MAX_BYTES, "ra run prompt from stdin");
     } catch (e) {
       console.error(`${APP_NAME} run: cannot read prompt ${promptFile ? `file '${promptFile}'` : "from stdin"} (${e instanceof Error ? e.message : String(e)}). Next: check the path, or pass the task as an argument.`);
       process.exit(EXIT.USAGE);

@@ -83,3 +83,37 @@ export async function readProcOutputCapped(
     totalBytes,
   };
 }
+
+/**
+ * Strict variant for input that must be whole or refused (a prompt):
+ * retaining a truncated prompt would silently change the task, so
+ * exceeding `capBytes` cancels the stream and throws naming the cap.
+ * Memory stays bounded regardless of how much the writer sends.
+ */
+export async function readTextCappedStrict(
+  stream: ReadableStream<Uint8Array>,
+  capBytes: number,
+  label: string,
+): Promise<string> {
+  const cap = Math.max(0, Math.floor(capBytes));
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let text = "";
+  let totalBytes = 0;
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > cap) {
+        try { await reader.cancel(); } catch { /* writer already gone */ }
+        throw new Error(`${label}: input exceeds ${cap} bytes — refused whole, never truncated`);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* already released */ }
+  }
+  return text + decoder.decode();
+}

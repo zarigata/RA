@@ -21,9 +21,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 + P6.4 coverage fill: exactly 125 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(125);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(125);
+  test("top-100 + P6.4 coverage fill: exactly 126 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(126);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(126);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -97,6 +97,36 @@ describe("harness resolution", () => {
     const neon = resolveHarness("gemini-4-neon");
     expect(neon.notes).toContain("coding spend #2 at 11.9%");
     expect(neon.notes).toContain("not a benchmark score");
+  });
+
+  test("matrix-refresh 2026-12-20: mistral-5-nano profile + bare mistral-5 never aliases Nano/Flash", () => {
+    const nano = resolveHarness("mistral-5-nano");
+    expect(nano.id).toBe("mistral-5-nano");
+    expect(nano.family).toBe("mistral");
+    expect(nano.tier).toBe("local-large");
+    expect(nano.evalStatus).toBe("smoke-passed"); // smoke only, never "tuned"
+    expect(resolveHarness("ollama/mistral-5-nano:latest").id).toBe("mistral-5-nano");
+    expect(unknownModelWarning("mistral-5-nano")).toBeNull();
+    // Bare "mistral-5" is ambiguous between Nano (95B-A7B) and Flash
+    // (422B-A24B): it must claim neither lane — family inference only.
+    const bare = resolveHarnessDetailed("mistral-5");
+    expect(bare.source).toBe("inferred");
+    expect(bare.profile.id).not.toBe("mistral-5-nano");
+    expect(bare.profile.family).toBe("mistral");
+    expect(bare.profile.evalStatus).toBe("provisional");
+    // Flash is not profiled: its id must not fall into the Nano lane.
+    const flash = resolveHarnessDetailed("mistral-5-flash");
+    expect(flash.source).toBe("inferred");
+    expect(flash.profile.id).not.toBe("mistral-5-nano");
+    // Honest labels: preview licence, 53 GB memory floor, 1M ctx
+    // listed [secondary, not run] — never a verified window claim.
+    expect(nano.notes).toContain("preview licence");
+    expect(nano.notes).toContain("53 GB");
+    expect(nano.notes).toContain("[secondary; not run by source]");
+    expect(nano.notes).toContain("Smoke-passed only");
+    // Planning budget stays at the local-large tier default despite
+    // the listed 1M window (runtime num_ctx clamps further).
+    expect(nano.contextBudget).toBe(96_000);
   });
 
   test("matrix-refresh 2026-12-07: mai-code/jev-router/nemotron-cascade + minimax-m4 evidence", () => {
@@ -353,9 +383,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 125 profiles pass the offline gate", () => {
+  test("all 126 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(125);
+    expect(report.totals.profiles).toBe(126);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -372,12 +402,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 125 profiles; --json is parseable", () => {
+  test("list prints 126 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("125 profiles");
+    expect(text.stdout).toContain("126 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(125);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(126);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

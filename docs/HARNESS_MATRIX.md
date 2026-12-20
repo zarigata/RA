@@ -7,6 +7,20 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-20, daily meta-watch)
+
+126 profiles. +`mistral-5-nano` (Mistral 5 Nano 95B-A7B MoE,
+Ollama v0.40.25 Dec 19, MLX + GGUF; **preview licence** —
+preview weights; q4 build 53 GB memory floor, workstation-
+class local-large, planning budget stays 96k tier default;
+1M ctx listed [secondary; not run by source], never cited as
+verified). Flash sibling (422B-A24B, q4 232 GB) deliberately
+not profiled; bare `mistral-5` is not an alias — ambiguous
+between Nano and Flash, it infers the mistral family only and
+claims neither lane (alias pins + negative control). Smoke-
+passed only — not tuned. Smoke gate: **6070/6070 across 126
+profiles**.
+
 ## Coverage (2026-12-18, matrix evidence refresh 2026-12-10 queue)
 
 125 profiles (no new profiles; evidence refresh only, dated

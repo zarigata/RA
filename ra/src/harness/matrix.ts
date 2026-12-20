@@ -1182,6 +1182,13 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     roles: { planner: 3, builder: 4, critic: 2, scout: 3 },
     notes: "W3 (2026-12-08): feverdream served id 'qwen-local' (volume lane) — gateway-local Qwen lane by name; local-large shape (96k planning budget, runtime-clamped by the serving host's num_ctx).",
   }),
+  // ---- Matrix-refresh candidate 2026-12-20 (daily meta-watch).
+  // Smoke-passed only — not tuned until live evals land.
+  profile("mistral-5-nano", "Mistral 5 Nano 95B-A7B (local)", "mistral", "local-large", ["mistral-5-nano"], {
+    contextWindow: 1_000_000,
+    roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
+    notes: "Matrix-refresh 2026-12-20 (daily meta-watch): Mistral 5 Nano 95B-A7B MoE in Ollama v0.40.25 (Dec 19, MLX + GGUF), preview licence — preview weights, terms may change before GA. MEMORY FLOOR: q4 build is 53 GB, workstation-class, not laptop-local; planning budget stays at the local-large 96k tier default, runtime-clamped by the serving host's num_ctx. 1M ctx is the listed window [secondary; not run by source] — never cited as verified. Flash sibling (422B-A24B, q4 232 GB) deliberately NOT profiled and bare 'mistral-5' deliberately NOT an alias: it is ambiguous between Nano and Flash, so it infers the mistral family only and must never silently claim either lane. Smoke-passed only — not tuned until live evals land.",
+  }),
 ];
 
 /** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */

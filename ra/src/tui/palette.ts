@@ -6,6 +6,7 @@ import { fuzzyFilter, type FuzzyItem } from "./fuzzy.ts";
 import { roleDisplayName, type UserThemeProblem } from "../../../anubis/src/ui.ts";
 import { scrubEndpointText } from "../../../anubis/src/endpoint-errors.ts";
 import { BRAND } from "../brand.ts";
+import { clampTuiCap } from "./read-bounds.ts";
 
 export type PaletteAction =
   | { type: "command"; command: string }
@@ -168,7 +169,14 @@ export function groupRows(rows: PaletteRow[]): Array<{ kind: "header"; label: st
 }
 
 /** List project files for the palette: git ls-files when inside a repo, else a shallow walk. */
-export async function collectProjectFiles(cwd: string, limit = 400): Promise<string[]> {
+export const PALETTE_FILES_LIMIT_MAX = 4_000;
+export const PALETTE_WALK_SCAN_MAX = 20_000;
+
+export async function collectProjectFiles(cwd: string, limitArg = 400): Promise<string[]> {
+  // W1-m residual: NaN limit made the walk's out.length >= limit
+  // always false (unbounded depth-2 walk); hidden entries never
+  // counted either. Clamp PROVISIONAL, count every scanned entry.
+  const limit = clampTuiCap(limitArg, 400, PALETTE_FILES_LIMIT_MAX);
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
   const run = promisify(execFile);
@@ -181,11 +189,13 @@ export async function collectProjectFiles(cwd: string, limit = 400): Promise<str
   const fs = await import("node:fs");
   const path = await import("node:path");
   const out: string[] = [];
+  let scanned = 0;
   const walk = (dir: string, depth: number) => {
-    if (out.length >= limit || depth > 2) return;
+    if (out.length >= limit || scanned >= PALETTE_WALK_SCAN_MAX || depth > 2) return;
     let entries: string[] = [];
     try { entries = fs.readdirSync(dir); } catch { return; }
     for (const e of entries) {
+      if (++scanned > PALETTE_WALK_SCAN_MAX) return;
       if (e.startsWith(".") || e === "node_modules") continue;
       const p = path.join(dir, e);
       let st: import("node:fs").Stats;
@@ -225,7 +235,7 @@ export function sessionPaletteEntries(
   summaries: ReadonlyArray<{ id: string; cwd: string }>,
   limit = 20,
 ): PaletteEntry[] {
-  return summaries.slice(0, limit).map((s) => ({
+  return summaries.slice(0, clampTuiCap(limit, 20, 100)).map((s) => ({
     label: `session:${s.id}`,
     category: "session" as const,
     detail: s.cwd,

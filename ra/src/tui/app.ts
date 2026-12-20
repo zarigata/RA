@@ -6,7 +6,7 @@
 // Non-TTY stdin falls back to the legacy readline interface.
 
 import * as readline from "node:readline";
-import { readFileSync, writeFileSync, statSync } from "node:fs";
+import { writeFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { execSync } from "node:child_process";
 import { APP_NAME } from "../../../anubis/src/tui.ts";
@@ -49,6 +49,7 @@ import { drainSteer, sendSteer } from "../steer.ts";
 const approvalRender = { renderApprovalPrompt: approvalPromptRender };
 const planRender = { renderPlan: planArtifactRender };
 import { buildTree, toggleDir, renderExplorer, parseWebResults, flattenTree, sessionExplorerRows, type TreeNode, type RightPane } from "./explorer.ts";
+import { readExplorerPreview, readEditorTempFile } from "./read-bounds.ts";
 import { resolveLane } from "../lane.ts";
 import { promptHistory } from "./history.ts";
 import { detectImageSupport, renderImageBlock } from "./images.ts";
@@ -316,11 +317,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       ? { kind: "file", path: next.path, content: "" }
       : { kind: "file", path: next.path, content: readFilePreview(next.path) };
   };
-  const readFilePreview = (path: string): string => {
-    try {
-      return readFileSync(join(opts.cwd, path), "utf-8").slice(0, 60_000);
-    } catch { return `(unreadable: ${path})`; }
-  };
+  const readFilePreview = (path: string): string => readExplorerPreview(opts.cwd, path);
   /** Left-pane click: expand a dir or preview a file in the right pane. */
   const clickTreeNode = (path: string) => {
     if (!explorerRoot) return;
@@ -1455,7 +1452,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   /** Suspend the TUI, run $EDITOR on text, return the edited text. */
   const editInExternalEditor = async (initial: string, suffix = ".md"): Promise<string | null> => {
     const { spawnSync } = await import("node:child_process");
-    const { mkdtempSync, writeFileSync: wf, readFileSync: rf, rmSync } = await import("node:fs");
+    const { mkdtempSync, writeFileSync: wf, rmSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const editorCmd = process.env.VISUAL || process.env.EDITOR || "vi";
     const dir = mkdtempSync(join(tmpdir(), "ra-edit-"));
@@ -1467,7 +1464,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     try {
       const r = spawnSync(editorCmd, [file], { stdio: "inherit" });
       if (r.status !== 0) return null;
-      return rf(file, "utf-8");
+      return readEditorTempFile(file);
     } catch {
       return null;
     } finally {

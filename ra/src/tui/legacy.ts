@@ -13,6 +13,7 @@ import { dispatchCommand, PALETTE_COMMANDS } from "../commands/index.ts";
 import { runOrchestratorTurn, onGlobalHook, setActiveSubagentTracker, getActiveSubagentTracker, setActiveStreamRenderer, abortActiveTurn } from "../agent.ts";
 import { expandMentionsWithImages } from "../tools/index.ts";
 import { loadUsage, buildReport, formatReport, formatCost } from "../../../anubis/src/cost.ts";
+import { readEditorTempFile } from "./read-bounds.ts";
 
 export interface TuiOptions {
   cwd: string;
@@ -186,14 +187,14 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
     if (answer === "y") return { action: "approve" as const };
     if (answer === "e") {
       const { spawnSync } = await import("node:child_process");
-      const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
+      const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
       const { tmpdir } = await import("node:os");
       const { join } = await import("node:path");
       const dir = mkdtempSync(join(tmpdir(), "ra-plan-"));
       const file = join(dir, "plan.md");
       writeFileSync(file, plan.body, "utf-8");
       const r = spawnSync(process.env.VISUAL || process.env.EDITOR || "vi", [file], { stdio: "inherit" });
-      const body = r.status === 0 ? readFileSync(file, "utf-8") : "";
+      const body = r.status === 0 ? (readEditorTempFile(file) ?? "") : "";
       rmSync(dir, { recursive: true, force: true });
       if (body.trim()) return { action: "approve-edited" as const, body, steps: parsePlanSteps(body) };
     }

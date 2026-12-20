@@ -6,6 +6,7 @@
 // right-pane source. ASCII mode (RA_ASCII=1) degrades tree glyphs cleanly.
 
 import { visibleWidth, truncateVisible } from "./markdown.ts";
+import { clampTuiCap } from "./read-bounds.ts";
 import { outlineSymbols } from "../symbols.ts";
 import { t } from "../i18n.ts";
 import type { CatalogEntry } from "../agents/catalog.ts";
@@ -46,7 +47,7 @@ export function sessionExplorerRows(
   cwd: string,
   limit = 20,
 ): SessionExplorerRow[] {
-  return summaries.slice(0, limit).map((s) => ({
+  return summaries.slice(0, clampTuiCap(limit, 20, 100)).map((s) => ({
     id: s.id, cwd: s.cwd, messages: s.messageCount, current: s.cwd === cwd,
   }));
 }
@@ -76,8 +77,11 @@ const IGNORED_FILE_RE = /\.(png|jpg|jpeg|gif|webp|ico|pdf|woff2?|ttf|eot|zip|tar
  *  get "…" per dir. Upgrade path: readdir-on-expand like an IDE sidebar. */
 export function buildTree(cwd: string, opts: { maxDepth?: number; maxEntries?: number; fs?: typeof import("node:fs") } = {}): TreeNode {
   const fs = opts.fs ?? require("node:fs") as typeof import("node:fs");
-  const maxDepth = opts.maxDepth ?? 8;
-  const maxEntries = opts.maxEntries ?? 2000;
+  // W1-m residual: NaN/Infinity caps disabled the walk bound, and
+  // hidden/ignored names never counted, so a dir of dotfiles looped
+  // unbounded. Caps clamped PROVISIONAL; every scanned name counts.
+  const maxDepth = clampTuiCap(opts.maxDepth, 8, 32);
+  const maxEntries = clampTuiCap(opts.maxEntries, 2000, 20_000);
   let count = 0;
   const walk = (dir: string, depth: number): TreeNode[] => {
     if (depth > maxDepth || count >= maxEntries) return [];
@@ -86,11 +90,11 @@ export function buildTree(cwd: string, opts: { maxDepth?: number; maxEntries?: n
     const out: TreeNode[] = [];
     for (const name of names.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))) {
       if (count >= maxEntries) { out.push({ name: "...", path: "", dir: false }); break; }
+      count++;
       if (name.startsWith(".") || HIDDEN_DIRS.has(name)) continue;
       const path = dir ? `${dir}/${name}` : name;
       let isDir = false;
       try { isDir = fs.statSync(`${cwd}/${path}`).isDirectory(); } catch { continue; }
-      count++;
       if (!isDir && IGNORED_FILE_RE.test(name)) continue;
       // eager one-pass walk within the caps — expand/collapse is pure Set state
       out.push(isDir ? { name, path, dir: true, children: walk(path, depth + 1) } : { name, path, dir: false });

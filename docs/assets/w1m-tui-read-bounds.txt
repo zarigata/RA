@@ -1,0 +1,23 @@
+W1-m residual: TUI read bounds (2026-12-20)
+Non-UI slice (TUI internals, no Board surface changed); no screenshot.
+Nearest proof: this capture + tests.
+Audit: prefs/history already stat-capped via readJsonFileBounded.
+Real: explorer preview read selected file whole then sliced 60,000
+chars (huge OOMs TUI, fifo blocks); $EDITOR temp files (app compose/
+plan/skill, legacy plan) read whole unbounded; buildTree NaN/Infinity
+caps disabled walk bound and hidden names never counted;
+collectProjectFiles NaN limit unbound the depth-2 walk, hidden entries
+never counted; session row limits unclamped.
+After: ra/src/tui/read-bounds.ts — preview head read 4x60,000 bytes,
+truncation labelled with real size, non-files never opened, missing
+still "(unreadable: path)"; editor temp bounded 4 MiB PROVISIONAL,
+oversize/non-file null (draft kept / plan rejected as editor failure);
+tree caps clamped (depth 32, scanned 20,000) every scanned name counts;
+palette limit clamped 4,000, walk scan cap 20,000; session rows clamp
+100. Normal sizes byte-identical. Residual: readdirSync still
+materialises one directory's names before the scan bound (no streaming
+readdir in the injected-fs contract); bench/harvest, escalation,
+sandbox pointers, cli.ts ad-hoc reads remain audit candidates.
+Proof: ra/tests/tui-read-bounds.test.ts 5/0 registered offline; scoped
+neighbours (explorer, session-list, palette, history, legacy, tui,
+tui-p9) 117/0 across 8 files.

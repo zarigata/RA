@@ -1,6 +1,7 @@
 // Coding teams work on isolated branches. Applying results is an explicit, atomic fast-forward.
 import { runGitCommand } from "./sandbox.ts";
-import { existsSync, mkdirSync, writeFileSync, renameSync, readdirSync, statSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, renameSync, statSync, realpathSync } from "node:fs";
+import { readDirNamesOrRefuse } from "./server/bounded-dir.ts";
 import { readJsonFileBounded, readTextFileHead } from "./server/bounded-json.ts";
 import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -12,6 +13,17 @@ import { BRAND } from "./brand.ts";
 /** PROVISIONAL caps for swarm store/pointer reads (W1-m residual). */
 export const SWARM_MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
 export const GIT_POINTER_HEAD_BYTES = 64 * 1024;
+/** PROVISIONAL scan cap (W1-m residual): swarm stores hold a
+ *  handful of runs. A truncated subset would present a partial
+ *  swarm list as the whole store — refuse by name instead
+ *  (Board readSwarms catches and drops the section whole). */
+export const SWARM_DIR_SCAN_MAX = 4096;
+export class SwarmDirTooLargeError extends Error {
+  constructor(dir: string, cap: number) {
+    super(`swarm store directory ${dir} has more than ${cap} entries — too many to scan completely for swarms; trim it or raise the cap deliberately`);
+    this.name = "SwarmDirTooLargeError";
+  }
+}
 
 export interface SwarmTask { id: string; prompt: string; model?: string; files?: string[] }
 export interface SwarmResult {
@@ -148,10 +160,10 @@ export function loadSwarm(cwd: string, id: string): SwarmManifest {
   const repo = repository(cwd);
   return readManifest(repo, storeRoot(repo), id);
 }
-export function listSwarms(cwd: string): SwarmManifest[] {
+export function listSwarms(cwd: string, scanMax: number = SWARM_DIR_SCAN_MAX): SwarmManifest[] {
   const repo = repository(cwd), root = storeRoot(repo);
   if (!existsSync(root)) return [];
-  return readdirSync(root).filter(validId).flatMap(id => {
+  return readDirNamesOrRefuse(root, scanMax, () => new SwarmDirTooLargeError(root, scanMax)).filter(validId).flatMap(id => {
     try { return [readManifest(repo, root, id)]; } catch { return []; }
   }).sort((a, b) => b.created - a.created);
 }

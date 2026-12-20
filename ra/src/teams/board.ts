@@ -4,7 +4,8 @@
 //   mailbox.jsonl  — coordinator ⇄ specialist messages (append-only)
 //   mission.log    — human-readable activity log (append-only)
 
-import { existsSync, mkdirSync, writeFileSync, appendFileSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, appendFileSync, renameSync } from "node:fs";
+import { readDirEntriesOrRefuse } from "../server/bounded-dir.ts";
 import { readJsonFileBounded, readTextFileTail } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -50,6 +51,16 @@ export interface MailMessage {
 /** PROVISIONAL caps for team store reads (W1-m residual). */
 export const TEAM_BOARD_MAX_BYTES = 8 * 1024 * 1024;
 export const TEAM_MAILBOX_TAIL_BYTES = 4 * 1024 * 1024;
+/** PROVISIONAL scan cap (W1-m residual): real ~/.ra/teams is ~4
+ *  entries. A truncated subset would present a partial team list
+ *  as the whole store — refuse by name instead. */
+export const TEAM_BOARDS_DIR_SCAN_MAX = 4096;
+export class TeamBoardsDirTooLargeError extends Error {
+  constructor(dir: string, cap: number) {
+    super(`teams directory ${dir} has more than ${cap} entries — too many to scan completely for team boards; trim it or raise the cap deliberately`);
+    this.name = "TeamBoardsDirTooLargeError";
+  }
+}
 
 const teamsRoot = (override?: string): string => override ?? join(homedir(), ".ra", "teams");
 
@@ -227,10 +238,10 @@ export class TeamBoard {
   }
 }
 
-export function listTeamBoards(rootOverride?: string): Array<{ name: string; status: string; mission: string; cards: number; updatedAt: string }> {
+export function listTeamBoards(rootOverride?: string, scanMax: number = TEAM_BOARDS_DIR_SCAN_MAX): Array<{ name: string; status: string; mission: string; cards: number; updatedAt: string }> {
   const root = teamsRoot(rootOverride);
   if (!existsSync(root)) return [];
-  return readdirSync(root, { withFileTypes: true })
+  return readDirEntriesOrRefuse(root, scanMax, () => new TeamBoardsDirTooLargeError(root, scanMax))
     .filter((d) => d.isDirectory())
     .map((d) => {
       try {

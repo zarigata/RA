@@ -18,7 +18,7 @@
 // no glass, no emoji icons, body contrast >= 4.5:1 (test-computed).
 // Architecture: docs/WEB_UI.md.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
@@ -27,6 +27,7 @@ import { effortFor, profileSummary, providerEffortParams, providerKindForProfile
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessionSummaries, type Session } from "./session.ts";
 import { readJsonFileBounded } from "./bounded-json.ts";
+import { readDirNamesBounded } from "./bounded-dir.ts";
 
 /** Board record-file cap (W1-m residual, 2026-12-20): bench/legion/
  *  MoA record JSON was read unbounded on every Board state build, so
@@ -801,12 +802,28 @@ export function buildTasks(tree: TreeNode[], now = Date.now()): TaskRow[] {
   });
 }
 
-function readMoaBoards(): MoaBoardView[] {
+
+/** Board own-store directory scan cap (W1-m residual, 2026-12-20):
+ *  MoA teams / bench trends / bench+legion run rows materialised
+ *  whole store dirs before filtering (real stores <=109 entries).
+ *  Streaming scan, PROVISIONAL cap 4,096; truncated drops the
+ *  section whole — a subset trend/row list presented as complete
+ *  would misstate the evidence (capability-section precedent). */
+export const BOARD_STORE_SCAN_MAX = 4096;
+
+function boardStoreNames(dir: string, scanMax: number): string[] | null {
+  const { names, truncated } = readDirNamesBounded(dir, scanMax);
+  return truncated ? null : names;
+}
+
+function readMoaBoards(scanMax: number = BOARD_STORE_SCAN_MAX): MoaBoardView[] {
   const root = join(homedir(), ".ra", "teams");
   if (!existsSync(root)) return [];
   const out: MoaBoardView[] = [];
   try {
-    for (const name of readdirSync(root)) {
+    const names = boardStoreNames(root, scanMax);
+    if (names === null) return [];
+    for (const name of names) {
       const p = join(root, name, "board.json");
       if (!existsSync(p)) continue;
       try {
@@ -980,11 +997,13 @@ const TREND_POINTS_MAX = 12;
  * alias is skipped so a run never counts twice. Corrupt summaries
  * are skipped, never fatal — the Board must not die on one bad file.
  */
-export function readBenchTrends(cwd: string): Map<string, BenchTrendPoint[]> {
+export function readBenchTrends(cwd: string, scanMax: number = BOARD_STORE_SCAN_MAX): Map<string, BenchTrendPoint[]> {
   const dir = join(benchRoot(cwd), "benchmarks", "runs");
   const byProfile = new Map<string, BenchTrendPoint[]>();
   if (!existsSync(dir)) return byProfile;
-  const files = readdirSync(dir)
+  const names = boardStoreNames(dir, scanMax);
+  if (names === null) return byProfile;
+  const files = names
     .filter((f) => /^bench-.*-summary\.json$/.test(f) && f !== "bench-summary-latest.json")
     .sort();
   for (const f of files) {
@@ -1030,10 +1049,12 @@ interface BenchRunRecordShape {
 }
 
 /** Bench run records (~/.ra/bench/runs) as past-task rows (P4.10). */
-export function benchRunTasks(dir = join(homedir(), ".ra", "bench", "runs")): TaskRow[] {
+export function benchRunTasks(dir = join(homedir(), ".ra", "bench", "runs"), scanMax: number = BOARD_STORE_SCAN_MAX): TaskRow[] {
   if (!existsSync(dir)) return [];
+  const names = boardStoreNames(dir, scanMax);
+  if (names === null) return [];
   const rows: TaskRow[] = [];
-  for (const f of readdirSync(dir).filter((x) => x.endsWith(".json")).sort()) {
+  for (const f of names.filter((x) => x.endsWith(".json")).sort()) {
     try {
       const rec = readJsonFileBounded(join(dir, f), BOARD_RECORD_MAX_BYTES);
       if (!rec.ok) continue;
@@ -1072,10 +1093,12 @@ interface LegionRunRecordShape {
 }
 
 /** Legion run records (~/.ra/legion/runs) as past-task rows (live-readiness). */
-export function legionRunTasks(dir = join(homedir(), ".ra", "legion", "runs")): TaskRow[] {
+export function legionRunTasks(dir = join(homedir(), ".ra", "legion", "runs"), scanMax: number = BOARD_STORE_SCAN_MAX): TaskRow[] {
   if (!existsSync(dir)) return [];
+  const names = boardStoreNames(dir, scanMax);
+  if (names === null) return [];
   const rows: TaskRow[] = [];
-  for (const f of readdirSync(dir).filter((x) => x.endsWith(".json")).sort()) {
+  for (const f of names.filter((x) => x.endsWith(".json")).sort()) {
     try {
       const rec = readJsonFileBounded(join(dir, f), BOARD_RECORD_MAX_BYTES);
       if (!rec.ok) continue;

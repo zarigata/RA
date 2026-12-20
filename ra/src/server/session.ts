@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { sessionPath, RA_GLOBAL, type RaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
@@ -7,6 +7,7 @@ import { BRAND } from "../brand.ts";
 import { sanitizeModelAttribution } from "../model-attribution.ts";
 import { sanitizeToolCalls } from "../run-events.ts";
 import { readJsonFileBounded } from "./bounded-json.ts";
+import { scanDirBounded } from "./bounded-dir.ts";
 
 export { sanitizeToolCalls, SESSION_TOOL_CALLS_MAX, SESSION_TOOL_OBSERVATION_MAX, SESSION_TOOL_FILES_MAX } from "../run-events.ts";
 
@@ -265,16 +266,42 @@ export function appendMessage(session: Session, role: Message["role"], content: 
   saveSession(session);
 }
 
+
+/** Session-store directory scan cap (W1-m residual, 2026-12-20):
+ *  every store listing materialised the whole sessions dir before
+ *  filtering (real store ~11,000 entries), so a hostile/accidental
+ *  huge dir OOMs listings, find, and delete. Streaming scan,
+ *  PROVISIONAL cap ~9x the real store. Completeness scans
+ *  (list/summaries) refuse by name past the cap — a subset presented
+ *  as the whole store would corrupt totals/pagination and prune
+ *  unseen index entries. Exact-match scans (find/delete) stop at
+ *  the match; truncated with no match refuses by name instead of a
+ *  false "not found". */
+export const SESSION_DIR_SCAN_MAX = 100_000;
+
+export class SessionStoreTooLargeError extends Error {
+  constructor(dir: string, cap: number) {
+    super(`session store too large to scan completely: ${dir} has more than ${cap} entries; refusing a partial listing. Next: archive old sessions out of the store, or raise SESSION_DIR_SCAN_MAX.`);
+    this.name = "SessionStoreTooLargeError";
+  }
+}
+
+/** Stream the session dir; visit returns false to stop (match found).
+ *  Throws SessionStoreTooLargeError when truncated without a stop. */
+function scanSessionDir(dir: string, cap: number, visit: (f: string) => boolean | void): void {
+  const r = scanDirBounded(dir, cap, (f) => visit(f));
+  if (r.truncated && !r.stopped) throw new SessionStoreTooLargeError(dir, cap);
+}
+
 /** List all persisted sessions (across projects), newest first. */
-export function listSessions(): Session[] {
-  const dir = join(RA_GLOBAL, "sessions");
+export function listSessions(scanMax: number = SESSION_DIR_SCAN_MAX, dir: string = join(RA_GLOBAL, "sessions")): Session[] {
   if (!existsSync(dir)) return [];
   const out: Session[] = [];
-  for (const f of readdirSync(dir)) {
-    if (!f.endsWith(".json")) continue;
+  scanSessionDir(dir, scanMax, (f) => {
+    if (!f.endsWith(".json")) return;
     const s = parseSessionFile(join(dir, f), "");
     if (s && s.cwd) out.push(s);
-  }
+  });
   return out.sort((a, b) => (b.updated ?? b.created ?? 0) - (a.updated ?? a.created ?? 0));
 }
 
@@ -557,7 +584,7 @@ export function clearSessionSummaryCache(): void {
 export function listSessionSummaries(
   dir: string = join(RA_GLOBAL, "sessions"),
   maxEntries: number = SESSION_SUMMARY_CACHE_MAX,
-  opts: { useIndex?: boolean } = {},
+  opts: { useIndex?: boolean; scanMax?: number } = {},
 ): SessionSummary[] {
   const prefix = dir.endsWith("/") ? dir : `${dir}/`;
   if (!existsSync(dir)) {
@@ -570,17 +597,20 @@ export function listSessionSummaries(
   let indexChanged = index.heal;
   const seen = new Set<string>();
   const out: SessionSummary[] = [];
-  for (const f of readdirSync(dir)) {
-    if (!f.endsWith(".json")) continue;
+  // Throws SessionStoreTooLargeError past the scan cap BEFORE the
+  // cache-prune/index-write below, so unseen entries are never
+  // pruned from the persistent index by a partial scan.
+  scanSessionDir(dir, opts.scanMax ?? SESSION_DIR_SCAN_MAX, (f) => {
+    if (!f.endsWith(".json")) return;
     const path = join(dir, f);
     let st: { mtimeMs: number; size: number; ino: number; isFile: () => boolean };
     try {
       st = statSync(path);
     } catch {
       summaryCache.delete(path);
-      continue;
+      return;
     }
-    if (!st.isFile()) continue; // dir/fifo named *.json: never read, never listed
+    if (!st.isFile()) return; // dir/fifo named *.json: never read, never listed
     seen.add(path);
     const hit = summaryCache.get(path);
     if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.ino === st.ino
@@ -592,7 +622,7 @@ export function listSessionSummaries(
         if (!prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size || prev.ino !== st.ino
           || JSON.stringify(prev.summary) !== JSON.stringify(hit.summary)) indexChanged = true;
       }
-      continue;
+      return;
     }
     // Cold path: a stat-validated index entry answers without
     // reading the session body at all.
@@ -601,7 +631,7 @@ export function listSessionSummaries(
       summaryCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, summary: indexed.summary });
       nextIndex.set(f, indexed);
       if (indexed.summary) out.push({ ...indexed.summary });
-      continue;
+      return;
     }
     let summary: SessionSummary | null = null;
     const s = parseSessionFile(path, "");
@@ -626,7 +656,7 @@ export function listSessionSummaries(
       indexChanged = true;
     }
     if (summary) out.push({ ...summary });
-  }
+  });
   for (const key of summaryCache.keys()) {
     if (key.startsWith(prefix) && !seen.has(key)) summaryCache.delete(key);
   }
@@ -822,15 +852,15 @@ export function importSession(jsonText: string, fallbackCwd: string): Session {
 }
 
 /** Find a session by id. Returns the session or null. */
-export function findSession(id: string): Session | null {
-  const dir = join(RA_GLOBAL, "sessions");
+export function findSession(id: string, scanMax: number = SESSION_DIR_SCAN_MAX, dir: string = join(RA_GLOBAL, "sessions")): Session | null {
   if (!existsSync(dir)) return null;
-  for (const f of readdirSync(dir)) {
-    if (!f.endsWith(".json")) continue;
+  let found: Session | null = null;
+  scanSessionDir(dir, scanMax, (f) => {
+    if (!f.endsWith(".json")) return;
     const s = parseSessionFile(join(dir, f), "");
-    if (s && s.id === id) return s;
-  }
-  return null;
+    if (s && s.id === id) { found = s; return false; }
+  });
+  return found;
 }
 
 /** Switch the "active" session by writing a pointer file. The TUI reads this on startup. */
@@ -856,24 +886,25 @@ export function getActiveSession(): Session | null {
 }
 
 /** Delete a session by id. Returns true if a file was removed. */
-export function deleteSession(id: string): boolean {
-  const dir = join(RA_GLOBAL, "sessions");
+export function deleteSession(id: string, scanMax: number = SESSION_DIR_SCAN_MAX, dir: string = join(RA_GLOBAL, "sessions")): boolean {
   if (!existsSync(dir)) return false;
-  for (const f of readdirSync(dir)) {
-    if (!f.endsWith(".json")) continue;
+  let deleted = false;
+  scanSessionDir(dir, scanMax, (f) => {
+    if (!f.endsWith(".json")) return;
     try {
       const s = parseSessionFile(join(dir, f), "");
       if (s && s.id === id) {
         unlinkSync(join(dir, f));
         summaryCache.delete(join(dir, f));
         indexDirtyPaths.add(join(dir, f));
-        return true;
+        deleted = true;
+        return false;
       }
     } catch {
       /* skip */
     }
-  }
-  return false;
+  });
+  return deleted;
 }
 
 /** One-line reattach summary for a session with prior messages. */

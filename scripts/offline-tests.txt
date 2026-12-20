@@ -407,3 +407,4 @@ ra/tests/readdir-refusal.test.ts
 ra/tests/skill-plugin-readdir-refusal.test.ts
 ra/tests/bench-evidence-readdir-refusal.test.ts
 ra/tests/packs-workflows-readdir-refusal.test.ts
+ra/tests/session-web-readdir-refusal.test.ts

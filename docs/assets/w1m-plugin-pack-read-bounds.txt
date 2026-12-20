@@ -1,0 +1,4 @@
+loadManifest corrupt -> imports manifest /tmp/ra-cap-12jRe9/.ra/imports.json is invalid (8 bytes, cap 4194304) — refusing to treat it as empty (a save would overwrite it); fix or move it, then retry
+applyMcp corrupt ra.json -> {"applied":[],"skipped":["srv (refused: config /tmp/ra-cap-12jRe9/.ra/ra.json is invalid (8 bytes, cap 1048576) — not overwritten)"],"configPath":"/tmp/ra-cap-12jRe9/.ra/ra.json"}
+ra.json bytes after -> {corrupt
+loadPacks oversize -> [{"file":"huge.json","errors":["pack: too large to read whole (1048577 bytes exceeds the 1048576-byte cap); not loaded"]}]

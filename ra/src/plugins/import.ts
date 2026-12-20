@@ -2,7 +2,8 @@
 // NEVER executes third-party code: declarative files are copied/remapped,
 // imperative plugins are listed with an honest note and skipped.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { PluginHost } from "./host.ts";
@@ -50,6 +51,15 @@ export interface ImportRecord {
   };
   note?: string;
 }
+
+// W1-m residual (2026-12-20): imports manifest + ra.json merge targets
+// were read whole unbounded and a failed parse read as empty, so the
+// next save silently overwrote a file never parsed (fifo blocked too).
+// Stat-first caps PROVISIONAL; oversize/corrupt/non-file refuse BY
+// NAME with no overwrite. Missing files keep fresh-start behaviour.
+export const IMPORT_MANIFEST_MAX_BYTES = 4 * 1024 * 1024;
+export const IMPORT_CONFIG_MAX_BYTES = 1024 * 1024;
+export const IMPORT_MD_MAX_BYTES = 1024 * 1024;
 
 interface Manifest {
   imports: ImportRecord[];
@@ -157,7 +167,39 @@ export function manifestPath(home = homedir()): string {
 }
 
 export function loadManifest(home = homedir()): Manifest {
-  try { return JSON.parse(readFileSync(manifestPath(home), "utf-8")) as Manifest; } catch { return { imports: [] }; }
+  const path = manifestPath(home);
+  const r = readJsonFileBounded(path, IMPORT_MANIFEST_MAX_BYTES);
+  if (!r.ok) {
+    if (r.reason === "missing") return { imports: [] };
+    throw new Error(`imports manifest ${path} is ${r.reason}${r.size !== undefined ? ` (${r.size} bytes, cap ${IMPORT_MANIFEST_MAX_BYTES})` : ""} — refusing to treat it as empty (a save would overwrite it); fix or move it, then retry`);
+  }
+  const m = r.value as Manifest;
+  if (!m || typeof m !== "object" || !Array.isArray(m.imports)) {
+    throw new Error(`imports manifest ${path} is not a manifest object with an imports array — refusing to treat it as empty (a save would overwrite it); fix or move it, then retry`);
+  }
+  return m;
+}
+
+/** Bounded verbatim-copy read for imported markdown; refusal by name. */
+function readImportMd(path: string): string {
+  const r = readTextFileBounded(path, IMPORT_MD_MAX_BYTES);
+  if (!r.ok) {
+    throw new Error(`import source ${path} refused: ${r.reason}${r.size !== undefined ? ` (${r.size} bytes, cap ${IMPORT_MD_MAX_BYTES})` : ""} — not copied`);
+  }
+  return r.text;
+}
+
+/** ra.json merge target: missing = fresh {}; anything unparsed refuses. */
+function readConfigForMerge(configPath: string): { cfg: Record<string, unknown> } | { error: string } {
+  const r = readJsonFileBounded(configPath, IMPORT_CONFIG_MAX_BYTES);
+  if (!r.ok) {
+    if (r.reason === "missing") return { cfg: {} };
+    return { error: `config ${configPath} is ${r.reason}${r.size !== undefined ? ` (${r.size} bytes, cap ${IMPORT_CONFIG_MAX_BYTES})` : ""} — not overwritten` };
+  }
+  if (!r.value || typeof r.value !== "object" || Array.isArray(r.value)) {
+    return { error: `config ${configPath} is not a JSON object — not overwritten` };
+  }
+  return { cfg: r.value as Record<string, unknown> };
 }
 
 function saveManifest(m: Manifest, home: string): void {
@@ -348,13 +390,15 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
     cpSync(entry.path, targetPath, { recursive: true });
     try {
       const mdPath = join(targetPath, "SKILL.md");
-      const portable = portableImportSkillMd(readFileSync(mdPath, "utf-8"));
+      const bounded = readTextFileBounded(mdPath, IMPORT_MD_MAX_BYTES);
+      if (!bounded.ok) throw new Error(`SKILL.md ${bounded.reason}${bounded.size !== undefined ? ` (${bounded.size} bytes, cap ${IMPORT_MD_MAX_BYTES})` : ""}`);
+      const portable = portableImportSkillMd(bounded.text);
       if (portable.droppedFields.length) {
         writeFileSync(mdPath, portable.text, "utf-8");
         const dropNote = droppedFieldsNote(portable.droppedFields);
         if (dropNote) report.push(dropNote);
       }
-    } catch { /* no readable SKILL.md: discovery refuses it by name later */ }
+    } catch (e) { report.push(`SKILL.md portable rewrite skipped: ${e instanceof Error ? e.message : String(e)} (discovery refuses it by name later if unusable)`); }
   } else if (entry.kind === "agent") {
     targetPath = join(home, ".ra", "agents", `${entry.name}.md`);
     mkdirSync(join(home, ".ra", "agents"), { recursive: true });
@@ -365,28 +409,28 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
       // Markdown agent: copy verbatim — name/description frontmatter already match.
       // model:/tools: keys differ from RA's permission block; RA ignores unknown
       // keys, so they are preserved as-is rather than mistranslated.
-      writeFileSync(targetPath, readFileSync(entry.path, "utf-8"));
+      writeFileSync(targetPath, readImportMd(entry.path));
       note = `model/tools frontmatter keys preserved verbatim (${BRAND.proseName} uses config-driven role models)`;
     }
   } else if (entry.kind === "command") {
     targetPath = join(home, ".ra", "commands", `${entry.name}.md`);
     mkdirSync(join(home, ".ra", "commands"), { recursive: true });
     // Claude Code + OpenCode both use $ARGUMENTS/$1..$N — same syntax as RA. Copy verbatim.
-    writeFileSync(targetPath, readFileSync(entry.path, "utf-8"));
+    writeFileSync(targetPath, readImportMd(entry.path));
   } else if (entry.kind === "workflow") {
     // Cline workflows are slash-invoked markdown procedures — same shape as
     // RA commands. Copy verbatim; $ARGUMENTS semantics already match.
     targetPath = join(home, ".ra", "commands", `${entry.name}.md`);
     mkdirSync(join(home, ".ra", "commands"), { recursive: true });
-    writeFileSync(targetPath, readFileSync(entry.path, "utf-8"));
+    writeFileSync(targetPath, readImportMd(entry.path));
   } else if (entry.kind === "rule") {
     // Cline rules → project-memory-style instruction files under .ra/rules/
     // (injected by loadProjectMemory via the rules loader). `paths:` frontmatter
     // is preserved so the conditional activation survives for tools that honor it.
     targetPath = join(home, ".ra", "rules", `${entry.name}.md`);
     mkdirSync(join(home, ".ra", "rules"), { recursive: true });
-    writeFileSync(targetPath, readFileSync(entry.path, "utf-8"));
-    const paths = parseRulePaths(readFileSync(entry.path, "utf-8"));
+    writeFileSync(targetPath, readImportMd(entry.path));
+    const paths = parseRulePaths(readImportMd(entry.path));
     if (paths.length) note = `paths-gated rule (${paths.join(", ")}) — injected when a touched file matches`;
   } else if (entry.kind === "roo-mode") {
     targetPath = join(home, ".ra", "agents", `roo-${entry.name}.md`);
@@ -416,7 +460,7 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
     // injected by loadRules — the memory-bank dir is one of its roots).
     targetPath = join(home, ".ra", "rules", "memory-bank", `${entry.name}.md`);
     mkdirSync(join(home, ".ra", "rules", "memory-bank"), { recursive: true });
-    writeFileSync(targetPath, readFileSync(entry.path, "utf-8"));
+    writeFileSync(targetPath, readImportMd(entry.path));
     note = "memory-bank file → .ra/rules/memory-bank (always-on rule; roo-* agents consult it via TASK routing)";
   } else if (entry.kind === "permission-profile") {
     // Codex approval_policy/sandbox_mode → record-only. RA has its own
@@ -548,18 +592,14 @@ export function applyMcpToConfig(
 ): McpApplyResult {
   const applied: string[] = [];
   const skipped: string[] = [];
-  let configPath: string;
-  let cfg: Record<string, unknown>;
-  if (projectRoot && existsSync(join(projectRoot, "ra.json"))) {
-    configPath = join(projectRoot, "ra.json");
-  } else {
-    configPath = join(home, ".ra", "ra.json");
+  const configPath = projectRoot && existsSync(join(projectRoot, "ra.json"))
+    ? join(projectRoot, "ra.json")
+    : join(home, ".ra", "ra.json");
+  const merged = readConfigForMerge(configPath);
+  if ("error" in merged) {
+    return { applied: [], skipped: servers.map(({ name }) => `${name} (refused: ${merged.error})`), configPath };
   }
-  try {
-    cfg = existsSync(configPath) ? JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, unknown> : {};
-  } catch {
-    cfg = {};
-  }
+  const cfg = merged.cfg;
   for (const { name, data } of servers) {
     const entry = mcpConfigEntry(data);
     if (!entry) { skipped.push(`${name} (unrecognized shape)`); continue; }
@@ -589,12 +629,11 @@ export function applyPermissionRules(
   const configPath = projectRoot && existsSync(join(projectRoot, "ra.json"))
     ? join(projectRoot, "ra.json")
     : join(home, ".ra", "ra.json");
-  let cfg: Record<string, unknown>;
-  try {
-    cfg = existsSync(configPath) ? JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, unknown> : {};
-  } catch {
-    cfg = {};
+  const merged = readConfigForMerge(configPath);
+  if ("error" in merged) {
+    return { applied: [], skipped: Object.keys(rules).map((k) => `${k} (refused: ${merged.error})`), configPath };
   }
+  const cfg = merged.cfg;
   const permission = (cfg.permission ?? {}) as { tool?: Record<string, string> };
   const tool = permission.tool ?? {};
   const applied: string[] = [];

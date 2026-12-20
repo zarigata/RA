@@ -4,11 +4,19 @@
 // skills/commands/hooks folders RA already loads; validation checks
 // the manifest shape, referenced files, and hook config validity.
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { readJsonFileBounded, readTextFileHead } from "../server/bounded-json.ts";
 import { dirname, join } from "node:path";
 import { validateHooksConfig } from "../hooks/config.ts";
 import { BRAND } from "../brand.ts";
 import { canonicalManifestBytes, parseDigestPin, shortDigest, treeDigest, PluginDigestError } from "./digest.ts";
+
+// W1-m residual (2026-12-20): manifest + skills/commands markdown
+// were read whole unbounded (fifo blocked validation). Caps
+// PROVISIONAL; oversize/non-file manifest is a named error, the
+// empty-markdown check head-reads only.
+export const PLUGIN_MANIFEST_MAX_BYTES = 1024 * 1024;
+export const PLUGIN_MD_HEAD_MAX_BYTES = 64 * 1024;
 
 export interface PluginIssue {
   severity: "error" | "warning";
@@ -43,10 +51,17 @@ export function validatePluginPath(path: string): PluginValidation {
     warn(`no plugin.json manifest — ${BRAND.proseName} will load skills/commands by directory convention only`);
   } else {
     let manifest: Record<string, unknown> | null = null;
-    try {
-      manifest = JSON.parse(readFileSync(manifestPath, "utf-8").replace(/^﻿/, "")) as Record<string, unknown>;
-    } catch (e) {
-      err(`plugin.json is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+    const bounded = readJsonFileBounded(manifestPath, PLUGIN_MANIFEST_MAX_BYTES);
+    if (!bounded.ok) {
+      err(bounded.reason === "too_large"
+        ? `plugin.json is too large to read whole (${bounded.size} bytes exceeds the ${PLUGIN_MANIFEST_MAX_BYTES}-byte cap)`
+        : bounded.reason === "invalid"
+          ? "plugin.json is not valid JSON"
+          : `plugin.json is ${bounded.reason} (not a readable regular file)`);
+    } else if (!bounded.value || typeof bounded.value !== "object" || Array.isArray(bounded.value)) {
+      err("plugin.json is not a JSON object");
+    } else {
+      manifest = bounded.value as Record<string, unknown>;
     }
     if (manifest) {
       if (typeof manifest.name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(manifest.name)) {
@@ -94,7 +109,11 @@ export function validatePluginPath(path: string): PluginValidation {
       const subDir = join(path, sub);
       if (existsSync(subDir)) {
         for (const f of readdirSync(subDir)) {
-          if (f.endsWith(".md") && !readFileSync(join(subDir, f), "utf-8").trim()) err(`${sub}/${f} is empty`);
+          if (f.endsWith(".md")) {
+            const head = readTextFileHead(join(subDir, f), PLUGIN_MD_HEAD_MAX_BYTES);
+            if (!head.ok) err(`${sub}/${f} is ${head.reason} (not a readable regular file)`);
+            else if (!head.truncated && !head.text.trim()) err(`${sub}/${f} is empty`);
+          }
         }
       }
     }

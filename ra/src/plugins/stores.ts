@@ -1,7 +1,8 @@
 // stores.ts — plugin store detector: scan known local store roots on disk and
 // return normalized entries for the importer. Read-only; never executes anything.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { readJsonFileBounded, readTextFileBounded, readTextFileHead } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { parseSkillFrontmatter } from "../skills.ts";
@@ -26,15 +27,27 @@ export interface StoreEntry {
 // dir; larger stores are silently truncated. Raise the caps when stores grow.
 const MAX_ROOTS = 60;
 const MAX_ENTRIES = 100;
+// W1-m residual (2026-12-20): store scans read manifests/settings/
+// markdown whole unbounded — one huge or fifo file in a foreign
+// store root OOM'd or blocked detection. Stat-first caps, all
+// PROVISIONAL; oversize/non-file entries skip like malformed ones,
+// descriptions head-read (frontmatter only). Normal sizes unchanged.
+export const STORE_JSON_MAX_BYTES = 1024 * 1024;
+export const STORE_TEXT_MAX_BYTES = 1024 * 1024;
+export const STORE_MD_HEAD_MAX_BYTES = 64 * 1024;
 
 function dirents(p: string) {
   try { return readdirSync(p, { withFileTypes: true }); } catch { return []; }
 }
 function readJson(p: string): Record<string, unknown> | null {
-  try { return JSON.parse(readFileSync(p, "utf-8")) as Record<string, unknown>; } catch { return null; }
+  const r = readJsonFileBounded(p, STORE_JSON_MAX_BYTES);
+  if (!r.ok || !r.value || typeof r.value !== "object" || Array.isArray(r.value)) return null;
+  return r.value as Record<string, unknown>;
 }
 function mdDescription(p: string): string {
-  try { return parseSkillFrontmatter(readFileSync(p, "utf-8")).description; } catch { return ""; }
+  const r = readTextFileHead(p, STORE_MD_HEAD_MAX_BYTES);
+  if (!r.ok) return "";
+  try { return parseSkillFrontmatter(r.text).description; } catch { return ""; }
 }
 
 /** Skills: one subdir with a SKILL.md each (agent-skills layout, all stores). */
@@ -135,8 +148,12 @@ function mdFileEntries(dir: string, kind: "rule" | "workflow", source: StoreSour
 
 /** A `.roomodes` file (YAML or JSON) → one roo-mode entry per parsed mode. */
 function rooModeEntries(path: string, source: StoreSource, out: StoreEntry[], label = path): void {
-  let raw: string;
-  try { raw = readFileSync(path, "utf-8"); } catch { return; }
+  const bounded = readTextFileBounded(path, STORE_TEXT_MAX_BYTES);
+  if (!bounded.ok) {
+    console.error(`\x1b[2m[plugins] ${label}: skipped (${bounded.reason}${bounded.size !== undefined ? `, ${bounded.size} bytes` : ""}; cap ${STORE_TEXT_MAX_BYTES})\x1b[0m`);
+    return;
+  }
+  const raw = bounded.text;
   const { modes, warnings } = parseRoomodes(raw);
   for (const w of warnings) console.error(`\x1b[2m[plugins] ${label}: ${w}\x1b[0m`);
   for (const mode of modes) {
@@ -197,7 +214,9 @@ function rooEntries(home: string, cwd: string | undefined, out: StoreEntry[]): v
   const cfgPath = join(root, "config.toml");
   if (existsSync(cfgPath)) {
     try {
-      const { value: cfg } = parseToml(readFileSync(cfgPath, "utf-8"));
+      const bounded = readTextFileBounded(cfgPath, STORE_TEXT_MAX_BYTES);
+      if (!bounded.ok) throw new Error(`config.toml ${bounded.reason}${bounded.size !== undefined ? ` (${bounded.size} bytes, cap ${STORE_TEXT_MAX_BYTES})` : ""} — skipped, not read whole`);
+      const { value: cfg } = parseToml(bounded.text);
       const servers = (cfg.mcp_servers ?? {}) as Record<string, Record<string, unknown>>;
       for (const [name, srv] of Object.entries(servers)) {
         out.push({ source: "codex", kind: "mcp", name, path: cfgPath, data: srv, description: "MCP server from Codex config.toml" });

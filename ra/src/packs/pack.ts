@@ -17,7 +17,8 @@
 // - Tool cwd must resolve inside the pack root; the loader never
 //   points a tool outside the declared tree.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import type { HarnessTier } from "../harness/matrix.ts";
@@ -26,6 +27,11 @@ import type { SubagentRole } from "../legion/types.ts";
 import { validateHooksConfig } from "../hooks/config.ts";
 import type { HookDef } from "../hooks/types.ts";
 import { readProcOutputCapped } from "../proc-output.ts";
+
+// W1-m residual (2026-12-20): pack files were read whole unbounded;
+// a huge/fifo *.json in the packs dir OOM'd or blocked loadPacks
+// (doctor/CLI). Stat-first cap PROVISIONAL, refusal named in failures.
+export const PACK_FILE_MAX_BYTES = 1024 * 1024;
 
 export type PackToolClass = "read" | "write";
 
@@ -414,13 +420,16 @@ export function loadPacks(packsDir: string = defaultPacksDir()): PackLoadResult 
   const failures: PackLoadResult["failures"] = [];
   if (!existsSync(packsDir)) return { packs, failures: [{ file: packsDir, errors: ["packs directory does not exist"] }] };
   for (const file of readdirSync(packsDir).filter((f) => f.endsWith(".json")).sort()) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(readFileSync(join(packsDir, file), "utf-8"));
-    } catch (e) {
-      failures.push({ file, errors: [`pack: invalid JSON (${e instanceof Error ? e.message : String(e)})`] });
+    const bounded = readJsonFileBounded(join(packsDir, file), PACK_FILE_MAX_BYTES);
+    if (!bounded.ok) {
+      failures.push({ file, errors: [bounded.reason === "too_large"
+        ? `pack: too large to read whole (${bounded.size} bytes exceeds the ${PACK_FILE_MAX_BYTES}-byte cap); not loaded`
+        : bounded.reason === "invalid"
+          ? "pack: invalid JSON"
+          : `pack: ${bounded.reason} (not a readable regular file); not loaded`] });
       continue;
     }
+    const raw: unknown = bounded.value;
     const { pack, errors } = validatePack(raw);
     if (errors.length || !pack) failures.push({ file, errors });
     else packs.push(pack);

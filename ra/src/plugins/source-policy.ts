@@ -24,10 +24,17 @@
 // digest fragment instead. PROVISIONAL: query stripping means two signed
 // URLs for the same tarball are one source (digest still distinguishes).
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type { StoreEntry } from "./stores.ts";
+
+// W1-m residual (2026-12-20): policy config was read whole unbounded
+// (fifo blocked import; huge ra.json OOM'd). Cap PROVISIONAL; an
+// oversize/non-file candidate fails CLOSED by name — it cannot prove
+// it declares no install_allow. Small invalid JSON keeps legacy skip.
+export const INSTALL_POLICY_CONFIG_MAX_BYTES = 1024 * 1024;
 
 export type SourceKind = "registry" | "git" | "tarball" | "url" | "local";
 
@@ -267,8 +274,15 @@ export function readInstallPolicy(home = homedir(), cwd = process.cwd()): Instal
   for (const p of candidates) {
     if (!p || seen.has(p) || !existsSync(p)) continue;
     seen.add(p);
-    let cfg: Record<string, unknown>;
-    try { cfg = JSON.parse(readFileSync(p, "utf-8")) as Record<string, unknown>; } catch { continue; }
+    const bounded = readJsonFileBounded(p, INSTALL_POLICY_CONFIG_MAX_BYTES);
+    if (!bounded.ok) {
+      if (bounded.reason === "too_large" || bounded.reason === "unreadable") {
+        return { error: `install policy config ${p} is ${bounded.reason}${bounded.size !== undefined ? ` (${bounded.size} bytes, cap ${INSTALL_POLICY_CONFIG_MAX_BYTES})` : ""} — refusing installs until it is fixed (fail-closed)`, from: p };
+      }
+      continue;
+    }
+    if (!bounded.value || typeof bounded.value !== "object" || Array.isArray(bounded.value)) continue;
+    const cfg = bounded.value as Record<string, unknown>;
     const runtime = cfg.plugin_runtime as Record<string, unknown> | undefined;
     if (!runtime || typeof runtime !== "object" || !("install_allow" in runtime)) continue;
     const raw = runtime.install_allow;

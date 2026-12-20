@@ -1,0 +1,14 @@
+W1-m residual: compaction re-injection read bounds (2026-12-20)
+Non-UI slice; no Board screenshot. Nearest proof: this capture + tests.
+Before: buildReinjectionSet read .ra/todos.json, .ra/plan.md and each
+edited file whole with readFileSync then sliced to 4000 chars; a huge
+file OOM'd compaction, a fifo blocked it, open-todo render uncapped,
+NaN maxFiles re-injected every edited file. Pre-fix control: cap
+exports absent (undefined).
+After: todos bounded JSON 1 MiB PROVISIONAL (oversize/unreadable named,
+file untouched, corrupt still non-fatal), plan/edited head reads sized
+4x char cap (non-files never opened, truncation labelled), rendered
+todos capped+labelled, caller caps clamped (per-file 65536 chars,
+instruction 262144), NaN maxFiles -> none. Normal sizes unchanged.
+Proof: ra/tests/compaction-read-bounds.test.ts 5/0; scoped with
+compaction-contract+policy 32/0.

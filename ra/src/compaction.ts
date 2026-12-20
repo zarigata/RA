@@ -25,9 +25,9 @@
 // tree node + PreCompact hook payload carries the re-injection
 // set), so a fold is never silent.
 
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadMemoryChain, loadRules } from "./rules.ts";
+import { readJsonFileBounded, readTextFileHead } from "./server/bounded-json.ts";
 
 export interface CompactionMessage {
   role: "system" | "user" | "assistant";
@@ -290,10 +290,24 @@ export interface ReinjectionOptions {
  * and up to maxFiles most-recently edited files. Missing/deleted
  * files are named, never silently dropped.
  */
+/** W1-m residual (2026-12-20): stat-first caps, PROVISIONAL.
+ *  Re-injection read todos.json / plan.md / edited files whole and
+ *  sliced after, so a huge file OOM'd compaction and a fifo blocked
+ *  it; the rendered open-todo list was uncapped too. Now todos are
+ *  bounded JSON (oversize named, file untouched), plan/edited files
+ *  are head reads sized to the char cap, non-files never opened,
+ *  and caller caps are clamped so the guard cannot be disabled. */
+export const COMPACTION_TODOS_MAX_BYTES = 1024 * 1024;
+export const COMPACTION_PER_FILE_CHAR_CAP_MAX = 65_536;
+export const COMPACTION_INSTRUCTION_CHAR_CAP_MAX = 262_144;
+
+const clampCap = (v: number | undefined, dflt: number, max: number) =>
+  v === undefined || !Number.isFinite(v) ? dflt : Math.min(max, Math.max(0, Math.floor(v)));
+
 export function buildReinjectionSet(opts: ReinjectionOptions): ReinjectionItem[] {
   const items: ReinjectionItem[] = [];
-  const perFile = opts.charCapPerFile ?? 4_000;
-  let instructionBudget = opts.instructionCap ?? 16_000;
+  const perFile = clampCap(opts.charCapPerFile, 4_000, COMPACTION_PER_FILE_CHAR_CAP_MAX);
+  let instructionBudget = clampCap(opts.instructionCap, 16_000, COMPACTION_INSTRUCTION_CHAR_CAP_MAX);
   const take = (body: string) => {
     const slice = body.slice(0, Math.max(0, instructionBudget));
     instructionBudget -= slice.length;
@@ -308,35 +322,39 @@ export function buildReinjectionSet(opts: ReinjectionOptions): ReinjectionItem[]
     items.push({ kind: "instructions", name: `Rule ${r.name}`, body: take(r.body) });
   }
   // Active plan: open TODOs, then a plan file when the project keeps one.
-  try {
-    const todoPath = join(opts.cwd, ".ra", "todos.json");
-    if (existsSync(todoPath)) {
-      const todos = JSON.parse(readFileSync(todoPath, "utf-8")) as Array<{ id: number; text: string; done: boolean }>;
-      const open = todos.filter((t) => !t.done);
-      if (open.length) {
-        items.push({ kind: "plan", name: ".ra/todos.json (open)", body: open.map((t) => `- [ ] ${t.id}. ${t.text}`).join("\n") });
-      }
+  const todos = readJsonFileBounded(join(opts.cwd, ".ra", "todos.json"), COMPACTION_TODOS_MAX_BYTES);
+  if (todos.ok && Array.isArray(todos.value)) {
+    const open = todos.value.filter(
+      (t): t is { id: number; text: string; done: boolean } =>
+        !!t && typeof t === "object" && typeof (t as { text?: unknown }).text === "string" && !(t as { done?: unknown }).done,
+    );
+    if (open.length) {
+      let body = open.map((t) => `- [ ] ${t.id}. ${t.text}`).join("\n");
+      if (body.length > perFile) body = `${body.slice(0, perFile)}\n\u2026 (truncated at ${perFile} chars; ${open.length} open todos total)`;
+      items.push({ kind: "plan", name: ".ra/todos.json (open)", body });
     }
-  } catch { /* a corrupt todo file must not break compaction */ }
-  try {
-    const planPath = join(opts.cwd, ".ra", "plan.md");
-    if (existsSync(planPath)) {
-      items.push({ kind: "plan", name: ".ra/plan.md", body: readFileSync(planPath, "utf-8").slice(0, perFile) });
-    }
-  } catch { /* unreadable plan: skip */ }
-  const recent = [...new Set(opts.editedFiles)].slice(-Math.max(0, opts.maxFiles));
+  } else if (!todos.ok && todos.reason === "too_large") {
+    items.push({ kind: "plan", name: ".ra/todos.json (open)", body: `(todos.json too large to re-inject \u2014 ${todos.size} bytes over the ${COMPACTION_TODOS_MAX_BYTES}-byte cap; file untouched)` });
+  } else if (!todos.ok && todos.reason === "unreadable") {
+    items.push({ kind: "plan", name: ".ra/todos.json (open)", body: "(todos.json unreadable at re-injection time)" });
+  } // missing/invalid: as before, a corrupt todo file must not break compaction
+  const plan = readTextFileHead(join(opts.cwd, ".ra", "plan.md"), perFile * 4);
+  if (plan.ok) {
+    const body = plan.text.slice(0, perFile);
+    items.push({ kind: "plan", name: ".ra/plan.md", body: plan.truncated || plan.text.length > perFile ? `${body}\n\u2026 (truncated at ${perFile} chars; READ for the rest)` : body });
+  } else if (plan.reason === "unreadable") {
+    items.push({ kind: "plan", name: ".ra/plan.md", body: "(unreadable at re-injection time)" });
+  }
+  const maxFiles = Number.isFinite(opts.maxFiles) ? Math.max(0, Math.floor(opts.maxFiles)) : 0;
+  const recent = maxFiles ? [...new Set(opts.editedFiles)].slice(-maxFiles) : [];
   for (const rel of recent) {
-    const abs = join(opts.cwd, rel);
-    if (!existsSync(abs)) {
-      items.push({ kind: "file", name: rel, body: "(deleted since edit — re-read found nothing)" });
+    const head = readTextFileHead(join(opts.cwd, rel), perFile * 4);
+    if (!head.ok) {
+      items.push({ kind: "file", name: rel, body: head.reason === "missing" ? "(deleted since edit \u2014 re-read found nothing)" : "(unreadable at re-injection time)" });
       continue;
     }
-    try {
-      const body = readFileSync(abs, "utf-8");
-      items.push({ kind: "file", name: rel, body: body.length > perFile ? `${body.slice(0, perFile)}\n… (truncated at ${perFile} chars; READ for the rest)` : body });
-    } catch {
-      items.push({ kind: "file", name: rel, body: "(unreadable at re-injection time)" });
-    }
+    const body = head.text.slice(0, perFile);
+    items.push({ kind: "file", name: rel, body: head.truncated || head.text.length > perFile ? `${body}\n\u2026 (truncated at ${perFile} chars; READ for the rest)` : body });
   }
   return items;
 }

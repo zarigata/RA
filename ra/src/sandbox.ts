@@ -55,7 +55,13 @@ export interface CommandContext {
   /** Run-record sink for RA_CHECK_FAILURE=proceed labels (P6.4). */
   onCheckFailureLabel?: (label: string) => void;
 }
-export interface CommandResult { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; timedOut: boolean; sandbox: string }
+/** runCommand keeps only the tail of each stream (W1-m residual,
+ *  2026-12-20; PROVISIONAL): the slice used to be silent, so a
+ *  caller presenting stdout as complete (rg grep hits) dropped
+ *  the head — possibly mid-line — without naming it. The result
+ *  now flags truncation so callers can name partial output. */
+export const COMMAND_OUTPUT_TAIL_MAX = 100_000;
+export interface CommandResult { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; stdoutTruncated: boolean; stderrTruncated: boolean; timedOut: boolean; sandbox: string }
 
 export interface ResolvedBackend {
   backend: "macOS Seatbelt" | "Linux bubblewrap" | "disabled" | "unavailable";
@@ -492,11 +498,18 @@ export function spawnCommand(context: CommandContext, args: string[], options: L
 export async function runCommand(context: CommandContext, args: string[], options: { tool?: string; timeoutMs?: number } = {}): Promise<CommandResult> {
   const managed = spawnCommand(context, args, options);
   let stdout = "", stderr = "";
+  let stdoutTruncated = false, stderrTruncated = false;
   managed.process.stdin.end();
-  managed.process.stdout.on("data", chunk => { stdout = (stdout + chunk.toString()).slice(-100_000); });
-  managed.process.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-100_000); });
+  managed.process.stdout.on("data", chunk => {
+    stdout += chunk.toString();
+    if (stdout.length > COMMAND_OUTPUT_TAIL_MAX) { stdout = stdout.slice(-COMMAND_OUTPUT_TAIL_MAX); stdoutTruncated = true; }
+  });
+  managed.process.stderr.on("data", chunk => {
+    stderr += chunk.toString();
+    if (stderr.length > COMMAND_OUTPUT_TAIL_MAX) { stderr = stderr.slice(-COMMAND_OUTPUT_TAIL_MAX); stderrTruncated = true; }
+  });
   const result = await managed.finished;
   context.signal?.throwIfAborted();
   if (stderr.includes("sandbox_apply: Operation not permitted")) throw new Error(`macOS refused sandbox initialization (nested sandboxes are unsupported). The command was not run; ${BRAND.proseName} will not retry it without sandboxing.`);
-  return { ...result, stdout, stderr, sandbox: managed.sandbox };
+  return { ...result, stdout, stderr, stdoutTruncated, stderrTruncated, sandbox: managed.sandbox };
 }

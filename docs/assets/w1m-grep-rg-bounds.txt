@@ -1,0 +1,39 @@
+W1-m residual: rg-path grep honesty — 2026-12-20 (loop iteration)
+Non-UI surface; this capture is the nearest honest proof.
+
+AUDIT FIND (major): toolGrep's rg path never searched the tree.
+`rg -l --glob <pat> -- <pattern>` with no path argument searches
+STDIN when stdin is a pipe; runCommand pipes + ends stdin, so rg
+searched the empty pipe, exited 1, and exit 1 was trusted as
+"(no matches)" — the bounded fallback never ran. GREP (and the
+LSP-references grep fallback) silently found nothing whenever rg
+was installed.
+
+Live proof on a 60-file tree, every file containing "needle":
+  pre-fix argv  [rg -l --glob **/* -- needle]    -> code 1, 0 hits
+  fixed argv    [rg -l --glob **/* -- needle .]  -> code 0, 60 hits
+  pre-fix toolGrep -> "(no matches)"
+  post-fix toolGrep -> 50 hits + "[grep truncated: more than 50
+    hits — narrow the pattern; results partial]"
+
+Also fixed in the same slice (rg path had none of the fallback's
+bounds):
+  - 50-hit cap shared with fallback, truncation named, exact fit
+    silent; "./" prefix from the explicit "." path stripped.
+  - runCommand's 100k tail-slice is no longer silent:
+    CommandResult.stdoutTruncated/stderrTruncated flag it
+    (COMMAND_OUTPUT_TAIL_MAX); grep drops the possible mid-path
+    fragment line and names the dropped head.
+  - rg 10s timeout returns partial hits named as partial instead
+    of silently re-running the fallback engine; zero hits before
+    timeout is never plain "(no matches)" (PROVISIONAL).
+  - Empty pattern and absolute/`..`/empty globs refused by name
+    before either engine (empty pattern matches every file).
+
+Proof: ra/tests/grep-rg-bounds.test.ts 5/0 registered offline
+(cap named either engine, exact fit silent, refusals, formatter
+fragment/timeout, runCommand truncation flag live); pre-fix
+control fails (exports absent) + live pre-fix "(no matches)" on
+the 60-hit tree above. Neighbours glob-walk/agent-read/
+tool-catalog/tools-ra76/sandbox-credential-denial/diagnostics
+59/0. Full-suite numbers in ROADMAP tick.

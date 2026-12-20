@@ -567,15 +567,53 @@ export async function toolGlob(ctx: ToolContext, pattern: string): Promise<strin
   return lines.join("\n") || "(no matches)";
 }
 
+/** rg-path grep honesty (W1-m residual, 2026-12-20; PROVISIONAL):
+ *  the rg path never searched the tree at all — no path argument
+ *  plus runCommand's piped stdin made rg search the empty pipe,
+ *  exit 1 was trusted as "(no matches)", and the fallback never
+ *  ran. It also had none of the fallback's bounds: no 50-hit cap,
+ *  runCommand's 100k tail-slice dropped head hits (possibly
+ *  mid-line) silently, a 10s timeout silently re-ran the bounded
+ *  fallback with different semantics, and absolute/`..`/empty
+ *  globs + empty patterns were not refused (empty pattern matches
+ *  every file). Now rg gets an explicit "." path, both paths
+ *  share the hit cap and refusals, and every partial result
+ *  names why it is partial. A timeout returns the partial hits
+ *  named as such instead of silently switching engines
+ *  (PROVISIONAL). */
+export function formatRgGrepResult(
+  stdout: string,
+  opts: { stdoutTruncated?: boolean; timedOut?: boolean } = {},
+): string {
+  let lines = stdout.split("\n").map((l) => l.trimEnd()).filter((l) => l.length > 0)
+    .map((l) => (l.startsWith("./") ? l.slice(2) : l));
+  // Tail-sliced stdout: the first line may be a mid-path fragment.
+  if (opts.stdoutTruncated && lines.length > 0) lines = lines.slice(1);
+  const moreHits = lines.length > TOOL_GREP_HIT_MAX;
+  const out = lines.slice(0, TOOL_GREP_HIT_MAX);
+  if (moreHits) out.push(`[grep truncated: more than ${TOOL_GREP_HIT_MAX} hits — narrow the pattern; results partial]`);
+  if (opts.stdoutTruncated) out.push("[grep truncated: rg output exceeded the command output cap, earliest hits dropped — narrow the pattern; results partial]");
+  if (opts.timedOut) {
+    if (out.length === 0) return "(no matches before rg timed out after 10s — results partial)";
+    out.push("[grep truncated: rg timed out after 10s — results partial]");
+  }
+  return out.join("\n") || "(no matches)";
+}
+
 export async function toolGrep(ctx: ToolContext, pattern: string, globPat = "**/*"): Promise<string> {
+  if (!pattern) return "Error: grep pattern is empty";
+  const refusal = globPatternRefusal(globPat);
+  if (refusal) return refusal;
   try {
-    const result = await runCommand(ctx, ["rg", "-l", "--glob", globPat, "--", pattern], { tool: "grep", timeoutMs: 10000 });
+    // Explicit "." path: without it rg searches the piped stdin
+    // (empty) instead of the tree and exits 1 — trusted above as
+    // no-matches, so GREP silently never found anything.
+    const result = await runCommand(ctx, ["rg", "-l", "--glob", globPat, "--", pattern, "."], { tool: "grep", timeoutMs: 10000 });
+    if (result.timedOut) return formatRgGrepResult(result.stdout, { stdoutTruncated: result.stdoutTruncated, timedOut: true });
     if (result.code !== 0 && result.code !== 1) throw new Error(result.stderr || "rg failed");
-    return result.stdout.trim() || "(no matches)";
+    return formatRgGrepResult(result.stdout, { stdoutTruncated: result.stdoutTruncated });
   } catch {
     ctx.signal?.throwIfAborted();
-    const refusal = globPatternRefusal(globPat);
-    if (refusal) return refusal;
     const walk = walkGlobFiles(ctx.cwd, globPat, { scanMax: TOOL_GREP_SCAN_MAX });
     const hits: string[] = [];
     let moreHits = false;

@@ -81,3 +81,33 @@ export function readDirEntriesBounded(
   const r = scanDirBounded(dir, maxEntries, (_name, entry) => { entries.push(entry); }, fsLike);
   return { entries, truncated: r.truncated };
 }
+
+/**
+ * Refusal semantics for completeness-critical scans (W1-m residual,
+ * 2026-12-20): digest/pin/snapshot/copy walks where a silently
+ * truncated subset would corrupt the result (wrong hash, partial
+ * copy presented as whole). Collect at most `maxEntries` streaming;
+ * if one more entry exists, throw the caller's named error instead
+ * of returning a subset. NaN/negative cap fails closed (any entry
+ * refuses). Missing/not-a-directory throws like readdirSync.
+ */
+export function readDirNamesOrRefuse(
+  dir: string,
+  maxEntries: number,
+  refuse: () => Error,
+): string[] {
+  const { names, truncated } = readDirNamesBounded(dir, maxEntries);
+  if (truncated) throw refuse();
+  return names;
+}
+
+/** Dirent form of readDirNamesOrRefuse. */
+export function readDirEntriesOrRefuse(
+  dir: string,
+  maxEntries: number,
+  refuse: () => Error,
+): Dirent[] {
+  const { entries, truncated } = readDirEntriesBounded(dir, maxEntries);
+  if (truncated) throw refuse();
+  return entries;
+}

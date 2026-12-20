@@ -14,7 +14,8 @@
 // runControls() executes both directions; the bench runner records the
 // outcome in every summary so a broken task can never silently score.
 
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { readDirEntriesOrRefuse } from "../server/bounded-dir.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { RA_ROOT } from "../paths.ts";
@@ -118,11 +119,15 @@ function loadTask(dir: string, suite: BenchSuite): BenchTask {
   return { meta, dir, instruction: boundedMd.text };
 }
 
+/** Suite-dir scan cap PROVISIONAL: refuse, never load a subset of tasks. */
+export const SUITE_MAX_ENTRIES = 4096;
+
 /** Load one suite's tasks, sorted by id. Throws BenchTaskError on any malformed task. */
 export function loadSuite(suite: BenchSuite, tasksRoot = defaultTasksRoot()): BenchTask[] {
   const suiteDir = join(tasksRoot, suite);
   if (!existsSync(suiteDir)) throw new BenchTaskError(`bench suite '${suite}' not found at ${suiteDir}`);
-  const ids = readdirSync(suiteDir, { withFileTypes: true })
+  const ids = readDirEntriesOrRefuse(suiteDir, SUITE_MAX_ENTRIES,
+    () => new BenchTaskError(`bench suite '${suite}' exceeds ${SUITE_MAX_ENTRIES} entries — refused`))
     .filter((e) => e.isDirectory())
     .map((e) => e.name)
     .sort();
@@ -230,7 +235,8 @@ function treeAddBytes(budget: TreeBudget, n: number, what: string): void {
 
 export function copyTree(src: string, dst: string, budget: TreeBudget = { entries: 0, bytes: 0 }, depth = 0): void {
   mkdirSync(dst, { recursive: true });
-  for (const entry of readdirSync(src, { withFileTypes: true })) {
+  for (const entry of readDirEntriesOrRefuse(src, TREE_WALK_MAX_ENTRIES - budget.entries,
+    () => new BenchTaskError(`copyTree: tree entries exceed ${TREE_WALK_MAX_ENTRIES} — refused`))) {
     treeEnter(budget, depth, "copyTree");
     const s = join(src, entry.name);
     const d = join(dst, entry.name);
@@ -248,7 +254,8 @@ export function copyTree(src: string, dst: string, budget: TreeBudget = { entrie
 /** Total regular-file bytes under a tree, same caps as copyTree. */
 export function treeBytes(dir: string, budget: TreeBudget = { entries: 0, bytes: 0 }, depth = 0): number {
   let total = 0;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  for (const entry of readDirEntriesOrRefuse(dir, TREE_WALK_MAX_ENTRIES - budget.entries,
+    () => new BenchTaskError(`treeBytes: tree entries exceed ${TREE_WALK_MAX_ENTRIES} — refused`))) {
     treeEnter(budget, depth, "treeBytes");
     const p = join(dir, entry.name);
     if (entry.isDirectory()) total += treeBytes(p, budget, depth + 1);

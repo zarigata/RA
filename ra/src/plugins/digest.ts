@@ -14,10 +14,14 @@
 // ROADMAP follow-up; this closes the unsigned-and-unverifiable gap.
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { readDirNamesOrRefuse } from "../server/bounded-dir.ts";
 import { basename, join } from "node:path";
 
 export const DIGEST_MAX_FILES = 4096;
+/** Per-directory scan cap PROVISIONAL: one huge directory must refuse
+ *  by name, never materialise whole or digest a subset. */
+export const DIGEST_MAX_DIR_ENTRIES = 8192;
 export const DIGEST_MAX_BYTES = 64 * 1024 * 1024;
 
 export interface TreeDigest {
@@ -61,6 +65,7 @@ export function canonicalManifestBytes(manifest: Record<string, unknown>): strin
 interface WalkOpts {
   maxFiles?: number;
   maxBytes?: number;
+  maxDirEntries?: number;
   /** Root-level file whose bytes are replaced (plugin.json self-pin). */
   replaceRootFile?: { name: string; bytes: string };
 }
@@ -77,7 +82,8 @@ export function treeDigest(root: string, opts: WalkOpts = {}): TreeDigest {
     entries.push({ rel: basename(root), abs: root });
   } else {
     const walk = (dir: string, prefix: string): void => {
-      for (const name of readdirSync(dir).sort()) {
+      const dirCap = opts.maxDirEntries ?? Math.max(DIGEST_MAX_DIR_ENTRIES, maxFiles);
+      for (const name of readDirNamesOrRefuse(dir, dirCap, () => new PluginDigestError(`digest: directory exceeds ${dirCap} entries (hostile-input cap): ${prefix || "."}`)).sort()) {
         if (prefix === "" && name === ".git") continue; // excluded by name, see header
         const abs = join(dir, name);
         const rel = prefix ? `${prefix}/${name}` : name;

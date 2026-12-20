@@ -38,7 +38,8 @@
 // (pure serializer + refuse-overwrite writer; CLI --out).
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readlinkSync, writeSync } from "node:fs";
+import { readDirEntriesOrRefuse } from "../server/bounded-dir.ts";
 import { streamFileIntoHash } from "../server/bounded-json.ts";
 import { dirname, join } from "node:path";
 import { isArmId, type ArmId } from "../harness/arms.ts";
@@ -202,7 +203,11 @@ export function pinTask(task: BenchTask): ProtocolTaskPin {
   let scanned = 0;
   const walk = (dir: string, rel: string, depth: number): void => {
     if (depth > PIN_MAX_DEPTH) throw new ProtocolError(`pinTask ${task.meta.id}: fixture depth exceeds ${PIN_MAX_DEPTH} at ${rel}`);
-    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
+    // Streaming scan capped at the remaining entry budget: one huge
+    // directory refuses by name instead of materialising whole.
+    const entries = readDirEntriesOrRefuse(dir, PIN_MAX_ENTRIES - scanned,
+      () => new ProtocolError(`pinTask ${task.meta.id}: fixture exceeds ${PIN_MAX_ENTRIES} entries`))
+      .sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const e of entries) {
       if (++scanned > PIN_MAX_ENTRIES) throw new ProtocolError(`pinTask ${task.meta.id}: fixture exceeds ${PIN_MAX_ENTRIES} entries`);
       const p = join(dir, e.name);

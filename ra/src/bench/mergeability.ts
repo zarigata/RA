@@ -15,7 +15,8 @@
 // the point. Grader errors are named, never a silent pass.
 
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readlinkSync } from "node:fs";
+import { lstatSync, readlinkSync } from "node:fs";
+import { readDirEntriesOrRefuse } from "../server/bounded-dir.ts";
 import { join } from "node:path";
 import { streamFileIntoHash } from "../server/bounded-json.ts";
 import type { BenchTask } from "./tasks.ts";
@@ -90,7 +91,8 @@ export function snapshotTree(root: string): Map<string, TreeEntry> {
     if (depth > SNAPSHOT_MAX_DEPTH) {
       throw new Error(`mergeability snapshot depth exceeds ${SNAPSHOT_MAX_DEPTH} under ${root} at ${prefix}`);
     }
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    for (const entry of readDirEntriesOrRefuse(dir, SNAPSHOT_MAX_SCANNED - scanned,
+      () => new Error(`mergeability snapshot exceeds ${SNAPSHOT_MAX_SCANNED} scanned entries under ${root}`))) {
       if (++scanned > SNAPSHOT_MAX_SCANNED) {
         throw new Error(`mergeability snapshot exceeds ${SNAPSHOT_MAX_SCANNED} scanned entries under ${root}`);
       }

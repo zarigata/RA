@@ -2389,6 +2389,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     screenshot. Residual next: remaining own-store sites
     (skills discovery, meta-watch, packs/init,
     bench/harvest+hybrid, plugins/stores, anubis themes).
+  - [x] **W1-m residual: readdirSync bounds semantics
+    (skills discovery + meta-watch cluster)** **DONE 2026-12-20
+    (loop iteration):** discoverSkills materialised every
+    source dir whole before filtering; meta-watch daily
+    materialised the snapshot dir before picking the latest
+    baseline; loop-health materialised board/snapshot/proposal
+    dirs before its downstream caps. Now streaming per-dir
+    PROVISIONAL cap 4,096: skills truncation named in
+    diagnostics (subset never presented as complete), daily
+    refuses a partial baseline scan by name (no baseline),
+    loop-health counts a truncated dir corrupt. Normal,
+    exact-fit and missing dirs identical. Zero readdirSync
+    left in skills.ts, meta-watch/daily.ts,
+    meta-watch/loop-health.ts. Proof:
+    `ra/tests/skills-meta-watch-readdir.test.ts` 4/0
+    registered, cap exports absent pre-fix at 9d11404;
+    neighbours 118/0 (6 files); full ra offline temp-HOME
+    4 chunks 5,629 pass / 2 skip / 6 fail (1 brand drift +
+    2 pack-inventory temp-HOME env, solo real-HOME after
+    regen 19/0; 2 named 5s load timeouts + 1 chunk-01 fail
+    unproven under contention) -> effective 5,632/2skip +
+    3 unproven, NOT clean green; anubis full 490/5skip/0
+    (49 files). Capture
+    `docs/assets/w1m-skills-meta-watch-readdir.txt`.
+    Non-UI, no screenshot. Residual next: remaining
+    own-store sites (packs/init, bench/harvest+hybrid,
+    plugins/stores, anubis themes).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

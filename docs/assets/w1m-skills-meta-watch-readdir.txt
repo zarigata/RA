@@ -1,0 +1,8 @@
+W1-m skills discovery + meta-watch readdir bounds — 2026-12-20 HEAD 4d912b1
+skills: SKILLS_DIR_SCAN_MAX=4096/dir PROVISIONAL streaming; truncated source dir named in diagnostics "(skills directory)", subset never presented as complete discovery
+meta-watch daily: META_WATCH_DIR_SCAN_MAX=4096 PROVISIONAL; truncated snapshot dir refuses partial baseline scan by name (console.warn, no baseline)
+loop-health: LOOP_HEALTH_DIR_SCAN_MAX=4096/dir PROVISIONAL streaming (boards/snapshots/proposals); truncated dir counts corrupt, downstream caps unchanged
+zero readdirSync left in ra/src/skills.ts, ra/src/meta-watch/daily.ts, ra/src/meta-watch/loop-health.ts
+new pins 4/0, neighbours 118/0 (6 files), pre-fix control cap exports absent at 9d11404
+full ra offline temp-HOME 4 chunks 5629 pass / 2 skip / 6 fail (brand drift + 2 pack-inventory env solo 19/0 after regen; 2 named 5s load timeouts + 1 chunk-01 fail unproven) -> effective 5632/2skip + 3 unproven NOT clean green
+anubis full 490 pass / 5 skip / 0 fail (49 files)

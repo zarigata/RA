@@ -35,7 +35,8 @@
 // logs/Board/doctor can show WHY a harness is in force.
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 import type { BenchSummary } from "../bench/run.ts";
@@ -278,6 +279,10 @@ export function evidenceFromSummaries(summaries: BenchSummary[]): ProfileEvidenc
   return out;
 }
 
+/** PROVISIONAL caps (W1-m residual): summary / rows read bounds. */
+export const SELECTOR_SUMMARY_MAX_BYTES = 8 * 1024 * 1024;
+export const SELECTOR_ROWS_MAX_BYTES = 16 * 1024 * 1024;
+
 let cachedEvidence: ProfileEvidence[] | null = null;
 
 /**
@@ -294,11 +299,12 @@ export function loadProfileEvidence(root = RA_ROOT): ProfileEvidence[] {
   try {
     if (existsSync(dir)) {
       for (const f of readdirSync(dir).filter((x) => /^bench-.*-summary\.json$/.test(x) && x !== "bench-summary-latest.json").sort()) {
-        try {
-          const parsed = JSON.parse(readFileSync(join(dir, f), "utf-8")) as BenchSummary;
+        // W1-m residual: stat-first cap; corrupt/oversize/fifo
+        // summary = no evidence from it, never a crash.
+        const bounded = readJsonFileBounded(join(dir, f), SELECTOR_SUMMARY_MAX_BYTES);
+        if (bounded.ok) {
+          const parsed = bounded.value as BenchSummary;
           if (parsed && typeof parsed.runId === "string" && Array.isArray(parsed.scores)) summaries.push(parsed);
-        } catch {
-          // Corrupt summary = no evidence from it, never a crash.
         }
       }
     }
@@ -314,10 +320,14 @@ export function loadProfileEvidence(root = RA_ROOT): ProfileEvidence[] {
     if (ev.profileCleanTasks !== undefined && ev.genericCleanTasks !== undefined) continue;
     try {
       const rowsPath = join(dir, `${ev.runId}.jsonl`);
-      if (!existsSync(rowsPath)) continue;
+      // W1-m residual: oversize rows are skipped whole — a partial
+      // read would fabricate a rows-mismatch verdict. Denominator
+      // stays unverifiable, exactly like unreadable rows.
+      const boundedRows = readTextFileBounded(rowsPath, SELECTOR_ROWS_MAX_BYTES);
+      if (!boundedRows.ok) continue;
       const cleanTasks = new Map<string, Set<string>>();
       const perTask = new Map<string, Map<string, { n: number; c: number }>>();
-      for (const line of readFileSync(rowsPath, "utf-8").split("\n")) {
+      for (const line of boundedRows.text.split("\n")) {
         if (!line.trim()) continue;
         let row: { profileId?: string; taskId?: string; pass?: boolean; failureClass?: string };
         try { row = JSON.parse(line); } catch { continue; }

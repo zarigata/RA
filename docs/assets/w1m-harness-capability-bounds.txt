@@ -1,0 +1,36 @@
+W1-m residual capture — harness stores + capability-registry read bounds
+(2026-12-20, RA build loop; non-UI slice, no Board screenshot)
+
+Audit verdict: REAL. Every residual cluster still had unbounded
+whole-file reads. This slice took harness stores + capability-registry:
+- harness/defaults.ts defaults-snapshot.json whole
+- harness/audit.ts + selector.ts + iterate.ts bench summary scans whole
+- selector.ts / iterate.ts / capability-registry.ts JSONL rows whole
+  (selector + capability on hot routing/Board paths)
+- iterate.ts gate-state.json, proposal files, matrix.ts source and
+  HARNESS_MATRIX.md changelog (apply/revert) whole
+- capability-registry.ts eval-status.json + run summaries whole
+
+Fix: stat-first caps via server/bounded-json, all PROVISIONAL:
+defaults snapshot 4 MiB (oversize/fifo/corrupt/missing = null, prior
+corrupt semantics, file untouched); summary scans 8 MiB (oversize
+skipped like corrupt, iterate counts it corrupt — never partial
+evidence); JSONL rows 16 MiB (selector/capability skip oversize whole
+so no fabricated rows-mismatch or biased reliability aggregate;
+iterate loadSummaryRows refuses by name, missing stays empty);
+gate state + proposal 4 MiB, matrix source + changelog 8 MiB refused
+by name via IterateError, untouched, changelog pre-checked before
+apply/revert writes anything. Normal sizes unchanged.
+
+Proof: ra/tests/harness-capability-read-bounds.test.ts 6/0 registered
+offline (sparse oversize, fifo, untouched-store, skip-whole pins);
+pre-fix control fails (cap exports absent). Scoped neighbours
+133/0 across 8 files. Full-suite numbers in ROADMAP tick.
+
+Residual (next audit candidates, unverified): meta-watch
+daily/loop-health, compaction, experience-store, config-readers
+(approvals/mcp-cli/trust/brand-migration/config-cli/board-ui-settings),
+skills-* (provenance/usage/import/remove/export/mcp-skills/
+board-skills-*), tui app/legacy reads, plus bench/harvest,
+provider-health, steer, usage-lanes, escalation, sandbox git
+pointers, cli.ts ad-hoc reads. Audit before claiming.

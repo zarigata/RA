@@ -1968,6 +1968,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     meta-watch, compaction, experience-store, config-readers,
     skills-*, capability-registry, tui — next audit candidates
     (unverified).
+  - [x] **W1-m residual: harness stores + capability-registry
+    read bounds** **DONE 2026-12-20 (loop iteration):** audit
+    verdict real — every residual cluster still unbounded; this
+    slice took harness stores + capability-registry: defaults
+    snapshot, audit/selector/iterate summary scans,
+    selector/iterate/capability JSONL rows (selector+capability
+    on hot routing/Board paths), gate-state, proposals, matrix
+    source + changelog (apply/revert), eval-status + summaries.
+    Now stat-first caps PROVISIONAL: defaults 4 MiB
+    (oversize/fifo/corrupt/missing = null, untouched), summaries
+    8 MiB skip-oversize like corrupt (iterate counts corrupt),
+    rows 16 MiB skip-whole in selector/capability (no fabricated
+    rows-mismatch / biased reliability; iterate refuses by
+    name, missing stays empty), gate-state/proposal 4 MiB and
+    matrix/changelog 8 MiB refused by name via IterateError,
+    untouched, changelog pre-checked before apply/revert
+    writes. Proof: `ra/tests/harness-capability-read-bounds.
+    test.ts` 6/0 registered offline, pre-fix control fails
+    (cap exports absent); scoped neighbours 133/0 (8 files).
+    Full ra offline NOT completed this slice: killed at clock
+    under Godot fleet contention (load ~5.7) at 1,273 pass /
+    2 fail — both daemon/session 5s timeouts (10-21s wall,
+    untouched surfaces, solo rerun still timing out under
+    contention; named, NOT green). Anubis 481 pass / 2 skip /
+    0 fail. Brand inventory regenerated. Capture
+    `docs/assets/w1m-harness-capability-bounds.txt`. Non-UI,
+    no Board screenshot. Residual: meta-watch daily/loop-
+    health, compaction, experience-store, config-readers,
+    skills-*, tui, bench/harvest, provider-health, steer,
+    usage-lanes, escalation, sandbox pointers, cli.ts ad-hoc
+    reads — next audit candidates (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

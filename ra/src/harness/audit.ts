@@ -48,7 +48,8 @@
 // unserved profile would drown the signal. Fresh, served profiles
 // stay silent. Findings exit 1, mirroring defaults-diff.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import {
   checkpointTagFromModelId,
@@ -108,6 +109,9 @@ export interface AuditReport {
 /** PROVISIONAL: live evidence older than this is stale (meta-watch 2026-12-11). */
 export const DEFAULT_MAX_AGE_DAYS = 14;
 
+/** PROVISIONAL (W1-m residual): bench summary read cap. */
+export const AUDIT_SUMMARY_MAX_BYTES = 8 * 1024 * 1024;
+
 /** PROVISIONAL: warn this many days before a scheduled removal (meta-watch 2026-12-13). */
 export const DEFAULT_REMOVAL_WARN_DAYS = 30;
 
@@ -121,12 +125,11 @@ export function collectLiveEvidence(runsDir: string): Map<string, ProfileEvidenc
   if (!existsSync(runsDir)) return out;
   for (const name of readdirSync(runsDir).sort()) {
     if (!name.endsWith("-summary.json")) continue;
-    let summary: { live?: unknown; date?: unknown; scores?: unknown; checkpoint?: unknown };
-    try {
-      summary = JSON.parse(readFileSync(join(runsDir, name), "utf8"));
-    } catch {
-      continue; // unreadable summary is not evidence; never guessed at
-    }
+    // W1-m residual: stat-first cap; oversize/fifo/corrupt summary
+    // is not evidence, never guessed at (PROVISIONAL cap).
+    const bounded = readJsonFileBounded(join(runsDir, name), AUDIT_SUMMARY_MAX_BYTES);
+    if (!bounded.ok) continue;
+    const summary = bounded.value as { live?: unknown; date?: unknown; scores?: unknown; checkpoint?: unknown };
     if (summary.live !== true || typeof summary.date !== "string") continue;
     if (!Array.isArray(summary.scores)) continue;
     for (const score of summary.scores) {

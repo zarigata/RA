@@ -17,7 +17,8 @@
 //   call byte-identical from the stored original text.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
 import { dirname, join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 import type { BenchRow, BenchSummary, ProfileScore } from "../bench/run.ts";
@@ -39,6 +40,35 @@ export class IterateError extends Error {
     super(message);
     this.name = "IterateError";
     this.exitCode = exitCode;
+  }
+}
+
+/** PROVISIONAL caps (W1-m residual): harness store whole-file reads.
+ * Scan files (summaries) oversize = corrupt-counted/skipped; named
+ * stores (gate state, proposal, rows, matrix, changelog) refused by
+ * name, file left untouched — resumable state is never overwritten. */
+export const ITERATE_SUMMARY_MAX_BYTES = 8 * 1024 * 1024;
+export const ITERATE_ROWS_MAX_BYTES = 16 * 1024 * 1024;
+export const GATE_STATE_MAX_BYTES = 4 * 1024 * 1024;
+export const PROPOSAL_MAX_BYTES = 4 * 1024 * 1024;
+export const MATRIX_SOURCE_MAX_BYTES = 8 * 1024 * 1024;
+export const CHANGELOG_MAX_BYTES = 8 * 1024 * 1024;
+
+function readNamedText(path: string, cap: number, what: string): string {
+  const r = readTextFileBounded(path, cap);
+  if (r.ok) return r.text;
+  if (r.reason === "too_large") {
+    throw new IterateError(`${what} ${path} is ${r.size} bytes, over the ${cap}-byte read cap — refusing, file left untouched (fix: shrink/archive it, then re-run)`, 3);
+  }
+  throw new IterateError(`${what} ${path}: ${r.reason === "missing" ? "missing" : "not a readable file"} — refusing`, 3);
+}
+
+function readNamedJson(path: string, cap: number, what: string): unknown {
+  const text = readNamedText(path, cap, what);
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch {
+    throw new IterateError(`${what} ${path}: not valid JSON — refusing, file left untouched`, 3);
   }
 }
 
@@ -72,13 +102,9 @@ export function loadBenchSummaries(runsDir: string): { summaries: BenchSummary[]
   const summaries: BenchSummary[] = [];
   let corrupt = 0;
   for (const f of readdirSync(runsDir).filter((x) => /^bench-.*-summary\.json$/.test(x) && x !== "bench-summary-latest.json").sort()) {
-    try {
-      const parsed = JSON.parse(readFileSync(join(runsDir, f), "utf-8")) as unknown;
-      if (isSummaryShape(parsed)) summaries.push(parsed);
-      else corrupt++;
-    } catch {
-      corrupt++;
-    }
+    const bounded = readJsonFileBounded(join(runsDir, f), ITERATE_SUMMARY_MAX_BYTES);
+    if (bounded.ok && isSummaryShape(bounded.value)) summaries.push(bounded.value);
+    else corrupt++; // corrupt/oversize/fifo counted, skipped
   }
   summaries.sort((a, b) => a.date.localeCompare(b.date) || a.runId.localeCompare(b.runId));
   return { summaries, corrupt };
@@ -88,8 +114,11 @@ export function loadBenchSummaries(runsDir: string): { summaries: BenchSummary[]
 export function loadSummaryRows(runsDir: string, runId: string): BenchRow[] {
   const path = join(runsDir, `${runId}.jsonl`);
   if (!existsSync(path)) return [];
+  // Oversize rows refused by name: returning []/partial would
+  // fabricate failure evidence. Missing stays empty (above).
+  const text = readNamedText(path, ITERATE_ROWS_MAX_BYTES, "bench rows file");
   const rows: BenchRow[] = [];
-  for (const line of readFileSync(path, "utf-8").split("\n")) {
+  for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
       rows.push(JSON.parse(line) as BenchRow);
@@ -354,7 +383,7 @@ export interface GateStateStore {
 
 export function loadGateState(path = defaultGateStatePath()): GateStateStore {
   if (!existsSync(path)) return { version: 1, profiles: {} };
-  const parsed = JSON.parse(readFileSync(path, "utf-8")) as GateStateStore;
+  const parsed = readNamedJson(path, GATE_STATE_MAX_BYTES, "gate state store") as GateStateStore;
   if (parsed.version !== 1 || typeof parsed.profiles !== "object" || parsed.profiles === null) {
     throw new IterateError(`gate state store ${path}: unsupported shape (expected {version:1, profiles:{...}})`, 3);
   }
@@ -601,7 +630,7 @@ export function buildProposal(
 export function loadProposal(id: string, proposalsDir = defaultProposalsDir()): Proposal {
   const path = join(proposalsDir, `${id}.json`);
   if (!existsSync(path)) throw new IterateError(`proposal '${id}' not found in ${proposalsDir} (run \`ra harness iterate <profile>\` first)`, 2);
-  const parsed = JSON.parse(readFileSync(path, "utf-8")) as Proposal;
+  const parsed = readNamedJson(path, PROPOSAL_MAX_BYTES, "proposal file") as Proposal;
   if (!parsed || typeof parsed.id !== "string" || typeof parsed.profileId !== "string" || !parsed.candidate) {
     throw new IterateError(`proposal file ${path}: unsupported shape`, 3);
   }
@@ -640,9 +669,14 @@ export interface ApplyOptions {
   profiles?: HarnessProfile[];
 }
 
+/** Refuse an oversize changelog BEFORE apply/revert writes anything. */
+function assertChangelogAppendable(path: string): void {
+  if (existsSync(path)) readNamedText(path, CHANGELOG_MAX_BYTES, "profile changelog");
+}
+
 function appendChangelog(path: string, entry: string): void {
   const header = "## Profile changelog";
-  let text = existsSync(path) ? readFileSync(path, "utf-8") : "";
+  let text = existsSync(path) ? readNamedText(path, CHANGELOG_MAX_BYTES, "profile changelog") : "";
   if (!text.includes(header)) {
     text += `\n${header}\n\nProfile edits landed by \`ra harness apply-proposal\` (P5.2). Each entry\nnames the proposal, the source bench summary, and the field changes;\nreverts restore the prior profile call byte-identical.\n`;
   }
@@ -688,7 +722,9 @@ export function applyProposal(id: string, opts: ApplyOptions = {}): Proposal {
   }
 
   const matrixPath = opts.matrixPath ?? defaultMatrixPath();
-  const source = readFileSync(matrixPath, "utf-8");
+  // W1-m residual: refuse oversize matrix/changelog before any write.
+  assertChangelogAppendable(opts.changelogPath ?? join(RA_ROOT, "docs", "HARNESS_MATRIX.md"));
+  const source = readNamedText(matrixPath, MATRIX_SOURCE_MAX_BYTES, "harness matrix source");
   const span = locateProfileCall(source, proposal.profileId);
   if (!span) throw new IterateError(`profile call for '${proposal.profileId}' not found in ${matrixPath}`, 3);
   const newCallText = renderProfileCall(proposal.candidate);
@@ -718,7 +754,9 @@ export function revertProposal(id: string, opts: ApplyOptions = {}): Proposal {
     throw new IterateError(`proposal ${id} is ${proposal.status} — only an applied proposal can revert`, 3);
   }
   const matrixPath = opts.matrixPath ?? defaultMatrixPath();
-  const source = readFileSync(matrixPath, "utf-8");
+  // W1-m residual: refuse oversize matrix/changelog before any write.
+  assertChangelogAppendable(opts.changelogPath ?? join(RA_ROOT, "docs", "HARNESS_MATRIX.md"));
+  const source = readNamedText(matrixPath, MATRIX_SOURCE_MAX_BYTES, "harness matrix source");
   const span = locateProfileCall(source, proposal.profileId);
   if (!span) throw new IterateError(`profile call for '${proposal.profileId}' not found in ${matrixPath}`, 3);
   if (span.text !== proposal.newCallText) {

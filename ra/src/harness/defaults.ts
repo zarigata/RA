@@ -13,7 +13,8 @@
 // uncovered change — the change must then be justified (bench delta
 // or rationale entry) and re-snapshotted, never slipped in silently.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { listHarnessProfiles, type HarnessProfile } from "./matrix.ts";
 
@@ -83,14 +84,14 @@ export function writeDefaultsSnapshot(repoRoot: string, rationale: string): Defa
   return snap;
 }
 
+/** PROVISIONAL cap (W1-m residual): real snapshot ~76 KiB. Oversize/
+ * fifo/corrupt/missing all read as no snapshot (prior corrupt
+ * semantics); the file is never touched. */
+export const DEFAULTS_SNAPSHOT_MAX_BYTES = 4 * 1024 * 1024;
+
 export function readDefaultsSnapshot(repoRoot: string): DefaultsSnapshot | null {
-  const path = defaultsSnapshotPath(repoRoot);
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, "utf8")) as DefaultsSnapshot;
-  } catch {
-    return null;
-  }
+  const r = readJsonFileBounded(defaultsSnapshotPath(repoRoot), DEFAULTS_SNAPSHOT_MAX_BYTES);
+  return r.ok ? (r.value as DefaultsSnapshot) : null;
 }
 
 function diffValue(profileId: string, field: string, from: unknown, to: unknown, out: DefaultsChange[]): void {

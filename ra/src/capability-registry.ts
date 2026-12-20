@@ -11,7 +11,8 @@
 // interchangeable through the registry: routing asks for records, not
 // vendor names.
 
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { readJsonFileBounded, readTextFileBounded } from "./server/bounded-json.ts";
 import { join } from "node:path";
 import { priceFor } from "../../anubis/src/cost.ts";
 import { FAILURE_CLASSES, isFailureClass, isInfraFailureClass, type FailureClass } from "./harness/failures.ts";
@@ -109,12 +110,15 @@ interface BenchRow {
   failureClass?: string;
 }
 
+/** PROVISIONAL caps (W1-m residual): eval-status/summary JSON and
+ * JSONL rows. Oversize/fifo/corrupt = no evidence from that file,
+ * skipped whole — a partial rows aggregate would bias reliability. */
+export const CAPABILITY_JSON_MAX_BYTES = 8 * 1024 * 1024;
+export const CAPABILITY_ROWS_MAX_BYTES = 16 * 1024 * 1024;
+
 function readJson<T>(path: string): T | null {
-  try {
-    return JSON.parse(readFileSync(path, "utf-8")) as T;
-  } catch {
-    return null;
-  }
+  const r = readJsonFileBounded(path, CAPABILITY_JSON_MAX_BYTES);
+  return r.ok ? (r.value as T) : null;
 }
 
 function costClassFor(model: string): CostClass {
@@ -331,12 +335,9 @@ function buildCapabilityRegistryUncached(benchDir: string): CapabilityRegistry {
   const rowFiles = existsSync(runsDir) ? readdirSync(runsDir).filter((f) => f.endsWith(".jsonl")).sort() : [];
   const rowAgg = new Map<string, { classes: Partial<Record<FailureClass, number>>; total: number; failed: number; providerErrors: number; infraErrors: number; files: Set<string> }>();
   for (const file of rowFiles) {
-    let text: string;
-    try {
-      text = readFileSync(join(runsDir, file), "utf-8");
-    } catch {
-      continue;
-    }
+    const bounded = readTextFileBounded(join(runsDir, file), CAPABILITY_ROWS_MAX_BYTES);
+    if (!bounded.ok) continue;
+    const text = bounded.text;
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       let row: BenchRow;

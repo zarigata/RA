@@ -11,8 +11,9 @@
 // never silently fall back to a lower-precedence skill of the same name:
 // the user wrote that file, so the error must point at it.
 
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { readTextFileBounded } from "./server/bounded-json.ts";
+import { readDirEntriesBounded } from "./server/bounded-dir.ts";
 
 /** W1-m residual (2026-12-20), PROVISIONAL: SKILL.md read cap for
  * discovery/get/strict-check. Import already caps at 256 KiB and
@@ -21,6 +22,13 @@ import { readTextFileBounded } from "./server/bounded-json.ts";
  * compat dir can no longer OOM or hang discovery. Oversize is
  * refused BY NAME in diagnostics and still claims its name. */
 export const SKILL_MD_MAX_BYTES = 1024 * 1024;
+/** W1-m residual (2026-12-20), PROVISIONAL: per-source-dir scan cap
+ * for discovery. A skills dir holds tens of folders; an unbounded
+ * readdir of a hostile/accidental huge project or compat dir
+ * materialised every entry before filtering. Streaming scan stops
+ * at the cap and a truncated dir is named in diagnostics — the
+ * subset is never presented as complete discovery. */
+export const SKILLS_DIR_SCAN_MAX = 4096;
 import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 // ponytail: RA_PLUGIN_HOME seam shared with hook-shim — prod callers never set it.
@@ -157,10 +165,14 @@ export function discoverSkills(cwd = process.cwd(), opts: SkillDiscoveryOptions 
   for (const { source, dir } of skillDirs(cwd, opts)) {
     let entries: string[] = [];
     try {
-      entries = readdirSync(dir, { withFileTypes: true })
+      const scan = readDirEntriesBounded(dir, SKILLS_DIR_SCAN_MAX);
+      entries = scan.entries
         .filter((d) => d.isDirectory())
         .map((d) => d.name)
         .sort();
+      if (scan.truncated) {
+        diagnostics.push({ name: "(skills directory)", path: dir, source, problem: `skills directory has more than ${SKILLS_DIR_SCAN_MAX} entries — discovery scanned only the first ${SKILLS_DIR_SCAN_MAX}, so some skills in this directory may be missing; trim it or raise the cap deliberately` });
+      }
     } catch { continue; } // missing/unreadable source dir: not an error
     for (const name of entries) {
       if (claimed.has(name)) continue;

@@ -18,8 +18,9 @@
 //   a same-day re-run re-measures against the same baseline and
 //   overwrites today's snapshot (idempotent daily invocation).
 
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { readJsonFileBounded } from "../server/bounded-json.ts";
+import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { join } from "node:path";
 import { resolveInputs, runWorkflow, type WorkflowRunRecord } from "../workflows/index.ts";
 import metaWatch from "../../../workflows/meta-watch.ts";
@@ -83,6 +84,10 @@ export class MetaWatchConfigError extends Error {}
 export const META_WATCH_CONFIG_MAX_BYTES = 1024 * 1024;
 /** Snapshot/rows read cap (W1-m, PROVISIONAL): real snapshots are ~3 KiB. */
 export const META_WATCH_SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024;
+/** Snapshot-dir scan cap (W1-m residual, PROVISIONAL): one file per
+ * day per board. A truncated subset could pick the wrong "latest"
+ * baseline silently — refuse it by name (no baseline) instead. */
+export const META_WATCH_DIR_SCAN_MAX = 4096;
 
 const BOARD_RE = /^[a-z0-9][a-z0-9-]*$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -142,7 +147,12 @@ export function snapshotPath(storeDir: string, board: string, date: string): str
 export function loadPreviousSnapshot(storeDir: string, board: string, date: string): SavedSnapshot | null {
   const dir = join(storeDir, board);
   if (!existsSync(dir)) return null;
-  const dates = readdirSync(dir)
+  const scan = readDirNamesBounded(dir, META_WATCH_DIR_SCAN_MAX);
+  if (scan.truncated) {
+    console.warn(`meta-watch: snapshot directory ${dir} has more than ${META_WATCH_DIR_SCAN_MAX} entries — refusing a partial scan for the previous snapshot, measuring with no baseline.`);
+    return null;
+  }
+  const dates = scan.names
     .filter((f) => f.endsWith(".json"))
     .map((f) => f.slice(0, -".json".length))
     .filter((d) => DATE_RE.test(d) && d < date)

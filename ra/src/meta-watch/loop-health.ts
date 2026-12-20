@@ -20,8 +20,9 @@
 // gate — the surface is read-only data addition; the scheduled loop
 // itself still waits on that gate (ROADMAP P6.5).
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readJsonFileBounded } from "../server/bounded-json.ts";
+import { scanDirBounded } from "../server/bounded-dir.ts";
 import { join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 
@@ -29,6 +30,11 @@ import { RA_ROOT } from "../paths.ts";
 export const LOOP_HEALTH_FILE_BYTES = 2 * 1024 * 1024;
 export const LOOP_HEALTH_BOARDS_SHOWN = 12;
 export const LOOP_HEALTH_PROPOSALS_SHOWN = 12;
+/** Per-directory scan cap (W1-m residual, PROVISIONAL): downstream
+ * board/file caps already existed, but readdir materialised the
+ * whole directory first. Streaming scan stops here; a truncated
+ * directory counts corrupt (honestly incomplete), never complete. */
+export const LOOP_HEALTH_DIR_SCAN_MAX = 4096;
 const MAX_BOARDS_SCANNED = 64;
 const MAX_FILES_SCANNED = 512;
 const BOARD_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -124,14 +130,22 @@ export function readLoopHealth(root: string = RA_ROOT): LoopHealth {
     const boards: LoopBoardHealth[] = [];
     const watchDir = join(root, "benchmarks", "meta-watch");
     if (existsSync(watchDir)) {
-      const names = readdirSync(watchDir, { withFileTypes: true })
-        .filter((e) => e.isDirectory() && BOARD_RE.test(e.name))
-        .map((e) => e.name).sort().slice(0, MAX_BOARDS_SCANNED);
+      const found: string[] = [];
+      const boardScan = scanDirBounded(watchDir, LOOP_HEALTH_DIR_SCAN_MAX, (name, e) => {
+        if (e.isDirectory() && BOARD_RE.test(name)) found.push(name);
+      });
+      if (boardScan.truncated) corrupt++;
+      const names = found.sort().slice(0, MAX_BOARDS_SCANNED);
       for (const board of names) {
         const dir = join(watchDir, board);
         let files: string[] = [];
         try {
-          files = readdirSync(dir).filter((f) => DATE_RE.test(f.slice(0, 10)) && f.endsWith(".json")).sort().slice(-MAX_FILES_SCANNED);
+          const found: string[] = [];
+          const fileScan = scanDirBounded(dir, LOOP_HEALTH_DIR_SCAN_MAX, (f) => {
+            if (DATE_RE.test(f.slice(0, 10)) && f.endsWith(".json")) found.push(f);
+          });
+          if (fileScan.truncated) corrupt++;
+          files = found.sort().slice(-MAX_FILES_SCANNED);
         } catch { corrupt++; continue; }
         let latest: LoopBoardHealth | null = null;
         let snapshots = 0;
@@ -154,7 +168,12 @@ export function readLoopHealth(root: string = RA_ROOT): LoopHealth {
     if (existsSync(proposalsDir)) {
       let files: string[] = [];
       try {
-        files = readdirSync(proposalsDir).filter((f) => f.endsWith(".json")).sort().slice(0, MAX_FILES_SCANNED);
+        const found: string[] = [];
+        const propScan = scanDirBounded(proposalsDir, LOOP_HEALTH_DIR_SCAN_MAX, (f) => {
+          if (f.endsWith(".json")) found.push(f);
+        });
+        if (propScan.truncated) corrupt++;
+        files = found.sort().slice(0, MAX_FILES_SCANNED);
       } catch { corrupt++; }
       for (const f of files) {
         try {

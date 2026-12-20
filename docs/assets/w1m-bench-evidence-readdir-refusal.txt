@@ -1,0 +1,34 @@
+W1-m bench-summary evidence readdir refusal proof 2026-12-20 (non-UI slice, terminal proof)
+audit: selector/iterate/audit/capability bench-summary scans
+  materialised the whole benchmarks/runs dir via readdirSync before
+  filtering (real dir 104 entries); a huge dir OOMs/stalls, and a
+  capped subset would present partial evidence as complete (stale
+  profile selection, gate/audit verdicts, newest-wins registry).
+migrated cluster (streaming bounded-dir, PROVISIONAL cap 4096
+  scanned entries each): selector loadProfileEvidence truncated =
+  evidence dropped whole (generic default, never crash); iterate
+  loadBenchSummaries truncated = named IterateError refusal, and
+  buildProposal proposal-id count truncated = named refusal (no id
+  minted from a partial count); audit collectLiveEvidence
+  truncated = named AuditError (CLI surfaces it as usage error);
+  capability registry one scan feeds summary+rows sections,
+  truncated = both dropped (eval-status only, never crash) and
+  cache signature carries a truncated marker. Zero readdirSync
+  left in the four files. Normal/empty/missing dirs identical.
+tests: ra/tests/bench-evidence-readdir-refusal.test.ts 7/0
+  registered offline; pre-fix negative control: scan caps absent
+  at 27c09bf, oversize dirs materialised whole.
+neighbours: harness-audit+iterate+checkpoint, board-intelligence-
+  cache, adapter-evidence-tier 81/0; harness-selector+capability-
+  read-bounds+profile-iterate-workflow 39/0 (1 contention timeout
+  first run, solo rerun green).
+full ra offline temp-HOME 4 chunks: 5610 pass / 2 skip / 8 fail
+  (2 pack-inventory temp-HOME env known, 1 brand-inventory drift
+  regen --write solo 12/0, 5x 5s timeouts under fleet load —
+  solo reruns recovered offline-list-drift, REPOMAP, session-index,
+  tmp-leak; sessions-pagination hostile-window 5s timeout persists
+  solo x2, unrelated surface, previous slice solo-green)
+  -> effective 5615/2skip/2env+1timeout NOT clean green;
+  anubis 490 pass / 5 skip / 0 fail (49 files).
+residual next: packs/workflows/session-web own-store readdir
+  sites, then benchmark/external + bench/run summary scans.

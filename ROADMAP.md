@@ -2245,6 +2245,30 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Non-UI, no screenshot. Residual next: bench-summary evidence
     scans (selector/iterate/audit/capability), then
     packs/workflows/session-web own-store sites.
+  - [x] **W1-m residual: readdirSync refusal semantics
+    (bench-summary evidence cluster)** **DONE 2026-12-20 (loop
+    iteration):** selector/iterate/audit/capability materialised
+    whole benchmarks/runs (real 104) before filtering; a capped
+    subset would present partial evidence as complete. Streaming
+    PROVISIONAL cap 4,096 scanned each: selector truncated =
+    evidence dropped whole (generic default, never crash), iterate
+    loadBenchSummaries + proposal-id count truncated = named
+    IterateError refusal, audit truncated = named AuditError (CLI
+    usage error), capability one scan feeds summary+rows sections,
+    truncated = both dropped (eval-status only) + signature
+    truncated marker. Zero readdirSync left in the four files;
+    normal/empty/missing identical. Proof:
+    `ra/tests/bench-evidence-readdir-refusal.test.ts` 7/0
+    registered, pre-fix caps absent at 27c09bf; neighbours 81/0 +
+    39/0; full ra offline temp-HOME 4 chunks 5,610/2skip/8 (2
+    pack-inventory env known, 1 brand drift regen solo 12/0, 5x 5s
+    load timeouts, 4 solo-recovered, sessions-pagination timeout
+    persists solo x2 unrelated) -> effective 5,615/2skip/2env+
+    1timeout NOT clean green; anubis 490/5skip/0. Capture
+    `docs/assets/w1m-bench-evidence-readdir-refusal.txt`. Non-UI,
+    no screenshot. Residual next: packs/workflows/session-web
+    own-store readdir sites, then benchmark/external + bench/run
+    summary scans.
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

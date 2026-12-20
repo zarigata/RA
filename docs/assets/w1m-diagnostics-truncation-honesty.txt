@@ -1,0 +1,5 @@
+5000 parsed -> 101 entries; formatted 2605 chars (was 142782)
+a.ts: warning: [diagnostic output truncated: stderr exceeded the 100000-char capture cap, earliest output dropped — early diagnostics may be missing; this list is parsed from the tail only]
+a.ts:9: error: TS9: late
+a.ts:4: error: TS4: boom
+a.ts: error: [diagnostic check timed out — diagnostics may be incomplete]

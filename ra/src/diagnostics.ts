@@ -4,7 +4,7 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { runCommand, type CommandContext } from "./sandbox.ts";
+import { COMMAND_OUTPUT_TAIL_MAX, runCommand, type CommandContext, type CommandResult } from "./sandbox.ts";
 
 export interface Diagnostic {
   file: string;
@@ -21,6 +21,28 @@ export function checkCommandFor(file: string): { cmd: string; args: string[] } |
   if (/\.rs$/.test(file)) return { cmd: "cargo", args: ["check"] };
   if (/\.(js|jsx)$/.test(file)) return { cmd: "node", args: ["--check", file] };
   return null;
+}
+
+/** Diagnostics bounds (PROVISIONAL): compiler output is untrusted
+ * volume — a spewing check must not flood agent context, and every
+ * cap names what it dropped (W1-m truncation honesty). */
+export const DIAGNOSTICS_MAX = 100;
+export const DIAGNOSTIC_MESSAGE_MAX = 500;
+const DIAGNOSTIC_EXCERPT_MAX = 450;
+
+function capDiagnosticMessage(message: string): string {
+  if (message.length <= DIAGNOSTIC_MESSAGE_MAX) return message;
+  return `${message.slice(0, DIAGNOSTIC_MESSAGE_MAX)}… [message truncated: ${message.length} chars total]`;
+}
+
+/** Cap a diagnostic list at DIAGNOSTICS_MAX + one named omission marker. */
+export function capDiagnostics(diags: Diagnostic[], file: string): Diagnostic[] {
+  const capped = diags.map((d) => ({ ...d, message: capDiagnosticMessage(d.message) }));
+  if (capped.length <= DIAGNOSTICS_MAX) return capped;
+  return [
+    ...capped.slice(0, DIAGNOSTICS_MAX),
+    { file, severity: "warning", message: `[diagnostics truncated: showing first ${DIAGNOSTICS_MAX} of ${capped.length} parsed diagnostics — fix these and re-run to see the rest]` },
+  ];
 }
 
 /** Parse a compiler/linter stderr into structured diagnostics. */
@@ -51,7 +73,53 @@ export function parseDiagnostics(stderr: string, file: string): Diagnostic[] {
       out.push({ file: generic[1], line: Number(generic[2]), severity: generic[3].toLowerCase() === "error" ? "error" : "warning", message: generic[4] });
     }
   }
-  return out;
+  return capDiagnostics(out, file);
+}
+
+/**
+ * Turn a check command's captured output into diagnostics, honestly:
+ * both streams are parsed (stderr noise never hides stdout errors,
+ * duplicates collapse), a tail-sliced capture names that early
+ * diagnostics may be missing, a timeout is named incomplete, and the
+ * unparseable-failure fallback is a bounded named excerpt — never a
+ * silent 100k dump or a tail presented as the whole output.
+ */
+export function diagnosticsFromCommandResult(
+  result: Pick<CommandResult, "code" | "stdout" | "stderr" | "stdoutTruncated" | "stderrTruncated" | "timedOut">,
+  file: string,
+): Diagnostic[] {
+  const notes: Diagnostic[] = [];
+  for (const stream of ["stderr", "stdout"] as const) {
+    if (result[`${stream}Truncated`]) {
+      notes.push({ file, severity: "warning", message: `[diagnostic output truncated: ${stream} exceeded the ${COMMAND_OUTPUT_TAIL_MAX}-char capture cap, earliest output dropped — early diagnostics may be missing; this list is parsed from the tail only]` });
+    }
+  }
+  if (result.timedOut) {
+    notes.push({ file, severity: "error", message: "[diagnostic check timed out — diagnostics may be incomplete]" });
+  }
+  const seen = new Set<string>();
+  const parsed: Diagnostic[] = [];
+  for (const text of [result.stderr, result.stdout]) {
+    if (!text) continue;
+    for (const d of parseDiagnostics(text, file)) {
+      const key = `${d.file}|${d.line ?? ""}|${d.severity}|${d.message}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      parsed.push(d);
+    }
+  }
+  const real = parsed.filter((d) => !d.message.startsWith("[diagnostics truncated:"));
+  if (result.code !== 0 && !result.timedOut && !real.length) {
+    const raw = (result.stderr || result.stdout).trim();
+    const message = !raw
+      ? `Diagnostic command exited ${result.code}`
+      : raw.length <= DIAGNOSTIC_EXCERPT_MAX
+        ? raw
+        : `[excerpt truncated: showing last ${DIAGNOSTIC_EXCERPT_MAX} of ${raw.length} chars] …${raw.slice(-DIAGNOSTIC_EXCERPT_MAX)}`;
+    parsed.push({ file, severity: "error", message });
+  }
+  // Honesty notes first so a display cap can never hide them.
+  return [...notes, ...capDiagnostics(parsed, file)];
 }
 
 /** Run diagnostics for a file. Returns structured diagnostics (empty if clean). */
@@ -63,9 +131,7 @@ export async function diagnoseFile(cwd: string, file: string, context: CommandCo
 
   try {
     const result = await runCommand(context, [check.cmd, ...check.args], { tool: "diagnose", timeoutMs: 30000 });
-    const diagnostics = parseDiagnostics(result.stderr || result.stdout, file);
-    if (result.code !== 0 && !diagnostics.length) diagnostics.push({ file, severity: "error", message: result.stderr || result.stdout || `Diagnostic command exited ${result.code}` });
-    return diagnostics;
+    return diagnosticsFromCommandResult(result, file);
   } catch (error) {
     context.signal?.throwIfAborted();
     return [{ file, severity: "error", message: `Diagnostic check failed: ${String(error)}` }];
@@ -75,9 +141,10 @@ export async function diagnoseFile(cwd: string, file: string, context: CommandCo
 /** Format diagnostics for agent context. */
 export function formatDiagnostics(diags: Diagnostic[]): string {
   if (!diags.length) return "(no diagnostics)";
-  return diags
-    .map((d) => `${d.file}${d.line ? `:${d.line}` : ""}: ${d.severity}: ${d.message}`)
-    .join("\n");
+  const shown = diags.slice(0, DIAGNOSTICS_MAX + 1);
+  const lines = shown.map((d) => `${d.file}${d.line ? `:${d.line}` : ""}: ${d.severity}: ${capDiagnosticMessage(d.message)}`);
+  if (diags.length > shown.length) lines.push(`…and ${diags.length - shown.length} more diagnostics not shown.`);
+  return lines.join("\n");
 }
 
 // ── LSP Server Protocol (minimal JSON-RPC over stdio) ──
@@ -288,12 +355,12 @@ export class LspClient {
     try {
       const result = await this.request("textDocument/diagnostic", { textDocument: { uri } });
       const items = (result as { items?: Array<{ message: string; severity?: number; range?: { start: { line: number } } }> })?.items ?? [];
-      return items.map((item) => ({
+      return capDiagnostics(items.map((item) => ({
         file,
         line: item.range?.start.line ? item.range.start.line + 1 : undefined,
-        severity: item.severity === 1 ? "error" : "warning",
-        message: item.message,
-      }));
+        severity: item.severity === 1 ? "error" as const : "warning" as const,
+        message: typeof item.message === "string" ? item.message : String(item.message ?? ""),
+      })), file);
     } catch {
       // Server doesn't support pull diagnostics — rely on push notifications
       return [];

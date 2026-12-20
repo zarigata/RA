@@ -2365,6 +2365,30 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     screenshot. Residual next: remaining own-store sites (skills
     discovery, meta-watch, legion drafts/tool-workers, packs/init,
     bench/harvest+hybrid, plugins/stores, anubis themes).
+  - [x] **W1-m residual: readdirSync refusal/bounds semantics
+    (legion drafts + tool-workers cluster)** **DONE 2026-12-20
+    (loop iteration):** apply-profiles drafts dir materialised
+    whole before filtering (partial subset would silently apply
+    some drafts + pin wrong counts); grep/glob walk materialised
+    every directory before its file cap. Drafts: streaming
+    PROVISIONAL cap 4,096, truncated = DraftsDirTooLargeError,
+    CLI exits 1 named with nothing written. Walk: streaming
+    per-dir cap 4,096 + depth bound 64 PROVISIONAL (symlink
+    cycles), truncated walk appends a partial-results note to
+    grep/glob summaries, normal summaries unchanged, NaN caps
+    fail closed. Zero readdirSync left in
+    legion/apply-profiles-cli.ts, legion/tool-workers.ts. Proof:
+    `ra/tests/legion-readdir-refusal.test.ts` 5/0 registered,
+    cap exports absent pre-fix at bbe740a; neighbours 47/0
+    (4 files); full ra offline temp-HOME 4 chunks 5,102 pass /
+    4 fail (2 pack-inventory temp-HOME env, solo real-HOME 7/0;
+    1 pagination 5s load timeout + 1 brand drift, solo after
+    regen 36/0) -> effective 5,106/0; anubis offline list
+    temp-HOME 481/2skip/0 (47 files). Capture
+    `docs/assets/w1m-legion-readdir-refusal.txt`. Non-UI, no
+    screenshot. Residual next: remaining own-store sites
+    (skills discovery, meta-watch, packs/init,
+    bench/harvest+hybrid, plugins/stores, anubis themes).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

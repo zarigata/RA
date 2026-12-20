@@ -1,0 +1,7 @@
+W1-m legion drafts + tool-worker walk readdir bounds — 2026-12-20T17:02Z HEAD d880245
+drafts dir: DRAFTS_DIR_SCAN_MAX=4096 PROVISIONAL, truncated = DraftsDirTooLargeError, apply-profiles exits 1 named, nothing written (partial draft set never applied/pinned)
+tool-worker walk: TOOL_WALK_DIR_SCAN_MAX=4096/dir + TOOL_WALK_MAX_DEPTH=64 PROVISIONAL, streaming scanDirBounded; truncated walk appends "[walk truncated: ... results partial]" to grep/glob summaries; normal summaries byte-identical
+zero readdirSync left in ra/src/legion/apply-profiles-cli.ts, ra/src/legion/tool-workers.ts
+new pins 5/0, neighbours 47/0 (4 files), pre-fix control cap exports absent at bbe740a
+full ra offline temp-HOME 4 chunks 5102 pass / 4 fail (2 pack-inventory temp-HOME env, solo real-HOME 7/0; 1 sessions-pagination 5s load timeout + 1 brand drift, solo after regen 36/0) -> effective 5106/0
+anubis offline list temp-HOME 481 pass / 2 skip / 0 fail (47 files)

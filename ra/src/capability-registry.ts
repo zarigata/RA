@@ -11,7 +11,8 @@
 // interchangeable through the registry: routing asks for records, not
 // vendor names.
 
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { scanDirBounded } from "./server/bounded-dir.ts";
 import { readJsonFileBounded, readTextFileBounded } from "./server/bounded-json.ts";
 import { join } from "node:path";
 import { priceFor } from "../../anubis/src/cost.ts";
@@ -114,6 +115,11 @@ interface BenchRow {
  * JSONL rows. Oversize/fifo/corrupt = no evidence from that file,
  * skipped whole — a partial rows aggregate would bias reliability. */
 export const CAPABILITY_JSON_MAX_BYTES = 8 * 1024 * 1024;
+/** PROVISIONAL (W1-m residual): runs-dir entries scanned (real ~104).
+ * Past this completeness is unprovable: summary/rows sections are
+ * dropped whole (eval-status only, never a crash — agent/Board path)
+ * and the cache signature carries a truncated marker. */
+export const CAPABILITY_RUNS_SCAN_MAX = 4096;
 export const CAPABILITY_ROWS_MAX_BYTES = 16 * 1024 * 1024;
 
 function readJson<T>(path: string): T | null {
@@ -233,7 +239,11 @@ function registryInputSignature(benchDir: string): string {
   const runsDir = join(benchDir, "runs");
   let names: string[] = [];
   try {
-    names = readdirSync(runsDir).filter((f) => f.endsWith("-summary.json") || f.endsWith(".jsonl")).sort();
+    const scan = scanDirBounded(runsDir, CAPABILITY_RUNS_SCAN_MAX, (f) => {
+      if (f.endsWith("-summary.json") || f.endsWith(".jsonl")) names.push(f);
+    });
+    names.sort();
+    if (scan.truncated) parts.push("runs:truncated");
   } catch {
     names = [];
   }
@@ -284,9 +294,17 @@ function buildCapabilityRegistryUncached(benchDir: string): CapabilityRegistry {
 
   // 2) runs summaries — scores per profile (newest wins per suite).
   const runsDir = join(benchDir, "runs");
-  const summaryFiles = existsSync(runsDir)
-    ? readdirSync(runsDir).filter((f) => f.endsWith("-summary.json")).sort()
-    : [];
+  // One bounded scan feeds sections 2+3; truncated = both dropped.
+  const summaryFiles: string[] = [];
+  const rowFiles: string[] = [];
+  if (existsSync(runsDir)) {
+    const scan = scanDirBounded(runsDir, CAPABILITY_RUNS_SCAN_MAX, (f) => {
+      if (f.endsWith("-summary.json")) summaryFiles.push(f);
+      else if (f.endsWith(".jsonl")) rowFiles.push(f);
+    });
+    if (scan.truncated) { summaryFiles.length = 0; rowFiles.length = 0; }
+    summaryFiles.sort(); rowFiles.sort();
+  }
   for (const file of summaryFiles) {
     const summary = readJson<SummaryFile>(join(runsDir, file));
     if (!summary?.model || !summary.suite) continue;
@@ -332,7 +350,6 @@ function buildCapabilityRegistryUncached(benchDir: string): CapabilityRegistry {
   }
 
   // 3) JSONL rows — failure-class distribution → tool-call reliability.
-  const rowFiles = existsSync(runsDir) ? readdirSync(runsDir).filter((f) => f.endsWith(".jsonl")).sort() : [];
   const rowAgg = new Map<string, { classes: Partial<Record<FailureClass, number>>; total: number; failed: number; providerErrors: number; infraErrors: number; files: Set<string> }>();
   for (const file of rowFiles) {
     const bounded = readTextFileBounded(join(runsDir, file), CAPABILITY_ROWS_MAX_BYTES);

@@ -2218,7 +2218,9 @@ if (args[0] === "harness") {
         throw e;
       }
     }
-    const evidence = a.collectLiveEvidence(it.defaultRunsDir(root));
+    let evidence;
+    try { evidence = a.collectLiveEvidence(it.defaultRunsDir(root)); }
+    catch (e) { console.error(`ra harness audit: ${(e as Error).message}`); process.exit(EXIT.USAGE); }
     const report = a.auditHarness({ evidence, servedIds, maxAgeDays, removalWarnDays });
     console.log(asJson ? JSON.stringify(report, null, 2) : a.formatAuditReport(report));
     process.exit(report.ok ? 0 : 1);

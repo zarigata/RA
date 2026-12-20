@@ -17,7 +17,8 @@
 //   call byte-identical from the stored original text.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { scanDirBounded } from "../server/bounded-dir.ts";
 import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
 import { dirname, join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
@@ -49,6 +50,12 @@ export class IterateError extends Error {
  * name, file left untouched — resumable state is never overwritten. */
 export const ITERATE_SUMMARY_MAX_BYTES = 8 * 1024 * 1024;
 export const ITERATE_ROWS_MAX_BYTES = 16 * 1024 * 1024;
+/** PROVISIONAL (W1-m residual): runs/proposals dir entries scanned
+ * (real runs dir ~104). Past this completeness is unprovable, so the
+ * scan refuses by name — gate/iterate verdicts and proposal ids are
+ * never derived from a silent subset. */
+export const ITERATE_RUNS_SCAN_MAX = 4096;
+export const ITERATE_PROPOSALS_SCAN_MAX = 4096;
 export const GATE_STATE_MAX_BYTES = 4 * 1024 * 1024;
 export const PROPOSAL_MAX_BYTES = 4 * 1024 * 1024;
 export const MATRIX_SOURCE_MAX_BYTES = 8 * 1024 * 1024;
@@ -101,7 +108,12 @@ export function loadBenchSummaries(runsDir: string): { summaries: BenchSummary[]
   if (!existsSync(runsDir)) return { summaries: [], corrupt: 0 };
   const summaries: BenchSummary[] = [];
   let corrupt = 0;
-  for (const f of readdirSync(runsDir).filter((x) => /^bench-.*-summary\.json$/.test(x) && x !== "bench-summary-latest.json").sort()) {
+  const names: string[] = [];
+  const scan = scanDirBounded(runsDir, ITERATE_RUNS_SCAN_MAX, (x) => {
+    if (/^bench-.*-summary\.json$/.test(x) && x !== "bench-summary-latest.json") names.push(x);
+  });
+  if (scan.truncated) throw new IterateError(`bench runs dir ${runsDir} has more than ${ITERATE_RUNS_SCAN_MAX} entries — refusing to judge from a partial summary scan; prune/archive old runs`, 3);
+  for (const f of names.sort()) {
     const bounded = readJsonFileBounded(join(runsDir, f), ITERATE_SUMMARY_MAX_BYTES);
     if (bounded.ok && isSummaryShape(bounded.value)) summaries.push(bounded.value);
     else corrupt++; // corrupt/oversize/fifo counted, skipped
@@ -602,7 +614,13 @@ export function buildProposal(
   const runs = score?.runsPerTask ?? 3;
   const date = now.toISOString().slice(0, 10).replace(/-/g, "");
   const dir = opts.proposalsDir ?? defaultProposalsDir();
-  const existing = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith(`prop-${profile.id}-${date}-`)).length : 0;
+  let existing = 0;
+  if (existsSync(dir)) {
+    const scan = scanDirBounded(dir, ITERATE_PROPOSALS_SCAN_MAX, (f) => {
+      if (f.startsWith(`prop-${profile.id}-${date}-`)) existing++;
+    });
+    if (scan.truncated) throw new IterateError(`proposals dir ${dir} has more than ${ITERATE_PROPOSALS_SCAN_MAX} entries — refusing to mint a proposal id from a partial count; prune/archive old proposals`, 3);
+  }
   const proposal: Proposal = {
     id: `prop-${profile.id}-${date}-${existing + 1}`,
     profileId: profile.id,

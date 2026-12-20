@@ -48,7 +48,8 @@
 // unserved profile would drown the signal. Fresh, served profiles
 // stay silent. Findings exit 1, mirroring defaults-diff.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { scanDirBounded } from "../server/bounded-dir.ts";
 import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import {
@@ -112,6 +113,15 @@ export const DEFAULT_MAX_AGE_DAYS = 14;
 /** PROVISIONAL (W1-m residual): bench summary read cap. */
 export const AUDIT_SUMMARY_MAX_BYTES = 8 * 1024 * 1024;
 
+/** PROVISIONAL (W1-m residual): runs-dir entries scanned (real ~104).
+ * Past this the latest live run could hide past the cap, so the audit
+ * refuses by name instead of reporting stale/absent from a subset. */
+export const AUDIT_RUNS_SCAN_MAX = 4096;
+
+export class AuditError extends Error {
+  constructor(message: string) { super(message); this.name = "AuditError"; }
+}
+
 /** PROVISIONAL: warn this many days before a scheduled removal (meta-watch 2026-12-13). */
 export const DEFAULT_REMOVAL_WARN_DAYS = 30;
 
@@ -123,8 +133,12 @@ export const DEFAULT_REMOVAL_WARN_DAYS = 30;
 export function collectLiveEvidence(runsDir: string): Map<string, ProfileEvidence> {
   const out = new Map<string, ProfileEvidence>();
   if (!existsSync(runsDir)) return out;
-  for (const name of readdirSync(runsDir).sort()) {
-    if (!name.endsWith("-summary.json")) continue;
+  const names: string[] = [];
+  const scan = scanDirBounded(runsDir, AUDIT_RUNS_SCAN_MAX, (x) => {
+    if (x.endsWith("-summary.json")) names.push(x);
+  });
+  if (scan.truncated) throw new AuditError(`bench runs dir ${runsDir} has more than ${AUDIT_RUNS_SCAN_MAX} entries — refusing to audit live evidence from a partial scan; prune/archive old runs`);
+  for (const name of names.sort()) {
     // W1-m residual: stat-first cap; oversize/fifo/corrupt summary
     // is not evidence, never guessed at (PROVISIONAL cap).
     const bounded = readJsonFileBounded(join(runsDir, name), AUDIT_SUMMARY_MAX_BYTES);

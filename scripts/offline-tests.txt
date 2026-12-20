@@ -405,3 +405,4 @@ ra/tests/sandbox-cli-tree-read-bounds.test.ts
 ra/tests/readdir-bounds.test.ts
 ra/tests/readdir-refusal.test.ts
 ra/tests/skill-plugin-readdir-refusal.test.ts
+ra/tests/bench-evidence-readdir-refusal.test.ts

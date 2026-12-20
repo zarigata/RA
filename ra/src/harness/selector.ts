@@ -35,7 +35,8 @@
 // logs/Board/doctor can show WHY a harness is in force.
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { scanDirBounded } from "../server/bounded-dir.ts";
 import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
@@ -282,6 +283,11 @@ export function evidenceFromSummaries(summaries: BenchSummary[]): ProfileEvidenc
 /** PROVISIONAL caps (W1-m residual): summary / rows read bounds. */
 export const SELECTOR_SUMMARY_MAX_BYTES = 8 * 1024 * 1024;
 export const SELECTOR_ROWS_MAX_BYTES = 16 * 1024 * 1024;
+/** PROVISIONAL (W1-m residual): runs-dir entries scanned for summaries
+ * (real dir ~104). Past this the scan cannot prove completeness, so
+ * evidence is dropped whole (generic default) — a subset could hide
+ * the newest run or a voiding rows file. Never a crash. */
+export const SELECTOR_RUNS_SCAN_MAX = 4096;
 
 let cachedEvidence: ProfileEvidence[] | null = null;
 
@@ -298,7 +304,11 @@ export function loadProfileEvidence(root = RA_ROOT): ProfileEvidence[] {
   const summaries: BenchSummary[] = [];
   try {
     if (existsSync(dir)) {
-      for (const f of readdirSync(dir).filter((x) => /^bench-.*-summary\.json$/.test(x) && x !== "bench-summary-latest.json").sort()) {
+      const names: string[] = [];
+      const scan = scanDirBounded(dir, SELECTOR_RUNS_SCAN_MAX, (x) => {
+        if (/^bench-.*-summary\.json$/.test(x) && x !== "bench-summary-latest.json") names.push(x);
+      });
+      for (const f of scan.truncated ? [] : names.sort()) {
         // W1-m residual: stat-first cap; corrupt/oversize/fifo
         // summary = no evidence from it, never a crash.
         const bounded = readJsonFileBounded(join(dir, f), SELECTOR_SUMMARY_MAX_BYTES);

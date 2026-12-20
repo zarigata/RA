@@ -38,7 +38,8 @@
 // (pure serializer + refuse-overwrite writer; CLI --out).
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, writeSync } from "node:fs";
+import { streamFileIntoHash } from "../server/bounded-json.ts";
 import { dirname, join } from "node:path";
 import { isArmId, type ArmId } from "../harness/arms.ts";
 import { FAILURE_CLASSES, isFailureClass, isInfraFailureClass, type FailureClass } from "../harness/failures.ts";
@@ -187,28 +188,39 @@ export function canonicalJson(value: unknown): string {
  * never sees them); the verifier identity is pinned separately by
  * the manifest's task set + baseline commit.
  */
+/** W1-m residual (2026-12-20): fixture pin walk bounds,
+ * PROVISIONAL. Files were hashed whole unbounded and the walk had
+ * no entry/depth cap; now contents stream into the hash (digest
+ * byte-identical) and a breach refuses by name — never a silently
+ * truncated pin. Real fixtures: ~1.4k files, max ~104 KiB. */
+export const PIN_MAX_ENTRIES = 20_000;
+export const PIN_MAX_DEPTH = 64;
+
 export function pinTask(task: BenchTask): ProtocolTaskPin {
   const fixtureDir = join(task.dir, "fixture");
   const h = createHash("sha256");
-  const walk = (dir: string, rel: string): void => {
+  let scanned = 0;
+  const walk = (dir: string, rel: string, depth: number): void => {
+    if (depth > PIN_MAX_DEPTH) throw new ProtocolError(`pinTask ${task.meta.id}: fixture depth exceeds ${PIN_MAX_DEPTH} at ${rel}`);
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const e of entries) {
+      if (++scanned > PIN_MAX_ENTRIES) throw new ProtocolError(`pinTask ${task.meta.id}: fixture exceeds ${PIN_MAX_ENTRIES} entries`);
       const p = join(dir, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isSymbolicLink()) {
         h.update(`link ${r} -> ${readlinkSync(p)}\n`);
       } else if (e.isDirectory()) {
         h.update(`dir ${r}\n`);
-        walk(p, r);
+        walk(p, r, depth + 1);
       } else if (e.isFile()) {
         const mode = lstatSync(p).mode & 0o111 ? "x" : "-";
         h.update(`file ${r} ${mode} `);
-        h.update(readFileSync(p));
+        streamFileIntoHash(h, p);
         h.update("\n");
       }
     }
   };
-  walk(fixtureDir, "");
+  walk(fixtureDir, "", 0);
   return {
     taskId: task.meta.id,
     suite: task.meta.suite,

@@ -1,3 +1,4 @@
+import type { Hash } from "node:crypto";
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 
 /**
@@ -149,5 +150,45 @@ export function readTextFileTail(path: string, maxBytes: number): BoundedTailRes
     return { ok: true, text, bytes: off, size, truncated };
   } catch {
     return { ok: false, reason: "unreadable", size };
+  } finally { closeSync(fd); }
+}
+
+/**
+ * Streaming file hash (W1-m residual bench/harvest, 2026-12-20):
+ * fixture pinning and mergeability snapshots hashed files with
+ * unbounded `readFileSync`, so one huge file in a fixture or an
+ * agent-written candidate worktree OOM'd the grader/pinner. This
+ * feeds the caller's hash in fixed chunks — digest byte-identical
+ * to hashing the whole buffer, memory bounded regardless of file
+ * size or growth during the read. `retainUpToBytes` keeps the
+ * contents only while the total stays within the cap (style checks
+ * on small text); past it the buffer is dropped and `retained` is
+ * null. Stat first: a non-file (fifo/dir) is refused by throw,
+ * never opened. Throws on unreadable — callers name it.
+ */
+export function streamFileIntoHash(
+  hash: Hash,
+  path: string,
+  retainUpToBytes = 0,
+): { bytes: number; retained: Buffer | null } {
+  const st = statSync(path);
+  if (!st.isFile()) throw new Error(`not a regular file: ${path}`);
+  const fd = openSync(path, "r");
+  try {
+    const chunk = Buffer.alloc(64 * 1024);
+    let bytes = 0;
+    let kept: Buffer[] | null = retainUpToBytes > 0 ? [] : null;
+    for (;;) {
+      const n = readSync(fd, chunk, 0, chunk.byteLength, null);
+      if (n <= 0) break;
+      const part = chunk.subarray(0, n);
+      hash.update(part);
+      bytes += n;
+      if (kept) {
+        if (bytes <= retainUpToBytes) kept.push(Buffer.from(part));
+        else kept = null; // over the retain cap: drop, keep hashing
+      }
+    }
+    return { bytes, retained: kept ? Buffer.concat(kept, bytes) : null };
   } finally { closeSync(fd); }
 }

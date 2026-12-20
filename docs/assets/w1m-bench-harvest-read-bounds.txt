@@ -1,0 +1,30 @@
+W1-m residual: bench/harvest read bounds (2026-12-20)
+Non-UI slice (bench internals, no Board surface changed); no screenshot.
+Nearest proof: this capture + tests.
+Audit: bench JSON/meta/task.md/summary/rows reads already bounded
+(run/hybrid/status/tasks via readJsonFileBounded/readTextFileBounded);
+harvest git subprocess buffers already capped (64/256 MiB).
+Real: protocol pinTask hashed fixture files whole unbounded, walk
+no entry/depth cap; mergeability snapshotTree read candidate files
+whole unbounded (agent-written tree, huge file OOMs grader), dirs/
+depth uncounted; harvest scan/n unclamped (NaN/Infinity reached
+git -n / keep loop), extract prune walk uncapped, generated task.md
+read back whole unbounded.
+After: streamFileIntoHash in server/bounded-json.ts (64 KiB chunks,
+stat-first non-file refusal, retain-only-within-cap) — pin/snapshot
+digests byte-identical to whole-read hashing, proven against the
+old algorithm in tests; pin caps PROVISIONAL 20,000 entries /
+depth 64 named ProtocolError (never truncated pin); snapshot caps
+20,000 scanned / depth 64 named throw (grader error, never pass),
+files cap 5,000 unchanged, text retained only <=1 MiB style cap,
+empty/binary text semantics unchanged; harvest scan clamp 5,000,
+n clamp 50, NaN/Infinity fall back to defaults, prune caps
+100,000 scanned / depth 64, task.md bounded 1 MiB. Normal sizes
+unchanged (real fixtures ~1.4k files, max ~104 KiB).
+Residual: readdirSync still materialises one directory's names
+before scan bounds; copyTree/treeBytes walks (copy/stat only, no
+whole-file read) uncapped; escalation, sandbox pointers, cli.ts
+ad-hoc reads remain audit candidates.
+Proof: ra/tests/bench-harvest-read-bounds.test.ts 4/0 registered
+offline; scoped neighbours (bench-protocol, bench-mergeability,
+harvest) 51/0 across 3 files.

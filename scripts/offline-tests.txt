@@ -64,6 +64,7 @@ ra/tests/cli-smoke.test.ts
 ra/tests/compaction-contract.test.ts
 ra/tests/compaction-read-bounds.test.ts
 ra/tests/tui-read-bounds.test.ts
+ra/tests/bench-harvest-read-bounds.test.ts
 ra/tests/compaction-policy.test.ts
 ra/tests/tool-output.test.ts
 ra/tests/defaults-discipline.test.ts

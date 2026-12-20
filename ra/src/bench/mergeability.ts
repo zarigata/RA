@@ -15,8 +15,9 @@
 // the point. Grader errors are named, never a silent pass.
 
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
+import { streamFileIntoHash } from "../server/bounded-json.ts";
 import type { BenchTask } from "./tasks.ts";
 
 export type MergeabilityViolationKind =
@@ -51,6 +52,15 @@ export interface MergeabilityScope {
 
 const MAX_FILES = 5_000;
 const MAX_STYLE_BYTES = 1_000_000;
+/** W1-m residual (2026-12-20): snapshot walk bounds, PROVISIONAL.
+ * Candidate files were read whole unbounded (agent-written tree —
+ * one huge file OOM'd the grader) and dirs/depth were uncounted.
+ * Now contents stream into the digest (byte-identical), text is
+ * retained only within the style cap, and scanned/depth breaches
+ * throw by name (grader error, never a pass). */
+export const SNAPSHOT_MAX_SCANNED = 20_000;
+export const SNAPSHOT_MAX_DEPTH = 64;
+export const SNAPSHOT_MAX_FILES = MAX_FILES;
 const MAX_LISTED = 50;
 const IGNORED_DIRS = new Set([".git", "node_modules", "__pycache__", ".venv"]);
 const IGNORED_FILES = new Set([".DS_Store"]);
@@ -75,8 +85,15 @@ function isIgnored(rel: string): boolean {
 /** Walk a tree into rel-path → entry. Throws on cap breach (named). */
 export function snapshotTree(root: string): Map<string, TreeEntry> {
   const out = new Map<string, TreeEntry>();
-  const walk = (dir: string, prefix: string): void => {
+  let scanned = 0;
+  const walk = (dir: string, prefix: string, depth: number): void => {
+    if (depth > SNAPSHOT_MAX_DEPTH) {
+      throw new Error(`mergeability snapshot depth exceeds ${SNAPSHOT_MAX_DEPTH} under ${root} at ${prefix}`);
+    }
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (++scanned > SNAPSHOT_MAX_SCANNED) {
+        throw new Error(`mergeability snapshot exceeds ${SNAPSHOT_MAX_SCANNED} scanned entries under ${root}`);
+      }
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (isIgnored(rel)) continue;
       const abs = join(dir, entry.name);
@@ -89,16 +106,16 @@ export function snapshotTree(root: string): Map<string, TreeEntry> {
           text: null,
         });
       } else if (entry.isDirectory()) {
-        walk(abs, rel);
+        walk(abs, rel, depth + 1);
       } else if (entry.isFile()) {
-        const bytes = readFileSync(abs);
+        const hash = createHash("sha256");
+        const { bytes, retained } = streamFileIntoHash(hash, abs, MAX_STYLE_BYTES);
         let text: string | null = null;
-        if (bytes.length <= MAX_STYLE_BYTES && !bytes.includes(0)) {
-          text = bytes.toString("utf-8");
-        }
+        if (bytes === 0) text = "";
+        else if (retained && !retained.includes(0)) text = retained.toString("utf-8");
         out.set(rel, {
           kind: "file",
-          digest: createHash("sha256").update(bytes).digest("hex"),
+          digest: hash.digest("hex"),
           executable: (lstatSync(abs).mode & 0o111) !== 0,
           text,
         });
@@ -108,7 +125,7 @@ export function snapshotTree(root: string): Map<string, TreeEntry> {
       }
     }
   };
-  walk(root, "");
+  walk(root, "", 0);
   return out;
 }
 

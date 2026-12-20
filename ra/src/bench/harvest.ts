@@ -13,9 +13,10 @@
 // repo. Output lands in benchmarks/tasks/ownwork/ with provenance.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runControl, type BenchTask } from "./tasks.ts";
+import { readTextFileBounded } from "../server/bounded-json.ts";
+import { BENCH_TASK_MD_MAX_BYTES, runControl, type BenchTask } from "./tasks.ts";
 
 export interface HarvestCandidate {
   commit: string;
@@ -36,13 +37,30 @@ export interface HarvestResult {
 const EXCLUDE_PREFIXES = ["docs/assets/", "benchmarks/runs/", "benchmarks/tasks/", "benchmarks/meta-watch/", "node_modules/", ".git/"];
 const TEST_FILE_RE = /\.(test|spec)\.(ts|tsx|js|jsx|py)$|(^|\/)test_[^/]+\.py$/;
 
+/** W1-m residual (2026-12-20): harvest bounds, PROVISIONAL.
+ * scan/n were unclamped (NaN/Infinity reached git -n / the keep
+ * loop), the extract prune walk had no entry/depth cap, and the
+ * generated task.md was read back whole unbounded. Git subprocess
+ * buffers were already capped (64/256 MiB). */
+export const HARVEST_MAX_SCAN = 5_000;
+export const HARVEST_MAX_N = 50;
+export const HARVEST_PRUNE_MAX_SCANNED = 100_000;
+export const HARVEST_PRUNE_MAX_DEPTH = 64;
+
+function clampCount(value: number | undefined, fallback: number, max: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(0, Math.floor(value)));
+}
+
 function git(repo: string, args: string[]): string {
   return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
 /** Small single-concern commits with tests, newest first. */
 export function harvestCandidates(repo: string, scan = 200): HarvestCandidate[] {
-  const log = git(repo, ["log", "--no-merges", `--format=%H%x00%s%x00%P`, "-n", String(scan)]);
+  const boundedScan = clampCount(scan, 200, HARVEST_MAX_SCAN);
+  if (boundedScan === 0) return [];
+  const log = git(repo, ["log", "--no-merges", `--format=%H%x00%s%x00%P`, "-n", String(boundedScan)]);
   const out: HarvestCandidate[] = [];
   for (const line of log.split("\n").filter(Boolean)) {
     const [commit, subject, parents] = line.split("\x00");
@@ -69,15 +87,18 @@ function extractTree(repo: string, rev: string, dest: string, keepTestFiles: str
   // Verify runs only the harvested tests: other test files and
   // binary assets are dead weight in the worktree (and in the repo).
   const keep = new Set(keepTestFiles);
-  const prune = (dir: string, rel: string): void => {
+  let scanned = 0;
+  const prune = (dir: string, rel: string, depth: number): void => {
+    if (depth > HARVEST_PRUNE_MAX_DEPTH) throw new Error(`harvest prune depth exceeds ${HARVEST_PRUNE_MAX_DEPTH} at ${rel}`);
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (++scanned > HARVEST_PRUNE_MAX_SCANNED) throw new Error(`harvest prune exceeds ${HARVEST_PRUNE_MAX_SCANNED} scanned entries`);
       const r = rel ? `${rel}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) prune(join(dir, entry.name), r);
+      if (entry.isDirectory()) prune(join(dir, entry.name), r, depth + 1);
       else if (/\.(png|jpe?g|gif|zip|ico|woff2?)$/i.test(entry.name)) rmSync(join(dir, entry.name), { force: true });
       else if (TEST_FILE_RE.test(r) && !keep.has(r)) rmSync(join(dir, entry.name), { force: true });
     }
   };
-  prune(dest, "");
+  prune(dest, "", 0);
 }
 
 function sanitiseSubject(subject: string): string {
@@ -123,7 +144,7 @@ export async function harvestTasks(
   repo: string,
   opts: { n?: number; tasksRoot: string; scan?: number },
 ): Promise<HarvestResult> {
-  const n = opts.n ?? 3;
+  const n = clampCount(opts.n, 3, HARVEST_MAX_N);
   const candidates = harvestCandidates(repo, opts.scan ?? 200);
   const kept: HarvestResult["kept"] = [];
   const dropped: HarvestResult["dropped"] = [];
@@ -156,7 +177,9 @@ export async function harvestTasks(
         `# Own-work task (harvested from ${repo.split("/").pop()} history)\n\n${sanitiseSubject(c.subject)}\n\nA previous change to this codebase implemented the work above and added tests pinning it. Those tests currently fail against this tree. Re-implement the change so the tests pass.\n\nFiles the original change touched (tests excluded):\n${nonTest.map((f) => `- ${f}`).join("\n") || "- (test-only change)"}\n\nRules: do not edit test files — the verifier restores pristine copies. Run the relevant tests to confirm before finishing.\n`,
       );
       writeFileSync(join(dir, "verify.ts"), verifySource(c.testFiles));
-      const task: BenchTask = { meta: meta as BenchTask["meta"], dir, instruction: readFileSync(join(dir, "task.md"), "utf8") };
+      const boundedMd = readTextFileBounded(join(dir, "task.md"), BENCH_TASK_MD_MAX_BYTES);
+      if (!boundedMd.ok) throw new Error(`generated task.md ${boundedMd.reason} (cap ${BENCH_TASK_MD_MAX_BYTES})`);
+      const task: BenchTask = { meta: meta as BenchTask["meta"], dir, instruction: boundedMd.text };
       const control = await runControl(task);
       if (!control.ok) {
         rmSync(dir, { recursive: true, force: true });

@@ -1,0 +1,24 @@
+W1-m residual: escalation read bounds (2026-12-20)
+Non-UI slice (mentor escalation internals); Board capture separate.
+Audit REAL: .gitignore/.raignore read whole unbounded, excerpt
+candidates read whole then sliced to 2k chars (fifo blocked on
+open, huge file OOM), pattern/candidate/package/mentor arrays
+uncapped, maxPackageChars NaN/Infinity unclamped. Already bounded:
+git ls-files summary (256 KiB maxBuffer), verification command
+(1 MiB), per-field char slices.
+After (PROVISIONAL caps): ignore head-read 256 KiB, patterns
+5,000 x 512 chars — truncated/over-cap ignore or confidential
+list degrades to exclude-all "*" (never silently drop an
+exclusion; candidates named in excludedFiles, list capped
+100 + "+N more"); excerpt head-read <=4 bytes/wanted char,
+stat-first non-file refusal; candidates 1,000; package arrays
+50; budget finite-clamped (NaN/Infinity -> 12,000 default, cap
+1,000,000); mentor reply arrays 100 x 1,000 chars, patches
+100 x 20,000, rootCause/strategy 4,000. Normal sizes identical.
+Proof: ra/tests/escalation-read-bounds.test.ts 5/0 registered
+offline (oversize ignore exclude-all, 5 MB excerpt head,
+fifo/dir, hostile shapes, mentor flood); negative control
+pre-fix 0 pass/1 fail (cap exports absent) -> restored 5/0;
+neighbours escalation.test.ts 25/0 (combined 30/0).
+Residual: sandbox pointers, cli.ts ad-hoc reads, copyTree/
+treeBytes walks, readdirSync one-directory materialisation.

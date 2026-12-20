@@ -351,6 +351,30 @@ function mcpAuthErrorFromResponse(res: Response, url: string): McpAuthError {
 
 export interface McpServerInfo { name?: string; version?: string }
 
+/** Sanitised initialize-negotiation facts (keys only, capped): protocol
+ *  revision + declared capability/extension names. Values never retained. */
+export interface McpNegotiatedInfo {
+  protocolVersion?: string;
+  capabilityKeys: string[];
+  extensionKeys: string[];
+}
+
+export function negotiatedOf(result: unknown): McpNegotiatedInfo {
+  const r = result as { protocolVersion?: unknown; capabilities?: unknown } | null;
+  const keys = (v: unknown): string[] =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.keys(v as Record<string, unknown>)
+          .filter((k) => k.length <= 128 && !/[\u0000-\u001f\u007f]/.test(k)).slice(0, 64)
+      : [];
+  const caps = r?.capabilities;
+  const pv = typeof r?.protocolVersion === "string" &&
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(r.protocolVersion.trim())
+    ? r.protocolVersion.trim() : undefined;
+  return { ...(pv ? { protocolVersion: pv } : {}),
+    capabilityKeys: keys(caps),
+    extensionKeys: keys((caps as { extensions?: unknown } | null)?.extensions) };
+}
+
 function cleanVersion(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
   const s = v.replace(/[^\w.+-]/g, "").slice(0, 64);
@@ -400,6 +424,7 @@ interface JsonRpcResponse {
 
 export class McpClient {
   serverInfo: McpServerInfo = {};
+  negotiated: McpNegotiatedInfo = { capabilityKeys: [], extensionKeys: [] };
   private managed: ManagedCommand | null = null;
   private nextId = 1;
   private pending = new Map<number, { resolve: (r: JsonRpcResponse) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
@@ -426,6 +451,7 @@ export class McpClient {
     void this.managed.finished.then(() => this.failAll(new Error("MCP server exited")), error => this.failAll(new Error(String(error))));
     const init = await this.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ra", version: "1.0.0" } });
     this.serverInfo = serverInfoOf(init.result);
+    this.negotiated = negotiatedOf(init.result);
     this.send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
   }
   private failAll(error: Error) { for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(error); } this.pending.clear(); }
@@ -589,6 +615,7 @@ export class McpOAuthManager {
  */
 export class McpHttpClient {
   serverInfo: McpServerInfo = {};
+  negotiated: McpNegotiatedInfo = { capabilityKeys: [], extensionKeys: [] };
   private nextId = 1;
   private oauthManager: McpOAuthManager | null = null;
 
@@ -616,6 +643,7 @@ export class McpHttpClient {
       clientInfo: { name: "ra", version: "1.0.0" },
     });
     this.serverInfo = serverInfoOf(init.result);
+    this.negotiated = negotiatedOf(init.result);
     await this.notify("notifications/initialized", {});
   }
 
@@ -790,6 +818,7 @@ export class McpHttpClient {
  */
 export class McpSseClient {
   serverInfo: McpServerInfo = {};
+  negotiated: McpNegotiatedInfo = { capabilityKeys: [], extensionKeys: [] };
   private nextId = 1;
   private endpoint = "";
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -999,6 +1028,7 @@ export class McpSseClient {
       clientInfo: { name: "ra", version: "1.0.0" },
     });
     this.serverInfo = serverInfoOf(init.result);
+    this.negotiated = negotiatedOf(init.result);
     await this.post({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
   }
 
@@ -1640,6 +1670,7 @@ export interface McpPooledClient {
   callTool(name: string, args: Record<string, unknown>): Promise<string>;
   close(): Promise<void>;
   serverInfo?: McpServerInfo;
+  negotiated?: McpNegotiatedInfo;
 }
 
 /** Builds an UNSTARTED client. The context passed carries no abort signal. */
@@ -1835,6 +1866,23 @@ export class McpConnectionPool {
       },
     );
     return raceAbort(work, context.signal);
+  }
+
+  /** Initialize-negotiated facts for a pooled server (starts it if needed);
+   *  undefined when the transport/factory reports none. */
+  async negotiated(
+    server: string, cfg: McpServerEntry,
+    context: CommandContext = { cwd: process.cwd() },
+  ): Promise<McpNegotiatedInfo | undefined> {
+    const entry = this.acquire(server, cfg, context);
+    entry.inFlight++;
+    try {
+      const client = await entry.ready;
+      return client.negotiated;
+    } finally {
+      entry.inFlight--;
+      if (entry.retired && entry.inFlight === 0) void entry.client.close().catch(() => {});
+    }
   }
 
   /**

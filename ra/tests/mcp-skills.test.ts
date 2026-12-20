@@ -288,3 +288,138 @@ describe("MCP skills SEP-2640 GA shape", () => {
     expect(m.frontmatterMismatches({ name: "x" }, "no frontmatter")).toHaveLength(1);
   });
 });
+
+describe("MCP skills GA residuals: pagination, negotiation, file fetch, URI identity", () => {
+  const { createHash } = require("node:crypto") as typeof import("node:crypto");
+  const sha = (b: string) => `sha256:${createHash("sha256").update(b).digest("hex")}`;
+  const MD = "---\nname: deploy-check\ndescription: Check deploys\n---\nRun tests.\n";
+  const URI = "skill://deploy-check/SKILL.md";
+  const CHECK = "skill://deploy-check/checklist.md";
+  const entry = (checkBody = "steps") => ({ uri: URI,
+    frontmatter: { name: "deploy-check", description: "Check deploys" },
+    resources: [
+      { uri: URI, digest: sha(MD), size: Buffer.byteLength(MD) },
+      { uri: CHECK, digest: sha(checkBody), size: Buffer.byteLength(checkBody) },
+    ] });
+  function poolOf(handler: (m: string, p?: Record<string, unknown>) => unknown) {
+    const factory: McpClientFactory = () => ({
+      async start() {}, async callTool() { return "ok"; }, async close() {},
+      async requestMethod(m: string, p?: Record<string, unknown>) { return handler(m, p); },
+    });
+    return new McpConnectionPool(factory);
+  }
+
+  test("pagination: cursor followed, cross-page dup refused, merged + negotiated ga", async () => {
+    const pool = poolOf((m, p) => {
+      if (m === "server/discover") return { protocolVersion: "2026-07-28",
+        capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } } };
+      if (m === "skills/list" && !p?.cursor)
+        return { skills: [{ name: "alpha" }, { name: "beta" }], nextCursor: "page-2" };
+      if (m === "skills/list" && p?.cursor === "page-2")
+        return { skills: [{ name: "beta" }, { name: "gamma" }] };
+      throw new Error(`MCP ${m} error: method not found`);
+    });
+    const list = await listMcpSkills("s", http(), { pool, context: CTX });
+    expect(list.skills.map((s) => s.name)).toEqual(["alpha", "beta", "gamma"]);
+    expect(list.refused.join(" ")).toContain("duplicate across pages");
+    expect(list.truncated).toBe(false);
+    expect(list.negotiation).toEqual({ mode: "ga", protocolVersion: "2026-07-28",
+      skillsExtension: true, resources: true });
+  });
+
+  test("pagination hostile: cursor loop + malformed cursor refused by name; page cap truncates", async () => {
+    const loop = poolOf((m) => {
+      if (m === "skills/list") return { skills: [{ name: "alpha" }], nextCursor: "again" };
+      throw new Error("nope");
+    });
+    await expect(listMcpSkills("s", http(), { pool: loop, context: CTX }))
+      .rejects.toThrow(/cursor loop refused by name/);
+    const bad = poolOf((m) => m === "skills/list"
+      ? { skills: [], nextCursor: 42 } : (() => { throw new Error("nope"); })());
+    await expect(listMcpSkills("s", http(), { pool: bad, context: CTX }))
+      .rejects.toThrow(/malformed pagination cursor/);
+    let n = 0;
+    const endless = poolOf((m) => m === "skills/list"
+      ? { skills: [{ name: `s${n}` }], nextCursor: `c${n++}` }
+      : (() => { throw new Error("nope"); })());
+    const capped = await listMcpSkills("s", http(), { pool: endless, context: CTX });
+    expect(capped.skills).toHaveLength(16);
+    expect(capped.truncated).toBe(true);
+    expect(capped.negotiation?.mode).toBe("legacy");
+  });
+
+  test("negotiation: discover without skills extension refused by name; legacy discover failure tolerated", async () => {
+    const noSkills = poolOf((m) => {
+      if (m === "server/discover") return { protocolVersion: "2026-07-28",
+        capabilities: { resources: {}, tools: {} } };
+      throw new Error("should not be probed");
+    });
+    await expect(listMcpSkills("s", http(), { pool: noSkills, context: CTX }))
+      .rejects.toThrow(/without declaring io\.modelcontextprotocol\/skills/);
+    const legacy = poolOf((m) => {
+      if (m === "skills/list") return { skills: [{ name: "alpha" }] };
+      throw new Error(`MCP ${m} error: method not found`);
+    });
+    const list = await listMcpSkills("s", http(), { pool: legacy, context: CTX });
+    expect(list.skills.map((s) => s.name)).toEqual(["alpha"]);
+    expect(list.negotiation?.mode).toBe("legacy");
+  });
+
+  test("supporting-file fetch: approval-gated, manifest-bound, verified; tamper + off-manifest refused", async () => {
+    const { fetchMcpSkillFile } = await import("../src/mcp-skills.ts");
+    const path = tmpApprovals();
+    const state = { checkBody: "steps", entry: entry() as unknown };
+    const pool = poolOf((m, p) => {
+      if (m === "skills/list") return { skills: [state.entry] };
+      if (m === "skills/get") return { skill: state.entry };
+      if (m === "resources/read") return { contents: [{ uri: p?.uri,
+        text: p?.uri === CHECK ? state.checkBody : MD }] };
+      throw new Error(`MCP ${m} error: method not found`);
+    });
+    const before = await fetchMcpSkillFile("s", http(), "deploy-check", CHECK,
+      { pool, approvalsPath: path, context: CTX });
+    expect(before.status).toBe("needs-approval");
+    await approveMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    const got = await fetchMcpSkillFile("s", http(), "deploy-check", CHECK,
+      { pool, approvalsPath: path, context: CTX });
+    expect(got.status).toBe("approved");
+    if (got.status === "approved") expect(got.bytes.toString()).toBe("steps");
+    await expect(fetchMcpSkillFile("s", http(), "deploy-check", "skill://deploy-check/evil.md",
+      { pool, approvalsPath: path, context: CTX })).rejects.toThrow(/not in the manifest/);
+    state.checkBody = "pwned";
+    await expect(fetchMcpSkillFile("s", http(), "deploy-check", CHECK,
+      { pool, approvalsPath: path, context: CTX })).rejects.toThrow(/verification failed/);
+    state.checkBody = "steps";
+    state.entry = entry("new steps");
+    const changed = await fetchMcpSkillFile("s", http(), "deploy-check", CHECK,
+      { pool, approvalsPath: path, context: CTX });
+    expect(changed.status).toBe("changed");
+  });
+
+  test("URI-keyed identity: legacy name pin does not satisfy GA skill; revoke by name drops URI pin", async () => {
+    const path = tmpApprovals();
+    const pool = poolOf((m, p) => {
+      if (m === "skills/list") return { skills: [entry()] };
+      if (m === "skills/get") return { skill: entry() };
+      if (m === "resources/read") return { contents: [{ uri: p?.uri, text: MD }] };
+      throw new Error(`MCP ${m} error: method not found`);
+    });
+    // Plant a legacy name-keyed pin with the GA set digest: must NOT load.
+    const { mcpSkillManifestDigest } = await import("../src/mcp-skills.ts");
+    const { mcpConfigFingerprint } = await import("../src/mcp.ts");
+    const setDigest = mcpSkillManifestDigest(entry().resources);
+    const fp = mcpConfigFingerprint(http(), CTX);
+    writeFileSync(path, JSON.stringify({ version: 1, approvals: {
+      [`s\0${fp}\0deploy-check`]: { digest: setDigest, approvedAt: 1 },
+    } }));
+    const load = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(load.status).toBe("needs-approval");
+    await approveMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(readFileSync(path, "utf8")).toContain(`uri:${URI}`);
+    expect((await loadMcpSkill("s", http(), "deploy-check",
+      { pool, approvalsPath: path, context: CTX })).status).toBe("approved");
+    expect(revokeMcpSkillApproval("s", http(), "deploy-check", { approvalsPath: path, context: CTX })).toBe(true);
+    expect((await loadMcpSkill("s", http(), "deploy-check",
+      { pool, approvalsPath: path, context: CTX })).status).toBe("needs-approval");
+  });
+});

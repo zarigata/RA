@@ -16,6 +16,14 @@
 // bound to server name + config fingerprint (hash only), so repointing the
 // server config at a different endpoint voids prior approvals by name.
 //
+// GA residuals slice (2026-12-20): skills/list cursor pagination (bounded
+// pages, cursor-loop refusal), server/discover capability negotiation
+// (declared-no-skills refuses by name; discover failure = legacy tolerant),
+// supporting-file on-demand fetch (manifest-bound + approval-gated, bytes
+// only — never loadable into context here), URI-keyed approval identity
+// for GA skills (legacy name pins do not carry over to a URI identity).
+// resources/directory/read remains queued in ROADMAP.
+//
 // Limits (ROADMAP): 512 entries per list, 16 MiB per skill content.
 // PROVISIONAL: list/get result shapes are tolerant (Beta spec) —
 // {skills:[...]} or bare array; {skill:{...}} or direct object;
@@ -32,6 +40,8 @@ import {
 import type { CommandContext } from "./sandbox.ts";
 
 export const MCP_SKILLS_MAX_ENTRIES = 512;
+export const MCP_SKILLS_MAX_PAGES = 16;
+export const MCP_SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 export const MCP_SKILL_MAX_BYTES = 16 * 1024 * 1024;
 const APPROVALS_MAX_BYTES = 4 * 1024 * 1024;
 const APPROVALS_MAX_ENTRIES = 4096;
@@ -61,6 +71,39 @@ export interface McpSkillList {
   /** Entries refused by name (bad/duplicate name, non-object), capped. */
   refused: string[];
   truncated: boolean;
+  /** Validated next-page cursor from this page, when the server sent one. */
+  nextCursor?: string;
+  /** Capability negotiation outcome (listMcpSkills only). */
+  negotiation?: McpSkillsNegotiation;
+}
+
+/** server/discover outcome. `legacy` = discover unsupported/failed, the
+ *  pre-GA tolerant path stands; `ga` = server declared the skills
+ *  extension; `undeclared` = discover answered without declaring it. */
+export interface McpSkillsNegotiation {
+  mode: "ga" | "legacy" | "undeclared";
+  protocolVersion?: string;
+  skillsExtension: boolean;
+  resources: boolean;
+}
+
+/** Hostile-safe server/discover parse; null = not a discover result. */
+export function parseMcpSkillsNegotiation(result: unknown): McpSkillsNegotiation | null {
+  const r = result as { protocolVersion?: unknown; capabilities?: unknown } | null;
+  if (!r || typeof r !== "object" || !r.capabilities ||
+      typeof r.capabilities !== "object" || Array.isArray(r.capabilities)) return null;
+  const caps = r.capabilities as Record<string, unknown>;
+  const ext = caps.extensions;
+  const skillsExtension =
+    (ext !== null && typeof ext === "object" && !Array.isArray(ext) &&
+      MCP_SKILLS_EXTENSION in (ext as Record<string, unknown>)) ||
+    MCP_SKILLS_EXTENSION in caps;
+  const resources = caps.resources !== null && typeof caps.resources === "object";
+  const pv = typeof r.protocolVersion === "string" &&
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(r.protocolVersion.trim())
+    ? r.protocolVersion.trim() : undefined;
+  return { mode: skillsExtension ? "ga" : "undeclared",
+    ...(pv ? { protocolVersion: pv } : {}), skillsExtension, resources };
 }
 
 export interface McpSkill {
@@ -70,6 +113,8 @@ export interface McpSkill {
   /** Locally computed `sha256:<hex>` over name/description/content. */
   digest: string;
   bytes: number;
+  /** GA shape: SKILL.md URI — the approval identity when present. */
+  uri?: string;
 }
 
 export type McpSkillLoad =
@@ -223,7 +268,16 @@ export function parseMcpSkillList(result: unknown): McpSkillList {
       summary.declaredDigest = e.digest.trim().toLowerCase();
     skills.push(summary);
   }
-  return { skills, refused, truncated };
+  const cursorRaw = Array.isArray(result) ? undefined
+    : (result as { nextCursor?: unknown } | null)?.nextCursor;
+  let nextCursor: string | undefined;
+  if (cursorRaw !== undefined && cursorRaw !== null) {
+    if (typeof cursorRaw !== "string" || !cursorRaw || cursorRaw.length > 2048 ||
+        /[\u0000-\u001f\u007f]/.test(cursorRaw))
+      throw new McpSkillError("MCP skills/list error: server sent a malformed pagination cursor — refused by name");
+    nextCursor = cursorRaw;
+  }
+  return { skills, refused, truncated, ...(nextCursor ? { nextCursor } : {}) };
 }
 
 /** Hostile-safe skills/get parse. Throws McpSkillError by name on bad shape,
@@ -251,7 +305,7 @@ export function parseMcpSkill(result: unknown, requestedName: string): McpSkill 
 
 // ---- Digest-bound approval store -------------------------------------------
 
-export interface McpSkillApproval { digest: string; approvedAt: number }
+export interface McpSkillApproval { digest: string; approvedAt: number; name?: string; uri?: string }
 
 export function mcpSkillApprovalsPath(): string | null {
   const env = process.env.RA_MCP_SKILL_APPROVALS_PATH;
@@ -261,6 +315,12 @@ export function mcpSkillApprovalsPath(): string | null {
 
 function approvalKey(server: string, fingerprint: string, skill: string): string {
   return `${server}\0${fingerprint}\0${skill}`;
+}
+
+/** GA identity is (server, uri); legacy identity is (server, name). A legacy
+ *  name pin never satisfies a GA URI identity — re-approval is named. */
+function identityKey(server: string, fingerprint: string, skill: McpSkill): string {
+  return approvalKey(server, fingerprint, skill.uri ? `uri:${skill.uri}` : skill.name);
 }
 
 /** Missing = empty. Corrupt/oversize = empty (approvals fail CLOSED: every
@@ -276,7 +336,9 @@ export function readMcpSkillApprovals(path: string): Record<string, McpSkillAppr
       const a = value as Partial<McpSkillApproval> | null;
       if (a && typeof a.digest === "string" && /^sha256:[0-9a-f]{64}$/.test(a.digest) &&
           typeof a.approvedAt === "number" && Number.isFinite(a.approvedAt))
-        out[key] = { digest: a.digest, approvedAt: a.approvedAt };
+        out[key] = { digest: a.digest, approvedAt: a.approvedAt,
+          ...(typeof a.name === "string" && a.name.length <= 128 ? { name: a.name } : {}),
+          ...(typeof a.uri === "string" && a.uri.length <= 2048 ? { uri: a.uri } : {}) };
     }
     return out;
   } catch { return {}; }
@@ -313,7 +375,95 @@ export async function listMcpSkills(
   server: string, cfg: McpServerEntry, opts: McpSkillsOptions = {},
 ): Promise<McpSkillList> {
   const pool = opts.pool ?? mcpPool;
-  return parseMcpSkillList(await pool.request(server, cfg, "skills/list", {}, ctxOf(opts)));
+  // Capability negotiation: a server that answers discover WITHOUT the
+  // skills extension is refused by name instead of probed blindly; a
+  // discover failure (pre-GA server) keeps the legacy tolerant path.
+  let negotiation: McpSkillsNegotiation = { mode: "legacy", skillsExtension: false, resources: false };
+  // Initialize-negotiated facts first (no extra probe: a legacy server that
+  // silently ignores unknown methods must never stall the list). Only a
+  // GA-revision server (protocol >= 2026-07-28) without the extension in
+  // initialize, or a transport reporting no negotiation, gets a discover.
+  let init: Awaited<ReturnType<McpConnectionPool["negotiated"]>>;
+  try { init = await pool.negotiated(server, cfg, ctxOf(opts)); } catch { init = undefined; }
+  const gaRevision = !!init?.protocolVersion && init.protocolVersion >= "2026-07-28";
+  if (init && (init.extensionKeys.includes(MCP_SKILLS_EXTENSION) ||
+      init.capabilityKeys.includes(MCP_SKILLS_EXTENSION))) {
+    negotiation = { mode: "ga", skillsExtension: true,
+      resources: init.capabilityKeys.includes("resources"),
+      ...(init.protocolVersion ? { protocolVersion: init.protocolVersion } : {}) };
+  } else if (!init || gaRevision) {
+    try {
+      const parsed = parseMcpSkillsNegotiation(
+        await pool.request(server, cfg, "server/discover", {}, ctxOf(opts)));
+      if (parsed) negotiation = parsed;
+      else if (gaRevision) negotiation = { mode: "undeclared", skillsExtension: false,
+        resources: init!.capabilityKeys.includes("resources"),
+        protocolVersion: init!.protocolVersion };
+    } catch {
+      if (gaRevision) negotiation = { mode: "undeclared", skillsExtension: false,
+        resources: init!.capabilityKeys.includes("resources"),
+        protocolVersion: init!.protocolVersion };
+      /* else legacy server: discover unsupported, tolerant path stands */
+    }
+  } else if (init.protocolVersion) {
+    negotiation = { ...negotiation, protocolVersion: init.protocolVersion,
+      resources: init.capabilityKeys.includes("resources") };
+  }
+  if (negotiation.mode === "undeclared")
+    throw new McpSkillError(
+      `MCP skills refused by name: server '${server}' answered server/discover` +
+      `${negotiation.protocolVersion ? ` (protocol ${negotiation.protocolVersion})` : ""}` +
+      ` without declaring ${MCP_SKILLS_EXTENSION} — not a skills server`);
+  const skills: McpSkillSummary[] = [];
+  const refused: string[] = [];
+  const seenNames = new Set<string>();
+  const seenCursors = new Set<string>();
+  let truncated = false;
+  let cursor: string | undefined;
+  for (let page = 0; page < MCP_SKILLS_MAX_PAGES; page++) {
+    const parsed = parseMcpSkillList(await pool.request(
+      server, cfg, "skills/list", cursor ? { cursor } : {}, ctxOf(opts)));
+    for (const sk of parsed.skills) {
+      if (skills.length >= MCP_SKILLS_MAX_ENTRIES) { truncated = true; break; }
+      if (seenNames.has(sk.name)) {
+        if (refused.length < 32) refused.push(`${sk.name} (duplicate across pages)`);
+        continue;
+      }
+      seenNames.add(sk.name);
+      skills.push(sk);
+    }
+    for (const r of parsed.refused) if (refused.length < 32) refused.push(r);
+    truncated = truncated || parsed.truncated;
+    if (!parsed.nextCursor) { cursor = undefined; break; }
+    if (seenCursors.has(parsed.nextCursor))
+      throw new McpSkillError(
+        `MCP skills/list error: server repeated pagination cursor '${parsed.nextCursor.slice(0, 64)}' — cursor loop refused by name`);
+    seenCursors.add(parsed.nextCursor);
+    cursor = parsed.nextCursor;
+    if (skills.length >= MCP_SKILLS_MAX_ENTRIES) { truncated = true; break; }
+  }
+  if (cursor) truncated = true; // page cap reached with more pages offered
+  return { skills, refused, truncated, negotiation };
+}
+
+/** resources/read with URI-mismatch refusal + 16 MiB cap. */
+async function readResourceBytes(
+  server: string, cfg: McpServerEntry, uri: string, opts: McpSkillsOptions,
+): Promise<Buffer> {
+  const pool = opts.pool ?? mcpPool;
+  const read = await pool.request(server, cfg, "resources/read", { uri }, ctxOf(opts));
+  const contents = (read as { contents?: unknown } | null)?.contents;
+  const first = Array.isArray(contents) ? contents[0] as
+    { uri?: unknown; text?: unknown; blob?: unknown } | undefined : undefined;
+  if (!first || (typeof first.text !== "string" && typeof first.blob !== "string"))
+    throw new McpSkillError(`MCP resources/read error: no text/blob content for '${uri}'`);
+  if (typeof first.uri === "string" && first.uri !== uri)
+    throw new McpSkillError(`MCP resources/read error: server answered '${first.uri.slice(0, 64)}' for requested '${uri}' — refused by name`);
+  const bytes = typeof first.text === "string"
+    ? Buffer.from(first.text, "utf8") : Buffer.from(first.blob as string, "base64");
+  if (bytes.byteLength > MCP_SKILL_MAX_BYTES)
+    throw new McpSkillError(`MCP resources/read error: '${uri.slice(0, 64)}' is ${bytes.byteLength} bytes, over the 16 MiB limit — refused by name`);
+  return bytes;
 }
 
 async function fetchGaSkill(
@@ -333,18 +483,7 @@ async function fetchGaSkill(
     if (err instanceof McpSkillError) throw err;
     // Older GA-ish server without get-by-uri: listed entry stands.
   }
-  const read = await pool.request(server, cfg, "resources/read", { uri: entry.uri }, ctxOf(opts));
-  const contents = (read as { contents?: unknown } | null)?.contents;
-  const first = Array.isArray(contents) ? contents[0] as
-    { uri?: unknown; text?: unknown; blob?: unknown } | undefined : undefined;
-  if (!first || (typeof first.text !== "string" && typeof first.blob !== "string"))
-    throw new McpSkillError(`MCP resources/read error: no text/blob content for '${entry.uri}'`);
-  if (typeof first.uri === "string" && first.uri !== entry.uri)
-    throw new McpSkillError(`MCP resources/read error: server answered '${first.uri.slice(0, 64)}' for requested '${entry.uri}' — refused by name`);
-  const bytes = typeof first.text === "string"
-    ? Buffer.from(first.text, "utf8") : Buffer.from(first.blob as string, "base64");
-  if (bytes.byteLength > MCP_SKILL_MAX_BYTES)
-    throw new McpSkillError(`MCP resources/read error: skill '${entry.name}' is ${bytes.byteLength} bytes, over the 16 MiB limit — refused by name`);
+  const bytes = await readResourceBytes(server, cfg, entry.uri, opts);
   const content = bytes.toString("utf8");
   if (entry.manifest) {
     const skillMd = entry.manifest.find((m) => m.uri === entry.uri)!;
@@ -356,7 +495,7 @@ async function fetchGaSkill(
     throw new McpSkillError(`MCP skill verification failed by name: frontmatter mismatch on ${mismatches.join(", ")} for '${entry.name}' — content refused`);
   const description = entry.description ?? "";
   return {
-    name: entry.name, description, content, bytes: bytes.byteLength,
+    name: entry.name, description, content, bytes: bytes.byteLength, uri: entry.uri,
     // Manifest skills pin the complete URI+digest set; dynamic skills pin
     // the fetched content digest (no manifest exists to bind).
     digest: entry.manifest ? mcpSkillManifestDigest(entry.manifest)
@@ -388,7 +527,7 @@ export async function loadMcpSkill(
   const skill = await fetchMcpSkill(server, cfg, name, opts);
   const path = opts.approvalsPath === undefined ? mcpSkillApprovalsPath() : opts.approvalsPath;
   const pin = path
-    ? readMcpSkillApprovals(path)[approvalKey(server, mcpConfigFingerprint(cfg, ctxOf(opts)), name)]
+    ? readMcpSkillApprovals(path)[identityKey(server, mcpConfigFingerprint(cfg, ctxOf(opts)), skill)]
     : undefined;
   if (!pin)
     return { status: "needs-approval", name, digest: skill.digest, bytes: skill.bytes, description: skill.description };
@@ -407,8 +546,9 @@ export async function approveMcpSkill(
   if (!path)
     throw new McpSkillError("MCP skill approval refused by name: approvals store is off (RA_MCP_SKILL_APPROVALS_PATH=off)");
   const approvals = readMcpSkillApprovals(path);
-  approvals[approvalKey(server, mcpConfigFingerprint(cfg, ctxOf(opts)), name)] =
-    { digest: skill.digest, approvedAt: opts.now ?? Date.now() };
+  approvals[identityKey(server, mcpConfigFingerprint(cfg, ctxOf(opts)), skill)] =
+    { digest: skill.digest, approvedAt: opts.now ?? Date.now(), name: skill.name,
+      ...(skill.uri ? { uri: skill.uri } : {}) };
   if (!writeApprovals(path, approvals))
     throw new McpSkillError(`MCP skill approval failed by name: could not write approvals store '${path}'`);
   return skill;
@@ -421,8 +561,54 @@ export function revokeMcpSkillApproval(
   const path = opts.approvalsPath === undefined ? mcpSkillApprovalsPath() : opts.approvalsPath;
   if (!path) return false;
   const approvals = readMcpSkillApprovals(path);
-  const key = approvalKey(server, mcpConfigFingerprint(cfg, ctxOf(opts)), name);
-  if (!(key in approvals)) return false;
-  delete approvals[key];
-  return writeApprovals(path, approvals);
+  const prefix = `${server}\0${mcpConfigFingerprint(cfg, ctxOf(opts))}\0`;
+  let dropped = false;
+  for (const key of Object.keys(approvals)) {
+    if (!key.startsWith(prefix)) continue;
+    if (key === `${prefix}${name}` || approvals[key]!.name === name) {
+      delete approvals[key];
+      dropped = true;
+    }
+  }
+  return dropped && writeApprovals(path, approvals);
+}
+
+export type McpSkillFileFetch =
+  | { status: "approved"; uri: string; bytes: Buffer; digest: string }
+  | { status: "needs-approval"; name: string; digest: string }
+  | { status: "changed"; name: string; digest: string; approvedDigest: string };
+
+/** Supporting-file on-demand fetch: manifest-bound (file must be listed in
+ *  the approved manifest set) and approval-gated exactly like load; bytes
+ *  verify size + SHA-256 before return. Bytes only — this surface never
+ *  loads a supporting file into agent context (director-gated). Dynamic
+ *  and legacy skills have no manifest to bind: refused by name. */
+export async function fetchMcpSkillFile(
+  server: string, cfg: McpServerEntry, name: string, fileUri: string,
+  opts: McpSkillsOptions = {},
+): Promise<McpSkillFileFetch> {
+  if (!NAME_RE.test(name) || name.length > 128)
+    throw new McpSkillError(`MCP skill file fetch refused by name: invalid skill name '${name.slice(0, 64)}'`);
+  if (!fileUri || fileUri.length > 2048 || /[\u0000-\u001f\u007f]/.test(fileUri))
+    throw new McpSkillError("MCP skill file fetch refused by name: bad file uri");
+  const listed = (await listMcpSkills(server, cfg, opts)).skills.find((sk) => sk.name === name);
+  if (!listed?.uri || !listed.manifest)
+    throw new McpSkillError(
+      `MCP skill file fetch refused by name: skill '${name}' has no GA manifest to bind '${fileUri.slice(0, 64)}'`);
+  const entry = listed.manifest.find((m) => m.uri === fileUri);
+  if (!entry)
+    throw new McpSkillError(
+      `MCP skill file fetch refused by name: '${fileUri.slice(0, 64)}' is not in the manifest of skill '${name}'`);
+  const setDigest = mcpSkillManifestDigest(listed.manifest);
+  const path = opts.approvalsPath === undefined ? mcpSkillApprovalsPath() : opts.approvalsPath;
+  const pin = path
+    ? readMcpSkillApprovals(path)[approvalKey(server, mcpConfigFingerprint(cfg, ctxOf(opts)), `uri:${listed.uri}`)]
+    : undefined;
+  if (!pin) return { status: "needs-approval", name, digest: setDigest };
+  if (pin.digest !== setDigest)
+    return { status: "changed", name, digest: setDigest, approvedDigest: pin.digest };
+  const bytes = await readResourceBytes(server, cfg, fileUri, opts);
+  const bad = verifyMcpSkillFile(entry, bytes);
+  if (bad) throw new McpSkillError(`MCP skill file verification failed by name: ${bad} — bytes refused`);
+  return { status: "approved", uri: fileUri, bytes, digest: entry.digest };
 }

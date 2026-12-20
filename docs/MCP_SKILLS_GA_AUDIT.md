@@ -35,19 +35,26 @@ Legacy Beta shape (`skills/get {name}` → inline content) stays
 tolerant for older servers; a GA-listed skill never downgrades to
 it on error.
 
-## Residuals (queued in ROADMAP)
+## Residuals
 
-- Capability negotiation: GA servers declare `resources` +
-  `io.modelcontextprotocol/skills` in `server/discover` on protocol
-  2026-07-28+; RA still initializes `2024-11-05` with empty
-  capabilities and calls `skills/list` unconditionally (tolerant
-  failure). Discover/capability gating is a protocol-revision slice.
-- Pagination: `skills/list` cursor not followed (512-entry local cap
-  stands; truncated flag named).
+Closed 2026-12-20 (same-day loop slice): capability negotiation
+(initialize-negotiated protocol/capability/extension keys captured on
+all three transports, keys only; GA-revision server without the
+extension gets one `server/discover`, declared-no-skills refuses by
+name, legacy servers never probed — a silent unknown-method server
+must not stall the list), `skills/list` cursor pagination (<=16
+pages, 512-entry cap, cursor-loop + malformed cursor refused by
+name, cross-page duplicates refused), supporting-file on-demand
+fetch (`fetchMcpSkillFile`: manifest-bound + approval-gated, size +
+SHA-256 verified, bytes only — never loaded into context here),
+URI-keyed approval identity (legacy name pin does not satisfy a GA
+URI identity; revoke by name drops the URI pin).
+
+Still queued in ROADMAP:
+
 - `resources/directory/read` (optional `directoryRead`) not consumed.
-- Supporting-file fetch: manifest-bound but not yet loadable on
-  demand; per-file permission granularity beyond per-skill approval
-  is part of the director-gated auto-surface decision.
-- Approval key still names skill name, not URI; a server renaming a
-  URI under the same name re-pins via manifest digest change, but
-  URI-keyed approvals are the cleaner GA identity.
+- Client-side protocol revision: RA still initializes `2024-11-05`
+  with empty capabilities; declaring the skills extension as a
+  client capability on 2026-07-28 is a protocol-revision slice.
+- Per-file permission granularity beyond per-skill approval is part
+  of the director-gated auto-surface decision.

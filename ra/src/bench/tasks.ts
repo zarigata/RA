@@ -18,6 +18,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { RA_ROOT } from "../paths.ts";
+import { readProcOutputCapped } from "../proc-output.ts";
 
 export type BenchSuite = "tb" | "pro" | "ownwork";
 export const BENCH_SUITES: BenchSuite[] = ["tb", "pro"];
@@ -154,8 +155,15 @@ export async function runVerify(task: BenchTask, worktree: string): Promise<Veri
   });
   const timer = setTimeout(() => proc.kill(), Math.max(30_000, task.meta.timeoutMs));
   try {
-    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    const [outR, errR] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr)]);
+    const out = outR.text;
+    const err = errR.text;
     const exitCode = await proc.exited;
+    // A spewing verifier's retained head+tail is not its verdict —
+    // truncated output is unjudged, never parsed into a pass.
+    if (outR.truncated) {
+      return { pass: false, checks: [], exitCode, error: `verifier output truncated (${outR.totalBytes} bytes) — row unjudged, never a pass` };
+    }
     const line = out.trim().split("\n").filter(Boolean).pop() ?? "";
     try {
       const parsed = JSON.parse(line) as { pass: boolean; checks: VerifyCheck[] };

@@ -19,6 +19,7 @@ import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, type Collecte
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { readProcOutputCapped } from "../proc-output.ts";
 
 export interface CustomCommand {
   name: string;
@@ -148,7 +149,13 @@ export async function expandPreExec(prompt: string, cwd: string, timeoutMs = 10_
       const proc = Bun.spawn([shell, "-c", cmd], { cwd, stdout: "pipe", stderr: "pipe" });
       const timer = setTimeout(() => proc.kill(), timeoutMs);
       try {
-        const [stdout] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+        // stderr drained (capped, discarded): an unread pipe blocks a
+        // chatty child until the timeout kill.
+        const [stdout] = await Promise.all([
+          readProcOutputCapped(proc.stdout).then((o) => o.text),
+          readProcOutputCapped(proc.stderr),
+          proc.exited,
+        ]);
         text = stdout.trim().slice(0, 4000) || "(no output)";
       } finally {
         clearTimeout(timer);

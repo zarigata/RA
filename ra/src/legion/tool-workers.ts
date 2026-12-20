@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { errorPreservingTail } from "../tool-output.ts";
+import { readProcOutputCapped } from "../proc-output.ts";
 
 export interface ToolOutcome {
   summary: string;
@@ -191,7 +192,7 @@ async function runArgv(argv: string[], cwd: string, timeoutMs = 120_000): Promis
   const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe" });
   const timer = setTimeout(() => proc.kill(), timeoutMs);
   try {
-    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    const [out, err] = await Promise.all([readProcOutputCapped(proc.stdout).then((o) => o.text), readProcOutputCapped(proc.stderr).then((o) => o.text)]);
     const code = await proc.exited;
     return { out: `${out}${err ? `\n${err}` : ""}`.trim(), code };
   } finally {

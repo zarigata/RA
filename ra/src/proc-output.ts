@@ -1,0 +1,85 @@
+// W1-m residual: bounded subprocess stdout/stderr collection.
+//
+// Every `new Response(proc.stdout).text()` buffered the child's whole
+// output unbounded before consumers sliced it to a few KB/lines — a
+// spewing child (yes, a runaway test suite, a hostile hook) could OOM
+// RA long before its timeout kill fired. This reader drains the pipe
+// to EOF (so the child never blocks on a full pipe and kill/timeout
+// semantics are unchanged) while retaining only a bounded head+tail:
+// consumers parse first lines (verifier JSON is the LAST line, test
+// summaries sit at the tail, errors at the head), so both ends ride
+// along and the middle is counted, not stored.
+
+/** Retained bytes per stream (head+tail). PROVISIONAL. */
+export const PROC_OUTPUT_CAP_BYTES = 4 * 1024 * 1024;
+
+export interface ProcOutput {
+  /** Retained text; when truncated, head + marker + tail. */
+  text: string;
+  truncated: boolean;
+  /** Total bytes the child wrote, retained or not. */
+  totalBytes: number;
+}
+
+export function truncationMarker(capBytes: number, totalBytes: number): string {
+  return `\n[output truncated: retained ${capBytes} of ${totalBytes} bytes]\n`;
+}
+
+/**
+ * Drain `stream` to EOF retaining at most `capBytes` (half head, half
+ * tail). Never rejects on stream error — a killed child's pipe error
+ * returns what was retained, matching the old `.text()` callers that
+ * relied on the exit code, not the read, for the verdict.
+ */
+export async function readProcOutputCapped(
+  stream: ReadableStream<Uint8Array> | "pipe" | undefined,
+  capBytes: number = PROC_OUTPUT_CAP_BYTES,
+): Promise<ProcOutput> {
+  if (!stream || stream === "pipe") return { text: "", truncated: false, totalBytes: 0 };
+  const cap = Math.max(64, Math.floor(capBytes));
+  const headCap = Math.floor(cap / 2);
+  const tailCap = cap - headCap;
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let head = "";
+  let tail = "";
+  let totalBytes = 0;
+  let retainedBytes = 0;
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      // Decode incrementally so multi-byte chars split across chunks
+      // survive; binary garbage becomes U+FFFD, never a throw.
+      const text = decoder.decode(value, { stream: true });
+      if (retainedBytes < headCap) {
+        const room = headCap - retainedBytes;
+        // Byte-accurate head cut is overkill: chars <= bytes, so a
+        // char slice at `room` never retains more than the cap.
+        head += text.slice(0, room);
+        retainedBytes += Math.min(room, value.byteLength);
+        const rest = text.slice(room);
+        if (rest) tail = (tail + rest).slice(-tailCap);
+      } else {
+        tail = (tail + text).slice(-tailCap);
+      }
+    }
+  } catch {
+    // Pipe torn down by kill — retained prefix/tail is the evidence.
+  } finally {
+    try { reader.releaseLock(); } catch { /* already released */ }
+  }
+  const flush = decoder.decode();
+  if (flush) {
+    if (totalBytes <= headCap) head += flush;
+    else tail = (tail + flush).slice(-tailCap);
+  }
+  const truncated = totalBytes > cap;
+  return {
+    text: truncated ? `${head}${truncationMarker(cap, totalBytes)}${tail}` : head + tail,
+    truncated,
+    totalBytes,
+  };
+}

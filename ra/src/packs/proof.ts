@@ -31,6 +31,7 @@ import { ANUBIS_HOME } from "../paths.ts";
 import { HookRuntime } from "../hooks/runtime.ts";
 import { validateHooksConfig } from "../hooks/config.ts";
 import type { HookDef } from "../hooks/types.ts";
+import { readProcOutputCapped } from "../proc-output.ts";
 
 /**
  * Hooks for a pack run (P4.8): ra.json hooks first (user policy), then
@@ -59,9 +60,11 @@ export interface FleetSnapshot {
 
 async function gitRead(root: string, argv: string[]): Promise<string> {
   const proc = Bun.spawn(["git", "--no-optional-locks", ...argv], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  const out = await new Response(proc.stdout).text();
-  await proc.exited;
-  return out.trim();
+  const [out] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr), proc.exited]);
+  // A truncated porcelain would hash as false drift evidence — refuse
+  // by name instead of returning partial truth.
+  if (out.truncated) throw new Error(`git ${argv[0]} output exceeded ${out.totalBytes} bytes cap — snapshot refused, not partial`);
+  return out.text.trim();
 }
 
 /** Read-only fleet-tree snapshot (no index refresh, no writes). */

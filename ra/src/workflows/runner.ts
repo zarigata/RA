@@ -46,6 +46,7 @@ import {
   type WorkflowStep,
 } from "./types.ts";
 import { ancestorsOf, dependencyGraph, validateWorkflow } from "./validate.ts";
+import { readProcOutputCapped } from "../proc-output.ts";
 
 export interface WorkflowRunOptions {
   cwd: string;
@@ -540,7 +541,7 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
           : ["bun", "test", ...((renderValue(check.files ?? [], ctx) as string[]) ?? [])];
         const cwd = check.cwd ? join(opts.cwd, check.cwd) : opts.cwd;
         const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe" });
-        const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+        const [out, err] = await Promise.all([readProcOutputCapped(proc.stdout).then((o) => o.text), readProcOutputCapped(proc.stderr).then((o) => o.text)]);
         const code = await proc.exited;
         pass = code === 0;
         const tail = `${out}${err}`.trim().split("\n").slice(-6).join("\n");

@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { redact } from "../../../anubis/src/redact.ts";
 import { hookDefsDigest } from "./digest.ts";
+import { readProcOutputCapped } from "../proc-output.ts";
 
 /** One command handler inside a Claude hooks block. */
 export interface HookCommand {
@@ -168,7 +169,7 @@ export async function runHookCommand(
     const drain = async (readable: ReadableStream<Uint8Array> | "pipe" | undefined, what: string): Promise<string> => {
       try {
         return await Promise.race([
-          new Response(readable as ReadableStream<Uint8Array>).text(),
+          readProcOutputCapped(readable as ReadableStream<Uint8Array>).then((o) => o.text),
           // Full timeout window + grace: normal hooks keep their whole budget;
           // only killed hooks hit this cap when pipes stay open.
           new Promise<string>((resolve) => setTimeout(() => resolve(`<<hook ${what} unreadable>>`), timeoutMs2 + graceMs)),

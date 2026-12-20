@@ -1,0 +1,2 @@
+spewing child: total=8388613 truncated=true retainedChars=65589 tail="yyyyyyyDONE\n"
+hanging child after kill: "start\n"

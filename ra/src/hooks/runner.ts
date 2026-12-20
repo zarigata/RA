@@ -21,6 +21,7 @@ import { isAbsolute, resolve, sep } from "node:path";
 import { redact } from "../../../anubis/src/redact.ts";
 import { CheckUnavailableError, guardCheckAsync, type CheckFailureOptions } from "../check-failure.ts";
 import { HOOK_OUTPUT_CAP_BYTES, type HookDef, type HookFiring, type HookPayload } from "./types.ts";
+import { readProcOutputCapped } from "../proc-output.ts";
 
 /**
  * Env keys matching this never reach a hook process. Same key-name
@@ -170,10 +171,10 @@ async function runHookEnforcing(
   const drain = async (readable: ReadableStream<Uint8Array> | "pipe" | undefined): Promise<string> => {
     try {
       const text = await Promise.race([
-        new Response(readable as ReadableStream<Uint8Array>).text(),
+        readProcOutputCapped(readable as ReadableStream<Uint8Array>, HOOK_OUTPUT_CAP_BYTES).then((o) => o.text),
         new Promise<string>((resolveRace) => setTimeout(() => resolveRace(""), def.timeoutMs + 750)),
       ]);
-      return text.length > HOOK_OUTPUT_CAP_BYTES ? text.slice(0, HOOK_OUTPUT_CAP_BYTES) : text;
+      return text;
     } catch {
       return "";
     }

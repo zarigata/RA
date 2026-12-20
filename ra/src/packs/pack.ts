@@ -25,6 +25,7 @@ import { substituteTemplate, type LegionConfig, type LocalToolDef } from "../leg
 import type { SubagentRole } from "../legion/types.ts";
 import { validateHooksConfig } from "../hooks/config.ts";
 import type { HookDef } from "../hooks/types.ts";
+import { readProcOutputCapped } from "../proc-output.ts";
 
 export type PackToolClass = "read" | "write";
 
@@ -476,7 +477,7 @@ export async function runPackTool(
   const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe" });
   const timer = setTimeout(() => proc.kill(), tool.timeoutMs ?? 120_000);
   try {
-    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    const [out, err] = await Promise.all([readProcOutputCapped(proc.stdout).then((o) => o.text), readProcOutputCapped(proc.stderr).then((o) => o.text)]);
     const code = await proc.exited;
     const lines = `${out}${err ? `\n${err}` : ""}`.trim().split("\n");
     const cap = tool.outputCapLines ?? 40;

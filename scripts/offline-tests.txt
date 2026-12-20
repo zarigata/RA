@@ -380,3 +380,4 @@ ra/tests/liveness-probe.test.ts
 ra/tests/update-check-offline.test.ts
 ra/tests/mcp-auth-bounds.test.ts
 ra/tests/mcp-http-sse-stall.test.ts
+ra/tests/proc-output-bounds.test.ts

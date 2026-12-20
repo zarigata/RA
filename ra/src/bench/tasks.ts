@@ -206,18 +206,59 @@ export async function runVerify(task: BenchTask, worktree: string): Promise<Veri
  * relative link targets to absolute source paths, which would silently
  * "repair" the symlink task's fixture — the copy must be faithful.
  */
-export function copyTree(src: string, dst: string): void {
+/** W1-m residual (2026-12-20): tree-walk caps, PROVISIONAL.
+ * copyTree/treeBytes recursed uncapped over fixture/solution trees
+ * (harvested ownwork tasks are agent-written): entry count, depth,
+ * and total bytes were unbounded, so a hostile tree could fill the
+ * disk / blow the stack / stall the runner. Over-cap throws a named
+ * BenchTaskError before copying further; normal task trees (a
+ * handful of small files) are byte-identical. Symlinks are copied
+ * verbatim, never followed, so a link cannot escape the walk. */
+export const TREE_WALK_MAX_ENTRIES = 10_000;
+export const TREE_WALK_MAX_DEPTH = 32;
+export const TREE_WALK_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+
+interface TreeBudget { entries: number; bytes: number }
+function treeEnter(budget: TreeBudget, depth: number, what: string): void {
+  if (depth > TREE_WALK_MAX_DEPTH) throw new BenchTaskError(`${what}: tree depth exceeds ${TREE_WALK_MAX_DEPTH} — refused`);
+  if (++budget.entries > TREE_WALK_MAX_ENTRIES) throw new BenchTaskError(`${what}: tree entries exceed ${TREE_WALK_MAX_ENTRIES} — refused`);
+}
+function treeAddBytes(budget: TreeBudget, n: number, what: string): void {
+  budget.bytes += n;
+  if (budget.bytes > TREE_WALK_MAX_TOTAL_BYTES) throw new BenchTaskError(`${what}: tree bytes exceed ${TREE_WALK_MAX_TOTAL_BYTES} — refused`);
+}
+
+export function copyTree(src: string, dst: string, budget: TreeBudget = { entries: 0, bytes: 0 }, depth = 0): void {
   mkdirSync(dst, { recursive: true });
   for (const entry of readdirSync(src, { withFileTypes: true })) {
+    treeEnter(budget, depth, "copyTree");
     const s = join(src, entry.name);
     const d = join(dst, entry.name);
     if (entry.isSymbolicLink()) symlinkSync(readlinkSync(s), d);
-    else if (entry.isDirectory()) copyTree(s, d);
+    else if (entry.isDirectory()) copyTree(s, d, budget, depth + 1);
     else if (entry.isFile()) {
+      const st = lstatSync(s);
+      treeAddBytes(budget, st.size, "copyTree");
       copyFileSync(s, d);
-      chmodSync(d, lstatSync(s).mode); // preserve exec bits (tb-fix-script)
+      chmodSync(d, st.mode); // preserve exec bits (tb-fix-script)
     }
   }
+}
+
+/** Total regular-file bytes under a tree, same caps as copyTree. */
+export function treeBytes(dir: string, budget: TreeBudget = { entries: 0, bytes: 0 }, depth = 0): number {
+  let total = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    treeEnter(budget, depth, "treeBytes");
+    const p = join(dir, entry.name);
+    if (entry.isDirectory()) total += treeBytes(p, budget, depth + 1);
+    else if (entry.isFile()) {
+      const size = lstatSync(p).size;
+      treeAddBytes(budget, size, "treeBytes");
+      total += size;
+    }
+  }
+  return total;
 }
 
 /** Copy a task's fixture/ (or solution/) into a fresh temp worktree. */

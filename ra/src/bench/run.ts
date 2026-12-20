@@ -20,7 +20,7 @@
 // one JSONL row. Verify controls run first: a task whose verifier fails
 // its own controls aborts the bench (broken tasks never score).
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
@@ -92,6 +92,7 @@ import {
 import {
   cleanupWorktree,
   copyTree,
+  treeBytes,
   defaultTasksRoot,
   loadSuite,
   materialize,
@@ -550,16 +551,6 @@ export interface LaneResult {
 }
 
 export type BenchLane = (input: LaneInput) => Promise<LaneResult>;
-
-function treeBytes(dir: string): number {
-  let total = 0;
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) total += treeBytes(p);
-    else if (e.isFile()) total += statSync(p).size;
-  }
-  return total;
-}
 
 /**
  * Recorded lane: replays the reference solution into the worktree (real

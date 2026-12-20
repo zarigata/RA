@@ -9,6 +9,22 @@ import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText } from ".
 import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
+import { readFileBounded, readTextFileBounded } from "./server/bounded-json.ts";
+
+/** W1-m residual (2026-12-20): cli.ts ad-hoc read caps, PROVISIONAL.
+ * Every direct file read in this dispatcher was unbounded (two were
+ * checked only AFTER the whole read), so a huge/fifo user-supplied
+ * path OOM'd or blocked the CLI before any refusal. Stat-first via
+ * the shared helper; refusal names the cap. Normal sizes identical. */
+export const CLI_CONFIG_MAX_BYTES = 1024 * 1024;
+export const CLI_PROMPT_MAX_BYTES = 4 * 1024 * 1024;
+export const CLI_SESSION_IMPORT_MAX_BYTES = 32 * 1024 * 1024;
+export const CLI_ARTIFACT_MAX_BYTES = 256 * 1024 * 1024;
+function cliReadText(path: string, maxBytes: number, what: string): string {
+  const r = readTextFileBounded(path, maxBytes);
+  if (!r.ok) throw new Error(`${what}: ${r.reason === "too_large" ? `file exceeds ${maxBytes} bytes — refused` : `cannot read file (${r.reason})`}`);
+  return r.text;
+}
 
 // Startup-speed budget (P4.5): heavy modules (TUI, runner, benchmark,
 // doctor) load lazily at their dispatch sites so --help / status /
@@ -749,18 +765,19 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     if (!["show", "validate", "dry-run", "atif"].includes(msub)) { console.error(`ra bench manifest: unknown subcommand '${msub}'. Usage: ra bench manifest [show|validate|dry-run|atif] [--artifact PATH] [--file PATH] [--task-file PATH] [--session-file PATH] [--json]`); process.exit(EXIT.USAGE); }
     try {
       const manifestMod = await import("./bench/manifest.ts");
-      const { readFileSync } = await import("node:fs");
       const readCapped = (path: string, what: string): string => {
-        const text = readFileSync(path, "utf8");
-        if (new TextEncoder().encode(text).length > manifestMod.MAX_TASK_FILE_BYTES * 16) {
-          throw new manifestMod.ManifestError(`${what}: file exceeds ${manifestMod.MAX_TASK_FILE_BYTES * 16} bytes — refused`);
-        }
-        return text;
+        const r = readTextFileBounded(path, manifestMod.MAX_TASK_FILE_BYTES * 16);
+        if (!r.ok) throw new manifestMod.ManifestError(r.reason === "too_large"
+          ? `${what}: file exceeds ${manifestMod.MAX_TASK_FILE_BYTES * 16} bytes — refused`
+          : `${what}: cannot read file (${r.reason})`);
+        return r.text;
       };
       if (msub === "show") {
         const artifactPath = flagValue("--artifact");
-        const artifact = artifactPath
-          ? { name: artifactPath.split(/[\\/]/).pop()!, bytes: new Uint8Array(readFileSync(artifactPath)) }
+        const artifactRead = artifactPath ? readFileBounded(artifactPath, CLI_ARTIFACT_MAX_BYTES) : undefined;
+        if (artifactRead && !artifactRead.ok) throw new manifestMod.ManifestError(`artifact: ${artifactRead.reason === "too_large" ? `file exceeds ${CLI_ARTIFACT_MAX_BYTES} bytes — refused` : `cannot read file (${artifactRead.reason})`}`);
+        const artifact = artifactPath && artifactRead?.ok
+          ? { name: artifactPath.split(/[\\/]/).pop()!, bytes: new Uint8Array(artifactRead.buf) }
           : undefined;
         const manifest = manifestMod.buildCommunityManifest({ version: RA_VERSION, ...(artifact ? { artifact } : {}) });
         const errors = manifestMod.validateCommunityManifest(manifest);
@@ -826,9 +843,9 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         console.log(asJson ? JSON.stringify(bar, null, 2) : barMod.formatExternalBar(bar));
         process.exit(EXIT.OK);
       }
-      const { readFileSync } = await import("node:fs");
-      const text = readFileSync(candidateFile, "utf8");
-      if (new TextEncoder().encode(text).length > 256 * 1024) { console.error("ra bench external-bar: candidate file exceeds 262144 bytes — refused"); process.exit(EXIT.USAGE); }
+      const candRead = readTextFileBounded(candidateFile, 256 * 1024);
+      if (!candRead.ok) { console.error(candRead.reason === "too_large" ? "ra bench external-bar: candidate file exceeds 262144 bytes — refused" : `ra bench external-bar: cannot read candidate file (${candRead.reason})`); process.exit(EXIT.USAGE); }
+      const text = candRead.text;
       let parsed: unknown;
       try { parsed = JSON.parse(text); }
       catch { console.error("ra bench external-bar: candidate file is not valid JSON"); process.exit(EXIT.RUNTIME); }
@@ -1021,7 +1038,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         process.exit(EXIT.OK);
       }
       if (sub === "summary") {
-        const { existsSync, readFileSync } = await import("node:fs");
+        const { existsSync } = await import("node:fs");
         // --run <id>: summary rebuilt from checkpointed rows on
         // demand (partial runs included, labelled PARTIAL x/y).
         const runFlag = flagValue("--run");
@@ -1037,7 +1054,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
             console.error("ra bench summary: no bench summary yet — run `ra bench run --suite tb --model <id>` first");
             process.exit(EXIT.RUNTIME);
           }
-          summary = JSON.parse(readFileSync(latestPath, "utf-8"));
+          summary = JSON.parse(cliReadText(latestPath, 8 * 1024 * 1024, "ra bench summary"));
         }
         const { loadEvalStatusStore, defaultStatusPath } = await import("./bench/status.ts");
         const store = loadEvalStatusStore(defaultStatusPath(benchCwd));
@@ -1511,11 +1528,10 @@ if (args[0] === "session") {
       process.exit(EXIT.USAGE);
     }
     try {
-      const { readFileSync } = await import("node:fs");
       // Read-only: the source file is only read, never written —
       // foreign transcripts stay byte-identical after import.
       const { session: imported, foreign } = await sess.importSessionWithReport(
-        readFileSync(target, "utf-8"),
+        cliReadText(target, CLI_SESSION_IMPORT_MAX_BYTES, "ra session import"),
         process.cwd(),
         fromRaw as "claude-code" | "codex" | undefined,
       );
@@ -1737,9 +1753,9 @@ if (args[0] === "mcp") {
     const envVar = flagValue("--env") ?? `${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_TOKEN`;
     if (!/^[A-Z][A-Z0-9_]*$/.test(envVar)) { console.error(`ra mcp auth: --env needs an env var name like MY_TOKEN (got '${envVar}'). Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
     const { resolveConfigPath } = await import("../../anubis/src/config.ts");
-    const { readFileSync, writeFileSync, renameSync } = await import("node:fs");
+    const { writeFileSync, renameSync } = await import("node:fs");
     const path = resolveConfigPath(ANUBIS_HOME);
-    const cfg = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+    const cfg = JSON.parse(cliReadText(path, CLI_CONFIG_MAX_BYTES, "ra mcp auth")) as Record<string, unknown>;
     const mcp = cfg.mcp as Record<string, Record<string, unknown>>;
     mcp[name] = { ...mcp[name], headers: { ...((mcp[name]?.headers as Record<string, string>) ?? {}), Authorization: `{env:${envVar}}` } };
     const tmp = `${path}.tmp.${process.pid}`;
@@ -1869,9 +1885,9 @@ if (args[0] === "auth") {
   if (!provider || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(provider)) { console.error("ra auth login: needs a provider name (letters, digits, - and _). Usage: ra auth login <provider> [--env VAR] [--base-url URL]"); process.exit(EXIT.USAGE); }
   const envVar = flagValue("--env") ?? `${provider.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`;
   const baseUrl = flagValue("--base-url");
-  const { readFileSync, writeFileSync, renameSync, existsSync } = await import("node:fs");
+  const { writeFileSync, renameSync, existsSync } = await import("node:fs");
   const path = resolveConfigPath(ANUBIS_HOME);
-  const cfg = existsSync(path) ? JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown> : {};
+  const cfg = existsSync(path) ? JSON.parse(cliReadText(path, CLI_CONFIG_MAX_BYTES, "ra auth login")) as Record<string, unknown> : {};
   const prov = (typeof cfg.provider === "object" && cfg.provider !== null ? cfg.provider : {}) as Record<string, unknown>;
   prov[provider] = { npm: "@ai-sdk/openai-compatible", options: { ...(baseUrl ? { baseURL: baseUrl } : {}), apiKey: `{env:${envVar}}` } };
   cfg.provider = prov;
@@ -2185,9 +2201,8 @@ if (args[0] === "harness") {
     const providerName = flagValue("--provider");
     if (servedFile && providerName) { console.error("ra harness audit: --served-file and --provider are alternatives, pick one"); process.exit(EXIT.USAGE); }
     if (servedFile) {
-      const { readFileSync } = await import("node:fs");
       let parsed: unknown;
-      try { parsed = JSON.parse(readFileSync(resolve(servedFile), "utf8")); }
+      try { parsed = JSON.parse(cliReadText(resolve(servedFile), CLI_CONFIG_MAX_BYTES, "--served-file")); }
       catch (e) { console.error(`ra harness audit: cannot read --served-file: ${(e as Error).message}`); process.exit(EXIT.USAGE); }
       const raw = Array.isArray(parsed) ? parsed : (parsed as { models?: unknown }).models;
       if (!Array.isArray(raw)) { console.error("ra harness audit: --served-file must be a JSON array of ids or {models: [...]}"); process.exit(EXIT.USAGE); }
@@ -2300,7 +2315,7 @@ if (args[0] === "legion") {
   const sub = args[1] && !args[1].startsWith("--") ? args[1] : "tools";
   if (sub === "tools") {
     const { globalToolNames, validateLegionConfig } = await import("./legion/tool-workers.ts");
-    const { existsSync, readFileSync } = await import("node:fs");
+    const { existsSync } = await import("node:fs");
     const { join } = await import("node:path");
     // Project legion config lives in ra.json / .ra/config.json when present.
     let legionRaw: unknown = {};
@@ -2308,7 +2323,7 @@ if (args[0] === "legion") {
       const p = join(process.cwd(), rel);
       if (!existsSync(p)) continue;
       try {
-        legionRaw = (JSON.parse(readFileSync(p, "utf-8")) as Record<string, unknown>).legion ?? {};
+        legionRaw = (JSON.parse(cliReadText(p, CLI_CONFIG_MAX_BYTES, "legion config")) as Record<string, unknown>).legion ?? {};
       } catch (e) {
         // Named config error (P4.5): never silently run with an empty
         // legion config when the file is broken.
@@ -3709,7 +3724,7 @@ if (args[0] === "run") {
   if (promptFile !== undefined || runTask === "-" || (!runTask && !process.stdin.isTTY)) {
     try {
       runTask = promptFile && promptFile !== "-"
-        ? (await import("node:fs")).readFileSync(promptFile, "utf-8")
+        ? cliReadText(promptFile, CLI_PROMPT_MAX_BYTES, "ra run --prompt-file")
         : await new Response(Bun.stdin.stream()).text();
     } catch (e) {
       console.error(`${APP_NAME} run: cannot read prompt ${promptFile ? `file '${promptFile}'` : "from stdin"} (${e instanceof Error ? e.message : String(e)}). Next: check the path, or pass the task as an argument.`);
@@ -3805,7 +3820,7 @@ if (args[0] === "run") {
   let outputSchema: unknown;
   if (schemaPath !== undefined) {
     try {
-      const text = schemaPath.trim().startsWith("{") ? schemaPath : (await import("node:fs")).readFileSync(schemaPath, "utf-8");
+      const text = schemaPath.trim().startsWith("{") ? schemaPath : cliReadText(schemaPath, CLI_CONFIG_MAX_BYTES, "ra run --output-schema");
       outputSchema = JSON.parse(text);
     } catch (e) {
       console.error(`${APP_NAME} run: --output-schema '${schemaPath}' is not readable JSON (${e instanceof Error ? e.message : String(e)}). Next: pass a schema file path or inline JSON.`);
@@ -3948,12 +3963,12 @@ if (args[0] === "run") {
         const action = parsePlanKey(answer);
         if (action === "edit") {
           const editor = process.env.EDITOR ?? "vi";
-          const { writeFileSync, readFileSync } = await import("node:fs");
+          const { writeFileSync } = await import("node:fs");
           const tmp = `${runCwd}/.ra-plan-edit.md`;
           writeFileSync(tmp, plan.body, "utf-8");
           const { spawnSync } = await import("node:child_process");
           spawnSync(editor, [tmp], { stdio: "inherit" });
-          const body = readFileSync(tmp, "utf-8");
+          const body = cliReadText(tmp, CLI_PROMPT_MAX_BYTES, "plan edit");
           rl.close();
           return { action: "approve-edited" as const, body };
         }

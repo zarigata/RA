@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, realpathSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { readTextFileHead } from "./server/bounded-json.ts";
 import { dirname, join, resolve, relative, sep, delimiter } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -261,12 +262,31 @@ function commandEnvironment(scratch: string, explicit: Record<string, string> = 
   return env;
 }
 
-function gitMetadata(cwd: string): string | undefined {
+/** W1-m residual (2026-12-20): .git pointer + commondir caps,
+ * PROVISIONAL. Both were read whole unbounded on the sandbox-profile
+ * path — a huge/hostile pointer file in an untrusted cwd OOM'd
+ * profile construction, a fifo pointer blocked it. Now head-read
+ * stat-first (non-files refused unopened); truncated/unreadable
+ * fails closed to "no metadata grant" (less read access, never
+ * more). Normal pointers are one short line: byte-identical. */
+export const SANDBOX_GIT_POINTER_MAX_BYTES = 64 * 1024;
+
+export function gitMetadata(cwd: string): string | undefined {
   try {
     const marker = join(cwd, ".git");
     if (!existsSync(marker)) return;
-    let path = statSync(marker).isDirectory() ? marker : resolve(cwd, readFileSync(marker, "utf-8").match(/^gitdir: (.+)$/m)?.[1] ?? ".git-invalid");
-    if (existsSync(join(path, "commondir"))) path = resolve(path, readFileSync(join(path, "commondir"), "utf-8").trim());
+    let path: string;
+    if (statSync(marker).isDirectory()) path = marker;
+    else {
+      const head = readTextFileHead(marker, SANDBOX_GIT_POINTER_MAX_BYTES);
+      if (!head.ok || head.truncated) return;
+      path = resolve(cwd, head.text.match(/^gitdir: (.+)$/m)?.[1] ?? ".git-invalid");
+    }
+    if (existsSync(join(path, "commondir"))) {
+      const head = readTextFileHead(join(path, "commondir"), SANDBOX_GIT_POINTER_MAX_BYTES);
+      if (!head.ok || head.truncated) return;
+      path = resolve(path, head.text.trim());
+    }
     if (existsSync(join(path, "HEAD")) && existsSync(join(path, "objects")) && existsSync(join(path, "config"))) return realpathSync(path);
   } catch { /* not a Git checkout */ }
 }

@@ -2140,6 +2140,30 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     dated 2026-12-20. Residual: sandbox pointers, cli.ts ad-hoc
     reads, copyTree/treeBytes walks, readdirSync one-directory
     materialisation — next audit candidates.
+  - [x] **W1-m residual: sandbox pointers + cli.ts ad-hoc +
+    copyTree/treeBytes walks** **DONE 2026-12-20 (loop
+    iteration):** audit verdict real — gitMetadata read .git
+    pointer + commondir whole unbounded (fifo blocked, huge
+    OOM), tree walks recursed uncapped (duplicated treeBytes in
+    bench run/hybrid), every cli.ts direct read unbounded (two
+    checked only after whole read). Now PROVISIONAL caps:
+    pointers head-read 64 KiB stat-first, truncated/non-file
+    fails closed to no metadata grant; walks 10,000 entries /
+    depth 32 / 64 MiB, named BenchTaskError, symlinks verbatim
+    never followed, treeBytes deduped into bench/tasks.ts; cli
+    stat-first via shared helper (config/served/schema/legion
+    1 MiB, prompt/plan 4 MiB, session import 32 MiB, summary
+    8 MiB, artifact 256 MiB; candidate/manifest refused before
+    reading; zero readFileSync left in cli.ts). Normal sizes
+    identical. Proof:
+    `ra/tests/sandbox-cli-tree-read-bounds.test.ts` 7/0 offline,
+    negative control pre-fix 0/1 -> 7/0; neighbours 82/0; full
+    ra offline temp-HOME 5,056/3 (2 pack-inventory temp-HOME env,
+    7/0 real HOME; 1 brand drift, regen + solo green) NOT clean
+    green; anubis 481/2skip/0. Capture
+    `docs/assets/w1m-sandbox-cli-tree-read-bounds.txt`. Non-UI,
+    no screenshot. Residual: readdirSync one-directory
+    materialisation — next audit candidate.
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

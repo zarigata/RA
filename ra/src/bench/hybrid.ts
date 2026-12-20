@@ -50,6 +50,7 @@ import { genericProfile } from "../harness/matrix.ts";
 import {
   cleanupWorktree,
   copyTree,
+  treeBytes,
   defaultTasksRoot,
   loadSuite,
   materialize,
@@ -640,16 +641,6 @@ interface Counters {
   retries: number;
   memoryHit: boolean;
   memoryUseful: boolean;
-}
-
-function treeBytes(dir: string): number {
-  let total = 0;
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) total += treeBytes(p);
-    else if (e.isFile()) total += statSync(p).size;
-  }
-  return total;
 }
 
 /** Scripted fake providers behind the real M2 gateway choke point. */

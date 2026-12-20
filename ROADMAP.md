@@ -2192,6 +2192,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     screenshot. Residual: remaining readdirSync sites in
     own-store/bench/plugin/skill trees where completeness
     matters — need refusal (not subset) semantics, next audit.
+  - [x] **W1-m residual: readdirSync refusal semantics
+    (integrity tree-walk cluster)** **DONE 2026-12-20 (loop
+    iteration):** audit ~55 remaining sites classified
+    (a) completeness-critical / (b) display / (c) own-tiny.
+    Integrity walks already refused on total caps but one huge
+    directory materialised whole before any cap fired. New
+    bounded-dir `readDirNames/EntriesOrRefuse`: streaming scan,
+    over-cap throws caller's named error, never a subset;
+    NaN fails closed, missing/not-dir throws like readdirSync.
+    Migrated PROVISIONAL: plugin treeDigest per-dir 8,192
+    (PluginDigestError), bench pinTask/snapshotTree/copyTree/
+    treeBytes capped at remaining total budget (same error
+    types/messages; copy refuses before any partial copy),
+    loadSuite 4,096 (no subset task load). Normal dirs
+    identical. Proof: `ra/tests/readdir-refusal.test.ts` 5/0
+    registered, pre-fix OrRefuse absent at d1feda5; neighbours
+    25/0 + bench 80/1 load timeout solo 1/0; full ra offline
+    temp-HOME 4 chunks 5,057/13 (2 pack-inventory env known,
+    1 brand drift regen, 10 load timeouts/SSE; solo rerun
+    126/5 all 5s spawn timeouts) NOT clean green; anubis
+    481/2skip/0. Capture `docs/assets/w1m-readdir-refusal.txt`.
+    Non-UI, no screenshot. Residual next: skill/plugin
+    import-export-remove-validate walks, then bench-summary
+    evidence scans (selector/iterate/audit/capability),
+    packs/workflows/session-web own-store sites.
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

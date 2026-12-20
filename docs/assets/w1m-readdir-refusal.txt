@@ -1,0 +1,30 @@
+W1-m readdir refusal proof 2026-12-20 (non-UI slice, terminal proof)
+audit: ~55 remaining readdirSync sites ra/src+anubis/src classified:
+  (a) completeness-critical: integrity tree walks (plugin digest, bench
+      pin/snapshot/copy), skill/plugin import-export-remove-validate,
+      bench-summary evidence scans (selector/iterate/audit/capability),
+      packs/workflows load, session/web own-store, bench harvest/external
+  (b) display/best-effort: anubis user themes, web listings
+  (c) own tiny/temp dirs: worktree cleanup, proposal count
+migrated cluster (a-integrity): bounded-dir readDirNames/EntriesOrRefuse
+  streaming scan, over-cap throws caller's named error, never subset;
+  NaN cap fails closed; missing/not-dir throws like readdirSync.
+  plugins/digest per-dir 8192 PROVISIONAL (PluginDigestError),
+  bench pinTask/snapshotTree/copyTree/treeBytes capped at remaining
+  total budget (ProtocolError/Error/BenchTaskError, same messages),
+  bench loadSuite 4096 PROVISIONAL (BenchTaskError, no subset load).
+  Normal dirs byte-identical (digest/copy/snapshot pinned in tests).
+tests: ra/tests/readdir-refusal.test.ts 5/0 registered offline;
+  pre-fix negative control: OrRefuse absent at HEAD d1feda5 (grep 0),
+  digest maxDirEntries opt ignored pre-fix.
+neighbours: readdir-bounds+plugin-digest+refusal 25/0;
+  bench-protocol+mergeability+bench 80/1 (5s Board timeout under
+  fleet load, solo rerun 1/0).
+full ra offline temp-HOME 4 chunks: 5057 pass / 13 fail
+  (2 pack-inventory temp-HOME env known, 1 brand-inventory drift
+  regen --write, 10x 5s load timeouts/SSE under 4-chunk parallel)
+  NOT clean green; solo rerun of 9 failing files 126/5, remaining
+  5 all 5s spawn timeouts under fleet load (brand/REPOMAP/SSE cleared);
+  anubis 481 pass / 2 skip / 0 fail.
+residual next: skill/plugin import-export-remove-validate walks,
+  then bench-summary evidence scans, packs/workflows/session stores.

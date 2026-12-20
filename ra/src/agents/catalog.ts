@@ -6,12 +6,16 @@
 // Hidden agents (mode: hidden) never show in palettes or TASK hints but stay
 // programmatically invocable (title / summary / compaction).
 
-import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
+import { readTextFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { UsageError } from "../exit-codes.ts";
 import { BRAND } from "../brand.ts";
 import { AGENTS_DIR } from "../paths.ts";
+
+/** Per-file cap (W1-m residual, 2026-12-20; PROVISIONAL). */
+export const AGENT_FILE_MAX_BYTES = 256 * 1024;
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
 
 export type AgentScope = "project" | "user" | "builtin";
@@ -94,7 +98,13 @@ export function listCatalog(cwd = process.cwd()): CatalogEntry[] {
       if (byRole.has(role)) continue; // closer scope already won
       const path = join(dir, f);
       let parsed: ParsedFrontmatter = { description: "", mode: "subagent" };
-      try { parsed = parseAgentFrontmatter(readFileSync(path, "utf-8")); } catch { /* unreadable */ }
+      // W1-m residual (2026-12-20): agent markdown read whole
+      // unbounded at catalog load; oversize/non-file keep the old
+      // unreadable semantics (listed by filename, default fields).
+      const bounded = readTextFileBounded(path, AGENT_FILE_MAX_BYTES);
+      if (bounded.ok) {
+        try { parsed = parseAgentFrontmatter(bounded.text); } catch { /* unreadable */ }
+      }
       byRole.set(role, {
         role,
         category: parsed.category ?? (scope === "builtin" ? "core" : "custom"),

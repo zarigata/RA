@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 
 /**
  * Bounded whole-file JSON reads (W1-m residual, 2026-12-20): store /
@@ -70,4 +70,40 @@ export function readJsonFileBounded(path: string, maxBytes: number): BoundedJson
   } catch {
     return { ok: false, reason: "invalid", size: r.bytes };
   }
+}
+
+export type BoundedHeadResult =
+  | { ok: true; text: string; bytes: number; size: number; truncated: boolean }
+  | { ok: false; reason: "missing" | "unreadable"; size?: number };
+
+/**
+ * Bounded head read (W1-m residual, 2026-12-20): for files whose
+ * contract is "first N bytes, labelled truncated" (AGENTS.md memory
+ * chain, rules) — stat first, non-files refused without opening
+ * (fifo), then at most `maxBytes` read via fd, never the whole file.
+ */
+export function readTextFileHead(path: string, maxBytes: number): BoundedHeadResult {
+  let size: number;
+  try {
+    const st = statSync(path);
+    if (!st.isFile()) return { ok: false, reason: "unreadable", size: st.size };
+    size = st.size;
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unreadable" };
+  }
+  let fd: number;
+  try { fd = openSync(path, "r"); } catch { return { ok: false, reason: "unreadable", size }; }
+  try {
+    const buf = Buffer.alloc(Math.min(maxBytes, size));
+    let off = 0;
+    while (off < buf.byteLength) {
+      const n = readSync(fd, buf, off, buf.byteLength - off, off);
+      if (n <= 0) break;
+      off += n;
+    }
+    return { ok: true, text: buf.subarray(0, off).toString("utf-8"), bytes: off, size, truncated: size > off };
+  } catch {
+    return { ok: false, reason: "unreadable", size };
+  } finally { closeSync(fd); }
 }

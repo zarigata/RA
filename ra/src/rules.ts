@@ -3,13 +3,19 @@
 // Pure FS reads; injected by loadProjectMemory (agent.ts) so rules land where
 // project memory already lands.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { readTextFileHead } from "./server/bounded-json.ts";
 import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { CheckUnavailableError, guardCheck, type CheckFailureOptions } from "./check-failure.ts";
 
 /** Max bytes per memory file (Codex convention: 32 KiB cap). */
 export const MEMORY_CAP = 32 * 1024;
+/** Head-read cap per rule file (W1-m residual, 2026-12-20;
+ *  PROVISIONAL): rules were read whole unbounded and their bodies
+ *  entered the prompt uncapped. Frontmatter parses from the head;
+ *  bodies cap at MEMORY_CAP chars with a labelled truncation. */
+export const RULE_FILE_MAX_BYTES = 64 * 1024;
 
 /** Home dir honouring a runtime $HOME override (Bun's homedir() caches
  *  the startup value; tests and sandboxed runs set HOME per-process). */
@@ -120,13 +126,18 @@ export function loadRules(cwd = process.cwd(), touchedFiles: string[] = [], opts
       seen.add(f);
       const p = join(dir, f);
       try {
-        const raw = readFileSync(p, "utf-8");
+        const head = readTextFileHead(p, RULE_FILE_MAX_BYTES);
+        if (!head.ok) continue;
+        const raw = head.text;
         const paths = parseRulePaths(raw);
         // Conditional rule: only when a touched file matches (or the caller
         // passed no file list — startup context gets the always-on set only;
         // callers that want opt-in-everywhere pass ["*"]).
         if (paths.length && !touchedFiles.some((t) => matchesPaths(t, paths, opts))) continue;
-        const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
+        let body = raw.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
+        if (body.length > MEMORY_CAP || head.truncated) {
+          body = `${body.slice(0, MEMORY_CAP)}\n… (truncated at 32 KiB)`;
+        }
         if (body) out.push({ name: f.slice(0, -3), body, paths });
       } catch (e) {
         // Cannot-check stops by name (P6.4); only genuine read
@@ -164,10 +175,14 @@ export function loadMemoryChain(cwd = process.cwd()): Array<{ name: string; body
       const p = join(level, name);
       if (!existsSync(p)) continue;
       try {
-        let body = readFileSync(p, "utf-8");
-        if (body.length > MEMORY_CAP) body = `${body.slice(0, MEMORY_CAP)}\n… (truncated at 32 KiB)`;
-        const rel = level === resolve(cwd) ? name : `${level.split("/").pop()}/${name}`;
-        if (body.trim()) chain.push({ name: rel, body: body.trim() });
+        const head = readTextFileHead(p, MEMORY_CAP);
+        if (!head.ok) { /* unreadable: first-found still wins */ }
+        else {
+          let body = head.text;
+          if (body.length > MEMORY_CAP || head.truncated) body = `${body.slice(0, MEMORY_CAP)}\n… (truncated at 32 KiB)`;
+          const rel = level === resolve(cwd) ? name : `${level.split("/").pop()}/${name}`;
+          if (body.trim()) chain.push({ name: rel, body: body.trim() });
+        }
       } catch { /* unreadable */ }
       break; // one memory file per level, first-found wins
     }
@@ -176,9 +191,12 @@ export function loadMemoryChain(cwd = process.cwd()): Array<{ name: string; body
   for (const p of [join(homeDir(), ".ra", "AGENTS.md"), join(homeDir(), ".agents", "AGENTS.md")]) {
     try {
       if (!existsSync(p)) continue;
-      let body = readFileSync(p, "utf-8");
-      if (body.length > MEMORY_CAP) body = `${body.slice(0, MEMORY_CAP)}\n… (truncated at 32 KiB)`;
-      if (body.trim()) chain.unshift({ name: `~/${p.split("/").slice(-2).join("/")}`, body: body.trim() });
+      const head = readTextFileHead(p, MEMORY_CAP);
+      if (head.ok) {
+        let body = head.text;
+        if (body.length > MEMORY_CAP || head.truncated) body = `${body.slice(0, MEMORY_CAP)}\n… (truncated at 32 KiB)`;
+        if (body.trim()) chain.unshift({ name: `~/${p.split("/").slice(-2).join("/")}`, body: body.trim() });
+      }
     } catch { /* unreadable */ }
   }
   return chain;

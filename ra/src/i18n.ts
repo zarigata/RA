@@ -9,7 +9,8 @@
 // completeness sweep (ra/tests/i18n.test.ts) flags them; number/date/currency
 // localization and plural rules stay out of scope — format at call sites.
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { readJsonFileBounded } from "./server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -893,14 +894,16 @@ export function localePath(home = homedir()): string {
   return join(home, ".ra", "locale.json");
 }
 
+/** Whole-file cap (W1-m residual, 2026-12-20; PROVISIONAL). */
+export const LOCALE_FILE_MAX_BYTES = 64 * 1024;
+
 /** Locked locale choice, or null when nothing (or something malformed) is saved. */
 export function loadLockedLocale(home = homedir()): Locale | null {
-  try {
-    const v = JSON.parse(readFileSync(localePath(home), "utf-8")) as { locale?: string };
-    return v.locale ? normalizeLocale(String(v.locale)) : null;
-  } catch {
-    return null;
-  }
+  // W1-m residual (2026-12-20): locale JSON read whole unbounded.
+  const r = readJsonFileBounded(localePath(home), LOCALE_FILE_MAX_BYTES);
+  if (!r.ok || !r.value || typeof r.value !== "object") return null;
+  const v = r.value as { locale?: string };
+  return v.locale ? normalizeLocale(String(v.locale)) : null;
 }
 
 /** Persist the choice (survives restarts) and activate it in this process. */

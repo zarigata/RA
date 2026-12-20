@@ -386,3 +386,4 @@ ra/tests/store-read-bounds.test.ts
 ra/tests/checkpoint-diff-bounds.test.ts
 ra/tests/agent-read-bounds.test.ts
 ra/tests/agent-edit-bounds.test.ts
+ra/tests/startup-read-bounds.test.ts

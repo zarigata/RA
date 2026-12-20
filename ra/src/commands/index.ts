@@ -16,7 +16,8 @@ import { BRAND } from "../brand.ts";
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
 import { listDir, expandMentionsWithImages } from "../tools/index.ts";
 import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, type CollectedToolCall } from "../run-events.ts";
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { readTextFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { readProcOutputCapped } from "../proc-output.ts";
@@ -46,6 +47,11 @@ export function customCommandDirs(cwd?: string): string[] {
   ];
 }
 
+/** Per-file cap (W1-m residual, 2026-12-20; PROVISIONAL): command
+ *  markdown was read whole unbounded at startup (fifo blocked,
+ *  huge file OOM'd). Oversize/non-file skip like malformed files. */
+export const CUSTOM_COMMAND_MAX_BYTES = 256 * 1024;
+
 /** Load custom slash commands from Markdown files with frontmatter. */
 export function loadCustomCommands(dirs: string | string[] = customCommandDirs()): CustomCommand[] {
   const list = Array.isArray(dirs) ? dirs : [dirs];
@@ -56,7 +62,9 @@ export function loadCustomCommands(dirs: string | string[] = customCommandDirs()
     for (const f of readdirSync(dir)) {
       if (!f.endsWith(".md")) continue;
       try {
-        const raw = readFileSync(join(dir, f), "utf-8");
+        const bounded = readTextFileBounded(join(dir, f), CUSTOM_COMMAND_MAX_BYTES);
+        if (!bounded.ok) continue;
+        const raw = bounded.text;
         const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/); // CRLF-tolerant (Wave 3a)
         if (!fm) {
           // Frontmatter-less markdown (canonical Cline workflows are plain

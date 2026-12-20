@@ -1,0 +1,5 @@
+TEST oversize package.json -> Error: package.json is too large to read whole (2097152 bytes exceeds the 1048576-byte cap); TEST cannot detect the runner — run BASH directly with your command
+TODO add oversize todos -> Error: .ra/todos.json is too large to read whole (5242880 bytes exceeds the 4194304-byte cap); no change made — trim or move the file, then retry
+rule body chars -> 32792 | tail -> xxxxxx
+… (truncated at 32 KiB)
+savePrefs oversize -> {"ok":false,"path":"/tmp/ra-cap-OtA6vf/tui.json","prefs":{"theme":"nord"},"error":"prefs file /tmp/ra-cap-OtA6vf/tui.json is too large to read whole (307200 bytes exceeds the 262144-byte cap); not overwritten — trim or move it, then retry"}

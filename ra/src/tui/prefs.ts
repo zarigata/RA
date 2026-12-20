@@ -12,7 +12,8 @@
 // and a named result instead of a silent catch. Path resolves at call time
 // (homedir() then), not at module import.
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 
@@ -37,15 +38,16 @@ export function prefsPath(override?: string, env: Record<string, string | undefi
   return join(home, ".ra", "tui.json");
 }
 
-/** Load prefs; absent/corrupt/non-object file = {} (never throws). */
+/** Whole-file cap (W1-m residual, 2026-12-20; PROVISIONAL). */
+export const PREFS_MAX_BYTES = 256 * 1024;
+
+/** Load prefs; absent/corrupt/non-object/oversize file = {} (never throws). */
 export function loadPrefs(path = prefsPath()): TuiPrefs {
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf-8")) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return parsed as TuiPrefs;
-  } catch {
-    return {};
-  }
+  const r = readJsonFileBounded(path, PREFS_MAX_BYTES);
+  if (!r.ok) return {};
+  const parsed = r.value;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  return parsed as TuiPrefs;
 }
 
 /**
@@ -55,6 +57,18 @@ export function loadPrefs(path = prefsPath()): TuiPrefs {
  * Failure is named in the result — callers surface it once, never crash.
  */
 export function savePrefs(patch: Partial<TuiPrefs>, path = prefsPath()): PrefsSaveResult {
+  // W1-m residual: an oversize/unreadable prefs file was never
+  // parsed, so merging over {} would silently wipe it. Refuse by
+  // name, no write. (Small-corrupt keeps the old recovery overwrite.)
+  const existing = readJsonFileBounded(path, PREFS_MAX_BYTES);
+  if (!existing.ok && (existing.reason === "too_large" || existing.reason === "unreadable")) {
+    return {
+      ok: false, path, prefs: { ...patch },
+      error: existing.reason === "too_large"
+        ? `prefs file ${path} is too large to read whole (${existing.size} bytes exceeds the ${PREFS_MAX_BYTES}-byte cap); not overwritten — trim or move it, then retry`
+        : `prefs file ${path} is not a readable regular file; not overwritten — fix or move it, then retry`,
+    };
+  }
   const merged: TuiPrefs = { ...loadPrefs(path), ...patch };
   try {
     mkdirSync(dirname(path), { recursive: true });

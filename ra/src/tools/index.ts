@@ -1,10 +1,10 @@
 import { runCommand, assertFileAccess, isControlRelPath, type SandboxConfig } from "../sandbox.ts";
 import { assertTool, type AgentCapabilities } from "../permission.ts";
-import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, realpathSync, lstatSync, renameSync } from "node:fs";
+import { writeFileSync, existsSync, readdirSync, statSync, mkdirSync, realpathSync, lstatSync, renameSync } from "node:fs";
 import { join, relative, resolve, dirname, sep } from "node:path";
 import { redact } from "../../../anubis/src/redact.ts";
 import { snapshotFile } from "../server/checkpoint.ts";
-import { readFileBounded } from "../server/bounded-json.ts";
+import { readFileBounded, readJsonFileBounded } from "../server/bounded-json.ts";
 import { outlineSymbols, formatOutline } from "../symbols.ts";
 import { diagnoseFile, formatDiagnostics, findLspServer, hasLspServer, LspClient } from "../diagnostics.ts";
 import { isLocalUrl } from "../airgap.ts";
@@ -63,6 +63,9 @@ export const TOOL_READ_MAX_LINES = 2000;
  *  baseline/fingerprint capture is bounded (named placeholder /
  *  stat marker), and the checkpoint snapshot is a kernel copy. */
 export const AGENT_FILE_EDIT_MAX_BYTES = 8 * 1024 * 1024;
+/** TEST/TODO whole-file caps (W1-m residual, 2026-12-20; PROVISIONAL). */
+export const PACKAGE_JSON_MAX_BYTES = 1024 * 1024;
+export const TODO_FILE_MAX_BYTES = 4 * 1024 * 1024;
 
 function agentEditRefusal(path: string, r: { reason: string; size?: number }): string {
   if (r.reason === "too_large") {
@@ -578,11 +581,22 @@ export async function toolTest(ctx: ToolContext, target?: string, timeoutMs = 18
   const pkgPath = safePathOrNull(ctx.cwd, "package.json");
   if (pkgPath) {
     let testScript = "";
-    try {
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as { scripts?: Record<string, string> };
-      const t = pkg.scripts?.test;
-      if (t && t !== "echo \"Error: no test specified\" && exit 1") testScript = t;
-    } catch { /* fall through */ }
+    // W1-m residual (2026-12-20): package.json was read whole
+    // unbounded (fifo blocked, huge file OOM'd before runner
+    // detection). Missing/invalid keep the old fall-through;
+    // oversize/non-file refuse BY NAME instead of silently
+    // guessing a runner. Cap PROVISIONAL.
+    const pkgRead = readJsonFileBounded(pkgPath, PACKAGE_JSON_MAX_BYTES);
+    if (!pkgRead.ok && (pkgRead.reason === "too_large" || pkgRead.reason === "unreadable")) {
+      return pkgRead.reason === "too_large"
+        ? `Error: package.json is too large to read whole (${pkgRead.size} bytes exceeds the ${PACKAGE_JSON_MAX_BYTES}-byte cap); TEST cannot detect the runner — run BASH directly with your command`
+        : "Error: package.json is not a readable regular file; TEST cannot detect the runner — run BASH directly with your command";
+    }
+    if (pkgRead.ok) {
+      const pkg = pkgRead.value as { scripts?: Record<string, string> };
+      const t = pkg?.scripts?.test;
+      if (typeof t === "string" && t !== "echo \"Error: no test specified\" && exit 1") testScript = t;
+    }
     // Directly invocable runners (bun/pytest/vitest/jest) skip `npm test` —
     // the sandbox often blocks node's npm bootstrap outside the workspace.
     if (/^(bun|pytest|vitest|jest|tsx|deno)(\s|$)/.test(testScript)) {
@@ -838,14 +852,26 @@ export interface TodoItem {
 
 const TODO_FILE = ".ra/todos.json";
 
-function loadTodos(ctx: ToolContext): TodoItem[] {
+type TodosLoad = { todos: TodoItem[] } | { error: string };
+
+function loadTodos(ctx: ToolContext): TodosLoad {
   const abs = safePath(ctx.cwd, TODO_FILE);
-  if (!existsSync(abs)) return [];
-  try {
-    return JSON.parse(readFileSync(abs, "utf-8")) as TodoItem[];
-  } catch {
-    return [];
+  // W1-m residual (2026-12-20): todos.json was read whole unbounded,
+  // and any failure read as [] — so the next TODO add silently
+  // overwrote a huge/unreadable list it never parsed. Oversize /
+  // non-file now refuse BY NAME with no mutation; missing and
+  // small-corrupt keep the old empty/recovery behaviour.
+  const r = readJsonFileBounded(abs, TODO_FILE_MAX_BYTES);
+  if (!r.ok) {
+    if (r.reason === "too_large") {
+      return { error: `Error: ${TODO_FILE} is too large to read whole (${r.size} bytes exceeds the ${TODO_FILE_MAX_BYTES}-byte cap); no change made — trim or move the file, then retry` };
+    }
+    if (r.reason === "unreadable") {
+      return { error: `Error: ${TODO_FILE} is not a readable regular file; no change made — fix or move it, then retry` };
+    }
+    return { todos: [] };
   }
+  return { todos: Array.isArray(r.value) ? (r.value as TodoItem[]) : [] };
 }
 
 function saveTodos(ctx: ToolContext, todos: TodoItem[]): void {
@@ -861,13 +887,15 @@ function saveTodos(ctx: ToolContext, todos: TodoItem[]): void {
  *   TODO list                show the list
  */
 export function toolTodo(ctx: ToolContext, command: string): string {
-  const todos = loadTodos(ctx);
+  const loaded = loadTodos(ctx);
+  if ("error" in loaded) return loaded.error;
+  const todos = loaded.todos;
   const [op, ...rest] = command.trim().split(/\s+/);
   const arg = rest.join(" ").trim();
 
   if (op === "add") {
     if (!arg) return "Error: TODO add requires text";
-    const id = (todos.length ? Math.max(...todos.map((t) => t.id)) : 0) + 1;
+    const id = todos.reduce((m, t) => Math.max(m, Number(t?.id) || 0), 0) + 1;
     todos.push({ id, text: arg, done: false });
     saveTodos(ctx, todos);
     return `Added todo #${id}: ${arg}`;
@@ -897,7 +925,8 @@ export function toolTodo(ctx: ToolContext, command: string): string {
 
 /** Read the project todo list (for the /todos TUI command). */
 export function listTodos(ctx: ToolContext): TodoItem[] {
-  return loadTodos(ctx);
+  const loaded = loadTodos(ctx);
+  return "error" in loaded ? [] : loaded.todos;
 }
 
 /** Render the todo list as a user-facing checklist. */

@@ -8,11 +8,14 @@
 // `ra_token` cookie, or `?token=` (which sets the cookie for the browser).
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { readTextFileBounded } from "./bounded-json.ts";
 import { join } from "node:path";
 import { RA_GLOBAL } from "../../../anubis/src/config.ts";
 
 export const TOKEN_COOKIE = "ra_token";
+/** Whole-file cap (W1-m residual, 2026-12-20; PROVISIONAL). */
+export const TOKEN_FILE_MAX_BYTES = 4096;
 
 export function isLoopbackHost(host: string): boolean {
   const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
@@ -26,14 +29,13 @@ export function tokenFilePath(): string {
 }
 
 function readPersistedToken(): string | null {
-  try {
-    const p = tokenFilePath();
-    if (!existsSync(p)) return null;
-    const t = readFileSync(p, "utf-8").trim();
-    return t.length >= 16 ? t : null;
-  } catch {
-    return null;
-  }
+  // W1-m residual (2026-12-20): token file read whole unbounded
+  // (fifo blocked daemon start). Oversize/non-file = no persisted
+  // token; resolveAuth mints + overwrites as before.
+  const r = readTextFileBounded(tokenFilePath(), TOKEN_FILE_MAX_BYTES);
+  if (!r.ok) return null;
+  const t = r.text.trim();
+  return t.length >= 16 ? t : null;
 }
 
 function persistToken(token: string): void {

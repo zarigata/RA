@@ -2,11 +2,16 @@
 // Readline-like up/down recall with draft restore, bounded to the last 200
 // prompts, persisted as JSON under ~/.ra (same shape as tui.json prefs).
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
 export const HISTORY_LIMIT = 200;
+/** Whole-file cap (W1-m residual, 2026-12-20; PROVISIONAL): history
+ *  JSON was read whole unbounded at TUI start. Oversize/non-file
+ *  read as empty (recall is disposable; next add rewrites bounded). */
+export const HISTORY_FILE_MAX_BYTES = 4 * 1024 * 1024;
 
 const HISTORY_PATH = join(homedir(), ".ra", "history-prompts.json");
 
@@ -36,7 +41,8 @@ export function createPromptHistory(persisted: string[] = [], store: {
   let index = 0;
   let savedDraft = "";
   const read = store.read ?? (() => {
-    try { return JSON.parse(readFileSync(HISTORY_PATH, "utf-8")) as string[]; } catch { return []; }
+    const r = readJsonFileBounded(HISTORY_PATH, HISTORY_FILE_MAX_BYTES);
+    return r.ok && Array.isArray(r.value) ? (r.value as string[]) : [];
   });
   const write = store.write ?? ((list: string[]) => {
     try {

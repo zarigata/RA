@@ -172,7 +172,7 @@ export function isExperienceRecordShape(v: unknown): v is ExperienceRecord {
 }
 
 /** Append-only store read cap (W1-m, PROVISIONAL): newest tail only. */
-export const EXPERIENCE_READ_CAP_BYTES = 16 * 1024 * 1024;
+export const EXPERIENCE_READ_CAP_BYTES = 32 * 1024 * 1024;
 
 export class ExperienceStore {
   private records: Map<string, ExperienceRecord> | null = null;

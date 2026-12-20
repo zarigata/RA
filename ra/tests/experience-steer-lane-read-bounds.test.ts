@@ -45,7 +45,7 @@ const recordLine = (id: string) => JSON.stringify({
 
 describe("experience/steer/lane read bounds (W1-m residual)", () => {
   test("caps exported (PROVISIONAL values)", () => {
-    expect(EXPERIENCE_READ_CAP_BYTES).toBe(16 * 1024 * 1024);
+    expect(EXPERIENCE_READ_CAP_BYTES).toBe(32 * 1024 * 1024); // 50k-record scale pin (~21 MB) must fit
     expect(STEER_READ_CAP_BYTES).toBe(1024 * 1024);
     expect(LANE_LEDGER_MAX_BYTES).toBe(1024 * 1024);
     expect(PROVIDER_HEALTH_READ_CAP_BYTES).toBe(1024 * 1024);

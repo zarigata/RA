@@ -2054,6 +2054,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Non-UI, no Board screenshot. Residual: tui, bench/harvest,
     escalation, sandbox pointers, cli.ts ad-hoc reads — next
     audit candidates (unverified).
+  - [x] **W1-m residual: TUI read bounds** **DONE 2026-12-20
+    (loop iteration):** audit verdict real in part — prefs/history
+    already stat-capped, but explorer preview read the selected file
+    whole then sliced 60,000 chars, $EDITOR temp files (app
+    compose/plan/skill, legacy plan) read whole unbounded, buildTree
+    NaN/Infinity caps disabled the walk bound with hidden names
+    uncounted, collectProjectFiles NaN limit unbound the depth-2
+    walk, session-row limits unclamped. Now `ra/src/tui/read-bounds.ts`:
+    preview head read (truncation labelled with real size, non-files
+    never opened, missing still named unreadable), editor temp
+    bounded 4 MiB PROVISIONAL (oversize/non-file null = draft kept /
+    plan rejected), tree caps clamped (depth 32, scanned 20,000,
+    every scanned name counts), palette limit clamped 4,000 + walk
+    scan cap 20,000, session rows clamp 100. Normal sizes
+    byte-identical. Proof: `ra/tests/tui-read-bounds.test.ts` 5/0
+    registered offline; scoped neighbours 117/0 across 8 files.
+    Full ra offline temp-HOME 4 parallel chunks 5,031 pass / 12
+    fail — 2 pack-inventory temp-HOME env (known) + brand drift
+    (regen --write) + startup-budget + 8 CLI-spawn 5s timeouts under
+    parallel/fleet load; settled sequential rerun of 8 failing
+    files 94 pass / 5 fail, all 5 still 5s CLI timeouts under load,
+    untouched paths — NOT a clean full green. Anubis 481 pass /
+    2 skip / 0 fail across 47 files. Capture
+    `docs/assets/w1m-tui-read-bounds.txt`. Non-UI, no Board
+    screenshot. Residual: readdirSync still materialises one
+    directory's names before the scan bound; bench/harvest,
+    escalation, sandbox pointers, cli.ts ad-hoc reads — next audit
+    candidates (unverified).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

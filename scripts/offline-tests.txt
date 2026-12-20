@@ -128,6 +128,7 @@ ra/tests/mcp-skills.test.ts
 ra/tests/mcp-tasks.test.ts
 ra/tests/mcp-tool-cache.test.ts
 ra/tests/mcp-http-offline.test.ts
+ra/tests/mcp-sse-bounds.test.ts
 ra/tests/moa-args.test.ts
 ra/tests/moa-layers.test.ts
 ra/tests/non-tty.test.ts

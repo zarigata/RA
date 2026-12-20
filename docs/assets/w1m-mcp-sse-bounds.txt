@@ -1,0 +1,4 @@
+W1-m MCP legacy-SSE bounds — mocked lane, no network (2026-12-20)
+oversize handshake -> MCP SSE handshake from https://mcp.example.com/sse?token=%5Bredacted%5D exceeds 4096 bytes without an `endpoint` event — refused by name | cancelled: true
+wedged GET         -> MCP SSE stream open to https://mcp.example.com/sse?token=%5Bredacted%5D timed out after 60 ms — check the server is reachable, then run: ra mcp status
+non-SSE answer     -> MCP SSE: https://mcp.example.com/sse?token=%5Bredacted%5D did not open an event stream (HTTP 200 application/json) — not a legacy SSE endpoint

@@ -183,6 +183,9 @@ export async function fetchMcpGuarded(url: string, init: RequestInit, fetchImpl:
     const location = res.headers.get("location");
     if (!location) return res;
     const next = new URL(location, current).toString();
+    // Unread hop body: cancel before following/refusing so a hostile
+    // redirector cannot pin the connection streaming forever.
+    await res.body?.cancel().catch(() => {});
     assertMcpHopAllowed(current, next);
     if (res.status !== 307 && res.status !== 308)
       throw new Error(`MCP HTTP: refused ${res.status} redirect to '${new URL(next).host}' (only 307/308 preserve the JSON-RPC POST)`);
@@ -723,11 +726,17 @@ export class McpSseClient {
   private pending = new Map<number, { resolve: (r: JsonRpcResponse) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private decoder = new TextDecoder();
 
+  private fetchImpl: FetchImpl;
+  private maxBodyBytes: number;
   constructor(
     private config: McpHttpServerConfig,
     private signal?: AbortSignal,
     private timeoutMs = 10000,
-  ) {}
+    opts?: { fetchImpl?: FetchImpl; maxBodyBytes?: number },
+  ) {
+    this.fetchImpl = opts?.fetchImpl ?? fetch;
+    this.maxBodyBytes = opts?.maxBodyBytes ?? MCP_HTTP_CAPS.maxBodyBytes;
+  }
 
   /** Open the GET stream, learn the POST endpoint from the `endpoint` event. */
   private async openStream(): Promise<void> {
@@ -737,29 +746,58 @@ export class McpSseClient {
     };
     const openToken = this.config.oauth ? new McpOAuthManager(this.config.oauth).resolveToken() : null;
     if (openToken) headers["Authorization"] = `Bearer ${openToken}`;
-    const res = await fetchMcpGuarded(this.config.url, {
+    // Deadline races the GET itself (a host that never answers headers
+    // must not hang start()); a late answer after the deadline has its
+    // unread body cancelled, never leaked.
+    const fetchP = fetchMcpGuarded(this.config.url, {
       method: "GET",
       headers,
-      signal: this.signal ? AbortSignal.any([this.signal]) : undefined,
-    });
-    if (res.status === 401 || res.status === 403) throw mcpAuthErrorFromResponse(res, this.config.url);
-    if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
-      // Fail-closed with a self-describing error: a server that answers JSON
-      // on GET is a streamable-HTTP server, not legacy SSE.
-      throw new Error(`MCP SSE: ${this.config.url} did not open an event stream (HTTP ${res.status} ${res.headers.get("content-type") ?? "no content-type"}) — not a legacy SSE endpoint`);
+      signal: this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs),
+    }, this.fetchImpl);
+    let res: Response;
+    try {
+      res = await raceMcpDeadline(fetchP, this.timeoutMs,
+        `MCP SSE stream open to ${redactMcpUrl(this.config.url)}`, this.signal);
+    } catch (e) {
+      fetchP.then((late) => late.body?.cancel().catch(() => {}), () => {});
+      if (e instanceof Error && /SSRF guard|refused|too many redirects|timed out|cancelled/.test(e.message)) throw e;
+      throw new Error(`MCP SSE stream open to ${redactMcpUrl(this.config.url)} failed (${scrubMcpText(e instanceof Error ? e.message : String(e)).slice(0, 200)}) — check the server is reachable, then run: ra mcp status`);
     }
-    this.reader = res.body!.getReader();
+    if (res.status === 401 || res.status === 403) {
+      const err = mcpAuthErrorFromResponse(res, this.config.url);
+      await res.body?.cancel().catch(() => {});
+      throw err;
+    }
+    if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/event-stream") || !res.body) {
+      // Fail-closed with a self-describing error: a server that answers JSON
+      // on GET is a streamable-HTTP server, not legacy SSE. URL redacted
+      // (secret query must never echo), unread body cancelled.
+      const detail = `HTTP ${res.status} ${scrubMcpText(res.headers.get("content-type") ?? "no content-type").slice(0, 120)}`;
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`MCP SSE: ${redactMcpUrl(this.config.url)} did not open an event stream (${detail}) — not a legacy SSE endpoint`);
+    }
+    this.reader = res.body.getReader();
     let buffer = "";
     // The legacy handshake: the first event must be `endpoint` (some servers
     // prefix data with a newline). No endpoint within timeout → fail closed.
     const endpoint = await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("MCP SSE: no `endpoint` event received during handshake")), this.timeoutMs);
+      const timer = setTimeout(() => {
+        // Cancel the reader: rejecting alone left the loop streaming
+        // (and buffering) forever behind a failed start().
+        void this.reader?.cancel().catch(() => {});
+        reject(new Error(`MCP SSE: no \`endpoint\` event received during handshake within ${this.timeoutMs} ms from ${redactMcpUrl(this.config.url)}`));
+      }, this.timeoutMs);
       (async () => {
         try {
           while (true) {
             const { done, value } = await this.reader!.read();
             if (done) { reject(new Error("MCP SSE: stream closed before `endpoint` event")); return; }
             buffer += this.decoder.decode(value, { stream: true });
+            if (buffer.length > this.maxBodyBytes) {
+              await this.reader?.cancel().catch(() => {});
+              reject(new Error(`MCP SSE handshake from ${redactMcpUrl(this.config.url)} exceeds ${this.maxBodyBytes} bytes without an \`endpoint\` event — refused by name`));
+              return;
+            }
             for (const evt of this.splitEvents(buffer)) {
               buffer = evt.remainder;
               const ep = evt.event === "endpoint" ? evt.data.find((d) => d.trim().length) : undefined;
@@ -803,6 +841,13 @@ export class McpSseClient {
         const { done, value } = await this.reader.read();
         if (done) break;
         buffer += this.decoder.decode(value, { stream: true });
+        if (buffer.length > this.maxBodyBytes) {
+          // No delimiter, no bound: a hostile/broken server streaming
+          // forever must not OOM the client. Cancel + fail pending.
+          await this.reader.cancel().catch(() => {});
+          this.failPending(new Error(`MCP SSE stream from ${redactMcpUrl(this.config.url)} exceeds ${this.maxBodyBytes} bytes without a complete event — refused by name`));
+          return;
+        }
         for (const evt of this.splitEvents(buffer)) {
           buffer = evt.remainder;
           if (evt.event !== "message") continue;
@@ -841,17 +886,27 @@ export class McpSseClient {
       headers,
       body: JSON.stringify(message),
       signal: this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs),
-    });
-    if (res.status === 401 || res.status === 403) throw mcpAuthErrorFromResponse(res, this.endpoint);
+    }, this.fetchImpl);
+    if (res.status === 401 || res.status === 403) {
+      const err = mcpAuthErrorFromResponse(res, this.endpoint);
+      await res.body?.cancel().catch(() => {});
+      throw err;
+    }
     // Legacy SSE accepts 202/204 for notifications; JSON bodies can also ride
     // the POST response directly (belt-and-braces for hybrid servers).
-    if (res.status === 202 || res.status === 204) return;
+    // Unread bodies are cancelled, never left streaming.
+    if (res.status === 202 || res.status === 204) { await res.body?.cancel().catch(() => {}); return; }
     if ((res.headers.get("content-type") ?? "").includes("application/json") && res.body) {
+      // Capped read before parse: res.json() buffered unbounded.
+      const text = await readMcpBodyCapped(res, this.maxBodyBytes,
+        `MCP SSE POST response from ${redactMcpUrl(this.endpoint)}`);
       try {
-        const parsed = (await res.json()) as JsonRpcResponse;
-        const item = typeof parsed.id === "number" ? this.pending.get(parsed.id) : undefined;
-        if (item) { this.pending.delete(parsed.id); clearTimeout(item.timer); item.resolve(parsed); }
+        const parsed = JSON.parse(text) as JsonRpcResponse;
+        const item = parsed && typeof parsed === "object" && typeof parsed.id === "number" ? this.pending.get(parsed.id) : undefined;
+        if (item) { this.pending.delete(parsed.id as number); clearTimeout(item.timer); item.resolve(parsed); }
       } catch { /* not JSON-RPC — ignore */ }
+    } else {
+      await res.body?.cancel().catch(() => {});
     }
   }
 
@@ -879,7 +934,7 @@ export class McpSseClient {
 
   async listTools(): Promise<McpTool[]> {
     const res = await this.request("tools/list", {});
-    if (res.error) throw new Error(`MCP tools/list error: ${res.error.message}`);
+    if (res.error) throw new Error(`MCP tools/list error: ${scrubMcpText(String(res.error.message ?? "unknown")).slice(0, 300)}`);
     return (res.result as { tools?: McpTool[] })?.tools ?? [];
   }
 
@@ -890,7 +945,7 @@ export class McpSseClient {
   }
   async callTool(name: string, args: Record<string, unknown>): Promise<string> {
     const res = await this.request("tools/call", { name, arguments: args });
-    if (res.error) throw new Error(`MCP tools/call error: ${res.error.message}`);
+    if (res.error) throw new Error(`MCP tools/call error: ${scrubMcpText(String(res.error.message ?? "unknown")).slice(0, 300)}`);
     const result = res.result as { content?: Array<{ type: string; text?: string }> };
     const text = (result.content ?? []).filter((c) => c.type === "text" && c.text).map((c) => c.text).join("\n");
     return text || JSON.stringify(result);

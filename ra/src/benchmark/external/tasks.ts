@@ -3,7 +3,8 @@
 // No LLM calls here — pure data plumbing, so offline tests cover it with
 // fixture files instead of the network.
 
-import { existsSync, mkdirSync, writeFileSync, rmSync, cpSync, readdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, rmSync, cpSync, renameSync, statSync } from "node:fs";
+import { readDirNamesOrRefuse, scanDirBounded } from "../../server/bounded-dir.ts";
 import { readFileBounded, readTextFileBounded } from "../../server/bounded-json.ts";
 import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
@@ -35,6 +36,16 @@ export type DownloadFetch = (input: string, init?: RequestInit) => Promise<Respo
 /** PROVISIONAL caps: dataset .gz files are a few MB; 64MiB/120s is headroom, not a target. */
 export const DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024;
 export const DOWNLOAD_TIMEOUT_MS = 120_000;
+/** PROVISIONAL scan cap (W1-m residual): real polyglot practice dir
+ *  is ~225 exercises, an exercise dir <20 files. A truncated subset
+ *  must never present as the complete suite / seeded test set. */
+export const POLYGLOT_DIR_SCAN_MAX = 4096;
+export class PolyglotDirTooLargeError extends Error {
+  constructor(dir: string, cap: number) {
+    super(`polyglot directory ${dir} has more than ${cap} entries — too many to scan completely; trim it or raise the cap deliberately`);
+    this.name = "PolyglotDirTooLargeError";
+  }
+}
 
 /**
  * Download once into the cache dir; returns the local path.
@@ -213,9 +224,10 @@ export function ensurePolyglot(cacheDir: string): string {
  * as the prompt, the stub implementation seeded, pytest as the verifier.
  * .meta/ (reference solution) is deliberately never seeded into scratch dirs.
  */
-export function loadPolyglotTasks(practiceDir: string): ExternalTask[] {
+export function loadPolyglotTasks(practiceDir: string, scanMax: number = POLYGLOT_DIR_SCAN_MAX): ExternalTask[] {
   const tasks: ExternalTask[] = [];
-  for (const name of readdirSync(practiceDir).sort()) {
+  const names = readDirNamesOrRefuse(practiceDir, scanMax, () => new PolyglotDirTooLargeError(practiceDir, scanMax)).sort();
+  for (const name of names) {
     const dir = join(practiceDir, name);
     const instr = join(dir, ".docs", "instructions.md");
     if (!existsSync(instr)) continue;
@@ -230,7 +242,13 @@ export function loadPolyglotTasks(practiceDir: string): ExternalTask[] {
       if (!extraR.ok) continue;
       prompt += "\n\n" + extraR.text;
     }
-    const py = readdirSync(dir).find((f) => f.endsWith(".py") && !f.endsWith("_test.py"));
+    // Streaming find; truncated-no-match skips the exercise like a
+    // missing stub (never seeds a stub chosen from a partial scan
+    // when none was found; a found stub is a real file either way).
+    let py: string | undefined;
+    scanDirBounded(dir, scanMax, (f) => {
+      if (f.endsWith(".py") && !f.endsWith("_test.py")) { py = f; return false; }
+    });
     if (!py) continue;
     const stubR = readTextFileBounded(join(dir, py), POLYGLOT_FILE_MAX_BYTES);
     if (!stubR.ok) continue;
@@ -253,7 +271,15 @@ export function loadPolyglotTasks(practiceDir: string): ExternalTask[] {
  * re-runs the pristine test, so tampering only fools itself). .meta/ is never
  * seeded. Existing dirs get a numeric suffix instead of being clobbered.
  */
-export function makeScratch(task: ExternalTask, scratchRoot: string, polyglotPractice?: string): string {
+export function makeScratch(task: ExternalTask, scratchRoot: string, polyglotPractice?: string, scanMax: number = POLYGLOT_DIR_SCAN_MAX): string {
+  // Collect test files BEFORE creating scratch: a truncated scan
+  // refuses by name instead of seeding a partial test set.
+  let testFiles: string[] = [];
+  if (task.suite === "polyglot-py" && polyglotPractice) {
+    const src = join(polyglotPractice, task.id);
+    testFiles = readDirNamesOrRefuse(src, scanMax, () => new PolyglotDirTooLargeError(src, scanMax))
+      .filter((f) => f.endsWith("_test.py"));
+  }
   const safe = task.id.replace(/[^\w.-]/g, "_");
   let dir = join(scratchRoot, task.suite, safe);
   let n = 0;
@@ -264,9 +290,7 @@ export function makeScratch(task: ExternalTask, scratchRoot: string, polyglotPra
   }
   if (task.suite === "polyglot-py" && polyglotPractice) {
     const src = join(polyglotPractice, task.id);
-    for (const f of readdirSync(src)) {
-      if (f.endsWith("_test.py")) cpSync(join(src, f), join(dir, f));
-    }
+    for (const f of testFiles) cpSync(join(src, f), join(dir, f));
   }
   return dir;
 }

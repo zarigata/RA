@@ -20,7 +20,8 @@
 // one JSONL row. Verify controls run first: a task whose verifier fails
 // its own controls aborts the bench (broken tasks never score).
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { readDirNamesBounded, readDirNamesOrRefuse } from "../server/bounded-dir.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
@@ -576,7 +577,12 @@ export function recordedLane(opts: { skipTasks?: string[] } = {}): BenchLane {
     if (!opts.skipTasks?.includes(task.meta.id)) {
       const done = timer.start("tool");
       // Replace worktree contents with the reference solved state.
-      for (const e of readdirSync(worktree)) rmSync(join(worktree, e), { recursive: true, force: true });
+      // Batched bounded clear: never materialise a huge worktree.
+      for (;;) {
+        const batch = readDirNamesBounded(worktree, BENCH_RUNS_DIR_SCAN_MAX);
+        for (const e of batch.names) rmSync(join(worktree, e), { recursive: true, force: true });
+        if (!batch.truncated) break;
+      }
       copyTree(join(task.dir, "solution"), worktree);
       outChars = treeBytes(join(task.dir, "solution"));
       done();
@@ -2067,8 +2073,20 @@ export async function runCoderFirst(opts: CoderFirstRunOptions = {}): Promise<{
  * from the latest recorded summary when present (labelled), else from
  * scaffold prompt sizes. When the token lands, each cell is one command.
  */
+/** PROVISIONAL scan cap (W1-m residual): real benchmarks/runs is
+ *  ~104 entries. A truncated subset would pick a stale "latest"
+ *  summary and label wrong estimates as recorded — refuse instead. */
+export const BENCH_RUNS_DIR_SCAN_MAX = 4096;
+export class BenchRunsDirTooLargeError extends Error {
+  constructor(dir: string, cap: number) {
+    super(`bench runs directory ${dir} has more than ${cap} entries — too many to scan completely for the latest summary; trim it or raise the cap deliberately`);
+    this.name = "BenchRunsDirTooLargeError";
+  }
+}
+
 export function buildLivePlan(opts: {
   cwd?: string;
+  runsScanMax?: number;
   tasksRoot?: string;
   profileIds?: string[];
   runs?: number;
@@ -2082,7 +2100,10 @@ export function buildLivePlan(opts: {
   const recordedBySuite = new Map<BenchSuite, BenchSummary>();
   const runsDir = join(cwd, "benchmarks", "runs");
   if (existsSync(runsDir)) {
-    for (const f of readdirSync(runsDir).filter((x) => x.endsWith("-summary.json")).sort()) {
+    const summaryFiles = readDirNamesOrRefuse(runsDir, opts.runsScanMax ?? BENCH_RUNS_DIR_SCAN_MAX,
+      () => new BenchRunsDirTooLargeError(runsDir, opts.runsScanMax ?? BENCH_RUNS_DIR_SCAN_MAX))
+      .filter((x) => x.endsWith("-summary.json")).sort();
+    for (const f of summaryFiles) {
       const r = readJsonFileBounded(join(runsDir, f), BENCH_SUMMARY_MAX_BYTES);
       if (r.ok) {
         const s = r.value as BenchSummary;

@@ -2,7 +2,8 @@
 // Every check runs the generated code against the suite's own asserts in a
 // sandboxed subprocess with a hard timeout — no network, no LLM in the loop.
 
-import { readdirSync, writeFileSync, rmSync, mkdirSync, cpSync, lstatSync } from "node:fs";
+import { writeFileSync, rmSync, mkdirSync, cpSync, lstatSync } from "node:fs";
+import { readDirNamesBounded, scanDirBounded } from "../../server/bounded-dir.ts";
 import { readTextFileBounded } from "../../server/bounded-json.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -22,6 +23,10 @@ export const SOLUTION_MAX_BYTES = 1024 * 1024;
 /** PROVISIONAL caps for polyglot scratch copies (W1-m residual). */
 export const POLYGLOT_COPY_FILE_MAX_BYTES = 4 * 1024 * 1024;
 export const POLYGLOT_COPY_TOTAL_MAX_BYTES = 16 * 1024 * 1024;
+/** PROVISIONAL scan cap (W1-m residual): exercise/scratch dirs are
+ *  tens of files; truncated scans refuse as harness failures, never
+ *  a false "no test" or a partial-copy verdict. */
+export const POLYGLOT_VERIFY_SCAN_MAX = 4096;
 
 /** Extract the first ```python fenced block from prose, else null. */
 export function extractPythonCode(text: string): string | null {
@@ -148,9 +153,15 @@ export async function polyglotCheck(
   practiceDir: string,
   exercise: string,
   scratch: string,
+  scanMax: number = POLYGLOT_VERIFY_SCAN_MAX,
 ): Promise<VerifyOutcome> {
   const src = join(practiceDir, exercise);
-  const testFile = readdirSync(src).find((f) => f.endsWith("_test.py"));
+  let testFile: string | undefined;
+  const srcScan = scanDirBounded(src, scanMax, (f) => {
+    if (f.endsWith("_test.py")) { testFile = f; return false; }
+  });
+  if (!testFile && srcScan.truncated)
+    return { passed: false, reason: `exercise directory has more than ${scanMax} entries — too many to scan for _test.py completely`, failure: "harness" };
   if (!testFile) return { passed: false, reason: "no _test.py for exercise", failure: "harness" };
   const tmp = join(tmpdir(), `ra-polyglot-${process.pid}-${Date.now()}`);
   mkdirSync(tmp, { recursive: true });
@@ -169,7 +180,10 @@ export async function polyglotCheck(
       cpSync(from, to);
       return null;
     };
-    for (const f of readdirSync(scratch)) {
+    const scratchScan = readDirNamesBounded(scratch, scanMax);
+    if (scratchScan.truncated)
+      return { passed: false, reason: `polyglot scratch copy refused: scratch directory has more than ${scanMax} entries — partial copy would not be a fair verdict`, failure: "harness" };
+    for (const f of scratchScan.names) {
       if (f.endsWith("_test.py")) continue;
       const refusal = copyBounded(join(scratch, f), join(tmp, f));
       if (refusal) return { passed: false, reason: `polyglot scratch copy refused: ${refusal}`, failure: "harness" };

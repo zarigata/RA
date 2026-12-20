@@ -2416,6 +2416,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Non-UI, no screenshot. Residual next: remaining
     own-store sites (packs/init, bench/harvest+hybrid,
     plugins/stores, anubis themes).
+  - [x] **W1-m residual: readdirSync bounds semantics
+    (packs/init + plugins/stores + bench/harvest+hybrid +
+    anubis themes — tail close)** **DONE 2026-12-20
+    (loop iteration):** last own-store sites materialised
+    whole dirs before filtering/caps. Now streaming per-dir
+    PROVISIONAL cap 4,096: pack-init detection walks name
+    truncation in layout notes (partial detection never
+    presented as complete); store detection keeps its
+    documented downstream caps, legacy .clinerules decided
+    by stat not a whole-dir read; harvest prune bounded by
+    remaining scanned budget, truncated dir refuses by
+    name; hybrid worktree wipe + runs-dir summary scan
+    refuse a truncated subset by name (partial wipe would
+    overlay stale files, partial runs scan could present a
+    stale run as latest; Board caller already catches to
+    honest null); anubis themes truncation named in
+    problems. Normal, exact-fit and missing dirs identical.
+    Zero readdirSync left outside
+    ra/src/server/bounded-dir.ts. Proof:
+    `ra/tests/readdir-tail-bounds.test.ts` 5/0 registered,
+    cap exports absent pre-fix at 6434b04; neighbours 81/0
+    (8 files); full ra offline temp-HOME 4 chunks 5,635
+    pass / 2 skip / 5 fail (2 pack-inventory temp-HOME env
+    + 1 brand drift + 1 tmp-leak meta 5s timeout, solo
+    real-HOME after regen 29/0 incl. new pins; 1 chunk-00
+    5s timeout unnamed/unproven under contention) ->
+    effective 5,639/2skip + 1 unproven, NOT clean green;
+    anubis full 490/5skip/0 (49 files). Capture
+    `docs/assets/w1m-readdir-tail-bounds.txt`. Non-UI, no
+    screenshot. Residual next: readdir tail CLOSED; next
+    W1-m audit candidates unverified (async readdir /
+    opendir outside helper, glob walks) or next queued
+    ROADMAP item.
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

@@ -1,0 +1,10 @@
+W1-m packs/stores/bench/themes readdir bounds (tail close) — 2026-12-20 HEAD 071d694
+packs/init: PACK_INIT_DIR_SCAN_MAX=4096/dir PROVISIONAL streaming; truncation named in layout notes
+plugins/stores: STORE_DIR_SCAN_MAX=4096/dir; downstream caps unchanged; legacy .clinerules by stat
+bench/harvest: prune per-dir scan bounded by remaining scanned budget; truncated refuses by name
+bench/hybrid: HYBRID_DIR_SCAN_MAX=4096; worktree wipe + runs scan refuse truncated subset by name
+anubis themes: USER_THEME_DIR_SCAN_MAX=4096; truncation named in problems
+zero readdirSync left outside ra/src/server/bounded-dir.ts
+new pins 5/0, neighbours 81/0 (8 files), pre-fix cap exports absent at 6434b04
+full ra offline temp-HOME 4 chunks 5635 pass / 2 skip / 5 fail (2 pack-inventory env + brand drift + tmp-leak timeout solo 29/0 after regen; 1 chunk-00 timeout unproven) -> effective 5639/2skip + 1 unproven NOT clean green
+anubis full 490 pass / 5 skip / 0 fail (49 files)

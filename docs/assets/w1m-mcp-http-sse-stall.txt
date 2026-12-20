@@ -1,0 +1,3 @@
+MCP HTTP request to https://mcp.example.com/mcp?token=%5Bredacted%5D timed out after 60 ms — check the server is reachable, then run: ra mcp status
+stream cancelled: true
+happy serverInfo: fake, stream cancelled: true

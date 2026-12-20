@@ -252,14 +252,16 @@ async function readMcpBodyCapped(res: Response, cap: number, what: string, deadl
 }
 
 /** Race work against a named deadline so a fetch impl that ignores the
- *  abort signal still cannot hang the caller past the timeout. */
-async function raceMcpDeadline<T>(work: Promise<T>, timeoutMs: number, what: string, callerSignal?: AbortSignal): Promise<T> {
+ *  abort signal still cannot hang the caller past the timeout. When the
+ *  deadline/abort wins, onAbandon runs so the abandoned work's stream
+ *  is cancelled, not left open behind the caller's back. */
+async function raceMcpDeadline<T>(work: Promise<T>, timeoutMs: number, what: string, callerSignal?: AbortSignal, onAbandon?: () => void): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} timed out after ${timeoutMs} ms — check the server is reachable, then run: ra mcp status`)), timeoutMs);
+    timer = setTimeout(() => { onAbandon?.(); reject(new Error(`${what} timed out after ${timeoutMs} ms — check the server is reachable, then run: ra mcp status`)); }, timeoutMs);
     if (callerSignal) {
-      onAbort = () => reject(new Error(`${what} cancelled by caller`));
+      onAbort = () => { onAbandon?.(); reject(new Error(`${what} cancelled by caller`)); };
       if (callerSignal.aborted) onAbort();
       else callerSignal.addEventListener("abort", onAbort, { once: true });
     }
@@ -618,11 +620,19 @@ export class McpHttpClient {
   }
 
   private async send(msg: unknown): Promise<JsonRpcResponse | null> {
-    return raceMcpDeadline(this.sendInner(msg), this.timeoutMs,
-      `MCP HTTP request to ${redactMcpUrl(this.config.url)}`, this.signal);
+    // Abandon registry: sendInner registers how to cancel whatever
+    // stream it currently holds; if the deadline/abort wins first
+    // (incl. before fetch answers), registration cancels immediately.
+    let abandon: (() => void) | undefined;
+    let abandoned = false;
+    const registerAbandon = (fn: () => void) => { abandon = fn; if (abandoned) fn(); };
+    return raceMcpDeadline(this.sendInner(msg, registerAbandon), this.timeoutMs,
+      `MCP HTTP request to ${redactMcpUrl(this.config.url)}`, this.signal,
+      () => { abandoned = true; abandon?.(); });
   }
 
-  private async sendInner(msg: unknown): Promise<JsonRpcResponse | null> {
+  private async sendInner(msg: unknown, registerAbandon: (fn: () => void) => void): Promise<JsonRpcResponse | null> {
+    const deadlineAt = Date.now() + this.timeoutMs;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       ...(this.config.headers ?? {}),
@@ -647,6 +657,7 @@ export class McpHttpClient {
         throw new Error(`MCP HTTP request to ${redactMcpUrl(this.config.url)} timed out after ${this.timeoutMs} ms — check the server is reachable, then run: ra mcp status`);
       throw new Error(`MCP HTTP request to ${redactMcpUrl(this.config.url)} failed (${scrubMcpText(e instanceof Error ? e.message : String(e)).slice(0, 200)}) — check the server is reachable, then run: ra mcp status`);
     }
+    registerAbandon(() => { void res.body?.cancel().catch(() => {}); });
     if (res.status === 401 || res.status === 403) throw mcpAuthErrorFromResponse(res, this.config.url);
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
@@ -658,11 +669,39 @@ export class McpHttpClient {
       // SSE: read the stream until we get our response
       const reader = res.body?.getReader();
       if (!reader) throw new Error("MCP HTTP: SSE stream without body");
+      registerAbandon(() => { void reader.cancel().catch(() => {}); });
       const decoder = new TextDecoder();
       let buffer = "";
       let received = 0;
       while (true) {
-        const { done, value } = await reader.read();
+        // Whole-read deadline inside the loop too: a stalled stream is
+        // cancelled and named here, never abandoned by the outer race.
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let onAbort: (() => void) | undefined;
+        try {
+          chunk = await Promise.race([
+            reader.read(),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error(
+                `MCP HTTP request to ${redactMcpUrl(this.config.url)} timed out after ${this.timeoutMs} ms — check the server is reachable, then run: ra mcp status`)),
+                Math.max(0, deadlineAt - Date.now()));
+              if (this.signal) {
+                onAbort = () => reject(new Error(
+                  `MCP HTTP request to ${redactMcpUrl(this.config.url)} cancelled by caller`));
+                if (this.signal.aborted) onAbort();
+                else this.signal.addEventListener("abort", onAbort, { once: true });
+              }
+            }),
+          ]);
+        } catch (e) {
+          await reader.cancel().catch(() => {});
+          throw e;
+        } finally {
+          if (timer) clearTimeout(timer);
+          if (this.signal && onAbort) this.signal.removeEventListener("abort", onAbort);
+        }
+        const { done, value } = chunk;
         if (done) break;
         received += value.byteLength;
         if (received > this.maxBodyBytes) {

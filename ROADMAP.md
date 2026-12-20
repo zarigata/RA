@@ -2082,6 +2082,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     directory's names before the scan bound; bench/harvest,
     escalation, sandbox pointers, cli.ts ad-hoc reads — next audit
     candidates (unverified).
+  - [x] **W1-m residual: bench/harvest read bounds** **DONE
+    2026-12-20 (loop iteration):** audit verdict real in part —
+    bench JSON/meta/task.md/summary/rows reads already bounded and
+    harvest git buffers already capped, but pinTask hashed fixture
+    files whole unbounded with no entry/depth cap, mergeability
+    snapshotTree read agent-written candidate files whole unbounded
+    (dirs/depth uncounted), harvest scan/n unclamped (NaN/Infinity
+    reached git), prune walk uncapped, generated task.md read back
+    whole. Now `streamFileIntoHash` (64 KiB chunks, stat-first
+    non-file refusal, retain-only-within-cap): pin/snapshot digests
+    byte-identical to whole-read hashing, proven against the old
+    algorithm; pin caps PROVISIONAL 20,000 entries / depth 64 named
+    ProtocolError (never a truncated pin), snapshot 20,000 scanned /
+    depth 64 named throw (grader error, never pass), text retained
+    only within 1 MiB style cap, empty/binary semantics unchanged;
+    harvest scan clamp 5,000, n clamp 50, NaN/Infinity fall back to
+    defaults, prune caps 100,000 scanned / depth 64, task.md bounded
+    1 MiB. Normal sizes unchanged. Proof:
+    `ra/tests/bench-harvest-read-bounds.test.ts` 4/0 registered
+    offline; scoped neighbours 51/0 across 3 files. Full ra offline
+    temp-HOME 4 parallel chunks 5,571 pass / 2 skip / 10 fail — 2
+    pack-inventory temp-HOME env (known) + brand drift (regen
+    --write, solo 12/0) + 7 CLI-spawn 5s timeouts under parallel/
+    fleet load; settled rerun of 6 failing files 79 pass / 5 fail,
+    all 5 still 5s CLI timeouts under load, untouched paths — NOT a
+    clean full green. Anubis 490 pass / 5 skip / 0 fail. Capture
+    `docs/assets/w1m-bench-harvest-read-bounds.txt`. Non-UI, no Board
+    screenshot. Residual: readdirSync still materialises one
+    directory's names before scan bounds; copyTree/treeBytes walks
+    (copy/stat only) uncapped; escalation, sandbox pointers, cli.ts
+    ad-hoc reads — next audit candidates (unverified).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

@@ -18,7 +18,8 @@
 //   a same-day re-run re-measures against the same baseline and
 //   overwrites today's snapshot (idempotent daily invocation).
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { resolveInputs, runWorkflow, type WorkflowRunRecord } from "../workflows/index.ts";
 import metaWatch from "../../../workflows/meta-watch.ts";
@@ -78,6 +79,11 @@ export interface BoardResult {
 
 export class MetaWatchConfigError extends Error {}
 
+/** Sources-config read cap (W1-m, PROVISIONAL): shipped config is 250 B. */
+export const META_WATCH_CONFIG_MAX_BYTES = 1024 * 1024;
+/** Snapshot/rows read cap (W1-m, PROVISIONAL): real snapshots are ~3 KiB. */
+export const META_WATCH_SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024;
+
 const BOARD_RE = /^[a-z0-9][a-z0-9-]*$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -87,13 +93,16 @@ function configFail(detail: string): never {
 
 /** Load + validate the live-sources config. Errors name file + key + shape. */
 export function loadSourcesConfig(path: string): MetaWatchSourcesConfig {
-  if (!existsSync(path)) configFail(`${path}: file not found — expected the meta-watch live-sources config`);
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(path, "utf8"));
-  } catch {
+  // Stat-first cap (W1-m): a huge/hostile config was read whole and
+  // a fifo blocked the daily run; refuse both by name.
+  const bounded = readJsonFileBounded(path, META_WATCH_CONFIG_MAX_BYTES);
+  if (!bounded.ok) {
+    if (bounded.reason === "missing") configFail(`${path}: file not found — expected the meta-watch live-sources config`);
+    if (bounded.reason === "too_large") configFail(`${path}: is ${bounded.size} bytes, over the ${META_WATCH_CONFIG_MAX_BYTES}-byte cap — refusing to read it whole`);
+    if (bounded.reason === "unreadable") configFail(`${path}: not a readable regular file — refusing to open it`);
     configFail(`${path}: invalid JSON — expected {version, threshold, fetchTimeoutMs, sources:[{board, name, url}]}`);
   }
+  const raw: unknown = bounded.value;
   const cfg = raw as Partial<MetaWatchSourcesConfig>;
   if (typeof cfg !== "object" || cfg === null) configFail(`${path}: expected a JSON object`);
   if (typeof cfg.threshold !== "number" || !(cfg.threshold >= 0)) configFail(`${path}: threshold: expected a non-negative number`);
@@ -140,13 +149,19 @@ export function loadPreviousSnapshot(storeDir: string, board: string, date: stri
     .sort();
   const latest = dates[dates.length - 1];
   if (!latest) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(join(dir, `${latest}.json`), "utf8")) as SavedSnapshot;
-    if (!Array.isArray(parsed.rows)) return null;
-    return parsed;
-  } catch {
+  // Stat-first cap (W1-m): oversize/fifo baseline is named and
+  // treated as no baseline (delta stays honestly null), never
+  // read whole or blocked on; file left untouched.
+  const bounded = readJsonFileBounded(join(dir, `${latest}.json`), META_WATCH_SNAPSHOT_MAX_BYTES);
+  if (!bounded.ok) {
+    if (bounded.reason === "too_large" || bounded.reason === "unreadable") {
+      console.warn(`meta-watch: previous snapshot ${join(dir, `${latest}.json`)} ${bounded.reason === "too_large" ? `is ${bounded.size} bytes, over the ${META_WATCH_SNAPSHOT_MAX_BYTES}-byte cap` : "is not a readable regular file"} — measuring with no baseline, file left untouched.`);
+    }
     return null;
   }
+  const parsed = bounded.value as SavedSnapshot;
+  if (!parsed || !Array.isArray(parsed.rows)) return null;
+  return parsed;
 }
 
 export function saveSnapshot(storeDir: string, snapshot: SavedSnapshot): string {
@@ -163,8 +178,17 @@ export function saveSnapshot(storeDir: string, snapshot: SavedSnapshot): string 
  * the snapshotFile path and the driver reads them back from disk.
  */
 export function extractRows(snapshotFilePath: string): SnapshotRow[] {
+  // Stat-first cap (W1-m): the workflow-written rows file is
+  // fetch-shaped data; oversize/fifo yields no rows, named.
+  const bounded = readJsonFileBounded(snapshotFilePath, META_WATCH_SNAPSHOT_MAX_BYTES);
+  if (!bounded.ok) {
+    if (bounded.reason === "too_large" || bounded.reason === "unreadable") {
+      console.warn(`meta-watch: fetched rows file ${snapshotFilePath} ${bounded.reason === "too_large" ? `is ${bounded.size} bytes, over the ${META_WATCH_SNAPSHOT_MAX_BYTES}-byte cap` : "is not a readable regular file"} — treating as no rows.`);
+    }
+    return [];
+  }
   try {
-    const rows = JSON.parse(readFileSync(snapshotFilePath, "utf8")) as unknown;
+    const rows = bounded.value as unknown;
     if (!Array.isArray(rows)) return [];
     return rows
       .filter((r): r is SnapshotRow => !!r && typeof r === "object" && typeof (r as SnapshotRow).model === "string" && typeof (r as SnapshotRow).rank === "number")

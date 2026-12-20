@@ -1,0 +1,12 @@
+W1-m residual: meta-watch daily/loop-health read bounds (2026-12-20)
+Audit REAL: daily.ts read sources config, previous snapshot, and
+fetched rows file unbounded (readFileSync+JSON.parse; huge file
+OOMs the daily run, fifo blocks it); loop-health stat cap was
+fifo-unsafe (fifo size 0 passes cap, read blocks Board build).
+Caps PROVISIONAL: config 1 MiB (shipped 250 B, refused by name),
+snapshot/rows 8 MiB (real ~3 KiB; oversize baseline = named
+no-baseline, rows = named empty, files untouched), loop-health
+2 MiB cap unchanged, now fifo-safe via shared helper.
+Proof: ra/tests/meta-watch-read-bounds.test.ts 5/0, pre-fix
+control fails (cap exports absent), scoped neighbours 25/0
+(3 files incl. new). Non-UI, no Board screenshot.

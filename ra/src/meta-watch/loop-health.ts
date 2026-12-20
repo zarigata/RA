@@ -20,7 +20,8 @@
 // gate — the surface is read-only data addition; the scheduled loop
 // itself still waits on that gate (ROADMAP P6.5).
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 
@@ -74,8 +75,13 @@ const EMPTY: LoopHealth = {
 };
 
 function readJsonCapped(path: string): unknown {
-  if (statSync(path).size > LOOP_HEALTH_FILE_BYTES) throw new Error("oversize");
-  return JSON.parse(readFileSync(path, "utf8")) as unknown;
+  // Stat-first via the shared helper (W1-m): the old size check was
+  // fifo-unsafe — a fifo reports size 0, passed the cap, then
+  // readFileSync blocked the Board state build. Non-files and
+  // oversize now throw into the corrupt count, never opened.
+  const bounded = readJsonFileBounded(path, LOOP_HEALTH_FILE_BYTES);
+  if (!bounded.ok) throw new Error(bounded.reason);
+  return bounded.value;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

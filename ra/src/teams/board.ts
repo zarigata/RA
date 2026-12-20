@@ -4,7 +4,8 @@
 //   mailbox.jsonl  — coordinator ⇄ specialist messages (append-only)
 //   mission.log    — human-readable activity log (append-only)
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, appendFileSync, readdirSync, renameSync } from "node:fs";
+import { readJsonFileBounded, readTextFileTail } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { UsageError } from "../exit-codes.ts";
@@ -46,6 +47,10 @@ export interface MailMessage {
   text: string;
 }
 
+/** PROVISIONAL caps for team store reads (W1-m residual). */
+export const TEAM_BOARD_MAX_BYTES = 8 * 1024 * 1024;
+export const TEAM_MAILBOX_TAIL_BYTES = 4 * 1024 * 1024;
+
 const teamsRoot = (override?: string): string => override ?? join(homedir(), ".ra", "teams");
 
 const now = (): string => new Date().toISOString();
@@ -60,8 +65,16 @@ const BOARD_STATUSES = new Set(["active", "completed", "partial", "failed"]);
  */
 export function loadBoardData(path: string, name: string): TeamBoardData {
   const fresh = (): TeamBoardData => ({ name, mission: "", status: "active", createdAt: now(), updatedAt: now(), cards: [] });
+  // W1-m: stat-first cap. Oversize is NOT corruption — the board may
+  // be valid resumable state, so refuse by name and leave the file
+  // untouched (no rename, no fresh-board overwrite on next flush).
+  const bounded = readJsonFileBounded(path, TEAM_BOARD_MAX_BYTES);
+  if (!bounded.ok && bounded.reason === "too_large") {
+    throw new Error(`team board ${path} is ${bounded.size} bytes, over the ${TEAM_BOARD_MAX_BYTES}-byte read cap — left untouched; trim or archive it, then retry`);
+  }
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+    if (!bounded.ok) throw new Error(`board ${bounded.reason}`);
+    const parsed: unknown = bounded.value;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not a board object");
     const b = parsed as Record<string, unknown>;
     const cards: BoardCard[] = [];
@@ -198,8 +211,11 @@ export class TeamBoard {
 
   readMail(to?: string, limit = 50): MailMessage[] {
     const path = join(this.dir, "mailbox.jsonl");
-    if (!existsSync(path)) return [];
-    const all = readFileSync(path, "utf-8").split("\n").filter(Boolean)
+    // W1-m: append-only log — read the newest tail only (parity with
+    // the routing journal), never the whole history into memory.
+    const tail = readTextFileTail(path, TEAM_MAILBOX_TAIL_BYTES);
+    if (!tail.ok) return [];
+    const all = tail.text.split("\n").filter(Boolean)
       .map((l) => { try { return JSON.parse(l) as MailMessage; } catch { return null; } })
       .filter((m): m is MailMessage => !!m && typeof m.ts === "string" && typeof m.from === "string" && typeof m.to === "string" && typeof m.text === "string");
     return (to ? all.filter((m) => m.to === to || m.to === "*") : all).slice(-limit);
@@ -218,7 +234,9 @@ export function listTeamBoards(rootOverride?: string): Array<{ name: string; sta
     .filter((d) => d.isDirectory())
     .map((d) => {
       try {
-        const b = JSON.parse(readFileSync(join(root, d.name, "board.json"), "utf-8")) as TeamBoardData;
+        const bounded = readJsonFileBounded(join(root, d.name, "board.json"), TEAM_BOARD_MAX_BYTES);
+        if (!bounded.ok) throw new Error(bounded.reason);
+        const b = bounded.value as TeamBoardData;
         return {
           name: d.name,
           status: typeof b.status === "string" ? b.status : "unknown",

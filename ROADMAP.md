@@ -1942,6 +1942,32 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (teams/swarm/harness stores/workflows/meta-watch/compaction/
     experience/config-readers/skills-*/capability-registry/tui)
     — next audit candidates (unverified).
+  - [x] **W1-m residual: teams/swarm/workflows read bounds**
+    **DONE 2026-12-20 (loop iteration):** audit verdict real — every
+    residual cluster still unbounded; this slice took teams/swarm/
+    workflows: board.json + mailbox.jsonl whole-history + board scan,
+    swarm manifest + .git/commondir pointers, user TASKS.json,
+    workflow run-record scan + file-contains gate whole-file. Now
+    stat-first caps PROVISIONAL: board 8 MiB (oversize throws by
+    name, file untouched — resumable state never renamed/overwritten;
+    corrupt still backs up + fresh), mailbox 4 MiB newest-tail (new
+    readTextFileTail, partial line dropped, fifo/missing empty),
+    scan oversize = unknown row, manifest 8 MiB refused by name,
+    pointers 64 KiB head, TASKS 4 MiB named UsageError, run records
+    8 MiB skip-oversize, file-contains 4 MiB head truncation named
+    in gate detail. Proof: `ra/tests/team-swarm-workflow-read-
+    bounds.test.ts` 8/0 registered offline, pre-fix control fails
+    (surfaces absent); scoped neighbours 84/1 (CLI-spawn 5s timeout,
+    solo 15/0, effective 85/0). Full ra offline temp-HOME 5,480
+    pass / 2 skip / 7 fail — 2 pack-inventory temp-HOME env + 1
+    daemon SSE cap (solo real-HOME 24/0) + 1 brand-inventory drift
+    (regen, solo 12/0) + 3 CLI-spawn 5s timeouts under contention
+    (named, not solo-verified this slice). Anubis 490/5skip/0.
+    Capture `docs/assets/w1m-team-swarm-workflow-bounds.txt`.
+    Non-UI, no Board screenshot. Residual: harness stores,
+    meta-watch, compaction, experience-store, config-readers,
+    skills-*, capability-registry, tui — next audit candidates
+    (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

@@ -107,3 +107,47 @@ export function readTextFileHead(path: string, maxBytes: number): BoundedHeadRes
     return { ok: false, reason: "unreadable", size };
   } finally { closeSync(fd); }
 }
+
+export type BoundedTailResult =
+  | { ok: true; text: string; bytes: number; size: number; truncated: boolean }
+  | { ok: false; reason: "missing" | "unreadable"; size?: number };
+
+/**
+ * Bounded tail read (W1-m residual, 2026-12-20): for append-only
+ * JSONL logs whose contract is "newest records" (team mailbox) —
+ * stat first, non-files refused without opening (fifo), then at
+ * most `maxBytes` read via fd from the end; a partial first line
+ * left by the cut is dropped, never parsed half-way.
+ */
+export function readTextFileTail(path: string, maxBytes: number): BoundedTailResult {
+  let size: number;
+  try {
+    const st = statSync(path);
+    if (!st.isFile()) return { ok: false, reason: "unreadable", size: st.size };
+    size = st.size;
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unreadable" };
+  }
+  const want = Math.min(maxBytes, size);
+  let fd: number;
+  try { fd = openSync(path, "r"); } catch { return { ok: false, reason: "unreadable", size }; }
+  try {
+    const buf = Buffer.alloc(want);
+    let off = 0;
+    while (off < want) {
+      const n = readSync(fd, buf, off, want - off, size - want + off);
+      if (n <= 0) break;
+      off += n;
+    }
+    let text = buf.subarray(0, off).toString("utf-8");
+    const truncated = size > off;
+    if (truncated) {
+      const nl = text.indexOf("\n");
+      text = nl >= 0 ? text.slice(nl + 1) : "";
+    }
+    return { ok: true, text, bytes: off, size, truncated };
+  } catch {
+    return { ok: false, reason: "unreadable", size };
+  } finally { closeSync(fd); }
+}

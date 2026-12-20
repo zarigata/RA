@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { join, resolve } from "node:path";
 import type { RaConfig } from "../../../anubis/src/config.ts";
 import { loadEnv } from "../../../anubis/src/env.ts";
@@ -11,6 +11,9 @@ import { UsageError } from "../exit-codes.ts";
 import { BRAND } from "../brand.ts";
 import { withAgentRun, currentScope } from "../execution.ts";
 import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, type CollectedToolCall } from "../run-events.ts";
+
+/** PROVISIONAL cap for the user-supplied swarm TASKS.json (W1-m). */
+export const SWARM_TASKS_MAX_BYTES = 4 * 1024 * 1024;
 
 export function agentCatalog(config: RaConfig, cwd = process.cwd()) {
   return visibleCatalog(cwd).map((entry) => {
@@ -78,14 +81,13 @@ export async function swarmCommand(args: string[], cwd: string, config: RaConfig
     const data = action === "status" ? loadSwarm(cwd, target) : applySwarm(cwd, target);
     return { data, text: formatSwarm(data), code: action === "apply" && data.status !== "applied" ? 1 : 0 };
   }
-  let tasks: unknown;
-  try {
-    tasks = JSON.parse(readFileSync(resolve(cwd, target), "utf-8"));
-  } catch (e) {
-    const code = (e as { code?: string })?.code;
-    if (code === "ENOENT") throw new Error(`swarm tasks file not found: ${resolve(cwd, target)} (fix: pass an existing TASKS.json path)`);
-    throw new UsageError(`swarm tasks file ${target} is not valid JSON: ${e instanceof Error ? e.message : String(e)} (fix the file — a JSON array of {id, prompt, files?} — then re-run)`);
+  const boundedTasks = readJsonFileBounded(resolve(cwd, target), SWARM_TASKS_MAX_BYTES);
+  if (!boundedTasks.ok) {
+    if (boundedTasks.reason === "missing") throw new Error(`swarm tasks file not found: ${resolve(cwd, target)} (fix: pass an existing TASKS.json path)`);
+    if (boundedTasks.reason === "too_large") throw new UsageError(`swarm tasks file ${target} is ${boundedTasks.size} bytes, over the ${SWARM_TASKS_MAX_BYTES}-byte read cap (fix: split the task list, then re-run)`);
+    throw new UsageError(`swarm tasks file ${target} is not valid JSON: ${boundedTasks.reason} (fix the file — a JSON array of {id, prompt, files?} — then re-run)`);
   }
+  const tasks: unknown = boundedTasks.value;
   const data = await withAgentRun({ label: "swarm", task: target, limits: config.agent_limits, tree: getActiveSubagentTracker(), parallel: true }, async () => {
     const env = loadEnv(ANUBIS_HOME);
     const manifest = await startSwarm({

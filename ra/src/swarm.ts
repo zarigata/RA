@@ -1,12 +1,17 @@
 // Coding teams work on isolated branches. Applying results is an explicit, atomic fast-forward.
 import { runGitCommand } from "./sandbox.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, statSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, renameSync, readdirSync, statSync, realpathSync } from "node:fs";
+import { readJsonFileBounded, readTextFileHead } from "./server/bounded-json.ts";
 import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { settledPool, checkRun, runSignal } from "./execution.ts";
 import { redact } from "../../anubis/src/redact.ts";
 import { sanitizeToolCalls, toolCallsFromError, type CollectedToolCall } from "./run-events.ts";
 import { BRAND } from "./brand.ts";
+
+/** PROVISIONAL caps for swarm store/pointer reads (W1-m residual). */
+export const SWARM_MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
+export const GIT_POINTER_HEAD_BYTES = 64 * 1024;
 
 export interface SwarmTask { id: string; prompt: string; model?: string; files?: string[] }
 export interface SwarmResult {
@@ -83,14 +88,16 @@ function discoverRepository(cwd: string): { repo: string; commonDir: string } | 
     if (st?.isFile()) {
       let gitDir: string;
       try {
-        const m = readFileSync(dotGit, "utf-8").match(/^gitdir:\s*(.+?)\s*$/m);
+        const head = readTextFileHead(dotGit, GIT_POINTER_HEAD_BYTES);
+        const m = head.ok ? head.text.match(/^gitdir:\s*(.+?)\s*$/m) : null;
         if (!m) return null;
         gitDir = resolve(dir, m[1]);
         if (!statSync(gitDir).isDirectory()) return null;
       } catch { return null; }
       let commonDir = gitDir;
       try {
-        const common = readFileSync(join(gitDir, "commondir"), "utf-8").trim();
+        const chead = readTextFileHead(join(gitDir, "commondir"), GIT_POINTER_HEAD_BYTES);
+        const common = chead.ok && !chead.truncated ? chead.text.trim() : "";
         if (common) commonDir = resolve(gitDir, common);
       } catch { /* no commondir: gitDir is the common dir (submodule) */ }
       return { repo: canonical(dir), commonDir: canonical(commonDir) };
@@ -130,7 +137,9 @@ function save(manifest: SwarmManifest): void {
 function readManifest(repo: string, root: string, id: string): SwarmManifest {
   const path = join(root, id, "manifest.json");
   if (!existsSync(path)) throw new Error(`Swarm not found: ${id}`);
-  const manifest = JSON.parse(readFileSync(path, "utf-8")) as SwarmManifest;
+  const bounded = readJsonFileBounded(path, SWARM_MANIFEST_MAX_BYTES);
+  if (!bounded.ok) throw new Error(`Invalid swarm manifest${bounded.reason === "too_large" ? `: ${bounded.size} bytes, over the ${SWARM_MANIFEST_MAX_BYTES}-byte read cap` : ` (${bounded.reason})`}`);
+  const manifest = bounded.value as SwarmManifest;
   if (manifest.id !== id || manifest.repo !== repo || !Array.isArray(manifest.results)) throw new Error("Invalid swarm manifest");
   return manifest;
 }

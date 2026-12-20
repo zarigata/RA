@@ -1,0 +1,39 @@
+W1-m residual capture — teams/swarm/workflows read bounds
+(2026-12-20, RA build loop; non-UI slice, no Board screenshot)
+
+Audit verdict: REAL. Every cluster on the residual list still had
+unbounded whole-file reads (zero bounded-json imports). This slice
+took teams/swarm/workflows:
+- teams/board.ts board.json whole; mailbox.jsonl whole history on
+  every readMail; listTeamBoards scan whole per board
+- swarm.ts manifest.json whole; .git / commondir pointer files whole
+  on the Board state-build path
+- commands/teams.ts user-supplied TASKS.json whole
+- workflows/runs.ts run-record scan whole per record;
+  workflows/runner.ts file-contains gate read the checked file whole
+
+Fix: stat-first caps via server/bounded-json, all PROVISIONAL:
+team board 8 MiB (oversize throws by name, file left untouched —
+valid resumable state is never renamed away or overwritten by a
+fresh board; corrupt still backs up + fresh as before), mailbox
+4 MiB newest-tail (new readTextFileTail helper, partial first line
+dropped, fifo/missing = empty), board scan oversize = unknown row,
+swarm manifest 8 MiB refused by name, .git/commondir 64 KiB head
+(truncated commondir ignored, gitdir line still found), TASKS.json
+4 MiB named UsageError (missing/dir semantics preserved), run
+records 8 MiB skip-oversize like corrupt, file-contains 4 MiB head
+with truncation named in the gate detail. Normal sizes unchanged.
+
+Proof: ra/tests/team-swarm-workflow-read-bounds.test.ts 8/0
+registered offline (sparse oversize, fifo, untouched-board,
+tail-newest, scan rows, gate head/truncation pins); pre-fix control
+fails (surfaces absent). Scoped neighbours 84/1 — sole red a
+CLI-spawn 5s timeout under contention, solo rerun 15/0, effective
+85/0. Full-suite numbers in ROADMAP tick.
+
+Residual (next audit candidates, unverified): harness
+defaults/audit/iterate/selector stores, meta-watch
+daily/loop-health, compaction, experience-store, config-readers
+(approvals/mcp-cli/trust/brand-migration/config-cli), skills-*
+(provenance/usage/import/remove/export/mcp-skills), capability-
+registry, tui app/legacy reads. Audit before claiming.

@@ -4,10 +4,14 @@
 // the daemon. The runner writes a checkpoint after every wave, so a
 // crashed run still leaves an honest partial record.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { WorkflowRunRecord } from "./types.ts";
+
+/** PROVISIONAL cap for one workflow run record (W1-m residual). */
+export const WORKFLOW_RUN_RECORD_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Run-record directory (RA_WORKFLOWS_RUNS_DIR overrides — tests/demos). */
 export function defaultRunsDir(): string {
@@ -26,12 +30,10 @@ export function listWorkflowRuns(runsDir = defaultRunsDir()): WorkflowRunRecord[
   if (!existsSync(runsDir)) return [];
   const out: WorkflowRunRecord[] = [];
   for (const file of readdirSync(runsDir).filter((f) => f.endsWith(".json")).sort().reverse()) {
-    try {
-      const record = JSON.parse(readFileSync(join(runsDir, file), "utf-8")) as WorkflowRunRecord;
-      if (record && typeof record.id === "string" && typeof record.workflow === "string") out.push(record);
-    } catch {
-      /* skip corrupt record */
-    }
+    const bounded = readJsonFileBounded(join(runsDir, file), WORKFLOW_RUN_RECORD_MAX_BYTES);
+    if (!bounded.ok) continue; /* skip corrupt/oversize record */
+    const record = bounded.value as WorkflowRunRecord;
+    if (record && typeof record.id === "string" && typeof record.workflow === "string") out.push(record);
   }
   return out.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }

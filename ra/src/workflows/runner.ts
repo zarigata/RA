@@ -13,7 +13,8 @@
 // BudgetError (exit 5). A failed gate with onFail "stop" ends the
 // run as failed (exit 1); routing recovers and annotates.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readTextFileHead } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { estimateCost } from "../../../anubis/src/cost.ts";
 import { loadRaConfig, type RaConfig } from "../../../anubis/src/config.ts";
@@ -47,6 +48,9 @@ import {
 } from "./types.ts";
 import { ancestorsOf, dependencyGraph, validateWorkflow } from "./validate.ts";
 import { readProcOutputCapped } from "../proc-output.ts";
+
+/** PROVISIONAL head cap for file-contains gate checks (W1-m). */
+export const WORKFLOW_FILE_CONTAINS_HEAD_BYTES = 4 * 1024 * 1024;
 
 export interface WorkflowRunOptions {
   cwd: string;
@@ -551,9 +555,10 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
         detail = `${check.path} ${pass ? "exists" : "missing"}`;
       } else if (check.kind === "file-contains") {
         const path = join(opts.cwd, renderTemplate(check.path, ctx));
-        const text = existsSync(path) ? readFileSync(path, "utf-8") : "";
+        const head = readTextFileHead(path, WORKFLOW_FILE_CONTAINS_HEAD_BYTES);
+        const text = head.ok ? head.text : "";
         pass = new RegExp(check.pattern).test(text);
-        detail = `${check.path} ${pass ? "matches" : "does not match"} /${check.pattern}/`;
+        detail = `${check.path} ${pass ? "matches" : "does not match"} /${check.pattern}/${head.ok && head.truncated ? ` (searched first ${WORKFLOW_FILE_CONTAINS_HEAD_BYTES} of ${head.size} bytes)` : ""}`;
       } else if (check.kind === "step-summary") {
         pass = (outputs.get(check.step)?.summary ?? "").includes(check.includes);
         detail = `step '${check.step}' summary ${pass ? "contains" : "lacks"} '${check.includes}'`;

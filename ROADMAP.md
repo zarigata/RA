@@ -2028,6 +2028,28 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     provider-health, steer, usage-lanes, escalation, sandbox
     pointers, cli.ts ad-hoc reads — next audit candidates
     (unverified).
+  - [x] **W1-m residual: meta-watch daily/loop-health read
+    bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
+    real — daily.ts read sources config, previous snapshot, and
+    fetched rows file unbounded (huge file OOMs the daily run,
+    fifo blocks it); loop-health stat cap fifo-unsafe (size 0
+    passes, read blocks Board build). Now stat-first caps
+    PROVISIONAL via shared helper: config 1 MiB (shipped 250 B,
+    refused by name), snapshot/rows 8 MiB (real ~3 KiB; oversize
+    baseline = named no-baseline, rows = named empty, files
+    untouched), loop-health 2 MiB unchanged, fifo-safe.
+    Proof: `ra/tests/meta-watch-read-bounds.test.ts` 5/0
+    registered offline, pre-fix control fails (cap exports
+    absent); scoped neighbours 25/0 (3 files). Full ra offline
+    temp-HOME 4 chunks 5,563 pass / 2 skip / 4 fail — 2
+    pack-inventory temp-HOME env (known) + brand drift (regen
+    --write, solo green) + 1 daemon SSE-cap contention (solo
+    rerun green with new file 22/0) -> effective 5,565/2skip/2
+    env fail; anubis 490 pass / 5 skip / 0 fail across 49 files.
+    Capture `docs/assets/w1m-meta-watch-read-bounds.txt`.
+    Non-UI, no Board screenshot. Residual: compaction, tui,
+    bench/harvest, escalation, sandbox pointers, cli.ts ad-hoc
+    reads — next audit candidates (unverified).
   - [x] **W1-m residual: skills read bounds** **DONE
     2026-12-20 (loop iteration):** audit verdict real for
     discovery/provenance/usage/remove; import/export support

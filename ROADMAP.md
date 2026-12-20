@@ -2533,6 +2533,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     screenshot. Residual next: diagnostics.ts tail-slice parsing
     (early diagnostics dropped unnamed) / mistral-5-nano profile
     / MCP-skills GA parity audit (2026-12-20 meta-watch queue).
+  - [x] **W1-m residual: diagnostics.ts tail-slice parsing**
+    **DONE 2026-12-20 (loop iteration, 295f202):** audit verdict
+    real, worse than queued — `diagnoseFile` ignored runCommand's
+    truncation flags (early diagnostics dropped unnamed, tail
+    presented as complete), parsed `stderr || stdout` (stderr noise
+    hid stdout errors), ignored `timedOut`, dumped up to 100k chars
+    as one fallback message, and parse/format were unbounded
+    (reproduced: 5,000 diagnostics -> 142,782 formatted chars; one
+    90,005-char message). Now `diagnosticsFromCommandResult` parses
+    both streams (duplicates collapse), honesty notes first naming
+    truncated stream / timeout-incomplete, fallback is a bounded
+    named tail excerpt; `capDiagnostics` (PROVISIONAL 100 + named
+    omission marker, 500-char messages) bounds parse, format, and
+    LSP pull diagnostics. Small/clean results byte-clean. Proof:
+    `ra/tests/diagnostics-truncation-honesty.test.ts` 8/0 registered
+    offline (negative control pre-fix 0 pass, exports absent);
+    neighbours diagnostics+selfheal+front-door+tool-output 57/0;
+    full ra offline temp-HOME 4 chunks 5,661 pass / 3 fail / 2 skip
+    (2 pack-inventory temp-HOME env + 1 brand drift; solo real-HOME
+    brand+pack 19/0 after regen) -> effective 5,664/0 (prior 5,656
+    + 8 new); anubis full dir temp-HOME 490/5skip/0 (49 files).
+    Capture `docs/assets/w1m-diagnostics-truncation-honesty.txt`.
+    Non-UI, no screenshot. Residual next: mistral-5-nano profile /
+    MCP-skills GA parity audit (2026-12-20 meta-watch queue) or
+    next W1-m audit surface.
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

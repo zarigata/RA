@@ -2028,6 +2028,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     provider-health, steer, usage-lanes, escalation, sandbox
     pointers, cli.ts ad-hoc reads — next audit candidates
     (unverified).
+  - [x] **W1-m residual: skills read bounds** **DONE
+    2026-12-20 (loop iteration):** audit verdict real for
+    discovery/provenance/usage/remove; import/export support
+    walks already stat-capped + fifo-safe (audited, unchanged).
+    discoverSkills/getSkill/checkSkillsStrict read SKILL.md
+    unbounded, provenance read manifest + hash-read listed files
+    unbounded, usage counts read whole JSONL, remove inventory
+    read files before its cap check. Now stat-first caps
+    PROVISIONAL: SKILL.md 1 MiB (import 256 KiB, injection 8k;
+    oversize refused by name, still claims its name), manifest
+    1 MiB absent-if-oversize, hash-verify 8 MiB with size-mismatch
+    decided by stat alone, usage tail-read 16 MiB with
+    truncated:true reported, remove stat-before-read, export
+    SKILL.md bounded. Proof: `ra/tests/skills-read-bounds.test.ts`
+    4/0 registered offline, pre-fix cap exports absent; scoped
+    neighbours 226/0 (9 files). Full ra offline 5,017 pass / 6
+    fail (5 contention 5s timeouts under fleet load ~4-6 on 1.5
+    CPU + brand inventory stale, regenerated; settled rerun of
+    failing files 72/2 still timing out, brand+new 16/0) — NOT a
+    clean full green. Anubis not re-run (no anubis files touched;
+    481/2skip/0 at e5f94c6). Capture
+    `docs/assets/w1m-skills-bounds.txt`. Non-UI, no Board
+    screenshot. Residual: meta-watch daily/loop-health,
+    compaction, experience-store, tui, bench/harvest,
+    provider-health, steer, usage-lanes, escalation, sandbox
+    pointers, cli.ts ad-hoc reads — next audit candidates
+    (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

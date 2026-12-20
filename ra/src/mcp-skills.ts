@@ -1,5 +1,12 @@
-// mcp-skills.ts — Skills-over-MCP client (ROADMAP 2026-12-07 meta-watch,
-// SEP-2640 Beta shape: skills/list + skills/get).
+// mcp-skills.ts — Skills-over-MCP client (ROADMAP 2026-12-07 meta-watch;
+// SEP-2640 GA audit 2026-12-20, docs/MCP_SKILLS_GA_AUDIT.md).
+//
+// Two wire shapes: GA (SEP-2640 Final) entries {uri, frontmatter,
+// resources: manifest|"dynamic"} — skills/get by URI returns metadata
+// only, bytes come from resources/read and MUST verify against the
+// manifest (raw size + SHA-256) and frontmatter field-by-field before
+// use; approval binds the complete URI+digest set. Legacy Beta shape
+// (skills/get {name} -> inline content) kept tolerant for older servers.
 //
 // Trust model: approving a server must NOT approve instructions it can
 // rewrite later. A skill's content is pinned by sha256 digest at explicit
@@ -30,12 +37,23 @@ const APPROVALS_MAX_BYTES = 4 * 1024 * 1024;
 const APPROVALS_MAX_ENTRIES = 4096;
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 
+export interface McpSkillManifestEntry { uri: string; digest: string; size: number }
+
 export interface McpSkillSummary {
   name: string;
   description?: string;
   /** Server-declared digest if it sent a well-formed one (advisory only;
    *  the pin that matters is computed locally over fetched content). */
   declaredDigest?: string;
+  /** GA shape: SKILL.md resource URI (identity is server + uri). */
+  uri?: string;
+  /** GA shape: validated complete file manifest (<=512 files, <=16 MiB). */
+  manifest?: McpSkillManifestEntry[];
+  /** GA shape: server declared resources:"dynamic" (no manifest to verify;
+   *  the local content-digest pin still applies). */
+  dynamic?: boolean;
+  /** GA shape: frontmatter as listed, for field-by-field comparison. */
+  frontmatter?: Record<string, unknown>;
 }
 
 export interface McpSkillList {
@@ -69,6 +87,104 @@ function cleanText(v: unknown, cap: number): string {
   return typeof v === "string" ? scrubMcpText(v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")).slice(0, cap) : "";
 }
 
+
+const DIGEST_RE = /^sha256:[0-9a-f]{64}$/i;
+
+/** Validate a GA resources manifest. Returns entries or a refusal reason. */
+export function parseMcpSkillManifest(raw: unknown, skillUri: string):
+  { manifest: McpSkillManifestEntry[] } | { error: string } {
+  if (!Array.isArray(raw) || raw.length === 0) return { error: "manifest empty/not array" };
+  if (raw.length > 512) return { error: `manifest ${raw.length} files over 512 cap` };
+  const out: McpSkillManifestEntry[] = [];
+  const seen = new Set<string>();
+  let total = 0;
+  for (const item of raw) {
+    const e = item as { uri?: unknown; digest?: unknown; size?: unknown } | null;
+    const uri = typeof e?.uri === "string" ? e.uri.trim() : "";
+    if (!uri || uri.length > 2048 || /[\u0000-\u001f\u007f]/.test(uri)) return { error: "manifest entry bad uri" };
+    if (seen.has(uri)) return { error: `manifest duplicate uri ${uri.slice(0, 64)}` };
+    seen.add(uri);
+    if (typeof e?.digest !== "string" || !DIGEST_RE.test(e.digest.trim()))
+      return { error: `manifest entry ${uri.slice(0, 64)} bad digest` };
+    if (typeof e?.size !== "number" || !Number.isInteger(e.size) || e.size < 0 || e.size > MCP_SKILL_MAX_BYTES)
+      return { error: `manifest entry ${uri.slice(0, 64)} bad size` };
+    total += e.size;
+    if (total > MCP_SKILL_MAX_BYTES) return { error: "manifest total over 16 MiB cap" };
+    out.push({ uri, digest: e.digest.trim().toLowerCase(), size: e.size });
+  }
+  if (!seen.has(skillUri)) return { error: "manifest does not include SKILL.md uri" };
+  return { manifest: out };
+}
+
+/** Approval binding for GA skills: digest over the complete URI+digest+size
+ *  set (order-independent; any added/removed/changed file changes it). */
+export function mcpSkillManifestDigest(manifest: McpSkillManifestEntry[]): string {
+  const rows = [...manifest].sort((a, b) => a.uri.localeCompare(b.uri))
+    .map((e) => `${e.uri}\0${e.digest}\0${e.size}`).join("\n");
+  return `sha256:${createHash("sha256").update(rows).digest("hex")}`;
+}
+
+/** GA host MUST: verify fetched raw bytes against manifest size + SHA-256. */
+export function verifyMcpSkillFile(entry: McpSkillManifestEntry, bytes: Uint8Array): string | null {
+  if (bytes.byteLength !== entry.size)
+    return `size mismatch for ${entry.uri.slice(0, 64)}: manifest ${entry.size}, fetched ${bytes.byteLength}`;
+  const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  if (digest !== entry.digest)
+    return `digest mismatch for ${entry.uri.slice(0, 64)}: manifest ${entry.digest}, fetched ${digest}`;
+  return null;
+}
+
+/** Scalar YAML frontmatter subset (key: value) from a SKILL.md head. */
+export function parseSkillFrontmatter(md: string): Record<string, string> | null {
+  if (!md.startsWith("---\n") && !md.startsWith("---\r\n")) return null;
+  const end = md.indexOf("\n---", 3);
+  if (end < 0) return null;
+  const out: Record<string, string> = {};
+  for (const line of md.slice(4, end).split(/\r?\n/)) {
+    const m = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (m) out[m[1]!] = m[2]!.trim().replace(/^["']|["']$/g, "");
+  }
+  return out;
+}
+
+/** GA host MUST: listed frontmatter vs SKILL.md frontmatter, field-by-field
+ *  for scalar fields. Returns mismatching field names (empty = match). */
+export function frontmatterMismatches(listed: Record<string, unknown>, md: string): string[] {
+  const parsed = parseSkillFrontmatter(md);
+  if (!parsed) return ["(no frontmatter in SKILL.md)"];
+  const bad: string[] = [];
+  for (const [k, v] of Object.entries(listed)) {
+    if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") continue;
+    if (parsed[k] !== String(v)) bad.push(k);
+  }
+  return bad;
+}
+
+/** Parse one GA entry {uri, frontmatter, resources}. Null = not GA shape;
+ *  {error} = GA-shaped but invalid (refuse by name, never downgrade). */
+export function parseGaSkillEntry(entry: unknown):
+  { summary: McpSkillSummary } | { error: string } | null {
+  const e = entry as { uri?: unknown; frontmatter?: unknown; resources?: unknown } | null;
+  if (!e || typeof e !== "object" || typeof e.uri !== "string" ||
+      !e.frontmatter || typeof e.frontmatter !== "object" || Array.isArray(e.frontmatter))
+    return null;
+  const uri = e.uri.trim();
+  const fm = e.frontmatter as Record<string, unknown>;
+  const name = typeof fm.name === "string" ? fm.name.trim() : "";
+  if (!uri || uri.length > 2048 || /[\u0000-\u001f\u007f]/.test(uri))
+    return { error: `${name.slice(0, 64) || "(unnamed)"} (bad uri)` };
+  if (!NAME_RE.test(name) || name.length > 128)
+    return { error: `${name.slice(0, 64) || "(unnamed)"} (bad frontmatter name)` };
+  const summary: McpSkillSummary = { name, uri, frontmatter: fm };
+  const description = cleanText(fm.description, 2000);
+  if (description) summary.description = description;
+  if (e.resources === "dynamic") { summary.dynamic = true; return { summary }; }
+  const parsed = parseMcpSkillManifest(e.resources, uri);
+  if ("error" in parsed) return { error: `${name} (${parsed.error})` };
+  summary.manifest = parsed.manifest;
+  return { summary };
+}
+
 /** Hostile-safe skills/list parse: valid unique names, caps, scrubbed text. */
 export function parseMcpSkillList(result: unknown): McpSkillList {
   const raw = Array.isArray(result) ? result
@@ -81,6 +197,17 @@ export function parseMcpSkillList(result: unknown): McpSkillList {
   let truncated = false;
   for (const entry of raw) {
     if (skills.length >= MCP_SKILLS_MAX_ENTRIES) { truncated = true; break; }
+    const ga = parseGaSkillEntry(entry);
+    if (ga) {
+      if ("error" in ga) { if (refused.length < 32) refused.push(ga.error); continue; }
+      if (seen.has(ga.summary.name)) {
+        if (refused.length < 32) refused.push(`${ga.summary.name} (duplicate)`);
+        continue;
+      }
+      seen.add(ga.summary.name);
+      skills.push(ga.summary);
+      continue;
+    }
     const e = entry as { name?: unknown; description?: unknown; digest?: unknown } | null;
     const name = typeof e?.name === "string" ? e.name.trim() : "";
     if (!e || typeof e !== "object" || !NAME_RE.test(name) || name.length > 128) {
@@ -189,12 +316,68 @@ export async function listMcpSkills(
   return parseMcpSkillList(await pool.request(server, cfg, "skills/list", {}, ctxOf(opts)));
 }
 
+async function fetchGaSkill(
+  server: string, cfg: McpServerEntry, listed: McpSkillSummary, opts: McpSkillsOptions,
+): Promise<McpSkill> {
+  const pool = opts.pool ?? mcpPool;
+  // Refresh the entry by URI (GA: recover from stale metadata via skills/get).
+  let entry = listed;
+  try {
+    const got = await pool.request(server, cfg, "skills/get", { uri: listed.uri }, ctxOf(opts));
+    const wrapped = (got as { skill?: unknown } | null)?.skill ?? got;
+    const parsed = parseGaSkillEntry(wrapped);
+    if (parsed && "summary" in parsed && parsed.summary.uri === listed.uri) entry = parsed.summary;
+    else if (parsed && "error" in parsed)
+      throw new McpSkillError(`MCP skills/get error: refreshed entry refused: ${parsed.error}`);
+  } catch (err) {
+    if (err instanceof McpSkillError) throw err;
+    // Older GA-ish server without get-by-uri: listed entry stands.
+  }
+  const read = await pool.request(server, cfg, "resources/read", { uri: entry.uri }, ctxOf(opts));
+  const contents = (read as { contents?: unknown } | null)?.contents;
+  const first = Array.isArray(contents) ? contents[0] as
+    { uri?: unknown; text?: unknown; blob?: unknown } | undefined : undefined;
+  if (!first || (typeof first.text !== "string" && typeof first.blob !== "string"))
+    throw new McpSkillError(`MCP resources/read error: no text/blob content for '${entry.uri}'`);
+  if (typeof first.uri === "string" && first.uri !== entry.uri)
+    throw new McpSkillError(`MCP resources/read error: server answered '${first.uri.slice(0, 64)}' for requested '${entry.uri}' — refused by name`);
+  const bytes = typeof first.text === "string"
+    ? Buffer.from(first.text, "utf8") : Buffer.from(first.blob as string, "base64");
+  if (bytes.byteLength > MCP_SKILL_MAX_BYTES)
+    throw new McpSkillError(`MCP resources/read error: skill '${entry.name}' is ${bytes.byteLength} bytes, over the 16 MiB limit — refused by name`);
+  const content = bytes.toString("utf8");
+  if (entry.manifest) {
+    const skillMd = entry.manifest.find((m) => m.uri === entry.uri)!;
+    const bad = verifyMcpSkillFile(skillMd, bytes);
+    if (bad) throw new McpSkillError(`MCP skill verification failed by name: ${bad} — content refused, refresh/re-approve`);
+  }
+  const mismatches = entry.frontmatter ? frontmatterMismatches(entry.frontmatter, content) : [];
+  if (mismatches.length)
+    throw new McpSkillError(`MCP skill verification failed by name: frontmatter mismatch on ${mismatches.join(", ")} for '${entry.name}' — content refused`);
+  const description = entry.description ?? "";
+  return {
+    name: entry.name, description, content, bytes: bytes.byteLength,
+    // Manifest skills pin the complete URI+digest set; dynamic skills pin
+    // the fetched content digest (no manifest exists to bind).
+    digest: entry.manifest ? mcpSkillManifestDigest(entry.manifest)
+      : mcpSkillDigest(entry.name, description, content),
+  };
+}
+
 async function fetchMcpSkill(
   server: string, cfg: McpServerEntry, name: string, opts: McpSkillsOptions,
 ): Promise<McpSkill> {
   if (!NAME_RE.test(name) || name.length > 128)
     throw new McpSkillError(`MCP skills/get refused by name: invalid skill name '${name.slice(0, 64)}'`);
   const pool = opts.pool ?? mcpPool;
+  // Discovery first (GA shape lives in the listing); a broken list falls
+  // back to the legacy get-by-name so older servers keep working.
+  let listed: McpSkillSummary | undefined;
+  try {
+    listed = (await listMcpSkills(server, cfg, opts)).skills.find((sk) => sk.name === name);
+  } catch { /* broken list: legacy get-by-name below */ }
+  // A GA-listed skill never downgrades to legacy inline content on error.
+  if (listed?.uri) return fetchGaSkill(server, cfg, listed, opts);
   return parseMcpSkill(await pool.request(server, cfg, "skills/get", { name }, ctxOf(opts)), name);
 }
 

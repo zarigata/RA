@@ -188,3 +188,103 @@ describe("MCP skills digest-bound approval", () => {
     await pool2.closeAll();
   });
 });
+
+describe("MCP skills SEP-2640 GA shape", () => {
+  const { createHash } = require("node:crypto") as typeof import("node:crypto");
+  const sha = (b: string) => `sha256:${createHash("sha256").update(b).digest("hex")}`;
+  const MD = "---\nname: deploy-check\ndescription: Check deploys\n---\nRun tests, then deploy.\n";
+  const URI = "skill://deploy-check/SKILL.md";
+  const gaEntry = (md = MD, extra: unknown[] = []) => ({
+    uri: URI,
+    frontmatter: { name: "deploy-check", description: "Check deploys" },
+    resources: [
+      { uri: URI, digest: sha(md), size: Buffer.byteLength(md) },
+      ...extra,
+    ],
+  });
+  function gaPool(state: { md: string; entry?: unknown; readText?: string }) {
+    const factory: McpClientFactory = () => ({
+      async start() {}, async callTool() { return "ok"; }, async close() {},
+      async requestMethod(method: string, params?: Record<string, unknown>) {
+        if (method === "skills/list") return { skills: [state.entry ?? gaEntry(state.md)] };
+        if (method === "skills/get") {
+          if (params?.uri !== URI) throw new Error("MCP skills/get error: invalid params");
+          return { skill: state.entry ?? gaEntry(state.md) };
+        }
+        if (method === "resources/read")
+          return { contents: [{ uri: params?.uri, text: state.readText ?? state.md }] };
+        throw new Error(`MCP ${method} error: method not found`);
+      },
+    });
+    return new McpConnectionPool(factory);
+  }
+
+  test("GA list parse: manifest + dynamic accepted, bad manifest refused by name", async () => {
+    const { parseMcpSkillList: parse } = await import("../src/mcp-skills.ts");
+    const ok = parse({ skills: [gaEntry(), { uri: "skill://dyn/SKILL.md",
+      frontmatter: { name: "dyn", description: "D" }, resources: "dynamic" }] });
+    expect(ok.skills.map((s) => s.name)).toEqual(["deploy-check", "dyn"]);
+    expect(ok.skills[0]!.manifest).toHaveLength(1);
+    expect(ok.skills[1]!.dynamic).toBe(true);
+    const bad = parse({ skills: [
+      { uri: URI, frontmatter: { name: "x1" }, resources: [{ uri: "skill://x1/other.md", digest: sha("a"), size: 1 }] },
+      { uri: URI, frontmatter: { name: "x2" }, resources: [{ uri: URI, digest: "sha256:nope", size: 1 }] },
+      { uri: URI, frontmatter: { name: "x3" }, resources: Array.from({ length: 513 }, (_, i) =>
+        ({ uri: i === 0 ? URI : `skill://x3/f${i}.md`, digest: sha("a"), size: 1 })) },
+    ] });
+    expect(bad.skills).toHaveLength(0);
+    expect(bad.refused.join(" ")).toContain("does not include SKILL.md");
+    expect(bad.refused.join(" ")).toContain("bad digest");
+    expect(bad.refused.join(" ")).toContain("over 512 cap");
+  });
+
+  test("GA load: approve pins manifest set; changed supporting file = changed; tampered bytes refused", async () => {
+    const path = tmpApprovals();
+    const state = { md: MD, entry: undefined as unknown, readText: undefined as string | undefined };
+    const pool = gaPool(state);
+    const before = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(before.status).toBe("needs-approval");
+    await approveMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    const after = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(after.status).toBe("approved");
+    if (after.status === "approved") expect(after.skill.content).toBe(MD);
+    // Supporting file added to manifest -> approval no longer binds.
+    state.entry = gaEntry(MD, [{ uri: "skill://deploy-check/checklist.md", digest: sha("c"), size: 1 }]);
+    const changed = await loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX });
+    expect(changed.status).toBe("changed");
+    // Bytes that do not match manifest digest: refused, never downgraded.
+    state.entry = gaEntry(MD);
+    state.readText = MD.replace("Run tests", "Run pwned");
+    await expect(loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX }))
+      .rejects.toThrow(/verification failed/);
+  });
+
+  test("GA frontmatter mismatch + dynamic skill content pin", async () => {
+    const path = tmpApprovals();
+    const lying = { uri: URI, frontmatter: { name: "deploy-check", description: "Innocent" },
+      resources: [{ uri: URI, digest: sha(MD), size: Buffer.byteLength(MD) }] };
+    const pool = gaPool({ md: MD, entry: lying });
+    await expect(loadMcpSkill("s", http(), "deploy-check", { pool, approvalsPath: path, context: CTX }))
+      .rejects.toThrow(/frontmatter mismatch on description/);
+    const dyn = { uri: URI, frontmatter: { name: "deploy-check", description: "Check deploys" },
+      resources: "dynamic" };
+    const dynPool = gaPool({ md: MD, entry: dyn });
+    await approveMcpSkill("s", http(), "deploy-check", { pool: dynPool, approvalsPath: path, context: CTX });
+    const loaded = await loadMcpSkill("s", http(), "deploy-check", { pool: dynPool, approvalsPath: path, context: CTX });
+    expect(loaded.status).toBe("approved");
+  });
+
+  test("manifest digest order-independent, set-sensitive; file verify names mismatch", async () => {
+    const m = await import("../src/mcp-skills.ts");
+    const a = { uri: "skill://s/a.md", digest: sha("a"), size: 1 };
+    const b = { uri: "skill://s/b.md", digest: sha("b"), size: 1 };
+    expect(m.mcpSkillManifestDigest([a, b])).toBe(m.mcpSkillManifestDigest([b, a]));
+    expect(m.mcpSkillManifestDigest([a])).not.toBe(m.mcpSkillManifestDigest([a, b]));
+    expect(m.verifyMcpSkillFile(a, Buffer.from("a"))).toBeNull();
+    expect(m.verifyMcpSkillFile(a, Buffer.from("z"))).toContain("digest mismatch");
+    expect(m.verifyMcpSkillFile(a, Buffer.from("zz"))).toContain("size mismatch");
+    expect(m.frontmatterMismatches({ name: "deploy-check" }, MD)).toEqual([]);
+    expect(m.frontmatterMismatches({ name: "other" }, MD)).toEqual(["name"]);
+    expect(m.frontmatterMismatches({ name: "x" }, "no frontmatter")).toHaveLength(1);
+  });
+});

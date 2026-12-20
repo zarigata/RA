@@ -378,3 +378,4 @@ ra/tests/bench-download-offline.test.ts
 tests/provider-metadata-body.test.ts
 ra/tests/liveness-probe.test.ts
 ra/tests/update-check-offline.test.ts
+ra/tests/mcp-auth-bounds.test.ts

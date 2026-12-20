@@ -1535,6 +1535,42 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     MCP `fetchMcpAuthJson` still `res.text()` unbounded before
     its 64KiB length check + non-ok body not cancelled — next
     fetch-audit candidate.
+  - [x] **W1-m residual: MCP auth-metadata body-cap audit**
+    **DONE 2026-12-20 (loop iteration):** named residual of
+    WEBSEARCH slice. `fetchMcpAuthJson` buffered `res.text()`
+    unbounded before its 64KiB length check, non-ok bodies never
+    cancelled, malformed JSON threw raw, fetch failure could echo
+    credentialed cause, stalled body hung past the abort signal.
+    Now: exported `fetchMcpAuthJson` with MCP_AUTH_METADATA_CAP
+    (65,536 bytes PROVISIONAL) capped streaming read (partial
+    never parsed, stream cancelled), 5s deadline raced on fetch
+    (late body cancelled) and enforced inside the capped read
+    (`readMcpBodyCapped` deadlineMs: whole-read bound, reader
+    cancelled on expiry — also wired into OAuth token, MCP HTTP
+    JSON, legacy-SSE POST reads), non-ok cancelled unread,
+    malformed/non-object refused by name without body echo,
+    fetch cause never echoed. Sibling unread-body cancels same
+    defect class: OAuth token non-ok, MCP HTTP non-ok + 202/204,
+    MCP HTTP SSE matched-response reader. Proof:
+    `ra/tests/mcp-auth-bounds.test.ts` 11/0 registered offline
+    (mocked lane: oversize+cancel, at-cap/cap+1, non-ok cancel,
+    malformed/empty/non-object, stalled body, never-answers +
+    late cancel, secret non-echo, 3 sibling cancels), negative
+    control cap neutered 2 fail -> restored 11/0; scoped MCP
+    neighbours 64/0 (baseline subset 33/0). Full ra offline list
+    temp-HOME nice'd 4 chunks 4,884 pass / 3 fail — 2
+    pack-inventory temp-HOME env + 1 brand-inventory drift
+    (regen; solo real-HOME both 19/0) -> effective 4,887/0;
+    anubis offline-list entries 481 pass / 2 skip / 0 fail
+    across 47 files. Capture
+    `docs/assets/w1m-mcp-auth-bounds.txt` (mocked oversize/
+    malformed/happy; crew eyeball provisional, director = craft
+    gate). Non-UI slice, no Board screenshot. Residual: MCP HTTP
+    SSE read stall still abandoned by outer deadline race (reader
+    not cancelled on timeout); subprocess stdout/stderr
+    `new Response(proc.stdout).text()` unbounded in
+    commands/legion/packs/workflows/bench — next audit
+    candidates.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

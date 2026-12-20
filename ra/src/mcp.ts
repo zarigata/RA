@@ -205,8 +205,11 @@ export const MCP_HTTP_CAPS = {
 } as const;
 
 /** Read a response body with a hard byte cap; over-cap is refused by
- *  name and the stream cancelled, never buffered unbounded. */
-async function readMcpBodyCapped(res: Response, cap: number, what: string): Promise<string> {
+ *  name and the stream cancelled, never buffered unbounded. With
+ *  deadlineMs the whole read (not each chunk) is bounded: a stalled
+ *  body is cancelled and named, even if the fetch impl ignores the
+ *  abort signal (racing alone would abandon the stream still open). */
+async function readMcpBodyCapped(res: Response, cap: number, what: string, deadlineMs?: number): Promise<string> {
   if (!res.body) {
     const text = await res.text();
     if (text.length > cap) throw new Error(`${what} exceeds ${cap} bytes — refused by name (nothing trusted)`);
@@ -214,9 +217,29 @@ async function readMcpBodyCapped(res: Response, cap: number, what: string): Prom
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
+  const deadlineAt = deadlineMs === undefined ? undefined : Date.now() + deadlineMs;
   let total = 0; let out = "";
   for (;;) {
-    const { done, value } = await reader.read();
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    if (deadlineAt === undefined) {
+      chunk = await reader.read();
+    } else {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        chunk = await Promise.race([
+          reader.read(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(
+              `${what} timed out after ${deadlineMs} ms — check the server is reachable, then run: ra mcp status`)),
+              Math.max(0, deadlineAt - Date.now()));
+          }),
+        ]);
+      } catch (e) {
+        await reader.cancel().catch(() => {});
+        throw e;
+      } finally { if (timer) clearTimeout(timer); }
+    }
+    const { done, value } = chunk;
     if (done) break;
     total += value.byteLength;
     if (total > cap) {
@@ -529,10 +552,12 @@ export class McpOAuthManager {
       // Never echo code/verifier/secret: cause only, scrubbed + bounded.
       throw new Error(`OAuth token exchange at ${redactMcpUrl(tokenUrl)} failed (${scrubMcpText(e instanceof Error ? e.message : String(e)).slice(0, 200)}) — check the authorization server, then retry sign-in`);
     }
-    if (!res.ok) throw new Error(`OAuth token exchange failed: HTTP ${res.status} at ${redactMcpUrl(tokenUrl)} — the code may be expired or already used; restart sign-in (response body not echoed)`);
-    const text = await raceMcpDeadline(
-      readMcpBodyCapped(res, MCP_HTTP_CAPS.maxTokenBytes, `OAuth token response from ${redactMcpUrl(tokenUrl)}`),
-      timeoutMs, `OAuth token exchange at ${redactMcpUrl(tokenUrl)}`);
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`OAuth token exchange failed: HTTP ${res.status} at ${redactMcpUrl(tokenUrl)} — the code may be expired or already used; restart sign-in (response body not echoed)`);
+    }
+    const text = await readMcpBodyCapped(res, MCP_HTTP_CAPS.maxTokenBytes,
+      `OAuth token response from ${redactMcpUrl(tokenUrl)}`, timeoutMs);
     let parsed: unknown;
     try { parsed = JSON.parse(text); } catch {
       throw new Error(`OAuth token exchange at ${redactMcpUrl(tokenUrl)} returned malformed JSON — refused by name (body not echoed)`);
@@ -623,8 +648,11 @@ export class McpHttpClient {
       throw new Error(`MCP HTTP request to ${redactMcpUrl(this.config.url)} failed (${scrubMcpText(e instanceof Error ? e.message : String(e)).slice(0, 200)}) — check the server is reachable, then run: ra mcp status`);
     }
     if (res.status === 401 || res.status === 403) throw mcpAuthErrorFromResponse(res, this.config.url);
-    if (!res.ok) throw new Error(`MCP HTTP error: HTTP ${res.status} ${scrubMcpText(res.statusText ?? "").slice(0, 120)} at ${redactMcpUrl(this.config.url)} — check the server, then run: ra mcp status (response body not echoed)`);
-    if (res.status === 202 || res.status === 204) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`MCP HTTP error: HTTP ${res.status} ${scrubMcpText(res.statusText ?? "").slice(0, 120)} at ${redactMcpUrl(this.config.url)} — check the server, then run: ra mcp status (response body not echoed)`);
+    }
+    if (res.status === 202 || res.status === 204) { await res.body?.cancel().catch(() => {}); return null; }
     const contentType = res.headers.get("content-type") ?? "";
     if (contentType.includes("text/event-stream")) {
       // SSE: read the stream until we get our response
@@ -651,7 +679,10 @@ export class McpHttpClient {
             const json = line.slice(5).trim();
             try {
               const parsed = JSON.parse(json) as JsonRpcResponse;
-              if (parsed.id === (msg as { id?: number }).id) return parsed;
+              if (parsed.id === (msg as { id?: number }).id) {
+                await reader.cancel().catch(() => {});
+                return parsed;
+              }
             } catch { /* ignore */ }
           }
         }
@@ -659,7 +690,7 @@ export class McpHttpClient {
       return null;
     }
     // Single JSON response: capped read, shape checked, body never echoed.
-    const text = await readMcpBodyCapped(res, this.maxBodyBytes, `MCP HTTP response from ${redactMcpUrl(this.config.url)}`);
+    const text = await readMcpBodyCapped(res, this.maxBodyBytes, `MCP HTTP response from ${redactMcpUrl(this.config.url)}`, this.timeoutMs);
     if (!text.trim()) throw new Error(`MCP HTTP response from ${redactMcpUrl(this.config.url)} was empty (HTTP ${res.status}) — not a JSON-RPC response; check the server, then run: ra mcp status`);
     let parsed: unknown;
     try { parsed = JSON.parse(text); } catch {
@@ -899,7 +930,7 @@ export class McpSseClient {
     if ((res.headers.get("content-type") ?? "").includes("application/json") && res.body) {
       // Capped read before parse: res.json() buffered unbounded.
       const text = await readMcpBodyCapped(res, this.maxBodyBytes,
-        `MCP SSE POST response from ${redactMcpUrl(this.endpoint)}`);
+        `MCP SSE POST response from ${redactMcpUrl(this.endpoint)}`, this.timeoutMs);
       try {
         const parsed = JSON.parse(text) as JsonRpcResponse;
         const item = parsed && typeof parsed === "object" && typeof parsed.id === "number" ? this.pending.get(parsed.id) : undefined;
@@ -1083,17 +1114,45 @@ export interface McpSignInStart {
   nextStep: string;
 }
 
-async function fetchMcpAuthJson(url: string, fetchImpl: FetchImpl): Promise<Record<string, unknown>> {
-  const res = await fetchMcpGuarded(url, {
+/** PROVISIONAL auth-metadata body cap (bytes): discovery documents are
+ *  small; the old code buffered res.text() unbounded and only then
+ *  length-checked, so a hostile/wedged metadata endpoint could stream
+ *  without limit into memory. */
+export const MCP_AUTH_METADATA_CAP = 65_536;
+export const MCP_AUTH_METADATA_TIMEOUT_MS = 5000;
+
+/** Fetch OAuth discovery metadata with deadline + capped read.
+ *  Non-ok bodies are cancelled unread; malformed/non-object JSON is
+ *  refused by name without echoing the body; a late answer after the
+ *  deadline has its body cancelled, never leaked. */
+export async function fetchMcpAuthJson(
+  url: string, fetchImpl: FetchImpl, timeoutMs = MCP_AUTH_METADATA_TIMEOUT_MS,
+): Promise<Record<string, unknown>> {
+  const what = `auth metadata at ${redactMcpUrl(url)}`;
+  const fetchP = fetchMcpGuarded(url, {
     method: "GET", headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(timeoutMs),
   }, fetchImpl);
-  if (!res.ok) throw new Error(`auth metadata fetch failed: HTTP ${res.status} at ${redactMcpUrl(url)}`);
-  const text = await res.text();
-  if (text.length > 65_536) throw new Error(`auth metadata at ${redactMcpUrl(url)} exceeds 64KiB — refused by name`);
-  const parsed = JSON.parse(text) as unknown;
+  let res: Response;
+  try {
+    res = await raceMcpDeadline(fetchP, timeoutMs, what);
+  } catch (e) {
+    fetchP.then((late) => late.body?.cancel().catch(() => {}), () => {});
+    if (e instanceof Error && /timed out|SSRF guard|refused|too many redirects/.test(e.message)) throw e;
+    // Cause not echoed: fetch errors can carry credentialed URLs.
+    throw new Error(`${what} fetch failed — check the authorization server is reachable, then run: ra mcp status`);
+  }
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`auth metadata fetch failed: HTTP ${res.status} at ${redactMcpUrl(url)} (response body not echoed)`);
+  }
+  const text = await readMcpBodyCapped(res, MCP_AUTH_METADATA_CAP, what, timeoutMs);
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch {
+    throw new Error(`${what} returned malformed JSON — refused by name (body not echoed)`);
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    throw new Error(`auth metadata at ${redactMcpUrl(url)} is not a JSON object — refused by name`);
+    throw new Error(`${what} is not a JSON object — refused by name`);
   return parsed as Record<string, unknown>;
 }
 

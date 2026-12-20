@@ -1,0 +1,4 @@
+auth metadata at https://auth.example.com/.well-known/oauth-authorization-server?token=%5Bredacted%5D exceeds 65536 bytes — refused by name (nothing trusted)
+stream cancelled: true
+auth metadata at https://auth.example.com/meta returned malformed JSON — refused by name (body not echoed)
+{"authorization_endpoint":"https://auth.example.com/authorize"}

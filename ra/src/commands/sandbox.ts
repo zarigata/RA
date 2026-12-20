@@ -1,7 +1,7 @@
 import type { RaConfig } from "../../../anubis/src/config.ts";
 import { UsageError } from "../exit-codes.ts";
 import { BRAND } from "../brand.ts";
-import { credentialMaskPaths, runCommand, sandboxSettings, type SandboxConfig } from "../sandbox.ts";
+import { commandTruncationNotes, credentialMaskPaths, runCommand, sandboxSettings, type SandboxConfig } from "../sandbox.ts";
 import { resolveCapabilities } from "../permission.ts";
 import { runSignal } from "../execution.ts";
 
@@ -52,5 +52,6 @@ export async function sandboxCommand(args: string[], cwd: string, config: RaConf
   }
   const context = { cwd, sandbox: settings, signal: runSignal(), capabilities: resolveCapabilities({ ...config, sandbox: settings }) };
   const data = await runCommand(context, args.slice(separator + 1));
-  return { code: data.code ?? 1, data, text: `[${data.sandbox}]\n${data.stdout}${data.stderr ? `\nstderr:\n${data.stderr}` : ""}` };
+  const notes = commandTruncationNotes(data);
+  return { code: data.code ?? 1, data, text: `[${data.sandbox}]\n${data.stdout}${data.stderr ? `\nstderr:\n${data.stderr}` : ""}${notes.length ? `\n${notes.join("\n")}` : ""}` };
 }

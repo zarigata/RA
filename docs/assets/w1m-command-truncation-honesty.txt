@@ -1,0 +1,26 @@
+BASH huge stdout (middle elided for capture):
+$ printf 'HEAD''MARKER'; x=$(printf 'a%.0s' {1..1000}); for i in {1..160}; do printf %s "$x"; done; printf 'TAIL''MARKER'
+[Linux bubblewrap/workspace-write; network=shared (netns unavailable)]
+exit 0
+ ...[capture elides 99863 chars]... aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaTAILMARKER
+[stdout truncated: output exceeded the 100000-char capture cap, earliest output dropped — shown stdout is the tail; re-run filtered or redirected to see the head]
+
+TEST noisy suite:
+TEST bun run noisy.ts
+[Linux bubblewrap/workspace-write; network=shared (netns unavailable)] exit 0 · 5 pass · 0 fail
+line-87
+line-88
+line-89
+line-90
+line-91
+line-92
+line-93
+line-94
+line-95
+line-96
+line-97
+line-98
+line-99
+5 pass
+0 fail
+[test output truncated: showing last 15 of 102 captured lines]

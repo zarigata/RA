@@ -415,3 +415,4 @@ ra/tests/skills-meta-watch-readdir.test.ts
 ra/tests/readdir-tail-bounds.test.ts
 ra/tests/glob-walk-bounds.test.ts
 ra/tests/grep-rg-bounds.test.ts
+ra/tests/command-truncation-honesty.test.ts

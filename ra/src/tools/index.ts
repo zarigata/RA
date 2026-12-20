@@ -1,4 +1,4 @@
-import { runCommand, assertFileAccess, isControlRelPath, type SandboxConfig } from "../sandbox.ts";
+import { runCommand, commandTruncationNotes, assertFileAccess, isControlRelPath, type SandboxConfig } from "../sandbox.ts";
 import { assertTool, type AgentCapabilities } from "../permission.ts";
 import { writeFileSync, existsSync, statSync, mkdirSync, realpathSync, lstatSync, renameSync } from "node:fs";
 import { join, relative, resolve, dirname, sep } from "node:path";
@@ -643,7 +643,8 @@ const BASH = process.platform === "win32" ? "bash" : "/bin/bash";
 export async function toolBash(ctx: ToolContext, command: string, timeoutMs = 60000): Promise<string> {
   const safe = redact(command).text;
   const result = await runCommand(ctx, [BASH, "-c", safe], { timeoutMs });
-  return redact(`$ ${safe}\n[${result.sandbox}]\nexit ${result.code ?? "signal"}${result.timedOut ? " (timeout)" : ""}\n${result.stdout}${result.stderr ? `\nstderr:\n${result.stderr}` : ""}`.trim()).text;
+  const notes = commandTruncationNotes(result);
+  return redact(`$ ${safe}\n[${result.sandbox}]\nexit ${result.code ?? "signal"}${result.timedOut ? " (timeout)" : ""}\n${result.stdout}${result.stderr ? `\nstderr:\n${result.stderr}` : ""}${notes.length ? `\n${notes.join("\n")}` : ""}`.trim()).text;
 }
 
 // ------------------------------------------------------------------
@@ -658,6 +659,8 @@ export interface BgJob {
   done: boolean;
   exitCode: number | null;
   output: string;
+  /** Capture/bg-cap truncation notes, shown on every poll. */
+  truncationNotes?: string[];
   noticeDelivered: boolean;
 }
 
@@ -683,7 +686,10 @@ export async function toolBashBackground(ctx: ToolContext, command: string): Pro
     .then((r) => {
       job.done = true;
       job.exitCode = r.code;
-      job.output = `${r.stdout}${r.stderr ? `\nstderr:\n${r.stderr}` : ""}${r.timedOut ? "\n(timed out after 30m)" : ""}`.slice(-BG_OUTPUT_CAP);
+      const full = `${r.stdout}${r.stderr ? `\nstderr:\n${r.stderr}` : ""}${r.timedOut ? "\n(timed out after 30m)" : ""}`;
+      job.truncationNotes = commandTruncationNotes(r);
+      if (full.length > BG_OUTPUT_CAP) job.truncationNotes.push(`[background output truncated: stored output capped at the last ${BG_OUTPUT_CAP} chars, earliest output dropped]`);
+      job.output = full.slice(-BG_OUTPUT_CAP);
     })
     .catch((e) => {
       job.done = true;
@@ -708,7 +714,10 @@ export function toolBashPoll(id: string, action?: string): string {
   if (!job.done) return `Job ${job.id} running (${elapsed}s): ${job.command}\n(no output yet — poll again)`;
   const notice = job.noticeDelivered ? "" : `\n[notice: background job ${job.id} finished]`;
   job.noticeDelivered = true;
-  return redact(`Job ${job.id} finished in ${elapsed}s, exit ${job.exitCode ?? "signal"}: ${job.command}\n${job.output.slice(-4000)}${notice}`.trim()).text;
+  const shown = job.output.slice(-4000);
+  const notes = [...(job.truncationNotes ?? [])];
+  if (job.output.length > shown.length) notes.push(`[poll truncated: showing last ${shown.length} of ${job.output.length} stored chars]`);
+  return redact(`Job ${job.id} finished in ${elapsed}s, exit ${job.exitCode ?? "signal"}: ${job.command}\n${shown}${notes.length ? `\n${notes.join("\n")}` : ""}${notice}`.trim()).text;
 }
 
 /** Test seam: reset the background registry. */
@@ -757,9 +766,12 @@ export async function toolTest(ctx: ToolContext, target?: string, timeoutMs = 18
   }
   if (!cmd) return "Error: no test runner detected (package.json scripts.test or pytest). Run BASH directly with your command.";
   const result = await runCommand(ctx, [BASH, "-c", cmd], { timeoutMs });
-  const tail = (result.stdout + (result.stderr ? `\n${result.stderr}` : "")).trim().split("\n").slice(-15).join("\n");
+  const allLines = (result.stdout + (result.stderr ? `\n${result.stderr}` : "")).trim().split("\n");
+  const tail = allLines.slice(-15).join("\n");
   const summary = tail.match(/(\d+\s+(?:pass|passed|passing)|\d+\s+(?:fail|failed|failing)|(\d+)\s+skipped|exit\s+\d+|\d+\/\d+)/gi)?.slice(0, 6).join(" · ") ?? "";
-  return `TEST ${cmd}\n[${result.sandbox}] exit ${result.code ?? "signal"}${result.timedOut ? " (timeout)" : ""}${summary ? ` · ${summary}` : ""}\n${tail.slice(-2000)}`;
+  const notes = commandTruncationNotes(result);
+  if (allLines.length > 15) notes.push(`[test output truncated: showing last 15 of ${allLines.length} captured lines${result.stdoutTruncated || result.stderrTruncated ? "; summary computed from the captured tail only" : ""}]`);
+  return `TEST ${cmd}\n[${result.sandbox}] exit ${result.code ?? "signal"}${result.timedOut ? " (timeout)" : ""}${summary ? ` · ${summary}` : ""}\n${tail.slice(-2000)}${notes.length ? `\n${notes.join("\n")}` : ""}`;
 }
 
 function safePathOrNull(cwd: string, p: string): string | null {

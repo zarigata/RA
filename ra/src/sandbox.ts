@@ -63,6 +63,17 @@ export interface CommandContext {
 export const COMMAND_OUTPUT_TAIL_MAX = 100_000;
 export interface CommandResult { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; stdoutTruncated: boolean; stderrTruncated: boolean; timedOut: boolean; sandbox: string }
 
+/** W1-m residual (2026-12-20): every surface presenting a
+ *  CommandResult must name a tail-slice, or the reader (model or
+ *  human) treats the tail as the whole output and misses the
+ *  dropped head (early errors, first hits). One shared wording. */
+export function commandTruncationNotes(result: Pick<CommandResult, "stdoutTruncated" | "stderrTruncated">): string[] {
+  const notes: string[] = [];
+  if (result.stdoutTruncated) notes.push(`[stdout truncated: output exceeded the ${COMMAND_OUTPUT_TAIL_MAX}-char capture cap, earliest output dropped — shown stdout is the tail; re-run filtered or redirected to see the head]`);
+  if (result.stderrTruncated) notes.push(`[stderr truncated: output exceeded the ${COMMAND_OUTPUT_TAIL_MAX}-char capture cap, earliest output dropped — shown stderr is the tail; re-run filtered or redirected to see the head]`);
+  return notes;
+}
+
 export interface ResolvedBackend {
   backend: "macOS Seatbelt" | "Linux bubblewrap" | "disabled" | "unavailable";
   /** true when no OS boundary is applied despite a non-off mode (explicit consent) */

@@ -1568,7 +1568,7 @@ if (args[0] === "session") {
 }
 
 if (args[0] === "mcp") {
-  const MCP_USAGE = "ra mcp list|status|add <name> (--command <cmd> [--args a,b] | --url <url>)|remove <name>|debug <name>|auth <name> [--env VAR]|skills <name> (list|show <skill>|approve <skill>|revoke <skill>)|tasks <name> (start <operation> [label] [--args '{json}']|status <ticket>|collect <ticket>|cancel <ticket>|forget <ticket>|list) [--json]";
+  const MCP_USAGE = "ra mcp list|status|add <name> (--command <cmd> [--args a,b] | --url <url>)|remove <name>|debug <name>|auth <name> [--env VAR]|skills <name> (list|show <skill>|approve <skill>|revoke <skill>|files <skill>)|tasks <name> (start <operation> [label] [--args '{json}']|status <ticket>|collect <ticket>|cancel <ticket>|forget <ticket>|list) [--json]";
   const sub = args[1];
   if (!sub || !["list", "status", "add", "remove", "debug", "auth", "skills", "tasks"].includes(sub)) {
     console.error(`ra mcp: unknown subcommand '${sub ?? ""}'. Usage: ${MCP_USAGE}`);
@@ -1604,8 +1604,8 @@ if (args[0] === "mcp") {
     if (!entry) { console.error(`ra mcp skills: server '${name}' not found. Next: ra mcp list.`); process.exit(EXIT.RUNTIME); }
     const action = args[3];
     const skillName = args[4];
-    if (!action || !["list", "show", "approve", "revoke"].includes(action) || (action !== "list" && !skillName)) {
-      console.error(`ra mcp skills: usage: ra mcp skills <server> list|show <skill>|approve <skill>|revoke <skill> [--json]`);
+    if (!action || !["list", "show", "approve", "revoke", "files"].includes(action) || (action !== "list" && !skillName)) {
+      console.error(`ra mcp skills: usage: ra mcp skills <server> list|show <skill>|approve <skill>|revoke <skill>|files <skill> [--json]`);
       process.exit(EXIT.USAGE);
     }
     const ms = await import("./mcp-skills.ts");
@@ -1617,6 +1617,15 @@ if (args[0] === "mcp") {
              ...list.skills.map((sk) => `  ${sk.name}${sk.description ? ` — ${sk.description}` : ""}`),
              ...(list.refused.length ? [`  refused by name: ${list.refused.join(", ")}`] : []),
              `Next: ra mcp skills ${name} show <skill> (content only after digest approval).`].join("\n"));
+        process.exit(0);
+      }
+      if (action === "files") {
+        const dir = await ms.listMcpSkillDirectory(name, entry, skillName!);
+        console.log(asJson ? JSON.stringify({ ok: true, action, server: name, skill: skillName, ...dir }, null, 2)
+          : [`${APP_NAME} MCP skill files on ${name}/${skillName} (${dir.entries.length}${dir.truncated ? ", truncated at 512" : ""}, directory ${dir.uri}):`,
+             ...dir.entries.map((e) => `  ${e.uri}${e.size !== undefined ? ` (${e.size} bytes)` : ""}${e.digest ? ` ${e.digest}` : ""}`),
+             ...(dir.refused.length ? [`  refused by name: ${dir.refused.join(", ")}`] : []),
+             `Next: bytes load only via approved manifest fetch; listing alone loads nothing into context.`].join("\n"));
         process.exit(0);
       }
       if (action === "revoke") {

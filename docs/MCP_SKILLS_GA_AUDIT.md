@@ -50,11 +50,16 @@ SHA-256 verified, bytes only — never loaded into context here),
 URI-keyed approval identity (legacy name pin does not satisfy a GA
 URI identity; revoke by name drops the URI pin).
 
+Closed 2026-12-20 (residuals-2 slice): client initializes protocol
+2026-07-28 declaring the skills extension as a client capability on
+all three transports, with exactly one legacy 2024-11-05 retry when a
+strict pre-GA server answers initialize with a JSON-RPC error
+(transport failures never retry); `resources/directory/read`
+consumed (`listMcpSkillDirectory`, CLI `ra mcp skills <server> files
+<skill>`) gated on the server declaring `resources.directoryRead`,
+prefix-bound hostile-safe listing, no bytes loaded.
+
 Still queued in ROADMAP:
 
-- `resources/directory/read` (optional `directoryRead`) not consumed.
-- Client-side protocol revision: RA still initializes `2024-11-05`
-  with empty capabilities; declaring the skills extension as a
-  client capability on 2026-07-28 is a protocol-revision slice.
 - Per-file permission granularity beyond per-skill approval is part
   of the director-gated auto-surface decision.

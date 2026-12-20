@@ -22,7 +22,10 @@
 // supporting-file on-demand fetch (manifest-bound + approval-gated, bytes
 // only — never loadable into context here), URI-keyed approval identity
 // for GA skills (legacy name pins do not carry over to a URI identity).
-// resources/directory/read remains queued in ROADMAP.
+// GA residuals 2 (2026-12-20): resources/directory/read consumption
+// (declared-capability gated, prefix-bound listing, bytes never loaded)
+// + client protocol revision lives in mcp.ts (2026-07-28 initialize with
+// skills client capability, one legacy retry).
 //
 // Limits (ROADMAP): 512 entries per list, 16 MiB per skill content.
 // PROVISIONAL: list/get result shapes are tolerant (Beta spec) —
@@ -85,6 +88,7 @@ export interface McpSkillsNegotiation {
   protocolVersion?: string;
   skillsExtension: boolean;
   resources: boolean;
+  directoryRead?: boolean;
 }
 
 /** Hostile-safe server/discover parse; null = not a discover result. */
@@ -99,11 +103,14 @@ export function parseMcpSkillsNegotiation(result: unknown): McpSkillsNegotiation
       MCP_SKILLS_EXTENSION in (ext as Record<string, unknown>)) ||
     MCP_SKILLS_EXTENSION in caps;
   const resources = caps.resources !== null && typeof caps.resources === "object";
+  const directoryRead =
+    (caps.resources as { directoryRead?: unknown } | null)?.directoryRead === true;
   const pv = typeof r.protocolVersion === "string" &&
     /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(r.protocolVersion.trim())
     ? r.protocolVersion.trim() : undefined;
   return { mode: skillsExtension ? "ga" : "undeclared",
-    ...(pv ? { protocolVersion: pv } : {}), skillsExtension, resources };
+    ...(pv ? { protocolVersion: pv } : {}), skillsExtension, resources,
+    ...(directoryRead ? { directoryRead: true } : {}) };
 }
 
 export interface McpSkill {
@@ -390,6 +397,7 @@ export async function listMcpSkills(
       init.capabilityKeys.includes(MCP_SKILLS_EXTENSION))) {
     negotiation = { mode: "ga", skillsExtension: true,
       resources: init.capabilityKeys.includes("resources"),
+      ...(init.directoryRead ? { directoryRead: true } : {}),
       ...(init.protocolVersion ? { protocolVersion: init.protocolVersion } : {}) };
   } else if (!init || gaRevision) {
     try {
@@ -611,4 +619,105 @@ export async function fetchMcpSkillFile(
   const bad = verifyMcpSkillFile(entry, bytes);
   if (bad) throw new McpSkillError(`MCP skill file verification failed by name: ${bad} — bytes refused`);
   return { status: "approved", uri: fileUri, bytes, digest: entry.digest };
+}
+
+export interface McpSkillDirectoryEntry {
+  uri: string;
+  name?: string;
+  mimeType?: string;
+  size?: number;
+  digest?: string;
+}
+
+export interface McpSkillDirectory {
+  /** Directory URI read (parent of the SKILL.md URI). */
+  uri: string;
+  entries: McpSkillDirectoryEntry[];
+  /** Entries refused by name (bad/duplicate/out-of-directory uri), capped. */
+  refused: string[];
+  truncated: boolean;
+  /** True when the listing includes the SKILL.md URI itself. */
+  containsSkillMd: boolean;
+}
+
+/** Hostile-safe resources/directory/read parse (PROVISIONAL tolerant shape:
+ *  {resources|entries|contents:[...]} or bare array). Entries are bound to
+ *  the requested directory prefix — a server listing outside it is refused
+ *  by name. Listing only: no bytes are fetched or loaded here. */
+export function parseMcpDirectoryRead(
+  result: unknown, directoryUri: string, skillUri: string,
+): McpSkillDirectory {
+  const r = result as { resources?: unknown; entries?: unknown; contents?: unknown } | null;
+  const raw = Array.isArray(result) ? result
+    : Array.isArray(r?.resources) ? r.resources
+    : Array.isArray(r?.entries) ? r.entries
+    : Array.isArray(r?.contents) ? r.contents : null;
+  if (!raw)
+    throw new McpSkillError(
+      `MCP resources/directory/read error: server returned no entry array for '${directoryUri.slice(0, 64)}'`);
+  const prefix = directoryUri.endsWith("/") ? directoryUri : `${directoryUri}/`;
+  const entries: McpSkillDirectoryEntry[] = [];
+  const refused: string[] = [];
+  const seen = new Set<string>();
+  let truncated = false;
+  for (const item of raw) {
+    if (entries.length >= MCP_SKILLS_MAX_ENTRIES) { truncated = true; break; }
+    const e = item as { uri?: unknown; name?: unknown; mimeType?: unknown;
+      size?: unknown; digest?: unknown } | null;
+    const uri = typeof e?.uri === "string" ? e.uri.trim() : "";
+    if (!e || typeof e !== "object" || !uri || uri.length > 2048 ||
+        /[\u0000-\u001f\u007f]/.test(uri)) {
+      if (refused.length < 32) refused.push(uri.slice(0, 64) || "(unnamed)");
+      continue;
+    }
+    if (uri !== skillUri && !uri.startsWith(prefix)) {
+      if (refused.length < 32) refused.push(`${uri.slice(0, 64)} (outside skill directory)`);
+      continue;
+    }
+    if (seen.has(uri)) {
+      if (refused.length < 32) refused.push(`${uri.slice(0, 64)} (duplicate)`);
+      continue;
+    }
+    seen.add(uri);
+    const entry: McpSkillDirectoryEntry = { uri };
+    const name = cleanText(e.name, 200);
+    if (name) entry.name = name;
+    const mime = cleanText(e.mimeType, 100);
+    if (mime) entry.mimeType = mime;
+    if (typeof e.size === "number" && Number.isInteger(e.size) &&
+        e.size >= 0 && e.size <= MCP_SKILL_MAX_BYTES) entry.size = e.size;
+    if (typeof e.digest === "string" && DIGEST_RE.test(e.digest.trim()))
+      entry.digest = e.digest.trim().toLowerCase();
+    entries.push(entry);
+  }
+  return { uri: directoryUri, entries, refused, truncated,
+    containsSkillMd: seen.has(skillUri) };
+}
+
+/** Consume resources/directory/read for one GA skill. Gated on the server
+ *  DECLARING resources.directoryRead at initialize/discover — an undeclared
+ *  server is refused by name without probing (a silent unknown-method
+ *  server must never stall). Returns the prefix-bound listing only. */
+export async function listMcpSkillDirectory(
+  server: string, cfg: McpServerEntry, name: string, opts: McpSkillsOptions = {},
+): Promise<McpSkillDirectory> {
+  if (!NAME_RE.test(name) || name.length > 128)
+    throw new McpSkillError(`MCP skill directory refused by name: invalid skill name '${name.slice(0, 64)}'`);
+  const pool = opts.pool ?? mcpPool;
+  const listed = (await listMcpSkills(server, cfg, opts)).skills.find((sk) => sk.name === name);
+  if (!listed?.uri)
+    throw new McpSkillError(
+      `MCP skill directory refused by name: skill '${name}' has no GA uri to read a directory for`);
+  let declared = false;
+  try {
+    declared = (await pool.negotiated(server, cfg, ctxOf(opts)))?.directoryRead === true;
+  } catch { declared = false; }
+  if (!declared)
+    throw new McpSkillError(
+      `MCP skill directory refused by name: server '${server}' did not declare resources.directoryRead — not probing an undeclared optional method`);
+  const slash = listed.uri.lastIndexOf("/");
+  const directoryUri = slash > 0 ? listed.uri.slice(0, slash) : listed.uri;
+  const result = await pool.request(
+    server, cfg, "resources/directory/read", { uri: directoryUri }, ctxOf(opts));
+  return parseMcpDirectoryRead(result, directoryUri, listed.uri);
 }

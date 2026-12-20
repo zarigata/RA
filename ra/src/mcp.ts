@@ -357,6 +357,8 @@ export interface McpNegotiatedInfo {
   protocolVersion?: string;
   capabilityKeys: string[];
   extensionKeys: string[];
+  /** Server declared resources.directoryRead (optional GA capability). */
+  directoryRead?: boolean;
 }
 
 export function negotiatedOf(result: unknown): McpNegotiatedInfo {
@@ -370,9 +372,12 @@ export function negotiatedOf(result: unknown): McpNegotiatedInfo {
   const pv = typeof r?.protocolVersion === "string" &&
     /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(r.protocolVersion.trim())
     ? r.protocolVersion.trim() : undefined;
+  const directoryRead =
+    (caps as { resources?: { directoryRead?: unknown } } | null)?.resources?.directoryRead === true;
   return { ...(pv ? { protocolVersion: pv } : {}),
     capabilityKeys: keys(caps),
-    extensionKeys: keys((caps as { extensions?: unknown } | null)?.extensions) };
+    extensionKeys: keys((caps as { extensions?: unknown } | null)?.extensions),
+    ...(directoryRead ? { directoryRead: true } : {}) };
 }
 
 function cleanVersion(v: unknown): string | undefined {
@@ -422,6 +427,36 @@ interface JsonRpcResponse {
   error?: { code: number; message: string };
 }
 
+/** Client protocol revision RA speaks (SEP-2640 GA) + legacy fallback.
+ *  Initialize declares the skills extension as a client capability; a
+ *  server answering initialize with a JSON-RPC error (strict pre-GA
+ *  server) gets exactly one legacy retry (2024-11-05, empty caps).
+ *  Transport failures (auth/timeout) never retry. PROVISIONAL: extension
+ *  capability value shape {} until a GA server proves otherwise. */
+export const MCP_PROTOCOL_VERSION = "2026-07-28";
+export const MCP_LEGACY_PROTOCOL_VERSION = "2024-11-05";
+export const MCP_SKILLS_CLIENT_CAPABILITY = "io.modelcontextprotocol/skills";
+
+export function mcpInitializeParams(legacy = false): Record<string, unknown> {
+  return legacy
+    ? { protocolVersion: MCP_LEGACY_PROTOCOL_VERSION, capabilities: {},
+        clientInfo: { name: "ra", version: "1.0.0" } }
+    : { protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: { extensions: { [MCP_SKILLS_CLIENT_CAPABILITY]: {} } },
+        clientInfo: { name: "ra", version: "1.0.0" } };
+}
+
+async function mcpInitialize(
+  request: (method: string, params: unknown) => Promise<JsonRpcResponse>,
+): Promise<JsonRpcResponse> {
+  const first = await request("initialize", mcpInitializeParams());
+  if (!first.error) return first;
+  const legacy = await request("initialize", mcpInitializeParams(true));
+  if (legacy.error)
+    throw new Error(`MCP initialize error: ${scrubMcpText(String(legacy.error.message ?? "unknown")).slice(0, 300)} (GA ${MCP_PROTOCOL_VERSION} and legacy ${MCP_LEGACY_PROTOCOL_VERSION} both refused)`);
+  return legacy;
+}
+
 export class McpClient {
   serverInfo: McpServerInfo = {};
   negotiated: McpNegotiatedInfo = { capabilityKeys: [], extensionKeys: [] };
@@ -449,7 +484,7 @@ export class McpClient {
       }
     });
     void this.managed.finished.then(() => this.failAll(new Error("MCP server exited")), error => this.failAll(new Error(String(error))));
-    const init = await this.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ra", version: "1.0.0" } });
+    const init = await mcpInitialize((m, p) => this.request(m, p));
     this.serverInfo = serverInfoOf(init.result);
     this.negotiated = negotiatedOf(init.result);
     this.send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
@@ -637,11 +672,7 @@ export class McpHttpClient {
 
   async start(): Promise<void> {
     // Handshake: initialize.
-    const init = await this.request("initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "ra", version: "1.0.0" },
-    });
+    const init = await mcpInitialize((m, p) => this.request(m, p));
     this.serverInfo = serverInfoOf(init.result);
     this.negotiated = negotiatedOf(init.result);
     await this.notify("notifications/initialized", {});
@@ -1022,11 +1053,7 @@ export class McpSseClient {
 
   async start(): Promise<void> {
     await this.openStream();
-    const init = await this.request("initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "ra", version: "1.0.0" },
-    });
+    const init = await mcpInitialize((m, p) => this.request(m, p));
     this.serverInfo = serverInfoOf(init.result);
     this.negotiated = negotiatedOf(init.result);
     await this.post({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });

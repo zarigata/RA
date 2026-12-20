@@ -423,3 +423,144 @@ describe("MCP skills GA residuals: pagination, negotiation, file fetch, URI iden
       { pool, approvalsPath: path, context: CTX })).status).toBe("needs-approval");
   });
 });
+
+describe("MCP skills GA residuals 2: client revision + directory/read", () => {
+  const URI2 = "skill://deploy-check/SKILL.md";
+  const MD2 = "---\nname: deploy-check\ndescription: Check\n---\nBody.\n";
+  const { createHash } = require("node:crypto") as typeof import("node:crypto");
+  const sha2 = (t: string) => `sha256:${createHash("sha256").update(t).digest("hex")}`;
+  const entry2 = () => ({ uri: URI2,
+    frontmatter: { name: "deploy-check", description: "Check" },
+    resources: [{ uri: URI2, digest: sha2(MD2), size: Buffer.byteLength(MD2) }] });
+  function pool2(handler: (m: string, p?: Record<string, unknown>) => unknown,
+                 negotiated?: Record<string, unknown>) {
+    const factory: McpClientFactory = () => ({
+      async start() {}, async callTool() { return "ok"; }, async close() {},
+      ...(negotiated ? { negotiated } : {}),
+      async requestMethod(m: string, p?: Record<string, unknown>) { return handler(m, p); },
+    } as never);
+    return new McpConnectionPool(factory);
+  }
+  const GA_NEG = { protocolVersion: "2026-07-28",
+    capabilityKeys: ["resources", "extensions"],
+    extensionKeys: ["io.modelcontextprotocol/skills"], directoryRead: true };
+
+  test("initialize params: GA revision + skills client capability; legacy retry shape", async () => {
+    const { mcpInitializeParams, MCP_PROTOCOL_VERSION } = await import("../src/mcp.ts");
+    expect(MCP_PROTOCOL_VERSION).toBe("2026-07-28");
+    expect(mcpInitializeParams()).toEqual({ protocolVersion: "2026-07-28",
+      capabilities: { extensions: { "io.modelcontextprotocol/skills": {} } },
+      clientInfo: { name: "ra", version: "1.0.0" } });
+    expect(mcpInitializeParams(true)).toEqual({ protocolVersion: "2024-11-05",
+      capabilities: {}, clientInfo: { name: "ra", version: "1.0.0" } });
+  });
+
+  test("negotiatedOf captures directoryRead only when literally true", async () => {
+    const { negotiatedOf } = await import("../src/mcp.ts");
+    expect(negotiatedOf({ protocolVersion: "2026-07-28",
+      capabilities: { resources: { directoryRead: true } } }).directoryRead).toBe(true);
+    expect(negotiatedOf({ capabilities: { resources: { directoryRead: "yes" } } })
+      .directoryRead).toBeUndefined();
+    expect(negotiatedOf({ capabilities: { resources: {} } }).directoryRead).toBeUndefined();
+    expect(negotiatedOf(null).directoryRead).toBeUndefined();
+  });
+
+  test("real stdio: GA initialize accepted; strict legacy server gets one retry", async () => {
+    const { McpClient } = await import("../src/mcp.ts");
+    const dir = mkdtempSync(join(tmpdir(), "ra-mcp-init-"));
+    tmpDirs.push(dir);
+    const script = join(dir, "server.ts");
+    writeFileSync(script, `
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      rl.on("line", (line) => { let msg; try { msg = JSON.parse(line); } catch { return; }
+        if (msg.method !== "initialize") return;
+        const pv = msg.params?.protocolVersion;
+        const caps = msg.params?.capabilities ?? {};
+        if (process.env.STRICT_LEGACY === "1" && pv !== "2024-11-05") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id,
+            error: { code: -32602, message: "unsupported protocol " + pv } })); return;
+        }
+        console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {
+          protocolVersion: pv,
+          capabilities: { resources: { directoryRead: true },
+            extensions: caps.extensions ?? {} },
+          serverInfo: { name: "init-fixture", version: "1" } } }));
+      });`);
+    const ga = new McpClient({ command: "bun", args: [script] });
+    await ga.start();
+    expect(ga.negotiated.protocolVersion).toBe("2026-07-28");
+    expect(ga.negotiated.extensionKeys).toContain("io.modelcontextprotocol/skills");
+    expect(ga.negotiated.directoryRead).toBe(true);
+    const legacy = new McpClient({ command: "bun", args: [script],
+      env: { STRICT_LEGACY: "1" } });
+    await legacy.start();
+    expect(legacy.negotiated.protocolVersion).toBe("2024-11-05");
+    expect(legacy.negotiated.extensionKeys).toEqual([]);
+  });
+
+  test("directory/read: declared server listing prefix-bound, hostile entries refused", async () => {
+    const { listMcpSkillDirectory } = await import("../src/mcp-skills.ts");
+    const seen: string[] = [];
+    const pool = pool2((m, p) => {
+      seen.push(m);
+      if (m === "skills/list") return { skills: [entry2()] };
+      if (m === "resources/directory/read") {
+        expect(p?.uri).toBe("skill://deploy-check");
+        return { resources: [
+          { uri: URI2, name: "SKILL.md", mimeType: "text/markdown",
+            size: Buffer.byteLength(MD2), digest: sha2(MD2) },
+          { uri: "skill://deploy-check/check.md", size: 5 },
+          { uri: "skill://other/evil.md" },
+          { uri: URI2 },
+          { uri: "skill://deploy-check/bad.md", size: -1, digest: "sha256:nope" },
+          { name: "no-uri" },
+        ] };
+      }
+      throw new Error(`MCP ${m} error: method not found`);
+    }, GA_NEG);
+    const dir = await listMcpSkillDirectory("s", http(), "deploy-check", { pool, context: CTX });
+    expect(dir.uri).toBe("skill://deploy-check");
+    expect(dir.containsSkillMd).toBe(true);
+    expect(dir.entries.map((e) => e.uri)).toEqual(
+      [URI2, "skill://deploy-check/check.md", "skill://deploy-check/bad.md"]);
+    expect(dir.entries[0]!.digest).toBe(sha2(MD2));
+    expect(dir.entries[2]!.size).toBeUndefined();
+    expect(dir.entries[2]!.digest).toBeUndefined();
+    expect(dir.refused.join(" ")).toContain("outside skill directory");
+    expect(dir.refused.join(" ")).toContain("duplicate");
+    expect(seen).not.toContain("resources/read");
+  });
+
+  test("directory/read: undeclared server refused by name, never probed; legacy skill refused", async () => {
+    const { listMcpSkillDirectory } = await import("../src/mcp-skills.ts");
+    const seen: string[] = [];
+    const pool = pool2((m) => {
+      seen.push(m);
+      if (m === "skills/list") return { skills: [entry2()] };
+      throw new Error(`MCP ${m} error: method not found`);
+    }, { protocolVersion: "2026-07-28", capabilityKeys: ["resources", "extensions"],
+         extensionKeys: ["io.modelcontextprotocol/skills"] });
+    await expect(listMcpSkillDirectory("s", http(), "deploy-check", { pool, context: CTX }))
+      .rejects.toThrow(/did not declare resources\.directoryRead/);
+    expect(seen).not.toContain("resources/directory/read");
+    const legacy = pool2((m) => m === "skills/list"
+      ? { skills: [{ name: "deploy-check" }] }
+      : (() => { throw new Error("nope"); })(), GA_NEG);
+    await expect(listMcpSkillDirectory("s", http(), "deploy-check", { pool: legacy, context: CTX }))
+      .rejects.toThrow(/no GA uri/);
+  });
+
+  test("directory/read parse: tolerant shapes, cap, no-array refusal", async () => {
+    const { parseMcpDirectoryRead } = await import("../src/mcp-skills.ts");
+    const bare = parseMcpDirectoryRead([{ uri: URI2 }], "skill://deploy-check", URI2);
+    expect(bare.containsSkillMd).toBe(true);
+    const many = parseMcpDirectoryRead({ entries: Array.from({ length: 600 },
+      (_, i) => ({ uri: `skill://deploy-check/f${i}.md` })) },
+      "skill://deploy-check", URI2);
+    expect(many.entries).toHaveLength(512);
+    expect(many.truncated).toBe(true);
+    expect(many.containsSkillMd).toBe(false);
+    expect(() => parseMcpDirectoryRead({ nope: 1 }, "skill://deploy-check", URI2))
+      .toThrow(/no entry array/);
+  });
+});

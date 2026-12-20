@@ -18,7 +18,7 @@
 // value, and which layer decided — the toggle never claims an
 // effect an env override would cancel.
 
-import { readFileSync, statSync } from "node:fs";
+import { readJsonFileBounded } from "./bounded-json.ts";
 import {
   configCandidates,
   RA_HOME,
@@ -88,18 +88,17 @@ function readOwnConfig(deps: UiSettingsDeps): {
   const base = { env, path: selected.path, source: selected.source, exists: selected.exists };
   if (!selected.exists) return { ...base, data: null, problem: "config_missing" };
   if (selected.source === "cwd") return { ...base, data: null, problem: "config_project_tier" };
-  try {
-    if (statSync(selected.path).size > MAX_CONFIG_BYTES) {
-      return { ...base, data: null, problem: "config_too_large" };
-    }
-    const parsed: unknown = JSON.parse(readFileSync(selected.path, "utf-8").replace(/^\uFEFF/, ""));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { ...base, data: null, problem: "config_not_object" };
-    }
-    return { ...base, data: parsed as Record<string, unknown>, problem: null };
-  } catch {
-    return { ...base, data: null, problem: "config_unreadable" };
+  // W1-m residual: stat cap existed but a fifo (size 0) blocked the
+  // read; bounded reader refuses non-files and re-checks growth.
+  const bounded = readJsonFileBounded(selected.path, MAX_CONFIG_BYTES);
+  if (!bounded.ok) {
+    return { ...base, data: null, problem: bounded.reason === "too_large" ? "config_too_large" : "config_unreadable" };
   }
+  const parsed: unknown = bounded.value;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ...base, data: null, problem: "config_not_object" };
+  }
+  return { ...base, data: parsed as Record<string, unknown>, problem: null };
 }
 
 const REASON_PLAIN: Record<string, string> = {

@@ -1,11 +1,20 @@
 // src/config.ts — load ra.json with anubis.json fallback + profile merge
 
-import { readFileSync, existsSync, mkdirSync, statSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import type { RouterConfig } from "./router.ts";
 import type { ContextPolicyConfig } from "./context-limits.ts";
 import { BRAND } from "../../ra/src/brand.ts";
+import { readJsonFileBounded, readTextFileBounded } from "../../ra/src/server/bounded-json.ts";
+
+/** W1-m residual (2026-12-20): config files were read whole unbounded
+ * on every startup (huge file OOM, fifo block). Stat-first caps,
+ * PROVISIONAL; oversize/non-file refused or fail-closed by surface,
+ * never parsed truncated. */
+export const CONFIG_FILE_MAX_BYTES = 16 * 10216 * 1024;
+export const PROJECT_OVERRIDE_MAX_BYTES = 1024 * 1024;
+export const TRUST_FILE_MAX_BYTES = 1024 * 1024;
 
 export const RA_HOME = process.env.RA_HOME ?? process.env.ANUBIS_HOME ?? process.cwd();
 export const RA_GLOBAL = join(homedir(), ".ra");
@@ -298,13 +307,14 @@ export function loadUiOptIns(
     const selected = configCandidates(opts.root ?? RA_HOME, env, opts).find((c) => c.selected)!;
     if (!selected.exists || selected.source === "cwd") return {};
     const st = statSync(selected.path);
-    if (st.size > 1_000_000) return {};
+    if (!st.isFile() || st.size > 1_000_000) return {};
     if (uiOptInCache && uiOptInCache.path === selected.path
       && uiOptInCache.mtimeMs === st.mtimeMs && uiOptInCache.size === st.size) {
       return uiOptInCache.value;
     }
-    const parsed: unknown = JSON.parse(readFileSync(selected.path, "utf-8").replace(/^\uFEFF/, ""));
-    const value = uiOptInsFromConfigData(parsed);
+    const bounded = readJsonFileBounded(selected.path, 1_000_000);
+    if (!bounded.ok) return {};
+    const value = uiOptInsFromConfigData(bounded.value);
     uiOptInCache = { path: selected.path, mtimeMs: st.mtimeMs, size: st.size, value };
     return value;
   } catch {
@@ -323,14 +333,15 @@ export function loadRaConfig(root = RA_HOME, opts: ConfigDiscoveryOptions = {}):
       `${BRAND.proseName} configuration not found: ${path} (searched: ${searched}; expected a JSON object — run \`ra setup\` or create ra.json; inspect with \`ra config path\`)`,
     );
   }
-  let rawText: string;
-  try {
-    rawText = readFileSync(path, "utf-8");
-  } catch (e) {
+  const bounded = readTextFileBounded(path, CONFIG_FILE_MAX_BYTES);
+  if (!bounded.ok) {
     throw new ConfigError(
-      `${BRAND.proseName} configuration unreadable: ${path}: ${e instanceof Error ? e.message : String(e)} (fix: check the file exists and is readable; inspect with \`ra config path\`)`,
+      bounded.reason === "too_large"
+        ? `${BRAND.proseName} configuration too large: ${path} is ${bounded.size} bytes (cap ${CONFIG_FILE_MAX_BYTES}) — refusing to load it truncated (fix: shrink the config; inspect with \`ra config path\`)`
+        : `${BRAND.proseName} configuration unreadable: ${path}: ${bounded.reason} (fix: check the file exists and is a readable regular file; inspect with \`ra config path\`)`,
     );
   }
+  const rawText = bounded.text;
   let parsed: unknown;
   try {
     // Tolerate a UTF-8 BOM (Windows editors write one; JSON.parse
@@ -433,9 +444,10 @@ export function sessionPath(projectCwd: string): string {
 /** Optional per-project overrides from cwd/.ra/project.json (written by `ra init`) */
 export function loadProjectOverride(cwd: string): Partial<RaConfig> | null {
   const path = join(cwd, ".ra", "project.json");
-  if (!existsSync(path)) return null;
+  const bounded = readJsonFileBounded(path, PROJECT_OVERRIDE_MAX_BYTES);
+  if (!bounded.ok) return null; // missing/corrupt/oversize/non-file: no override, as before
   try {
-    const j = JSON.parse(readFileSync(path, "utf-8")) as {
+    const j = bounded.value as {
       small?: string;
       big?: string;
       name?: string;
@@ -474,7 +486,9 @@ export function isTrustedWorkspace(cwd: string, env: Record<string, string | und
   if (norm === RA_HOME.replace(/\/+$/, "")) return true;
   try {
     const trustPath = home ? join(home, ".ra", "trust.json") : join(RA_GLOBAL, "trust.json");
-    const parsed = JSON.parse(readFileSync(trustPath, "utf-8")) as { trusted?: unknown };
+    const bounded = readJsonFileBounded(trustPath, TRUST_FILE_MAX_BYTES);
+    if (!bounded.ok) return false; // oversize/non-file/corrupt: fail closed, never trusted
+    const parsed = bounded.value as { trusted?: unknown };
     const list = Array.isArray(parsed.trusted) ? parsed.trusted : [];
     return list.some((t) => typeof t === "string" && t.replace(/\/+$/, "") === norm);
   } catch {

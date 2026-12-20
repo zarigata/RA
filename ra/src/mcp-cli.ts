@@ -4,7 +4,13 @@
 // Status/debug actually probe the server (tools/list) with a short
 // timeout and name down servers instead of hiding them.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "./server/bounded-json.ts";
+
+/** W1-m residual (2026-12-20), PROVISIONAL: config read before MCP
+ * add/remove merge. Oversize/non-file refuses by name, untouched —
+ * never merged-as-empty and overwritten. */
+export const MCP_CLI_CONFIG_MAX_BYTES = 16 * 10216 * 1024;
 import { dirname } from "node:path";
 import { resolveConfigPath, type RaConfig } from "../../anubis/src/config.ts";
 import { flushMcpAuthAutoStarts, isHttpConfig, McpAuthError, McpClient, McpHttpClient, McpSseClient, mcpVersionWarning, mcpAuthRequiredState, noteMcpAuthRequired, toolAllowed, toolFilterOf, type McpServerEntry } from "./mcp.ts";
@@ -23,8 +29,12 @@ export interface McpServerRow {
 }
 
 function readConfigFile(path: string): Record<string, unknown> {
-  if (!existsSync(path)) return {};
-  try { return JSON.parse(readFileSync(path, "utf-8").replace(/^﻿/, "")) as Record<string, unknown>; } catch { return {}; }
+  const bounded = readJsonFileBounded(path, MCP_CLI_CONFIG_MAX_BYTES);
+  if (bounded.ok) return bounded.value as Record<string, unknown>;
+  if (bounded.reason === "too_large" || bounded.reason === "unreadable") {
+    throw new Error(`ra mcp: config ${path} is ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${MCP_CLI_CONFIG_MAX_BYTES})` : "not a readable regular file"} — refusing to edit it; left untouched`);
+  }
+  return {}; // missing/corrupt keep prior semantics
 }
 
 function writeConfigFile(path: string, cfg: Record<string, unknown>): void {

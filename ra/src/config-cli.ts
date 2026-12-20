@@ -4,7 +4,14 @@
 // by key-name pattern — literal values never print; {env:VAR}
 // templates print as-is because they are references, not secrets.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readJsonFileBounded } from "./server/bounded-json.ts";
+
+/** W1-m residual (2026-12-20), PROVISIONAL: inspect/edit config
+ * reads. Oversize/non-file named as too-large/unreadable (never
+ * "invalid JSON"), edit refuses untouched. */
+export const CONFIG_CLI_FILE_MAX_BYTES = 16 * 10216 * 1024;
+export const CONFIG_CLI_PROJECT_MAX_BYTES = 1024 * 1024;
 import { join } from "node:path";
 import { writeJsonAtomic } from "../../anubis/src/cost.ts";
 import {
@@ -379,8 +386,15 @@ export function inspectConfig(opts: InspectOptions): ConfigInspection {
       message: `config file not found (searched: ${searched.map((c) => c.path).join(", ")}); run \`ra setup\` or create ra.json`,
     });
   } else {
-    try {
-      const parsed = JSON.parse(readFileSync(selected.path, "utf-8")) as unknown;
+    const bounded = readJsonFileBounded(selected.path, CONFIG_CLI_FILE_MAX_BYTES);
+    if (!bounded.ok && bounded.reason !== "invalid") {
+      issues.push({
+        file: selected.path, key: "(file)", expected: `a readable JSON config file under ${CONFIG_CLI_FILE_MAX_BYTES} bytes`, severity: "error",
+        message: bounded.reason === "too_large" ? `config file too large: ${bounded.size} bytes (cap ${CONFIG_CLI_FILE_MAX_BYTES}) — refusing to inspect it truncated` : `config file unreadable: ${bounded.reason}`,
+      });
+    } else try {
+      if (!bounded.ok) throw new Error("invalid JSON");
+      const parsed = bounded.value as unknown;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         issues.push({ file: selected.path, key: "(root)", expected: "a JSON object", severity: "error", message: `(root): expected a JSON object, got ${typeName(parsed)}` });
       } else {
@@ -416,12 +430,13 @@ export function inspectConfig(opts: InspectOptions): ConfigInspection {
     }
     // Project override (cwd/.ra/project.json): model/small_model only.
     if (projectOverride.exists) {
-      try {
-        const j = JSON.parse(readFileSync(projectPath, "utf-8")) as Record<string, unknown>;
+      const boundedProject = readJsonFileBounded(projectPath, CONFIG_CLI_PROJECT_MAX_BYTES);
+      if (!boundedProject.ok) {
+        issues.push({ file: projectPath, key: "(file)", expected: "valid JSON", severity: "error", message: boundedProject.reason === "too_large" ? `project override too large: ${boundedProject.size} bytes (cap ${CONFIG_CLI_PROJECT_MAX_BYTES}) — ignored whole` : `invalid JSON: ${boundedProject.reason}` });
+      } else {
+        const j = boundedProject.value as Record<string, unknown>;
         if (typeof j.big === "string") { resolved.model = j.big; sources["model"] = `project:${projectPath}`; }
         if (typeof j.small === "string") { resolved.small_model = j.small; sources["small_model"] = `project:${projectPath}`; }
-      } catch (e) {
-        issues.push({ file: projectPath, key: "(file)", expected: "valid JSON", severity: "error", message: `invalid JSON: ${e instanceof Error ? e.message : String(e)}` });
       }
     }
     // Env overrides (loadRaConfig already applied them; name the vars).
@@ -555,15 +570,18 @@ export function editConfigValue(opts: { root: string; cwd: string; home?: string
     return fail(EXIT.CONFIG, `ra config edit: no config file at ${selected.path} — run \`ra setup\` or create ra.json first`);
   }
   let raw: Record<string, unknown>;
-  try {
-    const parsed = JSON.parse(readFileSync(selected.path, "utf-8")) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return fail(EXIT.CONFIG, `ra config edit: ${selected.path} is not a JSON object — fix it before editing`);
-    }
-    raw = parsed as Record<string, unknown>;
-  } catch (e) {
-    return fail(EXIT.CONFIG, `ra config edit: ${selected.path} is invalid JSON (${e instanceof Error ? e.message : String(e)}) — fix it before editing`);
+  const bounded = readJsonFileBounded(selected.path, CONFIG_CLI_FILE_MAX_BYTES);
+  if (!bounded.ok) {
+    return fail(EXIT.CONFIG, bounded.reason === "too_large"
+      ? `ra config edit: ${selected.path} is too large (${bounded.size} bytes, cap ${CONFIG_CLI_FILE_MAX_BYTES}) — refusing to edit it; left untouched`
+      : bounded.reason === "unreadable"
+        ? `ra config edit: ${selected.path} is not a readable regular file — left untouched`
+        : `ra config edit: ${selected.path} is invalid JSON — fix it before editing`);
   }
+  if (!bounded.value || typeof bounded.value !== "object" || Array.isArray(bounded.value)) {
+    return fail(EXIT.CONFIG, `ra config edit: ${selected.path} is not a JSON object — fix it before editing`);
+  }
+  raw = bounded.value as Record<string, unknown>;
 
   const candidate = JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
   let value: string | number | boolean | null | undefined;

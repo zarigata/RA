@@ -7,7 +7,13 @@
 // is the explicit CI opt-in. The user's own ra.json (RA_HOME) is
 // always trusted — the gate is about OTHER people's repos.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "./server/bounded-json.ts";
+
+/** W1-m residual (2026-12-20), PROVISIONAL. Oversize/non-file trust
+ * store reads as untrusted (fail closed) and trust/untrust refuse
+ * by name rather than overwriting it as an empty list. */
+export const TRUST_STORE_MAX_BYTES = 1024 * 1024;
 import { dirname, join } from "node:path";
 import { RA_GLOBAL, RA_HOME } from "../../anubis/src/config.ts";
 
@@ -15,12 +21,17 @@ function trustPath(): string {
   return join(RA_GLOBAL, "trust.json");
 }
 
-export function loadTrustedWorkspaces(): string[] {
-  try {
-    const parsed = JSON.parse(readFileSync(trustPath(), "utf-8")) as { trusted?: unknown };
-    return Array.isArray(parsed.trusted) ? parsed.trusted.filter((t): t is string => typeof t === "string") : [];
-  } catch {
-    return [];
+export function loadTrustedWorkspaces(path: string = trustPath()): string[] {
+  const bounded = readJsonFileBounded(path, TRUST_STORE_MAX_BYTES);
+  if (!bounded.ok) return [];
+  const parsed = bounded.value as { trusted?: unknown };
+  return Array.isArray(parsed.trusted) ? parsed.trusted.filter((t): t is string => typeof t === "string") : [];
+}
+
+function refuseOversizeTrustStore(path: string): void {
+  const bounded = readJsonFileBounded(path, TRUST_STORE_MAX_BYTES);
+  if (!bounded.ok && (bounded.reason === "too_large" || bounded.reason === "unreadable")) {
+    throw new Error(`trust store ${path} is ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${TRUST_STORE_MAX_BYTES})` : "not a readable regular file"} — refusing to overwrite it; left untouched`);
   }
 }
 
@@ -31,21 +42,23 @@ export function isTrustedWorkspace(cwd: string, env: Record<string, string | und
   return loadTrustedWorkspaces().some((t) => t.replace(/\/+$/, "") === norm);
 }
 
-export function trustWorkspace(cwd: string): void {
-  const list = loadTrustedWorkspaces();
+export function trustWorkspace(cwd: string, path: string = trustPath()): void {
+  refuseOversizeTrustStore(path);
+  const list = loadTrustedWorkspaces(path);
   const norm = cwd.replace(/\/+$/, "");
   if (!list.includes(norm)) list.push(norm);
-  const p = trustPath();
+  const p = path;
   mkdirSync(dirname(p), { recursive: true });
   const tmp = `${p}.tmp.${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify({ trusted: list }, null, 2)}\n`, "utf-8");
   renameSync(tmp, p);
 }
 
-export function untrustWorkspace(cwd: string): boolean {
+export function untrustWorkspace(cwd: string, path: string = trustPath()): boolean {
+  refuseOversizeTrustStore(path);
   const norm = cwd.replace(/\/+$/, "");
-  const list = loadTrustedWorkspaces().filter((t) => t.replace(/\/+$/, "") !== norm);
-  const p = trustPath();
+  const list = loadTrustedWorkspaces(path).filter((t) => t.replace(/\/+$/, "") !== norm);
+  const p = path;
   mkdirSync(dirname(p), { recursive: true });
   const tmp = `${p}.tmp.${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify({ trusted: list }, null, 2)}\n`, "utf-8");

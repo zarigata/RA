@@ -15,7 +15,13 @@
 //     a scripted surface; headless has NO surface and fails closed
 //     BY NAME — never a silent deny, never a silent allow).
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "./server/bounded-json.ts";
+
+/** W1-m residual (2026-12-20), PROVISIONAL: config read before an
+ * "always" grant merge. Oversize/non-file refuses by name and the
+ * file is left untouched — never merged-as-empty and overwritten. */
+export const APPROVALS_CONFIG_MAX_BYTES = 16 * 10216 * 1024;
 import { dirname } from "node:path";
 import type { RaConfig } from "../../anubis/src/config.ts";
 import { resolveConfigPath } from "../../anubis/src/config.ts";
@@ -91,9 +97,12 @@ export function bashPrefixMatches(prefixes: readonly string[], command: string):
 /** Persist an "always" grant into the config file (atomic tmp+rename). */
 export function persistApprovalRule(configPath: string, rule: { tool?: string; bashPrefix?: string }): void {
   let cfg: Record<string, unknown> = {};
-  if (existsSync(configPath)) {
-    try { cfg = JSON.parse(readFileSync(configPath, "utf-8").replace(/^﻿/, "")) as Record<string, unknown>; } catch { cfg = {}; }
-  }
+  const bounded = readJsonFileBounded(configPath, APPROVALS_CONFIG_MAX_BYTES);
+  if (bounded.ok) {
+    cfg = bounded.value as Record<string, unknown>;
+  } else if (bounded.reason === "too_large" || bounded.reason === "unreadable") {
+    throw new Error(`approval grant not persisted: config ${configPath} is ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${APPROVALS_CONFIG_MAX_BYTES})` : "not a readable regular file"} — left untouched, grant applies to this session only`);
+  } // missing/corrupt keep prior semantics: start from {}
   const permission = (typeof cfg.permission === "object" && cfg.permission !== null ? cfg.permission : {}) as Record<string, unknown>;
   if (rule.tool) {
     const tool = (typeof permission.tool === "object" && permission.tool !== null ? permission.tool : {}) as Record<string, string>;
@@ -166,6 +175,17 @@ export class ApprovalBroker {
    */
   lastDenial: string | null = null;
 
+  /** Persist "always" best-effort: an oversize/unreadable config
+   * refuses by name (console) but the session grant already given
+   * stands — never crash the approval, never clobber the config. */
+  private persistBestEffort(rule: { tool?: string; bashPrefix?: string }): void {
+    try {
+      persistApprovalRule(this.opts.configPath ?? resolveConfigPath(), rule);
+    } catch (e) {
+      console.warn(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async ask(req: ApprovalRequest): Promise<boolean> {
     this.lastDenial = null;
     this.emit({ type: "approval.requested", at: new Date().toISOString(), tool: req.tool, summary: req.summary, reason: req.reason });
@@ -198,14 +218,10 @@ export class ApprovalBroker {
       if (req.tool === "bash" && req.bashPrefix) {
         this.sessionBashPrefixes.push(req.bashPrefix);
         this.persistedBashPrefixes.push(req.bashPrefix);
-        if (this.opts.persist !== false) {
-          persistApprovalRule(this.opts.configPath ?? resolveConfigPath(), { bashPrefix: req.bashPrefix });
-        }
+        if (this.opts.persist !== false) this.persistBestEffort({ bashPrefix: req.bashPrefix });
       } else if (req.tool !== "check") {
         this.persistedTools.add(req.tool);
-        if (this.opts.persist !== false) {
-          persistApprovalRule(this.opts.configPath ?? resolveConfigPath(), { tool: req.tool });
-        }
+        if (this.opts.persist !== false) this.persistBestEffort({ tool: req.tool });
       }
     } else if (decision === "deny") {
       this.lastDenial = `tool '${req.tool}' denied by user at the approval prompt (${req.summary}). Next: adjust the request, or approve it when prompted again.`;

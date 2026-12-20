@@ -1,0 +1,35 @@
+W1-m residual capture — config-readers read bounds
+(2026-12-20, RA build loop; non-UI slice, no Board screenshot)
+
+Audit verdict: REAL. Config surfaces read whole unbounded:
+- anubis loadRaConfig (every startup), loadProjectOverride
+  (cwd/.ra/project.json, project-supplied), trust mirror
+- approvals persistApprovalRule + mcp-cli add/remove merge reads
+  (oversize would merge-as-empty and OVERWRITE the config)
+- trust store, brand marker, config-cli inspect/edit
+- board-ui-settings + loadUiOptIns were stat-capped at 1,000,000
+  but a fifo (size 0) still blocked the read
+
+Fix: stat-first caps via server/bounded-json, all PROVISIONAL:
+config file 16 MiB (pinned contract: a 5 MB valid
+config loads, config-discovery-compiled hostile-inputs test) (loader refuses by name via ConfigError;
+approvals/mcp-cli merge refuses by name, file untouched, approval
+session grant stands with a named warning; config-cli inspect
+names too-large not invalid-JSON, edit refuses untouched);
+project override + trust store 1 MiB (oversize/fifo/corrupt =
+no override / untrusted fail-closed; trust/untrust refuse to
+overwrite an oversize store); brand marker 64 KiB (oversize/fifo
+= foreign marker, never overwritten/rolled back); board-ui-
+settings keeps 1,000,000 cap, fifo = config_unreadable.
+Normal sizes unchanged.
+
+Proof: ra/tests/config-readers-read-bounds.test.ts 7/0 registered
+offline (sparse oversize, fifo, untouched-store pins); pre-fix
+control: cap exports absent at HEAD 51d7da2. Scoped neighbours
+118 tests: 117 pass + 1 board-ui-settings 5s timeout under fleet
+contention, solo rerun 17/0. Full-suite numbers in ROADMAP tick.
+
+Residual (next audit candidates, unverified): meta-watch daily/
+loop-health, compaction, experience-store, skills-*, tui,
+bench/harvest, provider-health, steer, usage-lanes, escalation,
+sandbox pointers, cli.ts ad-hoc reads. Audit before claiming.

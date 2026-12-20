@@ -16,7 +16,12 @@
 //   there is nothing to lose in a rollback because nothing moved.
 // - Recovery: a corrupt or foreign marker is reported, never
 //   silently overwritten; the caller decides.
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "./server/bounded-json.ts";
+
+/** W1-m residual (2026-12-20), PROVISIONAL: brand marker is a tiny
+ * identity record; oversize/non-file is foreign, never overwritten. */
+export const BRAND_MARKER_MAX_BYTES = 64 * 1024;
 import { join } from "node:path";
 import { BRAND } from "./brand.ts";
 
@@ -72,13 +77,14 @@ function expectedMarker(): BrandMarker {
 function readMarker(
   path: string,
 ): { kind: "absent" } | { kind: "ours"; marker: BrandMarker } | { kind: "foreign"; detail: string } {
-  if (!existsSync(path)) return { kind: "absent" };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(path, "utf8"));
-  } catch {
+  const bounded = readJsonFileBounded(path, BRAND_MARKER_MAX_BYTES);
+  if (!bounded.ok) {
+    if (bounded.reason === "missing") return { kind: "absent" };
+    if (bounded.reason === "too_large") return { kind: "foreign", detail: `marker too large (${bounded.size} bytes, cap ${BRAND_MARKER_MAX_BYTES})` };
+    if (bounded.reason === "unreadable") return { kind: "foreign", detail: "marker is not a readable regular file" };
     return { kind: "foreign", detail: "marker is not valid JSON" };
   }
+  const parsed: unknown = bounded.value;
   if (typeof parsed !== "object" || parsed === null) {
     return { kind: "foreign", detail: "marker is not an object" };
   }

@@ -1999,6 +1999,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     skills-*, tui, bench/harvest, provider-health, steer,
     usage-lanes, escalation, sandbox pointers, cli.ts ad-hoc
     reads — next audit candidates (unverified).
+  - [x] **W1-m residual: config-readers read bounds** **DONE
+    2026-12-20 (loop iteration):** audit verdict real — anubis
+    startup loader/project-override/trust mirror, approvals
+    persist + mcp-cli merge reads (oversize would merge-as-empty
+    and overwrite the config), trust store, brand marker,
+    config-cli inspect/edit all unbounded; board-ui-settings/
+    ui-optins stat-capped 1,000,000 but fifo-unsafe. Now
+    stat-first caps PROVISIONAL: config file 16 MiB (pinned
+    contract: 5 MB valid config loads — full run caught a 4 MiB
+    cap breaking it, raised), project override + trust store
+    1 MiB fail-closed (trust/untrust refuse to overwrite
+    oversize), brand marker 64 KiB foreign-if-oversize,
+    approvals session grant stands with named warning on
+    refusal, inspect names too-large not invalid-JSON. Proof:
+    `ra/tests/config-readers-read-bounds.test.ts` 7/0 registered
+    offline, pre-fix cap exports absent; scoped neighbours 118
+    tests 117 pass + 1 contention timeout (solo 17/0). Full ra
+    offline 5,016 pass / 3 fail (2 session 5s contention
+    timeouts + the 4 MiB cap hostile-config fail); after cap
+    raise, settled rerun of all 3 failing files + new tests
+    44/0 — full suite not re-run after the constant-only raise,
+    named NOT a clean full green. Anubis 481 pass / 2 skip /
+    0 fail. Brand inventory regenerated. Capture
+    `docs/assets/w1m-config-readers-bounds.txt`. Non-UI, no
+    Board screenshot. Residual: meta-watch daily/loop-health,
+    compaction, experience-store, skills-*, tui, bench/harvest,
+    provider-health, steer, usage-lanes, escalation, sandbox
+    pointers, cli.ts ad-hoc reads — next audit candidates
+    (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

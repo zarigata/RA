@@ -6,6 +6,91 @@
 
 ---
 
+## 2026-12-20 — Skills-over-MCP GA; DeepSeek 1214 takes the usage crown; Mistral 5 lands in Ollama
+
+Web sweep Dec 19-20 (sources linked; vendor numbers labelled).
+Headline: **skills became a supply chain** — MCP-server skills went
+GA in Claude Code and the MCP Python SDK shipped provisional Agent
+Skills the same weekend; meanwhile 1214 finished eating 1017 on
+OpenRouter. RA's approved-skills gate is now the conservative
+position in a GA world — director call, unchanged.
+
+### 1. Skills over MCP GA (Dec 18-19) — EXTENDED
+
+- Claude Code 2.1.353 (Dec 18): MCP-server skills GA (preview since
+  2.1.332), on by default Pro/Max/Ultra, Team/Enterprise default-on
+  Jan 21 2027 unless admin opts out; `earlier_results` added to
+  `claude -p --output-format json`. Skill = SKILL.md folder served
+  next to tools (SEP-2640); caps ~100 skills/server, 16 MiB/512
+  files scanned [secondary]. Server can change skills anytime and
+  a skill can direct code execution — trusted servers only.
+  [DiffVibe](https://diffvibe.com/articles/claude-code-2-1-353-ships-mcp-skills-ga-and-dozens-of-file-loss-fixes) ·
+  [bokvi](https://blog.bokvi.com/blog/skills-over-mcp-ga/)
+- MCP Python SDK 2.4.0 (Dec 19): batteries-included OAuth client,
+  provisional Agent Skills (`mcp[skills]`, client verifies file
+  sizes + SHA-256 digests), extension methods, middleware; drops
+  Python 3.10. Provisional = pin exact, wrap thin.
+  [AgentsCamp](https://agentscamp.com/news/2026-12-19-mcp-python-sdk-2-4-oauth-client-skills)
+- RA read: digest-verified skill fetch is the right shape and RA
+  already pins skill provenance; auto-surface stays director-gated
+  (Dec 18 per-skill permission note stands). Queue: MCP-skills GA
+  parity audit — RA client vs SEP-2640 GA shape (discovery caps,
+  digest verify, per-skill permission) behind the existing gate.
+
+### 2. Usage — 1214 crown CONFIRMED, windows still disagree
+
+- BenchLeader (Dec 20): OpenRouter week 1214 **32.1%**, 1017
+  19.0%, Muse Ember 1.1 5.2%; across 7 platforms 1017 still leads
+  combined (8.8% vs 7.6%), DeepSeek lab 34.0%; T3 Code turns
+  Claude Code 59.6% / Codex 21.6% (30d to Dec 19). Dec 18 entry's
+  direction CONFIRMED and completed on OpenRouter.
+  [BenchLeader usage](https://www.benchleader.com/usage)
+- Daily-window trackers hotter again (1214 37.2% of tracked daily
+  tokens Dec 19) — different denominator, not merged.
+  [Tidelines](https://tidelines.ai/openrouter-rankings)
+
+### 3. Boards — GPT-6.3 Astra enters TB 4.1 board; top still router
+
+- TB 4.1 board read Dec 20: Copilot Fusion 71.2% ±2.9 still #1
+  (router, not a model), GPT-6.3 Astra/Codex **68.2% ±2.1** now
+  listed #2 (vendor claimed 67.3% at Dec 11 launch — board
+  CORRECTS vendor upward), Opus 5.5 / Fable 5.2 65.8% tied.
+  Intervals overlap; harness-paired, never bare-model truth.
+  [AI Race Scoreboard](https://airacescoreboard.com/blog/what-is-terminal-bench/)
+- SWE-bench Verified/Pro, Aider Polyglot: no current-model move
+  found Dec 19-20 — frozen/stale boards still not cited.
+
+### 4. Harness pace — EXTENDED
+
+- Dec 19-20: OpenCode 2.6.5 (Dec 19) then 2.6.6 (Dec 20),
+  Qwen Code 0.30.8 (Dec 19), OpenClaw 2026.12.16 (Dec 19),
+  Hermes Agent 1.0.8 (Dec 20); Claude Code 2.1.353 / Codex
+  0.179.0 stand. December: 166 stable releases, 17/21 agents.
+  [tesseract](https://tesseract.dev/reports/coding-agents/month/2026-12/) ·
+  [AgentVera](https://agentvera.dev/en/agent-changelog/)
+
+### 5. Local scene — Mistral 5 in Ollama, huge
+
+- Ollama v0.40.25 (Dec 19): Mistral 5 Nano (95B-A7B, q4 53 GB)
+  + Flash (422B-A24B, q4 232 GB) pullable, MLX + GGUF, 1M ctx
+  listed, preview licence [secondary; not run by source];
+  llama.cpp b13494 bundled; Muse Glimmer 1.5 stable. LocalAI
+  v5.3.0 (Dec 19). Nano is workstation-class, not laptop-local —
+  no Dec 4 pick displaced.
+  [GeekByte](https://geekbyte.com/post/ollama-0-40-25-mistral-5-nano-flash/) ·
+  [Local Model Watch](https://localmodelwatch.tsuchitsuchi.com/en/engines-en/)
+- RA action: queue `mistral-5-nano` profile candidate (local-
+  large, preview-weights + 53 GB floor in notes, smoke only)
+  behind director eyeball queue; no tuned claim without cells.
+
+### Queue added today
+
+- MCP-skills GA parity audit (SEP-2640 shape, digest verify,
+  per-skill permission) — implementation still director-gated.
+- `mistral-5-nano` profile candidate (smoke only, preview).
+- Watch: GPT-6.3 Astra independent replication; Hermes/pi
+  OpenRouter agent-volume rise (Dec 20 app ranking #1/#3).
+
 ## 2026-12-18 — Perplexity writer+critic agent; Sabi Noema-1.5 local 27B with silent-degradation trap; DeepSeek split deepens
 
 Web sweep Dec 17-18 (sources linked; vendor numbers labelled).

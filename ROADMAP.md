@@ -933,6 +933,8 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   escalation/budget-downshift runtime-feature re-warn (914, closed 2026-12-19).
 - [x] Matrix-refresh candidate 2026-12-17 (daily meta-watch; **DONE same day**: `deepseek-v4.1-flash-1214` profile, checkpoint pin 1214, 120 profiles, smoke 5763/5763, official TB 57.0% vs vendor 61.1% labelled, alias pins vs 1017/base): Dec-14 checkpoint now #2 by OpenRouter tokens (12.4%) with no dated profile — floating-base evidence must never describe it. Watch queued: Sakana Fugu Max v2 independent numbers before any profile.
 - [x] Matrix-refresh candidate 2026-12-18 (daily meta-watch; **DONE same day**: `sabi-noema-1.5` profile, 121 profiles, smoke 5814/5814; open-weight 27B on Qwen3.8-27B + LoopRes, maker numbers labelled vendor, bare `noema-1.5` namesake pin; baseline reds fixed same slice: cli-help/non-tty sessions spawns isolated/bounded after the 6,454-session real store passed spawnSync maxBuffer, brand-inventory regen). Smoke-passed only — not tuned.
+- [ ] Matrix-refresh candidate 2026-12-20 (daily meta-watch): `mistral-5-nano` profile — Mistral 5 Nano 95B-A7B in Ollama v0.40.25 (Dec 19, q4 53 GB, preview licence, 1M ctx listed [secondary, not run]); local-large, smoke only, notes carry preview-weights + memory floor; bare `mistral-5` must not alias Flash. Proof = profile + alias pins + smoke.
+- [ ] MCP-skills GA parity audit (2026-12-20 meta-watch): Skills-over-MCP GA in Claude Code 2.1.353 + MCP Python SDK 2.4.0 provisional Agent Skills (digest-verified fetch). Audit RA MCP client vs SEP-2640 GA shape (discovery caps, SHA-256 verify, per-skill permission granularity); auto-surface implementation stays director-gated. Proof = audit note + gap pins.
 - [x] Local degraded-load warning (2026-12-18 meta-watch): profiles may declare required runtime features (Sabi LoopRes class — stock llama.cpp/vLLM/SGLang silently run a third shallower); local discovery/doctor warns by name when a served local model needs a runtime feature RA cannot verify, instead of letting bench numbers under-rate it silently. Proof = fixture profile with required feature + stock-runtime discovery emits named warning; no-feature profiles unchanged.
   **DONE 2026-12-18 (loop iteration):** gap was real — the Noema-1.5 hazard lived only in profile notes; doctor/agent bind were silent. Now `HarnessProfile.requiredRuntimeFeatures` (feature slug + degraded + verify, validated 1..4 rows, no dups; declared on `sabi-noema-1.5` as `loopres-second-pass`, bare `noema-1.5` namesake does not inherit) + pure assessor `ra/src/harness/runtime-features.ts`: local lane warns BY NAME (model, profile, feature, degradation, verify step, bench under-rate note), never refuses (PROVISIONAL — degraded still answers; cloud lane out of scope PROVISIONAL, hosted runtime is the vendor's); operator verification via `RA_VERIFIED_RUNTIME_FEATURES=<slug>` silences exactly that feature (empty/hostile values verify nothing); hostile rows drop/sanitise (no terminal escapes). Wired: doctor discovery per-model warning + info row, agent bind (keyed on selector CANDIDATE so generic-default cannot mask the hazard; stamped `result.context.runtimeFeatureWarnings`), resolved-config `context.required/unverifiedRuntimeFeatures` (candidate union) + `ra harness config` line, `formatProfile`. Warning-only field excluded from profile fingerprint (evidence not voided). *Proof:* `ra/tests/runtime-features.test.ts` 12/0 registered offline (declaration/validation/hostile, assessor, env parse, resolved-config incl. generic-mask case, fake-local agent bind warn/verified/no-feature); negative control assessor neutered 4 fail → restored 12/0; neighbours 190/0 (matrix/resolved/selector/wiring/iterate/audit/checkpoint/floor/doctor) + brand-inventory regen 12/0; fake-Ollama doctor proof + CLI config proof in `docs/assets/feverbug-runtime-features-2026-12-18.txt` (recorded/mocked lane, crew eyeball provisional); `bun build` + `--version` clean. No Board/TUI surface changed, no screenshots. Residuals PROVISIONAL: verification is operator-recorded (no stock server reports the feature on the wire — a future probe seam could read it).
   *Residuals closed 2026-12-19 (loop iteration):* setup pick + fallback bind now warn by name. `setupRuntimeFeatureWarnings` (`ra/src/setup.ts`) judges the picked small/big lanes (candidate profile, deduped across lanes, verified-env silences, warn-never-refuse/re-pick PROVISIONAL): `ra setup --json` carries `warnings[]` (absent when none, shape unchanged), text flow logs them, TUI wizard names the feature on the pick screen before confirm. Agent fallback bind re-warns via a shared per-run (model, feature) dedupe set with the primary bind (candidate profile even under a forced bench profile — hazard is in the weights), stamping `runtimeFeatureWarnings` append-only. Proof: +6 tests (setup json/text/verified/no-feature in `ra/tests/setup.test.ts`; fake-local failover warn/verified in `ra/tests/runtime-features.test.ts`) scoped 23/0 across both files; neighbours fallback+hint 11/0, doctor+anubis-setup 34/0; anubis full 420 pass / 5 skip / 0 fail (44 files); ra offline chunk 00 (94 files) 1,457/0 temp-HOME — full ra offline NOT completed inside the iteration clock under fleet load, owed a settled run, no full green claimed; brand-inventory regen 12/0; bun build clean. No Board surface changed; TUI pick line is text-only, no screenshots (crew eyeball provisional). Residual: escalation/budget-downshift rebinds do not re-warn (fallback chain only); verification still operator-recorded.
@@ -2113,6 +2115,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     directory's names before scan bounds; copyTree/treeBytes walks
     (copy/stat only) uncapped; escalation, sandbox pointers, cli.ts
     ad-hoc reads — next audit candidates (unverified).
+  - [x] **W1-m residual: escalation read bounds** **DONE
+    2026-12-20 (daily evolution):** audit verdict real —
+    .gitignore/.raignore read whole unbounded, excerpt candidates
+    read whole then sliced to 2k chars (fifo blocked, huge file
+    OOM), pattern/candidate/package/mentor arrays uncapped,
+    maxPackageChars NaN/Infinity unclamped; git summary +
+    verification buffers already capped. Now PROVISIONAL caps:
+    ignore head-read 256 KiB, patterns 5,000x512 — truncated/
+    over-cap ignore or confidential list degrades to exclude-all
+    "*" (never silently drop an exclusion; excluded list capped
+    100 + "+N more"), excerpt head-read <=4 bytes/wanted char
+    stat-first non-file refusal, candidates 1,000, package
+    arrays 50, budget finite-clamped (fallback 12,000, cap
+    1,000,000), mentor arrays 100x1,000, patches 100x20,000.
+    Normal sizes identical. Proof:
+    `ra/tests/escalation-read-bounds.test.ts` 5/0 registered
+    offline, negative control pre-fix 0/1 (exports absent) ->
+    restored 5/0; neighbours escalation 25/0 (combined 30/0);
+    anubis baseline 490 pass / 5 skip / 0 fail. Full ra offline
+    not re-run this slice (recent 5,571/2skip/10 with CLI load
+    timeouts stands, NOT clean green). Capture
+    `docs/assets/w1m-escalation-read-bounds.txt` + Board capture
+    dated 2026-12-20. Residual: sandbox pointers, cli.ts ad-hoc
+    reads, copyTree/treeBytes walks, readdirSync one-directory
+    materialisation — next audit candidates.
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

@@ -1,0 +1,9 @@
+W1-m session/web readdir refusal — 2026-12-20T15:22:26Z HEAD a3e7da1
+real stores: sessions 11000, teams 4, bench/runs 109, legion/runs 1, benchmarks/runs 104
+caps: SESSION_DIR_SCAN_MAX=100000 BOARD_STORE_SCAN_MAX=4096 (PROVISIONAL)
+zero readdirSync left in session.ts/web.ts
+
+ 4 pass
+ 0 fail
+ 27 expect() calls
+Ran 4 tests across 1 file. [254.00ms]

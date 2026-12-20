@@ -2291,6 +2291,32 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Non-UI, no screenshot. Residual next: session/web own-store
     readdir sites (real sessions ~11,000 — cap must exceed or
     stream), then benchmark/external + bench/run summary scans.
+  - [x] **W1-m residual: readdirSync refusal semantics
+    (session/web own-store cluster)** **DONE 2026-12-20 (loop
+    iteration):** session store (real ~11,000) + Board teams/bench/
+    legion/trends stores (real 4/109/1/104) materialised whole dirs
+    before filtering. Streaming PROVISIONAL caps: sessions 100,000
+    scanned — list/summaries refuse by name
+    (SessionStoreTooLargeError; subset never presents as whole
+    store, persistent index never pruned by a partial scan),
+    find/delete stop at match, truncated-no-match refuses instead
+    of false not-found, NaN cap fails closed; Board stores 4,096,
+    truncated drops section whole (trends/rows never partial
+    evidence). Zero readdirSync left in session.ts/web.ts;
+    normal/empty/missing identical. Proof:
+    `ra/tests/session-web-readdir-refusal.test.ts` 4/0 registered,
+    caps absent pre-fix at 543643f; neighbours 74/0 (5 files);
+    full ra offline temp-HOME 4 chunks
+    5,086 pass / 6 fail (2 pack-inventory temp-HOME env, solo
+    real-HOME 7/0; 2 load 5s timeouts, solo green; 1 brand drift,
+    regen solo 12/0; 1 session-list pin updated for new signature,
+    solo green) -> effective 5,092/0 NOT clean green; anubis
+    481/2skip/0. Capture
+    `docs/assets/w1m-session-web-readdir-refusal.txt`. Non-UI, no
+    screenshot. Residual next: benchmark/external + bench/run
+    summary scans, then remaining own-store sites (teams/board,
+    swarm, skills discovery, meta-watch, legion drafts/tool-workers,
+    packs/init, bench/harvest+hybrid, plugins/stores, anubis themes).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

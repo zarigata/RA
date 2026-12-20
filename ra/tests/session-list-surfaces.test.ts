@@ -174,6 +174,6 @@ describe("session list surfaces on summaries", () => {
     }
     const session = readFileSync(join(SRC, "server/session.ts"), "utf-8");
     // definition + latestSession only
-    expect(session.match(/listSessions\(\)/g)?.length).toBe(2);
+    expect(session.match(/listSessions\(/g)?.length).toBe(2);
   });
 });

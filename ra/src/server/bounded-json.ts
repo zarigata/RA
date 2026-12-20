@@ -24,7 +24,12 @@ export type BoundedJsonResult =
   | { ok: true; value: unknown; bytes: number }
   | { ok: false; reason: "missing" | "too_large" | "unreadable" | "invalid"; size?: number };
 
-export function readJsonFileBounded(path: string, maxBytes: number): BoundedJsonResult {
+export type BoundedFileResult =
+  | { ok: true; buf: Buffer; bytes: number }
+  | { ok: false; reason: "missing" | "too_large" | "unreadable"; size?: number };
+
+/** Stat-first bounded whole-file read; see contract above. */
+export function readFileBounded(path: string, maxBytes: number): BoundedFileResult {
   let size: number;
   try {
     const st = statSync(path);
@@ -41,11 +46,28 @@ export function readJsonFileBounded(path: string, maxBytes: number): BoundedJson
   } catch {
     return { ok: false, reason: "unreadable", size };
   }
-  // Grew between stat and read: refuse before parse, by name.
+  // Grew between stat and read: refuse before use, by name.
   if (buf.byteLength > maxBytes) return { ok: false, reason: "too_large", size: buf.byteLength };
+  return { ok: true, buf, bytes: buf.byteLength };
+}
+
+export type BoundedTextResult =
+  | { ok: true; text: string; bytes: number }
+  | { ok: false; reason: "missing" | "too_large" | "unreadable"; size?: number };
+
+/** Bounded whole-file UTF-8 read (checkpoint diff sides, W1-m). */
+export function readTextFileBounded(path: string, maxBytes: number): BoundedTextResult {
+  const r = readFileBounded(path, maxBytes);
+  if (!r.ok) return r;
+  return { ok: true, text: r.buf.toString("utf-8"), bytes: r.bytes };
+}
+
+export function readJsonFileBounded(path: string, maxBytes: number): BoundedJsonResult {
+  const r = readFileBounded(path, maxBytes);
+  if (!r.ok) return r;
   try {
-    return { ok: true, value: JSON.parse(buf.toString("utf-8").replace(/^\uFEFF/, "")), bytes: buf.byteLength };
+    return { ok: true, value: JSON.parse(r.buf.toString("utf-8").replace(/^\uFEFF/, "")), bytes: r.bytes };
   } catch {
-    return { ok: false, reason: "invalid", size: buf.byteLength };
+    return { ok: false, reason: "invalid", size: r.bytes };
   }
 }

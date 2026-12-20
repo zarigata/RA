@@ -383,3 +383,4 @@ ra/tests/mcp-http-sse-stall.test.ts
 ra/tests/proc-output-bounds.test.ts
 ra/tests/protocol-bounds.test.ts
 ra/tests/store-read-bounds.test.ts
+ra/tests/checkpoint-diff-bounds.test.ts

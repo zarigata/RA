@@ -428,10 +428,9 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       return true;
     }
     case "diff": {
-      const { listCheckpoints, checkpointContent } = await import("../server/checkpoint.ts");
+      const { listCheckpoints, checkpointContentBounded, checkpointDiffLineRefusal, checkpointTargetPath, CHECKPOINT_DIFF_MAX_BYTES } = await import("../server/checkpoint.ts");
+      const { readTextFileBounded } = await import("../server/bounded-json.ts");
       const { diffLines, formatDiffWithLines, diffStats } = await import("../diff.ts");
-      const { readFileSync, existsSync } = await import("node:fs");
-      const { join } = await import("node:path");
       const st = {
         add: (s: string) => `\x1b[32m${s}\x1b[0m`,
         remove: (s: string) => `\x1b[31m${s}\x1b[0m`,
@@ -446,10 +445,28 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         return true;
       }
       const rel = arg.trim().replace(/^\.?\//, "");
-      const snap = checkpointContent(c.ctx.cwd, rel);
-      if (snap === null) { c.reply(`${BRAND.proseName} diff: no checkpoint for ${rel}`); return true; }
-      const cur = existsSync(join(c.ctx.cwd, rel)) ? readFileSync(join(c.ctx.cwd, rel), "utf-8") : "";
-      const lines = diffLines(snap, cur);
+      const snap = checkpointContentBounded(c.ctx.cwd, rel);
+      if (!snap.ok) {
+        c.reply(snap.reason === "too_large"
+          ? `${BRAND.proseName} diff: checkpoint copy of ${rel} is too large to diff (${snap.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES})`
+          : snap.reason === "unreadable"
+            ? `${BRAND.proseName} diff: checkpoint copy of ${rel} is not a plain file`
+            : `${BRAND.proseName} diff: no checkpoint for ${rel}`);
+        return true;
+      }
+      const target = checkpointTargetPath(c.ctx.cwd, rel);
+      if (!target.ok) { c.reply(`${BRAND.proseName} diff: ${rel} — ${target.reason}`); return true; }
+      const curRead = readTextFileBounded(target.path, CHECKPOINT_DIFF_MAX_BYTES);
+      if (!curRead.ok && curRead.reason !== "missing") {
+        c.reply(curRead.reason === "too_large"
+          ? `${BRAND.proseName} diff: ${rel} is too large to diff (${curRead.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES})`
+          : `${BRAND.proseName} diff: ${rel} is not a plain file`);
+        return true;
+      }
+      const cur = curRead.ok ? curRead.text : "";
+      const lineRefusal = checkpointDiffLineRefusal(snap.text, cur);
+      if (lineRefusal) { c.reply(`${BRAND.proseName} diff: ${rel} — ${lineRefusal}`); return true; }
+      const lines = diffLines(snap.text, cur);
       const stats = diffStats(lines);
       if (!stats.added && !stats.removed) { c.reply(`${rel}: unchanged since checkpoint`); return true; }
       c.reply([

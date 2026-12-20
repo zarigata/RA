@@ -4,13 +4,14 @@
 // server-rendered page + SSE live push, loopback by default, token auth on
 // any non-loopback bind (see auth.ts).
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { loadSession, appendMessage, listSessionSummaries, deleteSession, type Session } from "./session.ts";
 import { AgentTreeStore, BOARD_API_ROUTES, BOARD_CSS, BOARD_FAVICON_SVG, buildBoardLiveState, buildBoardState, buildBoardTelemetry, buildWebState, CLIENT_JS, handleBoardApi, THEME_INIT_JS, renderBoard, type TreeEvent } from "./web.ts";
 import { readLoopHealth } from "../meta-watch/loop-health.ts";
 import { AuthAuditLog, AuthFailureLimiter, driveByRefusalDetail, isLoopbackHost, isTokenCookieExpired, presentedTokenDetail, resolveAuth, shouldRenewTokenCookie, tokenCookieHeader, tokenMatches, type PresentedToken, type ResolvedAuth } from "./auth.ts";
-import { checkpointContent } from "./checkpoint.ts";
+import { checkpointContentBounded, checkpointDiffLineRefusal, checkpointTargetPath, CHECKPOINT_DIFF_MAX_BYTES } from "./checkpoint.ts";
+import { readTextFileBounded } from "./bounded-json.ts";
 import { BRAND } from "../brand.ts";
 import { diffLines } from "../diff.ts";
 import { listHarnessProfiles } from "../harness/matrix.ts";
@@ -1317,11 +1318,29 @@ export function startDaemon(opts: DaemonOptions = {}) {
       const file = url.searchParams.get("file") ?? "";
       const dir = url.searchParams.get("cwd") ?? cwd;
       if (!file || file.includes("..")) return json({ ok: false, error: "file is required" }, 400);
-      const before = checkpointContent(dir, file);
-      if (before === null) return json({ ok: false, error: "no checkpoint for this file" }, 404);
-      const abs = join(dir, file);
-      const after = existsSync(abs) ? readFileSync(abs, "utf-8") : "";
-      return json({ ok: true, file, diff: diffLines(before, after) }, 200, cookieHeaders);
+      // Bounded both sides (W1-m): oversize/non-file (fifo would
+      // block, dir would throw) refuse by name; a deleted current
+      // file still diffs against "" exactly as before.
+      const before = checkpointContentBounded(dir, file);
+      if (!before.ok) {
+        return before.reason === "too_large"
+          ? json({ ok: false, error: `checkpoint copy too large to diff (${before.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES})` }, 413, cookieHeaders)
+          : before.reason === "unreadable"
+            ? json({ ok: false, error: "checkpoint copy is not a plain file" }, 400, cookieHeaders)
+            : json({ ok: false, error: "no checkpoint for this file" }, 404, cookieHeaders);
+      }
+      const target = checkpointTargetPath(dir, file);
+      if (!target.ok) return json({ ok: false, error: target.reason }, 400, cookieHeaders);
+      const cur = readTextFileBounded(target.path, CHECKPOINT_DIFF_MAX_BYTES);
+      if (!cur.ok && cur.reason !== "missing") {
+        return cur.reason === "too_large"
+          ? json({ ok: false, error: `current file too large to diff (${cur.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES})` }, 413, cookieHeaders)
+          : json({ ok: false, error: "current file is not a plain file" }, 400, cookieHeaders);
+      }
+      const after = cur.ok ? cur.text : "";
+      const lineRefusal = checkpointDiffLineRefusal(before.text, after);
+      if (lineRefusal) return json({ ok: false, error: lineRefusal }, 413, cookieHeaders);
+      return json({ ok: true, file, diff: diffLines(before.text, after) }, 200, cookieHeaders);
     }
 
     // GET /api/workflow-runs — workflow run summaries (P5.5 compare picker).

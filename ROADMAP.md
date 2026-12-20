@@ -1702,6 +1702,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Board screenshot. Residual: checkpoint-store + daemon
     /api/diff whole-file reads — next audit candidates
     (unverified).
+  - [x] **W1-m residual: checkpoint-store + daemon /api/diff
+    whole-file reads audit** **DONE 2026-12-20 (loop iteration):**
+    named residual of store/session slice. Verdict real on both:
+    checkpoint manifest unbounded read+parse on every list/
+    snapshot/restore/diff; snapshot/restore buffered whole files
+    in memory (fifo target blocks on open); checkpoint content +
+    /api/diff current side (plus CLI diff surfaces) unbounded
+    into quadratic LCS (dir threw, fifo blocked the daemon).
+    Now: manifest stat-capped 16 MiB PROVISIONAL via shared
+    bounded helper, oversize/non-file ignored by name like
+    corrupt; snapshot/restore kernel-copy byte-identical (no
+    size refusal losing the undo point), non-file refused by
+    name; diff sides 512 KiB PROVISIONAL + 4M line-product cap
+    (board-undo precedent), 413/400 named refusals, deleted
+    current still diffs vs empty, normal sizes unchanged.
+    Proof: `ra/tests/checkpoint-diff-bounds.test.ts` 10/0
+    registered offline (sparse oversize, fifo/dir hostile,
+    multi-MiB binary round-trip, daemon endpoint), negative
+    control helper cap neutered -> fails -> restored; scoped
+    neighbours 93/0. Full offline list (339 ra + 47 anubis files) temp-HOME
+    nice'd 4 chunks 5,466 pass / 2 skip / 2 fail — both
+    pack-inventory temp-HOME env (solo real-HOME pack+brand
+    19/0) -> effective 5,468/0; parallel-chunk timeouts in
+    chunks 02/03 solo-rerun 1,245/0 + 1,055/0; anubis dir
+    separately 490/5skip/0 across 49. Capture
+    `docs/assets/w1m-checkpoint-diff-bounds.txt`. Non-UI, no
+    Board screenshot. Residual: agent file-read tool + repomap/
+    search whole-file reads — next audit candidates
+    (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

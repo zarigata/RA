@@ -3261,25 +3261,44 @@ if (args[0] === "undo") {
 
 if (args[0] === "diff") {
   const diffPositional = validateFlags({ value: ["--cwd"], maxPositional: 1, usage: "ra diff <file> [--cwd DIR]" });
-  const { checkpointContent } = await import("./server/checkpoint.ts");
+  const { checkpointContentBounded, checkpointDiffLineRefusal, checkpointTargetPath, CHECKPOINT_DIFF_MAX_BYTES } = await import("./server/checkpoint.ts");
+  const { readTextFileBounded } = await import("./server/bounded-json.ts");
   const { diffLines, formatDiff } = await import("./diff.ts");
-  const { readFileSync, existsSync } = await import("node:fs");
-  const { join } = await import("node:path");
   const cwd = flagValue("--cwd") ?? process.cwd();
   const file = diffPositional[0];
   if (!file) {
     console.error(APP_NAME + " diff: usage: ra diff <file> [--cwd DIR]");
     process.exit(EXIT.USAGE);
   }
-  const before = checkpointContent(cwd, file);
-  if (before === null) {
-    console.log(APP_NAME + " diff: no checkpoint for this file.");
+  const before = checkpointContentBounded(cwd, file);
+  if (!before.ok) {
+    console.log(before.reason === "too_large"
+      ? `${APP_NAME} diff: checkpoint copy too large to diff (${before.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES}).`
+      : before.reason === "unreadable"
+        ? APP_NAME + " diff: checkpoint copy is not a plain file."
+        : APP_NAME + " diff: no checkpoint for this file.");
     process.exit(1);
   }
-  const abs = join(cwd, file);
-  const after = existsSync(abs) ? readFileSync(abs, "utf-8") : "";
+  const target = checkpointTargetPath(cwd, file);
+  if (!target.ok) {
+    console.log(`${APP_NAME} diff: ${target.reason}.`);
+    process.exit(1);
+  }
+  const cur = readTextFileBounded(target.path, CHECKPOINT_DIFF_MAX_BYTES);
+  if (!cur.ok && cur.reason !== "missing") {
+    console.log(cur.reason === "too_large"
+      ? `${APP_NAME} diff: current file too large to diff (${cur.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES}).`
+      : APP_NAME + " diff: current file is not a plain file.");
+    process.exit(1);
+  }
+  const after = cur.ok ? cur.text : "";
+  const lineRefusal = checkpointDiffLineRefusal(before.text, after);
+  if (lineRefusal) {
+    console.log(`${APP_NAME} diff: ${lineRefusal}.`);
+    process.exit(1);
+  }
   console.log(`${APP_NAME} diff ${file} (checkpoint → current)`);
-  console.log(formatDiff(diffLines(before, after)));
+  console.log(formatDiff(diffLines(before.text, after)));
   process.exit(0);
 }
 

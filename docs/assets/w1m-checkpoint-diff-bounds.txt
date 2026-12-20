@@ -1,0 +1,6 @@
+W1-m residual: checkpoint-store + daemon /api/diff whole-file reads (2026-12-20, local only)
+manifest: unbounded readFileSync+JSON.parse on every list/snapshot/restore/diff -> stat-capped 16MiB PROVISIONAL via readJsonFileBounded, oversize/non-file ignored by name like corrupt, snapshot files untouched
+snapshot/restore: whole file buffered in memory (fifo target would block on open) -> copyFileSync kernel copy, byte-identical incl. multi-MiB binary, non-file target/store refused by name, no size refusal that would lose the undo point
+diff sides: checkpointContent + /api/diff current + CLI /diff + ra diff unbounded into quadratic LCS (dir threw, fifo blocked daemon) -> 512KiB PROVISIONAL per side (board-undo precedent) + 4M line-product cap, 413/400 named refusals, deleted current still diffs vs empty, normal diffs unchanged
+proof: ra/tests/checkpoint-diff-bounds.test.ts 10/0 (sparse oversize refused by stat, fifo/dir hostile, binary round-trip, negative control helper cap neutered -> fails -> restored 10/0)
+crew eyeball provisional; director eyeball = craft gate. Non-UI slice, no Board screenshot.

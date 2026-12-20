@@ -9,7 +9,8 @@
 // ids included). Snapshots are raw bytes, so binary files round-trip.
 
 import { BRAND } from "../brand.ts";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, lstatSync, renameSync } from "node:fs";
+import { copyFileSync, writeFileSync, existsSync, mkdirSync, rmSync, lstatSync, renameSync } from "node:fs";
+import { readJsonFileBounded, readTextFileBounded } from "./bounded-json.ts";
 import { join, dirname, resolve, sep, isAbsolute } from "node:path";
 import { RA_GLOBAL, slugifyCwd } from "../../../anubis/src/config.ts";
 
@@ -135,11 +136,52 @@ export function checkpointSnapshotPath(
   return { ok: true, path, rel: safe.rel };
 }
 
+/**
+ * Manifest read cap (PROVISIONAL, W1-m residual 2026-12-20): the
+ * manifest was read unbounded on every list/snapshot/restore/diff,
+ * so one huge/hostile manifest.json could OOM the daemon. Oversize
+ * is refused by name and treated like corrupt (ignored, snapshot
+ * files untouched) — same contract as store/session reads.
+ */
+export const CHECKPOINT_MANIFEST_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Diff-side cap (PROVISIONAL): matches board-undo's
+ * UNDO_DIFF_BYTE_CAP; checkpoint/current text over this is refused
+ * by name instead of feeding an unbounded LCS diff.
+ */
+export const CHECKPOINT_DIFF_MAX_BYTES = 512 * 1024;
+
+/** LCS is quadratic in lines; board-undo uses the same product cap. */
+export const CHECKPOINT_DIFF_MAX_LINE_PRODUCT = 4_000_000;
+
+/** Named refusal when a diff's line counts would blow up the LCS table. */
+export function checkpointDiffLineRefusal(before: string, after: string): string | null {
+  const a = before.split("\n").length;
+  const b = after.split("\n").length;
+  return a * b > CHECKPOINT_DIFF_MAX_LINE_PRODUCT
+    ? `too many lines to diff (${a} x ${b}; cap ${CHECKPOINT_DIFF_MAX_LINE_PRODUCT})`
+    : null;
+}
+
+/** True only for a plain file (dir/fifo/device snapshots never open). */
+function isPlainFile(path: string): boolean {
+  try { return lstatSync(path).isFile(); } catch { return false; }
+}
+
 function loadManifest(cwd: string): NamedCheckpoint[] {
   const p = manifestPath(cwd);
-  if (!existsSync(p)) return [];
+  const read = readJsonFileBounded(p, CHECKPOINT_MANIFEST_MAX_BYTES);
+  if (!read.ok) {
+    if (read.reason === "missing") return [];
+    const why = read.reason === "too_large"
+      ? `too large to load (${read.size} bytes, cap ${CHECKPOINT_MANIFEST_MAX_BYTES})`
+      : read.reason === "unreadable" ? "unreadable (not a plain file)" : "corrupt (invalid JSON)";
+    console.warn(`${BRAND.proseName} checkpoints: ${p} was ${why} — ignoring it; snapshot files on disk are left untouched.`);
+    return [];
+  }
   try {
-    const parsed: unknown = JSON.parse(readFileSync(p, "utf-8"));
+    const parsed: unknown = read.value;
     if (!Array.isArray(parsed)) throw new Error("manifest is not an array");
     // Shape-filter (W2): entries without id/files must not crash
     // snapshot/restore paths that call cp.files.includes. `absent` /
@@ -186,8 +228,7 @@ function saveManifest(cwd: string, list: Checkpoint[]): void {
  */
 export function snapshotFile(cwd: string, relPath: string): string | null {
   const target = checkpointTargetPath(cwd, relPath);
-  if (!target.ok || !existsSync(target.path)) return null;
-  const content = readFileSync(target.path);
+  if (!target.ok || !isPlainFile(target.path)) return null;
   const list = loadManifest(cwd);
   let cp = list[0];
   if (!cp) {
@@ -199,7 +240,10 @@ export function snapshotFile(cwd: string, relPath: string): string | null {
   if (!store.ok) return null;
   cp.files.push(target.rel);
   mkdirSync(dirname(store.path), { recursive: true });
-  writeFileSync(store.path, content);
+  // Kernel copy, never whole-file into memory (W1-m): a huge file
+  // snapshots byte-identically without an OOM or a size refusal
+  // that would silently lose the undo point.
+  copyFileSync(target.path, store.path);
   saveManifest(cwd, list);
   return cp.id;
 }
@@ -224,8 +268,12 @@ function applyCheckpoint(cwd: string, cp: NamedCheckpoint): Omit<RestoreReport, 
       continue;
     }
     if (!existsSync(store.path)) continue; // missing snapshot: preview names it; restore skips
+    if (!isPlainFile(store.path)) {
+      refused.push({ file: rel, reason: "saved copy is not a plain file — undo never opens it" });
+      continue;
+    }
     mkdirSync(dirname(target.path), { recursive: true });
-    writeFileSync(target.path, readFileSync(store.path));
+    copyFileSync(store.path, target.path); // byte-identical, no whole-file buffer
     restored.push(target.rel);
   }
   for (const rel of cp.absent ?? []) {
@@ -312,10 +360,11 @@ export function snapshotFiles(cwd: string, files: string[], label?: string): Nam
       cp.absent!.push(target.rel);
       continue;
     }
+    if (!isPlainFile(target.path)) continue; // fifo/dir/device: never opened, not recorded
     const store = checkpointSnapshotPath(cwd, cp.id, target.rel);
     if (!store.ok) continue;
     mkdirSync(dirname(store.path), { recursive: true });
-    writeFileSync(store.path, readFileSync(target.path));
+    copyFileSync(target.path, store.path);
     cp.files.push(target.rel);
   }
   list.unshift(cp);
@@ -339,11 +388,32 @@ export function restoreCheckpoint(
   return applyCheckpoint(cwd, cp);
 }
 
+export type CheckpointContentResult =
+  | { ok: true; text: string }
+  | { ok: false; reason: "no_checkpoint" | "too_large" | "unreadable"; size?: number };
+
+/**
+ * Latest checkpoint's snapshot text for a file, bounded (W1-m):
+ * oversize/non-file snapshots refuse by name instead of loading
+ * whole into a diff. Normal sizes are byte-identical to before.
+ */
+export function checkpointContentBounded(
+  cwd: string,
+  relPath: string,
+  maxBytes: number = CHECKPOINT_DIFF_MAX_BYTES,
+): CheckpointContentResult {
+  const list = loadManifest(cwd);
+  if (!list.length) return { ok: false, reason: "no_checkpoint" };
+  const store = checkpointSnapshotPath(cwd, list[0]!.id, relPath);
+  if (!store.ok) return { ok: false, reason: "no_checkpoint" };
+  const r = readTextFileBounded(store.path, maxBytes);
+  if (r.ok) return { ok: true, text: r.text };
+  if (r.reason === "missing") return { ok: false, reason: "no_checkpoint" };
+  return { ok: false, reason: r.reason, size: r.size };
+}
+
 /** Return the latest checkpoint's snapshot content for a file, or null. */
 export function checkpointContent(cwd: string, relPath: string): string | null {
-  const list = loadManifest(cwd);
-  if (!list.length) return null;
-  const store = checkpointSnapshotPath(cwd, list[0]!.id, relPath);
-  if (!store.ok || !existsSync(store.path)) return null;
-  return readFileSync(store.path, "utf-8");
+  const r = checkpointContentBounded(cwd, relPath);
+  return r.ok ? r.text : null;
 }

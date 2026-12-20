@@ -1506,6 +1506,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     = craft gate). Residual: WEBSEARCH Brave/Tavily/keyless
     bodies still unbounded `res.json()`/`res.text()` (deadline
     exists) — next fetch-audit candidate.
+  - [x] **W1-m residual: WEBSEARCH body-cap audit**
+    **DONE 2026-12-20 (loop iteration):** named residual of MCP
+    legacy-SSE slice. Brave/Tavily `res.json()` and keyless
+    DuckDuckGo `res.text()` buffered unbounded (deadline existed),
+    non-ok bodies never cancelled, provider shape unchecked
+    (non-array/garbage entries crashed into generic error),
+    title/url echoed uncapped. Now: WEBSEARCH_BODY_CAP (1MiB
+    PROVISIONAL) capped read on all three paths, over-cap
+    discarded by name + stream cancelled (partial never parsed),
+    non-ok unread bodies cancelled, malformed JSON / wrong shape
+    named without raw-body echo, hits capped 5, title 200/url
+    2048/snippet 200, keyless parse caps title/url, error echo
+    redacted + capped 200. Proof:
+    `ra/tests/websearch-bounds.test.ts` 8/0 registered offline
+    (mocked lane: oversize x3 + cancel, non-ok cancel, malformed/
+    shape, garbage entries + caps, stalled body deadline, honest
+    no-results), negative control cap-check neutered 3 fail ->
+    restored 8/0; scoped neighbours websearch/webfetch offline +
+    drift 32/0. Full ra offline list temp-HOME nice'd 4,873 pass /
+    3 fail — 2 pack-inventory temp-HOME env (solo real-HOME 7/0)
+    + 1 brand-inventory drift (regen, solo 12/0) -> effective
+    4,876/0 across 336 files; anubis offline list 534 pass /
+    2 skip / 0 fail across 49 files. Capture
+    `docs/assets/w1m-websearch-bounds.txt` (mocked oversize/
+    malformed/keyless happy; crew eyeball provisional, director
+    = craft gate). Non-UI slice, no Board screenshot. Residual:
+    MCP `fetchMcpAuthJson` still `res.text()` unbounded before
+    its 64KiB length check + non-ok body not cancelled — next
+    fetch-audit candidate.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

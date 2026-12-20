@@ -537,6 +537,45 @@ function safePathOrNull(cwd: string, p: string): string | null {
  */
 /** PROVISIONAL query cap: bounds URL/body size on hostile input. */
 export const WEBSEARCH_QUERY_CAP = 500;
+/** PROVISIONAL body cap: 5-result search payloads are small; a hostile/
+ *  wedged endpoint must not stream unbounded into res.json()/res.text(). */
+export const WEBSEARCH_BODY_CAP = 1048576;
+export const WEBSEARCH_HIT_CAP = 5;
+const WEBSEARCH_TITLE_CAP = 200;
+const WEBSEARCH_URL_CAP = 2048;
+
+async function cancelUnread(res: Response): Promise<void> {
+  try { await res.body?.cancel(); } catch { /* already closed */ }
+}
+
+/** Capped body read for search providers; null = exceeded cap (named
+ *  by caller, partial payloads are never parsed as if whole). */
+async function readSearchBody(res: Response, signal: AbortSignal): Promise<string | null> {
+  const { text, truncated } = await readBodyCapped(res, WEBSEARCH_BODY_CAP, signal);
+  return truncated ? null : text;
+}
+
+type SearchHit = { title: string; url: string; snippet: string };
+/** Shape-check provider JSON: non-object/non-array/garbage entries are
+ *  dropped or named malformed, fields capped before echo to the model. */
+function parseSearchHits(json: unknown, key: "web" | "results", snippetKey: "description" | "content"): SearchHit[] | null {
+  if (!json || typeof json !== "object" || Array.isArray(json)) return null;
+  const arr = (json as Record<string, unknown>)[key];
+  if (arr === undefined) return [];
+  if (!Array.isArray(arr)) return null;
+  const hits: SearchHit[] = [];
+  for (const e of arr) {
+    if (hits.length >= WEBSEARCH_HIT_CAP) break;
+    if (!e || typeof e !== "object" || Array.isArray(e)) continue;
+    const r = e as Record<string, unknown>;
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    const url = str(r.url).slice(0, WEBSEARCH_URL_CAP);
+    const title = str(r.title).replace(/<[^>]+>/g, "").slice(0, WEBSEARCH_TITLE_CAP) || url;
+    if (!title && !url) continue;
+    hits.push({ title, url, snippet: str(r[snippetKey]).replace(/<[^>]+>/g, "").slice(0, 200) });
+  }
+  return hits;
+}
 export type WebSearchFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export async function toolWebSearch(query: string, env: Record<string, string | undefined> = process.env, airgap = false, timeoutMs = 15000, fetchImpl: WebSearchFetch = fetch): Promise<string> {
@@ -558,11 +597,15 @@ export async function toolWebSearch(query: string, env: Record<string, string | 
     if (brave) {
       const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=5`;
       const res = await fetchImpl(url, { headers: { Accept: "application/json", "X-Subscription-Token": brave }, signal: ctrl.signal });
-      if (!res.ok) return `Error: Brave search HTTP ${res.status}. Next: check BRAVE_SEARCH_API_KEY, or unset it to use the keyless path, or WEBFETCH a known URL.`;
-      const j = await res.json() as { web?: Array<{ title?: string; url?: string; description?: string }> };
-      const hits = j.web ?? [];
+      if (!res.ok) { await cancelUnread(res); return `Error: Brave search HTTP ${res.status}. Next: check BRAVE_SEARCH_API_KEY, or unset it to use the keyless path, or WEBFETCH a known URL.`; }
+      const body = await readSearchBody(res, ctrl.signal);
+      if (body === null) return `Error: Brave search response exceeded ${WEBSEARCH_BODY_CAP} bytes and was discarded. Next: retry, unset BRAVE_SEARCH_API_KEY to use the keyless path, or WEBFETCH a known URL.`;
+      let parsed: unknown;
+      try { parsed = JSON.parse(body); } catch { return `Error: Brave search returned malformed JSON. Next: retry, or unset BRAVE_SEARCH_API_KEY to use the keyless path.`; }
+      const hits = parseSearchHits(parsed, "web", "description");
+      if (hits === null) return `Error: Brave search returned an unexpected response shape. Next: retry, or unset BRAVE_SEARCH_API_KEY to use the keyless path.`;
       if (!hits.length) return `(no results for: ${q})`;
-      return [`websearch (brave): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title ?? h.url}\n   ${h.url ?? ""}\n   ${(h.description ?? "").replace(/<[^>]+>/g, "").slice(0, 200)}`)].join("\n");
+      return [`websearch (brave): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`)].join("\n");
     }
     const res = await fetchImpl("https://api.tavily.com/search", {
       method: "POST",
@@ -570,14 +613,18 @@ export async function toolWebSearch(query: string, env: Record<string, string | 
       body: JSON.stringify({ api_key: tavily, query: q, max_results: 5 }),
       signal: ctrl.signal,
     });
-    if (!res.ok) return `Error: Tavily search HTTP ${res.status}. Next: check TAVILY_API_KEY, or unset it to use the keyless path, or WEBFETCH a known URL.`;
-    const j = await res.json() as { results?: Array<{ title?: string; url?: string; content?: string }> };
-    const hits = j.results ?? [];
+    if (!res.ok) { await cancelUnread(res); return `Error: Tavily search HTTP ${res.status}. Next: check TAVILY_API_KEY, or unset it to use the keyless path, or WEBFETCH a known URL.`; }
+    const body = await readSearchBody(res, ctrl.signal);
+    if (body === null) return `Error: Tavily search response exceeded ${WEBSEARCH_BODY_CAP} bytes and was discarded. Next: retry, unset TAVILY_API_KEY to use the keyless path, or WEBFETCH a known URL.`;
+    let parsed: unknown;
+    try { parsed = JSON.parse(body); } catch { return `Error: Tavily search returned malformed JSON. Next: retry, or unset TAVILY_API_KEY to use the keyless path.`; }
+    const hits = parseSearchHits(parsed, "results", "content");
+    if (hits === null) return `Error: Tavily search returned an unexpected response shape. Next: retry, or unset TAVILY_API_KEY to use the keyless path.`;
     if (!hits.length) return `(no results for: ${q})`;
-    return [`websearch (tavily): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title ?? h.url}\n   ${h.url ?? ""}\n   ${(h.content ?? "").slice(0, 200)}`)].join("\n");
+    return [`websearch (tavily): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`)].join("\n");
   } catch (e) {
     if (ctrl.signal.aborted) return `Error: websearch timed out after ${timeoutMs}ms. Next: retry, unset the search key to use the keyless path, or WEBFETCH a known URL.`;
-    return `Error: websearch failed: ${String(e)}. Next: check the search key/network, or WEBFETCH a known URL.`;
+    return `Error: websearch failed: ${redact(String(e)).text.slice(0, 200)}. Next: check the search key/network, or WEBFETCH a known URL.`;
   } finally {
     clearTimeout(timer);
   }
@@ -596,7 +643,7 @@ export function parseDuckDuckGoLite(html: string): Array<{ title: string; url: s
     let url = (m[1] ?? m[3])!;
     const uddg = url.match(/[?&]uddg=([^&]+)/);
     if (uddg) { try { url = decodeURIComponent(uddg[1]!); } catch { /* keep raw */ } }
-    out.push({ title: strip((m[2] ?? m[4])!), url, snippet: (snippets[i] ?? "").slice(0, 200) });
+    out.push({ title: strip((m[2] ?? m[4])!).slice(0, WEBSEARCH_TITLE_CAP), url: url.slice(0, WEBSEARCH_URL_CAP), snippet: (snippets[i] ?? "").slice(0, 200) });
     i++;
   }
   return out;
@@ -610,13 +657,15 @@ async function keylessWebSearch(q: string, timeoutMs: number, fetchImpl: WebSear
       headers: { "User-Agent": "Mozilla/5.0 (compatible; RA/1.0)" },
       signal: ctrl.signal,
     });
-    if (!res.ok) return `Error: keyless websearch HTTP ${res.status}. Next: set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY for the keyed search path.`;
-    const hits = parseDuckDuckGoLite(await res.text());
+    if (!res.ok) { await cancelUnread(res); return `Error: keyless websearch HTTP ${res.status}. Next: set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY for the keyed search path.`; }
+    const body = await readSearchBody(res, ctrl.signal);
+    if (body === null) return `Error: keyless websearch response exceeded ${WEBSEARCH_BODY_CAP} bytes and was discarded. Next: set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY for the keyed search path, or use WEBFETCH on a known URL.`;
+    const hits = parseDuckDuckGoLite(body);
     if (!hits.length) return `(no keyless results for: ${q} — set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY for the keyed path)`;
     return [`websearch (keyless duckduckgo): ${q}`, ...hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`)].join("\n");
   } catch (e) {
     if (ctrl.signal.aborted) return `Error: keyless websearch timed out after ${timeoutMs}ms. Next: retry, set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY for the keyed path, or use WEBFETCH on a known URL.`;
-    return `Error: keyless websearch failed: ${String(e)}. Next: set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY, or use WEBFETCH on a known URL.`;
+    return `Error: keyless websearch failed: ${redact(String(e)).text.slice(0, 200)}. Next: set BRAVE_SEARCH_API_KEY or TAVILY_API_KEY, or use WEBFETCH on a known URL.`;
   } finally {
     clearTimeout(timer);
   }

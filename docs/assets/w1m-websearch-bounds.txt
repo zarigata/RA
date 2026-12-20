@@ -1,0 +1,7 @@
+Error: Brave search response exceeded 1048576 bytes and was discarded. Next: retry, unset BRAVE_SEARCH_API_KEY to use the keyless path, or WEBFETCH a known URL.
+stream cancelled: true
+Error: Tavily search returned malformed JSON. Next: retry, or unset TAVILY_API_KEY to use the keyless path.
+websearch (keyless duckduckgo): bun
+1. Bun
+   https://bun.sh
+   Fast runtime.

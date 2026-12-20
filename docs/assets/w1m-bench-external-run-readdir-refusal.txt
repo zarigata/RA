@@ -1,0 +1,10 @@
+W1-m benchmark/external + bench/run readdir refusal — 2026-12-20T15:55:26Z HEAD 735d197
+real stores: benchmarks/runs 104, polyglot practice ~225 exercises
+caps: POLYGLOT_DIR_SCAN_MAX=4096 POLYGLOT_VERIFY_SCAN_MAX=4096 BENCH_RUNS_DIR_SCAN_MAX=4096 (PROVISIONAL)
+zero readdirSync left in benchmark/external/tasks.ts, verify.ts, bench/run.ts
+
+
+ 5 pass
+ 0 fail
+ 18 expect() calls
+Ran 5 tests across 1 file. [650.00ms]

@@ -2317,6 +2317,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     summary scans, then remaining own-store sites (teams/board,
     swarm, skills discovery, meta-watch, legion drafts/tool-workers,
     packs/init, bench/harvest+hybrid, plugins/stores, anubis themes).
+  - [x] **W1-m residual: readdirSync refusal semantics
+    (benchmark/external + bench/run summary cluster)** **DONE
+    2026-12-20 (loop iteration):** polyglot practice/exercise/
+    scratch dirs + benchmarks/runs (real 104) materialised whole
+    before filtering. Streaming PROVISIONAL cap 4,096 each:
+    practice truncated = PolyglotDirTooLargeError (partial suite
+    never complete), makeScratch collects test files before
+    creating scratch (truncated refuses, nothing seeded),
+    polyglotCheck truncated exercise/scratch = named harness
+    failure (never false no-test / partial-copy verdict),
+    buildLivePlan runs truncated = BenchRunsDirTooLargeError
+    (stale "latest" summary never labelled recorded), recorded
+    worktree clear batched bounded. Zero readdirSync left in
+    benchmark/external/tasks.ts, verify.ts, bench/run.ts;
+    normal/empty identical, NaN cap fails closed. Proof:
+    `ra/tests/bench-external-run-readdir-refusal.test.ts` 5/0
+    registered, caps absent pre-fix at 618548e; neighbours 47/0
+    (bench-external, read-bounds, bench-coder, hook-pack-copy);
+    full ra offline temp-HOME 4 chunks 5,093 pass / 4 fail (2
+    pack-inventory temp-HOME env, solo real-HOME 7/0; 1 tmp-leak
+    5s load timeout, solo 5/0; 1 brand drift, regen solo 17/0)
+    -> effective 5,097/0 NOT clean green; anubis 481/2skip/0.
+    Capture `docs/assets/w1m-bench-external-run-readdir-refusal.txt`.
+    Non-UI, no screenshot. Residual next: remaining own-store
+    sites (teams/board, swarm, skills discovery, meta-watch,
+    legion drafts/tool-workers, packs/init, bench/harvest+hybrid,
+    plugins/stores, anubis themes).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

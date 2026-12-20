@@ -194,7 +194,10 @@ export function walkToolFiles(
     let result;
     try {
       result = scanDirBounded(join(cwd, d), dirScanMax, (e) => {
-        if (files.length >= cap) return false;
+        // File cap reached with entries still unvisited: the subset
+        // is partial and must say so (was silent when cap < dir size
+        // but dir itself fit the per-dir scan cap).
+        if (files.length >= cap) { truncated = true; return false; }
         const rel = d ? `${d}/${e}` : e;
         let st;
         try {
@@ -205,7 +208,8 @@ export function walkToolFiles(
         if (st.isDirectory()) {
           if (!SKIP_DIRS.has(e)) walk(rel, depth + 1);
         } else files.push(rel);
-        return files.length < cap;
+        // Keep visiting: the next entry (if any) is what proves
+        // the file cap truncated the walk; exact fit stays silent.
       });
     } catch {
       return; // missing/unreadable dir: same skip as before
@@ -217,7 +221,7 @@ export function walkToolFiles(
 }
 
 function walkTruncationNote(): string {
-  return `[walk truncated: a directory had more than ${TOOL_WALK_DIR_SCAN_MAX} entries or depth past ${TOOL_WALK_MAX_DEPTH} — results partial]`;
+  return `[walk truncated: file cap, a directory over ${TOOL_WALK_DIR_SCAN_MAX} entries, or depth past ${TOOL_WALK_MAX_DEPTH} — results partial]`;
 }
 
 async function runArgv(argv: string[], cwd: string, timeoutMs = 120_000): Promise<{ out: string; code: number }> {
@@ -303,9 +307,14 @@ export async function runToolWorker(
       const pattern = String(args.pattern ?? "**/*");
       const { files, truncated } = walkToolFiles(cwd, "", 8000);
       const glob = new Bun.Glob(pattern);
-      const matched = files.filter((f) => glob.match(f)).slice(0, 200);
+      const allMatched = files.filter((f) => glob.match(f));
+      const matched = allMatched.slice(0, 200);
       const base = matched.length ? matched.join("\n") : `no files match ${pattern}`;
-      return { summary: truncated ? `${base}\n${walkTruncationNote()}` : base, artifacts: matched };
+      const notes = [
+        ...(allMatched.length > matched.length ? [`[glob truncated: ${allMatched.length} matches, showing first 200 — results partial]`] : []),
+        ...(truncated ? [walkTruncationNote()] : []),
+      ];
+      return { summary: notes.length ? `${base}\n${notes.join("\n")}` : base, artifacts: matched };
     }
     case "read": {
       const file = String(args.file ?? "");

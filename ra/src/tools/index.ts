@@ -5,7 +5,7 @@ import { join, relative, resolve, dirname, sep } from "node:path";
 import { redact } from "../../../anubis/src/redact.ts";
 import { snapshotFile } from "../server/checkpoint.ts";
 import { readFileBounded, readJsonFileBounded } from "../server/bounded-json.ts";
-import { readDirNamesBounded } from "../server/bounded-dir.ts";
+import { readDirNamesBounded, scanDirBounded } from "../server/bounded-dir.ts";
 import { outlineSymbols, formatOutline } from "../symbols.ts";
 import { diagnoseFile, formatDiagnostics, findLspServer, hasLspServer, LspClient } from "../diagnostics.ts";
 import { isLocalUrl } from "../airgap.ts";
@@ -458,14 +458,113 @@ export function previewApplyEdit(ctx: ToolContext, path: string, editText: strin
   return { ok: true, oldText: r.content, newText: redact(applied.content).text };
 }
 
-export async function toolGlob(ctx: ToolContext, pattern: string): Promise<string> {
-  const glob = new Bun.Glob(pattern);
-  const matches: string[] = [];
-  for await (const m of glob.scan({ cwd: ctx.cwd, onlyFiles: true })) {
-    matches.push(m);
-    if (matches.length >= 100) break;
+/** Glob/grep walk caps (W1-m residual, 2026-12-20; PROVISIONAL,
+ *  director may retune): `Bun.Glob.scan()` traversed the whole tree
+ *  internally — non-matching entries never yielded, so no counter
+ *  could bound a huge/hostile cwd, and the 100-match / 50-hit caps
+ *  presented a subset as complete. Now a streaming bounded walk
+ *  (per-dir + total-scanned + depth caps) feeds `Bun.Glob.match`;
+ *  truncation is named in the result, never silent. Normal trees
+ *  are identical, incl. Bun scan semantics: dot-entries and
+ *  symlinks are skipped unless the pattern segment at that depth
+ *  names them literally / starts with a dot. */
+export const TOOL_GLOB_MATCH_MAX = 100;
+export const TOOL_GLOB_SCAN_MAX = 8192;
+export const TOOL_GREP_HIT_MAX = 50;
+export const TOOL_GREP_SCAN_MAX = 4096;
+export const TOOL_GLOB_DIR_SCAN_MAX = 4096;
+export const TOOL_GLOB_MAX_DEPTH = 64;
+
+export interface GlobWalkResult {
+  /** Matching files, capped at matchMax. */
+  files: string[];
+  /** Entries visited across the whole walk. */
+  scanned: number;
+  /** Walk stopped early (scan/dir/depth cap, unreadable subdir). */
+  truncated: boolean;
+  /** At least one more match existed past matchMax. */
+  moreMatches: boolean;
+}
+
+function clampWalkCap(v: number): number {
+  return Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+}
+
+export function walkGlobFiles(
+  cwd: string,
+  pattern: string,
+  opts: { scanMax?: number; dirScanMax?: number; maxDepth?: number; matchMax?: number } = {},
+): GlobWalkResult {
+  const scanMax = clampWalkCap(opts.scanMax ?? TOOL_GLOB_SCAN_MAX);
+  const dirScanMax = clampWalkCap(opts.dirScanMax ?? TOOL_GLOB_DIR_SCAN_MAX);
+  const maxDepth = clampWalkCap(opts.maxDepth ?? TOOL_GLOB_MAX_DEPTH);
+  const matchMax = opts.matchMax === undefined ? Number.MAX_SAFE_INTEGER : clampWalkCap(opts.matchMax);
+  const prefix = pattern.startsWith("./") ? "./" : "";
+  const pat = prefix ? pattern.slice(2) : pattern;
+  const segments = pat.split("/");
+  const glob = new Bun.Glob(pat);
+  const files: string[] = [];
+  let scanned = 0;
+  let truncated = false;
+  let moreMatches = false;
+  let stopped = false;
+  const walk = (dir: string, depth: number): void => {
+    if (stopped) return;
+    if (depth > maxDepth) { truncated = true; return; }
+    let result;
+    try {
+      result = scanDirBounded(dir ? join(cwd, dir) : cwd, dirScanMax, (name, entry) => {
+        if (stopped) return false;
+        if (scanned >= scanMax) { truncated = true; stopped = true; return false; }
+        scanned++;
+        const rel = dir ? `${dir}/${name}` : name;
+        const seg = segments[depth] ?? "";
+        const isSymlink = entry.isSymbolicLink();
+        if (name.startsWith(".") && !seg.startsWith(".")) return;
+        if (isSymlink && seg !== name) return;
+        let isDir = entry.isDirectory();
+        let isFile = entry.isFile();
+        if (isSymlink) {
+          try {
+            const st = statSync(join(cwd, rel));
+            isDir = st.isDirectory(); isFile = st.isFile();
+          } catch { return; }
+        }
+        if (isDir) { walk(rel, depth + 1); return !stopped; }
+        if (!isFile) return;
+        if (glob.match(rel)) {
+          if (files.length >= matchMax) { moreMatches = true; stopped = true; return false; }
+          files.push(prefix + rel);
+        }
+      });
+    } catch (e) {
+      if (depth === 0) throw e; // missing cwd: same throw as Bun scan
+      truncated = true; // unreadable subdir: partial, named
+      return;
+    }
+    if (result.truncated) truncated = true;
+  };
+  walk("", 0);
+  return { files, scanned, truncated, moreMatches };
+}
+
+function globPatternRefusal(pattern: string): string | null {
+  if (!pattern.trim()) return "Error: glob pattern is empty";
+  if (pattern.startsWith("/") || pattern.split("/").includes("..")) {
+    return `Error: glob pattern must be relative and stay inside the project: ${pattern}`;
   }
-  return matches.join("\n") || "(no matches)";
+  return null;
+}
+
+export async function toolGlob(ctx: ToolContext, pattern: string): Promise<string> {
+  const refusal = globPatternRefusal(pattern);
+  if (refusal) return refusal;
+  ctx.signal?.throwIfAborted();
+  const r = walkGlobFiles(ctx.cwd, pattern, { matchMax: TOOL_GLOB_MATCH_MAX });
+  const lines = [...r.files];
+  if (r.moreMatches) lines.push(`[glob truncated: more than ${TOOL_GLOB_MATCH_MAX} matches — narrow the pattern; results partial]`);
+  if (r.truncated) lines.push(`[glob truncated: walk scanned ${r.scanned} entries (cap ${TOOL_GLOB_SCAN_MAX}) — results partial]`);
+  return lines.join("\n") || "(no matches)";
 }
 
 export async function toolGrep(ctx: ToolContext, pattern: string, globPat = "**/*"): Promise<string> {
@@ -475,19 +574,27 @@ export async function toolGrep(ctx: ToolContext, pattern: string, globPat = "**/
     return result.stdout.trim() || "(no matches)";
   } catch {
     ctx.signal?.throwIfAborted();
+    const refusal = globPatternRefusal(globPat);
+    if (refusal) return refusal;
+    const walk = walkGlobFiles(ctx.cwd, globPat, { scanMax: TOOL_GREP_SCAN_MAX });
     const hits: string[] = [];
-    const glob = new Bun.Glob(globPat === "**/*" ? "**/*" : globPat);
-    for await (const m of glob.scan({ cwd: ctx.cwd, onlyFiles: true })) {
+    let moreHits = false;
+    for (const m of walk.files) {
       try {
         const path = safePath(ctx.cwd, m); assertFileAccess(path, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
         const bounded = readFileBounded(path, AGENT_FILE_READ_MAX_BYTES);
-        if (bounded.ok && bounded.buf.toString("utf-8").includes(pattern)) hits.push(m);
+        if (bounded.ok && bounded.buf.toString("utf-8").includes(pattern)) {
+          if (hits.length >= TOOL_GREP_HIT_MAX) { moreHits = true; break; }
+          hits.push(m);
+        }
       } catch {
         /* skip */
       }
-      if (hits.length >= 50) break;
     }
-    return hits.join("\n") || "(no matches)";
+    const lines = [...hits];
+    if (moreHits) lines.push(`[grep truncated: more than ${TOOL_GREP_HIT_MAX} hits — narrow the pattern; results partial]`);
+    if (walk.truncated) lines.push(`[grep truncated: fallback walk scanned ${walk.scanned} entries (cap ${TOOL_GREP_SCAN_MAX}) — results partial]`);
+    return lines.join("\n") || "(no matches)";
   }
 }
 

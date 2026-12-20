@@ -6,6 +6,7 @@ import { formatTable } from "../table.ts";
 import { BRAND } from "../brand.ts";
 import { sanitizeModelAttribution } from "../model-attribution.ts";
 import { sanitizeToolCalls } from "../run-events.ts";
+import { readJsonFileBounded } from "./bounded-json.ts";
 
 export { sanitizeToolCalls, SESSION_TOOL_CALLS_MAX, SESSION_TOOL_OBSERVATION_MAX, SESSION_TOOL_FILES_MAX } from "../run-events.ts";
 
@@ -194,29 +195,48 @@ export function sessionFileFor(session: Pick<Session, "id" | "cwd">): string {
   return join(RA_GLOBAL, "sessions", `${safe}.json`);
 }
 
-function tryLoadFile(p: string, cwd: string): Session | null {
-  try {
-    return normalizeSession(JSON.parse(readFileSync(p, "utf-8")), cwd);
-  } catch {
-    return null;
-  }
+/**
+ * Session-file size cap (W1-m residual, 2026-12-20): every session
+ * read was unbounded readFileSync+JSON.parse, so one huge/hostile
+ * file in the sessions dir could OOM the daemon/TUI/CLI scan that
+ * touched it. 32 MiB PROVISIONAL, matching the remote session
+ * payload cap (REMOTE_SESSION_MAX_BYTES) and the session index cap:
+ * appendMessage keeps 200 messages, so a real session is orders of
+ * magnitude smaller; past the cap the file is refused by name
+ * (loadSession warns + backs it up like a corrupt file, scans skip
+ * it like a corrupt file) instead of being read into memory.
+ */
+export const SESSION_FILE_MAX_BYTES = 32 * 1024 * 1024;
+
+/** Active-session pointer cap: it holds one id + cwd. PROVISIONAL. */
+export const SESSION_POINTER_MAX_BYTES = 64 * 1024;
+
+function tryLoadFile(p: string, cwd: string): { session: Session | null; tooLarge: boolean } {
+  const r = readJsonFileBounded(p, SESSION_FILE_MAX_BYTES);
+  if (!r.ok) return { session: null, tooLarge: r.reason === "too_large" };
+  return { session: normalizeSession(r.value, cwd), tooLarge: false };
+}
+
+/** Parse one session file under the size cap; null = skip/refuse. */
+function parseSessionFile(p: string, cwd: string): Session | null {
+  return tryLoadFile(p, cwd).session;
 }
 
 export function loadSession(cwd: string): Session {
   const p = sessionPath(cwd);
   if (!existsSync(p)) return freshSession(cwd);
-  const parsed = tryLoadFile(p, cwd);
-  if (parsed) return parsed;
+  const main = tryLoadFile(p, cwd);
+  if (main.session) return main.session;
   // P8 W1-B2: the .bak of the last good save recovers first; only a
   // store with no good copy falls back to corrupt-backup + fresh.
-  const bak = tryLoadFile(`${p}.bak`, cwd);
+  const bak = tryLoadFile(`${p}.bak`, cwd).session;
   if (bak) {
-    console.warn(`${BRAND.proseName} session: ${p} was corrupt — recovered the last good backup (${p}.bak).`);
+    console.warn(`${BRAND.proseName} session: ${p} was ${main.tooLarge ? `too large to load (over the ${SESSION_FILE_MAX_BYTES}-byte cap)` : "corrupt"} — recovered the last good backup (${p}.bak).`);
     try { renameSync(p, `${p}.corrupt-${Date.now()}`); } catch { /* best effort */ }
     return bak;
   }
   try { renameSync(p, `${p}.corrupt-${Date.now()}`); } catch { /* best effort */ }
-  console.warn(`${BRAND.proseName} session: ${p} was corrupt and no good backup exists — backed up, starting a fresh session.`);
+  console.warn(`${BRAND.proseName} session: ${p} was ${main.tooLarge ? `too large to load (over the ${SESSION_FILE_MAX_BYTES}-byte cap)` : "corrupt"} and no good backup exists — backed up, starting a fresh session.`);
   return freshSession(cwd);
 }
 
@@ -252,12 +272,8 @@ export function listSessions(): Session[] {
   const out: Session[] = [];
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
-    try {
-      const s = normalizeSession(JSON.parse(readFileSync(join(dir, f), "utf-8")), "");
-      if (s && s.cwd) out.push(s);
-    } catch {
-      /* skip corrupt session files */
-    }
+    const s = parseSessionFile(join(dir, f), "");
+    if (s && s.cwd) out.push(s);
   }
   return out.sort((a, b) => (b.updated ?? b.created ?? 0) - (a.updated ?? a.created ?? 0));
 }
@@ -588,12 +604,8 @@ export function listSessionSummaries(
       continue;
     }
     let summary: SessionSummary | null = null;
-    try {
-      const s = normalizeSession(JSON.parse(readFileSync(path, "utf-8")), "");
-      if (s && s.cwd) summary = summarizeSession(s);
-    } catch {
-      /* corrupt session file — skipped, same as listSessions */
-    }
+    const s = parseSessionFile(path, "");
+    if (s && s.cwd) summary = summarizeSession(s);
     indexDirtyPaths.delete(path);
     // Cache/index only if the file held still while we read it; a
     // mid-read change means the stat no longer describes these bytes.
@@ -815,12 +827,8 @@ export function findSession(id: string): Session | null {
   if (!existsSync(dir)) return null;
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
-    try {
-      const s = normalizeSession(JSON.parse(readFileSync(join(dir, f), "utf-8")), "");
-      if (s && s.id === id) return s;
-    } catch {
-      /* skip corrupt session files */
-    }
+    const s = parseSessionFile(join(dir, f), "");
+    if (s && s.id === id) return s;
   }
   return null;
 }
@@ -841,12 +849,10 @@ export function switchSession(id: string): Session | null {
 export function getActiveSession(): Session | null {
   const pointerPath = join(RA_GLOBAL, "active-session.json");
   if (!existsSync(pointerPath)) return null;
-  try {
-    const { id } = JSON.parse(readFileSync(pointerPath, "utf-8"));
-    return findSession(id);
-  } catch {
-    return null;
-  }
+  const r = readJsonFileBounded(pointerPath, SESSION_POINTER_MAX_BYTES);
+  if (!r.ok || !r.value || typeof r.value !== "object") return null;
+  const { id } = r.value as { id?: unknown };
+  return typeof id === "string" ? findSession(id) : null;
 }
 
 /** Delete a session by id. Returns true if a file was removed. */
@@ -856,7 +862,7 @@ export function deleteSession(id: string): boolean {
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
     try {
-      const s = normalizeSession(JSON.parse(readFileSync(join(dir, f), "utf-8")), "");
+      const s = parseSessionFile(join(dir, f), "");
       if (s && s.id === id) {
         unlinkSync(join(dir, f));
         summaryCache.delete(join(dir, f));

@@ -1676,6 +1676,32 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Non-UI slice, no Board screenshot. Residual: daemon SSE
     slow-client write queue + store/session whole-file reads —
     next audit candidates (unverified).
+  - [x] **W1-m residual: daemon SSE slow-client write queue +
+    store/session whole-file reads audit** **DONE 2026-12-20
+    (loop iteration):** SSE verdict already bounded (SseHub 64
+    subscribers, 1 MiB queued-byte budget, slow consumer
+    dropped+errored, disconnect frees slot, 2026-12-15) — pinned
+    against a real non-reading stream, neighbour unaffected, no
+    churn. Store verdict real: session bodies (load/list/
+    summaries/find/delete) + active pointer + Board bench/
+    legion/MoA record JSON were unbounded readFileSync+JSON.parse
+    on hot paths. Now shared `readJsonFileBounded`
+    (stat-first, non-file refused, post-read length re-check):
+    session cap 32 MiB + pointer 64 KiB + Board record 16 MiB,
+    all PROVISIONAL; oversize refused/skipped by name like
+    corrupt, loadSession warns + backs up, normal sizes identical
+    (BOM kept). Proof: `ra/tests/store-read-bounds.test.ts` 7/0
+    registered offline (sparse oversize refused by stat, normal
+    controls, SSE pin), negative control caps neutered 2 fail ->
+    restored; scoped neighbours 78/2 load timeouts, solo rerun
+    green. Full ra offline temp-HOME nice'd 4 chunks 4,921 pass /
+    3 fail — 2 pack-inventory temp-HOME env + 1 brand-inventory
+    drift (regen; solo real-HOME both 19/0) -> effective
+    4,924/0 across 338 files; anubis 481/2skip/0 across 47.
+    Capture `docs/assets/w1m-store-read-bounds.txt`. Non-UI, no
+    Board screenshot. Residual: checkpoint-store + daemon
+    /api/diff whole-file reads — next audit candidates
+    (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

@@ -18,7 +18,7 @@
 // no glass, no emoji icons, body contrast >= 4.5:1 (test-computed).
 // Architecture: docs/WEB_UI.md.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
@@ -26,6 +26,14 @@ import { effortKneeTable, kneeLabel, type EffortKneeRow } from "../effort-knee.t
 import { effortFor, profileSummary, providerEffortParams, providerKindForProfile, resolveRunHarness } from "../harness/wiring.ts";
 import { runHarnessSmoke, type SmokeReport } from "../harness/smoke.ts";
 import { findSession, listSessionSummaries, type Session } from "./session.ts";
+import { readJsonFileBounded } from "./bounded-json.ts";
+
+/** Board record-file cap (W1-m residual, 2026-12-20): bench/legion/
+ *  MoA record JSON was read unbounded on every Board state build, so
+ *  one huge/hostile record could OOM/stall the daemon. 16 MiB
+ *  PROVISIONAL: real records are KBs (scores/tasks/results arrays);
+ *  past the cap the record is skipped like a corrupt one. */
+export const BOARD_RECORD_MAX_BYTES = 16 * 1024 * 1024;
 import { buildTranscript } from "./transcript.ts";
 import { plainApprovalText, plainDisplayName, plainFileList, plainImportedSource, plainPromptUpChange, plainSkillDescription, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
@@ -802,7 +810,9 @@ function readMoaBoards(): MoaBoardView[] {
       const p = join(root, name, "board.json");
       if (!existsSync(p)) continue;
       try {
-        const data = JSON.parse(readFileSync(p, "utf-8")) as {
+        const rec = readJsonFileBounded(p, BOARD_RECORD_MAX_BYTES);
+        if (!rec.ok) continue;
+        const data = rec.value as {
           mission?: string;
           status?: string;
           updatedAt?: string;
@@ -947,7 +957,8 @@ export function readBenchBoard(cwd: string): { summary: BenchSummaryShape | null
   let summary: BenchSummaryShape | null = null;
   try {
     const p = join(root, "benchmarks", "runs", "bench-summary-latest.json");
-    if (existsSync(p)) summary = JSON.parse(readFileSync(p, "utf-8")) as BenchSummaryShape;
+    const rec = readJsonFileBounded(p, BOARD_RECORD_MAX_BYTES);
+    if (rec.ok) summary = rec.value as BenchSummaryShape;
   } catch {
     summary = null;
   }
@@ -976,12 +987,9 @@ export function readBenchTrends(cwd: string): Map<string, BenchTrendPoint[]> {
     .filter((f) => /^bench-.*-summary\.json$/.test(f) && f !== "bench-summary-latest.json")
     .sort();
   for (const f of files) {
-    let s: BenchSummaryShape;
-    try {
-      s = JSON.parse(readFileSync(join(dir, f), "utf-8")) as BenchSummaryShape;
-    } catch {
-      continue;
-    }
+    const rec = readJsonFileBounded(join(dir, f), BOARD_RECORD_MAX_BYTES);
+    if (!rec.ok) continue;
+    const s = rec.value as BenchSummaryShape;
     if (!s || typeof s.runId !== "string" || !Array.isArray(s.scores)) continue;
     for (const score of s.scores) {
       if (!score || typeof score.profileId !== "string" || typeof score.passAt1 !== "number") continue;
@@ -1026,7 +1034,9 @@ export function benchRunTasks(dir = join(homedir(), ".ra", "bench", "runs")): Ta
   const rows: TaskRow[] = [];
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".json")).sort()) {
     try {
-      const r = JSON.parse(readFileSync(join(dir, f), "utf-8")) as BenchRunRecordShape;
+      const rec = readJsonFileBounded(join(dir, f), BOARD_RECORD_MAX_BYTES);
+      if (!rec.ok) continue;
+      const r = rec.value as BenchRunRecordShape;
       const startedAt = Date.parse(r.startedAt) || 0;
       rows.push({
         id: r.id,
@@ -1066,7 +1076,9 @@ export function legionRunTasks(dir = join(homedir(), ".ra", "legion", "runs")): 
   const rows: TaskRow[] = [];
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".json")).sort()) {
     try {
-      const r = JSON.parse(readFileSync(join(dir, f), "utf-8")) as LegionRunRecordShape;
+      const rec = readJsonFileBounded(join(dir, f), BOARD_RECORD_MAX_BYTES);
+      if (!rec.ok) continue;
+      const r = rec.value as LegionRunRecordShape;
       const startedAt = Date.parse(r.startedAt) || 0;
       const endedAt = Date.parse(r.endedAt) || startedAt + r.totals.wallMs;
       const tests: TestStatus = r.results.some((s) => s.testStatus === "fail") ? "fail" : r.results.some((s) => s.testStatus === "pass") ? "pass" : "unknown";

@@ -1,0 +1,5 @@
+W1-m residual: daemon SSE slow-client queue + store/session whole-file reads (2026-12-20, local only)
+sse audit: SseHub already bounded (64 subscribers, 1MiB queued-byte budget, slow consumer dropped+errored, disconnect frees slot) - pinned vs real non-reading stream, neighbour unaffected
+session reads: unbounded readFileSync+JSON.parse -> stat-capped 32MiB PROVISIONAL (load/list/summaries/find/delete + 64KiB pointer), oversize refused/skipped by name like corrupt, loadSession warns + backs up
+board records: bench/legion/MoA record JSON unbounded on Board build -> stat-capped 16MiB PROVISIONAL, oversize skipped like corrupt
+proof: ra/tests/store-read-bounds.test.ts 7/0 (sparse oversize files refused by stat, normal controls kept, negative control caps neutered 2 fail -> restored)

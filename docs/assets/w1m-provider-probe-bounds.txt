@@ -1,0 +1,4 @@
+W1-m provider-probe bounds — mocked lane, no network (2026-12-19)
+wedged gateway  -> provider 'gw' probe failed: [timeout] The provider call timed out before completing. Action: Retry; if repeated, check endpoint latency/load or raise the configured timeout. Detail: timed out after 60ms
+oversize body   -> provider 'gw' /models response exceeded the 1048576-byte cap — refusing to buffer it
+honest list     -> claude-opus-5 (exact, leverage) | hostile id filtered

@@ -79,8 +79,81 @@ function expandEnv(raw: string, env: Record<string, string | undefined>): { valu
   return { value: raw.replace(/\{env:([A-Z0-9_]+)\}/g, (_, k) => env[k]!) };
 }
 
+/**
+ * Probe deadline PROVISIONAL: a /models list answers in well under a
+ * second when reachable; 10s bounds a wedged gateway. Injected
+ * values clamp to the ceiling so the guard cannot be disabled.
+ */
+export const PROVIDER_PROBE_TIMEOUT_MS = 10_000;
+export const PROVIDER_PROBE_TIMEOUT_CEILING_MS = 60_000;
+/**
+ * Streamed body cap PROVISIONAL: a model list is ids + metadata;
+ * even thousands of models fit far under 1MiB.
+ */
+export const PROVIDER_PROBE_MAX_BYTES = 1_048_576;
+/** Error-body prefix cap PROVISIONAL: reset hints live in the head. */
+export const PROVIDER_PROBE_ERROR_MAX_BYTES = 16_384;
+/** Model count / id sanity caps PROVISIONAL (metadata parity). */
+export const PROVIDER_PROBE_MAX_MODELS = 4_096;
+export const PROVIDER_PROBE_MAX_ID_CHARS = 256;
+
+function resolveProbeTimeoutMs(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return PROVIDER_PROBE_TIMEOUT_MS;
+  return Math.min(Math.floor(value), PROVIDER_PROBE_TIMEOUT_CEILING_MS);
+}
+
+function cancelProbeBody(res: Response | null | undefined): void {
+  try { void res?.body?.cancel().catch(() => {}); } catch { /* already gone */ }
+}
+
+function decodeProbeChunks(chunks: Uint8Array[]): string {
+  const total = chunks.reduce((n, c) => n + c.byteLength, 0);
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
+  return new TextDecoder().decode(buf);
+}
+
+/**
+ * Stream a body under a byte cap, deadline racing every chunk.
+ * prefix=true returns the capped head (error bodies); otherwise
+ * oversize is reported, never buffered past the cap.
+ */
+async function readProbeBody(
+  res: Response,
+  cap: number,
+  deadline: Promise<never>,
+  prefix: boolean,
+): Promise<{ text: string; oversize: boolean }> {
+  if (!res.body) return { text: "", oversize: false };
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const step = await Promise.race([reader.read(), deadline]);
+      if (step.done) break;
+      const chunk: unknown = step.value;
+      if (!(chunk instanceof Uint8Array)) return { text: "", oversize: false };
+      if (total + chunk.byteLength > cap) {
+        if (prefix) chunks.push(chunk.subarray(0, cap - total));
+        try { void reader.cancel().catch(() => {}); } catch { /* aborting */ }
+        return { text: decodeProbeChunks(chunks), oversize: true };
+      }
+      total += chunk.byteLength;
+      chunks.push(chunk);
+    }
+  } catch (e) {
+    try { void reader.cancel().catch(() => {}); } catch { /* aborting */ }
+    throw e;
+  }
+  return { text: decodeProbeChunks(chunks), oversize: false };
+}
+
 export interface ProbeOptions {
   fetchFn?: typeof fetch;
+  /** Probe deadline override (clamped; see PROVIDER_PROBE_TIMEOUT_MS). */
+  timeoutMs?: number;
   /** Write benchmarks/feverdream-model-map.json (default true). */
   writeMap?: boolean;
   mapPath?: string;
@@ -119,41 +192,94 @@ async function probeProviderInner(
   const baseURL = base.value.replace(/\/$/, "");
   const host = (() => { try { return new URL(baseURL).host; } catch { return baseURL; } })();
   const fetchFn = opts.fetchFn ?? fetch;
-
-  let res: Response;
-  try {
-    res = await fetchFn(`${baseURL}/models`, {
-      // Browser-like UA: the feverdream gateway sits behind Cloudflare,
-      // which 403/1010s bare library user-agents (captain-verified).
-      headers: { "User-Agent": RA_USER_AGENT, ...(key.value ? { Authorization: `Bearer ${key.value}` } : {}) },
-    });
-  } catch (e) {
-    // P10.6c: classified, host-free surfacing (no exposed hosts/keys).
+  // W1-m residual: the probe awaited fetch with NO deadline and
+  // buffered res.text()/res.json() unbounded — a wedged/hostile
+  // gateway hung `ra provider probe` forever or streamed until
+  // OOM. Named deadline races fetch AND body (even if the fetch
+  // impl ignores abort), bodies stream under caps, unread tails
+  // are cancelled, model ids are shape-validated.
+  const timeoutMs = resolveProbeTimeoutMs(opts.timeoutMs);
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      const e = new Error(`timed out after ${timeoutMs}ms`);
+      e.name = "TimeoutError";
+      reject(e);
+    }, timeoutMs);
+  });
+  deadline.catch(() => {});
+  const failTransport = (e: unknown): ProbeError => {
     const failure = classifyEndpointFailure({
       errorName: e instanceof Error ? e.name : undefined,
       errorCode: String((e as { code?: unknown })?.code ?? (e as { cause?: { code?: unknown } })?.cause?.code ?? "") || undefined,
-      message: e instanceof Error ? e.message : String(e),
+      // Bare host/key in a transport detail must not echo either
+      // (classifier scrubs URL forms; this covers the bare forms).
+      message: (e instanceof Error ? e.message : String(e))
+        .split(host).join("<host>")
+        .split(key.value || "\0").join("<key>"),
       phase: "connect",
     });
-    throw new ProbeError(
-      `provider '${name}' probe failed: ${formatEndpointFailure(failure)}`,
-      4,
-      failure.class,
-    );
-  }
-  if (!res.ok) {
-    const body = (await res.text().catch(() => "")).slice(0, 200);
-    const err = providerErrorFromStatus(`provider probe ${name}`, res.status, body, name, res.headers);
-    throw new ProbeError(err.message, 4, err.endpointClass);
-  }
+    return new ProbeError(`provider '${name}' probe failed: ${formatEndpointFailure(failure)}`, 4, failure.class);
+  };
+  let res: Response;
   let payload: unknown;
   try {
-    payload = await res.json();
-  } catch {
-    throw new ProbeError(`provider '${name}' returned non-JSON from /models`, 4, "malformed-json");
+    try {
+      res = await Promise.race([
+        fetchFn(`${baseURL}/models`, {
+          // Browser-like UA: the feverdream gateway sits behind Cloudflare,
+          // which 403/1010s bare library user-agents (captain-verified).
+          headers: { "User-Agent": RA_USER_AGENT, ...(key.value ? { Authorization: `Bearer ${key.value}` } : {}) },
+          signal: controller.signal,
+        }),
+        deadline,
+      ]);
+    } catch (e) {
+      throw failTransport(e);
+    }
+    if (!res || typeof res.status !== "number") {
+      cancelProbeBody(res);
+      throw new ProbeError(`provider '${name}' returned no usable response from /models`, 4, "malformed-json");
+    }
+    if (!res.ok) {
+      let body = "";
+      try {
+        body = (await readProbeBody(res, PROVIDER_PROBE_ERROR_MAX_BYTES, deadline, true)).text;
+      } catch (e) {
+        if (e instanceof Error && e.name === "TimeoutError") throw failTransport(e);
+        body = "";
+      }
+      const err = providerErrorFromStatus(`provider probe ${name}`, res.status, body, name, res.headers);
+      throw new ProbeError(err.message, 4, err.endpointClass);
+    }
+    let text: string;
+    try {
+      const read = await readProbeBody(res, PROVIDER_PROBE_MAX_BYTES, deadline, false);
+      if (read.oversize) {
+        throw new ProbeError(
+          `provider '${name}' /models response exceeded the ${PROVIDER_PROBE_MAX_BYTES}-byte cap — refusing to buffer it`,
+          4,
+          "malformed-json",
+        );
+      }
+      text = read.text;
+    } catch (e) {
+      if (e instanceof ProbeError) throw e;
+      if (e instanceof Error && e.name === "TimeoutError") throw failTransport(e);
+      throw new ProbeError(`provider '${name}' returned non-JSON from /models`, 4, "malformed-json");
+    }
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new ProbeError(`provider '${name}' returned non-JSON from /models`, 4, "malformed-json");
+    }
+  } finally {
+    clearTimeout(timer);
   }
   const data = (payload as { data?: Array<{ id?: unknown; owned_by?: unknown; context_length?: unknown; context_window?: unknown; max_context_length?: unknown }> })?.data;
-  if (!Array.isArray(data)) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || !Array.isArray(data)) {
     throw new ProbeError(`provider '${name}' /models response has no data[] model list`, 4, "malformed-json");
   }
 
@@ -170,9 +296,10 @@ async function probeProviderInner(
   const laneOrder: Record<Lane, number> = { leverage: 0, volume: 1, local: 2 };
   const identityCfg = (def as { identity?: IdentityConfig }).identity;
   const models: ProbeModel[] = data
-    .filter((m) => String(m?.id ?? ""))
+    .filter((m) => m && typeof m === "object" && typeof m.id === "string" && m.id.length > 0 && m.id.length <= PROVIDER_PROBE_MAX_ID_CHARS)
+    .slice(0, PROVIDER_PROBE_MAX_MODELS)
     .map((m) => {
-      const id = String(m.id);
+      const id = m.id as string;
       const assumed = assumedModelFor(id, identityCfg);
       const resolved = resolveRunHarness(id, undefined, assumed ? { assumeModel: assumed } : undefined);
       const { source } = resolved;

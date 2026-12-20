@@ -2477,6 +2477,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     exhausted for directory traversal; next queued ROADMAP
     item or fresh audit surface (e.g. rg-path grep hit
     honesty).
+  - [x] **W1-m residual: rg-path grep honesty** **DONE
+    2026-12-20 (loop iteration):** audit verdict MAJOR — the rg
+    path never searched the tree: no path argument + runCommand's
+    piped stdin made rg search the empty pipe, exit 1 trusted as
+    "(no matches)", bounded fallback never ran; GREP (and the
+    LSP-references grep fallback) silently found nothing whenever
+    rg was installed (live proof: 60-hit tree -> "(no matches)"
+    pre-fix, 60 hits with explicit "." path). Also none of the
+    fallback's bounds: no 50-hit cap, runCommand 100k tail-slice
+    dropped head hits silently, 10s timeout silently switched
+    engines, empty pattern / absolute/`..` globs unrefused. Now
+    explicit "." path (`./` stripped, fallback parity), shared
+    50-hit cap + refusals, `CommandResult.stdoutTruncated/
+    stderrTruncated` flags the tail-slice (grep drops the possible
+    mid-path fragment, names dropped head), timeout returns
+    partial hits named as partial (PROVISIONAL). Proof:
+    `ra/tests/grep-rg-bounds.test.ts` 5/0 registered offline,
+    pre-fix control fails (exports absent) + live pre-fix
+    no-matches; neighbours glob-walk/agent-read/tool-catalog/
+    tools-ra76/sandbox-credential-denial/diagnostics 59/0; full
+    ra offline temp-HOME 4 chunks 5,121 pass / 3 fail (2
+    pack-inventory temp-HOME env solo real-HOME 7/0, 1 brand
+    drift regen solo 12/0) -> effective 5,124/0; anubis offline
+    temp-HOME 481/2skip/0 (47 files). Capture
+    `docs/assets/w1m-grep-rg-bounds.txt`. Non-UI, no screenshot.
+    Residual next: mistral-5-nano profile / MCP-skills GA parity
+    audit (2026-12-20 meta-watch queue) or next W1-m audit
+    surface (other stdin-searching tools / silent tail-slice
+    consumers).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

@@ -2,10 +2,27 @@
 // argv: <matrixPath> <testPath> <draftsDir>. Reads group-*.ts drafts,
 // inserts entries whose ids are not already present, updates the test
 // count pins to the new total, prints "inserted:id1,id2" + totals.
+//
+// W1-m residual (2026-12-20): matrix/drafts/test were read whole-file
+// unbounded (fifo blocked, huge file OOM'd) and the test file was read
+// AFTER the matrix write, so a bad test read left a partial apply.
+// Now stat-first caps (PROVISIONAL), refuse BY NAME with no writes,
+// and every input is read before any file is written.
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { updateCountPins } from "./pilot.ts";
+import { updateCountPins, MATRIX_SOURCE_MAX_BYTES, DRAFT_MAX_BYTES, MATRIX_TEST_MAX_BYTES } from "./pilot.ts";
+import { readTextFileBounded } from "../server/bounded-json.ts";
+
+
+function readOrRefuse(path: string, cap: number, label: string): string {
+  const r = readTextFileBounded(path, cap);
+  if (!r.ok) {
+    console.error(`apply-profiles: ${label} ${path}: ${r.reason === "too_large" ? `too large (${r.size} bytes, cap ${cap})` : r.reason === "missing" ? "missing" : "not a readable file"} — refusing, nothing written`);
+    process.exit(1);
+  }
+  return r.text;
+}
 
 const [matrixPath, testPath, draftsDir] = process.argv.slice(2);
 if (!matrixPath || !testPath || !draftsDir) {
@@ -13,7 +30,7 @@ if (!matrixPath || !testPath || !draftsDir) {
   process.exit(2);
 }
 
-let source = readFileSync(matrixPath, "utf-8");
+let source = readOrRefuse(matrixPath, MATRIX_SOURCE_MAX_BYTES, "matrix");
 const marker = "  }),\n];\n\n/** Bare model id";
 if (!source.includes(marker)) {
   console.error("matrix insertion marker not found");
@@ -24,9 +41,11 @@ const drafts = existsSync(draftsDir)
   ? readdirSync(draftsDir)
       .filter((f) => f.endsWith(".ts"))
       .sort()
-      .map((f) => readFileSync(join(draftsDir, f), "utf-8").trim())
+      .map((f) => readOrRefuse(join(draftsDir, f), DRAFT_MAX_BYTES, "draft").trim())
       .filter(Boolean)
   : [];
+// Read the test file before any write (partial-apply hazard above).
+const testSource = readOrRefuse(testPath, MATRIX_TEST_MAX_BYTES, "test");
 
 const inserted: string[] = [];
 const entries: string[] = [];
@@ -45,7 +64,6 @@ if (entries.length) {
 }
 
 const total = (source.match(/profile\("/g) ?? []).length;
-const testSource = readFileSync(testPath, "utf-8");
 writeFileSync(testPath, updateCountPins(testSource, total));
 
 console.log(`inserted:${inserted.join(",")}`);

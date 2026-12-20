@@ -1884,6 +1884,36 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     reads, packs/init package.json, skill-dir cpSync tree copy,
     small-invalid install-policy config legacy skip — next audit
     candidates (unverified).
+  - [x] **W1-m residual: benchmark/external+runner, eval, pilot
+    whole-file reads audit** **DONE 2026-12-20 (loop iteration):**
+    named residual of the bench/eval/legion slice. Verdict real:
+    dataset .gz whole + gunzip expansion uncapped, polyglot
+    instructions/stub, local fixture jsonl/json, agent solution.py,
+    scenario yaml, file_contains targets, ~20 eval verify reads,
+    pilot matrix + apply-profiles matrix/drafts/test all read
+    unbounded (fifo blocked, huge file OOM'd); apply-profiles read
+    the test file AFTER writing the matrix (partial-apply hazard).
+    Now stat-first caps, all PROVISIONAL: dataset gz 64 MiB /
+    decompressed+local 256 MiB refuse BY NAME (gunzip
+    maxOutputLength), polyglot 1 MiB skip exercise like missing,
+    solution 1 MiB named harness fail (missing keeps transcript
+    fallback), scenario 256 KiB refuse BY NAME, file_contains
+    4 MiB named check fail, eval file 1 MiB reads empty (task
+    fails, never false pass), matrix 4 MiB / draft 1 MiB /
+    matrix-test 4 MiB refuse BY NAME no writes, all inputs read
+    before any write. Normal sizes unchanged. Proof:
+    `ra/tests/bench-external-read-bounds.test.ts` 10/0 registered
+    offline (literal cap pins, sparse oversize, fifo per surface,
+    no-write/no-false-pass pins), bounded-helper-neutered control
+    1 pass / 9 fail -> restored 10/0; scoped neighbours 88/0.
+    Full ra offline list temp-HOME 4,988 pass / 2 fail — both pack-
+    inventory temp-HOME env (solo real-HOME 7/0) -> effective
+    4,990/0. Anubis 481/2skip/0. Capture
+    `docs/assets/w1m-bench-external-read-bounds.txt`. Non-UI, no
+    Board screenshot. Residual: hook-shim manifest/config reads,
+    packs/init package.json, skill-dir cpSync tree copy,
+    small-invalid install-policy config legacy skip, polyglotCheck
+    cpSync scratch copy — next audit candidates (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

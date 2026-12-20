@@ -3,7 +3,8 @@
 // No LLM calls here — pure data plumbing, so offline tests cover it with
 // fixture files instead of the network.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, cpSync, readdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, rmSync, cpSync, readdirSync, renameSync, statSync } from "node:fs";
+import { readFileBounded, readTextFileBounded } from "../../server/bounded-json.ts";
 import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -99,8 +100,31 @@ export async function downloadCached(
   }
 }
 
+/** W1-m residual (2026-12-20): stat-first caps, PROVISIONAL. Dataset
+ * cache/fixture files were read whole unbounded and gunzip expansion
+ * was uncapped (fifo blocked, huge/corrupt cache OOM'd, zip-bomb
+ * expanded without limit). Gz cap mirrors the download cap;
+ * decompressed/local-text cap is headroom over real suites (few MB).
+ * Refuse BY NAME: a truncated dataset would silently change pass@1. */
+export const DATASET_GZ_MAX_BYTES = 64 * 1024 * 1024;
+export const DATASET_TEXT_MAX_BYTES = 256 * 1024 * 1024;
+export const POLYGLOT_FILE_MAX_BYTES = 1024 * 1024;
+
+function readDatasetText(path: string): string {
+  const r = readTextFileBounded(path, DATASET_TEXT_MAX_BYTES);
+  if (!r.ok) throw new Error(`bench external dataset ${path}: ${r.reason === "too_large" ? `too large (${r.size} bytes, cap ${DATASET_TEXT_MAX_BYTES})` : r.reason === "missing" ? "missing" : "not a readable file"} — refusing to load a truncated dataset (fix: restore/re-download the suite file)`);
+  return r.text;
+}
+
 function readJsonlGz(path: string): unknown[] {
-  const raw = gunzipSync(readFileSync(path)).toString("utf-8");
+  const gz = readFileBounded(path, DATASET_GZ_MAX_BYTES);
+  if (!gz.ok) throw new Error(`bench external dataset ${path}: ${gz.reason === "too_large" ? `too large (${gz.size} bytes, cap ${DATASET_GZ_MAX_BYTES})` : gz.reason === "missing" ? "missing" : "not a readable file"} — refusing to load a truncated dataset (fix: delete the cache file and re-download)`);
+  let raw: string;
+  try {
+    raw = gunzipSync(gz.buf, { maxOutputLength: DATASET_TEXT_MAX_BYTES }).toString("utf-8");
+  } catch (e) {
+    throw new Error(`bench external dataset ${path}: gunzip failed or decompressed size exceeds cap ${DATASET_TEXT_MAX_BYTES} (${String(e).slice(0, 120)}) — refusing (fix: delete the cache file and re-download)`);
+  }
   const out: unknown[] = [];
   for (const l of raw.split("\n")) {
     if (!l.trim()) continue;
@@ -195,18 +219,28 @@ export function loadPolyglotTasks(practiceDir: string): ExternalTask[] {
     const dir = join(practiceDir, name);
     const instr = join(dir, ".docs", "instructions.md");
     if (!existsSync(instr)) continue;
-    let prompt = readFileSync(instr, "utf-8");
+    // Oversize/non-file exercise files skip the exercise like a
+    // missing instructions file — never a silently truncated prompt.
+    const instrR = readTextFileBounded(instr, POLYGLOT_FILE_MAX_BYTES);
+    if (!instrR.ok) continue;
+    let prompt = instrR.text;
     const extra = join(dir, ".docs", "instructions.append.md");
-    if (existsSync(extra)) prompt += "\n\n" + readFileSync(extra, "utf-8");
+    if (existsSync(extra)) {
+      const extraR = readTextFileBounded(extra, POLYGLOT_FILE_MAX_BYTES);
+      if (!extraR.ok) continue;
+      prompt += "\n\n" + extraR.text;
+    }
     const py = readdirSync(dir).find((f) => f.endsWith(".py") && !f.endsWith("_test.py"));
     if (!py) continue;
+    const stubR = readTextFileBounded(join(dir, py), POLYGLOT_FILE_MAX_BYTES);
+    if (!stubR.ok) continue;
     tasks.push({
       suite: "polyglot-py",
       id: name,
       prompt:
         `Implement the ${name} exercise by replacing the stub in ${py} (keep the same module name and function signatures the tests import). ` +
         `The file ${py.replace(/\.py$/, "")}_test.py in this directory contains the unit tests — read it to understand the expected behavior, but do NOT modify it.\n\n${prompt}`,
-      files: { [py]: readFileSync(join(dir, py), "utf-8") },
+      files: { [py]: stubR.text },
       raw: { polyglot: { stubName: py } },
     });
   }
@@ -261,11 +295,11 @@ export function loadSuiteFromDir(suite: string, dir: string): ExternalTask[] {
   switch (suite) {
     case "humanevalplus":
       return parseHumanevalPlus(
-        readFileSync(join(dir, "humanevalplus.jsonl"), "utf-8")
+        readDatasetText(join(dir, "humanevalplus.jsonl"))
           .split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)),
       );
     case "mbppplus":
-      return parseMbppPlus(JSON.parse(readFileSync(join(dir, "mbppplus.json"), "utf-8")));
+      return parseMbppPlus(JSON.parse(readDatasetText(join(dir, "mbppplus.json"))));
     case "polyglot-py":
       return loadPolyglotTasks(dir);
     default:

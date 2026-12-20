@@ -1,4 +1,5 @@
-import { readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { readTextFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { loadRaConfig } from "../../../anubis/src/config.ts";
@@ -9,6 +10,14 @@ import { runFullDevTask, ensureTaskArtifacts } from "../../../anubis/src/runner.
 import type { ToolContext } from "../tools/index.ts";
 
 export const BENCHMARK_ROOT = join(homedir(), "Desktop", "RA-Tests");
+
+/** W1-m residual (2026-12-20): stat-first caps, PROVISIONAL. Scenario
+ * yaml and agent-written file_contains targets were read whole
+ * unbounded (fifo blocked, huge file OOM'd). Scenario refuses BY
+ * NAME (a truncated scenario silently changes the checks); an
+ * oversize/non-file contains-target fails its check by name. */
+export const SCENARIO_MAX_BYTES = 256 * 1024;
+export const FILE_CONTAINS_MAX_BYTES = 4 * 1024 * 1024;
 
 // D3: --cwd override for the benchmark root. Defaults to the historical
 // ~/Desktop/RA-Tests; `ra benchmark init|smoke|run --cwd DIR` relocates every
@@ -103,9 +112,18 @@ export function ensureBenchmarkArtifacts(ctx: ToolContext, prompt: string): void
   ensureTaskArtifacts(ctx.cwd, prompt, []);
 }
 
+/** Bounded file_contains check: true, or the named failure reason. */
+export function checkFileContains(path: string, text: string): true | string {
+  const bounded = readTextFileBounded(path, FILE_CONTAINS_MAX_BYTES);
+  if (!bounded.ok) return bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${FILE_CONTAINS_MAX_BYTES})` : "not a readable file";
+  return bounded.text.toLowerCase().includes(text.toLowerCase()) ? true : `missing "${text}"`;
+}
+
 /** Run one scenario; record a ScenarioReport either way (pass, fail, or crash). */
 export async function runScenario(scenarioPath: string): Promise<boolean> {
-  const raw = readFileSync(scenarioPath, "utf-8");
+  const bounded = readTextFileBounded(scenarioPath, SCENARIO_MAX_BYTES);
+  if (!bounded.ok) throw new Error(`benchmark scenario ${scenarioPath}: ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${SCENARIO_MAX_BYTES})` : bounded.reason === "missing" ? "missing" : "not a readable file"} — refusing to run a truncated scenario`);
+  const raw = bounded.text;
   const scenario = parseScenarioYaml(raw);
   const cwd = scenarioCwdUnderRoot(scenario.cwd.replace(/\$\{HOME\}/g, homedir()));
   mkdirSync(cwd, { recursive: true });
@@ -168,9 +186,9 @@ export async function runScenario(scenarioPath: string): Promise<boolean> {
         failed = true;
         break;
       }
-      const content = readFileSync(p, "utf-8");
-      if (!content.toLowerCase().includes(check.file_contains.text.toLowerCase())) {
-        console.log(`  ✗ ${check.file_contains.path} missing "${check.file_contains.text}"`);
+      const contains = checkFileContains(p, check.file_contains.text);
+      if (contains !== true) {
+        console.log(`  ✗ ${check.file_contains.path} ${contains}`);
         failed = true;
         break;
       }

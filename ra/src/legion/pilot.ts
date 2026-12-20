@@ -11,7 +11,8 @@
 // profiles; live-model quality and wall-clock remain unproven until
 // an endpoint is reachable (parked ask in benchmarks/RESULTS.md).
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { readTextFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import type { HarnessTier } from "../harness/matrix.ts";
 import { LegionLead } from "./lead.ts";
@@ -326,6 +327,18 @@ export function pilotDraftsExist(cwd: string): boolean {
   return existsSync(pilotPaths(cwd).draftsDir);
 }
 
+/** W1-m residual (2026-12-20): own-source matrix read was whole-file
+ * unbounded (fifo blocked, huge file OOM'd); cap PROVISIONAL (real
+ * matrix ~100 KB), refuse BY NAME — callers rewrite from this text,
+ * so a truncated read must never reach a write. */
+export const MATRIX_SOURCE_MAX_BYTES = 4 * 1024 * 1024;
+/** PROVISIONAL caps for apply-profiles draft/test reads (W1-m). */
+export const DRAFT_MAX_BYTES = 1024 * 1024;
+export const MATRIX_TEST_MAX_BYTES = 4 * 1024 * 1024;
+
 export function readMatrixSource(cwd: string): string {
-  return readFileSync(join(cwd, pilotPaths(cwd).matrixRel), "utf-8");
+  const p = join(cwd, pilotPaths(cwd).matrixRel);
+  const r = readTextFileBounded(p, MATRIX_SOURCE_MAX_BYTES);
+  if (!r.ok) throw new Error(`legion pilot matrix ${p}: ${r.reason === "too_large" ? `too large (${r.size} bytes, cap ${MATRIX_SOURCE_MAX_BYTES})` : r.reason === "missing" ? "missing" : "not a readable file"} — refusing (fix: restore the matrix source, then re-run)`);
+  return r.text;
 }

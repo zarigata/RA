@@ -1,0 +1,34 @@
+W1-m residual capture — benchmark/external+runner, eval, pilot read bounds
+(2026-12-20, RA build loop; non-UI slice, no Board screenshot)
+
+Audit verdict: REAL, all four named surfaces. Unbounded whole-file
+reads (fifo blocked, huge file OOM'd):
+- benchmark/external/tasks.ts dataset .gz whole + gunzip expansion
+  uncapped, polyglot instructions/stub, local fixture jsonl/json
+- benchmark/external/verify.ts agent-written solution.py whole
+- benchmark/runner.ts scenario yaml + file_contains agent file whole
+- eval.ts ~20 agent-file verify reads whole
+- legion/pilot.ts readMatrixSource + apply-profiles-cli matrix/
+  drafts/test whole; test read AFTER matrix write (partial apply)
+
+Fix: stat-first caps via server/bounded-json helpers, all PROVISIONAL:
+dataset gz 64 MiB / decompressed+local text 256 MiB refuse BY NAME
+(gunzip maxOutputLength; truncated dataset would change pass@1),
+polyglot file 1 MiB skip exercise like missing (never truncated
+prompt), solution.py 1 MiB named harness fail (missing/empty keeps
+transcript fallback), scenario 256 KiB refuse BY NAME, file_contains
+4 MiB named check fail, eval file 1 MiB reads empty = task fails
+(never crash/false pass), matrix 4 MiB / draft 1 MiB / matrix-test
+4 MiB refuse BY NAME with no writes, all inputs read before any
+write. Normal sizes unchanged (scenario ~200 B, matrix ~100 KB).
+
+Proof: ra/tests/bench-external-read-bounds.test.ts 10/0 registered
+offline (literal cap pins, sparse oversize, fifo per surface,
+no-write/no-false-pass pins); bounded-helper-neutered control
+1 pass / 9 fail -> restored 10/0. Scoped neighbours 88/0.
+Full-suite numbers in ROADMAP tick.
+
+Residual (next audit candidates, unverified): hook-shim manifest/
+config reads, packs/init package.json, skill-dir cpSync tree copy,
+small-invalid install-policy config legacy skip, polyglotCheck
+cpSync scratch copy.

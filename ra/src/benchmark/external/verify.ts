@@ -2,7 +2,8 @@
 // Every check runs the generated code against the suite's own asserts in a
 // sandboxed subprocess with a hard timeout — no network, no LLM in the loop.
 
-import { readFileSync, readdirSync, writeFileSync, rmSync, mkdirSync, cpSync } from "node:fs";
+import { readdirSync, writeFileSync, rmSync, mkdirSync, cpSync } from "node:fs";
+import { readTextFileBounded } from "../../server/bounded-json.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
@@ -16,6 +17,8 @@ export interface VerifyOutcome {
 }
 
 const PY = process.env.RA_BENCH_PYTHON ?? "python3";
+/** PROVISIONAL cap for agent-written solution.py (W1-m residual). */
+export const SOLUTION_MAX_BYTES = 1024 * 1024;
 
 /** Extract the first ```python fenced block from prose, else null. */
 export function extractPythonCode(text: string): string | null {
@@ -100,7 +103,16 @@ export async function verifyExternalTask(
   agentText?: string,
 ): Promise<VerifyOutcome> {
   const solutionPath = join(cwd, "solution.py");
-  let solution = existsSyncFile(solutionPath) ? readFileSync(solutionPath, "utf-8") : "";
+  // W1-m residual (2026-12-20): agent-written solution was read whole
+  // unbounded (fifo blocked, huge file OOM'd). Cap PROVISIONAL;
+  // oversize/non-file is a named harness failure, never a pass and
+  // never silently swapped for transcript extraction. Missing/empty
+  // keeps the transcript fallback below.
+  const bounded = readTextFileBounded(solutionPath, SOLUTION_MAX_BYTES);
+  if (!bounded.ok && bounded.reason !== "missing") {
+    return { passed: false, reason: `solution.py ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${SOLUTION_MAX_BYTES})` : "not a readable file"}`, failure: "harness" };
+  }
+  let solution = bounded.ok ? bounded.text : "";
   if (!solution.trim()) {
     const extracted = agentText ? extractPythonCode(agentText) : null;
     if (extracted) solution = extracted;
@@ -123,11 +135,6 @@ export async function verifyExternalTask(
   return { passed: false, reason: "no verifier payload for task", failure: "harness" };
 }
 
-function existsSyncFile(p: string): boolean {
-  // tiny local alias to keep the import list honest
-  const { existsSync } = require("node:fs") as typeof import("node:fs");
-  return existsSync(p);
-}
 
 /**
  * Polyglot verifier: run the exercise's PRISTINE test (from the cache, never

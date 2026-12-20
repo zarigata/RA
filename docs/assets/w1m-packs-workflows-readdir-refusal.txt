@@ -1,0 +1,12 @@
+W1-m packs/workflows readdir refusal — 2026-12-20 loop iteration
+Caps PROVISIONAL 4096 scanned (real packs 5, workflows 7, runs 16).
+loadPacks/loadWorkflows: named failure entry, subset never silent,
+no further workflow modules imported past cap.
+listWorkflowRuns: WorkflowRunsError refusal; Board drops section
+whole, daemon /api/workflow-runs + compare 500 named.
+Zero readdirSync left in packs/pack.ts, workflows/load.ts, workflows/runs.ts.
+Tests: packs-workflows-readdir-refusal 4/0; neighbours packs+workflows
+52/0 (3 files); full ra offline temp-HOME 4 chunks 5,566/2skip/3
+(brand drift regen solo 12/0, 2 pack-inventory env known) ->
+effective 5,567/2skip/2env; anubis 490/5skip/0 (49 files).
+Non-UI surface (Board section-drop only), no screenshot.

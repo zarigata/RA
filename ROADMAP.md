@@ -2269,6 +2269,28 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     no screenshot. Residual next: packs/workflows/session-web
     own-store readdir sites, then benchmark/external + bench/run
     summary scans.
+  - [x] **W1-m residual: readdirSync refusal semantics
+    (packs/workflows own-store cluster)** **DONE 2026-12-20 (loop
+    iteration):** loadPacks/loadWorkflows/listWorkflowRuns
+    materialised whole dirs (real 5/7/16) before filtering; a
+    capped subset would present partial packs/workflows/run
+    history as complete, and workflow loading imports (executes)
+    every module found. Streaming PROVISIONAL cap 4,096 scanned
+    each: packs/workflows truncated = named failure entry (subset
+    never silent, no further modules imported), runs truncated =
+    named WorkflowRunsError refusal (Board drops section whole,
+    daemon workflow-runs/compare 500 named). Zero readdirSync
+    left in the three files; normal/empty/missing identical.
+    Proof: `ra/tests/packs-workflows-readdir-refusal.test.ts`
+    4/0 registered, caps absent pre-fix at 682253b; neighbours
+    packs+workflows 52/0; full ra offline temp-HOME 4 chunks
+    5,566/2skip/3 (brand drift regen solo 12/0, 2 pack-inventory
+    env known) -> effective 5,567/2skip/2env NOT clean green;
+    anubis 490/5skip/0. Capture
+    `docs/assets/w1m-packs-workflows-readdir-refusal.txt`.
+    Non-UI, no screenshot. Residual next: session/web own-store
+    readdir sites (real sessions ~11,000 — cap must exceed or
+    stream), then benchmark/external + bench/run summary scans.
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

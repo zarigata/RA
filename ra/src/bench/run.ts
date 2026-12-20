@@ -20,7 +20,7 @@
 // one JSONL row. Verify controls run first: a task whose verifier fails
 // its own controls aborts the bench (broken tasks never score).
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
@@ -37,6 +37,7 @@ import {
 } from "../../../anubis/src/context-limits.ts";
 import { pickClientForModel, type OllamaClient, type ProviderDef } from "../../../anubis/src/ollama.ts";
 import { buildToolHint, runTaskAgent } from "../agent.ts";
+import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
 import { resolveCompactionPolicy, type CompactionPolicyKind } from "../compaction.ts";
 import { resolveReasoningInHistory, type ReasoningInHistory } from "../reasoning-history.ts";
 import { intersectToolSet, resolveToolSet, type ToolSetPreset } from "../tool-set.ts";
@@ -1192,14 +1193,20 @@ export function benchRowsPath(runId: string, runsDir: string): string {
   return join(runsDir, `${runId}.jsonl`);
 }
 
+/** W1-m residual (2026-12-20): stat-first caps, PROVISIONAL. Meta /
+ * rows / summary store files were read whole unbounded (fifo blocked
+ * resume + Board scans, huge file OOM'd). Meta/summary oversize or
+ * non-file skip like malformed (existing contract); rows refuse BY
+ * NAME — reading them as empty would silently re-run every cell and
+ * append duplicates to a file never parsed. Real rows files are
+ * ~50 KB; caps sit far above legitimate sizes. */
+export const BENCH_META_MAX_BYTES = 1024 * 1024;
+export const BENCH_ROWS_MAX_BYTES = 16 * 1024 * 1024;
+export const BENCH_SUMMARY_MAX_BYTES = 8 * 1024 * 1024;
+
 export function loadBenchMeta(runId: string, runsDir: string): BenchRunMeta | null {
-  const path = benchMetaPath(runId, runsDir);
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, "utf-8")) as BenchRunMeta;
-  } catch {
-    return null;
-  }
+  const r = readJsonFileBounded(benchMetaPath(runId, runsDir), BENCH_META_MAX_BYTES);
+  return r.ok ? (r.value as BenchRunMeta) : null;
 }
 
 /**
@@ -1209,10 +1216,16 @@ export function loadBenchMeta(runId: string, runsDir: string): BenchRunMeta | nu
  */
 export function loadBenchRows(runId: string, runsDir: string): BenchRow[] {
   const path = benchRowsPath(runId, runsDir);
-  if (!existsSync(path)) return [];
+  const bounded = readTextFileBounded(path, BENCH_ROWS_MAX_BYTES);
+  if (!bounded.ok && bounded.reason === "missing") return [];
+  if (!bounded.ok) {
+    throw new Error(
+      `bench rows ${path}: ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${BENCH_ROWS_MAX_BYTES})` : "not a readable file"} — refusing to treat checkpointed rows as empty (fix: inspect/move the file, then resume)`,
+    );
+  }
   const rows: BenchRow[] = [];
   const seen = new Set<string>();
-  for (const line of readFileSync(path, "utf-8").split("\n")) {
+  for (const line of bounded.text.split("\n")) {
     if (!line.trim()) continue;
     try {
       const row = JSON.parse(line) as BenchRow;
@@ -2079,12 +2092,11 @@ export function buildLivePlan(opts: {
   const runsDir = join(cwd, "benchmarks", "runs");
   if (existsSync(runsDir)) {
     for (const f of readdirSync(runsDir).filter((x) => x.endsWith("-summary.json")).sort()) {
-      try {
-        const s = JSON.parse(readFileSync(join(runsDir, f), "utf-8")) as BenchSummary;
+      const r = readJsonFileBounded(join(runsDir, f), BENCH_SUMMARY_MAX_BYTES);
+      if (r.ok) {
+        const s = r.value as BenchSummary;
         recordedBySuite.set(s.suite, s); // sorted filenames: later wins
-      } catch {
-        /* unreadable summary: skip */
-      }
+      } /* unreadable/oversize summary: skip like malformed */
     }
   }
   const cells: PlanCell[] = [];

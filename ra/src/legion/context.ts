@@ -4,8 +4,8 @@
 // capped summary plus artifact references; raw transcripts stay with
 // the subagent and never flow upward to the lead.
 
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readTextFileHead } from "../server/bounded-json.ts";
 
 export interface PacketFile {
   path: string;
@@ -20,27 +20,32 @@ export interface ContextPacket {
   estTokens: number;
 }
 
+export const PACKET_FILE_HEAD_MAX_BYTES = 1024 * 1024;
+
 export function buildContextPacket(cwd: string, files: string[], maxChars = 24_000): ContextPacket {
   const perFile = files.length ? Math.max(800, Math.floor(maxChars / files.length)) : maxChars;
   const parts: string[] = [];
   const meta: PacketFile[] = [];
   for (const f of files) {
     const full = join(cwd, f);
-    if (!existsSync(full)) {
+    // W1-m residual (2026-12-20): head-read cap, PROVISIONAL. Packet
+    // files were read whole then truncated (fifo blocked, huge file
+    // OOM'd despite the packet cap). Files at/under the head cap keep
+    // byte-identical packet text incl. the exact char-count marker;
+    // larger files slice from the head with a byte-labelled marker.
+    const head = readTextFileHead(full, PACKET_FILE_HEAD_MAX_BYTES);
+    if (!head.ok) {
       meta.push({ path: f, chars: 0, truncated: false });
-      parts.push(`--- ${f} (missing) ---`);
+      parts.push(`--- ${f} (${head.reason === "missing" ? "missing" : "unreadable"}) ---`);
       continue;
     }
-    let content = "";
-    try {
-      content = readFileSync(full, "utf-8");
-    } catch {
-      meta.push({ path: f, chars: 0, truncated: false });
-      parts.push(`--- ${f} (unreadable) ---`);
-      continue;
-    }
-    const truncated = content.length > perFile;
-    const slice = truncated ? `${content.slice(0, perFile)}\n[…truncated ${content.length - perFile} chars]` : content;
+    const content = head.text;
+    const truncated = head.truncated || content.length > perFile;
+    const slice = !truncated
+      ? content
+      : head.truncated
+        ? `${content.slice(0, perFile)}\n[…truncated: file is ${head.size} bytes, head-read cap ${PACKET_FILE_HEAD_MAX_BYTES}]`
+        : `${content.slice(0, perFile)}\n[…truncated ${content.length - perFile} chars]`;
     meta.push({ path: f, chars: slice.length, truncated });
     parts.push(`--- ${f} ---\n${slice}`);
   }

@@ -14,11 +14,12 @@
 // runControls() executes both directions; the bench runner records the
 // outcome in every summary so a broken task can never silently score.
 
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 import { readProcOutputCapped } from "../proc-output.ts";
+import { readTextFileBounded } from "../server/bounded-json.ts";
 
 export type BenchSuite = "tb" | "pro" | "ownwork";
 export const BENCH_SUITES: BenchSuite[] = ["tb", "pro"];
@@ -64,12 +65,22 @@ export function defaultTasksRoot(root = RA_ROOT): string {
   return join(root, "benchmarks", "tasks");
 }
 
+/** W1-m residual (2026-12-20): stat-first caps, PROVISIONAL. Task
+ * meta/instruction were read whole unbounded (fifo blocked suite
+ * load, huge file OOM'd); oversize/non-file refuse BY NAME. */
+export const BENCH_TASK_META_MAX_BYTES = 256 * 1024;
+export const BENCH_TASK_MD_MAX_BYTES = 1024 * 1024;
+
 function loadTask(dir: string, suite: BenchSuite): BenchTask {
   const metaPath = join(dir, "meta.json");
   if (!existsSync(metaPath)) throw new BenchTaskError(`bench task ${dir}: meta.json missing`);
+  const boundedMeta = readTextFileBounded(metaPath, BENCH_TASK_META_MAX_BYTES);
+  if (!boundedMeta.ok) {
+    throw new BenchTaskError(`bench task ${dir}: meta.json ${boundedMeta.reason === "too_large" ? `too large (${boundedMeta.size} bytes, cap ${BENCH_TASK_META_MAX_BYTES})` : "is not a readable file"}`);
+  }
   let meta: BenchTaskMeta;
   try {
-    meta = JSON.parse(readFileSync(metaPath, "utf-8")) as BenchTaskMeta;
+    meta = JSON.parse(boundedMeta.text) as BenchTaskMeta;
   } catch (e) {
     throw new BenchTaskError(`bench task ${dir}: meta.json is not valid JSON (${String(e)})`);
   }
@@ -100,7 +111,11 @@ function loadTask(dir: string, suite: BenchSuite): BenchTask {
     if (!existsSync(join(dir, part))) problems.push(`${part} missing`);
   }
   if (problems.length) throw new BenchTaskError(`bench task ${dir}: ${problems.join("; ")}`);
-  return { meta, dir, instruction: readFileSync(join(dir, "task.md"), "utf-8") };
+  const boundedMd = readTextFileBounded(join(dir, "task.md"), BENCH_TASK_MD_MAX_BYTES);
+  if (!boundedMd.ok) {
+    throw new BenchTaskError(`bench task ${dir}: task.md ${boundedMd.reason === "too_large" ? `too large (${boundedMd.size} bytes, cap ${BENCH_TASK_MD_MAX_BYTES})` : "is not a readable file"}`);
+  }
+  return { meta, dir, instruction: boundedMd.text };
 }
 
 /** Load one suite's tasks, sorted by id. Throws BenchTaskError on any malformed task. */

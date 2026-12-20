@@ -32,7 +32,7 @@
 // runVerify. Metrics per §18; local-execution share is MEASURED
 // against the 80–95% design target, never assumed.
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
@@ -44,7 +44,8 @@ import { runTaskAgent } from "../agent.ts";
 import { ExperienceStore } from "../experience-store.ts";
 import { endpointClassForModel, policyFromIntelligence, resolveIntelligence } from "../intelligence-config.ts";
 import { RA_ROOT } from "../paths.ts";
-import { BENCH_MAX_STEPS, BENCH_TOOLS, buildScaffold } from "./run.ts";
+import { BENCH_MAX_STEPS, BENCH_META_MAX_BYTES, BENCH_ROWS_MAX_BYTES, BENCH_SUMMARY_MAX_BYTES, BENCH_TOOLS, buildScaffold } from "./run.ts";
+import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
 import { genericProfile } from "../harness/matrix.ts";
 import {
   cleanupWorktree,
@@ -385,13 +386,9 @@ export function hybridRowsPath(runId: string, runsDir: string): string {
 }
 
 export function loadHybridMeta(runId: string, runsDir: string): HybridRunMeta | null {
-  const path = hybridMetaPath(runId, runsDir);
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, "utf-8")) as HybridRunMeta;
-  } catch {
-    return null;
-  }
+  // W1-m residual: bounded like bench meta; oversize/non-file = null.
+  const r = readJsonFileBounded(hybridMetaPath(runId, runsDir), BENCH_META_MAX_BYTES);
+  return r.ok ? (r.value as HybridRunMeta) : null;
 }
 
 /**
@@ -400,9 +397,15 @@ export function loadHybridMeta(runId: string, runsDir: string): HybridRunMeta | 
  */
 export function loadHybridRows(runId: string, runsDir: string): HybridRow[] {
   const path = hybridRowsPath(runId, runsDir);
-  if (!existsSync(path)) return [];
+  const bounded = readTextFileBounded(path, BENCH_ROWS_MAX_BYTES);
+  if (!bounded.ok && bounded.reason === "missing") return [];
+  if (!bounded.ok) {
+    throw new Error(
+      `hybrid rows ${path}: ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${BENCH_ROWS_MAX_BYTES})` : "not a readable file"} — refusing to treat checkpointed rows as empty (fix: inspect/move the file, then resume)`,
+    );
+  }
   const rows: HybridRow[] = [];
-  for (const line of readFileSync(path, "utf-8").split("\n")) {
+  for (const line of bounded.text.split("\n")) {
     if (!line.trim()) continue;
     try {
       rows.push(JSON.parse(line) as HybridRow);
@@ -938,13 +941,8 @@ export function writeHybridArtifacts(summary: HybridSummary, rows: HybridRow[], 
 }
 
 export function loadLatestHybridSummary(cwd = RA_ROOT): HybridSummary | null {
-  const path = join(hybridRunsDir(cwd), "hybrid-summary-latest.json");
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, "utf-8")) as HybridSummary;
-  } catch {
-    return null;
-  }
+  const r = readJsonFileBounded(join(hybridRunsDir(cwd), "hybrid-summary-latest.json"), BENCH_SUMMARY_MAX_BYTES);
+  return r.ok ? (r.value as HybridSummary) : null;
 }
 
 /**
@@ -960,12 +958,11 @@ export function listHybridSummaries(cwd = RA_ROOT, runsDir?: string): HybridSumm
   for (const name of readdirSync(dir).sort().reverse()) {
     if (!name.startsWith("hybrid-")) continue;
     if (name.endsWith("-summary.json")) {
-      try {
-        const s = JSON.parse(readFileSync(join(dir, name), "utf-8")) as HybridSummary;
+      const r = readJsonFileBounded(join(dir, name), BENCH_SUMMARY_MAX_BYTES);
+      if (r.ok) {
+        const s = r.value as HybridSummary;
         if (!byRun.has(s.runId)) byRun.set(s.runId, s);
-      } catch {
-        // unreadable summary: skip, never fabricate
-      }
+      } // unreadable/oversize summary: skip, never fabricate
     } else if (name.endsWith("-meta.json")) {
       const runId = name.slice(0, -"-meta.json".length);
       const computed = computeHybridSummary(runId, dir);
@@ -989,24 +986,13 @@ export function loadHybridSummaryByRun(runId: string, cwd = RA_ROOT, runsDir?: s
   // back to their written summary file.
   const computed = computeHybridSummary(runId, dir);
   if (computed) {
-    const path = join(dir, `${runId}-summary.json`);
-    if (existsSync(path)) {
-      try {
-        const written = JSON.parse(readFileSync(path, "utf-8")) as HybridSummary;
-        if (written.resumed) computed.resumed = true;
-      } catch {
-        // computed summary stands
-      }
-    }
+    const r = readJsonFileBounded(join(dir, `${runId}-summary.json`), BENCH_SUMMARY_MAX_BYTES);
+    if (r.ok && (r.value as HybridSummary).resumed) computed.resumed = true;
+    // unreadable/oversize written summary: computed summary stands
     return computed;
   }
-  const path = join(dir, `${runId}-summary.json`);
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, "utf-8")) as HybridSummary;
-  } catch {
-    return null;
-  }
+  const r = readJsonFileBounded(join(dir, `${runId}-summary.json`), BENCH_SUMMARY_MAX_BYTES);
+  return r.ok ? (r.value as HybridSummary) : null;
 }
 
 /**

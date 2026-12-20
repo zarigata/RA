@@ -1851,6 +1851,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     hook-shim manifest/config reads, packs/init package.json,
     skill-dir cpSync tree copy, small-invalid install-policy
     config legacy skip — next audit candidates (unverified).
+  - [x] **W1-m residual: benchmark/eval/legion store whole-file
+    reads audit** **DONE 2026-12-20 (loop iteration):** named
+    residual of the plugin/packs slice, benchmark/eval/legion
+    subset. Verdict real: eval-status store, bench meta/rows/
+    summary scan, hybrid meta/rows/latest+list+byRun summaries,
+    bench task meta.json/task.md, legion context packets (read
+    whole, then truncated) and grep/read tool workers (read whole,
+    then sliced) all read unbounded (fifo blocked, huge file
+    OOM'd); rows read as empty would silently re-run cells and
+    append duplicates. Now stat-first caps, all PROVISIONAL:
+    eval-status 1 MiB refuse BY NAME (no wipe of earned tuned
+    labels), meta 1 MiB null like malformed, rows 16 MiB refuse
+    BY NAME, summaries 8 MiB skip like malformed, task meta
+    256 KiB / task.md 1 MiB named BenchTaskError, packet head-read
+    1 MiB (exact char marker kept at/under cap, byte-labelled
+    above), grep 4 MiB/file skip like unreadable, read worker
+    head 1 MiB fifo/dir named unreadable. Normal sizes unchanged
+    (real rows files ~50 KB). Proof:
+    `ra/tests/bench-legion-read-bounds.test.ts` 11/0 registered
+    offline (literal cap pins, sparse oversize, fifo per surface,
+    no-wipe pins), cap-neutered control 9 pass / 2 fail ->
+    restored 11/0; scoped neighbours 114/0. Full ra offline list
+    4 chunks temp-HOME 4,977 pass / 3 fail — 2 pack-inventory
+    temp-HOME env (solo real-HOME green) + 1 brand-inventory
+    drift (regen, solo 12/0) -> effective 4,980/0. Anubis
+    481/2skip/0. Capture
+    `docs/assets/w1m-bench-legion-read-bounds.txt`. Non-UI, no
+    Board screenshot. Residual: benchmark/external + benchmark/
+    runner reads, eval.ts agent-file checks, legion pilot /
+    apply-profiles own-source reads, hook-shim manifest/config
+    reads, packs/init package.json, skill-dir cpSync tree copy,
+    small-invalid install-policy config legacy skip — next audit
+    candidates (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

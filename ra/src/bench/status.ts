@@ -11,13 +11,14 @@
 // store (benchmarks/eval-status.json) is the source of eval *status*
 // earned after ship. effectiveEvalStatus() merges the two.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BRAND } from "../brand.ts";
 import { RA_ROOT } from "../paths.ts";
 import type { EvalStatus, HarnessProfile } from "../harness/matrix.ts";
 import type { BenchSuite } from "./tasks.ts";
 import { judgeLeg } from "./validity.ts";
+import { readTextFileBounded } from "../server/bounded-json.ts";
 import type { AdapterProvenance } from "./adapter-provenance.ts";
 
 export interface TunedRecord {
@@ -46,11 +47,23 @@ export function defaultStatusPath(root = RA_ROOT): string {
   return join(root, "benchmarks", "eval-status.json");
 }
 
+/** W1-m residual (2026-12-20): stat-first cap, PROVISIONAL. The store
+ * was read whole unbounded (fifo blocked, huge file OOM'd); oversize /
+ * non-file now refuse BY NAME like corruption — never read as empty,
+ * so a later save can never silently wipe earned tuned labels. */
+export const EVAL_STATUS_MAX_BYTES = 1024 * 1024;
+
 export function loadEvalStatusStore(path = defaultStatusPath()): EvalStatusStore {
-  if (!existsSync(path)) return { version: 1, tuned: {} };
+  const bounded = readTextFileBounded(path, EVAL_STATUS_MAX_BYTES);
+  if (!bounded.ok && bounded.reason === "missing") return { version: 1, tuned: {} };
+  if (!bounded.ok) {
+    throw new Error(
+      `${BRAND.proseName} configuration invalid: ${path}: eval status store is ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${EVAL_STATUS_MAX_BYTES})` : "not a readable file"}; fix: repair the file, or delete it and re-earn tuned labels with a live bench run`,
+    );
+  }
   let parsed: EvalStatusStore;
   try {
-    parsed = JSON.parse(readFileSync(path, "utf-8")) as EvalStatusStore;
+    parsed = JSON.parse(bounded.text) as EvalStatusStore;
   } catch (e) {
     // Named config-class failure (W2): tuned labels are earned state,
     // so a corrupt store stops by name instead of silently wiping.

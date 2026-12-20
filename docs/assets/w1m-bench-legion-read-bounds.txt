@@ -1,0 +1,32 @@
+W1-m residual capture — benchmark/eval/legion store whole-file read bounds
+(2026-12-20, RA build loop; non-UI slice, no Board screenshot)
+
+Audit verdict: REAL. Unbounded whole-file reads (fifo blocked, huge
+file OOM'd):
+- bench/status.ts loadEvalStatusStore (earned tuned labels)
+- bench/run.ts loadBenchMeta / loadBenchRows / summary scan
+- bench/hybrid.ts loadHybridMeta / loadHybridRows / latest+list+byRun summaries
+- bench/tasks.ts task meta.json + task.md
+- legion/context.ts buildContextPacket (read whole, then truncated)
+- legion/tool-workers.ts grep + read workers (read whole, then sliced)
+
+Fix: stat-first caps via server/bounded-json helpers, all PROVISIONAL:
+eval-status 1 MiB refuse BY NAME (no silent wipe of tuned labels),
+bench/hybrid meta 1 MiB null like malformed, rows 16 MiB refuse BY
+NAME (never read as empty -> no silent re-run + duplicate appends),
+summaries 8 MiB skip like malformed, task meta 256 KiB / task.md
+1 MiB named BenchTaskError, packet head-read 1 MiB (exact char marker
+kept at/under cap, byte-labelled marker above), grep 4 MiB/file skip
+like unreadable, read worker head 1 MiB, fifo/dir named unreadable.
+Normal sizes byte-unchanged (real rows files ~50 KB).
+
+Proof: ra/tests/bench-legion-read-bounds.test.ts 11/0 registered
+offline (literal cap pins, sparse oversize, fifo per surface,
+no-wipe pins); cap-neutered control 9 pass / 2 fail -> restored 11/0.
+Scoped neighbours 114/0. Full-suite numbers in ROADMAP tick.
+
+Residual (next audit candidates, unverified): benchmark/external +
+benchmark/runner reads, eval.ts agent-file checks, legion pilot /
+apply-profiles own-source reads, hook-shim manifest/config reads,
+packs/init package.json, skill-dir cpSync tree copy, small-invalid
+install-policy config legacy skip.

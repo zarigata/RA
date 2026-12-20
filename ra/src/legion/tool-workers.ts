@@ -4,10 +4,14 @@
 // config (`legion.tools`). Shell access is allowlist-only — a worker
 // can run exactly the commands the project declared, nothing else.
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { errorPreservingTail } from "../tool-output.ts";
 import { readProcOutputCapped } from "../proc-output.ts";
+import { readTextFileBounded, readTextFileHead } from "../server/bounded-json.ts";
+
+export const GREP_FILE_MAX_BYTES = 4 * 1024 * 1024;
+export const READ_WORKER_HEAD_MAX_BYTES = 1024 * 1024;
 
 export interface ToolOutcome {
   summary: string;
@@ -253,7 +257,11 @@ export async function runToolWorker(
       for (const f of files) {
         if (hits.length >= 60) break;
         try {
-          const lines = readFileSync(join(cwd, f), "utf-8").split("\n");
+          // W1-m residual: bounded per file; oversize/non-file skip
+          // like unreadable instead of blocking/OOMing the worker.
+          const bounded = readTextFileBounded(join(cwd, f), GREP_FILE_MAX_BYTES);
+          if (!bounded.ok) continue;
+          const lines = bounded.text.split("\n");
           lines.forEach((line, i) => {
             if (re.test(line) && hits.length < 60) hits.push(`${f}:${i + 1}: ${line.trim().slice(0, 160)}`);
           });
@@ -275,9 +283,12 @@ export async function runToolWorker(
       const file = String(args.file ?? "");
       if (!file || file.includes("..")) throw new Error("read worker needs a safe args.file");
       const full = join(cwd, file);
-      if (!existsSync(full)) return { summary: `${file}: missing`, artifacts: [] };
       const maxLines = typeof args.maxLines === "number" ? args.maxLines : 200;
-      const lines = readFileSync(full, "utf-8").split("\n").slice(0, maxLines);
+      // W1-m residual: head-read cap (PROVISIONAL); fifo/dir named
+      // unreadable instead of blocking or throwing out of the worker.
+      const head = readTextFileHead(full, READ_WORKER_HEAD_MAX_BYTES);
+      if (!head.ok) return { summary: `${file}: ${head.reason === "missing" ? "missing" : "unreadable"}`, artifacts: [] };
+      const lines = head.text.split("\n").slice(0, maxLines);
       return { summary: lines.join("\n"), artifacts: [file] };
     }
     case "git": {

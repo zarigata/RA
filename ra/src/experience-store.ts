@@ -21,7 +21,8 @@
 // automatic_weight_training: true).
 
 import { BRAND } from "./brand.ts";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { readTextFileTail } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { sanitizeText } from "./escalation.ts";
@@ -170,10 +171,15 @@ export function isExperienceRecordShape(v: unknown): v is ExperienceRecord {
   );
 }
 
+/** Append-only store read cap (W1-m, PROVISIONAL): newest tail only. */
+export const EXPERIENCE_READ_CAP_BYTES = 16 * 1024 * 1024;
+
 export class ExperienceStore {
   private records: Map<string, ExperienceRecord> | null = null;
   /** Lines skipped as corrupt/malformed on the last load (W2: named, counted). */
   skippedLines = 0;
+  /** True when the last load read only the newest tail (oversize store). */
+  loadTruncated = false;
 
   constructor(
     private readonly path: string = experienceStorePath(),
@@ -198,12 +204,20 @@ export class ExperienceStore {
     if (this.records) return [...this.records.values()];
     const map = new Map<string, ExperienceRecord>();
     this.skippedLines = 0;
-    if (existsSync(this.path)) {
+    this.loadTruncated = false;
+    {
+      // Stat-first tail read (W1-m): the append-only store grows
+      // forever and was read whole on retrieval paths; a fifo at
+      // the path blocked. Oversize loads the newest tail only and
+      // says so — the file is never renamed/truncated here.
+      const bounded = readTextFileTail(this.path, EXPERIENCE_READ_CAP_BYTES);
       let rawText = "";
-      try {
-        rawText = readFileSync(this.path, "utf-8");
-      } catch (e) {
-        console.warn(`${BRAND.proseName} experience: cannot read ${this.path} (${e instanceof Error ? e.message : String(e)}) — starting with an empty in-memory store; writes will fail by name until fixed.`);
+      if (bounded.ok) {
+        rawText = bounded.text;
+        this.loadTruncated = bounded.truncated;
+        if (bounded.truncated) console.warn(`${BRAND.proseName} experience: ${this.path} is ${bounded.size} bytes, over the ${EXPERIENCE_READ_CAP_BYTES}-byte read cap — loaded newest tail only, older records not in memory; file left untouched.`);
+      } else if (bounded.reason !== "missing") {
+        console.warn(`${BRAND.proseName} experience: cannot read ${this.path} (not a readable regular file) — starting with an empty in-memory store; writes will fail by name until fixed.`);
       }
       for (const raw of rawText.split("\n")) {
         if (!raw.trim()) continue;

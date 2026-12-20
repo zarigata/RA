@@ -9,7 +9,8 @@
 // registry), manual records (tests).
 
 import { BRAND } from "./brand.ts";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { readTextFileTail } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -45,29 +46,14 @@ export function recordProviderHealth(record: ProviderHealthRecord, path: string 
 export const PROVIDER_HEALTH_READ_CAP_BYTES = 1024 * 1024;
 
 export function readProviderHealthRecords(path: string = providerHealthPath()): ProviderHealthRecord[] {
-  if (!existsSync(path)) return [];
-  let text: string;
-  try {
-    const size = statSync(path).size;
-    if (size > PROVIDER_HEALTH_READ_CAP_BYTES) {
-      const fd = openSync(path, "r");
-      try {
-        const buf = Buffer.alloc(PROVIDER_HEALTH_READ_CAP_BYTES);
-        const read = readSync(fd, buf, 0, buf.length, size - buf.length);
-        text = buf.toString("utf-8", 0, read);
-        // Drop the partial first line the tail cut landed inside.
-        const nl = text.indexOf("\n");
-        text = nl >= 0 ? text.slice(nl + 1) : "";
-      } finally {
-        closeSync(fd);
-      }
-    } else {
-      text = readFileSync(path, "utf-8");
-    }
-  } catch (e) {
-    console.warn(`${BRAND.proseName} provider health: cannot read ${path} (${e instanceof Error ? e.message : String(e)}) — treating health as unrecorded.`);
+  // Already tail-capped (1 MiB); W1-m makes it fifo-safe via the
+  // shared stat-first helper (a fifo previously blocked the read).
+  const bounded = readTextFileTail(path, PROVIDER_HEALTH_READ_CAP_BYTES);
+  if (!bounded.ok) {
+    if (bounded.reason !== "missing") console.warn(`${BRAND.proseName} provider health: cannot read ${path} (not a readable regular file) — treating health as unrecorded.`);
     return [];
   }
+  const text = bounded.text;
   const out: ProviderHealthRecord[] = [];
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;

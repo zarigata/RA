@@ -395,3 +395,4 @@ ra/tests/team-swarm-workflow-read-bounds.test.ts
 ra/tests/harness-capability-read-bounds.test.ts
 ra/tests/config-readers-read-bounds.test.ts
 ra/tests/skills-read-bounds.test.ts
+ra/tests/experience-steer-lane-read-bounds.test.ts

@@ -5,10 +5,14 @@
 // subagents resume by re-spawning with their prior output as
 // context (resumeSubagentTask builds that prompt).
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { readTextFileTail } from "./server/bounded-json.ts";
 import { dirname, join } from "node:path";
 import { RA_GLOBAL } from "../../anubis/src/config.ts";
 import { normalizeSteerer } from "./shared-surface.ts";
+
+/** Mailbox drain cap (W1-m, PROVISIONAL): newest notes win. */
+export const STEER_READ_CAP_BYTES = 1024 * 1024;
 
 export interface SteerNote {
   text: string;
@@ -43,13 +47,13 @@ export function sendSteer(key: string, text: string, from = "user"): SteerNote {
  */
 export function drainSteerNotes(key: string): SteerNote[] {
   const p = steerPath(key);
-  if (!existsSync(p)) return [];
-  let lines: string[] = [];
-  try {
-    lines = readFileSync(p, "utf-8").split("\n").filter(Boolean);
-  } catch {
-    return [];
-  }
+  // Stat-first tail read (W1-m): a huge/hostile mailbox was read
+  // whole between agent turns; a fifo blocked the loop. Oversize
+  // drains the newest tail and names the drop (oldest notes lost).
+  const bounded = readTextFileTail(p, STEER_READ_CAP_BYTES);
+  if (!bounded.ok) return [];
+  if (bounded.truncated) console.warn(`steer: ${p} is ${bounded.size} bytes, over the ${STEER_READ_CAP_BYTES}-byte drain cap — oldest queued notes dropped, newest delivered.`);
+  const lines = bounded.text.split("\n").filter(Boolean);
   writeFileSync(p, "", "utf-8");
   const notes: SteerNote[] = [];
   for (const line of lines) {

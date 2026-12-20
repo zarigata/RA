@@ -16,7 +16,8 @@
 // renders the same state. Policy: docs/PROVIDERS.md.
 
 import { BRAND } from "./brand.ts";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
+import { readJsonFileBounded } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { writeJsonAtomic, estimateTokensFromChars, tagModel, addTokenCounts } from "../../anubis/src/cost.ts";
@@ -190,8 +191,13 @@ export function laneLedgerPath(): string {
   return join(homedir(), ".ra", "usage-lanes.json");
 }
 
+/** Ledger read cap (W1-m, PROVISIONAL): a real ledger is ~1 KiB. */
+export const LANE_LEDGER_MAX_BYTES = 1024 * 1024;
+
 export class LaneLedger {
   private file: LaneLedgerFile;
+  /** Oversize/unreadable ledger on disk: never overwrite it. */
+  private refuseSave = false;
   private readonly windows: Record<Lane, LaneWindowConfig>;
   private readonly nowFn: () => number;
   /** True when any lane's config came from ra.json (cap provenance). */
@@ -217,8 +223,19 @@ export class LaneLedger {
     const now = this.nowFn();
     const fresh: LaneLedgerFile = { version: 1, lanes: { leverage: freshWindow(now), volume: freshWindow(now), local: freshWindow(now) } };
     if (!existsSync(this.path)) return fresh;
+    // Stat-first cap (W1-m): oversize must NOT fall into the corrupt
+    // path below (rename + fresh would destroy accounting) and a
+    // fifo must not block the router. Refuse by name, keep the file,
+    // pace in-memory, and never save over it.
+    const bounded = readJsonFileBounded(this.path, LANE_LEDGER_MAX_BYTES);
+    if (!bounded.ok && bounded.reason !== "invalid") {
+      this.refuseSave = true;
+      console.warn(`${BRAND.proseName} lanes: ${this.path} ${bounded.reason === "too_large" ? `is ${bounded.size} bytes, over the ${LANE_LEDGER_MAX_BYTES}-byte cap` : "is not a readable regular file"} — pacing in-memory, file left untouched.`);
+      return fresh;
+    }
     try {
-      const parsed = JSON.parse(readFileSync(this.path, "utf-8")) as LaneLedgerFile;
+      if (!bounded.ok) throw new Error("invalid JSON");
+      const parsed = bounded.value as LaneLedgerFile;
       if (!parsed || typeof parsed !== "object" || !parsed.lanes || typeof parsed.lanes !== "object") throw new Error("not a lane ledger");
       // Validate every numeric field (W2): a wrong-typed counter
       // must reset its lane window by name, never NaN the pacing math.
@@ -268,6 +285,7 @@ export class LaneLedger {
   private saveWarned = false;
 
   private save(): void {
+    if (this.refuseSave) return; // oversize ledger preserved (W1-m)
     // Best-effort (W2): a read-only ledger dir degrades pacing to
     // in-memory with one named warning — never a crash mid-run.
     try {

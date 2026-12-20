@@ -1,0 +1,14 @@
+W1-m residual: experience/steer/lane read bounds (2026-12-20)
+Audit REAL: experience-store append-only JSONL read whole on
+retrieval; steer mailbox read whole between agent turns;
+usage-lanes ledger read whole on routing path, oversize fell into
+corrupt-rename+fresh destroying accounting; provider-health
+already tail-capped 1 MiB but fifo-unsafe (audited, fixed via
+shared helper, cap unchanged).
+Caps PROVISIONAL: experience tail 16 MiB (loadTruncated named,
+file untouched), steer tail 1 MiB (oldest dropped, named),
+lane ledger 1 MiB (refused by name, never renamed/overwritten,
+in-memory pacing), provider-health tail 1 MiB fifo-safe.
+Proof: ra/tests/experience-steer-lane-read-bounds.test.ts 5/0,
+pre-fix control fails (cap exports absent), scoped neighbours
+104/0 (7 files). Non-UI, no Board screenshot.

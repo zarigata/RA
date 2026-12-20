@@ -2449,6 +2449,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     W1-m audit candidates unverified (async readdir /
     opendir outside helper, glob walks) or next queued
     ROADMAP item.
+  - [x] **W1-m residual: glob/grep walk bounds** **DONE
+    2026-12-20 (loop iteration):** audit closed the named
+    candidates — zero async readdir/opendir outside the
+    bounded-dir helper; `Bun.Glob.scan()` was the unbounded
+    traversal (non-matching entries never yield, so no counter
+    could bound a huge cwd) and agent glob 100-match /
+    grep-fallback 50-hit caps presented subsets as complete;
+    legion walk file-cap + glob 200-slice likewise silent.
+    Now a streaming bounded walk feeds `Bun.Glob.match`
+    (PROVISIONAL caps: glob scanned 8,192, grep-fallback
+    scanned 4,096, per-dir 4,096, depth 64); match/hit/walk
+    truncation named in the result, exact fit silent,
+    dot-entry/symlink semantics match Bun scan, absolute/`..`
+    patterns refused by name. Legion file-cap + 200-slice
+    truncation named with counts. Proof:
+    `ra/tests/glob-walk-bounds.test.ts` 4/0 registered, cap
+    exports absent pre-fix at 8b2e954; neighbours legion
+    29/0, tools/agent-read/tool-catalog 38/0 (1 load timeout,
+    rerun green); full ra offline temp-HOME 4 chunks 5,116
+    pass / 3 fail (2 pack-inventory temp-HOME env solo
+    real-HOME green, 1 brand drift regen + chunk rerun
+    811/0) -> effective 5,119/0; anubis offline list
+    temp-HOME 481/2skip/0 (47 files). Capture
+    `docs/assets/w1m-glob-walk-bounds.txt`. Non-UI, no
+    screenshot. Residual next: W1-m audit candidates
+    exhausted for directory traversal; next queued ROADMAP
+    item or fresh audit surface (e.g. rg-path grep hit
+    honesty).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

@@ -1,0 +1,7 @@
+W1-m glob/grep walk bounds — 2026-12-20 HEAD 1147c27
+audit: zero async readdir/opendir outside bounded-dir helper; Bun.Glob.scan was the unbounded traversal (non-matches never yielded, no counter could bound it)
+tools/index: streaming bounded walk feeds Bun.Glob.match — TOOL_GLOB_SCAN_MAX=8192, TOOL_GREP_SCAN_MAX=4096, per-dir 4096, depth 64 PROVISIONAL; 100-match/50-hit caps + walk truncation named in result, exact fit silent; dot/symlink semantics match Bun scan; absolute/.. patterns refused by name
+legion/tool-workers: walk file-cap truncation now named (was silent), glob 200-slice named with match count
+new pins ra/tests/glob-walk-bounds.test.ts 4/0 registered; neighbours legion 29/0 + tools-ra76/agent-read-bounds/tool-catalog 38/0 (1 load 5s timeout, rerun green)
+full ra offline temp-HOME 4 chunks 5116 pass / 3 fail (2 pack-inventory temp-HOME env, solo real-HOME green; 1 brand drift, regen + chunk rerun 811/0) -> effective 5119/0
+anubis offline list temp-HOME 481 pass / 2 skip / 0 fail (47 files)

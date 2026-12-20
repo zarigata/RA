@@ -2344,6 +2344,27 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     sites (teams/board, swarm, skills discovery, meta-watch,
     legion drafts/tool-workers, packs/init, bench/harvest+hybrid,
     plugins/stores, anubis themes).
+  - [x] **W1-m residual: readdirSync refusal semantics
+    (teams/board + swarm own-store cluster)** **DONE 2026-12-20
+    (loop iteration):** ~/.ra/teams (real 4) + swarm store
+    materialised whole dirs before filtering. Streaming
+    PROVISIONAL cap 4,096 each: truncated =
+    TeamBoardsDirTooLargeError / SwarmDirTooLargeError (partial
+    list never presented as whole store; Board readSwarms catches
+    and drops the section whole), normal/empty/missing identical,
+    NaN cap fails closed. Zero readdirSync left in
+    teams/board.ts, swarm.ts. Proof:
+    `ra/tests/teams-swarm-readdir-refusal.test.ts` 4/0 registered,
+    caps absent pre-fix at 2b07a74; neighbours 39/0 (4 files);
+    full ra offline temp-HOME 4 chunks 5,620 pass / 2 skip / 6
+    fail (3 load 5s timeouts, 1 solo green + 2 unproven; 2
+    pack-inventory temp-HOME env, solo real-HOME 7/0; 1 brand
+    drift, regen solo 16/0) -> effective 5,624/2skip + 2 unproven
+    NOT clean green; anubis 490/5skip/0. Capture
+    `docs/assets/w1m-teams-swarm-readdir-refusal.txt`. Non-UI, no
+    screenshot. Residual next: remaining own-store sites (skills
+    discovery, meta-watch, legion drafts/tool-workers, packs/init,
+    bench/harvest+hybrid, plugins/stores, anubis themes).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

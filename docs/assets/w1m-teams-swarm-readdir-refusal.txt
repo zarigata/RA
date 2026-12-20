@@ -1,0 +1,8 @@
+W1-m teams/board + swarm readdir refusal — 2026-12-20T16:34Z HEAD b0a3193
+real stores: ~/.ra/teams 4 entries, swarm stores a handful of runs
+caps: TEAM_BOARDS_DIR_SCAN_MAX=4096 SWARM_DIR_SCAN_MAX=4096 (PROVISIONAL)
+truncated = TeamBoardsDirTooLargeError / SwarmDirTooLargeError (partial list never whole store; Board readSwarms drops section whole)
+zero readdirSync left in ra/src/teams/board.ts, ra/src/swarm.ts
+new pins 4/0, neighbours 39/0 (4 files), pre-fix control export-absent fail at 2b07a74
+full ra offline temp-HOME 4 chunks 5620 pass / 2 skip / 6 fail (3 load 5s timeouts, 1 solo green + 2 unproven; 2 pack-inventory temp-HOME env, solo real-HOME 7/0; 1 brand drift, regen solo 16/0) -> effective 5624/2skip + 2 unproven, NOT clean green
+anubis 490 pass / 5 skip / 0 fail

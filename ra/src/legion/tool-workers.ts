@@ -4,13 +4,22 @@
 // config (`legion.tools`). Shell access is allowlist-only — a worker
 // can run exactly the commands the project declared, nothing else.
 
-import { readdirSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
+import { scanDirBounded } from "../server/bounded-dir.ts";
 import { join, relative } from "node:path";
 import { errorPreservingTail } from "../tool-output.ts";
 import { readProcOutputCapped } from "../proc-output.ts";
 import { readTextFileBounded, readTextFileHead } from "../server/bounded-json.ts";
 
 export const GREP_FILE_MAX_BYTES = 4 * 1024 * 1024;
+/** PROVISIONAL per-directory scan cap + walk depth (W1-m residual):
+ *  grep/glob walks materialised whole dirs before the file cap
+ *  applied, so one huge directory OOM'd the worker. Streaming scan;
+ *  a directory past the cap (or depth past the bound, e.g. symlink
+ *  cycles) truncates the walk and the summary says so — partial
+ *  results are never presented as complete. */
+export const TOOL_WALK_DIR_SCAN_MAX = 4096;
+export const TOOL_WALK_MAX_DEPTH = 64;
 export const READ_WORKER_HEAD_MAX_BYTES = 1024 * 1024;
 
 export interface ToolOutcome {
@@ -169,27 +178,46 @@ export function validateLegionConfig(raw: unknown): { config: LegionConfig; erro
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".ra", ".ra-legion", "dist", ".godot"]);
 
-function walk(cwd: string, dir: string, out: string[], cap: number): void {
-  if (out.length >= cap) return;
-  let entries: string[] = [];
-  try {
-    entries = readdirSync(join(cwd, dir));
-  } catch {
-    return;
-  }
-  for (const e of entries) {
-    if (out.length >= cap) return;
-    const rel = dir ? `${dir}/${e}` : e;
-    let st;
+export function walkToolFiles(
+  cwd: string,
+  dir: string,
+  cap: number,
+  dirScanMax: number = TOOL_WALK_DIR_SCAN_MAX,
+  maxDepth: number = TOOL_WALK_MAX_DEPTH,
+): { files: string[]; truncated: boolean } {
+  const files: string[] = [];
+  let truncated = false;
+  const depthCap = Number.isFinite(maxDepth) ? Math.max(0, Math.floor(maxDepth)) : 0;
+  const walk = (d: string, depth: number): void => {
+    if (files.length >= cap) return;
+    if (depth > depthCap) { truncated = true; return; }
+    let result;
     try {
-      st = statSync(join(cwd, rel));
+      result = scanDirBounded(join(cwd, d), dirScanMax, (e) => {
+        if (files.length >= cap) return false;
+        const rel = d ? `${d}/${e}` : e;
+        let st;
+        try {
+          st = statSync(join(cwd, rel));
+        } catch {
+          return;
+        }
+        if (st.isDirectory()) {
+          if (!SKIP_DIRS.has(e)) walk(rel, depth + 1);
+        } else files.push(rel);
+        return files.length < cap;
+      });
     } catch {
-      continue;
+      return; // missing/unreadable dir: same skip as before
     }
-    if (st.isDirectory()) {
-      if (!SKIP_DIRS.has(e)) walk(cwd, rel, out, cap);
-    } else out.push(rel);
-  }
+    if (result.truncated) truncated = true;
+  };
+  walk(dir, 0);
+  return { files, truncated };
+}
+
+function walkTruncationNote(): string {
+  return `[walk truncated: a directory had more than ${TOOL_WALK_DIR_SCAN_MAX} entries or depth past ${TOOL_WALK_MAX_DEPTH} — results partial]`;
 }
 
 async function runArgv(argv: string[], cwd: string, timeoutMs = 120_000): Promise<{ out: string; code: number }> {
@@ -251,8 +279,7 @@ export async function runToolWorker(
       const pattern = String(args.pattern ?? "");
       if (!pattern) throw new Error("grep worker needs args.pattern");
       const re = new RegExp(pattern);
-      const files: string[] = [];
-      walk(cwd, String(args.dir ?? ""), files, 4000);
+      const { files, truncated } = walkToolFiles(cwd, String(args.dir ?? ""), 4000);
       const hits: string[] = [];
       for (const f of files) {
         if (hits.length >= 60) break;
@@ -269,15 +296,16 @@ export async function runToolWorker(
           /* binary/unreadable: skip */
         }
       }
-      return { summary: hits.length ? hits.join("\n") : `no matches for /${pattern}/`, artifacts: [] };
+      const base = hits.length ? hits.join("\n") : `no matches for /${pattern}/`;
+      return { summary: truncated ? `${base}\n${walkTruncationNote()}` : base, artifacts: [] };
     }
     case "glob": {
       const pattern = String(args.pattern ?? "**/*");
-      const files: string[] = [];
-      walk(cwd, "", files, 8000);
+      const { files, truncated } = walkToolFiles(cwd, "", 8000);
       const glob = new Bun.Glob(pattern);
       const matched = files.filter((f) => glob.match(f)).slice(0, 200);
-      return { summary: matched.length ? matched.join("\n") : `no files match ${pattern}`, artifacts: matched };
+      const base = matched.length ? matched.join("\n") : `no files match ${pattern}`;
+      return { summary: truncated ? `${base}\n${walkTruncationNote()}` : base, artifacts: matched };
     }
     case "read": {
       const file = String(args.file ?? "");

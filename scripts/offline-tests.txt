@@ -410,3 +410,4 @@ ra/tests/packs-workflows-readdir-refusal.test.ts
 ra/tests/session-web-readdir-refusal.test.ts
 ra/tests/bench-external-run-readdir-refusal.test.ts
 ra/tests/teams-swarm-readdir-refusal.test.ts
+ra/tests/legion-readdir-refusal.test.ts

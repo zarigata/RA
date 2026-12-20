@@ -9,9 +9,10 @@
 // Now stat-first caps (PROVISIONAL), refuse BY NAME with no writes,
 // and every input is read before any file is written.
 
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import { readDirNamesOrRefuse } from "../server/bounded-dir.ts";
 import { join } from "node:path";
-import { updateCountPins, MATRIX_SOURCE_MAX_BYTES, DRAFT_MAX_BYTES, MATRIX_TEST_MAX_BYTES } from "./pilot.ts";
+import { updateCountPins, MATRIX_SOURCE_MAX_BYTES, DRAFT_MAX_BYTES, MATRIX_TEST_MAX_BYTES, DRAFTS_DIR_SCAN_MAX, DraftsDirTooLargeError } from "./pilot.ts";
 import { readTextFileBounded } from "../server/bounded-json.ts";
 
 
@@ -37,13 +38,20 @@ if (!source.includes(marker)) {
   process.exit(1);
 }
 
-const drafts = existsSync(draftsDir)
-  ? readdirSync(draftsDir)
+let draftNames: string[] = [];
+if (existsSync(draftsDir)) {
+  try {
+    draftNames = readDirNamesOrRefuse(draftsDir, DRAFTS_DIR_SCAN_MAX, () => new DraftsDirTooLargeError(draftsDir, DRAFTS_DIR_SCAN_MAX));
+  } catch (e) {
+    console.error(`apply-profiles: ${e instanceof Error ? e.message : String(e)} — refusing, nothing written`);
+    process.exit(1);
+  }
+}
+const drafts = draftNames
       .filter((f) => f.endsWith(".ts"))
       .sort()
       .map((f) => readOrRefuse(join(draftsDir, f), DRAFT_MAX_BYTES, "draft").trim())
-      .filter(Boolean)
-  : [];
+      .filter(Boolean);
 // Read the test file before any write (partial-apply hazard above).
 const testSource = readOrRefuse(testPath, MATRIX_TEST_MAX_BYTES, "test");
 

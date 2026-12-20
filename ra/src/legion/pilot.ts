@@ -335,6 +335,16 @@ export const MATRIX_SOURCE_MAX_BYTES = 4 * 1024 * 1024;
 /** PROVISIONAL caps for apply-profiles draft/test reads (W1-m). */
 export const DRAFT_MAX_BYTES = 1024 * 1024;
 export const MATRIX_TEST_MAX_BYTES = 4 * 1024 * 1024;
+/** PROVISIONAL scan cap (W1-m residual): drafts dirs hold a handful
+ *  of group-*.ts files. A truncated subset would silently apply
+ *  only some drafts and pin wrong counts — refuse by name instead. */
+export const DRAFTS_DIR_SCAN_MAX = 4096;
+export class DraftsDirTooLargeError extends Error {
+  constructor(dir: string, cap: number) {
+    super(`drafts directory ${dir} has more than ${cap} entries — too many to scan completely for profile drafts; trim it or raise the cap deliberately`);
+    this.name = "DraftsDirTooLargeError";
+  }
+}
 
 export function readMatrixSource(cwd: string): string {
   const p = join(cwd, pilotPaths(cwd).matrixRel);

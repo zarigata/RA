@@ -2028,6 +2028,32 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     provider-health, steer, usage-lanes, escalation, sandbox
     pointers, cli.ts ad-hoc reads — next audit candidates
     (unverified).
+  - [x] **W1-m residual: compaction re-injection read bounds**
+    **DONE 2026-12-20 (loop iteration):** audit verdict real —
+    buildReinjectionSet read .ra/todos.json, .ra/plan.md and each
+    edited file whole then sliced to 4,000 chars (huge file OOMs
+    compaction, fifo blocks it), rendered open-todo list uncapped,
+    NaN maxFiles re-injected every edited file. Now stat-first caps
+    PROVISIONAL via shared helper: todos bounded JSON 1 MiB
+    (oversize/unreadable named, file untouched, corrupt still
+    non-fatal), plan/edited head reads sized 4x char cap (non-files
+    never opened, truncation labelled), rendered todos capped +
+    labelled, caller caps clamped (per-file 65,536 chars,
+    instruction 262,144), NaN maxFiles = none. Normal sizes
+    unchanged. Proof: `ra/tests/compaction-read-bounds.test.ts` 5/0
+    registered offline, pre-fix cap exports absent; scoped with
+    compaction-contract+policy 32/0. Full ra offline temp-HOME
+    4 chunks (1 sequential, 3 parallel) 5,561 pass / 2 skip / 11
+    fail — 2 pack-inventory temp-HOME env (known) + brand drift
+    (regen --write, solo green) + 8 CLI-spawn 5s timeouts under
+    parallel/fleet load; settled rerun of failing files 102/1,
+    the 1 (sessions-pagination hostile windows) still 5s-timing
+    out alone twice under load, untouched path — NOT a clean
+    full green. Anubis 490 pass / 5 skip / 0 fail across 49 files.
+    Capture `docs/assets/w1m-compaction-read-bounds.txt`.
+    Non-UI, no Board screenshot. Residual: tui, bench/harvest,
+    escalation, sandbox pointers, cli.ts ad-hoc reads — next
+    audit candidates (unverified).
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

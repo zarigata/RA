@@ -14,7 +14,7 @@
 // the fingerprint and is always the named unblock.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 
 /** abs path -> sha256 hex of content at read time, null = absent then. */
 export type ReadFingerprints = Map<string, string | null>;
@@ -47,9 +47,36 @@ export function recordFingerprintIfAbsent(holder: FingerprintHolder, abs: string
   if (!holder.readFingerprints?.has(abs)) recordFingerprint(holder, abs, content);
 }
 
+/** W1-m residual (2026-12-20, PROVISIONAL): fingerprinting read the
+ *  whole file unbounded on every stale check / current-record — a
+ *  fifo blocked on open, a multi-GB file OOM'd before the edit tools
+ *  could refuse by name. Above this cap (aligned with the agent read
+ *  cap) the fingerprint is a stat marker (size + mtime): a same-size
+ *  same-mtime rewrite above the cap is the accepted blind spot, named
+ *  here; any size/mtime change still trips the stale refusal, and a
+ *  hash baseline vs an oversize marker never compares equal. */
+export const FINGERPRINT_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Fingerprint of the current on-disk state; null = absent. Never
+ *  opens a non-regular file, never reads past the cap. */
+export function fingerprintFile(abs: string): string | null {
+  let st;
+  try { st = statSync(abs); } catch { return null; }
+  if (!st.isFile()) return `nonfile:${st.size}:${st.mtimeMs}`;
+  if (st.size > FINGERPRINT_MAX_BYTES) return `oversize:${st.size}:${st.mtimeMs}`;
+  const raw = readFileSync(abs);
+  if (raw.byteLength > FINGERPRINT_MAX_BYTES) return `oversize:${raw.byteLength}:${st.mtimeMs}`;
+  return fingerprintContent(raw);
+}
+
+/** Record a precomputed fingerprint value (move of an oversize file). */
+export function recordFingerprintValue(holder: FingerprintHolder, abs: string, value: string | null): void {
+  store(holder).set(abs, value);
+}
+
 /** Record the current on-disk state of `abs` as seen. */
 export function recordCurrentFingerprint(holder: FingerprintHolder, abs: string): void {
-  recordFingerprint(holder, abs, existsSync(abs) ? readFileSync(abs) : null);
+  recordFingerprintValue(holder, abs, fingerprintFile(abs));
 }
 
 /**
@@ -60,7 +87,7 @@ export function staleReadRefusal(holder: FingerprintHolder, abs: string, display
   const seen = holder.readFingerprints;
   if (!seen || !seen.has(abs)) return null;
   const expected = seen.get(abs)!;
-  const current = existsSync(abs) ? fingerprintContent(readFileSync(abs)) : null;
+  const current = fingerprintFile(abs);
   if (current === expected) return null;
   const what = expected === null
     ? "was created after this session read it as absent"

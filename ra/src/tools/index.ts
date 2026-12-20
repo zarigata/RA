@@ -11,7 +11,8 @@ import { isLocalUrl } from "../airgap.ts";
 import { applyProfileEdit } from "../harness/wiring.ts";
 import type { HarnessProfile } from "../harness/matrix.ts";
 import {
-  recordFingerprint, recordFingerprintIfAbsent, recordWrittenFingerprint, staleReadRefusal, forgetFingerprint,
+  recordFingerprint, recordFingerprintIfAbsent, recordFingerprintValue, fingerprintFile,
+  recordWrittenFingerprint, staleReadRefusal, forgetFingerprint,
   type ReadFingerprints,
 } from "../write-guard.ts";
 
@@ -52,6 +53,30 @@ export const AGENT_FILE_READ_MAX_BYTES = 8 * 1024 * 1024;
 export const MENTION_TEXT_MAX_BYTES = 1024 * 1024;
 export const MENTION_TEXT_TOTAL_MAX_BYTES = 2 * 1024 * 1024;
 export const TOOL_READ_MAX_LINES = 2000;
+/** Edit/write-path cap (W1-m residual, 2026-12-20; PROVISIONAL):
+ *  EDIT/APPLYEDIT/MULTIEDIT + previews + tribunal baseline loaded
+ *  the whole target unbounded before replacing (fifo blocked, huge
+ *  file OOM'd). Same 8 MiB as the read cap: a file the agent cannot
+ *  READ whole it cannot EDIT whole either — refused BY NAME, no
+ *  mutation. WRITE-overwrite and MOVE stay allowed above the cap
+ *  (new content already in memory / rename is O(1)); only their
+ *  baseline/fingerprint capture is bounded (named placeholder /
+ *  stat marker), and the checkpoint snapshot is a kernel copy. */
+export const AGENT_FILE_EDIT_MAX_BYTES = 8 * 1024 * 1024;
+
+function agentEditRefusal(path: string, r: { reason: string; size?: number }): string {
+  if (r.reason === "too_large") {
+    return `Error: ${path} is too large to edit whole (${r.size} bytes exceeds the ${AGENT_FILE_EDIT_MAX_BYTES}-byte agent edit cap); no change made — use BASH with a bounded slice tool (sed/perl) for a targeted change, or split the file`;
+  }
+  return `Error: ${path} is not a readable regular file; EDIT needs a regular file (directories: use LIST)`;
+}
+
+/** Bounded whole-file text for the edit paths; refusal string on cap. */
+function readForEdit(abs: string, path: string): { content: string } | { error: string } {
+  const bounded = readFileBounded(abs, AGENT_FILE_EDIT_MAX_BYTES);
+  if (!bounded.ok) return { error: agentEditRefusal(path, bounded) };
+  return { content: bounded.buf.toString("utf-8") };
+}
 
 function agentReadRefusal(path: string, r: { reason: string; size?: number }): string {
   if (r.reason === "too_large") {
@@ -173,7 +198,14 @@ export function toolRead(ctx: ToolContext, path: string, offset = 1, limit = 200
 /** P7 M5: capture pre-write content once per file for the tribunal diff. */
 function captureBaseline(ctx: ToolContext, abs: string): void {
   if (!ctx.baseline || ctx.baseline.has(abs)) return;
-  ctx.baseline.set(abs, existsSync(abs) ? readFileSync(abs, "utf-8") : null);
+  if (!existsSync(abs)) { ctx.baseline.set(abs, null); return; }
+  const bounded = readFileBounded(abs, AGENT_FILE_EDIT_MAX_BYTES);
+  // Oversize/non-file: named placeholder, never the whole file and
+  // never null (null would claim the file did not exist). The
+  // checkpoint snapshot still holds the real bytes for undo.
+  ctx.baseline.set(abs, bounded.ok
+    ? bounded.buf.toString("utf-8")
+    : `[baseline not captured: ${bounded.reason === "too_large" ? `${bounded.size} bytes exceeds the ${AGENT_FILE_EDIT_MAX_BYTES}-byte edit cap` : "not a regular file"}; checkpoint snapshot holds the original]`);
 }
 
 export function toolWrite(ctx: ToolContext, path: string, content: string): string {
@@ -206,7 +238,9 @@ export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr:
   if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
-  const content = readFileSync(abs, "utf-8");
+  const read = readForEdit(abs, path);
+  if ("error" in read) return read.error;
+  const content = read.content;
   if (!content.includes(oldStr)) return `Error: old_string not found in ${path}`;
   if (!oldStr || content.split(oldStr).length !== 2) return `Error: old_string must match exactly once in ${path}`;
   captureBaseline(ctx, abs);
@@ -238,7 +272,9 @@ export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, 
   if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
-  const content = readFileSync(abs, "utf-8");
+  const read = readForEdit(abs, path);
+  if ("error" in read) return read.error;
+  const content = read.content;
   const applied = applyProfileEdit(content, editText, profile);
   if (!applied.ok || applied.content === undefined) {
     return `Error: ${profile.editFormat} edit rejected for ${path}: ${applied.error ?? "could not apply"}`;
@@ -266,7 +302,9 @@ export function toolMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): st
   if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
-  let content = readFileSync(abs, "utf-8");
+  const read = readForEdit(abs, path);
+  if ("error" in read) return read.error;
+  let content = read.content;
   for (const op of ops) {
     if (!content.includes(op.old)) return `Error: old_string not found: ${op.old.slice(0, 40)}`;
     if (!op.old || content.split(op.old).length !== 2) return `Error: old_string must match exactly once in ${path}`;
@@ -322,17 +360,18 @@ export function toolMove(
   }
   if (!existsSync(srcAbs)) return `Error: file not found: ${src}`;
   if (statSync(srcAbs).isDirectory()) return `Error: ${src} is a directory; MOVE renames files only`;
+  if (!statSync(srcAbs).isFile()) return `Error: ${src} is not a regular file; MOVE renames regular files only`;
   if (existsSync(destAbs)) return `Error: move refused (destination exists): ${dest} already exists — refusing to clobber it. Move it aside or pick another destination.`;
   const stale = staleReadRefusal(ctx, srcAbs, src) ?? staleReadRefusal(ctx, destAbs, dest);
   if (stale) return stale;
-  const raw = readFileSync(srcAbs);
+  const movedFingerprint = fingerprintFile(srcAbs);
   captureBaseline(ctx, srcAbs);
   captureBaseline(ctx, destAbs);
   snapshotFile(ctx.cwd, src);
   mkdirSync(dirname(destAbs), { recursive: true });
   renameSync(srcAbs, destAbs);
   forgetFingerprint(ctx, srcAbs);
-  recordWrittenFingerprint(ctx, destAbs, raw);
+  recordFingerprintValue(ctx, destAbs, movedFingerprint);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(destAbs)) ctx.filesWritten.push(destAbs);
   return `Moved ${relative(ctx.cwd, srcAbs)} -> ${relative(ctx.cwd, destAbs)}`;
@@ -359,9 +398,10 @@ function readForPreview(ctx: ToolContext, path: string): { abs: string; content:
     return { error: `Error: file not found: ${path}` };
   }
   if (statSync(abs).isDirectory()) return { error: `Error: ${path} is a directory; use LIST on it or READ a file inside it` };
-  const raw = readFileSync(abs);
-  recordFingerprintIfAbsent(ctx, abs, raw);
-  return { abs, content: raw.toString("utf-8") };
+  const bounded = readFileBounded(abs, AGENT_FILE_EDIT_MAX_BYTES);
+  if (!bounded.ok) return { error: agentEditRefusal(path, bounded) };
+  recordFingerprintIfAbsent(ctx, abs, bounded.buf);
+  return { abs, content: bounded.buf.toString("utf-8") };
 }
 
 export function previewWrite(ctx: ToolContext, path: string, content: string): EditPreview {
@@ -373,9 +413,15 @@ export function previewWrite(ctx: ToolContext, path: string, content: string): E
     return { ok: false, error: `Error: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (!content.trim()) return { ok: false, error: `Error: WRITE to ${path} had empty content; emit the full file body inside the tool call` };
-  const raw = existsSync(abs) ? readFileSync(abs) : null;
-  recordFingerprintIfAbsent(ctx, abs, raw);
-  return { ok: true, oldText: raw?.toString("utf-8") ?? "", newText: redact(content).text };
+  if (!existsSync(abs)) {
+    recordFingerprintIfAbsent(ctx, abs, null);
+    return { ok: true, oldText: "", newText: redact(content).text };
+  }
+  if (statSync(abs).isDirectory()) return { ok: false, error: `Error: ${path} is a directory; use LIST on it or READ a file inside it` };
+  const bounded = readFileBounded(abs, AGENT_FILE_EDIT_MAX_BYTES);
+  if (!bounded.ok) return { ok: false, error: agentEditRefusal(path, bounded) };
+  recordFingerprintIfAbsent(ctx, abs, bounded.buf);
+  return { ok: true, oldText: bounded.buf.toString("utf-8"), newText: redact(content).text };
 }
 
 export function previewEdit(ctx: ToolContext, path: string, oldStr: string, newStr: string): EditPreview {

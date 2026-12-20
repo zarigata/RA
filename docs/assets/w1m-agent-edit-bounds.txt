@@ -1,0 +1,12 @@
+W1-m residual: agent edit/write-path whole-file bounds (2026-12-20)
+Non-UI slice; no Board screenshot. Nearest honest proof: test output.
+EDIT/MULTIEDIT/previews on 8MiB+1 sparse -> "too large to edit whole
+(8388609 bytes exceeds the 8388608-byte agent edit cap); no change made"
+fifo -> "not a readable regular file" (never opened)
+WRITE overwrite oversize -> Wrote; baseline "[baseline not captured: ...]"
+MOVE oversize -> Moved; fingerprint "oversize:<size>:<mtimeMs>"
+ra/tests/agent-edit-bounds.test.ts 8/0; caps-neutered control 1 fail -> restored 8/0
+Full ra offline list temp-HOME nice'd: 4946 pass / 4 fail (2 pack-inventory
+temp-HOME env, 1 brand-inventory drift regen'd, 1 pagination 5s contention
+timeout); solo reruns recover all 4 (pack 7/0, brand+pagination 36/0).
+anubis 481 pass / 2 skip / 0 fail.

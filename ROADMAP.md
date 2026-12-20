@@ -1760,6 +1760,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Board screenshot. Residual: edit/write-path whole-file reads
     (toolEdit/toolWrite baseline/previews/move) — next audit
     candidates (unverified).
+  - [x] **W1-m residual: agent edit/write-path whole-file reads
+    audit** **DONE 2026-12-20 (loop iteration):** named residual
+    of the agent file-read slice. Verdict real on all:
+    EDIT/APPLYEDIT/MULTIEDIT, edit previews, tribunal baseline +
+    after-read, write-guard fingerprinting (every stale check)
+    and MOVE loaded the whole target unbounded (fifo blocked on
+    open, huge file OOM'd before any refusal). Now stat-first
+    caps, all PROVISIONAL 8 MiB (= read cap): edit paths refuse
+    BY NAME with size + cap + next step, no mutation; WRITE
+    overwrite and MOVE stay allowed above the cap (content in
+    memory / rename O(1), checkpoint snapshot is a kernel copy)
+    with bounded capture — baseline/after-state named
+    placeholders (never content, never null-claims-absent),
+    fingerprint stat marker `oversize:size:mtimeMs` (same-size
+    same-mtime rewrite above cap is the named blind spot; hash
+    baseline vs marker never equal), non-files refused by name,
+    normal sizes unchanged. Proof:
+    `ra/tests/agent-edit-bounds.test.ts` 8/0 registered offline
+    (literal cap pins, sparse oversize, fifo, write/move
+    oversize, stale marker semantics, tribunal placeholder),
+    caps-neutered control fails -> restored; scoped neighbours
+    31/0 + 67/0. Full ra offline list temp-HOME nice'd 4,946
+    pass / 4 fail — 2 pack-inventory temp-HOME env + 1
+    brand-inventory drift (regen) + 1 pagination 5 s contention
+    timeout; solo reruns recover all 4 (7/0, 36/0). Anubis
+    481/2skip/0. Capture `docs/assets/w1m-agent-edit-bounds.txt`.
+    Non-UI, no Board screenshot. Residual: tools/index remaining
+    whole-file reads (package.json scripts, todo file) + startup
+    config/state reads (rules/commands/agents catalog, tui
+    history/prefs, i18n locale, auth token) — next audit
+    candidates (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

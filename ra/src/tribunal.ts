@@ -38,6 +38,10 @@ import { join, relative } from "node:path";
 import { diffLines } from "./diff.ts";
 import { BudgetError } from "./exit-codes.ts";
 import { runIndependentVerification, sanitizeText, type VerificationResult } from "./escalation.ts";
+import { readFileBounded } from "./server/bounded-json.ts";
+
+/** Tribunal diff cap (W1-m residual, PROVISIONAL, = edit cap). */
+export const TRIBUNAL_DIFF_MAX_BYTES = 8 * 1024 * 1024;
 import type { Level, ResolvedIntelligence } from "./intelligence-config.ts";
 import { newJournalId, type RoutingJournal } from "./routing-journal.ts";
 
@@ -110,10 +114,13 @@ export function buildRunDiff(input: {
     if (hasBaseline) baselined++;
     const before = hasBaseline ? (input.baseline!.get(abs) ?? null) : null;
     let after: string | null = null;
-    try {
-      after = existsSync(abs) ? readFileSync(abs, "utf-8") : null;
-    } catch {
-      after = null;
+    // W1-m residual: bounded after-read — a huge written file must
+    // not OOM the tribunal diff; named placeholder, never silent.
+    if (existsSync(abs)) {
+      const bounded = readFileBounded(abs, TRIBUNAL_DIFF_MAX_BYTES);
+      after = bounded.ok
+        ? bounded.buf.toString("utf-8")
+        : `[after-state not captured: ${bounded.reason === "too_large" ? `${bounded.size} bytes exceeds the ${TRIBUNAL_DIFF_MAX_BYTES}-byte tribunal diff cap` : "not a regular file"}]`;
     }
     if (before === after) continue;
     files.push({

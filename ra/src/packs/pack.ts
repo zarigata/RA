@@ -17,8 +17,9 @@
 // - Tool cwd must resolve inside the pack root; the loader never
 //   points a tool outside the declared tree.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readJsonFileBounded } from "../server/bounded-json.ts";
+import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import type { HarnessTier } from "../harness/matrix.ts";
@@ -32,6 +33,10 @@ import { readProcOutputCapped } from "../proc-output.ts";
 // a huge/fifo *.json in the packs dir OOM'd or blocked loadPacks
 // (doctor/CLI). Stat-first cap PROVISIONAL, refusal named in failures.
 export const PACK_FILE_MAX_BYTES = 1024 * 1024;
+/** W1-m residual PROVISIONAL: streaming scan cap for the packs dir
+ *  (real 5); past it loadPacks reports a named failure instead of
+ *  materialising the directory or presenting a subset as complete. */
+export const PACKS_DIR_SCAN_MAX = 4096;
 
 export type PackToolClass = "read" | "write";
 
@@ -419,7 +424,11 @@ export function loadPacks(packsDir: string = defaultPacksDir()): PackLoadResult 
   const packs: ProjectPack[] = [];
   const failures: PackLoadResult["failures"] = [];
   if (!existsSync(packsDir)) return { packs, failures: [{ file: packsDir, errors: ["packs directory does not exist"] }] };
-  for (const file of readdirSync(packsDir).filter((f) => f.endsWith(".json")).sort()) {
+  let scan: { names: string[]; truncated: boolean };
+  try { scan = readDirNamesBounded(packsDir, PACKS_DIR_SCAN_MAX); }
+  catch { return { packs, failures: [{ file: packsDir, errors: ["packs directory is not a readable directory"] }] }; }
+  if (scan.truncated) failures.push({ file: packsDir, errors: [`packs directory has more than ${PACKS_DIR_SCAN_MAX} entries — too many to load completely; only the first ${PACKS_DIR_SCAN_MAX} scanned entries were considered, trim it or raise the cap deliberately`] });
+  for (const file of scan.names.filter((f) => f.endsWith(".json")).sort()) {
     const bounded = readJsonFileBounded(join(packsDir, file), PACK_FILE_MAX_BYTES);
     if (!bounded.ok) {
       failures.push({ file, errors: [bounded.reason === "too_large"

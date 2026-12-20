@@ -7,4 +7,4 @@ export { validateWorkflow, buildPlan, renderPlan, type WorkflowPlan, type Planne
 export { loadWorkflows, findWorkflow, resolveInputs, scaffoldWorkflow, workflowDirs, type LoadedWorkflow } from "./load.ts";
 export { runWorkflow, type WorkflowRunOptions } from "./runner.ts";
 export { expandPackInventory } from "./pack-inventory.ts";
-export { listWorkflowRuns, defaultRunsDir } from "./runs.ts";
+export { listWorkflowRuns, defaultRunsDir, WorkflowRunsError, WORKFLOW_RUNS_SCAN_MAX } from "./runs.ts";

@@ -16,7 +16,7 @@ import { BRAND } from "../brand.ts";
 import { diffLines } from "../diff.ts";
 import { listHarnessProfiles } from "../harness/matrix.ts";
 import { resolveRunHarness } from "../harness/wiring.ts";
-import { listWorkflowRuns } from "../workflows/runs.ts";
+import { listWorkflowRuns, WorkflowRunsError } from "../workflows/runs.ts";
 import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError } from "./run-compare.ts";
 import { BoardRunManager } from "./board-run.ts";
 import { BoardWorkflowManager } from "./board-workflow.ts";
@@ -1345,7 +1345,8 @@ export function startDaemon(opts: DaemonOptions = {}) {
 
     // GET /api/workflow-runs — workflow run summaries (P5.5 compare picker).
     if (method === "GET" && path === "/api/workflow-runs") {
-      return json({ runs: listWorkflowRuns().map(summarizeWorkflowRun) }, 200, cookieHeaders);
+      try { return json({ runs: listWorkflowRuns().map(summarizeWorkflowRun) }, 200, cookieHeaders); }
+      catch (e) { if (e instanceof WorkflowRunsError) return json({ ok: false, error: e.message }, 500, cookieHeaders); throw e; }
     }
 
     // GET /api/workflow-compare?a=<id>&b=<id> — per-step run diff (P5.5).
@@ -1353,7 +1354,9 @@ export function startDaemon(opts: DaemonOptions = {}) {
       const aId = url.searchParams.get("a") ?? "";
       const bId = url.searchParams.get("b") ?? "";
       if (!aId || !bId) return json({ ok: false, error: "a and b run ids are required" }, 400);
-      const records = listWorkflowRuns();
+      let records;
+      try { records = listWorkflowRuns(); }
+      catch (e) { if (e instanceof WorkflowRunsError) return json({ ok: false, error: e.message }, 500, cookieHeaders); throw e; }
       const ra = records.find((r) => r.id === aId);
       const rb = records.find((r) => r.id === bId);
       if (!ra || !rb) return json({ ok: false, error: `unknown workflow run: ${!ra ? aId : bId}` }, 404);

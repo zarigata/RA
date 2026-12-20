@@ -38,7 +38,7 @@ import { buildTranscript } from "./transcript.ts";
 import { plainApprovalText, plainDisplayName, plainFileList, plainImportedSource, plainPromptUpChange, plainSkillDescription, plainTampered, plainTaskTitle, plainWhen, starterConversationMeta, starterConversationTitle } from "./plain-words.ts";
 import { listCheckpoints } from "./checkpoint.ts";
 import { listSwarms } from "../swarm.ts";
-import { listWorkflowRuns } from "../workflows/runs.ts";
+import { listWorkflowRuns, WorkflowRunsError } from "../workflows/runs.ts";
 import type { WorkflowRunRecord } from "../workflows/types.ts";
 import { compareWorkflowRuns, summarizeWorkflowRun, WorkflowCompareError, type WorkflowRunDiff, type WorkflowRunSummary } from "./run-compare.ts";
 import { defaultStatusPath, effectiveEvalStatus, loadEvalStatusStore, type EvalStatusStore } from "../bench/status.ts";
@@ -908,7 +908,8 @@ function cachedSmoke(profiles: HarnessProfile[]): SmokeReport {
  * on id clash (a running workflow already shows via its tree); the
  * records keep finished runs visible across daemon restarts.
  */
-export function workflowRunTasks(records: WorkflowRunRecord[] = listWorkflowRuns()): TaskRow[] {
+export function workflowRunTasks(records?: WorkflowRunRecord[]): TaskRow[] {
+  if (!records) { try { records = listWorkflowRuns(); } catch (e) { if (e instanceof WorkflowRunsError) return []; throw e; } }
   return records.map((r) => {
     const startedAt = Date.parse(r.startedAt) || 0;
     const endedAt = r.endedAt ? Date.parse(r.endedAt) : startedAt + r.totals.wallMs;
@@ -1198,7 +1199,8 @@ export function buildBoardState(
   } catch {
     gateState = { version: 1, profiles: {} };
   }
-  const runRecords = listWorkflowRuns();
+  let runRecords: WorkflowRunRecord[] = [];
+  try { runRecords = listWorkflowRuns(); } catch (e) { if (!(e instanceof WorkflowRunsError)) throw e; /* oversize runs dir: section dropped whole, Board never dies */ }
   let compare: WorkflowRunDiff | null = null;
   let compareError: string | null = null;
   if (comparePair) {

@@ -6,7 +6,8 @@
 // after load; a module that fails to import or validate is reported
 // by name, never silently skipped.
 
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { UsageError } from "../exit-codes.ts";
@@ -25,6 +26,11 @@ export function workflowDirs(cwd = process.cwd()): string[] {
   if (process.env.RA_WORKFLOWS_DIR) return [process.env.RA_WORKFLOWS_DIR];
   return [...new Set([join(cwd, "workflows"), join(RA_ROOT, "workflows"), join(homedir(), ".ra", "workflows")])];
 }
+
+/** W1-m residual PROVISIONAL: streaming scan cap per workflow dir
+ *  (real shipped 7); past it a named failure is reported and no
+ *  further modules are imported — a subset is never silent. */
+export const WORKFLOW_DIR_SCAN_MAX = 4096;
 
 export interface LoadedWorkflow {
   def: WorkflowDef;
@@ -53,7 +59,11 @@ export async function loadWorkflows(cwd = process.cwd(), opts: ValidateOptions =
   const seen = new Set<string>();
   for (const dir of workflowDirs(cwd)) {
     if (!existsSync(dir)) continue;
-    for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts")).sort()) {
+    let scan: { names: string[]; truncated: boolean };
+    try { scan = readDirNamesBounded(dir, WORKFLOW_DIR_SCAN_MAX); }
+    catch { failures.push({ file: dir, errors: ["workflow directory is not a readable directory"] }); continue; }
+    if (scan.truncated) failures.push({ file: dir, errors: [`workflow directory has more than ${WORKFLOW_DIR_SCAN_MAX} entries — too many to load completely; only the first ${WORKFLOW_DIR_SCAN_MAX} scanned entries were considered, trim it or raise the cap deliberately`] });
+    for (const file of scan.names.filter((f) => f.endsWith(".ts")).sort()) {
       const path = join(dir, file);
       try {
         const def = await importWorkflow(path);

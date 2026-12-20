@@ -1,0 +1,13 @@
+W1-m residual: hostile timeout values on remaining kill timers (2026-12-20)
+Audit: raw setTimeout kill timers took caller/config/env timeouts.
+Proven (bun): setTimeout NaN and 1e15 both warn and fire at 1ms —
+child killed instantly, false timeout/fail verdict. Pack validation
+passed NaN timeoutMs (NaN<=0 and NaN>cap both false).
+Fixed via resolveProcTimeoutMs (hostile fallback, 1h clamp PROVISIONAL):
+expandPreExec, legion runArgv, pack runPackTool + validation finite
+(timeoutMs + outputCapLines), plugin hook handler.timeout, bench
+runVerify huge meta, external runPython env/opts, sandbox spawnCommand.
+Hooks/runner already config-validated (0,MAX], untouched.
+Proof: proc-output-bounds 22/0 (5 new hostile, real children;
+negative control pre-fix 17 pass/5 fail), neighbours 85/0.
+No UI surface, no screenshots.

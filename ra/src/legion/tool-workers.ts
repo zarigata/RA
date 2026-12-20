@@ -8,7 +8,7 @@ import { statSync } from "node:fs";
 import { scanDirBounded } from "../server/bounded-dir.ts";
 import { join, relative } from "node:path";
 import { errorPreservingTail } from "../tool-output.ts";
-import { readProcOutputCapped } from "../proc-output.ts";
+import { readProcOutputCapped, resolveProcTimeoutMs } from "../proc-output.ts";
 import { readTextFileBounded, readTextFileHead } from "../server/bounded-json.ts";
 
 export const GREP_FILE_MAX_BYTES = 4 * 1024 * 1024;
@@ -226,7 +226,7 @@ function walkTruncationNote(): string {
 
 async function runArgv(argv: string[], cwd: string, timeoutMs = 120_000): Promise<{ out: string; code: number }> {
   const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => proc.kill(), timeoutMs);
+  const timer = setTimeout(() => proc.kill(), resolveProcTimeoutMs(timeoutMs, 120_000));
   try {
     const [out, err] = await Promise.all([readProcOutputCapped(proc.stdout).then((o) => o.text), readProcOutputCapped(proc.stderr).then((o) => o.text)]);
     const code = await proc.exited;

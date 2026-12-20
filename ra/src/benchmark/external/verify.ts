@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import type { ExternalTask } from "./tasks.ts";
+import { resolveProcTimeoutMs } from "../../proc-output.ts";
 
 export interface VerifyOutcome {
   passed: boolean;
@@ -41,7 +42,7 @@ export function extractPythonCode(text: string): string | null {
 /** Default per-task verifier timeout. HumanEval/15's tests build multi-MB
  *  strings (inputs up to n≈1e6) — 60s is the empirically safe floor. */
 export function defaultTimeoutMs(): number {
-  return Number(process.env.RA_BENCH_TIMEOUT_MS ?? 60_000);
+  return resolveProcTimeoutMs(Number(process.env.RA_BENCH_TIMEOUT_MS ?? 60_000), 60_000);
 }
 
 /** Run `python3 <file>` capturing bounded output; SIGKILL on timeout. */
@@ -52,7 +53,7 @@ export function runPython(
   return new Promise((resolve) => {
     const child = spawn(PY, [file], { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "", killed = false;
-    const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, opts.timeoutMs ?? defaultTimeoutMs());
+    const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, resolveProcTimeoutMs(opts.timeoutMs, defaultTimeoutMs()));
     child.stdout.on("data", (d) => { stdout += d; if (stdout.length > 100_000) { killed = true; child.kill("SIGKILL"); } });
     child.stderr.on("data", (d) => { stderr += d; if (stderr.length > 100_000) { killed = true; child.kill("SIGKILL"); } });
     child.on("close", (code) => {

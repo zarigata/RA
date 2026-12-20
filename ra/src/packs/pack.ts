@@ -27,7 +27,7 @@ import { substituteTemplate, type LegionConfig, type LocalToolDef } from "../leg
 import type { SubagentRole } from "../legion/types.ts";
 import { validateHooksConfig } from "../hooks/config.ts";
 import type { HookDef } from "../hooks/types.ts";
-import { readProcOutputCapped } from "../proc-output.ts";
+import { readProcOutputCapped, resolveProcTimeoutMs } from "../proc-output.ts";
 
 // W1-m residual (2026-12-20): pack files were read whole unbounded;
 // a huge/fifo *.json in the packs dir OOM'd or blocked loadPacks
@@ -204,10 +204,10 @@ function validateTool(raw: unknown, path: string, root: string, errors: string[]
       }
     }
   }
-  if (t.timeoutMs != null && (typeof t.timeoutMs !== "number" || t.timeoutMs <= 0 || t.timeoutMs > 3_600_000)) {
+  if (t.timeoutMs != null && (typeof t.timeoutMs !== "number" || !Number.isFinite(t.timeoutMs) || t.timeoutMs <= 0 || t.timeoutMs > 3_600_000)) {
     errors.push(`${path}.timeoutMs: must be a positive number ≤ 3600000`);
   }
-  if (t.outputCapLines != null && (typeof t.outputCapLines !== "number" || t.outputCapLines <= 0 || t.outputCapLines > 500)) {
+  if (t.outputCapLines != null && (typeof t.outputCapLines !== "number" || !Number.isFinite(t.outputCapLines) || t.outputCapLines <= 0 || t.outputCapLines > 500)) {
     errors.push(`${path}.outputCapLines: must be a positive number ≤ 500`);
   }
   return {
@@ -493,7 +493,7 @@ export async function runPackTool(
   argv[0] = expandHome(argv[0]!);
   const cwd = resolve(packRoot(pack), tool.cwd ?? ".");
   const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => proc.kill(), tool.timeoutMs ?? 120_000);
+  const timer = setTimeout(() => proc.kill(), resolveProcTimeoutMs(tool.timeoutMs, 120_000));
   try {
     const [out, err] = await Promise.all([readProcOutputCapped(proc.stdout).then((o) => o.text), readProcOutputCapped(proc.stderr).then((o) => o.text)]);
     const code = await proc.exited;

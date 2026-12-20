@@ -18,7 +18,7 @@ import { existsSync, statSync } from "node:fs";
 import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { hookDefsDigest } from "./digest.ts";
-import { readProcOutputCapped } from "../proc-output.ts";
+import { readProcOutputCapped, resolveProcTimeoutMs } from "../proc-output.ts";
 
 /** One command handler inside a Claude hooks block. */
 export interface HookCommand {
@@ -162,7 +162,7 @@ export async function runHookCommand(
       // (the string replaceAll below only covers the bare form).
       ...(hook.pluginRoot ? { env: { ...process.env, CLAUDE_PLUGIN_ROOT: hook.pluginRoot } } : {}),
     });
-    const timeoutMs2 = Math.max(1, hook.handler.timeout ? hook.handler.timeout * 1000 : timeoutMs);
+    const timeoutMs2 = resolveProcTimeoutMs(hook.handler.timeout ? hook.handler.timeout * 1000 : timeoutMs, DEFAULT_TIMEOUT_MS);
     // Hard cap on the post-kill drain: killing a shell doesn't necessarily
     // close its pipes on every bun/platform combo (orphaned children hold
     // them open) — never let a hook hang the agent past timeout + grace.

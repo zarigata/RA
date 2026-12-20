@@ -5,6 +5,7 @@ import { tmpdir, homedir } from "node:os";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { RA_ROOT } from "./paths.ts";
 import { BRAND } from "./brand.ts";
+import { resolveProcTimeoutMs } from "./proc-output.ts";
 import { assertTool, assertBash, type AgentCapabilities } from "./permission.ts";
 
 export interface SandboxConfig {
@@ -489,7 +490,7 @@ export function spawnCommand(context: CommandContext, args: string[], options: L
     try { if (process.platform !== "win32" && proc.pid) process.kill(-proc.pid, signal); else proc.kill(signal); } catch { /* exited */ }
   };
   const stop = () => { kill("SIGTERM"); hardKill ??= setTimeout(() => kill("SIGKILL"), 1000); };
-  const timer = setTimeout(() => { timedOut = true; stop(); }, options.timeoutMs ?? 60_000);
+  const timer = setTimeout(() => { timedOut = true; stop(); }, resolveProcTimeoutMs(options.timeoutMs, 60_000));
   context.signal?.addEventListener("abort", stop, { once: true });
   if (context.signal?.aborted) stop();
   const finished = new Promise<{ code: number | null; signal: NodeJS.Signals | null; timedOut: boolean }>((resolve, reject) => {

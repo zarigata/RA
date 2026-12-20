@@ -19,7 +19,7 @@ import { readDirEntriesOrRefuse } from "../server/bounded-dir.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { RA_ROOT } from "../paths.ts";
-import { readProcOutputCapped } from "../proc-output.ts";
+import { readProcOutputCapped, resolveProcTimeoutMs } from "../proc-output.ts";
 import { readTextFileBounded } from "../server/bounded-json.ts";
 
 export type BenchSuite = "tb" | "pro" | "ownwork";
@@ -173,7 +173,7 @@ export async function runVerify(task: BenchTask, worktree: string): Promise<Veri
     stdout: "pipe",
     stderr: "pipe",
   });
-  const timer = setTimeout(() => proc.kill(), Math.max(30_000, task.meta.timeoutMs));
+  const timer = setTimeout(() => proc.kill(), resolveProcTimeoutMs(Math.max(30_000, task.meta.timeoutMs)));
   try {
     const [outR, errR] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr)]);
     const out = outR.text;

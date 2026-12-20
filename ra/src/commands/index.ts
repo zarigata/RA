@@ -21,7 +21,7 @@ import { readTextFileBounded } from "../server/bounded-json.ts";
 import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { readProcOutputCapped } from "../proc-output.ts";
+import { readProcOutputCapped, resolveProcTimeoutMs } from "../proc-output.ts";
 
 export interface CustomCommand {
   name: string;
@@ -166,7 +166,7 @@ export async function expandPreExec(prompt: string, cwd: string, timeoutMs = 10_
       // Windows: no /bin/sh — PATH `sh` resolves via Git-Bash (ships with git).
       const shell = process.platform === "win32" ? "sh" : "/bin/sh";
       const proc = Bun.spawn([shell, "-c", cmd], { cwd, stdout: "pipe", stderr: "pipe" });
-      const timer = setTimeout(() => proc.kill(), timeoutMs);
+      const timer = setTimeout(() => proc.kill(), resolveProcTimeoutMs(timeoutMs, 10_000));
       try {
         // stderr drained (capped, discarded): an unread pipe blocks a
         // chatty child until the timeout kill.

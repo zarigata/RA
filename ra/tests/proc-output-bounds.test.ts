@@ -9,6 +9,11 @@ import { PROC_OUTPUT_CAP_BYTES, PROC_TIMEOUT_CEILING_MS, PROC_TIMEOUT_DEFAULT_MS
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { revertPilotFiles } from "../src/legion/pilot.ts";
+import { expandPreExec } from "../src/commands/index.ts";
+import { runHookCommand } from "../src/plugins/hook-shim.ts";
+import { validatePack } from "../src/packs/pack.ts";
+import { defaultTimeoutMs, runPython } from "../src/benchmark/external/verify.ts";
+import { writeFileSync } from "node:fs";
 
 const enc = new TextEncoder();
 function streamOf(chunks: (string | Uint8Array)[]): ReadableStream<Uint8Array> {
@@ -190,5 +195,62 @@ describe("proc-output bounds", () => {
     expect(read("tribunal.ts")).toContain('ls-files", "--others", "--exclude-standard"], { cwd, encoding: "utf-8", timeout: 15000, maxBuffer: 4 * 1024 * 1024 }');
     expect(read("hardware.ts")).toContain("timeout: 5000, maxBuffer: 1024 * 1024");
     expect(read("tui/app.ts")).toContain("timeout: 1500, maxBuffer: 64 * 1024");
+  });
+
+  test("hostile timeouts: expandPreExec NaN/huge does not 1ms-kill the child", async () => {
+    for (const bad of [Number.NaN, 10 ** 15, -5]) {
+      const out = await expandPreExec("x !`sleep 0.2; echo survived` y", process.cwd(), bad);
+      expect(out).toContain("survived");
+    }
+    // Legit short timeout still kills.
+    const killed = await expandPreExec("x !`sleep 2; echo late` y", process.cwd(), 100);
+    expect(killed).not.toContain("late");
+  }, 15_000);
+
+  test("hostile timeouts: plugin hook handler.timeout NaN/huge falls back, hook completes", async () => {
+    for (const bad of [Number.NaN, 10 ** 12]) {
+      const hook = { id: "t:hook", event: "PreToolUse", handler: { type: "command", command: "sleep 0.2; exit 2", timeout: bad } } as never;
+      const r = await runHookCommand(hook, {}, process.cwd());
+      expect(r.decision.action).toBe("block");
+      expect(r.timedOut).toBeFalsy();
+    }
+  }, 15_000);
+
+  test("hostile timeouts: pack validation rejects NaN timeoutMs/outputCapLines", () => {
+    const raw = { name: "p", root: ".", tools: [{ name: "t", command: ["true"], class: "read", timeoutMs: Number.NaN, outputCapLines: Number.NaN }], suites: { scoped: [], battery: { name: "battery", command: ["true"] } } };
+    const { errors } = validatePack(raw);
+    expect(errors.some((e) => e.includes("timeoutMs"))).toBe(true);
+    expect(errors.some((e) => e.includes("outputCapLines"))).toBe(true);
+  });
+
+  test("hostile timeouts: runPython env/opts NaN/huge falls back, script completes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-hostile-to-"));
+    const prev = process.env.RA_BENCH_TIMEOUT_MS;
+    try {
+      const f = join(dir, "ok.py");
+      writeFileSync(f, "import time; time.sleep(0.2); print('done')\n");
+      process.env.RA_BENCH_TIMEOUT_MS = "not-a-number";
+      expect(defaultTimeoutMs()).toBe(60_000);
+      process.env.RA_BENCH_TIMEOUT_MS = "999999999999999";
+      expect(defaultTimeoutMs()).toBe(PROC_TIMEOUT_CEILING_MS);
+      const r = await runPython(f, { timeoutMs: Number.NaN });
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("done");
+      expect(r.timedOut).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.RA_BENCH_TIMEOUT_MS; else process.env.RA_BENCH_TIMEOUT_MS = prev;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  test("source pins: remaining kill timers resolve hostile timeouts", () => {
+    const root = join(import.meta.dir, "..", "src");
+    const read = (f: string) => readFileSync(join(root, f), "utf-8");
+    expect(read("commands/index.ts")).toContain("resolveProcTimeoutMs(timeoutMs, 10_000)");
+    expect(read("legion/tool-workers.ts")).toContain("resolveProcTimeoutMs(timeoutMs, 120_000)");
+    expect(read("packs/pack.ts")).toContain("resolveProcTimeoutMs(tool.timeoutMs, 120_000)");
+    expect(read("plugins/hook-shim.ts")).toContain("resolveProcTimeoutMs(hook.handler.timeout ? hook.handler.timeout * 1000 : timeoutMs, DEFAULT_TIMEOUT_MS)");
+    expect(read("bench/tasks.ts")).toContain("resolveProcTimeoutMs(Math.max(30_000, task.meta.timeoutMs))");
+    expect(read("sandbox.ts")).toContain("resolveProcTimeoutMs(options.timeoutMs, 60_000)");
   });
 });

@@ -16,8 +16,9 @@ import { BRAND } from "../brand.ts";
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
 import { listDir, expandMentionsWithImages } from "../tools/index.ts";
 import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, type CollectedToolCall } from "../run-events.ts";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readTextFileBounded } from "../server/bounded-json.ts";
+import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { readProcOutputCapped } from "../proc-output.ts";
@@ -51,6 +52,8 @@ export function customCommandDirs(cwd?: string): string[] {
  *  markdown was read whole unbounded at startup (fifo blocked,
  *  huge file OOM'd). Oversize/non-file skip like malformed files. */
 export const CUSTOM_COMMAND_MAX_BYTES = 256 * 1024;
+/** Per-dir scan cap (PROVISIONAL); truncation is logged. */
+export const CUSTOM_COMMAND_DIR_SCAN_MAX = 2000;
 
 /** Load custom slash commands from Markdown files with frontmatter. */
 export function loadCustomCommands(dirs: string | string[] = customCommandDirs()): CustomCommand[] {
@@ -59,7 +62,15 @@ export function loadCustomCommands(dirs: string | string[] = customCommandDirs()
   const seen = new Set<string>();
   for (const dir of list) {
     if (!existsSync(dir)) continue;
-    for (const f of readdirSync(dir)) {
+    // Bounded scan; a non-directory / vanished dir skips instead of
+    // crashing startup (existsSync alone did not guarantee that).
+    let files: string[];
+    try {
+      const r = readDirNamesBounded(dir, CUSTOM_COMMAND_DIR_SCAN_MAX);
+      files = r.names;
+      if (r.truncated) console.error(`\x1b[2m[commands] ${dir}: scan truncated at ${CUSTOM_COMMAND_DIR_SCAN_MAX} entries — some commands not loaded\x1b[0m`);
+    } catch { continue; }
+    for (const f of files) {
       if (!f.endsWith(".md")) continue;
       try {
         const bounded = readTextFileBounded(join(dir, f), CUSTOM_COMMAND_MAX_BYTES);

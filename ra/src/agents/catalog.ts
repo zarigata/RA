@@ -6,7 +6,8 @@
 // Hidden agents (mode: hidden) never show in palettes or TASK hints but stay
 // programmatically invocable (title / summary / compaction).
 
-import { existsSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { readTextFileBounded } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -16,6 +17,8 @@ import { AGENTS_DIR } from "../paths.ts";
 
 /** Per-file cap (W1-m residual, 2026-12-20; PROVISIONAL). */
 export const AGENT_FILE_MAX_BYTES = 256 * 1024;
+/** Per-scope dir scan cap (PROVISIONAL); truncation is logged. */
+export const AGENT_DIR_SCAN_MAX = 2000;
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
 
 export type AgentScope = "project" | "user" | "builtin";
@@ -90,7 +93,11 @@ export function listCatalog(cwd = process.cwd()): CatalogEntry[] {
   const byRole = new Map<string, CatalogEntry>();
   for (const { scope, dir } of agentScopeDirs(cwd)) {
     let files: string[] = [];
-    try { files = readdirSync(dir); } catch { continue; }
+    try {
+      const r = readDirNamesBounded(dir, AGENT_DIR_SCAN_MAX);
+      files = r.names;
+      if (r.truncated) console.error(`\x1b[2m[agents] ${dir}: scan truncated at ${AGENT_DIR_SCAN_MAX} entries — some agents not listed\x1b[0m`);
+    } catch { continue; }
     for (const f of files) {
       if (!f.endsWith(".md")) continue;
       const role = f.slice(0, -3);

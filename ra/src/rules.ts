@@ -3,7 +3,8 @@
 // Pure FS reads; injected by loadProjectMemory (agent.ts) so rules land where
 // project memory already lands.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readDirNamesBounded } from "./server/bounded-dir.ts";
 import { readTextFileHead } from "./server/bounded-json.ts";
 import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -16,6 +17,8 @@ export const MEMORY_CAP = 32 * 1024;
  *  entered the prompt uncapped. Frontmatter parses from the head;
  *  bodies cap at MEMORY_CAP chars with a labelled truncation. */
 export const RULE_FILE_MAX_BYTES = 64 * 1024;
+/** Per-dir scan cap (PROVISIONAL); truncation is logged. */
+export const RULE_DIR_SCAN_MAX = 2000;
 
 /** Home dir honouring a runtime $HOME override (Bun's homedir() caches
  *  the startup value; tests and sandboxed runs set HOME per-process). */
@@ -120,7 +123,11 @@ export function loadRules(cwd = process.cwd(), touchedFiles: string[] = [], opts
   const seen = new Set<string>();
   for (const dir of dirs) {
     let files: string[] = [];
-    try { files = readdirSync(dir).filter((f) => f.endsWith(".md")); } catch { continue; }
+    try {
+      const r = readDirNamesBounded(dir, RULE_DIR_SCAN_MAX);
+      files = r.names.filter((f) => f.endsWith(".md"));
+      if (r.truncated) console.error(`\x1b[2m[rules] ${dir}: scan truncated at ${RULE_DIR_SCAN_MAX} entries — some rules not loaded\x1b[0m`);
+    } catch { continue; }
     for (const f of files) {
       if (seen.has(f)) continue;
       seen.add(f);

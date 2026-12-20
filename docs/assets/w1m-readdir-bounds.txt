@@ -1,0 +1,9 @@
+W1-m readdir bounds proof 2026-12-20 (non-UI slice, terminal proof)
+helper: ra/src/server/bounded-dir.ts scanDirBounded/readDirNamesBounded/readDirEntriesBounded
+  streaming opendirSync+readSync, cap + truncated flag, NaN fails closed
+migrated: tools listDir 1000+named truncation, search 20000/dir, palette scan budget,
+  explorer remaining-budget, init 4096/24, catalog/commands/rules 2000/dir logged
+tests: ra/tests/readdir-bounds.test.ts 6 pass / 0 fail (28 expect)
+neighbours: explorer+tui-read-bounds+agent-read-bounds+edge-boot+hook-pack 49/0;
+  search+agents-catalog+custom-commands+init-trust+agent-catalog-economy 47/0
+residual: own-store/bench/plugin/skill readdirSync sites need refusal semantics

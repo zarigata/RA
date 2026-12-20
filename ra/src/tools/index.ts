@@ -1,10 +1,11 @@
 import { runCommand, assertFileAccess, isControlRelPath, type SandboxConfig } from "../sandbox.ts";
 import { assertTool, type AgentCapabilities } from "../permission.ts";
-import { writeFileSync, existsSync, readdirSync, statSync, mkdirSync, realpathSync, lstatSync, renameSync } from "node:fs";
+import { writeFileSync, existsSync, statSync, mkdirSync, realpathSync, lstatSync, renameSync } from "node:fs";
 import { join, relative, resolve, dirname, sep } from "node:path";
 import { redact } from "../../../anubis/src/redact.ts";
 import { snapshotFile } from "../server/checkpoint.ts";
 import { readFileBounded, readJsonFileBounded } from "../server/bounded-json.ts";
+import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { outlineSymbols, formatOutline } from "../symbols.ts";
 import { diagnoseFile, formatDiagnostics, findLspServer, hasLspServer, LspClient } from "../diagnostics.ts";
 import { isLocalUrl } from "../airgap.ts";
@@ -1186,15 +1187,24 @@ export function validateUploadedImages(raw: unknown, alreadyAttached = 0): Uploa
   return out;
 }
 
+/** W1-m residual (2026-12-20): listDir materialised + lstat'd +
+ *  joined EVERY entry of a directory into model context. Now a
+ *  bounded scan (PROVISIONAL cap) with a named truncation line;
+ *  an entry vanishing mid-scan lists as "?" instead of throwing. */
+export const LIST_DIR_MAX_ENTRIES = 1000;
+
 export function listDir(ctx: ToolContext, dir = "."): string {
   const abs = safePath(ctx.cwd, dir);
   if (!existsSync(abs)) return `Error: not found: ${dir}`;
-  return readdirSync(abs)
-    .map((f) => {
-      // lstat, not stat: a dangling symlink in the project root must list as
-      // "l" — statSync follows the link and ENOENTs, killing the whole turn.
+  const { names, truncated } = readDirNamesBounded(abs, LIST_DIR_MAX_ENTRIES);
+  const lines = names.map((f) => {
+    // lstat, not stat: a dangling symlink in the project root must list as
+    // "l" — statSync follows the link and ENOENTs, killing the whole turn.
+    try {
       const s = lstatSync(join(abs, f));
       return `${s.isDirectory() ? "d" : s.isSymbolicLink() ? "l" : "f"} ${f}`;
-    })
-    .join("\n");
+    } catch { return `? ${f}`; }
+  });
+  if (truncated) lines.push(`… (truncated at ${LIST_DIR_MAX_ENTRIES} entries — narrow the directory)`);
+  return lines.join("\n");
 }

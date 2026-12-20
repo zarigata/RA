@@ -7,6 +7,7 @@ import { roleDisplayName, type UserThemeProblem } from "../../../anubis/src/ui.t
 import { scrubEndpointText } from "../../../anubis/src/endpoint-errors.ts";
 import { BRAND } from "../brand.ts";
 import { clampTuiCap } from "./read-bounds.ts";
+import { scanDirBounded } from "../server/bounded-dir.ts";
 
 export type PaletteAction =
   | { type: "command"; command: string }
@@ -186,24 +187,26 @@ export async function collectProjectFiles(cwd: string, limitArg = 400): Promise<
     if (files.length) return files.slice(0, limit);
   } catch { /* not a git repo */ }
   // Shallow walk (depth 2) as a fallback so the palette still has files.
-  const fs = await import("node:fs");
   const path = await import("node:path");
+  const { statSync } = await import("node:fs");
   const out: string[] = [];
   let scanned = 0;
   const walk = (dir: string, depth: number) => {
     if (out.length >= limit || scanned >= PALETTE_WALK_SCAN_MAX || depth > 2) return;
-    let entries: string[] = [];
-    try { entries = fs.readdirSync(dir); } catch { return; }
-    for (const e of entries) {
-      if (++scanned > PALETTE_WALK_SCAN_MAX) return;
-      if (e.startsWith(".") || e === "node_modules") continue;
-      const p = path.join(dir, e);
-      let st: import("node:fs").Stats;
-      try { st = fs.statSync(p); } catch { continue; }
-      if (st.isDirectory()) walk(p, depth + 1);
-      else out.push(path.relative(cwd, p));
-      if (out.length >= limit) return;
-    }
+    // Bounded streaming scan: a huge dir never materialises whole;
+    // the global scan cap stops the walk mid-directory.
+    try {
+      scanDirBounded(dir, PALETTE_WALK_SCAN_MAX - scanned, (e) => {
+        if (++scanned > PALETTE_WALK_SCAN_MAX) return false;
+        if (e.startsWith(".") || e === "node_modules") return;
+        const p = path.join(dir, e);
+        let st: import("node:fs").Stats;
+        try { st = statSync(p); } catch { return; }
+        if (st.isDirectory()) walk(p, depth + 1);
+        else out.push(path.relative(cwd, p));
+        if (out.length >= limit) return false;
+      });
+    } catch { return; }
   };
   walk(cwd, 0);
   return out;

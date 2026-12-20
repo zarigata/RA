@@ -2164,6 +2164,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     `docs/assets/w1m-sandbox-cli-tree-read-bounds.txt`. Non-UI,
     no screenshot. Residual: readdirSync one-directory
     materialisation — next audit candidate.
+  - [x] **W1-m residual: readdirSync one-directory
+    materialisation (untrusted cwd/config cluster)** **DONE
+    2026-12-20 (loop iteration):** audit verdict real — ~70
+    readdirSync sites materialise a whole directory before any
+    cap/filter; highest-risk cluster is untrusted cwd / `.ra/`
+    config scans (startup, TUI, agent tools). New shared
+    `ra/src/server/bounded-dir.ts`: streaming opendirSync+
+    readSync scan (Bun Dir not sync-iterable), scan cap +
+    honest `truncated` flag, missing/not-dir throws like
+    readdirSync, NaN cap fails closed. Migrated PROVISIONAL:
+    tools listDir 1,000 + named truncation line (was: every
+    entry lstat'd into model context; vanishing entry now "?"),
+    search index 20,000/dir, palette walk global scan budget,
+    explorer remaining-budget collect ("..." marker kept),
+    init scanRepo 4,096 scanned / 24 visible early-stop,
+    agent catalog / custom commands / rules 2,000/dir with
+    logged truncation (commands non-dir now skips instead of
+    crashing startup). Normal dirs identical. Proof:
+    `ra/tests/readdir-bounds.test.ts` 6/0 offline registered,
+    pre-fix helper absent at HEAD; neighbours 96/0; full ra
+    offline temp-HOME 5,059/6 (2 pack-inventory temp-HOME env
+    known, 4x 5s CLI/REPOMAP timeouts under fleet load, settled
+    rerun 69/2 still timing out) NOT clean green; anubis
+    481/2skip/0. Capture
+    `docs/assets/w1m-readdir-bounds.txt`. Non-UI, no
+    screenshot. Residual: remaining readdirSync sites in
+    own-store/bench/plugin/skill trees where completeness
+    matters — need refusal (not subset) semantics, next audit.
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

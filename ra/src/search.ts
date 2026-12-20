@@ -1,7 +1,8 @@
 // Semantic code search — a local TF-IDF vector index over the repo, with
 // incremental re-index on file change. No external embedding dependency.
 
-import { readdirSync, lstatSync, statSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
+import { scanDirBounded } from "./server/bounded-dir.ts";
 import { readTextFileBounded } from "./server/bounded-json.ts";
 import { join, relative } from "node:path";
 
@@ -52,12 +53,15 @@ export const SEARCH_INDEX_FILE_MAX_BYTES = 1024 * 1024;
 export const SEARCH_INDEX_MAX_DOCS = 5000;
 export const SEARCH_INDEX_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
 export const SEARCH_INDEX_MAX_DEPTH = 32;
+/** Per-directory scan cap: one huge dir no longer materialises whole. */
+export const SEARCH_INDEX_DIR_SCAN_MAX = 20_000;
 
 export interface IndexLimits {
   fileMaxBytes?: number;
   maxDocs?: number;
   totalMaxBytes?: number;
   maxDepth?: number;
+  dirScanMax?: number;
 }
 
 /** Recursively index a directory (skips node_modules, .git, and binary-ish files). */
@@ -66,32 +70,33 @@ export function indexDirectory(root: string, limits: IndexLimits = {}): IndexedD
   const maxDocs = limits.maxDocs ?? SEARCH_INDEX_MAX_DOCS;
   const totalMax = limits.totalMaxBytes ?? SEARCH_INDEX_TOTAL_MAX_BYTES;
   const maxDepth = limits.maxDepth ?? SEARCH_INDEX_MAX_DEPTH;
+  const dirScanMax = limits.dirScanMax ?? SEARCH_INDEX_DIR_SCAN_MAX;
   const docs: IndexedDoc[] = [];
   let totalBytes = 0;
   const walk = (dir: string, depth: number) => {
     if (depth > maxDepth || docs.length >= maxDocs || totalBytes >= totalMax) return;
-    let names: string[];
-    try { names = readdirSync(dir); } catch { return; }
-    for (const name of names) {
-      if (docs.length >= maxDocs || totalBytes >= totalMax) return;
-      if (name === "node_modules" || name === ".git" || name === "dist" || name === "build") continue;
+    try {
+      scanDirBounded(dir, dirScanMax, (name) => {
+      if (docs.length >= maxDocs || totalBytes >= totalMax) return false;
+      if (name === "node_modules" || name === ".git" || name === "dist" || name === "build") return;
       const abs = join(dir, name);
       let lst;
-      try { lst = lstatSync(abs); } catch { continue; }
+      try { lst = lstatSync(abs); } catch { return; }
       if (lst.isDirectory()) {
         walk(abs, depth + 1);
       } else if (/\.(ts|tsx|js|jsx|py|go|rs|md|json|html|css)$/.test(name)) {
         // Symlinked dir never reaches here (lstat); a symlinked file
         // indexes only if its target is a regular file within caps.
         let st;
-        try { st = statSync(abs); } catch { continue; }
-        if (!st.isFile()) continue;
+        try { st = statSync(abs); } catch { return; }
+        if (!st.isFile()) return;
         const bounded = readTextFileBounded(abs, Math.min(fileMax, totalMax - totalBytes));
-        if (!bounded.ok) continue;
+        if (!bounded.ok) return;
         totalBytes += bounded.bytes;
         docs.push(indexFile(relative(root, abs), bounded.text, st.mtimeMs));
       }
-    }
+      });
+    } catch { return; }
   };
   walk(root, 0);
   return docs;

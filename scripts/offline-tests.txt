@@ -402,3 +402,4 @@ ra/tests/skills-read-bounds.test.ts
 ra/tests/experience-steer-lane-read-bounds.test.ts
 ra/tests/escalation-read-bounds.test.ts
 ra/tests/sandbox-cli-tree-read-bounds.test.ts
+ra/tests/readdir-bounds.test.ts

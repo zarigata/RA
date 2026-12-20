@@ -3,7 +3,8 @@
 // with a doctor pass. Everything is idempotent: existing files are
 // never overwritten (named in the report instead).
 
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { scanDirBounded } from "./server/bounded-dir.ts";
 import { readJsonFileBounded, readTextFileHead } from "./server/bounded-json.ts";
 import { join } from "node:path";
 import { BRAND } from "./brand.ts";
@@ -11,6 +12,8 @@ import { BRAND } from "./brand.ts";
 /** PROVISIONAL caps for repo-scan reads (W1-m residual). */
 export const SCAN_PACKAGE_JSON_MAX_BYTES = 4 * 1024 * 1024;
 export const SCAN_MAKEFILE_HEAD_BYTES = 1024 * 1024;
+/** Top-level scan cap (PROVISIONAL): stop after 24 visible names. */
+export const SCAN_DIR_SCAN_MAX = 4096;
 
 export interface RepoScan {
   name: string;
@@ -24,7 +27,15 @@ export interface RepoScan {
 /** Scan a repo for the commands AGENTS.md should name (pure reads). */
 export function scanRepo(cwd: string): RepoScan {
   const name = cwd.split("/").filter(Boolean).pop() ?? "project";
-  const topLevel = existsSync(cwd) ? readdirSync(cwd).filter((f) => !f.startsWith(".")).slice(0, 24) : [];
+  const topLevel: string[] = [];
+  if (existsSync(cwd)) {
+    try {
+      scanDirBounded(cwd, SCAN_DIR_SCAN_MAX, (f) => {
+        if (!f.startsWith(".")) topLevel.push(f);
+        if (topLevel.length >= 24) return false;
+      });
+    } catch { /* unreadable cwd: scan continues without top level */ }
+  }
   const languages = new Set<string>();
   const build: string[] = [];
   const test: string[] = [];

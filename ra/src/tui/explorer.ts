@@ -7,6 +7,7 @@
 
 import { visibleWidth, truncateVisible } from "./markdown.ts";
 import { clampTuiCap } from "./read-bounds.ts";
+import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { outlineSymbols } from "../symbols.ts";
 import { t } from "../i18n.ts";
 import type { CatalogEntry } from "../agents/catalog.ts";
@@ -85,8 +86,11 @@ export function buildTree(cwd: string, opts: { maxDepth?: number; maxEntries?: n
   let count = 0;
   const walk = (dir: string, depth: number): TreeNode[] => {
     if (depth > maxDepth || count >= maxEntries) return [];
+    // Bounded scan: collect at most the remaining entry budget (+1
+    // so the "..." truncation marker still fires) instead of
+    // materialising a huge directory before the cap applies.
     let names: string[];
-    try { names = fs.readdirSync(dir ? `${cwd}/${dir}` : cwd); } catch { return []; }
+    try { names = readDirNamesBounded(dir ? `${cwd}/${dir}` : cwd, maxEntries - count + 1, fs).names; } catch { return []; }
     const out: TreeNode[] = [];
     for (const name of names.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))) {
       if (count >= maxEntries) { out.push({ name: "...", path: "", dir: false }); break; }

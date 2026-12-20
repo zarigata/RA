@@ -32,7 +32,7 @@
 // --yes; non-TTY without --yes installs nothing).
 
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, readFileSync,
   renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -48,6 +48,7 @@ import {
   IMPORT_MANIFEST, sha256Hex,
   type ImportedFileRecord, type SkillImportManifest,
 } from "./skills-provenance.ts";
+import { readDirEntriesOrRefuse } from "./server/bounded-dir.ts";
 
 // ponytail: RA_PLUGIN_HOME seam shared with skills.ts — prod callers never set it.
 const userHome = () => process.env.RA_PLUGIN_HOME ?? homedir();
@@ -58,6 +59,9 @@ export const IMPORT_CAPS = {
   totalBytes: 8 * 1024 * 1024,
   fileCount: 64,
   depth: 4,
+  // W1-m residual PROVISIONAL: one directory materialised whole
+  // before fileCount fired; streaming refusal past this many entries.
+  dirEntries: 512,
 } as const;
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
@@ -186,7 +190,9 @@ function collectDir(root: string): StagedFile[] {
     if (depth > IMPORT_CAPS.depth) {
       refuse("invalid", `ra skills import: '${relPrefix}' nests deeper than ${IMPORT_CAPS.depth} levels — refusing (nothing installed)`);
     }
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const entries = readDirEntriesOrRefuse(dir, IMPORT_CAPS.dirEntries, () =>
+      new SkillImportError("invalid", `ra skills import: '${relPrefix || "."}' has more than ${IMPORT_CAPS.dirEntries} entries in one directory — refusing (nothing installed)`));
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
       const abs = join(dir, entry.name);
       // Belt and braces: a collected path must stay inside the source root.

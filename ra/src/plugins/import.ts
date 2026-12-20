@@ -2,8 +2,9 @@
 // NEVER executes third-party code: declarative files are copied/remapped,
 // imperative plugins are listed with an honest note and skipped.
 
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
+import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { PluginHost } from "./host.ts";
@@ -74,7 +75,13 @@ export function skillTreeCopyRefusal(root: string, maxBytes = IMPORT_SKILL_TREE_
   while (stack.length) {
     const dir = stack.pop()!;
     let names: string[];
-    try { names = readdirSync(dir); } catch { return `skill dir ${root} is not a readable directory — not copied`; }
+    // W1-m residual: stream at most the remaining entry budget — one
+    // huge directory must refuse, not materialise whole first.
+    try {
+      const scan = readDirNamesBounded(dir, maxEntries - entries);
+      if (scan.truncated) return `skill dir ${root} has more than ${maxEntries} entries (cap) — not copied; trim it or raise the cap deliberately`;
+      names = scan.names;
+    } catch { return `skill dir ${root} is not a readable directory — not copied`; }
     for (const name of names) {
       if (++entries > maxEntries) return `skill dir ${root} has more than ${maxEntries} entries (cap) — not copied; trim it or raise the cap deliberately`;
       const abs = join(dir, name);

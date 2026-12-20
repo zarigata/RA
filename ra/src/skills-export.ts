@@ -12,7 +12,7 @@
 
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, readFileSync,
-  readdirSync, renameSync, rmSync, writeFileSync,
+  renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import {
@@ -20,6 +20,7 @@ import {
 } from "./skills.ts";
 import { IMPORT_MANIFEST } from "./skills-provenance.ts";
 import { readTextFileBounded } from "./server/bounded-json.ts";
+import { readDirEntriesOrRefuse } from "./server/bounded-dir.ts";
 import {
   droppedFieldsNote, portableExportSkillMd, type DroppedField,
 } from "./skills-portable.ts";
@@ -29,6 +30,8 @@ export const EXPORT_CAPS = {
   totalBytes: 8 * 1024 * 1024,
   fileCount: 64,
   depth: 4,
+  // W1-m residual PROVISIONAL: streaming per-directory refusal cap.
+  dirEntries: 512,
 } as const;
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
@@ -77,7 +80,9 @@ function collectSupport(root: string): { files: StagedFile[]; excluded: string[]
     if (depth > EXPORT_CAPS.depth) {
       refuse("invalid", `ra skills export: '${relPrefix}' nests deeper than ${EXPORT_CAPS.depth} levels — refusing (nothing exported)`);
     }
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const entries = readDirEntriesOrRefuse(dir, EXPORT_CAPS.dirEntries, () =>
+      new SkillExportError("invalid", `ra skills export: '${relPrefix || "."}' has more than ${EXPORT_CAPS.dirEntries} entries in one directory — refusing (nothing exported)`));
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
       const abs = join(dir, entry.name);
       if (!resolve(abs).startsWith(resolve(root) + sep)) {

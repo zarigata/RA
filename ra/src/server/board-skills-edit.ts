@@ -47,7 +47,7 @@ import { dirname, join } from "node:path";
 import { stripSecrets } from "../promptup-project.ts";
 import { parseSkillFrontmatter, type SkillSource } from "../skills.ts";
 import { IMPORT_MANIFEST, readImportManifest, sha256Hex } from "../skills-provenance.ts";
-import { enumerateSkillCopies, type SkillCopy } from "../skills-remove.ts";
+import { enumerateSkillCopies, SkillRemoveError, type SkillCopy } from "../skills-remove.ts";
 import {
   plainDisplayName,
   plainImportedSource,
@@ -307,7 +307,13 @@ export function loadBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
   if (!check.ok) return check.outcome;
   const { name, mode } = check;
   const home = opts.home ?? homedir();
-  const r = resolveWinning(name, opts);
+  let r;
+  try {
+    r = resolveWinning(name, opts);
+  } catch (e) {
+    if (e instanceof SkillRemoveError) return fail(422, "skill_edit_too_large", e.message, "That skills folder has too many entries for the editor to check completely, so nothing was opened or changed. Trim that folder, then try again.");
+    throw e;
+  }
   if (!r) {
     return fail(404, "skill_edit_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, `${BRAND.proseName} could not find that skill — it may have been removed. Reload the page to see the current list. Nothing was changed.`);
   }
@@ -448,7 +454,13 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
   if (instructions.length > SKILL_EDIT_INSTRUCTIONS_CAP) {
     return fail(400, "skill_edit_instructions_too_long", `instructions are ${instructions.length} chars; ${SKILL_EDIT_INSTRUCTIONS_CAP} is the most ${BRAND.proseName} will read from one skill`, `Those instructions are too long (${instructions.length} characters; ${SKILL_EDIT_INSTRUCTIONS_CAP} is the most ${BRAND.proseName} will read from one skill). Split the job into two skills, or trim the detail. Nothing was changed.`);
   }
-  const r = resolveWinning(name, opts);
+  let r;
+  try {
+    r = resolveWinning(name, opts);
+  } catch (e) {
+    if (e instanceof SkillRemoveError) return fail(422, "skill_edit_too_large", e.message, "That skills folder has too many entries for the editor to check completely, so nothing was opened or changed. Trim that folder, then try again.");
+    throw e;
+  }
   if (!r) {
     return fail(404, "skill_edit_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, `${BRAND.proseName} could not find that skill — it may have been removed. Reload the page to see the current list. Nothing was changed.`);
   }

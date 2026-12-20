@@ -4,8 +4,9 @@
 // skills/commands/hooks folders RA already loads; validation checks
 // the manifest shape, referenced files, and hook config validity.
 
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { readJsonFileBounded, readTextFileHead } from "../server/bounded-json.ts";
+import { readDirNamesOrRefuse, scanDirBounded } from "../server/bounded-dir.ts";
 import { dirname, join } from "node:path";
 import { validateHooksConfig } from "../hooks/config.ts";
 import { BRAND } from "../brand.ts";
@@ -17,6 +18,10 @@ import { canonicalManifestBytes, parseDigestPin, shortDigest, treeDigest, Plugin
 // empty-markdown check head-reads only.
 export const PLUGIN_MANIFEST_MAX_BYTES = 1024 * 1024;
 export const PLUGIN_MD_HEAD_MAX_BYTES = 64 * 1024;
+/** W1-m residual PROVISIONAL: per-directory streaming cap for the
+ *  content/empty-markdown scans; past it validation errors by name
+ *  instead of materialising the directory or checking a subset. */
+export const PLUGIN_DIR_MAX_ENTRIES = 4096;
 
 export interface PluginIssue {
   severity: "error" | "warning";
@@ -102,13 +107,31 @@ export function validatePluginPath(path: string): PluginValidation {
     }
   }
   if (isDir) {
-    const entries = readdirSync(path);
-    const hasContent = entries.some((e) => ["skills", "commands", "hooks", "agents"].includes(e) || e.endsWith(".md") || e.endsWith(".ts") || e.endsWith(".js"));
-    if (!hasContent) err("plugin directory has no loadable content (expected skills/, commands/, hooks/, agents/, or an entry file)");
+    let hasContent = false;
+    try {
+      const scan = scanDirBounded(path, PLUGIN_DIR_MAX_ENTRIES, (e) => {
+        if (["skills", "commands", "hooks", "agents"].includes(e) || e.endsWith(".md") || e.endsWith(".ts") || e.endsWith(".js")) {
+          hasContent = true;
+          return false;
+        }
+      });
+      if (!hasContent && scan.truncated) err(`plugin directory has more than ${PLUGIN_DIR_MAX_ENTRIES} entries — too many to validate completely; trim it or raise the cap deliberately`);
+      else if (!hasContent) err("plugin directory has no loadable content (expected skills/, commands/, hooks/, agents/, or an entry file)");
+    } catch {
+      err(`plugin directory is not a readable directory: ${path}`);
+    }
     for (const sub of ["skills", "commands"]) {
       const subDir = join(path, sub);
       if (existsSync(subDir)) {
-        for (const f of readdirSync(subDir)) {
+        let files: string[];
+        try {
+          files = readDirNamesOrRefuse(subDir, PLUGIN_DIR_MAX_ENTRIES, () =>
+            new Error(`${sub}/ has more than ${PLUGIN_DIR_MAX_ENTRIES} entries — too many to validate completely; trim it or raise the cap deliberately`));
+        } catch (e) {
+          err(e instanceof Error && e.message.includes("too many to validate") ? e.message : `${sub}/ is not a readable directory`);
+          continue;
+        }
+        for (const f of files) {
           if (f.endsWith(".md")) {
             const head = readTextFileHead(join(subDir, f), PLUGIN_MD_HEAD_MAX_BYTES);
             if (!head.ok) err(`${sub}/${f} is ${head.reason} (not a readable regular file)`);

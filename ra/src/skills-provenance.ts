@@ -10,8 +10,9 @@
 // no surface ever presents imported code as RA-vouched.
 
 import { createHash } from "node:crypto";
-import { readdirSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { readFileBounded, readJsonFileBounded } from "./server/bounded-json.ts";
+import { readDirEntriesBounded } from "./server/bounded-dir.ts";
 
 /** W1-m residual (2026-12-20), PROVISIONAL caps: manifest (import
  * writes <=64 file records) and per-file hash verification (import
@@ -20,6 +21,9 @@ import { readFileBounded, readJsonFileBounded } from "./server/bounded-json.ts";
  * the record is tampered without being read at all. */
 export const IMPORT_MANIFEST_MAX_BYTES = 1024 * 1024;
 export const PROVENANCE_VERIFY_MAX_BYTES = 8 * 1024 * 1024;
+/** W1-m residual PROVISIONAL: scripts/ tamper scan streaming cap;
+ *  past it the scan flags unverifiable instead of a silent subset. */
+export const PROVENANCE_SCRIPTS_MAX_ENTRIES = 4096;
 import { join } from "node:path";
 
 export const IMPORT_MANIFEST = ".ra-import.json";
@@ -123,10 +127,12 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
   }
   const known = new Set(m.files.map((f) => f.path));
   try {
-    for (const entry of readdirSync(join(skillDir, "scripts"), { withFileTypes: true })) {
+    const scan = readDirEntriesBounded(join(skillDir, "scripts"), PROVENANCE_SCRIPTS_MAX_ENTRIES);
+    for (const entry of scan.entries) {
       const rel = `scripts/${entry.name}`;
       if (entry.isFile() && !known.has(rel)) tampered.push(`${rel} (added after import)`);
     }
+    if (scan.truncated) tampered.push(`scripts/ (more than ${PROVENANCE_SCRIPTS_MAX_ENTRIES} entries — too many to verify since import)`);
   } catch { /* no scripts dir: nothing added */ }
   return {
     source: m.source,

@@ -30,7 +30,7 @@
 //     cleaning up a broken skill is the point. The plan says it is
 //     broken and why.
 
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync, type Dirent } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
   parseSkillFrontmatter,
@@ -41,6 +41,7 @@ import {
 } from "./skills.ts";
 import { sha256Hex, skillProvenance, type SkillProvenance } from "./skills-provenance.ts";
 import { readTextFileBounded } from "./server/bounded-json.ts";
+import { readDirEntriesOrRefuse, scanDirBounded } from "./server/bounded-dir.ts";
 import { skillUsageCounts, type SkillUsageCount } from "./skills-usage.ts";
 
 export type SkillRemoveOrigin = "user" | "project";
@@ -64,7 +65,13 @@ export class SkillRemoveError extends Error {
 }
 
 /** Inventory caps: a skill folder past these is deleted by hand. */
-export const REMOVE_CAPS = { files: 2_000, bytes: 256 * 1024 * 1024, nameChars: 256 } as const;
+export const REMOVE_CAPS = {
+  files: 2_000, bytes: 256 * 1024 * 1024, nameChars: 256,
+  // W1-m residual PROVISIONAL: streaming per-directory caps — one
+  // huge directory refuses by name instead of materialising whole
+  // before the file cap / exact-name match could fire.
+  dirEntries: 2_000, sourceDirEntries: 4_096,
+} as const;
 
 /** One copy of a skill name found during enumeration. */
 export interface SkillCopy {
@@ -144,14 +151,27 @@ function isOwnedDir(skillsDir: string): boolean {
 export function enumerateSkillCopies(name: string, cwd: string, opts: SkillDiscoveryOptions = {}): SkillCopy[] {
   const copies: SkillCopy[] = [];
   for (const { source, dir } of skillDirs(cwd, opts)) {
-    let entries;
+    // Stream looking for the exact name only (unique per directory,
+    // so stopping at the match is complete). Past the cap with no
+    // match, absence cannot be claimed — refuse by name rather than
+    // present a subset scan as "no such copy" (hidden/revealed
+    // copies ride this enumeration).
+    let match: Dirent | undefined;
+    let scan;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      scan = scanDirBounded(dir, REMOVE_CAPS.sourceDirEntries, (entryName, entry) => {
+        if (entryName === name) { match = entry; return false; }
+      });
     } catch {
       continue; // missing/unreadable source dir: not an error
     }
-    for (const entry of entries) {
-      if (entry.name !== name) continue; // exact match only, never a path
+    if (!match && scan.truncated) {
+      throw new SkillRemoveError(
+        "too-large",
+        `ra skills remove: skills folder ${dir} has more than ${REMOVE_CAPS.sourceDirEntries} entries — too many to check completely for '${name}'; trim that folder or delete by hand (nothing removed)`,
+      );
+    }
+    for (const entry of match ? [match] : []) {
       const skillDir = join(dir, entry.name);
       const path = join(skillDir, "SKILL.md");
       if (entry.isSymbolicLink()) {
@@ -210,7 +230,11 @@ function inventory(skillDir: string, name: string): Inventory {
   let totalBytes = 0;
   let skillMdSha256 = "";
   const walk = (dir: string, rel: string): void => {
-    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    const entries = readDirEntriesOrRefuse(dir, REMOVE_CAPS.dirEntries, () =>
+      new SkillRemoveError(
+        "too-large",
+        `ra skills remove: skill '${name}' folder ${skillDir} is too large to remove safely here (over ${REMOVE_CAPS.files} files or ${REMOVE_CAPS.bytes} bytes) — delete that one folder by hand if you mean it (nothing removed)`,
+      )).sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const childRel = rel ? `${rel}/${entry.name}` : entry.name;
       const child = join(dir, entry.name);

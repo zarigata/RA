@@ -13,7 +13,8 @@
 // Opt out with RA_NO_TELEMETRY=1. Recording never throws: telemetry must
 // not break the run it is counting.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { readTextFileTail } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -39,12 +40,20 @@ export interface SkillUsageReport {
   counts: Map<string, SkillUsageCount>;
   /** Lines in the store that did not parse (counted, never hidden). */
   skippedLines: number;
+  /** True when only the newest tail was counted (oversize store) —
+   * counts are then a floor, never presented as the whole store. */
+  truncated: boolean;
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 const SURFACES = new Set<string>(["cli", "agent", "slash", "board"]);
 /** Rotate (keep one .old) past this size so the store stays bounded. */
 export const USAGE_ROTATE_BYTES = 8 * 1024 * 1024;
+/** W1-m residual (2026-12-20), PROVISIONAL: counts read at most the
+ * newest 16 MiB (2x the rotation size, so a store RA wrote itself
+ * always counts whole); a pre-seeded huge/fifo store cannot OOM or
+ * hang the Board/CLI, and truncation is reported, not hidden. */
+export const USAGE_READ_MAX_BYTES = 16 * 1024 * 1024;
 
 export function skillUsagePath(opts: SkillUsageOptions = {}): string {
   return join(opts.home ?? userHome(), ".ra", "skill-usage.jsonl");
@@ -71,12 +80,9 @@ export function recordSkillUse(name: string, surface: SkillUseSurface, opts: Ski
 export function skillUsageCounts(opts: SkillUsageOptions = {}): SkillUsageReport {
   const counts = new Map<string, SkillUsageCount>();
   let skippedLines = 0;
-  let raw: string;
-  try {
-    raw = readFileSync(skillUsagePath(opts), "utf-8");
-  } catch {
-    return { counts, skippedLines };
-  }
+  const bounded = readTextFileTail(skillUsagePath(opts), USAGE_READ_MAX_BYTES);
+  if (!bounded.ok) return { counts, skippedLines, truncated: false };
+  const raw = bounded.text;
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     try {
@@ -94,5 +100,5 @@ export function skillUsageCounts(opts: SkillUsageOptions = {}): SkillUsageReport
       skippedLines++;
     }
   }
-  return { counts, skippedLines };
+  return { counts, skippedLines, truncated: bounded.truncated };
 }

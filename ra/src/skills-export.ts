@@ -16,9 +16,10 @@ import {
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import {
-  discoverSkills, type SkillDiscoveryOptions,
+  discoverSkills, SKILL_MD_MAX_BYTES, type SkillDiscoveryOptions,
 } from "./skills.ts";
 import { IMPORT_MANIFEST } from "./skills-provenance.ts";
+import { readTextFileBounded } from "./server/bounded-json.ts";
 import {
   droppedFieldsNote, portableExportSkillMd, type DroppedField,
 } from "./skills-portable.ts";
@@ -150,7 +151,11 @@ export function exportSkill(name: string, destDir: string, opts: SkillExportOpti
     refuse("collision", `ra skills export: '${targetDir}' already exists — exporting would replace it. Re-run with --force if that is what you mean (nothing exported)`);
   }
 
-  const raw = readFileSync(entry!.path, "utf-8");
+  const boundedMd = readTextFileBounded(entry!.path, SKILL_MD_MAX_BYTES);
+  if (!boundedMd.ok) {
+    refuse("invalid", `ra skills export: SKILL.md at ${entry!.path} is ${boundedMd.reason === "too_large" ? `${boundedMd.size} bytes, over the ${SKILL_MD_MAX_BYTES}-byte cap` : "not a readable regular file"} — refusing (nothing exported)`);
+  }
+  const raw = boundedMd!.text;
   const portable = portableExportSkillMd(raw, name);
   const { files: support, excluded } = collectSupport(skillDir);
   const files: StagedFile[] = [

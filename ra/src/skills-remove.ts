@@ -34,11 +34,13 @@ import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:f
 import { basename, dirname, join } from "node:path";
 import {
   parseSkillFrontmatter,
+  SKILL_MD_MAX_BYTES,
   skillDirs,
   type SkillDiscoveryOptions,
   type SkillSource,
 } from "./skills.ts";
 import { sha256Hex, skillProvenance, type SkillProvenance } from "./skills-provenance.ts";
+import { readTextFileBounded } from "./server/bounded-json.ts";
 import { skillUsageCounts, type SkillUsageCount } from "./skills-usage.ts";
 
 export type SkillRemoveOrigin = "user" | "project";
@@ -172,13 +174,14 @@ export function enumerateSkillCopies(name: string, cwd: string, opts: SkillDisco
       if (!NAME_RE.test(name)) {
         copy.problem = `skill name '${name}' is not a valid skill name (letters, digits, '-' and '_', starting with a letter or digit)`;
       } else {
-        try {
-          const fm = parseSkillFrontmatter(readFileSync(path, "utf-8"));
+        const bounded = readTextFileBounded(path, SKILL_MD_MAX_BYTES);
+        if (!bounded.ok) {
+          copy.problem = bounded.reason === "too_large" ? `SKILL.md is ${bounded.size} bytes, over the ${SKILL_MD_MAX_BYTES}-byte cap` : "unreadable (not a readable regular file)";
+        } else {
+          const fm = parseSkillFrontmatter(bounded.text);
           if (fm.name && fm.name !== name) copy.problem = `frontmatter name '${fm.name}' does not match folder name '${name}'`;
           else if (!fm.description) copy.problem = "description missing (frontmatter needs a one-line `description:`)";
           else copy.description = fm.description;
-        } catch (e) {
-          copy.problem = `unreadable (${e instanceof Error ? e.message : String(e)})`;
         }
       }
       const imported = skillProvenance(skillDir);
@@ -218,6 +221,15 @@ function inventory(skillDir: string, name: string): Inventory {
         rows.push(`dir ${childRel}`);
         walk(child, childRel);
       } else if (entry.isFile()) {
+        // W1-m residual: cap-check by stat BEFORE reading — one huge
+        // file must refuse by name, not OOM first and refuse after.
+        const size = lstatSync(child).size;
+        if (totalBytes + size > REMOVE_CAPS.bytes) {
+          throw new SkillRemoveError(
+            "too-large",
+            `ra skills remove: skill '${name}' folder ${skillDir} is too large to remove safely here (over ${REMOVE_CAPS.files} files or ${REMOVE_CAPS.bytes} bytes) — delete that one folder by hand if you mean it (nothing removed)`,
+          );
+        }
         const data = readFileSync(child);
         const sha = sha256Hex(data);
         if (childRel === "SKILL.md") skillMdSha256 = sha;

@@ -10,7 +10,16 @@
 // no surface ever presents imported code as RA-vouched.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
+import { readFileBounded, readJsonFileBounded } from "./server/bounded-json.ts";
+
+/** W1-m residual (2026-12-20), PROVISIONAL caps: manifest (import
+ * writes <=64 file records) and per-file hash verification (import
+ * caps files at 1 MiB / total 8 MiB). Oversize manifest reads as
+ * absent (same as invalid); a listed file whose size differs from
+ * the record is tampered without being read at all. */
+export const IMPORT_MANIFEST_MAX_BYTES = 1024 * 1024;
+export const PROVENANCE_VERIFY_MAX_BYTES = 8 * 1024 * 1024;
 import { join } from "node:path";
 
 export const IMPORT_MANIFEST = ".ra-import.json";
@@ -71,8 +80,9 @@ export function sha256Hex(data: Buffer | string): string {
 /** Read + shape-check a manifest; null when absent or not ours. Never throws. */
 export function readImportManifest(skillDir: string): SkillImportManifest | null {
   try {
-    const raw = readFileSync(join(skillDir, IMPORT_MANIFEST), "utf-8");
-    const m = JSON.parse(raw) as Partial<SkillImportManifest>;
+    const bounded = readJsonFileBounded(join(skillDir, IMPORT_MANIFEST), IMPORT_MANIFEST_MAX_BYTES);
+    if (!bounded.ok) return null;
+    const m = bounded.value as Partial<SkillImportManifest>;
     if (m.kind !== "ra-skill-import" || m.version !== 1) return null;
     if (typeof m.name !== "string" || typeof m.source !== "string" || typeof m.importedAt !== "string") return null;
     if (m.finalUrl !== undefined && typeof m.finalUrl !== "string") return null;
@@ -96,15 +106,20 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
   const tampered: string[] = [];
   for (const f of m.files) {
     const p = join(skillDir, ...f.path.split("/"));
-    if (!existsSync(p)) {
+    let size: number;
+    try {
+      const st = statSync(p);
+      if (!st.isFile()) { tampered.push(`${f.path} (unreadable since import)`); continue; }
+      size = st.size;
+    } catch {
       tampered.push(`${f.path} (missing since import)`);
       continue;
     }
-    try {
-      if (sha256Hex(readFileSync(p)) !== f.sha256) tampered.push(`${f.path} (changed since import)`);
-    } catch {
-      tampered.push(`${f.path} (unreadable since import)`);
-    }
+    if (size !== f.bytes) { tampered.push(`${f.path} (changed since import)`); continue; }
+    if (size > PROVENANCE_VERIFY_MAX_BYTES) { tampered.push(`${f.path} (too large to verify since import)`); continue; }
+    const bounded = readFileBounded(p, PROVENANCE_VERIFY_MAX_BYTES);
+    if (!bounded.ok) tampered.push(`${f.path} (unreadable since import)`);
+    else if (sha256Hex(bounded.buf) !== f.sha256) tampered.push(`${f.path} (changed since import)`);
   }
   const known = new Set(m.files.map((f) => f.path));
   try {

@@ -11,7 +11,16 @@
 // never silently fall back to a lower-precedence skill of the same name:
 // the user wrote that file, so the error must point at it.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { readTextFileBounded } from "./server/bounded-json.ts";
+
+/** W1-m residual (2026-12-20), PROVISIONAL: SKILL.md read cap for
+ * discovery/get/strict-check. Import already caps at 256 KiB and
+ * injection truncates at 8,000 chars; 1 MiB leaves hand-written
+ * skills generous room while a huge/fifo SKILL.md in a project or
+ * compat dir can no longer OOM or hang discovery. Oversize is
+ * refused BY NAME in diagnostics and still claims its name. */
+export const SKILL_MD_MAX_BYTES = 1024 * 1024;
 import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 // ponytail: RA_PLUGIN_HOME seam shared with hook-shim — prod callers never set it.
@@ -162,13 +171,12 @@ export function discoverSkills(cwd = process.cwd(), opts: SkillDiscoveryOptions 
         diagnostics.push({ name, path: p, source, problem: `skill name '${name}' is not a valid skill name (letters, digits, '-' and '_', starting with a letter or digit)` });
         continue;
       }
-      let raw: string;
-      try {
-        raw = readFileSync(p, "utf-8");
-      } catch (e) {
-        diagnostics.push({ name, path: p, source, problem: `unreadable (${e instanceof Error ? e.message : String(e)})` });
+      const bounded = readTextFileBounded(p, SKILL_MD_MAX_BYTES);
+      if (!bounded.ok) {
+        diagnostics.push({ name, path: p, source, problem: bounded.reason === "too_large" ? `SKILL.md is ${bounded.size} bytes, over the ${SKILL_MD_MAX_BYTES}-byte cap — shrink it (nothing loaded)` : "unreadable (not a readable regular file)" });
         continue;
       }
+      const raw = bounded.text;
       const fm = parseSkillFrontmatter(raw);
       if (fm.name && fm.name !== name) {
         diagnostics.push({ name, path: p, source, problem: `frontmatter name '${fm.name}' does not match folder name '${name}'` });
@@ -214,11 +222,9 @@ export function getSkill(
   if (!NAME_RE.test(name)) return null;
   const entry = listSkills(cwd, opts).find((s) => s.name === name);
   if (!entry) return null;
-  try {
-    return { ...entry, body: skillBody(readFileSync(entry.path, "utf-8")) };
-  } catch {
-    return null; // became unreadable between discovery and read
-  }
+  const bounded = readTextFileBounded(entry.path, SKILL_MD_MAX_BYTES);
+  if (!bounded.ok) return null; // grew/became unreadable since discovery
+  return { ...entry, body: skillBody(bounded.text) };
 }
 
 /** The SKILL.md body (after frontmatter), capped for injection. */
@@ -359,8 +365,9 @@ export function checkSkillStrict(name: string, raw: string): SkillSpecFinding {
 /** Check every skill visible from `cwd` (project + user + bundled) against the strict spec. */
 export function checkSkillsStrict(cwd = process.cwd()): SkillSpecFinding[] {
   return listSkills(cwd).map((s) => {
-    try { return checkSkillStrict(s.name, readFileSync(s.path, "utf-8")); }
-    catch { return { skill: s.name, problems: ["unreadable"] }; }
+    const bounded = readTextFileBounded(s.path, SKILL_MD_MAX_BYTES);
+    if (!bounded.ok) return { skill: s.name, problems: [bounded.reason === "too_large" ? `SKILL.md too large (${bounded.size} bytes, cap ${SKILL_MD_MAX_BYTES})` : "unreadable"] };
+    return checkSkillStrict(s.name, bounded.text);
   });
 }
 

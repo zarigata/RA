@@ -1,0 +1,40 @@
+W1-m residual capture — skills read bounds
+(2026-12-20, RA build loop; non-UI slice, no Board screenshot)
+
+Audit verdict: REAL for discovery/provenance/usage/remove;
+import/export support-file walks already stat-capped + fifo-safe
+(isFile check before read), audited and left unchanged.
+- discoverSkills read every project/user/compat SKILL.md whole
+  unbounded on startup paths (huge OOM, fifo hang); getSkill and
+  checkSkillsStrict re-read unbounded
+- skillProvenance read the import manifest unbounded and
+  hash-read every manifest-listed file unbounded (a listed fifo
+  hung discovery; a grown file was read whole to learn it changed)
+- skillUsageCounts read the whole JSONL store unbounded (write
+  side rotates at 8 MiB, read side had no cap)
+- skills-remove inventory read each file BEFORE its byte-cap
+  check (one huge file OOMs before the refusal); enumerate read
+  SKILL.md unbounded; skills-export re-read SKILL.md unbounded
+
+Fix: stat-first caps via server/bounded-json, all PROVISIONAL:
+SKILL.md 1 MiB (import cap is 256 KiB, injection truncates at
+8,000 chars; oversize refused BY NAME in diagnostics and still
+claims its name — no silent fallback to a shadowed skill);
+import manifest 1 MiB (oversize = absent, same as invalid);
+provenance hash-verify 8 MiB with size-mismatch decided by stat
+alone (tampered, unread) and non-files named unreadable;
+usage counts tail-read newest 16 MiB (2x rotation size, so an
+RA-written store counts whole) with truncated:true reported;
+remove inventory cap-checks by stat before reading; export
+SKILL.md bounded, refusal named. Normal sizes unchanged.
+
+Proof: ra/tests/skills-read-bounds.test.ts 4/0 registered
+offline (sparse oversize, fifo, just-under-cap valid load,
+tail-count pins); pre-fix cap exports absent at HEAD e5f94c6.
+Scoped neighbours 226/0 across 9 files. Full-suite numbers in
+ROADMAP tick.
+
+Residual (next audit candidates, unverified): meta-watch daily/
+loop-health, compaction, experience-store, tui, bench/harvest,
+provider-health, steer, usage-lanes, escalation, sandbox
+pointers, cli.ts ad-hoc reads. Audit before claiming.

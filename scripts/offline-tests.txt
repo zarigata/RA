@@ -394,3 +394,4 @@ ra/tests/hook-pack-copy-bounds.test.ts
 ra/tests/team-swarm-workflow-read-bounds.test.ts
 ra/tests/harness-capability-read-bounds.test.ts
 ra/tests/config-readers-read-bounds.test.ts
+ra/tests/skills-read-bounds.test.ts

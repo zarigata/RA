@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSy
 import { join, relative, resolve, dirname, sep } from "node:path";
 import { redact } from "../../../anubis/src/redact.ts";
 import { snapshotFile } from "../server/checkpoint.ts";
+import { readFileBounded } from "../server/bounded-json.ts";
 import { outlineSymbols, formatOutline } from "../symbols.ts";
 import { diagnoseFile, formatDiagnostics, findLspServer, hasLspServer, LspClient } from "../diagnostics.ts";
 import { isLocalUrl } from "../airgap.ts";
@@ -38,6 +39,25 @@ export interface ToolContext {
   readFingerprints?: ReadFingerprints;
   /** P6.4: session-side full tool outputs for OUTPUT retrieval. */
   toolOutputs?: import("../tool-output.ts").ToolOutputStore;
+}
+
+/** Agent file-read caps (W1-m residual, 2026-12-20; PROVISIONAL,
+ *  director may retune): READ/OUTLINE/LSPDEFS/LSPREFS loaded the
+ *  whole file unbounded (a fifo blocked on open, a multi-GB file
+ *  OOM'd the agent before the 200-line slice ever applied), and
+ *  @mention text inlined unbounded into the prompt. Oversize /
+ *  non-file targets are now refused BY NAME with size + cap +
+ *  next step; normal sizes are byte-identical to before. */
+export const AGENT_FILE_READ_MAX_BYTES = 8 * 1024 * 1024;
+export const MENTION_TEXT_MAX_BYTES = 1024 * 1024;
+export const MENTION_TEXT_TOTAL_MAX_BYTES = 2 * 1024 * 1024;
+export const TOOL_READ_MAX_LINES = 2000;
+
+function agentReadRefusal(path: string, r: { reason: string; size?: number }): string {
+  if (r.reason === "too_large") {
+    return `Error: ${path} is too large to read whole (${r.size} bytes exceeds the ${AGENT_FILE_READ_MAX_BYTES}-byte agent read cap); use GREP to locate the part you need, or BASH with head/tail/sed for a bounded slice`;
+  }
+  return `Error: ${path} is not a readable regular file; READ/OUTLINE/LSP need a regular file (directories: use LIST)`;
 }
 
 export function safePath(cwd: string, p: string): string {
@@ -84,7 +104,9 @@ export async function toolLspNav(ctx: ToolContext, kind: "definition" | "referen
   const abs = safePath(ctx.cwd, path);
   assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
-  const src = readFileSync(abs, "utf-8");
+  const bounded = readFileBounded(abs, AGENT_FILE_READ_MAX_BYTES);
+  if (!bounded.ok) return agentReadRefusal(path, bounded);
+  const src = bounded.buf.toString("utf-8");
   const lines = src.split("\n");
   const symIdx = lines.findIndex((l) => new RegExp(`\\b${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(l));
   const server = findLspServer(path);
@@ -120,7 +142,9 @@ export function toolOutline(ctx: ToolContext, path: string): string {
   assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
-  const src = readFileSync(abs, "utf-8");
+  const bounded = readFileBounded(abs, AGENT_FILE_READ_MAX_BYTES);
+  if (!bounded.ok) return agentReadRefusal(path, bounded);
+  const src = bounded.buf.toString("utf-8");
   return `Outline of ${path}:\n${formatOutline(outlineSymbols(src))}`;
 }
 
@@ -134,11 +158,15 @@ export function toolRead(ctx: ToolContext, path: string, offset = 1, limit = 200
   }
   const st = statSync(abs);
   if (st.isDirectory()) return listDir(ctx, path);
-  const raw = readFileSync(abs);
+  const bounded = readFileBounded(abs, AGENT_FILE_READ_MAX_BYTES);
+  if (!bounded.ok) return agentReadRefusal(path, bounded);
+  const raw = bounded.buf;
   recordFingerprint(ctx, abs, raw);
+  const start = Number.isFinite(offset) ? Math.max(1, Math.floor(offset)) : 1;
+  const count = Number.isFinite(limit) ? Math.min(TOOL_READ_MAX_LINES, Math.max(1, Math.floor(limit))) : 200;
   const lines = raw.toString("utf-8").split("\n");
-  const slice = lines.slice(Math.max(0, offset - 1), offset - 1 + limit);
-  return redact(slice.map((l, i) => `${offset + i}|${l}`).join("\n")).text;
+  const slice = lines.slice(start - 1, start - 1 + count);
+  return redact(slice.map((l, i) => `${start + i}|${l}`).join("\n")).text;
 }
 
 
@@ -402,7 +430,8 @@ export async function toolGrep(ctx: ToolContext, pattern: string, globPat = "**/
     for await (const m of glob.scan({ cwd: ctx.cwd, onlyFiles: true })) {
       try {
         const path = safePath(ctx.cwd, m); assertFileAccess(path, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
-        if (readFileSync(path, "utf-8").includes(pattern)) hits.push(m);
+        const bounded = readFileBounded(path, AGENT_FILE_READ_MAX_BYTES);
+        if (bounded.ok && bounded.buf.toString("utf-8").includes(pattern)) hits.push(m);
       } catch {
         /* skip */
       }
@@ -883,6 +912,11 @@ export function expandMentionsWithImages(input: string, cwd: string): ExpandedMe
     refused.push(`${path} — ${reason}`);
     return `[image not attached: ${path} — ${reason}]${suffix}`;
   };
+  const refuseFile = (path: string, reason: string, suffix: string) => {
+    refused.push(`${path} — ${reason}`);
+    return `[file not inlined: ${path} — ${reason}]${suffix}`;
+  };
+  let inlinedTextBytes = 0;
   const text = input.replace(/@([^\s@]+)/g, (full, rawToken: string) => {
     // Skip email-like tokens and bare @.
     if (!rawToken || rawToken.includes("@")) return full;
@@ -896,7 +930,14 @@ export function expandMentionsWithImages(input: string, cwd: string): ExpandedMe
     const imageish = IMAGE_EXT.test(path);
     try {
       const abs = safePath(cwd, path);
-      if (!existsSync(abs) || statSync(abs).isDirectory()) {
+      if (existsSync(abs) && !statSync(abs).isFile()) {
+        // Fifo/device/socket: opening would block; name it, never open.
+        if (statSync(abs).isDirectory()) return full;
+        return imageish
+          ? refuse(path, "not a regular file", suffix)
+          : refuseFile(path, "not a regular file", suffix);
+      }
+      if (!existsSync(abs)) {
         // A missing image mention is named honestly (the user asked for
         // a picture; silence would let the model hallucinate one).
         // Missing non-image mentions stay literal (@scope/pkg, typos).
@@ -915,15 +956,30 @@ export function expandMentionsWithImages(input: string, cwd: string): ExpandedMe
         if (rangeM) return refuse(path, "line ranges don't apply to images; mention it without #L", suffix);
         if (/\.(svg|bmp)$/i.test(path)) return refuse(path, "svg/bmp aren't sent to vision models; convert to png/jpeg/webp", suffix);
         if (size > MAX_IMAGE_BYTES) return refuse(path, `${(size / 1048576).toFixed(1)} MB exceeds the ${MAX_IMAGE_BYTES / 1048576} MB attachment cap`, suffix);
-        const buf = readFileSync(abs);
+        const boundedImg = readFileBounded(abs, MAX_IMAGE_BYTES);
+        if (!boundedImg.ok) return refuse(path, "file grew past the attachment cap while reading", suffix);
+        const buf = boundedImg.buf;
         const mime = sniffImageMime(buf);
         if (!mime) return refuse(path, "file contents aren't a png/jpeg/gif/webp image", suffix);
         return attach(mime, buf);
       }
-      const buf = readFileSync(abs);
+      // Bounded at the image cap so a sniffed image under a text name
+      // still attaches; text inlining has its own tighter caps below.
+      const bounded = readFileBounded(abs, MAX_IMAGE_BYTES);
+      if (!bounded.ok) {
+        return refuseFile(path, `${size} bytes exceeds the ${MENTION_TEXT_MAX_BYTES}-byte mention inline cap; mention a #L range of a smaller file or ask the agent to GREP/READ it`, suffix);
+      }
+      const buf = bounded.buf;
       // A sniffed image under a non-image name attaches the same way.
       const sniffed = rangeM ? null : sniffImageMime(buf);
       if (sniffed) return attach(sniffed, buf);
+      if (buf.byteLength > MENTION_TEXT_MAX_BYTES) {
+        return refuseFile(path, `${buf.byteLength} bytes exceeds the ${MENTION_TEXT_MAX_BYTES}-byte mention inline cap; ask the agent to GREP/READ the part it needs`, suffix);
+      }
+      if (inlinedTextBytes + buf.byteLength > MENTION_TEXT_TOTAL_MAX_BYTES) {
+        return refuseFile(path, `mention inline total would exceed the ${MENTION_TEXT_TOTAL_MAX_BYTES}-byte per-turn cap`, suffix);
+      }
+      inlinedTextBytes += buf.byteLength;
       // Binary guard: NUL bytes in the head = not text; never inline garbage.
       if (buf.subarray(0, 8192).includes(0)) {
         refused.push(`${path} — binary file not inlined (${size} B)`);

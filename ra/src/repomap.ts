@@ -3,9 +3,17 @@
 // and git recency. Gives big-repo context without reading every file.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { outlineSymbols } from "./symbols.ts";
+import { readTextFileBounded } from "./server/bounded-json.ts";
+
+/** Per-file symbol-scan cap (W1-m residual, 2026-12-20; PROVISIONAL):
+ *  collectRepoEntries read up to 250 tracked sources whole and
+ *  unbounded — one generated multi-GB .ts OOM'd REPOMAP, a fifo
+ *  blocked it. Oversize/non-file entries stay listed with no
+ *  symbols (honest absence), normal files unchanged. */
+export const REPOMAP_FILE_MAX_BYTES = 1024 * 1024;
 
 const SOURCE_RE = /\.(ts|tsx|js|jsx|py|go|rs|rb|java|c|h|cpp)$/;
 
@@ -73,8 +81,9 @@ export function collectRepoEntries(cwd: string, maxFiles = 250): RepoMapEntry[] 
   for (const f of files) {
     let symbols: string[] = [];
     try {
-      const src = readFileSync(join(cwd, f), "utf-8");
-      symbols = outlineSymbols(src)
+      const bounded = readTextFileBounded(join(cwd, f), REPOMAP_FILE_MAX_BYTES);
+      if (!bounded.ok) throw new Error(bounded.reason);
+      symbols = outlineSymbols(bounded.text)
         .filter((s) => s.kind !== "import")
         .map((s) => s.name)
         .filter(Boolean);

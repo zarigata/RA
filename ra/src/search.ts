@@ -1,7 +1,8 @@
 // Semantic code search — a local TF-IDF vector index over the repo, with
 // incremental re-index on file change. No external embedding dependency.
 
-import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, lstatSync, statSync } from "node:fs";
+import { readTextFileBounded } from "./server/bounded-json.ts";
 import { join, relative } from "node:path";
 
 export interface IndexedDoc {
@@ -40,27 +41,59 @@ export function indexFile(path: string, content: string, mtime: number): Indexed
   return { path, terms: termFrequency(tokenize(content)), mtime };
 }
 
+/** Index bounds (W1-m residual, 2026-12-20; PROVISIONAL): the walk
+ *  read every matching file whole and unbounded, followed symlinked
+ *  directories (a loop recursed forever), and one unreadable entry
+ *  crashed the whole index. Now: per-file + doc-count + total-byte
+ *  + depth caps, symlinked dirs never followed (symlinked regular
+ *  files still index, bounded), non-files skipped unopened, entry
+ *  errors skip that entry. Normal trees index identically. */
+export const SEARCH_INDEX_FILE_MAX_BYTES = 1024 * 1024;
+export const SEARCH_INDEX_MAX_DOCS = 5000;
+export const SEARCH_INDEX_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
+export const SEARCH_INDEX_MAX_DEPTH = 32;
+
+export interface IndexLimits {
+  fileMaxBytes?: number;
+  maxDocs?: number;
+  totalMaxBytes?: number;
+  maxDepth?: number;
+}
+
 /** Recursively index a directory (skips node_modules, .git, and binary-ish files). */
-export function indexDirectory(root: string): IndexedDoc[] {
+export function indexDirectory(root: string, limits: IndexLimits = {}): IndexedDoc[] {
+  const fileMax = limits.fileMaxBytes ?? SEARCH_INDEX_FILE_MAX_BYTES;
+  const maxDocs = limits.maxDocs ?? SEARCH_INDEX_MAX_DOCS;
+  const totalMax = limits.totalMaxBytes ?? SEARCH_INDEX_TOTAL_MAX_BYTES;
+  const maxDepth = limits.maxDepth ?? SEARCH_INDEX_MAX_DEPTH;
   const docs: IndexedDoc[] = [];
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
+  let totalBytes = 0;
+  const walk = (dir: string, depth: number) => {
+    if (depth > maxDepth || docs.length >= maxDocs || totalBytes >= totalMax) return;
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      if (docs.length >= maxDocs || totalBytes >= totalMax) return;
       if (name === "node_modules" || name === ".git" || name === "dist" || name === "build") continue;
       const abs = join(dir, name);
-      const st = statSync(abs);
-      if (st.isDirectory()) {
-        walk(abs);
+      let lst;
+      try { lst = lstatSync(abs); } catch { continue; }
+      if (lst.isDirectory()) {
+        walk(abs, depth + 1);
       } else if (/\.(ts|tsx|js|jsx|py|go|rs|md|json|html|css)$/.test(name)) {
-        try {
-          const content = readFileSync(abs, "utf-8");
-          docs.push(indexFile(relative(root, abs), content, st.mtimeMs));
-        } catch {
-          /* skip unreadable */
-        }
+        // Symlinked dir never reaches here (lstat); a symlinked file
+        // indexes only if its target is a regular file within caps.
+        let st;
+        try { st = statSync(abs); } catch { continue; }
+        if (!st.isFile()) continue;
+        const bounded = readTextFileBounded(abs, Math.min(fileMax, totalMax - totalBytes));
+        if (!bounded.ok) continue;
+        totalBytes += bounded.bytes;
+        docs.push(indexFile(relative(root, abs), bounded.text, st.mtimeMs));
       }
     }
   };
-  walk(root);
+  walk(root, 0);
   return docs;
 }
 

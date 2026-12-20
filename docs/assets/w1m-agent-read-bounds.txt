@@ -1,0 +1,7 @@
+W1-m residual: agent file-read + repomap/search whole-file bounds (2026-12-20)
+READ/OUTLINE/LSPDEFS/LSPREFS: 8 MiB stat-first cap, fifo/non-file refused by name, offset/limit clamped (max 2000 lines).
+@mention text: 1 MiB/file + 2 MiB/turn inline caps, refused by name + recorded; sniffed images still attach (5 MiB image cap).
+REPOMAP: 1 MiB/file symbol scan; oversize listed with no symbols.
+Search index: 1 MiB/file, 5000 docs, 64 MiB total, depth 32; symlinked dirs not followed; bad entries skipped.
+Grep fallback: same 8 MiB bounded read. All caps PROVISIONAL. Non-UI surface, no Board screenshot.
+Proof: ra/tests/agent-read-bounds.test.ts 8/0.

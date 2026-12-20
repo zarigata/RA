@@ -35,7 +35,7 @@ import { applyReuseLadder } from "./reuse-ladder.ts";
 import { Scheduler } from "./scheduler.ts";
 import { reconcileUsage, usageFromError, type ReconciledUsage } from "./usage.ts";
 import { runToolWorker, validateLegionConfig, type LegionConfig } from "./tool-workers.ts";
-import { readProcOutputCapped } from "../proc-output.ts";
+import { armProcKill, readProcOutputCapped } from "../proc-output.ts";
 import type { LegionRunReport, LegionTask, LlmRunner, SubagentResult, SubagentRole, TreeEmitter } from "./types.ts";
 import { summarize, type HookRuntime } from "../hooks/index.ts";
 
@@ -134,10 +134,14 @@ export class LegionLead {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const [, err, code] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr), proc.exited]);
-    if (code !== 0) {
+    const kill = armProcKill(proc, 120_000);
+    let err, code: number;
+    try {
+      [, err, code] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr), proc.exited]);
+    } finally { kill.clear(); }
+    if (code !== 0 || kill.timedOut()) {
       // Named, never silent: fallback loses worktree isolation.
-      console.error(`legion: worktree isolation unavailable for task ${taskId} (git worktree add exit ${code}: ${err.text.trim().slice(-300) || "no stderr"}) — writer runs in the shared tree`);
+      console.error(`legion: worktree isolation unavailable for task ${taskId} (git worktree add ${kill.timedOut() ? "timed out after 120000ms" : `exit ${code}`}: ${err.text.trim().slice(-300) || "no stderr"}) — writer runs in the shared tree`);
       return { cwd: this.opts.cwd };
     }
     return { cwd: join(this.opts.cwd, rel), branch };

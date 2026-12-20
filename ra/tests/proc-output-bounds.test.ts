@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PROC_OUTPUT_CAP_BYTES, readProcOutputCapped, readTextCappedStrict } from "../src/proc-output.ts";
+import { PROC_OUTPUT_CAP_BYTES, PROC_TIMEOUT_CEILING_MS, PROC_TIMEOUT_DEFAULT_MS, armProcKill, readProcOutputCapped, readTextCappedStrict, resolveProcTimeoutMs } from "../src/proc-output.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { revertPilotFiles } from "../src/legion/pilot.ts";
@@ -138,5 +138,57 @@ describe("proc-output bounds", () => {
     const harvest = readFileSync(join(root, "bench/harvest.ts"), "utf-8");
     expect(harvest).toContain("maxBuffer: 16 * 1024 * 1024");
     expect(harvest).toContain("spawn error:");
+  });
+
+  test("armProcKill: hanging real child killed at bound, timedOut named", async () => {
+    const proc = Bun.spawn(["bun", "-e", "setInterval(()=>{},1000)"], { stdout: "pipe", stderr: "pipe" });
+    const kill = armProcKill(proc, 150);
+    const t0 = Date.now();
+    const code = await proc.exited;
+    kill.clear();
+    expect(kill.timedOut()).toBe(true);
+    expect(code).not.toBe(0);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
+  test("armProcKill: clear() before bound never kills a finishing child", async () => {
+    const proc = Bun.spawn(["bun", "-e", "console.log('ok')"], { stdout: "pipe", stderr: "pipe" });
+    const kill = armProcKill(proc, 60_000);
+    const [out, code] = await Promise.all([readProcOutputCapped(proc.stdout), proc.exited]);
+    kill.clear();
+    expect(code).toBe(0);
+    expect(out.text).toBe("ok\n");
+    expect(kill.timedOut()).toBe(false);
+  });
+
+  test("resolveProcTimeoutMs: hostile values fall back, oversized clamp, never unbounded", () => {
+    for (const bad of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(resolveProcTimeoutMs(bad)).toBe(PROC_TIMEOUT_DEFAULT_MS);
+    }
+    expect(resolveProcTimeoutMs(10 ** 12)).toBe(PROC_TIMEOUT_CEILING_MS);
+    expect(resolveProcTimeoutMs(250.9)).toBe(250);
+    expect(resolveProcTimeoutMs(undefined, 30_000)).toBe(30_000);
+    expect(resolveProcTimeoutMs(undefined, Number.NaN)).toBe(PROC_TIMEOUT_DEFAULT_MS);
+  });
+
+  test("source pins: every async/sync subprocess site carries a time bound", () => {
+    const root = join(import.meta.dir, "..", "src");
+    const read = (f: string) => readFileSync(join(root, f), "utf-8");
+    // Async sites that had capped output but no kill timer.
+    expect(read("workflows/runner.ts")).toContain("armProcKill(proc, WORKFLOW_CHECK_TIMEOUT_MS)");
+    expect(read("workflows/runner.ts")).toContain("timed out after ${WORKFLOW_CHECK_TIMEOUT_MS}ms (killed)");
+    expect(read("packs/proof.ts")).toContain("armProcKill(proc, PROOF_GIT_TIMEOUT_MS)");
+    expect(read("legion/lead.ts")).toContain("armProcKill(proc, 120_000)");
+    expect(read("legion/pilot.ts")).toContain("armProcKill(proc, 60_000)");
+    // Sync sites that had no timeout and/or default 1 MiB pipe.
+    const tasks = read("benchmark/external/tasks.ts");
+    expect(tasks).toContain("timeout: POLYGLOT_CLONE_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024");
+    expect(tasks).toContain("polyglot benchmark clone failed");
+    const harvest = read("bench/harvest.ts");
+    expect(harvest).toContain("timeout: 60_000, maxBuffer: 64 * 1024 * 1024");
+    expect(harvest).toContain("timeout: 300_000, maxBuffer: 256 * 1024 * 1024");
+    expect(read("tribunal.ts")).toContain('ls-files", "--others", "--exclude-standard"], { cwd, encoding: "utf-8", timeout: 15000, maxBuffer: 4 * 1024 * 1024 }');
+    expect(read("hardware.ts")).toContain("timeout: 5000, maxBuffer: 1024 * 1024");
+    expect(read("tui/app.ts")).toContain("timeout: 1500, maxBuffer: 64 * 1024");
   });
 });

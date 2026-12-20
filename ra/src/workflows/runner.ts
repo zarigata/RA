@@ -47,7 +47,10 @@ import {
   type WorkflowStep,
 } from "./types.ts";
 import { ancestorsOf, dependencyGraph, validateWorkflow } from "./validate.ts";
-import { readProcOutputCapped } from "../proc-output.ts";
+import { armProcKill, readProcOutputCapped } from "../proc-output.ts";
+
+/** Gate command/test check kill bound. PROVISIONAL. */
+export const WORKFLOW_CHECK_TIMEOUT_MS = 600_000;
 
 /** PROVISIONAL head cap for file-contains gate checks (W1-m). */
 export const WORKFLOW_FILE_CONTAINS_HEAD_BYTES = 4 * 1024 * 1024;
@@ -545,11 +548,20 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
           : ["bun", "test", ...((renderValue(check.files ?? [], ctx) as string[]) ?? [])];
         const cwd = check.cwd ? join(opts.cwd, check.cwd) : opts.cwd;
         const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe" });
-        const [out, err] = await Promise.all([readProcOutputCapped(proc.stdout).then((o) => o.text), readProcOutputCapped(proc.stderr).then((o) => o.text)]);
-        const code = await proc.exited;
-        pass = code === 0;
+        // W1-m: capped output does not bound time — a hanging check
+        // held the whole workflow forever. PROVISIONAL bound (test
+        // checks may run real suites); timeout named, never a pass.
+        const kill = armProcKill(proc, WORKFLOW_CHECK_TIMEOUT_MS);
+        let out: string, err: string, code: number;
+        try {
+          [out, err] = await Promise.all([readProcOutputCapped(proc.stdout).then((o) => o.text), readProcOutputCapped(proc.stderr).then((o) => o.text)]);
+          code = await proc.exited;
+        } finally { kill.clear(); }
+        pass = code === 0 && !kill.timedOut();
         const tail = `${out}${err}`.trim().split("\n").slice(-6).join("\n");
-        detail = `${argv.join(" ")} → exit ${code}${tail ? `\n${tail}` : ""}`;
+        detail = kill.timedOut()
+          ? `${argv.join(" ")} → timed out after ${WORKFLOW_CHECK_TIMEOUT_MS}ms (killed)${tail ? `\n${tail}` : ""}`
+          : `${argv.join(" ")} → exit ${code}${tail ? `\n${tail}` : ""}`;
       } else if (check.kind === "file-exists") {
         pass = existsSync(join(opts.cwd, renderTemplate(check.path, ctx)));
         detail = `${check.path} ${pass ? "exists" : "missing"}`;

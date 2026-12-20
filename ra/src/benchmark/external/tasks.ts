@@ -203,17 +203,30 @@ export function parseMbppPlus(rawTasks: MbppRaw[]): ExternalTask[] {
   });
 }
 
+/** Polyglot clone kill bound. PROVISIONAL. */
+export const POLYGLOT_CLONE_TIMEOUT_MS = 600_000;
+
 /** Clone (sparse, python track only) or reuse the polyglot benchmark cache. */
 export function ensurePolyglot(cacheDir: string): string {
   const p = join(cacheDir, "polyglot-benchmark");
   if (!existsSync(join(p, "python", "exercises", "practice"))) {
     mkdirSync(cacheDir, { recursive: true });
-    execFileSync(
-      "git",
-      ["clone", "--depth", "1", "--filter=blob:none", "--sparse", POLYGLOT_REPO, p],
-      { stdio: "pipe" },
-    );
-    execFileSync("git", ["-C", p, "sparse-checkout", "set", "python/exercises/practice"], { stdio: "pipe" });
+    // W1-m: network clone had no timeout (wedged remote hung forever)
+    // and the 1 MiB default pipe could ENOBUFS-kill a chatty clone.
+    // Bounds PROVISIONAL; failure named, never a partial cache trusted
+    // (the practice-dir existence check above re-clones next time).
+    try {
+      execFileSync(
+        "git",
+        ["clone", "--depth", "1", "--filter=blob:none", "--sparse", POLYGLOT_REPO, p],
+        { stdio: "pipe", timeout: POLYGLOT_CLONE_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
+      );
+      execFileSync("git", ["-C", p, "sparse-checkout", "set", "python/exercises/practice"], { stdio: "pipe", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+    } catch (e) {
+      const err = e as { code?: string; signal?: string; stderr?: Buffer };
+      const why = err.code === "ETIMEDOUT" || err.signal === "SIGTERM" ? `timed out after ${POLYGLOT_CLONE_TIMEOUT_MS}ms` : (err.stderr?.toString().trim().slice(-300) || String(e).slice(0, 300));
+      throw new Error(`polyglot benchmark clone failed: ${why}`);
+    }
   }
   return join(p, "python", "exercises", "practice");
 }

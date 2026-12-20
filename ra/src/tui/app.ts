@@ -587,7 +587,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
 
   const gitBranch = (): string => {
     try {
-      return execSync("git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD", { cwd: opts.cwd, timeout: 1500, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+      return execSync("git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD", { cwd: opts.cwd, timeout: 1500, maxBuffer: 64 * 1024, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
     } catch { return ""; }
   };
   let branchCache = "";

@@ -31,7 +31,7 @@ export interface HardwareInfo {
 export type ExecFn = (cmd: string, args: string[]) => string;
 
 const defaultExec: ExecFn = (cmd, args) =>
-  execFileSync(cmd, args, { encoding: "utf-8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+  execFileSync(cmd, args, { encoding: "utf-8", timeout: 5000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
 
 function detectVram(exec: ExecFn): VramInfo {
   try {

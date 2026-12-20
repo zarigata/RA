@@ -54,7 +54,7 @@ function clampCount(value: number | undefined, fallback: number, max: number): n
 }
 
 function git(repo: string, args: string[]): string {
-  return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
 }
 
 /** Small single-concern commits with tests, newest first. */
@@ -82,8 +82,8 @@ export function harvestCandidates(repo: string, scan = 200): HarvestCandidate[] 
 
 function extractTree(repo: string, rev: string, dest: string, keepTestFiles: string[]): void {
   mkdirSync(dest, { recursive: true });
-  const tar = execFileSync("git", ["-C", repo, "archive", rev], { maxBuffer: 256 * 1024 * 1024 });
-  execFileSync("tar", ["-x", "-C", dest], { input: tar });
+  const tar = execFileSync("git", ["-C", repo, "archive", rev], { timeout: 300_000, maxBuffer: 256 * 1024 * 1024 });
+  execFileSync("tar", ["-x", "-C", dest], { input: tar, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 });
   for (const p of EXCLUDE_PREFIXES) rmSync(join(dest, p), { recursive: true, force: true });
   // Verify runs only the harvested tests: other test files and
   // binary assets are dead weight in the worktree (and in the repo).

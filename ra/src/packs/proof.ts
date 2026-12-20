@@ -31,7 +31,10 @@ import { ANUBIS_HOME } from "../paths.ts";
 import { HookRuntime } from "../hooks/runtime.ts";
 import { validateHooksConfig } from "../hooks/config.ts";
 import type { HookDef } from "../hooks/types.ts";
-import { readProcOutputCapped } from "../proc-output.ts";
+import { armProcKill, readProcOutputCapped } from "../proc-output.ts";
+
+/** Fleet-snapshot git read kill bound. PROVISIONAL. */
+export const PROOF_GIT_TIMEOUT_MS = 30_000;
 
 /**
  * Hooks for a pack run (P4.8): ra.json hooks first (user policy), then
@@ -60,7 +63,13 @@ export interface FleetSnapshot {
 
 async function gitRead(root: string, argv: string[]): Promise<string> {
   const proc = Bun.spawn(["git", "--no-optional-locks", ...argv], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  const [out] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr), proc.exited]);
+  // W1-m: a wedged git (fsmonitor/lock) held the snapshot forever.
+  const kill = armProcKill(proc, PROOF_GIT_TIMEOUT_MS);
+  let out;
+  try {
+    [out] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr), proc.exited]);
+  } finally { kill.clear(); }
+  if (kill.timedOut()) throw new Error(`git ${argv[0]} timed out after ${PROOF_GIT_TIMEOUT_MS}ms — snapshot refused, not partial`);
   // A truncated porcelain would hash as false drift evidence — refuse
   // by name instead of returning partial truth.
   if (out.truncated) throw new Error(`git ${argv[0]} output exceeded ${out.totalBytes} bytes cap — snapshot refused, not partial`);

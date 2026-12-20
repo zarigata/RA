@@ -117,3 +117,40 @@ export async function readTextCappedStrict(
   }
   return text + decoder.decode();
 }
+
+/** Default kill bound for a child with no caller-declared timeout. PROVISIONAL. */
+export const PROC_TIMEOUT_DEFAULT_MS = 120_000;
+/** Ceiling: an injected timeout can widen but never disable the guard. PROVISIONAL. */
+export const PROC_TIMEOUT_CEILING_MS = 3_600_000;
+
+/** Hostile timeout values fall back; oversized clamp. Never unbounded. */
+export function resolveProcTimeoutMs(ms: number | undefined, fallback: number = PROC_TIMEOUT_DEFAULT_MS): number {
+  const fb = Number.isFinite(fallback) && fallback > 0 ? Math.min(fallback, PROC_TIMEOUT_CEILING_MS) : PROC_TIMEOUT_DEFAULT_MS;
+  if (ms === undefined || !Number.isFinite(ms) || ms <= 0) return fb;
+  return Math.min(Math.floor(ms), PROC_TIMEOUT_CEILING_MS);
+}
+
+export interface ProcKillArm {
+  /** True once the kill timer fired (child was killed for exceeding the bound). */
+  timedOut(): boolean;
+  /** Disarm after the child exits on its own. */
+  clear(): void;
+}
+
+/**
+ * Arm a kill timer on a spawned child (W1-m: capped output alone does
+ * not bound time — a silent hanging child held its caller forever).
+ * Caller must clear() once the child exits; timedOut() lets failure
+ * detail name the timeout instead of a bare signal exit.
+ */
+export function armProcKill(proc: { kill(): void }, ms: number | undefined, fallback?: number): ProcKillArm {
+  let fired = false;
+  const timer = setTimeout(() => {
+    fired = true;
+    try { proc.kill(); } catch { /* already exited */ }
+  }, resolveProcTimeoutMs(ms, fallback));
+  return {
+    timedOut: () => fired,
+    clear: () => clearTimeout(timer),
+  };
+}

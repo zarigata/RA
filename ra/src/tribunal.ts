@@ -164,7 +164,7 @@ export function collectGitDiff(cwd: string): FileDiff[] | null {
   try {
     const tracked = execFileSync("git", ["diff", "HEAD", "--no-color"], { cwd, encoding: "utf-8", timeout: 15000, maxBuffer: 4 * 1024 * 1024 });
     const files = parseUnifiedDiff(tracked);
-    const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd, encoding: "utf-8", timeout: 15000 })
+    const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd, encoding: "utf-8", timeout: 15000, maxBuffer: 4 * 1024 * 1024 })
       .split("\n").map((s) => s.trim()).filter(Boolean);
     for (const rel of untracked.slice(0, 50)) {
       try {

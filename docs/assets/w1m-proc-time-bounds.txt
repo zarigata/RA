@@ -1,0 +1,8 @@
+W1-m subprocess time bounds — 2026-12-20 loop iteration
+armProcKill/resolveProcTimeoutMs in ra/src/proc-output.ts
+Wired: workflow gate check 600s, pack-proof git 30s, legion worktree 120s,
+pilot revert 60s, polyglot clone 600s+16MiB, harvest git 60s/archive+tar 300s,
+tribunal ls-files 4MiB, hardware 1MiB, TUI branch 64KiB (all PROVISIONAL).
+Proof: proc-output-bounds 17/0, neighbours 115/0, full ra offline temp-HOME
+5685 pass/2 skip/2 fail (pack-inventory temp-HOME x2, solo real-HOME 7/0)
+-> effective 5687/0/2skip; anubis 490 pass/5 skip/0.

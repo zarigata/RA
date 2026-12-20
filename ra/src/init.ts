@@ -3,9 +3,14 @@
 // with a doctor pass. Everything is idempotent: existing files are
 // never overwritten (named in the report instead).
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded, readTextFileHead } from "./server/bounded-json.ts";
 import { join } from "node:path";
 import { BRAND } from "./brand.ts";
+
+/** PROVISIONAL caps for repo-scan reads (W1-m residual). */
+export const SCAN_PACKAGE_JSON_MAX_BYTES = 4 * 1024 * 1024;
+export const SCAN_MAKEFILE_HEAD_BYTES = 1024 * 1024;
 
 export interface RepoScan {
   name: string;
@@ -27,8 +32,9 @@ export function scanRepo(cwd: string): RepoScan {
   const has = (f: string) => existsSync(join(cwd, f));
   if (has("package.json")) {
     languages.add("JavaScript/TypeScript");
-    try {
-      const pkg = JSON.parse(readFileSync(join(cwd, "package.json"), "utf-8")) as { scripts?: Record<string, string> };
+    const bounded = readJsonFileBounded(join(cwd, "package.json"), SCAN_PACKAGE_JSON_MAX_BYTES);
+    if (bounded.ok && bounded.value && typeof bounded.value === "object") {
+      const pkg = bounded.value as { scripts?: Record<string, string> };
       const pm = has("bun.lock") || has("bun.lockb") ? "bun" : has("pnpm-lock.yaml") ? "pnpm" : "npm";
       for (const [script, cmd] of Object.entries(pkg.scripts ?? {})) {
         if (/^(build|compile|bundle)$/.test(script)) build.push(`${pm} run ${script}  # ${cmd}`);
@@ -36,7 +42,7 @@ export function scanRepo(cwd: string): RepoScan {
         else if (/^(start|dev|serve)$/.test(script)) run.push(`${pm} run ${script}  # ${cmd}`);
       }
       if (!test.length && pm === "bun") test.push("bun test");
-    } catch { /* malformed package.json: scan continues without scripts */ }
+    } /* malformed/oversize package.json: scan continues without scripts */
   }
   if (has("go.mod")) { languages.add("Go"); build.push("go build ./..."); test.push("go test ./..."); }
   if (has("Cargo.toml")) { languages.add("Rust"); build.push("cargo build"); test.push("cargo test"); }
@@ -45,7 +51,8 @@ export function scanRepo(cwd: string): RepoScan {
     test.push("pytest");
   }
   if (has("Makefile")) {
-    const mk = readFileSync(join(cwd, "Makefile"), "utf-8");
+    const head = readTextFileHead(join(cwd, "Makefile"), SCAN_MAKEFILE_HEAD_BYTES);
+    const mk = head.ok ? head.text : "";
     if (/^build:/m.test(mk)) build.push("make build");
     if (/^test:/m.test(mk)) test.push("make test");
   }

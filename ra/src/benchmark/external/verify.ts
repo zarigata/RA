@@ -2,7 +2,7 @@
 // Every check runs the generated code against the suite's own asserts in a
 // sandboxed subprocess with a hard timeout — no network, no LLM in the loop.
 
-import { readdirSync, writeFileSync, rmSync, mkdirSync, cpSync } from "node:fs";
+import { readdirSync, writeFileSync, rmSync, mkdirSync, cpSync, lstatSync } from "node:fs";
 import { readTextFileBounded } from "../../server/bounded-json.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -19,6 +19,9 @@ export interface VerifyOutcome {
 const PY = process.env.RA_BENCH_PYTHON ?? "python3";
 /** PROVISIONAL cap for agent-written solution.py (W1-m residual). */
 export const SOLUTION_MAX_BYTES = 1024 * 1024;
+/** PROVISIONAL caps for polyglot scratch copies (W1-m residual). */
+export const POLYGLOT_COPY_FILE_MAX_BYTES = 4 * 1024 * 1024;
+export const POLYGLOT_COPY_TOTAL_MAX_BYTES = 16 * 1024 * 1024;
 
 /** Extract the first ```python fenced block from prose, else null. */
 export function extractPythonCode(text: string): string | null {
@@ -151,11 +154,31 @@ export async function polyglotCheck(
   if (!testFile) return { passed: false, reason: "no _test.py for exercise", failure: "harness" };
   const tmp = join(tmpdir(), `ra-polyglot-${process.pid}-${Date.now()}`);
   mkdirSync(tmp, { recursive: true });
-  for (const f of readdirSync(scratch)) {
-    if (!f.endsWith("_test.py")) cpSync(join(scratch, f), join(tmp, f));
+  try {
+    // Bounded copy (W1-m residual): agent scratch was cpSync'd whole —
+    // a huge file/dir/fifo could fill disk or block the verifier.
+    // Regular files only, per-file + total caps, refused by name.
+    let total = 0;
+    const copyBounded = (from: string, to: string): string | null => {
+      let st;
+      try { st = lstatSync(from); } catch { return `${from} unreadable`; }
+      if (!st.isFile()) return null; // dirs/fifos/symlinks never copied
+      if (st.size > POLYGLOT_COPY_FILE_MAX_BYTES) return `${from} too large (${st.size} bytes, cap ${POLYGLOT_COPY_FILE_MAX_BYTES})`;
+      total += st.size;
+      if (total > POLYGLOT_COPY_TOTAL_MAX_BYTES) return `scratch copy exceeds ${POLYGLOT_COPY_TOTAL_MAX_BYTES} bytes total (cap)`;
+      cpSync(from, to);
+      return null;
+    };
+    for (const f of readdirSync(scratch)) {
+      if (f.endsWith("_test.py")) continue;
+      const refusal = copyBounded(join(scratch, f), join(tmp, f));
+      if (refusal) return { passed: false, reason: `polyglot scratch copy refused: ${refusal}`, failure: "harness" };
+    }
+    const testRefusal = copyBounded(join(src, testFile), join(tmp, testFile));
+    if (testRefusal) return { passed: false, reason: `polyglot test copy refused: ${testRefusal}`, failure: "harness" };
+    const r = await runPython(join(tmp, testFile), { timeoutMs: 30_000 });
+    return outcomeFromResult(r);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
-  cpSync(join(src, testFile), join(tmp, testFile));
-  const r = await runPython(join(tmp, testFile), { timeoutMs: 30_000 });
-  rmSync(tmp, { recursive: true, force: true });
-  return outcomeFromResult(r);
 }

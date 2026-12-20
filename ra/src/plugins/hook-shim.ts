@@ -14,7 +14,8 @@
 
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { hookDefsDigest } from "./digest.ts";
 import { readProcOutputCapped } from "../proc-output.ts";
@@ -52,6 +53,15 @@ export interface HookDecision {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+// W1-m residual (2026-12-20): manifest + ra.json policy were whole-file
+// reads on the per-tool-call hook path — one huge/hostile file could OOM
+// or stall every tool call (fifo blocked too). Stat-first caps
+// PROVISIONAL, parity with import.ts manifest/config caps (defined here:
+// import.ts imports this module, so the reverse would cycle). Oversize/
+// corrupt manifest = no hooks run (fail-closed), refused by name.
+export const HOOK_MANIFEST_MAX_BYTES = 4 * 1024 * 1024;
+export const HOOK_CONFIG_MAX_BYTES = 1024 * 1024;
 
 /** Extract command handlers from a Claude hooks JSON value, keeping matchers. */
 export function extractHookCommands(hooksJson: Record<string, unknown>): RegisteredHook[] {
@@ -264,12 +274,12 @@ interface HookRecord {
  */
 export function loadEnabledHooks(home = homedir(), opts: { onRefuse?: (importId: string, reason: string) => void } = {}): Array<RegisteredHook & { importId: string }> {
   const manifestPath = join(home, ".ra", "imports.json");
-  let manifest: ManifestWithRuntime;
-  try {
-    manifest = JSON.parse(readFileSync(manifestPath, "utf-8")) as ManifestWithRuntime;
-  } catch {
+  const bounded = readJsonFileBounded(manifestPath, HOOK_MANIFEST_MAX_BYTES);
+  if (!bounded.ok) {
+    if (bounded.reason !== "missing") opts.onRefuse?.("(manifest)", `imports manifest ${bounded.reason}${bounded.size !== undefined ? ` (${bounded.size} bytes, cap ${HOOK_MANIFEST_MAX_BYTES})` : ""} — no imported hooks will run; fix or move it, then retry`);
     return [];
   }
+  const manifest = (bounded.value && typeof bounded.value === "object" ? bounded.value : {}) as ManifestWithRuntime;
   const out: Array<RegisteredHook & { importId: string }> = [];
   for (const rec of manifest.imports ?? []) {
     if (!rec.hooksEnabled || !Array.isArray(rec.hookDefs)) continue;
@@ -300,10 +310,11 @@ export function readHooksPolicy(cwd = process.cwd()): { hooks?: string } {
   const candidates = [process.env.RA_CONFIG, join(cwd, "ra.json"), join(cwd, "..", "ra.json"), join(cwd, "..", "..", "ra.json")];
   for (const p of candidates) {
     if (!p || !existsSync(p)) continue;
-    try {
-      const cfg = JSON.parse(readFileSync(p, "utf-8")) as { plugin_runtime?: { hooks?: string } };
+    const bounded = readJsonFileBounded(p, HOOK_CONFIG_MAX_BYTES);
+    if (bounded.ok && bounded.value && typeof bounded.value === "object") {
+      const cfg = bounded.value as { plugin_runtime?: { hooks?: string } };
       return cfg.plugin_runtime ?? {};
-    } catch { /* next candidate */ }
+    } /* oversize/corrupt/non-file: next candidate, never enables hooks */
   }
   return {};
 }

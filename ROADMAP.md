@@ -1914,6 +1914,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     packs/init package.json, skill-dir cpSync tree copy,
     small-invalid install-policy config legacy skip, polyglotCheck
     cpSync scratch copy — next audit candidates (unverified).
+  - [x] **W1-m residual: hook-shim, pack/init scan, tree-copy
+    bounds** **DONE 2026-12-20 (loop iteration):** named residual
+    of the bench/external slice, verdict real all five: hook-shim
+    manifest + ra.json policy whole-file on per-tool-call path,
+    packs/init + init scanRepo package.json/Makefile whole,
+    skill-dir cpSync unbounded tree, polyglotCheck cpSync agent
+    scratch (tmp leaked on throw), corrupt install-policy config
+    silently skipped (intended install_allow dropped, fail-open).
+    Now stat-first caps PROVISIONAL: hook manifest 4 MiB / config
+    1 MiB (bad manifest = no hooks, refused by name; policy never
+    enables from bad file), package.json 4 MiB presence-only
+    fallback named, Makefile 1 MiB head, skill tree preflight
+    64 MiB / 4096 entries symlinks lstat-counted never followed
+    (refused record before copy), polyglot regular-files only
+    4 MiB/file + 16 MiB total named harness fail + finally
+    cleanup, install-policy invalid JSON fails closed. Proof:
+    `ra/tests/hook-pack-copy-bounds.test.ts` 8/0 registered
+    offline, pre-fix control fails (surfaces absent); scoped
+    neighbours 139/0. Full ra offline temp-HOME 4,992 pass / 6
+    fail — 2 pack-inventory temp-HOME env + 1 brand-inventory
+    drift (regen) + 3 CLI-spawn 5s timeouts under contention;
+    solo reruns of all five files real-HOME 50/0 -> effective
+    4,998/0 (prior 4,990 + 8 new). Anubis 481/2skip/0. Capture
+    `docs/assets/w1m-hook-pack-copy-bounds.txt`. Non-UI, no
+    Board screenshot. Residual: remaining grep whole-file reads
+    (teams/swarm/harness stores/workflows/meta-watch/compaction/
+    experience/config-readers/skills-*/capability-registry/tui)
+    — next audit candidates (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

@@ -276,7 +276,10 @@ export function readInstallPolicy(home = homedir(), cwd = process.cwd()): Instal
     seen.add(p);
     const bounded = readJsonFileBounded(p, INSTALL_POLICY_CONFIG_MAX_BYTES);
     if (!bounded.ok) {
-      if (bounded.reason === "too_large" || bounded.reason === "unreadable") {
+      // Invalid JSON fails closed too (W1-m residual): silently skipping a
+      // corrupt config could drop an intended install_allow policy and
+      // proceed unrestricted — the legacy skip is retired.
+      if (bounded.reason !== "missing") {
         return { error: `install policy config ${p} is ${bounded.reason}${bounded.size !== undefined ? ` (${bounded.size} bytes, cap ${INSTALL_POLICY_CONFIG_MAX_BYTES})` : ""} — refusing installs until it is fixed (fail-closed)`, from: p };
       }
       continue;

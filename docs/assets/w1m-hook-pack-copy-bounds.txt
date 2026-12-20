@@ -1,0 +1,37 @@
+W1-m residual capture — hook-shim, pack/init scan, tree-copy bounds
+(2026-12-20, RA build loop; non-UI slice, no Board screenshot)
+
+Audit verdict: REAL, all named residuals from the bench/external slice.
+- plugins/hook-shim.ts imports manifest + ra.json policy whole-file on
+  the per-tool-call hook path (fifo blocked, huge file OOM'd)
+- packs/init.ts + init.ts scanRepo package.json / Makefile whole
+- plugins/import.ts skill-dir cpSync unbounded tree (disk-fill)
+- benchmark/external/verify.ts polyglotCheck cpSync agent scratch
+  whole (huge/dir/fifo), tmp dir leaked on throw
+- plugins/source-policy.ts corrupt install-policy config silently
+  skipped = intended install_allow dropped, installs unrestricted
+
+Fix: stat-first caps via server/bounded-json, all PROVISIONAL:
+hook manifest 4 MiB / config 1 MiB (oversize/corrupt manifest = no
+hooks run, refused by name via onRefuse; policy never enables from a
+bad file), package.json 4 MiB both detectors (presence-only fallback,
+named note in pack detect), Makefile 1 MiB head, skill tree preflight
+64 MiB / 4096 entries (symlinks counted by lstat, never followed;
+refused record before a byte copied), polyglot copy regular-files
+only 4 MiB/file + 16 MiB total named harness fail + finally cleanup,
+install-policy invalid JSON fails closed like oversize already did.
+Normal sizes unchanged.
+
+Proof: ra/tests/hook-pack-copy-bounds.test.ts 8/0 registered offline
+(literal cap pins, sparse oversize, fifo, symlink-not-followed,
+no-copy/no-enable/no-false-pass pins); pre-fix control fails
+(constants/surfaces absent). Scoped neighbours 139/0.
+Full-suite numbers in ROADMAP tick.
+
+Residual (next audit candidates, unverified): remaining whole-file
+reads from the 2026-12-20 grep — commands/teams tasks file, swarm
+manifest/gitdir, teams/board, harness defaults/audit/iterate/
+selector stores, workflows runs/runner, meta-watch daily/loop-health,
+compaction todos/plan, experience-store, approvals/mcp-cli/trust/
+brand-migration config reads, skills-provenance/usage/remove,
+capability-registry, tui app/legacy reads. Audit before claiming.

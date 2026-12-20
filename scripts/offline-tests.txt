@@ -390,3 +390,4 @@ ra/tests/startup-read-bounds.test.ts
 ra/tests/plugin-pack-read-bounds.test.ts
 ra/tests/bench-legion-read-bounds.test.ts
 ra/tests/bench-external-read-bounds.test.ts
+ra/tests/hook-pack-copy-bounds.test.ts

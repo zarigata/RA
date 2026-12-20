@@ -2,7 +2,7 @@
 // NEVER executes third-party code: declarative files are copied/remapped,
 // imperative plugins are listed with an honest note and skipped.
 
-import { cpSync, existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
@@ -60,6 +60,35 @@ export interface ImportRecord {
 export const IMPORT_MANIFEST_MAX_BYTES = 4 * 1024 * 1024;
 export const IMPORT_CONFIG_MAX_BYTES = 1024 * 1024;
 export const IMPORT_MD_MAX_BYTES = 1024 * 1024;
+// Skill-dir tree copy caps PROVISIONAL (W1-m residual): cpSync of a
+// foreign skill dir was unbounded — a huge tree could fill the disk
+// before any check ran. Preflight walk (symlinks counted, never
+// followed) refuses by name before a byte is copied.
+export const IMPORT_SKILL_TREE_MAX_BYTES = 64 * 1024 * 1024;
+export const IMPORT_SKILL_TREE_MAX_ENTRIES = 4096;
+
+/** Refusal reason if copying the tree at `root` would exceed caps, else null. */
+export function skillTreeCopyRefusal(root: string, maxBytes = IMPORT_SKILL_TREE_MAX_BYTES, maxEntries = IMPORT_SKILL_TREE_MAX_ENTRIES): string | null {
+  let bytes = 0, entries = 0;
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return `skill dir ${root} is not a readable directory — not copied`; }
+    for (const name of names) {
+      if (++entries > maxEntries) return `skill dir ${root} has more than ${maxEntries} entries (cap) — not copied; trim it or raise the cap deliberately`;
+      const abs = join(dir, name);
+      let st;
+      try { st = lstatSync(abs); } catch { return `skill dir entry ${abs} is unreadable — not copied`; }
+      if (st.isDirectory()) stack.push(abs);
+      else {
+        bytes += st.size;
+        if (bytes > maxBytes) return `skill dir ${root} exceeds ${maxBytes} bytes total (cap) — not copied; trim it or raise the cap deliberately`;
+      }
+    }
+  }
+  return null;
+}
 
 interface Manifest {
   imports: ImportRecord[];
@@ -386,6 +415,10 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
     // Copy the whole skill dir (SKILL.md + assets), then apply the
     // portable-context rule: foreign frontmatter fields RA does not
     // honour drop BY NAME in the report (original untouched).
+    const treeRefusal = skillTreeCopyRefusal(entry.path);
+    if (treeRefusal) {
+      return { record: { id, source: entry.source, kind: entry.kind, name: entry.name, originPath: entry.path, targetPath: null, importedAt: new Date().toISOString(), note: treeRefusal }, status: "refused", report: [treeRefusal] };
+    }
     targetPath = join(home, ".ra", "skills", entry.name);
     cpSync(entry.path, targetPath, { recursive: true });
     try {

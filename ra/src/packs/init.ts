@@ -5,9 +5,13 @@
 // scripts/deps decide test/typecheck/lint commands, never assumed.
 // Refuses to overwrite an existing pack file or RA.md.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { basename, join, resolve } from "node:path";
 import { defaultPacksDir, expandHome, validatePack, type ProjectPack } from "./pack.ts";
+
+/** PROVISIONAL cap for project package.json detection reads (W1-m). */
+export const PACK_PACKAGE_JSON_MAX_BYTES = 4 * 1024 * 1024;
 
 export interface DetectedLayout {
   languages: string[];
@@ -86,10 +90,13 @@ export function detectLayout(root: string): DetectedLayout {
 
   if (has(abs, "package.json")) {
     let pkg: Record<string, unknown> = {};
-    try {
-      pkg = JSON.parse(readFileSync(join(abs, "package.json"), "utf-8")) as Record<string, unknown>;
-    } catch {
-      layout.notes.push("package.json is not valid JSON — TS detection used file presence only.");
+    const bounded = readJsonFileBounded(join(abs, "package.json"), PACK_PACKAGE_JSON_MAX_BYTES);
+    if (bounded.ok && bounded.value && typeof bounded.value === "object" && !Array.isArray(bounded.value)) {
+      pkg = bounded.value as Record<string, unknown>;
+    } else {
+      layout.notes.push(bounded.ok || bounded.reason === "invalid"
+        ? "package.json is not valid JSON — TS detection used file presence only."
+        : `package.json ${bounded.reason}${bounded.size !== undefined ? ` (${bounded.size} bytes, cap ${PACK_PACKAGE_JSON_MAX_BYTES})` : ""} — TS detection used file presence only.`);
     }
     const deps = { ...((pkg.dependencies as Record<string, unknown>) ?? {}), ...((pkg.devDependencies as Record<string, unknown>) ?? {}) };
     const scripts = (pkg.scripts as Record<string, string>) ?? {};

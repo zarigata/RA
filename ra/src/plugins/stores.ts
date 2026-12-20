@@ -1,7 +1,8 @@
 // stores.ts — plugin store detector: scan known local store roots on disk and
 // return normalized entries for the importer. Read-only; never executes anything.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { readDirEntriesBounded } from "../server/bounded-dir.ts";
 import { readJsonFileBounded, readTextFileBounded, readTextFileHead } from "../server/bounded-json.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -36,8 +37,12 @@ export const STORE_JSON_MAX_BYTES = 1024 * 1024;
 export const STORE_TEXT_MAX_BYTES = 1024 * 1024;
 export const STORE_MD_HEAD_MAX_BYTES = 64 * 1024;
 
+/** PROVISIONAL per-dir scan cap for store detection (W1-m); the
+ *  MAX_ROOTS/MAX_ENTRIES downstream caps already truncate silently
+ *  by design, this only stops whole-dir materialisation first. */
+export const STORE_DIR_SCAN_MAX = 4096;
 function dirents(p: string) {
-  try { return readdirSync(p, { withFileTypes: true }); } catch { return []; }
+  try { return readDirEntriesBounded(p, STORE_DIR_SCAN_MAX).entries; } catch { return []; }
 }
 function readJson(p: string): Record<string, unknown> | null {
   const r = readJsonFileBounded(p, STORE_JSON_MAX_BYTES);
@@ -176,11 +181,13 @@ function clineEntries(home: string, cwd: string | undefined, out: StoreEntry[]):
   for (const dir of roots) mdFileEntries(dir, "rule", "cline", out);
   // Legacy single-file .clinerules (was markdown, now usually a dir).
   if (cwd) {
-    // Legacy single-file .clinerules (when it's a file, not a dir): readdirSync
-    // throws ENOTDIR → treat as one rule entry.
+    // Legacy single-file .clinerules (when it's a file, not a dir):
+    // stat, not a whole-dir read, decides → one rule entry.
     const legacy = join(cwd, ".clinerules");
     if (existsSync(legacy)) {
-      try { readdirSync(legacy); } catch {
+      let isDir = false;
+      try { isDir = statSync(legacy).isDirectory(); } catch { /* unreadable: treat as file entry, as before */ }
+      if (!isDir) {
         out.push({ source: "cline", kind: "rule", name: "clinerules", path: legacy, description: mdDescription(legacy) });
       }
     }

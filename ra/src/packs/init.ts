@@ -5,13 +5,16 @@
 // scripts/deps decide test/typecheck/lint commands, never assumed.
 // Refuses to overwrite an existing pack file or RA.md.
 
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { readDirEntriesBounded } from "../server/bounded-dir.ts";
 import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { basename, join, resolve } from "node:path";
 import { defaultPacksDir, expandHome, validatePack, type ProjectPack } from "./pack.ts";
 
 /** PROVISIONAL cap for project package.json detection reads (W1-m). */
 export const PACK_PACKAGE_JSON_MAX_BYTES = 4 * 1024 * 1024;
+/** PROVISIONAL per-dir scan cap for layout detection walks (W1-m). */
+export const PACK_INIT_DIR_SCAN_MAX = 4096;
 
 export interface DetectedLayout {
   languages: string[];
@@ -27,11 +30,13 @@ function has(root: string, rel: string): boolean {
   return existsSync(join(root, rel));
 }
 
-function findFile(root: string, name: string, maxDepth = 2): string | null {
+function findFile(root: string, name: string, maxDepth = 2, state?: { truncated: boolean }): string | null {
   const walk = (dir: string, depth: number): string | null => {
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      const r = readDirEntriesBounded(dir, PACK_INIT_DIR_SCAN_MAX);
+      entries = r.entries;
+      if (r.truncated && state) state.truncated = true;
     } catch {
       return null;
     }
@@ -50,12 +55,14 @@ function findFile(root: string, name: string, maxDepth = 2): string | null {
   return walk(root, 0);
 }
 
-function countFiles(root: string, pred: (name: string) => boolean, maxDepth = 3): number {
+function countFiles(root: string, pred: (name: string) => boolean, maxDepth = 3, state?: { truncated: boolean }): number {
   let n = 0;
   const walk = (dir: string, depth: number) => {
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      const r = readDirEntriesBounded(dir, PACK_INIT_DIR_SCAN_MAX);
+      entries = r.entries;
+      if (r.truncated && state) state.truncated = true;
     } catch {
       return;
     }
@@ -72,8 +79,9 @@ function countFiles(root: string, pred: (name: string) => boolean, maxDepth = 3)
 export function detectLayout(root: string): DetectedLayout {
   const abs = resolve(expandHome(root));
   const layout: DetectedLayout = { languages: [], notes: [] };
+  const scanState = { truncated: false };
 
-  const godotProject = findFile(abs, "project.godot");
+  const godotProject = findFile(abs, "project.godot", 2, scanState);
   if (godotProject) {
     const gameDir = godotProject.includes("/") ? godotProject.slice(0, godotProject.lastIndexOf("/")) : ".";
     const testsDir = has(abs, join(gameDir, "tests")) ? join(gameDir, "tests") : null;
@@ -82,7 +90,7 @@ export function detectLayout(root: string): DetectedLayout {
     if (!testsDir) layout.notes.push("Godot project has no tests/ dir — scoped suite omitted until suites exist.");
   }
 
-  const goMod = findFile(abs, "go.mod");
+  const goMod = findFile(abs, "go.mod", 2, scanState);
   if (goMod) {
     layout.go = { moduleDir: goMod.includes("/") ? goMod.slice(0, goMod.lastIndexOf("/")) : "." };
     layout.languages.push("go");
@@ -102,7 +110,7 @@ export function detectLayout(root: string): DetectedLayout {
     const scripts = (pkg.scripts as Record<string, string>) ?? {};
     const runner = has(abs, "bun.lockb") || has(abs, "bun.lock") ? "bun" : has(abs, "pnpm-lock.yaml") ? "pnpm" : has(abs, "yarn.lock") ? "yarn" : "npm";
     const hasEslint = "eslint" in deps || [".eslintrc.json", ".eslintrc.js", "eslint.config.js", "eslint.config.mjs", "eslint.config.ts"].some((f) => has(abs, f));
-    const testGlobs = countFiles(abs, (n) => n.endsWith(".test.ts")) > 0 ? ["**/*.test.ts"] : countFiles(abs, (n) => n.endsWith(".test.js")) > 0 ? ["**/*.test.js"] : ["**/*.test.ts"];
+    const testGlobs = countFiles(abs, (n) => n.endsWith(".test.ts"), 3, scanState) > 0 ? ["**/*.test.ts"] : countFiles(abs, (n) => n.endsWith(".test.js"), 3, scanState) > 0 ? ["**/*.test.js"] : ["**/*.test.ts"];
     layout.ts = {
       runner,
       hasTypeScript: "typescript" in deps || has(abs, "tsconfig.json"),
@@ -114,7 +122,7 @@ export function detectLayout(root: string): DetectedLayout {
     layout.languages.push(layout.ts.hasTypeScript ? "typescript" : "javascript");
   }
 
-  const luauFiles = countFiles(abs, (n) => n.endsWith(".luau"));
+  const luauFiles = countFiles(abs, (n) => n.endsWith(".luau"), 3, scanState);
   if (luauFiles > 0 || has(abs, "default.project.json")) {
     layout.luau = {
       rojoProject: has(abs, "default.project.json") ? "default.project.json" : null,
@@ -124,12 +132,13 @@ export function detectLayout(root: string): DetectedLayout {
     if (!layout.luau.rojoProject) layout.notes.push("Luau files present but no default.project.json — Rojo validation tool omitted.");
   }
 
-  const pyTests = countFiles(abs, (n) => /^test_.*\.py$/.test(n));
+  const pyTests = countFiles(abs, (n) => /^test_.*\.py$/.test(n), 3, scanState);
   if (pyTests > 0 || has(abs, "pyproject.toml")) {
     layout.python = { testDir: has(abs, "tests") ? "tests" : "." };
     layout.languages.push("python");
   }
 
+  if (scanState.truncated) layout.notes.push(`directory scan truncated at ${PACK_INIT_DIR_SCAN_MAX} entries/dir — layout detection may be partial.`);
   if (!layout.languages.length) layout.notes.push("No recognised layout detected — pack carries git tools only; add suites by hand.");
   return layout;
 }

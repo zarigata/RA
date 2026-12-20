@@ -32,7 +32,8 @@
 // runVerify. Metrics per §18; local-execution share is MEASURED
 // against the 80–95% design target, never assumed.
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { readDirNamesBounded, readDirNamesOrRefuse } from "../server/bounded-dir.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, loadUsage } from "../../../anubis/src/cost.ts";
@@ -46,6 +47,12 @@ import { endpointClassForModel, policyFromIntelligence, resolveIntelligence } fr
 import { RA_ROOT } from "../paths.ts";
 import { BENCH_MAX_STEPS, BENCH_META_MAX_BYTES, BENCH_ROWS_MAX_BYTES, BENCH_SUMMARY_MAX_BYTES, BENCH_TOOLS, buildScaffold } from "./run.ts";
 import { readJsonFileBounded, readTextFileBounded } from "../server/bounded-json.ts";
+
+/** PROVISIONAL per-dir scan cap (W1-m): worktree wipe + runs-dir
+ *  summary scan refuse a truncated subset by name — a partial wipe
+ *  overlays stale files, a partial runs scan can present a stale
+ *  run as latest. */
+export const HYBRID_DIR_SCAN_MAX = 4096;
 import { genericProfile } from "../harness/matrix.ts";
 import {
   cleanupWorktree,
@@ -796,7 +803,7 @@ async function runRecordedTask(
   const worktree = materialize(task, "fixture");
   try {
     if (solved) {
-      for (const e of readdirSync(worktree)) rmSync(join(worktree, e), { recursive: true, force: true });
+      for (const e of readDirNamesOrRefuse(worktree, HYBRID_DIR_SCAN_MAX, () => new Error(`hybrid worktree wipe refused: ${worktree} exceeds ${HYBRID_DIR_SCAN_MAX} top-level entries — partial wipe would overlay stale files`))) rmSync(join(worktree, e), { recursive: true, force: true });
       copyTree(join(task.dir, "solution"), worktree);
     }
     const verify = await runVerify(task, worktree);
@@ -946,7 +953,9 @@ export function listHybridSummaries(cwd = RA_ROOT, runsDir?: string): HybridSumm
   const dir = runsDir ?? hybridRunsDir(cwd);
   if (!existsSync(dir)) return [];
   const byRun = new Map<string, HybridSummary>();
-  for (const name of readdirSync(dir).sort().reverse()) {
+  const scan = readDirNamesBounded(dir, HYBRID_DIR_SCAN_MAX);
+  if (scan.truncated) throw new Error(`hybrid runs dir scan truncated at ${HYBRID_DIR_SCAN_MAX} entries (${dir}) — refusing a partial summary list that could present a stale run as latest`);
+  for (const name of scan.names.sort().reverse()) {
     if (!name.startsWith("hybrid-")) continue;
     if (name.endsWith("-summary.json")) {
       const r = readJsonFileBounded(join(dir, name), BENCH_SUMMARY_MAX_BYTES);

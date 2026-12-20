@@ -1,7 +1,8 @@
 // src/ui.ts — UI customization and color palettes (testable; user theme
 // files are the one filesystem read, user-tier only — see loadUserThemes)
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { scanDirBounded } from "../../ra/src/server/bounded-dir.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadUiOptIns, type UiOptInConfig } from "./config.ts";
@@ -234,6 +235,8 @@ export interface UserThemeOptions {
 }
 
 export const USER_THEME_MAX_FILES = 32;
+/** PROVISIONAL per-dir scan cap for the themes dir (W1-m). */
+export const USER_THEME_DIR_SCAN_MAX = 4096;
 export const USER_THEME_MAX_BYTES = 16 * 1024;
 export const USER_THEME_CONTRAST_FLOOR = 4.5;
 
@@ -261,12 +264,18 @@ function contrast(a: string, b: string): number {
 export function loadUserThemes(opts: UserThemeOptions = {}): UserThemesResult {
   const themes: ColorPalette[] = [];
   const problems: UserThemeProblem[] = [];
-  let entries: string[];
+  let entries: string[] = [];
+  let scanTruncated = false;
   try {
-    entries = readdirSync(userThemesDir(opts)).filter((f) => f.toLowerCase().endsWith(".json")).sort();
+    const r = scanDirBounded(userThemesDir(opts), USER_THEME_DIR_SCAN_MAX, (name) => {
+      if (name.toLowerCase().endsWith(".json")) entries.push(name);
+    });
+    scanTruncated = r.truncated;
+    entries.sort();
   } catch {
     return { themes, problems }; // no themes dir = no user themes, not an error
   }
+  if (scanTruncated) problems.push({ file: "(themes directory)", reason: `directory scan truncated at ${USER_THEME_DIR_SCAN_MAX} entries — theme list may be partial` });
   const seen = new Set<string>();
   entries.forEach((file, index) => {
     const refuse = (reason: string) => problems.push({ file, reason });

@@ -13,7 +13,8 @@
 // repo. Output lands in benchmarks/tasks/ownwork/ with provenance.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { readDirEntriesBounded } from "../server/bounded-dir.ts";
 import { join } from "node:path";
 import { readTextFileBounded } from "../server/bounded-json.ts";
 import { BENCH_TASK_MD_MAX_BYTES, runControl, type BenchTask } from "./tasks.ts";
@@ -90,7 +91,11 @@ function extractTree(repo: string, rev: string, dest: string, keepTestFiles: str
   let scanned = 0;
   const prune = (dir: string, rel: string, depth: number): void => {
     if (depth > HARVEST_PRUNE_MAX_DEPTH) throw new Error(`harvest prune depth exceeds ${HARVEST_PRUNE_MAX_DEPTH} at ${rel}`);
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    // Streaming per-dir scan bounded by the remaining prune budget:
+    // a truncated dir means the walk would exceed the scanned cap.
+    const { entries, truncated } = readDirEntriesBounded(dir, HARVEST_PRUNE_MAX_SCANNED - scanned);
+    if (truncated) throw new Error(`harvest prune exceeds ${HARVEST_PRUNE_MAX_SCANNED} scanned entries`);
+    for (const entry of entries) {
       if (++scanned > HARVEST_PRUNE_MAX_SCANNED) throw new Error(`harvest prune exceeds ${HARVEST_PRUNE_MAX_SCANNED} scanned entries`);
       const r = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) prune(join(dir, entry.name), r, depth + 1);

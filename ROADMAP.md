@@ -2217,6 +2217,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     import-export-remove-validate walks, then bench-summary
     evidence scans (selector/iterate/audit/capability),
     packs/workflows/session-web own-store sites.
+  - [x] **W1-m residual: readdirSync refusal semantics
+    (skill/plugin import-export-remove-validate cluster)** **DONE
+    2026-12-20 (loop iteration):** total caps existed but one huge
+    directory materialised whole before any cap fired; remove
+    enumeration could present a subset scan as "no such copy".
+    Migrated PROVISIONAL streaming caps: skill import/export
+    per-dir 512 (named SkillImport/ExportError, nothing written),
+    remove inventory per-dir 2,000 (same too-large message),
+    remove enumerate exact-name stream 4,096/source dir (match
+    stops scan — unique name is complete; truncated-no-match
+    refuses too-large; Board edit surfaces named 422, never false
+    404), plugin validate root scan 4,096 early-stop +
+    skills//commands/ per-dir 4,096 named error (file-as-subdir
+    now named issue, was uncaught throw), plugin import copy
+    preflight capped at remaining entry budget (NaN fails
+    closed), provenance scripts/ scan 4,096 with truncated =
+    "too many to verify" tamper flag. Zero readdirSync left in
+    the six files; normal dirs identical. Proof:
+    `ra/tests/skill-plugin-readdir-refusal.test.ts` 7/0 registered,
+    pre-fix caps absent at aaed7cf; neighbours 129/0 + 28/0;
+    full ra offline temp-HOME 4 chunks 5,607/2skip/4 (2
+    pack-inventory env known, 1 brand drift regen, 1 5s CLI
+    pagination load timeout; solo rerun 36/0) -> effective
+    5,609/2skip/2env NOT clean green; anubis 490/5skip/0.
+    Capture `docs/assets/w1m-skill-plugin-readdir-refusal.txt`.
+    Non-UI, no screenshot. Residual next: bench-summary evidence
+    scans (selector/iterate/audit/capability), then
+    packs/workflows/session-web own-store sites.
   - [x] **W1-m residual: meta-watch daily/loop-health read
     bounds** **DONE 2026-12-20 (loop iteration):** audit verdict
     real — daily.ts read sources config, previous snapshot, and

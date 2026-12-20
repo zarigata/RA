@@ -1,0 +1,33 @@
+W1-m skill/plugin readdir refusal proof 2026-12-20 (non-UI slice, terminal proof)
+audit: skill/plugin import-export-remove-validate walks already had
+  total caps (fileCount/inventory/entries) but one huge directory
+  materialised whole via readdirSync before any cap fired; remove
+  enumeration could also present a subset scan as "no such copy".
+migrated cluster (streaming bounded-dir, PROVISIONAL caps):
+  skills-import collectDir per-dir 512 (SkillImportError invalid),
+  skills-export collectSupport per-dir 512 (SkillExportError invalid),
+  skills-remove inventory per-dir 2000 (same too-large message),
+  skills-remove enumerate exact-name stream cap 4096/source dir —
+  match stops scan (unique name = complete), truncated-no-match
+  refuses too-large by name; Board edit surfaces it as named 422,
+  never a false 404. plugins/validate root content scan cap 4096
+  early-stop, skills//commands/ per-dir 4096 named error (file-as-
+  subdir now named issue, previously uncaught throw).
+  plugins/import skillTreeCopyRefusal capped at remaining entry
+  budget (NaN cap fails closed). skills-provenance scripts/ scan
+  cap 4096, truncated flags "too many to verify" tamper note.
+  Zero readdirSync left in the six migrated files. Normal dirs
+  identical (import/export/remove/validate/provenance pinned).
+tests: ra/tests/skill-plugin-readdir-refusal.test.ts 7/0 registered
+  offline; pre-fix negative control: dirEntries caps absent at
+  HEAD aaed7cf (grep 0), oversize dirs materialised whole.
+neighbours: skills-import+remove, board edit/remove, plugins-import,
+  plugin-digest, skills-read-bounds, readdir-refusal 129/0;
+  portable-context+init-trust-mcp+plugin-pack-read-bounds 28/0.
+full ra offline temp-HOME 4 chunks: 5607 pass / 2 skip / 4 fail
+  (2 pack-inventory temp-HOME env known, 1 brand-inventory drift
+  regen --write, 1x 5s CLI pagination timeout under fleet load;
+  solo rerun brand+pagination 36/0) -> effective 5609/2skip/2env
+  NOT clean green; anubis 490 pass / 5 skip / 0 fail (49 files).
+residual next: bench-summary evidence scans (selector/iterate/
+  audit/capability), then packs/workflows/session-web own-store.

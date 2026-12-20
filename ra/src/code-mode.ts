@@ -30,6 +30,14 @@ export const CODE_MODE_MAX_CALLS_CAP = 128;
 export const CODE_MODE_DEFAULT_TIMEOUT_MS = 30_000;
 export const CODE_MODE_MAX_TIMEOUT_MS = 120_000;
 export const CODE_MODE_OUTPUT_CAP_BYTES = 32 * 1024;
+/** Host-side NDJSON protocol line cap (PROVISIONAL): the child is
+ * model-authored code — a line with no newline must not accumulate
+ * unbounded in the host. Legit lines: tool call (script <=64KiB
+ * source) or done output (child-capped, host output cap 32KiB). */
+export const CODE_MODE_LINE_CAP_BYTES = 1024 * 1024;
+/** Call messages tolerated past the budget before the child is
+ * treated as flooding the protocol and killed (PROVISIONAL). */
+export const CODE_MODE_CALL_FLOOD_SLACK = 1024;
 const NOTE_CAP_BYTES = 256 * 1024;
 
 export interface CodeCallLedgerEntry {
@@ -160,8 +168,9 @@ const BOOTSTRAP = [
   "let nextId = 0;",
   "let buffer = '';",
   "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
-  "const logs = [];",
-  "const fakeConsole = { log: (...a) => logs.push(a.map(String).join(' ')), error: (...a) => logs.push(a.map(String).join(' ')), warn: (...a) => logs.push(a.map(String).join(' ')) };",
+  "const logs = []; let logChars = 0; let logsDropped = 0;",
+  "const pushLog = (line) => { if (logChars + line.length > 16000) { logsDropped++; return; } logChars += line.length; logs.push(line); };",
+  "const fakeConsole = { log: (...a) => pushLog(a.map(String).join(' ')), error: (...a) => pushLog(a.map(String).join(' ')), warn: (...a) => pushLog(a.map(String).join(' ')) };",
   "function tool(text) {",
   "  return new Promise((resolve, reject) => {",
   "    const id = ++nextId;",
@@ -176,11 +185,14 @@ const BOOTSTRAP = [
   "  let rendered = '';",
   "  if (typeof value === 'string') rendered = value;",
   "  else if (value !== undefined) { try { rendered = JSON.stringify(value, null, 2) ?? String(value); } catch { rendered = String(value); } }",
+  "  if (rendered.length > 16000) rendered = rendered.slice(0, 16000) + '\\n[code-mode: script output truncated in child]';",
+  "  if (logsDropped) logs.push('[code-mode: ' + logsDropped + ' log line(s) dropped past the log cap]');",
   "  return [...logs, ...(rendered ? [rendered] : [])].join('\\n');",
   "}",
   "process.stdin.setEncoding('utf8');",
   "process.stdin.on('data', (chunk) => {",
   "  buffer += chunk;",
+  "  if (buffer.length > 4194304) process.exit(1);",
   "  let idx;",
   "  while ((idx = buffer.indexOf('\\n')) >= 0) {",
   "    const line = buffer.slice(0, idx);",
@@ -231,6 +243,7 @@ export async function runCodeScript(
   const timeoutMs = Math.min(Math.max(100, Math.floor(opts.timeoutMs ?? CODE_MODE_DEFAULT_TIMEOUT_MS)), CODE_MODE_MAX_TIMEOUT_MS);
   const ledger: CodeCallLedgerEntry[] = [];
   let calls = 0;
+  let overBudgetRecorded = false;
 
   let managed;
   try {
@@ -241,7 +254,7 @@ export async function runCodeScript(
   const proc = managed.process;
   let stderr = "";
   proc.stderr.setEncoding("utf8");
-  proc.stderr.on("data", (chunk: string) => { if (stderr.length < 8192) stderr += chunk; });
+  proc.stderr.on("data", (chunk: string) => { if (stderr.length < 8192) stderr += chunk.slice(0, 8192 - stderr.length); });
 
   const outcome = await new Promise<{ kind: "done"; output: string } | { kind: "error"; message: string } | { kind: "exit" }>((resolve) => {
     let settled = false;
@@ -249,17 +262,32 @@ export async function runCodeScript(
       if (!settled) { settled = true; resolve(value); }
     };
     let buffer = "";
+    let callMessages = 0;
+    const protocolError = (message: string) => {
+      buffer = "";
+      settle({ kind: "error", message });
+      managed.stop();
+    };
     proc.stdout.setEncoding("utf8");
     proc.stdout.on("data", (chunk: string) => {
+      if (settled) return;
       buffer += chunk;
       let idx: number;
       while ((idx = buffer.indexOf("\n")) >= 0) {
+        if (idx > CODE_MODE_LINE_CAP_BYTES) {
+          protocolError(`code script protocol line exceeds the ${CODE_MODE_LINE_CAP_BYTES}-byte cap — return less, filter inside the script`);
+          return;
+        }
         const line = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 1);
         if (!line.trim()) continue;
         let msg: { type?: string; id?: number; text?: string; output?: string; message?: string };
         try { msg = JSON.parse(line); } catch { continue; }
         if (msg.type === "call" && typeof msg.id === "number") {
+          if (++callMessages > maxCalls + CODE_MODE_CALL_FLOOD_SLACK) {
+            protocolError(`code script flooded the tool-call protocol (>${maxCalls + CODE_MODE_CALL_FLOOD_SLACK} call messages) and was killed`);
+            return;
+          }
           const id = msg.id;
           const text = typeof msg.text === "string" ? msg.text : "";
           void (async () => {
@@ -269,7 +297,7 @@ export async function runCodeScript(
             calls++;
             const verb = verbOf(text);
             if (calls > maxCalls) {
-              ledger.push({ index: calls, verb, status: "refused", summary: `call budget ${maxCalls} exhausted` });
+              if (!overBudgetRecorded) { overBudgetRecorded = true; ledger.push({ index: calls, verb, status: "refused", summary: `call budget ${maxCalls} exhausted` }); }
               reply({ ok: false, error: `code-mode call budget exhausted (${maxCalls} tool calls per script) — return what you have or emit a new script` });
               return;
             }
@@ -310,6 +338,9 @@ export async function runCodeScript(
         } else if (msg.type === "error") {
           settle({ kind: "error", message: typeof msg.message === "string" ? msg.message : "script error" });
         }
+      }
+      if (!settled && buffer.length > CODE_MODE_LINE_CAP_BYTES) {
+        protocolError(`code script protocol line exceeds the ${CODE_MODE_LINE_CAP_BYTES}-byte cap — return less, filter inside the script`);
       }
     });
     void managed.finished.then(() => settle({ kind: "exit" }), () => settle({ kind: "exit" }));

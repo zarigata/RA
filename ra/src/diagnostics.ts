@@ -108,15 +108,87 @@ export function findLspServer(file: string, servers: LspServerConfig[] = BUILTIN
   return servers.find((s) => s.extensions.includes(ext)) ?? null;
 }
 
+/** LSP protocol bounds (PROVISIONAL): a language server is a child
+ * process, not trusted input — an unterminated header or a huge
+ * declared Content-Length must not accumulate without limit. */
+export const LSP_MAX_HEADER_BYTES = 8 * 1024;
+export const LSP_MAX_BODY_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Byte-accurate LSP message parser (Content-Length is BYTES; the old
+ * string buffer compared it against JS char length, mis-slicing any
+ * multi-byte body, and grew unbounded on a spewing/stuck server).
+ * Throws a named Error on any bound/protocol violation; malformed
+ * JSON bodies are skipped (bounded, so skipping is safe).
+ */
+export class LspMessageParser {
+  private buf = new Uint8Array(0);
+  constructor(
+    private maxHeaderBytes: number = LSP_MAX_HEADER_BYTES,
+    private maxBodyBytes: number = LSP_MAX_BODY_BYTES,
+  ) {}
+  get bufferedBytes(): number { return this.buf.length; }
+  push(chunk: Uint8Array): unknown[] {
+    const merged = new Uint8Array(this.buf.length + chunk.length);
+    merged.set(this.buf); merged.set(chunk, this.buf.length);
+    this.buf = merged;
+    const out: unknown[] = [];
+    while (true) {
+      const headerEnd = indexOfHeaderEnd(this.buf);
+      if (headerEnd < 0) {
+        if (this.buf.length > this.maxHeaderBytes) {
+          throw new Error(`LSP protocol error: header exceeds ${this.maxHeaderBytes}-byte cap without terminating`);
+        }
+        break;
+      }
+      if (headerEnd > this.maxHeaderBytes) {
+        throw new Error(`LSP protocol error: header exceeds ${this.maxHeaderBytes}-byte cap`);
+      }
+      const headers = new TextDecoder().decode(this.buf.subarray(0, headerEnd));
+      const lengthMatch = headers.match(/Content-Length:\s*(\d+)\s*(?:\r\n|$)/i);
+      if (!lengthMatch) throw new Error("LSP protocol error: missing or invalid Content-Length header");
+      const length = Number(lengthMatch[1]);
+      if (!Number.isSafeInteger(length) || length > this.maxBodyBytes) {
+        throw new Error(`LSP protocol error: declared Content-Length ${lengthMatch[1]} exceeds ${this.maxBodyBytes}-byte cap`);
+      }
+      const bodyStart = headerEnd + 4;
+      if (this.buf.length < bodyStart + length) break;
+      const body = new TextDecoder().decode(this.buf.subarray(bodyStart, bodyStart + length));
+      this.buf = this.buf.slice(bodyStart + length);
+      try { out.push(JSON.parse(body)); } catch { /* malformed body skipped */ }
+    }
+    return out;
+  }
+}
+
+function indexOfHeaderEnd(buf: Uint8Array): number {
+  for (let i = 0; i + 3 < buf.length; i++) {
+    if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) return i;
+  }
+  return -1;
+}
+
 /** LSP client — connects to a language server over stdio JSON-RPC. */
 export class LspClient {
   private proc: ReturnType<typeof Bun.spawn> | null = null;
   private nextId = 1;
-  private pending = new Map<number, (result: unknown) => void>();
-  private buffer = "";
+  private pending = new Map<number, { resolve: (r: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private parser = new LspMessageParser();
   private initialized = false;
+  private closed = false;
 
   constructor(private config: LspServerConfig, private cwd: string) {}
+
+  /** Fail the client: reject every pending request by name, kill the server. */
+  private fail(error: Error): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.initialized = false;
+    for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(error); }
+    this.pending.clear();
+    try { this.proc?.kill(); } catch { /* already gone */ }
+    this.proc = null;
+  }
 
   async start(): Promise<void> {
     try {
@@ -130,16 +202,33 @@ export class LspClient {
     } catch {
       throw new Error(`LSP server '${this.config.command}' not found or failed to start`);
     }
-
-    // Read newline-delimited JSON-RPC (LSP uses Content-Length headers)
-    const reader = this.proc.stdout.getReader();
+    const proc = this.proc;
+    // Drain stderr (discard): an undrained pipe blocks a chatty server.
     void (async () => {
-      const decoder = new TextDecoder();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        this.buffer += decoder.decode(value, { stream: true });
-        this.parseLspMessages();
+      try {
+        const reader = proc.stderr.getReader();
+        while (true) { const { done } = await reader.read(); if (done) break; }
+      } catch { /* server gone */ }
+    })();
+    void (async () => {
+      try {
+        const reader = proc.stdout.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (const msg of this.parser.push(value)) {
+            const m = msg as { id?: unknown; result?: unknown };
+            if (typeof m?.id === "number" && this.pending.has(m.id)) {
+              const entry = this.pending.get(m.id)!;
+              this.pending.delete(m.id);
+              clearTimeout(entry.timer);
+              entry.resolve(m.result);
+            }
+          }
+        }
+        this.fail(new Error(`LSP server '${this.config.command}' closed its output`));
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)));
       }
     })();
 
@@ -155,33 +244,6 @@ export class LspClient {
     this.initialized = true;
   }
 
-  private parseLspMessages(): void {
-    // LSP messages: Content-Length: N\r\n\r\n{json}
-    while (true) {
-      const headerEnd = this.buffer.indexOf("\r\n\r\n");
-      if (headerEnd < 0) break;
-      const headers = this.buffer.slice(0, headerEnd);
-      const lengthMatch = headers.match(/Content-Length:\s*(\d+)/i);
-      if (!lengthMatch) {
-        this.buffer = this.buffer.slice(headerEnd + 4);
-        continue;
-      }
-      const length = parseInt(lengthMatch[1], 10);
-      const bodyStart = headerEnd + 4;
-      if (this.buffer.length < bodyStart + length) break;
-      const body = this.buffer.slice(bodyStart, bodyStart + length);
-      this.buffer = this.buffer.slice(bodyStart + length);
-      try {
-        const msg = JSON.parse(body);
-        if (msg.id !== undefined && this.pending.has(msg.id)) {
-          const resolve = this.pending.get(msg.id)!;
-          this.pending.delete(msg.id);
-          resolve(msg.result);
-        }
-      } catch { /* ignore parse errors */ }
-    }
-  }
-
   private send(msg: unknown): void {
     if (!this.proc) throw new Error("LSP client not started");
     const body = JSON.stringify(msg);
@@ -192,14 +254,16 @@ export class LspClient {
   private request(method: string, params: unknown): Promise<unknown> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, resolve);
-      this.send({ jsonrpc: "2.0", id, method, params });
-      setTimeout(() => {
-        if (this.pending.has(id)) {
-          this.pending.delete(id);
-          reject(new Error(`LSP request timed out: ${method}`));
-        }
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) reject(new Error(`LSP request timed out: ${method}`));
       }, 10_000);
+      this.pending.set(id, { resolve, reject, timer });
+      try { this.send({ jsonrpc: "2.0", id, method, params }); }
+      catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
     });
   }
 
@@ -260,12 +324,13 @@ export class LspClient {
   }
 
   async close(): Promise<void> {
-    if (this.proc) {
-      try { await this.notify("shutdown", null); } catch { /* */ }
-      try { await this.notify("exit", null); } catch { /* */ }
-      this.proc.kill();
-      this.proc = null;
+    const proc = this.proc;
+    if (proc) {
+      try { this.notify("shutdown", null); } catch { /* */ }
+      try { this.notify("exit", null); } catch { /* */ }
     }
+    this.fail(new Error("LSP client closed"));
+    try { proc?.kill(); } catch { /* already gone */ }
     this.initialized = false;
   }
 }
@@ -291,8 +356,8 @@ export function hasLspServer(file: string): boolean {
   const config = findLspServer(file);
   if (!config) return false;
   try {
-    const proc = Bun.spawn(["which", config.command], { stdout: "pipe", stderr: "pipe" });
-    const exitCode = proc.exited;
+    const proc = Bun.spawn(["which", config.command], { stdout: "ignore", stderr: "ignore" });
+    proc.kill();
     // Synchronous optimistic check — we can't await here without making this async
     // Return true for known configs; the LspClient.start() will fail if the binary is missing
     return true;

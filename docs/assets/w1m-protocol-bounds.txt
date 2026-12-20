@@ -1,0 +1,4 @@
+lsp huge declared: LSP protocol error: declared Content-Length 999999999 exceeds 16777216-byte cap
+lsp multibyte: [{"id":1,"result":"héllo ✓"}]
+code flood ok: false | refusal: code script flooded the tool-call protocol (>1028 call messages) and was killed | ledger: 5
+code huge return ok: true | outputChars: 16046 | tail: "xxxxxxxxxxxxxx\n[code-mode: script output truncated in child]"

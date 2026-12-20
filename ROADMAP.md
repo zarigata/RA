@@ -1635,6 +1635,47 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Non-UI slice, no Board screenshot. Residual: code-mode NDJSON
     line buffer + diagnostics LSP Content-Length buffer still
     unbounded protocol accumulators — next audit candidates.
+  - [x] **W1-m residual: code-mode NDJSON + LSP Content-Length
+    protocol accumulator bounds** **DONE 2026-12-20 (loop
+    iteration):** named residual of subprocess-caps slice.
+    Diagnostics LSP: string buffer grew unbounded on unterminated
+    header / huge declared Content-Length, compared byte length
+    against JS char length (multi-byte bodies mis-sliced), stderr
+    pipe never drained (chatty server pipe-blocked), pending
+    requests never rejected on EOF/protocol error. Now exported
+    byte-accurate `LspMessageParser` (header cap 8KiB, body cap
+    16MiB, both PROVISIONAL; missing/invalid length is a named
+    protocol error, malformed JSON body skipped bounded), client
+    fails by name rejecting all pending + killing the server,
+    stderr drained/discarded, close rejects pending, `which`
+    probe no longer leaked. Code-mode: host NDJSON buffer
+    unbounded on a no-newline spew, call-message flood grew the
+    ledger unbounded, child log/rendered output unbounded before
+    the host cap. Now host line cap 1MiB PROVISIONAL (kill +
+    named refusal), call flood past budget+1024 slack killed by
+    name with ledger bounded (one over-budget entry), child logs
+    + rendered each capped 16k chars with truncation/drop markers
+    surviving the host output cap, child stdin buffer cap 4MiB,
+    host stderr sliced to its cap. Proof:
+    `ra/tests/protocol-bounds.test.ts` 14/0 registered offline
+    (parser split-chunk/multi-byte/at-cap/hostile headers; fake
+    local LSP servers: spew, huge declared length, instant exit,
+    2MiB stderr; real sandboxed code child: 5MB return, log
+    flood, 5000-call flood, normal control), negative control
+    caps neutered 3 fail -> restored 14/0; scoped neighbours
+    protocol+code-mode+diagnostics 37/0. Full ra offline list
+    temp-HOME nice'd 4 chunks 4,913 pass / 4 fail — 2
+    pack-inventory temp-HOME env + 1 brand-inventory drift
+    (regen; solo real-HOME 7/0 + 12/0) + 1 sessions-pagination
+    5s spawn timeout under load (named flake in MCP-SSE slice;
+    solo reruns still timing out at load ~2, NOT claimed green)
+    -> effective 4,916/1 across 337 files; anubis offline list
+    481 pass / 2 skip / 0 fail across 47 files. Capture
+    `docs/assets/w1m-protocol-bounds.txt` (local fake/real
+    children; crew eyeball provisional, director = craft gate).
+    Non-UI slice, no Board screenshot. Residual: daemon SSE
+    slow-client write queue + store/session whole-file reads —
+    next audit candidates (unverified).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

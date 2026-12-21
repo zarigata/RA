@@ -486,6 +486,7 @@ export class McpClient {
   private nextId = 1;
   private pending = new Map<number, { resolve: (r: JsonRpcResponse) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private buffer = "";
+  private bufferOverflowed = false;
 
   constructor(private config: McpServerConfig, private context: CommandContext = { cwd: process.cwd() }) {}
 
@@ -493,8 +494,12 @@ export class McpClient {
     this.managed = spawnCommand(this.context, [this.config.command, ...(this.config.args ?? [])], { tool: "mcp", env: this.config.env });
     this.managed.process.stderr.resume();
     this.managed.process.stdout.on("data", chunk => {
+      // W1-m: after overflow the buffer was never cleared, so every
+      // later chunk kept appending past the cap until SIGKILL landed.
+      // Drop retained bytes and ignore the stream from then on.
+      if (this.bufferOverflowed) return;
       this.buffer += chunk.toString();
-      if (this.buffer.length > 1_000_000) { this.failAll(new Error("MCP response exceeded buffer limit")); this.managed?.stop(); return; }
+      if (this.buffer.length > 1_000_000) { this.bufferOverflowed = true; this.buffer = ""; this.failAll(new Error("MCP response exceeded buffer limit")); this.managed?.stop(); return; }
       let index: number;
       while ((index = this.buffer.indexOf("\n")) >= 0) {
         const line = this.buffer.slice(0, index).trim(); this.buffer = this.buffer.slice(index + 1);

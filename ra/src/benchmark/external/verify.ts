@@ -14,8 +14,8 @@ import { resolveProcTimeoutMs } from "../../proc-output.ts";
 export interface VerifyOutcome {
   passed: boolean;
   reason: string | null;
-  /** Failure bucket for the taxonomy: syntax | wrong-logic | timeout | harness | none */
-  failure: "none" | "syntax" | "wrong-logic" | "timeout" | "harness";
+  /** Failure bucket: syntax | wrong-logic | timeout | output-limit | harness | none */
+  failure: "none" | "syntax" | "wrong-logic" | "timeout" | "output-limit" | "harness";
 }
 
 const PY = process.env.RA_BENCH_PYTHON ?? "python3";
@@ -45,31 +45,51 @@ export function defaultTimeoutMs(): number {
   return resolveProcTimeoutMs(Number(process.env.RA_BENCH_TIMEOUT_MS ?? 60_000), 60_000);
 }
 
-/** Run `python3 <file>` capturing bounded output; SIGKILL on timeout. */
+/** Retained chars per verifier stream (PROVISIONAL, pre-existing cap). */
+export const VERIFY_OUTPUT_CAP_CHARS = 100_000;
+
+/**
+ * Run `python3 <file>` capturing bounded output; SIGKILL on timeout
+ * OR output overflow — reported as separate flags (W1-m: overflow
+ * used to set the same `killed` flag, so a 60 ms spew was labelled
+ * "timeout" in the failure taxonomy). Retention is hard-capped
+ * during accumulation, not sliced at close: chunks arriving after
+ * the kill is sent are counted as overflow, never appended.
+ */
 export function runPython(
   file: string,
   opts: { timeoutMs?: number } = {},
-): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean; outputOverflow: boolean }> {
   return new Promise((resolve) => {
     const child = spawn(PY, [file], { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = "", killed = false;
-    const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, resolveProcTimeoutMs(opts.timeoutMs, defaultTimeoutMs()));
-    child.stdout.on("data", (d) => { stdout += d; if (stdout.length > 100_000) { killed = true; child.kill("SIGKILL"); } });
-    child.stderr.on("data", (d) => { stderr += d; if (stderr.length > 100_000) { killed = true; child.kill("SIGKILL"); } });
+    let stdout = "", stderr = "", timedOut = false, outputOverflow = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, resolveProcTimeoutMs(opts.timeoutMs, defaultTimeoutMs()));
+    const collect = (get: () => string, set: (s: string) => void) => (d: Buffer) => {
+      const room = VERIFY_OUTPUT_CAP_CHARS - get().length;
+      if (d.length > room) {
+        if (room > 0) set(get() + d.toString("utf8", 0, room));
+        if (!outputOverflow) { outputOverflow = true; child.kill("SIGKILL"); }
+      } else {
+        set(get() + d.toString("utf8"));
+      }
+    };
+    child.stdout.on("data", collect(() => stdout, (s) => { stdout = s; }));
+    child.stderr.on("data", collect(() => stderr, (s) => { stderr = s; }));
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve({ code, stdout: stdout.slice(0, 100_000), stderr: stderr.slice(0, 100_000), timedOut: killed });
+      resolve({ code, stdout, stderr, timedOut, outputOverflow });
     });
     child.on("error", (e) => {
       clearTimeout(timer);
-      resolve({ code: null, stdout, stderr: String(e), timedOut: false });
+      resolve({ code: null, stdout, stderr: String(e), timedOut: false, outputOverflow });
     });
   });
 }
 
 function outcomeFromResult(
-  r: { code: number | null; stderr: string; timedOut: boolean },
+  r: { code: number | null; stderr: string; timedOut: boolean; outputOverflow?: boolean },
 ): VerifyOutcome {
+  if (r.outputOverflow) return { passed: false, reason: `output limit exceeded (${VERIFY_OUTPUT_CAP_CHARS} chars per stream) — verifier killed, not a timeout`, failure: "output-limit" };
   if (r.timedOut) return { passed: false, reason: "timeout", failure: "timeout" };
   if (r.code === 0) return { passed: true, reason: null, failure: "none" };
   return {

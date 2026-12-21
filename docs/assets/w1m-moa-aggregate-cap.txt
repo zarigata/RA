@@ -1,0 +1,23 @@
+W1-m MoA aggregate-prompt cap (2026-12-21 loop 1846Z)
+Surface: anubis/src/aggregator.ts buildAggregatePrompt — synthesis
+prompt for aggregateMoa (ra/src/agent.ts), fed by runMoaTeam (up to
+16 roles, ra/src/team.ts) and layered MoA (proposals+critics,
+ra/src/moa/layers.ts). Role outputs are model-supplied (upstream
+provider chat cap 16 MiB each, PROVIDER_CHAT_MAX_BYTES) and were
+embedded whole with no per-role or total bound. Layered critics
+already digest at 3,000/role + 12,000 total; synthesis had nothing.
+Proven live on 00c6026: 16 roles x 8,388,608 chars built a
+134,218,369-char synthesis prompt; single role 8,388,957 chars.
+Fix PROVISIONAL: AGGREGATE_ROLE_OUTPUT_MAX_CHARS=32,768 per role +
+AGGREGATE_OUTPUTS_MAX_CHARS=131,072 total outputs budget.
+Truncation named in-section with exact original length and which
+bound bit; roles past the budget keep header + named omission
+(never silently dropped — aggregation rules require reporting
+which roles ran). Normal and exactly-at-cap outputs byte-identical
+(pinned by exact-string test).
+Post-fix probe: 16-role prompt 133,089 chars; single 33,221.
+Proof: anubis/tests/aggregator.test.ts 11/0 (4 new). No UI surface
+changed, no screenshots. Residual next: formatTeam render of
+synthesis/outputs caller-bounded by provider cap; task string in
+aggregate prompt caller-bounded; CONFIG_FILE_MAX_BYTES owner call
+(director-gated); next W1-m audit surface.

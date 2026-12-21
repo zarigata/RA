@@ -16,10 +16,35 @@ export const DEFAULT_MOA_CONFIG: MoaConfig = {
   parallel: true,
 };
 
+/** Per-role output cap in the synthesis prompt (W1-m residual,
+ *  PROVISIONAL): role outputs are model-supplied (upstream provider
+ *  chat cap 16 MiB each) and were embedded whole — 16 roles x 8 Mi
+ *  chars built a 134M-char prompt, proven live 2026-12-21. Layered
+ *  MoA already digests critics at 3,000/role; synthesis keeps more
+ *  substance at 32Ki/role. Truncation is named in-section with the
+ *  original length; normal/at-cap outputs are byte-identical. */
+export const AGGREGATE_ROLE_OUTPUT_MAX_CHARS = 32_768;
+/** Total role-output budget across the synthesis prompt
+ *  (PROVISIONAL): roles past the budget keep their header plus a
+ *  named omission (never silently dropped — the aggregation rules
+ *  require reporting which roles ran). */
+export const AGGREGATE_OUTPUTS_MAX_CHARS = 131_072;
+
 export function buildAggregatePrompt(task: string, results: RoleResult[]): string {
-  const parts = results
-    .map((r) => `## ${r.role} (model: ${r.model})\n${r.output}`)
-    .join("\n\n");
+  let remaining = AGGREGATE_OUTPUTS_MAX_CHARS;
+  const parts = results.map((r) => {
+    const header = `## ${r.role} (model: ${r.model})`;
+    if (remaining <= 0) {
+      return `${header}\n[output omitted: ${r.output.length} chars exceeds the ${AGGREGATE_OUTPUTS_MAX_CHARS}-char aggregate outputs budget]`;
+    }
+    const cap = Math.min(AGGREGATE_ROLE_OUTPUT_MAX_CHARS, remaining);
+    remaining -= Math.min(r.output.length, cap);
+    if (r.output.length <= cap) return `${header}\n${r.output}`;
+    const why = cap < AGGREGATE_ROLE_OUTPUT_MAX_CHARS
+      ? `the ${AGGREGATE_OUTPUTS_MAX_CHARS}-char aggregate outputs budget`
+      : `the ${AGGREGATE_ROLE_OUTPUT_MAX_CHARS}-char per-role cap`;
+    return `${header}\n${r.output.slice(0, cap)}\n[output truncated: ${r.output.length} chars exceeds ${why}; tail not shown to the aggregator]`;
+  }).join("\n\n");
   return `Task: ${task}
 
 The following role agents worked on this task. Aggregate their outputs into one coherent, correct answer.

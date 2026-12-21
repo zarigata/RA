@@ -3265,6 +3265,28 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     no screenshots. Residual next: makePlan task string
     caller-bounded (render slices); CONFIG_FILE_MAX_BYTES owner
     call (director-gated); next W1-m audit surface.
+  - [x] **W1-m residual: MoA aggregate-prompt cap** (**DONE
+    2026-12-21 loop iteration 1846Z**): buildAggregatePrompt
+    (anubis/src/aggregator.ts, synthesis for aggregateMoa) embedded
+    model-supplied role outputs whole — up to 16 roles (team) or
+    proposals+critics (layered), each upstream-capped only at the
+    16 MiB provider chat cap; layered critics already digest
+    3,000/role. Proven live on 00c6026: 16 x 8,388,608 chars =
+    134,218,369-char synthesis prompt. Fix PROVISIONAL:
+    AGGREGATE_ROLE_OUTPUT_MAX_CHARS=32,768 +
+    AGGREGATE_OUTPUTS_MAX_CHARS=131,072 total; truncation/omission
+    named in-section with exact original length, omitted roles keep
+    header (never silently dropped); normal/at-cap byte-identical
+    (exact-string pin). Post-fix 16-role prompt 133,089 chars.
+    Proof: anubis/tests/aggregator.test.ts 11/0 (4 new); full ra
+    temp-HOME 5,888 pass / 2 skip / 3 fail (450 files) —
+    pack-inventory x2 solo real-HOME pass (known env pattern) +
+    brand-inventory regen (12/0 after); anubis 516 pass / 5 skip /
+    0 fail (51 files); measured proof
+    `docs/assets/w1m-moa-aggregate-cap.txt`. No UI surface changed,
+    no screenshots. Residual next: formatTeam render + aggregate
+    task string caller-bounded; CONFIG_FILE_MAX_BYTES owner call
+    (director-gated); next W1-m audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

@@ -1,0 +1,10 @@
+W1-m plugin digest hostile bounds — measured proof 2026-12-21
+Pre-fix (HEAD 3226692): treeDigest on dir with 300MB member:
+  err: digest: plugin exceeds 67108864 bytes (hostile-input cap)
+  ms 1349 rssDeltaMB 293   <- whole file loaded before cap check
+  fifo root: readFileSync blocks on open (no non-regular refusal)
+Post-fix: stat-first named refusal + 64KiB chunked hashing:
+  err: digest: plugin exceeds 67108864 bytes (hostile-input cap): big.bin
+  ms 2 rssDeltaMB 1
+Digest values byte-identical (multi-chunk equivalence pinned in tests).
+Non-visual slice: no Board/TUI surface changed, no screenshots.

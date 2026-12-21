@@ -14,7 +14,7 @@
 // ROADMAP follow-up; this closes the unsigned-and-unverifiable gap.
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readSync } from "node:fs";
 import { readDirNamesOrRefuse } from "../server/bounded-dir.ts";
 import { basename, join } from "node:path";
 
@@ -23,6 +23,11 @@ export const DIGEST_MAX_FILES = 4096;
  *  by name, never materialise whole or digest a subset. */
 export const DIGEST_MAX_DIR_ENTRIES = 8192;
 export const DIGEST_MAX_BYTES = 64 * 1024 * 1024;
+/** Nesting cap PROVISIONAL: deep trees refuse by name, never recurse
+ *  into stack overflow / raw ENAMETOOLONG. */
+export const DIGEST_MAX_DEPTH = 64;
+/** Chunked hashing: memory stays bounded regardless of file size. */
+const DIGEST_CHUNK_BYTES = 64 * 1024;
 
 export interface TreeDigest {
   /** `sha256:<hex>` pin string. */
@@ -66,6 +71,7 @@ interface WalkOpts {
   maxFiles?: number;
   maxBytes?: number;
   maxDirEntries?: number;
+  maxDepth?: number;
   /** Root-level file whose bytes are replaced (plugin.json self-pin). */
   replaceRootFile?: { name: string; bytes: string };
 }
@@ -75,13 +81,17 @@ export function treeDigest(root: string, opts: WalkOpts = {}): TreeDigest {
   const maxFiles = opts.maxFiles ?? DIGEST_MAX_FILES;
   const maxBytes = opts.maxBytes ?? DIGEST_MAX_BYTES;
   if (!existsSync(root)) throw new PluginDigestError(`digest: path does not exist: ${root}`);
-  const entries: Array<{ rel: string; abs: string }> = [];
+  const entries: Array<{ rel: string; abs: string; size: number }> = [];
   const rootStat = lstatSync(root);
   if (rootStat.isSymbolicLink()) throw new PluginDigestError(`digest: refusing symlinked plugin root: ${root}`);
   if (!rootStat.isDirectory()) {
-    entries.push({ rel: basename(root), abs: root });
+    // A fifo/socket/device root would block on open forever.
+    if (!rootStat.isFile()) throw new PluginDigestError(`digest: refusing non-regular plugin root: ${root}`);
+    entries.push({ rel: basename(root), abs: root, size: rootStat.size });
   } else {
-    const walk = (dir: string, prefix: string): void => {
+    const maxDepth = opts.maxDepth ?? DIGEST_MAX_DEPTH;
+    const walk = (dir: string, prefix: string, depth: number): void => {
+      if (depth > maxDepth) throw new PluginDigestError(`digest: plugin nesting exceeds ${maxDepth} levels (hostile-input cap): ${prefix || "."}`);
       const dirCap = opts.maxDirEntries ?? Math.max(DIGEST_MAX_DIR_ENTRIES, maxFiles);
       for (const name of readDirNamesOrRefuse(dir, dirCap, () => new PluginDigestError(`digest: directory exceeds ${dirCap} entries (hostile-input cap): ${prefix || "."}`)).sort()) {
         if (prefix === "" && name === ".git") continue; // excluded by name, see header
@@ -89,24 +99,48 @@ export function treeDigest(root: string, opts: WalkOpts = {}): TreeDigest {
         const rel = prefix ? `${prefix}/${name}` : name;
         const st = lstatSync(abs);
         if (st.isSymbolicLink()) throw new PluginDigestError(`digest: refusing symlink inside plugin: ${rel}`);
-        if (st.isDirectory()) walk(abs, rel);
-        else if (st.isFile()) entries.push({ rel, abs });
+        if (st.isDirectory()) walk(abs, rel, depth + 1);
+        else if (st.isFile()) entries.push({ rel, abs, size: st.size });
         else throw new PluginDigestError(`digest: refusing non-regular file inside plugin: ${rel}`);
         if (entries.length > maxFiles) throw new PluginDigestError(`digest: plugin exceeds ${maxFiles} files (hostile-input cap)`);
       }
     };
-    walk(root, "");
+    walk(root, "", 0);
   }
   entries.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   const outer = createHash("sha256");
   let bytes = 0;
-  for (const { rel, abs } of entries) {
-    const data = opts.replaceRootFile && rel === opts.replaceRootFile.name
-      ? Buffer.from(opts.replaceRootFile.bytes, "utf-8")
-      : readFileSync(abs);
-    bytes += data.length;
-    if (bytes > maxBytes) throw new PluginDigestError(`digest: plugin exceeds ${maxBytes} bytes (hostile-input cap)`);
-    outer.update(`${rel}\0${sha256Hex(data)}\n`);
+  for (const { rel, abs, size } of entries) {
+    // W1-m residual (2026-12-21): the byte cap was checked AFTER
+    // readFileSync loaded the whole file — a 300 MB member cost
+    // +293 MB RSS before refusal, a multi-GB member OOM'd at the
+    // pin/verify gate. Refuse from stat size before opening, then
+    // hash in bounded chunks, re-checking the budget as bytes arrive
+    // (a file growing mid-read cannot outrun the cap either).
+    const replaced = opts.replaceRootFile && rel === opts.replaceRootFile.name
+      ? Buffer.from(opts.replaceRootFile.bytes, "utf-8") : null;
+    const declared = replaced ? replaced.length : size;
+    if (bytes + declared > maxBytes) throw new PluginDigestError(`digest: plugin exceeds ${maxBytes} bytes (hostile-input cap): ${rel}`);
+    let fileHex: string;
+    if (replaced) {
+      fileHex = sha256Hex(replaced);
+      bytes += replaced.length;
+    } else {
+      const inner = createHash("sha256");
+      const fd = openSync(abs, "r");
+      try {
+        const buf = Buffer.alloc(DIGEST_CHUNK_BYTES);
+        for (;;) {
+          const n = readSync(fd, buf, 0, buf.length, null);
+          if (n === 0) break;
+          bytes += n;
+          if (bytes > maxBytes) throw new PluginDigestError(`digest: plugin exceeds ${maxBytes} bytes (hostile-input cap): ${rel}`);
+          inner.update(buf.subarray(0, n));
+        }
+      } finally { closeSync(fd); }
+      fileHex = inner.digest("hex");
+    }
+    outer.update(`${rel}\0${fileHex}\n`);
   }
   return { digest: `sha256:${outer.digest("hex")}`, files: entries.length, bytes };
 }

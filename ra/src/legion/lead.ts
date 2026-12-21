@@ -19,7 +19,7 @@ import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
 import { orderModelsByRoleFit, pickProfileForRole, resolveRunHarness } from "../harness/wiring.ts";
 import { classForRole } from "../lanes.ts";
 import { toolSubsetForRole } from "../tool-subsets.ts";
-import { routeWork } from "../router-lanes.ts";
+import { routeWork, PACE_WAIT_CEILING_MS } from "../router-lanes.ts";
 import type { LaneLedger } from "../usage-lanes.ts";
 import type { RaConfig } from "../../../anubis/src/config.ts";
 import type { CapabilityRegistry } from "../capability-registry.ts";
@@ -511,6 +511,15 @@ export class LegionLead {
         return { action: "deny" as const, reason: d.reason };
       };
       let decision = decide();
+      if (decision.action === "queue" && (!Number.isFinite(decision.waitMs) || decision.waitMs > PACE_WAIT_CEILING_MS)) {
+        // A wait beyond the timer ceiling would collapse to ~1ms and
+        // spawn into a spent window; deny by name with the reset.
+        return {
+          taskId: task.id, status: "denied",
+          summary: `spawn denied: lane reset ${decision.waitUntil} is beyond the inline wait ceiling (${decision.reason})`,
+          artifacts: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: Date.now() - t0, cacheHit: false,
+        };
+      }
       if (decision.action === "queue") {
         // Wait-until-reset: sleep to the reset, then re-route once.
         // The window rolls inside the ledger; a still-queued spawn

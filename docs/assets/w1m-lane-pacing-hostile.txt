@@ -1,0 +1,12 @@
+W1-m residual: lane pacing hostile epoch/window values (2026-12-21)
+Pre-fix proof (live): ledger with providerResetAt=1e16 on disk ->
+state() THROWS RangeError: Invalid Date (toISOString). Config
+window_ms=1 accepted; rollover over 1 idle day took 408ms stepping
+86.4M iterations (fractional window_ms=0.001 = hang). paceWave with
+30d window+threshold armed a >2^31-1 wait (timer collapse ~1ms,
+wave starts into spent window); legion queue sleep same shape.
+Post-fix: absurd lane resets by name, other lanes preserved;
+rollover arithmetic (2ms); hostile retry-after cannot persist an
+absurd reset; paceWave schedules-after-reset beyond the timer
+ceiling, near resets still wait inline; legion queue beyond ceiling
+denies by name with reset. No UI surface, no screenshots.

@@ -194,6 +194,9 @@ export function laneLedgerPath(): string {
 /** Ledger read cap (W1-m, PROVISIONAL): a real ledger is ~1 KiB. */
 export const LANE_LEDGER_MAX_BYTES = 1024 * 1024;
 
+/** Largest epoch-ms a Date can represent; beyond it toISOString throws. */
+export const LANE_EPOCH_MAX_MS = 8.64e15;
+
 export class LaneLedger {
   private file: LaneLedgerFile;
   /** Oversize/unreadable ledger on disk: never overwrite it. */
@@ -241,14 +244,20 @@ export class LaneLedger {
       // must reset its lane window by name, never NaN the pacing math.
       const num = (v: unknown): number | null =>
         typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+      // Epoch fields additionally bounded: an absurd windowStart /
+      // providerResetAt (hand-edited or hostile hint persisted) made
+      // state() throw RangeError from toISOString — pacing must reset
+      // that lane by name, never crash the router (W1-m).
+      const epoch = (v: unknown): number | null =>
+        num(v) !== null && (v as number) <= LANE_EPOCH_MAX_MS ? (v as number) : null;
       for (const lane of LANES) {
         const w = parsed.lanes[lane] as LaneWindowState | undefined;
         const valid =
           w && typeof w === "object" &&
-          num(w.windowStart) !== null && num(w.tokensIn) !== null && num(w.tokensOut) !== null &&
+          epoch(w.windowStart) !== null && num(w.tokensIn) !== null && num(w.tokensOut) !== null &&
           num(w.estimatedTokensIn) !== null && num(w.estimatedTokensOut) !== null &&
-          num(w.requests) !== null && num(w.updatedAt) !== null &&
-          (w.providerResetAt === undefined || num(w.providerResetAt) !== null);
+          num(w.requests) !== null && epoch(w.updatedAt) !== null &&
+          (w.providerResetAt === undefined || epoch(w.providerResetAt) !== null);
         if (!valid) {
           console.warn(`${BRAND.proseName} lanes: ${this.path}: lane '${lane}' window was malformed — resetting that window (other lanes preserved).`);
           parsed.lanes[lane] = freshWindow(now);
@@ -312,10 +321,16 @@ export class LaneLedger {
     const w = this.file.lanes[lane];
     const { resetAt } = this.effectiveReset(lane, w);
     if (now < resetAt) return false;
-    // Align to the reset boundary, then step whole windows to `now`.
+    // Align to the reset boundary, then step whole windows to `now`
+    // arithmetically: a tiny configured window_ms (1, or fractional)
+    // over a long-idle ledger made the stepping loop iterate
+    // elapsed/span times — billions, a CPU hang in the router (W1-m).
     let start = resetAt;
     const span = this.windows[lane].windowMs;
-    if (span > 0) while (start + span <= now) start += span;
+    if (span > 0 && Number.isFinite(span)) {
+      const steps = Math.floor((now - resetAt) / span);
+      if (steps > 0) start = resetAt + steps * span;
+    }
     this.file.lanes[lane] = { ...freshWindow(start), updatedAt: now };
     return true;
   }
@@ -424,7 +439,7 @@ export class LaneLedger {
     // A reset already in the past (stale header) loses to a fresh
     // retry-after duration — the duration is relative to this 429.
     if ((!Number.isFinite(reset) || reset <= now) && hints.retryAfterMs != null) reset = now + hints.retryAfterMs;
-    if (Number.isFinite(reset) && reset > now) {
+    if (Number.isFinite(reset) && reset > now && reset <= LANE_EPOCH_MAX_MS) {
       w.providerResetAt = Math.max(w.providerResetAt ?? 0, reset);
       w.exhausted = true;
       w.updatedAt = now;

@@ -294,3 +294,40 @@ describe("huge/hostile token counts (509 residual)", () => {
     expect(s.capped).toBe(true);
   });
 });
+
+describe("hostile epoch/window values (W1-m residual)", () => {
+  const lane = (over: Record<string, unknown> = {}) => ({
+    windowStart: T0, tokensIn: 0, tokensOut: 0, estimatedTokensIn: 0,
+    estimatedTokensOut: 0, requests: 0, updatedAt: T0, ...over,
+  });
+  test("absurd providerResetAt/windowStart on disk resets that lane by name, never throws", () => {
+    writeFileSync(path, JSON.stringify({ version: 1, lanes: {
+      leverage: lane({ providerResetAt: 1e16 }), volume: lane({ windowStart: 1e16 }), local: lane({ tokensIn: 7 }),
+    } }));
+    const l = new LaneLedger(path, windows(), () => T0);
+    expect(() => l.state("leverage", T0)).not.toThrow();
+    expect(l.state("leverage", T0).resetSource).toBe("window");
+    expect(() => l.state("volume", T0)).not.toThrow();
+    expect(l.state("local", T0).usedTokens).toBe(7); // other lanes preserved
+  });
+  test("hostile retry-after hint cannot persist an absurd reset", () => {
+    const l = new LaneLedger(path, windows(), () => T0);
+    l.recordHint("volume", { retryAfterMs: 1e16 }, T0);
+    const s = l.state("volume", T0);
+    expect(s.capped).toBe(false);
+    expect(s.resetSource).toBe("window");
+    l.recordHint("volume", { retryAfterMs: 60_000 }, T0); // sane hint still binds
+    expect(l.state("volume", T0).resetSource).toBe("provider");
+  });
+  test("tiny window_ms rollover is arithmetic, not elapsed/span iterations", () => {
+    writeFileSync(path, JSON.stringify({ version: 1, lanes: {
+      leverage: lane(), volume: lane({ windowStart: T0 - 86_400_000, tokensIn: 99 }), local: lane(),
+    } }));
+    const l = new LaneLedger(path, windows({ volume: { windowMs: 0.001 } }), () => T0);
+    const t = Date.now();
+    const s = l.state("volume", T0);
+    expect(Date.now() - t).toBeLessThan(1000);
+    expect(s.usedTokens).toBe(0); // window rolled, spend cleared
+    expect(s.resetInMs).toBeGreaterThanOrEqual(0);
+  });
+});

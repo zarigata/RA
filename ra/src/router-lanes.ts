@@ -20,6 +20,14 @@
 // state, estimate, clock) so tests pin the whole matrix offline.
 
 import { BudgetError } from "./exit-codes.ts";
+
+/**
+ * Longest inline pacing sleep a JS timer can arm (2^31-1 ms). A wait
+ * beyond it collapses to ~1ms, so the wave/spawn would start despite
+ * the spent window — pacing must schedule/deny by name instead
+ * (W1-m; same ceiling as the run deadline).
+ */
+export const PACE_WAIT_CEILING_MS = 2_147_483_647;
 import { eligibleLanes, laneForModel, type Lane, type WorkClass } from "./lanes.ts";
 import type { LaneLedger, LaneState } from "./usage-lanes.ts";
 
@@ -166,7 +174,7 @@ export function paceWave(cells: WaveCell[], ledger: LaneLedger, now = Date.now()
   }
   if (!binding) return { action: "start", perLane };
   const reason = `wave needs ~${bindingEst.toLocaleString()} tok on the ${binding.lane} lane; ${binding.remainingTokens.toLocaleString()} left this window (resets ${binding.resetAt})`;
-  if (binding.resetInMs <= binding.queueResetThresholdMs) {
+  if (binding.resetInMs <= Math.min(binding.queueResetThresholdMs, PACE_WAIT_CEILING_MS)) {
     return { action: "wait", waitMs: binding.resetInMs, waitUntil: binding.resetAt, reason };
   }
   return { action: "schedule-after-reset", resetAt: binding.resetAt, reason: `${reason} — schedule after reset` };

@@ -304,3 +304,21 @@ describe("fake-gateway end-to-end (probe → pace → degrade → deny)", () => 
     }
   });
 });
+
+describe("hostile pacing waits (W1-m residual)", () => {
+  test("paceWave schedules instead of arming a timer-overflow wait", () => {
+    // 30-day window + 30-day inline threshold: reset wait > 2^31-1
+    // would collapse setTimeout to ~1ms and start into a spent window.
+    const l = ledger({ volume: { windowMs: 2_592_000_000, queueResetThresholdMs: 2_592_000_000, tokenCap: 100 } });
+    spend(l, FREE, 100);
+    const d = paceWave([{ lane: "volume", estTokens: 50 }], l, T0);
+    expect(d.action).toBe("schedule-after-reset");
+  });
+  test("paceWave still waits inline for a near reset under a huge threshold", () => {
+    const l = ledger({ volume: { windowMs: 60_000, queueResetThresholdMs: 2_592_000_000, tokenCap: 100 } });
+    spend(l, FREE, 100);
+    const d = paceWave([{ lane: "volume", estTokens: 50 }], l, T0);
+    expect(d.action).toBe("wait");
+    if (d.action === "wait") expect(d.waitMs).toBe(60_000);
+  });
+});

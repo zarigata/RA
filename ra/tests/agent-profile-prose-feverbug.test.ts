@@ -54,7 +54,10 @@ describe("agent catalog prose (P12.5 slice 20)", () => {
       refreshCatalog();
       const out = formatCatalog(dir, {});
       expect(out).toContain("blank · project — ");
-      expect(out).toContain("huge · project — " + "x".repeat(100_000));
+      // W1-m listing render bounds (2026-12-21): huge descriptions
+      // render capped with truncation named, not whole.
+      expect(out).toContain("huge · project — " + "x".repeat(2_048) + "… [description truncated in catalog render: 100000 chars exceeds the 2048-char cap]");
+      expect(out).not.toContain("x".repeat(2_049));
       expect(visibleCatalog(dir).length).toBeGreaterThanOrEqual(70);
     } finally {
       refreshCatalog();

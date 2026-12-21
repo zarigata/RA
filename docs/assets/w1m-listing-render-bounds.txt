@@ -1,0 +1,33 @@
+W1-m listing render bounds (agents catalog + TUI skills list) — measured proof
+2026-12-21 loop iteration 2246Z. Offline/mocked only, no model calls.
+
+Audit: formatCatalog rendered agent description/category whole
+(single frontmatter lines inside a 256 KiB-capped agent file, scan
+caps allow ~4,000 visible agents); formatSkillsList rendered skill
+description/whenToUse whole (single frontmatter lines inside a
+1 MiB-capped SKILL.md, scan cap 4,096/dir) and re-rendered a shared
+unknown source's whole group once per skill (quadratic). The skills
+CLI list was already bounded (50 rows, 100-char descriptions); the
+TUI transcript list and `ra agents` / /agents were not.
+
+Pre-fix on 7f27531 (measured live):
+  A 20 agents, 200K-char description + 50K-char category: 4,059,392 chars
+  B 100 skills, 100K-char description + whenToUse:       20,002,561 chars
+  C 12,000 normal skill rows:                               372,960 chars
+
+Fix PROVISIONAL at the render seams (all callers): category/source
+512 chars (identifier cap), description/whenToUse 2,048 chars
+(prose cap), rows 1,000 — mirroring the session/journal render
+caps. Unknown skill sources deduped. Truncation/omission named
+with counts, normal listings byte-identical, already-marked cells
+un-re-truncated.
+
+Post-fix, same inputs:
+  A 52,602 chars
+  B 428,361 chars
+  C 30,099 chars
+
+Residual: formatTodos (4 MiB file cap, text whole), formatBoard
+(8 MiB board cap, mission/agent/model whole), formatOutline,
+formatEvalResults — next W1-m audit surfaces;
+CONFIG_FILE_MAX_BYTES owner call (director-gated).

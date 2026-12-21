@@ -3471,6 +3471,38 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     formatTable pads to widest cell for other callers;
     CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
     audit surface.
+  - [x] **W1-m residual: listing render bounds (agents catalog +
+    TUI skills list)** (**DONE 2026-12-21 loop iteration 2246Z**):
+    formatCatalog rendered agent description/category whole
+    (single frontmatter lines in a 256 KiB-capped file, ~4,000
+    visible agents by scan caps) and formatSkillsList rendered
+    skill description/whenToUse whole (1 MiB-capped SKILL.md) and
+    re-rendered a shared unknown source's group once per skill
+    (quadratic); skills CLI list was already bounded. Proven live
+    on 7f27531: 20 agents x 200K description + 50K category
+    rendered 4,059,392 chars; 100 skills x 100K
+    description+whenToUse 20,002,561; 12,000 normal skill rows
+    372,960. Fix PROVISIONAL at the render seams: category/source
+    512 (identifier cap), description/whenToUse 2,048 (prose cap),
+    rows 1,000, unknown sources deduped, truncation/omission
+    named, normal listings byte-identical, already-marked cells
+    un-re-truncated; P12.5 huge-description pin updated to the
+    bounded contract. Post-fix same inputs: 52,602 / 428,361 /
+    30,099 chars. Proof: +8 tests
+    ra/tests/listing-render-bounds.test.ts registered offline;
+    scoped 72/0 (4 files) + affected-file rerun 49/1 (daemon SSE
+    cap contention flake, solo green); full ra temp-HOME offline
+    list 5,951 pass / 2 skip / 5 fail (458 files) — pack-inventory
+    x2 known temp-HOME env, mkdtemp-cleanup + catalog-prose pin
+    fixed and scoped-green after the run, SSE cap flake solo
+    green; anubis 516 pass / 5 skip / 0 fail (51 files); brand
+    inventory regen; measured proof
+    `docs/assets/w1m-listing-render-bounds.txt`. No UI surface
+    changed, no screenshots. Residual: formatTodos (4 MiB file
+    cap, text whole), formatBoard (8 MiB board cap,
+    mission/agent/model whole), formatOutline,
+    formatEvalResults; CONFIG_FILE_MAX_BYTES owner call
+    (director-gated); next W1-m audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

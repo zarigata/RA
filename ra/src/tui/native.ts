@@ -91,6 +91,27 @@ export function skillDetail(skill: SkillSummary): string {
   return `${skill.source} · ${skill.whenToUse ?? skill.description}`;
 }
 
+/**
+ * W1-m render bounds (PROVISIONAL, 2026-12-21): description/whenToUse
+ * are single frontmatter lines inside a 1 MiB-capped SKILL.md and were
+ * rendered whole — 100 skills with 100K-char description+whenToUse
+ * rendered 20,002,561 chars, 12,000 normal rows 372,960, and a shared
+ * unknown source re-rendered its whole group once per skill
+ * (quadratic). Identifier cap 512 / prose cap 2,048 mirror the
+ * session/journal render caps; row cap 1,000 mirrors the session
+ * render cap. Truncation/omission named, normal lists byte-identical,
+ * already-marked cells un-re-truncated.
+ */
+export const SKILLS_RENDER_SOURCE_MAX_CHARS = 512;
+export const SKILLS_RENDER_DESCRIPTION_MAX_CHARS = 2_048;
+export const SKILLS_RENDER_ROWS_MAX = 1_000;
+const SKILLS_RENDER_TRUNCATED_RE = /… \[(?:source|description|whenToUse) truncated in skills render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundSkillsRenderCell(text: string, cap: number, label: "source" | "description" | "whenToUse"): string {
+  if (typeof text !== "string") return String(text ?? "");
+  if (text.length <= cap || SKILLS_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, cap)}… [${label} truncated in skills render: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+
 /** Transcript rendering of /skills (grouped bundled → user → project). */
 export function formatSkillsList(skills: SkillSummary[]): string {
   if (!skills.length) {
@@ -98,13 +119,23 @@ export function formatSkillsList(skills: SkillSummary[]): string {
   }
   const order = ["bundled", "user", "project"];
   const lines = [`Skills (${skills.length}) — pick one to inject it as /<name> <your task>:`];
-  for (const source of [...order, ...skills.map((s) => s.source).filter((s) => !order.includes(s))]) {
+  const sources = [...order, ...new Set(skills.map((s) => s.source).filter((s) => !order.includes(s)))];
+  let shown = 0;
+  for (const source of sources) {
+    if (shown >= SKILLS_RENDER_ROWS_MAX) break;
     const group = skills.filter((s) => s.source === source);
     if (!group.length) continue;
-    lines.push(`  ${source}:`);
-    for (const s of group) {
-      lines.push(`    /${s.name} — ${s.description}${s.whenToUse ? `\n      when: ${s.whenToUse}` : ""}`);
+    const window = group.slice(0, SKILLS_RENDER_ROWS_MAX - shown);
+    shown += window.length;
+    lines.push(`  ${boundSkillsRenderCell(source, SKILLS_RENDER_SOURCE_MAX_CHARS, "source")}:`);
+    for (const s of window) {
+      const when = s.whenToUse ? `\n      when: ${boundSkillsRenderCell(s.whenToUse, SKILLS_RENDER_DESCRIPTION_MAX_CHARS, "whenToUse")}` : "";
+      lines.push(`    /${s.name} — ${boundSkillsRenderCell(s.description, SKILLS_RENDER_DESCRIPTION_MAX_CHARS, "description")}${when}`);
     }
+  }
+  const omitted = skills.length - shown;
+  if (omitted > 0) {
+    lines.push(`  Showing ${shown} of ${skills.length} skills (${omitted} more omitted in skills render: exceeds the ${SKILLS_RENDER_ROWS_MAX}-row cap; trim ~/.ra/skills or <project>/.ra/skills).`);
   }
   return lines.join("\n");
 }

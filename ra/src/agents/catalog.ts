@@ -251,6 +251,26 @@ export function searchAgentCatalog(entries: CatalogEntry[], rawQuery: string): s
   ].join("\n");
 }
 
+/**
+ * W1-m render bounds (PROVISIONAL, 2026-12-21): description/category
+ * are single frontmatter lines inside a 256 KiB-capped agent file and
+ * were rendered whole — 20 project agents with 200K-char descriptions
+ * + 50K-char categories rendered 4,059,392 chars, and the scan caps
+ * allow ~4,000 visible agents. Identifier cap 512 / prose cap 2,048
+ * mirror the session/journal render caps; row cap 1,000 mirrors the
+ * session render cap. Truncation/omission named, normal catalogs
+ * byte-identical, already-marked cells un-re-truncated.
+ */
+export const CATALOG_RENDER_CATEGORY_MAX_CHARS = 512;
+export const CATALOG_RENDER_DESCRIPTION_MAX_CHARS = 2_048;
+export const CATALOG_RENDER_ROWS_MAX = 1_000;
+const CATALOG_RENDER_TRUNCATED_RE = /… \[(?:category|description) truncated in catalog render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundCatalogRenderCell(text: string, cap: number, label: "category" | "description"): string {
+  if (typeof text !== "string") return String(text ?? "");
+  if (text.length <= cap || CATALOG_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, cap)}… [${label} truncated in catalog render: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+
 /** Human-readable grouped listing for `ra agents` and the /agents command. */
 export function formatCatalog(cwd = process.cwd(), env: Record<string, string | undefined> = process.env): string {
   const entries = visibleCatalog(cwd);
@@ -260,12 +280,20 @@ export function formatCatalog(cwd = process.cwd(), env: Record<string, string | 
     groups.get(e.category)!.push(e);
   }
   const out: string[] = [`${BRAND.proseName} agents — ${entries.length} visible (+${listCatalog(cwd).length - entries.length} hidden system)`];
+  let shown = 0;
   for (const [category, list] of [...groups.entries()].sort((a, b) => (a[0] === "core" ? -1 : b[0] === "core" ? 1 : a[0].localeCompare(b[0])))) {
-    out.push("", `${category} (${list.length})`);
-    for (const e of list) {
+    if (shown >= CATALOG_RENDER_ROWS_MAX) break;
+    const window = list.slice(0, CATALOG_RENDER_ROWS_MAX - shown);
+    shown += window.length;
+    out.push("", `${boundCatalogRenderCell(category, CATALOG_RENDER_CATEGORY_MAX_CHARS, "category")} (${list.length})`);
+    for (const e of window) {
       const scope = e.scope === "builtin" ? "" : ` · ${e.scope}`;
-      out.push(`  ${roleDisplayName(e.role, env)}${scope} — ${e.description}`);
+      out.push(`  ${roleDisplayName(e.role, env)}${scope} — ${boundCatalogRenderCell(e.description, CATALOG_RENDER_DESCRIPTION_MAX_CHARS, "description")}`);
     }
+  }
+  const omitted = entries.length - shown;
+  if (omitted > 0) {
+    out.push("", `  Showing ${shown} of ${entries.length} agents (${omitted} more omitted in catalog render: exceeds the ${CATALOG_RENDER_ROWS_MAX}-row cap; narrow with AGENTSEARCH <query> or trim .ra/agents).`);
   }
   return out.join("\n");
 }

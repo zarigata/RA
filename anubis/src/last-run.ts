@@ -1,5 +1,6 @@
 // src/last-run.ts — persist latest full-dev result for /status and bash greps
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded, readTextFileHead } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { roleDisplayName } from "./ui.ts";
@@ -101,11 +102,24 @@ export function normalizeLastRun(r: LastRun): LastRun {
 
 let lastRunWarned = false;
 
+/** W1-m residual (2026-12-21, PROVISIONAL): last-run.json and the
+ *  /show artifact were read whole unbounded (preview only ever
+ *  shows 4,000 chars). Oversize/non-regular = unusable, by name. */
+export const LAST_RUN_MAX_BYTES = 4 * 1024 * 1024;
+export const SHOW_HEAD_MAX_BYTES = 64 * 1024;
+
 export function loadLastRun(): LastRun | null {
   const p = lastRunPath();
-  if (!existsSync(p)) return null;
+  const bounded = readJsonFileBounded(p, LAST_RUN_MAX_BYTES);
+  if (!bounded.ok) {
+    if (bounded.reason !== "missing" && !lastRunWarned) {
+      lastRunWarned = true;
+      console.warn(`${BRAND.proseName} last-run: ${p} refused (${bounded.reason}${bounded.size !== undefined ? `, ${bounded.size} bytes, cap ${LAST_RUN_MAX_BYTES}` : ""}) — ignoring it (run \`ra demo\` or a task to rewrite it).`);
+    }
+    return null;
+  }
   try {
-    const parsed: unknown = JSON.parse(readFileSync(p, "utf-8"));
+    const parsed: unknown = bounded.value;
     if (isLastRunShape(parsed)) return normalizeLastRun(parsed);
     if (!lastRunWarned) {
       lastRunWarned = true;
@@ -216,9 +230,10 @@ export function formatRaSummary(run: LastRun | null): string {
 export function formatShow(run: LastRun | null, which = 0): string {
   if (!run?.filesWritten.length) return `${BRAND.proseName} show: no files from last full-dev.`;
   const path = run.filesWritten[which] ?? run.filesWritten[0]!;
-  if (!existsSync(path)) return `${BRAND.proseName} show: missing ${path}`;
-  const body = readFileSync(path, "utf-8");
-  const preview = body.length > 4000 ? body.slice(0, 4000) + "\n…(truncated)" : body;
+  const head = readTextFileHead(path, SHOW_HEAD_MAX_BYTES);
+  if (!head.ok) return `${BRAND.proseName} show: ${head.reason === "missing" ? "missing" : "not a readable file"} ${path}`;
+  const body = head.text;
+  const preview = body.length > 4000 || head.truncated ? body.slice(0, 4000) + "\n…(truncated)" : body;
   const footer = [
     formatLaneLine(run),
     formatIntentLine(run),

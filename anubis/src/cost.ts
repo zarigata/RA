@@ -1,7 +1,8 @@
 // src/cost.ts — cost-tracker estimation + ~/.ra/usage.json persistence
 // Prices in USD per million tokens. Local/LAN = free.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { BRAND } from "../../ra/src/brand.ts";
@@ -317,10 +318,19 @@ function normalizeUsageEntry(model: string, raw: unknown): UsageEntry {
   };
 }
 
+/** W1-m residual (2026-12-21, PROVISIONAL): usage ledgers read whole
+ *  unbounded. Oversize/non-regular takes the existing corrupt path
+ *  (backed up by name, fresh start) — never OOM, never fifo-block. */
+export const USAGE_LEDGER_MAX_BYTES = 16 * 1024 * 1024;
+
 export function loadUsageJson(path: string): Record<string, UsageEntry> {
-  if (!existsSync(path)) return {};
+  const bounded = readJsonFileBounded(path, USAGE_LEDGER_MAX_BYTES);
+  if (!bounded.ok) {
+    if (bounded.reason === "missing") return {};
+    return backupCorrupt(path, `${bounded.reason}${bounded.size !== undefined ? ` (${bounded.size} bytes, cap ${USAGE_LEDGER_MAX_BYTES})` : ""}`);
+  }
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf-8"));
+    const parsed = bounded.value;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return backupCorrupt(path, `top-level ${Array.isArray(parsed) ? "array" : typeof parsed}`);
     }
@@ -462,9 +472,14 @@ const SESSION_USAGE_PATH = () => join(homedir(), ".ra", "session-usage.json");
 
 export function loadSessionUsage(): Record<string, Record<string, UsageEntry>> {
   const p = SESSION_USAGE_PATH();
-  if (!existsSync(p)) return {};
+  const bounded = readJsonFileBounded(p, USAGE_LEDGER_MAX_BYTES);
+  if (!bounded.ok) {
+    if (bounded.reason !== "missing")
+      console.warn(`${BRAND.proseName} usage: ${p} refused (${bounded.reason}${bounded.size !== undefined ? `, ${bounded.size} bytes, cap ${USAGE_LEDGER_MAX_BYTES}` : ""}) — session accounting starts fresh (file left in place).`);
+    return {};
+  }
   try {
-    const parsed: unknown = JSON.parse(readFileSync(p, "utf-8"));
+    const parsed: unknown = bounded.value;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       console.warn(`${BRAND.proseName} usage: ${p} has an unusable shape — session accounting starts fresh (file left in place).`);
       return {};

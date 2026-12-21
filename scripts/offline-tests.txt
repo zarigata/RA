@@ -229,6 +229,7 @@ tests/routing.test.ts
 tests/selfcheck.test.ts
 tests/setup.test.ts
 tests/stardate.test.ts
+tests/store-bounded.test.ts
 tests/stream-abandon.test.ts
 tests/stream-bounds.test.ts
 tests/stream.test.ts

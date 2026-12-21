@@ -1,5 +1,6 @@
 // src/history.ts — append-only full-dev history (last N runs)
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readTextFileTail } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LastRun } from "./last-run.ts";
@@ -7,6 +8,12 @@ import { formatLaneLine, formatPreferLine, isLastRunShape, normalizeLastRun } fr
 import { BRAND } from "../../ra/src/brand.ts";
 
 const MAX = 20;
+
+/** W1-m residual (2026-12-21, PROVISIONAL): history.jsonl was read
+ *  whole unbounded on every load/append-trim — only the newest MAX
+ *  records are ever kept, so read a bounded tail (partial first line
+ *  dropped by the helper); a fifo no longer blocks. */
+export const HISTORY_TAIL_MAX_BYTES = 4 * 1024 * 1024;
 
 export function historyPath(): string {
   return join(homedir(), ".ra", "history.jsonl");
@@ -26,9 +33,9 @@ export function appendHistory(run: LastRun): void {
 }
 
 function loadHistoryRaw(): LastRun[] {
-  const p = historyPath();
-  if (!existsSync(p)) return [];
-  return readFileSync(p, "utf-8")
+  const tail = readTextFileTail(historyPath(), HISTORY_TAIL_MAX_BYTES);
+  if (!tail.ok) return [];
+  return tail.text
     .split("\n")
     .filter(Boolean)
     .map((line) => {

@@ -6,11 +6,16 @@
 
 import { providerKindOf } from "./provider-error.ts";
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 export const DEFAULT_COOLDOWN_MS = 15 * 60_000;
+/** W1-m residual (2026-12-21, PROVISIONAL): store read whole
+ *  unbounded; a fifo quota.json blocked quotaHealth forever
+ *  (timeout 124 proven). Oversize/non-regular = corrupt path. */
+export const QUOTA_STORE_MAX_BYTES = 1024 * 1024;
 
 const storePath = (): string => process.env.RA_QUOTA_PATH ?? join(homedir(), ".ra", "quota.json");
 
@@ -18,7 +23,8 @@ type Store = Record<string, { until: number; reason: string; hits: number }>;
 
 function load(): Store {
   try {
-    if (existsSync(storePath())) return JSON.parse(readFileSync(storePath(), "utf-8")) as Store;
+    const bounded = readJsonFileBounded(storePath(), QUOTA_STORE_MAX_BYTES);
+    if (bounded.ok) return bounded.value as Store;
   } catch { /* corrupt — start fresh */ }
   return {};
 }

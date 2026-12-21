@@ -19,10 +19,13 @@
 // silent.
 
 import { BRAND } from "../../ra/src/brand.ts";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { renameSync } from "node:fs";
+import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, writeJsonAtomic } from "./cost.ts";
+
+export const BUDGET_LEDGER_MAX_BYTES = 1024 * 1024;
 
 export type IntelligenceMode = "offline" | "local-first" | "hybrid" | "performance" | "cloud-only";
 
@@ -211,9 +214,15 @@ export class BudgetLedger {
       day: { date: this.dayKey(now), ...zeroSpend() },
       month: { month: this.monthKey(now), ...zeroSpend() },
     };
-    if (!existsSync(this.path)) return fresh;
+    // W1-m residual (2026-12-21, PROVISIONAL cap): budget ledger was
+    // read whole unbounded at gateway construction — fifo blocked
+    // every provider call, huge file OOM'd. Oversize/non-regular
+    // takes the existing corrupt path (backup + fresh + warn).
+    const bounded = readJsonFileBounded(this.path, BUDGET_LEDGER_MAX_BYTES);
+    if (!bounded.ok && bounded.reason === "missing") return fresh;
     try {
-      const parsed = JSON.parse(readFileSync(this.path, "utf-8")) as BudgetFile;
+      if (!bounded.ok) throw new Error(`${bounded.reason}${bounded.size !== undefined ? ` (${bounded.size} bytes, cap ${BUDGET_LEDGER_MAX_BYTES})` : ""}`);
+      const parsed = bounded.value as BudgetFile;
       if (!parsed || typeof parsed !== "object" || !parsed.day || !parsed.month) throw new Error("not a budget ledger");
       return parsed;
     } catch (e) {

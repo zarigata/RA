@@ -1,0 +1,11 @@
+W1-m anubis store bounded reads — hostile proof 2026-12-21 (recorded/local, no paid runs)
+Pre-fix on e6f9caf:
+- fifo quota.json: quotaHealth() blocked, timeout exit 124 (5 s).
+- 60 MB latency.json (2,000,000 hosts): latencyFor 2,000 ms, RSS 396 MB.
+Post-fix:
+- fifo quota store refuses fast (subprocess test, [] returned).
+- Oversize-but-valid JSON for quota/latency/env/usage/budget/history/
+  last-run takes each store's existing corrupt/fresh path by name;
+  normal files unchanged (anubis/tests/store-bounded.test.ts 7/0).
+Caps PROVISIONAL: env/quota/latency/budget 1 MiB, history tail 4 MiB,
+last-run 4 MiB, usage/session-usage 16 MiB, /show head 64 KiB.

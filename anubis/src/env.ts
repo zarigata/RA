@@ -1,6 +1,12 @@
 // src/env.ts — load .env into process.env (simple, no deps)
 
-import { readFileSync, existsSync } from "node:fs";
+import { readTextFileBounded } from "../../ra/src/server/bounded-json.ts";
+
+/** W1-m residual (2026-12-21, PROVISIONAL): .env was read whole
+ *  unbounded — a fifo blocked startup, a huge file OOM'd before any
+ *  key parsed. Oversize/non-regular is ignored whole by name (never
+ *  partially parsed: half a secrets file is worse than none). */
+export const ENV_FILE_MAX_BYTES = 1024 * 1024;
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,8 +14,12 @@ export function loadEnv(dir?: string): Record<string, string> {
   const root = dir ?? findRoot();
   const envPath = join(root, ".env");
   const out: Record<string, string> = {};
-  if (existsSync(envPath)) {
-    const raw = readFileSync(envPath, "utf8");
+  const bounded = readTextFileBounded(envPath, ENV_FILE_MAX_BYTES);
+  if (!bounded.ok && bounded.reason !== "missing") {
+    console.warn(`env: ${envPath} ignored whole (${bounded.reason}${bounded.size !== undefined ? `, ${bounded.size} bytes` : ""}, cap ${ENV_FILE_MAX_BYTES}) — fix or shrink it; exported variables still apply.`);
+  }
+  if (bounded.ok) {
+    const raw = bounded.text;
     for (const line of raw.split("\n")) {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith("#")) continue;

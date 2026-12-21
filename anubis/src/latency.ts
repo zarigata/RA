@@ -3,18 +3,24 @@
 // and the balanced router's degraded-local heuristic. Probe ORDER is a
 // product contract (.251 first) and is intentionally never changed here.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const WINDOW = 6;
+/** W1-m residual (2026-12-21, PROVISIONAL): store read whole
+ *  unbounded (60 MB fixture: 2.0 s / 396 MB RSS; fifo blocked).
+ *  Oversize/non-regular = corrupt-cache path: start fresh. */
+export const LATENCY_STORE_MAX_BYTES = 1024 * 1024;
 const path = (): string => process.env.RA_LATENCY_PATH ?? join(homedir(), ".ra", "latency.json");
 
 type Store = Record<string, number[]>;
 
 function load(): Store {
   try {
-    if (existsSync(path())) return JSON.parse(readFileSync(path(), "utf-8")) as Store;
+    const bounded = readJsonFileBounded(path(), LATENCY_STORE_MAX_BYTES);
+    if (bounded.ok) return bounded.value as Store;
   } catch { /* corrupt cache — start fresh */ }
   return {};
 }

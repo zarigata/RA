@@ -2868,6 +2868,29 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     `lead.ts` `summarize(JSON.stringify(tool.args))` hook sites
     cyclic throw, `Object.keys` materialization before
     redact-value/mcp-tasks node budget.
+  - [x] **W1-m residual: lead hook args summary bounds**
+    (**DONE 2026-12-21 loop iteration**): proven live on 432de78 —
+    `summarize(JSON.stringify(tool.args))` at both lead.ts hook
+    sites materialised the whole payload before the 200-char cap
+    (50 MB arg -> 50,000,011 chars) and threw raw on cyclic/BigInt/
+    deep-100k args; throwing getter/toJSON escaped with their
+    message, which runTask's catch echoed as the task summary
+    (PreToolUse throw = tool never ran). Fix PROVISIONAL:
+    `summarizeToolArgs` bounded walker in hooks/runtime.ts — exact
+    JSON shape for ordinary small args, stops at cap (getter-count
+    pinned), never calls toJSON, cycles/deep/unreadable named only,
+    no error echo, depth 32 / string 256 caps; `summarize()` itself
+    now a bounded scan with identical output. Proof:
+    `ra/tests/lead-hook-args-summary-bounds.test.ts` 5/0 registered
+    offline (negative control fix-stashed 0/1), neighbours hook+
+    legion 222 pass / 1 contention timeout (file solo 12/0); full
+    ra/anubis NOT run this iteration (hard clock, stated honestly —
+    previous full ra 5,278/3-known, anubis 503/2skip/0); measured
+    proof `docs/assets/w1m-lead-hook-args-hostile.txt`. No UI
+    surface, no screenshots; anubis untouched. Residual next:
+    CONFIG_FILE_MAX_BYTES owner call (director-gated, unchanged);
+    `Object.keys` materialization before redact-value/mcp-tasks
+    node budget.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

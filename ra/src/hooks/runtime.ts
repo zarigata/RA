@@ -71,8 +71,183 @@ export function setHookFiringListener(fn: ((firing: HookFiring) => void) | undef
 
 const SUMMARY_CAP = 200;
 export function summarize(text: string, cap = SUMMARY_CAP): string {
-  const oneLine = text.replace(/\s+/g, " ").trim();
-  return oneLine.length > cap ? `${oneLine.slice(0, cap)}…` : oneLine;
+  // Bounded scan (W1-m): collapse whitespace / trim / cap without
+  // materialising a rewritten copy of a huge input. Output is
+  // identical to replace(/\s+/g, " ").trim() then slice+ellipsis.
+  let out = "";
+  let pendingSpace = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (/\s/.test(ch)) {
+      if (out) pendingSpace = true;
+      continue;
+    }
+    if (pendingSpace) {
+      out += " ";
+      pendingSpace = false;
+      if (out.length > cap) return `${out.slice(0, cap)}…`;
+    }
+    out += ch;
+    if (out.length > cap) return `${out.slice(0, cap)}…`;
+  }
+  return out;
+}
+
+/**
+ * Bounded, never-throwing tool-args summary for hook payloads (W1-m).
+ * Replaces summarize(JSON.stringify(args)): stringify materialised the
+ * whole payload before the 200-char cap and threw raw on cyclic /
+ * BigInt / deep args, escaping with any secret in a throwing getter /
+ * toJSON message. This walker emits the same JSON shape for ordinary
+ * small args, stops once the summary cap is filled, never calls
+ * toJSON, marks cycles/unreadable values by name only (no error text
+ * is ever echoed), and caps depth / string / key materialisation.
+ * PROVISIONAL caps.
+ */
+const ARGS_SUMMARY_DEPTH_CAP = 32;
+const ARGS_SUMMARY_STRING_CAP = 256;
+const ARGS_SUMMARY_BIGINT_CAP = 10n ** 64n;
+
+export function summarizeToolArgs(args: unknown, cap = SUMMARY_CAP): string {
+  let out = "";
+  const seen = new Set<object>();
+  // Internal sentinel: summary full, unwind without building more.
+  const FULL = Symbol("full");
+  const emit = (s: string): void => {
+    out += s;
+    if (out.length > cap) throw FULL;
+  };
+  const emitString = (s: string): void => {
+    if (s.length <= ARGS_SUMMARY_STRING_CAP) emit(JSON.stringify(s));
+    else emit(`${JSON.stringify(s.slice(0, ARGS_SUMMARY_STRING_CAP))}…`);
+  };
+  const walk = (value: unknown, depth: number): void => {
+    if (value === null) return emit("null");
+    switch (typeof value) {
+      case "string":
+        return emitString(value);
+      case "number":
+        return emit(Number.isFinite(value) ? String(value) : "null");
+      case "boolean":
+        return emit(value ? "true" : "false");
+      case "bigint":
+        return emit(
+          value <= ARGS_SUMMARY_BIGINT_CAP && value >= -ARGS_SUMMARY_BIGINT_CAP
+            ? `${value}n`
+            : "[bigint]",
+        );
+      case "undefined":
+      case "function":
+      case "symbol":
+        return emit("null");
+      case "object":
+        break;
+      default:
+        return emit("null");
+    }
+    if (depth > ARGS_SUMMARY_DEPTH_CAP) return emit("[deep]");
+    if (seen.has(value)) return emit("[cyclic]");
+    let isArray: boolean;
+    try {
+      isArray = Array.isArray(value);
+    } catch {
+      return emit("[unreadable]");
+    }
+    if (!isArray) {
+      let proto: unknown;
+      try {
+        proto = Object.getPrototypeOf(value);
+      } catch {
+        return emit("[unreadable]");
+      }
+      if (proto !== Object.prototype && proto !== null) {
+        // Non-plain object: never invoke toJSON (it can throw / leak).
+        // Dates keep their JSON shape; everything else is named only.
+        if (value instanceof Date) {
+          try {
+            return emitString(value.toISOString());
+          } catch {
+            return emit("[unreadable]");
+          }
+        }
+        return emit("[object]");
+      }
+    }
+    seen.add(value);
+    try {
+      if (isArray) {
+        emit("[");
+        let len: number;
+        try {
+          len = (value as unknown[]).length;
+        } catch {
+          emit("[unreadable]]");
+          return;
+        }
+        for (let i = 0; i < len; i++) {
+          if (i) emit(",");
+          let item: unknown;
+          try {
+            item = (value as unknown[])[i];
+          } catch {
+            emit("[unreadable]");
+            continue;
+          }
+          walk(item, depth + 1);
+        }
+        emit("]");
+        return;
+      }
+      emit("{");
+      let first = true;
+      // for-in enumerates without materialising a keys array; own
+      // enumerable string keys only, matching JSON.stringify.
+      try {
+        for (const key in value as Record<string, unknown>) {
+          let own: boolean;
+          try {
+            own = Object.prototype.hasOwnProperty.call(value, key);
+          } catch {
+            continue;
+          }
+          if (!own) continue;
+          let item: unknown;
+          try {
+            item = (value as Record<string, unknown>)[key];
+          } catch {
+            if (!first) emit(",");
+            first = false;
+            emitString(key);
+            emit(":[unreadable]");
+            continue;
+          }
+          // JSON.stringify drops undefined/function/symbol values.
+          if (item === undefined || typeof item === "function" || typeof item === "symbol") {
+            continue;
+          }
+          if (!first) emit(",");
+          first = false;
+          emitString(key);
+          emit(":");
+          walk(item, depth + 1);
+        }
+      } catch (e) {
+        if (e === FULL) throw e;
+        emit(first ? "[unreadable]" : ",[unreadable]");
+        first = false;
+      }
+      emit("}");
+    } finally {
+      seen.delete(value);
+    }
+  };
+  try {
+    if (args === undefined) return "";
+    walk(args, 0);
+  } catch (e) {
+    if (e !== FULL) return "[unreadable]";
+  }
+  return summarize(out, cap);
 }
 
 export class HookRuntime {

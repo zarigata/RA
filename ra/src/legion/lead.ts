@@ -37,7 +37,7 @@ import { reconcileUsage, usageFromError, type ReconciledUsage } from "./usage.ts
 import { runToolWorker, validateLegionConfig, type LegionConfig } from "./tool-workers.ts";
 import { armProcKill, readProcOutputCapped } from "../proc-output.ts";
 import type { LegionRunReport, LegionTask, LlmRunner, SubagentResult, SubagentRole, TreeEmitter } from "./types.ts";
-import { summarize, type HookRuntime } from "../hooks/index.ts";
+import { summarize, summarizeToolArgs, type HookRuntime } from "../hooks/index.ts";
 
 /**
  * Matrix role-fit lane choice — delegates to the shared P4.4 wiring scorer
@@ -357,7 +357,7 @@ export class LegionLead {
     // claim, so a blocked worker holds no claim and runs no tool.
     if (this.opts.hooks?.hasHooks("PreToolUse", tool.name)) {
       const pre = await this.opts.hooks.fire("PreToolUse", {
-        tool: { name: tool.name, inputSummary: summarize(JSON.stringify(tool.args)) },
+        tool: { name: tool.name, inputSummary: summarizeToolArgs(tool.args) },
         subagent: this.subagentIdentity(task),
         budget: { tokensUsed: this.budgets.totalSpent(), tokensRemaining: this.budgets.remaining() },
         nodeId: task.id,
@@ -403,7 +403,7 @@ export class LegionLead {
       let summary = outcome.summary;
       if (this.opts.hooks?.hasHooks("PostToolUse", tool.name)) {
         const post = await this.opts.hooks.fire("PostToolUse", {
-          tool: { name: tool.name, inputSummary: summarize(JSON.stringify(tool.args)) },
+          tool: { name: tool.name, inputSummary: summarizeToolArgs(tool.args) },
           subagent: this.subagentIdentity(task),
           result: { status: "done", summary: summarize(outcome.summary) },
           nodeId: task.id,

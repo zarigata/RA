@@ -8,6 +8,7 @@ export {
   daemonHookTreeEmitter,
   newHookSessionId,
   summarize,
+  summarizeToolArgs,
   type HookRuntimeOptions,
   type HookTreeEmitter,
   type HookTreeEvent,

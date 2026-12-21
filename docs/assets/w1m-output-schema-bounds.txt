@@ -1,0 +1,30 @@
+W1-m --output-schema validator bounds (2026-12-21 loop 1616Z)
+Surface: ra/src/output-schema.ts — value is model output, schema is
+caller-supplied (file capped 1 MiB), validator inside was unbounded.
+Proven live on 8359206:
+1. 50k-deep nesting threw RangeError out of validateAgainstSchema and
+   checkOutputSchema (crash, no named violation, broken exit path).
+2. 200k-item array retained 200k violations; formatted = 9,288,889
+   chars. additionalProperties flood likewise 200k retained.
+3. 1M-char enum mismatch embedded whole value: message 1,000,029
+   chars; value re-stringified once per enum entry.
+4. 1M-char object key became a 1,000,002-char violation path.
+Fix caps PROVISIONAL, refusals/truncations always named, totals exact:
+SCHEMA_MAX_DEPTH=64 (named violation, at-cap validates clean),
+SCHEMA_MAX_VIOLATIONS=100 retained + exact-total summary line,
+enum value serialized once + 200-char previews, path keys capped 128,
+SCHEMA_MAX_PATTERN_CHARS=1024 refused by name, formatSchemaViolations
+defense cap. Normal schemas/messages byte-unchanged.
+After: deep = 1 named violation; flood = 101 lines, 4,356 chars
+formatted, total 200000 exact; enum message 249 chars; huge-key
+path 146 chars.
+Proof: ra/tests/output-schema-bounds.test.ts 10/0 registered offline
+(negative control pre-fix file: RangeError + 200k retained);
+neighbours front-door-misc 17/0; full ra offline 4 chunks temp-HOME
+5,871 pass / 2 skip / 3 fail — 2 pack-inventory temp-HOME env (solo
+real-HOME 7/0) + 1 brand-inventory drift (regen, solo 12/0) ->
+effective 5,874/0/2skip across 450 files; anubis 512 pass / 5 skip /
+0 fail (51 files). No UI surface, no screenshots.
+Residual: pattern ReDoS within 1024 chars still caller-schema risk;
+extractJsonAnswer input size bounded only by model summary upstream;
+CONFIG_FILE_MAX_BYTES owner call director-gated.

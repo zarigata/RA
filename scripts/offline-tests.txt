@@ -428,3 +428,4 @@ ra/tests/command-truncation-honesty.test.ts
 ra/tests/diagnostics-truncation-honesty.test.ts
 ra/tests/bounded-read-toctou.test.ts
 ra/tests/bounded-read-sites.test.ts
+ra/tests/bg-jobs-retention.test.ts

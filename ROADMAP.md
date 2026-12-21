@@ -2707,6 +2707,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     `docs/assets/w1m-legion-grep-budget-hostile.txt`. Residual next:
     CONFIG_FILE_MAX_BYTES owner call (above); remaining
     unbounded-surface audit.
+  - [x] **W1-m residual: background-job registry retention**
+    (**DONE 2026-12-21 loop iteration**): `BG_MAX_JOBS` capped only
+    running jobs; finished jobs (64k output chars + full command
+    each) retained forever and the unknown-id poll listed every id
+    into model context — proven live on 02687fe, 4 batches of 16
+    jobs with 60k output retained 64 jobs / 3,840,000 output chars
+    (~1 MB per batch, unbounded over a long session). Fix:
+    `BG_MAX_DONE_JOBS` 16 PROVISIONAL newest-finished retention
+    (notice-delivered evicted before unpolled finishes),
+    `BG_COMMAND_CAP` 2,000 PROVISIONAL stored/displayed command
+    (full command still executes), unknown-id known-list bounded
+    with eviction named. Proof: `ra/tests/bg-jobs-retention.test.ts`
+    4/0 registered offline (negative control pre-fix 0 pass/1 fail
+    import-absent + live repro), neighbours front-door-misc +
+    command-truncation-honesty + offline-list-drift 27/0,
+    brand-inventory regen 12/0, full ra offline temp-HOME hit the
+    crew's 540 s timeout under multi-crew contention at
+    5,708 pass / 2 skip / 2 fail in-log (pack-inventory temp-HOME
+    known env, solo real-HOME 7/0) with the unreached tail closed
+    solo temp-HOME: legion-grep-budget 7/0 + final 9 files 48/0 —
+    no other red; anubis untouched, not run (clock). No UI surface,
+    no screenshots; measured proof
+    `docs/assets/w1m-bg-jobs-retention-hostile.txt`. Residual next:
+    CONFIG_FILE_MAX_BYTES owner call (above); remaining
+    unbounded-surface audit (hook redactValue deep/cyclic payload
+    noted: native payloads typed shallow, imported-hook input
+    shallow strings — contract-level, unverified as reachable).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

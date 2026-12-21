@@ -1,0 +1,30 @@
+W1-m residual: background-job registry unbounded growth (2026-12-21)
+Measured on this VM, Bun. No UI surface; this is the proof.
+
+Pre-fix (02687fe): BG_MAX_JOBS=16 capped only RUNNING jobs. Finished
+jobs were retained forever, each holding up to 64,000 output chars
+plus its full command string; the unknown-id poll listed every known
+id into model context. A model loop starting batches of trivial jobs
+grew the registry without limit:
+  4 batches x 16 jobs, 60,000-char output each:
+    batch 0 retained 16, outputChars 960,000
+    batch 1 retained 32, outputChars 1,920,000
+    batch 2 retained 48, outputChars 2,880,000
+    batch 3 retained 64, outputChars 3,840,000
+  unknown-id poll reply: 522 chars at 64 jobs, growing per job ever run.
+
+Post-fix: BG_MAX_DONE_JOBS=16 PROVISIONAL (mirrors running cap),
+newest finished retained, notice-delivered evicted before unpolled
+finishes; BG_COMMAND_CAP=2,000 PROVISIONAL caps the stored/displayed
+command (full command still executes); unknown-id known-list bounded
+with eviction named.
+  same 4 batches: retained 16 / outputChars 960,000 after every batch
+  unknown-id poll reply: 270 chars, names the retention cap + eviction
+  oldest job poll: "unknown background job 'bg-1' (known: bg-49..bg-64;
+    only the newest 16 finished jobs are retained — older results are
+    evicted)"
+
+Proof: ra/tests/bg-jobs-retention.test.ts 4/0 registered offline
+(negative control pre-fix 0 pass / 1 fail import-absent + live repro
+above). Neighbours front-door-misc + command-truncation-honesty +
+offline-list-drift 27/0.

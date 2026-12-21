@@ -666,8 +666,34 @@ export interface BgJob {
 
 const bgJobs = new Map<string, BgJob>();
 let bgSeq = 0;
-const BG_MAX_JOBS = 16;
+export const BG_MAX_JOBS = 16;
 const BG_OUTPUT_CAP = 64_000;
+/** W1-m residual (2026-12-21): the running cap never bounded RETAINED
+ *  finished jobs — each kept up to BG_OUTPUT_CAP chars forever, so a
+ *  model loop starting batches of trivial jobs grew this Map (and the
+ *  unknown-id poll's known-list) without limit (~1 MB retained per
+ *  16-job batch of 60k-output jobs, proven live). Finished jobs are
+ *  now retained newest-first up to this cap (PROVISIONAL, mirrors the
+ *  running cap); eviction prefers jobs whose completion notice was
+ *  already delivered, so an unpolled finish survives longest. The
+ *  stored command is likewise capped (execution still uses the full
+ *  command) so one job's retained footprint is bounded whole. */
+export const BG_MAX_DONE_JOBS = 16;
+export const BG_COMMAND_CAP = 2_000;
+
+function pruneBgJobs(): void {
+  const done = [...bgJobs.values()].filter((j) => j.done);
+  let excess = done.length - BG_MAX_DONE_JOBS;
+  if (excess <= 0) return;
+  const evictOrder = [
+    ...done.filter((j) => j.noticeDelivered),
+    ...done.filter((j) => !j.noticeDelivered),
+  ];
+  for (const job of evictOrder) {
+    if (excess-- <= 0) break;
+    bgJobs.delete(job.id);
+  }
+}
 
 export function listBgJobs(): BgJob[] {
   return [...bgJobs.values()];
@@ -679,7 +705,10 @@ export async function toolBashBackground(ctx: ToolContext, command: string): Pro
   }
   const safe = redact(command).text;
   const id = `bg-${++bgSeq}`;
-  const job: BgJob = { id, command: safe, startedAt: Date.now(), done: false, exitCode: null, output: "", noticeDelivered: false };
+  const storedCommand = safe.length > BG_COMMAND_CAP
+    ? `${safe.slice(0, BG_COMMAND_CAP)}… [command truncated for display at ${BG_COMMAND_CAP} chars; full command ran]`
+    : safe;
+  const job: BgJob = { id, command: storedCommand, startedAt: Date.now(), done: false, exitCode: null, output: "", noticeDelivered: false };
   bgJobs.set(id, job);
   // Detached: runCommand resolves at exit; we accumulate into the job.
   void runCommand(ctx, [BASH, "-c", safe], { timeoutMs: 30 * 60_000 })
@@ -690,18 +719,25 @@ export async function toolBashBackground(ctx: ToolContext, command: string): Pro
       job.truncationNotes = commandTruncationNotes(r);
       if (full.length > BG_OUTPUT_CAP) job.truncationNotes.push(`[background output truncated: stored output capped at the last ${BG_OUTPUT_CAP} chars, earliest output dropped]`);
       job.output = full.slice(-BG_OUTPUT_CAP);
+      pruneBgJobs();
     })
     .catch((e) => {
       job.done = true;
       job.exitCode = null;
-      job.output = `Error: background job failed to run: ${String(e)}`;
+      job.output = `Error: background job failed to run: ${String(e).slice(0, BG_OUTPUT_CAP)}`;
+      pruneBgJobs();
     });
-  return `Started background job ${id}: ${safe}\nPoll with BASH_POLL ${id}; kill with BASH_POLL ${id} kill.`;
+  return `Started background job ${id}: ${storedCommand}\nPoll with BASH_POLL ${id}; kill with BASH_POLL ${id} kill.`;
 }
 
 export function toolBashPoll(id: string, action?: string): string {
   const job = bgJobs.get(id.trim());
-  if (!job) return `Error: unknown background job '${id}' (known: ${[...bgJobs.keys()].join(", ") || "none"}). Start one with BASH_BG <command>.`;
+  if (!job) {
+    const known = [...bgJobs.keys()];
+    const shown = known.slice(-BG_MAX_DONE_JOBS);
+    const more = known.length > shown.length ? `, +${known.length - shown.length} more` : "";
+    return `Error: unknown background job '${id}' (known: ${shown.join(", ") || "none"}${more}; only the newest ${BG_MAX_DONE_JOBS} finished jobs are retained — older results are evicted). Start one with BASH_BG <command>.`;
+  }
   if (action === "kill") {
     // runCommand owns the child; marking done + dropping is the
     // process-scoped kill (the sandbox wrapper reaps on timeout).

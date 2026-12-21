@@ -477,7 +477,7 @@ export async function runLayeredMoa(
 
 export function formatLayered(result: LayeredMoaResult, env: Record<string, string | undefined> = process.env): string {
   const cards = result.results.map((r) =>
-    `  ${r.status === "completed" ? "✓" : "✗"} L${r.layer} ${roleDisplayName(r.role, env)} [${r.model}] ${(r.ms / 1000).toFixed(1)}s · ${r.estimated ? "~" : ""}${r.tokensIn + r.tokensOut} tok${r.estimated ? " (estimated)" : ""}${r.estCostUsd ? ` · ~$${r.estCostUsd.toFixed(4)}` : " · free"}${r.error ? `: ${r.error.slice(0, 140)}` : ""}`);
+    `  ${r.status === "completed" ? "✓" : "✗"} L${r.layer} ${roleDisplayName(r.role, env)} [${r.model}] ${(r.ms / 1000).toFixed(1)}s · ${r.estimated ? "~" : ""}${r.tokensIn + r.tokensOut} tok${r.estimated ? " (estimated)" : ""}${r.estCostUsd ? ` · ~$${r.estCostUsd.toFixed(4)}` : " · free"}${r.error ? `: ${boundMoaRenderLine(r.error, 140, "card error")}` : ""}`);
   return [
     `MOA ${result.status} · ${result.layers} layers · ${result.results.length} runs · ${result.stats.calls} model calls`,
     `  models: ${result.models.join(", ")}${result.critics.length && result.layers >= 2 ? ` · critics: ${result.critics.map((c) => roleDisplayName(c, env)).join(", ")}` : ""}`,

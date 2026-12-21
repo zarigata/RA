@@ -3415,6 +3415,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     fields capped at construction sites, not append);
     CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
     audit surface.
+  - [x] **W1-m residual: journal append() chokepoint bounds +
+    formatLayered card-error naming** (**DONE 2026-12-21 loop
+    iteration 2146Z**): append() trusted constructors — task/
+    reason/identifier fields capped at construction sites, not at
+    the retention seam. Proven live on 646a356: one hostile record
+    (200k-char fields, 100 candidates, 20x20 tribunal, unknown
+    extra field) returned 141,208,002 JSON chars and the journal
+    file trimmed itself to 1 byte (line past the 8 MiB ceiling cut
+    as partial first line, evidence destroyed). Fix PROVISIONAL
+    boundJournalRecordForAppend at append(): prose 2,048 (2116Z
+    render cap), identifiers 512 (candidate retention cap), reason
+    32,768 (tribunal-waiver 32x512 list headroom), candidates 64
+    chosen-first, tools/signals 64, tribunal roles 16/findings 40
+    at 512, unknown fields deep-bounded (depth 4, circular named),
+    malformed candidates omitted by name; truncation/omission
+    named, normal records byte-identical, already-bounded fields/
+    markers un-re-truncated (idempotent). formatLayered card error
+    silent slice(0,140) now names truncation (140 cap kept).
+    Post-fix same input: 371,150 chars returned, file 372,245 B
+    survives read-back. Proof: +6 tests
+    ra/tests/journal-append-bounds.test.ts registered offline, +1
+    card-error pin moa-format-bounds; scoped 34/0 (4 files),
+    neighbours 19/0; full ra temp-HOME 5,428 pass / 7 fail (407
+    files) — pack-inventory x2 known temp-HOME env, mkdtemp-cleanup
+    + brand drift fixed/regen, daemon-SSE/P12.5/secret-scan load
+    timeouts re-run green scoped (61/1 then secret solo 14/0);
+    anubis offline 507 pass / 2 skip / 0 fail (49 files); measured
+    proof `docs/assets/w1m-journal-append-bounds.txt`. No UI
+    surface changed, no screenshots. Residual:
+    CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
+    audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

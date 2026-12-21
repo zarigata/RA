@@ -1,0 +1,38 @@
+W1-m journal append() chokepoint bounds — measured proof
+2026-12-21 loop iteration 2146Z. Offline/mocked only, no model calls.
+
+Pre-fix on 646a356 (one hostile record through RoutingJournal.append:
+200,000-char id/at/task/model/duty/reason/error/escalation/memory/
+tribunal fields, 100 candidates, 20 tools, 20 signals, 20 tribunal
+roles x 20 findings, unknown extra field; constructors cap some
+fields, append capped none):
+  returned record JSON:   141,208,002 chars
+  journal file after:     1 byte (line past the 8 MiB trim ceiling,
+                          cut as partial first line — evidence lost)
+  formatJournalRecord:    765,164 chars (render already bounded)
+
+Fix PROVISIONAL: boundJournalRecordForAppend at the append()
+chokepoint — prose (task/guidance/strategy/denied-by) 2,048 chars
+mirroring the 2116Z render cap, identifiers 512 mirroring candidate
+retention, reason 32,768 (headroom for the tribunal-waiver detail
+list, 32 x 512 joined at construction), candidates 64 chosen-first
+with omission marker (existing boundJournalCandidates), tools 64,
+signals 64, tribunal roles 16 / findings 40 at 512, unknown/extra
+fields deep-bounded (depth 4, circular named), malformed candidate
+entries omitted by name. Truncation/omission named with exact
+lengths/counts; normal records byte-identical (key order kept);
+already construction-bounded fields (cap + named suffix) and
+omission markers pass through un-re-truncated, so bounding is
+idempotent. Also: formatLayered card error silent slice(0,140)
+now names truncation via boundMoaRenderLine (140 cap kept).
+
+Post-fix, same input:
+  returned record JSON:   371,150 chars
+  journal file after:     372,245 bytes (record survives read-back)
+  formatJournalRecord:    273,909 chars
+
+Tests: ra/tests/journal-append-bounds.test.ts 6 tests registered
+offline; +1 card-error pin in ra/tests/moa-format-bounds.test.ts.
+Scoped 34/0 (4 files) + neighbours observability/board-intelligence
+19/0. Full numbers in ROADMAP W1-m 2146Z entry.
+No UI surface changed, no screenshots.

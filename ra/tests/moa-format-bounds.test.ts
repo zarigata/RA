@@ -120,4 +120,16 @@ describe("MoA render bounds (W1-m)", () => {
     expect(out).not.toContain("truncated");
     expect(out).not.toContain("omitted");
   });
+
+  test("formatLayered card error: 140 cap kept, truncation named (was silent slice)", () => {
+    const results = [{
+      role: "r0", model: "m", output: "", status: "failed", layer: 1, ms: 1,
+      tokensIn: 0, tokensOut: 0, estimated: false, estCostUsd: 0, error: "e".repeat(500),
+    }];
+    const out = formatLayered(layered({ results }), { RA_EGYPTIAN: "1" });
+    expect(out).toContain(`: ${"e".repeat(140)}… [card error truncated: 500 chars exceeds the 140-char render cap]`);
+    const short = formatLayered(layered({ results: [{ ...results[0], error: "boom" }] }), { RA_EGYPTIAN: "1" });
+    expect(short).toContain(": boom");
+    expect(short).not.toContain("card error truncated");
+  });
 });

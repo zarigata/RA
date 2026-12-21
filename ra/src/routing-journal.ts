@@ -193,6 +193,11 @@ export class RoutingJournal {
   constructor(private readonly path: string = routingJournalPath()) {}
 
   append(record: RoutingJournalRecord): RoutingJournalRecord {
+    // Chokepoint bound (W1-m): constructors cap some fields, but
+    // append() is the retention seam — any caller (hostile/legacy/
+    // future) must not retain an unbounded line past the trim/read
+    // ceilings. Normal records pass through byte-identical.
+    record = boundJournalRecordForAppend(record);
     journalReadCache.delete(this.path);
     // Best-effort (W2): the journal is evidence, not the run — a
     // read-only ~/.ra must not kill a task. Warn once by name.
@@ -302,10 +307,168 @@ export function setSharedRoutingJournal(journal: RoutingJournal | null): void {
 export const JOURNAL_CANDIDATES_MAX = 64;
 export const JOURNAL_CANDIDATE_ITEM_MAX_CHARS = 512;
 
-function boundRetentionField(text: string, label: string): string {
-  return text.length <= JOURNAL_CANDIDATE_ITEM_MAX_CHARS
-    ? text
-    : `${text.slice(0, JOURNAL_CANDIDATE_ITEM_MAX_CHARS)}… [${label} truncated in journal retention: ${text.length} chars exceeds the ${JOURNAL_CANDIDATE_ITEM_MAX_CHARS}-char cap]`;
+const RETENTION_TRUNCATED_RE = /… \[[^\]]* truncated in journal retention: \d+ chars exceeds the \d+-char cap\]$/;
+
+function boundRetentionField(text: string, label: string, cap = JOURNAL_CANDIDATE_ITEM_MAX_CHARS): string {
+  if (text.length <= cap) return text;
+  // Already bounded at a construction site (cap + named suffix):
+  // re-truncating would eat the naming — keep byte-identical.
+  if (text.length <= cap + 256 && RETENTION_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, cap)}… [${label} truncated in journal retention: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+
+/** Append-chokepoint caps (W1-m, PROVISIONAL): prose mirrors the
+ * 2116Z render cap, identifiers the candidate retention cap;
+ * reason gets headroom for the tribunal-waiver detail list
+ * (32 x 512 joined at construction). */
+export const JOURNAL_APPEND_PROSE_MAX_CHARS = 2_048;
+export const JOURNAL_APPEND_REASON_MAX_CHARS = 32_768;
+export const JOURNAL_APPEND_TOOLS_MAX = 64;
+export const JOURNAL_APPEND_SIGNALS_MAX = 64;
+
+function boundAppendString(v: unknown, label: string, cap: number): string {
+  const text = typeof v === "string" ? v : String(v);
+  return boundRetentionField(text, label, cap);
+}
+
+/** Unknown/extra fields (future or hostile): deep-bound generic
+ * JSON so retention stays finite without dropping evidence. */
+function boundAppendUnknown(v: unknown, label: string, depth = 0, seen = new WeakSet<object>()): unknown {
+  if (typeof v === "string") return boundRetentionField(v, label, JOURNAL_APPEND_PROSE_MAX_CHARS);
+  if (v === null || typeof v === "number" || typeof v === "boolean") return v;
+  if (typeof v !== "object") return boundRetentionField(String(v), label, JOURNAL_APPEND_PROSE_MAX_CHARS);
+  if (seen.has(v)) return `[journal retention: circular ${label} omitted]`;
+  if (depth >= 4) return `[journal retention: ${label} nested past 4 levels omitted]`;
+  seen.add(v);
+  if (Array.isArray(v)) {
+    const kept = v.slice(0, JOURNAL_APPEND_TOOLS_MAX).map((x) => boundAppendUnknown(x, label, depth + 1, seen));
+    if (v.length > JOURNAL_APPEND_TOOLS_MAX) kept.push(`[journal retention: ${v.length - JOURNAL_APPEND_TOOLS_MAX} more ${label} item(s) omitted]`);
+    return kept;
+  }
+  const entries = Object.entries(v as Record<string, unknown>);
+  const out: Record<string, unknown> = {};
+  for (const [k, val] of entries.slice(0, JOURNAL_APPEND_SIGNALS_MAX)) {
+    out[boundRetentionField(k, `${label} key`)] = boundAppendUnknown(val, label, depth + 1, seen);
+  }
+  if (entries.length > JOURNAL_APPEND_SIGNALS_MAX) {
+    out["[journal retention]"] = `${entries.length - JOURNAL_APPEND_SIGNALS_MAX} more ${label} field(s) omitted`;
+  }
+  return out;
+}
+
+function boundAppendExtras(obj: Record<string, unknown>, known: Set<string>, label: string): void {
+  for (const k of Object.keys(obj)) {
+    if (!known.has(k)) obj[k] = boundAppendUnknown(obj[k], `${label} ${k}`);
+  }
+}
+
+/** Bound a record at the append() chokepoint. Shallow-copies in
+ * input key order and overwrites known fields in place, so a
+ * normal record serializes byte-identical; truncation/omission
+ * named; chosen candidate retained first. */
+export function boundJournalRecordForAppend(record: RoutingJournalRecord): RoutingJournalRecord {
+  const r = { ...record } as unknown as Record<string, unknown>;
+  const id = (v: unknown, label: string) => boundAppendString(v, label, JOURNAL_CANDIDATE_ITEM_MAX_CHARS);
+  const prose = (v: unknown, label: string) => boundAppendString(v, label, JOURNAL_APPEND_PROSE_MAX_CHARS);
+  r.id = id(r.id, "journal id");
+  r.at = id(r.at, "timestamp");
+  r.kind = id(r.kind, "journal kind");
+  r.taskSummary = prose(r.taskSummary, "task summary");
+  r.level = id(r.level, "level");
+  if (r.model != null) r.model = id(r.model, "model");
+  if (r.duty != null) r.duty = id(r.duty, "duty");
+  if (Array.isArray(r.tools)) {
+    const toolsMarked = r.tools.length === JOURNAL_APPEND_TOOLS_MAX + 1 && typeof r.tools[JOURNAL_APPEND_TOOLS_MAX] === "string" && (r.tools[JOURNAL_APPEND_TOOLS_MAX] as string).startsWith("[journal retention:");
+    const tools = r.tools.slice(0, JOURNAL_APPEND_TOOLS_MAX).map((t) => id(t, "tool"));
+    if (toolsMarked) tools.push(r.tools[JOURNAL_APPEND_TOOLS_MAX] as string);
+    else if (r.tools.length > JOURNAL_APPEND_TOOLS_MAX) tools.push(`[journal retention: ${r.tools.length - JOURNAL_APPEND_TOOLS_MAX} more tool(s) omitted]`);
+    r.tools = tools;
+  } else if (r.tools != null) r.tools = [id(r.tools, "tool")];
+  if (r.inputs && typeof r.inputs === "object" && !Array.isArray(r.inputs)) {
+    const inp = { ...(r.inputs as Record<string, unknown>) };
+    if (inp.complexitySignals && typeof inp.complexitySignals === "object" && !Array.isArray(inp.complexitySignals)) {
+      const entries = Object.entries(inp.complexitySignals as Record<string, unknown>);
+      const signals: Record<string, unknown> = {};
+      const signalsMarked = entries.length === JOURNAL_APPEND_SIGNALS_MAX + 1 && entries[JOURNAL_APPEND_SIGNALS_MAX]![0] === "[journal retention]";
+      for (const [k, v] of entries.slice(0, signalsMarked ? JOURNAL_APPEND_SIGNALS_MAX + 1 : JOURNAL_APPEND_SIGNALS_MAX)) {
+        signals[k === "[journal retention]" ? k : id(k, "signal name")] = typeof v === "number" || typeof v === "boolean" ? v : id(v, "signal value");
+      }
+      if (!signalsMarked && entries.length > JOURNAL_APPEND_SIGNALS_MAX) signals["[journal retention]"] = `${entries.length - JOURNAL_APPEND_SIGNALS_MAX} more signal(s) omitted`;
+      inp.complexitySignals = signals;
+    }
+    for (const f of ["mode", "budgetState", "privacy"] as const) if (inp[f] != null) inp[f] = id(inp[f], f);
+    boundAppendExtras(inp, new Set(["complexity", "complexitySignals", "contextTokens", "failureHistory", "mode", "budgetState", "privacy"]), "inputs");
+    r.inputs = inp;
+  }
+  if (Array.isArray(r.candidates)) {
+    const valid = r.candidates.filter((c) => c && typeof c === "object" && typeof (c as JournalCandidate).model === "string") as JournalCandidate[];
+    const dropped = r.candidates.length - valid.length;
+    const alreadyMarked = valid.length === JOURNAL_CANDIDATES_MAX + 1 &&
+      typeof valid[valid.length - 1]?.model === "string" &&
+      valid[valid.length - 1]!.model.startsWith("[journal retention:");
+    let bounded = alreadyMarked
+      ? valid.map((c) => ({ ...c, model: boundRetentionField(c.model, "candidate model"), ...(c.rejected ? { rejected: boundRetentionField(c.rejected, "rejection reason") } : {}) }))
+      : boundJournalCandidates(valid, (typeof r.chosen === "string" ? r.chosen : typeof r.model === "string" ? r.model : null), record.level);
+    if (dropped > 0) {
+      bounded = [...bounded, { model: `[journal retention: ${dropped} malformed candidate(s) omitted]`, level: record.level, score: null, rejected: "omitted from journal retention — malformed candidate entry" }];
+    }
+    r.candidates = bounded;
+  }
+  if (r.chosen != null) r.chosen = id(r.chosen, "chosen model");
+  r.reason = boundAppendString(r.reason, "reason", JOURNAL_APPEND_REASON_MAX_CHARS);
+  if (r.errorKind != null) r.errorKind = id(r.errorKind, "error kind");
+  if (r.alternative != null) r.alternative = id(r.alternative, "alternative");
+  if (r.outcome != null) r.outcome = id(r.outcome, "outcome");
+  if (r.escalation && typeof r.escalation === "object" && !Array.isArray(r.escalation)) {
+    const e = { ...(r.escalation as Record<string, unknown>) };
+    for (const f of ["trigger", "previousModel", "previousLevel", "selectedModel", "selectedLevel", "fingerprintHash", "fingerprintClass", "escalationId"] as const) {
+      if (e[f] != null) e[f] = id(e[f], f);
+    }
+    if (e.guidanceSummary != null) e.guidanceSummary = prose(e.guidanceSummary, "guidance summary");
+    if (e.deniedBy != null) e.deniedBy = prose(e.deniedBy, "denied by");
+    boundAppendExtras(e, new Set(["trigger", "previousModel", "previousLevel", "selectedModel", "selectedLevel", "fingerprintHash", "fingerprintClass", "fingerprintCount", "estimatedCostUsd", "actualCostUsd", "guidanceSummary", "resolved", "escalationId", "deniedBy"]), "escalation");
+    r.escalation = e;
+  }
+  if (r.memory && typeof r.memory === "object" && !Array.isArray(r.memory)) {
+    const m = { ...(r.memory as Record<string, unknown>) };
+    if (m.experienceId != null) m.experienceId = id(m.experienceId, "experience id");
+    if (m.fingerprintHash != null) m.fingerprintHash = id(m.fingerprintHash, "fingerprint");
+    if (m.strategySummary != null) m.strategySummary = prose(m.strategySummary, "strategy summary");
+    boundAppendExtras(m, new Set(["experienceId", "score", "fingerprintHash", "strategySummary", "applied"]), "memory");
+    r.memory = m;
+  }
+  if (r.tribunal && typeof r.tribunal === "object" && !Array.isArray(r.tribunal)) {
+    const t = { ...(r.tribunal as Record<string, unknown>) };
+    if (t.verdict != null) t.verdict = id(t.verdict, "tribunal verdict");
+    if (t.builderModel != null) t.builderModel = id(t.builderModel, "builder model");
+    if (t.modelReview != null) t.modelReview = id(t.modelReview, "model review");
+    if (Array.isArray(t.roles)) {
+      const validRoles = t.roles.filter((x) => x && typeof x === "object") as Array<Record<string, unknown>>;
+      const rolesMarked = validRoles.length === JOURNAL_RENDER_ROLES_MAX + 1 && validRoles[JOURNAL_RENDER_ROLES_MAX]?.role === "[journal retention]";
+      const roles = validRoles.slice(0, rolesMarked ? JOURNAL_RENDER_ROLES_MAX + 1 : JOURNAL_RENDER_ROLES_MAX).map((role) => {
+        const out = { ...role };
+        if (out.role != null) out.role = id(out.role, "tribunal role");
+        if (out.status != null) out.status = id(out.status, "tribunal role status");
+        if (Array.isArray(out.findings)) {
+          const findingsMarked = out.findings.length === JOURNAL_RENDER_FINDINGS_MAX + 1 && typeof out.findings[JOURNAL_RENDER_FINDINGS_MAX] === "string" && (out.findings[JOURNAL_RENDER_FINDINGS_MAX] as string).startsWith("[journal retention:");
+          const findings = out.findings.slice(0, JOURNAL_RENDER_FINDINGS_MAX).map((f) => boundAppendString(f, "finding", JOURNAL_CANDIDATE_ITEM_MAX_CHARS));
+          if (findingsMarked) findings.push(out.findings[JOURNAL_RENDER_FINDINGS_MAX] as string);
+          else if (out.findings.length > JOURNAL_RENDER_FINDINGS_MAX) findings.push(`[journal retention: ${out.findings.length - JOURNAL_RENDER_FINDINGS_MAX} more finding(s) omitted]`);
+          out.findings = findings;
+        }
+        boundAppendExtras(out, new Set(["role", "status", "findings"]), "tribunal role");
+        return out;
+      });
+      if (!rolesMarked && validRoles.length > JOURNAL_RENDER_ROLES_MAX) {
+        roles.push({ role: "[journal retention]", status: "omitted", findings: [`${validRoles.length - JOURNAL_RENDER_ROLES_MAX} more role(s) omitted from journal retention`] });
+      }
+      t.roles = roles;
+    }
+    boundAppendExtras(t, new Set(["verdict", "builderModel", "roles", "testWeakeningWaived", "modelReview"]), "tribunal");
+    r.tribunal = t;
+  }
+  boundAppendExtras(r, new Set(["id", "at", "kind", "taskSummary", "level", "model", "duty", "tools", "tokenFree", "inputs", "candidates", "chosen", "reason", "errorKind", "alternative", "outcome", "escalation", "memory", "tribunal"]), "journal");
+  return r as unknown as RoutingJournalRecord;
 }
 
 export function boundJournalCandidates(
@@ -315,11 +478,11 @@ export function boundJournalCandidates(
 ): JournalCandidate[] {
   const bounded = candidates.map((c) => ({
     ...c,
-    model: boundRetentionField(c.model, "candidate model", ID),
-    ...(c.rejected ? { rejected: boundRetentionField(c.rejected, "rejection reason", ID) } : {}),
+    model: boundRetentionField(c.model, "candidate model"),
+    ...(c.rejected ? { rejected: boundRetentionField(c.rejected, "rejection reason") } : {}),
   }));
   if (bounded.length <= JOURNAL_CANDIDATES_MAX) return bounded;
-  const chosen = bounded.filter((c) => chosenModel != null && c.model === boundRetentionField(chosenModel, "candidate model", ID));
+  const chosen = bounded.filter((c) => chosenModel != null && c.model === boundRetentionField(chosenModel, "candidate model"));
   const rest = bounded.filter((c) => !chosen.includes(c));
   const kept = [...chosen, ...rest].slice(0, JOURNAL_CANDIDATES_MAX);
   const omitted = bounded.length - kept.length;

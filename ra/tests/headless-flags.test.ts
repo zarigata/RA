@@ -9,7 +9,7 @@
 // reaching the provider request, NDJSON approval events.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -88,7 +88,11 @@ function fixture(state: GatewayState) {
   const run = async (argv: string[], opts: { stdin?: string; env?: Record<string, string> } = {}) => {
     const proc = Bun.spawn(["bun", CLI, ...argv], {
       cwd: dir,
-      env: { ...process.env, RA_CONFIG: cfgPath, OLLAMA_LAN_URL: base, ...opts.env },
+      // HOME pinned to the temp dir: hermetic session store. Without
+      // this the spawned CLI reads (and --continue MUTATES) the real
+      // ~/.ra sessions — the continuity test only passed against a
+      // pre-existing real session and failed under temp-HOME runs.
+      env: { ...process.env, HOME: dir, RA_CONFIG: cfgPath, OLLAMA_LAN_URL: base, ...opts.env },
       stdin: opts.stdin !== undefined ? new TextEncoder().encode(opts.stdin) : "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -215,6 +219,18 @@ describe("ra run headless flags (spawn, fake gateway)", () => {
     const state: GatewayState = { bodies: [], systems: [] };
     const { dir, server, run } = fixture(state);
     try {
+      // Empty store: --continue refuses by name (exit 2), never
+      // silently starts fresh — pinned contract.
+      const none = await run(["run", "write headless.txt FIRSTTURN", "--agent", "ptah", "--continue"]);
+      expect(none.code).toBe(2);
+      expect(none.err + none.out).toContain("none to continue");
+      // Seed one saved session in the temp-HOME store ($HOME/.ra/sessions).
+      mkdirSync(join(dir, ".ra", "sessions"), { recursive: true });
+      writeFileSync(
+        join(dir, ".ra", "sessions", "sess-seed.json"),
+        JSON.stringify({ id: "sess-seed", cwd: dir, messages: [], simpleMode: false, created: Date.now(), updated: Date.now() }),
+        "utf-8",
+      );
       const first = await run(["run", "write headless.txt FIRSTTURN", "--agent", "ptah", "--continue"]);
       expect(first.code).toBe(0);
       const second = await run(["run", "write headless.txt again", "--agent", "ptah", "--continue"]);

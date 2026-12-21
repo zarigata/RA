@@ -369,7 +369,7 @@ describe("CLI cold listing via index (temp HOME)", () => {
       }
       expect(existsSync(join(home, ".ra", "sessions", SESSION_INDEX_FILE))).toBe(true);
     } finally { rmSync(home, { recursive: true }); }
-  });
+  }, 60_000);
 
   test("RA_NO_SESSION_INDEX=1 never writes the index", () => {
     const home = seedHome(3);

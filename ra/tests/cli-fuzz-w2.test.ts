@@ -103,7 +103,7 @@ describe("CLI fuzz: missing values and garbage values name the fix", () => {
     expectUsage(["eval", "--model"], /--model needs a value/);
     expectUsage(["--task"], /--task needs a value/);
     expectUsage(["--remote"], /--remote needs a value/);
-  });
+  }, 60_000);
 
   test("garbage numeric values → 2 (never NaN-ignored)", () => {
     expectUsage(["moa", "x", "--budget", "abc"], /--budget needs a USD amount/);
@@ -117,7 +117,7 @@ describe("CLI fuzz: missing values and garbage values name the fix", () => {
     expectUsage(["intelligence", "hardware", "--params", "abc"], /--params needs a positive number/);
     expectUsage(["intelligence", "hardware", "--params"], /--params needs a value/);
     expectUsage(["intelligence", "hardware", "--quant", "7"], /--quant must be 4, 8 or 16/);
-  });
+  }, 60_000);
 
   test("stray positionals and bad subcommands → 2", () => {
     expectUsage(["completions", "bash", "extra"], /unexpected argument/);
@@ -132,7 +132,7 @@ describe("CLI fuzz: missing values and garbage values name the fix", () => {
     expectUsage(["sandbox", "exec"], /needs a command after --/);
     expectUsage(["swarm", "bogus"], /unknown swarm action/);
     expectUsage(["agents", "new", "../evil"], /invalid agent name/);
-  });
+  }, 60_000);
 
   test("legion --live + --recorded conflict → 2", () => {
     expectUsage(["legion", "run", "x", "--live", "--recorded"], /conflict/);

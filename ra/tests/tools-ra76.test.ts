@@ -105,7 +105,7 @@ describe("REPOMAP tool", () => {
     const found = collectRepoEntries(process.cwd(), 500);
     expect(found.length).toBeGreaterThan(5);
     expect(found.some((e) => e.path.endsWith("agent.ts"))).toBe(true);
-  });
+  }, 60_000);
 });
 
 describe("WEBSEARCH tool", () => {

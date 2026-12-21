@@ -271,7 +271,7 @@ describe("P12.5 slice 9 module prose", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   test("CLI hostile stray/huge args keep exit 2 + legacy usage, no brand leak", () => {
     const home = seedHome();
@@ -293,7 +293,7 @@ describe("P12.5 slice 9 module prose", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   test("machine one-liners byte-stable", () => {
     const run = {

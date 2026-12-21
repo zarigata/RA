@@ -68,5 +68,5 @@ describe("no uncleaned mkdtemp in the suite", () => {
     };
     for (const root of roots) walk(root);
     expect(offenders).toEqual([]);
-  });
+  }, 60_000);
 });

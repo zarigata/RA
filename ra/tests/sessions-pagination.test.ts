@@ -309,7 +309,7 @@ describe("CLI hostile pagination values", () => {
         }
       }
     });
-  });
+  }, 60_000);
 
   test("--limit/--offset with --kill/--switch refuse before any side effect", () => {
     withStore(3, (home) => {

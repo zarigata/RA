@@ -3139,6 +3139,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     retention (bounded by 32 MiB caller cap);
     CONFIG_FILE_MAX_BYTES owner call (director-gated); next
     W1-m audit surface.
+  - [x] **W1-m residual: --output-schema validator recursion/
+    retention bounds** (**DONE 2026-12-21 loop iteration 1616Z**):
+    next surface `ra/src/output-schema.ts`: schema file capped
+    1 MiB and value is model output, but validator inside was
+    unbounded — proven live on 8359206: 50k-deep nesting threw
+    RangeError out of checkOutputSchema (crash, no named violation),
+    200k-item array retained 200k violations (9.3 MB formatted),
+    1M-char enum mismatch embedded whole value in message (value
+    re-stringified per enum entry), 1M-char key became 1M-char
+    violation path. Fix caps PROVISIONAL, refusals named, totals
+    exact: SCHEMA_MAX_DEPTH=64, SCHEMA_MAX_VIOLATIONS=100 + exact-
+    total summary, enum serialized once + 200-char previews, path
+    keys 128, SCHEMA_MAX_PATTERN_CHARS=1024 refused by name,
+    formatSchemaViolations defense cap; normal messages unchanged.
+    Proof: `ra/tests/output-schema-bounds.test.ts` 10/0 registered
+    offline (deep named, at-cap clean, floods exact, previews,
+    pattern, junk; negative control pre-fix RangeError + 200k
+    retained), neighbours front-door-misc 17/0; full ra offline
+    4 chunks temp-HOME 5,871 pass / 2 skip / 3 fail — 2
+    pack-inventory temp-HOME env (solo real-HOME 7/0) + 1 brand
+    drift (regen, solo 12/0) -> effective 5,874/0/2skip (450
+    files); anubis 512 pass / 5 skip / 0 fail (51 files); measured
+    proof `docs/assets/w1m-output-schema-bounds.txt`. No UI
+    surface, no screenshots. Residual next: pattern ReDoS within
+    cap (caller schema), extractJsonAnswer summary-size bound;
+    CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
+    audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

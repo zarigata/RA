@@ -1,0 +1,32 @@
+W1-m Codex config.toml parser recursion/retention bounds (2026-12-21 loop 1516Z)
+Surface: ra/src/plugins/toml.ts — store scanner caps config.toml at
+1 MiB (STORE_TEXT_MAX_BYTES) but inside that budget the parser was
+unbounded. Proven live on b5a0f26:
+1. Nested arrays k = [[[…]]] recursed per bracket, re-scanning
+   quadratically: n=1000 41 ms, n=4000 551 ms, n=16000 8,997 ms;
+   n=200,000 (400 KB, inside the byte cap) effectively never finishes.
+2. Retention unbounded: 50,000 [mcp_servers.*] sections -> 50,000
+   tables retained (each pushed as a store entry by the caller);
+   50,000 junk lines -> 50,000 warnings; 200,001-item array retained.
+3. A 50,000-deep dotted header built a 50,002-deep table.
+Fix (caps PROVISIONAL, far above real Codex shapes — section depth 2,
+dozens of servers/keys; every refusal named in a warning, fail-closed:
+over-cap value = key skipped, over-cap section = keys discarded into a
+sink, never landed in the previous table):
+TOML_MAX_ARRAY_DEPTH=16, TOML_MAX_ARRAY_ITEMS=1024,
+TOML_MAX_SECTION_DEPTH=16, TOML_MAX_TABLES=4096, TOML_MAX_KEYS=8192,
+TOML_MAX_WARNINGS=100 + suppression summary.
+Post-fix probe: nesting n=16000 25 ms (key skipped, named), 50k
+servers capped at 4,095 retained + named, 50k junk -> 101 warnings,
+50k dotted depth 1, 200k-item array skipped whole + named.
+Tests: ra/tests/toml-bounds.test.ts 10/0 registered offline
+(200k nesting fast+labelled, at/past depth+width caps, section flood,
+deep section sink, at-cap section, key flood, warning suppression,
+real Codex shape untouched, empty/junk); neighbours parity-waveb/
+conformance/parser-corpus scoped with new file 132/0.
+Negative control: pre-fix timings/retention above on b5a0f26.
+No UI surface changed, no screenshots.
+Full ra offline (scripts/offline-tests.txt list, temp-HOME):
+5,349 pass / 2 fail (399 files) — both pack-inventory temp-HOME
+known env, settled solo real-HOME 7/0 -> effective 5,351/0.
+Anubis: bun test anubis/tests 512 pass / 5 skip / 0 fail (51 files).

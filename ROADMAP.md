@@ -3059,6 +3059,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     No UI surface, no screenshots. Residual next:
     CONFIG_FILE_MAX_BYTES owner call (director-gated); next
     W1-m audit surface.
+  - [x] **W1-m residual: Codex config.toml parser recursion/retention
+    bounds** (**DONE 2026-12-21 loop iteration 1516Z**): next surface
+    `plugins/toml.ts`: caller caps file at 1 MiB but parser inside was
+    unbounded — proven live on b5a0f26: nested arrays quadratic
+    (n=1000 41 ms, 4000 551 ms, 16000 8,997 ms; 200k inside byte cap
+    effectively never finishes), 50k [mcp_servers.*] sections retained,
+    50k junk lines -> 50k warnings, 50k-deep dotted header -> 50k-deep
+    table, 200k-item array retained. Fix caps PROVISIONAL, refusals
+    always named, fail-closed (over-cap value = key skipped, over-cap
+    section keys discarded to sink, never prior table):
+    TOML_MAX_ARRAY_DEPTH=16, TOML_MAX_ARRAY_ITEMS=1024,
+    TOML_MAX_SECTION_DEPTH=16, TOML_MAX_TABLES=4096,
+    TOML_MAX_KEYS=8192, TOML_MAX_WARNINGS=100 + suppression summary.
+    Proof: `ra/tests/toml-bounds.test.ts` 10/0 registered offline
+    (200k nesting fast+labelled, at/past caps, floods, sink, real
+    Codex shape untouched, empty/junk; negative control pre-fix
+    timings above), neighbours parity-waveb/conformance/parser-corpus
+    scoped 132/0 with new file; full ra offline temp-HOME 5,349 pass /
+    2 fail (399 files) — pack-inventory temp-HOME known env x2,
+    settled solo real-HOME 7/0 -> effective 5,351/0; anubis
+    `bun test anubis/tests` 512 pass / 5 skip / 0 fail (51 files);
+    measured proof `docs/assets/w1m-toml-bounds.txt`.
+    No UI surface, no screenshots. Residual next:
+    CONFIG_FILE_MAX_BYTES owner call (director-gated); next
+    W1-m audit surface.
   - [x] **W1-m residual: .roomodes parser recursion/retention bounds**
     (**DONE 2026-12-21 loop iteration 1446Z**): stdin/SSE/fs.watch/
     timers/readdir-glob audit confirms already bounded (IDE RPC cap,

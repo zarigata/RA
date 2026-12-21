@@ -2651,6 +2651,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     compaction, tui, bench/harvest, escalation, sandbox
     pointers, cli.ts ad-hoc reads — next audit candidates
     (unverified).
+  - [x] **W1-m residual: subprocess stdout/stderr unbounded-reads
+    audit** **DONE 2026-12-21 (loop iteration 0716Z):** full sweep of
+    spawn consumers (57 sites, 23 files, ra+anubis) — NO unbounded
+    site remains. Async Bun.spawn piped output goes through
+    `readProcOutputCapped` (proc-output.ts, 4 MiB head+tail) at every
+    consumer; sync spawnSync/execFileSync/execSync all carry explicit
+    maxBuffer (64 KiB–16 MiB; deliberate large caps: secret-scan git
+    history 512 MiB, bench harvest tar 256 MiB) or stdio inherit/ignore
+    (editors, sandbox probes, anubis launcher); node-spawn accumulators
+    bounded (external verify kill-at-100k, sandbox runCommand tail cap,
+    code-mode stderr 8 KiB); LSP stdout via capped LspMessageParser,
+    stderr drained-discarded. No code change needed; audit is the proof.
+    Same iteration: 0646 chunked-run fails closed solo (temp-HOME, one
+    file at a time) — 9x 5s timeouts were bun default below N-spawn/scan
+    cost, explicit 60s on the 9 named tests; headless-flags --session
+    continuity was REAL (fixture inherited real HOME, --continue passed
+    only against a pre-existing real session and mutated it) — fixture
+    HOME pinned to temp dir, empty-store exit-2 contract pinned, session
+    seeded in temp store. Solo green: cli-fuzz-w2 15/0, tmp-leak 5/0,
+    module-prose-feverbug 9/0, sessions-pagination 24/0, session-index
+    16/0, tools-ra76 16/0, headless-flags 10/0, security-secret-scan
+    14/0, offline-list-drift 3/0. Commit 4d4f1c3 pushed.
+  - [ ] **W1-m residual: CONFIG_FILE_MAX_BYTES owner call** —
+    `anubis/src/config.ts:15` is `16 * 10216 * 1024` (~167 MiB), almost
+    certainly a 1024 typo for 16 MiB, but shrinking a config cap is a
+    behaviour change (a >16 MiB config that loads today would refuse),
+    so crews pin/document/queue only. Director: confirm 16 MiB or keep.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

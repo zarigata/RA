@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -67,9 +67,49 @@ describe("credential store classification", () => {
       expect(() => assertFileAccess(join(home, ".netrc"), false, ws, { home, allowCredentialPaths: [join(home, ".aws")] })).toThrow(/blocked/);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+
+  test("a write to a missing file under a home store symlinked outside home is denied", () => {
+    // ~/.kube -> /mnt/kube: the canonical path leaves home, so the canonical
+    // root gate alone misses it. The lexical path must still name the store.
+    if (process.platform === "win32") return; // symlink semantics are POSIX-lane; kept as silent guard (no skip import churn)
+    const { root, home, ws } = fixture();
+    try {
+      const outside = join(root, "mnt-kube");
+      mkdirSync(outside, { recursive: true });
+      rmSync(join(home, ".kube"), { recursive: true, force: true });
+      symlinkSync(outside, join(home, ".kube"));
+      const target = join(home, ".kube", "new-config");
+      expect(existsSync(target)).toBe(false);
+      expect(credentialStoreFor(target, home)).toBe(join(home, ".kube"));
+      expect(() => assertFileAccess(target, true, ws, { home })).toThrow(/credential store .*\.kube is blocked by default/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 });
 
 describe("assertFileAccess credential denial", () => {
+  test("a workspace-local entry that is a symlink to a .ssh dir is not an opt-in", () => {
+    // The user named <ws>/creds. The agent replaces it with a symlink to the
+    // repo-local .ssh store: canonicalising the entry would follow the link.
+    if (process.platform === "win32") return; // symlink semantics are POSIX-lane; kept as silent guard (no skip import churn)
+    const { root, home, ws } = fixture();
+    try {
+      const creds = join(ws, "creds");
+      mkdirSync(creds);
+      mkdirSync(join(ws, ".ssh"));
+      writeFileSync(join(ws, ".ssh", "id_rsa"), "FIXTURE-WS-KEY\n");
+      rmSync(creds, { recursive: true, force: true });
+      symlinkSync(".ssh", creds);
+      expect(() => assertFileAccess(join(creds, "id_rsa"), false, ws, { home, allowCredentialPaths: [creds] }))
+        .toThrow(/credential store .*\.ssh is blocked by default/);
+      expect(credentialMaskPaths({ home, cwd: ws, allow: [creds] }).map(m => m.path)).toContain(realpathSync(join(ws, ".ssh")));
+      // A real workspace-local entry still reads: cwd is canonicalised, its tail is not.
+      const keys = join(ws, "keys");
+      mkdirSync(keys);
+      writeFileSync(join(keys, "deploy.pem"), "x\n");
+      expect(() => assertFileAccess(join(keys, "deploy.pem"), false, ws, { home, allowCredentialPaths: [keys] })).not.toThrow();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test("denies by name with the opt-in; opt-in per path reads; others stay denied", () => {
     const { root, home, ws } = fixture();
     try {

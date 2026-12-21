@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { classifyTier, tierModel } from "../../ra/src/tier.ts";
-import { toolWrite, toolRead, toolEdit, safePath, toolWebFetch, toolTodo, toolMultiEdit, expandMentions, toolOutline, listDir } from "../../ra/src/tools/index.ts";
+import { toolWrite, toolRead, toolEdit, toolMove, toolMultiEdit, safePath, toolWebFetch, toolTodo, expandMentions, toolOutline, listDir } from "../../ra/src/tools/index.ts";
 import { loadProjectMemory, loadAgentPermissions, loadAgentMeta } from "../../ra/src/agent.ts";
 import { join } from "node:path";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
@@ -42,6 +42,23 @@ describe("RA tools", () => {
       expect(() => safePath(cwd, "../evil.txt")).toThrow(/escapes/);
     } finally {
       rmSync(cwd, { recursive: true });
+    }
+  });
+
+  test("tool results stay relative to a symlinked cwd (macOS /var → /private/var)", () => {
+    if (process.platform === "win32") return; // symlink semantics are POSIX-lane; kept as silent guard (no skip import churn)
+    const root = mkdtempSync(join(tmpdir(), "ra-display-"));
+    try {
+      const real = join(root, "real");
+      mkdirSync(real);
+      const cwd = join(root, "link"); // logical path; safePath resolves it
+      symlinkSync(real, cwd);
+      expect(toolWrite({ cwd }, "a.txt", "x")).toBe("Wrote a.txt (1 bytes)");
+      expect(toolEdit({ cwd }, "a.txt", "x", "y")).toBe("Edited a.txt");
+      expect(toolMultiEdit({ cwd }, "a.txt", [{ old: "y", new: "z" }])).toBe("Edited a.txt (1 edits)");
+      expect(toolMove({ cwd }, "a.txt", "b.txt", { destinationApproved: true })).toBe("Moved a.txt -> b.txt");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

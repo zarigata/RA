@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -45,6 +45,28 @@ describe("credential store classification", () => {
       expect(credentialStoreFor(join(home, ".sshx", "config"), home)).toBeUndefined();
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+
+  test("a realpath'd path under a logical home still names the store and honours the opt-in", () => {
+    // macOS /var → /private/var: assertFileAccess compares a realpath'd path,
+    // while home and opt-in paths arrive logical. Both sides must match.
+    if (process.platform === "win32") return; // symlink semantics are POSIX-lane; kept as silent guard (no skip import churn)
+    const { root } = fixture();
+    try {
+      const real = join(root, "real-home");
+      mkdirSync(join(real, ".aws"), { recursive: true });
+      writeFileSync(join(real, ".aws", "config"), "[default]\n");
+      writeFileSync(join(real, ".netrc"), "machine example\n");
+      const home = join(root, "link-home"); // logical path to the same home
+      symlinkSync(real, home);
+      const ws = join(root, "ws");
+      const config = realpathSync(join(home, ".aws", "config"));
+      expect(credentialStoreFor(config, home)).toBe(join(home, ".aws"));
+      expect(() => assertFileAccess(config, false, ws, { home })).toThrow(/credential store .*\.aws is blocked by default/);
+      expect(() => assertFileAccess(config, false, ws, { home, allowCredentialPaths: [join(home, ".aws")] })).not.toThrow();
+      // The opt-in is per store: a credential file outside it stays denied.
+      expect(() => assertFileAccess(join(home, ".netrc"), false, ws, { home, allowCredentialPaths: [join(home, ".aws")] })).toThrow(/blocked/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 });
 
 describe("assertFileAccess credential denial", () => {
@@ -78,16 +100,17 @@ describe("assertFileAccess credential denial", () => {
   test("mask list: existing stores only, opt-in excluded, workspace never masked", () => {
     const { root, home, ws } = fixture();
     try {
+      // Mask paths are canonical: sandbox rules match the resolved path (macOS /var → /private/var).
       const masks = credentialMaskPaths({ home, cwd: ws }).map(m => m.path);
-      expect(masks).toContain(join(home, ".ssh"));
-      expect(masks).toContain(join(home, ".netrc"));
-      expect(masks).not.toContain(join(home, ".docker")); // does not exist
+      expect(masks).toContain(realpathSync(join(home, ".ssh")));
+      expect(masks).toContain(realpathSync(join(home, ".netrc")));
+      expect(masks.some(m => m.endsWith("/.docker"))).toBe(false); // does not exist
       const opted = credentialMaskPaths({ home, cwd: ws, allow: ["~/.ssh"] }).map(m => m.path);
-      expect(opted).not.toContain(join(home, ".ssh"));
-      expect(opted).toContain(join(home, ".aws"));
+      expect(opted).not.toContain(realpathSync(join(home, ".ssh")));
+      expect(opted).toContain(realpathSync(join(home, ".aws")));
       // cwd inside a store: that store is not masked (workspace bind wins).
       const inside = credentialMaskPaths({ home, cwd: join(home, ".ssh") }).map(m => m.path);
-      expect(inside).not.toContain(join(home, ".ssh"));
+      expect(inside).not.toContain(realpathSync(join(home, ".ssh")));
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

@@ -6,7 +6,7 @@
 // caps refuse oversize candidate/prompt files by name. Offline.
 import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitMetadata, SANDBOX_GIT_POINTER_MAX_BYTES } from "../src/sandbox.ts";
@@ -28,7 +28,8 @@ describe("sandbox git pointer bounds", () => {
       const g = gitDir(d);
       const wt = join(d, "wt"); mkdirSync(wt);
       writeFileSync(join(wt, ".git"), `gitdir: ${g}\n`);
-      expect(gitMetadata(wt)).toBe(g);
+      // The grant is canonical (sandbox rules match the resolved path; macOS /var → /private/var).
+      expect(gitMetadata(wt)).toBe(realpathSync(g));
       // Oversize pointer (valid prefix, huge tail): truncated -> no grant.
       writeFileSync(join(wt, ".git"), `gitdir: ${g}\n`);
       truncateSync(join(wt, ".git"), SANDBOX_GIT_POINTER_MAX_BYTES + 1);
@@ -40,7 +41,7 @@ describe("sandbox git pointer bounds", () => {
       expect(gitMetadata(wt2)).toBeUndefined();
       // Normal commondir resolves.
       writeFileSync(join(wt2, ".git", "commondir"), `${g}\n`);
-      expect(gitMetadata(wt2)).toBe(g);
+      expect(gitMetadata(wt2)).toBe(realpathSync(g));
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   test("fifo .git pointer refused without blocking", () => {

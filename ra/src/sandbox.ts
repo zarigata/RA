@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { readTextFileHead } from "./server/bounded-json.ts";
-import { dirname, join, resolve, relative, sep, delimiter } from "node:path";
+import { basename, dirname, join, resolve, relative, sep, delimiter } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { RA_ROOT } from "./paths.ts";
@@ -201,9 +201,17 @@ export function resolveCredentialOptIn(entry: string, home?: string): string {
   if (entry.startsWith("~/")) return join(credentialHome(home), entry.slice(2));
   return resolve(entry);
 }
+/** Canonical form for comparisons only (macOS /var → /private/var): a
+ *  realpath'd path must still match a logical home, cwd, or opt-in path.
+ *  A missing tail is kept, resolved from its nearest existing ancestor. */
+function canonical(p: string): string {
+  let ancestor = resolve(p), tail = "";
+  while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) { tail = join(basename(ancestor), tail); ancestor = dirname(ancestor); }
+  try { return join(realpathSync(ancestor), tail); } catch { return resolve(p); }
+}
 function optedIn(path: string, allow: string[] | undefined, home?: string): boolean {
   return (allow ?? []).some(entry => typeof entry === "string" && entry.length > 0
-    && within(resolveCredentialOptIn(entry, home), path));
+    && within(canonical(resolveCredentialOptIn(entry, home)), canonical(path)));
 }
 /**
  * The credential store containing `path`, or undefined. Returns the store
@@ -217,10 +225,11 @@ export function credentialStoreFor(path: string, home?: string): string | undefi
     if (i >= 0) return parts.slice(0, i + 1).join(sep) || sep;
   }
   const root = credentialHome(home);
-  if (within(root, abs)) {
+  const realAbs = canonical(abs);
+  if (within(canonical(root), realAbs)) {
     for (const rel of CREDENTIAL_HOME_RELPATHS) {
       const store = join(root, rel);
-      if (within(store, abs)) return store;
+      if (within(canonical(store), realAbs)) return store;
     }
   }
   return undefined;
@@ -228,7 +237,7 @@ export function credentialStoreFor(path: string, home?: string): string | undefi
 /** Existing credential stores to mask inside the OS sandbox. */
 export function credentialMaskPaths(opts: { home?: string; cwd?: string; allow?: string[] } = {}): Array<{ path: string; kind: "dir" | "file" }> {
   const root = credentialHome(opts.home);
-  const cwd = opts.cwd ? resolve(opts.cwd) : undefined;
+  const cwd = opts.cwd ? canonical(resolve(opts.cwd)) : undefined;
   const out: Array<{ path: string; kind: "dir" | "file" }> = [];
   const consider = (path: string, kind: "dir" | "file") => {
     if (!existsSync(path)) return;

@@ -1,0 +1,34 @@
+W1-m --output-schema answer summary-size bound (2026-12-21 loop 1646Z)
+Surface: ra/src/output-schema.ts extractJsonAnswer/checkOutputSchema —
+the residual named by the 1616Z validator-bounds slice. The validator
+was bounded; the summary feeding it was not (model output, unbounded).
+Proven live on 94b6d1f:
+1. 20M-char valid JSON summary parsed whole (87 ms), 20M-char value
+   retained; on schema violation the value was still retained in the
+   result, and on success cli.ts pretty-prints it whole
+   (JSON.stringify(value, null, 2)) — runaway summary = OOM at
+   parse/stringify, no named refusal.
+2. 20M-char invalid brace-span prose: full-text parse attempts, 75 ms.
+3. Fence regex checked for ReDoS: 15MB unclosed fence 222 ms, 16MB
+   fence openers 171 ms — linear, no defect there.
+Fix cap PROVISIONAL, refusal named with exact size:
+SCHEMA_MAX_ANSWER_CHARS = 4 Mi chars (4x the 1 MiB schema-file cap).
+extractJsonAnswer returns null over cap without scan/parse;
+checkOutputSchema returns a distinct named error ("run output is N
+chars, over the --output-schema answer cap of 4194304 chars; refusing
+to parse..."), never the misleading "no JSON answer". At-cap answers
+extract and validate unchanged; normal messages byte-unchanged.
+Proof: ra/tests/output-schema-bounds.test.ts 13/0 (3 new: oversize
+valid refused named + value undefined, oversize prose size refusal,
+at-cap extracts/validates; negative control pre-fix source fails);
+neighbours front-door-misc 17/0 (scoped 30/0). Full ra offline
+4 chunks temp-HOME: 5,371 pass / 3 fail — 2 pack-inventory temp-HOME
+env (solo real-HOME 7/0) + 1 secret-scan CLI 5s contention timeout
+under 5-way parallel chunks (solo 14/0) -> effective 5,374/0 across
+401 files as bun counted (398 test files in ra/tests; gitignored
+ra/.ra-legion copies excluded). Anubis 512 pass / 5 skip / 0 fail
+(51 files). No UI surface, no screenshots.
+Residual: pattern ReDoS within 1024 chars still caller-schema risk;
+value retained on violation path now bounded by the answer cap;
+CONFIG_FILE_MAX_BYTES owner call director-gated; next W1-m audit
+surface.

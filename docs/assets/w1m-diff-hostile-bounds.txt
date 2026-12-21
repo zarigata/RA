@@ -1,0 +1,28 @@
+W1-m hostile diff bounds — measured proof (2026-12-21T01:48Z, non-UI slice, text capture)
+Crew eyeball provisional. Recorded/local only, no paid runs.
+
+Surface: ra/src/diff.ts diffLines — fed whole files with no line cap by
+approval preview (approvals.ts editDiffPreview, agent gateEdit old/new)
+and tribunal linesOf. Checkpoint/commands/daemon/board-undo/TUI callers
+already guard quadratic line product; these two did not.
+
+Pre-fix on HEAD 0118f00 (all-different lines, repro script):
+  diffLines 2000x2000: 79ms out=4000 rssMB=62
+  diffLines 4000x4000: 435ms out=8000 rssMB=152
+  diffLines 8000x8000: 1910ms out=16000 rssMB=518
+  editDiffPreview 8000x8000 (renders max 40 lines): 11258ms previewLines=41
+Quadratic scaling: a 20k-line pair extrapolates to ~3 GB table — OOM/hang
+at the approval gate, before the human sees the prompt.
+
+Fix at funnel: common prefix/suffix trim (exact LCS counts preserved),
+middle above DIFF_MAX_LINE_PRODUCT=4_000_000 (checkpoint/board-undo
+precedent) degrades to coarse remove-all/add-all valid transform.
+
+Post-fix same repro:
+  diffLines 2000x2000: 187ms out=4000 rssMB=63   (at cap: exact LCS)
+  diffLines 4000x4000: 1ms out=8000 rssMB=65     (coarse)
+  diffLines 8000x8000: 3ms out=16000 rssMB=68    (coarse)
+  editDiffPreview 8000x8000: 63ms previewLines=41
+
+Residual: above cap, add/remove counts are an upper bound (tribunal
+diffSummary included); exact-count callers already refuse/null upstream.

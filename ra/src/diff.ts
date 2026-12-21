@@ -5,39 +5,79 @@ export interface DiffLine {
   text: string;
 }
 
-/** Compute a simple line diff between two texts (LCS-based). */
+/**
+ * Cap on the LCS table size (middle line-count product), matching the
+ * checkpoint/board-undo precedent (CHECKPOINT_DIFF_MAX_LINE_PRODUCT).
+ * Above it diffLines degrades to a coarse remove-all/add-all middle
+ * instead of allocating a quadratic table.
+ */
+export const DIFF_MAX_LINE_PRODUCT = 4_000_000;
+
+/**
+ * Compute a simple line diff between two texts (LCS-based).
+ *
+ * Hostile-size bound (W1-m): callers feed whole files (approval
+ * preview old/new, tribunal baseline/after) with no line cap, and the
+ * raw LCS table is O(n·m) memory — an 8k×8k-line pair cost ~0.5 GB
+ * RSS and a 20k-line pair OOMs before the approval prompt renders.
+ * Common prefix/suffix lines are trimmed first (exact: LCS length and
+ * add/remove counts are preserved, so a huge file with a small edit
+ * diffs in linear time). If the remaining middle still exceeds
+ * DIFF_MAX_LINE_PRODUCT, the middle degrades to remove-all/add-all:
+ * still a valid old→new transform in O(n+m), with add/remove counts
+ * an upper bound in that regime only. Callers needing exact counts
+ * above the cap already refuse/null upstream (checkpoint, board-undo).
+ */
 export function diffLines(oldText: string, newText: string): DiffLine[] {
   const a = oldText.split("\n");
   const b = newText.split("\n");
 
-  // LCS table.
-  const n = a.length;
-  const m = b.length;
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
+  let start = 0;
+  const maxStart = Math.min(a.length, b.length);
+  while (start < maxStart && a[start] === b[start]) start++;
+  let aEnd = a.length;
+  let bEnd = b.length;
+  while (aEnd > start && bEnd > start && a[aEnd - 1] === b[bEnd - 1]) {
+    aEnd--;
+    bEnd--;
   }
 
   const out: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      out.push({ type: "context", text: a[i] });
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      out.push({ type: "remove", text: a[i] });
-      i++;
-    } else {
-      out.push({ type: "add", text: b[j] });
-      j++;
+  for (let k = 0; k < start; k++) out.push({ type: "context", text: a[k]! });
+
+  const n = aEnd - start;
+  const m = bEnd - start;
+  if (n * m > DIFF_MAX_LINE_PRODUCT) {
+    for (let k = start; k < aEnd; k++) out.push({ type: "remove", text: a[k]! });
+    for (let k = start; k < bEnd; k++) out.push({ type: "add", text: b[k]! });
+  } else {
+    // LCS table over the trimmed middle only.
+    const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        dp[i][j] = a[start + i] === b[start + j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
     }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (a[start + i] === b[start + j]) {
+        out.push({ type: "context", text: a[start + i]! });
+        i++;
+        j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        out.push({ type: "remove", text: a[start + i]! });
+        i++;
+      } else {
+        out.push({ type: "add", text: b[start + j]! });
+        j++;
+      }
+    }
+    while (i < n) out.push({ type: "remove", text: a[start + i++]! });
+    while (j < m) out.push({ type: "add", text: b[start + j++]! });
   }
-  while (i < n) out.push({ type: "remove", text: a[i++] });
-  while (j < m) out.push({ type: "add", text: b[j++] });
+
+  for (let k = aEnd; k < a.length; k++) out.push({ type: "context", text: a[k]! });
   return out;
 }
 

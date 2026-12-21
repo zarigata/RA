@@ -87,6 +87,7 @@ ra/tests/daemon-driveby.test.ts
 ra/tests/daemon.test.ts
 ra/tests/diagnostics.test.ts
 ra/tests/diff.test.ts
+ra/tests/diff-hostile-bounds.test.ts
 ra/tests/doctor-categories.test.ts
 ra/tests/doctor-endpoint-health.test.ts
 ra/tests/doctor-user-themes.test.ts

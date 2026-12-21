@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4240 tracked text files (plus filename matches);
-52199 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4242 tracked text files (plus filename matches);
+52219 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8867 |
-| internal-id | 7009 |
+| brand-label | 8884 |
+| internal-id | 7012 |
 | historical | 36287 |
 | gated | 36 |
 
@@ -45,17 +45,17 @@ single count.
 | cli-help-version-startup | 768 | 418 | 0 | 4 | 1190 |
 | prompts-agents | 36 | 21 | 0 | 0 | 57 |
 | board-browser | 102 | 101 | 0 | 0 | 203 |
-| session-export-logs | 38 | 20 | 30 | 0 | 88 |
+| session-export-logs | 41 | 20 | 30 | 0 | 91 |
 | theme | 8 | 16 | 0 | 0 | 24 |
 | install-update-release | 119 | 186 | 0 | 1 | 306 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
-| social-release-assets | 2223 | 2482 | 377 | 0 | 5082 |
+| social-release-assets | 2225 | 2483 | 377 | 0 | 5085 |
 | logs-observability | 18 | 5 | 0 | 0 | 23 |
-| tests | 3365 | 1492 | 0 | 11 | 4868 |
+| tests | 3371 | 1493 | 0 | 11 | 4875 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
-| other-source | 1151 | 1067 | 0 | 2 | 2220 |
-| other | 92 | 467 | 0 | 0 | 559 |
+| other-source | 1157 | 1067 | 0 | 2 | 2226 |
+| other | 92 | 468 | 0 | 0 | 560 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,8 +66,8 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33938 |
-| anubis | 4711 |
+| ra | 33954 |
+| anubis | 4715 |
 | legacyPath | 4422 |
 | raEnv | 4063 |
 | egyptian | 2946 |
@@ -149,9 +149,9 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-40.txt` | 75 |
 | `docs/assets/feverbug-command-formatters-after-2026-12-17-80.txt` | 75 |
 | `ra/tests/plain-defaults.test.ts` | 70 |
+| `ra/src/skills-import.ts` | 62 |
 | `ra/src/intelligence-config.ts` | 59 |
 | `ra/src/i18n.ts` | 57 |
-| `ra/src/skills-import.ts` | 57 |
 | `docs/SKILLS.md` | 52 |
 | `ra/src/config-cli.ts` | 52 |
 | `ra/tests/command-formatters-feverbug.test.ts` | 49 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 391 |
+| `scripts/offline-tests.txt` | 392 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

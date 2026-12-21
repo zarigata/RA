@@ -20,6 +20,7 @@ import { orderModelsByRoleFit, pickProfileForRole, resolveRunHarness } from "../
 import { classForRole } from "../lanes.ts";
 import { toolSubsetForRole } from "../tool-subsets.ts";
 import { routeWork, PACE_WAIT_CEILING_MS } from "../router-lanes.ts";
+import { newRunId } from "../run-events.ts";
 import type { LaneLedger } from "../usage-lanes.ts";
 import type { RaConfig } from "../../../anubis/src/config.ts";
 import type { CapabilityRegistry } from "../capability-registry.ts";
@@ -105,6 +106,8 @@ export class LegionLead {
    * (ROADMAP 509 residual): reset per run(), shared across tasks
    * so a spend re-reported by a second task counts once. */
   private seenUsageReportIds = new Set<string>();
+  /** Fresh per run(): names worktree branches, so a worktree kept by an earlier run never blocks the next (issue #20). */
+  private runId = newRunId();
 
   constructor(private opts: LegionLeadOptions) {
     const { config, errors } = validateLegionConfig(opts.config ?? {});
@@ -127,8 +130,10 @@ export class LegionLead {
   }
 
   private async makeWorktree(taskId: string): Promise<{ cwd: string; branch?: string }> {
-    const rel = join(".ra-legion", taskId);
-    const branch = `legion/${taskId}`;
+    // Unique per run: a run keeps its worktree, so a fixed name fails on the next run (#20).
+    const name = `${taskId}-${this.runId}`;
+    const rel = join(".ra-legion", name);
+    const branch = `legion/${name}`;
     const proc = Bun.spawn(["git", "worktree", "add", "-b", branch, rel, "HEAD"], {
       cwd: this.opts.cwd,
       stdout: "pipe",
@@ -175,6 +180,7 @@ export class LegionLead {
     }
     const started = Date.now();
     this.seenUsageReportIds = new Set<string>();
+    this.runId = newRunId();
     await this.emit({
       id: this.leadId,
       role: "lead",

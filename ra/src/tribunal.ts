@@ -715,16 +715,73 @@ export async function runTribunal(input: TribunalInput): Promise<TribunalVerdict
   return verdict;
 }
 
+/** Tribunal render bounds (W1-m residual, PROVISIONAL): the human
+ *  verdict feeds agent fix-guidance context (agent.ts completion
+ *  rejection) and CLI surfaces, but embedded finding details
+ *  (incl. model-review detail joined whole from a provider reply),
+ *  evidence (incl. acceptance criteria whole) and the model-review
+ *  reason unbounded, with unbounded finding/evidence counts —
+ *  proven live 2026-12-21 on 31cb69c: 3 x 8Mi chars + 10,000
+ *  findings + 1,000 evidence rendered 30,849,895 chars. Caps mirror
+ *  the MoA render slice (2,048/item, 131,072 total); truncation and
+ *  omission are named with exact lengths/counts, BLOCK findings are
+ *  shown before warns when a role overflows so a cap can never hide
+ *  a block behind warns, normal/at-cap renders byte-identical.
+ *  Full text stays in the structured verdict; only the render is
+ *  bounded. */
+export const TRIBUNAL_RENDER_ITEM_MAX_CHARS = 2_048;
+export const TRIBUNAL_RENDER_TOTAL_MAX_CHARS = 131_072;
+export const TRIBUNAL_RENDER_FINDINGS_MAX = 32;
+export const TRIBUNAL_RENDER_EVIDENCE_MAX = 32;
+export const TRIBUNAL_RENDER_ROLES_MAX = 16;
+
+function boundTribunalLine(text: string, label: string): string {
+  if (text.length <= TRIBUNAL_RENDER_ITEM_MAX_CHARS) return text;
+  return `${text.slice(0, TRIBUNAL_RENDER_ITEM_MAX_CHARS)}… [${label} truncated: ${text.length} chars exceeds the ${TRIBUNAL_RENDER_ITEM_MAX_CHARS}-char render cap]`;
+}
+
 /** Human rendering for agent fix-guidance + CLI surfaces. */
 export function formatTribunalVerdict(v: TribunalVerdict): string {
-  const lines = [`Tribunal ${v.verdict.toUpperCase()} — builder ${v.builderModel} judged independently (diff: ${v.diffSummary.files} files, +${v.diffSummary.addedLines} -${v.diffSummary.removedLines}, ${v.diffSummary.source})`];
-  for (const r of v.roles) {
-    lines.push(`  ${r.role}: ${r.status} [${r.reviewer}]`);
-    for (const f of r.findings) lines.push(`    ${f.severity === "block" ? "BLOCK" : "warn"} ${f.rule}: ${f.detail}`);
-    for (const e of r.evidence) lines.push(`    evidence: ${e}`);
+  let remaining = TRIBUNAL_RENDER_TOTAL_MAX_CHARS;
+  const boundItem = (text: string, label: string): string => {
+    if (!text) return text;
+    if (remaining <= 0) {
+      return `[${label} omitted: ${text.length} chars exceeds the ${TRIBUNAL_RENDER_TOTAL_MAX_CHARS}-char tribunal render budget; full text in the structured verdict]`;
+    }
+    const cap = Math.min(TRIBUNAL_RENDER_ITEM_MAX_CHARS, remaining);
+    remaining -= Math.min(text.length, cap);
+    if (text.length <= cap) return text;
+    const why = cap < TRIBUNAL_RENDER_ITEM_MAX_CHARS
+      ? `the ${TRIBUNAL_RENDER_TOTAL_MAX_CHARS}-char tribunal render budget`
+      : `the ${TRIBUNAL_RENDER_ITEM_MAX_CHARS}-char render cap`;
+    return `${text.slice(0, cap)}… [${label} truncated: ${text.length} chars exceeds ${why}]`;
+  };
+  const lines = [`Tribunal ${v.verdict.toUpperCase()} — builder ${boundTribunalLine(v.builderModel, "builder model")} judged independently (diff: ${v.diffSummary.files} files, +${v.diffSummary.addedLines} -${v.diffSummary.removedLines}, ${boundTribunalLine(v.diffSummary.source, "diff source")})`];
+  for (const r of v.roles.slice(0, TRIBUNAL_RENDER_ROLES_MAX)) {
+    lines.push(`  ${r.role}: ${r.status} [${boundTribunalLine(r.reviewer, "reviewer")}]`);
+    const ordered = r.findings.length > TRIBUNAL_RENDER_FINDINGS_MAX
+      ? [...r.findings.filter((f) => f.severity === "block"), ...r.findings.filter((f) => f.severity !== "block")]
+      : r.findings;
+    for (const f of ordered.slice(0, TRIBUNAL_RENDER_FINDINGS_MAX)) {
+      lines.push(`    ${f.severity === "block" ? "BLOCK" : "warn"} ${boundTribunalLine(f.rule, "rule")}: ${boundItem(f.detail, "finding detail")}`);
+    }
+    if (ordered.length > TRIBUNAL_RENDER_FINDINGS_MAX) {
+      const hidden = ordered.slice(TRIBUNAL_RENDER_FINDINGS_MAX);
+      const blocks = hidden.filter((f) => f.severity === "block").length;
+      lines.push(`    …and ${hidden.length} more finding(s) not shown (${blocks} block, ${hidden.length - blocks} warn; ${ordered.length} total) — full findings in the structured verdict`);
+    }
+    for (const e of r.evidence.slice(0, TRIBUNAL_RENDER_EVIDENCE_MAX)) {
+      lines.push(`    evidence: ${boundItem(e, "evidence")}`);
+    }
+    if (r.evidence.length > TRIBUNAL_RENDER_EVIDENCE_MAX) {
+      lines.push(`    …and ${r.evidence.length - TRIBUNAL_RENDER_EVIDENCE_MAX} more evidence line(s) not shown (${r.evidence.length} total) — full evidence in the structured verdict`);
+    }
+  }
+  if (v.roles.length > TRIBUNAL_RENDER_ROLES_MAX) {
+    lines.push(`  …and ${v.roles.length - TRIBUNAL_RENDER_ROLES_MAX} more role(s) not shown (${v.roles.length} total) — full roles in the structured verdict`);
   }
   if (v.modelReview.status !== "off") {
-    lines.push(`  model review: ${v.modelReview.status}${v.modelReview.reason ? ` — ${v.modelReview.reason}` : ""}`);
+    lines.push(`  model review: ${v.modelReview.status}${v.modelReview.reason ? ` — ${boundItem(v.modelReview.reason, "model review reason")}` : ""}`);
   }
   return lines.join("\n");
 }

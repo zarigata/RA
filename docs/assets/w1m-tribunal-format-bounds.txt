@@ -1,0 +1,30 @@
+W1-m tribunal render bounds (2026-12-21 loop 1946Z)
+Surface: ra/src/tribunal.ts formatTribunalVerdict — human render
+feeding agent fix-guidance context (ra/src/agent.ts completion
+rejection) and CLI surfaces. Finding details (incl. model-review
+detail joined whole from a provider reply), evidence (incl.
+acceptance criteria whole) and the model-review reason were
+embedded whole with unbounded finding/evidence/role counts; full
+text remains in the structured verdict, only the render is
+bounded. Chosen over the named formatLayered card-error
+slice(0,140) residual (bounded already) as the larger surface.
+Proven live on 31cb69c (3 x 8,388,608 chars detail+evidence+
+reason, + 10,000 findings x 500 chars, + 1,000 evidence x 500):
+  formatTribunalVerdict           30,849,895 chars
+Fix PROVISIONAL (caps mirror MoA render slice):
+  TRIBUNAL_RENDER_ITEM_MAX_CHARS=2,048 per detail/evidence/reason
+    (builder model/diff source/reviewer/rule likewise)
+  TRIBUNAL_RENDER_TOTAL_MAX_CHARS=131,072 item-text budget
+    (truncation/omission named with exact original length)
+  TRIBUNAL_RENDER_FINDINGS_MAX=32/role (BLOCKs shown before
+    warns on overflow; hidden block/warn counts named)
+  TRIBUNAL_RENDER_EVIDENCE_MAX=32/role, ROLES_MAX=16
+    (overflow totals named); normal/at-cap byte-identical.
+Post-fix same input:
+  formatTribunalVerdict               39,718 chars
+Residual: formatLayered card error still silent slice(0,140)
+(bounded, unnamed); tribunal model-review prompt joins
+(taskSummary/acceptance criteria/deterministic findings) and
+reply JSON.parse whole; journal tribunal findings retention;
+aggregate task string caller-bounded; CONFIG_FILE_MAX_BYTES
+owner call (director-gated); next W1-m audit surface.

@@ -262,20 +262,39 @@ export function listTeamBoards(rootOverride?: string, scanMax: number = TEAM_BOA
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-21): name/mission/
+ * agent/model rendered whole from an 8 MiB-capped board file —
+ * hostile board rendered 10,601,948 chars. Identifier cap 512 /
+ * prose cap 2,048 / row cap 1,000 mirror prior render caps;
+ * truncation/omission named, normal boards byte-identical,
+ * already-marked cells un-re-truncated. Note was already capped. */
+export const BOARD_RENDER_ID_MAX_CHARS = 512;
+export const BOARD_RENDER_MISSION_MAX_CHARS = 2_048;
+export const BOARD_RENDER_ROWS_MAX = 1_000;
+const BOARD_RENDER_TRUNCATED_RE = /… \[(?:name|status|mission|agent|model|updatedAt) truncated in board render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundBoardRenderCell(text: string, cap: number, label: string): string {
+  if (typeof text !== "string") return String(text ?? "");
+  if (text.length <= cap || BOARD_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, cap)}… [${label} truncated in board render: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+
 /** Pure renderer for /board, `ra team status`, and the TUI overlay. */
 export function formatBoard(board: TeamBoardData, mailCount = 0): string {
   const icon: Record<CardStatus, string> = { pending: "·", running: "◐", completed: "✓", failed: "✗", cancelled: "–" };
+  const cards = Array.isArray(board.cards) ? board.cards : [];
   const lines = [
-    `BOARD ${board.name} · ${board.status} · ${board.cards.length} cards${mailCount ? ` · ${mailCount} mail` : ""}`,
-    board.mission ? `mission: ${board.mission}` : "",
+    `BOARD ${boundBoardRenderCell(board.name, BOARD_RENDER_ID_MAX_CHARS, "name")} · ${boundBoardRenderCell(board.status, BOARD_RENDER_ID_MAX_CHARS, "status")} · ${cards.length} cards${mailCount ? ` · ${mailCount} mail` : ""}`,
+    board.mission ? `mission: ${boundBoardRenderCell(board.mission, BOARD_RENDER_MISSION_MAX_CHARS, "mission")}` : "",
     "",
   ];
-  for (const c of board.cards) {
-    const meta = [c.layer ? `L${c.layer}` : "", c.model ?? "", c.ms ? `${(c.ms / 1000).toFixed(1)}s` : ""].filter(Boolean).join(" · ");
-    lines.push(`  ${icon[c.status]} ${c.agent}${meta ? ` [${meta}]` : ""}`);
-    if (c.note) lines.push(`      ${c.note.split("\n")[0].slice(0, 100)}`);
+  const shown = cards.slice(0, BOARD_RENDER_ROWS_MAX);
+  for (const c of shown) {
+    const meta = [c.layer ? `L${c.layer}` : "", c.model ? boundBoardRenderCell(c.model, BOARD_RENDER_ID_MAX_CHARS, "model") : "", c.ms && Number.isFinite(c.ms) ? `${(c.ms / 1000).toFixed(1)}s` : ""].filter(Boolean).join(" · ");
+    lines.push(`  ${icon[c.status] ?? "·"} ${boundBoardRenderCell(c.agent, BOARD_RENDER_ID_MAX_CHARS, "agent")}${meta ? ` [${meta}]` : ""}`);
+    if (c.note && typeof c.note === "string") lines.push(`      ${c.note.split("\n")[0].slice(0, 100)}`);
   }
-  if (!board.cards.length) lines.push("  (no cards)");
-  lines.push("", `updated ${board.updatedAt}`);
+  if (!cards.length) lines.push("  (no cards)");
+  if (cards.length > shown.length) lines.push(`  Showing ${shown.length} of ${cards.length} cards (${cards.length - shown.length} more omitted in board render: exceeds the ${BOARD_RENDER_ROWS_MAX}-row cap).`);
+  lines.push("", `updated ${boundBoardRenderCell(board.updatedAt, BOARD_RENDER_ID_MAX_CHARS, "updatedAt")}`);
   return lines.filter((l) => l !== undefined).join("\n");
 }

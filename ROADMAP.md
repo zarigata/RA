@@ -3503,6 +3503,29 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     mission/agent/model whole), formatOutline,
     formatEvalResults; CONFIG_FILE_MAX_BYTES owner call
     (director-gated); next W1-m audit surface.
+  - [x] **W1-m residual: misc render bounds (todos + board +
+    outline + eval)** (**DONE 2026-12-21 loop iteration 2316Z**):
+    formatTodos text whole (4 MiB file cap), formatBoard
+    name/mission/agent/model/updatedAt whole (8 MiB board cap;
+    note already capped), formatOutline kind/name whole,
+    formatEvalResults model/task whole per row + summary; no row
+    caps. Proven live on f7f2eea: hostile todos 10,000,689 chars,
+    board 10,601,948, outline 10,001,389, eval 10,054,030;
+    12,000 normal rows 204,889 / 168,945 / 265,779 / 637,577.
+    Fix PROVISIONAL at the render seams: identifier 512, prose
+    2,048 (todo text, board mission), rows 1,000 (eval summary
+    rows too; counts aggregate all), truncation/omission named,
+    normal output byte-identical, already-marked cells
+    un-re-truncated, hostile shapes no longer crash board/eval.
+    Post-fix same inputs: 212,889/16,003, 122,246/13,039,
+    60,089/19,877, 121,314/52,672 chars. Proof: +12 tests
+    ra/tests/misc-render-bounds.test.ts registered offline;
+    scoped 55/0 (5 files); full ra temp-HOME offline list 5,457 pass / 0 skip / 4 fail (410 files) — pack-inventory x2 known temp-HOME env, offline-list registration timeout flake (solo 3/0), brand-inventory drift (regen, solo 12/0); anubis 516 pass / 5 skip / 0 fail (51 files); measured proof
+    `docs/assets/w1m-misc-render-bounds.txt`. No UI surface
+    changed, no screenshots. Residual: toolTodo list/add/done/rm
+    echo paths render todo text whole; formatTable widest-cell
+    padding for other callers; CONFIG_FILE_MAX_BYTES owner call
+    (director-gated); next W1-m audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

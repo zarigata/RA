@@ -453,3 +453,4 @@ ra/tests/toml-bounds.test.ts
 ra/tests/output-schema-bounds.test.ts
 ra/tests/session-render-bounds.test.ts
 ra/tests/listing-render-bounds.test.ts
+ra/tests/misc-render-bounds.test.ts

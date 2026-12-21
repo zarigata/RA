@@ -44,8 +44,25 @@ export function outlineSymbols(source: string): Symbol[] {
   return out;
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-21): symbol names
+ * rendered whole — 100 symbols x 100K-char name rendered
+ * 10,001,389 chars. Identifier cap 512 / row cap 1,000 mirror
+ * prior render caps; truncation/omission named, normal outlines
+ * byte-identical, already-marked cells un-re-truncated. */
+export const OUTLINE_RENDER_NAME_MAX_CHARS = 512;
+export const OUTLINE_RENDER_ROWS_MAX = 1_000;
+const OUTLINE_RENDER_TRUNCATED_RE = /… \[(?:kind|name) truncated in outline render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundOutlineRenderCell(text: string, label: string): string {
+  if (typeof text !== "string") return String(text ?? "");
+  if (text.length <= OUTLINE_RENDER_NAME_MAX_CHARS || OUTLINE_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, OUTLINE_RENDER_NAME_MAX_CHARS)}… [${label} truncated in outline render: ${text.length} chars exceeds the ${OUTLINE_RENDER_NAME_MAX_CHARS}-char cap]`;
+}
+
 /** Format a symbol outline for display / agent context. */
 export function formatOutline(symbols: Symbol[]): string {
   if (!symbols.length) return "(no symbols)";
-  return symbols.map((s) => `${s.line}: ${s.kind} ${s.name}`).join("\n");
+  const shown = symbols.slice(0, OUTLINE_RENDER_ROWS_MAX);
+  const lines = shown.map((s) => `${s.line}: ${boundOutlineRenderCell(s.kind, "kind")} ${boundOutlineRenderCell(s.name, "name")}`);
+  if (symbols.length > shown.length) lines.push(`  Showing ${shown.length} of ${symbols.length} symbols (${symbols.length - shown.length} more omitted in outline render: exceeds the ${OUTLINE_RENDER_ROWS_MAX}-row cap).`);
+  return lines.join("\n");
 }

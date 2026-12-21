@@ -1,0 +1,39 @@
+W1-m misc render bounds (todos + board + outline + eval) — measured proof
+2026-12-21 loop iteration 2316Z. Offline/mocked only, no model calls.
+
+Audit: formatTodos rendered todo text whole (4 MiB-capped file);
+formatBoard rendered name/mission/agent/model/updatedAt whole
+(8 MiB-capped board file; note was already capped at 100 chars);
+formatOutline rendered symbol kind/name whole; formatEvalResults
+rendered model/task whole per row and again in the pass-rate
+summary. None capped rows.
+
+Pre-fix on f7f2eea (measured live):
+  todos   100 x 100K-char text:                 10,000,689 chars
+  todos   12,000 normal rows:                      204,889 chars
+  board   hostile name/mission/agent/model:     10,601,948 chars
+  board   12,000 normal cards:                     168,945 chars
+  outline 100 x 100K-char name:                 10,001,389 chars
+  outline 12,000 normal symbols:                   265,779 chars
+  eval    100 x 50K-char model+task:            10,054,030 chars
+  eval    12,000 normal results:                   637,577 chars
+
+Fix PROVISIONAL at the render seams (all callers): identifier cap
+512, prose cap 2,048 (todo text, board mission), row cap 1,000
+(eval summary rows also capped; counts still aggregate every
+result) — mirroring prior render caps. Truncation/omission named
+with counts, normal output byte-identical, already-marked cells
+un-re-truncated, hostile non-string/NaN shapes no longer crash
+board/eval renders.
+
+Post-fix, same inputs:
+  todos 212,889 / 16,003 chars
+  board 122,246 / 13,039 chars
+  outline 60,089 / 19,877 chars
+  eval 121,314 / 52,672 chars
+
+Residual: toolTodo list/add/done/rm echo paths render todo text
+whole (same 4 MiB file; add echoes caller-supplied text);
+resume.ts embeds formatTodos (now bounded); formatTable pads to
+widest cell for other callers; CONFIG_FILE_MAX_BYTES owner call
+(director-gated); next W1-m audit surface.

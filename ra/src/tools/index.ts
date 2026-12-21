@@ -1123,10 +1123,27 @@ export function listTodos(ctx: ToolContext): TodoItem[] {
   return "error" in loaded ? [] : loaded.todos;
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-21): todo text is
+ * rendered whole from a 4 MiB-capped file — 100 items x 100K-char
+ * text rendered 10,000,689 chars. Prose cap 2,048 / row cap 1,000
+ * mirror prior render caps; truncation/omission named, normal
+ * lists byte-identical, already-marked cells un-re-truncated. */
+export const TODOS_RENDER_TEXT_MAX_CHARS = 2_048;
+export const TODOS_RENDER_ROWS_MAX = 1_000;
+const TODOS_RENDER_TRUNCATED_RE = /… \[text truncated in todos render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundTodosRenderText(text: string): string {
+  if (typeof text !== "string") return String(text ?? "");
+  if (text.length <= TODOS_RENDER_TEXT_MAX_CHARS || TODOS_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, TODOS_RENDER_TEXT_MAX_CHARS)}… [text truncated in todos render: ${text.length} chars exceeds the ${TODOS_RENDER_TEXT_MAX_CHARS}-char cap]`;
+}
+
 /** Render the todo list as a user-facing checklist. */
 export function formatTodos(todos: TodoItem[]): string {
   if (!todos.length) return "(no todos — the agent adds them via TODO add)";
-  return todos.map((t) => `${t.done ? "\u2611" : "\u2610"} #${t.id} ${t.text}`).join("\n");
+  const shown = todos.slice(0, TODOS_RENDER_ROWS_MAX);
+  const lines = shown.map((t) => `${t.done ? "\u2611" : "\u2610"} #${t.id} ${boundTodosRenderText(t.text)}`);
+  if (todos.length > shown.length) lines.push(`  Showing ${shown.length} of ${todos.length} todos (${todos.length - shown.length} more omitted in todos render: exceeds the ${TODOS_RENDER_ROWS_MAX}-row cap; trim the todo file).`);
+  return lines.join("\n");
 }
 
 /** Sniff an image media type from magic bytes — never trust the filename

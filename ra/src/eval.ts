@@ -339,15 +339,35 @@ export async function runEval(
   return results;
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-21): model/task
+ * rendered whole per row and again in the pass-rate summary —
+ * 100 results x 50K-char model+task rendered 10,054,030 chars.
+ * Identifier cap 512 / row cap 1,000 mirror prior render caps;
+ * truncation/omission named, normal results byte-identical,
+ * already-marked cells un-re-truncated. Summary counts still
+ * aggregate every result, only its rendered rows are capped. */
+export const EVAL_RENDER_ID_MAX_CHARS = 512;
+export const EVAL_RENDER_ROWS_MAX = 1_000;
+const EVAL_RENDER_TRUNCATED_RE = /… \[(?:model|task) truncated in eval render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundEvalRenderCell(text: string, label: string): string {
+  if (typeof text !== "string") return String(text ?? "");
+  if (text.length <= EVAL_RENDER_ID_MAX_CHARS || EVAL_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, EVAL_RENDER_ID_MAX_CHARS)}… [${label} truncated in eval render: ${text.length} chars exceeds the ${EVAL_RENDER_ID_MAX_CHARS}-char cap]`;
+}
+
 /** Format eval results as a table (ctx = window·continuations·compactions·escalations). */
 export function formatEvalResults(results: EvalResult[]): string {
   if (!results.length) return "No eval results.";
   const lines = [`${BRAND.proseName} eval`, "model | task | pass | latency | cost | ctx"];
-  const fmtK = (n?: number) => (n == null ? "-" : n >= 1024 ? `${Math.round(n / 1024)}K` : String(n));
-  for (const r of results) {
+  const fmtK = (n?: number) => (n == null || !Number.isFinite(n) ? "-" : n >= 1024 ? `${Math.round(n / 1024)}K` : String(n));
+  const shown = results.slice(0, EVAL_RENDER_ROWS_MAX);
+  for (const r of shown) {
     const ctx = `${fmtK(r.contextWindow)}·${r.resumes ?? 0}r·${r.compactions ?? 0}c·${r.escalations ?? 0}e`;
-    lines.push(`${r.model} | ${r.task} | ${r.passed ? "✓" : "✗"} | ${r.latencyMs}ms | $${r.cost.toFixed(6)} | ${ctx}`);
+    const latency = Number.isFinite(r.latencyMs) ? r.latencyMs : 0;
+    const cost = Number.isFinite(r.cost) ? r.cost : 0;
+    lines.push(`${boundEvalRenderCell(r.model, "model")} | ${boundEvalRenderCell(r.task, "task")} | ${r.passed ? "✓" : "✗"} | ${latency}ms | $${cost.toFixed(6)} | ${ctx}`);
   }
+  if (results.length > shown.length) lines.push(`  Showing ${shown.length} of ${results.length} results (${results.length - shown.length} more omitted in eval render: exceeds the ${EVAL_RENDER_ROWS_MAX}-row cap).`);
   const byModel = new Map<string, EvalResult[]>();
   for (const r of results) {
     if (!byModel.has(r.model)) byModel.set(r.model, []);
@@ -355,12 +375,14 @@ export function formatEvalResults(results: EvalResult[]): string {
   }
   lines.push("");
   lines.push("pass rate by model:");
-  for (const [model, rs] of byModel) {
+  const models = [...byModel.entries()];
+  for (const [model, rs] of models.slice(0, EVAL_RENDER_ROWS_MAX)) {
     const pass = rs.filter((r) => r.passed).length;
     const resumes = rs.reduce((s, r) => s + (r.resumes ?? 0), 0);
     const esc = rs.reduce((s, r) => s + (r.escalations ?? 0), 0);
-    lines.push(`  ${model}: ${pass}/${rs.length} (${((pass / rs.length) * 100).toFixed(0)}%) · continuations ${resumes} · escalations ${esc}`);
+    lines.push(`  ${boundEvalRenderCell(model, "model")}: ${pass}/${rs.length} (${((pass / rs.length) * 100).toFixed(0)}%) · continuations ${resumes} · escalations ${esc}`);
   }
+  if (models.length > EVAL_RENDER_ROWS_MAX) lines.push(`  Showing ${EVAL_RENDER_ROWS_MAX} of ${models.length} models (${models.length - EVAL_RENDER_ROWS_MAX} more omitted in eval render: exceeds the ${EVAL_RENDER_ROWS_MAX}-row cap).`);
   return lines.join("\n");
 }
 

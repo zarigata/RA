@@ -1,0 +1,30 @@
+W1-m .roomodes parser recursion/retention bounds (2026-12-21 loop 1446Z)
+Audit: stdin (IDE RPC 4 MiB cap, CLI prompt cap), SSE subscribers
+(capped hub), fs.watch (none), timers (fixed daemon/TUI intervals),
+readdir/glob (bounded-dir + capped glob) already bounded. Next surface:
+ra/src/plugins/roo-modes.ts — caller caps the file at 1 MiB
+(STORE_TEXT_MAX_BYTES) but inside that budget the parser was unbounded.
+Proven live on b523983:
+1. Flow-list nesting recursed per bracket, re-scanning quadratically:
+   groups: [[[...]]] at n=2000 took 139 ms, n=8000 2,233 ms,
+   n=20000 13,635 ms; n=200,000 (400 KB, inside the 1 MiB cap) never
+   finished (>17 s, killed).
+2. Dash nesting "- - - ..." recursed per dash: n=50,000 (100 KB)
+   threw RangeError (stack overflow) out of parseRoomodes, breaking
+   the fail-closed contract.
+3. JSON retention unbounded: 100,000 bogus groups -> 100,000 warnings
+   (each printed by the store scanner); 20,000 modes -> 20,000 modes.
+Fix (caps PROVISIONAL, far above real shapes — groups tuple depth 2,
+five group names exist; every truncation named in a warning):
+ROO_MAX_FLOW_DEPTH=16 (deeper = plain text, skipped),
+ROO_MAX_FLOW_ITEMS=1024, ROO_MAX_BLOCK_DEPTH=64 (line consumed+skipped),
+ROO_MAX_MODES=512, ROO_MAX_GROUPS_PER_MODE=64, ROO_MAX_WARNINGS=100
++ suppression summary with running count.
+Tests: ra/tests/roo-modes-bounds.test.ts 10/0 registered offline
+(200k flow nesting fast+labelled, at-cap vs past-cap, real block tuple
+untouched, flow width, 50k dash nesting, deep indent, JSON modes/
+groups/warnings, YAML warning suppression, empty/junk unchanged).
+Negative control: old src dash n=50,000 RangeError (above); flow
+quadratic timings above. Neighbours parity-waveb/wavee/conformance
+scoped with new file 99/0.
+No UI surface changed, no screenshots.

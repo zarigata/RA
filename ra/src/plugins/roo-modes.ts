@@ -34,10 +34,54 @@ export interface RooParseResult {
 
 const GROUP_NAMES = new Set(["read", "edit", "command", "mcp", "browser"]);
 
+/** Retention/recursion bounds (PROVISIONAL, W1-m residual): the caller
+ *  caps the file at 1 MiB, but inside that budget the old parser was
+ *  unbounded — flow-list nesting recursed per bracket with a quadratic
+ *  re-scan (proven live: 20k nested brackets = 13.6 s, 200k never
+ *  finished), dash-nesting recursed per "- ", and JSON modes/groups/
+ *  warnings materialised without limit (100k bogus groups -> 100k
+ *  warnings, each printed by the store scanner). Caps below are far
+ *  above real .roomodes shapes (groups tuple depth is 2, five group
+ *  names exist); every truncation is named in a warning, never silent. */
+export const ROO_MAX_MODES = 512;
+export const ROO_MAX_GROUPS_PER_MODE = 64;
+export const ROO_MAX_WARNINGS = 100;
+export const ROO_MAX_FLOW_DEPTH = 16;
+export const ROO_MAX_FLOW_ITEMS = 1024;
+export const ROO_MAX_BLOCK_DEPTH = 64;
+
+/** Warning collector with a retention cap + honest overflow summary. */
+function makeWarn(warnings: string[]): (msg: string) => void {
+  let suppressed = 0;
+  return (msg) => {
+    if (warnings.length < ROO_MAX_WARNINGS) { warnings.push(msg); return; }
+    suppressed++;
+    const summary = `further roo parse warnings suppressed (${suppressed} so far; cap ${ROO_MAX_WARNINGS})`;
+    if (warnings.length === ROO_MAX_WARNINGS) warnings.push(summary);
+    else warnings[warnings.length - 1] = summary;
+  };
+}
+
+/** Coerce at most ROO_MAX_MODES entries; name any truncation. */
+function coerceModes(list: unknown[], warn: (m: string) => void): RooMode[] {
+  if (list.length > ROO_MAX_MODES) {
+    warn(`customModes list truncated: keeping first ${ROO_MAX_MODES} of ${list.length} entries`);
+  }
+  const modes: RooMode[] = [];
+  for (const m of list.slice(0, ROO_MAX_MODES)) {
+    const mode = coerceMode(m, warn);
+    if (mode) modes.push(mode);
+  }
+  return modes;
+}
+
 function coerceGroups(raw: unknown, warn: (m: string) => void, slug: string): RooGroup[] {
   if (!Array.isArray(raw)) return [];
+  if (raw.length > ROO_MAX_GROUPS_PER_MODE) {
+    warn(`roo mode '${slug}': groups list truncated: keeping first ${ROO_MAX_GROUPS_PER_MODE} of ${raw.length} entries`);
+  }
   const out: RooGroup[] = [];
-  for (const g of raw) {
+  for (const g of raw.slice(0, ROO_MAX_GROUPS_PER_MODE)) {
     if (typeof g === "string") {
       if (GROUP_NAMES.has(g)) out.push({ name: g });
       else warn(`roo mode '${slug}': unknown group '${g}' ignored`);
@@ -89,12 +133,7 @@ function tryJson(raw: string): RooParseResult | null {
     const doc = JSON.parse(t) as { customModes?: unknown };
     const warnings: string[] = [];
     if (!Array.isArray(doc.customModes)) return { modes: [], warnings: ["no customModes list found (skipped)"] };
-    const modes: RooMode[] = [];
-    for (const m of doc.customModes) {
-      const mode = coerceMode(m, (msg) => warnings.push(msg));
-      if (mode) modes.push(mode);
-    }
-    return { modes, warnings };
+    return { modes: coerceModes(doc.customModes, makeWarn(warnings)), warnings };
   } catch {
     return null;
   }
@@ -105,16 +144,11 @@ export function parseRoomodes(raw: string): RooParseResult {
   const asJson = tryJson(raw);
   if (asJson) return asJson;
   const warnings: string[] = [];
-  const warn = (msg: string) => warnings.push(msg);
+  const warn = makeWarn(warnings);
   const doc = parseYamlSubset(raw.trim(), warn);
   const customModes = (doc as { customModes?: unknown } | null)?.customModes;
-  if (!Array.isArray(customModes)) return { modes: [], warnings: [...warnings, "no customModes list found (skipped)"] };
-  const modes: RooMode[] = [];
-  for (const raw2 of customModes) {
-    const mode = coerceMode(raw2, warn);
-    if (mode) modes.push(mode);
-  }
-  return { modes, warnings };
+  if (!Array.isArray(customModes)) { warn("no customModes list found (skipped)"); return { modes: [], warnings }; }
+  return { modes: coerceModes(customModes, warn), warnings };
 }
 
 // ---- YAML subset ------------------------------------------------------------------------
@@ -131,7 +165,12 @@ function parseYamlSubset(src: string, warn: (m: string) => void): Yaml {
   let i = 0;
   const indentOf = (l: string) => l.match(/^\s*/)![0].length;
 
-  function parseBlock(indent: number): Yaml {
+  function parseBlock(indent: number, depth = 0): Yaml {
+    if (depth > ROO_MAX_BLOCK_DEPTH) {
+      warn(`yaml: block nested deeper than ${ROO_MAX_BLOCK_DEPTH} levels — line skipped`);
+      i++; // consume the line so callers cannot loop on it
+      return null;
+    }
     if (i >= lines.length) return null;
     const first = lines[i]!;
     if (first.trim().startsWith("- ")) {
@@ -139,13 +178,13 @@ function parseYamlSubset(src: string, warn: (m: string) => void): Yaml {
       const out: unknown[] = [];
       while (i < lines.length && indentOf(lines[i]!) === indent && lines[i]!.trim().startsWith("- ")) {
         const itemRaw = lines[i]!.trim().slice(2);
-        if (itemRaw === "") { i++; out.push(parseBlock(indent + 2)); continue; }
+        if (itemRaw === "") { i++; out.push(parseBlock(indent + 2, depth + 1)); continue; }
         // "- - edit" → nested list item (Roo tuple form): re-inject at the
         // item's virtual indent and parse it as its own block.
         if (itemRaw.startsWith("- ") || itemRaw === "-") {
           const virtualIndent = indent + 2;
           lines[i] = " ".repeat(virtualIndent) + itemRaw;
-          out.push(parseBlock(virtualIndent));
+          out.push(parseBlock(virtualIndent, depth + 1));
           continue;
         }
         // "- slug: x" → map whose first key is on the dash line
@@ -153,7 +192,7 @@ function parseYamlSubset(src: string, warn: (m: string) => void): Yaml {
           const virtualIndent = indent + 2;
           // Re-inject the key at the item's virtual indent and parse the map.
           lines[i] = " ".repeat(virtualIndent) + itemRaw;
-          out.push(parseMapBlock(virtualIndent));
+          out.push(parseMapBlock(virtualIndent, depth + 1));
           continue;
         }
         out.push(scalar(itemRaw));
@@ -161,10 +200,10 @@ function parseYamlSubset(src: string, warn: (m: string) => void): Yaml {
       }
       return out as unknown as Yaml;
     }
-    return parseMapBlock(indent);
+    return parseMapBlock(indent, depth);
   }
 
-  function parseMapBlock(indent: number): Yaml {
+  function parseMapBlock(indent: number, depth = 0): Yaml {
     const out: Record<string, unknown> = {};
     while (i < lines.length) {
       const line = lines[i]!;
@@ -178,7 +217,7 @@ function parseYamlSubset(src: string, warn: (m: string) => void): Yaml {
       i++;
       if (rest === "") {
         // value is a nested block (deeper indent) or null
-        if (i < lines.length && indentOf(lines[i]!) > indent) out[key] = parseBlock(indentOf(lines[i]!));
+        if (i < lines.length && indentOf(lines[i]!) > indent) out[key] = parseBlock(indentOf(lines[i]!), depth + 1);
         else out[key] = null;
       } else if (rest === "-" || /^\d+\.\d+$/.test(rest)) {
         out[key] = rest === "-" ? null : Number(rest);
@@ -194,14 +233,22 @@ function parseYamlSubset(src: string, warn: (m: string) => void): Yaml {
    * into quoted items only — a flow list of maps is out of subset, callers
    * fall back to warnings); bare scalars stay strings.
    */
-  function scalar(s: string): unknown {
+  function scalar(s: string, depth = 0): unknown {
     const t = s.trim();
     if (t.startsWith("[") && t.endsWith("]")) {
+      if (depth >= ROO_MAX_FLOW_DEPTH) {
+        warn(`yaml: flow list nested deeper than ${ROO_MAX_FLOW_DEPTH} levels — treated as plain text (skipped)`);
+        return t;
+      }
       const inner = t.slice(1, -1).trim();
       if (!inner) return [];
       // ponytail: flow items are scalars or quoted strings only — flow maps
       // ([{a: 1}]) are out of the fixture shapes; fail-closed via scalar().
-      return splitFlow(inner).map(scalar);
+      const items = splitFlow(inner);
+      if (items.length > ROO_MAX_FLOW_ITEMS) {
+        warn(`yaml: flow list truncated: keeping first ${ROO_MAX_FLOW_ITEMS} of ${items.length} items`);
+      }
+      return items.slice(0, ROO_MAX_FLOW_ITEMS).map((it) => scalar(it, depth + 1));
     }
     if ((t.startsWith('"') && t.endsWith('"') && t.length > 1) || (t.startsWith("'") && t.endsWith("'") && t.length > 1)) {
       return t.slice(1, -1);

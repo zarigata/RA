@@ -2975,7 +2975,11 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     throw or echo). Post-fix traps 257/128, secret absent.
     Proof: `ra/tests/mcp-entries-slice-bounds.test.ts` 8/0
     registered offline (negative control src-stashed 1/7),
-    neighbours 48/0; measured proof
+    neighbours 48/0; full ra offline temp-HOME 5,815 pass /
+    2 skip / 3 fail (443 files, 465 s) — pack-inventory temp-HOME
+    known env x2 + brand drift from new files, both settled green
+    solo real-HOME after regen (19/0) -> effective 5,818/0;
+    anubis 512 pass / 5 skip / 0 fail (51 files); measured proof
     `docs/assets/w1m-mcp-entries-slice-hostile.txt`. No UI surface,
     no screenshots. Residual next: CONFIG_FILE_MAX_BYTES owner
     call (director-gated); writeApprovals/writeMcpToolCache

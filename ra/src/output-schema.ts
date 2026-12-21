@@ -11,6 +11,21 @@ export interface SchemaViolation {
   message: string;
 }
 
+// W1-m bounds (2026-12-21): the value is model output and the schema
+// is caller-supplied, but the validator itself was unbounded — proven
+// live on 8359206: 50k-deep nesting threw RangeError out of
+// checkOutputSchema (crash, no named violation, broken exit path),
+// a 200k-item array retained 200k violations (9.3 MB formatted), a
+// 1M-char enum mismatch embedded the whole value in the message, and
+// a 1M-char object key became a 1M-char violation path. Caps are
+// PROVISIONAL; every refusal/truncation is named, never silent, and
+// the violation total stays exact even when retention is capped.
+export const SCHEMA_MAX_DEPTH = 64;
+export const SCHEMA_MAX_VIOLATIONS = 100;
+export const SCHEMA_MAX_PATTERN_CHARS = 1024;
+const SCHEMA_PREVIEW_CHARS = 200;
+const SCHEMA_PATH_KEY_CHARS = 128;
+
 type Schema = Record<string, unknown>;
 
 function typeOf(v: unknown): string {
@@ -25,39 +40,82 @@ function checkType(v: unknown, t: string): boolean {
   return typeOf(v) === t;
 }
 
-export function validateAgainstSchema(value: unknown, schema: unknown, path = "$"): SchemaViolation[] {
-  const out: SchemaViolation[] = [];
+/** Bounded JSON preview for messages; short values render verbatim. */
+function previewJson(v: unknown): string {
+  let s: string | undefined;
+  try { s = JSON.stringify(v); } catch { s = undefined; }
+  if (s === undefined) s = String(v);
+  return s.length <= SCHEMA_PREVIEW_CHARS
+    ? s
+    : `${s.slice(0, SCHEMA_PREVIEW_CHARS)}…(${s.length} chars total)`;
+}
+
+/** Bounded path segment; normal keys render verbatim. */
+function pathKey(key: string): string {
+  return key.length <= SCHEMA_PATH_KEY_CHARS
+    ? key
+    : `${key.slice(0, SCHEMA_PATH_KEY_CHARS)}…(${key.length} chars)`;
+}
+
+interface ViolationSink {
+  kept: SchemaViolation[];
+  total: number;
+}
+
+function pushViolation(sink: ViolationSink, path: string, message: string): void {
+  sink.total++;
+  if (sink.kept.length < SCHEMA_MAX_VIOLATIONS) sink.kept.push({ path, message });
+}
+
+function validateInto(value: unknown, schema: unknown, path: string, depth: number, sink: ViolationSink): void {
+  if (depth > SCHEMA_MAX_DEPTH) {
+    pushViolation(sink, path, `exceeds max validation depth ${SCHEMA_MAX_DEPTH} (value/schema nesting too deep)`);
+    return;
+  }
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
-    return [{ path, message: "schema is not an object" }];
+    pushViolation(sink, path, "schema is not an object");
+    return;
   }
   const s = schema as Schema;
   if (Array.isArray(s.enum)) {
-    if (!s.enum.some((e) => JSON.stringify(e) === JSON.stringify(value))) {
-      out.push({ path, message: `expected one of ${JSON.stringify(s.enum)}, got ${JSON.stringify(value)}` });
-      return out;
+    // Serialize the value once, not once per enum entry.
+    let valueJson: string | undefined;
+    try { valueJson = JSON.stringify(value); } catch { valueJson = undefined; }
+    const hit = valueJson !== undefined && s.enum.some((e) => {
+      try { return JSON.stringify(e) === valueJson; } catch { return false; }
+    });
+    if (!hit) {
+      pushViolation(sink, path, `expected one of ${previewJson(s.enum)}, got ${previewJson(value)}`);
+      return;
     }
   }
   if (typeof s.type === "string" && !checkType(value, s.type)) {
-    out.push({ path, message: `expected type ${s.type}, got ${typeOf(value)}` });
-    return out;
+    pushViolation(sink, path, `expected type ${s.type}, got ${typeOf(value)}`);
+    return;
   }
   if (typeof value === "number") {
-    if (typeof s.minimum === "number" && value < s.minimum) out.push({ path, message: `${value} < minimum ${s.minimum}` });
-    if (typeof s.maximum === "number" && value > s.maximum) out.push({ path, message: `${value} > maximum ${s.maximum}` });
+    if (typeof s.minimum === "number" && value < s.minimum) pushViolation(sink, path, `${value} < minimum ${s.minimum}`);
+    if (typeof s.maximum === "number" && value > s.maximum) pushViolation(sink, path, `${value} > maximum ${s.maximum}`);
   }
   if (typeof value === "string") {
-    if (typeof s.minLength === "number" && value.length < s.minLength) out.push({ path, message: `length ${value.length} < minLength ${s.minLength}` });
-    if (typeof s.maxLength === "number" && value.length > s.maxLength) out.push({ path, message: `length ${value.length} > maxLength ${s.maxLength}` });
+    if (typeof s.minLength === "number" && value.length < s.minLength) pushViolation(sink, path, `length ${value.length} < minLength ${s.minLength}`);
+    if (typeof s.maxLength === "number" && value.length > s.maxLength) pushViolation(sink, path, `length ${value.length} > maxLength ${s.maxLength}`);
     if (typeof s.pattern === "string") {
-      let re: RegExp | null = null;
-      try { re = new RegExp(s.pattern); } catch { out.push({ path, message: `schema pattern is invalid: ${s.pattern}` }); }
-      if (re && !re.test(value)) out.push({ path, message: `does not match pattern ${s.pattern}` });
+      if (s.pattern.length > SCHEMA_MAX_PATTERN_CHARS) {
+        pushViolation(sink, path, `schema pattern exceeds ${SCHEMA_MAX_PATTERN_CHARS} chars (${s.pattern.length} given); refusing to compile it`);
+      } else {
+        let re: RegExp | null = null;
+        try { re = new RegExp(s.pattern); } catch { pushViolation(sink, path, `schema pattern is invalid: ${previewJson(s.pattern)}`); }
+        if (re && !re.test(value)) pushViolation(sink, path, `does not match pattern ${previewJson(s.pattern)}`);
+      }
     }
   }
   if (Array.isArray(value)) {
-    if (typeof s.minItems === "number" && value.length < s.minItems) out.push({ path, message: `${value.length} items < minItems ${s.minItems}` });
+    if (typeof s.minItems === "number" && value.length < s.minItems) pushViolation(sink, path, `${value.length} items < minItems ${s.minItems}`);
     if (s.items !== undefined) {
-      value.forEach((item, i) => out.push(...validateAgainstSchema(item, s.items, `${path}[${i}]`)));
+      for (let i = 0; i < value.length; i++) {
+        validateInto(value[i], s.items, `${path}[${i}]`, depth + 1, sink);
+      }
     }
   }
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -65,19 +123,32 @@ export function validateAgainstSchema(value: unknown, schema: unknown, path = "$
     const props = (typeof s.properties === "object" && s.properties !== null ? s.properties : {}) as Record<string, unknown>;
     if (Array.isArray(s.required)) {
       for (const key of s.required) {
-        if (typeof key === "string" && !(key in obj)) out.push({ path: `${path}.${key}`, message: "required property missing" });
+        if (typeof key === "string" && !(key in obj)) pushViolation(sink, `${path}.${pathKey(key)}`, "required property missing");
       }
     }
     for (const [key, propSchema] of Object.entries(props)) {
-      if (key in obj) out.push(...validateAgainstSchema(obj[key], propSchema, `${path}.${key}`));
+      if (key in obj) validateInto(obj[key], propSchema, `${path}.${pathKey(key)}`, depth + 1, sink);
     }
     if (s.additionalProperties === false) {
-      for (const key of Object.keys(obj)) {
-        if (!(key in props)) out.push({ path: `${path}.${key}`, message: "additional property not allowed" });
+      for (const key in obj) {
+        if (Object.prototype.hasOwnProperty.call(obj, key) && !(key in props)) {
+          pushViolation(sink, `${path}.${pathKey(key)}`, "additional property not allowed");
+        }
       }
     }
   }
-  return out;
+}
+
+export function validateAgainstSchema(value: unknown, schema: unknown, path = "$"): SchemaViolation[] {
+  const sink: ViolationSink = { kept: [], total: 0 };
+  validateInto(value, schema, path, 0, sink);
+  if (sink.total > sink.kept.length) {
+    sink.kept.push({
+      path,
+      message: `…and ${sink.total - SCHEMA_MAX_VIOLATIONS} more violations (total ${sink.total}, showing first ${SCHEMA_MAX_VIOLATIONS})`,
+    });
+  }
+  return sink.kept;
 }
 
 /**
@@ -118,5 +189,10 @@ export function checkOutputSchema(summary: string, schema: unknown): SchemaCheck
 }
 
 export function formatSchemaViolations(violations: SchemaViolation[]): string {
-  return violations.map((v) => `  ${v.path}: ${v.message}`).join("\n");
+  // Defense in depth: the validator already caps retention, but a
+  // caller-built array must not format into megabytes either.
+  const cap = SCHEMA_MAX_VIOLATIONS + 1;
+  const lines = violations.slice(0, cap).map((v) => `  ${v.path}: ${v.message}`);
+  if (violations.length > cap) lines.push(`  …and ${violations.length - cap} more violations (total ${violations.length})`);
+  return lines.join("\n");
 }

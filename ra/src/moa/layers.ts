@@ -20,6 +20,7 @@ import { orderModelsByRoleFit, pickModelByRoleFit, resolveRunHarness } from "../
 import { UsageError } from "../exit-codes.ts";
 import { buildHookRuntime, daemonHookTreeEmitter, newHookSessionId, summarize } from "../hooks/index.ts";
 import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, toolCallsFromError, type CollectedToolCall } from "../run-events.ts";
+import { boundMoaProposals, boundMoaRenderLine, boundMoaRenderText, MOA_RENDER_ERROR_MAX_CHARS, MOA_RENDER_NOTE_MAX_CHARS, MOA_RENDER_NOTES_MAX, MOA_RENDER_SYNTHESIS_MAX_CHARS } from "../team.ts";
 
 /** Rough token estimate (~4 chars/token) — same heuristic as cost.ts. */
 const estTokens = (text: string): number => Math.ceil(text.length / 4);
@@ -484,10 +485,10 @@ export function formatLayered(result: LayeredMoaResult, env: Record<string, stri
     `  tokens: ${result.usage.tokensIn + result.usage.tokensOut} measured · ${result.usage.estimatedTokensIn + result.usage.estimatedTokensOut} estimated`,
     `  lanes: leverage ${result.usage.byLane.leverage.tokensIn + result.usage.byLane.leverage.tokensOut + result.usage.byLane.leverage.estimatedTokensIn + result.usage.byLane.leverage.estimatedTokensOut} tok · volume ${result.usage.byLane.volume.tokensIn + result.usage.byLane.volume.tokensOut + result.usage.byLane.volume.estimatedTokensIn + result.usage.byLane.volume.estimatedTokensOut} tok · local ${result.usage.byLane.local.tokensIn + result.usage.byLane.local.tokensOut + result.usage.byLane.local.estimatedTokensIn + result.usage.byLane.local.estimatedTokensOut} tok`,
     ...cards,
-    ...result.agreement.notes.length ? ["Disagreements:", ...result.agreement.notes.map((n) => `- ${n}`)] : [],
-    result.synthesis || "No synthesis available. Successful proposals are retained below.",
-    ...(!result.synthesis ? result.results.filter((r) => r.status === "completed").map((r) => `## ${roleDisplayName(r.role, env)}\n${r.output}`) : []),
-    result.error ? `Synthesis error: ${result.error}` : "",
+    ...result.agreement.notes.length ? ["Disagreements:", ...result.agreement.notes.slice(0, MOA_RENDER_NOTES_MAX).map((n) => `- ${boundMoaRenderLine(n, MOA_RENDER_NOTE_MAX_CHARS, "note")}`), ...(result.agreement.notes.length > MOA_RENDER_NOTES_MAX ? [`- [${result.agreement.notes.length - MOA_RENDER_NOTES_MAX} more disagreement notes omitted: exceeds the ${MOA_RENDER_NOTES_MAX}-note render cap]`] : [])] : [],
+    result.synthesis ? boundMoaRenderText(result.synthesis, MOA_RENDER_SYNTHESIS_MAX_CHARS, "synthesis") : "No synthesis available. Successful proposals are retained below.",
+    ...(!result.synthesis ? boundMoaProposals(result.results.filter((r) => r.status === "completed"), (r) => `## ${roleDisplayName(r.role, env)}`) : []),
+    result.error ? `Synthesis error: ${boundMoaRenderLine(result.error, MOA_RENDER_ERROR_MAX_CHARS, "error")}` : "",
     result.boardPath ? `board: ${result.boardPath} (/board ${result.task ? "" : ""}· ra team status)` : "",
     "Proposals are read-only. Use /code to implement or /swarm for isolated coding tasks.",
   ].filter(Boolean).join("\n");

@@ -3287,6 +3287,26 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     no screenshots. Residual next: formatTeam render + aggregate
     task string caller-bounded; CONFIG_FILE_MAX_BYTES owner call
     (director-gated); next W1-m audit surface.
+  - [x] **W1-m residual: MoA formatTeam/formatLayered render
+    bounds** (**DONE 2026-12-21 loop iteration 1916Z**): both
+    human renders embedded model-supplied synthesis, no-synthesis
+    proposal outputs, agreement notes and errors whole. Proven
+    live on 1ab6b81: 16 x 8,388,608 chars rendered 134,218,218
+    chars (formatTeam) / 150,995,994 (formatLayered + note +
+    error). Fix PROVISIONAL in ra/src/team.ts (shared helpers,
+    layers.ts imports): per-proposal 32,768 + proposals total
+    131,072 (headers kept, omission named), synthesis 131,072,
+    error/note 2,048, max 32 notes (overflow named); truncation
+    named with exact lengths; normal/at-cap byte-identical;
+    full outputs stay in structured result (--json). Post-fix
+    133,506 / 138,295 chars. Proof: +7 tests
+    ra/tests/moa-format-bounds.test.ts registered offline;
+    scoped 47/0 (4 files); measured proof
+    `docs/assets/w1m-moa-format-bounds.txt`. No UI surface
+    changed, no screenshots. Residual: formatLayered card error
+    silent slice(0,140) (bounded, unnamed); aggregate task
+    string caller-bounded; CONFIG_FILE_MAX_BYTES owner call
+    (director-gated); next W1-m audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

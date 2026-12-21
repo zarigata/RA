@@ -1,0 +1,26 @@
+W1-m MoA render bounds (2026-12-21 loop 1916Z)
+Surface: ra/src/team.ts formatTeam + ra/src/moa/layers.ts
+formatLayered — human renders for terminal/chat replies (CLI
+ra/src/cli.ts, commands ra/src/commands/index.ts). Model-supplied
+synthesis, no-synthesis proposal outputs, agreement notes and
+errors were embedded whole; full outputs remain in the structured
+result (--json), only the render is bounded.
+Proven live on 1ab6b81 (16 roles x 8,388,608 chars):
+  formatTeam no-synthesis        134,218,218 chars
+  formatTeam synthesis+error      16,777,360 chars
+  formatLayered proposals+note+error 150,995,994 chars
+Fix PROVISIONAL (caps mirror aggregate-prompt slice):
+  MOA_RENDER_PROPOSAL_MAX_CHARS=32,768 per proposal
+  MOA_RENDER_PROPOSALS_MAX_CHARS=131,072 total (headers kept,
+    omission named with exact length)
+  MOA_RENDER_SYNTHESIS_MAX_CHARS=131,072
+  MOA_RENDER_ERROR_MAX_CHARS=2,048, NOTE 2,048 x max 32 notes
+  (overflow count named); normal/at-cap byte-identical.
+Post-fix same inputs:
+  formatTeam no-synthesis            133,506 chars
+  formatTeam synthesis+error         133,419 chars
+  formatLayered proposals+note+error 138,295 chars
+Residual: formatLayered card error still silent slice(0,140)
+(bounded, unnamed); models/critics joins caller-bounded;
+aggregate task string caller-bounded; CONFIG_FILE_MAX_BYTES
+owner call (director-gated); next W1-m audit surface.

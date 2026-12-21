@@ -70,13 +70,57 @@ export async function runMoaTeam(task: string, config: RaConfig, ctx: ToolContex
   });
 }
 
+/** MoA render bounds (W1-m residual, PROVISIONAL): formatTeam /
+ *  formatLayered embed model-supplied synthesis, proposal outputs
+ *  (no-synthesis fallback), agreement notes and errors whole into
+ *  terminal/chat replies — proven live 2026-12-21 on 1ab6b81:
+ *  16 roles x 8Mi chars rendered 134,218,218 chars (formatTeam) /
+ *  150,995,994 (formatLayered with note+error). Caps mirror the
+ *  aggregate-prompt slice (32Ki/role, 128Ki total); truncation and
+ *  omission are named with exact original lengths, headers kept,
+ *  normal/at-cap renders byte-identical. Full outputs stay in the
+ *  structured result (--json); only the human render is bounded. */
+export const MOA_RENDER_PROPOSAL_MAX_CHARS = 32_768;
+export const MOA_RENDER_PROPOSALS_MAX_CHARS = 131_072;
+export const MOA_RENDER_SYNTHESIS_MAX_CHARS = 131_072;
+export const MOA_RENDER_ERROR_MAX_CHARS = 2_048;
+export const MOA_RENDER_NOTE_MAX_CHARS = 2_048;
+export const MOA_RENDER_NOTES_MAX = 32;
+
+export function boundMoaRenderText(text: string, cap: number, label: string): string {
+  if (text.length <= cap) return text;
+  return `${text.slice(0, cap)}\n[${label} truncated: ${text.length} chars exceeds the ${cap}-char render cap; tail not shown]`;
+}
+
+export function boundMoaRenderLine(text: string, cap: number, label: string): string {
+  if (text.length <= cap) return text;
+  return `${text.slice(0, cap)}… [${label} truncated: ${text.length} chars exceeds the ${cap}-char render cap]`;
+}
+
+export function boundMoaProposals<T extends { output: string }>(results: T[], header: (r: T) => string): string[] {
+  let remaining = MOA_RENDER_PROPOSALS_MAX_CHARS;
+  return results.map((r) => {
+    const head = header(r);
+    if (remaining <= 0) {
+      return `${head}\n[output omitted: ${r.output.length} chars exceeds the ${MOA_RENDER_PROPOSALS_MAX_CHARS}-char proposals render budget; full output in the structured result]`;
+    }
+    const cap = Math.min(MOA_RENDER_PROPOSAL_MAX_CHARS, remaining);
+    remaining -= Math.min(r.output.length, cap);
+    if (r.output.length <= cap) return `${head}\n${r.output}`;
+    const why = cap < MOA_RENDER_PROPOSAL_MAX_CHARS
+      ? `the ${MOA_RENDER_PROPOSALS_MAX_CHARS}-char proposals render budget`
+      : `the ${MOA_RENDER_PROPOSAL_MAX_CHARS}-char per-proposal render cap`;
+    return `${head}\n${r.output.slice(0, cap)}\n[output truncated: ${r.output.length} chars exceeds ${why}; tail not shown, full output in the structured result]`;
+  });
+}
+
 export function formatTeam(result: TeamResult, env: Record<string, string | undefined> = process.env): string {
   return [
     `MOA ${result.status} · ${result.stats.calls} model calls · ${result.stats.agents} agents`,
-    ...result.results.map(r => `  ${r.status === "completed" ? "✓" : "✗"} ${roleDisplayName(r.role, env)} [${r.model}]${r.error ? `: ${r.error}` : ""}`),
-    result.synthesis || "No synthesis available. Successful proposals are retained below.",
-    ...(!result.synthesis ? result.results.filter(r => r.status === "completed").map(r => `## ${roleDisplayName(r.role, env)}\n${r.output}`) : []),
-    result.error ? `Synthesis error: ${result.error}` : "",
+    ...result.results.map(r => `  ${r.status === "completed" ? "✓" : "✗"} ${roleDisplayName(r.role, env)} [${r.model}]${r.error ? `: ${boundMoaRenderLine(r.error, MOA_RENDER_ERROR_MAX_CHARS, "error")}` : ""}`),
+    result.synthesis ? boundMoaRenderText(result.synthesis, MOA_RENDER_SYNTHESIS_MAX_CHARS, "synthesis") : "No synthesis available. Successful proposals are retained below.",
+    ...(!result.synthesis ? boundMoaProposals(result.results.filter(r => r.status === "completed"), r => `## ${roleDisplayName(r.role, env)}`) : []),
+    result.error ? `Synthesis error: ${boundMoaRenderLine(result.error, MOA_RENDER_ERROR_MAX_CHARS, "error")}` : "",
     "Proposals are read-only. Use /code to implement or /swarm for isolated coding tasks.",
   ].filter(Boolean).join("\n");
 }

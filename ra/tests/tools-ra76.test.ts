@@ -8,7 +8,8 @@ import { buildRepoMap, collectRepoEntries, type RepoMapEntry } from "../src/repo
 import { toolWebSearch } from "../src/tools/index.ts";
 import { execToolBlock, buildToolHint } from "../src/agent.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -83,6 +84,8 @@ describe("REPOMAP tool", () => {
     { path: "src/hot.ts", symbols: ["x", "y", "z", "w"], score: 99 },
     { path: "src/deep/nested/mod.ts", symbols: ["m"], score: 50 },
   ];
+  // Mirrors repomap.ts's private SOURCE_RE: what counts as a source file.
+  const SOURCE_RE = /\.(ts|tsx|js|jsx|py|go|rs|rb|java|c|h|cpp)$/;
 
   test("ranks recent + symbol-rich files first", () => {
     const map = buildRepoMap(entries);
@@ -98,13 +101,52 @@ describe("REPOMAP tool", () => {
     expect(map).toMatch(/\+\d+ more files/);
   });
 
-  test("collectRepoEntries finds this repo's tracked sources", () => {
-    // Cap must cover the whole tracked set (200+ source files today — the
-    // .agents/skills scripts land before ra/src in git ls-files order, so a
-    // 30-file cap truncates agent.ts out nondeterministically).
-    const found = collectRepoEntries(process.cwd(), 500);
+  test("collectRepoEntries ranks tracked sources by mtime before the cap (hermetic temp repo)", () => {
+    // #18: a fresh checkout gives every file the same mtime, so ranking the
+    // real repo degenerates to git ls-files order and the cap truncates by
+    // checkout timing, not by product behavior.
+    const dir = mkdtempSync(join(tmpdir(), "ra-repomap-"));
+    try {
+      const git = (...args: string[]) => {
+        expect(spawnSync("git", args, { cwd: dir }).status).toBe(0);
+      };
+      git("init", "-q");
+      git("config", "user.email", "repomap@test.invalid");
+      git("config", "user.name", "RepoMap Test");
+      // Explicit, strictly ordered mtimes — never sleep. a-oldest.ts sorts
+      // first in ls-files order, so only mtime ranking pushes it past the
+      // cap; README.md is the newest file but is not a source file.
+      const base = Date.UTC(2024, 0, 1);
+      const touch = (p: string, ageSec: number) => utimesSync(p, new Date(base + ageSec * 1000), new Date(base + ageSec * 1000));
+      const sources: Array<[name: string, ageSec: number]> = [["a-oldest.ts", 0], ["b-middle.ts", 60], ["c-newest.ts", 120]];
+      for (const [name, ageSec] of sources) {
+        const p = join(dir, name);
+        writeFileSync(p, "export const value = 1;\n");
+        touch(p, ageSec);
+      }
+      writeFileSync(join(dir, "README.md"), "not a source file\n");
+      touch(join(dir, "README.md"), 180);
+      git("add", "-A");
+      git("commit", "-qm", "init");
+
+      const paths = collectRepoEntries(dir, 2).map((e) => e.path);
+      expect(paths).toEqual(["c-newest.ts", "b-middle.ts"]);
+      for (const p of paths) {
+        expect(existsSync(join(dir, p))).toBe(true);
+        expect(p).toMatch(SOURCE_RE);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("collectRepoEntries finds this repo's tracked sources (environment-independent)", () => {
+    const found = collectRepoEntries(process.cwd(), 50);
     expect(found.length).toBeGreaterThan(5);
-    expect(found.some((e) => e.path.endsWith("agent.ts"))).toBe(true);
+    for (const e of found) {
+      expect(existsSync(join(process.cwd(), e.path))).toBe(true);
+      expect(e.path).toMatch(SOURCE_RE);
+    }
   });
 });
 

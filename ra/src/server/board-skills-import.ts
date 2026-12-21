@@ -28,9 +28,9 @@
 // refuse 409. No model calls; network only to the URL the user gave,
 // under the CLI's https/loopback/redirect/archive policy.
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { BRAND } from "../brand.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { stripSecrets } from "../promptup-project.ts";
 import { skillBody } from "../skills.ts";
@@ -44,6 +44,7 @@ import {
   type SkillFetcher,
 } from "../skills-import.ts";
 import { sha256Hex } from "../skills-provenance.ts";
+import { streamFileIntoHash } from "./bounded-json.ts";
 import { plainApprovalText, plainDisplayName, plainImportedSource, plainMessageText, plainQuotedSlugs, plainSkillDescription, plainSkillSource, plainSkillWhenToUse } from "./plain-words.ts";
 
 export const SKILL_IMPORT_TOKEN_TTL_MS = 10 * 60_000;
@@ -243,7 +244,15 @@ export class BoardSkillImportManager {
     const targetMd = join(probe.targetDir, "SKILL.md");
     if (probe.targetExists) {
       try {
-        targetHash = existsSync(targetMd) ? sha256Hex(readFileSync(targetMd)) : "no-skill-md";
+        // W1-m residual (2026-12-21): stream the collision hash in
+        // fixed chunks — digest identical to hashing the whole
+        // buffer, but a hostile/huge existing SKILL.md no longer
+        // buffers whole into the daemon on preview/confirm.
+        if (existsSync(targetMd)) {
+          const h = createHash("sha256");
+          streamFileIntoHash(h, targetMd);
+          targetHash = h.digest("hex");
+        } else targetHash = "no-skill-md";
       } catch {
         targetHash = "unreadable";
       }

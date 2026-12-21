@@ -41,11 +41,12 @@
 
 import { randomUUID } from "node:crypto";
 import { BRAND } from "../brand.ts";
-import { chmodSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { stripSecrets } from "../promptup-project.ts";
-import { parseSkillFrontmatter, type SkillSource } from "../skills.ts";
+import { parseSkillFrontmatter, SKILL_MD_MAX_BYTES, type SkillSource } from "../skills.ts";
+import { readTextFileBounded } from "./bounded-json.ts";
 import { IMPORT_MANIFEST, readImportManifest, sha256Hex } from "../skills-provenance.ts";
 import { enumerateSkillCopies, SkillRemoveError, type SkillCopy } from "../skills-remove.ts";
 import {
@@ -186,6 +187,8 @@ export interface BoardSkillEditOptions {
 interface Resolved {
   copy: SkillCopy;
   raw: string;
+  /** SKILL.md byte size when it exceeds the loader cap (raw stays ""). */
+  oversize?: number;
   description: string;
   whenToUse?: string;
   /** Body after the frontmatter fence ("" when frontmatter-only). */
@@ -244,13 +247,17 @@ function resolveWinning(name: string, opts: BoardSkillEditOptions): Resolved | n
   });
   const copy = copies[0];
   if (!copy) return null;
-  let raw = "";
-  try {
-    raw = readFileSync(copy.path, "utf-8");
-  } catch {
-    raw = "";
-  }
-  return { copy, raw, ...parseRaw(raw) };
+  // W1-m residual (2026-12-21): the loader caps SKILL.md at
+  // SKILL_MD_MAX_BYTES, but the editor re-read the winning file whole
+  // unbounded — a hostile/huge SKILL.md hung/OOM'd the daemon on
+  // edit-open (proven: 200 MB file, >35 s, killed). Bounded read,
+  // same cap; oversize locks honestly below, never truncates.
+  const bounded = readTextFileBounded(copy.path, SKILL_MD_MAX_BYTES);
+  const raw = bounded.ok ? bounded.text : "";
+  return {
+    copy, raw, ...parseRaw(raw),
+    ...(bounded.ok || bounded.reason !== "too_large" ? {} : { oversize: bounded.size ?? SKILL_MD_MAX_BYTES + 1 }),
+  };
 }
 
 /** Why the winning copy cannot be edited here, or null when it can. */
@@ -272,6 +279,12 @@ function lockFor(r: Resolved, mode: SkillEditMode, plainName: string): { reason:
     return {
       reason: `'${copy.dir}' lives in a compat folder ${BRAND.proseName} reads but does not own — ${BRAND.proseName} never writes there. Copy it into ~/.ra/skills (or the project's .ra/skills) to edit it here.`,
       plain: `“${plainName}” lives in a folder ${BRAND.proseName} reads but does not look after, so ${BRAND.proseName} will not edit it there. The advanced view shows the exact folder if you want to edit it by hand. Nothing was changed.`,
+    };
+  }
+  if (r.oversize !== undefined) {
+    return {
+      reason: `'${copy.path}' is ${r.oversize} bytes, over the ${SKILL_MD_MAX_BYTES}-byte SKILL.md cap ${BRAND.proseName} loads — the editor refuses rather than opening a file discovery itself rejects. Shrink it by hand, or split the skill.`,
+      plain: `\u201c${plainName}\u201d is far larger than a skill file ${BRAND.proseName} will read, so this editor will not open it. The advanced view shows the exact file if you want to shrink it by hand. Nothing was changed.`,
     };
   }
   if (!r.raw) {
@@ -479,7 +492,10 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
   const content = rebuildSkillMarkdown(r.raw, name, description, whenToUse, instructions);
   try {
     // Re-check the binding immediately before the rename window.
-    if (sha256Hex(readFileSync(r.copy.path, "utf-8")) !== baseSha256) {
+    // Bounded like the load read: a file grown huge since load fails
+    // closed as "changed", never buffered whole (W1-m 2026-12-21).
+    const recheck = readTextFileBounded(r.copy.path, SKILL_MD_MAX_BYTES);
+    if (!recheck.ok || sha256Hex(recheck.text) !== baseSha256) {
       return fail(409, "skill_edit_changed", `'${r.copy.path}' changed on disk since the editor loaded it — save refused.`, `“${plainName}” changed on this computer since you opened it, so ${BRAND.proseName} will not save over words you have not seen. Nothing was changed.`);
     }
     atomicWrite(r.copy.path, content);

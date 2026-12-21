@@ -1,0 +1,18 @@
+W1-m Board skill SKILL.md bounded reads — hostile proof (2026-12-21, recorded/local, no model runs)
+Pre-fix on 5bd7351: user skill ~/.ra/skills/big/SKILL.md (200 MiB sparse,
+  valid frontmatter) loadBoardSkillEdit advanced — unbounded readFileSync
+  in resolveWinning (board-skills-edit.ts) + whole-file parse/plain-words;
+  still running after 35 s, killed (loader itself caps SKILL.md at
+  SKILL_MD_MAX_BYTES = 1 MiB). Import collisionMark likewise hashed the
+  existing SKILL.md via whole-buffer readFileSync.
+Post-fix: edit load/save read via readTextFileBounded at the loader cap;
+  oversize locks honestly by name (size + cap, plain-words twin), fields
+  and baseSha256 withheld, save refuses 422 skill_edit_locked, file
+  untouched; save recheck bounded, grown-huge fails closed as changed.
+  Import collision hash streams via streamFileIntoHash (64 KiB chunks,
+  digest identical); same-size deep content swap still refuses at confirm.
+Tests: ra/tests/board-skill-md-bounded.test.ts 6/0 (oversize lock both
+  modes, oversize save untouched, normal load+save unchanged, directory
+  SKILL.md named refusal, huge-existing import force+confirm, same-size
+  swap refusal); negative control pre-fix 5 pass / 1 fail in 53 s vs
+  6/0 in 1.3 s post-fix.

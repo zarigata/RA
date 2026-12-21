@@ -1,0 +1,26 @@
+W1-m plan-mode body cap (2026-12-21 loop 1816Z)
+Surface: ra/src/plan-mode.ts makePlan/gatePlan approve-edited body
+retention. Named residual of the 1746Z step-bounds slice: planner
+output has no ra-side body cap (upstream provider chat cap is
+16 MiB, anubis PROVIDER_CHAT_MAX_BYTES), the approved body is
+embedded whole into the execution prompt (commands/index.ts /plan,
+tui/app.ts plan mode), and the $EDITOR edit path allows 4 MiB.
+Proven live on e38b414: 8,388,632-char body retained whole by
+makePlan and by gatePlan approve-edited; execution-prompt embed
+8,388,661 chars.
+Fix PROVISIONAL: PLAN_BODY_MAX_CHARS=65,536 (~16k tokens; a real
+plan is a few KB). capPlanBody truncates past-cap bodies with the
+omission NAMED in the body itself (execution prompt carries the
+honesty: tail not retained, will not execute) + PlanArtifact.
+bodyTruncatedFrom (exact original length, stale cleared on edit)
++ renderPlan truncation line. Steps parsed from the full body
+first, so step/stepsOmitted counts stay exact. Normal and
+exactly-at-cap bodies byte-identical, no field.
+Post-fix probe: body retained 65,703 chars (cap + named suffix),
+execution embed 65,732, edited path same, render 8 lines.
+Proof: ra/tests/plan-edit-review.test.ts 19/0 (3 new; one prior
+body-whole assertion updated to capped+named). No UI surface
+changed (renderPlan gains a line only when truncated), no
+screenshots. Residual next: task string in makePlan/render is
+caller-bounded (render slices it); CONFIG_FILE_MAX_BYTES owner
+call (director-gated); next W1-m audit surface.

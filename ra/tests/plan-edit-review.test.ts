@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gatePlan, makePlan, parsePlanKey, parsePlanSteps, parsePlanStepsCounted, renderPlan, PLAN_MAX_STEPS, PLAN_STEP_TEXT_MAX_CHARS } from "../src/plan-mode.ts";
+import { gatePlan, makePlan, parsePlanKey, parsePlanSteps, parsePlanStepsCounted, renderPlan, PLAN_MAX_STEPS, PLAN_STEP_TEXT_MAX_CHARS, PLAN_BODY_MAX_CHARS, capPlanBody } from "../src/plan-mode.ts";
 import { ApprovalBroker, type ApprovalRequest } from "../src/approvals.ts";
 import { diffLines, formatDiffWithLines } from "../src/diff.ts";
 import { runTaskAgent } from "../src/agent.ts";
@@ -210,7 +210,8 @@ describe("plan step retention bounds (W1-m 2026-12-21)", () => {
     expect(direct[direct.length - 1]!.text).toContain(`${omitted} more step(s) omitted`);
     const plan = makePlan("task", body);
     expect(plan.stepsOmitted).toBe(omitted);
-    expect(plan.body.length).toBe(body.trim().length);
+    expect(plan.body.length).toBeLessThanOrEqual(PLAN_BODY_MAX_CHARS + 220); // 80k body now capped+named (body-cap slice)
+    expect(plan.bodyTruncatedFrom).toBe(body.trim().length);
     const rendered = renderPlan(plan);
     expect(rendered.length).toBeLessThan(PLAN_MAX_STEPS + 10);
     expect(rendered.join("\n")).toContain("20000 steps");
@@ -252,5 +253,40 @@ describe("plan step retention bounds (W1-m 2026-12-21)", () => {
     });
     expect(gate2.plan.steps.length).toBe(PLAN_MAX_STEPS);
     expect(gate2.plan.stepsOmitted).toBe(5_000 - PLAN_MAX_STEPS);
+  });
+});
+
+describe("plan body cap (W1-m 2026-12-21)", () => {
+  test("huge planner body: capped, truncation named in body + field + render, steps exact", () => {
+    const body = "1. step one\n" + "x".repeat(8 * 1024 * 1024) + "\n2. step two";
+    const plan = makePlan("task", body);
+    expect(plan.body.length).toBeLessThanOrEqual(PLAN_BODY_MAX_CHARS + 220);
+    expect(plan.body).toContain(`plan body truncated at ${PLAN_BODY_MAX_CHARS} chars, ${body.length} total`);
+    expect(plan.bodyTruncatedFrom).toBe(body.length);
+    expect(plan.steps.map((s) => s.text)).toEqual(["step one", "step two"]);
+    expect(renderPlan(plan).join("\n")).toContain("tail not retained");
+  });
+
+  test("approve-edited huge body capped; stale truncation cleared on small edit", async () => {
+    const huge = "1. a\n" + "y".repeat(200_000);
+    const gate = await gatePlan(makePlan("t", huge), { surface: async () => ({ action: "approve-edited", body: huge }) });
+    expect(gate.plan.body.length).toBeLessThanOrEqual(PLAN_BODY_MAX_CHARS + 220);
+    expect(gate.plan.bodyTruncatedFrom).toBe(huge.length);
+    const gate2 = await gatePlan(gate.plan, { surface: async () => ({ action: "approve-edited", body: "1. only" }) });
+    expect(gate2.plan.bodyTruncatedFrom).toBeUndefined();
+    expect(gate2.plan.body).toBe("1. only");
+  });
+
+  test("normal + boundary bodies byte-identical, no field", () => {
+    const exact = "z".repeat(PLAN_BODY_MAX_CHARS);
+    expect(capPlanBody(exact)).toEqual({ body: exact });
+    expect(capPlanBody("  1. a  ")).toEqual({ body: "1. a" });
+    expect(capPlanBody("")).toEqual({ body: "" });
+    const plan = makePlan("t", "1. write a.txt\n2. verify");
+    expect(plan.body).toBe("1. write a.txt\n2. verify");
+    expect(plan.bodyTruncatedFrom).toBeUndefined();
+    expect(renderPlan(plan).join("\n")).not.toContain("truncated");
+    const over = capPlanBody("z".repeat(PLAN_BODY_MAX_CHARS + 1));
+    expect(over.truncatedFrom).toBe(PLAN_BODY_MAX_CHARS + 1);
   });
 });

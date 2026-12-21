@@ -25,6 +25,10 @@ export interface PlanArtifact {
   /** Steps past PLAN_MAX_STEPS not retained in `steps` (body kept
    *  whole; execution uses the body). Absent/0 = nothing omitted. */
   stepsOmitted?: number;
+  /** Original body length when body was capped at
+   *  PLAN_BODY_MAX_CHARS (truncation named in the body itself).
+   *  Absent = body kept whole. */
+  bodyTruncatedFrom?: number;
   status: "proposed" | "approved" | "rejected";
   createdAt: string;
   /** True when the user edited the body before approving. */
@@ -44,6 +48,26 @@ export interface PlanArtifact {
  *  no plan content is lost. Normal plans are byte-identical. */
 export const PLAN_MAX_STEPS = 500;
 export const PLAN_STEP_TEXT_MAX_CHARS = 2000;
+
+/** Plan-body cap (W1-m residual, 2026-12-21; PROVISIONAL): the
+ *  step caps above left the body itself unbounded. Planner output
+ *  can reach the 16 MiB provider chat cap, and the approved body
+ *  is embedded whole into the execution prompt (commands/index.ts,
+ *  tui/app.ts) — proven live: an 8,388,632-char body retained and
+ *  re-embedded verbatim. A real plan is a few KB; 64 Ki chars
+ *  (~16k tokens) is generous. Past-cap bodies are truncated with
+ *  the omission NAMED in the body itself (so the execution prompt
+ *  carries the honesty) + bodyTruncatedFrom + a render line.
+ *  Steps are parsed from the full body first, so step/omitted
+ *  counts stay exact. Normal plans byte-identical. */
+export const PLAN_BODY_MAX_CHARS = 65_536;
+
+export function capPlanBody(body: string): { body: string; truncatedFrom?: number } {
+  const trimmed = body.trim();
+  if (trimmed.length <= PLAN_BODY_MAX_CHARS) return { body: trimmed };
+  const suffix = `\n\n… [plan body truncated at ${PLAN_BODY_MAX_CHARS} chars, ${trimmed.length} total — the rest was not retained and will not be executed; re-run planning with a narrower task if the tail mattered]`;
+  return { body: trimmed.slice(0, PLAN_BODY_MAX_CHARS) + suffix, truncatedFrom: trimmed.length };
+}
 
 export type PlanDecision =
   | { action: "approve" }
@@ -103,12 +127,14 @@ export function parsePlanSteps(body: string): PlanStep[] {
 
 export function makePlan(task: string, body: string): PlanArtifact {
   const { steps, omitted } = parsePlanStepsCounted(body);
+  const capped = capPlanBody(body);
   return {
     id: `plan-${Date.now().toString(36)}-${(++planSeq).toString(36)}`,
     task,
-    body: body.trim(),
+    body: capped.body,
     steps,
     ...(omitted > 0 ? { stepsOmitted: omitted } : {}),
+    ...(capped.truncatedFrom ? { bodyTruncatedFrom: capped.truncatedFrom } : {}),
     status: "proposed",
     createdAt: new Date().toISOString(),
   };
@@ -148,10 +174,10 @@ export async function gatePlan(
     };
   }
   if (decision.action === "approve-edited") {
-    const body = decision.body.trim();
-    const { steps, omitted } = parsePlanStepsCounted(body);
-    const { stepsOmitted: _stale, ...rest } = plan;
-    return { plan: { ...rest, body, steps, ...(omitted > 0 ? { stepsOmitted: omitted } : {}), status: "approved", edited: true } };
+    const { steps, omitted } = parsePlanStepsCounted(decision.body);
+    const capped = capPlanBody(decision.body);
+    const { stepsOmitted: _stale, bodyTruncatedFrom: _staleBody, ...rest } = plan;
+    return { plan: { ...rest, body: capped.body, steps, ...(omitted > 0 ? { stepsOmitted: omitted } : {}), ...(capped.truncatedFrom ? { bodyTruncatedFrom: capped.truncatedFrom } : {}), status: "approved", edited: true } };
   }
   return { plan: { ...plan, status: "approved" } };
 }
@@ -167,6 +193,9 @@ export function renderPlan(plan: PlanArtifact, width = 72): string[] {
   plan.steps.forEach((s, i) => {
     lines.push(`│ ${String(i + 1).padStart(2)}. ${s.text.slice(0, width - 8)}`);
   });
+  if (plan.bodyTruncatedFrom) {
+    lines.push(`│ … plan body truncated at ${PLAN_BODY_MAX_CHARS} chars (${plan.bodyTruncatedFrom} total) — tail not retained, will not execute`);
+  }
   if (plan.stepsOmitted) {
     lines.push(`│ … ${plan.stepsOmitted} more step(s) omitted past the ${PLAN_MAX_STEPS}-step cap — plan body kept whole`);
   }

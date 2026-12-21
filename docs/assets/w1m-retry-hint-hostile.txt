@@ -1,0 +1,12 @@
+W1-m hostile pacing/reset header values (2026-12-21, recorded/mocked only, no paid runs)
+Pre-fix live repro (bun, parseRetryHints / providerErrorFromStatus):
+  x-ratelimit-reset: 99999999999999999999 -> THROWS RangeError Invalid Date
+  providerErrorFromStatus 429 + same header -> THROWS RangeError Invalid Date
+  retry-after: 1e300 -> retryAfterMs 1e+303
+  retry-after: 9999999999999 -> retryAfterMs 9999999999999000
+  retry-after-ms: 1e300 -> retryAfterMs 1e+300
+  x-ratelimit-reset: 9999999999999 -> resetAt 2286-11-20, retryAfterMs 8202185973840
+  parseProviderRateLimit same absurd epoch -> same RangeError class (healthy-response snapshot)
+Fix: MAX_RETRY_HINT_AHEAD_MS = 366d PROVISIONAL (same bound bodyResetHints already used);
+absurd hints dropped (never clamped/fabricated, never thrown), sane hints unchanged,
+absurd retry-after does not mask a sane reset header, hostile now falls back to Date.now().

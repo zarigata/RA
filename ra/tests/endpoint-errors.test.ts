@@ -13,6 +13,8 @@ import {
   ENDPOINT_FAILURE_CLASSES,
   classifyEndpointFailure,
   formatEndpointFailure,
+  MAX_RETRY_HINT_AHEAD_MS,
+  parseProviderRateLimit,
   parseRetryHints,
   scrubEndpointText,
   type EndpointFailureClass,
@@ -92,6 +94,35 @@ describe("endpoint taxonomy matrix (P10.6c)", () => {
     expect(parseRetryHints({ "retry-after-ms": "2500" }).retryAfterMs).toBe(2500);
     expect(parseRetryHints({ "retry-after": "garbage!!" })).toEqual({});
     expect(parseRetryHints(undefined)).toEqual({});
+  });
+
+  test("hostile pacing/reset headers drop absurd hints, never throw (W1-m)", () => {
+    const now = 1_700_000_000_000;
+    // Absurd epoch crashed new Date(...).toISOString() (RangeError)
+    // while building the 429 error / healthy-response snapshot.
+    expect(parseRetryHints({ "x-ratelimit-reset": "99999999999999999999" }, now)).toEqual({});
+    expect(parseRetryHints({ "x-ratelimit-reset": "9999999999999" }, now)).toEqual({});
+    expect(parseProviderRateLimit({ "x-ratelimit-reset": "99999999999999999999" }, now)).toBeUndefined();
+    expect(parseProviderRateLimit({ "anthropic-ratelimit-tokens-reset": "99999999999999999999", "x-ratelimit-remaining-tokens": "5" }, now))
+      .toEqual({ remainingTokens: 5 });
+    const err = providerErrorFromStatus("chat", 429, "slow down", undefined, { "x-ratelimit-reset": "99999999999999999999" });
+    expect(err.kind).toBe("rate-limit");
+    expect(err.retryAfterMs).toBeUndefined();
+    expect(err.resetAt).toBeUndefined();
+    // Absurd retry-after magnitudes (incl. overflow to Infinity).
+    expect(parseRetryHints({ "retry-after": "1e300" }, now)).toEqual({});
+    expect(parseRetryHints({ "retry-after": "9999999999999" }, now)).toEqual({});
+    expect(parseRetryHints({ "retry-after-ms": "1e300" }, now)).toEqual({});
+    expect(parseRetryHints({ "retry-after": new Date(now + MAX_RETRY_HINT_AHEAD_MS + 86_400_000).toUTCString() }, now)).toEqual({});
+    expect(classifyEndpointFailure({ status: 429, headers: { "retry-after": "1e300" }, now }).message).not.toContain("Retry after");
+    // Sane hints still parse exactly, boundary inclusive; an absurd
+    // retry-after does not mask a sane reset header.
+    expect(parseRetryHints({ "retry-after": String(MAX_RETRY_HINT_AHEAD_MS / 1000) }, now).retryAfterMs).toBe(MAX_RETRY_HINT_AHEAD_MS);
+    const resetSecs = String(Math.floor((now + 90_000) / 1000));
+    expect(parseRetryHints({ "retry-after": "1e300", "x-ratelimit-reset": resetSecs }, now).retryAfterMs).toBe(90_000);
+    expect(parseProviderRateLimit({ "x-ratelimit-reset": resetSecs }, now)?.resetAt).toBe(new Date(now + 90_000).toISOString());
+    // Hostile now cannot disable the bound.
+    expect(parseRetryHints({ "x-ratelimit-reset": "99999999999999999999" }, Number.NaN)).toEqual({});
   });
 
   test("status wins over misleading body text; quota/context need their signals", () => {

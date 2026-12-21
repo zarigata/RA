@@ -120,6 +120,29 @@ function headerValue(headers: EndpointHeaderBag | undefined, name: string): stri
   return rec[name] ?? rec[name.toLowerCase()] ?? rec[name.toUpperCase()];
 }
 
+/** Furthest a provider pacing/reset hint may sit ahead of now
+ *  (PROVISIONAL, same 366 d bound bodyResetHints already applies):
+ *  header values are network input — an absurd epoch crashed
+ *  `new Date(epochMs).toISOString()` with RangeError while building
+ *  the 429 error itself, and an absurd retry-after paced retries /
+ *  lane resets by millennia. Absurd hints are dropped, never
+ *  clamped into a fabricated reset and never thrown on. */
+export const MAX_RETRY_HINT_AHEAD_MS = 366 * 24 * 3600_000;
+
+function saneNow(now: number): number {
+  return Number.isFinite(now) ? now : Date.now();
+}
+
+/** A reset instant worth trusting: Date-safe and not absurdly ahead.
+ *  Past instants stay (retryAfter floors at 0, as before). */
+function saneResetInstant(ms: number, now: number): number | undefined {
+  return Number.isFinite(ms) && ms <= now + MAX_RETRY_HINT_AHEAD_MS ? ms : undefined;
+}
+
+function saneRetryAfterMs(ms: number): number | undefined {
+  return Number.isFinite(ms) && ms >= 0 && ms <= MAX_RETRY_HINT_AHEAD_MS ? Math.round(ms) : undefined;
+}
+
 /**
  * Rate-limit pacing hints: `retry-after` (seconds or HTTP-date),
  * `retry-after-ms`, `x-ratelimit-reset` (epoch s/ms or ISO).
@@ -129,39 +152,43 @@ export function parseRetryHints(
   headers?: EndpointHeaderBag,
   now: number = Date.now(),
 ): { retryAfterMs?: number; resetAt?: string } {
+  const at = saneNow(now);
   const hints: { retryAfterMs?: number; resetAt?: string } = {};
   const retryAfter = headerValue(headers, "retry-after");
   if (retryAfter) {
     const secs = Number(retryAfter);
-    if (Number.isFinite(secs) && secs >= 0) hints.retryAfterMs = Math.round(secs * 1000);
+    if (Number.isFinite(secs) && secs >= 0) hints.retryAfterMs = saneRetryAfterMs(secs * 1000);
     else {
-      const when = Date.parse(retryAfter);
-      if (Number.isFinite(when)) {
+      const when = saneResetInstant(Date.parse(retryAfter), at);
+      if (when != null) {
         hints.resetAt = new Date(when).toISOString();
-        hints.retryAfterMs = Math.max(0, when - now);
+        hints.retryAfterMs = Math.max(0, when - at);
       }
     }
   }
   const retryAfterMs = headerValue(headers, "retry-after-ms");
   if (retryAfterMs && hints.retryAfterMs == null) {
     const ms = Number(retryAfterMs);
-    if (Number.isFinite(ms) && ms >= 0) hints.retryAfterMs = Math.round(ms);
+    if (Number.isFinite(ms) && ms >= 0) hints.retryAfterMs = saneRetryAfterMs(ms);
   }
   const reset = headerValue(headers, "x-ratelimit-reset") ?? headerValue(headers, "x-ratelimit-reset-requests");
   if (reset && !hints.resetAt) {
     const n = Number(reset);
     if (Number.isFinite(n) && n > 0) {
-      const epochMs = n > 1e12 ? n : n * 1000;
-      hints.resetAt = new Date(epochMs).toISOString();
-      hints.retryAfterMs ??= Math.max(0, epochMs - now);
+      const epochMs = saneResetInstant(n > 1e12 ? n : n * 1000, at);
+      if (epochMs != null) {
+        hints.resetAt = new Date(epochMs).toISOString();
+        hints.retryAfterMs ??= Math.max(0, epochMs - at);
+      }
     } else {
-      const when = Date.parse(reset);
-      if (Number.isFinite(when)) {
+      const when = saneResetInstant(Date.parse(reset), at);
+      if (when != null) {
         hints.resetAt = new Date(when).toISOString();
-        hints.retryAfterMs ??= Math.max(0, when - now);
+        hints.retryAfterMs ??= Math.max(0, when - at);
       }
     }
   }
+  if (hints.retryAfterMs == null) delete hints.retryAfterMs;
   return hints;
 }
 
@@ -197,7 +224,7 @@ function limitNum(headers: EndpointHeaderBag | undefined, names: string[]): numb
  * response's window reset. Returns undefined when no sane field is
  * present, so absent headers stay ledger-only.
  */
-export function parseProviderRateLimit(headers?: EndpointHeaderBag): ProviderRateLimit | undefined {
+export function parseProviderRateLimit(headers?: EndpointHeaderBag, now: number = Date.now()): ProviderRateLimit | undefined {
   const out: ProviderRateLimit = {};
   const tokenCap = limitNum(headers, ["x-ratelimit-limit-tokens", "anthropic-ratelimit-tokens-limit"]);
   if (tokenCap != null) out.tokenCap = tokenCap;
@@ -212,12 +239,14 @@ export function parseProviderRateLimit(headers?: EndpointHeaderBag): ProviderRat
     ?? headerValue(headers, "anthropic-ratelimit-requests-reset")
     ?? headerValue(headers, "anthropic-ratelimit-tokens-reset");
   if (reset) {
+    const at = saneNow(now);
     const n = Number(reset);
-    if (Number.isFinite(n) && n > 0) out.resetAt = new Date(n > 1e12 ? n : n * 1000).toISOString();
-    else {
-      const when = Date.parse(reset);
-      if (Number.isFinite(when)) out.resetAt = new Date(when).toISOString();
-    }
+    // Same hostile-header bound as parseRetryHints: an absurd epoch
+    // must drop the reset, not crash a healthy response's snapshot.
+    const epochMs = Number.isFinite(n) && n > 0
+      ? saneResetInstant(n > 1e12 ? n : n * 1000, at)
+      : saneResetInstant(Date.parse(reset), at);
+    if (epochMs != null) out.resetAt = new Date(epochMs).toISOString();
   }
   return Object.keys(out).length ? out : undefined;
 }

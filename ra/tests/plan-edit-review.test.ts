@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gatePlan, makePlan, parsePlanKey, parsePlanSteps, renderPlan } from "../src/plan-mode.ts";
+import { gatePlan, makePlan, parsePlanKey, parsePlanSteps, parsePlanStepsCounted, renderPlan, PLAN_MAX_STEPS, PLAN_STEP_TEXT_MAX_CHARS } from "../src/plan-mode.ts";
 import { ApprovalBroker, type ApprovalRequest } from "../src/approvals.ts";
 import { diffLines, formatDiffWithLines } from "../src/diff.ts";
 import { runTaskAgent } from "../src/agent.ts";
@@ -196,5 +196,61 @@ describe("edit review (scripted fake provider)", () => {
       server.stop(true);
       rmSync(cwd, { recursive: true, force: true });
     }
+  });
+});
+
+describe("plan step retention bounds (W1-m 2026-12-21)", () => {
+  test("huge numbered plan: retention capped, omission counted + named, body whole", () => {
+    const body = "- x\n".repeat(20_000);
+    const { steps, omitted } = parsePlanStepsCounted(body);
+    expect(steps.length).toBe(PLAN_MAX_STEPS);
+    expect(omitted).toBe(20_000 - PLAN_MAX_STEPS);
+    const direct = parsePlanSteps(body);
+    expect(direct.length).toBe(PLAN_MAX_STEPS + 1);
+    expect(direct[direct.length - 1]!.text).toContain(`${omitted} more step(s) omitted`);
+    const plan = makePlan("task", body);
+    expect(plan.stepsOmitted).toBe(omitted);
+    expect(plan.body.length).toBe(body.trim().length);
+    const rendered = renderPlan(plan);
+    expect(rendered.length).toBeLessThan(PLAN_MAX_STEPS + 10);
+    expect(rendered.join("\n")).toContain("20000 steps");
+    expect(rendered.join("\n")).toContain("omitted past the");
+  });
+
+  test("giant single step line: text capped with named truncation, file still detected", () => {
+    const body = `1. edit \`src/app.ts\` ${"a".repeat(100_000)}`;
+    const [step] = parsePlanSteps(body);
+    expect(step!.text.length).toBeLessThan(PLAN_STEP_TEXT_MAX_CHARS + 120);
+    expect(step!.text).toContain("step text truncated at");
+    expect(step!.file).toBe("src/app.ts");
+  });
+
+  test("prose fallback also capped + counted", () => {
+    const body = Array.from({ length: 2_000 }, (_, i) => `paragraph number ${i} with enough words`).join("\n\n");
+    const { steps, omitted } = parsePlanStepsCounted(body);
+    expect(steps.length).toBe(PLAN_MAX_STEPS);
+    expect(omitted).toBe(2_000 - PLAN_MAX_STEPS);
+  });
+
+  test("normal plan byte-identical: no marker, no stepsOmitted", () => {
+    const plan = makePlan("add a file", "1. write a.txt\n2. verify");
+    expect(plan.stepsOmitted).toBeUndefined();
+    expect(plan.steps.map((s) => s.text)).toEqual(["write a.txt", "verify"]);
+    expect(renderPlan(plan).join("\n")).toContain("2 steps");
+    expect(parsePlanSteps("")).toEqual([]);
+    expect(parsePlanStepsCounted("")).toEqual({ steps: [], omitted: 0 });
+  });
+
+  test("approve-edited re-parses under the cap and clears stale omission", async () => {
+    const huge = makePlan("t", "- x\n".repeat(5_000));
+    expect(huge.stepsOmitted).toBeGreaterThan(0);
+    const gate = await gatePlan(huge, { surface: async () => ({ action: "approve-edited", body: "1. only step" }) });
+    expect(gate.plan.stepsOmitted).toBeUndefined();
+    expect(gate.plan.steps.map((s) => s.text)).toEqual(["only step"]);
+    const gate2 = await gatePlan(makePlan("t", "1. a"), {
+      surface: async () => ({ action: "approve-edited", body: "- y\n".repeat(5_000) }),
+    });
+    expect(gate2.plan.steps.length).toBe(PLAN_MAX_STEPS);
+    expect(gate2.plan.stepsOmitted).toBe(5_000 - PLAN_MAX_STEPS);
   });
 });

@@ -22,11 +22,28 @@ export interface PlanArtifact {
   /** The plan body (Markdown), exactly as proposed/edited. */
   body: string;
   steps: PlanStep[];
+  /** Steps past PLAN_MAX_STEPS not retained in `steps` (body kept
+   *  whole; execution uses the body). Absent/0 = nothing omitted. */
+  stepsOmitted?: number;
   status: "proposed" | "approved" | "rejected";
   createdAt: string;
   /** True when the user edited the body before approving. */
   edited?: boolean;
 }
+
+/** Step-retention caps (W1-m residual, 2026-12-21; PROVISIONAL):
+ *  parsePlanSteps retained every numbered/bulleted line with its
+ *  full text, and renderPlan rendered all of them. Proven live: a
+ *  4 MiB body (inside the $EDITOR temp-file cap; the planner-model
+ *  path has no ra-side body cap) of "- x" lines retained 1,048,576
+ *  steps and rendered 1,048,581 lines / 12.5M chars at 338 MB RSS;
+ *  one giant step line retained 4,194,304 chars of step text.
+ *  Retention is now capped and the omission/truncation is NAMED
+ *  (stepsOmitted + render line + in-text suffix), never silent;
+ *  the body itself is kept whole and execution uses the body, so
+ *  no plan content is lost. Normal plans are byte-identical. */
+export const PLAN_MAX_STEPS = 500;
+export const PLAN_STEP_TEXT_MAX_CHARS = 2000;
 
 export type PlanDecision =
   | { action: "approve" }
@@ -37,34 +54,61 @@ export type PlanSurface = (plan: PlanArtifact) => Promise<PlanDecision>;
 
 let planSeq = 0;
 
-/** Extract steps from a planner's prose: numbered/bulleted lines first. */
-export function parsePlanSteps(body: string): PlanStep[] {
+function capStepText(text: string): string {
+  return text.length > PLAN_STEP_TEXT_MAX_CHARS
+    ? `${text.slice(0, PLAN_STEP_TEXT_MAX_CHARS)}… [step text truncated at ${PLAN_STEP_TEXT_MAX_CHARS} chars, ${text.length} total — plan body kept whole]`
+    : text;
+}
+
+/** Extract steps from a planner's prose: numbered/bulleted lines
+ *  first. Retention capped (see PLAN_MAX_STEPS); `omitted` counts
+ *  steps past the cap exactly, never silently dropped. */
+export function parsePlanStepsCounted(body: string): { steps: PlanStep[]; omitted: number } {
   const steps: PlanStep[] = [];
+  let omitted = 0;
   for (const raw of body.split("\n")) {
     const line = raw.trim();
     const m = line.match(/^(?:\d+[.)]\s+|[-*•]\s+)(.+)$/);
     if (!m) continue;
     const text = m[1]!.trim();
     if (!text) continue;
-    const file = text.match(/`([^`]+\.[a-z0-9]+)`/i)?.[1] ?? text.match(/\b([\w./-]+\.[a-z0-9]{1,5})\b/)?.[1];
-    steps.push({ text, ...(file ? { file } : {}) });
+    if (steps.length >= PLAN_MAX_STEPS) { omitted++; continue; }
+    // File detection on the retained head only: a multi-MB step line
+    // must not be regex-scanned whole for a display hint.
+    const head = text.slice(0, PLAN_STEP_TEXT_MAX_CHARS);
+    const file = head.match(/`([^`]+\.[a-z0-9]+)`/i)?.[1] ?? head.match(/\b([\w./-]+\.[a-z0-9]{1,5})\b/)?.[1];
+    steps.push({ text: capStepText(text), ...(file ? { file } : {}) });
   }
-  if (!steps.length) {
+  if (!steps.length && !omitted) {
     // Prose plan: each non-empty paragraph is a step (honest fallback).
     for (const para of body.split(/\n\s*\n/)) {
       const text = para.replace(/\s+/g, " ").trim();
-      if (text.length > 12) steps.push({ text: text.slice(0, 240) });
+      if (text.length <= 12) continue;
+      if (steps.length >= PLAN_MAX_STEPS) { omitted++; continue; }
+      steps.push({ text: text.slice(0, 240) });
     }
+  }
+  return { steps, omitted };
+}
+
+/** Capped steps; past-cap omission is named in a trailing marker
+ *  step so direct consumers never see a silently shortened plan. */
+export function parsePlanSteps(body: string): PlanStep[] {
+  const { steps, omitted } = parsePlanStepsCounted(body);
+  if (omitted > 0) {
+    steps.push({ text: `… ${omitted} more step(s) omitted past the ${PLAN_MAX_STEPS}-step cap — plan body kept whole, execution uses the body` });
   }
   return steps;
 }
 
 export function makePlan(task: string, body: string): PlanArtifact {
+  const { steps, omitted } = parsePlanStepsCounted(body);
   return {
     id: `plan-${Date.now().toString(36)}-${(++planSeq).toString(36)}`,
     task,
     body: body.trim(),
-    steps: parsePlanSteps(body),
+    steps,
+    ...(omitted > 0 ? { stepsOmitted: omitted } : {}),
     status: "proposed",
     createdAt: new Date().toISOString(),
   };
@@ -105,7 +149,9 @@ export async function gatePlan(
   }
   if (decision.action === "approve-edited") {
     const body = decision.body.trim();
-    return { plan: { ...plan, body, steps: parsePlanSteps(body), status: "approved", edited: true } };
+    const { steps, omitted } = parsePlanStepsCounted(body);
+    const { stepsOmitted: _stale, ...rest } = plan;
+    return { plan: { ...rest, body, steps, ...(omitted > 0 ? { stepsOmitted: omitted } : {}), status: "approved", edited: true } };
   }
   return { plan: { ...plan, status: "approved" } };
 }
@@ -116,11 +162,14 @@ export function renderPlan(plan: PlanArtifact, width = 72): string[] {
   const lines = [
     `╭─ RA plan ${plan.id} ${rule.slice(16)}`,
     `│ task: ${plan.task.slice(0, width - 10)}`,
-    `│ status: ${plan.status}${plan.edited ? " (edited by user)" : ""} · ${plan.steps.length} step${plan.steps.length === 1 ? "" : "s"}`,
+    `│ status: ${plan.status}${plan.edited ? " (edited by user)" : ""} · ${plan.steps.length + (plan.stepsOmitted ?? 0)} step${plan.steps.length + (plan.stepsOmitted ?? 0) === 1 ? "" : "s"}`,
   ];
   plan.steps.forEach((s, i) => {
     lines.push(`│ ${String(i + 1).padStart(2)}. ${s.text.slice(0, width - 8)}`);
   });
+  if (plan.stepsOmitted) {
+    lines.push(`│ … ${plan.stepsOmitted} more step(s) omitted past the ${PLAN_MAX_STEPS}-step cap — plan body kept whole`);
+  }
   if (!plan.steps.length) {
     for (const l of plan.body.split("\n").slice(0, 12)) lines.push(`│ ${l.slice(0, width - 4)}`);
   }

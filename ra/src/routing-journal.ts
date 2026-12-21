@@ -293,36 +293,105 @@ export function setSharedRoutingJournal(journal: RoutingJournal | null): void {
   shared = journal;
 }
 
+/** Retention bounds (W1-m, PROVISIONAL): the candidate pool is
+ * caller/config-sized, so an unbounded pool writes a journal line
+ * past the 8 MiB trim / 4 MiB read-tail ceilings and the evidence
+ * is cut mid-record on read. Chosen retained first, then pool
+ * order; omission named by a marker candidate; normal pools
+ * byte-identical. Caps mirror tribunal journal retention. */
+export const JOURNAL_CANDIDATES_MAX = 64;
+export const JOURNAL_CANDIDATE_ITEM_MAX_CHARS = 512;
+
+function boundRetentionField(text: string, label: string): string {
+  return text.length <= JOURNAL_CANDIDATE_ITEM_MAX_CHARS
+    ? text
+    : `${text.slice(0, JOURNAL_CANDIDATE_ITEM_MAX_CHARS)}… [${label} truncated in journal retention: ${text.length} chars exceeds the ${JOURNAL_CANDIDATE_ITEM_MAX_CHARS}-char cap]`;
+}
+
+export function boundJournalCandidates(
+  candidates: JournalCandidate[],
+  chosenModel: string | null,
+  level: Level,
+): JournalCandidate[] {
+  const bounded = candidates.map((c) => ({
+    ...c,
+    model: boundRetentionField(c.model, "candidate model", ID),
+    ...(c.rejected ? { rejected: boundRetentionField(c.rejected, "rejection reason", ID) } : {}),
+  }));
+  if (bounded.length <= JOURNAL_CANDIDATES_MAX) return bounded;
+  const chosen = bounded.filter((c) => chosenModel != null && c.model === boundRetentionField(chosenModel, "candidate model", ID));
+  const rest = bounded.filter((c) => !chosen.includes(c));
+  const kept = [...chosen, ...rest].slice(0, JOURNAL_CANDIDATES_MAX);
+  const omitted = bounded.length - kept.length;
+  kept.push({
+    model: `[journal retention: ${omitted} more candidate(s) omitted]`,
+    level,
+    score: null,
+    rejected: "omitted from journal retention — pool exceeded the candidate cap",
+  });
+  return kept;
+}
+
 export const JOURNAL_RENDER_ITEM_MAX_CHARS = 2_048;
 export const JOURNAL_RENDER_FINDINGS_MAX = 40;
 export const JOURNAL_RENDER_ROLES_MAX = 16;
+export const JOURNAL_RENDER_CANDIDATES_MAX = 40;
+
+/** Render bound (W1-m, PROVISIONAL): legacy/hostile journal lines
+ * are shape-checked only for string-ness, so any field can carry
+ * megabytes into `ra journal` / Board whyThisModel. Every rendered
+ * string caps at JOURNAL_RENDER_ITEM_MAX_CHARS with truncation
+ * named; normal records render byte-identical. */
+function boundRenderField(v: unknown, label: string, cap = JOURNAL_RENDER_ITEM_MAX_CHARS): string {
+  const text = typeof v === "string" ? v : String(v);
+  return text.length <= cap
+    ? text
+    : `${text.slice(0, cap)}… [${label} truncated in journal render: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+
+/** Identifier-shaped fields (model/id/kind) render at the
+ * retention item cap; prose fields (task/reason/guidance) at the
+ * render item cap. */
+const ID = JOURNAL_CANDIDATE_ITEM_MAX_CHARS;
 
 /** One-line human rendering of a record (CLI + run summaries). */
 export function formatJournalRecord(rec: RoutingJournalRecord): string {
-  const head = `[${rec.at}] ${rec.kind} L${{ scarab: 0, anubis: 1, horus: 2, thoth: 3, ra: 4 }[rec.level]} ${rec.level}${rec.model ? ` ${rec.model}` : ""}${rec.tokenFree ? " (token-free)" : ""}`;
-  const lines = [head, `  task: ${rec.taskSummary}`, `  why: ${rec.reason}`];
+  const b = boundRenderField;
+  const head = `[${b(rec.at, "timestamp", ID)}] ${rec.kind} L${{ scarab: 0, anubis: 1, horus: 2, thoth: 3, ra: 4 }[rec.level]} ${rec.level}${rec.model ? ` ${b(rec.model, "model", ID)}` : ""}${rec.tokenFree ? " (token-free)" : ""}`;
+  const lines = [head, `  task: ${b(rec.taskSummary, "task summary")}`, `  why: ${b(rec.reason, "reason")}`];
   // Numeric/array guards (W2): records are shape-checked on read,
   // but nested optionals can still drift — render, never throw.
   const fmtNum = (v: unknown, digits: number): string =>
     typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "unmeasured";
   if (Array.isArray(rec.candidates)) {
-    for (const c of rec.candidates) {
-      if (!c || typeof c.model !== "string") continue;
-      lines.push(`  - ${c.model} [${c.level}] score=${fmtNum(c.score, 3)}${c.rejected ? ` rejected: ${c.rejected}` : " ← chosen"}`);
+    const valid = rec.candidates.filter((c) => c && typeof c.model === "string");
+    // Overflow: chosen candidate retained first (tribunal blocks-
+    // first precedent), omission named; ≤cap order untouched.
+    let shown = valid;
+    if (valid.length > JOURNAL_RENDER_CANDIDATES_MAX) {
+      const chosen = valid.filter((c) => !c.rejected);
+      const rest = valid.filter((c) => c.rejected);
+      shown = [...chosen, ...rest].slice(0, JOURNAL_RENDER_CANDIDATES_MAX);
+    }
+    for (const c of shown) {
+      lines.push(`  - ${b(c.model, "candidate model", ID)} [${b(c.level, "candidate level", ID)}] score=${fmtNum(c.score, 3)}${c.rejected ? ` rejected: ${b(c.rejected, "rejection reason", ID)}` : " ← chosen"}`);
+    }
+    if (valid.length > JOURNAL_RENDER_CANDIDATES_MAX) {
+      lines.push(`  [journal render: ${valid.length - JOURNAL_RENDER_CANDIDATES_MAX} more candidate(s) omitted]`);
     }
   }
-  if (rec.errorKind) lines.push(`  error: ${rec.errorKind}${rec.alternative ? ` → alternative ${rec.alternative}` : ""}`);
+  if (rec.errorKind) lines.push(`  error: ${b(rec.errorKind, "error kind", ID)}${rec.alternative ? ` → alternative ${b(rec.alternative, "alternative", ID)}` : ""}`);
   if (rec.escalation && typeof rec.escalation === "object") {
     const e = rec.escalation;
-    lines.push(`  escalation: ${e.trigger} ${e.previousModel} [${e.previousLevel}]${e.selectedModel ? ` → ${e.selectedModel} [${e.selectedLevel}]` : ""}${e.fingerprintHash ? ` fp=${e.fingerprintHash}×${e.fingerprintCount ?? 1}` : ""}${typeof e.estimatedCostUsd === "number" ? ` est=$${fmtNum(e.estimatedCostUsd, 4)}` : ""}${typeof e.actualCostUsd === "number" ? ` actual=$${fmtNum(e.actualCostUsd, 4)}` : ""}${e.resolved != null ? ` resolved=${e.resolved}` : ""}${e.deniedBy ? ` denied: ${e.deniedBy}` : ""}`);
-    if (e.guidanceSummary) lines.push(`  guidance: ${e.guidanceSummary}`);
+    lines.push(`  escalation: ${b(e.trigger, "escalation trigger", ID)} ${b(e.previousModel, "previous model", ID)} [${b(e.previousLevel, "previous level", ID)}]${e.selectedModel ? ` → ${b(e.selectedModel, "selected model", ID)} [${b(e.selectedLevel, "selected level", ID)}]` : ""}${e.fingerprintHash ? ` fp=${b(e.fingerprintHash, "fingerprint", ID)}×${e.fingerprintCount ?? 1}` : ""}${typeof e.estimatedCostUsd === "number" ? ` est=$${fmtNum(e.estimatedCostUsd, 4)}` : ""}${typeof e.actualCostUsd === "number" ? ` actual=$${fmtNum(e.actualCostUsd, 4)}` : ""}${e.resolved != null ? ` resolved=${e.resolved}` : ""}${e.deniedBy ? ` denied: ${b(e.deniedBy, "denied by", ID)}` : ""}`);
+    if (e.guidanceSummary) lines.push(`  guidance: ${b(e.guidanceSummary, "guidance summary")}`);
   }
   if (rec.memory && typeof rec.memory === "object") {
-    lines.push(`  memory: experience ${rec.memory.experienceId} score=${fmtNum(rec.memory.score, 2)} applied=${rec.memory.applied}${rec.memory.strategySummary ? ` — ${rec.memory.strategySummary}` : ""}`);
+    lines.push(`  memory: experience ${b(rec.memory.experienceId, "experience id", ID)} score=${fmtNum(rec.memory.score, 2)} applied=${rec.memory.applied}${rec.memory.strategySummary ? ` — ${b(rec.memory.strategySummary, "strategy summary")}` : ""}`);
   }
   if (rec.tribunal && typeof rec.tribunal === "object") {
     const t = rec.tribunal;
-    lines.push(`  tribunal: ${String(t.verdict ?? "?").toUpperCase()} (builder ${t.builderModel}${t.modelReview ? ` · model review ${t.modelReview}` : ""}${t.testWeakeningWaived ? " · test-weakening WAIVED by config" : ""})`);
+    lines.push(`  tribunal: ${b(String(t.verdict ?? "?").toUpperCase(), "tribunal verdict", ID)} (builder ${b(t.builderModel, "builder model", ID)}${t.modelReview ? ` · model review ${b(t.modelReview, "model review", ID)}` : ""}${t.testWeakeningWaived ? " · test-weakening WAIVED by config" : ""})`);
     // Render bounds (W1-m, PROVISIONAL): legacy/hostile records can
     // carry unbounded roles/findings (retention is capped at write
     // since 2026-12-21, older lines are not); truncation/omission
@@ -339,7 +408,7 @@ export function formatJournalRecord(rec: RoutingJournalRecord): string {
       if (all.length > JOURNAL_RENDER_FINDINGS_MAX) {
         shown.push(`[journal render: ${all.length - JOURNAL_RENDER_FINDINGS_MAX} more finding(s) omitted]`);
       }
-      lines.push(`    ${r.role}: ${r.status}${shown.length ? ` — ${shown.join("; ")}` : ""}`);
+      lines.push(`    ${b(r.role, "tribunal role", ID)}: ${b(r.status, "tribunal role status", ID)}${shown.length ? ` — ${shown.join("; ")}` : ""}`);
     }
     if (roles.length > JOURNAL_RENDER_ROLES_MAX) {
       lines.push(`    [journal render: ${roles.length - JOURNAL_RENDER_ROLES_MAX} more role(s) omitted]`);

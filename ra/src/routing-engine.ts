@@ -28,7 +28,7 @@ import {
 } from "./intelligence-config.ts";
 import { classForRole, type WorkClass } from "./lanes.ts";
 import { routeWork, type RouteDecision } from "./router-lanes.ts";
-import { newJournalId, type JournalCandidate, type RoutingJournal, type RoutingJournalRecord } from "./routing-journal.ts";
+import { boundJournalCandidates, newJournalId, type JournalCandidate, type RoutingJournal, type RoutingJournalRecord } from "./routing-journal.ts";
 import { classifyDeterministic } from "./scarab.ts";
 import type { LaneLedger } from "./usage-lanes.ts";
 
@@ -211,7 +211,7 @@ export function routeIntelligence(input: RouteIntelligenceInput): IntelligenceDe
       model: decision.model,
       ...(decision.level === "scarab" ? { tools: scarab.tools, tokenFree: true } : {}),
       ...(inputs ? { inputs } : {}),
-      candidates,
+      candidates: boundJournalCandidates(candidates, decision.model, decision.level),
       ...(decision.model ? { chosen: decision.model } : {}),
       reason: decision.reason,
     };

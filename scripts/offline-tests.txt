@@ -250,6 +250,7 @@ ra/tests/moa-usage.test.ts
 ra/tests/moa-format-bounds.test.ts
 ra/tests/tribunal-format-bounds.test.ts
 ra/tests/tribunal-journal-bounds.test.ts
+ra/tests/journal-render-bounds.test.ts
 ra/tests/tribunal-review-bounds.test.ts
 ra/tests/workflows-foreach.test.ts
 ra/tests/tui-hooks.test.ts

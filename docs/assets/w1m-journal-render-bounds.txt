@@ -1,0 +1,28 @@
+W1-m journal render + candidates retention bounds — measured proof
+2026-12-21 loop iteration 2116Z. Offline/mocked only, no model calls.
+
+Pre-fix on c7ac79e (one hostile/legacy record: 1M-char task + reason,
+2,000 candidates with 4,000-char model/rejection strings, 4,000-char
+error/escalation/memory/tribunal-head fields, 1M-char guidance +
+strategy summaries; journal lines are shape-checked only for
+string-ness on read):
+  formatJournalRecord:    20,131,131 chars
+  journal line:           20,169,389 chars
+  Surfaces: `ra journal` list joins renders; Board whyThisModel
+  embeds one render per state rebuild. Candidate pool retention
+  was likewise unbounded (caller/config-sized pool).
+
+Fix PROVISIONAL: every rendered journal string capped — prose
+fields (task/reason/guidance/strategy/findings) 2,048 chars,
+identifier fields (model/id/kind/role/status/rejection) 512,
+candidates rendered 40 (chosen retained first), roles 16,
+findings 40/role; truncation/omission named with exact
+lengths/counts; normal records render byte-identical.
+Retention: candidate pool capped 64 (chosen first, marker
+candidate names omission), candidate model/rejection 512.
+
+Post-fix, same input:
+  formatJournalRecord:    65,110 chars
+
+Tests: ra/tests/journal-render-bounds.test.ts 10 tests, offline.
+No UI surface changed, no screenshots.

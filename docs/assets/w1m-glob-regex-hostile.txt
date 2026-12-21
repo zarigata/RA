@@ -1,0 +1,16 @@
+W1-m glob-regex hostile bounds — measured proof 2026-12-21
+Pre-fix (HEAD 20ee2d2): assertBash with rule pattern "*a"*12+"b"
+against command "a"*48 hung >10s (timeout kill) — glob compiled to
+RegExp `.*a.*a…b` backtracks exponentially. Pattern "?foo" crashed
+the gate: SyntaxError Invalid regular expression (escape set missed
+`?`, so it acted as a quantifier).
+Same glob→RegExp shape at 5 sites: permission.ts bashSegmentAllowed,
+agent.ts bashPatternMatches, plugins/source-policy.ts wildcard
+registry match, bench/mergeability.ts scopeMatch, hooks/config.ts
+matcherMatches.
+Post-fix: shared linear matcher ra/src/glob-match.ts (greedy
+two-pointer, last-star backtrack; `*` = any-but-newline as old `.*`,
+segment variant `*`/`**` = [^/]*/.* ; all other chars literal):
+  hostile pattern refused in 1ms; literal "?foo" matches "?foo".
+  Differential fuzz vs old regex semantics: 4,000 seeded cases equal.
+Non-visual slice: no Board/TUI surface changed, no screenshots.

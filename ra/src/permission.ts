@@ -2,6 +2,7 @@
 
 import type { RaConfig } from "../../anubis/src/config.ts";
 import { guardCheck, type CheckFailureOptions } from "./check-failure.ts";
+import { globMatch } from "./glob-match.ts";
 
 export type Permission = "allow" | "ask" | "deny";
 
@@ -81,7 +82,7 @@ export function splitShellSegments(command: string): string[] | null {
 }
 
 function bashSegmentAllowed(layer: { rules: ReadonlyArray<BashRule>; fallback: Permission }, segment: string): boolean {
-  const match = layer.rules.find(r => r.pattern !== "*" && new RegExp("^" + r.pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$").test(segment));
+  const match = layer.rules.find(r => r.pattern !== "*" && globMatch(r.pattern, segment));
   return (match?.level ?? layer.fallback) === "allow";
 }
 

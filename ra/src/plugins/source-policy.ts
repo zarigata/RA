@@ -26,6 +26,7 @@
 
 import { existsSync } from "node:fs";
 import { readJsonFileBounded } from "../server/bounded-json.ts";
+import { globMatch } from "../glob-match.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type { StoreEntry } from "./stores.ts";
@@ -176,10 +177,9 @@ function wildcardMatchesRegistry(pattern: string, source: ResolvedSource): boole
   // `*`, `name@*`, `@scope/*`, `@scope/name@*`, `name@1.*`.
   const target = source.identity.toLowerCase();
   const pat = pattern.toLowerCase();
-  const re = new RegExp(`^${pat.split("*").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
-  if (re.test(target)) return true;
+  if (globMatch(pat, target)) return true;
   // `name@*` also covers an unversioned resolution of the same name.
-  if (!source.version && pat.endsWith("@*") && re.test(`${target}@`)) return true;
+  if (!source.version && pat.endsWith("@*") && globMatch(pat, `${target}@`)) return true;
   return false;
 }
 

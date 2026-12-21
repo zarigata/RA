@@ -1,6 +1,7 @@
 import { withAgentRun, withAgentScope, currentScope, checkRun, runSignal, reserveCall, scopedRenderer, cancelRuns } from "./execution.ts";
 import { normalizeToolText } from "../../anubis/src/tool-call.ts";
 import { postTreeEvent } from "./tree-event.ts";
+import { globMatch } from "./glob-match.ts";
 import { AnthropicClient } from "../../anubis/src/anthropic.ts";
 import { anthropicSentMaxTokens } from "../../anubis/src/thinking-budget.ts";
 import { readFileSync, existsSync } from "node:fs";
@@ -467,10 +468,7 @@ export function loadAgentPermissionDetail(role: string, cwd = process.cwd()): {
 
 /** Shell-style glob match (`*` wildcard) for bash permission patterns. */
 export function bashPatternMatches(pattern: string, command: string): boolean {
-  const re = new RegExp(
-    "^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$",
-  );
-  return re.test(command.trim());
+  return globMatch(pattern, command.trim());
 }
 
 /** Resolve the effective bash level for a command: first matching pattern wins

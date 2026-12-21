@@ -15,6 +15,7 @@ import {
   type HookEventName,
   type HookMode,
 } from "./types.ts";
+import { globMatch } from "../glob-match.ts";
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -30,7 +31,10 @@ export function matcherToRegExp(matcher: string): RegExp {
 /** Does this hook's matcher accept the tool name? No matcher = every tool. */
 export function matcherMatches(matcher: string | undefined, toolName: string): boolean {
   if (!matcher) return true;
-  return matcherToRegExp(matcher).test(toolName);
+  // Linear glob per alternative (W1-m: many-star matchers backtracked
+  // exponentially as RegExp); case-insensitive like the old `i` flag.
+  const target = toolName.toLowerCase();
+  return matcher.split("|").some((part) => globMatch(part.trim().toLowerCase(), target));
 }
 
 /**

@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readlinkSync } from "node:fs";
 import { readDirEntriesOrRefuse } from "../server/bounded-dir.ts";
+import { globMatchSegments } from "../glob-match.ts";
 import { join } from "node:path";
 import { streamFileIntoHash } from "../server/bounded-json.ts";
 import type { BenchTask } from "./tasks.ts";
@@ -154,20 +155,7 @@ function assertionCount(text: string | null): number {
 export function scopeMatch(pattern: string, rel: string): boolean {
   if (pattern === rel) return true;
   if (!pattern.includes("*")) return false;
-  const rx = new RegExp(
-    "^" +
-      pattern
-        .split("**")
-        .map((chunk) =>
-          chunk
-            .split("*")
-            .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-            .join("[^/]*"),
-        )
-        .join(".*") +
-      "$",
-  );
-  return rx.test(rel);
+  return globMatchSegments(pattern, rel);
 }
 
 function inScope(patterns: string[], rel: string): boolean {

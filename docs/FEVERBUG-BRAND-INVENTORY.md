@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4267 tracked text files (plus filename matches);
-52300 total RA / Relic / Anubis / Egyptian occurrences.
+52302 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8916 |
-| internal-id | 7061 |
+| brand-label | 8917 |
+| internal-id | 7062 |
 | historical | 36287 |
 | gated | 36 |
 
@@ -50,12 +50,12 @@ single count.
 | install-update-release | 119 | 186 | 0 | 1 | 306 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
 | social-release-assets | 2245 | 2513 | 377 | 0 | 5135 |
-| logs-observability | 18 | 5 | 0 | 0 | 23 |
+| logs-observability | 19 | 5 | 0 | 0 | 24 |
 | tests | 3382 | 1502 | 0 | 11 | 4895 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1158 | 1067 | 0 | 2 | 2227 |
-| other | 92 | 478 | 0 | 0 | 570 |
+| other | 92 | 479 | 0 | 0 | 571 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34010 |
+| ra | 34012 |
 | anubis | 4727 |
 | legacyPath | 4422 |
 | raEnv | 4065 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 402 |
+| `scripts/offline-tests.txt` | 403 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

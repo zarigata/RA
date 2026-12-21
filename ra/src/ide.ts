@@ -74,23 +74,92 @@ export function raHandlers(): Record<string, Handler> {
   };
 }
 
+/** IDE RPC line bound (PROVISIONAL, W1-m residual): aligned with the
+ *  CLI prompt cap (4 MiB). The old readline loop buffered a whole line
+ *  unbounded — a peer that never sends "\n" grew memory without limit
+ *  (proven live: an 8 MiB line was silently swallowed), and a `null`
+ *  line crashed the server (req.method on null, exit 1, later requests
+ *  never answered). Oversize lines are now discarded to the next
+ *  newline and refused by name; malformed request shapes get a
+ *  -32600 error and the server keeps serving. */
+export const IDE_RPC_MAX_LINE_BYTES = 4 * 1024 * 1024;
+
+export interface ServeRpcOptions {
+  input?: AsyncIterable<Uint8Array | string>;
+  output?: { write(chunk: string): unknown };
+  maxLineBytes?: number;
+}
+
 /**
- * Run a JSON-RPC server over stdio (one request per line). Reads from stdin,
- * writes responses to stdout. Resolves when stdin closes.
+ * Run a JSON-RPC server over stdio (one request per line). Reads from
+ * stdin, writes responses to stdout. Resolves when input closes.
+ * Buffering is bounded: at most maxLineBytes of one line is retained,
+ * however the peer chunks it; the rest is discarded unread.
  */
-export async function serveRpc(handlers: Record<string, Handler>): Promise<void> {
-  const readline = await import("node:readline");
-  const rl = readline.createInterface({ input: process.stdin });
-  for await (const line of rl) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let req: JsonRpcRequest;
-    try {
-      req = JSON.parse(trimmed) as JsonRpcRequest;
-    } catch {
-      continue;
+export async function serveRpc(handlers: Record<string, Handler>, opts: ServeRpcOptions = {}): Promise<void> {
+  const input = opts.input ?? process.stdin;
+  const output = opts.output ?? process.stdout;
+  const cap = Math.max(64, Math.floor(opts.maxLineBytes ?? IDE_RPC_MAX_LINE_BYTES));
+  const decoder = new TextDecoder();
+  const send = (res: unknown) => { output.write(JSON.stringify(res) + "\n"); };
+  const refuseOversize = () => send({
+    jsonrpc: "2.0", id: null,
+    error: { code: -32600, message: `IDE RPC request line exceeds the ${cap}-byte cap — refused, send a smaller request` },
+  });
+
+  let parts: Uint8Array[] = [];
+  let buffered = 0;
+  let discarding = false; // inside an oversize line: drop until newline
+
+  const handleLine = async (bytes: Uint8Array): Promise<void> => {
+    const line = decoder.decode(bytes).trim();
+    if (!line) return;
+    let req: unknown;
+    try { req = JSON.parse(line); } catch { return; } // malformed JSON: skip, as before
+    const r = req as Partial<JsonRpcRequest> | null;
+    if (!r || typeof r !== "object" || Array.isArray(r)
+      || typeof r.method !== "string" || !r.method
+      || (typeof r.id !== "number" && typeof r.id !== "string")) {
+      send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid IDE RPC request: expected an object with a string method and a number/string id" } });
+      return;
     }
-    const res = await dispatchRpc(req, handlers);
-    process.stdout.write(JSON.stringify(res) + "\n");
+    send(await dispatchRpc(r as JsonRpcRequest, handlers));
+  };
+
+  for await (const raw of input) {
+    const chunk = typeof raw === "string" ? new TextEncoder().encode(raw) : raw;
+    let start = 0;
+    while (start <= chunk.length) {
+      const nl = chunk.indexOf(10, start); // \n
+      const end = nl < 0 ? chunk.length : nl;
+      if (!discarding && end > start) {
+        if (buffered + (end - start) > cap + 1) { // +1: a trailing \r of CRLF is terminator, not content
+          discarding = true;
+          parts = []; buffered = 0;
+          refuseOversize();
+        } else {
+          parts.push(chunk.subarray(start, end));
+          buffered += end - start;
+        }
+      }
+      if (nl < 0) break;
+      if (!discarding) {
+        let bytes = parts.length === 1 ? parts[0]! : Buffer.concat(parts, buffered);
+        parts = []; buffered = 0;
+        if (bytes.length && bytes[bytes.length - 1] === 13) bytes = bytes.subarray(0, bytes.length - 1);
+        if (bytes.length > cap) refuseOversize(); else await handleLine(bytes);
+      } else {
+        discarding = false; // resynced at the newline
+      }
+      start = nl + 1;
+      if (start === chunk.length) break;
+    }
+  }
+  // EOF: a final unterminated line is still one request (readline parity);
+  // an oversize one was already refused when it crossed the cap.
+  if (!discarding && buffered > 0) {
+    let bytes = parts.length === 1 ? parts[0]! : Buffer.concat(parts, buffered);
+    if (bytes.length && bytes[bytes.length - 1] === 13) bytes = bytes.subarray(0, bytes.length - 1);
+    if (bytes.length > cap) refuseOversize(); else await handleLine(bytes);
   }
 }

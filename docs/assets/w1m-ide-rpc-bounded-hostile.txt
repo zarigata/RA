@@ -1,0 +1,28 @@
+W1-m residual: IDE RPC stdio bounded lines — hostile proof (2026-12-21)
+Surface: `ra ide` JSON-RPC over stdio (ra/src/ide.ts serveRpc).
+
+PRE-FIX on 5b5e7ca (live CLI spawn):
+- 8 MiB single line, no newline: buffered whole by readline, silently
+  swallowed on newline; no cap, no refusal (unbounded growth if the
+  peer never sends \n).
+- `null\n` + ra/health: server crashed, exit 1
+  ("null is not an object (evaluating 'req.method')"), health never
+  answered. Array/scalar/missing-method/bad-id shapes likewise
+  unvalidated.
+- New hostile tests fail pre-fix: IDE_RPC_MAX_LINE_BYTES export absent.
+
+FIX: bounded byte-stream parser, IDE_RPC_MAX_LINE_BYTES = 4 MiB
+(PROVISIONAL, aligned with CLI_PROMPT_MAX_BYTES). At most cap bytes
+of one line retained however chunked; oversize discarded to next
+newline, refused by name (-32600, cap named), stream resyncs.
+CRLF terminator not counted as content; exactly-at-cap accepted,
+cap+1 refused; multi-byte UTF-8 intact. Non-object / missing-method /
+bad-id requests refused -32600, server keeps serving. Malformed JSON
+still skipped (prior semantics); unterminated final line still served
+(readline parity).
+
+POST-FIX live CLI spawn: 8 MiB line -> named -32600 refusal, then
+ra/health answered, exit 0. null line -> -32600, health answered,
+exit 0, empty stderr.
+Tests: ra/tests/ide.test.ts 11 pass / 0 fail (4 existing + 7 hostile),
+already registered in scripts/offline-tests.txt.

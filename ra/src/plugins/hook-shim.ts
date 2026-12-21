@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, statSync } from "node:fs";
 import { readJsonFileBounded } from "../server/bounded-json.ts";
-import { redact } from "../../../anubis/src/redact.ts";
+import { redactHookValue } from "../redact-value.ts";
 import { hookDefsDigest } from "./digest.ts";
 import { readProcOutputCapped, resolveProcTimeoutMs } from "../proc-output.ts";
 
@@ -113,18 +113,6 @@ function hookApplies(hook: RegisteredHook, inputTool: string): boolean {
   return tool === null || tool === inputTool;
 }
 
-/** Redact secrets from a value before it crosses into hook stdin. */
-function redactValue<T>(value: T): T {
-  if (typeof value === "string") return redact(value).text as unknown as T;
-  if (Array.isArray(value)) return value.map(redactValue) as unknown as T;
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = redactValue(v);
-    return out as unknown as T;
-  }
-  return value;
-}
-
 export interface RunHookResult {
   decision: HookDecision;
   stdout: string;
@@ -143,7 +131,7 @@ export async function runHookCommand(
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<RunHookResult> {
   const ctx = { ...input, hook_event_name: hook.event };
-  const stdin = JSON.stringify(redactValue(ctx));
+  const stdin = JSON.stringify(redactHookValue(ctx));
   const raw = hook.handler.command;
   const command = hook.pluginRoot ? raw.replaceAll("$CLAUDE_PLUGIN_ROOT", hook.pluginRoot) : raw;
   let timedOut = false;

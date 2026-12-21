@@ -1,0 +1,40 @@
+W1-m residual: hook redactValue deep/cyclic payload (2026-12-21)
+Measured on this VM, Bun. No UI surface; this is the proof.
+
+Pre-fix (ca33363): identical unbounded recursive redactValue copies in
+ra/src/hooks/runner.ts and ra/src/plugins/hook-shim.ts. Current callers
+pass shallow strings (native HookPayload typed shallow, imported-hook
+input shallow), so reachability today is contract-level — but both
+entry points promise never-throws, and that promise was false:
+  imported-hook cyclic input:  THREW RangeError (max call stack)
+    out of runHookCommand (redact+stringify sat outside its try)
+  imported-hook 200k-deep:     THREW RangeError, same path
+  imported-hook 2M-node wide:  13,285 ms sync, 2 interval ticks in
+    that window — event loop starved, hook timeout timer cannot fire
+    during redaction
+  native cyclic payload:       RangeError swallowed by stdin try,
+    hook spawned with stdin never ended, blocking hook failed closed
+    after the full 2,000 ms timeout with misleading "timed out"
+
+Fix: one shared bounded redactHookValue (ra/src/redact-value.ts),
+both copies deleted. Caps PROVISIONAL: depth 32, nodes 10,000,
+per-string 65,536 chars, total 262,144 chars, key 1,024 chars.
+Cycles -> "[circular]" (ancestor set; DAG sharing not mislabelled,
+node budget bounds exponential sharing); truncation always a named
+marker; overlong strings dropped whole so no partial secret fragment
+survives a cut boundary; bigint -> string, function/symbol ->
+"[unserializable]", throwing getter -> "[unreadable]".
+
+Post-fix (same hostile inputs via ra/tests/hook-redact-bounds.test.ts):
+  cyclic/deep/wide/DAG/getter cases all terminate with named markers;
+  imported-hook cyclic returns allow decision, not timed out;
+  native cyclic reaches the hook promptly carrying "[circular]"
+  (block verdict saw-circular, ~15 ms vs 5,000 ms timeout budget).
+
+Proof: ra/tests/hook-redact-bounds.test.ts 12/0 registered offline
+(negative control pre-fix 0 pass / 1 fail import-absent + live repro
+above). Neighbours hooks + plugin-runtime + hooks-shadow +
+hook-matrix + new file 126/0.
+Residual next: CONFIG_FILE_MAX_BYTES owner call; remaining
+unbounded-surface audit (plugins/host.ts redact(JSON.stringify(args))
+cyclic-args throw + hook payload key-name redaction noted).

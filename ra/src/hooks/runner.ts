@@ -18,7 +18,7 @@
 // Never throws: every failure mode is a decision, not an exception.
 
 import { isAbsolute, resolve, sep } from "node:path";
-import { redact } from "../../../anubis/src/redact.ts";
+import { redactHookValue } from "../redact-value.ts";
 import { CheckUnavailableError, guardCheckAsync, type CheckFailureOptions } from "../check-failure.ts";
 import { HOOK_OUTPUT_CAP_BYTES, type HookDef, type HookFiring, type HookPayload } from "./types.ts";
 import { readProcOutputCapped } from "../proc-output.ts";
@@ -38,18 +38,6 @@ export function scrubHookEnv(env: Record<string, string | undefined> = process.e
     out[k] = v;
   }
   return out;
-}
-
-/** Redact secret-shaped substrings from every string in the payload. */
-function redactValue<T>(value: T): T {
-  if (typeof value === "string") return redact(value).text as unknown as T;
-  if (Array.isArray(value)) return value.map(redactValue) as unknown as T;
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = redactValue(v);
-    return out as unknown as T;
-  }
-  return value;
 }
 
 interface ParsedStdout {
@@ -182,7 +170,7 @@ async function runHookEnforcing(
 
   try {
     try {
-      proc.stdin!.write(JSON.stringify(redactValue(payload)));
+      proc.stdin!.write(JSON.stringify(redactHookValue(payload)));
       proc.stdin!.end();
     } catch { /* hook closed stdin early — it just didn't read the payload */ }
     const [stdout, stderr] = await Promise.all([drain(proc.stdout), drain(proc.stderr)]);

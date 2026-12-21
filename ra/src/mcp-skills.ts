@@ -187,17 +187,49 @@ export function verifyMcpSkillFile(entry: McpSkillManifestEntry, bytes: Uint8Arr
   return null;
 }
 
+/** PROVISIONAL frontmatter caps (W1-m): ordinary SKILL.md frontmatter
+ *  is a handful of short scalar fields. Over-cap listed frontmatter
+ *  refuses the entry by name (fail-closed: a field the mismatch check
+ *  would compare is never silently dropped or truncated). */
+export const MCP_FRONTMATTER_MAX_FIELDS = 128;
+export const MCP_FRONTMATTER_MAX_KEYS_SCANNED = 4_096;
+export const MCP_FRONTMATTER_MAX_VALUE_CHARS = 8_192;
+
 /** Scalar YAML frontmatter subset (key: value) from a SKILL.md head. */
 export function parseSkillFrontmatter(md: string): Record<string, string> | null {
   if (!md.startsWith("---\n") && !md.startsWith("---\r\n")) return null;
   const end = md.indexOf("\n---", 3);
   if (end < 0) return null;
   const out: Record<string, string> = {};
+  let lines = 0, fields = 0;
   for (const line of md.slice(4, end).split(/\r?\n/)) {
+    if (++lines > MCP_FRONTMATTER_MAX_KEYS_SCANNED || fields >= MCP_FRONTMATTER_MAX_FIELDS) break;
     const m = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (m && !(m[1]! in out)) fields++;
     if (m) out[m[1]!] = m[2]!.trim().replace(/^["']|["']$/g, "");
   }
   return out;
+}
+
+/** Bounded retained copy of listed frontmatter: scalar fields only
+ *  (the only fields the mismatch check compares), capped counts and
+ *  lengths. Null = over cap / unreadable: caller refuses by name. */
+function boundFrontmatter(fm: Record<string, unknown>): Record<string, unknown> | null {
+  try {
+    const out: Record<string, unknown> = {};
+    let scanned = 0, kept = 0;
+    for (const k in fm) {
+      if (++scanned > MCP_FRONTMATTER_MAX_KEYS_SCANNED) return null;
+      if (!Object.prototype.hasOwnProperty.call(fm, k)) continue;
+      const v = fm[k];
+      if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") continue;
+      if (k.length > 128 || (typeof v === "string" && v.length > MCP_FRONTMATTER_MAX_VALUE_CHARS))
+        return null;
+      if (++kept > MCP_FRONTMATTER_MAX_FIELDS) return null;
+      out[k] = v;
+    }
+    return out;
+  } catch { return null; }
 }
 
 /** GA host MUST: listed frontmatter vs SKILL.md frontmatter, field-by-field
@@ -205,11 +237,25 @@ export function parseSkillFrontmatter(md: string): Record<string, string> | null
 export function frontmatterMismatches(listed: Record<string, unknown>, md: string): string[] {
   const parsed = parseSkillFrontmatter(md);
   if (!parsed) return ["(no frontmatter in SKILL.md)"];
+  // Bounded enumeration (W1-m): entries() materialised every listed
+  // key and the caller joined every mismatch into the refusal
+  // (100,000 names / 788,888 chars measured). Kept names capped,
+  // remainder counted, over-scan/unreadable named — always
+  // non-empty on doubt (fail-closed).
   const bad: string[] = [];
-  for (const [k, v] of Object.entries(listed)) {
-    if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") continue;
-    if (parsed[k] !== String(v)) bad.push(k);
-  }
+  let extra = 0, scanned = 0;
+  try {
+    for (const k in listed) {
+      if (++scanned > MCP_FRONTMATTER_MAX_KEYS_SCANNED) { extra++; break; }
+      if (!Object.prototype.hasOwnProperty.call(listed, k)) continue;
+      const v = listed[k];
+      if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") continue;
+      if (parsed[k] !== String(v)) {
+        if (bad.length < 32) bad.push(k.slice(0, 128)); else extra++;
+      }
+    }
+  } catch { return ["(frontmatter unreadable)"]; }
+  if (extra) bad.push(`(+${extra} more)`);
   return bad;
 }
 
@@ -222,12 +268,15 @@ export function parseGaSkillEntry(entry: unknown):
       !e.frontmatter || typeof e.frontmatter !== "object" || Array.isArray(e.frontmatter))
     return null;
   const uri = e.uri.trim();
-  const fm = e.frontmatter as Record<string, unknown>;
-  const name = typeof fm.name === "string" ? fm.name.trim() : "";
+  const fmRaw = e.frontmatter as Record<string, unknown>;
+  let name = "";
+  try { name = typeof fmRaw.name === "string" ? fmRaw.name.trim() : ""; } catch { /* unreadable */ }
   if (!uri || uri.length > 2048 || /[\u0000-\u001f\u007f]/.test(uri))
     return { error: `${name.slice(0, 64) || "(unnamed)"} (bad uri)` };
   if (!NAME_RE.test(name) || name.length > 128)
     return { error: `${name.slice(0, 64) || "(unnamed)"} (bad frontmatter name)` };
+  const fm = boundFrontmatter(fmRaw);
+  if (!fm) return { error: `${name} (frontmatter too large)` };
   const summary: McpSkillSummary = { name, uri, frontmatter: fm };
   const description = cleanText(fm.description, 2000);
   if (description) summary.description = description;
@@ -341,7 +390,15 @@ export function readMcpSkillApprovals(path: string): Record<string, McpSkillAppr
     if (parsed?.version !== 1 || !parsed.approvals || typeof parsed.approvals !== "object" || Array.isArray(parsed.approvals))
       return {};
     const out: Record<string, McpSkillApproval> = {};
-    for (const [key, value] of Object.entries(parsed.approvals as Record<string, unknown>).slice(0, APPROVALS_MAX_ENTRIES)) {
+    // Bounded enumeration (W1-m): entries().slice(4096) materialised
+    // every approval in the bounded file first. First-4096 kept.
+    let approvalsSeen = 0, approvalsScanned = 0;
+    for (const key in parsed.approvals as Record<string, unknown>) {
+      if (++approvalsScanned > MCP_FRONTMATTER_MAX_KEYS_SCANNED * 4 ||
+          approvalsSeen >= APPROVALS_MAX_ENTRIES) break;
+      if (!Object.prototype.hasOwnProperty.call(parsed.approvals, key)) continue;
+      approvalsSeen++;
+      const value = (parsed.approvals as Record<string, unknown>)[key];
       const a = value as Partial<McpSkillApproval> | null;
       if (a && typeof a.digest === "string" && /^sha256:[0-9a-f]{64}$/.test(a.digest) &&
           typeof a.approvedAt === "number" && Number.isFinite(a.approvedAt))

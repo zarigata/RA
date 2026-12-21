@@ -1,0 +1,29 @@
+W1-m mcp/mcp-skills entries-slice + frontmatter retention + scrub depth bypass
+Measured 2026-12-21 loop iteration, HEAD 65c0793 (pre-fix) vs fixed tree.
+Recorded/mocked only, no network, no paid runs.
+
+PRE-FIX (live proof script):
+- depth>6 schema subtree retained RAW: secret shape present raw in
+  sanitizeMcpTools output (persisted to tool cache unscrubbed)
+- cyclic schema: THROWS TypeError JSON.stringify cyclic
+- BigInt schema: THROWS TypeError JSON.stringify BigInt
+- throwing getter: THROWS with getter message echoed
+- scrub Object.entries().slice(128): 200,000 Proxy descriptor traps
+- negotiatedOf keys().filter().slice(64): 200,000 descriptor traps
+- GA frontmatter retained: 100,001 keys
+- frontmatterMismatches: 100,000 names, join 788,888 chars
+
+POST-FIX:
+- depth>6: "[truncated]" marker, secret absent
+- cyclic/BigInt: no throw; getter: tool kept, schema dropped, no echo
+- scrub descriptor traps: 257; negotiatedOf traps: 128
+- oversize frontmatter: entry refused by name "frontmatter too large"
+- mismatch list: <=33 entries, join <2,000 chars, "(+N more)" counted
+
+Tests: ra/tests/mcp-entries-slice-bounds.test.ts 8/0 registered offline;
+negative control src-stashed 1 pass / 7 fail (ordinary-shape pin passes).
+Neighbours mcp-tool-cache+mcp-skills+mcp+offline-list-drift 48/0.
+Caps PROVISIONAL: MCP_SCRUB_MAX_NODES 16,384, MCP_SCRUB_MAX_KEYS_SCANNED
+4,096, MCP_NEGOTIATED_MAX_KEYS_SCANNED 4,096, MCP_FRONTMATTER_MAX_FIELDS
+128, MCP_FRONTMATTER_MAX_KEYS_SCANNED 4,096, MCP_FRONTMATTER_MAX_VALUE_CHARS
+8,192. No UI surface, no screenshots.

@@ -362,23 +362,44 @@ export interface McpNegotiatedInfo {
   directoryRead?: boolean;
 }
 
+/** PROVISIONAL scanned-key cap for negotiated capability names: kept
+ *  cap is 64, so scanning past 4,096 (inherited/droppable bulk) only
+ *  materialises hostile enumeration work. */
+export const MCP_NEGOTIATED_MAX_KEYS_SCANNED = 4_096;
+
 export function negotiatedOf(result: unknown): McpNegotiatedInfo {
-  const r = result as { protocolVersion?: unknown; capabilities?: unknown } | null;
-  const keys = (v: unknown): string[] =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.keys(v as Record<string, unknown>)
-          .filter((k) => k.length <= 128 && !/[\u0000-\u001f\u007f]/.test(k)).slice(0, 64)
-      : [];
-  const caps = r?.capabilities;
-  const pv = typeof r?.protocolVersion === "string" &&
-    /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(r.protocolVersion.trim())
-    ? r.protocolVersion.trim() : undefined;
-  const directoryRead =
-    (caps as { resources?: { directoryRead?: unknown } } | null)?.resources?.directoryRead === true;
-  return { ...(pv ? { protocolVersion: pv } : {}),
-    capabilityKeys: keys(caps),
-    extensionKeys: keys((caps as { extensions?: unknown } | null)?.extensions),
-    ...(directoryRead ? { directoryRead: true } : {}) };
+  // Bounded for-in enumeration (W1-m): Object.keys().filter().slice(64)
+  // fired the Proxy descriptor trap for every key before the cap, and
+  // a throwing getter escaped raw. Unreadable = no declared caps.
+  const keys = (v: unknown): string[] => {
+    const out: string[] = [];
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return out;
+    try {
+      let scanned = 0;
+      for (const k in v as Record<string, unknown>) {
+        if (++scanned > MCP_NEGOTIATED_MAX_KEYS_SCANNED) break;
+        if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+        if (k.length <= 128 && !/[\u0000-\u001f\u007f]/.test(k)) {
+          out.push(k);
+          if (out.length >= 64) break;
+        }
+      }
+    } catch { return []; }
+    return out;
+  };
+  try {
+    const r = result as { protocolVersion?: unknown; capabilities?: unknown } | null;
+    const caps = r?.capabilities;
+    const pv = typeof r?.protocolVersion === "string" &&
+      /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(r.protocolVersion.trim())
+      ? r.protocolVersion.trim() : undefined;
+    const directoryRead =
+      (caps as { resources?: { directoryRead?: unknown } } | null)?.resources?.directoryRead === true;
+    return { ...(pv ? { protocolVersion: pv } : {}),
+      capabilityKeys: keys(caps),
+      extensionKeys: keys((caps as { extensions?: unknown } | null)?.extensions),
+      ...(directoryRead ? { directoryRead: true } : {}) };
+  } catch { return { capabilityKeys: [], extensionKeys: [] }; }
 }
 
 function cleanVersion(v: unknown): string | undefined {
@@ -1401,13 +1422,37 @@ export function scrubMcpText(text: string): string {
     .replace(/\b(api[_-]?key|access[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*\S+/gi, "$1=[redacted]");
 }
 
-function scrubMcpValue(value: unknown, depth: number): unknown {
-  if (typeof value === "string") return scrubMcpText(value).slice(0, 2000);
-  if (depth > 6 || value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.slice(0, 128).map((v) => scrubMcpValue(v, depth + 1));
+/** PROVISIONAL scrub budgets (W1-m): a kept schema is <=16 KiB JSON,
+ *  so 16,384 nodes never truncates a schema that would be kept;
+ *  scanned-key cap stops inherited/droppable enumeration bulk. */
+export const MCP_SCRUB_MAX_NODES = 16_384;
+export const MCP_SCRUB_MAX_KEYS_SCANNED = 4_096;
+
+function scrubMcpValue(value: unknown, depth: number, budget: { nodes: number }): unknown {
+  if (typeof value === "string")
+    // Scrub a window past the cap so a secret crossing the slice
+    // boundary is still redacted whole, never leaked as a prefix.
+    return scrubMcpText(value.slice(0, 2_256)).slice(0, 2000);
+  if (value === null || typeof value === "number" || typeof value === "boolean") return value;
+  if (typeof value !== "object") return undefined; // bigint/function/symbol: JSON-droppable
+  // Depth/node exhaustion truncates BY NAME: the old depth>6 raw
+  // return persisted unscrubbed secret shapes into the tool cache.
+  if (depth > 6 || budget.nodes-- <= 0) return "[truncated]";
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    const n = Math.min(value.length, 128);
+    for (let i = 0; i < n; i++) out.push(scrubMcpValue(value[i], depth + 1, budget));
+    return out;
+  }
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 128))
-    out[k.slice(0, 128)] = scrubMcpValue(v, depth + 1);
+  let scanned = 0, kept = 0;
+  for (const k in value as Record<string, unknown>) {
+    if (++scanned > MCP_SCRUB_MAX_KEYS_SCANNED || kept >= 128) break;
+    if (!Object.prototype.hasOwnProperty.call(value, k)) continue;
+    out[k.slice(0, 128)] = scrubMcpValue(
+      (value as Record<string, unknown>)[k], depth + 1, budget);
+    kept++;
+  }
   return out;
 }
 
@@ -1419,19 +1464,27 @@ export function sanitizeMcpTools(tools: unknown): McpTool[] {
   const out: McpTool[] = [];
   for (const raw of tools) {
     if (out.length >= MCP_MAX_TOOLS_PER_SERVER) break;
-    const t = raw as McpTool | null;
-    if (!t || typeof t.name !== "string") continue;
-    const name = t.name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 128);
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    const tool: McpTool = { name };
-    if (typeof t.description === "string" && t.description)
-      tool.description = scrubMcpText(t.description).slice(0, 2000);
-    if (t.inputSchema && typeof t.inputSchema === "object" && !Array.isArray(t.inputSchema)) {
-      const schema = scrubMcpValue(t.inputSchema, 0) as Record<string, unknown>;
-      if (JSON.stringify(schema).length <= 16_384) tool.inputSchema = schema;
-    }
-    out.push(tool);
+    // Hostile-safe means never throws (W1-m): cyclic/BigInt schema
+    // and throwing getters used to escape raw (getter message and
+    // all). Unreadable tool dropped; unreadable schema dropped,
+    // tool kept. No error text echoed.
+    try {
+      const t = raw as McpTool | null;
+      if (!t || typeof t.name !== "string") continue;
+      const name = t.name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 128);
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const tool: McpTool = { name };
+      if (typeof t.description === "string" && t.description)
+        tool.description = scrubMcpText(t.description.slice(0, 2_256)).slice(0, 2000);
+      try {
+        if (t.inputSchema && typeof t.inputSchema === "object" && !Array.isArray(t.inputSchema)) {
+          const schema = scrubMcpValue(t.inputSchema, 0, { nodes: MCP_SCRUB_MAX_NODES }) as Record<string, unknown>;
+          if (JSON.stringify(schema).length <= 16_384) tool.inputSchema = schema;
+        }
+      } catch { /* schema unreadable: dropped, tool kept */ }
+      out.push(tool);
+    } catch { continue; }
   }
   return out;
 }
@@ -1456,7 +1509,14 @@ export function readMcpToolCache(
     if (parsed?.version !== 1 || !parsed.servers || typeof parsed.servers !== "object" || Array.isArray(parsed.servers))
       throw new Error("shape");
     const out: Record<string, McpToolCacheEntry> = {};
-    for (const [name, entry] of Object.entries(parsed.servers as Record<string, unknown>).slice(0, MCP_TOOL_CACHE_MAX_SERVERS)) {
+    // Bounded enumeration (W1-m): entries().slice(64) materialised
+    // every server in the bounded file first. First-64 semantics kept.
+    let serversSeen = 0, serversScanned = 0;
+    for (const name in parsed.servers as Record<string, unknown>) {
+      if (++serversScanned > MCP_SCRUB_MAX_KEYS_SCANNED || serversSeen >= MCP_TOOL_CACHE_MAX_SERVERS) break;
+      if (!Object.prototype.hasOwnProperty.call(parsed.servers, name)) continue;
+      serversSeen++;
+      const entry = (parsed.servers as Record<string, unknown>)[name];
       const e = entry as Partial<McpToolCacheEntry> | null;
       if (!e || typeof e.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(e.fingerprint) ||
           typeof e.savedAt !== "number" || !Number.isFinite(e.savedAt) || !Array.isArray(e.tools)) {

@@ -1080,6 +1080,21 @@ function saveTodos(ctx: ToolContext, todos: TodoItem[]): void {
  *   TODO done <id>           mark an item complete
  *   TODO list                show the list
  */
+/** W1-m echo bounds (PROVISIONAL, 2026-12-21): toolTodo echoed
+ *  todo text / caller arg / op whole — list of 100 x 30K-char items
+ *  rendered 3,000,891 chars, add echoed a 1M-char arg whole, done/rm
+ *  echoed 30K stored text, no-such/unknown-op echoed a 100K arg/op.
+ *  Text reuses the formatTodos prose cap (2,048) and row cap
+ *  (1,000); arg/op/id echoes use the 512 identifier cap. Stored
+ *  data untouched, truncation/omission named, normal output
+ *  byte-identical. */
+export const TODO_ECHO_ID_MAX_CHARS = 512;
+function boundTodoEchoId(value: unknown): string {
+  const text = String(value ?? "");
+  if (text.length <= TODO_ECHO_ID_MAX_CHARS) return text;
+  return `${text.slice(0, TODO_ECHO_ID_MAX_CHARS)}… [value truncated in todo echo: ${text.length} chars exceeds the ${TODO_ECHO_ID_MAX_CHARS}-char cap]`;
+}
+
 export function toolTodo(ctx: ToolContext, command: string): string {
   const loaded = loadTodos(ctx);
   if ("error" in loaded) return loaded.error;
@@ -1092,29 +1107,32 @@ export function toolTodo(ctx: ToolContext, command: string): string {
     const id = todos.reduce((m, t) => Math.max(m, Number(t?.id) || 0), 0) + 1;
     todos.push({ id, text: arg, done: false });
     saveTodos(ctx, todos);
-    return `Added todo #${id}: ${arg}`;
+    return `Added todo #${id}: ${boundTodosRenderText(arg)}`;
   }
   if (op === "done") {
     const id = Number(arg);
     const item = todos.find((t) => t.id === id);
-    if (!item) return `Error: no todo #${arg}`;
+    if (!item) return `Error: no todo #${boundTodoEchoId(arg)}`;
     item.done = true;
     saveTodos(ctx, todos);
-    return `Completed todo #${id}: ${item.text}`;
+    return `Completed todo #${id}: ${boundTodosRenderText(item.text)}`;
   }
   if (op === "rm") {
     const id = Number(arg);
     const idx = todos.findIndex((t) => t.id === id);
-    if (idx === -1) return `Error: no todo #${arg}`;
+    if (idx === -1) return `Error: no todo #${boundTodoEchoId(arg)}`;
     const [removed] = todos.splice(idx, 1);
     saveTodos(ctx, todos);
-    return `Removed todo #${id}: ${removed.text}`;
+    return `Removed todo #${id}: ${boundTodosRenderText(removed.text)}`;
   }
   if (op === "list" || op === "") {
     if (!todos.length) return "(no todos)";
-    return todos.map((t) => `${t.done ? "[x]" : "[ ]"} #${t.id} ${t.text}`).join("\n");
+    const shown = todos.slice(0, TODOS_RENDER_ROWS_MAX);
+    const lines = shown.map((t) => `${t.done ? "[x]" : "[ ]"} #${boundTodoEchoId(t.id)} ${boundTodosRenderText(t.text)}`);
+    if (todos.length > shown.length) lines.push(`  Showing ${shown.length} of ${todos.length} todos (${todos.length - shown.length} more omitted in todo list: exceeds the ${TODOS_RENDER_ROWS_MAX}-row cap; trim the todo file).`);
+    return lines.join("\n");
   }
-  return `Error: unknown TODO op '${op}' (use add/done/rm/list)`;
+  return `Error: unknown TODO op '${boundTodoEchoId(op)}' (use add/done/rm/list)`;
 }
 
 /** Read the project todo list (for the /todos TUI command). */

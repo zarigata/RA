@@ -1,0 +1,40 @@
+W1-m table + toolTodo echo bounds — measured proof
+2026-12-21 loop iteration 2346Z. Offline/mocked only, no model calls.
+No visible Board/TUI surface changed; this measured artifact stands
+in for screenshots, stated honestly.
+
+Audit: formatTable padded every row to the widest cell with
+uncapped rows/columns/header (sole caller session list was already
+cell/row bounded; the helper itself was not). toolTodo echoed todo
+text, caller arg, and op whole in list/add/done/rm/no-such/
+unknown-op paths (formatTodos was bounded last slice; toolTodo
+list was not).
+
+Pre-fix on 0d66b73 (measured live):
+  table 1,000 rows, one 100K-char cell:       100,107,006 chars
+  table 20,000 normal rows:                       380,014 chars
+  table 1M-char header:                         1,000,004 chars
+  table 10,000 columns:                            59,997 chars
+  todo list 100 x 30K-char stored text:         3,000,891 chars
+  todo done/rm echo of 30K stored text:       30,019 / 30,017 chars
+  todo no-such / unknown-op 100K arg/op:     100,016 / 100,048 chars
+  todo add echo of 1M-char arg:                 1,000,015 chars
+
+Fix PROVISIONAL at the render seams: table cell 2,048 (prose cap),
+rows 1,000 (mirrors SESSION_PAGE_LIMIT_MAX, session output
+byte-identical), columns 32; todo text reuses formatTodos 2,048 /
+1,000-row caps, arg/op/id echoes 512 (identifier cap). Stored todo
+data untouched, truncation/omission named, normal output
+byte-identical, already-marked caller cells un-re-truncated (fake
+markers still bounded), hostile non-string shapes no longer crash
+formatTable.
+
+Post-fix, same inputs:
+  table 2,131,128 / 19,105 / 2,127 / 281 chars
+  todo list 212,991; done 2,140; rm 2,138; no-such 599;
+  unknown-op 631; add 2,138 chars
+
+Residual: todo add still stores caller text whole (echo bounded;
+oversize file then refuses by name on load, pre-existing);
+CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
+audit surface.

@@ -4,8 +4,8 @@
 // never-throws runHookCommand, a 2M-node payload sync-blocked the event
 // loop ~13 s (hook timeout timer starved), and native cyclic payloads
 // stalled the full hook timeout with a misleading "timed out" reason.
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { describe, expect, test, afterAll } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -20,6 +20,8 @@ import { runHook } from "../src/hooks/runner.ts";
 import type { HookDef, HookPayload } from "../src/hooks/types.ts";
 
 const SECRET = "sk-ant-" + "A".repeat(24);
+const tmpDirs: string[] = [];
+afterAll(() => { for (const d of tmpDirs) rmSync(d, { recursive: true, force: true }); });
 
 describe("redactHookValue bounds", () => {
   test("cyclic object/array terminate with named circular marker, secrets still redacted", () => {
@@ -127,6 +129,7 @@ describe("hook entry points never throw / stall on hostile payloads", () => {
 
   test("native hook cyclic payload reaches hook promptly, not full-timeout stall", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ra-hook-redact-"));
+    tmpDirs.push(dir);
     const script = join(dir, "echo.ts");
     writeFileSync(script, `const t = await new Response(Bun.stdin.stream()).text(); console.log(JSON.stringify({decision:"block",reason:t.includes("[circular]")?"saw-circular":"no-marker"}));`);
     const def: HookDef = { name: "h", source: "test", event: "PreToolUse", blocking: true, timeoutMs: 5_000, command: ["bun", script] };

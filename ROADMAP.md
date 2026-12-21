@@ -2750,7 +2750,11 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     `ra/tests/hook-redact-bounds.test.ts` 12/0 registered offline
     (negative control pre-fix 0/1 import-absent + live repro),
     neighbours hooks/plugin-runtime/hooks-shadow/hook-matrix +
-    new 126/0; measured proof
+    new 126/0, full ra offline temp-HOME 5,246 pass / 4 fail
+    (386 files) — pack-inventory temp-HOME ×2 known env, tmp-leak
+    (new test's mkdtemp cleanup, fixed) + brand-inventory
+    (regen after commit so new files count as tracked), all four
+    solo green 36/0 -> effective 5,248/2-known-env; measured proof
     `docs/assets/w1m-hook-redact-bounds-hostile.txt`. No UI
     surface, no screenshots; anubis untouched. Residual next:
     CONFIG_FILE_MAX_BYTES owner call (above); remaining

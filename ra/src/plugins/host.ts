@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { PLUGINS_DIR } from "../paths.ts";
 import { redact } from "../../../anubis/src/redact.ts";
+import { redactHookValueCounted } from "../redact-value.ts";
 import { truncate } from "../../../anubis/src/truncate.ts";
 import { enhancePrompt } from "../tier.ts";
 import { roleDisplayName } from "../../../anubis/src/ui.ts";
@@ -49,13 +50,17 @@ export class PluginHost {
       if (tool !== "bash" && tool !== "read") return;
       const args = ((output as { args?: unknown }).args ?? (input as { args?: unknown }).args) as Record<string, string> | undefined;
       if (!args) return;
-      const r = redact(JSON.stringify(args));
-      if (r.count > 0) {
-        try {
-          (output as { args?: unknown }).args = JSON.parse(r.text);
-        } catch {
-          /* keep original */
-        }
+      // Bounded walker, never throws: the old redact(JSON.stringify(args))
+      // threw TypeError out of emit() on cyclic/BigInt args and scanned
+      // huge args unbounded (W1-m residual, proven 2026-12-21). Clean
+      // args keep identity; secret-bearing args get the redacted copy;
+      // unscannable args (truncated/circular/unreadable markers) fail
+      // closed PROVISIONAL with the bounded copy rather than executing
+      // content vibeguard could not fully inspect.
+      const r = redactHookValueCounted(args);
+      if (r.redactions > 0 || r.truncated) {
+        (output as { args?: unknown }).args = r.value;
+        console.error(`\x1b[2m[plugin] vibeguard redacted ${r.redactions} secret(s) in ${tool} args${r.truncated ? " (bounded: unscannable part replaced)" : ""}\x1b[0m`);
       }
     });
     this.on("message.part.updated", async (_input, output) => {

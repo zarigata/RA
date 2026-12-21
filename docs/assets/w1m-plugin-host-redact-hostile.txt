@@ -1,0 +1,50 @@
+W1-m residual: plugins/host.ts cyclic-args throw + hook key-name redaction (2026-12-21)
+Measured on this VM, Bun 1.4.4. No UI surface; this is the proof.
+Secret values never printed; leak checks are booleans.
+
+Pre-fix (a2650be): built-in tool.execute.before vibeguard in
+ra/src/plugins/host.ts ran redact(JSON.stringify(args)); the shared
+redactHookValue (ra/src/redact-value.ts) redacted values only, never
+key names. No production emitter of tool.execute.before on PluginHost
+today (agent.ts routes imported hooks via hook-shim), so reachability
+is contract-level via the exported PluginHost.emit — but emit has no
+try/catch, so the throw escapes to any caller:
+  cyclic bash args:    THREW TypeError (JSON.stringify cyclic) out of emit
+  BigInt bash args:    THREW TypeError (JSON.stringify BigInt) out of emit
+  5 MB bash arg:       110 ms unbounded stringify+regex scan,
+                       5,000,039 chars retained (scales linearly)
+  secret as key name:  redactHookValue leaked it verbatim into the
+                       hook payload (boolean leak check true);
+                       host JSON-text path caught keys but threw cyclic
+  negative controls:   clean args identity preserved, value secret
+                       redacted — both already correct pre-fix
+
+Fix: host routes args through redactHookValueCounted (new counted
+variant of the shared bounded walker). Clean args keep identity;
+secret-bearing args get the redacted copy; unscannable args
+(truncated/circular/unreadable/unserializable markers) fail closed
+PROVISIONAL with the bounded copy instead of executing content
+vibeguard could not fully inspect. Walker now redacts key names too
+(overlong/total-budget keys dropped whole, no fragment; keys count
+toward the total-char budget; redacted-key collisions later-wins,
+visible via placeholder; "__proto__" stays an own property).
+Caps unchanged PROVISIONAL: depth 32 / nodes 10,000 / string 65,536 /
+total 262,144 chars / key 1,024.
+
+Post-fix, same repro:
+  cyclic bash args:    no throw, self -> "[circular]"
+  BigInt bash args:    no throw, 10n -> "10"
+  5 MB bash arg:       0 ms, 49 chars out, "[truncated: ...]" marker,
+                       no secret fragment
+  secret as key name:  leak boolean false on both paths
+  clean identity / value-secret controls: unchanged
+
+Proof: ra/tests/plugin-host-redact-bounds.test.ts 13/0 registered in
+scripts/offline-tests.txt (negative control pre-fix 0 pass/1 fail
+import-absent + live repro above); neighbours hook-redact-bounds
+12/0, plugins+plugin-runtime+hooks-shadow+offline-list-drift 47/0.
+Residual next: CONFIG_FILE_MAX_BYTES owner call (director-gated,
+unchanged); remaining unbounded-surface audit (PluginHost.emit has
+no per-hook try/catch — a throwing plugin hook still escapes emit;
+Object.keys materializes before the node budget can stop it;
+legion/cache.ts + mcp-tasks.ts JSON.stringify(args) contract sites).

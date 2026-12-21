@@ -23,35 +23,52 @@ export const HOOK_PAYLOAD_MAX_TOTAL_CHARS = 262_144;
 interface Budget {
   nodes: number;
   chars: number;
+  redactions: number;
+  truncated: boolean;
 }
 
 /** Redact secret-shaped substrings from every string in the payload, bounded. Never throws. */
 export function redactHookValue<T>(value: T): T {
-  const budget: Budget = { nodes: 0, chars: 0 };
-  return walk(value, 0, new Set(), budget) as T;
+  return redactHookValueCounted(value).value;
+}
+
+/**
+ * Counted variant for callers that must know whether anything changed
+ * (e.g. plugins/host.ts keeps clean tool args identical and fails
+ * closed with the bounded copy when part of the input was unscannable:
+ * truncated=true means a named marker replaced real content).
+ */
+export function redactHookValueCounted<T>(value: T): { value: T; redactions: number; truncated: boolean } {
+  const budget: Budget = { nodes: 0, chars: 0, redactions: 0, truncated: false };
+  const out = walk(value, 0, new Set(), budget) as T;
+  return { value: out, redactions: budget.redactions, truncated: budget.truncated };
 }
 
 function walk(value: unknown, depth: number, ancestors: Set<object>, budget: Budget): unknown {
-  if (++budget.nodes > HOOK_PAYLOAD_MAX_NODES) return "[truncated: node budget]";
+  if (++budget.nodes > HOOK_PAYLOAD_MAX_NODES) { budget.truncated = true; return "[truncated: node budget]"; }
   if (typeof value === "string") {
     if (value.length > HOOK_PAYLOAD_MAX_STRING_CHARS || budget.chars + value.length > HOOK_PAYLOAD_MAX_TOTAL_CHARS) {
+      budget.truncated = true;
       return `[truncated: ${value.length} chars]`;
     }
     budget.chars += value.length;
-    return redact(value).text;
+    const r = redact(value);
+    budget.redactions += r.count;
+    return r.text;
   }
   if (value === null || value === undefined) return value;
   if (typeof value === "number" || typeof value === "boolean") return value;
-  if (typeof value === "bigint") return String(value);
-  if (typeof value !== "object") return "[unserializable]"; // function | symbol
-  if (ancestors.has(value)) return "[circular]";
-  if (depth >= HOOK_PAYLOAD_MAX_DEPTH) return "[truncated: depth]";
+  if (typeof value === "bigint") { budget.truncated = true; return String(value); }
+  if (typeof value !== "object") { budget.truncated = true; return "[unserializable]"; } // function | symbol
+  if (ancestors.has(value)) { budget.truncated = true; return "[circular]"; }
+  if (depth >= HOOK_PAYLOAD_MAX_DEPTH) { budget.truncated = true; return "[truncated: depth]"; }
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
       const out: unknown[] = [];
       for (let i = 0; i < value.length; i++) {
         if (budget.nodes > HOOK_PAYLOAD_MAX_NODES) {
+          budget.truncated = true;
           out.push("[truncated: node budget]");
           break;
         }
@@ -59,6 +76,7 @@ function walk(value: unknown, depth: number, ancestors: Set<object>, budget: Bud
         try {
           item = value[i];
         } catch {
+          budget.truncated = true;
           out.push("[unreadable]");
           continue;
         }
@@ -71,27 +89,52 @@ function walk(value: unknown, depth: number, ancestors: Set<object>, budget: Bud
     try {
       keys = Object.keys(value as Record<string, unknown>);
     } catch {
+      budget.truncated = true;
       return "[unreadable]";
     }
     for (const k of keys) {
       if (budget.nodes > HOOK_PAYLOAD_MAX_NODES) {
+        budget.truncated = true;
         out["[truncated]"] = "[truncated: node budget]";
         break;
+      }
+      // Key names are payload too: a secret used as a key must not
+      // leak (pre-fix only values were redacted). Overlong keys are
+      // dropped whole so no partial secret fragment survives, and an
+      // unbounded key cannot defeat the total-char budget at stringify.
+      // Two keys redacting to the same placeholder collide; the later
+      // value wins (named placeholders make the loss visible).
+      let key: string;
+      if (k.length > 1024 || budget.chars + k.length > HOOK_PAYLOAD_MAX_TOTAL_CHARS) {
+        budget.truncated = true;
+        key = `[truncated key: ${k.length} chars]`;
+      } else {
+        budget.chars += k.length;
+        const kr = redact(k);
+        budget.redactions += kr.count;
+        key = kr.text;
       }
       let v: unknown;
       try {
         v = (value as Record<string, unknown>)[k];
       } catch {
-        out[k] = "[unreadable]";
+        budget.truncated = true;
+        setOwn(out, key, "[unreadable]");
         continue;
       }
-      // Keys are field names, not redacted (pre-existing), but an
-      // unbounded key would defeat the total-char budget at stringify.
-      const key = k.length > 1024 ? `[truncated key: ${k.length} chars]` : k;
-      out[key] = walk(v, depth + 1, ancestors, budget);
+      setOwn(out, key, walk(v, depth + 1, ancestors, budget));
     }
     return out;
   } finally {
     ancestors.delete(value);
+  }
+}
+
+/** Assign without letting a "__proto__" key mutate the output's prototype. */
+function setOwn(out: Record<string, unknown>, key: string, v: unknown): void {
+  if (key === "__proto__") {
+    Object.defineProperty(out, key, { value: v, enumerable: true, writable: true, configurable: true });
+  } else {
+    out[key] = v;
   }
 }

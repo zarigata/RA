@@ -3024,8 +3024,13 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     offline (hostile counts, long-key near byte cap, prune cap,
     caller-set source scan forcing re-audit on a new caller);
     invariant comments at both writers; measured proof
-    `docs/assets/w1m-mcp-write-keys-audit.txt`. FULL NUMBERS
-    PENDING. No UI surface, no screenshots. Residual next:
+    `docs/assets/w1m-mcp-write-keys-audit.txt`. Proof: scoped
+    neighbours 38/0 (3 files); full ra offline temp-HOME 5,321
+    pass / 3 fail (396 files, 448 s) — pack-inventory temp-HOME
+    known env x2 + brand tracked-file recount, settled 19/0
+    solo real-HOME after regen -> effective 5,324/0; anubis
+    offline list 503 pass / 2 skip / 0 fail (49 files). No UI
+    surface, no screenshots. Residual next:
     CONFIG_FILE_MAX_BYTES owner call (director-gated); next
     W1-m audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.

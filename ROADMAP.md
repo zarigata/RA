@@ -2999,7 +2999,11 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     actual bytes read). Zero raw `readFileSync(` call sites remain in
     ra/src + anubis/src, source-scan pinned. Proof:
     `ra/tests/bounded-read-last-sites.test.ts` 4/0 registered offline
-    (negative control src-stashed 1/3), neighbours 107/0 (9 files);
+    (negative control src-stashed 1/3), neighbours 107/0 (9 files),
+    brand-inventory 12/0 after regen; full ra offline temp-HOME
+    5,317 pass / 2 fail (395 files, 439 s) — both pack-inventory
+    temp-HOME known env, settled 7/0 solo real-HOME -> effective
+    5,319/0; anubis 512 pass / 5 skip / 0 fail (51 files);
     measured proof `docs/assets/w1m-bounded-read-last-sites-hostile.txt`.
     No UI surface, no screenshots. Residual next: CONFIG_FILE_MAX_BYTES
     owner call (director-gated); writeApprovals/writeMcpToolCache

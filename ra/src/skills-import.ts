@@ -32,7 +32,7 @@
 // --yes; non-TTY without --yes installs nothing).
 
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, readFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync,
   renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -49,6 +49,7 @@ import {
   type ImportedFileRecord, type SkillImportManifest,
 } from "./skills-provenance.ts";
 import { readDirEntriesOrRefuse } from "./server/bounded-dir.ts";
+import { readFileBounded } from "./server/bounded-json.ts";
 
 // ponytail: RA_PLUGIN_HOME seam shared with skills.ts — prod callers never set it.
 const userHome = () => process.env.RA_PLUGIN_HOME ?? homedir();
@@ -216,7 +217,18 @@ function collectDir(root: string): StagedFile[] {
       if (total > IMPORT_CAPS.totalBytes) {
         refuse("invalid", `ra skills import: skill totals over the ${IMPORT_CAPS.totalBytes}-byte cap at '${rel}' — refusing (nothing installed)`);
       }
-      files.push({ rel, data: readFileSync(abs) });
+      // fd-capped read (W1-m): stat-cap then readFileSync loaded a
+      // file that grew / lied about size whole past the cap first.
+      const read = readFileBounded(abs, cap);
+      if (!read.ok)
+        refuse("invalid", read.reason === "too_large"
+          ? `ra skills import: '${rel}' is ${read.size} bytes, over the ${cap}-byte cap — refusing (nothing installed)`
+          : `ra skills import: '${rel}' could not be read (${read.reason}) — refusing (nothing installed)`);
+      total += read.bytes - st.size;
+      if (total > IMPORT_CAPS.totalBytes) {
+        refuse("invalid", `ra skills import: skill totals over the ${IMPORT_CAPS.totalBytes}-byte cap at '${rel}' — refusing (nothing installed)`);
+      }
+      files.push({ rel, data: read.buf });
       if (files.length > IMPORT_CAPS.fileCount) {
         refuse("invalid", `ra skills import: more than ${IMPORT_CAPS.fileCount} files — refusing (nothing installed)`);
       }
@@ -297,7 +309,12 @@ export function importSkill(sourceArg: string, opts: SkillImportOptions = {}): S
     if (st!.size > IMPORT_CAPS.skillMdBytes) {
       refuse("invalid", `ra skills import: '${sourceArg}' is ${st!.size} bytes, over the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap — refusing (nothing installed)`);
     }
-    const data = readFileSync(sourceAbs);
+    const read = readFileBounded(sourceAbs, IMPORT_CAPS.skillMdBytes);
+    if (!read.ok)
+      refuse("invalid", read.reason === "too_large"
+        ? `ra skills import: '${sourceArg}' is ${read.size} bytes, over the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap — refusing (nothing installed)`
+        : `ra skills import: '${sourceArg}' could not be read (${read.reason}) — refusing (nothing installed)`);
+    const data = read.buf;
     const raw = data.toString("utf-8");
     const fm = parseSkillFrontmatter(raw);
     if (!fm.name) {

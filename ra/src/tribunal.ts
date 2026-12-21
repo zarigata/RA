@@ -33,7 +33,8 @@
 // findings + evidence) is recorded in the run record and journalled.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { readFileBounded } from "./server/bounded-json.ts";
 import { join, relative } from "node:path";
 import { diffLines } from "./diff.ts";
 import { BudgetError } from "./exit-codes.ts";
@@ -169,8 +170,12 @@ export function collectGitDiff(cwd: string): FileDiff[] | null {
     for (const rel of untracked.slice(0, 50)) {
       try {
         const abs = join(cwd, rel);
-        if (statSync(abs).size > 200_000) continue;
-        const content = readFileSync(abs, "utf-8");
+        // fd-capped read (W1-m): stat-cap then readFileSync retained
+        // a lying-size untracked symlink (procfs, stat 0) whole —
+        // 10 MB / 228k lines past the 200k cap, proven live.
+        const read = readFileBounded(abs, 200_000);
+        if (!read.ok) continue;
+        const content = read.buf.toString("utf-8");
         if (content.includes("\0")) continue;
         files.push({ path: rel, before: null, after: content, addedLines: content.split("\n"), removedLines: [] });
       } catch { /* skip unreadable */ }

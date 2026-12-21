@@ -1,0 +1,12 @@
+W1-m bounded-read last sites — measured hostile proof 2026-12-21
+Pre-fix HEAD f93e438, live repro (bun, /proc/kallsyms lying size: stat 0, 10,148,337 bytes real):
+  tribunal collectGitDiff, untracked symlink -> /proc/kallsyms:
+    files: [["big.txt", after.length=10148337, addedLines=228708]]  (cap 200,000)
+  write-guard fingerprintFile("/proc/kallsyms"):
+    oversize:10148337:<mtime>  (read whole past 8 MiB cap before marker)
+Post-fix: tribunal excludes big.txt + huge.txt, keeps normal new.txt;
+write-guard marker size <= FINGERPRINT_MAX_BYTES+1; zero raw
+readFileSync( call sites remain in ra/src + anubis/src (source-scan test).
+Proof: ra/tests/bounded-read-last-sites.test.ts 4/0, negative control
+src-stashed 1 pass / 3 fail; neighbours 107/0 (9 files).
+Logic-only slice, no UI surface, no screenshots.

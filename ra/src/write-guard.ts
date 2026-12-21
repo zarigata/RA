@@ -14,7 +14,8 @@
 // the fingerprint and is always the named unblock.
 
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
+import { readFileBounded } from "./server/bounded-json.ts";
 
 /** abs path -> sha256 hex of content at read time, null = absent then. */
 export type ReadFingerprints = Map<string, string | null>;
@@ -64,9 +65,16 @@ export function fingerprintFile(abs: string): string | null {
   try { st = statSync(abs); } catch { return null; }
   if (!st.isFile()) return `nonfile:${st.size}:${st.mtimeMs}`;
   if (st.size > FINGERPRINT_MAX_BYTES) return `oversize:${st.size}:${st.mtimeMs}`;
-  const raw = readFileSync(abs);
-  if (raw.byteLength > FINGERPRINT_MAX_BYTES) return `oversize:${raw.byteLength}:${st.mtimeMs}`;
-  return fingerprintContent(raw);
+  // fd-capped read (W1-m): a lying-size file (procfs stat 0) was
+  // read whole past the cap before the oversize marker fired; a
+  // delete between stat and read threw raw instead of absent.
+  const read = readFileBounded(abs, FINGERPRINT_MAX_BYTES);
+  if (!read.ok) {
+    if (read.reason === "missing") return null;
+    if (read.reason === "too_large") return `oversize:${read.size ?? FINGERPRINT_MAX_BYTES + 1}:${st.mtimeMs}`;
+    return `unreadable:${st.size}:${st.mtimeMs}`;
+  }
+  return fingerprintContent(read.buf);
 }
 
 /** Record a precomputed fingerprint value (move of an oversize file). */

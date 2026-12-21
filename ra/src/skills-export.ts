@@ -11,7 +11,7 @@
 // like import; support files land inert (0644), symlinks refused.
 
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, readFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync,
   renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -19,7 +19,7 @@ import {
   discoverSkills, SKILL_MD_MAX_BYTES, type SkillDiscoveryOptions,
 } from "./skills.ts";
 import { IMPORT_MANIFEST } from "./skills-provenance.ts";
-import { readTextFileBounded } from "./server/bounded-json.ts";
+import { readFileBounded, readTextFileBounded } from "./server/bounded-json.ts";
 import { readDirEntriesOrRefuse } from "./server/bounded-dir.ts";
 import {
   droppedFieldsNote, portableExportSkillMd, type DroppedField,
@@ -105,7 +105,18 @@ function collectSupport(root: string): { files: StagedFile[]; excluded: string[]
       if (total > EXPORT_CAPS.totalBytes) {
         refuse("invalid", `ra skills export: support files total over the ${EXPORT_CAPS.totalBytes}-byte cap at '${rel}' — refusing (nothing exported)`);
       }
-      files.push({ rel, data: readFileSync(abs) });
+      // fd-capped read (W1-m): stat-cap then readFileSync loaded a
+      // file that grew / lied about size whole past the cap first.
+      const read = readFileBounded(abs, EXPORT_CAPS.fileBytes);
+      if (!read.ok)
+        refuse("invalid", read.reason === "too_large"
+          ? `ra skills export: '${rel}' is ${read.size} bytes, over the ${EXPORT_CAPS.fileBytes}-byte cap — refusing (nothing exported)`
+          : `ra skills export: '${rel}' could not be read (${read.reason}) — refusing (nothing exported)`);
+      total += read.bytes - st.size;
+      if (total > EXPORT_CAPS.totalBytes) {
+        refuse("invalid", `ra skills export: support files total over the ${EXPORT_CAPS.totalBytes}-byte cap at '${rel}' — refusing (nothing exported)`);
+      }
+      files.push({ rel, data: read.buf });
       if (files.length > EXPORT_CAPS.fileCount) {
         refuse("invalid", `ra skills export: more than ${EXPORT_CAPS.fileCount} support files — refusing (nothing exported)`);
       }

@@ -2985,6 +2985,26 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     call (director-gated); writeApprovals/writeMcpToolCache
     Object.keys on internally-bounded records (audit); next W1-m
     audit surface.
+  - [x] **W1-m residual: last raw readFileSync sites** (**DONE
+    2026-12-21 loop iteration**): the final six stat-cap-then-read-whole
+    sites (skills-import x2, skills-export, skills-remove inventory,
+    write-guard fingerprint, tribunal untracked) loaded lying-size /
+    grown files whole past their caps before refusing. Proven live on
+    f93e438: tribunal retained untracked symlink -> /proc/kallsyms as
+    10,148,337 chars / 228,708 lines past its 200,000 cap; write-guard
+    read 10.1 MB past its 8 MiB cap before the oversize marker. Fix:
+    all six on fd-capped readFileBounded with existing caps/messages
+    (remove capped at remaining byte budget; write-guard delete-race
+    now absent-null instead of raw throw; import/export totals count
+    actual bytes read). Zero raw `readFileSync(` call sites remain in
+    ra/src + anubis/src, source-scan pinned. Proof:
+    `ra/tests/bounded-read-last-sites.test.ts` 4/0 registered offline
+    (negative control src-stashed 1/3), neighbours 107/0 (9 files);
+    measured proof `docs/assets/w1m-bounded-read-last-sites-hostile.txt`.
+    No UI surface, no screenshots. Residual next: CONFIG_FILE_MAX_BYTES
+    owner call (director-gated); writeApprovals/writeMcpToolCache
+    Object.keys on internally-bounded records (audit); next W1-m
+    audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

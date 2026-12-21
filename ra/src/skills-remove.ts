@@ -30,7 +30,7 @@
 //     cleaning up a broken skill is the point. The plan says it is
 //     broken and why.
 
-import { existsSync, lstatSync, readFileSync, rmSync, type Dirent } from "node:fs";
+import { existsSync, lstatSync, rmSync, type Dirent } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
   parseSkillFrontmatter,
@@ -40,7 +40,7 @@ import {
   type SkillSource,
 } from "./skills.ts";
 import { sha256Hex, skillProvenance, type SkillProvenance } from "./skills-provenance.ts";
-import { readTextFileBounded } from "./server/bounded-json.ts";
+import { readFileBounded, readTextFileBounded } from "./server/bounded-json.ts";
 import { readDirEntriesOrRefuse, scanDirBounded } from "./server/bounded-dir.ts";
 import { skillUsageCounts, type SkillUsageCount } from "./skills-usage.ts";
 
@@ -254,7 +254,17 @@ function inventory(skillDir: string, name: string): Inventory {
             `ra skills remove: skill '${name}' folder ${skillDir} is too large to remove safely here (over ${REMOVE_CAPS.files} files or ${REMOVE_CAPS.bytes} bytes) — delete that one folder by hand if you mean it (nothing removed)`,
           );
         }
-        const data = readFileSync(child);
+        // fd-capped at the remaining byte budget (W1-m): stat-cap
+        // then readFileSync hashed a grown/lying-size file whole
+        // past REMOVE_CAPS.bytes before the refusal could fire.
+        const read = readFileBounded(child, REMOVE_CAPS.bytes - totalBytes);
+        if (!read.ok) {
+          throw new SkillRemoveError(
+            "too-large",
+            `ra skills remove: skill '${name}' folder ${skillDir} is too large to remove safely here (over ${REMOVE_CAPS.files} files or ${REMOVE_CAPS.bytes} bytes) — delete that one folder by hand if you mean it (nothing removed)`,
+          );
+        }
+        const data = read.buf;
         const sha = sha256Hex(data);
         if (childRel === "SKILL.md") skillMdSha256 = sha;
         rows.push(`file ${childRel} ${data.length} ${sha}`);

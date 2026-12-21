@@ -2,7 +2,8 @@
 // (scanHost / pingUrl / buildLanConfig / context table), no TUI, no process.exit.
 
 import { networkInterfaces } from "node:os";
-import { existsSync, readFileSync, appendFileSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, appendFileSync, writeFileSync, chmodSync } from "node:fs";
+import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { join } from "node:path";
 import { scanHost, scanSubnetBounded, buildLanConfig, LAN_PORTS, type DiscoveredHost } from "./lan.ts";
 import { saveRaConfig, loadRaConfig, type RaConfig } from "./config.ts";
@@ -180,12 +181,22 @@ export interface SaveChoice {
 }
 
 /** Save the lanes + merge provider entries in one saveRaConfig call (§5.5). */
+/** W1-m residual (2026-12-21, PROVISIONAL): the merge read was whole
+ *  unbounded — a fifo ra.json blocked setup save forever (timeout 124
+ *  proven), a huge one cost unbounded RSS. Oversize/non-regular now
+ *  refuses by name instead of falling into the corrupt path, which
+ *  would silently overwrite the user's config with a fresh merge. */
+export const SETUP_CONFIG_MERGE_MAX_BYTES = 16 * 1024 * 1024;
+
 export function saveSetupChoice(choice: SaveChoice): { configPath: string } {
   let cfg: RaConfig = {};
   const raPath = join(choice.root, "ra.json");
-  if (existsSync(raPath)) {
-    try { cfg = JSON.parse(readFileSync(raPath, "utf-8")) as RaConfig; } catch { cfg = {}; }
-  }
+  const bounded = readJsonFileBounded(raPath, SETUP_CONFIG_MERGE_MAX_BYTES);
+  if (bounded.ok) {
+    if (bounded.value && typeof bounded.value === "object" && !Array.isArray(bounded.value)) cfg = bounded.value as RaConfig;
+  } else if (bounded.reason === "too_large" || bounded.reason === "unreadable") {
+    throw new Error(`setup: refusing to overwrite ${raPath}: existing config is ${bounded.reason === "too_large" ? `${bounded.size} bytes (cap ${SETUP_CONFIG_MERGE_MAX_BYTES})` : "not a readable regular file"} — shrink or move it, then re-run setup`);
+  } // missing/invalid: fresh merge, as before
   if (choice.small) cfg.small_model = choice.small;
   if (choice.big) cfg.model = choice.big;
   // §5.5: merge provider entries — a found host updates its provider's

@@ -1,6 +1,7 @@
 // src/runner.ts — full dev task runner (pipeline stages → ollama)
 
-import { writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
+import { writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readTextFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { join } from "node:path";
 import { loadRaConfig, applyProjectOverride, applyEnvOverrides, type RaConfig } from "./config.ts";
 import { resolveRoleModel, resolveAll, formatAssignments, type RouterConfig } from "./router.ts";
@@ -111,14 +112,29 @@ export function ensureIndexHtmlBody(body: string): string {
   return `<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>RA</title></head><body>\n${t}\n</body></html>\n`;
 }
 
+/** Cap for artifact reads in ensureTaskArtifacts (W1-m, PROVISIONAL). */
+export const ARTIFACT_READ_MAX_BYTES = 4 * 1024 * 1024;
+
 /** Write stub artifacts when the model forgot fences — keeps RA RESULT files= nonempty */
 export function ensureTaskArtifacts(workDir: string, task: string, filesWritten: string[]): string[] {
   mkdirSync(workDir, { recursive: true });
   const wrote: string[] = [];
   const index = join(workDir, "index.html");
   const helloPy = join(workDir, "hello.py");
-  const hasIndex = (needle: string) =>
-    existsSync(index) && readFileSync(index, "utf-8").toLowerCase().includes(needle);
+  // W1-m residual (2026-12-21, PROVISIONAL): artifact reads were whole
+  // unbounded — a fifo index.html blocked ensureTaskArtifacts forever
+  // (timeout 124 proven), 60 MB cost 146 MB RSS. Oversize/non-regular
+  // artifact = present and untouchable: never stub over it (a fifo
+  // write would block too), never repair-rewrite it.
+  const readArtifact = (path: string): string | null => {
+    const r = readTextFileBounded(path, ARTIFACT_READ_MAX_BYTES);
+    return r.ok ? r.text : null;
+  };
+  const hasIndex = (needle: string) => {
+    if (!existsSync(index)) return false;
+    const body = readArtifact(index);
+    return body === null ? true : body.toLowerCase().includes(needle);
+  };
 
   const write = (path: string, body: string) => {
     writeFileSync(path, body.endsWith("\n") ? body : body + "\n", "utf-8");
@@ -133,17 +149,19 @@ export function ensureTaskArtifacts(workDir: string, task: string, filesWritten:
     write(index, `<!DOCTYPE html><html><head><title>Hello</title></head><body><h1>Hello World</h1></body></html>`);
   } else if (/\bhello\b/i.test(task)) {
     if (existsSync(helloPy)) {
-      const body = readFileSync(helloPy, "utf-8");
-      const fixed = ensureHelloPyBody(body);
-      if (fixed !== body) write(helloPy, fixed);
+      const body = readArtifact(helloPy);
+      if (body !== null) {
+        const fixed = ensureHelloPyBody(body);
+        if (fixed !== body) write(helloPy, fixed);
+      }
     } else if (!hasIndex("hello") && filesWritten.length === 0) {
       write(helloPy, HELLO_PY_STUB);
     }
   }
   // Repair incomplete HTML the model wrote without a doctype shell
   if (existsSync(index)) {
-    const body = readFileSync(index, "utf-8");
-    if (!/<!DOCTYPE\s+html/i.test(body)) {
+    const body = readArtifact(index);
+    if (body !== null && !/<!DOCTYPE\s+html/i.test(body)) {
       write(index, ensureIndexHtmlBody(body));
     }
   }

@@ -1,0 +1,20 @@
+W1-m anubis setup/runner/verify bounded reads — hostile proof 2026-12-21 (recorded/local, no paid runs)
+Pre-fix on a3a996e:
+- fifo index.html: ensureTaskArtifacts blocked, timeout exit 124 (6 s).
+- fifo ra.json: saveSetupChoice blocked, timeout exit 124 (6 s).
+- fifo page.html: verifyLastRun blocked, timeout exit 124 (6 s).
+- 60 MB index.html: stub/repair pass 146 ms, whole file read twice.
+Post-fix:
+- fifo index.html/hello.py: present-and-untouchable, no stub written
+  over it, returns [] fast; oversize index.html byte-untouched.
+- fifo/oversize ra.json: saveSetupChoice refuses by name
+  ("refusing to overwrite"), existing config untouched; corrupt
+  config still fresh-merges as before.
+- fifo html/js: verify fails by name (not a regular file); huge html
+  still doctype-checked via 64 KiB head read; oversize js fails by
+  name with size and cap.
+- anubis/tests/artifact-bounded.test.ts 13/0 (negative control
+  pre-fix: cap exports absent, suite fails at import; live fifo
+  repro above).
+Caps PROVISIONAL: setup merge 16 MiB, runner artifact 4 MiB,
+verify artifact 4 MiB, verify html head 64 KiB.

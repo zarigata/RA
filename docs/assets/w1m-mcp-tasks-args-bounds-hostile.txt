@@ -1,0 +1,34 @@
+W1-m residual: mcp-tasks startMcpTask args bounds (2026-12-21)
+Measured on this VM, Bun 1.4.4. No UI surface; this is the proof.
+Secret values never printed; leak checks are booleans.
+
+Pre-fix (d4cf501): startMcpTask measured args with
+Buffer.byteLength(JSON.stringify(args)) before the 64 KiB cap.
+Live repro (mocked pool):
+  cyclic args:        raw TypeError escaped (not McpTaskError)
+  BigInt args:        raw TypeError escaped
+  throwing getter:    raw Error escaped, secret in message propagated
+  throwing toJSON:    raw Error escaped, secret in message propagated
+  50 MB string arg:   fully serialised (~215 ms) before cap refusal
+  deep-but-small:     passed the byte check, left to downstream
+                      JSON-RPC serialisation / peer depth limits
+
+Fix (PROVISIONAL semantics): bounded iterative pre-flight walker
+(measureArgsBytes) counting exact JSON bytes (escapes/unicode/lone
+surrogates, droppable undefined/function/symbol, array holes, DAG
+shared refs legal), aborting as soon as the 64 KiB cap is crossed
+(huge strings refused by length, never scanned whole), refusing
+cyclic/BigInt/unreadable/toJSON-throwing args by name without echoing
+their errors, depth cap 256. toJSON is invoked once here and again by
+transport serialisation, so a stateful toJSON can still differ
+between measure and send; transport body bounds remain the backstop.
+Object.keys still materialises a huge key list before counting
+(named residual, shared with the redact walker).
+
+Proof: ra/tests/mcp-tasks-args-bounds.test.ts 8/0, registered
+offline; negative control (fix stashed) 4 pass / 4 fail — cyclic,
+BigInt, throwing getter/toJSON, and deep-nesting pins fail on old
+code; boundary (==cap accepted, cap+1 refused), legit shapes (DAG,
+Date, droppables, holes), huge-string and many-keys refusals pass
+both ways as regression pins. Scoped neighbours: mcp-tasks suite
+green alongside (15/0 across both files).

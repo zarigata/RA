@@ -264,6 +264,128 @@ function resolveTicket(
   return { path, tickets, key, ticket };
 }
 
+const ARGS_MAX_DEPTH = 256;
+
+/** Exact JSON byte length of a string literal without materialising it:
+ *  quotes + UTF-8 bytes + escape expansion (\" \\ \b\f\n\r\t = +1,
+ *  other control chars = +5 for \u00XX; lone surrogates = +5). */
+function jsonStringBytes(s: string, budget: number): number {
+  // Every code unit costs >= 1 JSON byte, so length alone can refuse
+  // without scanning a huge string; the scan also aborts past budget.
+  if (s.length + 2 > budget) return s.length + 2;
+  let bytes = 2 + Buffer.byteLength(s, "utf8");
+  if (bytes > budget) return bytes;
+  for (let i = 0; i < s.length; i++) {
+    if ((i & 4095) === 4095 && bytes > budget) return bytes;
+    const c = s.charCodeAt(i);
+    if (c === 0x22 || c === 0x5c || c === 0x08 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d)
+      bytes += 1;
+    else if (c < 0x20) bytes += 5;
+    else if (c >= 0xd800 && c <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) i++; // valid pair: byteLength already counted 4
+      else bytes += 3; // lone surrogate: 3-byte replacement in byteLength, 6 escaped
+    } else if (c >= 0xdc00 && c <= 0xdfff) bytes += 3;
+  }
+  return bytes;
+}
+
+/** Bounded pre-flight size of task arguments (W1-m): the old
+ *  Buffer.byteLength(JSON.stringify(args)) materialised the whole
+ *  payload before the 64 KiB cap and let cyclic/BigInt/throwing
+ *  getter/toJSON args escape as raw TypeError/Error (secret-bearing
+ *  messages included) instead of the refused-by-name contract every
+ *  other startMcpTask validation keeps. This iterative walker counts
+ *  exact JSON bytes, aborts as soon as the cap is crossed, and refuses
+ *  non-serialisable args by name without echoing their errors.
+ *  PROVISIONAL: depth cap 256 (downstream JSON-RPC serialisation and
+ *  peers are not depth-proof); toJSON is invoked once here and again
+ *  by transport serialisation, so a stateful toJSON can still differ
+ *  between measure and send — transport body bounds remain the backstop. */
+function measureArgsBytes(args: unknown): number {
+  const refuse = (why: string): never => {
+    throw new McpTaskError(`MCP tasks/create refused by name: arguments ${why}`);
+  };
+  let bytes = 0;
+  const add = (n: number): void => {
+    bytes += n;
+    if (bytes > MCP_TASK_ARGS_MAX_BYTES)
+      refuse(`are over the 64 KiB limit (>${MCP_TASK_ARGS_MAX_BYTES} bytes, measured without serialising)`);
+  };
+  // Stack entries: [value, depth, inArray]; exit markers pop ancestors
+  // so shared (DAG) refs stay legal while true cycles refuse.
+  type Entry = { v: unknown; depth: number; inArray: boolean } | { exit: object };
+  const ancestors = new Set<object>();
+  const stack: Entry[] = [{ v: args, depth: 0, inArray: false }];
+  while (stack.length) {
+    const entry = stack.pop()!;
+    if ("exit" in entry) { ancestors.delete(entry.exit); continue; }
+    let v = entry.v;
+    if (v !== null && (typeof v === "object" || typeof v === "function")) {
+      let toJSON: unknown;
+      try { toJSON = (v as { toJSON?: unknown }).toJSON; }
+      catch { refuse("are not JSON-serialisable (unreadable toJSON)"); }
+      if (typeof toJSON === "function") {
+        try { v = (toJSON as () => unknown).call(v); }
+        catch { refuse("are not JSON-serialisable (toJSON threw)"); }
+      }
+    }
+    if (v === null) { add(4); continue; }
+    switch (typeof v) {
+      case "string": add(jsonStringBytes(v, MCP_TASK_ARGS_MAX_BYTES - bytes)); continue;
+      case "number": add(Number.isFinite(v) ? String(v).length : 4); continue;
+      case "boolean": add(v ? 4 : 5); continue;
+      case "bigint": refuse("are not JSON-serialisable (BigInt value)");
+      case "undefined": case "function": case "symbol":
+        add(entry.inArray ? 4 : 0); continue; // dropped in objects, null in arrays
+      case "object": break;
+      default: refuse("are not JSON-serialisable");
+    }
+    const obj = v as object;
+    if (entry.depth > ARGS_MAX_DEPTH)
+      refuse(`nest deeper than ${ARGS_MAX_DEPTH} levels`);
+    if (ancestors.has(obj)) refuse("are not JSON-serialisable (cyclic structure)");
+    ancestors.add(obj);
+    stack.push({ exit: obj });
+    if (Array.isArray(obj)) {
+      add(2 + Math.max(0, obj.length - 1)); // brackets + commas
+      for (let i = obj.length - 1; i >= 0; i--) {
+        let item: unknown;
+        try { item = obj[i]; } catch { refuse("are not JSON-serialisable (unreadable element)"); }
+        stack.push({ v: item, depth: entry.depth + 1, inArray: true });
+      }
+    } else {
+      let keys: string[];
+      try { keys = Object.keys(obj); }
+      catch { refuse("are not JSON-serialisable (unreadable keys)"); }
+      add(2);
+      let first = true;
+      for (let i = keys.length - 1; i >= 0; i--) {
+        const key = keys[i]!;
+        let item: unknown;
+        try { item = (obj as Record<string, unknown>)[key]; }
+        catch { refuse("are not JSON-serialisable (unreadable property)"); }
+        // undefined/function/symbol values are dropped with their key;
+        // toJSON-bearing values are measured post-toJSON above, so only
+        // plain droppables skip here (a toJSON returning undefined is
+        // counted as 0 + key — a bounded over-count, never under).
+        if (item === undefined || typeof item === "symbol") continue;
+        if (typeof item === "function") {
+          let fnToJSON: unknown;
+          try { fnToJSON = (item as { toJSON?: unknown }).toJSON; }
+          catch { refuse("are not JSON-serialisable (unreadable toJSON)"); }
+          if (typeof fnToJSON !== "function") continue;
+          // fall through: measured via toJSON
+        }
+        add(jsonStringBytes(key, MCP_TASK_ARGS_MAX_BYTES - bytes) + 1 + (first ? 0 : 1)); // key + colon + comma
+        first = false;
+        stack.push({ v: item, depth: entry.depth + 1, inArray: false });
+      }
+    }
+  }
+  return bytes;
+}
+
 /** Start a long server op; returns the ticket immediately (no waiting). */
 export async function startMcpTask(
   server: string, cfg: McpServerEntry, operation: string,
@@ -274,9 +396,7 @@ export async function startMcpTask(
     throw new McpTaskError(`MCP tasks/create refused by name: invalid operation name '${operation.slice(0, 64)}'`);
   if (label !== undefined && (!NAME_RE.test(label) || label.length > 128))
     throw new McpTaskError(`MCP tasks/create refused by name: invalid ticket label '${label.slice(0, 64)}' (letters, digits, - and _)`);
-  const argsBytes = Buffer.byteLength(JSON.stringify(args) ?? "{}", "utf8");
-  if (argsBytes > MCP_TASK_ARGS_MAX_BYTES)
-    throw new McpTaskError(`MCP tasks/create refused by name: arguments are ${argsBytes} bytes, over the 64 KiB limit`);
+  measureArgsBytes(args); // refuses by name: over-cap / non-serialisable
   const path = storeOf(opts);
   const tickets = readMcpTaskStore(path);
   const fingerprint = mcpConfigFingerprint(cfg, ctxOf(opts));

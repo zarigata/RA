@@ -506,14 +506,73 @@ function formalReview(input: { cwd: string; resolved: ResolvedIntelligence; file
 
 export type ModelReviewTransport = (model: string, prompt: string) => Promise<{ content: string; model: string; usage?: { prompt_tokens?: number; completion_tokens?: number } | null }>;
 
-function renderDiffForReview(files: FileDiff[], cap = 6000): string {
-  const parts: string[] = [];
-  for (const f of files) {
-    parts.push(`--- ${f.path} (+${f.addedLines.length} -${f.removedLines.length})`);
-    for (const l of f.removedLines.slice(0, 40)) parts.push(`- ${l}`);
-    for (const l of f.addedLines.slice(0, 60)) parts.push(`+ ${l}`);
+/** Tribunal model-review prompt/reply bounds (W1-m residual named
+ *  2026-12-21 1946Z, PROVISIONAL): task summary, acceptance
+ *  criteria and deterministic findings were joined whole into the
+ *  reviewer prompt, the diff render built every part before
+ *  slicing, and the provider reply was regex-matched, JSON-parsed
+ *  and detail-joined whole — proven live 2026-12-21 on 4b6310a:
+ *  847,249,984-char prompt, 81,940,038-char finding detail, and a
+ *  non-array `findings` reply threw TypeError out of runTribunal.
+ *  Caps bound prompt sections and reply retention; truncation and
+ *  omission are named with exact lengths/counts, normal/at-cap
+ *  prompts byte-identical, a block finding past the retention cap
+ *  still fails the change, and an over-cap or malformed reply is
+ *  skipped honestly (deterministic verdict stands, as before). */
+export const TRIBUNAL_REVIEW_TASK_MAX_CHARS = 2_048;
+export const TRIBUNAL_REVIEW_CRITERIA_MAX = 16;
+export const TRIBUNAL_REVIEW_CRITERION_MAX_CHARS = 512;
+export const TRIBUNAL_REVIEW_FINDINGS_MAX = 32;
+export const TRIBUNAL_REVIEW_FINDING_MAX_CHARS = 512;
+export const TRIBUNAL_REVIEW_REPLY_MAX_CHARS = 65_536;
+export const TRIBUNAL_REVIEW_REPLY_FINDINGS_MAX = 32;
+export const TRIBUNAL_REVIEW_REPLY_DETAIL_MAX_CHARS = 2_048;
+
+function boundReviewText(text: string, cap: number, label: string): string {
+  if (text.length <= cap) return text;
+  return `${text.slice(0, cap)}… [${label} truncated: ${text.length} chars exceeds the ${cap}-char review cap]`;
+}
+
+function boundReviewList(items: string[], maxItems: number, itemCap: number, label: string, total = items.length): string {
+  const shown = items.slice(0, maxItems).map((t) => boundReviewText(t, itemCap, label));
+  if (total > maxItems) {
+    shown.push(`…and ${total - maxItems} more ${label}(s) not shown (${total} total)`);
   }
-  return parts.join("\n").slice(0, cap);
+  return shown.join("; ");
+}
+
+function renderDiffForReview(files: FileDiff[], cap = 6000): string {
+  // Total length computed arithmetically so an over-cap diff is
+  // never fully built just to be sliced (W1-m).
+  let total = 0;
+  let partCount = 0;
+  for (const f of files) {
+    total += `--- ${f.path} (+${f.addedLines.length} -${f.removedLines.length})`.length;
+    partCount++;
+    for (const l of f.removedLines.slice(0, 40)) { total += 2 + l.length; partCount++; }
+    for (const l of f.addedLines.slice(0, 60)) { total += 2 + l.length; partCount++; }
+  }
+  if (partCount > 0) total += partCount - 1;
+  const marker = total > cap ? `\n… [diff truncated: ${total} chars exceeds the ${cap}-char review cap]` : "";
+  const bodyCap = cap - marker.length;
+  const parts: string[] = [];
+  let built = 0;
+  outer: for (const f of files) {
+    const lines = [`--- ${f.path} (+${f.addedLines.length} -${f.removedLines.length})`];
+    for (const l of f.removedLines.slice(0, 40)) lines.push(`- ${l}`);
+    for (const l of f.addedLines.slice(0, 60)) lines.push(`+ ${l}`);
+    for (const line of lines) {
+      const sep = parts.length ? 1 : 0;
+      if (built + sep + line.length > bodyCap) {
+        const room = bodyCap - built - sep;
+        if (room > 0) parts.push(line.slice(0, room));
+        break outer;
+      }
+      parts.push(line);
+      built += sep + line.length;
+    }
+  }
+  return parts.join("\n") + marker;
 }
 
 async function modelReview(input: {
@@ -541,11 +600,24 @@ async function modelReview(input: {
     };
   }
   if (!input.transport) return { info: { status: "skipped", reviewerModel, level, reason: "no model-review transport available" } };
+  const deterministicFindings: string[] = [];
+  let deterministicTotal = 0;
+  for (const r of input.deterministic) {
+    for (const f of r.findings) {
+      deterministicTotal++;
+      if (deterministicFindings.length < TRIBUNAL_REVIEW_FINDINGS_MAX) {
+        deterministicFindings.push(`${r.role}/${f.rule}: ${f.detail}`);
+      }
+    }
+  }
+  const deterministicText = deterministicTotal === 0
+    ? "none"
+    : boundReviewList(deterministicFindings, TRIBUNAL_REVIEW_FINDINGS_MAX, TRIBUNAL_REVIEW_FINDING_MAX_CHARS, "deterministic finding", deterministicTotal);
   const prompt = [
     "You are an independent code reviewer. You did not write this change. Review the diff for correctness, maintainability, complexity, and security defects.",
-    `Task: ${input.taskSummary}`,
-    `Acceptance criteria: ${input.acceptanceCriteria.join("; ") || "(none recorded)"}`,
-    `Deterministic findings so far: ${input.deterministic.flatMap((r) => r.findings.map((f) => `${r.role}/${f.rule}: ${f.detail}`)).join("; ") || "none"}`,
+    `Task: ${boundReviewText(input.taskSummary, TRIBUNAL_REVIEW_TASK_MAX_CHARS, "task summary")}`,
+    `Acceptance criteria: ${input.acceptanceCriteria.length ? boundReviewList(input.acceptanceCriteria, TRIBUNAL_REVIEW_CRITERIA_MAX, TRIBUNAL_REVIEW_CRITERION_MAX_CHARS, "acceptance criterion") : "(none recorded)"}`,
+    `Deterministic findings so far: ${deterministicText}`,
     "Diff (sanitized):",
     sanitizeText(renderDiffForReview(input.files)).text,
     'Reply with one JSON object only: {"verdict":"pass"|"fail","findings":[{"severity":"block"|"warn","detail":"..."}]}',
@@ -561,18 +633,33 @@ async function modelReview(input: {
     // reviewer — swallowing it would let the run keep spending
     // past its cap (ROADMAP 509 residual).
     if (e instanceof BudgetError) throw e;
-    return { info: { status: "skipped", reviewerModel, level, reason: `model review unavailable (gateway/budget/provider): ${e instanceof Error ? e.message.slice(0, 160) : String(e)}` } };
+    return { info: { status: "skipped", reviewerModel, level, reason: `model review unavailable (gateway/budget/provider): ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}` } };
   }
-  let parsed: { verdict?: string; findings?: Array<{ severity?: string; detail?: string }> };
+  if (typeof reply?.content !== "string" || reply.content.length > TRIBUNAL_REVIEW_REPLY_MAX_CHARS) {
+    const size = typeof reply?.content === "string" ? `${reply.content.length} chars exceeds the ${TRIBUNAL_REVIEW_REPLY_MAX_CHARS}-char review reply cap` : "reply content is not text";
+    return { info: { status: "skipped", reviewerModel, level, reason: `model review reply oversized/malformed (${size}) — deterministic verdict stands` } };
+  }
+  let parsed: { verdict?: unknown; findings?: unknown };
   try {
     const m = reply.content.match(/\{[\s\S]*\}/);
     parsed = JSON.parse(m?.[0] ?? "") as typeof parsed;
   } catch {
     return { info: { status: "skipped", reviewerModel, level, reason: "model review reply unparseable — deterministic verdict stands" } };
   }
-  const findings = (parsed.findings ?? []).filter((f) => f.detail);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || (parsed.findings !== undefined && !Array.isArray(parsed.findings))) {
+    return { info: { status: "skipped", reviewerModel, level, reason: "model review reply malformed (findings is not a list) — deterministic verdict stands" } };
+  }
+  const findings = ((parsed.findings ?? []) as unknown[]).filter(
+    (f): f is { severity?: unknown; detail: string } =>
+      !!f && typeof f === "object" && typeof (f as { detail?: unknown }).detail === "string" && !!(f as { detail: string }).detail,
+  );
   if (parsed.verdict === "fail" || findings.some((f) => f.severity === "block")) {
-    const detail = findings.map((f) => f.detail).join("; ") || "model reviewer returned fail without findings";
+    // Blocks first so the retention cap can never hide one; the
+    // fail decision above already scanned every finding.
+    const ordered = findings.length > TRIBUNAL_REVIEW_REPLY_FINDINGS_MAX
+      ? [...findings.filter((f) => f.severity === "block"), ...findings.filter((f) => f.severity !== "block")]
+      : findings;
+    const detail = boundReviewList(ordered.map((f) => f.detail), TRIBUNAL_REVIEW_REPLY_FINDINGS_MAX, TRIBUNAL_REVIEW_REPLY_DETAIL_MAX_CHARS, "model review finding") || "model reviewer returned fail without findings";
     return {
       info: { status: "applied", reviewerModel, level, reason: `model review (${level} ${reviewerModel}) failed the change` },
       finding: { severity: "block", rule: "model-review-fail", detail: `independent model review (${reviewerModel}): ${detail}` },

@@ -1,0 +1,21 @@
+W1-m tribunal model-review prompt/reply bounds — measured proof
+2026-12-21 loop iteration 2016Z. Mocked transport only, no model calls.
+
+Pre-fix on 4b6310a (task 8,388,608 chars + 100 criteria x 8,388,608):
+  reviewer prompt:        847,249,984 chars
+  reply 10,000 findings x 8,192-char details:
+  model-review-fail detail retained: 81,940,038 chars
+  reply findings:"nope" (non-array): TypeError thrown out of runTribunal
+
+Post-fix, same inputs:
+  reviewer prompt:        12,078 chars (task/criteria truncation +
+                          omission named with exact lengths/counts)
+  oversized reply (>65,536 chars): skipped, reason names exact size,
+                          deterministic verdict stands
+  non-array findings:     skipped malformed, no throw
+  late block (finding 100/100): still fails, shown first, omission named
+  normal prompt:          byte-identical to pre-bound output (test-pinned)
+
+Caps PROVISIONAL: task 2,048; criteria 16 x 512; deterministic
+findings 32 x 512; diff render 6,000 (early-bounded, exact total
+named); reply 65,536; reply findings retained 32 x 2,048.

@@ -1,0 +1,33 @@
+W1-m --output-schema pattern ReDoS budget (2026-12-21 loop 1716Z)
+Surface: ra/src/output-schema.ts pattern checks — the residual named
+by the 1616Z/1646Z slices. Pattern is caller schema (capped 1024
+chars), value is model output; a single hostile pairing is bounded
+by JSC's regex watchdog, but an items schema repeats it per element.
+Proven live on 02fdd62:
+1. Single check: "a"*60+"b" vs (a+)+$ took 692 ms and reported
+   "does not match pattern" (watchdog abort reads as no-match).
+2. 20 such array items hung validateAgainstSchema past 15 s
+   (killed; ~0.7 s x N, unbounded in N up to the 4 Mi answer cap).
+Fix PROVISIONAL, refusals named, totals exact:
+SCHEMA_PATTERN_BUDGET_MS = 1000 total pattern-check time per
+validation, deadline checked between checks (same shape as the
+legion grep worker budget). Checks past the budget are skipped and
+summarised once with the exact skipped count ("pattern check budget
+of 1000 ms exceeded; N pattern check(s) skipped (not passed, not
+mismatched)"), kept unconditionally past the retention cap.
+Compiled patterns cached per validation (cap 128 entries; invalid
+patterns cached as null, still named per item). Normal messages
+byte-unchanged; 5000 legit pattern items still pass clean.
+Residual: a single check's watchdog abort is indistinguishable from
+a true no-match in JSC, so one hostile check can still burn ~0.7 s
+and misreport as mismatch; budget bounds the multiplication.
+Proof: ra/tests/output-schema-bounds.test.ts 15/0 (2 new: hostile
+20-item array bounded with mismatches+skipped=20 exact, 5000 legit
+items pass + invalid named per item; negative control pre-fix live
+hang >15 s on 02fdd62); neighbours front-door-misc 17/0 (scoped
+32/0). Full ra offline 4 chunks temp-HOME: 5,875 pass / 2 skip /
+4 fail (450 files as bun counted) — 2 pack-inventory temp-HOME env
++ swarm and P12.5 CLI 5 s contention timeouts, all solo real-HOME
+green (17/0 across the 3 files) -> effective 5,879/0/2skip.
+Anubis 512 pass / 5 skip / 0 fail (51 files). No UI surface, no
+screenshots.

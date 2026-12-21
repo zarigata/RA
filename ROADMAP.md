@@ -3188,6 +3188,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     screenshots. Residual next: pattern ReDoS within cap (caller
     schema); CONFIG_FILE_MAX_BYTES owner call (director-gated);
     next W1-m audit surface.
+  - [x] **W1-m residual: --output-schema pattern ReDoS budget**
+    (**DONE 2026-12-21 loop iteration 1716Z**): residual named
+    above, same surface `ra/src/output-schema.ts` — pattern capped
+    1024 chars but checks multiplied per array item. Proven live
+    on 02fdd62: single `(a+)+$` vs 60 a's+b 692 ms (JSC watchdog,
+    abort misreported as mismatch), 20 such items hung validation
+    past 15 s. Fix PROVISIONAL: SCHEMA_PATTERN_BUDGET_MS=1000 total
+    pattern time per validation, deadline between checks (legion
+    grep shape); past-budget checks skipped + named once with exact
+    skipped count (kept past retention cap, never silent pass);
+    compiled-pattern cache per validation (128 entries, invalid
+    still named per item); normal messages unchanged, 5,000 legit
+    pattern items pass. Proof:
+    `ra/tests/output-schema-bounds.test.ts` 15/0 (2 new, negative
+    control pre-fix live hang), neighbours front-door-misc 17/0;
+    full ra offline 4 chunks temp-HOME 5,875 pass / 2 skip / 4
+    fail — 2 pack-inventory temp-HOME env + swarm/P12.5-CLI 5 s
+    contention timeouts, solo real-HOME 17/0 -> effective
+    5,879/0/2skip (450 files as bun counted); anubis 512 pass /
+    5 skip / 0 fail (51 files); measured proof
+    `docs/assets/w1m-pattern-budget.txt`. No UI surface, no
+    screenshots. Residual next: single-check watchdog abort still
+    reads as mismatch (indistinguishable in JSC);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
+    audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

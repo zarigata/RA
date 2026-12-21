@@ -31,6 +31,18 @@ export const SCHEMA_MAX_PATTERN_CHARS = 1024;
 // cap); refusal is named with the exact size, never a silent
 // "no JSON answer".
 export const SCHEMA_MAX_ANSWER_CHARS = 4 * 1024 * 1024;
+// W1-m follow-up (2026-12-21): pattern ReDoS multiplication — the
+// pattern is caller schema and the value is model output, but one
+// hostile pairing ((a+)+$ vs 60 a's + b) burns ~0.7 s in JSC's regex
+// watchdog, and an items schema repeats it per element: proven live
+// on 02fdd62, 20 such items hung validation past 15 s. Total pattern
+// time across one validation is budgeted PROVISIONAL; checks past
+// the budget are skipped and named with an exact skipped count,
+// never silently passed or misreported as mismatches. A single check
+// stays bounded by the engine watchdog (its abort still reads as a
+// mismatch — residual, indistinguishable from a true no-match).
+export const SCHEMA_PATTERN_BUDGET_MS = 1000;
+const SCHEMA_PATTERN_CACHE_MAX = 128;
 const SCHEMA_PREVIEW_CHARS = 200;
 const SCHEMA_PATH_KEY_CHARS = 128;
 
@@ -68,6 +80,9 @@ function pathKey(key: string): string {
 interface ViolationSink {
   kept: SchemaViolation[];
   total: number;
+  patternDeadline: number | null;
+  patternSkipped: number;
+  patternCache: Map<string, RegExp | null>;
 }
 
 function pushViolation(sink: ViolationSink, path: string, message: string): void {
@@ -111,10 +126,17 @@ function validateInto(value: unknown, schema: unknown, path: string, depth: numb
     if (typeof s.pattern === "string") {
       if (s.pattern.length > SCHEMA_MAX_PATTERN_CHARS) {
         pushViolation(sink, path, `schema pattern exceeds ${SCHEMA_MAX_PATTERN_CHARS} chars (${s.pattern.length} given); refusing to compile it`);
+      } else if (sink.patternDeadline !== null && Date.now() > sink.patternDeadline) {
+        sink.patternSkipped++;
       } else {
-        let re: RegExp | null = null;
-        try { re = new RegExp(s.pattern); } catch { pushViolation(sink, path, `schema pattern is invalid: ${previewJson(s.pattern)}`); }
-        if (re && !re.test(value)) pushViolation(sink, path, `does not match pattern ${previewJson(s.pattern)}`);
+        if (sink.patternDeadline === null) sink.patternDeadline = Date.now() + SCHEMA_PATTERN_BUDGET_MS;
+        let re = sink.patternCache.get(s.pattern);
+        if (re === undefined) {
+          try { re = new RegExp(s.pattern); } catch { re = null; }
+          if (sink.patternCache.size < SCHEMA_PATTERN_CACHE_MAX) sink.patternCache.set(s.pattern, re);
+        }
+        if (re === null) pushViolation(sink, path, `schema pattern is invalid: ${previewJson(s.pattern)}`);
+        else if (!re.test(value)) pushViolation(sink, path, `does not match pattern ${previewJson(s.pattern)}`);
       }
     }
   }
@@ -148,8 +170,14 @@ function validateInto(value: unknown, schema: unknown, path: string, depth: numb
 }
 
 export function validateAgainstSchema(value: unknown, schema: unknown, path = "$"): SchemaViolation[] {
-  const sink: ViolationSink = { kept: [], total: 0 };
+  const sink: ViolationSink = { kept: [], total: 0, patternDeadline: null, patternSkipped: 0, patternCache: new Map() };
   validateInto(value, schema, path, 0, sink);
+  if (sink.patternSkipped > 0) {
+    // Kept unconditionally (like the total summary below): a skipped
+    // check must never vanish behind the retention cap.
+    sink.total++;
+    sink.kept.push({ path, message: `pattern check budget of ${SCHEMA_PATTERN_BUDGET_MS} ms exceeded; ${sink.patternSkipped} pattern check(s) skipped (not passed, not mismatched)` });
+  }
   if (sink.total > sink.kept.length) {
     sink.kept.push({
       path,

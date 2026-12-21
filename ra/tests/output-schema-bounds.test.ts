@@ -12,6 +12,7 @@ import {
   SCHEMA_MAX_ANSWER_CHARS,
   SCHEMA_MAX_DEPTH,
   SCHEMA_MAX_PATTERN_CHARS,
+  SCHEMA_PATTERN_BUDGET_MS,
   SCHEMA_MAX_VIOLATIONS,
   validateAgainstSchema,
 } from "../src/output-schema.ts";
@@ -146,6 +147,35 @@ describe("output-schema bounds (W1-m)", () => {
     expect(checkOutputSchema(atCap, { type: "object" }).ok).toBe(true);
     const fenced = "```json\n{\"a\":1}\n```";
     expect(extractJsonAnswer(fenced)).toEqual({ a: 1 });
+  });
+
+  test("hostile pattern per item is budget-bounded, skips named exactly", () => {
+    // Pre-fix (02fdd62): 20 items of 60 a's + b vs (a+)+$ hung past
+    // 15 s (each check ~0.7 s in the engine watchdog, multiplied).
+    const items = Array.from({ length: 20 }, () => "a".repeat(60) + "b");
+    const schema = { type: "array", items: { type: "string", pattern: "(a+)+$" } };
+    const t0 = Date.now();
+    const v = validateAgainstSchema(items, schema);
+    const elapsed = Date.now() - t0;
+    expect(elapsed).toBeLessThan(SCHEMA_PATTERN_BUDGET_MS + 4000);
+    const summary = v.find((x) => x.message.includes("pattern check budget"));
+    expect(summary).toBeDefined();
+    const skipped = Number(summary!.message.match(/(\d+) pattern check/)![1]);
+    const mismatches = v.filter((x) => x.message.includes("does not match pattern")).length;
+    expect(skipped).toBeGreaterThan(0);
+    expect(mismatches + skipped).toBe(20);
+    expect(summary!.message).toContain("not passed, not mismatched");
+  }, 15000);
+
+  test("many legit pattern items still pass; invalid pattern named per item", () => {
+    const ok = Array.from({ length: 5000 }, () => "aaa");
+    expect(validateAgainstSchema(ok, { type: "array", items: { type: "string", pattern: "^a+$" } })).toEqual([]);
+    expect(validateAgainstSchema("abc", { type: "string", pattern: "^a+$" })).toEqual([
+      { path: "$", message: 'does not match pattern "^a+$"' },
+    ]);
+    const bad = validateAgainstSchema(["x", "y", "z"], { type: "array", items: { type: "string", pattern: "(" } });
+    expect(bad.length).toBe(3);
+    expect(bad.every((x) => x.message.includes("schema pattern is invalid"))).toBe(true);
   });
 
   test("normal schemas and junk inputs unchanged", () => {

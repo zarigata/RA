@@ -12,10 +12,13 @@ else
 fi
 LINK="$(readlink "$SELF" 2>/dev/null || true)"
 if [ -n "$LINK" ]; then
-  # Symlink target: relative links resolve against the link's directory.
+  # Symlink target. A relative link resolves against the link's *physical*
+  # directory (kernel semantics), so resolve with -P: $0 may be spelled through
+  # a symlinked directory, and a logical `..` collapse of that spelling lands
+  # somewhere else.
   case "$LINK" in
     /*) TARGET="$LINK" ;;
-    *) TARGET="$(cd "$(dirname "$SELF")/$(dirname "$LINK")" && pwd -P)/$(basename "$LINK")" ;;
+    *) TARGET="$(cd -P "$(dirname "$SELF")/$(dirname "$LINK")" && pwd -P)/$(basename "$LINK")" ;;
   esac
 else
   # Direct invocation: $SELF is absolute, cwd-relative, or a bare PATH name.

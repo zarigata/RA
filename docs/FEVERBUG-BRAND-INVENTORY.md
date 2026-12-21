@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4225 tracked text files (plus filename matches);
-52164 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4227 tracked text files (plus filename matches);
+52168 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -20,7 +20,7 @@ single count.
 | Category | Occurrences |
 |---|---:|
 | brand-label | 8857 |
-| internal-id | 6992 |
+| internal-id | 6996 |
 | historical | 36279 |
 | gated | 36 |
 
@@ -49,13 +49,13 @@ single count.
 | theme | 8 | 16 | 0 | 0 | 24 |
 | install-update-release | 119 | 186 | 0 | 1 | 306 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
-| social-release-assets | 2216 | 2473 | 376 | 0 | 5065 |
+| social-release-assets | 2216 | 2476 | 376 | 0 | 5068 |
 | logs-observability | 18 | 5 | 0 | 0 | 23 |
 | tests | 3362 | 1492 | 0 | 11 | 4865 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1151 | 1067 | 0 | 2 | 2220 |
-| other | 92 | 459 | 0 | 0 | 551 |
+| other | 92 | 460 | 0 | 0 | 552 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 33908 |
+| ra | 33912 |
 | anubis | 4707 |
 | legacyPath | 4422 |
 | raEnv | 4063 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 383 |
+| `scripts/offline-tests.txt` | 384 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

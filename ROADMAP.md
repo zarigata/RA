@@ -2778,8 +2778,16 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     `ra/tests/plugin-host-redact-bounds.test.ts` 13/0 registered
     offline (negative control pre-fix 0/1 import-absent + live
     repro), neighbours hook-redact-bounds 12/0,
-    plugins/plugin-runtime/hooks-shadow/offline-list-drift 47/0;
-    measured proof `docs/assets/w1m-plugin-host-redact-hostile.txt`.
+    plugins/plugin-runtime/hooks-shadow/offline-list-drift 47/0,
+    brand-inventory regen post-commit, full ra offline temp-HOME
+    hit the 540 s timeout under multi-crew contention at
+    3,099 pass / 2 skip / 2 fail in-log (175 files reached;
+    pack-inventory temp-HOME known env x2, one test 148.8 s
+    contention-inflated) with the unreached tail closed solo
+    temp-HOME 3,195 pass / 2 skip / 1 fail (260 files; sole red a
+    5 s secret-scan contention timeout, solo green 14/0) — every
+    offline file covered, no other red; measured proof
+    `docs/assets/w1m-plugin-host-redact-hostile.txt`.
     No UI surface, no screenshots; anubis untouched. Residual next:
     CONFIG_FILE_MAX_BYTES owner call (above, director-gated,
     unchanged); remaining unbounded-surface audit (`PluginHost.emit`

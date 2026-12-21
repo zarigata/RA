@@ -1,0 +1,29 @@
+W1-m foreign-session parser recursion/retention bounds (2026-12-21 loop 1546Z)
+Surface: ra/src/server/foreign-session.ts — CLI caps import file at
+32 MiB (CLI_SESSION_IMPORT_MAX_BYTES) but parser inside was unbounded.
+Proven live on 85ea520:
+1. tool_result nesting recursed per level: 50k deep (1.75 MB) threw
+   RangeError out of parseForeignSession (fail-closed broken).
+2. Huge cwd/model strings retained verbatim (1M chars each measured)
+   into the saved session; dropped-field names could be megabytes;
+   unknown-key sweep materialised every key.
+3. Every message built+redacted before the 200-message cap sliced
+   (200k rows -> 200 kept); block arrays joined whole before the
+   100k content cap.
+Fix caps PROVISIONAL, refusals/truncations always named in report:
+FOREIGN_MAX_BLOCK_DEPTH=16 (over-depth -> "[tool result]" placeholder
++ named drop), FOREIGN_MAX_BLOCKS_PER_MESSAGE=1024 (claude+codex),
+joinBounded stops at content cap, FOREIGN_MAX_REPORT_NAME_CHARS=128,
+FOREIGN_MAX_SWEEP_KEYS=1024, FOREIGN_MAX_CWD_CHARS=4096 /
+FOREIGN_MAX_MODEL_CHARS=256 (over-cap refused by name, fallback cwd),
+tool names capped 128, message ring retains newest 200 with exact
+truncatedMessages count.
+After: 50k nesting 76 ms, content 237 chars, named over-depth drop;
+200k rows truncated count exact; huge cwd/model refused, fallback.
+Proof: ra/tests/foreign-session-bounds.test.ts 10/0 registered
+offline; neighbours foreign+session+brand scoped 61/0 (6 files);
+anubis 512 pass / 5 skip / 0 fail (51 files). Full ra offline chunk 1
+timed out at 280 s under crew contention before summary — no full
+number claimed this slice. No UI surface, no screenshots.
+Residual: parseLines still retains all parsed rows (bounded by the
+32 MiB caller cap); CONFIG_FILE_MAX_BYTES owner call director-gated.

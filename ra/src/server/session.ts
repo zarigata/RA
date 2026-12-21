@@ -928,6 +928,28 @@ export function formatSessions(
 }
 
 /**
+ * W1-m render bounds (PROVISIONAL, 2026-12-21): id/cwd were rendered
+ * whole and the /sessions command path is unpaged — one hostile/
+ * legacy 1M-char id rendered 12,000,472 chars (formatTable pads
+ * every row to the widest cell), index-max 4,096-char fields
+ * rendered 4,142,242 chars at the 1,000-row page max, and 20,000
+ * normal unpaged rows rendered 1,160,060 chars (index allows
+ * 100,000 entries). Identifier cap 512 / prose cap 2,048 mirror the
+ * journal render caps; row cap mirrors SESSION_PAGE_LIMIT_MAX so
+ * paged CLI output is untouched. Truncation/omission named, normal
+ * lists byte-identical, already-marked cells un-re-truncated.
+ */
+export const SESSION_RENDER_ID_MAX_CHARS = 512;
+export const SESSION_RENDER_CWD_MAX_CHARS = 2_048;
+export const SESSION_RENDER_ROWS_MAX = SESSION_PAGE_LIMIT_MAX;
+const SESSION_RENDER_TRUNCATED_RE = /… \[(?:id|cwd) truncated in session render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundSessionRenderCell(text: string, cap: number, label: "id" | "cwd"): string {
+  if (typeof text !== "string") return String(text ?? "");
+  if (text.length <= cap || SESSION_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, cap)}… [${label} truncated in session render: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+
+/**
  * The same text list from metadata summaries (the indexed CLI path):
  * byte-identical to formatSessions for the same store, without
  * holding transcript bodies.
@@ -936,28 +958,32 @@ export function formatSessionSummaries(
   sessions: SessionSummary[],
   page?: Pick<SessionPage<SessionSummary>, "total" | "offset" | "limit" | "truncated"> & { command: string },
 ): string {
-  const footer = page && (page.truncated || page.offset > 0) && page.total > 0
+  const shown = sessions.slice(0, SESSION_RENDER_ROWS_MAX);
+  const omitted = sessions.length - shown.length;
+  const footer = page && (page.truncated || page.offset > 0 || omitted > 0) && page.total > 0
     ? (() => {
         const limitPart = page.limit === null ? "" : ` --limit ${page.limit}`;
         if (!sessions.length) {
           return `\n  Showing 0 of ${page.total} sessions (offset ${page.offset} is past the end). Start over: ${page.command}${limitPart} --offset 0`;
         }
-        const range = `${page.offset + 1}–${page.offset + sessions.length} of ${page.total} sessions`;
-        return page.truncated
-          ? `\n  Showing ${range}. Next page: ${page.command}${limitPart} --offset ${page.offset + sessions.length}`
+        const range = `${page.offset + 1}–${page.offset + shown.length} of ${page.total} sessions`;
+        return page.truncated || omitted > 0
+          ? `\n  Showing ${range}. Next page: ${page.command}${limitPart} --offset ${page.offset + shown.length}`
           : `\n  Showing ${range}. Start over: ${page.command}${limitPart} --offset 0`;
       })()
-    : "";
+    : omitted > 0
+      ? `\n  Showing ${shown.length} of ${sessions.length} sessions (${omitted} more omitted in session render: exceeds the ${SESSION_RENDER_ROWS_MAX}-row cap; page with ra sessions --limit/--offset).`
+      : "";
   if (!sessions.length) {
     return page && page.total > 0
       ? `${BRAND.proseName} sessions\n(no sessions in this window)${footer}`
       : `${BRAND.proseName} sessions\n(no sessions)`;
   }
-  const rows = sessions.map((s) => [
-    s.id,
+  const rows = shown.map((s) => [
+    boundSessionRenderCell(s.id, SESSION_RENDER_ID_MAX_CHARS, "id"),
     `${s.messageCount} msgs`,
     new Date(s.updated ?? s.created ?? 0).toISOString().slice(0, 19).replace("T", " "),
-    s.cwd,
+    boundSessionRenderCell(s.cwd, SESSION_RENDER_CWD_MAX_CHARS, "cwd"),
   ]);
   return `${BRAND.proseName} sessions\n${formatTable(["ID", "MSGS", "UPDATED", "CWD"], rows).split("\n").map((l) => `  ${l}`).join("\n")}${footer}`;
 }

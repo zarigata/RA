@@ -3446,6 +3446,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     surface changed, no screenshots. Residual:
     CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
     audit surface.
+  - [x] **W1-m residual: session-list render bounds** (**DONE
+    2026-12-21 loop iteration 2216Z**): formatSessionSummaries
+    rendered id/cwd whole (formatTable pads every row to the
+    widest cell) and the /sessions command path is unpaged; index
+    allows 100,000 entries x 4,096-char fields, summarizeSession
+    id/cwd unbounded within the 32 MiB session file. Proven live
+    on 41a7309: 1,000 rows with one 4,096-char id+cwd rendered
+    4,142,242 chars; 20,000 normal unpaged rows 1,160,060; 11
+    rows with one 1M-char id 12,000,472. Fix PROVISIONAL at the
+    render seam: id 512 (identifier cap), cwd 2,048 (prose cap),
+    rows 1,000 (= SESSION_PAGE_LIMIT_MAX, paged CLI untouched),
+    truncation/omission named, normal lists byte-identical,
+    already-marked cells un-re-truncated. Post-fix same inputs:
+    623,754 / 56,197 / 7,504 chars. Proof: +6 tests
+    ra/tests/session-render-bounds.test.ts registered offline;
+    scoped 37/0 (3 files); full ra temp-HOME offline list 5,945
+    pass / 2 skip / 3 fail (457 files) — pack-inventory x2 known
+    temp-HOME env + brand-inventory drift (regen, solo 12/0);
+    anubis 516 pass / 5 skip / 0 fail (51 files); measured proof
+    `docs/assets/w1m-session-render-bounds.txt`. No UI surface
+    changed, no screenshots. Residual: exportSession transcript
+    whole by design (explicit export, file-capped at read);
+    formatTable pads to widest cell for other callers;
+    CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
+    audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

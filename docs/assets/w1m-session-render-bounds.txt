@@ -1,0 +1,31 @@
+W1-m session-list render bounds — measured proof
+2026-12-21 loop iteration 2216Z. Offline/mocked only, no model calls.
+
+Audit: formatSessionSummaries rendered id/cwd whole and the
+/sessions command path (commands/index.ts) is unpaged, while CLI
+paging caps at SESSION_PAGE_LIMIT_MAX=1000 rows. Session index
+allows 100,000 entries with 4,096-char fields; summarizeSession
+id/cwd are unbounded within the 32 MiB session file. formatTable
+pads every row to the widest cell, amplifying one hostile field
+across all rows.
+
+Pre-fix on 41a7309 (measured live):
+  A 1,000 rows, one 4,096-char id+cwd:   4,142,242 chars
+  B 20,000 normal rows, unpaged:         1,160,060 chars
+  C 11 rows, one 1,000,000-char id:     12,000,472 chars
+
+Fix PROVISIONAL at the render seam (all callers): id 512 chars
+(identifier cap), cwd 2,048 chars (prose cap), rows 1,000
+(= SESSION_PAGE_LIMIT_MAX, paged CLI untouched). Truncation/
+omission named with counts and paging hint, normal lists
+byte-identical, already-marked cells un-re-truncated.
+
+Post-fix, same inputs:
+  A:   623,754 chars
+  B:    56,197 chars (omission named)
+  C:     7,504 chars
+
+Residual: exportSession transcript whole by design (explicit
+export of one session, file-capped at read); formatTable itself
+still pads to widest cell for other callers; CONFIG_FILE_MAX_BYTES
+owner call (director-gated); next W1-m audit surface.

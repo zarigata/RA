@@ -3059,6 +3059,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     No UI surface, no screenshots. Residual next:
     CONFIG_FILE_MAX_BYTES owner call (director-gated); next
     W1-m audit surface.
+  - [x] **W1-m residual: .roomodes parser recursion/retention bounds**
+    (**DONE 2026-12-21 loop iteration 1446Z**): stdin/SSE/fs.watch/
+    timers/readdir-glob audit confirms already bounded (IDE RPC cap,
+    capped SSE hub, no fs.watch, fixed intervals, bounded-dir).
+    Next surface `plugins/roo-modes.ts`: caller caps file at 1 MiB
+    but parser inside was unbounded — proven live on b523983:
+    flow-list nesting quadratic (n=2000 139 ms, 8000 2,233 ms,
+    20000 13,635 ms; 200k/400 KB never finished), dash nesting
+    "- - -" n=50,000 threw RangeError out of parseRoomodes
+    (fail-closed broken), JSON 100k bogus groups -> 100k warnings
+    (each printed by store scanner), 20k modes retained. Fix caps
+    PROVISIONAL, truncation always named: ROO_MAX_FLOW_DEPTH=16,
+    ROO_MAX_FLOW_ITEMS=1024, ROO_MAX_BLOCK_DEPTH=64,
+    ROO_MAX_MODES=512, ROO_MAX_GROUPS_PER_MODE=64,
+    ROO_MAX_WARNINGS=100 + suppression summary. Proof:
+    `ra/tests/roo-modes-bounds.test.ts` 10/0 registered offline
+    (200k flow fast+labelled, at/past cap, real block tuple
+    untouched, width, 50k dash, deep indent, JSON/YAML retention,
+    empty/junk; negative control old-src RangeError + timings),
+    neighbours parity-waveb/wavee/conformance scoped 99/0 with new
+    file, brand 12/0 after regen; full ra offline temp-HOME
+    5,841 pass / 2 skip / 3 fail (447 files) — pack-inventory
+    temp-HOME known env x2 + brand drift from new files, settled
+    solo real-HOME 7/0 + 12/0 -> effective 5,844/0/2skip; anubis
+    `bun test anubis/tests` 512 pass / 5 skip / 0 fail (51 files);
+    measured proof `docs/assets/w1m-roo-modes-bounds.txt`.
+    No UI surface, no screenshots. Residual next:
+    CONFIG_FILE_MAX_BYTES owner call (director-gated); next
+    W1-m audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

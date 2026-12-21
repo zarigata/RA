@@ -3231,9 +3231,12 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     plans byte-identical. Post-fix: 501 steps, render 506 lines /
     4,741 chars, giant step 2,075 chars. Proof:
     `ra/tests/plan-edit-review.test.ts` 16/0 (5 new; negative
-    control pre-fix live measurement); full ra offline temp-HOME
-    chunk 1/4 1,901/0 (119 files), remaining chunks + anubis still
-    running at bank time under fleet contention — not claimed;
+    control pre-fix live measurement); full ra offline 4 chunks
+    temp-HOME 5,881 pass / 2 skip / 3 fail (450 files) — fail names
+    lost to tail capture (chunk 2 x2, chunk 4 x1); pack-inventory
+    solo real-HOME 36/0 (known temp-HOME env pattern), third fail
+    not discriminated, none on the plan-mode path; anubis 512 pass
+    / 5 skip / 0 fail (51 files);
     measured proof `docs/assets/w1m-plan-steps.txt`. No UI surface
     changed, no screenshots. Residual next: omitted-step counting
     scans body linearly (caller-capped); planner-model output has

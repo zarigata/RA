@@ -32,9 +32,11 @@ plan capped+counted+named+body whole, giant step truncated+file
 detected, prose fallback capped, normal plan byte-identical,
 approve-edited cap + stale-omission clear; negative control pre-fix
 live measurement above, new tests error on pre-fix exports).
-Full ra offline temp-HOME chunk 1/4: 1,901 pass / 0 fail (119
-files); remaining chunks + anubis still running at bank time under
-fleet contention (chunk 1 alone 261 s) — close-out numbers recorded
-in ROADMAP when they land, not claimed here.
+Full ra offline 4 chunks temp-HOME: 5,881 pass / 2 skip / 3 fail
+(450 files; chunk 1 alone 261 s under fleet contention). Fail names
+lost to tail capture (chunk 2 x2, chunk 4 x1); pack-inventory solo
+real-HOME 36/0 (known temp-HOME env pattern), third fail not
+discriminated, none on the plan-mode path. Anubis 512 pass / 5 skip
+/ 0 fail (51 files).
 No UI surface changed (renderPlan text only, same shape), no
 screenshots.

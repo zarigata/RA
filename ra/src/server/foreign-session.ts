@@ -41,6 +41,44 @@ const MAX_CONTENT_CHARS = 100_000;
 /** Report lists stay readable even for hostile transcripts. */
 const MAX_REPORT_NAMES = 64;
 
+/** W1-m residual (2026-12-21): parser-internal bounds, PROVISIONAL.
+ * The CLI caller caps the file at 32 MiB, but inside the parser a
+ * 1.75 MB transcript nesting tool_result blocks 50k deep threw
+ * RangeError out of parseForeignSession (fail-closed broken), huge
+ * cwd/model strings were retained verbatim into the saved session,
+ * dropped-field names could be megabytes, and every message was
+ * built+redacted before the 200-message cap sliced. Caps below;
+ * refusals/truncations are always named in the report. */
+export const FOREIGN_MAX_BLOCK_DEPTH = 16;
+export const FOREIGN_MAX_BLOCKS_PER_MESSAGE = 1024;
+export const FOREIGN_MAX_REPORT_NAME_CHARS = 128;
+export const FOREIGN_MAX_SWEEP_KEYS = 1024;
+export const FOREIGN_MAX_CWD_CHARS = 4096;
+export const FOREIGN_MAX_MODEL_CHARS = 256;
+export const FOREIGN_MAX_TOOL_NAME_CHARS = 128;
+
+/** String value within cap, else "" (caller names the refusal). */
+function cappedString(v: unknown, max: number): string {
+  return typeof v === "string" && v.length <= max ? v : "";
+}
+
+/** Join block parts without materialising past the content cap. */
+function joinBounded(parts: string[], report: Report): string {
+  const kept: string[] = [];
+  let total = 0;
+  for (const part of parts) {
+    if (!part) continue;
+    if (total + part.length > MAX_CONTENT_CHARS) {
+      kept.push(part.slice(0, Math.max(0, MAX_CONTENT_CHARS - total)));
+      report.drop("content(over-cap-truncated)");
+      break;
+    }
+    kept.push(part);
+    total += part.length + 1;
+  }
+  return kept.join("\n");
+}
+
 type Obj = Record<string, unknown>;
 
 function isObj(v: unknown): v is Obj {
@@ -80,11 +118,15 @@ class Report {
     this.mapped.add(name);
   }
   drop(name: string): void {
-    if (this.dropped.size < MAX_REPORT_NAMES * 4) this.dropped.add(name);
+    if (this.dropped.size < MAX_REPORT_NAMES * 4) {
+      this.dropped.add(name.slice(0, FOREIGN_MAX_REPORT_NAME_CHARS));
+    }
   }
   /** Record every key of `obj` not in `known` as dropped by name. */
   sweep(obj: Obj, known: ReadonlySet<string>, prefix = ""): void {
-    for (const key of Object.keys(obj)) {
+    const keys = Object.keys(obj);
+    if (keys.length > FOREIGN_MAX_SWEEP_KEYS) this.drop("fields(over-cap)");
+    for (const key of keys.slice(0, FOREIGN_MAX_SWEEP_KEYS)) {
       if (!known.has(key)) this.drop(prefix ? `${prefix}.${key}` : key);
     }
   }
@@ -129,7 +171,7 @@ const CC_PERMISSION: Record<string, Session["permissionMode"]> = {
   dontAsk: "auto",
 };
 
-function ccBlockText(block: unknown, report: Report): string {
+function ccBlockText(block: unknown, report: Report, depth = 0): string {
   if (!isObj(block) || typeof block.type !== "string") {
     report.drop("content-block(unknown)");
     return "";
@@ -138,17 +180,23 @@ function ccBlockText(block: unknown, report: Report): string {
     case "text":
       return typeof block.text === "string" ? block.text : "";
     case "tool_use": {
-      const name = typeof block.name === "string" ? block.name : "tool";
+      const name = (typeof block.name === "string" ? block.name : "tool").slice(0, FOREIGN_MAX_TOOL_NAME_CHARS);
       report.map("message.content.tool_use");
       return `[tool call: ${name}]`;
     }
     case "tool_result": {
       report.map("message.content.tool_result");
+      if (depth >= FOREIGN_MAX_BLOCK_DEPTH) {
+        report.drop("message.content.tool_result(over-depth)");
+        return "[tool result]";
+      }
       const inner = block.content;
       if (typeof inner === "string") return `[tool result] ${inner}`;
       if (Array.isArray(inner)) {
-        const parts = inner.map((b) => ccBlockText(b, report)).filter(Boolean);
-        return parts.length ? `[tool result] ${parts.join("\n")}` : "[tool result]";
+        if (inner.length > FOREIGN_MAX_BLOCKS_PER_MESSAGE) report.drop("message.content.blocks(over-cap)");
+        const parts = inner.slice(0, FOREIGN_MAX_BLOCKS_PER_MESSAGE).map((b) => ccBlockText(b, report, depth + 1));
+        const joined = joinBounded(parts, report);
+        return joined ? `[tool result] ${joined}` : "[tool result]";
       }
       return "[tool result]";
     }
@@ -159,6 +207,22 @@ function ccBlockText(block: unknown, report: Report): string {
   }
 }
 
+/** Retain only the newest MAX_MESSAGES; count pre-truncated oldest. */
+function messageSink(messages: Message[]): { push: (m: Message) => void; preTruncated: () => number } {
+  let pre = 0;
+  return {
+    push(m: Message): void {
+      messages.push(m);
+      if (messages.length > MAX_MESSAGES * 2) {
+        const drop = messages.length - MAX_MESSAGES;
+        messages.splice(0, drop);
+        pre += drop;
+      }
+    },
+    preTruncated: () => pre,
+  };
+}
+
 function parseClaudeCode(rows: Obj[], droppedLines: number, fallbackCwd: string): ForeignImport | null {
   const report = new Report();
   const messages: Message[] = [];
@@ -167,6 +231,7 @@ function parseClaudeCode(rows: Obj[], droppedLines: number, fallbackCwd: string)
   let model: string | undefined;
   let permissionMode: Session["permissionMode"];
   let sawTranscriptLine = false;
+  const sink = messageSink(messages);
 
   for (const row of rows) {
     const type = typeof row.type === "string" ? row.type : "";
@@ -174,7 +239,7 @@ function parseClaudeCode(rows: Obj[], droppedLines: number, fallbackCwd: string)
       sawTranscriptLine = true;
       report.map("summary");
       report.sweep(row, CC_LINE_KNOWN);
-      messages.push({ role: "system", content: cleanContent(`[imported summary] ${row.summary}`, report), ts: tsOf(row.timestamp) });
+      sink.push({ role: "system", content: cleanContent(`[imported summary] ${row.summary}`, report), ts: tsOf(row.timestamp) });
       continue;
     }
     if (type !== "user" && type !== "assistant") {
@@ -188,11 +253,11 @@ function parseClaudeCode(rows: Obj[], droppedLines: number, fallbackCwd: string)
       continue;
     }
     if (typeof row.cwd === "string" && row.cwd && !cwd) {
-      cwd = row.cwd;
-      report.map("cwd");
+      cwd = cappedString(row.cwd, FOREIGN_MAX_CWD_CHARS);
+      if (cwd) report.map("cwd"); else report.drop("cwd(over-cap)");
     }
     if (typeof row.sessionId === "string" && row.sessionId && !foreignId) {
-      foreignId = row.sessionId;
+      foreignId = row.sessionId.slice(0, FOREIGN_MAX_MODEL_CHARS);
       report.map("sessionId");
     }
     if (typeof row.permissionMode === "string") {
@@ -211,14 +276,16 @@ function parseClaudeCode(rows: Obj[], droppedLines: number, fallbackCwd: string)
     }
     report.sweep(msg, CC_MESSAGE_KNOWN, "message");
     if (typeof msg.model === "string" && msg.model) {
-      model = msg.model;
-      report.map("message.model");
+      const capped = cappedString(msg.model, FOREIGN_MAX_MODEL_CHARS);
+      if (capped) { model = capped; report.map("message.model"); }
+      else report.drop("message.model(over-cap)");
     }
     const role = msg.role === "assistant" || type === "assistant" ? "assistant" : "user";
     let content = "";
     if (typeof msg.content === "string") content = msg.content;
     else if (Array.isArray(msg.content)) {
-      content = msg.content.map((b) => ccBlockText(b, report)).filter(Boolean).join("\n");
+      if (msg.content.length > FOREIGN_MAX_BLOCKS_PER_MESSAGE) report.drop("message.content.blocks(over-cap)");
+      content = joinBounded(msg.content.slice(0, FOREIGN_MAX_BLOCKS_PER_MESSAGE).map((b) => ccBlockText(b, report)), report);
     } else if (msg.content !== undefined) {
       report.drop("message.content(unknown-shape)");
     }
@@ -226,11 +293,11 @@ function parseClaudeCode(rows: Obj[], droppedLines: number, fallbackCwd: string)
     report.map("message.role");
     report.map("message.content");
     if (row.timestamp !== undefined) report.map("timestamp");
-    messages.push({ role, content: cleanContent(content, report), ts: tsOf(row.timestamp) });
+    sink.push({ role, content: cleanContent(content, report), ts: tsOf(row.timestamp) });
   }
 
   if (!sawTranscriptLine || messages.length === 0) return null;
-  return finishImport("claude-code", messages, report, droppedLines, {
+  return finishImport("claude-code", messages, report, droppedLines, sink.preTruncated(), {
     cwd: cwd || fallbackCwd,
     foreignId,
     model,
@@ -265,6 +332,7 @@ function parseCodex(rows: Obj[], droppedLines: number, fallbackCwd: string): For
   let model: string | undefined;
   let permissionMode: Session["permissionMode"];
   let sawTranscriptLine = false;
+  const sink = messageSink(messages);
 
   for (const row of rows) {
     const type = typeof row.type === "string" ? row.type : "";
@@ -278,20 +346,21 @@ function parseCodex(rows: Obj[], droppedLines: number, fallbackCwd: string): For
       sawTranscriptLine = true;
       report.sweep(payload, CODEX_META_KNOWN, "session_meta");
       if (typeof payload.id === "string" && payload.id) {
-        foreignId = payload.id;
+        foreignId = payload.id.slice(0, FOREIGN_MAX_MODEL_CHARS);
         report.map("session_meta.id");
       }
       if (typeof payload.cwd === "string" && payload.cwd) {
-        cwd = payload.cwd;
-        report.map("session_meta.cwd");
+        cwd = cappedString(payload.cwd, FOREIGN_MAX_CWD_CHARS);
+        if (cwd) report.map("session_meta.cwd"); else report.drop("session_meta.cwd(over-cap)");
       }
       continue;
     }
     if (type === "turn_context") {
       report.sweep(payload, CODEX_TURN_KNOWN, "turn_context");
       if (typeof payload.model === "string" && payload.model) {
-        model = payload.model;
-        report.map("turn_context.model");
+        const capped = cappedString(payload.model, FOREIGN_MAX_MODEL_CHARS);
+        if (capped) { model = capped; report.map("turn_context.model"); }
+        else report.drop("turn_context.model(over-cap)");
       }
       if (typeof payload.approval_policy === "string") {
         const mapped = CODEX_APPROVAL[payload.approval_policy];
@@ -302,7 +371,10 @@ function parseCodex(rows: Obj[], droppedLines: number, fallbackCwd: string): For
           report.drop(`turn_context.approval_policy:${payload.approval_policy}`);
         }
       }
-      if (typeof payload.cwd === "string" && payload.cwd && !cwd) cwd = payload.cwd;
+      if (typeof payload.cwd === "string" && payload.cwd && !cwd) {
+        cwd = cappedString(payload.cwd, FOREIGN_MAX_CWD_CHARS);
+        if (!cwd) report.drop("turn_context.cwd(over-cap)");
+      }
       continue;
     }
     if (type !== "response_item") {
@@ -312,16 +384,16 @@ function parseCodex(rows: Obj[], droppedLines: number, fallbackCwd: string): For
     sawTranscriptLine = true;
     const pType = typeof payload.type === "string" ? payload.type : "";
     if (pType === "function_call" || pType === "custom_tool_call") {
-      const name = typeof payload.name === "string" ? payload.name : "tool";
+      const name = (typeof payload.name === "string" ? payload.name : "tool").slice(0, FOREIGN_MAX_TOOL_NAME_CHARS);
       report.map(`response_item.${pType}`);
-      messages.push({ role: "assistant", content: `[tool call: ${name}]`, ts: tsOf(row.timestamp) });
+      sink.push({ role: "assistant", content: `[tool call: ${name}]`, ts: tsOf(row.timestamp) });
       continue;
     }
     if (pType === "function_call_output" || pType === "custom_tool_call_output") {
       report.map(`response_item.${pType}`);
       const out = typeof payload.output === "string" ? payload.output : "";
       if (out.trim()) {
-        messages.push({ role: "user", content: cleanContent(`[tool result] ${out}`, report), ts: tsOf(row.timestamp) });
+        sink.push({ role: "user", content: cleanContent(`[tool result] ${out}`, report), ts: tsOf(row.timestamp) });
       }
       continue;
     }
@@ -344,7 +416,8 @@ function parseCodex(rows: Obj[], droppedLines: number, fallbackCwd: string): For
     if (typeof payload.content === "string") content = payload.content;
     else if (Array.isArray(payload.content)) {
       const parts: string[] = [];
-      for (const block of payload.content) {
+      if (payload.content.length > FOREIGN_MAX_BLOCKS_PER_MESSAGE) report.drop("response_item.content.blocks(over-cap)");
+      for (const block of payload.content.slice(0, FOREIGN_MAX_BLOCKS_PER_MESSAGE)) {
         if (isObj(block) && (block.type === "input_text" || block.type === "output_text" || block.type === "text")) {
           if (typeof block.text === "string") parts.push(block.text);
         } else if (isObj(block) && typeof block.type === "string") {
@@ -353,7 +426,7 @@ function parseCodex(rows: Obj[], droppedLines: number, fallbackCwd: string): For
           report.drop("response_item.content(unknown)");
         }
       }
-      content = parts.join("\n");
+      content = joinBounded(parts, report);
     } else if (payload.content !== undefined) {
       report.drop("response_item.content(unknown-shape)");
     }
@@ -361,11 +434,11 @@ function parseCodex(rows: Obj[], droppedLines: number, fallbackCwd: string): For
     report.map("response_item.message.role");
     report.map("response_item.message.content");
     if (row.timestamp !== undefined) report.map("timestamp");
-    messages.push({ role, content: cleanContent(content, report), ts: tsOf(row.timestamp) });
+    sink.push({ role, content: cleanContent(content, report), ts: tsOf(row.timestamp) });
   }
 
   if (!sawTranscriptLine || messages.length === 0) return null;
-  return finishImport("codex", messages, report, droppedLines, {
+  return finishImport("codex", messages, report, droppedLines, sink.preTruncated(), {
     cwd: cwd || fallbackCwd,
     foreignId,
     model,
@@ -378,9 +451,10 @@ function finishImport(
   allMessages: Message[],
   report: Report,
   droppedLines: number,
+  preTruncated: number,
   settings: { cwd: string; foreignId: string; model?: string; permissionMode?: Session["permissionMode"] },
 ): ForeignImport {
-  const truncated = Math.max(0, allMessages.length - MAX_MESSAGES);
+  const truncated = preTruncated + Math.max(0, allMessages.length - MAX_MESSAGES);
   const messages = truncated ? allMessages.slice(-MAX_MESSAGES) : allMessages;
   const firstTs = messages.find((m) => m.ts > 0)?.ts;
   const safeForeignId = settings.foreignId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);

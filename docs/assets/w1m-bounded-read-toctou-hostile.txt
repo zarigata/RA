@@ -1,0 +1,37 @@
+W1-m residual: bounded-read TOCTOU + theme read — hostile proof (2026-12-21)
+Surface: shared readFileBounded (ra/src/server/bounded-json.ts) and the
+anubis user-theme loader (anubis/src/ui.ts), the named residual from the
+IDE RPC slice. Both stat-capped then readFileSync'd whole: a file that
+grows between stat and read, or lies about its stat size, loaded whole
+past the cap before any refusal — the cap was not a memory bound.
+
+PRE-FIX on c0876db (live, theme symlink -> /proc/kallsyms, stat size 0,
+10,146,080 real bytes, cap 16,384):
+- loadUserThemes: 143 ms, RSS 44 MB, problem misnamed "malformed JSON"
+  (whole 10 MB read + parsed before refusal; cap never enforced on
+  actual bytes).
+- readTextFileBounded same path/cap: 134 ms, RSS 50 MB, too_large only
+  after the whole 10 MB was in memory.
+- Invalid caps (-1/NaN/Infinity) did not fail closed.
+- New tests on pre-fix src: 11 pass / 2 fail (theme procfs pin,
+  invalid-cap pin; helper procfs pin passes pre-fix on reason alone —
+  the difference is bytes read, proven by the timing/RSS above).
+
+FIX: readFileBounded opens O_NONBLOCK, re-fstats the fd (swap-to-fifo/
+dir refuses unreadable, never blocks), reads at most cap+1 bytes in
+64 KiB chunks; oversize refuses too_large with best-known size
+(max of fstat size, bytes seen). Invalid cap (negative/NaN/Infinity)
+fails closed as too_large; fractional caps floor. Theme loader now
+reads via readTextFileBounded at USER_THEME_MAX_BYTES: oversize
+refuses "over 16384-byte cap (N bytes)" by filename, non-regular/
+unreadable refuse "unreadable", valid siblings still load.
+
+POST-FIX same live proof: theme refusal "over 16384-byte cap
+(16385 bytes)" in 2 ms, RSS 22 MB; helper too_large in 0 ms.
+Tests: ra/tests/bounded-read-toctou.test.ts 5/0 (registered in
+scripts/offline-tests.txt), anubis/tests/user-themes.test.ts +2 pins.
+Residual next: stat-then-whole-read sites not yet on the helper
+(session index, board-undo inspect, mcp tool-cache/approvals/tasks,
+long-horizon checkpoint, routing-journal) + head/tail/stream helper
+open-race; config.ts CONFIG_FILE_MAX_BYTES ~167 MiB typo question
+(owner call).

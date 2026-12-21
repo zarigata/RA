@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -135,6 +135,28 @@ describe("user theme files (W1-m)", () => {
       expect(themes).toHaveLength(USER_THEME_MAX_FILES);
       expect(problems).toHaveLength(3);
       expect(problems[0]!.reason).toContain("cap");
+    });
+  });
+
+  test("lying stat size (procfs) refuses over-cap by name, valid sibling still loads (W1-m TOCTOU)", () => {
+    if (!existsSync("/proc/kallsyms")) return; // procfs-only surface
+    withThemes({ "fever.json": valid("Fever") }, (dir, home) => {
+      symlinkSync("/proc/kallsyms", join(dir, "huge.json"));
+      const { themes, problems } = loadUserThemes({ home });
+      expect(themes.map((t) => t.name)).toEqual(["Fever"]);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]!.file).toBe("huge.json");
+      expect(problems[0]!.reason).toContain(`over ${USER_THEME_MAX_BYTES}-byte cap`);
+    });
+  });
+
+  test("oversize valid JSON refuses over-cap with size, not malformed", () => {
+    const body = JSON.stringify(valid("Padded")) + " ".repeat(USER_THEME_MAX_BYTES);
+    withThemes({ "padded.json": body }, (_dir, home) => {
+      const { themes, problems } = loadUserThemes({ home });
+      expect(themes).toEqual([]);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]!.reason).toContain(`over ${USER_THEME_MAX_BYTES}-byte cap (${body.length} bytes)`);
     });
   });
 

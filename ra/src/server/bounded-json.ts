@@ -1,5 +1,5 @@
 import type { Hash } from "node:crypto";
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 
 /**
  * Bounded whole-file JSON reads (W1-m residual, 2026-12-20): store /
@@ -14,11 +14,17 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
  * Contract: stat first and refuse by name (`too_large`, with the
  * size) without reading a byte past the cap; a non-file (dir/fifo
  * named *.json) is `unreadable`, never opened (a fifo open would
- * block); the byte length is re-checked after the read so a file
- * that grows between stat and read still never reaches JSON.parse
- * over the cap. Normal sizes behave exactly as the old
- * read+parse, including BOM tolerance where callers had it (the
- * raw text is returned alongside for those callers).
+ * block); the read itself is fd-capped at cap+1 bytes (W1-m
+ * TOCTOU residual, 2026-12-21) so a file that grows between stat
+ * and read — or reports a lying stat size (procfs: size 0, real
+ * content unbounded) — is refused after at most cap+1 bytes in
+ * memory, never loaded whole before the refusal; the opened fd
+ * is re-fstat'd (O_NONBLOCK open) so a swap-to-fifo/dir between
+ * stat and open refuses instead of blocking. An invalid cap
+ * (negative/NaN/Infinity, e.g. hostile arithmetic) fails closed
+ * as `too_large` — it can never disable the guard. Normal sizes
+ * behave exactly as the old read+parse, including BOM tolerance
+ * where callers had it (the raw text is returned alongside).
  */
 
 export type BoundedJsonResult =
@@ -40,16 +46,47 @@ export function readFileBounded(path: string, maxBytes: number): BoundedFileResu
     const code = (e as { code?: string })?.code;
     return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unreadable" };
   }
-  if (size > maxBytes) return { ok: false, reason: "too_large", size };
-  let buf: Buffer;
+  // Invalid cap fails closed: never let hostile arithmetic disable the guard.
+  if (!Number.isFinite(maxBytes) || maxBytes < 0) return { ok: false, reason: "too_large", size };
+  const cap = Math.floor(maxBytes);
+  if (size > cap) return { ok: false, reason: "too_large", size };
+  let fd: number;
   try {
-    buf = readFileSync(path);
+    // O_NONBLOCK: a swap-to-fifo between stat and open must not block;
+    // harmless on regular files. Undefined on some platforms -> 0.
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   } catch {
     return { ok: false, reason: "unreadable", size };
   }
-  // Grew between stat and read: refuse before use, by name.
-  if (buf.byteLength > maxBytes) return { ok: false, reason: "too_large", size: buf.byteLength };
-  return { ok: true, buf, bytes: buf.byteLength };
+  try {
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) return { ok: false, reason: "unreadable", size: fst.size };
+    if (fst.size > cap) return { ok: false, reason: "too_large", size: fst.size };
+    // Read at most cap+1 bytes: growth/lying stat size is refused
+    // after cap+1 bytes in memory, never loaded whole first.
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total <= cap) {
+      const want = Math.min(64 * 1024, cap + 1 - total);
+      const chunk = Buffer.alloc(want);
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      chunks.push(chunk.subarray(0, n));
+      total += n;
+    }
+    if (total > cap) {
+      // Report the best known size: current fstat vs bytes seen.
+      let known = total;
+      try { known = Math.max(known, fstatSync(fd).size); } catch { /* keep bytes seen */ }
+      return { ok: false, reason: "too_large", size: known };
+    }
+    const buf = Buffer.concat(chunks, total);
+    return { ok: true, buf, bytes: total };
+  } catch {
+    return { ok: false, reason: "unreadable", size };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export type BoundedTextResult =

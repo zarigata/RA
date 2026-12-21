@@ -1,8 +1,8 @@
 // src/ui.ts — UI customization and color palettes (testable; user theme
 // files are the one filesystem read, user-tier only — see loadUserThemes)
 
-import { readFileSync, statSync } from "node:fs";
 import { scanDirBounded } from "../../ra/src/server/bounded-dir.ts";
+import { readTextFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadUiOptIns, type UiOptInConfig } from "./config.ts";
@@ -281,15 +281,20 @@ export function loadUserThemes(opts: UserThemeOptions = {}): UserThemesResult {
     const refuse = (reason: string) => problems.push({ file, reason });
     if (index >= USER_THEME_MAX_FILES) return refuse(`over ${USER_THEME_MAX_FILES}-file cap, skipped`);
     const path = join(userThemesDir(opts), file);
-    let raw: string;
-    try {
-      const st = statSync(path);
-      if (!st.isFile()) return refuse("not a regular file");
-      if (st.size > USER_THEME_MAX_BYTES) return refuse(`over ${USER_THEME_MAX_BYTES}-byte cap (${st.size} bytes)`);
-      raw = readFileSync(path, "utf8");
-    } catch {
-      return refuse("unreadable");
+    // Bounded fd read (W1-m TOCTOU residual, 2026-12-21): the old
+    // stat-then-whole-read let a file that grows after stat — or
+    // lies about its stat size (procfs) — load whole past the cap
+    // before any refusal. Oversize now refuses by name after at
+    // most cap+1 bytes; non-regular/unreadable refuse by name.
+    const bounded = readTextFileBounded(path, USER_THEME_MAX_BYTES);
+    if (!bounded.ok) {
+      return refuse(
+        bounded.reason === "too_large"
+          ? `over ${USER_THEME_MAX_BYTES}-byte cap (${bounded.size ?? USER_THEME_MAX_BYTES + 1} bytes)`
+          : "unreadable",
+      );
     }
+    const raw = bounded.text;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);

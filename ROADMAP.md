@@ -2944,7 +2944,16 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     before). Proof: `ra/tests/mcp-task-result-bounds.test.ts`
     8/0 registered offline (negative control src-stashed 0/1
     export-absent), neighbours mcp-tasks+args-bounds 23/0
-    combined. Residual next: CONFIG_FILE_MAX_BYTES owner call
+    combined, mcp/mcp-skills/keys-materialization/offline-drift
+    46/0; baseline full ra 5,273 pass / 5 fail (389 files,
+    overlapped edits+contention: 3 timeouts, brand drift since
+    regen, SSE-cap settled green), final full ra 5,284 pass /
+    2 fail (390 files, 579 s) — session-persistence 5 s
+    contention timeout + brand drift from the daily capture,
+    both settled green (18/0) -> effective 5,286/0; anubis
+    512 pass / 5 skip / 0 fail (51 files). Capture
+    `docs/assets/ra-board-daily-2026-12-21.png` (Board Starter,
+    temp HOME, logic-only day). Residual next: CONFIG_FILE_MAX_BYTES owner call
     (director-gated); mcp/mcp-skills entries-slice sites on
     bounded-file inputs (audit).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.

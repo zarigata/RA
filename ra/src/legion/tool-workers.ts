@@ -21,6 +21,18 @@ export const GREP_FILE_MAX_BYTES = 4 * 1024 * 1024;
 export const TOOL_WALK_DIR_SCAN_MAX = 4096;
 export const TOOL_WALK_MAX_DEPTH = 64;
 export const READ_WORKER_HEAD_MAX_BYTES = 1024 * 1024;
+/** PROVISIONAL grep-worker wall-clock budget (W1-m residual,
+ *  2026-12-21): the pattern is model-supplied and tested in-process
+ *  per line. JSC's ~1 s regex watchdog caps one hostile line (and
+ *  silently returns false), but N hostile lines multiply it — 20
+ *  lines of 60×`a`+`b` vs `(a+)+$` hung the worker past 8 s, and
+ *  the walk allows 4,000 files. Budget aligned with the main grep
+ *  tool's rg timeout (10 s); expiry keeps hits found so far and the
+ *  summary names results partial, never a bare no-match. Worst
+ *  overshoot is one line's watchdog. Pattern length capped so
+ *  compile cost is bounded too. */
+export const GREP_WORKER_BUDGET_MS = 10_000;
+export const GREP_WORKER_PATTERN_MAX_CHARS = 4096;
 
 export interface ToolOutcome {
   summary: string;
@@ -252,6 +264,7 @@ export async function runToolWorker(
   args: Record<string, unknown>,
   cwd: string,
   config: LegionConfig,
+  opts?: { grepBudgetMs?: number },
 ): Promise<ToolOutcome> {
   const local = config.tools[name];
   if (local) {
@@ -282,26 +295,52 @@ export async function runToolWorker(
     case "grep": {
       const pattern = String(args.pattern ?? "");
       if (!pattern) throw new Error("grep worker needs args.pattern");
-      const re = new RegExp(pattern);
+      if (pattern.length > GREP_WORKER_PATTERN_MAX_CHARS) {
+        throw new Error(`grep worker: pattern exceeds ${GREP_WORKER_PATTERN_MAX_CHARS} chars (got ${pattern.length})`);
+      }
+      let re: RegExp;
+      try {
+        re = new RegExp(pattern);
+      } catch {
+        throw new Error(`grep worker: pattern is not a valid regex: /${pattern.slice(0, 160)}/`);
+      }
+      const budgetMs =
+        typeof opts?.grepBudgetMs === "number" && Number.isFinite(opts.grepBudgetMs) && opts.grepBudgetMs > 0
+          ? Math.floor(opts.grepBudgetMs)
+          : GREP_WORKER_BUDGET_MS;
+      const deadline = Date.now() + budgetMs;
       const { files, truncated } = walkToolFiles(cwd, String(args.dir ?? ""), 4000);
       const hits: string[] = [];
+      let budgetExceeded = false;
       for (const f of files) {
         if (hits.length >= 60) break;
+        if (Date.now() >= deadline) { budgetExceeded = true; break; }
         try {
           // W1-m residual: bounded per file; oversize/non-file skip
           // like unreadable instead of blocking/OOMing the worker.
           const bounded = readTextFileBounded(join(cwd, f), GREP_FILE_MAX_BYTES);
           if (!bounded.ok) continue;
           const lines = bounded.text.split("\n");
-          lines.forEach((line, i) => {
-            if (re.test(line) && hits.length < 60) hits.push(`${f}:${i + 1}: ${line.trim().slice(0, 160)}`);
-          });
+          for (let i = 0; i < lines.length; i++) {
+            if (hits.length >= 60) break;
+            // W1-m residual: budget checked between lines — one
+            // hostile line costs at most the engine watchdog (~1 s),
+            // never an unbounded worker hang.
+            if (Date.now() >= deadline) { budgetExceeded = true; break; }
+            const line = lines[i]!;
+            if (re.test(line)) hits.push(`${f}:${i + 1}: ${line.trim().slice(0, 160)}`);
+          }
         } catch {
           /* binary/unreadable: skip */
         }
+        if (budgetExceeded) break;
       }
       const base = hits.length ? hits.join("\n") : `no matches for /${pattern}/`;
-      return { summary: truncated ? `${base}\n${walkTruncationNote()}` : base, artifacts: [] };
+      const notes = [
+        ...(budgetExceeded ? [`[grep truncated: time budget ${budgetMs}ms exceeded — results partial]`] : []),
+        ...(truncated ? [walkTruncationNote()] : []),
+      ];
+      return { summary: notes.length ? `${base}\n${notes.join("\n")}` : base, artifacts: [] };
     }
     case "glob": {
       const pattern = String(args.pattern ?? "**/*");

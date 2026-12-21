@@ -1,0 +1,25 @@
+W1-m residual: legion grep worker regex time budget (2026-12-21)
+Measured on this VM, Bun/JSC. No UI surface; this is the proof.
+
+Pre-fix (fd24d19): grep worker tested model-supplied RegExp in-process
+per line, no deadline. JSC regex watchdog caps one hostile line at
+~1s and silently returns false (watchdog-aborted match = no-match).
+  /(a+)+$/ vs 60x"a"+"b": ~1.0-1.2s per line, false
+  20 such lines, one file: worker hung past 8s (timeout rc=124)
+  Walk allows 4,000 files -> effectively unbounded hang.
+
+Post-fix: GREP_WORKER_BUDGET_MS=10000 PROVISIONAL (aligned with main
+grep rg timeout), checked between lines/files; pattern cap 4096
+chars; invalid regex refused by name.
+  hostile, budget 2500ms injected: 3206ms total (budget + one
+    watchdog overshoot), summary:
+    "no matches for /(a+)+$/\n[grep truncated: time budget 2500ms exceeded — results partial]"
+  normal grep "hello": 1ms, hits unchanged, no budget note
+  invalid pattern "([": Error: grep worker: pattern is not a valid regex: /([/
+  5000-char pattern: Error: grep worker: pattern exceeds 4096 chars (got 5000)
+
+Sibling audit: main grep tool safe (rg subprocess 10s timeout,
+literal fallback). Single-shot in-process sites (workflow gate
+file-contains, output-schema pattern, legion/pack arg patterns,
+anubis ping) use operator/config patterns against one value —
+bounded by the engine watchdog, no multiplication; no change.

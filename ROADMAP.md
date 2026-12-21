@@ -2678,6 +2678,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     certainly a 1024 typo for 16 MiB, but shrinking a config cap is a
     behaviour change (a >16 MiB config that loads today would refuse),
     so crews pin/document/queue only. Director: confirm 16 MiB or keep.
+  - [x] **W1-m residual: legion grep worker regex time budget**
+    (**DONE 2026-12-21 loop iteration**): the grep tool worker
+    tested a model-supplied `RegExp` in-process per line over up to
+    4,000 files with no deadline. JSC's ~1 s regex watchdog caps
+    one line (and silently returns false — a watchdog-aborted match
+    reads as no-match), but N hostile lines multiply it: proven
+    live on fd24d19, 20 lines of 60×`a`+`b` vs `(a+)+$` hung the
+    worker past 8 s (rc=124). Fix: `GREP_WORKER_BUDGET_MS` 10 s
+    PROVISIONAL (aligned with main grep rg timeout) checked between
+    lines/files, expiry keeps hits and names results partial (never
+    bare no-match); pattern cap 4,096 chars PROVISIONAL;
+    invalid-regex named refusal (was raw SyntaxError); hostile
+    budget values fall back to default. Main grep tool already safe
+    (rg subprocess + literal fallback); sibling single-shot sites
+    (workflow gate, output-schema, arg patterns, anubis ping) are
+    operator/config patterns bounded by the watchdog — audit note
+    in proof artifact, no change. Proof:
+    `ra/tests/legion-grep-budget.test.ts` 7/0 registered offline
+    (negative control pre-fix export-absent + live hang repro),
+    neighbours legion/read-bounds/readdir 45/0, brand-inventory
+    regen 12/0, full ra offline temp-HOME 5,230 pass / 4 fail
+    (384 files) — pack-inventory temp-HOME ×2 known env +
+    offline-list-drift + P12.5 prose 5 s contention timeout, both
+    solo green (3/0, 8/0) -> effective 5,232/2-known-env; anubis
+    untouched, not run this iteration (clock). No UI surface, no
+    screenshots; measured proof
+    `docs/assets/w1m-legion-grep-budget-hostile.txt`. Residual next:
+    CONFIG_FILE_MAX_BYTES owner call (above); remaining
+    unbounded-surface audit.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

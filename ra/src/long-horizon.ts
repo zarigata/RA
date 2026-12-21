@@ -7,7 +7,8 @@
 // stages — a single in-flight provider call can overrun the wall cap
 // until it returns; that residual is named, not hidden.
 
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readTextFileBounded } from "./server/bounded-json.ts";
 import { dirname } from "node:path";
 
 export interface LongHorizonCaps {
@@ -264,12 +265,13 @@ export function parseCheckpoint(text: string): LongHorizonCheckpoint {
 }
 
 export function readCheckpoint(path: string): LongHorizonCheckpoint {
-  let size: number;
-  try { size = statSync(path).size; } catch (e) {
-    throw new Error(`Long-horizon checkpoint not readable at '${path}' (${e instanceof Error ? e.message : String(e)}). Next: check the path, or start without --resume-checkpoint.`);
+  const read = readTextFileBounded(path, CHECKPOINT_MAX_BYTES);
+  if (!read.ok) {
+    if (read.reason === "too_large")
+      throw new Error(`Invalid long-horizon checkpoint at '${path}': ${read.size ?? CHECKPOINT_MAX_BYTES + 1} bytes exceeds ${CHECKPOINT_MAX_BYTES} cap`);
+    throw new Error(`Long-horizon checkpoint not readable at '${path}' (${read.reason}). Next: check the path, or start without --resume-checkpoint.`);
   }
-  if (size > CHECKPOINT_MAX_BYTES) throw new Error(`Invalid long-horizon checkpoint at '${path}': ${size} bytes exceeds ${CHECKPOINT_MAX_BYTES} cap`);
-  return parseCheckpoint(readFileSync(path, "utf-8"));
+  return parseCheckpoint(read.text);
 }
 
 export function agentCheckpoint(cp: Omit<AgentCheckpoint, "version" | "kind" | "updatedAt" | "objective" | "handoff"> & { objective: string; handoff: string }): AgentCheckpoint {

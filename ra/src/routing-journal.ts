@@ -11,7 +11,8 @@
 // token-free / duty markers — the seam M3 escalation records extend.
 
 import { BRAND } from "./brand.ts";
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readTextFileTail } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Level } from "./intelligence-config.ts";
@@ -143,20 +144,13 @@ export function isJournalRecordShape(v: unknown): v is RoutingJournalRecord {
 export const JOURNAL_READ_TAIL_BYTES = 4 * 1024 * 1024;
 export const JOURNAL_TRIM_BYTES = 8 * 1024 * 1024;
 
-/** Read at most the last `maxBytes` of a file, dropping a partial first line. */
+/** Read at most the last `maxBytes` of a file, dropping a partial
+ * first line. Shared fd-bounded tail (W1-m): the old stat-then-whole
+ * branch blocked on a fifo journal and loaded a lying-size file. */
 function readTailText(path: string, maxBytes: number): string {
-  const size = statSync(path).size;
-  if (size <= maxBytes) return readFileSync(path, "utf-8");
-  const fd = openSync(path, "r");
-  try {
-    const buf = Buffer.alloc(maxBytes);
-    readSync(fd, buf, 0, maxBytes, size - maxBytes);
-    const text = buf.toString("utf-8");
-    const nl = text.indexOf("\n");
-    return nl >= 0 ? text.slice(nl + 1) : text;
-  } finally {
-    closeSync(fd);
-  }
+  const read = readTextFileTail(path, maxBytes);
+  if (!read.ok) throw new Error(`routing journal ${read.reason}: ${path}`);
+  return read.text;
 }
 
 /** P9 performance (2026-12-14): parsed-record cache for read().

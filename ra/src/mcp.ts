@@ -2,11 +2,12 @@
 // Spawns a server process, performs the JSON-RPC handshake, lists and calls tools.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnCommand, type ManagedCommand, type CommandContext } from "./sandbox.ts";
 import { BRAND } from "./brand.ts";
+import { readTextFileBounded } from "./server/bounded-json.ts";
 
 export interface McpTool {
   name: string;
@@ -1440,16 +1441,16 @@ export function sanitizeMcpTools(tools: unknown): McpTool[] {
 export function readMcpToolCache(
   path: string, onDiagnostic?: (d: McpLoadDiagnostic) => void,
 ): Record<string, McpToolCacheEntry> {
-  let raw: string;
-  try {
-    if (statSync(path).size > MCP_TOOL_CACHE_MAX_BYTES) throw new Error("oversize");
-    raw = readFileSync(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return {};
+  // fd-capped bounded read (W1-m): a fifo cache blocked startup and a
+  // lying-size file loaded whole past the cap, misnamed corrupt.
+  const read = readTextFileBounded(path, MCP_TOOL_CACHE_MAX_BYTES);
+  if (!read.ok) {
+    if (read.reason === "missing") return {};
     onDiagnostic?.({ server: "(cache)", status: "cache-corrupt",
       detail: `MCP saved tool cache '${path}' unreadable/oversize — ignored by name, live-loading instead (cache will be rewritten)` });
     return {};
   }
+  const raw = read.text;
   try {
     const parsed = JSON.parse(raw) as { version?: unknown; servers?: unknown };
     if (parsed?.version !== 1 || !parsed.servers || typeof parsed.servers !== "object" || Array.isArray(parsed.servers))

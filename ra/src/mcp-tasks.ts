@@ -19,7 +19,8 @@
 // completed/done/succeeded, cancelled/canceled, input_required);
 // ttl (ms) or expiresAt. Unknown statuses refuse by name.
 
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readTextFileBounded } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -186,16 +187,14 @@ function validTicket(v: unknown): McpTaskTicket | null {
 /** Missing = empty. Corrupt/oversize/wrong-version = named refusal (fail
  *  closed: tickets are never invented and the store is never clobbered). */
 export function readMcpTaskStore(path: string): Record<string, McpTaskTicket> {
-  let raw: string;
-  try {
-    if (statSync(path).size > STORE_MAX_BYTES)
+  const read = readTextFileBounded(path, STORE_MAX_BYTES);
+  if (!read.ok) {
+    if (read.reason === "missing") return {};
+    if (read.reason === "too_large")
       throw new McpTaskError(`MCP tasks store refused by name: '${path}' is over the 4 MiB cap — move it aside to reset tickets`);
-    raw = readFileSync(path, "utf8");
-  } catch (e) {
-    if (e instanceof McpTaskError) throw e;
-    if ((e as { code?: string }).code === "ENOENT") return {};
-    throw new McpTaskError(`MCP tasks store refused by name: cannot read '${path}' (${(e as Error).message})`);
+    throw new McpTaskError(`MCP tasks store refused by name: cannot read '${path}' (unreadable)`);
   }
+  const raw = read.text;
   let parsed: { version?: unknown; tickets?: unknown };
   try { parsed = JSON.parse(raw) as typeof parsed; }
   catch {

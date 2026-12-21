@@ -121,6 +121,8 @@ export type BoundedHeadResult =
  * (fifo), then at most `maxBytes` read via fd, never the whole file.
  */
 export function readTextFileHead(path: string, maxBytes: number): BoundedHeadResult {
+  if (!Number.isFinite(maxBytes) || maxBytes < 0) return { ok: false, reason: "unreadable" };
+  maxBytes = Math.floor(maxBytes);
   let size: number;
   try {
     const st = statSync(path);
@@ -131,8 +133,11 @@ export function readTextFileHead(path: string, maxBytes: number): BoundedHeadRes
     return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unreadable" };
   }
   let fd: number;
-  try { fd = openSync(path, "r"); } catch { return { ok: false, reason: "unreadable", size }; }
+  try { fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)); } catch { return { ok: false, reason: "unreadable", size }; }
   try {
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) return { ok: false, reason: "unreadable", size: fst.size };
+    size = fst.size;
     const buf = Buffer.alloc(Math.min(maxBytes, size));
     let off = 0;
     while (off < buf.byteLength) {
@@ -158,6 +163,8 @@ export type BoundedTailResult =
  * left by the cut is dropped, never parsed half-way.
  */
 export function readTextFileTail(path: string, maxBytes: number): BoundedTailResult {
+  if (!Number.isFinite(maxBytes) || maxBytes < 0) return { ok: false, reason: "unreadable" };
+  maxBytes = Math.floor(maxBytes);
   let size: number;
   try {
     const st = statSync(path);
@@ -167,10 +174,13 @@ export function readTextFileTail(path: string, maxBytes: number): BoundedTailRes
     const code = (e as { code?: string })?.code;
     return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unreadable" };
   }
-  const want = Math.min(maxBytes, size);
   let fd: number;
-  try { fd = openSync(path, "r"); } catch { return { ok: false, reason: "unreadable", size }; }
+  try { fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)); } catch { return { ok: false, reason: "unreadable", size }; }
   try {
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) return { ok: false, reason: "unreadable", size: fst.size };
+    size = fst.size;
+    const want = Math.min(maxBytes, size);
     const buf = Buffer.alloc(want);
     let off = 0;
     while (off < want) {
@@ -210,11 +220,12 @@ export function streamFileIntoHash(
 ): { bytes: number; retained: Buffer | null } {
   const st = statSync(path);
   if (!st.isFile()) throw new Error(`not a regular file: ${path}`);
-  const fd = openSync(path, "r");
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
+    if (!fstatSync(fd).isFile()) throw new Error(`not a regular file: ${path}`);
     const chunk = Buffer.alloc(64 * 1024);
     let bytes = 0;
-    let kept: Buffer[] | null = retainUpToBytes > 0 ? [] : null;
+    let kept: Buffer[] | null = Number.isFinite(retainUpToBytes) && retainUpToBytes > 0 ? [] : null;
     for (;;) {
       const n = readSync(fd, chunk, 0, chunk.byteLength, null);
       if (n <= 0) break;

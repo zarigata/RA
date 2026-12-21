@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { writeFileSync, existsSync, unlinkSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { sessionPath, RA_GLOBAL, type RaConfig } from "../../../anubis/src/config.ts";
 import { redact } from "../../../anubis/src/redact.ts";
@@ -6,7 +6,7 @@ import { formatTable } from "../table.ts";
 import { BRAND } from "../brand.ts";
 import { sanitizeModelAttribution } from "../model-attribution.ts";
 import { sanitizeToolCalls } from "../run-events.ts";
-import { readJsonFileBounded, saneEpochMs } from "./bounded-json.ts";
+import { readJsonFileBounded, readTextFileBounded, saneEpochMs } from "./bounded-json.ts";
 import { scanDirBounded } from "./bounded-dir.ts";
 
 export { sanitizeToolCalls, SESSION_TOOL_CALLS_MAX, SESSION_TOOL_OBSERVATION_MAX, SESSION_TOOL_FILES_MAX } from "../run-events.ts";
@@ -508,14 +508,11 @@ function validIndexSummary(raw: unknown): SessionSummary | null | undefined {
 function loadSessionIndex(dir: string): { entries: Map<string, SessionIndexEntry>; heal: boolean } {
   const entries = new Map<string, SessionIndexEntry>();
   const path = join(dir, SESSION_INDEX_FILE);
-  let raw: string;
-  try {
-    const st = statSync(path);
-    if (!st.isFile() || st.size > SESSION_INDEX_MAX_BYTES) return { entries, heal: true };
-    raw = readFileSync(path, "utf-8");
-  } catch {
-    return { entries, heal: existsSync(path) };
-  }
+  // fd-capped bounded read (W1-m): stat-then-whole-read let a fifo
+  // index block the scan and a growing/lying-size file load whole.
+  const read = readTextFileBounded(path, SESSION_INDEX_MAX_BYTES);
+  if (!read.ok) return { entries, heal: read.reason !== "missing" || existsSync(path) };
+  const raw = read.text;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { entries, heal: true };

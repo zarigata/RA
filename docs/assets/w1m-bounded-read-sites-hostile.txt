@@ -1,0 +1,35 @@
+W1-m residual: stat-then-whole-read sites migration — hostile proof (2026-12-21)
+Surface: session index (ra/src/server/session.ts), board-undo inspect
+(ra/src/server/board-undo.ts), MCP tool-cache (ra/src/mcp.ts), MCP skill
+approvals (ra/src/mcp-skills.ts), MCP tasks store (ra/src/mcp-tasks.ts),
+long-horizon checkpoint (ra/src/long-horizon.ts), routing journal tail
+(ra/src/routing-journal.ts) — the named residual from the TOCTOU slice.
+Each stat-capped then readFileSync'd whole: a fifo store file blocked
+forever (stat size 0 passes every cap), and a growing/lying-size file
+loaded whole past the cap before refusal.
+
+PRE-FIX on 283de34 (live probe, fifo at each store path, 3 s timeout):
+- approvals/tasks/tool-cache/checkpoint/journal: all hung, rc=124.
+- tool-cache symlink -> /proc/kallsyms (stat 0, ~10 MB real, 4 MiB cap):
+  read whole, diagnostic misnamed "corrupt" instead of oversize.
+
+FIX: all seven sites ride readTextFileBounded/readFileBounded/
+readTextFileTail (fd-capped at cap+1, O_NONBLOCK + fstat recheck).
+Semantics preserved per site: missing = empty/heal-false as before;
+oversize/unreadable refuse by each site's existing name (cache
+diagnostic, tasks/checkpoint named errors, approvals fail-closed {},
+journal empty + warn, session index heal, undo preview refused entry
+instead of throw/hang). Journal tail now drops a partial first line
+even when it is the only line (helper contract; old code returned the
+partial line whole). Head/tail/stream helpers: same O_NONBLOCK +
+fstat open-race recheck; invalid head/tail cap refuses unreadable;
+streamFileIntoHash infinite retain cap can no longer unbound memory.
+
+POST-FIX same probe: approvals {} 63 ms, tasks named unreadable 38 ms,
+cache unreadable/oversize diagnostic 22 ms, checkpoint named
+unreadable 16 ms, journal 0 records 12 ms; kallsyms cache diagnostic
+now unreadable/oversize. Tests: ra/tests/bounded-read-sites.test.ts
+6/0 (registered offline; fifo + procfs + missing/valid/oversize +
+session-index heal + undo refused + head/tail/stream pins).
+Residual next: config.ts CONFIG_FILE_MAX_BYTES ~167 MiB typo question
+(owner call); remaining unbounded reads audit (next W1-m surface).

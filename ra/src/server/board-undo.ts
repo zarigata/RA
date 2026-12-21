@@ -20,7 +20,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { BRAND } from "../brand.ts";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { diffLines } from "../diff.ts";
 import {
   checkpointSnapshotPath,
@@ -31,6 +31,7 @@ import {
   type RefusedEntry,
 } from "./checkpoint.ts";
 import { plainApprovalText, plainMessageWhen, plainPathLabel } from "./plain-words.ts";
+import { readFileBounded } from "./bounded-json.ts";
 
 export const UNDO_TOKEN_TTL_MS = 10 * 60_000;
 /** Files shown in a preview payload; the rest are counted, not hidden. */
@@ -135,12 +136,17 @@ function isBinary(buf: Buffer): boolean {
 
 /** Read a file for inspection; large files are marked, not loaded whole. */
 function readForInspect(path: string): { buf: Buffer | null; mark: string; large: boolean } {
-  const st = statSync(path);
-  if (st.size > UNDO_HASH_BYTE_CAP) {
-    return { buf: null, mark: `large:${st.size}:${Math.round(st.mtimeMs)}`, large: true };
+  // fd-capped bounded read (W1-m): stat-then-whole-read let a fifo
+  // target block preview and a growing/lying-size file load whole.
+  const read = readFileBounded(path, UNDO_HASH_BYTE_CAP);
+  if (!read.ok) {
+    if (read.reason === "too_large") {
+      const st = statSync(path);
+      return { buf: null, mark: `large:${read.size ?? st.size}:${Math.round(st.mtimeMs)}`, large: true };
+    }
+    throw new Error(`undo inspect: '${path}' is ${read.reason}`);
   }
-  const buf = readFileSync(path);
-  return { buf, mark: `sha256:${hashBytes(buf)}`, large: false };
+  return { buf: read.buf, mark: `sha256:${hashBytes(read.buf)}`, large: false };
 }
 
 function lineCounts(snapshot: Buffer, current: Buffer): { added: number; removed: number } | null {
@@ -307,6 +313,21 @@ function inspectEntry(cwd: string, cp: NamedCheckpoint, rel: string, absent: boo
   };
 }
 
+/** Inspect one entry; an unreadable target/snapshot (fifo, race-away)
+ * refuses by name in the preview instead of throwing/hanging (W1-m). */
+function inspectEntrySafe(cwd: string, cp: NamedCheckpoint, rel: string, absent: boolean): InspectedEntry {
+  try {
+    return inspectEntry(cwd, cp, rel, absent);
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    return {
+      preview: refusedPreview(rel, reason),
+      currentMark: `refused:${reason}`,
+      snapshotMark: "refused",
+    };
+  }
+}
+
 /** Inspect the latest checkpoint without mutating anything. */
 function inspectLatest(cwd: string): Inspection | null {
   const list = listCheckpoints(cwd);
@@ -317,12 +338,12 @@ function inspectLatest(cwd: string): Inspection | null {
   for (const rel of cp.files) {
     if (seen.has(rel)) continue;
     seen.add(rel);
-    entries.push(inspectEntry(cwd, cp, rel, false));
+    entries.push(inspectEntrySafe(cwd, cp, rel, false));
   }
   for (const rel of cp.absent ?? []) {
     if (seen.has(rel)) continue;
     seen.add(rel);
-    entries.push(inspectEntry(cwd, cp, rel, true));
+    entries.push(inspectEntrySafe(cwd, cp, rel, true));
   }
   const fingerprint = hashBytes(
     Buffer.from(

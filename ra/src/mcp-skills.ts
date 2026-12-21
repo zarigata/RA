@@ -33,7 +33,8 @@
 // content|body|instructions|text. Unknown fields dropped by name-count.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readTextFileBounded } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -334,8 +335,9 @@ function identityKey(server: string, fingerprint: string, skill: McpSkill): stri
  *  skill needs re-approval; never throws, never invents an approval). */
 export function readMcpSkillApprovals(path: string): Record<string, McpSkillApproval> {
   try {
-    if (statSync(path).size > APPROVALS_MAX_BYTES) return {};
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as { version?: unknown; approvals?: unknown };
+    const read = readTextFileBounded(path, APPROVALS_MAX_BYTES);
+    if (!read.ok) return {};
+    const parsed = JSON.parse(read.text) as { version?: unknown; approvals?: unknown };
     if (parsed?.version !== 1 || !parsed.approvals || typeof parsed.approvals !== "object" || Array.isArray(parsed.approvals))
       return {};
     const out: Record<string, McpSkillApproval> = {};

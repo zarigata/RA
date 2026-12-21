@@ -41,6 +41,16 @@ function limit(value: number | undefined, fallback: number, name: string): numbe
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
   return value;
 }
+
+/** Timer-safe run-deadline ceiling (~24.8 days). PROVISIONAL.
+ *  W1-m residual: config `agent_limits.timeout_ms` (also runner
+ *  per-stage x stages, moa --timeout, bench floor — all funnel here)
+ *  accepted any positive safe integer, but setTimeout collapses
+ *  >2^31-1 to 1ms, so a 30-day deadline aborted the run instantly
+ *  with a false "deadline exceeded" verdict. Oversized clamps to
+ *  the ceiling (named in the abort message); invalid values keep
+ *  the named positive-integer refusal above. */
+export const RUN_TIMEOUT_CEILING_MS = 2_147_483_647;
 export function currentScope(): AgentScope | undefined { return scopes.getStore(); }
 export function checkRun(): void {
   const signal = scopes.getStore()?.run.controller.signal;
@@ -77,7 +87,7 @@ export function scopedRenderer(): ((token: string) => void) | undefined {
 export async function withAgentRun<T>(options: RunOptions, work: () => Promise<T>): Promise<T> {
   if (scopes.getStore()) { checkRun(); return work(); }
   const limits = options.limits ?? {};
-  const timeout = limit(limits.timeout_ms, 180_000, "timeout_ms");
+  const timeout = Math.min(limit(limits.timeout_ms, 180_000, "timeout_ms"), RUN_TIMEOUT_CEILING_MS);
   const run: RunState = {
     controller: new AbortController(),
     maxCalls: limit(limits.max_calls, 64, "max_calls"),

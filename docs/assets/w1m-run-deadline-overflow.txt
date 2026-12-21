@@ -1,0 +1,24 @@
+W1-m residual: run-deadline timer overflow (2026-12-20)
+Audit: withAgentRun (ra/src/execution.ts) arms the central run
+deadline with raw setTimeout(timeout); timeout is config
+agent_limits.timeout_ms (runner per-stage x stages, moa --timeout,
+bench floor all funnel here). limit() accepted any positive safe
+integer, so >2^31-1 collapses to a 1ms timer.
+Proven pre-fix (bun, live): timeout_ms 2592000000 (30d),
+2147483648 and MAX_SAFE_INTEGER each threw "Run deadline exceeded"
+after a 60ms sleep + checkRun, with TimeoutOverflowWarning
+"duration was set to 1" — a plausible long-horizon config killed
+every run instantly with a false deadline verdict.
+Fixed at the one funnel: timeout clamps to RUN_TIMEOUT_CEILING_MS
+= 2147483647 (~24.8d, PROVISIONAL, named in the abort message);
+invalid values keep the named positive-integer refusal.
+Proof: edge-concurrency 23/0 (1 new hostile: ceiling pin +
+2^31/30d/MAX_SAFE_INTEGER runs complete past a 60ms seam;
+negative control pre-fix export absent 0/1 + live proof above),
+neighbours proc-output-bounds+long-horizon 39/0,
+moa-args+moa-layers+config-cli 65/0.
+No UI surface, no screenshots.
+Full ra offline temp-HOME 4 chunks: 5689 pass/2 skip/4 fail
+(pack-inventory temp-HOME x2 + sessions-pagination 5s contention
+timeout, settled rerun 31/0; brand-inventory drift, regen 12/0)
+-> effective 5693/0/2skip. Anubis 490 pass/5 skip/0 (49 files).

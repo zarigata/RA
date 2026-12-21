@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDaemon } from "../src/server/daemon.ts";
 import { loadSession, appendMessage } from "../src/server/session.ts";
-import { withAgentRun, withAgentScope, settledPool, reserveCall, runStats, activeRunCount, cancelRuns } from "../src/execution.ts";
+import { withAgentRun, withAgentScope, settledPool, reserveCall, runStats, activeRunCount, cancelRuns, RUN_TIMEOUT_CEILING_MS } from "../src/execution.ts";
 import { snapshotFile } from "../src/server/checkpoint.ts";
 import { runCommand } from "../src/sandbox.ts";
 
@@ -145,6 +145,21 @@ describe("execution scope: timeout + budget paths", () => {
   test("invalid limits are rejected up front (positive integers)", () => {
     for (const limits of [{ timeout_ms: 0 }, { timeout_ms: -1 }, { max_calls: 0 }, { max_agents: -2 }, { max_depth: 1.5 }]) {
       expect(() => withAgentRun({ limits: limits as never }, () => Promise.resolve())).toThrow(/positive integer/); // ${JSON.stringify(limits)}
+    }
+  });
+
+  test("oversized timeout_ms clamps to the timer-safe ceiling, never collapses to 1ms (W1-m)", async () => {
+    // Config agent_limits.timeout_ms of 30 days (2592000000) is plausible
+    // long-horizon intent; raw setTimeout overflowed to 1ms and aborted
+    // the run instantly with a false deadline verdict (proven pre-fix).
+    expect(RUN_TIMEOUT_CEILING_MS).toBe(2_147_483_647);
+    for (const t of [2_147_483_648, 2_592_000_000, Number.MAX_SAFE_INTEGER]) {
+      const out = await withAgentRun({ label: "huge", limits: { timeout_ms: t } }, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        reserveCall(); // seam must pass: deadline is ~24.8d away, not 1ms
+        return t;
+      });
+      expect(out).toBe(t);
     }
   });
 

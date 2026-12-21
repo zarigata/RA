@@ -5,7 +5,7 @@
 // (ollama-cloud), env never propagated, and runLiveTask swallowed
 // the throw in a bare catch. These tests drive the REAL live lane
 // against a fake gateway on an external-classified loopback host
-// (127.0.0.2 — URL-external by the gateway rule, reachable offline)
+// (URL-external by the gateway rule, reachable offline)
 // and prove:
 //   (a) local-class-via-gateway completes cells in the local-only arm
 //   (b) a URL-external local model is denied in OFFLINE with a named
@@ -35,6 +35,14 @@ const TASK_IDS = ["tb-config-repair", "tb-csv-transform", "tb-dedupe", "tb-env-m
 const LOCAL_MODEL = "feverdream/local-code";
 const CLOUD_MODEL = "feverdream/cloud-code";
 
+/**
+ * URL host of the fake gateway. classifyEndpoint matches the raw URL
+ * string, so 127.1 stays URL-external (test b), while URL parsers
+ * normalise it to 127.0.0.1, the one loopback address every OS assigns
+ * (macOS cannot bind 127.0.0.2: EADDRNOTAVAIL, reported as EADDRINUSE).
+ */
+const GATEWAY_HOST = "127.1";
+
 interface FakeLiveGateway {
   baseURL: string;
   calls: Array<{ model: string; taskId: string }>;
@@ -50,7 +58,7 @@ function startFakeLiveGateway(opts: { failChat?: number } = {}): FakeLiveGateway
   const calls: FakeLiveGateway["calls"] = [];
   const tasks = new Map(loadHybridTasks("tb").map((t) => [t.meta.id, t]));
   const server = Bun.serve({
-    hostname: "127.0.0.2",
+    hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
@@ -84,7 +92,7 @@ function startFakeLiveGateway(opts: { failChat?: number } = {}): FakeLiveGateway
       return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
     },
   });
-  return { baseURL: `http://127.0.0.2:${server.port}/v1`, calls, stop: () => server.stop(true) };
+  return { baseURL: `http://${GATEWAY_HOST}:${server.port}/v1`, calls, stop: () => server.stop(true) };
 }
 
 function gatewayConfig(baseURL: string): RaConfig {
@@ -94,11 +102,11 @@ function gatewayConfig(baseURL: string): RaConfig {
   return cfg as RaConfig;
 }
 
-/** 127.0.0.2 must bypass the VM egress proxy for the fake gateway. */
+/** The fake gateway must bypass the VM egress proxy: NO_PROXY is matched against the parsed hostname (127.1 → 127.0.0.1). */
 async function withNoProxy<T>(fn: () => Promise<T>): Promise<T> {
   const saved = { no_proxy: process.env.no_proxy, NO_PROXY: process.env.NO_PROXY };
-  process.env.no_proxy = `${saved.no_proxy ?? ""},127.0.0.2`;
-  process.env.NO_PROXY = `${saved.NO_PROXY ?? ""},127.0.0.2`;
+  process.env.no_proxy = `${saved.no_proxy ?? ""},127.0.0.1`;
+  process.env.NO_PROXY = `${saved.NO_PROXY ?? ""},127.0.0.1`;
   try {
     return await fn();
   } finally {
@@ -197,7 +205,7 @@ describe("hybrid live lane vs fake gateway (external-classified URL)", () => {
           env: { FEVERDREAM_TOKEN: "fake-token-for-tests" },
           taskIds: TASK_IDS,
           writeArtifacts: false,
-          // no localEndpointClass: URL-derived → 127.0.0.2 is external
+          // no localEndpointClass: URL-derived → 127.1 is external
         }),
       );
       expect(summary.localEndpointClass).toBe("url-derived");

@@ -1,0 +1,21 @@
+W1-m subprocess output-overflow honesty (2026-12-21 loop 1416Z)
+Audit: spawn/exec sweep re-run — async Bun.spawn via readProcOutputCapped,
+sync sites explicit maxBuffer or inherit/ignore (0716 audit stands).
+Two proven defects in node-spawn accumulators:
+1. benchmark/external/verify.ts runPython: output-overflow kill set the
+   same `killed` flag as the timeout timer. Live repro on d328e64:
+   python writing 500,000 chars finished/killed in 60 ms yet returned
+   timedOut=true, stdoutLen=100000 — failure taxonomy said "timeout".
+   Retention also appended every chunk until close, sliced only then.
+   Fix: separate outputOverflow flag, hard retention cap during
+   accumulation (VERIFY_OUTPUT_CAP_CHARS=100,000, pre-existing value),
+   outcome bucket "output-limit" with reason naming the cap.
+2. mcp.ts McpClient: buffer >1,000,000 failed pending + stopped server
+   but never cleared the buffer; later chunks kept appending past cap
+   until SIGKILL escalation. Fix: clear + ignore stream after overflow.
+Tests: ra/tests/subprocess-output-overflow.test.ts 7/0 (stdout/stderr
+spew, exactly-at-cap clean, small unchanged, loop still timeout,
+harness output-limit bucket, SIGTERM-ignoring MCP spewer buffer stays 0).
+Negative control: src stashed -> 0 pass/1 fail (export absent) + live
+60 ms timedOut repro above. Neighbours 61/0 (bench-external,
+proc-output-bounds, mcp, bench-external-read-bounds). Brand 12/0.

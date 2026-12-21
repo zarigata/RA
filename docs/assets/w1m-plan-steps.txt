@@ -1,0 +1,40 @@
+W1-m plan-mode step retention/render bounds (2026-12-21 loop 1746Z)
+Surface: ra/src/plan-mode.ts parsePlanSteps/renderPlan. Audit scope:
+diff/glob-match (already bounded), daemon body caps + SSE subscriber
+caps, MCP line buffer, IDE RPC line cap, code-mode child buffer,
+update/repomap/tools fetch caps, secret-scan, transcript/session caps
+— all already bounded; plan-mode had zero bound mentions and was not
+in the ROADMAP W1-m DONE list.
+Proven live on 12724d0:
+1. 4 MiB body of "- x" lines (inside the $EDITOR temp-file cap; the
+   planner-model path has no ra-side body cap): parsePlanSteps
+   retained 1,048,576 steps (465 ms); renderPlan produced
+   1,048,581 lines / 12,520,655 chars (294 ms); RSS 338 MB.
+2. One giant step line retained 4,194,304 chars of step text.
+Fix PROVISIONAL, omission/truncation named, counts exact:
+PLAN_MAX_STEPS=500 retained steps, PLAN_STEP_TEXT_MAX_CHARS=2000 per
+step (named in-text truncation suffix with exact total; file
+detection on the retained head only). parsePlanStepsCounted returns
+{steps, omitted} exact; parsePlanSteps appends a named marker step;
+PlanArtifact.stepsOmitted set by makePlan/gatePlan approve-edited
+(stale omission cleared); renderPlan header shows the true total and
+an omission line. Plan body kept whole — execution uses the body, so
+no plan content is lost. Normal plans byte-identical.
+Post-fix measurement: 501 steps returned (500 + marker), renderPlan
+506 lines / 4,741 chars, giant step text 2,075 chars.
+Residual: counting omitted steps still scans the whole body linearly
+(bounded by caller body caps: editor 4 MiB; planner-model output has
+no ra-side cap — next W1-m audit candidate); single-check JSC
+watchdog abort still reads as mismatch (indistinguishable);
+CONFIG_FILE_MAX_BYTES owner call (director-gated).
+Proof: ra/tests/plan-edit-review.test.ts 16/0 (5 new: huge numbered
+plan capped+counted+named+body whole, giant step truncated+file
+detected, prose fallback capped, normal plan byte-identical,
+approve-edited cap + stale-omission clear; negative control pre-fix
+live measurement above, new tests error on pre-fix exports).
+Full ra offline temp-HOME chunk 1/4: 1,901 pass / 0 fail (119
+files); remaining chunks + anubis still running at bank time under
+fleet contention (chunk 1 alone 261 s) — close-out numbers recorded
+in ROADMAP when they land, not claimed here.
+No UI surface changed (renderPlan text only, same shape), no
+screenshots.

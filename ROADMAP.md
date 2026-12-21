@@ -3213,6 +3213,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     reads as mismatch (indistinguishable in JSC);
     CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
     audit surface.
+  - [x] **W1-m residual: plan-mode step retention/render bounds**
+    (**DONE 2026-12-21 loop iteration 1746Z**): audit of diff/
+    glob-match/daemon-body+SSE/MCP/IDE-RPC/code-mode/update/repomap/
+    transcript/session caps found them already bounded; plan-mode
+    had zero bounds and was not in the W1-m DONE list. Proven live
+    on 12724d0: 4 MiB "- x" body (inside $EDITOR temp cap; planner-
+    model path has no ra-side body cap) retained 1,048,576 steps,
+    renderPlan 1,048,581 lines / 12.5M chars, RSS 338 MB; one giant
+    step line retained 4,194,304 chars. Fix PROVISIONAL:
+    PLAN_MAX_STEPS=500, PLAN_STEP_TEXT_MAX_CHARS=2000 (named
+    truncation suffix, exact total; file detection on retained
+    head), parsePlanStepsCounted exact omitted count, marker step
+    for direct consumers, PlanArtifact.stepsOmitted (makePlan +
+    approve-edited, stale cleared), renderPlan true total +
+    omission line; body kept whole (execution uses body), normal
+    plans byte-identical. Post-fix: 501 steps, render 506 lines /
+    4,741 chars, giant step 2,075 chars. Proof:
+    `ra/tests/plan-edit-review.test.ts` 16/0 (5 new; negative
+    control pre-fix live measurement); full ra offline temp-HOME
+    chunk 1/4 1,901/0 (119 files), remaining chunks + anubis still
+    running at bank time under fleet contention — not claimed;
+    measured proof `docs/assets/w1m-plan-steps.txt`. No UI surface
+    changed, no screenshots. Residual next: omitted-step counting
+    scans body linearly (caller-capped); planner-model output has
+    no ra-side body cap (next audit candidate); single-check JSC
+    watchdog abort reads as mismatch (indistinguishable);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

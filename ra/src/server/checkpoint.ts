@@ -10,7 +10,7 @@
 
 import { BRAND } from "../brand.ts";
 import { copyFileSync, writeFileSync, existsSync, mkdirSync, rmSync, lstatSync, renameSync } from "node:fs";
-import { readJsonFileBounded, readTextFileBounded } from "./bounded-json.ts";
+import { readJsonFileBounded, readTextFileBounded, saneEpochMs } from "./bounded-json.ts";
 import { join, dirname, resolve, sep, isAbsolute } from "node:path";
 import { RA_GLOBAL, slugifyCwd } from "../../../anubis/src/config.ts";
 
@@ -193,7 +193,7 @@ function loadManifest(cwd: string): NamedCheckpoint[] {
       if (
         typeof cp.id !== "string" ||
         typeof cp.cwd !== "string" ||
-        typeof cp.ts !== "number" || !Number.isFinite(cp.ts) ||
+        saneEpochMs(cp.ts) === undefined ||
         !Array.isArray(cp.files) || !cp.files.every((f) => typeof f === "string")
       ) continue;
       out.push({

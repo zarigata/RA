@@ -1,0 +1,5 @@
+created sane: true updated dropped: true msg ts: 0
+FeverBug sessions
+  ID       MSGS    UPDATED              CWD
+  hostile  1 msgs  2026-12-21 01:18:22  /x
+- **messages:** 1

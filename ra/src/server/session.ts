@@ -6,7 +6,7 @@ import { formatTable } from "../table.ts";
 import { BRAND } from "../brand.ts";
 import { sanitizeModelAttribution } from "../model-attribution.ts";
 import { sanitizeToolCalls } from "../run-events.ts";
-import { readJsonFileBounded } from "./bounded-json.ts";
+import { readJsonFileBounded, saneEpochMs } from "./bounded-json.ts";
 import { scanDirBounded } from "./bounded-dir.ts";
 
 export { sanitizeToolCalls, SESSION_TOOL_CALLS_MAX, SESSION_TOOL_OBSERVATION_MAX, SESSION_TOOL_FILES_MAX } from "../run-events.ts";
@@ -115,13 +115,13 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
       messages.push({
         role: mm.role as Message["role"],
         content: mm.content,
-        ts: typeof mm.ts === "number" && Number.isFinite(mm.ts) ? mm.ts : 0,
+        ts: saneEpochMs(mm.ts) ?? 0,
         ...(model ? { model } : {}),
         ...(toolCalls.length ? { toolCalls } : {}),
       });
     }
   }
-  const created = typeof s.created === "number" && Number.isFinite(s.created) && s.created > 0 ? s.created : Date.now();
+  const created = saneEpochMs(s.created) || Date.now();
   const checkpoints: SessionCheckpointMark[] = [];
   if (Array.isArray(s.checkpoints)) {
     for (const c of s.checkpoints) {
@@ -131,7 +131,7 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
       checkpoints.push({
         checkpointId: cc.checkpointId,
         messageIndex: cc.messageIndex,
-        ts: typeof cc.ts === "number" ? cc.ts : 0,
+        ts: saneEpochMs(cc.ts) ?? 0,
         ...(typeof cc.label === "string" ? { label: cc.label } : {}),
       });
     }
@@ -149,14 +149,14 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
         if (typeof mm.content === "string" && typeof mm.role === "string" && ROLES.has(mm.role)) {
           const model = sanitizeModelAttribution(mm.model);
           const toolCalls = sanitizeToolCalls(mm.toolCalls);
-          msgs.push({ role: mm.role as Message["role"], content: mm.content, ts: typeof mm.ts === "number" ? mm.ts : 0, ...(model ? { model } : {}), ...(toolCalls.length ? { toolCalls } : {}) });
+          msgs.push({ role: mm.role as Message["role"], content: mm.content, ts: saneEpochMs(mm.ts) ?? 0, ...(model ? { model } : {}), ...(toolCalls.length ? { toolCalls } : {}) });
         }
       }
-      redoStack.push({ messages: msgs, checkpointId: rr.checkpointId, ts: typeof rr.ts === "number" ? rr.ts : 0 });
+      redoStack.push({ messages: msgs, checkpointId: rr.checkpointId, ts: saneEpochMs(rr.ts) ?? 0 });
     }
   }
   const inProgress = s.inProgress && typeof s.inProgress === "object" && typeof (s.inProgress as Record<string, unknown>).task === "string"
-    ? { task: (s.inProgress as Record<string, unknown>).task as string, ts: typeof (s.inProgress as Record<string, unknown>).ts === "number" ? (s.inProgress as Record<string, unknown>).ts as number : 0 }
+    ? { task: (s.inProgress as Record<string, unknown>).task as string, ts: saneEpochMs((s.inProgress as Record<string, unknown>).ts) ?? 0 }
     : undefined;
   return {
     id: typeof s.id === "string" && s.id ? s.id : cwd,
@@ -165,7 +165,7 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
     simpleMode: s.simpleMode === true,
     ...(typeof s.modelOverride === "string" ? { modelOverride: s.modelOverride } : {}),
     created,
-    ...(typeof s.updated === "number" ? { updated: s.updated } : {}),
+    ...(saneEpochMs(s.updated) !== undefined ? { updated: saneEpochMs(s.updated)! } : {}),
     ...(typeof s.parentId === "string" ? { parentId: s.parentId } : {}),
     ...(s.effort === "low" || s.effort === "standard" || s.effort === "high" ? { effort: s.effort } : {}),
     ...(s.permissionMode === "ask" || s.permissionMode === "auto" || s.permissionMode === "read-only" || s.permissionMode === "plan" ? { permissionMode: s.permissionMode } : {}),
@@ -485,8 +485,8 @@ function validIndexSummary(raw: unknown): SessionSummary | null | undefined {
     typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= SESSION_INDEX_COUNT_MAX;
   if (!str(s.id, SESSION_INDEX_FIELD_MAX) || !s.id) return undefined;
   if (!str(s.cwd, SESSION_INDEX_FIELD_MAX) || !s.cwd) return undefined;
-  if (typeof s.created !== "number" || !Number.isFinite(s.created)) return undefined;
-  if (!(s.updated === null || (typeof s.updated === "number" && Number.isFinite(s.updated)))) return undefined;
+  if (saneEpochMs(s.created) === undefined || s.created === 0) return undefined;
+  if (!(s.updated === null || saneEpochMs(s.updated) !== undefined)) return undefined;
   if (!strOrNull(s.modelOverride, SESSION_INDEX_FIELD_MAX)) return undefined;
   if (!strOrNull(s.parentId, SESSION_INDEX_FIELD_MAX)) return undefined;
   if (!count(s.messageCount) || !count(s.checkpointCount)) return undefined;

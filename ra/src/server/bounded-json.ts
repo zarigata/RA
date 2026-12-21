@@ -192,3 +192,23 @@ export function streamFileIntoHash(
     return { bytes, retained: kept ? Buffer.concat(kept, bytes) : null };
   } finally { closeSync(fd); }
 }
+
+/**
+ * Sane epoch-ms ceiling for disk timestamps (W1-m residual,
+ * 2026-12-21): session/checkpoint files are hand-editable, and a
+ * finite-but-absurd `created: 1e300` passed the old finite-only
+ * checks, then crashed export/list/Board rendering with a Date
+ * RangeError (`new Date(1e300).toISOString()`). Ceiling is the JS
+ * Date maximum (lane-ledger precedent): everything renderable —
+ * including far-future clock-skew values existing sorts rely on —
+ * passes byte-identical, only unrenderable absurdity drops. 0 is the
+ * "unknown" sentinel callers already use. Absurd values are
+ * dropped/degraded by callers, never clamped into a fabricated
+ * date and never thrown on.
+ */
+export const EPOCH_MS_MAX = 8.64e15; // JS Date maximum (275760-09-13)
+
+/** The value when it is a sane epoch-ms timestamp, else undefined. */
+export function saneEpochMs(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= EPOCH_MS_MAX ? v : undefined;
+}

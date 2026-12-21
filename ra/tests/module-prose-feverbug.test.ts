@@ -24,18 +24,18 @@ import { formatSmokeReport, runHarnessSmoke } from "../src/harness/smoke.ts";
 import { formatSwarm } from "../src/swarm.ts";
 import { TeamBoard } from "../src/teams/board.ts";
 import { formatIntentLine, formatLaneLine, formatPreferLine, formatResultLine } from "../../anubis/src/last-run.ts";
+import { hermeticEnv } from "./helpers/hermetic-env.ts";
 
 const P = BRAND.proseName;
 const root = join(import.meta.dir, "..", "..");
 const CLI = join(root, "ra", "src", "cli.ts");
-const DEAD = { OLLAMA_LAN_URL: "http://127.0.0.1:1", OLLAMA_LOCAL_URL: "http://127.0.0.1:1" };
 
 function runCli(argv: string[], home: string) {
   const r = spawnSync(process.execPath, [CLI, ...argv], {
     encoding: "utf-8",
     timeout: 60_000,
     cwd: join(home, "work"),
-    env: { ...process.env, HOME: home, OLLAMA_API_KEY: "", ZAI_API_KEY: "", ...DEAD },
+    env: hermeticEnv(home),
   });
   return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
 }

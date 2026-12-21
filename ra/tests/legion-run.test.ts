@@ -5,6 +5,7 @@
 
 import { describe, expect, test, afterAll } from "bun:test";
 import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+import { hermeticEnv } from "./helpers/hermetic-env.ts";
 const tmpTracker = makeTmpTracker();
 afterAll(() => tmpTracker.cleanup());
 import { spawnSync } from "node:child_process";
@@ -153,8 +154,7 @@ describe("ra legion run (core)", () => {
 
 describe("ra legion run (CLI spawn)", () => {
   function spawnLegion(argv: string[], repo: string, home: string, extraEnv: Record<string, string> = {}) {
-    const env = { ...process.env, HOME: home, ...extraEnv };
-    delete (env as Record<string, string | undefined>).FEVERDREAM_TOKEN;
+    const env = hermeticEnv(home, extraEnv);
     return spawnSync(process.execPath, [CLI, "legion", "run", ...argv], { cwd: repo, encoding: "utf-8", env, timeout: 120_000 });
   }
 
@@ -177,7 +177,14 @@ describe("ra legion run (CLI spawn)", () => {
     const repo = tempRepo();
     const home = tmpTracker.dir("ra-legion-home-");
     mkdirSync(join(home, ".ra"), { recursive: true });
-    const r = spawnLegion(["do a thing", "--live"], repo, home);
+    // Pin the config to the feverdream block. The bundled anubis/ra.json
+    // also carries a keyless localhost ollama provider, which an ambient
+    // Ollama answers, so the live gate (assertLiveProvider) would pass.
+    const config = join(home, "ra.json");
+    writeFileSync(config, JSON.stringify({
+      provider: { feverdream: { options: { baseURL: "https://ia.feverdream.cloud/v1", apiKey: "{env:FEVERDREAM_TOKEN}" } } },
+    }));
+    const r = spawnLegion(["do a thing", "--live"], repo, home, { RA_CONFIG: config });
     expect(r.status).toBe(EXIT.PROVIDER);
     expect(`${r.stdout}${r.stderr}`).toContain("FEVERDREAM_TOKEN");
   }, 60_000);

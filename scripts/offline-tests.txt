@@ -425,3 +425,4 @@ ra/tests/glob-walk-bounds.test.ts
 ra/tests/grep-rg-bounds.test.ts
 ra/tests/command-truncation-honesty.test.ts
 ra/tests/diagnostics-truncation-honesty.test.ts
+ra/tests/isolate-home.test.ts

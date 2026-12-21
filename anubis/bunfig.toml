@@ -1,0 +1,4 @@
+[test]
+# Same HOME isolation as the root bunfig.toml (issue #24); the anubis suite
+# runs from this directory, so the path is relative to this file.
+preload = ["../ra/tests/helpers/isolate-home.ts"]

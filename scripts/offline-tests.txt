@@ -442,3 +442,4 @@ ra/tests/keys-materialization-bounds.test.ts
 ra/tests/mcp-entries-slice-bounds.test.ts
 ra/tests/subprocess-output-overflow.test.ts
 ra/tests/roo-modes-bounds.test.ts
+ra/tests/toml-bounds.test.ts

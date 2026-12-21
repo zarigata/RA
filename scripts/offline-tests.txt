@@ -435,3 +435,4 @@ ra/tests/bg-jobs-retention.test.ts
 ra/tests/plugin-host-redact-bounds.test.ts
 ra/tests/plugin-host-emit-isolation.test.ts
 ra/tests/lead-hook-args-summary-bounds.test.ts
+ra/tests/keys-materialization-bounds.test.ts

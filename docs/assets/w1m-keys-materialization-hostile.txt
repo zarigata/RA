@@ -1,0 +1,47 @@
+W1-m residual: Object.keys materialisation before node/byte budget
+(redact-value + mcp-tasks args measure) — measured proof, 2026-12-21
+loop iteration. Mocked/recorded only, no paid runs, no network.
+
+Pre-fix (db360a4), live repro:
+  Proxy ownKeys -> 200,000 keys, descriptor/get traps counted:
+    redactHookValueCounted: descriptor trap 200,000 calls,
+    get trap 10,000 calls, truncated=true, 226 ms.
+    Object.keys fired the descriptor trap for every key before the
+    10,000-node budget could break the loop.
+  mcp-tasks measureArgsBytes: droppable (undefined/symbol/function)
+    and inherited keys add no JSON bytes, so byte accounting never
+    aborted the scan; Object.keys materialised first regardless.
+    (Negative control: new test file fix-stashed 0 pass / 1 fail,
+    cap export absent; droppable-bulk case accepted pre-fix by
+    construction of the old loop.)
+
+Fix PROVISIONAL, mirroring legion/cache + lead summarize precedent:
+  redact-value: for-in enumeration, own-enumerable only via hasOwn,
+    scanned counter (own + inherited) capped at
+    HOOK_PAYLOAD_MAX_NODES 10,000 with named truncation marker;
+    enumeration throw -> "[unreadable]" (or captured prefix + marker);
+    hasOwn throw -> named truncation, key skipped.
+  mcp-tasks: for-in enumeration, own-enumerable only, scanned
+    counter capped at MCP_TASK_ARGS_MAX_KEYS_SCANNED 65,536
+    (~6x the most entries fitting the 64 KiB byte cap);
+    droppable-only bulk past cap refuses by name
+    ("arguments have more than 65536 keys to scan"), pool untouched.
+    Getter order now forward = JSON.stringify order.
+
+Post-fix measured:
+  redact proxy 200k keys: descriptor 20,001 calls
+    (for-in + hasOwn per scanned key, capped at 2x node budget),
+    get 10,000, truncated=true, 201 ms.
+  redact plain 200k keys: truncated=true, 33 ms.
+
+Proof: ra/tests/keys-materialization-bounds.test.ts 8/0 registered
+offline (proxy descriptor bounds both walkers, wide inherited chain
+both, droppable bulk refusal, normal-object byte-clean incl.
+__proto__/non-enumerable/order, throwing ownKeys).
+Neighbours 58/0 across 7 files (hook-redact, plugin-host-redact,
+mcp-tasks-args, mcp-tasks, lead-hook-args, legion-cache, new).
+
+Residual next: CONFIG_FILE_MAX_BYTES owner call (director-gated);
+parseMcpTaskResult JSON.stringify-before-1MiB-cap + Object.entries
+slice-after-materialise (result object from pool); mcp.ts /
+mcp-skills.ts entries-slice sites on bounded-file inputs (audit).

@@ -32,6 +32,12 @@ import type { CommandContext } from "./sandbox.ts";
 export const MCP_TASK_MAX_TICKETS = 512;
 export const MCP_TASK_RESULT_MAX_BYTES = 1024 * 1024;
 export const MCP_TASK_ARGS_MAX_BYTES = 64 * 1024;
+// PROVISIONAL scanned-key cap for the args pre-flight: droppable
+// (undefined/symbol/function) values add no JSON bytes, so byte
+// accounting alone never aborts a scan of millions of droppable or
+// inherited keys. 65,536 is ~6x the most entries that can fit the
+// 64 KiB byte cap; droppable-only bulk past it refuses by name.
+export const MCP_TASK_ARGS_MAX_KEYS_SCANNED = 65_536;
 const STORE_MAX_BYTES = 4 * 1024 * 1024;
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -307,6 +313,7 @@ function measureArgsBytes(args: unknown): number {
     throw new McpTaskError(`MCP tasks/create refused by name: arguments ${why}`);
   };
   let bytes = 0;
+  let scanned = 0;
   const add = (n: number): void => {
     bytes += n;
     if (bytes > MCP_TASK_ARGS_MAX_BYTES)
@@ -355,13 +362,21 @@ function measureArgsBytes(args: unknown): number {
         stack.push({ v: item, depth: entry.depth + 1, inArray: true });
       }
     } else {
-      let keys: string[];
-      try { keys = Object.keys(obj); }
-      catch { refuse("are not JSON-serialisable (unreadable keys)"); }
       add(2);
       let first = true;
-      for (let i = keys.length - 1; i >= 0; i--) {
-        const key = keys[i]!;
+      // for-in enumerates without materialising Object.keys first
+      // (descriptor trap fired for every key before any budget could
+      // abort); own enumerable string keys only, matching
+      // JSON.stringify. Scanned counts inherited + droppable keys,
+      // which add no bytes and so never trip the byte cap.
+      try {
+      for (const key in obj as Record<string, unknown>) {
+        if (++scanned > MCP_TASK_ARGS_MAX_KEYS_SCANNED)
+          refuse(`have more than ${MCP_TASK_ARGS_MAX_KEYS_SCANNED} keys to scan`);
+        let own: boolean;
+        try { own = Object.prototype.hasOwnProperty.call(obj, key); }
+        catch { refuse("are not JSON-serialisable (unreadable keys)"); }
+        if (!own) continue;
         let item: unknown;
         try { item = (obj as Record<string, unknown>)[key]; }
         catch { refuse("are not JSON-serialisable (unreadable property)"); }
@@ -380,6 +395,10 @@ function measureArgsBytes(args: unknown): number {
         add(jsonStringBytes(key, MCP_TASK_ARGS_MAX_BYTES - bytes) + 1 + (first ? 0 : 1)); // key + colon + comma
         first = false;
         stack.push({ v: item, depth: entry.depth + 1, inArray: false });
+      }
+      } catch (e) {
+        if (e instanceof McpTaskError) throw e;
+        refuse("are not JSON-serialisable (unreadable keys)");
       }
     }
   }

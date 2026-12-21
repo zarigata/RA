@@ -22,6 +22,9 @@ export const HOOK_PAYLOAD_MAX_TOTAL_CHARS = 262_144;
 
 interface Budget {
   nodes: number;
+  // Enumerated keys scanned, own or inherited: for-in over a hostile
+  // prototype chain must not scan unboundedly while producing no nodes.
+  scanned: number;
   chars: number;
   redactions: number;
   truncated: boolean;
@@ -39,7 +42,7 @@ export function redactHookValue<T>(value: T): T {
  * truncated=true means a named marker replaced real content).
  */
 export function redactHookValueCounted<T>(value: T): { value: T; redactions: number; truncated: boolean } {
-  const budget: Budget = { nodes: 0, chars: 0, redactions: 0, truncated: false };
+  const budget: Budget = { nodes: 0, scanned: 0, chars: 0, redactions: 0, truncated: false };
   const out = walk(value, 0, new Set(), budget) as T;
   return { value: out, redactions: budget.redactions, truncated: budget.truncated };
 }
@@ -85,19 +88,27 @@ function walk(value: unknown, depth: number, ancestors: Set<object>, budget: Bud
       return out;
     }
     const out: Record<string, unknown> = {};
-    let keys: string[];
+    // for-in enumerates without materialising Object.keys first: on a
+    // hostile huge object (or Proxy) Object.keys fired the descriptor
+    // trap for every key (200,000 measured) before the node budget
+    // could break the loop at 10,000 values. Own enumerable string
+    // keys only, matching Object.keys; scanned counts inherited keys
+    // too so a wide prototype chain cannot scan unboundedly.
     try {
-      keys = Object.keys(value as Record<string, unknown>);
-    } catch {
-      budget.truncated = true;
-      return "[unreadable]";
-    }
-    for (const k of keys) {
-      if (budget.nodes > HOOK_PAYLOAD_MAX_NODES) {
+    for (const k in value as Record<string, unknown>) {
+      if (++budget.scanned > HOOK_PAYLOAD_MAX_NODES || budget.nodes > HOOK_PAYLOAD_MAX_NODES) {
         budget.truncated = true;
         out["[truncated]"] = "[truncated: node budget]";
         break;
       }
+      let own: boolean;
+      try {
+        own = Object.prototype.hasOwnProperty.call(value, k);
+      } catch {
+        budget.truncated = true;
+        continue;
+      }
+      if (!own) continue;
       // Key names are payload too: a secret used as a key must not
       // leak (pre-fix only values were redacted). Overlong keys are
       // dropped whole so no partial secret fragment survives, and an
@@ -123,6 +134,14 @@ function walk(value: unknown, depth: number, ancestors: Set<object>, budget: Bud
         continue;
       }
       setOwn(out, key, walk(v, depth + 1, ancestors, budget));
+    }
+    } catch {
+      // Enumeration itself threw (hostile Proxy ownKeys/descriptor
+      // invariants): unreadable whole if nothing was captured yet,
+      // otherwise keep the captured prefix with a named marker.
+      budget.truncated = true;
+      if (Object.keys(out).length === 0) return "[unreadable]";
+      out["[truncated]"] = "[unreadable]";
     }
     return out;
   } finally {

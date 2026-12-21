@@ -2891,6 +2891,29 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     CONFIG_FILE_MAX_BYTES owner call (director-gated, unchanged);
     `Object.keys` materialization before redact-value/mcp-tasks
     node budget.
+  - [x] **W1-m residual: Object.keys materialisation before
+    redact/mcp-tasks budget** (**DONE 2026-12-21 loop iteration**):
+    proven live on db360a4 — `Object.keys` fired the Proxy
+    descriptor trap 200,000x in redactHookValue before the
+    10,000-node budget could break (gets capped at 10,000);
+    mcp-tasks droppable/inherited keys add no JSON bytes, so byte
+    accounting never aborted a millions-key scan. Fix PROVISIONAL
+    mirroring legion/cache + lead precedent: for-in enumeration,
+    own-enumerable only, scanned counter (own+inherited) capped —
+    redact at HOOK_PAYLOAD_MAX_NODES with named truncation,
+    mcp-tasks at MCP_TASK_ARGS_MAX_KEYS_SCANNED 65,536 refusing
+    droppable bulk by name, pool untouched; enumeration throw
+    named unreadable, getter order now JSON.stringify order.
+    Post-fix descriptor calls 20,001 (2x node budget). Proof:
+    `ra/tests/keys-materialization-bounds.test.ts` 8/0 registered
+    offline (negative control fix-stashed 0/1), neighbours 58/0
+    across 7 files; full ra offline temp-HOME 5,296 pass / 3 fail (392 files, 424 s) — pack-inventory temp-HOME known env x2 + brand-inventory drift from new files (regen post-commit, solo-verified); measured proof
+    `docs/assets/w1m-keys-materialization-hostile.txt`. No UI
+    surface, no screenshots; anubis untouched. Residual next:
+    CONFIG_FILE_MAX_BYTES owner call (director-gated, unchanged);
+    `parseMcpTaskResult` stringify-before-1MiB-cap +
+    entries-slice-after-materialise, mcp/mcp-skills entries-slice
+    sites on bounded-file inputs (audit).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

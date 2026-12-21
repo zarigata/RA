@@ -14,13 +14,18 @@ import { withAgentRun, withAgentScope, settledPool, reserveCall, runStats, activ
 import { snapshotFile } from "../src/server/checkpoint.ts";
 import { runCommand } from "../src/sandbox.ts";
 
-const A = 4391, B = 4392; // two distinct ports
+// Two distinct ports, assigned by the OS in beforeAll. Fixed ports made
+// this file die at load whenever another process held one — a second
+// suite run on the same machine, say (issue #25).
+let A = 0, B = 0;
 let daemonA: ReturnType<typeof startDaemon> | null = null;
 let daemonB: ReturnType<typeof startDaemon> | null = null;
 
 beforeAll(() => {
-  daemonA = startDaemon({ port: A, host: "127.0.0.1" });
-  daemonB = startDaemon({ port: B, host: "127.0.0.1" });
+  daemonA = startDaemon({ port: 0, host: "127.0.0.1" });
+  daemonB = startDaemon({ port: 0, host: "127.0.0.1" });
+  A = daemonA.port;
+  B = daemonB.port;
 });
 afterAll(() => {
   daemonA?.stop(true);

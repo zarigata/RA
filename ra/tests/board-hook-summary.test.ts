@@ -7,9 +7,18 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // buildBoardState scans $HOME sessions — isolate from the real home.
+const realHome = process.env.HOME;
 const tmpHome = mkdtempSync(join(tmpdir(), "ra-hook-summary-home-"));
 process.env.HOME = tmpHome;
-afterAll(() => rmSync(tmpHome, { recursive: true, force: true }));
+// Restore HOME before removing the dir. HOME stayed bound to the removed
+// dir for the rest of the test process, so every later test file (and
+// each bun child it spawned) recreated it by writing under $HOME —
+// ~600K of Bun transpiler cache per suite run (issue #25).
+afterAll(() => {
+  if (realHome === undefined) delete process.env.HOME;
+  else process.env.HOME = realHome;
+  rmSync(tmpHome, { recursive: true, force: true });
+});
 import {
   AgentTreeStore,
   buildBoardState,

@@ -7,7 +7,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   checkOutputSchema,
+  extractJsonAnswer,
   formatSchemaViolations,
+  SCHEMA_MAX_ANSWER_CHARS,
   SCHEMA_MAX_DEPTH,
   SCHEMA_MAX_PATTERN_CHARS,
   SCHEMA_MAX_VIOLATIONS,
@@ -112,6 +114,38 @@ describe("output-schema bounds (W1-m)", () => {
     const text = formatSchemaViolations(flood);
     expect(text.split("\n").length).toBe(SCHEMA_MAX_VIOLATIONS + 2);
     expect(text).toContain("total 10000");
+  });
+
+  test("oversize summary refused by name with exact size, never parsed", () => {
+    // Pre-fix (94b6d1f): a 20M-char summary parsed whole and the
+    // value was retained even on the violation path.
+    const big = JSON.stringify({ a: "x".repeat(SCHEMA_MAX_ANSWER_CHARS) });
+    expect(big.length).toBeGreaterThan(SCHEMA_MAX_ANSWER_CHARS);
+    expect(extractJsonAnswer(big)).toBeNull();
+    const check = checkOutputSchema(big, { type: "object" });
+    expect(check.ok).toBe(false);
+    expect(check.value).toBeUndefined();
+    expect(check.error).toContain(`${big.length} chars`);
+    expect(check.error).toContain(`cap of ${SCHEMA_MAX_ANSWER_CHARS} chars`);
+    expect(check.error).not.toContain("no JSON answer");
+  });
+
+  test("oversize prose gets the size refusal, not 'no JSON answer'", () => {
+    const prose = "x".repeat(SCHEMA_MAX_ANSWER_CHARS + 1);
+    const check = checkOutputSchema(prose, { type: "object" });
+    expect(check.ok).toBe(false);
+    expect(check.error).toContain("refusing to parse");
+  });
+
+  test("answer at the cap still extracts and validates", () => {
+    const filler = SCHEMA_MAX_ANSWER_CHARS - '{"a":""}'.length;
+    const atCap = JSON.stringify({ a: "x".repeat(filler) });
+    expect(atCap.length).toBe(SCHEMA_MAX_ANSWER_CHARS);
+    const value = extractJsonAnswer(atCap) as { a: string };
+    expect(value.a.length).toBe(filler);
+    expect(checkOutputSchema(atCap, { type: "object" }).ok).toBe(true);
+    const fenced = "```json\n{\"a\":1}\n```";
+    expect(extractJsonAnswer(fenced)).toEqual({ a: 1 });
   });
 
   test("normal schemas and junk inputs unchanged", () => {

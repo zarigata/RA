@@ -23,6 +23,14 @@ export interface SchemaViolation {
 export const SCHEMA_MAX_DEPTH = 64;
 export const SCHEMA_MAX_VIOLATIONS = 100;
 export const SCHEMA_MAX_PATTERN_CHARS = 1024;
+// W1-m follow-up (2026-12-21): the summary itself was unbounded —
+// proven live on 94b6d1f: a 20M-char summary parsed into a 20M-char
+// value retained even on the violation path, then pretty-printed
+// whole on success. A runaway model summary would OOM the CLI at
+// parse/stringify. Cap is PROVISIONAL (4x the 1 MiB schema-file
+// cap); refusal is named with the exact size, never a silent
+// "no JSON answer".
+export const SCHEMA_MAX_ANSWER_CHARS = 4 * 1024 * 1024;
 const SCHEMA_PREVIEW_CHARS = 200;
 const SCHEMA_PATH_KEY_CHARS = 128;
 
@@ -154,8 +162,11 @@ export function validateAgainstSchema(value: unknown, schema: unknown, path = "$
 /**
  * Extract the JSON answer from a run summary: a fenced ```json block
  * wins; otherwise the outermost {...} / [...] span; otherwise null.
+ * Summaries over SCHEMA_MAX_ANSWER_CHARS return null without any
+ * scan/parse; checkOutputSchema names that refusal distinctly.
  */
 export function extractJsonAnswer(text: string): unknown | null {
+  if (text.length > SCHEMA_MAX_ANSWER_CHARS) return null;
   const fence = text.match(/```(?:json)?\s*\n([\s\S]*?)```/);
   const candidates = fence ? [fence[1]!, text] : [text];
   for (const cand of candidates) {
@@ -180,6 +191,13 @@ export interface SchemaCheckResult {
 }
 
 export function checkOutputSchema(summary: string, schema: unknown): SchemaCheckResult {
+  if (summary.length > SCHEMA_MAX_ANSWER_CHARS) {
+    return {
+      ok: false,
+      violations: [],
+      error: `run output is ${summary.length} chars, over the --output-schema answer cap of ${SCHEMA_MAX_ANSWER_CHARS} chars; refusing to parse it as a structured answer`,
+    };
+  }
   const value = extractJsonAnswer(summary);
   if (value === null) {
     return { ok: false, violations: [], error: "run output contains no JSON answer to validate against --output-schema" };

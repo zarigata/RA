@@ -6,6 +6,84 @@
 
 ---
 
+## 2026-12-21 — 1214 crown extends to 7 platforms; harness pace holds; silent-downgrade complaints surface
+
+Web sweep Dec 20-21 (sources linked; vendor numbers labelled).
+Headline: **usage crown consolidated, quality boards quiet** —
+1214 now leads combined-platform tokens too, no new frontier
+model, no board move found. The live trust issue is silent
+model downgrades / silent MCP approval in rival harnesses —
+RA's named-refusal + provenance stance is the differentiator.
+
+### 1. Usage — 1214 CONFIRMED + EXTENDED
+
+- BenchLeader (data 21 Dec): 1214 **35.8%** of OpenRouter week
+  (1017 16.5%, Muse Ember 1.1 4.3%) and now #1 combined across
+  7 platforms (10.1% vs 1017 8.1%; DeepSeek lab 36.4%). Dec 20
+  entry CONFIRMED on OpenRouter, EXTENDED to combined — the
+  "1017 still leads combined" line is now stale. Open-weights
+  74.1% of OpenRouter tokens (week of 14 Dec).
+  [BenchLeader usage](https://www.benchleader.com/usage)
+- Corroborating read (Dec 20): 1214 85.1T trailing-7d vs 1017
+  66.6T; three DeepSeek variants 163.4T, 3 of top 4. Vendor TB
+  4.1 61.1 for 1214 vs Opus 5.5 66.4 in HN comparison [vendor/
+  secondary] — usage leader is not quality leader, again.
+  [thelgtm](https://thelgtm.dev/deepseeks-five-day-sprint-to-no-1-is-an-agent-engineering-story/)
+- RA read: `deepseek-v4.1-flash-1214` profile already landed
+  Dec 17; no new matrix candidate from usage today.
+
+### 2. Boards — no move found
+
+- SWE-bench Verified/Pro, Terminal-Bench, Aider Polyglot,
+  LiveCodeBench: no current-model move found Dec 20-21 sweep.
+  Dec 20 TB 4.1 read (Copilot Fusion 71.2% router #1, GPT-6.3
+  Astra/Codex 68.2%) stands unreplicated; frozen boards still
+  not cited. GPT-6.3 independent replication still owed.
+
+### 3. Harness pace — EXTENDED, trust complaints new
+
+- December to Dec 21: 170 stable releases, 17/21 agents;
+  newest Dec 20 (OpenCode 2.6.7). Claude Code 2.1.353 and
+  Codex 0.179.0 stand; Codex 0.180.x in alpha. Copilot CLI
+  v1.0.130, Qwen Code 0.30.9 (Dec 21 digest). Claude Code
+  2.1.349: git status/diff/log ask approval first unless repo
+  trusted / auto mode — read-only git is no longer free there.
+  Codex 0.179.0: external agent memory import on by default.
+  [tesseract](https://tesseract.dev/reports/coding-agents/month/2026-12/) ·
+  [digest](https://github.com/datnguyenquy94/news-radar/issues/1456) ·
+  [harness check](https://github.com/liamo94/pockagent/issues/406)
+- Digest flags user reports: alleged silent model downgrades
+  (Codex), silent MCP server approval (Gemini CLI), subagents
+  not using skills / hitting turn limits across Claude Code,
+  Codex, Qwen Code, Gemini CLI [community reports, unverified].
+  RA read: never-silent substitution + named approval is
+  exactly RA's contract — queue a pin audit that no fallback/
+  downgrade path in RA is silent (fallback events already
+  named; verify model-pin + MCP approval surfaces).
+- Market consolidation noted [secondary]: Cursor now Grok
+  Build under SpaceX, Windsurf renamed Devin Desktop, Replit
+  bought Cline (Dec 16), Jules shuts Dec 31. No RA action.
+  [aitechmodel](https://aitechmodel.com/ai-coding-agents-and-ai-ides-explained/)
+
+### 4. Local scene — no displacement
+
+- Ollama v0.40.25 / Mistral 5 (Dec 20 entry) stands; Dec 17
+  v0.40.24 added MolmoWeb2 browser agents [secondary].
+  llama.cpp v1.2.0 (Dec 16): llama-server service mode, MoE
+  expert cache. LocalAI 5.3.0 (Dec 18-19): patched llama.cpp
+  backend, messaging-app agents with sender-gated MCP tools.
+  No Dec 4 local pick displaced; no new profile candidate.
+  [sysnote](https://sysnote.net/releases) ·
+  [LocalAI 5.3](https://s-scottek.com/news/localai-5-3-0-patched-llamacpp-agents-release)
+
+### Queue added today
+
+- Silent-substitution pin audit: prove no RA fallback/model-pin/
+  MCP-approval path substitutes or approves silently (named
+  event or refusal everywhere), hostile pins.
+- Watch: GPT-6.3 Astra independent replication; Codex 0.180
+  stable; Cline-under-Replit direction.
+
 ## 2026-12-20 — Skills-over-MCP GA; DeepSeek 1214 takes the usage crown; Mistral 5 lands in Ollama
 
 Web sweep Dec 19-20 (sources linked; vendor numbers labelled).

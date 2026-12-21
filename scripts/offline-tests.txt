@@ -133,6 +133,7 @@ ra/tests/mcp-pool.test.ts
 ra/tests/mcp-skills.test.ts
 ra/tests/mcp-tasks.test.ts
 ra/tests/mcp-tasks-args-bounds.test.ts
+ra/tests/mcp-task-result-bounds.test.ts
 ra/tests/mcp-tool-cache.test.ts
 ra/tests/mcp-http-offline.test.ts
 ra/tests/mcp-sse-bounds.test.ts

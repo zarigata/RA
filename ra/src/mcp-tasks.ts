@@ -38,6 +38,12 @@ export const MCP_TASK_ARGS_MAX_BYTES = 64 * 1024;
 // inherited keys. 65,536 is ~6x the most entries that can fit the
 // 64 KiB byte cap; droppable-only bulk past it refuses by name.
 export const MCP_TASK_ARGS_MAX_KEYS_SCANNED = 65_536;
+// PROVISIONAL scanned-key cap for the result measure/scrub walks:
+// ~6x the most minimal entries that can fit the 1 MiB byte cap, so
+// under-cap results never refuse on key count, while droppable-key
+// bulk (no JSON bytes) still aborts instead of scanning unboundedly
+// or materialising every entry before the scrub's 512-kept slice.
+export const MCP_TASK_RESULT_MAX_KEYS_SCANNED = 1_048_576;
 const STORE_MAX_BYTES = 4 * 1024 * 1024;
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -133,29 +139,56 @@ export function parseMcpTask(result: unknown, context: string, expectedTaskId?: 
 /** Result payload: size-capped, strings secret-scrubbed, depth/node capped.
  *  Oversize refuses by name — a truncated result would be a silent lie. */
 export function parseMcpTaskResult(result: unknown, ticketName: string): { result: unknown; bytes: number } {
-  let serialized: string;
-  try { serialized = JSON.stringify(result ?? null) ?? "null"; }
-  catch {
-    throw new McpTaskError(`MCP tasks/result error: result for '${ticketName}' is not JSON-serialisable — refused by name`);
-  }
-  const bytes = Buffer.byteLength(serialized, "utf8");
-  if (bytes > MCP_TASK_RESULT_MAX_BYTES)
-    throw new McpTaskError(
-      `MCP tasks/result error: result for '${ticketName}' is ${bytes} bytes, over the 1 MiB limit — refused by name`);
+  // Bounded measure first (W1-m): the old JSON.stringify materialised
+  // the whole hostile result before the 1 MiB cap could refuse it, and
+  // the scrub's Object.entries().slice(512) / array .map materialised
+  // every entry/element before the node budget could break. Measure
+  // exact JSON bytes with the args walker (aborts past the cap, never
+  // serialises); depth is byte-bounded here (each level costs >= 2
+  // bytes) and the scrub truncates past depth 8 as before.
+  const bytes = measureJsonBytes(result ?? null, MCP_TASK_RESULT_MAX_BYTES, (why) => {
+    throw new McpTaskError(why === "over-cap"
+      ? `MCP tasks/result error: result for '${ticketName}' is over the 1 MiB limit — refused by name (measured without serialising)`
+      : why.startsWith("have more")
+        ? `MCP tasks/result error: result for '${ticketName}' ${why} — refused by name`
+        : `MCP tasks/result error: result for '${ticketName}' is not JSON-serialisable — refused by name`);
+  }, Number.POSITIVE_INFINITY, MCP_TASK_RESULT_MAX_KEYS_SCANNED);
   let nodes = 0;
+  let scanned = 0;
   const scrub = (v: unknown, depth: number): unknown => {
     if (++nodes > 10_000 || depth > 8) return "[truncated by cap]";
     if (typeof v === "string") return cleanText(v, 100_000);
-    if (Array.isArray(v)) return v.map((x) => scrub(x, depth + 1));
+    if (Array.isArray(v)) {
+      const out: unknown[] = [];
+      for (let i = 0; i < v.length; i++) {
+        if (nodes > 10_000) { out.push("[truncated by cap]"); break; }
+        out.push(scrub(v[i], depth + 1));
+      }
+      return out;
+    }
     if (v && typeof v === "object") {
       const out: Record<string, unknown> = {};
-      for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 512))
-        out[cleanText(k, 128) || "(key)"] = scrub(x, depth + 1);
+      let kept = 0;
+      // for-in without materialising Object.entries first; own
+      // enumerable only, kept <= 512, scanned (own+inherited) capped.
+      for (const k in v as Record<string, unknown>) {
+        if (++scanned > MCP_TASK_RESULT_MAX_KEYS_SCANNED || kept >= 512) break;
+        if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+        kept++;
+        out[cleanText(k, 128) || "(key)"] = scrub((v as Record<string, unknown>)[k], depth + 1);
+      }
       return out;
     }
     return v;
   };
-  return { result: scrub(result ?? null, 0), bytes };
+  try {
+    return { result: scrub(result ?? null, 0), bytes };
+  } catch (e) {
+    if (e instanceof McpTaskError) throw e;
+    // A stateful getter/toJSON can pass the measure and throw on the
+    // scrub re-read; refuse by name, never echo the raw error.
+    throw new McpTaskError(`MCP tasks/result error: result for '${ticketName}' is not JSON-serialisable — refused by name`);
+  }
 }
 
 // ---- Ticket store ------------------------------------------------------------
@@ -309,21 +342,29 @@ function jsonStringBytes(s: string, budget: number): number {
  *  by transport serialisation, so a stateful toJSON can still differ
  *  between measure and send — transport body bounds remain the backstop. */
 function measureArgsBytes(args: unknown): number {
-  const refuse = (why: string): never => {
-    throw new McpTaskError(`MCP tasks/create refused by name: arguments ${why}`);
-  };
+  return measureJsonBytes(args, MCP_TASK_ARGS_MAX_BYTES, (why) => {
+    throw new McpTaskError(why === "over-cap"
+      ? `MCP tasks/create refused by name: arguments are over the 64 KiB limit (>${MCP_TASK_ARGS_MAX_BYTES} bytes, measured without serialising)`
+      : `MCP tasks/create refused by name: arguments ${why}`);
+  }, ARGS_MAX_DEPTH, MCP_TASK_ARGS_MAX_KEYS_SCANNED);
+}
+
+function measureJsonBytes(
+  value: unknown, capBytes: number,
+  refuse: (why: string) => never,
+  maxDepth: number, maxKeysScanned: number,
+): number {
   let bytes = 0;
   let scanned = 0;
   const add = (n: number): void => {
     bytes += n;
-    if (bytes > MCP_TASK_ARGS_MAX_BYTES)
-      refuse(`are over the 64 KiB limit (>${MCP_TASK_ARGS_MAX_BYTES} bytes, measured without serialising)`);
+    if (bytes > capBytes) refuse("over-cap");
   };
   // Stack entries: [value, depth, inArray]; exit markers pop ancestors
   // so shared (DAG) refs stay legal while true cycles refuse.
   type Entry = { v: unknown; depth: number; inArray: boolean } | { exit: object };
   const ancestors = new Set<object>();
-  const stack: Entry[] = [{ v: args, depth: 0, inArray: false }];
+  const stack: Entry[] = [{ v: value, depth: 0, inArray: false }];
   while (stack.length) {
     const entry = stack.pop()!;
     if ("exit" in entry) { ancestors.delete(entry.exit); continue; }
@@ -339,7 +380,7 @@ function measureArgsBytes(args: unknown): number {
     }
     if (v === null) { add(4); continue; }
     switch (typeof v) {
-      case "string": add(jsonStringBytes(v, MCP_TASK_ARGS_MAX_BYTES - bytes)); continue;
+      case "string": add(jsonStringBytes(v, capBytes - bytes)); continue;
       case "number": add(Number.isFinite(v) ? String(v).length : 4); continue;
       case "boolean": add(v ? 4 : 5); continue;
       case "bigint": refuse("are not JSON-serialisable (BigInt value)");
@@ -349,8 +390,8 @@ function measureArgsBytes(args: unknown): number {
       default: refuse("are not JSON-serialisable");
     }
     const obj = v as object;
-    if (entry.depth > ARGS_MAX_DEPTH)
-      refuse(`nest deeper than ${ARGS_MAX_DEPTH} levels`);
+    if (entry.depth > maxDepth)
+      refuse(`nest deeper than ${maxDepth} levels`);
     if (ancestors.has(obj)) refuse("are not JSON-serialisable (cyclic structure)");
     ancestors.add(obj);
     stack.push({ exit: obj });
@@ -371,8 +412,8 @@ function measureArgsBytes(args: unknown): number {
       // which add no bytes and so never trip the byte cap.
       try {
       for (const key in obj as Record<string, unknown>) {
-        if (++scanned > MCP_TASK_ARGS_MAX_KEYS_SCANNED)
-          refuse(`have more than ${MCP_TASK_ARGS_MAX_KEYS_SCANNED} keys to scan`);
+        if (++scanned > maxKeysScanned)
+          refuse(`have more than ${maxKeysScanned} keys to scan`);
         let own: boolean;
         try { own = Object.prototype.hasOwnProperty.call(obj, key); }
         catch { refuse("are not JSON-serialisable (unreadable keys)"); }
@@ -392,7 +433,7 @@ function measureArgsBytes(args: unknown): number {
           if (typeof fnToJSON !== "function") continue;
           // fall through: measured via toJSON
         }
-        add(jsonStringBytes(key, MCP_TASK_ARGS_MAX_BYTES - bytes) + 1 + (first ? 0 : 1)); // key + colon + comma
+        add(jsonStringBytes(key, capBytes - bytes) + 1 + (first ? 0 : 1)); // key + colon + comma
         first = false;
         stack.push({ v: item, depth: entry.depth + 1, inArray: false });
       }

@@ -412,6 +412,9 @@ export function readMcpSkillApprovals(path: string): Record<string, McpSkillAppr
 
 function writeApprovals(path: string, approvals: Record<string, McpSkillApproval>): boolean {
   try {
+  // Object.keys here is bounded by construction (W1-m audit
+  // 2026-12-21): callers pass readMcpSkillApprovals output
+  // (<=APPROVALS_MAX_ENTRIES) plus at most one new pin.
     const keys = Object.keys(approvals);
     if (keys.length > APPROVALS_MAX_ENTRIES)
       for (const k of keys.sort((a, b) => approvals[a]!.approvedAt - approvals[b]!.approvedAt)

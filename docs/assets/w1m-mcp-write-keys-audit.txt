@@ -1,0 +1,18 @@
+W1-m writeApprovals/writeMcpToolCache Object.keys audit — measured proof 2026-12-21
+HEAD audited 96a4b57. Verdict: already bounded, no defect, no behaviour change.
+Callers: writeApprovals <- approve (readMcpSkillApprovals <=4096 + 1 pin),
+revoke (reader output, deletions only). writeMcpToolCache <- save
+(readMcpToolCache <=64 + 1 entry), prune/load (reader output, deletions only).
+Both readers cap enumeration of a <=4MiB fd-bounded file before the record
+exists, so Object.keys on write sees at most 4097 / 65 keys; total key bytes
+bounded by the 4MiB file plus one bounded new key (uri <=2048, name = requested).
+Live hostile probe (bun, temp files):
+  approvals file 1,287,807 bytes / 6,000 valid entries -> read 4,096 (31 ms);
+    revoke skill-0 -> written 4,095 entries / 1,021,576 bytes (76 ms)
+  cache file 66,915 bytes / 500 valid servers -> read 64 (1 ms);
+    save srv-new -> written 64, srv-new kept, oldest srv-0 evicted (2 ms);
+    prune keep-none -> gone 64, written 0 (2 ms)
+Pins: ra/tests/mcp-write-keys-bounds.test.ts 5/0 registered offline
+(hostile counts, long-key near byte cap, prune cap, caller-set source scan
+so a future uncapped caller forces re-audit); invariant comments at both
+writers. Logic-only slice, no UI surface, no screenshots.

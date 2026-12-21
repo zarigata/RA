@@ -1538,6 +1538,9 @@ export function readMcpToolCache(
 
 function writeMcpToolCache(path: string, servers: Record<string, McpToolCacheEntry>): boolean {
   try {
+  // Object.keys here is bounded by construction (W1-m audit
+  // 2026-12-21): callers pass readMcpToolCache output
+  // (<=MCP_TOOL_CACHE_MAX_SERVERS) plus at most one new entry.
     const names = Object.keys(servers);
     if (names.length > MCP_TOOL_CACHE_MAX_SERVERS) {
       // Keep the most recently saved; oldest dropped (bounded file).

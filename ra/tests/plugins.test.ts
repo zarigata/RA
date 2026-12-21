@@ -66,13 +66,9 @@ describe("plugin host hooks", () => {
     let secondCalled = false;
     host.on("error.test", async () => { throw new Error("hook error"); });
     host.on("error.test", async () => { secondCalled = true; });
-    // emit will throw because the first hook throws — that's expected
-    try {
-      await host.emit("error.test", {});
-    } catch {
-      // expected
-    }
-    // The second hook may or may not have been called depending on emit order
-    // The important thing is the host doesn't crash
+    // Per-hook isolation (W1-m 2026-12-21): emit must not throw and the
+    // second hook must run — previously this test asserted neither.
+    await host.emit("error.test", {});
+    expect(secondCalled).toBe(true);
   });
 });

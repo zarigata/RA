@@ -8,6 +8,22 @@ import { roleDisplayName } from "../../../anubis/src/ui.ts";
 
 type HookFn = (input: Record<string, unknown>, output: Record<string, unknown>) => Promise<void>;
 
+/** Render a hook failure for stderr: never throws, never leaks. Non-Error
+ *  throws are named by type only (String() on a hostile/cyclic object can
+ *  throw or dump payload); overlong messages are dropped whole by length
+ *  so no partial secret fragment survives a cut; the rest is redacted
+ *  before truncation for the same reason. */
+function boundedHookError(e: unknown): string {
+  try {
+    const msg = e instanceof Error ? e.message : typeof e === "string" ? e : null;
+    if (msg === null) return `[non-Error throw: ${typeof e}]`;
+    if (msg.length > 65_536) return `[error message truncated: ${msg.length} chars]`;
+    return truncate(redact(msg).text, 200);
+  } catch {
+    return "[unreadable error]";
+  }
+}
+
 const PLUGIN_EXPORT: Record<string, string> = {
   horus: "HorusPlugin",
   vibeguard: "VibeguardPlugin",
@@ -115,8 +131,21 @@ export class PluginHost {
   }
 
   async emit(hook: string, input: Record<string, unknown>, output: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    for (const fn of this.hooks.get(hook) ?? []) {
-      await fn(input, output);
+    // Per-hook isolation (W1-m residual, proven 2026-12-21): plugins are
+    // optional (load() swallows their failures), but a throwing hook used
+    // to escape emit() — skipping every later hook (including the built-in
+    // vibeguard, registered after plugins in load()), crashing the awaited
+    // appendPrompt path, and surfacing as an unhandled rejection on the
+    // void agent.turn.* emits, with any secret in the error propagated raw.
+    // PROVISIONAL semantics: a failed hook is named on stderr (bounded,
+    // redacted), later hooks still run, mutations made before the throw
+    // are retained, and emit() itself never throws for a hook failure.
+    for (const fn of [...(this.hooks.get(hook) ?? [])]) {
+      try {
+        await fn(input, output);
+      } catch (e) {
+        console.error(`\x1b[2m[plugin] hook ${hook.slice(0, 128)} failed (isolated, later hooks still run): ${boundedHookError(e)}\x1b[0m`);
+      }
     }
     return output;
   }

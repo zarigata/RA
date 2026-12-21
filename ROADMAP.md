@@ -2794,6 +2794,32 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     per-hook throw escape, `Object.keys` materialization before
     node budget, legion/cache + mcp-tasks JSON.stringify(args)
     contract sites).
+  - [x] **W1-m residual: PluginHost.emit per-hook throw escape**
+    (**DONE 2026-12-21 loop iteration**): proven live on c999ac8 —
+    emit() awaited hooks with no try/catch while load() registers
+    plugin hooks before the built-in vibeguard, so a throwing plugin
+    hook skipped vibeguard redaction, crashed the awaited
+    appendPrompt path, surfaced as unhandledRejection on void
+    agent.turn.* emits, and propagated any secret in its error raw;
+    the old plugins.test.ts isolation test asserted none of it.
+    Fix PROVISIONAL: per-hook isolation — failed hook named on
+    stderr with bounded redacted error (non-Error named by type,
+    >65,536-char messages dropped whole, unreadable getters named),
+    later hooks run, pre-throw mutations retained, hook list
+    snapshotted. Proof:
+    `ra/tests/plugin-host-emit-isolation.test.ts` 10/0 registered
+    offline (negative control fix-stashed 0/10), vacuous pin fixed,
+    scoped neighbours 64/0, full ra offline temp-HOME 5,270 pass /
+    3 fail (388 files, 462 s) — pack-inventory temp-HOME known env
+    x2 + brand-inventory drift from the new files (regen
+    post-commit, solo-verified); measured proof
+    `docs/assets/w1m-plugin-host-emit-isolation-hostile.txt`.
+    No UI surface, no screenshots; anubis untouched. Residual next:
+    CONFIG_FILE_MAX_BYTES owner call (above, director-gated,
+    unchanged); `Object.keys` materialization before redact node
+    budget, legion/cache key `JSON.stringify(args)` cyclic/BigInt
+    throw + huge-arg key retention, mcp-tasks `startMcpTask`
+    `JSON.stringify(args)` raw TypeError + stringify-before-cap.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

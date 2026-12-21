@@ -1,0 +1,46 @@
+W1-m residual: PluginHost.emit per-hook throw escape (2026-12-21)
+Measured on this VM, Bun 1.4.4. No UI surface; this is the proof.
+Secret values never printed; leak checks are booleans.
+
+Pre-fix (c999ac8): emit() awaited each hook with no try/catch, while
+load() registers plugin hooks BEFORE the built-in vibeguard and
+swallows plugin load failures as "plugin optional". Live repro:
+  throwing first hook:  THREW out of emit, second hook never ran
+                        (a throwing plugin could skip vibeguard
+                        redaction on tool.execute.before)
+  secret in error:      propagated raw to the caller (leak boolean true)
+  appendPrompt:         THREW (awaited unguarded in tui/app.ts +
+                        tui/legacy.ts prompt paths)
+  void agent.turn emit: unhandledRejection
+  old isolation test:   titled "hook errors are isolated" but asserted
+                        neither no-throw nor second-hook-ran (vacuous)
+
+Fix (PROVISIONAL semantics): per-hook isolation in emit() — a failed
+hook is named on stderr with a bounded, redacted error rendering
+(non-Error throws named by type only, never stringified; messages
+over 65,536 chars dropped whole by length so no partial secret
+fragment survives; unreadable message getters named), later hooks
+still run, mutations made before the throw are retained, output
+identity kept, and the hook list is snapshotted so a hook registered
+during emit does not run in that same emit. No veto-by-throw contract
+existed in code, tests, or docs; plugins are optional by load() design.
+
+Post-fix, same repro:
+  throwing first hook:  no throw, second hook ran, vibeguard redacts
+  secret in error:      stderr shows <redacted>, leak boolean false
+  appendPrompt:         returns the prompt text
+  void agent.turn emit: isolated, named on stderr, no rejection
+
+Proof: ra/tests/plugin-host-emit-isolation.test.ts 10/0 registered in
+scripts/offline-tests.txt (negative control: fix stashed, 0 pass /
+10 fail); plugins.test.ts vacuous isolation test now asserts
+no-throw + second-hook-ran; scoped neighbours (new + plugins +
+plugin-host-redact-bounds + hook-redact-bounds + plugin-runtime +
+offline-list-drift) 64/0. Full ra offline numbers in ROADMAP W1-m
+entry. Anubis untouched (no anubis surface changed).
+Residual next: CONFIG_FILE_MAX_BYTES owner call (director-gated,
+unchanged); Object.keys materialization before the redact node
+budget; legion/cache.ts key JSON.stringify(args) cyclic/BigInt throw
++ huge-arg key retention; mcp-tasks.ts startMcpTask
+JSON.stringify(args) raw TypeError (not named McpTaskError) +
+stringify-before-cap materialization.

@@ -11,15 +11,16 @@
 //   live tree events     — every spawn/finish posts to the Board
 //   handoff              — under budget pressure the lead writes a handoff file
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { estimateCost } from "../../../anubis/src/cost.ts";
 import { listHarnessProfiles, type HarnessProfile } from "../harness/matrix.ts";
 import { orderModelsByRoleFit, pickProfileForRole, resolveRunHarness } from "../harness/wiring.ts";
 import { classForRole } from "../lanes.ts";
 import { toolSubsetForRole } from "../tool-subsets.ts";
 import { routeWork, PACE_WAIT_CEILING_MS } from "../router-lanes.ts";
+import { newRunId } from "../run-events.ts";
 import type { LaneLedger } from "../usage-lanes.ts";
 import type { RaConfig } from "../../../anubis/src/config.ts";
 import type { CapabilityRegistry } from "../capability-registry.ts";
@@ -105,6 +106,8 @@ export class LegionLead {
    * (ROADMAP 509 residual): reset per run(), shared across tasks
    * so a spend re-reported by a second task counts once. */
   private seenUsageReportIds = new Set<string>();
+  /** Fresh per run(): names worktree branches, so a worktree kept by an earlier run never blocks the next (issue #20). */
+  private runId = newRunId();
 
   constructor(private opts: LegionLeadOptions) {
     const { config, errors } = validateLegionConfig(opts.config ?? {});
@@ -126,25 +129,68 @@ export class LegionLead {
     }
   }
 
-  private async makeWorktree(taskId: string): Promise<{ cwd: string; branch?: string }> {
-    const rel = join(".ra-legion", taskId);
-    const branch = `legion/${taskId}`;
-    const proc = Bun.spawn(["git", "worktree", "add", "-b", branch, rel, "HEAD"], {
-      cwd: this.opts.cwd,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+  /** One bounded git call in the project cwd; `ok` is false on a non-zero exit or a timeout. */
+  private async git(args: string[]): Promise<{ ok: boolean; status: string; out: string; err: string }> {
+    const proc = Bun.spawn(["git", ...args], { cwd: this.opts.cwd, stdout: "pipe", stderr: "pipe" });
     const kill = armProcKill(proc, 120_000);
-    let err, code: number;
+    let out, err, code: number;
     try {
-      [, err, code] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr), proc.exited]);
+      [out, err, code] = await Promise.all([readProcOutputCapped(proc.stdout), readProcOutputCapped(proc.stderr), proc.exited]);
     } finally { kill.clear(); }
-    if (code !== 0 || kill.timedOut()) {
+    return {
+      ok: code === 0 && !kill.timedOut(),
+      status: kill.timedOut() ? "timed out after 120000ms" : `exit ${code}`,
+      out: out.text,
+      err: err.text.trim().slice(-300) || "no stderr",
+    };
+  }
+
+  private async makeWorktree(taskId: string): Promise<{ cwd: string; branch?: string }> {
+    // Unique per run: a run keeps its worktree, so a fixed name fails on the next run (#20).
+    const name = `${taskId}-${this.runId}`;
+    const rel = join(".ra-legion", name);
+    const branch = `legion/${name}`;
+    const added = await this.git(["worktree", "add", "-b", branch, rel, "HEAD"]);
+    if (!added.ok) {
       // Named, never silent: fallback loses worktree isolation.
-      console.error(`legion: worktree isolation unavailable for task ${taskId} (git worktree add ${kill.timedOut() ? "timed out after 120000ms" : `exit ${code}`}: ${err.text.trim().slice(-300) || "no stderr"}) — writer runs in the shared tree`);
+      console.error(`legion: worktree isolation unavailable for task ${taskId} (git worktree add ${added.status}: ${added.err}) — writer runs in the shared tree`);
       return { cwd: this.opts.cwd };
     }
     return { cwd: join(this.opts.cwd, rel), branch };
+  }
+
+  /**
+   * Remove the worktrees earlier runs left under <cwd>/.ra-legion (#28); this run's stay.
+   * Only worktrees git registers on their own `legion/<name>` branch are touched, so a
+   * hand-placed worktree (or the pilot draft files) is left alone. Never fails the run.
+   */
+  private async pruneWorktrees(): Promise<void> {
+    try {
+      const list = await this.git(["worktree", "list", "--porcelain"]);
+      // No repository means no worktrees to prune; any other list failure is named.
+      if (!list.ok) {
+        if (!/not a git repository/i.test(list.err)) console.error(`legion: worktree prune unavailable (git worktree list ${list.status}: ${list.err}) — earlier worktrees kept`);
+        return;
+      }
+      // git reports real paths, so a cwd reached through a symlink must be resolved the same way.
+      const root = resolve(realpathSync(this.opts.cwd), ".ra-legion");
+      for (const block of list.out.split("\n\n")) {
+        const path = block.match(/^worktree (.+)$/m)?.[1];
+        const name = path ? basename(path) : "";
+        const own = block.match(/^branch (.+)$/m)?.[1] === `refs/heads/legion/${name}`;
+        if (!path || !own || name.endsWith(`-${this.runId}`) || dirname(resolve(path)) !== root) continue;
+        const removed = await this.git(["worktree", "remove", "--force", path]);
+        if (!removed.ok) {
+          console.error(`legion: worktree prune incomplete for ${name} (git worktree remove ${removed.status}: ${removed.err}) — earlier worktree kept`);
+          continue;
+        }
+        // Lowercase -d on purpose: git refuses a branch that carries commits, so committed work survives.
+        const deleted = await this.git(["branch", "-d", `legion/${name}`]);
+        if (!deleted.ok) console.error(`legion: branch legion/${name} kept (git branch -d ${deleted.status}: ${deleted.err}) — it carries commits`);
+      }
+    } catch (e) {
+      console.error(`legion: worktree prune failed (${String(e).slice(-300)}) — earlier worktrees kept`);
+    }
   }
 
   private writeHandoff(done: SubagentResult[], pending: string[], reason: string): string {
@@ -175,6 +221,7 @@ export class LegionLead {
     }
     const started = Date.now();
     this.seenUsageReportIds = new Set<string>();
+    this.runId = newRunId();
     await this.emit({
       id: this.leadId,
       role: "lead",
@@ -183,6 +230,7 @@ export class LegionLead {
       kind: "llm",
       budgetTokens: this.config.projectBudgetTokens,
     });
+    await this.pruneWorktrees();
 
     const results = new Map<string, SubagentResult>();
     const pending = new Map(tasks.map((t) => [t.id, t]));

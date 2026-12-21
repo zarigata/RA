@@ -1,0 +1,26 @@
+W1-m tribunal journal findings retention bounds — measured proof
+2026-12-21 loop iteration 2046Z. Offline/mocked only, no model calls.
+
+Pre-fix on 8c4870c (explicit diff: 2,000 files, 4,000-char paths,
+each adding a debugger statement; code role = 2,001 findings):
+  tribunal journal line:  8,117,693 chars (JSON.stringify)
+  formatJournalRecord:    8,115,407 chars
+  Journal ceilings:       trim 8 MiB, read tail 4 MiB — one record
+                          alone exceeds both and is cut mid-record
+                          on read, evidence lost.
+
+Fix PROVISIONAL: retention per finding 512 chars, 32 findings/role
+(blocks retained before warns), waiver weakening-details same caps,
+builder model / diff source / reviewer model 512 in journal only;
+journal render roles 16, findings 40/role, item 2,048. Truncation
+and omission named with exact lengths/counts; normal records and
+renders byte-identical; structured verdict keeps every finding.
+
+Post-fix, same input:
+  tribunal journal line:  19,852 chars
+  formatJournalRecord:    19,534 chars
+  verdict code findings:  2,001 (unchanged)
+
+Tests: ra/tests/tribunal-journal-bounds.test.ts 10 tests (registered
+offline); negative control on pre-fix code 0 pass / 1 fail / 1 error
+(new bound constants absent). No UI surface changed, no screenshots.

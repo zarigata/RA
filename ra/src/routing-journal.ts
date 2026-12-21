@@ -293,6 +293,10 @@ export function setSharedRoutingJournal(journal: RoutingJournal | null): void {
   shared = journal;
 }
 
+export const JOURNAL_RENDER_ITEM_MAX_CHARS = 2_048;
+export const JOURNAL_RENDER_FINDINGS_MAX = 40;
+export const JOURNAL_RENDER_ROLES_MAX = 16;
+
 /** One-line human rendering of a record (CLI + run summaries). */
 export function formatJournalRecord(rec: RoutingJournalRecord): string {
   const head = `[${rec.at}] ${rec.kind} L${{ scarab: 0, anubis: 1, horus: 2, thoth: 3, ra: 4 }[rec.level]} ${rec.level}${rec.model ? ` ${rec.model}` : ""}${rec.tokenFree ? " (token-free)" : ""}`;
@@ -319,10 +323,26 @@ export function formatJournalRecord(rec: RoutingJournalRecord): string {
   if (rec.tribunal && typeof rec.tribunal === "object") {
     const t = rec.tribunal;
     lines.push(`  tribunal: ${String(t.verdict ?? "?").toUpperCase()} (builder ${t.builderModel}${t.modelReview ? ` · model review ${t.modelReview}` : ""}${t.testWeakeningWaived ? " · test-weakening WAIVED by config" : ""})`);
-    for (const r of Array.isArray(t.roles) ? t.roles : []) {
-      if (!r || typeof r.role !== "string") continue;
-      const findings = Array.isArray(r.findings) ? r.findings.filter((f) => typeof f === "string") : [];
-      lines.push(`    ${r.role}: ${r.status}${findings.length ? ` — ${findings.join("; ")}` : ""}`);
+    // Render bounds (W1-m, PROVISIONAL): legacy/hostile records can
+    // carry unbounded roles/findings (retention is capped at write
+    // since 2026-12-21, older lines are not); truncation/omission
+    // named, normal records byte-identical. Findings cap 40 keeps
+    // the retention omission marker (33rd entry) visible.
+    const roles = (Array.isArray(t.roles) ? t.roles : []).filter((r) => r && typeof r.role === "string");
+    for (const r of roles.slice(0, JOURNAL_RENDER_ROLES_MAX)) {
+      const all = Array.isArray(r.findings) ? r.findings.filter((f) => typeof f === "string") : [];
+      const shown = all.slice(0, JOURNAL_RENDER_FINDINGS_MAX).map((f) =>
+        f.length <= JOURNAL_RENDER_ITEM_MAX_CHARS
+          ? f
+          : `${f.slice(0, JOURNAL_RENDER_ITEM_MAX_CHARS)}… [finding truncated in journal render: ${f.length} chars exceeds the ${JOURNAL_RENDER_ITEM_MAX_CHARS}-char cap]`,
+      );
+      if (all.length > JOURNAL_RENDER_FINDINGS_MAX) {
+        shown.push(`[journal render: ${all.length - JOURNAL_RENDER_FINDINGS_MAX} more finding(s) omitted]`);
+      }
+      lines.push(`    ${r.role}: ${r.status}${shown.length ? ` — ${shown.join("; ")}` : ""}`);
+    }
+    if (roles.length > JOURNAL_RENDER_ROLES_MAX) {
+      lines.push(`    [journal render: ${roles.length - JOURNAL_RENDER_ROLES_MAX} more role(s) omitted]`);
     }
   }
   return lines.join("\n");

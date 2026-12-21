@@ -670,6 +670,56 @@ async function modelReview(input: {
 
 // ------------------------------------------------------------------ run
 
+/** Tribunal journal-retention bounds (W1-m residual, PROVISIONAL):
+ *  both journal appends embedded every finding `rule: detail`
+ *  whole — detail embeds the file path whole, file count is
+ *  unbounded, so one record could exceed the journal's own
+ *  8 MiB trim ceiling and 4 MiB read tail (proven live
+ *  2026-12-21 on 8c4870c: 2,000 files x 4,000-char paths =
+ *  8,117,693-char journal line, cut mid-record on read, evidence
+ *  lost). Caps mirror the review-prompt slice (512/item, 32/role);
+ *  BLOCK findings are retained before warns on overflow so a cap
+ *  can never hide a block, truncation/omission named with exact
+ *  lengths/counts, normal records byte-identical. Full findings
+ *  stay in the structured verdict / run record. */
+export const TRIBUNAL_JOURNAL_FINDING_MAX_CHARS = 512;
+export const TRIBUNAL_JOURNAL_FINDINGS_MAX = 32;
+
+function boundJournalText(text: string, label: string): string {
+  if (text.length <= TRIBUNAL_JOURNAL_FINDING_MAX_CHARS) return text;
+  return `${text.slice(0, TRIBUNAL_JOURNAL_FINDING_MAX_CHARS)}… [${label} truncated in journal retention: ${text.length} chars exceeds the ${TRIBUNAL_JOURNAL_FINDING_MAX_CHARS}-char cap]`;
+}
+
+function journalTribunalRoles(roles: RoleVerdict[]): Array<{ role: string; status: string; findings: string[] }> {
+  return roles.map((r) => {
+    const rendered = r.findings.map((f) => ({ severity: f.severity, text: `${f.rule}: ${f.detail}` }));
+    if (rendered.length <= TRIBUNAL_JOURNAL_FINDINGS_MAX && rendered.every((f) => f.text.length <= TRIBUNAL_JOURNAL_FINDING_MAX_CHARS)) {
+      return { role: r.role, status: r.status, findings: rendered.map((f) => f.text) };
+    }
+    const ordered = [...rendered.filter((f) => f.severity === "block"), ...rendered.filter((f) => f.severity !== "block")];
+    const kept = ordered.slice(0, TRIBUNAL_JOURNAL_FINDINGS_MAX);
+    const omitted = ordered.slice(TRIBUNAL_JOURNAL_FINDINGS_MAX);
+    const findings = kept.map((f) => boundJournalText(f.text, "finding"));
+    if (omitted.length) {
+      const blocks = omitted.filter((f) => f.severity === "block").length;
+      findings.push(`[journal retention: ${omitted.length} more finding(s) omitted (${blocks} block, ${omitted.length - blocks} warn) — full verdict in the run record]`);
+    }
+    return { role: r.role, status: r.status, findings };
+  });
+}
+
+/** Waiver-reason detail list, same retention caps; normal lists
+ *  join byte-identically. */
+function boundJournalList(items: string[], label: string): string {
+  if (items.length <= TRIBUNAL_JOURNAL_FINDINGS_MAX && items.every((t) => t.length <= TRIBUNAL_JOURNAL_FINDING_MAX_CHARS)) {
+    return items.join("; ");
+  }
+  const kept = items.slice(0, TRIBUNAL_JOURNAL_FINDINGS_MAX).map((t) => boundJournalText(t, label));
+  const omitted = items.length - TRIBUNAL_JOURNAL_FINDINGS_MAX;
+  if (omitted > 0) kept.push(`[journal retention: ${omitted} more ${label}(s) omitted — full verdict in the run record]`);
+  return kept.join("; ");
+}
+
 export interface TribunalInput {
   cwd: string;
   resolved: ResolvedIntelligence;
@@ -772,11 +822,11 @@ export async function runTribunal(input: TribunalInput): Promise<TribunalVerdict
         level: "scarab",
         model: null,
         tokenFree: true,
-        reason: `test-weakening waived by intelligence.verification.allow_test_weakening: ${weakening.details.join("; ")}`,
+        reason: `test-weakening waived by intelligence.verification.allow_test_weakening: ${boundJournalList(weakening.details, "weakening detail")}`,
         tribunal: {
           verdict: verdict.verdict,
-          builderModel: input.builderModel,
-          roles: roles.map((r) => ({ role: r.role, status: r.status, findings: r.findings.map((f) => `${f.rule}: ${f.detail}`) })),
+          builderModel: boundJournalText(input.builderModel, "builder model"),
+          roles: journalTribunalRoles(roles),
           testWeakeningWaived: true,
         },
       });
@@ -789,13 +839,13 @@ export async function runTribunal(input: TribunalInput): Promise<TribunalVerdict
       level: "scarab",
       model: null,
       tokenFree: mr.info.status !== "applied",
-      reason: `tribunal ${verdict.verdict.toUpperCase()}: ${roles.map((r) => `${r.role}=${r.status}`).join(" · ")} (builder ${input.builderModel} judged independently; diff: ${verdict.diffSummary.files} files +${verdict.diffSummary.addedLines} -${verdict.diffSummary.removedLines} via ${source})`,
+      reason: `tribunal ${verdict.verdict.toUpperCase()}: ${roles.map((r) => `${r.role}=${r.status}`).join(" · ")} (builder ${boundJournalText(input.builderModel, "builder model")} judged independently; diff: ${verdict.diffSummary.files} files +${verdict.diffSummary.addedLines} -${verdict.diffSummary.removedLines} via ${boundJournalText(source, "diff source")})`,
       tribunal: {
         verdict: verdict.verdict,
-        builderModel: input.builderModel,
-        roles: roles.map((r) => ({ role: r.role, status: r.status, findings: r.findings.map((f) => `${f.rule}: ${f.detail}`) })),
+        builderModel: boundJournalText(input.builderModel, "builder model"),
+        roles: journalTribunalRoles(roles),
         testWeakeningWaived: waived,
-        modelReview: mr.info.status + (mr.info.reviewerModel ? ` (${mr.info.reviewerModel})` : ""),
+        modelReview: mr.info.status + (mr.info.reviewerModel ? ` (${boundJournalText(mr.info.reviewerModel, "reviewer model")})` : ""),
       },
     });
   }

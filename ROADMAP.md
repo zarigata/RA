@@ -3361,6 +3361,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     findings retention; aggregate task string caller-bounded;
     CONFIG_FILE_MAX_BYTES owner call (director-gated); next
     W1-m audit surface.
+  - [x] **W1-m residual: tribunal journal findings retention**
+    (**DONE 2026-12-21 loop iteration 2046Z**): both journal
+    appends embedded every finding `rule: detail` whole (detail
+    embeds the file path whole, file count unbounded), waiver
+    reason joined weakening details whole, builder model / diff
+    source / reviewer model whole; formatJournalRecord rendered
+    legacy/hostile tribunal roles/findings whole. Proven live on
+    8c4870c: 2,000 files x 4,000-char paths = 8,117,693-char
+    journal line — alone exceeds the journal 8 MiB trim ceiling
+    and 4 MiB read tail, cut mid-record on read, evidence lost.
+    Fix PROVISIONAL: retention finding 512 chars, 32/role
+    (BLOCKs retained before warns), weakening details same caps,
+    builder/source/reviewer 512 in journal only; render roles
+    16, findings 40/role, item 2,048; truncation/omission named
+    with exact lengths/counts, normal records/renders
+    byte-identical, structured verdict keeps every finding.
+    Post-fix line 19,852 chars. Proof: +10 tests
+    ra/tests/tribunal-journal-bounds.test.ts registered offline;
+    scoped 52/0 (4 files); full ra temp-HOME 5,922 pass /
+    2 skip / 3 fail (454 files) — pack-inventory x2 known
+    temp-HOME env + brand-inventory drift (regen, solo 12/0);
+    anubis 516 pass / 5 skip / 0 fail (51 files); measured proof
+    `docs/assets/w1m-tribunal-journal-bounds.txt`. No UI surface
+    changed, no screenshots. Residual: formatLayered card error
+    silent slice(0,140) (bounded, unnamed); aggregate task
+    string caller-bounded; journal render non-tribunal fields
+    (task/reason/candidates) whole; CONFIG_FILE_MAX_BYTES owner
+    call (director-gated); next W1-m audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

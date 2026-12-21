@@ -4,7 +4,6 @@ import { postTreeEvent } from "./tree-event.ts";
 import { globMatch } from "./glob-match.ts";
 import { AnthropicClient } from "../../anubis/src/anthropic.ts";
 import { anthropicSentMaxTokens } from "../../anubis/src/thinking-budget.ts";
-import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { AGENTS_DIR, ANUBIS_HOME } from "./paths.ts";
 import { runImportedHooksFor } from "./plugins/hook-shim.ts";
@@ -56,7 +55,8 @@ import { formatCodeModeNote, runCodeScript } from "./code-mode.ts";
 import { loadMcpTools, callMcpPooled, mcpConfigFingerprint, mcpToolCachePath, refreshMcpToolsOnCall, toolFilterOf, toolAllowed } from "./mcp.ts";
 import type { McpServerEntry, McpTool } from "./mcp.ts";
 import { renderMcpCatalog, searchMcpCatalog } from "./tool-catalog.ts";
-import { resolveAgentFile, searchAgentCatalog, taskCatalogHint, visibleCatalog } from "./agents/catalog.ts";
+import { AGENT_FILE_MAX_BYTES, resolveAgentFile, searchAgentCatalog, taskCatalogHint, visibleCatalog } from "./agents/catalog.ts";
+import { readTextFileBounded } from "./server/bounded-json.ts";
 import { discoverSkills, toolSkill } from "./skills.ts";
 import { renderSkillCatalog, searchSkillCatalog, type CatalogSkill } from "./skill-catalog.ts";
 import { toolRepoMap } from "./repomap.ts";
@@ -385,11 +385,37 @@ export function fallbackHintNote(fromProfileId: string, toProfile: HarnessProfil
 /** Default hint with every built-in tool (no MCP, no restrictions). */
 export const TOOL_HINT = buildToolHint();
 
-function loadAgentPrompt(role: string, cwd = process.cwd()): string {
+/**
+ * Bounded agent-file read (W1-m residual, 2026-12-21): the catalog
+ * capped agent markdown at AGENT_FILE_MAX_BYTES, but prompt/meta/
+ * permission loading re-read the winning file whole unbounded — a
+ * project-supplied oversize file OOM'd / flooded the system prompt
+ * and a fifo agent file blocked the run forever on open. Same cap
+ * as the catalog (PROVISIONAL). `refused` = file exists but is
+ * oversize/non-file/unreadable; callers fail closed by name, never
+ * silently loosen (a refused permission file must not drop a deny).
+ */
+export type AgentFileRead =
+  | { kind: "ok"; raw: string }
+  | { kind: "missing" }
+  | { kind: "refused"; reason: string };
+
+export function readAgentFile(role: string, cwd = process.cwd()): AgentFileRead {
   const p = resolveAgentFile(role, cwd) ?? join(AGENTS_DIR, `${role}.md`);
-  if (!existsSync(p)) return `You are ${role}.`;
-  const raw = readFileSync(p, "utf-8");
-  const body = raw.split("---").slice(2).join("---").trim();
+  const bounded = readTextFileBounded(p, AGENT_FILE_MAX_BYTES);
+  if (bounded.ok) return { kind: "ok", raw: bounded.text };
+  if (bounded.reason === "missing") return { kind: "missing" };
+  const reason = bounded.reason === "too_large"
+    ? `${p} is ${bounded.size} bytes, over the ${AGENT_FILE_MAX_BYTES}-byte agent-file cap`
+    : `${p} is not a readable regular file`;
+  console.error(`\x1b[2m[agents] ${role}: ${reason} — refused whole, never truncated\x1b[0m`);
+  return { kind: "refused", reason };
+}
+
+export function loadAgentPrompt(role: string, cwd = process.cwd()): string {
+  const read = readAgentFile(role, cwd);
+  if (read.kind !== "ok") return `You are ${role}.`;
+  const body = read.raw.split("---").slice(2).join("---").trim();
   return body || `You are ${role}.`;
 }
 
@@ -415,9 +441,16 @@ export function loadAgentPermissionDetail(role: string, cwd = process.cwd()): {
   tools: Record<string, "allow" | "ask" | "deny">;
   bashPatterns: BashPatternRule[];
 } | null {
-  const p = resolveAgentFile(role, cwd) ?? join(AGENTS_DIR, `${role}.md`);
-  if (!existsSync(p)) return null;
-  const raw = readFileSync(p, "utf-8");
+  const read = readAgentFile(role, cwd);
+  if (read.kind === "missing") return null;
+  if (read.kind === "refused") {
+    // Fail closed: an unreadable/oversize permission file may carry
+    // denies we cannot see — dropping to null would loosen them.
+    const tools: Record<string, "allow" | "ask" | "deny"> = {};
+    for (const t of ["read", "write", "edit", "multiedit", "move", "bash", "bash_bg", "bash_poll", "task", "mcp", "webfetch", "websearch", "code", "test", "diagnose", "glob", "grep", "outline", "repomap", "lspdefs", "lsprefs", "skill", "todo", "output", "question", "agentsearch", "mcpsearch", "skillsearch"]) tools[t] = "deny";
+    return { tools, bashPatterns: [{ pattern: "*", level: "deny" }] };
+  }
+  const raw = read.raw;
   const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/); // CRLF-tolerant (Wave 3a)
   if (!fm) return null;
   const RANK: Record<string, number> = { deny: 0, ask: 1, allow: 2 };
@@ -517,9 +550,9 @@ export interface AgentMeta {
  * tool loop and set sampling). Returns empty object if absent.
  */
 export function loadAgentMeta(role: string, cwd = process.cwd()): AgentMeta {
-  const p = resolveAgentFile(role, cwd) ?? join(AGENTS_DIR, `${role}.md`);
-  if (!existsSync(p)) return {};
-  const raw = readFileSync(p, "utf-8");
+  const read = readAgentFile(role, cwd);
+  if (read.kind !== "ok") return {};
+  const raw = read.raw;
   const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/); // CRLF-tolerant (Wave 3a)
   if (!fm) return {};
   const out: AgentMeta = {};
@@ -2385,9 +2418,13 @@ async function executeTaskAgent(
     const m = patch.match(/<<<+\s*SEARCH\s*\n([\s\S]*?)\n===+\s*\n([\s\S]*?)\n>>>+\s*REPLACE/);
     if (!m) return false;
     const abs = patchPath.startsWith("/") ? patchPath : join(ctx.cwd, patchPath);
-    if (!existsSync(abs)) return false;
     try {
-      const current = readFileSync(abs, "utf-8");
+      // W1-m residual: model-named patch target was read whole
+      // unbounded (fifo blocked, huge file OOM'd) before toolEdit's
+      // own 8 MiB edit cap could refuse by name.
+      const bounded = readTextFileBounded(abs, 8 * 1024 * 1024);
+      if (!bounded.ok) return false;
+      const current = bounded.text;
       if (!current.includes(m[1]!)) return false;
       const r = tools.toolEdit(ctx, patchPath, m[1]!, m[2]!);
       return !r.startsWith("Error:");

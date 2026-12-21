@@ -1,0 +1,13 @@
+W1-m agent-file bounded reads — hostile proof (2026-12-21, recorded/local, no model runs)
+Pre-fix on eec61af: project agent .ra/agents/big.md (400,042 bytes, steps:7, bash:deny)
+  loadAgentMeta -> {steps:7}, permissions parsed — read whole past the catalog's
+  262,144-byte AGENT_FILE_MAX_BYTES; fifo agent file blocked loadAgentMeta
+  forever (timeout 5 -> exit 124).
+Post-fix: oversize refused whole by name on stderr
+  "[agents] big: ... is 400042 bytes, over the 262144-byte agent-file cap —
+  refused whole, never truncated"; meta {}, prompt fallback "You are big.",
+  permissions fail closed (all tools deny + bash * deny — the file's deny is
+  never loosened by refusing it). Fifo refused fast as non-regular file.
+Tests: ra/tests/agent-file-bounded.test.ts 6/0 (normal unchanged, oversize,
+  exactly-at-cap loads, fifo fast-refuse, dir/missing semantics, source pin
+  no readFileSync in agent.ts); neighbours 65/0 across 6 files.

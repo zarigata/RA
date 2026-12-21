@@ -422,6 +422,7 @@ ra/tests/bench-external-run-readdir-refusal.test.ts
 ra/tests/teams-swarm-readdir-refusal.test.ts
 ra/tests/legion-readdir-refusal.test.ts
 ra/tests/legion-grep-budget.test.ts
+ra/tests/legion-cache-bounds.test.ts
 ra/tests/skills-meta-watch-readdir.test.ts
 ra/tests/readdir-tail-bounds.test.ts
 ra/tests/glob-walk-bounds.test.ts

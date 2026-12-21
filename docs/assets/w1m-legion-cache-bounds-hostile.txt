@@ -1,0 +1,18 @@
+W1-m legion ToolCache bounds — hostile proof 2026-12-21T11:08Z
+Pre-fix (772184a) live repro: cyclic/BigInt/throwing-getter/toJSON args
+THREW raw out of cache.get (getter message carried the secret string);
+5,000,000-char arg retained a 5,000,014-char key; 5,000 sets retained
+5,001 entries; {a:NaN} collided with {a:null}; {a:undefined} with {};
+key order mattered ({a,b} != {b,a}).
+Post-fix: hostile args -> key null / plain miss / set no-op, nothing
+thrown, no error text echoed; key is v2:<sha256> (<=80 chars),
+canonical (order-free, type-tagged: NaN/-0/string-vs-number distinct,
+DAG refs legal, cycles refused); over-budget (chars/nodes/depth/deps)
+uncacheable; retention LRU cap 256, oversized summary/artifacts not
+stored, copies handed out; dep mtime/size invalidation unchanged.
+Caps PROVISIONAL. Tests ra/tests/legion-cache-bounds.test.ts 5/0,
+neighbours legion.test.ts combined 27/0; negative control fix-stashed
+0 pass / 1 fail (import-absent). No UI surface, no screenshots.
+Residual: lead.ts summarize(JSON.stringify(tool.args)) hook sites
+(cyclic throw when hooks present), Object.keys materialization in
+redact-value/mcp-tasks walkers, CONFIG_FILE_MAX_BYTES owner call.

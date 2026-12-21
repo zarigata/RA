@@ -3542,7 +3542,11 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     table 2,131,128/19,105/2,127; todo list 212,991, echoes
     <=2,140. Proof: +9 tests
     ra/tests/table-todo-echo-bounds.test.ts registered offline;
-    scoped 55/0 (5 files); measured proof
+    scoped 55/0 (5 files); full ra temp-HOME offline list 5,973
+    pass / 2 skip / 4 fail (460 files) — pack-inventory x2 known
+    temp-HOME env, mkdtemp-cleanup in new test (fixed, solo
+    14/0), brand-inventory drift (regen, solo 12/0); anubis 516
+    pass / 5 skip / 0 fail (51 files); measured proof
     `docs/assets/w1m-table-todo-echo-bounds.txt`. No UI surface
     changed, no screenshots. Residual: todo add stores caller
     text whole (echo bounded; oversize file refuses by name on

@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4273 tracked text files (plus filename matches);
-52353 total RA / Relic / Anubis / Egyptian occurrences.
+52357 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -20,7 +20,7 @@ single count.
 | Category | Occurrences |
 |---|---:|
 | brand-label | 8941 |
-| internal-id | 7089 |
+| internal-id | 7093 |
 | historical | 36287 |
 | gated | 36 |
 
@@ -42,8 +42,8 @@ single count.
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
 | readme-docs-wiki | 845 | 717 | 523 | 10 | 2095 |
-| cli-help-version-startup | 768 | 418 | 0 | 4 | 1190 |
-| prompts-agents | 36 | 21 | 0 | 0 | 57 |
+| cli-help-version-startup | 768 | 420 | 0 | 4 | 1192 |
+| prompts-agents | 36 | 22 | 0 | 0 | 58 |
 | board-browser | 102 | 101 | 0 | 0 | 203 |
 | session-export-logs | 42 | 20 | 30 | 0 | 92 |
 | theme | 8 | 16 | 0 | 0 | 24 |
@@ -55,7 +55,7 @@ single count.
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1158 | 1067 | 0 | 2 | 2227 |
-| other | 92 | 481 | 0 | 0 | 573 |
+| other | 92 | 482 | 0 | 0 | 574 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,9 +66,9 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34026 |
+| ra | 34027 |
 | anubis | 4727 |
-| legacyPath | 4422 |
+| legacyPath | 4425 |
 | raEnv | 4067 |
 | egyptian | 2992 |
 | anubisEnv | 1340 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 405 |
+| `scripts/offline-tests.txt` | 406 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

@@ -9,6 +9,7 @@
 import type { RaConfig } from "./config.ts";
 import type { OllamaClient } from "./ollama.ts";
 import { estimateTokensFromChars } from "./cost.ts";
+import { capRenderField, renderNum } from "./truncate.ts";
 
 /** Anthropic Messages max_tokens is REQUIRED on every request; when
  * no caller cap is set the native client sends this default (and the
@@ -361,9 +362,14 @@ export function assessLocalContextFloor(input: {
 
 /** `ctx 128K·table` / `ctx 32K·capped(262K·probe)` — for /providers, /context, doctor. */
 export function formatContext(info: ContextInfo, max?: ContextInfo): string {
-  const fmt = (n: number) => (n >= 1024 ? `${Math.round(n / 1024)}K` : String(n));
-  if (info.cap != null && max && max.windowTokens > info.windowTokens) {
-    return `ctx ${fmt(info.windowTokens)}·capped(${fmt(max.windowTokens)}·${max.source})`;
+  const fmt = (n: unknown) => {
+    const v = renderNum(n);
+    return v >= 1024 ? `${Math.round(v / 1024)}K` : String(v);
+  };
+  const safe = info && typeof info === "object" ? info : ({} as ContextInfo);
+  const safeMax = max && typeof max === "object" ? max : undefined;
+  if (safe.cap != null && safeMax && renderNum(safeMax.windowTokens) > renderNum(safe.windowTokens)) {
+    return `ctx ${fmt(safe.windowTokens)}·capped(${fmt(safeMax.windowTokens)}·${capRenderField(safeMax.source, 128)})`;
   }
-  return `ctx ${fmt(info.windowTokens)}·${info.source}`;
+  return `ctx ${fmt(safe.windowTokens)}·${capRenderField(safe.source, 128)}`;
 }

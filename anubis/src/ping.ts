@@ -3,6 +3,7 @@
 import { RA_USER_AGENT } from "./provider-error.ts";
 import { BRAND } from "../../ra/src/brand.ts";
 import { probeJson, redactProbeUrl, validModelNames, type ProbeFetch } from "./probe-fetch.ts";
+import { capRenderField, capRenderList, renderArr, renderNum, renderOmitted, renderStr, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 export interface PingResult {
   name: string;
@@ -124,27 +125,30 @@ function lanTagOf(url: string): string {
 }
 
 export function formatPings(pings: PingResult[], configuredSmall?: string): string {
+  const all = renderArr<PingResult>(pings);
   const lines = [`${BRAND.proseName} ping`];
-  for (const p of pings) {
+  for (const p of all.slice(0, RENDER_ITEMS_MAX)) {
     if (p.ok) {
-      const note = p.notable?.length ? `  [${p.notable.join(", ")}]` : "";
-      lines.push(`✓ ${p.name} ${p.url}  ${p.ms}ms  (${p.models ?? 0} models)${note}`);
+      const note = Array.isArray(p.notable) && p.notable.length ? `  [${capRenderList(p.notable, ", ", 25, 256)}]` : "";
+      lines.push(`✓ ${capRenderField(p.name)} ${capRenderField(p.url)}  ${renderNum(p.ms)}ms  (${renderNum(p.models)} models)${note}`);
     } else {
-      lines.push(`✗ ${p.name} ${p.url}  ${p.ms}ms  ${p.error ?? "down"}`);
+      lines.push(`✗ ${capRenderField(p.name)} ${capRenderField(p.url)}  ${renderNum(p.ms)}ms  ${typeof p.error === "string" ? capRenderField(p.error) : "down"}`);
     }
   }
+  const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "pings");
+  if (omitted) lines.push(omitted);
   // The claude ping is a cloud provider, not a small-host candidate.
-  const lan = pings.find((p) => p.name !== "local" && p.name !== "cloud" && p.name !== "claude");
-  const local = pings.find((p) => p.name === "local");
-  const cloud = pings.find((p) => p.name === "cloud");
+  const lan = all.find((p) => p.name !== "local" && p.name !== "cloud" && p.name !== "claude");
+  const local = all.find((p) => p.name === "local");
+  const cloud = all.find((p) => p.name === "cloud");
   // If the configured small is a localhost-family model (e.g. ollama/gemma),
   // the small lane lives on @local when that host is up.
-  const wantsLocal = /gemma|qwen2/i.test(configuredSmall?.split("/").pop() ?? "");
+  const wantsLocal = /gemma|qwen2/i.test(renderStr(configuredSmall).split("/").pop() ?? "");
   let small: string;
   if (wantsLocal) small = local?.ok ? "small@local" : "small@down";
-  else if (lan?.ok && lan.notable?.length) small = `small@${lan.name}`;
+  else if (lan?.ok && Array.isArray(lan.notable) && lan.notable.length) small = `small@${capRenderField(lan.name, 128)}`;
   else if (local?.ok) small = "small@local";
-  else if (lan?.ok) small = `small@${lan.name}`;
+  else if (lan?.ok) small = `small@${capRenderField(lan.name, 128)}`;
   else small = "small@down";
   const big = cloud?.ok ? "big@cloud" : "big@down";
   lines.push(`RA prefer ${small} → ${big}`);

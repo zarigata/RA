@@ -1,6 +1,7 @@
 // src/lan.ts — LAN host discovery (pure + IO, testable with mocks)
 
 import { probeJson, validModelNames, type ProbeFetch } from "./probe-fetch.ts";
+import { capRenderField, capRenderList, renderArr, renderNum, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 export interface LanPortDef {
   port: number;
@@ -120,12 +121,15 @@ export function expandSubnet(cidr: string): string[] {
 }
 
 export function formatDiscovery(found: DiscoveredHost[]): string {
-  if (found.length === 0) return "No LAN model servers found.";
-  const lines = found.map(
+  const all = renderArr<DiscoveredHost>(found);
+  if (all.length === 0) return "No LAN model servers found.";
+  const lines = all.slice(0, RENDER_ITEMS_MAX).map(
     (h) =>
-      `+ ${h.host}:${h.port}  ${h.name.padEnd(10)} models: ${h.models.join(", ")}`,
+      `+ ${capRenderField(h.host)}:${renderNum(h.port)}  ${capRenderField(h.name).padEnd(10)} models: ${capRenderList(h.models, ", ", 25, 256)}`,
   );
-  lines.push(`Found ${found.length} LAN provider(s). Use /models to select.`);
+  const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "hosts");
+  if (omitted) lines.push(omitted);
+  lines.push(`Found ${all.length} LAN provider(s). Use /models to select.`);
   return lines.join("\n");
 }
 

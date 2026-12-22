@@ -1,6 +1,7 @@
 // src/router.ts — role→model resolution (pure, testable). No model is ever locked.
 
 import { roleDisplayName } from "./ui.ts";
+import { capRenderField, renderArr, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 export interface AgentConfig {
   model?: string;
@@ -55,16 +56,20 @@ export function formatAssignments(
 ): string {
   // P10.5: plain functional role names by default (keys unchanged);
   // column sized to the longest display name so rows stay aligned.
-  const names = assignments.map((a) => roleDisplayName(a.role, env));
+  const all = renderArr<RoleAssignment>(assignments);
+  const shown = all.slice(0, RENDER_ITEMS_MAX);
+  const safeEnv = env && typeof env === "object" ? env : {};
+  const names = shown.map((a) => capRenderField(roleDisplayName(capRenderField(a.role, 128), safeEnv), 128));
   const roleW = Math.max("ROLE".length, ...names.map((n) => n.length)) + 2;
   const header = `${"ROLE".padEnd(roleW)}${"MODEL".padEnd(31)}SOURCE`;
   const sep = "-".repeat(header.length);
-  const rows = assignments.map((a, i) => {
+  const rows = shown.map((a, i) => {
     const role = names[i]!.padEnd(roleW);
-    const model = a.model.padEnd(30);
-    return `${role}${model}${a.source}`;
+    const model = capRenderField(a.model).padEnd(30);
+    return `${role}${model}${capRenderField(a.source, 128)}`;
   });
-  return [header, sep, ...rows].join("\n");
+  const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "assignments");
+  return [header, sep, ...rows, ...(omitted ? [omitted] : [])].join("\n");
 }
 
 export function validateConfig(config: unknown): config is RouterConfig {

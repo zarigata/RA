@@ -1,4 +1,5 @@
 // src/validation.ts — Configuration and environment validation
+import { capRenderField, renderArr, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 export interface ValidationError {
   field: string;
@@ -100,11 +101,14 @@ export function validateAgentConfig(config: Record<string, any>): ConfigValidati
 }
 
 export function formatValidationErrors(result: ConfigValidationResult): string {
-  if (result.errors.length === 0) return "";
+  const errors = renderArr<ValidationError>(result?.errors);
+  if (errors.length === 0) return "";
 
-  const errorLines = result.errors.map(
-    (e) => `[${e.severity.toUpperCase()}] ${e.field}: ${e.message}`
+  const errorLines = errors.slice(0, RENDER_ITEMS_MAX).map(
+    (e) => `[${capRenderField(e.severity, 32).toUpperCase()}] ${capRenderField(e.field)}: ${capRenderField(e.message)}`
   );
+  const omitted = renderOmitted(errors.length, RENDER_ITEMS_MAX, "errors");
+  if (omitted) errorLines.push(omitted);
 
   return `Configuration Validation:\n${errorLines.join("\n")}`;
 }
@@ -112,6 +116,6 @@ export function formatValidationErrors(result: ConfigValidationResult): string {
 export function logValidationResult(result: ConfigValidationResult, label = "Config"): void {
   const msg = formatValidationErrors(result);
   if (msg) {
-    console.warn(`\n${label}\n${msg}\n`);
+    console.warn(`\n${capRenderField(label, 128)}\n${msg}\n`);
   }
 }

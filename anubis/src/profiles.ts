@@ -7,6 +7,8 @@
 // scientific constants — they exist so the capability router can pick the
 // right specialist and so quota failover degrades gracefully.
 
+import { capRenderField, renderStr } from "./truncate.ts";
+
 export type Job = "code" | "research" | "reasoning" | "review" | "chat" | "docs";
 
 export interface ModelProfile {
@@ -189,7 +191,8 @@ export function jobForRole(role: string, tier?: string): Job {
 
 /** One-line capability summary for /providers and `ra providers`. */
 export function formatProfile(model: string): string {
-  const p = profileFor(model);
+  const safe = renderStr(model);
+  const p = profileFor(safe);
   const top = JOBS.filter((j) => p.scores[j] >= Math.max(...JOBS.map((x) => p.scores[x])) - 0.5);
-  return `${model} — ${top.join("/")}: ${p.note}`;
+  return `${capRenderField(safe)} — ${top.join("/")}: ${capRenderField(p.note)}`;
 }

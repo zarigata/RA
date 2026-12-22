@@ -3887,6 +3887,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     discovery/lanes/pings/quota/validation renders, diagnostics
     file field, formatProviderReported observedAt);
     CONFIG_FILE_MAX_BYTES owner call (director-gated).
+  - [x] **W1-m residual: provider/ops render bounds** (**DONE
+    2026-12-22 loop iteration 0616Z**): formatReport/
+    formatSessionUsage/formatCost (cost), formatProviders +
+    candidateModels hostile config (capability), formatContext,
+    formatEndpointFailure, formatDiscovery, formatLanes,
+    formatPings, formatProfile, formatQuota/quotaHealth,
+    formatAssignments, formatRaHome, formatRaStatus,
+    formatValidationErrors echoed config/store/provider fields
+    whole, rows uncapped, hostile shapes threw; shared cap
+    helpers now in anubis truncate.ts. Proven live on 511a32c
+    (10K fields x 100 rows): discovery 102,021,449, assignments
+    3,020,379, pings 3,001,145, session usage 2,003,119,
+    validation 2,001,125, report 1,002,819. Fix PROVISIONAL:
+    field 512 (sub-fields 128/32/60/70, composed usage 65,536,
+    lane/intent lines 2,048), rows 100, nested lists 25x256,
+    totals/counts over ALL rows, truncation/omission named,
+    normal output byte-identical (diff vs 511a32c worktree),
+    already-marked text un-re-truncated, non-finite cost reads
+    "cost unknown". Post-fix same inputs: 865,449 / 90,119 /
+    167,345 / 113,919 / 111,925 / 58,219. Proof: +4 tests
+    anubis/tests/provider-ops-render-bounds.test.ts registered
+    offline; negative control pre-fix 0 pass / 1 fail (helpers
+    absent); neighbours 104/0 across 11 files; anubis offline
+    list 515 pass / 2 skip / 0 fail (51 files); full ra temp-HOME offline list 5,538 pass / 3 fail
+    (422 files) — 2 known pack-inventory temp-HOME env + 1
+    brand-inventory drift (regen --write, solo real-HOME both
+    files 19/0) -> effective 5,541/0;
+    brand inventory regen; measured proof
+    `docs/assets/w1m-provider-ops-render-bounds.txt`.
+    No UI surface changed, no screenshots. Residual: next W1-m
+    audit surface (ra-env URL renders, ui formatBox, diagnostics
+    file field, formatProviderReported observedAt, tui renders);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

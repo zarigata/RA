@@ -14,6 +14,8 @@
 // Provider-supplied detail passes scrubEndpointText (key shapes,
 // URLs, host:port, control chars stripped; hard length cap).
 
+import { capRenderField } from "./truncate.ts";
+
 export type EndpointFailureClass =
   | "not-configured"
   | "dns"
@@ -424,5 +426,6 @@ export function classifyEndpointFailure(input: EndpointFailureInput): EndpointFa
 
 /** One-line user surfacing: `[class] message Action: …` (detail appended when present). */
 export function formatEndpointFailure(f: EndpointFailure): string {
-  return `[${f.class}] ${f.message} Action: ${f.action}${f.detail ? ` Detail: ${f.detail}` : ""}`;
+  const safe = f && typeof f === "object" ? f : ({} as EndpointFailure);
+  return `[${capRenderField(safe.class, 128)}] ${capRenderField(safe.message)} Action: ${capRenderField(safe.action)}${safe.detail ? ` Detail: ${capRenderField(safe.detail)}` : ""}`;
 }

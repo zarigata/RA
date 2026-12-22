@@ -6,6 +6,7 @@ import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { BRAND } from "../../ra/src/brand.ts";
+import { capRenderField, renderArr, renderNum, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 export interface ModelPrice {
   in: number;
@@ -204,14 +205,15 @@ export function estimateCost(model: string, inputTokens: number, outputTokens: n
  * instead of a misleading $0.000000.
  */
 export function isSubscriptionCovered(model: string): boolean {
-  if (!model.startsWith("ollama-cloud/")) return false;
+  if (typeof model !== "string" || !model.startsWith("ollama-cloud/")) return false;
   const p = priceFor(model);
   return p.in === 0 && p.out === 0;
 }
 
 /** Format a model's cost, annotating subscription-covered usage. */
 export function formatCost(model: string, cost: number): string {
-  return isSubscriptionCovered(model) ? "subscription" : `$${cost.toFixed(6)}`;
+  if (isSubscriptionCovered(model)) return "subscription";
+  return typeof cost === "number" && Number.isFinite(cost) ? `$${cost.toFixed(6)}` : "cost unknown";
 }
 
 export interface UsageEntry {
@@ -241,14 +243,17 @@ export function buildReport(usage: Record<string, UsageEntry>): CostReport[] {
 }
 
 export function formatReport(reports: CostReport[], now: number = Date.now()): string {
-  if (reports.length === 0) return "No usage recorded.";
-  const lines = reports.map(
+  const all = renderArr<CostReport>(reports);
+  if (all.length === 0) return "No usage recorded.";
+  const lines = all.slice(0, RENDER_ITEMS_MAX).map(
     (r) =>
-      `${r.model}: ${r.inputTokens} in / ${r.outputTokens} out — ${formatCost(r.model, r.cost)}`,
+      `${capRenderField(r.model)}: ${renderNum(r.inputTokens)} in / ${renderNum(r.outputTokens)} out — ${formatCost(r.model, r.cost)}`,
   );
-  const billable = reports.filter((r) => !isSubscriptionCovered(r.model));
-  const total = billable.reduce((s, r) => s + r.cost, 0);
-  const subCount = reports.length - billable.length;
+  const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "models");
+  if (omitted) lines.push(omitted);
+  const billable = all.filter((r) => !isSubscriptionCovered(r.model));
+  const total = billable.reduce((s, r) => s + renderNum(r.cost), 0);
+  const subCount = all.length - billable.length;
   lines.push(`TOTAL: $${total.toFixed(6)}${subCount ? ` (+${subCount} subscription-covered model${subCount > 1 ? "s" : ""})` : ""}`);
   lines.push(`Costs are ${priceTableFreshness(now).label}; your provider bill is the source of truth.`);
   return lines.join("\n");
@@ -411,11 +416,14 @@ export function sessionUsage(data: Record<string, Record<string, UsageEntry>> = 
 
 /** Format a per-session/per-model cost dashboard. */
 export function formatSessionUsage(rows: SessionUsage[], now: number = Date.now()): string {
-  if (!rows.length) return "No usage recorded.";
-  const lines = rows.map(
-    (r) => `${r.session} · ${r.model}: ${r.inputTokens} in / ${r.outputTokens} out — $${r.cost.toFixed(6)}`,
+  const all = renderArr<SessionUsage>(rows);
+  if (!all.length) return "No usage recorded.";
+  const lines = all.slice(0, RENDER_ITEMS_MAX).map(
+    (r) => `${capRenderField(r.session)} · ${capRenderField(r.model)}: ${renderNum(r.inputTokens)} in / ${renderNum(r.outputTokens)} out — ${typeof r.cost === "number" && Number.isFinite(r.cost) ? `$${r.cost.toFixed(6)}` : "cost unknown"}`,
   );
-  const total = rows.reduce((s, r) => s + r.cost, 0);
+  const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "rows");
+  if (omitted) lines.push(omitted);
+  const total = all.reduce((s, r) => s + renderNum(r.cost), 0);
   lines.push(`TOTAL: $${total.toFixed(6)}`);
   lines.push(`Costs are ${priceTableFreshness(now).label}; your provider bill is the source of truth.`);
   return lines.join("\n");

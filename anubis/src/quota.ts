@@ -5,6 +5,7 @@
 // State persists in ~/.ra/quota.json (RA_QUOTA_PATH overrides, for tests).
 
 import { providerKindOf } from "./provider-error.ts";
+import { capRenderField, renderNum, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
@@ -105,8 +106,8 @@ export function quotaHealth(now = Date.now()): QuotaHealth[] {
   const store = load();
   const out: QuotaHealth[] = [];
   for (const [provider, entry] of Object.entries(store)) {
-    if (entry.until <= now) continue;
-    out.push({ provider, exhaustedUntil: entry.until, minutesLeft: Math.ceil((entry.until - now) / 60_000), hits: entry.hits, reason: entry.reason });
+    if (!entry || typeof entry !== "object" || typeof entry.until !== "number" || !Number.isFinite(entry.until) || entry.until <= now) continue;
+    out.push({ provider, exhaustedUntil: entry.until, minutesLeft: Math.ceil((entry.until - now) / 60_000), hits: renderNum(entry.hits), reason: typeof entry.reason === "string" ? entry.reason : "" });
   }
   return out.sort((a, b) => a.minutesLeft - b.minutesLeft);
 }
@@ -114,5 +115,7 @@ export function quotaHealth(now = Date.now()): QuotaHealth[] {
 export function formatQuota(now = Date.now()): string {
   const health = quotaHealth(now);
   if (!health.length) return "quota: all providers healthy";
-  return ["quota:", ...health.map((h) => `  ${h.provider} exhausted — ${h.minutesLeft}m left (${h.hits}× ${h.reason.slice(0, 60)})`)].join("\n");
+  const lines = health.slice(0, RENDER_ITEMS_MAX).map((h) => `  ${capRenderField(h.provider)} exhausted — ${h.minutesLeft}m left (${h.hits}× ${capRenderField(h.reason, 60)})`);
+  const omitted = renderOmitted(health.length, RENDER_ITEMS_MAX, "providers");
+  return ["quota:", ...lines, ...(omitted ? [omitted] : [])].join("\n");
 }

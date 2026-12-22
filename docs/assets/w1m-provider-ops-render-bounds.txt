@@ -1,0 +1,29 @@
+W1-m render bounds — measured 2026-12-22 (loop iteration 0616Z)
+Surfaces: formatReport/formatSessionUsage/formatCost (cost.ts),
+formatProviders/candidateModels (capability.ts), formatContext
+(context-limits.ts), formatEndpointFailure (endpoint-errors.ts),
+formatDiscovery (lan.ts), formatLanes (lanes.ts), formatPings
+(ping.ts), formatProfile (profiles.ts), formatQuota/quotaHealth
+(quota.ts), formatAssignments (router.ts), formatRaHome
+(ra-home.ts), formatRaStatus (ra-status.ts),
+formatValidationErrors (validation.ts); shared cap helpers in
+truncate.ts. Config/store/provider fields echoed whole, rows
+uncapped; hostile shapes threw (null.length, .startsWith, .padEnd).
+Hostile input: 10,000-char fields, 100 rows per list.
+Pre-fix (511a32c): discovery 102,021,449 chars; assignments
+3,020,379; pings 3,001,145; session usage 2,003,119; validation
+2,001,125; report 1,002,819; lanes 60,106; home 50,100; status
+50,117; endpoint 40,021; providers 30,265; profile 10,061;
+context 10,037.
+Fix PROVISIONAL: field 512 (128/32/60/70 sub-fields, composed
+usage 65,536, lane/intent lines 2,048), rows 100, nested lists
+25 x 256; totals/counts computed over ALL rows; truncation/
+omission named, normal output byte-identical (diff-verified vs
+511a32c worktree), already-marked text un-re-truncated, hostile
+shapes render, non-finite cost reads "cost unknown".
+Post-fix same inputs: discovery 865,449; assignments 90,119;
+pings 167,345; session usage 113,919; validation 111,925;
+report 58,219; lanes 2,662; home 2,870; status 6,471 (usage
+field itself 10K, under composed cap); endpoint 1,853;
+providers 1,927; profile 615; context 189.
+No UI surface changed, no screenshots.

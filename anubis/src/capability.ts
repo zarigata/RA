@@ -59,6 +59,8 @@ const isLocalUrl = (baseURL: unknown): boolean =>
  * provider block's model list (provider-prefixed ids). Pure given (config, env).
  */
 export function candidateModels(config: RaConfig, env: Record<string, string | undefined> = process.env): Candidate[] {
+  if (!config || typeof config !== "object") config = {} as RaConfig;
+  if (!env || typeof env !== "object") env = {};
   const out = new Map<string, Candidate>();
   const add = (model: string, provider: string, kind: "local" | "cloud", hasKey: boolean) => {
     if (model && !out.has(model)) out.set(model, { model, provider, kind, hasKey });
@@ -72,19 +74,23 @@ export function candidateModels(config: RaConfig, env: Record<string, string | u
     const baseURL = def[id.split("/")[0]]?.options?.baseURL;
     return baseURL ? (isLocalUrl(baseURL) ? "local" : "cloud") : fallback;
   };
-  if (config.small_model) add(config.small_model, config.small_model.split("/")[0], laneKind(config.small_model, "local"), true);
-  if (config.model) add(config.model, config.model.split("/")[0], laneKind(config.model, "local"), true);
-  for (const [name, def] of Object.entries((config.provider ?? {}) as Record<string, { options?: { baseURL?: string; apiKey?: string }; models?: Record<string, unknown> }>)) {
+  if (typeof config.small_model === "string" && config.small_model) add(config.small_model, config.small_model.split("/")[0], laneKind(config.small_model, "local"), true);
+  if (typeof config.model === "string" && config.model) add(config.model, config.model.split("/")[0], laneKind(config.model, "local"), true);
+  const providerBlocks = config.provider && typeof config.provider === "object" && !Array.isArray(config.provider) ? config.provider : {};
+  for (const [name, rawDef] of Object.entries(providerBlocks as Record<string, { options?: { baseURL?: string; apiKey?: string }; models?: Record<string, unknown> }>)) {
+    const def = rawDef && typeof rawDef === "object" ? rawDef : {};
     const kind: "local" | "cloud" = isLocalUrl(def.options?.baseURL) ? "local" : "cloud";
     const hasKey = envKey(def.options?.apiKey, env);
-    for (const modelId of Object.keys(def.models ?? {})) add(`${name}/${modelId}`, name, kind, hasKey);
+    const models = def.models && typeof def.models === "object" ? def.models : {};
+    for (const modelId of Object.keys(models)) add(`${name}/${modelId}`, name, kind, hasKey);
   }
   // Native Claude (provider/claude): registered by key alone — ANTHROPIC_API_KEY
   // (or an explicit provider.claude block) makes the default models routable.
   // Explicit provider.claude models replace the defaults.
   {
-    const claudeDef = (config.provider ?? {}) as Record<string, { options?: { apiKey?: string }; models?: Record<string, unknown> }>;
-    const explicit = claudeDef.claude?.models ?? claudeDef.anthropic?.models;
+    const claudeDef = providerBlocks as Record<string, { options?: { apiKey?: string }; models?: Record<string, unknown> }>;
+    const explicitRaw = claudeDef.claude?.models ?? claudeDef.anthropic?.models;
+    const explicit = explicitRaw && typeof explicitRaw === "object" ? explicitRaw : undefined;
     const keyTpl = claudeDef.claude?.options?.apiKey ?? claudeDef.anthropic?.options?.apiKey;
     const usable = keyTpl ? envKey(keyTpl, env) : hasAnthropicKey(env);
     if (usable) {
@@ -182,30 +188,39 @@ function withLmStudio(config: RaConfig, lm: { models: string[]; baseURL: string 
 
 import { formatProfile } from "./profiles.ts";
 import { quotaHealth } from "./quota.ts";
+import { capRenderField, renderNum, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 /** Human-readable mosaic state for /providers and `ra providers`. */
 export function formatProviders(config: RaConfig, env: Record<string, string | undefined> = process.env): string {
-  const router = (config as RaConfig & { capability_router?: CapabilityRouterConfig }).capability_router;
+  const safeConfig = config && typeof config === "object" ? config : ({} as RaConfig);
+  const safeEnv = env && typeof env === "object" ? env : {};
+  const router = (safeConfig as RaConfig & { capability_router?: CapabilityRouterConfig }).capability_router;
   const on = router?.enabled !== false;
+  const bonus = typeof router?.local_bonus === "number" && Number.isFinite(router.local_bonus) ? router.local_bonus : 2;
   const lines = [
-    `RA providers — capability router ${on ? `on (local_bonus ${router?.local_bonus ?? 2})` : "off"}`,
+    `RA providers — capability router ${on ? `on (local_bonus ${bonus})` : "off"}`,
   ];
-  const candidates = candidateModels(config, env);
-  const policy = contextPolicy(config);
+  const candidates = candidateModels(safeConfig, safeEnv);
+  const policy = contextPolicy(safeConfig);
   if (!candidates.length) {
     lines.push("  (no models configured — set model/small_model or provider blocks in ra.json)");
   }
-  for (const c of candidates) {
+  const healthAll = quotaHealth();
+  for (const c of candidates.slice(0, RENDER_ITEMS_MAX)) {
     const skipped = c.kind === "cloud" && !c.hasKey ? " · no api key (skipped)" : "";
-    const quota = quotaHealth().find((h) => h.provider === c.provider);
-    const ctx = formatContext(usableContext(modelMaxContext(c.model, config), c.model, c.kind, policy));
-    lines.push(`  ${c.model} [${c.kind}${c.provider ? ` · ${c.provider}` : ""}] · ${ctx}${quota ? ` · QUOTA ${quota.minutesLeft}m left` : ""}${skipped}`);
+    const quota = healthAll.find((h) => h.provider === c.provider);
+    const ctx = formatContext(usableContext(modelMaxContext(c.model, safeConfig), c.model, c.kind, policy));
+    lines.push(`  ${capRenderField(c.model)} [${capRenderField(c.kind, 128)}${c.provider ? ` · ${capRenderField(c.provider)}` : ""}] · ${ctx}${quota ? ` · QUOTA ${quota.minutesLeft}m left` : ""}${skipped}`);
     lines.push(`      ${formatProfile(c.model)}`);
   }
-  const health = quotaHealth();
+  const omittedCandidates = renderOmitted(candidates.length, RENDER_ITEMS_MAX, "candidates");
+  if (omittedCandidates) lines.push(`  ${omittedCandidates}`);
+  const health = healthAll;
   if (health.length) {
     lines.push("", "quota health:");
-    for (const h of health) lines.push(`  ${h.provider} exhausted — ${h.minutesLeft}m left (${h.hits}× ${h.reason.slice(0, 70)})`);
+    for (const h of health.slice(0, RENDER_ITEMS_MAX)) lines.push(`  ${capRenderField(h.provider)} exhausted — ${h.minutesLeft}m left (${renderNum(h.hits)}× ${capRenderField(h.reason, 70)})`);
+    const omittedHealth = renderOmitted(health.length, RENDER_ITEMS_MAX, "providers");
+    if (omittedHealth) lines.push(`  ${omittedHealth}`);
   }
   lines.push("", "failover: quota errors mark the provider exhausted (15m cooldown) and reroute to the next-best model for the job.");
   return lines.join("\n");

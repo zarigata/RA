@@ -17,3 +17,45 @@ export function truncateJson(value: unknown, threshold = 20000): string {
   const s = typeof value === "string" ? value : JSON.stringify(value);
   return truncate(s, threshold);
 }
+
+/** Render bounds (W1-m residual, 2026-12-22; PROVISIONAL): anubis
+ *  cost/providers/context/endpoint/discovery/lanes/pings/quota/
+ *  validation renders echoed config/store/provider fields whole
+ *  with uncapped rows (proven: formatDiscovery 102,021,449 chars,
+ *  formatPings 3,001,145, formatAssignments 3,020,379 on 10K-char
+ *  fields x 100 rows; hostile shapes threw). Fields cap at 512,
+ *  rows at 100, truncation/omission named, normal output
+ *  byte-identical, already-marked text un-re-truncated. */
+export const RENDER_FIELD_MAX_CHARS = 512;
+export const RENDER_ITEMS_MAX = 100;
+
+export const renderStr = (v: unknown): string => (typeof v === "string" ? v : "");
+export const renderArr = <T>(v: unknown): T[] =>
+  (Array.isArray(v) ? v.filter((x) => !!x && typeof x === "object") : []) as T[];
+export const renderNum = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : 0;
+
+export function capRenderField(v: unknown, max = RENDER_FIELD_MAX_CHARS): string {
+  const text = renderStr(v);
+  if (text.length <= max) return text;
+  if (/\[truncated in render: \d+ chars total\]$/.test(text)) return text;
+  return `${text.slice(0, max)}… [truncated in render: ${text.length} chars total]`;
+}
+
+export function capRenderList(
+  v: unknown,
+  sep: string,
+  maxItems = RENDER_ITEMS_MAX,
+  maxField = RENDER_FIELD_MAX_CHARS,
+): string {
+  const items = Array.isArray(v) ? v : [];
+  const shown = items.slice(0, maxItems).map((x) => capRenderField(x, maxField));
+  const joined = shown.join(sep);
+  if (items.length <= maxItems) return joined;
+  return `${joined}${joined ? sep : ""}… [+${items.length - maxItems} more omitted in render]`;
+}
+
+/** Omission line for row-capped renders, or "" when nothing omitted. */
+export function renderOmitted(total: number, shown: number, noun: string): string {
+  return total > shown ? `… [+${total - shown} more ${noun} omitted in render]` : "";
+}

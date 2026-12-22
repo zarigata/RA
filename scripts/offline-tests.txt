@@ -223,6 +223,7 @@ tests/mosaic.test.ts
 tests/ollama-routing.test.ts
 tests/ping.test.ts
 tests/probe-offline.test.ts
+tests/provider-ops-render-bounds.test.ts
 tests/pipeline.test.ts
 tests/pricing-permutations.test.ts
 tests/project-env.test.ts

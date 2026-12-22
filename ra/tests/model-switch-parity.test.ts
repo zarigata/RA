@@ -421,8 +421,8 @@ describe("ROADMAP 803: MoA hard-error + CLI workflow attribution (802 residuals)
     expect(runner).toContain("attributionFromMoaError(e)");
     expect(runner).toContain("record.model = model");
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
-    expect(cli).toContain("models: ${runModel(r)}");
-    expect(cli).toContain("models: ${runModel(record)}");
+    expect(cli).toContain("formatWorkflowRunsCli(runs.map((r) => ({ ...r, model: runModel(r) })))");
+    expect(cli).toContain("models: ${boundCliText(runModel(record), \"model\", \"workflow run\")}");
     // Pre-803 records derive from steps, never from the definition.
     expect(cli).toContain("r.model ?? attributionFromStepOutputs(r.steps)");
   });

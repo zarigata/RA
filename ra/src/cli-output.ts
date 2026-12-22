@@ -410,3 +410,143 @@ export function formatSkillShowCli(skill: any, usage: { total: number; lastAt: s
   const body = typeof s.body === "string" ? s.body : "";
   return `${boundCliField(s.name, "name", "skills show")} [${boundCliField(s.source, "source", "skills show")}] — ${boundCliField(s.description, "description", "skills show", CLI_PROSE_MAX)}\npath: ${boundCliField(s.path, "path", "skills show")}${s.whenToUse ? `\nwhen: ${boundCliField(s.whenToUse, "whenToUse", "skills show", CLI_PROSE_MAX)}` : ""}${prov}\nused: ${usage ? `${cliNum(usage.total)} time${usage.total === 1 ? "" : "s"} (last ${boundCliField(usage.lastAt, "lastAt", "skills show")})` : "never yet"}\n\n${body}`;
 }
+
+/* W1-m residual (PROVISIONAL): cli.ts mcp/harness/legion/workflow/
+ * session inline joins + listing renders had the same uncapped
+ * hostile disk/config/server shape. Identifier 512 / prose 2,048 /
+ * rows 100, nested per-row joins 10 rows; truncation/omission named,
+ * normal output byte-identical, --json untouched. Requested bodies
+ * (mcp skill content, session export, task collect result) left
+ * whole. Delegated formatMcpRows / formatSessionSummaries were
+ * already bounded in prior slices. */
+
+/* --- session --- */
+export function formatSessionShowCli(appName: string, s: any): string {
+  const sess = s ?? {};
+  const created = typeof sess.created === "number" && Number.isFinite(sess.created) && !Number.isNaN(new Date(sess.created).getTime())
+    ? new Date(sess.created).toISOString() : boundCliField(sess.created, "created", "session show");
+  const checkpoints = cliRows(sess.checkpoints).map((c: any) => `@${boundCliField(c?.messageIndex, "messageIndex", "session show")}`);
+  const messages = cliRows(sess.messages).slice(-6);
+  return [
+    `${appName} session ${boundCliField(sess.id, "id", "session show")}`,
+    `  cwd: ${boundCliField(sess.cwd, "cwd", "session show", CLI_PROSE_MAX)}`,
+    `  messages: ${cliRows(sess.messages).length} · created: ${created}${sess.parentId ? ` · forked from: ${boundCliField(sess.parentId, "parentId", "session show")}` : ""}`,
+    `  model: ${sess.modelOverride != null ? boundCliField(sess.modelOverride, "model", "session show") : "(config default)"} · effort: ${sess.effort != null ? boundCliField(sess.effort, "effort", "session show") : "standard"} · mode: ${sess.permissionMode != null ? boundCliField(sess.permissionMode, "mode", "session show") : "ask"} · edit-review: ${sess.editReview != null ? boundCliField(sess.editReview, "editReview", "session show") : "auto"}`,
+    `  checkpoints: ${boundCliJoin(checkpoints, "session show", ", ", "checkpoints", 600) || "none"} · redo entries: ${cliRows(sess.redoStack).length}`,
+    ...(sess.inProgress ? [`  in-progress turn (crash marker): ${(typeof sess.inProgress.task === "string" ? sess.inProgress.task : "").slice(0, 100)}`] : []),
+    ...messages.map((m: any) => `  [${boundCliField(m?.role, "role", "session show")}] ${(typeof m?.content === "string" ? m.content : "").slice(0, 140).replace(/\n/g, " ")}`),
+  ].join("\n");
+}
+export function formatSessionImportCli(appName: string, imported: any, foreign: any): string {
+  const id = boundCliField(imported?.id, "id", "session import");
+  const count = cliRows(imported?.messages).length;
+  if (!foreign) return `${appName} session imported: ${id} (${count} messages)\nNext: ra --session ${id}`;
+  const droppedFields = cliRows(foreign.droppedFields);
+  const dropped = droppedFields.length ? `\n  dropped by name: ${boundCliJoin(droppedFields, "session import", ", ", "dropped fields")}` : "";
+  const lines = foreign.droppedLines ? `\n  unparseable lines dropped: ${cliNum(foreign.droppedLines)}` : "";
+  const trunc = foreign.truncatedMessages ? `\n  oldest messages truncated by cap: ${cliNum(foreign.truncatedMessages)}` : "";
+  return `${appName} session imported from ${boundCliField(foreign.source, "source", "session import")}: ${id} (${count} messages, original untouched)${dropped}${lines}${trunc}\nNext: ra --session ${id}`;
+}
+
+/* --- mcp --- */
+export function formatMcpSkillsCliList(appName: string, name: string, list: any): string {
+  const skills = cliRows(list?.skills) as Array<any>;
+  const refused = cliRows(list?.refused);
+  return [`${appName} MCP skills on ${name} (${skills.length}${list?.truncated ? ", truncated at 512" : ""}):`,
+    ...cliBoundedLines(skills, "skills", "mcp skills list", (sk) => `  ${boundCliField(sk?.name, "name", "mcp skills list")}${sk?.description ? ` — ${boundCliField(sk.description, "description", "mcp skills list", CLI_PROSE_MAX)}` : ""}`),
+    ...(refused.length ? [`  refused by name: ${boundCliJoin(refused, "mcp skills list", ", ", "refused names")}`] : []),
+    `Next: ra mcp skills ${name} show <skill> (content only after digest approval).`].join("\n");
+}
+export function formatMcpSkillFilesCliList(appName: string, name: string, skillName: string, dir: any): string {
+  const entries = cliRows(dir?.entries) as Array<any>;
+  const refused = cliRows(dir?.refused);
+  return [`${appName} MCP skill files on ${name}/${skillName} (${entries.length}${dir?.truncated ? ", truncated at 512" : ""}, directory ${boundCliField(dir?.uri, "uri", "mcp skills files")}):`,
+    ...cliBoundedLines(entries, "files", "mcp skills files", (e) => `  ${boundCliField(e?.uri, "uri", "mcp skills files")}${e?.size !== undefined ? ` (${cliNum(e.size)} bytes)` : ""}${e?.digest ? ` ${boundCliField(e.digest, "digest", "mcp skills files")}` : ""}`),
+    ...(refused.length ? [`  refused by name: ${boundCliJoin(refused, "mcp skills files", ", ", "refused names")}`] : []),
+    `Next: bytes load only via approved manifest fetch; listing alone loads nothing into context.`].join("\n");
+}
+export function formatMcpTaskTicketCli(name: string, t: any): string {
+  const exp = typeof t?.expiresAt === "number" && Number.isFinite(t.expiresAt) && !Number.isNaN(new Date(t.expiresAt).getTime())
+    ? new Date(t.expiresAt).toISOString() : boundCliField(t?.expiresAt, "expiresAt", "mcp tasks");
+  return `${name}/${boundCliField(t?.name, "name", "mcp tasks")} ${boundCliField(t?.status, "status", "mcp tasks")}${t?.statusMessage ? ` — ${boundCliField(t.statusMessage, "statusMessage", "mcp tasks", CLI_PROSE_MAX)}` : ""} (operation ${boundCliField(t?.operation, "operation", "mcp tasks")}, task ${boundCliField(t?.taskId, "taskId", "mcp tasks")}, expires ${exp})`;
+}
+export function formatMcpTaskTicketsCliList(appName: string, name: string, tickets: unknown): string {
+  const all = cliRows(tickets) as Array<any>;
+  return [`${appName} MCP task tickets on ${name} (${all.length}):`,
+    ...cliBoundedLines(all, "tickets", "mcp tasks list", (t) => `  ${formatMcpTaskTicketCli(name, t)}${t?.expired ? " [expired]" : ""}`),
+    `Next: ra mcp tasks ${name} status <ticket> (one poll), then collect <ticket> when completed.`].join("\n");
+}
+
+/* --- harness --- */
+export function formatHarnessResolveCli(target: string, profile: any, source: unknown, selection: any, assumeModel?: string, suspicion?: any): string {
+  const lines = [`${boundCliField(target, "model", "harness resolve")} → ${boundCliField(profile?.id, "profileId", "harness resolve")} (${boundCliField(profile?.tier, "tier", "harness resolve")}, ${boundCliField(source, "source", "harness resolve")} match)`,
+    `selection: candidate ${boundCliField(selection?.candidateId, "candidateId", "harness resolve")} fp ${boundCliField(selection?.fingerprint, "fingerprint", "harness resolve")}${selection?.experimental ? " EXPERIMENTAL" : ""} — ${boundCliField(selection?.reason, "reason", "harness resolve", CLI_PROSE_MAX)}`];
+  if (assumeModel) lines.push(`identity: declared "${boundCliField(target, "model", "harness resolve")}" assumed to be "${boundCliField(assumeModel, "assumedModel", "harness resolve")}" (user-declared)`);
+  if (suspicion) lines.push(`identity warning: ${boundCliField(suspicion.label, "label", "harness resolve", CLI_PROSE_MAX)}`);
+  return lines.join("\n");
+}
+export function formatHarnessArmProblemsCli(problems: unknown): string {
+  const all = cliRows(problems);
+  return all.length
+    ? `arm invariants: FAIL — ${boundCliJoin(all, "harness arms", "; ", "problems", CLI_PROSE_MAX)}`
+    : "arm invariants: ok (bare = generic tools+budget; minimal = one instruction, five tools, no recursion)";
+}
+export function formatHarnessAblatePlanCli(plan: any, describe: unknown): string {
+  return [boundCliField(plan?.label, "label", "harness ablate", CLI_PROSE_MAX),
+    `  variable: ${boundCliField(plan?.variable, "variable", "harness ablate")} — ${boundCliField(describe, "describe", "harness ablate", CLI_PROSE_MAX)}`,
+    `  behaviour fields moved: ${boundCliJoin(plan?.changedFields, "harness ablate", ", ", "changed fields")} (everything else pinned)`,
+    `  lane: ${boundCliField(plan?.lane, "lane", "harness ablate")}`].join("\n");
+}
+export function formatHarnessDefaultsDiffCli(snap: any, changes: unknown, added: unknown, removed: unknown): string {
+  const ch = cliRows(changes) as Array<any>;
+  const ad = cliRows(added);
+  const rm = cliRows(removed);
+  const lines = [`defaults vs snapshot ${boundCliField(snap?.takenAt, "takenAt", "harness defaults-diff")} (${boundCliField(snap?.rationale, "rationale", "harness defaults-diff", CLI_PROSE_MAX)}):`];
+  if (!ch.length && !rm.length) lines.push("  no uncovered default changes");
+  lines.push(...cliBoundedLines(ch, "changes", "harness defaults-diff", (c) =>
+    `  CHANGED ${boundCliField(c?.profileId, "profileId", "harness defaults-diff")} ${boundCliField(c?.field, "field", "harness defaults-diff")}: ${boundCliField(JSON.stringify(c?.from) ?? "undefined", "from", "harness defaults-diff", CLI_PROSE_MAX)} → ${boundCliField(JSON.stringify(c?.to) ?? "undefined", "to", "harness defaults-diff", CLI_PROSE_MAX)}`));
+  lines.push(...cliBoundedLines(rm, "removed profiles", "harness defaults-diff", (id) => `  REMOVED ${boundCliField(id, "profileId", "harness defaults-diff")}`));
+  lines.push(...cliBoundedLines(ad, "added profiles", "harness defaults-diff", (id) => `  added ${boundCliField(id, "profileId", "harness defaults-diff")} (coverage, not drift)`));
+  if (ch.length || rm.length) lines.push('Cover each change with a bench delta or `ra harness defaults-snapshot --rationale "..."`.');
+  return lines.join("\n");
+}
+export function formatHarnessApplyProposalCli(proposal: any): string {
+  const edits = cliRows(proposal?.edits).map((e: any) =>
+    `${boundCliField(e?.field, "field", "harness apply-proposal")} ${boundCliField(JSON.stringify(e?.from) ?? "undefined", "from", "harness apply-proposal", CLI_PROSE_MAX)}→${boundCliField(JSON.stringify(e?.to) ?? "undefined", "to", "harness apply-proposal", CLI_PROSE_MAX)}`);
+  return `applied ${boundCliField(proposal?.id, "id", "harness apply-proposal")} (${boundCliField(proposal?.profileId, "profileId", "harness apply-proposal")}): ${boundCliJoin(edits, "harness apply-proposal", ", ", "edits", CLI_PROSE_MAX * 2 + 600) || "no field edits"}\nvalidate: ${boundCliField(proposal?.benchCommand, "benchCommand", "harness apply-proposal", CLI_PROSE_MAX)}\nthen:     ${boundCliField(proposal?.gateCommand, "gateCommand", "harness apply-proposal", CLI_PROSE_MAX)}`;
+}
+
+/* --- legion --- */
+export function formatLegionToolsCli(out: any, errors: unknown): string {
+  const errs = cliRows(errors);
+  const local = cliRows(out?.local).map((t: any) => t?.name);
+  return `Legion tools — global: ${boundCliJoin(out?.global, "legion tools", ", ", "global tools")} · local: ${boundCliJoin(local, "legion tools", ", ", "local tools") || "none"} · cap ${cliNum(out?.maxSubagents)} · llm lanes ${cliNum(out?.llmConcurrency)} · tool lanes ${cliNum(out?.toolConcurrency)}${errs.length ? ` · config errors: ${boundCliJoin(errs, "legion tools", "; ", "config errors", CLI_PROSE_MAX)}` : ""}`;
+}
+export function formatLegionRunResultsCli(results: unknown): string {
+  const all = cliRows(results) as Array<any>;
+  return cliBoundedLines(all, "results", "legion run", (r) =>
+    `  ${boundCliField(r?.taskId, "taskId", "legion run").padEnd(12)} ${boundCliField(r?.status, "status", "legion run").padEnd(7)} ${cliNum(r?.tokensIn) + cliNum(r?.tokensOut)} tok · ${(typeof r?.summary === "string" ? r.summary : "").slice(0, 120)}`).join("\n");
+}
+
+/* --- workflow --- */
+function workflowFailureLines(failures: unknown, surface: string): string[] {
+  return cliBoundedLines(cliRows(failures) as Array<any>, "failures", surface, (f) =>
+    `${boundCliField(f?.file, "file", surface)}: ${boundCliJoin(f?.errors, surface, "; ", "errors", CLI_PROSE_MAX, 10)}`);
+}
+export function formatWorkflowListCli(rows: unknown, failures: unknown): string {
+  const all = cliRows(rows) as Array<any>;
+  const fails = workflowFailureLines(failures, "workflow list");
+  const body = cliBoundedLines(all, "workflows", "workflow list", (r) =>
+    `${boundCliField(r?.name, "name", "workflow list")}  ${boundCliField(r?.description, "description", "workflow list", CLI_PROSE_MAX)}  (${cliNum(r?.steps)} steps · budget ${cliNum(r?.budgetTokens)} tok${cliRows(r?.inputs).length ? ` · inputs ${boundCliJoin(r.inputs, "workflow list", ", ", "inputs", 512, 10)}` : ""})`).join("\n");
+  return body + (fails.length ? `\ninvalid: ${fails.join("\n")}` : "");
+}
+export function formatWorkflowValidateCli(ok: boolean, name: string | undefined, validNames: unknown, failures: unknown, unknownName: boolean): string {
+  if (ok) return `workflow validate: ${name ?? boundCliJoin(validNames, "workflow validate", ", ", "workflows")} valid`;
+  return `workflow validate FAILED:\n${workflowFailureLines(failures, "workflow validate").join("\n")}${name && unknownName ? `\nunknown workflow '${boundCliField(name, "name", "workflow validate")}' (fix: ra workflow list shows known workflows)` : ""}`;
+}
+export function formatWorkflowRunsCli(runs: unknown): string {
+  const all = cliRows(runs) as Array<any>;
+  if (!all.length) return "no workflow runs recorded yet";
+  return cliBoundedLines(all, "runs", "workflow runs", (r) =>
+    `${boundCliField(r?.id, "id", "workflow runs")}  ${boundCliField(r?.workflow, "workflow", "workflow runs")}  ${boundCliField(r?.status, "status", "workflow runs")}  ${cliNum(r?.totals?.tokensIn) + cliNum(r?.totals?.tokensOut)} tok · $${cliNum(r?.totals?.costUsd).toFixed(4)} · ${cliNum(r?.totals?.wallMs)}ms · ${boundCliField(r?.startedAt, "startedAt", "workflow runs")}${r?.model ? ` · models: ${boundCliField(r.model, "model", "workflow runs")}` : ""}`).join("\n");
+}

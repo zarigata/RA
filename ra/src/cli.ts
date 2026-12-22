@@ -5,7 +5,7 @@ import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, Co
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
-import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli } from "./cli-output.ts";
+import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
@@ -1465,15 +1465,7 @@ if (args[0] === "session") {
   }
   if (sub === "show") {
     const s = needTarget();
-    console.log(asJson ? JSON.stringify(s, null, 2) : [
-      `${APP_NAME} session ${s.id}`,
-      `  cwd: ${s.cwd}`,
-      `  messages: ${s.messages.length} · created: ${new Date(s.created).toISOString()}${s.parentId ? ` · forked from: ${s.parentId}` : ""}`,
-      `  model: ${s.modelOverride ?? "(config default)"} · effort: ${s.effort ?? "standard"} · mode: ${s.permissionMode ?? "ask"} · edit-review: ${s.editReview ?? "auto"}`,
-      `  checkpoints: ${(s.checkpoints ?? []).map((c) => `@${c.messageIndex}`).join(", ") || "none"} · redo entries: ${(s.redoStack ?? []).length}`,
-      ...(s.inProgress ? [`  in-progress turn (crash marker): ${s.inProgress.task.slice(0, 100)}`] : []),
-      ...s.messages.slice(-6).map((m) => `  [${m.role}] ${m.content.slice(0, 140).replace(/\n/g, " ")}`),
-    ].join("\n"));
+    console.log(asJson ? JSON.stringify(s, null, 2) : formatSessionShowCli(APP_NAME, s));
     process.exit(0);
   }
   if (sub === "fork") {
@@ -1526,13 +1518,8 @@ if (args[0] === "session") {
           ok: true, action: "import", id: imported.id, messages: imported.messages.length,
           ...(foreign ? { foreign } : {}),
         }, null, 2));
-      } else if (foreign) {
-        const dropped = foreign.droppedFields.length ? `\n  dropped by name: ${foreign.droppedFields.join(", ")}` : "";
-        const lines = foreign.droppedLines ? `\n  unparseable lines dropped: ${foreign.droppedLines}` : "";
-        const trunc = foreign.truncatedMessages ? `\n  oldest messages truncated by cap: ${foreign.truncatedMessages}` : "";
-        console.log(`${APP_NAME} session imported from ${foreign.source}: ${imported.id} (${imported.messages.length} messages, original untouched)${dropped}${lines}${trunc}\nNext: ra --session ${imported.id}`);
       } else {
-        console.log(`${APP_NAME} session imported: ${imported.id} (${imported.messages.length} messages)\nNext: ra --session ${imported.id}`);
+        console.log(formatSessionImportCli(APP_NAME, imported, foreign));
       }
       process.exit(0);
     } catch (e) {
@@ -1599,19 +1586,13 @@ if (args[0] === "mcp") {
       if (action === "list") {
         const list = await ms.listMcpSkills(name, entry);
         console.log(asJson ? JSON.stringify({ server: name, ...list }, null, 2)
-          : [`${APP_NAME} MCP skills on ${name} (${list.skills.length}${list.truncated ? ", truncated at 512" : ""}):`,
-             ...list.skills.map((sk) => `  ${sk.name}${sk.description ? ` — ${sk.description}` : ""}`),
-             ...(list.refused.length ? [`  refused by name: ${list.refused.join(", ")}`] : []),
-             `Next: ra mcp skills ${name} show <skill> (content only after digest approval).`].join("\n"));
+          : formatMcpSkillsCliList(APP_NAME, name, list));
         process.exit(0);
       }
       if (action === "files") {
         const dir = await ms.listMcpSkillDirectory(name, entry, skillName!);
         console.log(asJson ? JSON.stringify({ ok: true, action, server: name, skill: skillName, ...dir }, null, 2)
-          : [`${APP_NAME} MCP skill files on ${name}/${skillName} (${dir.entries.length}${dir.truncated ? ", truncated at 512" : ""}, directory ${dir.uri}):`,
-             ...dir.entries.map((e) => `  ${e.uri}${e.size !== undefined ? ` (${e.size} bytes)` : ""}${e.digest ? ` ${e.digest}` : ""}`),
-             ...(dir.refused.length ? [`  refused by name: ${dir.refused.join(", ")}`] : []),
-             `Next: bytes load only via approved manifest fetch; listing alone loads nothing into context.`].join("\n"));
+          : formatMcpSkillFilesCliList(APP_NAME, name, skillName!, dir));
         process.exit(0);
       }
       if (action === "revoke") {
@@ -1624,20 +1605,20 @@ if (args[0] === "mcp") {
       if (action === "approve") {
         const skill = await ms.approveMcpSkill(name, entry, skillName!);
         console.log(asJson ? JSON.stringify({ ok: true, action, server: name, skill: skill.name, digest: skill.digest, bytes: skill.bytes }, null, 2)
-          : `${APP_NAME} MCP skill approved: ${name}/${skill.name} pinned at ${skill.digest} (${skill.bytes} bytes). Changed bytes will need re-approval.`);
+          : `${APP_NAME} MCP skill approved: ${name}/${boundCliText(skill.name, "name", "mcp skills approve")} pinned at ${boundCliText(skill.digest, "digest", "mcp skills approve")} (${skill.bytes} bytes). Changed bytes will need re-approval.`);
         process.exit(0);
       }
       const load = await ms.loadMcpSkill(name, entry, skillName!);
       if (load.status === "approved") {
         console.log(asJson ? JSON.stringify({ status: load.status, server: name, skill: load.skill }, null, 2)
-          : `# ${load.skill.name} (approved ${load.skill.digest})\n\n${load.skill.content}`);
+          : `# ${boundCliText(load.skill.name, "name", "mcp skills show")} (approved ${boundCliText(load.skill.digest, "digest", "mcp skills show")})\n\n${load.skill.content}`);
         process.exit(0);
       }
       const detail = load.status === "changed"
-        ? `changed since approval (approved ${load.approvedDigest}, now ${load.digest}) — content withheld`
-        : `not approved yet (digest ${load.digest}) — content withheld`;
+        ? `changed since approval (approved ${boundCliText(load.approvedDigest, "approvedDigest", "mcp skills show")}, now ${boundCliText(load.digest, "digest", "mcp skills show")}) — content withheld`
+        : `not approved yet (digest ${boundCliText(load.digest, "digest", "mcp skills show")}) — content withheld`;
       console.log(asJson ? JSON.stringify({ ...load, server: name }, null, 2)
-        : `ra mcp skills show: ${name}/${load.name} ${detail}.\nNext: inspect the server, then ra mcp skills ${name} approve ${load.name} to pin these exact bytes.`);
+        : `ra mcp skills show: ${name}/${boundCliText(load.name, "name", "mcp skills show")} ${detail}.\nNext: inspect the server, then ra mcp skills ${name} approve ${boundCliText(load.name, "name", "mcp skills show")} to pin these exact bytes.`);
       process.exit(1);
     } catch (e) {
       console.error(`ra mcp skills: ${e instanceof Error ? e.message : String(e)}`);
@@ -1658,15 +1639,12 @@ if (args[0] === "mcp") {
       process.exit(EXIT.USAGE);
     }
     const mt = await import("./mcp-tasks.ts");
-    const fmtTicket = (t: import("./mcp-tasks.ts").McpTaskTicket) =>
-      `${name}/${t.name} ${t.status}${t.statusMessage ? ` — ${t.statusMessage}` : ""} (operation ${t.operation}, task ${t.taskId}, expires ${new Date(t.expiresAt).toISOString()})`;
+    const fmtTicket = (t: import("./mcp-tasks.ts").McpTaskTicket) => formatMcpTaskTicketCli(name, t);
     try {
       if (action === "list") {
         const tickets = mt.listMcpTaskTickets(name, entry);
         console.log(asJson ? JSON.stringify({ server: name, tickets }, null, 2)
-          : [`${APP_NAME} MCP task tickets on ${name} (${tickets.length}):`,
-             ...tickets.map((t) => `  ${fmtTicket(t)}${t.expired ? " [expired]" : ""}`),
-             `Next: ra mcp tasks ${name} status <ticket> (one poll), then collect <ticket> when completed.`].join("\n"));
+          : formatMcpTaskTicketsCliList(APP_NAME, name, tickets));
         process.exit(0);
       }
       if (action === "forget") {
@@ -1988,10 +1966,7 @@ if (args[0] === "harness") {
       console.log(JSON.stringify(sub === "resolve" ? { model: target, profile, source, selection: { candidateId: selection.candidateId, selected: selection.selected, experimental: selection.experimental, reason: selection.reason, fingerprint: selection.fingerprint }, ...(assumeModel ? { assumed: assumeModel } : {}), ...(suspicion ? { suspicion } : {}) } : profile, null, 2));
     } else {
       if (sub === "resolve") {
-        console.log(`${target} → ${profile.id} (${profile.tier}, ${source} match)`);
-        console.log(`selection: candidate ${selection.candidateId} fp ${selection.fingerprint}${selection.experimental ? " EXPERIMENTAL" : ""} — ${selection.reason}`);
-        if (assumeModel) console.log(`identity: declared "${target}" assumed to be "${assumeModel}" (user-declared)`);
-        if (suspicion) console.log(`identity warning: ${suspicion.label}`);
+        console.log(formatHarnessResolveCli(target, profile, source, selection, assumeModel, suspicion));
       }
       console.log(formatProfile(profile));
     }
@@ -2095,7 +2070,7 @@ if (args[0] === "harness") {
         }, null, 2));
       } else {
         console.log(list.map((a) => arms.formatArm(a)).join("\n"));
-        console.log(problems.length ? `arm invariants: FAIL — ${problems.join("; ")}` : "arm invariants: ok (bare = generic tools+budget; minimal = one instruction, five tools, no recursion)");
+        console.log(formatHarnessArmProblemsCli(problems));
         console.log("run an arm leg with: ra bench run --suite tb --model <id> --profile bare --profile minimal --generic (recorded lane unless --live is budgeted)");
       }
       process.exit(problems.length ? 1 : 0);
@@ -2119,7 +2094,7 @@ if (args[0] === "harness") {
     }
     const plan = abl.planAblation(abl.armRunConfig(armFlag), variable, value, { servedModel: target ?? "ablation-plan" });
     if (!plan.ok) {
-      console.error(`ra harness ablate: refused — ${plan.errors.join("; ")}`);
+      console.error(`ra harness ablate: refused — ${boundCliJoin(plan.errors, "harness ablate", "; ", "errors", CLI_PROSE_MAX)}`);
       process.exit(EXIT.USAGE);
     }
     if (asJson) {
@@ -2128,10 +2103,7 @@ if (args[0] === "harness") {
         baseConfig: plan.baseConfig, variantConfig: plan.variantConfig, lane: plan.lane,
       }, null, 2));
     } else {
-      console.log(plan.label);
-      console.log(`  variable: ${plan.variable} — ${abl.ABLATION_VARIABLES[plan.variable].describe}`);
-      console.log(`  behaviour fields moved: ${plan.changedFields.join(", ")} (everything else pinned)`);
-      console.log(`  lane: ${plan.lane}`);
+      console.log(formatHarnessAblatePlanCli(plan, abl.ABLATION_VARIABLES[plan.variable].describe));
     }
     process.exit(0);
   }
@@ -2151,7 +2123,7 @@ if (args[0] === "harness") {
       const rationale = flagValue("--rationale") ?? "manual snapshot";
       const snap = d.writeDefaultsSnapshot(root, rationale);
       const n = Object.keys(snap.profiles).length;
-      console.log(asJson ? JSON.stringify({ ok: true, takenAt: snap.takenAt, rationale: snap.rationale, profiles: n }, null, 2) : `defaults snapshot: ${n} profiles @ ${snap.takenAt} (${snap.rationale})`);
+      console.log(asJson ? JSON.stringify({ ok: true, takenAt: snap.takenAt, rationale: snap.rationale, profiles: n }, null, 2) : `defaults snapshot: ${n} profiles @ ${boundCliText(snap.takenAt, "takenAt", "harness defaults-snapshot")} (${boundCliText(snap.rationale, "rationale", "harness defaults-snapshot", CLI_PROSE_MAX)})`);
       process.exit(0);
     }
     const snap = d.readDefaultsSnapshot(root);
@@ -2163,12 +2135,7 @@ if (args[0] === "harness") {
     if (asJson) {
       console.log(JSON.stringify({ ok: changes.length === 0 && removed.length === 0, snapshotAt: snap.takenAt, rationale: snap.rationale, changes, added, removed }, null, 2));
     } else {
-      console.log(`defaults vs snapshot ${snap.takenAt} (${snap.rationale}):`);
-      if (!changes.length && !removed.length) console.log("  no uncovered default changes");
-      for (const c of changes) console.log(`  CHANGED ${c.profileId} ${c.field}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`);
-      for (const id of removed) console.log(`  REMOVED ${id}`);
-      for (const id of added) console.log(`  added ${id} (coverage, not drift)`);
-      if (changes.length || removed.length) console.log("Cover each change with a bench delta or `ra harness defaults-snapshot --rationale \"...\"`.");
+      console.log(formatHarnessDefaultsDiffCli(snap, changes, added, removed));
     }
     process.exit(changes.length || removed.length ? 1 : 0);
   }
@@ -2281,7 +2248,7 @@ if (args[0] === "harness") {
           changelogPath: join(root, "docs", "HARNESS_MATRIX.md"),
           allowSynthetic: args.includes("--allow-synthetic"),
         });
-        console.log(asJson ? JSON.stringify(proposal, null, 2) : `applied ${proposal.id} (${proposal.profileId}): ${proposal.edits.map((e) => `${e.field} ${JSON.stringify(e.from)}→${JSON.stringify(e.to)}`).join(", ") || "no field edits"}\nvalidate: ${proposal.benchCommand}\nthen:     ${proposal.gateCommand}`);
+        console.log(asJson ? JSON.stringify(proposal, null, 2) : formatHarnessApplyProposalCli(proposal));
         process.exit(EXIT.OK);
       }
       if (sub === "revert-proposal") {
@@ -2290,7 +2257,7 @@ if (args[0] === "harness") {
           matrixPath: it.defaultMatrixPath(root),
           changelogPath: join(root, "docs", "HARNESS_MATRIX.md"),
         });
-        console.log(asJson ? JSON.stringify(proposal, null, 2) : `reverted ${proposal.id} (${proposal.profileId}): prior profile restored byte-identical`);
+        console.log(asJson ? JSON.stringify(proposal, null, 2) : `reverted ${boundCliText(proposal.id, "id", "harness revert-proposal")} (${boundCliText(proposal.profileId, "profileId", "harness revert-proposal")}): prior profile restored byte-identical`);
         process.exit(EXIT.OK);
       }
     } catch (e) {
@@ -2340,7 +2307,7 @@ if (args[0] === "legion") {
       projectBudgetTokens: config.projectBudgetTokens,
       errors,
     };
-    console.log(asJson ? JSON.stringify(out, null, 2) : `Legion tools — global: ${out.global.join(", ")} · local: ${out.local.map((t) => t.name).join(", ") || "none"} · cap ${out.maxSubagents} · llm lanes ${out.llmConcurrency} · tool lanes ${out.toolConcurrency}${errors.length ? ` · config errors: ${errors.join("; ")}` : ""}`);
+    console.log(asJson ? JSON.stringify(out, null, 2) : formatLegionToolsCli(out, errors));
     process.exit(errors.length ? EXIT.CONFIG : EXIT.OK);
   }
   if (sub === "pilot") {
@@ -2417,7 +2384,7 @@ if (args[0] === "legion") {
       if (asJson) {
         console.log(JSON.stringify({ ...record, recordPath }, null, 2));
       } else if (format !== "ndjson") {
-        for (const r of record.results) console.log(`  ${r.taskId.padEnd(12)} ${r.status.padEnd(7)} ${r.tokensIn + r.tokensOut} tok · ${r.summary.slice(0, 120)}`);
+        if (record.results.length) console.log(formatLegionRunResultsCli(record.results));
         console.log(`legion run: ${record.status} · ${record.totals.toolWorkers} tool workers · ${record.totals.llmCalls} LLM calls · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms (${mode} lanes)\nrecord: ${recordPath ?? record.id}`);
       }
       process.exit(exit);
@@ -3023,8 +2990,7 @@ if (args[0] === "workflow") {
       console.log(
         asJson
           ? JSON.stringify({ workflows: rows, failures }, null, 2)
-          : rows.map((r) => `${r.name}  ${r.description}  (${r.steps} steps · budget ${r.budgetTokens} tok${r.inputs.length ? ` · inputs ${r.inputs.join(", ")}` : ""})`).join("\n") +
-              (failures.length ? `\ninvalid: ${failures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}` : ""),
+          : formatWorkflowListCli(rows, failures),
       );
       process.exit(failures.length ? EXIT.CONFIG : EXIT.OK);
     }
@@ -3054,9 +3020,7 @@ if (args[0] === "workflow") {
       console.log(
         asJson
           ? JSON.stringify({ ok, valid: workflows.map((w) => w.def.name), failures: relevant }, null, 2)
-          : ok
-            ? `workflow validate: ${name ?? workflows.map((w) => w.def.name).join(", ")} valid`
-            : `workflow validate FAILED:\n${relevant.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}${name && !workflows.some((w) => w.def.name === name) ? `\nunknown workflow '${name}' (fix: ra workflow list shows known workflows)` : ""}`,
+          : formatWorkflowValidateCli(ok, name, workflows.map((w) => w.def.name), relevant, !!name && !workflows.some((w) => w.def.name === name)),
       );
       process.exit(ok ? EXIT.OK : name && !workflows.some((w) => w.def.name === name) && !relevant.length ? EXIT.USAGE : EXIT.CONFIG);
     }
@@ -3072,7 +3036,7 @@ if (args[0] === "workflow") {
       console.log(
         asJson
           ? JSON.stringify({ runs }, null, 2)
-          : runs.map((r) => `${r.id}  ${r.workflow}  ${r.status}  ${r.totals.tokensIn + r.totals.tokensOut} tok · $${r.totals.costUsd.toFixed(4)} · ${r.totals.wallMs}ms · ${r.startedAt}${runModel(r) ? ` · models: ${runModel(r)}` : ""}`).join("\n") || "no workflow runs recorded yet",
+          : formatWorkflowRunsCli(runs.map((r) => ({ ...r, model: runModel(r) }))),
       );
       process.exit(EXIT.OK);
     }
@@ -3134,7 +3098,7 @@ if (args[0] === "workflow") {
       console.log(
         asJson
           ? JSON.stringify(record, null, 2)
-          : `workflow ${record.workflow}: ${record.status} · ${record.totals.done}/${record.totals.steps} steps done · ${record.totals.skipped} skipped · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms${runModel(record) ? ` · models: ${runModel(record)}` : ""}\nrecord: ${record.id} (ra workflow runs)${record.result ? `\nresult: ${record.result.slice(0, 400)}` : ""}`,
+          : `workflow ${boundCliText(record.workflow, "workflow", "workflow run")}: ${boundCliText(record.status, "status", "workflow run")} · ${record.totals.done}/${record.totals.steps} steps done · ${record.totals.skipped} skipped · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms${runModel(record) ? ` · models: ${boundCliText(runModel(record), "model", "workflow run")}` : ""}\nrecord: ${boundCliText(record.id, "id", "workflow run")} (ra workflow runs)${record.result ? `\nresult: ${record.result.slice(0, 400)}` : ""}`,
       );
       process.exit(record.status === "completed" ? EXIT.OK : EXIT.RUNTIME);
     }

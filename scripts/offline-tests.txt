@@ -473,5 +473,6 @@ ra/tests/tui-markdown-chrome-render-bounds.test.ts
 ra/tests/tui-overlays-explorer-render-bounds.test.ts
 ra/tests/commands-doctor-band-native-render-bounds.test.ts
 ra/tests/cli-bench-pack-hooks-skills-render-bounds.test.ts
+ra/tests/cli-mcp-harness-legion-workflow-session-render-bounds.test.ts
 ra/tests/cli-listing-render-bounds.test.ts
 ra/tests/commands-index-render-bounds.test.ts

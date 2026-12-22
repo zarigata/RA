@@ -1,0 +1,23 @@
+W1-m cli.ts mcp/harness/legion/workflow/session render bounds — measured proof 2026-12-22
+Surfaces: session show/import (checkpoints + dropped-fields joins),
+mcp skills list/files (+refused joins, approve/show header fields),
+mcp tasks list + ticket line, harness resolve/arms-problems/ablate/
+defaults-diff/apply+revert-proposal, legion tools + run results,
+workflow list/validate/runs.
+Already bounded, proven by test not churned: delegated formatMcpRows
+(mcp list/status) and formatSessionSummaries (sessions/session list)
+from prior W1-m slices.
+Pre-fix shape: disk/config/server rows + inline joins rendered whole
+uncapped (5,000 x 100K hostile rows extrapolate to ~1e9 chars, same
+shape as cli listing + bench/pack/hooks/skills slices).
+Post-fix caps PROVISIONAL: identifier 512 / prose 2,048 / rows 100,
+nested per-row joins 10 rows (avoids rows x sublist blowup);
+truncation/omission named; normal output byte-identical (test-pinned);
+--json payloads untouched. Requested bodies left whole by design:
+mcp skill content, session export, mcp task collect result.
+Measured hostile render (5,000 rows x 100K fields, post-fix):
+sessionShow 75,309 chars; mcpSkillsList 334,025; mcpTaskTickets
+456,722; harnessDefaultsDiff 678,496; workflowList 3,078,707
+(rows + invalid-failure blocks, nested errors 10/row).
+Live normal check (temp HOME): legion tools, workflow list/runs,
+harness resolve/arms, mcp list, session list render unchanged.

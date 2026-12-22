@@ -1,0 +1,18 @@
+W1-m commands/doctor/band + app/native render bounds (2026-12-22 loop 0816Z)
+Pre-fix on 78e8186 (5,000 rows / 100K fields, measured):
+  listStoresText 1,000,655,093 chars; one hostile entry 400,098
+  skillDetail 200,003; normalizeSkills 5,000 rows x 100K desc/source retained
+  paletteItems 1,400,555; searchPalette limit 1e6/Infinity = 5,000 rows
+  skillPaletteEntries 5,000; sessionPaletteEntries label 100,008
+  doctor user-theme names 33,915; summarizeDoctor failures 5,000
+  laneBandStates 5,000 rows / 100,054 JSON; bandIntelligenceOf 700,123
+  buildBand 400,033 + activeElapsedMs NaN
+Fix PROVISIONAL: identifier 512 / prose 2,048 / rows 100 (plugins, swarm
+list, doctor failures) / skills+palette source rows 1,000 / search limit
+400 / lanes 16 / kinds 32 / theme names 8; non-finite band numbers 0/null;
+hostile doctor category/status/id no longer throw; truncation/omission
+named; action payloads intact; normal output byte-identical (asserted).
+Post-fix: stores <200K (100 rows), skillDetail 2,719, normalizeSkills
+1,000 rows desc<=2,048 source<=512, paletteItems 15,823, search <=400,
+doctor names 87, failures 100 (fail count exact 5,000), lanes 16,
+bandIntelligence 5,179, buildBand 4,867 elapsed 0.

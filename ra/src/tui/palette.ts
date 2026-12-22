@@ -38,6 +38,22 @@ export interface PaletteRow {
 
 export const THEME_PROBLEM_ENTRY_CAP = 8;
 
+/* W1-m render bounds (PROVISIONAL): hostile sources rendered whole
+ * (paletteItems 1,400,555 chars; searchPalette limit Infinity/1e6
+ * returned all 5,000 rows). Label 512 / detail 2,048 / rows 1,000
+ * per source / search limit 400 mirror prior slices; action payloads
+ * (command/id/model/theme/skill) stay intact, normal output identical. */
+export const PALETTE_LABEL_MAX_CHARS = 512;
+export const PALETTE_DETAIL_MAX_CHARS = 2_048;
+export const PALETTE_SOURCE_ROWS_MAX = 1_000;
+export const PALETTE_SEARCH_LIMIT_MAX = 400;
+function boundPalette(text: unknown, cap: number, label: string): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  return s.length <= cap ? s : `${s.slice(0, cap)}… [${label} truncated in palette render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+const boundLabel = (t: unknown) => boundPalette(t, PALETTE_LABEL_MAX_CHARS, "label");
+const boundDetail = (t: unknown) => t === undefined ? undefined : boundPalette(t, PALETTE_DETAIL_MAX_CHARS, "detail");
+
 /**
  * Refused user theme files as palette rows (W1-m residual). Doctor
  * named them; the picker — where the user actually looks for their
@@ -83,36 +99,36 @@ export function paletteItems(sources: {
   skills?: Array<{ name: string; detail?: string }>;
 }): PaletteEntry[] {
   const items: PaletteEntry[] = [];
-  for (const c of sources.commands) {
-    items.push({ label: c.label, category: "command", detail: c.detail, action: { type: "command", command: c.command } });
+  for (const c of (sources.commands ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
+    items.push({ label: boundLabel(c.label), category: "command", detail: boundDetail(c.detail), action: { type: "command", command: c.command } });
   }
-  for (const a of sources.agents) {
+  for (const a of (sources.agents ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
     // Plain functional label by default; the inserted agent:<name>
     // resolves back to the persisted role key at parse time.
     const display = roleDisplayName(a.name).replace(/ /g, "-");
     items.push({
-      label: `agent:${display}`,
+      label: boundLabel(`agent:${display}`),
       category: "agent",
-      detail: a.model ? `delegate a task to ${roleDisplayName(a.name)} (${a.model})` : `delegate a task to ${roleDisplayName(a.name)}`,
+      detail: boundDetail(a.model ? `delegate a task to ${roleDisplayName(a.name)} (${a.model})` : `delegate a task to ${roleDisplayName(a.name)}`),
       action: { type: "insert", text: `agent:${display} ` },
     });
   }
-  for (const f of sources.files) {
-    items.push({ label: f, category: "file", detail: "insert file reference", action: { type: "insert", text: `@${f} ` } });
+  for (const f of (sources.files ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
+    items.push({ label: boundLabel(f), category: "file", detail: "insert file reference", action: { type: "insert", text: `@${f} ` } });
   }
-  for (const s of sources.sessions) {
-    items.push({ label: `session:${s.id}`, category: "session", detail: s.detail ?? "switch session", action: { type: "session", id: s.id } });
+  for (const s of (sources.sessions ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
+    items.push({ label: boundLabel(`session:${s.id}`), category: "session", detail: boundDetail(s.detail ?? "switch session"), action: { type: "session", id: s.id } });
   }
-  for (const m of sources.models) {
+  for (const m of (sources.models ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
     const slot = /glm|gpt-oss|flash|5\.2|kimi|deepseek|gemma|minimax|nemotron|qwen/i.test(m) && /small/i.test(m) ? "small" : undefined;
-    items.push({ label: `model:${m}`, category: "model", detail: "use as implementation model (big)", action: { type: "model", slot: (slot as "big" | "small" | undefined) ?? "big", model: m } });
-    items.push({ label: `model-small:${m}`, category: "model", detail: "use as planning model (small)", action: { type: "model", slot: "small", model: m } });
+    items.push({ label: boundLabel(`model:${m}`), category: "model", detail: "use as implementation model (big)", action: { type: "model", slot: (slot as "big" | "small" | undefined) ?? "big", model: m } });
+    items.push({ label: boundLabel(`model-small:${m}`), category: "model", detail: "use as planning model (small)", action: { type: "model", slot: "small", model: m } });
   }
-  for (const t of sources.themes) {
-    items.push({ label: `theme:${t.id}`, category: "theme", detail: t.name, action: { type: "theme", theme: t.id } });
+  for (const t of (sources.themes ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
+    items.push({ label: boundLabel(`theme:${t.id}`), category: "theme", detail: boundDetail(t.name), action: { type: "theme", theme: t.id } });
   }
-  for (const sk of sources.skills ?? []) {
-    items.push({ label: `skill:${sk.name}`, category: "skill", detail: sk.detail ?? `inject /${sk.name}`, action: { type: "skill", name: sk.name } });
+  for (const sk of (sources.skills ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
+    items.push({ label: boundLabel(`skill:${sk.name}`), category: "skill", detail: boundDetail(sk.detail ?? `inject /${sk.name}`), action: { type: "skill", name: sk.name } });
   }
   items.push(...nativeCommandEntries());
   items.push({ label: "/exit", category: "command", detail: `quit ${BRAND.proseName}`, action: { type: "exit" } });
@@ -124,8 +140,9 @@ export function paletteItems(sources: {
  * match naturally ("/the" finds theme:…). Otherwise everything is searched.
  * Empty queries keep source order grouped by category.
  */
-export function searchPalette(query: string, entries: PaletteEntry[], limit = 40): PaletteRow[] {
-  const q = query.startsWith("/") ? query.slice(1) : query;
+export function searchPalette(query: string, entries: PaletteEntry[], limitArg = 40): PaletteRow[] {
+  const limit = clampTuiCap(limitArg, 40, PALETTE_SEARCH_LIMIT_MAX);
+  const q = (typeof query === "string" ? query : "").startsWith("/") ? query.slice(1) : query;
   if (!q.trim()) {
     const categoryOrder = ["command", "custom", "agent", "skill", "file", "session", "model", "theme"] as const;
     const rows: PaletteRow[] = [];
@@ -225,10 +242,10 @@ export function nativeCommandEntries(): PaletteEntry[] {
 
 /** One palette row per skill; selecting injects /<name> into the editor. */
 export function skillPaletteEntries(skills: Array<{ name: string; detail?: string }>): PaletteEntry[] {
-  return skills.map((sk) => ({
-    label: `skill:${sk.name}`,
+  return (Array.isArray(skills) ? skills : []).slice(0, PALETTE_SOURCE_ROWS_MAX).map((sk) => ({
+    label: boundLabel(`skill:${sk.name}`),
     category: "skill" as const,
-    detail: sk.detail ?? `inject /${sk.name}`,
+    detail: boundDetail(sk.detail ?? `inject /${sk.name}`),
     action: { type: "skill" as const, name: sk.name },
   }));
 }
@@ -238,10 +255,10 @@ export function sessionPaletteEntries(
   summaries: ReadonlyArray<{ id: string; cwd: string }>,
   limit = 20,
 ): PaletteEntry[] {
-  return summaries.slice(0, clampTuiCap(limit, 20, 100)).map((s) => ({
-    label: `session:${s.id}`,
+  return (Array.isArray(summaries) ? summaries : []).slice(0, clampTuiCap(limit, 20, 100)).map((s) => ({
+    label: boundLabel(`session:${s.id}`),
     category: "session" as const,
-    detail: s.cwd,
+    detail: boundDetail(s.cwd),
     action: { type: "session" as const, id: s.id },
   }));
 }

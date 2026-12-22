@@ -65,17 +65,20 @@ export function normalizeSkills(
   const list = Array.isArray(raw) ? raw : Array.isArray(asRecord(raw)?.skills) ? (asRecord(raw)!.skills as unknown[]) : [];
   const out: SkillSummary[] = [];
   const seen = new Set<string>();
-  for (const item of list) {
+  // W1-m bounds (PROVISIONAL): hostile registry retained 5,000 skills
+  // with 100K fields whole. Scan 20,000 / rows 1,000 (render cap) /
+  // prose 2,048 / source 512; normal registries byte-identical.
+  for (const item of list.slice(0, 20_000)) {
     const rec = asRecord(item);
     if (!rec) continue;
     const name = str(rec.name) ?? str(rec.id);
     if (!name || !SKILL_NAME_RE.test(name) || seen.has(name)) continue;
     seen.add(name);
-    const source = str(rec.source) ?? str(rec.origin) ?? "user";
+    const source = (str(rec.source) ?? str(rec.origin) ?? "user").slice(0, 512);
     out.push({
       name,
-      description: str(rec.description) ?? str(rec.summary) ?? "(no description)",
-      whenToUse: (() => { const w = str(rec.whenToUse) ?? str(rec.when_to_use) ?? str(rec.when) ?? str(rec.trigger); return w ? sanitizeTerminalText(w) : undefined; })(),
+      description: (str(rec.description) ?? str(rec.summary) ?? "(no description)").slice(0, 2_048),
+      whenToUse: (() => { const w = str(rec.whenToUse) ?? str(rec.when_to_use) ?? str(rec.when) ?? str(rec.trigger); return w ? sanitizeTerminalText(w.slice(0, 2_048)) : undefined; })(),
       source,
       trustLines: skillTrustLines(
         { source, imported: rec.imported, usage: usageCounts ? (usageCounts.get(name) ?? null) : undefined },
@@ -83,12 +86,14 @@ export function normalizeSkills(
       ),
     });
   }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
+  return out.sort((a, b) => a.name.localeCompare(b.name)).slice(0, 1_000);
 }
 
 /** One-line detail for palette/overlay rows: source · when-to-use or description. */
 export function skillDetail(skill: SkillSummary): string {
-  return `${skill.source} · ${skill.whenToUse ?? skill.description}`;
+  // W1-m: hostile fields rendered 200,003 chars into palette rows.
+  const prose = skill.whenToUse ?? skill.description;
+  return `${boundSkillsRenderCell(skill.source, SKILLS_RENDER_SOURCE_MAX_CHARS, "source")} · ${boundSkillsRenderCell(prose, SKILLS_RENDER_DESCRIPTION_MAX_CHARS, skill.whenToUse ? "whenToUse" : "description")}`;
 }
 
 /**

@@ -460,20 +460,39 @@ export interface LaneBandState {
   providerReported: { remainingTokens: number | null; remainingRequests: number | null; resetAt: string | null; observedAt: string } | null;
 }
 
+/* W1-m band bounds (PROVISIONAL): hostile lane/intelligence/tree
+ * fields rendered + serialized whole (5,000 lanes, 100K strings,
+ * NaN elapsed). Identifier 512 / prose 2,048 / lanes 16 mirror prior
+ * slices; non-finite numbers read 0/null, normal band byte-identical. */
+export const BAND_ID_MAX_CHARS = 512;
+export const BAND_PROSE_MAX_CHARS = 2_048;
+export const BAND_LANES_MAX = 16;
+function boundBand(text: unknown, cap: number, label: string): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  return s.length <= cap ? s : `${s.slice(0, cap)}… [${label} truncated in band render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+const bandNum = (v: unknown): number => typeof v === "number" && Number.isFinite(v) ? v : 0;
+const bandNumOrNull = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) ? v : null;
+
 export function laneBandStates(states: LaneState[]): LaneBandState[] {
-  return states.map((s) => ({
-    lane: s.lane,
-    usedTokens: s.usedTokens,
-    capTokens: s.tokenCap > 0 ? s.tokenCap : null,
-    fraction: s.fraction,
-    requests: s.requests,
-    resetInMs: s.resetInMs,
-    resetAt: s.resetAt,
-    provisional: s.provisional,
-    capped: s.capped,
-    capSource: s.capSource,
-    providerReported: s.providerReported
-      ? { remainingTokens: s.providerReported.remainingTokens, remainingRequests: s.providerReported.remainingRequests, resetAt: s.providerReported.resetAt, observedAt: s.providerReported.observedAt }
+  return (Array.isArray(states) ? states : []).slice(0, BAND_LANES_MAX).map((s) => ({
+    lane: boundBand(s?.lane, BAND_ID_MAX_CHARS, "lane"),
+    usedTokens: bandNum(s?.usedTokens),
+    capTokens: bandNumOrNull(s?.tokenCap) !== null && (s.tokenCap as number) > 0 ? s.tokenCap : null,
+    fraction: bandNum(s?.fraction),
+    requests: bandNum(s?.requests),
+    resetInMs: bandNum(s?.resetInMs),
+    resetAt: boundBand(s?.resetAt, BAND_ID_MAX_CHARS, "resetAt"),
+    provisional: s?.provisional,
+    capped: s?.capped,
+    capSource: boundBand(s?.capSource, BAND_ID_MAX_CHARS, "capSource"),
+    providerReported: s?.providerReported
+      ? {
+          remainingTokens: bandNumOrNull(s.providerReported.remainingTokens),
+          remainingRequests: bandNumOrNull(s.providerReported.remainingRequests),
+          resetAt: s.providerReported.resetAt == null ? null : boundBand(s.providerReported.resetAt, BAND_ID_MAX_CHARS, "resetAt"),
+          observedAt: boundBand(s.providerReported.observedAt, BAND_ID_MAX_CHARS, "observedAt"),
+        }
       : null,
   }));
 }
@@ -722,15 +741,15 @@ export function bandIntelligenceOf(snapshot: IntelligenceSnapshot | null, env: R
   const lastEsc = snapshot.escalations.at(-1);
   const lastTrib = snapshot.tribunal.recent.at(-1);
   return {
-    mode: snapshot.mode,
+    mode: boundBand(snapshot.mode, BAND_ID_MAX_CHARS, "mode"),
     // Display label only (plain by default); persisted level key unchanged.
-    level: snapshot.active?.level ? levelDisplayName(snapshot.active.level, env) : null,
-    model: snapshot.active?.model ?? null,
-    localOrCloud: snapshot.active?.localOrCloud ?? null,
-    escalations: snapshot.retries.escalations,
-    lastEscalation: lastEsc ? `${lastEsc.trigger}${lastEsc.to ? ` → ${levelDisplayName(lastEsc.to, env)}` : ""}` : null,
-    tribunal: lastTrib ? lastTrib.verdict.toUpperCase() : snapshot.tribunal.independentReview ? "armed" : "off",
-    memories: snapshot.memories.retrieved,
+    level: snapshot.active?.level ? boundBand(levelDisplayName(snapshot.active.level, env), BAND_ID_MAX_CHARS, "level") : null,
+    model: snapshot.active?.model == null ? null : boundBand(snapshot.active.model, BAND_ID_MAX_CHARS, "model"),
+    localOrCloud: snapshot.active?.localOrCloud == null ? null : boundBand(snapshot.active.localOrCloud, BAND_ID_MAX_CHARS, "localOrCloud"),
+    escalations: bandNum(snapshot.retries?.escalations),
+    lastEscalation: lastEsc ? boundBand(`${lastEsc.trigger}${lastEsc.to ? ` → ${levelDisplayName(lastEsc.to, env)}` : ""}`, BAND_PROSE_MAX_CHARS, "lastEscalation") : null,
+    tribunal: lastTrib ? boundBand(String(lastTrib.verdict ?? "").toUpperCase(), BAND_ID_MAX_CHARS, "tribunal") : snapshot.tribunal?.independentReview ? "armed" : "off",
+    memories: bandNum(snapshot.memories?.retrieved),
   };
 }
 
@@ -748,10 +767,10 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
     priceTable: priceTableFreshness(now),
     tokensIn: reports.reduce((s, r) => s + r.inputTokens, 0),
     tokensOut: reports.reduce((s, r) => s + r.outputTokens, 0),
-    activeTask: active ? active.task : null,
-    starterActiveTask: active ? plainTaskTitle(active.task) : null,
-    activeElapsedMs: active ? Math.max(0, now - active.startedAt) : 0,
-    activeModel: active?.model ?? null,
+    activeTask: active ? boundBand(active.task, BAND_PROSE_MAX_CHARS, "activeTask") : null,
+    starterActiveTask: active ? plainTaskTitle(boundBand(active.task, BAND_PROSE_MAX_CHARS, "activeTask")) : null,
+    activeElapsedMs: active ? Math.max(0, bandNum(now) - bandNum(active.startedAt)) : 0,
+    activeModel: active?.model == null ? null : boundBand(active.model, BAND_ID_MAX_CHARS, "model"),
     activeHarness: active?.model ? resolveRunHarness(active.model).profile.id : null,
     activeEffort: active?.model
       ? (() => {
@@ -765,7 +784,7 @@ export function buildBand(tree: TreeNode[], now = Date.now(), lanesOverride?: La
       : null,
     testStatus: tests,
     testDetail: testNode
-      ? `${roleDisplayName(testNode.role)}: ${testNode.task}`
+      ? boundBand(`${roleDisplayName(testNode.role)}: ${testNode.task}`, BAND_PROSE_MAX_CHARS, "testDetail")
       : tests === "unknown"
         ? "no test result recorded yet"
         : "from verify node",

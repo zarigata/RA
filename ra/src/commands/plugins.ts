@@ -83,22 +83,46 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
   throw new UsageError(`unknown plugins action '${action}' (fix: use import, list-imported, verify or remove)\n${PLUGINS_HELP}`);
 }
 
+/* W1-m render bounds (PROVISIONAL): hostile store entries rendered
+ * whole — 5,000 entries with 100K fields = 1,000,655,093 chars.
+ * Identifier 512 / rows 100 / kinds 32 mirror prior W1-m slices;
+ * truncation/omission named, normal listing byte-identical. */
+export const PLUGINS_RENDER_ID_MAX_CHARS = 512;
+export const PLUGINS_RENDER_ROWS_MAX = 100;
+export const PLUGINS_RENDER_KINDS_MAX = 32;
+function boundPluginsRender(text: unknown, label: string): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  return s.length <= PLUGINS_RENDER_ID_MAX_CHARS ? s
+    : `${s.slice(0, PLUGINS_RENDER_ID_MAX_CHARS)}… [${label} truncated in plugins render: ${s.length} chars exceeds the ${PLUGINS_RENDER_ID_MAX_CHARS}-char cap]`;
+}
+
 /** Human listing for `ra plugins` (no action): stores + kinds + counts. */
 export function listStoresText(entries: StoreEntry[]): string {
-  if (!entries.length) return `No plugin stores detected. ${BRAND.proseName} scans ~/.claude/plugins, ~/.opencode, ~/.cursor, ~/.codex, ~/.agents/skills, and VS Code globalStorage (Cline/Roo), plus project .roomodes/.clinerules/opencode.json.`;
+  const all = Array.isArray(entries) ? entries : [];
+  if (!all.length) return `No plugin stores detected. ${BRAND.proseName} scans ~/.claude/plugins, ~/.opencode, ~/.cursor, ~/.codex, ~/.agents/skills, and VS Code globalStorage (Cline/Roo), plus project .roomodes/.clinerules/opencode.json.`;
   const bySource = new Map<string, StoreEntry[]>();
-  for (const e of entries) {
-    const list = bySource.get(e.source) ?? [];
+  for (const e of all) {
+    const list = bySource.get(e?.source) ?? [];
     list.push(e);
-    bySource.set(e.source, list);
+    bySource.set(e?.source, list);
   }
-  const lines = [`${BRAND.proseName} plugins — ${entries.length} entries in ${bySource.size} stores`];
+  const lines = [`${BRAND.proseName} plugins — ${all.length} entries in ${bySource.size} stores`];
+  let shown = 0;
   for (const [source, list] of bySource) {
+    if (shown >= PLUGINS_RENDER_ROWS_MAX) break;
     const kinds = new Map<string, number>();
-    for (const e of list) kinds.set(e.kind, (kinds.get(e.kind) ?? 0) + 1);
-    lines.push(`  ${source}: ${[...kinds].map(([k, n]) => `${n} ${k}${n > 1 ? "s" : ""}`).join(", ")}`);
-    for (const e of list) lines.push(`    ${e.name} [${e.kind}]${e.description ? ` — ${e.description.slice(0, 80)}` : ""}`);
+    for (const e of list) kinds.set(e?.kind, (kinds.get(e?.kind) ?? 0) + 1);
+    const kindList = [...kinds];
+    const kindsText = kindList.slice(0, PLUGINS_RENDER_KINDS_MAX)
+      .map(([k, n]) => `${n} ${boundPluginsRender(k, "kind")}${n > 1 ? "s" : ""}`).join(", ")
+      + (kindList.length > PLUGINS_RENDER_KINDS_MAX ? `, +${kindList.length - PLUGINS_RENDER_KINDS_MAX} more kinds omitted in plugins render (cap ${PLUGINS_RENDER_KINDS_MAX})` : "");
+    lines.push(`  ${boundPluginsRender(source, "source")}: ${kindsText}`);
+    for (const e of list.slice(0, PLUGINS_RENDER_ROWS_MAX - shown)) {
+      shown++;
+      lines.push(`    ${boundPluginsRender(e?.name, "name")} [${boundPluginsRender(e?.kind, "kind")}]${e?.description ? ` — ${String(e.description).slice(0, 80)}` : ""}`);
+    }
   }
+  if (all.length > shown) lines.push(`  Showing ${shown} of ${all.length} entries (${all.length - shown} more omitted in plugins render: exceeds the ${PLUGINS_RENDER_ROWS_MAX}-row cap).`);
   lines.push("", "Import with: ra plugins import <name>");
   return lines.join("\n");
 }

@@ -471,3 +471,4 @@ ra/tests/memory-mentor-plan-render-bounds.test.ts
 ra/tests/env-box-tui-diag-render-bounds.test.ts
 ra/tests/tui-markdown-chrome-render-bounds.test.ts
 ra/tests/tui-overlays-explorer-render-bounds.test.ts
+ra/tests/commands-doctor-band-native-render-bounds.test.ts

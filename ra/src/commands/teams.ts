@@ -55,6 +55,21 @@ export function commandWords(text: string): string[] {
   return words;
 }
 
+/* W1-m render bounds (PROVISIONAL): swarm id/status rendered whole,
+ * rows uncapped. Identifier 512 / rows 100 mirror swarm render caps. */
+export const SWARM_LIST_ROWS_MAX = 100;
+export function formatSwarmList(data: Array<{ id: string; status: string; results: unknown[] }>): string {
+  const all = Array.isArray(data) ? data : [];
+  if (!all.length) return "No recorded swarms.";
+  const bound = (v: unknown, label: string) => {
+    const s = typeof v === "string" ? v : v == null ? "" : String(v);
+    return s.length <= 512 ? s : `${s.slice(0, 512)}… [${label} truncated in swarm list render: ${s.length} chars exceeds the 512-char cap]`;
+  };
+  const lines = all.slice(0, SWARM_LIST_ROWS_MAX).map(s => `${bound(s?.id, "id")} · ${bound(s?.status, "status")} · ${Array.isArray(s?.results) ? s.results.length : 0} tasks`);
+  if (all.length > SWARM_LIST_ROWS_MAX) lines.push(`Showing ${SWARM_LIST_ROWS_MAX} of ${all.length} swarms (${all.length - SWARM_LIST_ROWS_MAX} more omitted in swarm list render: exceeds the ${SWARM_LIST_ROWS_MAX}-row cap).`);
+  return lines.join("\n");
+}
+
 export async function swarmCommand(args: string[], cwd: string, config: RaConfig, onProgress?: (message: string) => void) {
   const positional: string[] = [];
   let merge = false, concurrency: number | undefined;
@@ -73,7 +88,7 @@ export async function swarmCommand(args: string[], cwd: string, config: RaConfig
   if (action !== "run" && (merge || concurrency !== undefined)) throw new UsageError("--merge and --concurrency apply only to swarm run (fix: drop them, or use ra swarm run)");
   if (action === "list") {
     const data = listSwarms(cwd);
-    return { data, text: data.length ? data.map(s => `${s.id} · ${s.status} · ${s.results.length} tasks`).join("\n") : "No recorded swarms.", code: 0 };
+    return { data, text: formatSwarmList(data), code: 0 };
   }
   if (action !== "run" && action !== "status" && action !== "apply") throw new UsageError(`unknown swarm action: ${action} (fix: use run, list, status or apply)\n${SWARM_HELP}`);
   if (!target) throw new UsageError(`swarm ${action} needs ${action === "run" ? "a TASKS.json path" : "a swarm id"} (fix: ra swarm ${action} ${action === "run" ? "TASKS.json" : "<id>"})\n${SWARM_HELP}`);

@@ -204,7 +204,10 @@ const USER_THEME_PROBLEM_CAP = 8;
 export function userThemeDoctorChecks(result: UserThemesResult): DoctorCheck[] {
   const themes = Array.isArray(result?.themes) ? result.themes : [];
   const problems = Array.isArray(result?.problems) ? result.problems : [];
-  const names = themes.map((t) => scrubEndpointText(String(t?.name ?? ""), 40)).filter(Boolean);
+  const allNames = themes.map((t) => scrubEndpointText(String(t?.name ?? ""), 40)).filter(Boolean);
+  // W1-m: 5,000 loaded themes joined whole into the check name (33,915 chars).
+  const names = allNames.slice(0, USER_THEME_PROBLEM_CAP);
+  const namesText = names.join(", ") + (allNames.length > names.length ? `, +${allNames.length - names.length} more not shown (cap ${USER_THEME_PROBLEM_CAP})` : "");
   // W1-m residual: muted below the 4.5:1 floor is adapted (recolored)
   // at TUI paint time by readablePalette — name it here instead of a
   // plain pass, so authored-vs-painted muted is never a mystery.
@@ -230,7 +233,7 @@ export function userThemeDoctorChecks(result: UserThemesResult): DoctorCheck[] {
     return [{
       id: "config.user-themes",
       category: "config",
-      name: `user themes (${themes.length} loaded: ${names.join(", ")})`,
+      name: `user themes (${themes.length} loaded: ${namesText})`,
       status: "pass",
       detail: adaptedNote ? `all ~/.ra/themes/*.json files accepted; ${adaptedNote}` : "all ~/.ra/themes/*.json files accepted",
     }];
@@ -272,17 +275,22 @@ export function summarizeDoctor(checks: DoctorCheck[]): DoctorSummary {
   const byCategory = Object.fromEntries(
     DOCTOR_CATEGORIES.map((c) => [c, { pass: 0, fail: 0, info: 0 }]),
   ) as DoctorSummary["byCategory"];
-  for (const c of checks) byCategory[c.category][c.status]++;
-  const rank = (c: DoctorCheck) => (c.id.startsWith("config.") ? 0 : /^(network|models|auth)\./.test(c.id) ? 1 : 2);
-  const failures = checks
-    .filter((c) => c.status === "fail")
-    .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+  const list = Array.isArray(checks) ? checks : [];
+  for (const c of list) {
+    // W1-m: hostile category/status threw; unknown values never counted.
+    if (c && byCategory[c.category] && (c.status === "pass" || c.status === "fail" || c.status === "info")) byCategory[c.category][c.status]++;
+  }
+  const rank = (c: DoctorCheck) => (String(c?.id ?? "").startsWith("config.") ? 0 : /^(network|models|auth)\./.test(String(c?.id ?? "")) ? 1 : 2);
+  const allFailures = list
+    .filter((c) => c?.status === "fail")
+    .sort((a, b) => rank(a) - rank(b) || String(a?.id ?? "").localeCompare(String(b?.id ?? "")));
   return {
-    pass: checks.filter((c) => c.status === "pass").length,
-    fail: failures.length,
-    info: checks.filter((c) => c.status === "info").length,
+    pass: list.filter((c) => c?.status === "pass").length,
+    fail: allFailures.length,
+    info: list.filter((c) => c?.status === "info").length,
     byCategory,
-    failures,
+    // W1-m: failures list capped (count above stays exact).
+    failures: allFailures.slice(0, DOCTOR_RENDER_LIST_MAX),
   };
 }
 

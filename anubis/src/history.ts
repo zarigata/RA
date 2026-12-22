@@ -4,7 +4,7 @@ import { readTextFileTail } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LastRun } from "./last-run.ts";
-import { formatLaneLine, formatPreferLine, isLastRunShape, normalizeLastRun } from "./last-run.ts";
+import { capLastRunField, capLastRunList, formatLaneLine, formatPreferLine, isLastRunShape, normalizeLastRun } from "./last-run.ts";
 import { BRAND } from "../../ra/src/brand.ts";
 
 const MAX = 20;
@@ -55,24 +55,45 @@ export function loadHistory(limit = 10): LastRun[] {
   return loadHistoryRaw().slice(-limit).reverse();
 }
 
+/** History render bounds (W1-m residual, 2026-12-22; PROVISIONAL):
+ *  rows/files/hosts/intent/stages echoed whole, runs uncapped.
+ *  100 runs max, per-run lists 25 items x 256 chars, truncation/
+ *  omission named; normal (<=20 stored) output byte-identical. */
+export const HISTORY_RENDER_RUNS_MAX = 100;
+
 export function formatHistory(runs: LastRun[]): string {
-  if (runs.length === 0) return `No ${BRAND.proseName} full-dev history yet.`;
-  const latest = runs[0]!;
+  const list = (Array.isArray(runs) ? runs : []).filter(
+    (r) => !!r && typeof r === "object",
+  ) as LastRun[];
+  if (list.length === 0) return `No ${BRAND.proseName} full-dev history yet.`;
+  const latest = list[0]!;
   const head = [
-    latest.timings?.length ? formatLaneLine(latest) : null,
+    Array.isArray(latest.timings) && latest.timings.length ? formatLaneLine(latest) : null,
     formatPreferLine(latest),
   ].filter(Boolean);
-  const body = runs
+  const body = list
+    .slice(0, HISTORY_RENDER_RUNS_MAX)
     .map((r, i) => {
-      const when = new Date(r.at).toISOString().slice(0, 19);
-      const files = r.filesWritten.map((f) => f.split("/").pop()).join(",") || "none";
-      const ms = r.ms != null ? ` ${(r.ms / 1000).toFixed(1)}s` : "";
-      const hosts = r.hosts?.length ? ` [${r.hosts.join(",")}]` : "";
-      const intent = r.intent ? ` {${r.intent}}` : "";
-      const small = r.timings?.find((t) => t.host === "251" || t.host === "local");
-      const lane = small ? ` ${small.stage}@${small.host}` : "";
-      return `${i + 1}. ${when}${ms}${hosts}${intent}${lane} ${r.stages.join("→")} → ${files}\n   ${r.task.slice(0, 60)}`;
+      const d = typeof r.at === "number" && Number.isFinite(r.at) ? new Date(r.at) : null;
+      const when = d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 19) : "unknown";
+      const fileNames = (Array.isArray(r.filesWritten) ? r.filesWritten : []).map((f) =>
+        typeof f === "string" ? f.split("/").pop() ?? "" : "",
+      );
+      const files = capLastRunList(fileNames, ",", 25, 256) || "none";
+      const ms = typeof r.ms === "number" && Number.isFinite(r.ms) ? ` ${(r.ms / 1000).toFixed(1)}s` : "";
+      const hosts = Array.isArray(r.hosts) && r.hosts.length ? ` [${capLastRunList(r.hosts, ",", 25, 256)}]` : "";
+      const intent = r.intent ? ` {${capLastRunField(r.intent, 256)}}` : "";
+      const small = (Array.isArray(r.timings) ? r.timings : []).find(
+        (t) => t && typeof t === "object" && (t.host === "251" || t.host === "local"),
+      );
+      const lane = small ? ` ${capLastRunField(small.stage, 256)}@${capLastRunField(small.host, 256)}` : "";
+      const task = typeof r.task === "string" ? r.task : "";
+      const taskShown = task.length <= 60 ? task : `${task.slice(0, 60)}… [task truncated in last-run render: ${task.length} chars total]`;
+      return `${i + 1}. ${when}${ms}${hosts}${intent}${lane} ${capLastRunList(r.stages, "→", 25, 256)} → ${files}\n   ${taskShown}`;
     })
     .join("\n");
-  return [...head, body].join("\n");
+  const omitted = list.length > HISTORY_RENDER_RUNS_MAX
+    ? `\n… [+${list.length - HISTORY_RENDER_RUNS_MAX} more runs omitted in history render]`
+    : "";
+  return [...head, body + omitted].join("\n");
 }

@@ -1,0 +1,22 @@
+W1-m render bounds — measured 2026-12-22 (loop iteration 0546Z)
+Surfaces: formatLastRun/formatRaSummary/formatResultLine/
+formatTimings/formatRaTimings/formatLaneLine/formatIntentLine/
+formatPreferLine/formatShow/formatRaFiles (anubis/src/last-run.ts),
+formatHistory (anubis/src/history.ts). Stages/models/files/hosts/
+intent/cwd/timings echoed whole, rows uncapped; shape-valid
+4 MiB last-run.json / 4 MiB history tail upstream, direct callers
+unbounded; hostile shapes threw (Invalid Date, null.length).
+Hostile input: 10,000-char fields, 100 rows per list, 20 history runs.
+Pre-fix (46f79f8): lastRun 6,022,381 chars; summary 12,064,285;
+files 1,020,495; timings 2,001,197; result 4,030,579;
+history 60,218,103. (100K fields x 1,000 rows: lastRun alone
+600,222,181 before probe was killed.)
+Fix PROVISIONAL: field 512, list items 100, status 128, history
+100 runs with per-run lists 25 x 256; task previews keep 80/60
+with truncation now named; truncation/omission named, normal
+output byte-identical, already-marked text un-re-truncated,
+hostile shapes render, formatShow index clamped.
+Post-fix same inputs: lastRun 341,263; summary 682,735;
+files 57,821; timings 113,797; result 226,984; history 474,326.
+Null/hostile shapes render (34 / 33 / 52 / 56 chars).
+No UI surface changed, no screenshots.

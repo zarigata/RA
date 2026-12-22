@@ -131,41 +131,108 @@ export function loadLastRun(): LastRun | null {
   }
 }
 
+/** Render bounds (W1-m residual, 2026-12-22; PROVISIONAL): the
+ *  last-run/history formatters echoed stages/models/files/hosts/
+ *  intent/cwd/timings whole with uncapped rows — a shape-valid
+ *  4 MiB last-run.json (or direct caller) rendered unbounded
+ *  (proven: 10K-char fields x 100 rows -> formatLastRun
+ *  6,022,381 chars, formatHistory 60,218,103; hostile shapes
+ *  threw). Fields cap at 512, lists at 100 items, truncation/
+ *  omission named, normal output byte-identical. */
+export const LAST_RUN_RENDER_FIELD_MAX_CHARS = 512;
+export const LAST_RUN_RENDER_ITEMS_MAX = 100;
+
+const renderStr = (v: unknown): string => (typeof v === "string" ? v : "");
+const renderArr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const renderMs = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+
+export function capLastRunField(v: unknown, max = LAST_RUN_RENDER_FIELD_MAX_CHARS): string {
+  const text = renderStr(v);
+  if (text.length <= max) return text;
+  if (/\[truncated in last-run render: \d+ chars total\]$/.test(text)) return text;
+  return `${text.slice(0, max)}… [truncated in last-run render: ${text.length} chars total]`;
+}
+
+export function capLastRunList(
+  v: unknown,
+  sep: string,
+  maxItems = LAST_RUN_RENDER_ITEMS_MAX,
+  maxField = LAST_RUN_RENDER_FIELD_MAX_CHARS,
+): string {
+  const items = renderArr(v);
+  const shown = items.slice(0, maxItems).map((x) => capLastRunField(x, maxField));
+  const joined = shown.join(sep);
+  if (items.length <= maxItems) return joined;
+  return `${joined}${joined ? sep : ""}… [+${items.length - maxItems} more omitted in last-run render]`;
+}
+
+function renderWhen(at: unknown): string {
+  const d = typeof at === "number" && Number.isFinite(at) ? new Date(at) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString() : "unknown";
+}
+
+function capTaskPreview(v: unknown, max: number): string {
+  const text = renderStr(v);
+  if (text.length <= max) return text;
+  return `${text.slice(0, max)}… [task truncated in last-run render: ${text.length} chars total]`;
+}
+
+const timingsOf = (run: LastRun | null): StageTiming[] =>
+  renderArr(run?.timings).filter(
+    (t): t is StageTiming => !!t && typeof t === "object",
+  ) as StageTiming[];
+const hostsOf = (run: LastRun | null): unknown[] => renderArr(run?.hosts);
+const elapsed = (run: LastRun | null): string | null => {
+  const ms = renderMs(run?.ms);
+  return ms != null ? `elapsed: ${(ms / 1000).toFixed(1)}s` : null;
+};
+
 export function formatLastRun(run: LastRun | null): string {
-  if (!run) return `No previous ${BRAND.proseName} full-dev run.`;
-  const when = new Date(run.at).toISOString();
+  if (!run || typeof run !== "object") return `No previous ${BRAND.proseName} full-dev run.`;
+  const hosts = hostsOf(run);
+  const timings = timingsOf(run);
   return [
-    `last: ${when}`,
-    `task: ${run.task.slice(0, 80)}`,
-    `stages: ${run.stages.join(" → ")}`,
-    `models: ${run.models.join(", ")}`,
-    run.hosts?.length ? `hosts: ${run.hosts.join(", ")}` : null,
-    run.intent ? `intent: ${run.intent}` : null,
-    run.cwd ? `cwd: ${run.cwd}` : null,
-    run.timings?.length ? `timings: ${formatTimings(run.timings)}` : null,
-    `files: ${run.filesWritten.join(", ") || "(none)"}`,
-    run.ms != null ? `elapsed: ${(run.ms / 1000).toFixed(1)}s` : null,
+    `last: ${renderWhen(run.at)}`,
+    `task: ${capTaskPreview(run.task, 80)}`,
+    `stages: ${capLastRunList(run.stages, " → ")}`,
+    `models: ${capLastRunList(run.models, ", ")}`,
+    hosts.length ? `hosts: ${capLastRunList(hosts, ", ")}` : null,
+    run.intent ? `intent: ${capLastRunField(run.intent)}` : null,
+    run.cwd ? `cwd: ${capLastRunField(run.cwd)}` : null,
+    timings.length ? `timings: ${formatTimings(timings)}` : null,
+    `files: ${capLastRunList(run.filesWritten, ", ") || "(none)"}`,
+    elapsed(run),
   ]
     .filter(Boolean)
     .join("\n");
 }
 
 export function formatTimings(timings: StageTiming[]): string {
-  return timings
-    .map((t) => `${roleDisplayName(t.stage)}@${t.host}=${(t.ms / 1000).toFixed(1)}s`)
-    .join(" → ");
+  const rows = renderArr(timings).filter((t) => !!t && typeof t === "object") as StageTiming[];
+  const shown = rows.slice(0, LAST_RUN_RENDER_ITEMS_MAX).map((t) => {
+    const ms = renderMs(t.ms) ?? 0;
+    return `${capLastRunField(roleDisplayName(capLastRunField(t.stage)))}@${capLastRunField(t.host)}=${(ms / 1000).toFixed(1)}s`;
+  });
+  if (rows.length > LAST_RUN_RENDER_ITEMS_MAX)
+    shown.push(`… [+${rows.length - LAST_RUN_RENDER_ITEMS_MAX} more omitted in last-run render]`);
+  return shown.join(" → ");
 }
 
 /** Bash/TUI block for last-run stage timings */
 export function formatRaTimings(run: LastRun | null): string {
-  if (!run?.timings?.length) return `${BRAND.proseName} timings: no stage timings yet. Run a full-dev first.`;
+  const timings = timingsOf(run);
+  if (!timings.length) return `${BRAND.proseName} timings: no stage timings yet. Run a full-dev first.`;
   const lines = [
     `${BRAND.proseName} timings`,
-    formatTimings(run.timings),
-    ...run.timings.map(
-      (t) => `  ${roleDisplayName(t.stage)}: ${t.model} @${t.host} ${t.ms}ms`,
+    formatTimings(timings),
+    ...timings.slice(0, LAST_RUN_RENDER_ITEMS_MAX).map(
+      (t) => `  ${capLastRunField(roleDisplayName(capLastRunField(t.stage)))}: ${capLastRunField(t.model)} @${capLastRunField(t.host)} ${renderMs(t.ms) ?? 0}ms`,
     ),
-    formatLaneLine(run),
+    ...(timings.length > LAST_RUN_RENDER_ITEMS_MAX
+      ? [`  … [+${timings.length - LAST_RUN_RENDER_ITEMS_MAX} more omitted in last-run render]`]
+      : []),
+    formatLaneLine(run!),
     formatIntentLine(run),
     formatPreferLine(run),
   ];
@@ -174,52 +241,62 @@ export function formatRaTimings(run: LastRun | null): string {
 
 /** One-line summary for bash gates */
 export function formatResultLine(run: LastRun): string {
-  const ms = run.ms != null ? ` ms=${run.ms}` : "";
-  const hosts = run.hosts?.length ? ` hosts=${run.hosts.join(",")}` : "";
-  const intent = run.intent ? ` intent=${run.intent}` : "";
-  const cwd = run.cwd ? ` cwd=${run.cwd}` : "";
-  const n = run.timings?.length ? ` stages_n=${run.timings.length}` : "";
-  return `RA RESULT status=${run.status ?? "unknown"} stages=${run.stages.join("→")} models=${run.models.join(",")} files=${run.filesWritten.join(",") || "none"}${hosts}${ms}${intent}${cwd}${n}`;
+  const r = (run && typeof run === "object" ? run : {}) as LastRun;
+  const ms = renderMs(r.ms);
+  const hosts = hostsOf(r);
+  const timings = timingsOf(r);
+  const msPart = ms != null ? ` ms=${ms}` : "";
+  const hostsPart = hosts.length ? ` hosts=${capLastRunList(hosts, ",")}` : "";
+  const intent = r.intent ? ` intent=${capLastRunField(r.intent)}` : "";
+  const cwd = r.cwd ? ` cwd=${capLastRunField(r.cwd)}` : "";
+  const n = timings.length ? ` stages_n=${timings.length}` : "";
+  const status = r.status ? capLastRunField(r.status, 128) : "unknown";
+  return `RA RESULT status=${status} stages=${capLastRunList(r.stages, "→")} models=${capLastRunList(r.models, ",")} files=${capLastRunList(r.filesWritten, ",") || "none"}${hostsPart}${msPart}${intent}${cwd}${n}`;
 }
 
 /** Compact post–full-dev snapshot for bash greps */
 export function formatLaneLine(run: LastRun): string {
-  const small = run.timings?.find((t) => t.stage === "thoth");
-  const big = run.timings?.find((t) => t.stage === "ptah");
-  const a = small ? `${roleDisplayName(small.stage)}@${small.host}` : "small@?";
-  const b = big ? `${roleDisplayName(big.stage)}@${big.host}` : run.hosts?.includes("cloud") ? `${roleDisplayName("ptah")}@cloud` : "big@?";
+  const timings = timingsOf(run);
+  const small = timings.find((t) => t.stage === "thoth");
+  const big = timings.find((t) => t.stage === "ptah");
+  const a = small ? `${capLastRunField(roleDisplayName(capLastRunField(small.stage)))}@${capLastRunField(small.host)}` : "small@?";
+  const b = big ? `${capLastRunField(roleDisplayName(capLastRunField(big.stage)))}@${capLastRunField(big.host)}` : hostsOf(run).includes("cloud") ? `${roleDisplayName("ptah")}@cloud` : "big@?";
   return `RA lane ${a} → ${b}`;
 }
 
 /** Bash/TUI one-liner for last-run intent */
 export function formatIntentLine(run: LastRun | null): string {
   if (!run?.intent) return "RA intent: no full-dev yet. Try ra demo or /quick.";
-  return `RA intent ${run.intent}`;
+  return `RA intent ${capLastRunField(run.intent)}`;
 }
 
 /** Prefer line from actual last-run hosts (falls back to policy defaults) */
 export function formatPreferLine(run: LastRun | null): string {
-  const small = run?.timings?.find((t) => t.stage === "thoth");
-  const big = run?.timings?.find((t) => t.host === "cloud");
+  const timings = timingsOf(run);
+  const hosts = hostsOf(run);
+  const small = timings.find((t) => t.stage === "thoth");
+  const big = timings.find((t) => t.host === "cloud");
+  const otherHost = hosts.find((h) => h !== "cloud");
   const a = small
-    ? `small@${small.host}`
-    : run?.hosts?.find((h) => h !== "cloud")
-    ? `small@${run.hosts.find((h) => h !== "cloud")}`
+    ? `small@${capLastRunField(small.host)}`
+    : otherHost !== undefined
+    ? `small@${capLastRunField(otherHost)}`
     : "small@local";
-  const b = big ? `big@${big.host}` : run?.hosts?.includes("cloud") ? "big@cloud" : "big@cloud";
+  const b = big ? `big@${capLastRunField(big.host)}` : "big@cloud";
   return `RA prefer ${a} → ${b}`;
 }
 
 export function formatRaSummary(run: LastRun | null): string {
-  if (!run) return `${BRAND.proseName} summary: no full-dev yet. Try ra demo or /quick.`;
+  if (!run || typeof run !== "object") return `${BRAND.proseName} summary: no full-dev yet. Try ra demo or /quick.`;
+  const timings = timingsOf(run);
   return [
     `${BRAND.proseName} summary`,
     formatLastRun(run),
     formatResultLine(run),
     formatLaneLine(run),
-    run.timings?.length ? `lane: ${formatTimings(run.timings)}` : null,
+    timings.length ? `lane: ${formatTimings(timings)}` : null,
     formatPreferLine(run),
-    run.ms != null ? `elapsed: ${(run.ms / 1000).toFixed(1)}s` : null,
+    elapsed(run),
     "again: ra again --quick --verify",
   ]
     .filter(Boolean)
@@ -228,35 +305,42 @@ export function formatRaSummary(run: LastRun | null): string {
 
 /** Print last artifact for bash/TUI `/show` */
 export function formatShow(run: LastRun | null, which = 0): string {
-  if (!run?.filesWritten.length) return `${BRAND.proseName} show: no files from last full-dev.`;
-  const path = run.filesWritten[which] ?? run.filesWritten[0]!;
+  const files = renderArr(run?.filesWritten).filter((f): f is string => typeof f === "string");
+  if (!files.length) return `${BRAND.proseName} show: no files from last full-dev.`;
+  const idx = Number.isInteger(which) && which >= 0 && which < files.length ? which : 0;
+  const path = files[idx]!;
+  const shownPath = capLastRunField(path);
   const head = readTextFileHead(path, SHOW_HEAD_MAX_BYTES);
-  if (!head.ok) return `${BRAND.proseName} show: ${head.reason === "missing" ? "missing" : "not a readable file"} ${path}`;
+  if (!head.ok) return `${BRAND.proseName} show: ${head.reason === "missing" ? "missing" : "not a readable file"} ${shownPath}`;
   const body = head.text;
   const preview = body.length > 4000 || head.truncated ? body.slice(0, 4000) + "\n…(truncated)" : body;
   const footer = [
-    formatLaneLine(run),
+    formatLaneLine(run!),
     formatIntentLine(run),
     formatPreferLine(run),
-    run.ms != null ? `elapsed: ${(run.ms / 1000).toFixed(1)}s` : null,
+    elapsed(run),
   ]
     .filter(Boolean)
     .join("\n");
-  return `${BRAND.proseName} show ${path}\n──\n${preview}\n──\n${footer}`;
+  return `${BRAND.proseName} show ${shownPath}\n──\n${preview}\n──\n${footer}`;
 }
 
 /** List last full-dev artifacts for bash/TUI `/files` */
 export function formatRaFiles(run: LastRun | null): string {
-  if (!run?.filesWritten.length) {
+  const files = renderArr(run?.filesWritten);
+  if (!files.length) {
     return `${BRAND.proseName} files: no files from last full-dev. Try ra demo or /quick.`;
   }
   return [
     `${BRAND.proseName} files`,
-    ...run.filesWritten.map((f) => `  ${f}`),
-    formatLaneLine(run),
+    ...files.slice(0, LAST_RUN_RENDER_ITEMS_MAX).map((f) => `  ${capLastRunField(f)}`),
+    ...(files.length > LAST_RUN_RENDER_ITEMS_MAX
+      ? [`  … [+${files.length - LAST_RUN_RENDER_ITEMS_MAX} more omitted in last-run render]`]
+      : []),
+    formatLaneLine(run!),
     formatIntentLine(run),
     formatPreferLine(run),
-    run.ms != null ? `elapsed: ${(run.ms / 1000).toFixed(1)}s` : null,
+    elapsed(run),
   ]
     .filter(Boolean)
     .join("\n");

@@ -9,8 +9,8 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync,
-  writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
+  symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -52,9 +52,22 @@ describe.skipIf(!posix)("anubis launchers: every invocation mode is stderr-clean
       const expected = spawn(join(root, "ra", "bin", "feverbug"), ["--version"], home).out;
       const absLink = join(home, "feverbug-abs-link");
       symlinkSync(join(root, "anubis", "bin", "feverbug"), absLink);
+      // The kernel resolves a relative link target against the link's physical
+      // directory, so derive it from real paths on both ends. The macOS tmpdir
+      // sits behind the /var -> /private/var symlink: a lexically relative
+      // target is dangling there and execve fails with ENOENT before the
+      // launcher even runs.
       const relLink = join(home, "feverbug-rel-link");
-      symlinkSync(relative(home, join(root, "anubis", "bin", "feverbug")), relLink);
-      for (const cmd of [absLink, relLink]) {
+      symlinkSync(
+        relative(realpathSync(home), realpathSync(join(root, "anubis", "bin", "feverbug"))),
+        relLink,
+      );
+      // The same link through a deeper symlinked alias of its directory: the
+      // launcher must resolve `..` physically (like the kernel), not against
+      // the lexical spelling of $0.
+      mkdirSync(join(home, "a", "b", "c"), { recursive: true });
+      symlinkSync(join("..", "..", ".."), join(home, "a", "b", "c", "lex"));
+      for (const cmd of [absLink, relLink, join(home, "a", "b", "c", "lex", "feverbug-rel-link")]) {
         const r = spawn(cmd, ["--version"], home);
         expect(r.code, `${cmd} stderr: ${r.err}`).toBe(0);
         expect(r.err).toBe("");

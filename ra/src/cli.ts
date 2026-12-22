@@ -5,7 +5,7 @@ import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, Co
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
-import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText } from "./cli-output.ts";
+import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
@@ -540,9 +540,7 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
       const [action, name] = rest;
       if (!action || action === "list") {
         const boards = listTeamBoards();
-        console.log(asJson ? JSON.stringify(boards, null, 2) : boards.length
-          ? [APP_NAME + " team boards (~/.ra/teams)", ...boards.map((b) => `${b.name} · ${b.status} · ${b.cards} cards · ${b.updatedAt}`)].join("\n")
-          : "No team boards yet.");
+        console.log(asJson ? JSON.stringify(boards, null, 2) : formatTeamBoardCliList(APP_NAME, boards));
         process.exit(0);
       }
       if (action === "status" && name) {
@@ -553,7 +551,7 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
       }
       if (action === "mail" && name) {
         const mail = new TeamBoard(name).readMail();
-        console.log(asJson ? JSON.stringify(mail, null, 2) : (mail.length ? mail.map((m) => `${m.ts} ${m.from}→${m.to}: ${m.text.slice(0, 120)}`).join("\n") : "mailbox empty"));
+        console.log(asJson ? JSON.stringify(mail, null, 2) : formatTeamMailCliList(mail));
         process.exit(0);
       }
       throw new UsageError("Usage: ra team list | ra team status NAME | ra team mail NAME");
@@ -1796,7 +1794,7 @@ if (args[0] === "trust") {
   const dir = flagValue("--cwd") ?? process.cwd();
   if (args.includes("--list")) {
     const list = trust.loadTrustedWorkspaces();
-    console.log(list.length ? [APP_NAME + " trusted workspaces", ...list.map((t) => `  ${t}`)].join("\n") : APP_NAME + " trusted workspaces\n  (none — project hooks/MCP stay gated until trusted)");
+    console.log(formatTrustedWorkspaceCliList(APP_NAME, list));
     process.exit(0);
   }
   if (args.includes("--remove")) {
@@ -1888,7 +1886,7 @@ if (args[0] === "auth") {
     } else if (!providers.length) {
       console.log(APP_NAME + " providers\n  (none configured — ra auth login <provider> --base-url <url> adds one; local Ollama/LM Studio need no login: ra setup)");
     } else {
-      console.log([APP_NAME + " providers", ...providers.map(([name, p]) => `  ${name}  ${p.options?.baseURL ?? ""}  key: ${p.options?.apiKey ?? "(none)"}`)].join("\n"));
+      console.log(formatAuthProviderCliList(APP_NAME, providers));
     }
     process.exit(0);
   }

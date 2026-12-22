@@ -1,0 +1,10 @@
+W1-m cli.ts inline listing render bounds — measured proof 2026-12-22
+Surfaces: ra team list, ra team mail, ra trust --list, ra auth list
+Pre-fix shape: rows/fields rendered whole uncapped (5,000 x 100K hostile
+rows extrapolate to ~1e9 chars, same shape as commands/index slice).
+Post-fix caps PROVISIONAL: identifier 512 / rows 100 (mail 200);
+truncation/omission named; normal output byte-identical (test-pinned);
+--json payloads untouched. Auth apiKey already redacted upstream in
+loadRaConfig (verified live: literal key in config renders <redacted>
+in both text and --json) — no secret echo found.
+Live normal check: auth list + trust --list render unchanged.

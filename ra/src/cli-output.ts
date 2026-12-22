@@ -176,3 +176,62 @@ export function wrapHelpText(text: string, width: number | undefined): string {
   const w = Math.floor(width);
   return text.split("\n").flatMap((line) => wrapLine(line, w)).join("\n");
 }
+
+/* W1-m render bounds (PROVISIONAL): cli.ts inline listings (team
+ * boards/mail, trusted workspaces, auth providers) rendered disk/
+ * config rows whole and uncapped — a hostile store could emit
+ * unbounded output. Identifier 512 / rows 100 (mail 200) mirror
+ * prior W1-m caps; truncation/omission named, normal output
+ * byte-identical, --json payloads untouched. */
+export const CLI_LIST_ROWS_MAX = 100;
+export const CLI_MAIL_ROWS_MAX = 200;
+function boundCliField(v: unknown, label: string, surface: string, cap = 512): string {
+  const str = typeof v === "string" ? v : v == null ? "" : String(v);
+  return str.length <= cap ? str : `${str.slice(0, cap)}… [${label} truncated in ${surface} render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+function cliOmission(shown: number, total: number, noun: string, surface: string): string {
+  return `Showing ${shown} of ${total} ${noun} (${total - shown} more omitted in ${surface} render: exceeds the ${shown}-row cap).`;
+}
+const cliRows = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+export function formatTeamBoardCliList(appName: string, boards: unknown): string {
+  const all = cliRows(boards) as Array<{ name?: unknown; status?: unknown; cards?: unknown; updatedAt?: unknown } | null>;
+  if (!all.length) return "No team boards yet.";
+  const lines = [`${appName} team boards (~/.ra/teams)`,
+    ...all.slice(0, CLI_LIST_ROWS_MAX).map((b) =>
+      `${boundCliField(b?.name, "name", "team list")} · ${boundCliField(b?.status, "status", "team list")} · ${typeof b?.cards === "number" && Number.isFinite(b.cards) ? b.cards : 0} cards · ${boundCliField(b?.updatedAt, "updatedAt", "team list")}`)];
+  if (all.length > CLI_LIST_ROWS_MAX) lines.push(cliOmission(CLI_LIST_ROWS_MAX, all.length, "boards", "team list"));
+  return lines.join("\n");
+}
+
+export function formatTeamMailCliList(mail: unknown): string {
+  const all = cliRows(mail) as Array<{ ts?: unknown; from?: unknown; to?: unknown; text?: unknown } | null>;
+  if (!all.length) return "mailbox empty";
+  const lines = all.slice(0, CLI_MAIL_ROWS_MAX).map((m) => {
+    const text = typeof m?.text === "string" ? m.text : "";
+    return `${boundCliField(m?.ts, "ts", "team mail")} ${boundCliField(m?.from, "from", "team mail")}→${boundCliField(m?.to, "to", "team mail")}: ${text.slice(0, 120)}`;
+  });
+  if (all.length > CLI_MAIL_ROWS_MAX) lines.push(cliOmission(CLI_MAIL_ROWS_MAX, all.length, "messages", "team mail"));
+  return lines.join("\n");
+}
+
+export function formatTrustedWorkspaceCliList(appName: string, list: unknown): string {
+  const all = cliRows(list);
+  if (!all.length) return `${appName} trusted workspaces\n  (none — project hooks/MCP stay gated until trusted)`;
+  const lines = [`${appName} trusted workspaces`,
+    ...all.slice(0, CLI_LIST_ROWS_MAX).map((t) => `  ${boundCliField(t, "path", "trust list")}`)];
+  if (all.length > CLI_LIST_ROWS_MAX) lines.push(cliOmission(CLI_LIST_ROWS_MAX, all.length, "workspaces", "trust list"));
+  return lines.join("\n");
+}
+
+export function formatAuthProviderCliList(appName: string, providers: unknown): string {
+  const all = cliRows(providers) as Array<[unknown, { options?: { baseURL?: unknown; apiKey?: unknown } } | null | undefined]>;
+  const lines = [`${appName} providers`,
+    ...all.slice(0, CLI_LIST_ROWS_MAX).map((entry) => {
+      const [name, p] = Array.isArray(entry) ? entry : [];
+      const key = p?.options?.apiKey == null ? "(none)" : boundCliField(p.options.apiKey, "key", "auth list");
+      return `  ${boundCliField(name, "name", "auth list")}  ${boundCliField(p?.options?.baseURL, "baseURL", "auth list")}  key: ${key}`;
+    })];
+  if (all.length > CLI_LIST_ROWS_MAX) lines.push(cliOmission(CLI_LIST_ROWS_MAX, all.length, "providers", "auth list"));
+  return lines.join("\n");
+}

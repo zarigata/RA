@@ -1,0 +1,6 @@
+W1-m cli setup/doctor/init render bounds proof 2026-12-22T17:01Z
+audit already bounded (pinned in test): doctor formatDoctorSummary, init formatInitReport, cli-output formatInitDoctorCli
+fixed: anubis setupSummary host/name/models/choice + row cap + hostile shapes, ra setup log echoes (host/name/label/subnet/scan progress/skipped reason/config path/small model/warnings) + found/target row caps, doctor --fix lane/config-path/error echoes, cli validateFlags unknown-flag/unexpected-argument argv echoes
+caps PROVISIONAL identifier 512 / path+prose 2048 / rows 100, truncation/omission named, normal output byte-identical, result/--json data whole
+tests: scoped new+setup 22/0; full ra temp-HOME chunk0 3533 pass/2 skip/3 fail + chunk1 2608 pass/0 fail = 6141/3 raw (pack-inventory temp-HOME x2 + offline-list-drift 5s-timeout class; solo reruns drift 3/0, pack real-HOME 7/0); anubis 524 pass/5 skip/0 fail (53 files, from anubis/)
+note: VM reboot mid-run wiped /tmp chunk1 attempt; re-run banked in workspace scratch, numbers above are the completed runs

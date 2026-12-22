@@ -100,26 +100,26 @@ function validateFlags(spec: FlagSpec): string[] {
       const eq = a.indexOf("=");
       const name = eq >= 0 ? a.slice(0, eq) : a;
       if (boolFlags.has(name)) {
-        if (eq >= 0) usageFail(`ra ${cmd}: ${name} takes no value. Usage: ${spec.usage}`);
+        if (eq >= 0) usageFail(`ra ${cmd}: ${boundCliText(name, "flag", String(cmd))} takes no value. Usage: ${spec.usage}`);
         continue;
       }
       if (valueFlags.has(name)) {
         if (eq >= 0) {
-          if (!a.slice(eq + 1)) usageFail(`ra ${cmd}: ${name} needs a value. Usage: ${spec.usage}`);
+          if (!a.slice(eq + 1)) usageFail(`ra ${cmd}: ${boundCliText(name, "flag", String(cmd))} needs a value. Usage: ${spec.usage}`);
           continue;
         }
         const v = args[i + 1];
-        if (v === undefined || v.startsWith("--")) usageFail(`ra ${cmd}: ${name} needs a value. Usage: ${spec.usage}`);
+        if (v === undefined || v.startsWith("--")) usageFail(`ra ${cmd}: ${boundCliText(name, "flag", String(cmd))} needs a value. Usage: ${spec.usage}`);
         i++;
         continue;
       }
-      usageFail(`ra ${cmd}: unknown flag '${name}'. Usage: ${spec.usage}`);
+      usageFail(`ra ${cmd}: unknown flag '${boundCliText(name, "flag", String(cmd))}'. Usage: ${spec.usage}`);
     }
-    if (a.startsWith("-") && a !== "-") usageFail(`ra ${cmd}: unknown flag '${a}'. Usage: ${spec.usage}`);
+    if (a.startsWith("-") && a !== "-") usageFail(`ra ${cmd}: unknown flag '${boundCliText(a, "flag", String(cmd))}'. Usage: ${spec.usage}`);
     positionals.push(a);
   }
   if (spec.maxPositional !== undefined && positionals.length > spec.maxPositional) {
-    usageFail(`ra ${cmd}: unexpected argument '${positionals[spec.maxPositional]}'. Usage: ${spec.usage}`);
+    usageFail(`ra ${cmd}: unexpected argument '${boundCliText(positionals[spec.maxPositional], "argument", String(cmd))}'. Usage: ${spec.usage}`);
   }
   return positionals;
 }

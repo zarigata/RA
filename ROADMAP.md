@@ -4434,6 +4434,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     no screenshots. Residual: next W1-m audit surface (remaining
     delegated renders e.g. setup/doctor/init result text);
     CONFIG_FILE_MAX_BYTES owner call (director-gated).
+  - [x] **W1-m residual: cli setup/doctor/init render bounds**
+    (**DONE 2026-12-22 loop iteration 1646Z**): audit found doctor
+    formatDoctorSummary, init formatInitReport and cli-output
+    formatInitDoctorCli already bounded — pinned as evidence.
+    Genuinely unbounded: anubis setupSummary host/name/models/
+    choice + uncapped rows + hostile-shape throws, ra setup log
+    echoes (host/name/label/subnet/scan progress/skipped reason/
+    config path/small model/warnings) + uncapped found/target
+    rows, doctor --fix lane/config-path/error echoes, cli
+    validateFlags unknown-flag/unexpected-argument argv echoes
+    (setup/doctor/init surface). Fix PROVISIONAL identifier 512 /
+    path+prose 2,048 / rows 100; truncation/omission named,
+    normal output byte-identical, result/--json data whole.
+    Proof: +5 tests
+    ra/tests/cli-setup-doctor-init-render-bounds.test.ts
+    registered offline (hostile 100k summary/scan/argv, normal
+    byte-identical pins, spawned setup/doctor/init, doctor --fix
+    wiring negative control, already-bounded evidence); scoped
+    new+setup 22/0; full ra temp-HOME chunk0 3,533 pass/2 skip/
+    3 fail + chunk1 2,608 pass/0 fail = 6,141/3 raw (pack-inventory
+    temp-HOME x2 + offline-list-drift 5s-timeout class; solo
+    reruns drift 3/0, pack real-HOME 7/0); anubis 524 pass/5 skip/
+    0 fail; measured proof
+    `docs/assets/w1m-cli-setup-doctor-init-render-bounds.txt`.
+    No visible surface changed (caps only bite hostile sizes),
+    no screenshots. Residual: next W1-m audit surface (remaining
+    delegated renders e.g. completions/selfcheck/demo result
+    text); CONFIG_FILE_MAX_BYTES owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

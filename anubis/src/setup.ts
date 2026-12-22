@@ -10,6 +10,7 @@ import { saveRaConfig, loadRaConfig, type RaConfig } from "./config.ts";
 import { tableContext } from "./context-limits.ts";
 import { formatContext, usableContext, contextPolicy, type ContextInfo } from "./context-limits.ts";
 import { profileNotableRegex, pingUrl } from "./ping.ts";
+import { capRenderField, renderArr, renderNum, renderOmitted, renderStr, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 export type ScanFn = (host: string, port: number, timeoutMs?: number) => Promise<string[] | null>;
 
@@ -241,14 +242,23 @@ export function setupResult(args: { ok: boolean; configPath?: string; small?: st
 }
 
 /** One-line-per-host summary: `host:port  Name  ms  models… (+N more)`. */
+/* W1-m render bounds (PROVISIONAL): host/name/models/choice echoed
+ * whole, rows uncapped, hostile shapes threw. Field 512 / rows 100
+ * mirror truncate.ts caps; truncation/omission named, normal output
+ * byte-identical, setupResult data untouched. */
 export function setupSummary(found: SetupFound[], choice: { small?: string; big?: string }): string {
-  if (found.length === 0) return "No model servers found.";
-  const lines = found.map((h) => {
-    const shown = h.models.slice(0, 4).join(", ");
-    const more = h.models.length > 4 ? ` +${h.models.length - 4} more` : "";
-    return `+ ${h.host}:${h.port}  ${h.name.padEnd(10)} ${h.ms}ms  ${shown}${more}`;
+  const hosts = renderArr<SetupFound>(found);
+  if (hosts.length === 0) return "No model servers found.";
+  const lines = hosts.slice(0, RENDER_ITEMS_MAX).map((h) => {
+    const models = Array.isArray(h.models) ? h.models : [];
+    const shown = models.slice(0, 4).map((m) => capRenderField(m)).join(", ");
+    const more = models.length > 4 ? ` +${models.length - 4} more` : "";
+    return `+ ${capRenderField(h.host)}:${renderNum(h.port)}  ${capRenderField(h.name).padEnd(10)} ${renderNum(h.ms)}ms  ${shown}${more}`;
   });
-  if (choice.small) lines.push(`small: ${choice.small}${choice.big ? ` · big: ${choice.big}` : " · big: unset (local-only)"}`);
+  const omitted = renderOmitted(hosts.length, Math.min(hosts.length, RENDER_ITEMS_MAX), "hosts");
+  if (omitted) lines.push(omitted);
+  const small = renderStr(choice?.small), big = renderStr(choice?.big);
+  if (small) lines.push(`small: ${capRenderField(small)}${big ? ` · big: ${capRenderField(big)}` : " · big: unset (local-only)"}`);
   return lines.join("\n");
 }
 

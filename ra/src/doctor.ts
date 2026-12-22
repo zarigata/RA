@@ -416,19 +416,19 @@ export async function runDoctor(fix = false, json = false, opts: DoctorOptions =
       currentBigOk: await beforeOk("big", cfg),
     });
     if (cfg?.small_model && pick.small === cfg.small_model) {
-      say(`${mark(true)} lane already working (${cfg.small_model}) — nothing to fix`);
+      say(`${mark(true)} lane already working (${boundDoctorRender(cfg.small_model, "small model", DOCTOR_RENDER_ID_MAX_CHARS)}) — nothing to fix`);
       if (json) printReport(before, true, { attempted: true, action: "none", reason: "lane already working" }, opts);
       return before.exitCode;
     }
     const { configPath } = saveSetupChoice({ root: ANUBIS_HOME, found, small: pick.small, big: pick.big });
-    say(`${mark(true)} wrote ${pick.small ?? "(none)"} → ${configPath}`);
+    say(`${mark(true)} wrote ${boundDoctorRender(pick.small ?? "(none)", "small model", DOCTOR_RENDER_ID_MAX_CHARS)} → ${boundDoctorRender(configPath, "config path", DOCTOR_RENDER_PROSE_MAX_CHARS)}`);
     const after = await doctorReport();
     say(`\n${BRAND.proseName} doctor (after fix) — exit ${after.exitCode}`);
     if (json) printReport(after, true, { attempted: true, action: "wrote-config", configPath }, opts);
     else printReport(after, false, undefined, opts);
     return after.exitCode;
   } catch (e) {
-    console.error(`${BRAND.proseName} doctor --fix failed: ${String(e)}`);
+    console.error(`${BRAND.proseName} doctor --fix failed: ${boundDoctorRender(String(e), "error", DOCTOR_RENDER_PROSE_MAX_CHARS)}`);
     if (json) printReport(before, true, { attempted: true, action: "failed", reason: String(e) }, opts);
     return classifyError(e);
   }

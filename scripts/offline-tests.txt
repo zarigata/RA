@@ -480,3 +480,4 @@ ra/tests/cli-skills-import-export-remove-render-bounds.test.ts
 ra/tests/cli-bench-run-init-verify-render-bounds.test.ts
 ra/tests/cli-hybrid-manifest-render-bounds.test.ts
 ra/tests/cli-protocol-external-render-bounds.test.ts
+ra/tests/cli-session-mcp-render-bounds.test.ts

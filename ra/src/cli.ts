@@ -1369,13 +1369,13 @@ if (args[0] === "sessions") {
       if (asJson) {
         console.log(JSON.stringify({ ok: true, action: "switch", id: switchId, cwd: session.cwd, messages: session.messages.length }, null, 2));
       } else {
-        console.log(`${APP_NAME} session switched: ${switchId}`);
-        console.log(`  cwd: ${session.cwd}`);
+        console.log(`${APP_NAME} session switched: ${boundCliText(switchId, "id", "sessions")}`);
+        console.log(`  cwd: ${boundCliText(session.cwd, "cwd", "sessions", CLI_PROSE_MAX)}`);
         console.log(`  messages: ${session.messages.length}`);
       }
       process.exit(0);
     } else {
-      console.log(asJson ? JSON.stringify({ ok: false, action: "switch", id: switchId }, null, 2) : `${APP_NAME} session not found: ${switchId}`);
+      console.log(asJson ? JSON.stringify({ ok: false, action: "switch", id: switchId }, null, 2) : `${APP_NAME} session not found: ${boundCliText(switchId, "id", "sessions")}`);
       process.exit(1);
     }
   }
@@ -1412,7 +1412,7 @@ if (args[0] === "session") {
   const SESSION_USAGE = "ra session list [--limit N] [--offset N] [--json]|show <id>|fork <id> [--at N]|rewind <id> --to N|redo <id>|import <file> [--from claude-code|codex]|export <id> [--json]|delete <id>";
   const sub = args[1];
   if (!sub || !["list", "show", "fork", "rewind", "redo", "import", "export", "delete"].includes(sub)) {
-    console.error(`ra session: unknown subcommand '${sub ?? ""}'. Usage: ${SESSION_USAGE}`);
+    console.error(`ra session: unknown subcommand '${boundCliText(sub ?? "", "subcommand", "session")}'. Usage: ${SESSION_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   const sessionPositionals = validateFlags({ value: ["--at", "--to", "--limit", "--offset", "--from"], bool: ["--json"], maxPositional: 2, usage: SESSION_USAGE });
@@ -1422,19 +1422,19 @@ if (args[0] === "session") {
   // --limit/--offset page `list` only; on any other verb they are a
   // usage error, refused before that verb's side effects.
   if (pageReq.present && sub !== "list") {
-    usageFail(`ra session ${sub}: --limit/--offset only page 'ra session list'. Usage: ${SESSION_USAGE}`);
+    usageFail(`ra session ${boundCliText(sub, "subcommand", "session")}: --limit/--offset only page 'ra session list'. Usage: ${SESSION_USAGE}`);
   }
   const target = args[2];
   const needTarget = () => {
-    if (!target) { console.error(`ra session ${sub}: missing session id. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    if (!target) { console.error(`ra session ${boundCliText(sub, "subcommand", "session")}: missing session id. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
     const found = sess.findSession(target!);
-    if (!found) { console.error(`ra session ${sub}: session '${target}' not found. Next: list sessions with ra session list.`); process.exit(EXIT.RUNTIME); }
+    if (!found) { console.error(`ra session ${boundCliText(sub, "subcommand", "session")}: session '${boundCliText(target, "id", "session")}' not found. Next: list sessions with ra session list.`); process.exit(EXIT.RUNTIME); }
     return found;
   };
   if (sub === "list") {
     // positionals[0] is the subcommand itself; list takes no id.
     if (sessionPositionals.length > 1) {
-      usageFail(`ra session list: unexpected argument '${sessionPositionals[1]}' (list takes no session id). Usage: ${SESSION_USAGE}`);
+      usageFail(`ra session list: unexpected argument '${boundCliText(sessionPositionals[1], "argument", "session")}' (list takes no session id). Usage: ${SESSION_USAGE}`);
     }
     // Default unchanged: no --limit = every session (limit: null).
     // Ordering is newest first (updated ?? created); summaries via
@@ -1460,29 +1460,29 @@ if (args[0] === "session") {
     const s = needTarget();
     const atRaw = flagValue("--at");
     const at = atRaw === undefined ? undefined : Number(atRaw);
-    if (at !== undefined && (!Number.isInteger(at) || at < 0)) { console.error(`ra session fork: --at needs a message index >= 0 (got '${atRaw}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    if (at !== undefined && (!Number.isInteger(at) || at < 0)) { console.error(`ra session fork: --at needs a message index >= 0 (got '${boundCliText(atRaw, "--at", "session")}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
     const fork = sess.forkSession(s, at);
-    console.log(asJson ? JSON.stringify({ ok: true, action: "fork", id: fork.id, parentId: s.id, messages: fork.messages.length }, null, 2) : `${APP_NAME} session forked: ${fork.id} (from ${s.id}, ${fork.messages.length} messages)\nNext: ra --session ${fork.id}`);
+    console.log(asJson ? JSON.stringify({ ok: true, action: "fork", id: fork.id, parentId: s.id, messages: fork.messages.length }, null, 2) : `${APP_NAME} session forked: ${boundCliText(fork.id, "id", "session")} (from ${boundCliText(s.id, "id", "session")}, ${fork.messages.length} messages)\nNext: ra --session ${boundCliText(fork.id, "id", "session")}`);
     process.exit(0);
   }
   if (sub === "rewind") {
     const s = needTarget();
     const toRaw = flagValue("--to");
     const to = toRaw === undefined ? NaN : Number(toRaw);
-    if (!Number.isInteger(to) || to < 0) { console.error(`ra session rewind: --to needs a message index >= 0 (got '${toRaw ?? ""}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    if (!Number.isInteger(to) || to < 0) { console.error(`ra session rewind: --to needs a message index >= 0 (got '${boundCliText(toRaw ?? "", "--to", "session")}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
     try {
       const r = await sess.rewindSession(s, to);
-      console.log(asJson ? JSON.stringify({ ok: true, action: "rewind", id: s.id, ...r }, null, 2) : `${APP_NAME} session rewound to message ${to}: ${r.messagesRemoved} messages moved to redo, ${r.restored.length} files restored${r.deleted.length ? `, ${r.deleted.length} created files removed` : ""}. Next: ra session redo ${s.id} to undo the rewind.`);
+      console.log(asJson ? JSON.stringify({ ok: true, action: "rewind", id: s.id, ...r }, null, 2) : `${APP_NAME} session rewound to message ${to}: ${r.messagesRemoved} messages moved to redo, ${r.restored.length} files restored${r.deleted.length ? `, ${r.deleted.length} created files removed` : ""}. Next: ra session redo ${boundCliText(s.id, "id", "session")} to undo the rewind.`);
       process.exit(0);
     } catch (e) {
-      console.error(`ra session rewind: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`ra session rewind: ${boundCliText(e instanceof Error ? e.message : e, "error", "session rewind", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }
   }
   if (sub === "redo") {
     const s = needTarget();
     const r = await sess.redoSession(s);
-    if (!r) { console.error(`ra session redo: nothing to redo in session ${s.id}. Next: rewind first (ra session rewind ${s.id} --to N).`); process.exit(EXIT.RUNTIME); }
+    if (!r) { console.error(`ra session redo: nothing to redo in session ${boundCliText(s.id, "id", "session")}. Next: rewind first (ra session rewind ${boundCliText(s.id, "id", "session")} --to N).`); process.exit(EXIT.RUNTIME); }
     console.log(asJson ? JSON.stringify({ ok: true, action: "redo", id: s.id, ...r }, null, 2) : `${APP_NAME} session redo: ${r.messagesRestored} messages restored, ${r.restored.length} files restored.`);
     process.exit(0);
   }
@@ -1490,7 +1490,7 @@ if (args[0] === "session") {
     if (!target) { console.error(`ra session import: missing file. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
     const fromRaw = flagValue("--from");
     if (fromRaw !== undefined && fromRaw !== "claude-code" && fromRaw !== "codex") {
-      console.error(`ra session import: --from needs claude-code|codex (got '${fromRaw}'). Usage: ${SESSION_USAGE}`);
+      console.error(`ra session import: --from needs claude-code|codex (got '${boundCliText(fromRaw, "--from", "session")}'). Usage: ${SESSION_USAGE}`);
       process.exit(EXIT.USAGE);
     }
     try {
@@ -1511,7 +1511,7 @@ if (args[0] === "session") {
       }
       process.exit(0);
     } catch (e) {
-      console.error(`ra session import: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`ra session import: ${boundCliText(e instanceof Error ? e.message : e, "error", "session import", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }
   }
@@ -1523,7 +1523,7 @@ if (args[0] === "session") {
   if (sub === "delete") {
     const s = needTarget();
     const ok = sess.deleteSession(s.id);
-    console.log(asJson ? JSON.stringify({ ok, action: "delete", id: s.id }, null, 2) : ok ? `${APP_NAME} session deleted: ${s.id}` : `${APP_NAME} session not found: ${s.id}`);
+    console.log(asJson ? JSON.stringify({ ok, action: "delete", id: s.id }, null, 2) : ok ? `${APP_NAME} session deleted: ${boundCliText(s.id, "id", "session")}` : `${APP_NAME} session not found: ${boundCliText(s.id, "id", "session")}`);
     process.exit(ok ? 0 : 1);
   }
 }
@@ -1532,14 +1532,14 @@ if (args[0] === "mcp") {
   const MCP_USAGE = "ra mcp list|status|add <name> (--command <cmd> [--args a,b] | --url <url>)|remove <name>|debug <name>|auth <name> [--env VAR]|skills <name> (list|show <skill>|approve <skill>|revoke <skill>|files <skill>)|tasks <name> (start <operation> [label] [--args '{json}']|status <ticket>|collect <ticket>|cancel <ticket>|forget <ticket>|list) [--json]";
   const sub = args[1];
   if (!sub || !["list", "status", "add", "remove", "debug", "auth", "skills", "tasks"].includes(sub)) {
-    console.error(`ra mcp: unknown subcommand '${sub ?? ""}'. Usage: ${MCP_USAGE}`);
+    console.error(`ra mcp: unknown subcommand '${boundCliText(sub ?? "", "subcommand", "mcp")}'. Usage: ${MCP_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   validateFlags({ value: ["--command", "--args", "--url", "--env"], bool: ["--json"], maxPositional: sub === "tasks" ? 5 : sub === "skills" ? 4 : 2, usage: MCP_USAGE });
   const mcpCli = await import("./mcp-cli.ts");
   const asJson = args.includes("--json");
   let mcpConfig: import("../../anubis/src/config.ts").RaConfig;
-  try { mcpConfig = loadRaConfig(ANUBIS_HOME); } catch (e) { console.error(`ra mcp: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.CONFIG); }
+  try { mcpConfig = loadRaConfig(ANUBIS_HOME); } catch (e) { console.error(`ra mcp: ${boundCliText(e instanceof Error ? e.message : e, "error", "mcp", CLI_PROSE_MAX)}`); process.exit(EXIT.CONFIG); }
   const name = args[2];
   if (sub === "list") {
     const rows = Object.entries(mcpCli.mcpServersOf(mcpConfig)).map(([n, e]) => ({
@@ -1557,12 +1557,12 @@ if (args[0] === "mcp") {
     console.log(asJson ? JSON.stringify({ servers: rows }, null, 2) : mcpCli.formatMcpRows(rows));
     process.exit(rows.some((r) => r.status === "down") ? 1 : 0);
   }
-  if (!name) { console.error(`ra mcp ${sub}: missing server name. Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
+  if (!name) { console.error(`ra mcp ${boundCliText(sub, "subcommand", "mcp")}: missing server name. Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
   if (sub === "skills") {
     // Skills-over-MCP, digest-bound approval: content shows only when the
     // fetched bytes match the approved pin; approve is the explicit act.
     const entry = mcpCli.mcpServersOf(mcpConfig)[name];
-    if (!entry) { console.error(`ra mcp skills: server '${name}' not found. Next: ra mcp list.`); process.exit(EXIT.RUNTIME); }
+    if (!entry) { console.error(`ra mcp skills: server '${boundCliText(name, "server", "mcp")}' not found. Next: ra mcp list.`); process.exit(EXIT.RUNTIME); }
     const action = args[3];
     const skillName = args[4];
     if (!action || !["list", "show", "approve", "revoke", "files"].includes(action) || (action !== "list" && !skillName)) {
@@ -1609,7 +1609,7 @@ if (args[0] === "mcp") {
         : `ra mcp skills show: ${name}/${boundCliText(load.name, "name", "mcp skills show")} ${detail}.\nNext: inspect the server, then ra mcp skills ${name} approve ${boundCliText(load.name, "name", "mcp skills show")} to pin these exact bytes.`);
       process.exit(1);
     } catch (e) {
-      console.error(`ra mcp skills: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`ra mcp skills: ${boundCliText(e instanceof Error ? e.message : e, "error", "mcp skills", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }
   }
@@ -1617,7 +1617,7 @@ if (args[0] === "mcp") {
     // Tasks-over-MCP: start returns a ticket at once (agent keeps
     // working), status is one poll, collect by ticket name when done.
     const entry = mcpCli.mcpServersOf(mcpConfig)[name];
-    if (!entry) { console.error(`ra mcp tasks: server '${name}' not found. Next: ra mcp list.`); process.exit(EXIT.RUNTIME); }
+    if (!entry) { console.error(`ra mcp tasks: server '${boundCliText(name, "server", "mcp")}' not found. Next: ra mcp list.`); process.exit(EXIT.RUNTIME); }
     const action = args[3];
     const target = args[4];
     const label = args[5];
@@ -1676,7 +1676,7 @@ if (args[0] === "mcp") {
         : `${APP_NAME} MCP task collected: ${fmtTicket(collected.ticket)} (${collected.resultBytes} bytes)\n${JSON.stringify(collected.result, null, 2)}`);
       process.exit(0);
     } catch (e) {
-      console.error(`ra mcp tasks: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`ra mcp tasks: ${boundCliText(e instanceof Error ? e.message : e, "error", "mcp tasks", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }
   }
@@ -1689,16 +1689,16 @@ if (args[0] === "mcp") {
         ? { url }
         : { command: command!, args: flagValue("--args") ? flagValue("--args")!.split(",").map((a) => a.trim()).filter(Boolean) : [] };
       mcpCli.addMcpServer(name, entry);
-      console.log(asJson ? JSON.stringify({ ok: true, action: "add", name }, null, 2) : `${APP_NAME} MCP server added: ${name}\nNext: ra mcp status (probes it), then use MCP ${name}.<tool> in a run.`);
+      console.log(asJson ? JSON.stringify({ ok: true, action: "add", name }, null, 2) : `${APP_NAME} MCP server added: ${boundCliText(name, "server", "mcp")}\nNext: ra mcp status (probes it), then use MCP ${boundCliText(name, "server", "mcp")}.<tool> in a run.`);
       process.exit(0);
     } catch (e) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error(boundCliText(e instanceof Error ? e.message : e, "error", "mcp add", CLI_PROSE_MAX));
       process.exit(EXIT.USAGE);
     }
   }
   if (sub === "remove") {
     const ok = mcpCli.removeMcpServer(name);
-    console.log(asJson ? JSON.stringify({ ok, action: "remove", name }, null, 2) : ok ? `${APP_NAME} MCP server removed: ${name}` : `ra mcp remove: server '${name}' not found. Next: ra mcp list.`);
+    console.log(asJson ? JSON.stringify({ ok, action: "remove", name }, null, 2) : ok ? `${APP_NAME} MCP server removed: ${boundCliText(name, "server", "mcp")}` : `ra mcp remove: server '${boundCliText(name, "server", "mcp")}' not found. Next: ra mcp list.`);
     process.exit(ok ? 0 : 1);
   }
   if (sub === "debug") {
@@ -1709,10 +1709,10 @@ if (args[0] === "mcp") {
     // Guided key flow (W1-M12 shape for MCP): store an {env:VAR}
     // header template; the secret itself never enters the config.
     const entry = mcpCli.mcpServersOf(mcpConfig)[name];
-    if (!entry) { console.error(`ra mcp auth: server '${name}' not found. Next: ra mcp add ${name} --url <url> first.`); process.exit(EXIT.RUNTIME); }
-    if (!("url" in entry)) { console.log(`${APP_NAME} MCP auth: ${name} is a stdio server — credentials ride its env block in ra.json (use {env:VAR} templates). No header auth applies.`); process.exit(0); }
+    if (!entry) { console.error(`ra mcp auth: server '${boundCliText(name, "server", "mcp")}' not found. Next: ra mcp add ${boundCliText(name, "server", "mcp")} --url <url> first.`); process.exit(EXIT.RUNTIME); }
+    if (!("url" in entry)) { console.log(`${APP_NAME} MCP auth: ${boundCliText(name, "server", "mcp")} is a stdio server — credentials ride its env block in ra.json (use {env:VAR} templates). No header auth applies.`); process.exit(0); }
     const envVar = flagValue("--env") ?? `${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_TOKEN`;
-    if (!/^[A-Z][A-Z0-9_]*$/.test(envVar)) { console.error(`ra mcp auth: --env needs an env var name like MY_TOKEN (got '${envVar}'). Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
+    if (!/^[A-Z][A-Z0-9_]*$/.test(envVar)) { console.error(`ra mcp auth: --env needs an env var name like MY_TOKEN (got '${boundCliText(envVar, "--env", "mcp")}'). Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
     const { resolveConfigPath } = await import("../../anubis/src/config.ts");
     const { writeFileSync, renameSync } = await import("node:fs");
     const path = resolveConfigPath(ANUBIS_HOME);
@@ -1722,7 +1722,7 @@ if (args[0] === "mcp") {
     const tmp = `${path}.tmp.${process.pid}`;
     writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf-8");
     renameSync(tmp, path);
-    console.log(`${APP_NAME} MCP auth: ${name} now sends Authorization from {env:${envVar}}.\nNext: export ${envVar}=<token> (or add it to anubis/.env), then ra mcp status. OAuth servers: ${APP_NAME}'s MCP client runs the OAuth 2.1 PKCE flow on first connect.`);
+    console.log(`${APP_NAME} MCP auth: ${boundCliText(name, "server", "mcp")} now sends Authorization from {env:${boundCliText(envVar, "env var", "mcp")}}.\nNext: export ${boundCliText(envVar, "env var", "mcp")}=<token> (or add it to anubis/.env), then ra mcp status. OAuth servers: ${APP_NAME}'s MCP client runs the OAuth 2.1 PKCE flow on first connect.`);
     process.exit(0);
   }
 }

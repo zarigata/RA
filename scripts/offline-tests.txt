@@ -500,3 +500,4 @@ ra/tests/router-scarab-core-bounds.test.ts
 ra/tests/lanes-usage-core-bounds.test.ts
 ra/tests/decision-cache-knee-core-bounds.test.ts
 ra/tests/lane-compaction-core-bounds.test.ts
+ra/tests/permission-escalation-core-bounds.test.ts

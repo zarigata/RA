@@ -21,7 +21,7 @@ export const PERMISSIONS_RENDER_MAX_ROWS = 1_000;
 export const PERMISSIONS_RENDER_MAX_LIST = 100;
 const PERMISSIONS_TRUNC_RE = /… \[[^\]]*truncated[^\]]*\]$/;
 function boundPermissionsText(text: unknown, cap: number, what: string): string {
-  const s = typeof text === "string" ? text : String(text ?? "");
+  const s = typeof text === "string" ? text : "";
   if (s.length <= cap) return s;
   if (s.length <= cap + 160 && PERMISSIONS_TRUNC_RE.test(s)) return s;
   return `${s.slice(0, cap)}… [${what} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
@@ -34,7 +34,9 @@ export interface PermissionRow {
 }
 
 export function permissionRows(config: RaConfig, configPath: string): PermissionRow[] {
-  const rules = (config && typeof config === "object" ? config.permission?.tool : undefined) ?? {};
+  const rawRules = config && typeof config === "object" && !Array.isArray(config)
+    ? (config as { permission?: { tool?: unknown } }).permission?.tool : undefined;
+  const rules = (rawRules && typeof rawRules === "object" && !Array.isArray(rawRules) ? rawRules : {}) as Record<string, unknown>;
   const path = boundPermissionsText(configPath, PERMISSIONS_RENDER_PROSE_MAX_CHARS, "config path");
   const rows: PermissionRow[] = [];
   for (const tool of TOOL_VERBS) {

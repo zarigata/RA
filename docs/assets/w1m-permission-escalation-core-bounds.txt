@@ -1,0 +1,21 @@
+W1-m permission/escalation core bounds — measured proof 2026-12-22T23:36Z
+Probe: hostile shapes against permission.ts (toolPermission/canRunTool/resolveCapabilities/assertTool/assertBash/splitShellSegments/restrictedTools/TOOL_VERBS), approvals.ts (broker/mode/key/prefix/persisted/render), escalation.ts (sanitize/pathExcluded/loadIgnore/buildPackage/parseMentor/select/controller/run/record/verify/evaluate), permissions-view (recorded/local only, mocked surface, no model calls)
+
+Pre-fix throws/misbehaviour (probe 23:20Z):
+- toolPermission null config => raw TypeError; bogus rule value returned verbatim, canRunTool bogus+autoApprove => true (grant); resolveCapabilities null config / string whitelist / null whitelist entry => raw throw; TOOL_VERBS/PERMISSION_MODES accepted pushed poison
+- splitShellSegments/assertBash null command, bashPrefixFor/parseApprovalKey null, persistedRulesFromConfig null => raw throw
+- ApprovalBroker string persistedTools "bash" char-split => tool "b" granted; string persistedBashPrefixes "git" => prefix "g" granted "g status"; bogus surface decision "bogus" => ask() true (decision !== "deny")
+- sanitizeText null text/env, pathExcluded null path, parseMentorResponse null, buildEscalationPackage null / throwing-toString entry, evaluateCompletion null => raw throw; pathExcluded string patterns char-split => exclusion silently missed (false)
+- EscalationController NaN max/cooldown => canEscalate ok (unlimited); runIndependentVerification lastFailingTests NaN => passed true "0 failing tests"
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- permission: unreadable/invalid rule = ask (prompt/headless-deny), only exact allow/exact-true approval grants, throwing approver denies; unreadable config/role = done-only read-only, present-but-unreadable whitelist/rules/parent narrows (deny layer), invalid role value = ask capability (broker decides); assertTool/assertBash hostile = named denial, splitShellSegments non-string = null cannot-check; TOOL_VERBS frozen
+- approvals: PERMISSION_MODES/APPROVAL_CHOICES frozen, invalid mode = ask (ctor + setMode + brokerFromConfig), string persisted grants = empty (array/Set-of-strings only), bogus/throwing surface decision = deny with named lastDenial, throwing event sink swallowed, unreadable request = deny, parseApprovalKey non-string = null, render/editDiff hostile-safe (width/maxLines clamped)
+- escalation: sanitize non-string = empty, env unreadable entries skipped; pathExcluded unreadable = exclude-all, loadIgnorePatterns unreadable cwd = built-ins + "*"; buildPackage unreadable = empty/exclude-all, string-only lists; parseMentor non-string = ok:false, string-only arrays; selectEscalation unreadable/bogus level/hostile registry = denied, est tokens clamped; controller NaN/negative/unreadable cap = 0, NaN step denied; verification NaN/string/negative failing evidence = fail, evaluateCompletion only exact-true claim+pass accepts; runEscalation/recordOutcome unreadable = denied/no-op, journal sink swallowed
+- normal behaviour byte-identical (neighbour suites green)
+
+Tests: ra/tests/permission-escalation-core-bounds.test.ts 14 pass/0 fail (148 expects); negative control pre-fix 0 pass/14 fail; registered offline
+Neighbours: permission+permission-matrix+approvals+board-approval-focus+escalation+escalation-read-bounds+new 102 pass/0 fail (678 expects); brand-inventory regen'd 12/0
+full ra offline: INCOMPLETE at 23:44Z hard clock (1,314 pass/0 fail banked when stopped; next iteration re-verify)
+anubis full: 524 pass/5 skip/0 fail (53 files)
+No visible surface changed, no screenshots.

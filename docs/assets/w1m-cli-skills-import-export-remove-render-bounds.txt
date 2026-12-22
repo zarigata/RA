@@ -1,0 +1,10 @@
+W1-m cli skills import/export/remove render bounds — measured proof
+2026-12-22 loop iteration 1046Z. Recorded/mocked shapes only, no paid runs.
+
+Old inline cli.ts shape (100K-char fields, 1,000 scripts/tampered/underneath):
+  remove plan old-shape render: 400,837,107 chars (replicated old template)
+Fix PROVISIONAL in ra/src/cli-output.ts: identifier 512 / prose 2,048 /
+rows 100, scripts join 10; truncation/omission named, normal output
+byte-identical (pinned), --json untouched, confirm prompt bounded.
+Post-fix hostile plan/import/export asserted <600K/<300K/<300K chars
+in ra/tests/cli-skills-import-export-remove-render-bounds.test.ts (6 tests).

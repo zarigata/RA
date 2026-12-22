@@ -5,7 +5,7 @@ import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, Co
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
-import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli } from "./cli-output.ts";
+import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSkillRemovePlanCli, formatSkillRemoveResultCli, formatSkillImportResultCli, formatSkillExportResultCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
@@ -2780,16 +2780,7 @@ if (args[0] === "skills") {
             },
           })
         : importSkill(source, importOpts);
-      console.log(
-        asJson
-          ? JSON.stringify(result, null, 2)
-          : [
-              `skill '${result.name}' imported (untrusted) from ${result.source}`,
-              `installed: ${result.installedPath} (${result.files.length} file${result.files.length === 1 ? "" : "s"})`,
-              ...result.warnings.map((w) => `note: ${w}`),
-              `check it with: ra skills show ${result.name}`,
-            ].join("\n"),
-      );
+      console.log(asJson ? JSON.stringify(result, null, 2) : formatSkillImportResultCli(result));
       process.exit(EXIT.OK);
     } catch (e) {
       console.error(e instanceof Error ? e.message : String(e));
@@ -2808,14 +2799,7 @@ if (args[0] === "skills") {
     const { exportSkill, SkillExportError } = await import("./skills-export.ts");
     try {
       const result = exportSkill(name, dest, { cwd: skillCwd, force: args.includes("--force") });
-      console.log(
-        asJson
-          ? JSON.stringify(result, null, 2)
-          : [
-              `skill '${result.name}' exported (${result.source}) to ${result.exportedPath} (${result.files.length} file${result.files.length === 1 ? "" : "s"})`,
-              ...result.warnings.map((w) => `note: ${w}`),
-            ].join("\n"),
-      );
+      console.log(asJson ? JSON.stringify(result, null, 2) : formatSkillExportResultCli(result));
       process.exit(EXIT.OK);
     } catch (e) {
       console.error(e instanceof Error ? e.message : String(e));
@@ -2839,30 +2823,9 @@ if (args[0] === "skills") {
       const removeOpts = { cwd: skillCwd, ...(args.includes("--project") ? { origin: "project" as const } : {}) };
       const plan = planSkillRemoval(name, removeOpts);
       const t = plan.target;
-      const lines = [
-        `skill '${plan.name}' [${plan.origin}]${t.description ? ` — ${t.description}` : ""}`,
-        `folder: ${t.dir} (${plan.fileCount} file${plan.fileCount === 1 ? "" : "s"}, ${plan.totalBytes} bytes)`,
-        `sha256: ${plan.skillMdSha256}`,
-      ];
-      if (t.problem) lines.push(`note: this copy is broken and refused by discovery: ${t.problem}`);
-      if (t.imported) {
-        lines.push(`imported (untrusted) from ${t.imported.source}${t.imported.finalUrl && t.imported.finalUrl !== t.imported.source ? ` (final: ${t.imported.finalUrl})` : ""} on ${t.imported.importedAt}${t.imported.scripts.length ? `; scripts inert, deleted with the folder: ${t.imported.scripts.join(", ")}` : ""}`);
-        for (const tampered of t.imported.tampered) lines.push(`! ${tampered}`);
-      }
-      lines.push(plan.usage
-        ? `used ${plan.usage.total} time${plan.usage.total === 1 ? "" : "s"} (last ${plan.usage.lastAt.slice(0, 10)}); usage history is kept, labelled '${plan.name}', after removal`
-        : "used: never yet (no usage history to keep)");
-      if (!plan.visible && plan.hiddenBy.length) {
-        lines.push(`note: this copy is hidden behind the ${plan.hiddenBy[0]!.source} copy (${plan.hiddenBy[0]!.dir}) — removing it will not change which '${plan.name}' ${APP_NAME} uses`);
-      } else if (plan.underneath.length) {
-        const under = plan.underneath[0]!;
-        lines.push(`note: underneath is the ${under.source} copy (${under.dir})${under.description ? ` — ${under.description}` : ""}${under.problem ? ` (broken: ${under.problem})` : ""}; removing this copy reveals it and ${APP_NAME} will use that one`);
-        for (const extra of plan.underneath.slice(1)) lines.push(`note: also underneath: ${extra.source} copy (${extra.dir})`);
-      } else {
-        lines.push(`note: no other copy underneath — ${APP_NAME} will forget '${plan.name}' entirely until it is added again`);
-      }
+      const lines = formatSkillRemovePlanCli(APP_NAME, plan);
       // Plan stays visible in --json mode too, on stderr.
-      if (asJson) console.error(lines.join("\n")); else console.log(lines.join("\n"));
+      if (asJson) console.error(lines); else console.log(lines);
       if (!args.includes("--yes")) {
         if (!process.stdin.isTTY) {
           console.error(`ra skills remove: not a terminal and no --yes — nothing removed. Re-run with --yes to confirm.`);
@@ -2872,7 +2835,7 @@ if (args[0] === "skills") {
         const rl = createInterface({ input: process.stdin, output: asJson ? process.stderr : process.stdout });
         let answer: string;
         try {
-          answer = await rl.question(`Remove skill '${plan.name}' (${t.dir})? [y/N] `);
+          answer = await rl.question(`Remove skill '${boundCliText(plan.name, "name", "skills remove")} (${boundCliText(t.dir, "dir", "skills remove")})? [y/N] `);
         } finally {
           rl.close();
         }
@@ -2882,21 +2845,7 @@ if (args[0] === "skills") {
         }
       }
       const result = executeSkillRemoval(plan, removeOpts);
-      console.log(
-        asJson
-          ? JSON.stringify(result, null, 2)
-          : [
-              `skill '${result.name}' removed: ${result.removedDir} (${result.fileCount} file${result.fileCount === 1 ? "" : "s"})`,
-              result.wasVisible
-                ? result.revealed
-                  ? `revealed: the ${result.revealed.source} copy (${result.revealed.dir}) is now the '${result.name}' ${APP_NAME} uses`
-                  : `no copy remains — add it again any time with: ra skills import`
-                : `the visible '${result.name}' is unchanged (${result.revealed?.dir ?? "none"})`,
-              result.usageKept
-                ? `usage history kept: ${result.usageKept.total} past use${result.usageKept.total === 1 ? "" : "s"} stay labelled '${result.name}'`
-                : `usage history: none to keep`,
-            ].join("\n"),
-      );
+      console.log(asJson ? JSON.stringify(result, null, 2) : formatSkillRemoveResultCli(APP_NAME, result));
       process.exit(EXIT.OK);
     } catch (e) {
       console.error(e instanceof Error ? e.message : String(e));

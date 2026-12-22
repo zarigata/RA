@@ -411,6 +411,79 @@ export function formatSkillShowCli(skill: any, usage: { total: number; lastAt: s
   return `${boundCliField(s.name, "name", "skills show")} [${boundCliField(s.source, "source", "skills show")}] — ${boundCliField(s.description, "description", "skills show", CLI_PROSE_MAX)}\npath: ${boundCliField(s.path, "path", "skills show")}${s.whenToUse ? `\nwhen: ${boundCliField(s.whenToUse, "whenToUse", "skills show", CLI_PROSE_MAX)}` : ""}${prov}\nused: ${usage ? `${cliNum(usage.total)} time${usage.total === 1 ? "" : "s"} (last ${boundCliField(usage.lastAt, "lastAt", "skills show")})` : "never yet"}\n\n${body}`;
 }
 
+/* W1-m residual (PROVISIONAL, 2026-12-22): skills remove plan +
+ * result rendered disk-controlled name/description/dir/problem/
+ * provenance/scripts/tampered/underneath whole and uncapped inline
+ * in cli.ts (old shape 400,837,107 chars at 100K fields x 1,000
+ * rows). Identifier 512 / prose 2,048 / rows 100, scripts join 10;
+ * truncation/omission named, normal output byte-identical,
+ * --json untouched. */
+export function formatSkillRemovePlanCli(appName: string, plan: any): string {
+  const p = plan ?? {};
+  const t = p.target ?? {};
+  const name = boundCliField(p.name, "name", "skills remove");
+  const lines = [
+    `skill '${name}' [${boundCliField(p.origin, "origin", "skills remove")}]${t.description ? ` — ${boundCliField(t.description, "description", "skills remove", CLI_PROSE_MAX)}` : ""}`,
+    `folder: ${boundCliField(t.dir, "dir", "skills remove")} (${cliNum(p.fileCount)} file${p.fileCount === 1 ? "" : "s"}, ${cliNum(p.totalBytes)} bytes)`,
+    `sha256: ${boundCliField(p.skillMdSha256, "sha256", "skills remove")}`,
+  ];
+  if (t.problem) lines.push(`note: this copy is broken and refused by discovery: ${boundCliField(t.problem, "problem", "skills remove", CLI_PROSE_MAX)}`);
+  if (t.imported) {
+    const imp = t.imported;
+    lines.push(`imported (untrusted) from ${boundCliField(imp.source, "source", "skills remove")}${imp.finalUrl && imp.finalUrl !== imp.source ? ` (final: ${boundCliField(imp.finalUrl, "finalUrl", "skills remove")})` : ""} on ${boundCliField(imp.importedAt, "importedAt", "skills remove")}${cliRows(imp.scripts).length ? `; scripts inert, deleted with the folder: ${boundCliJoin(imp.scripts, "skills remove", ", ", "scripts", 512, 10)}` : ""}`);
+    lines.push(...cliBoundedLines(cliRows(imp.tampered), "tamper notes", "skills remove", (x) => `! ${boundCliField(x, "tampered", "skills remove", CLI_PROSE_MAX)}`));
+  }
+  lines.push(p.usage
+    ? `used ${cliNum(p.usage.total)} time${p.usage.total === 1 ? "" : "s"} (last ${boundCliField(p.usage.lastAt, "lastAt", "skills remove").slice(0, 10)}); usage history is kept, labelled '${name}', after removal`
+    : "used: never yet (no usage history to keep)");
+  const hiddenBy = cliRows(p.hiddenBy) as Array<any>;
+  const underneath = cliRows(p.underneath) as Array<any>;
+  if (!p.visible && hiddenBy.length) {
+    lines.push(`note: this copy is hidden behind the ${boundCliField(hiddenBy[0]?.source, "source", "skills remove")} copy (${boundCliField(hiddenBy[0]?.dir, "dir", "skills remove")}) — removing it will not change which '${name}' ${appName} uses`);
+  } else if (underneath.length) {
+    const under = underneath[0] ?? {};
+    lines.push(`note: underneath is the ${boundCliField(under.source, "source", "skills remove")} copy (${boundCliField(under.dir, "dir", "skills remove")})${under.description ? ` — ${boundCliField(under.description, "description", "skills remove", CLI_PROSE_MAX)}` : ""}${under.problem ? ` (broken: ${boundCliField(under.problem, "problem", "skills remove", CLI_PROSE_MAX)})` : ""}; removing this copy reveals it and ${appName} will use that one`);
+    lines.push(...cliBoundedLines(underneath.slice(1), "underneath copies", "skills remove", (extra: any) => `note: also underneath: ${boundCliField(extra?.source, "source", "skills remove")} copy (${boundCliField(extra?.dir, "dir", "skills remove")})`));
+  } else {
+    lines.push(`note: no other copy underneath — ${appName} will forget '${name}' entirely until it is added again`);
+  }
+  return lines.join("\n");
+}
+export function formatSkillImportResultCli(result: any): string {
+  const r = result ?? {};
+  const name = boundCliField(r.name, "name", "skills import");
+  const files = cliRows(r.files).length;
+  return [
+    `skill '${name}' imported (untrusted) from ${boundCliField(r.source, "source", "skills import")}`,
+    `installed: ${boundCliField(r.installedPath, "installedPath", "skills import")} (${files} file${files === 1 ? "" : "s"})`,
+    ...cliBoundedLines(cliRows(r.warnings), "warnings", "skills import", (w) => `note: ${boundCliField(w, "warning", "skills import", CLI_PROSE_MAX)}`),
+    `check it with: ra skills show ${name}`,
+  ].join("\n");
+}
+export function formatSkillExportResultCli(result: any): string {
+  const r = result ?? {};
+  const files = cliRows(r.files).length;
+  return [
+    `skill '${boundCliField(r.name, "name", "skills export")}' exported (${boundCliField(r.source, "source", "skills export")}) to ${boundCliField(r.exportedPath, "exportedPath", "skills export")} (${files} file${files === 1 ? "" : "s"})`,
+    ...cliBoundedLines(cliRows(r.warnings), "warnings", "skills export", (w) => `note: ${boundCliField(w, "warning", "skills export", CLI_PROSE_MAX)}`),
+  ].join("\n");
+}
+export function formatSkillRemoveResultCli(appName: string, result: any): string {
+  const r = result ?? {};
+  const name = boundCliField(r.name, "name", "skills remove");
+  return [
+    `skill '${name}' removed: ${boundCliField(r.removedDir, "removedDir", "skills remove")} (${cliNum(r.fileCount)} file${r.fileCount === 1 ? "" : "s"})`,
+    r.wasVisible
+      ? r.revealed
+        ? `revealed: the ${boundCliField(r.revealed.source, "source", "skills remove")} copy (${boundCliField(r.revealed.dir, "dir", "skills remove")}) is now the '${name}' ${appName} uses`
+        : `no copy remains — add it again any time with: ra skills import`
+      : `the visible '${name}' is unchanged (${r.revealed?.dir ? boundCliField(r.revealed.dir, "dir", "skills remove") : "none"})`,
+    r.usageKept
+      ? `usage history kept: ${cliNum(r.usageKept.total)} past use${r.usageKept.total === 1 ? "" : "s"} stay labelled '${name}'`
+      : `usage history: none to keep`,
+  ].join("\n");
+}
+
 /* W1-m residual (PROVISIONAL): cli.ts mcp/harness/legion/workflow/
  * session inline joins + listing renders had the same uncapped
  * hostile disk/config/server shape. Identifier 512 / prose 2,048 /

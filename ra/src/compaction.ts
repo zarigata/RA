@@ -203,22 +203,55 @@ export function parseNarrativeSections(text: string): { intent: string; decision
   return { intent, decisions: bulletLines(decisions), pending: bulletLines(pending) };
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): summary/reinjection
+ *  fields echoed whole, rows uncapped, threw on null — 10K-char
+ *  fields x 1K rows rendered summary 50,025,089 / reinjection
+ *  20,013,177 chars on 03d98b1 (10K rows OOM-killed the probe).
+ *  Intent/narrative prose 8,192 (upstream fallback slice is 2,000;
+ *  headroom so a real intent is never clipped), bullets 2,048,
+ *  rows 100/section mirror prior render caps; reinjection body
+ *  262,144 matches the instruction-cap ceiling, total render
+ *  budget 1,048,576, so a legitimate re-injection is never clipped. Truncation/omission named,
+ *  normal output byte-identical, already-marked text
+ *  un-re-truncated, hostile shapes render. */
+export const SUMMARY_RENDER_INTENT_MAX_CHARS = 8_192;
+export const SUMMARY_RENDER_BULLET_MAX_CHARS = 2_048;
+export const SUMMARY_RENDER_ROWS_MAX = 100;
+export const REINJECTION_RENDER_NAME_MAX_CHARS = 512;
+export const REINJECTION_RENDER_BODY_MAX_CHARS = 262_144;
+export const REINJECTION_RENDER_ROWS_MAX = 100;
+export const REINJECTION_RENDER_TOTAL_MAX_CHARS = 1_048_576;
+const COMPACTION_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundCompactionRender(text: unknown, label: string, cap: number): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (str.length <= cap || (str.length <= cap + 128 && COMPACTION_RENDER_MARKED_RE.test(str))) return str;
+  return `${str.slice(0, cap)}… [${label} truncated in render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+const compactionArr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+
 /** Render the full six-section structured summary. */
 export function renderStructuredSummary(s: StructuredSummary): string {
-  const bullets = (xs: string[], empty: string) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : `- ${empty}`);
+  const sum: any = s ?? {};
+  const bullets = (raw: unknown, empty: string, label: string) => {
+    const xs = compactionArr(raw);
+    if (!xs.length) return `- ${empty}`;
+    const shown = xs.slice(0, SUMMARY_RENDER_ROWS_MAX).map((x) => `- ${boundCompactionRender(x, label, SUMMARY_RENDER_BULLET_MAX_CHARS)}`);
+    if (xs.length > shown.length) shown.push(`- (${xs.length - shown.length} more ${label}(s) omitted in render: ${SUMMARY_RENDER_ROWS_MAX}-row cap)`);
+    return shown.join("\n");
+  };
   return [
     "## Intent",
-    s.intent || "(not recorded)",
+    boundCompactionRender(sum.intent, "intent", SUMMARY_RENDER_INTENT_MAX_CHARS) || "(not recorded)",
     "## Decisions",
-    bullets(s.decisions, "(none recorded)"),
+    bullets(sum.decisions, "(none recorded)", "decision"),
     "## Files touched",
-    bullets(s.filesTouched, "(none)"),
+    bullets(sum.filesTouched, "(none)", "file"),
     "## Errors and fixes",
-    bullets(s.errorsAndFixes, "(none)"),
+    bullets(sum.errorsAndFixes, "(none)", "error"),
     "## Pending",
-    bullets(s.pending, "(none recorded)"),
+    bullets(sum.pending, "(none recorded)", "pending"),
     "## Verbatim rules",
-    bullets(s.verbatimRules, "(none stated)"),
+    bullets(sum.verbatimRules, "(none stated)", "rule"),
   ].join("\n");
 }
 
@@ -361,7 +394,19 @@ export function buildReinjectionSet(opts: ReinjectionOptions): ReinjectionItem[]
 
 /** Render the re-injection set as the post-compaction user message. */
 export function renderReinjection(items: ReinjectionItem[]): string {
-  const parts = items.map((i) => `### ${i.kind}: ${i.name}\n${i.body}`);
+  const list = compactionArr(items);
+  const parts: string[] = [];
+  let total = 0;
+  let shown = 0;
+  for (const raw of list.slice(0, REINJECTION_RENDER_ROWS_MAX)) {
+    const i: any = raw ?? {};
+    const part = `### ${boundCompactionRender(i.kind, "kind", REINJECTION_RENDER_NAME_MAX_CHARS)}: ${boundCompactionRender(i.name, "name", REINJECTION_RENDER_NAME_MAX_CHARS)}\n${boundCompactionRender(i.body, "body", REINJECTION_RENDER_BODY_MAX_CHARS)}`;
+    if (shown > 0 && total + part.length > REINJECTION_RENDER_TOTAL_MAX_CHARS) break;
+    parts.push(part);
+    total += part.length;
+    shown++;
+  }
+  if (list.length > shown) parts.push(`(${list.length - shown} more reinjection item(s) omitted in render: ${REINJECTION_RENDER_ROWS_MAX}-row / ${REINJECTION_RENDER_TOTAL_MAX_CHARS}-char total cap)`);
   return [
     "[RA compaction re-injection — project instructions, active plan, and recently edited files, re-read from disk after compaction. These override anything the summary paraphrased.]",
     ...parts,

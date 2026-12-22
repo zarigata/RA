@@ -474,21 +474,63 @@ export function buildPlan(def: WorkflowDef, inputs: Record<string, unknown> = {}
   };
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): plan fields echoed
+ *  whole, waves/steps/children/scopes/deps uncapped, threw on null —
+ *  10K-char fields (10 waves x 10 steps, 10 scopes/deps/children)
+ *  rendered 165,089,737 chars on 03d98b1. Identifier 512 / prose
+ *  2,048 (title 512, kind 128, lane 256, note/joined scope/dep
+ *  lists 1,024, child scope list 512) / rows 100 per
+ *  section (children 25/step) mirror prior render caps;
+ *  truncation/omission named, normal plans byte-identical,
+ *  already-marked text un-re-truncated, hostile shapes render. */
+export const PLAN_RENDER_ID_MAX_CHARS = 512;
+export const PLAN_RENDER_PROSE_MAX_CHARS = 2_048;
+export const PLAN_RENDER_ROWS_MAX = 100;
+export const PLAN_RENDER_CHILDREN_MAX = 25;
+const PLAN_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundPlanRender(text: unknown, label: string, cap: number): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (str.length <= cap || (str.length <= cap + 128 && PLAN_RENDER_MARKED_RE.test(str))) return str;
+  return `${str.slice(0, cap)}… [${label} truncated in render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+const planArr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+const planNum = (v: unknown): string =>
+  typeof v === "number" && Number.isFinite(v) ? String(v) : boundPlanRender(v, "number", PLAN_RENDER_ID_MAX_CHARS);
+function planIdList(v: unknown, label: string, cap = 1_024): string {
+  const xs = planArr(v);
+  const shown = xs.slice(0, PLAN_RENDER_ROWS_MAX).map((x) => boundPlanRender(x, label, PLAN_RENDER_ID_MAX_CHARS));
+  if (xs.length > shown.length) shown.push(`(${xs.length - shown.length} more ${label}(s) omitted in render: ${PLAN_RENDER_ROWS_MAX}-row cap)`);
+  return boundPlanRender(shown.join(", "), `${label} list`, cap);
+}
+
 /** Human-readable dry-run plan. */
 export function renderPlan(def: WorkflowDef, plan: WorkflowPlan): string {
+  const d: any = def ?? {};
+  const pl: any = plan ?? {};
   const lines = [
-    `workflow ${def.name} — ${def.description}`,
-    `budget: ${plan.totalStepBudget} of ${plan.budgetTokens} tokens declared across steps`,
+    `workflow ${boundPlanRender(d.name, "name", PLAN_RENDER_ID_MAX_CHARS)} — ${boundPlanRender(d.description, "description", PLAN_RENDER_PROSE_MAX_CHARS)}`,
+    `budget: ${planNum(pl.totalStepBudget)} of ${planNum(pl.budgetTokens)} tokens declared across steps`,
   ];
-  plan.waves.forEach((wave, i) => {
+  const waves = planArr(pl.waves);
+  waves.slice(0, PLAN_RENDER_ROWS_MAX).forEach((wave, i) => {
     lines.push(`wave ${i + 1}:`);
-    for (const step of wave) {
-      lines.push(`  ${step.id} [${step.kind}] ${step.title} · lane ${step.lane} · budget ${step.budgetTokens} tok${step.scopes.length ? ` · scopes ${step.scopes.join(", ")}` : ""}${step.deps.length ? ` · after ${step.deps.join(", ")}` : ""}`);
-      for (const child of step.children ?? []) {
-        lines.push(`    ${child.id} [${child.kind}] ${child.title} · lane ${child.lane} · budget ${child.budgetTokens} tok${child.scopes.length ? ` · scopes ${child.scopes.join(", ")}` : ""}`);
+    const steps = planArr(wave);
+    for (const rawStep of steps.slice(0, PLAN_RENDER_ROWS_MAX)) {
+      const step: any = rawStep ?? {};
+      const scopes = planArr(step.scopes);
+      const deps = planArr(step.deps);
+      lines.push(`  ${boundPlanRender(step.id, "id", PLAN_RENDER_ID_MAX_CHARS)} [${boundPlanRender(step.kind, "kind", 128)}] ${boundPlanRender(step.title, "title", PLAN_RENDER_ID_MAX_CHARS)} · lane ${boundPlanRender(step.lane, "lane", 256)} · budget ${planNum(step.budgetTokens)} tok${scopes.length ? ` · scopes ${planIdList(scopes, "scope")}` : ""}${deps.length ? ` · after ${planIdList(deps, "dep")}` : ""}`);
+      const children = planArr(step.children);
+      for (const rawChild of children.slice(0, PLAN_RENDER_CHILDREN_MAX)) {
+        const child: any = rawChild ?? {};
+        const childScopes = planArr(child.scopes);
+        lines.push(`    ${boundPlanRender(child.id, "id", PLAN_RENDER_ID_MAX_CHARS)} [${boundPlanRender(child.kind, "kind", 128)}] ${boundPlanRender(child.title, "title", PLAN_RENDER_ID_MAX_CHARS)} · lane ${boundPlanRender(child.lane, "lane", 256)} · budget ${planNum(child.budgetTokens)} tok${childScopes.length ? ` · scopes ${planIdList(childScopes, "scope", PLAN_RENDER_ID_MAX_CHARS)}` : ""}`);
       }
-      if (step.note) lines.push(`    note: ${step.note}`);
+      if (children.length > PLAN_RENDER_CHILDREN_MAX) lines.push(`    (${children.length - PLAN_RENDER_CHILDREN_MAX} more child step(s) omitted in render: ${PLAN_RENDER_CHILDREN_MAX}-row cap)`);
+      if (step.note) lines.push(`    note: ${boundPlanRender(step.note, "note", 1_024)}`);
     }
+    if (steps.length > PLAN_RENDER_ROWS_MAX) lines.push(`  (${steps.length - PLAN_RENDER_ROWS_MAX} more step(s) omitted in render: ${PLAN_RENDER_ROWS_MAX}-row cap)`);
   });
+  if (waves.length > PLAN_RENDER_ROWS_MAX) lines.push(`(${waves.length - PLAN_RENDER_ROWS_MAX} more wave(s) omitted in render: ${PLAN_RENDER_ROWS_MAX}-row cap)`);
   return lines.join("\n");
 }

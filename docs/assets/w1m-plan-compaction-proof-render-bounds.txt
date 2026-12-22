@@ -1,0 +1,23 @@
+W1-m render bounds — measured 2026-12-22 (loop iteration 0446Z)
+Surfaces: renderPlan (workflows/validate.ts),
+renderStructuredSummary + renderReinjection (compaction.ts),
+renderProofReport (packs/proof.ts). renderProfileEntry
+(legion/pilot.ts) deliberately excluded: it generates source code,
+truncation would corrupt the matrix entry.
+Hostile input: 10,000-char fields; plan 10 waves x 10 steps with
+10 scopes/deps/children each, others 1,000 rows per section.
+Pre-fix (03d98b1): plan 165,089,737 chars; summary 50,025,089;
+reinjection 20,013,177; proof 50,100,772. All threw on null.
+A 10,000-row probe was OOM-killed before printing.
+Fix PROVISIONAL: identifier 512, prose 2,048 (plan title 512,
+kind 128, lane 256, note/joined scope/dep lists 1,024, child
+scope list 512; summary intent / proof narrative 8,192;
+reinjection body 262,144 = instruction-cap ceiling, total
+render budget 1,048,576), rows 100 per section (plan children
+25/step). Truncation/omission named, normal output
+byte-identical, already-marked text un-re-truncated, hostile
+shapes render instead of throwing.
+Post-fix same inputs: plan 2,800,037; summary 1,068,418;
+reinjection 1,048,770; proof 459,764. Null shapes render
+(54 / 173 / 177 / 2,024 chars).
+No UI surface changed, no screenshots.

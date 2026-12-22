@@ -372,19 +372,48 @@ export async function runFleetProof(pack: ProjectPack, opts: { emitTree?: TreeEm
   };
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): proof fields echoed
+ *  whole, inventory rows uncapped, threw on null — 10K-char fields x
+ *  1K rows rendered 50,100,772 chars on 03d98b1. Identifier 512 /
+ *  detail 2,048 / narrative 8,192 / rows 100 mirror prior render
+ *  caps; truncation/omission named, normal reports byte-identical,
+ *  already-marked text un-re-truncated, hostile shapes render. */
+export const PROOF_RENDER_ID_MAX_CHARS = 512;
+export const PROOF_RENDER_DETAIL_MAX_CHARS = 2_048;
+export const PROOF_RENDER_NARRATIVE_MAX_CHARS = 8_192;
+export const PROOF_RENDER_ROWS_MAX = 100;
+const PROOF_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundProofRender(text: unknown, label: string, cap: number): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (str.length <= cap || (str.length <= cap + 128 && PROOF_RENDER_MARKED_RE.test(str))) return str;
+  return `${str.slice(0, cap)}… [${label} truncated in render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+const proofNum = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const proofCell = (v: unknown): string =>
+  typeof v === "number" && Number.isFinite(v) ? String(v) : boundProofRender(v, "number", PROOF_RENDER_ID_MAX_CHARS);
+
 /** Render the compressed report artifact (benchmarks/*.md). */
 export function renderProofReport(r: FleetProofResult, date: string, batteryCommand: string): string {
-  const b = r.baseline.totals;
-  const l = r.legion.totals;
+  const rep: any = r ?? {};
+  const b: any = rep.baseline?.totals ?? {};
+  const l: any = rep.legion?.totals ?? {};
+  const before: any = rep.before ?? {};
+  const after: any = rep.after ?? {};
+  const pack = boundProofRender(rep.pack, "pack", PROOF_RENDER_ID_MAX_CHARS);
   const pct = (a: number, c: number) => (c ? `${(((a - c) / c) * 100).toFixed(0)}%` : "—");
-  const bTok = b.tokensIn + b.tokensOut;
-  const lTok = l.tokensIn + l.tokensOut;
-  const rows = r.inventory.items
-    .map((i) => `| ${i.label} | ${i.group} | ${i.kind} | ${i.count == null ? "—" : i.count.toLocaleString("en-US")}${i.countLabel ? ` ${i.countLabel}` : ""} | ${i.detail.replace(/\|/g, "\\|")} |`)
-    .join("\n");
-  return `# Fleet pack proof — ${r.pack} test-surface inventory (${date})
+  const bTok = proofNum(b.tokensIn) + proofNum(b.tokensOut);
+  const lTok = proofNum(l.tokensIn) + proofNum(l.tokensOut);
+  const items: any[] = Array.isArray(rep.inventory?.items) ? rep.inventory.items : [];
+  const rowLines = items.slice(0, PROOF_RENDER_ROWS_MAX).map((raw) => {
+    const i: any = raw ?? {};
+    const count = i.count == null ? "—" : typeof i.count === "number" && Number.isFinite(i.count) ? i.count.toLocaleString("en-US") : boundProofRender(i.count, "count", PROOF_RENDER_ID_MAX_CHARS);
+    return `| ${boundProofRender(i.label, "label", PROOF_RENDER_ID_MAX_CHARS)} | ${boundProofRender(i.group, "group", PROOF_RENDER_ID_MAX_CHARS)} | ${boundProofRender(i.kind, "kind", PROOF_RENDER_ID_MAX_CHARS)} | ${count}${i.countLabel ? ` ${boundProofRender(i.countLabel, "countLabel", PROOF_RENDER_ID_MAX_CHARS)}` : ""} | ${boundProofRender(i.detail, "detail", PROOF_RENDER_DETAIL_MAX_CHARS).replace(/\|/g, "\\|")} |`;
+  });
+  if (items.length > PROOF_RENDER_ROWS_MAX) rowLines.push(`| (${items.length - PROOF_RENDER_ROWS_MAX} more inventory item(s) omitted in render: ${PROOF_RENDER_ROWS_MAX}-row cap) | | | | |`);
+  const rows = rowLines.join("\n");
+  return `# Fleet pack proof — ${pack} test-surface inventory (${boundProofRender(date, "date", PROOF_RENDER_ID_MAX_CHARS)})
 
-Task: inventory the ${r.pack} test surface through the \`${r.pack}\`
+Task: inventory the ${pack} test surface through the \`${pack}\`
 pack's inventory spec, read-only. Single-agent recorded baseline vs
 Legion, same task, same tools.
 
@@ -397,34 +426,34 @@ artifacts/results, not from LLM prose.
 
 ## Inventory (from Legion tool workers)
 
-${r.narrative}
+${boundProofRender(rep.narrative, "narrative", PROOF_RENDER_NARRATIVE_MAX_CHARS)}
 
 | Item | Group | Kind | Count | Detail |
 |---|---|---|---|---|
 ${rows}
 
-- Battery: \`${batteryCommand}\` (pack \`suites.battery\`, write-class)
+- Battery: \`${boundProofRender(batteryCommand, "batteryCommand", PROOF_RENDER_ID_MAX_CHARS)}\` (pack \`suites.battery\`, write-class)
 
 ## Numbers
 
 | | Baseline (single agent) | Legion |
 |---|---|---|
-| Subagents | ${b.subagents} | ${l.subagents} |
-| Tool workers | ${b.toolWorkers} | ${l.toolWorkers} |
-| LLM calls | ${b.llmCalls} | ${l.llmCalls} |
+| Subagents | ${proofCell(b.subagents)} | ${proofCell(l.subagents)} |
+| Tool workers | ${proofCell(b.toolWorkers)} | ${proofCell(l.toolWorkers)} |
+| LLM calls | ${proofCell(b.llmCalls)} | ${proofCell(l.llmCalls)} |
 | Tokens total | ${bTok.toLocaleString("en-US")} | ${lTok.toLocaleString("en-US")} (${pct(lTok, bTok)}) |
-| Wall clock (recorded lanes) | ${b.wallMs}ms | ${l.wallMs}ms |
-| Cache hits | ${b.cacheHits} | ${l.cacheHits} |
-| Denied | ${b.denied} | ${l.denied} |
+| Wall clock (recorded lanes) | ${proofCell(b.wallMs)}ms | ${proofCell(l.wallMs)}ms |
+| Cache hits | ${proofCell(b.cacheHits)} | ${proofCell(l.cacheHits)} |
+| Denied | ${proofCell(b.denied)} | ${proofCell(l.denied)} |
 
 ## Fleet-tree untouched evidence
 
-- HEAD before: \`${r.before.head}\`
-- HEAD after: \`${r.after.head}\`
-- Porcelain before: ${r.before.porcelainLines} lines · sha256 \`${r.before.porcelainHash.slice(0, 16)}…\`
-- Porcelain after: ${r.after.porcelainLines} lines · sha256 \`${r.after.porcelainHash.slice(0, 16)}…\`
-- Identical: **${r.treeUntouched ? "yes" : "no — see drift note"}**
-${r.treeUntouched ? "" : "- Drift note: the fleet tree changed during the proof window. Every proof tool is read-class (gate-checked before the run; no write-flagged tasks, no worktrees), so drift is attributable to the fleet project's own crews, not to this proof. Porcelain text is in the JSON companion."}
+- HEAD before: \`${boundProofRender(before.head, "head", PROOF_RENDER_ID_MAX_CHARS)}\`
+- HEAD after: \`${boundProofRender(after.head, "head", PROOF_RENDER_ID_MAX_CHARS)}\`
+- Porcelain before: ${proofCell(before.porcelainLines)} lines · sha256 \`${boundProofRender(before.porcelainHash, "porcelainHash", PROOF_RENDER_ID_MAX_CHARS).slice(0, 16)}…\`
+- Porcelain after: ${proofCell(after.porcelainLines)} lines · sha256 \`${boundProofRender(after.porcelainHash, "porcelainHash", PROOF_RENDER_ID_MAX_CHARS).slice(0, 16)}…\`
+- Identical: **${rep.treeUntouched ? "yes" : "no — see drift note"}**
+${rep.treeUntouched ? "" : "- Drift note: the fleet tree changed during the proof window. Every proof tool is read-class (gate-checked before the run; no write-flagged tasks, no worktrees), so drift is attributable to the fleet project's own crews, not to this proof. Porcelain text is in the JSON companion."}
 - Snapshots taken with \`git --no-optional-locks\` (no index refresh).
 
 ## Proven / not proven

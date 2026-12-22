@@ -464,3 +464,4 @@ ra/tests/ops-render-bounds.test.ts
 ra/tests/orchestration-render-bounds.test.ts
 ra/tests/economy-daily-help-render-bounds.test.ts
 ra/tests/intel-schema-codemode-catalog-render-bounds.test.ts
+ra/tests/plan-compaction-proof-render-bounds.test.ts

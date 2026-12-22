@@ -516,7 +516,7 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
         if (!name || name.startsWith("--")) throw new Error("Usage: ra agents new <name> [--user]");
         const user = args.includes("--user");
         const { path } = scaffoldAgent(name, { cwd, user });
-        console.log(user ? `Created user agent: ${path}` : `Created project agent: ${path}`);
+        console.log(user ? `Created user agent: ${boundCliText(path, "path", "agents new", CLI_PROSE_MAX)}` : `Created project agent: ${boundCliText(path, "path", "agents new", CLI_PROSE_MAX)}`);
         process.exit(0);
       }
       if (rest.length) throw new Error(`Unexpected agents argument: ${rest[0]} (try: ra agents new <name>)`);
@@ -1034,7 +1034,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         if (runFlag) {
           const { summarizeBenchRun } = await import("./bench/run.ts");
           summary = summarizeBenchRun(runFlag, benchCwd);
-          if (!summary) { console.error(`ra bench summary: no checkpointed run '${runFlag}' (no meta sidecar in benchmarks/runs/)`); process.exit(EXIT.RUNTIME); }
+          if (!summary) { console.error(`ra bench summary: no checkpointed run '${boundCliText(runFlag, "run", "bench summary")}' (no meta sidecar in benchmarks/runs/)`); process.exit(EXIT.RUNTIME); }
         } else {
           const latestPath = join(benchCwd, "benchmarks", "runs", "bench-summary-latest.json");
           if (!existsSync(latestPath)) {
@@ -1094,8 +1094,8 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       if (resume) {
         const { loadBenchMeta } = await import("./bench/run.ts");
         resumeMeta = loadBenchMeta(resume, join(benchCwd, "benchmarks", "runs"));
-        if (!resumeMeta) { console.error(`ra bench run: cannot resume '${resume}': no meta sidecar in benchmarks/runs/`); process.exit(EXIT.RUNTIME); }
-        if (args.includes("--live") !== resumeMeta.live) { console.error(`ra bench run: --resume ${resume} is a ${resumeMeta.live ? "live" : "recorded"}-lane run; ${resumeMeta.live ? "pass --live" : "drop --live"} to resume it`); process.exit(EXIT.USAGE); }
+        if (!resumeMeta) { console.error(`ra bench run: cannot resume '${boundCliText(resume, "resume", "bench run")}': no meta sidecar in benchmarks/runs/`); process.exit(EXIT.RUNTIME); }
+        if (args.includes("--live") !== resumeMeta.live) { console.error(`ra bench run: --resume ${boundCliText(resume, "resume", "bench run")} is a ${resumeMeta.live ? "live" : "recorded"}-lane run; ${resumeMeta.live ? "pass --live" : "drop --live"} to resume it`); process.exit(EXIT.USAGE); }
       }
       const suite = flagValue("--suite") ?? resumeMeta?.suite;
       if (suite !== "tb" && suite !== "pro" && suite !== "ownwork") { console.error("ra bench run: --suite must be tb, pro or ownwork"); process.exit(EXIT.USAGE); }
@@ -1128,7 +1128,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         const spec = a.startsWith("--adapter=") ? a.slice("--adapter=".length) : (args[i + 1] ?? "");
         const m = /^([^=@\s]+)=([^@\s]+)@([^@\s]+)$/.exec(spec);
         if (!m) { console.error("ra bench run: --adapter needs <profileId>=<adapterId>@<trainingHarness>"); process.exit(EXIT.USAGE); }
-        if (adapterProvenance[m[1]!]) { console.error(`ra bench run: --adapter for '${m[1]}' given twice`); process.exit(EXIT.USAGE); }
+        if (adapterProvenance[m[1]!]) { console.error(`ra bench run: --adapter for '${boundCliText(m[1], "profile", "bench run")}' given twice`); process.exit(EXIT.USAGE); }
         adapterProvenance[m[1]!] = { adapterId: m[2]!, trainingHarness: m[3]! };
       }
       const { runBench } = await import("./bench/run.ts");
@@ -1791,7 +1791,7 @@ if (args[0] === "github") {
   const { join } = await import("node:path");
   const target = join(dir, ".github", "workflows", "ra-agent.yml");
   if (existsSync(target) && !args.includes("--force")) {
-    console.error(`ra github install: ${target} already exists. Next: review it, or re-run with --force to overwrite.`);
+    console.error(`ra github install: ${boundCliText(target, "target", "github install", CLI_PROSE_MAX)} already exists. Next: review it, or re-run with --force to overwrite.`);
     process.exit(EXIT.RUNTIME);
   }
   mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
@@ -1821,7 +1821,7 @@ if (args[0] === "github") {
     "          .ra-home/ra/bin/ra run \"$TASK\" --auto-approve --max-budget-usd 5 --format ndjson",
     "",
   ].join("\n"), "utf-8");
-  console.log(`${APP_NAME} GitHub Action installed: ${target}\nNext: add a FEVERDREAM_TOKEN secret (or your provider key) in repo settings, commit the workflow, then comment /ra <task> on an issue or PR.`);
+  console.log(`${APP_NAME} GitHub Action installed: ${boundCliText(target, "target", "github install", CLI_PROSE_MAX)}\nNext: add a FEVERDREAM_TOKEN secret (or your provider key) in repo settings, commit the workflow, then comment /ra <task> on an issue or PR.`);
   process.exit(0);
 }
 
@@ -1880,9 +1880,10 @@ if (args[0] === "plugin") {
   const result = validatePluginPath(target);
   if (args.includes("--json")) console.log(JSON.stringify(result, null, 2));
   else {
-    console.log(`${APP_NAME} plugin validate: ${target}`);
-    for (const issue of result.issues) console.log(`  ${issue.severity === "error" ? "✗" : "○"} ${issue.message}`);
-    if (result.digest) console.log(`  digest: ${result.digest}${result.declaredDigest === result.digest ? " (declared pin verified)" : result.declaredDigest ? " (declared pin MISMATCH)" : " (unpinned — add as plugin.json \"digest\" to pin)"}`);
+    console.log(`${APP_NAME} plugin validate: ${boundCliText(target, "target", "plugin validate", CLI_PROSE_MAX)}`);
+    for (const issue of result.issues.slice(0, 100)) console.log(`  ${issue.severity === "error" ? "✗" : "○"} ${boundCliText(issue.message, "issue", "plugin validate", CLI_PROSE_MAX)}`);
+    if (result.issues.length > 100) console.log(`  (${result.issues.length - 100} more issue(s) omitted in plugin validate render: exceeds the 100-row cap)`);
+    if (result.digest) console.log(`  digest: ${boundCliText(result.digest, "digest", "plugin validate")}${result.declaredDigest === result.digest ? " (declared pin verified)" : result.declaredDigest ? " (declared pin MISMATCH)" : " (unpinned — add as plugin.json \"digest\" to pin)"}`);
     console.log(result.ok ? "  ✓ valid" : "  ✗ invalid — fix the errors above, then re-validate");
   }
   process.exit(result.ok ? 0 : 1);
@@ -3071,7 +3072,7 @@ if (args[0] === "web") {
     try {
       Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
     } catch {
-      console.log(`${APP_NAME} web: could not open a browser — visit ${url}`);
+      console.log(`${APP_NAME} web: could not open a browser — visit ${boundCliText(url, "url", "web", CLI_PROSE_MAX)}`);
     }
   };
   const probeHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
@@ -3080,16 +3081,16 @@ if (args[0] === "web") {
   const alreadyUp = (await probeLiveness(`http://${probeHost}:${port}/health`, { timeoutMs: 600 })).ok;
   if (alreadyUp) {
     const url = `http://${probeHost}:${port}/`;
-    console.log(`${APP_NAME} Board already running at ${url}`);
+    console.log(`${APP_NAME} Board already running at ${boundCliText(url, "url", "web", CLI_PROSE_MAX)}`);
     openBrowser(url);
     process.exit(0);
   }
   const server = startDaemon({ port, host, token: flagValue("--token") });
   const auth = (server as { raAuth?: { enforced: boolean; token: string | null; generated: boolean } }).raAuth;
   const url = `http://${probeHost}:${port}/` + (auth?.enforced && auth.token ? `?token=${encodeURIComponent(auth.token)}` : "");
-  console.log(`${APP_NAME} Board at ${url} (bind ${host}, pid ${process.pid})`);
+  console.log(`${APP_NAME} Board at ${boundCliText(url, "url", "web", CLI_PROSE_MAX)} (bind ${boundCliText(host, "host", "web")}, pid ${process.pid})`);
   if (auth?.enforced) {
-    console.log(`  auth: web token required (stored in ${tokenFilePath()})`);
+    console.log(`  auth: web token required (stored in ${boundCliText(tokenFilePath(), "token path", "web", CLI_PROSE_MAX)})`);
   } else {
     console.log("  auth: loopback only, no token needed");
   }
@@ -3108,9 +3109,9 @@ if (args[0] === "daemon") {
   const server = startDaemon({ port, host, token: flagValue("--token") });
   const auth = (server as { raAuth?: { enforced: boolean; generated: boolean } }).raAuth;
   const lanHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  console.log(`${APP_NAME} daemon listening on http://${lanHost}:${port} (bind ${host}, pid ${process.pid})`);
+  console.log(`${APP_NAME} daemon listening on http://${boundCliText(lanHost, "host", "daemon")}:${port} (bind ${boundCliText(host, "host", "daemon")}, pid ${process.pid})`);
   console.log(auth?.enforced
-    ? `  auth: web token required (stored in ${tokenFilePath()})`
+    ? `  auth: web token required (stored in ${boundCliText(tokenFilePath(), "token path", "daemon", CLI_PROSE_MAX)})`
     : "  auth: loopback bind, no token required");
   console.log("  GET  /            the Board (band · tasks · legion tree · harness)");
   console.log("  GET  /api/events  SSE live push (state + telemetry)");
@@ -3134,9 +3135,12 @@ if (args[0] === "undo") {
     process.exit(1);
   }
   console.log(`${APP_NAME} undo → restored ${report.restored.length} file(s), removed ${report.deleted.length} created file(s):`);
-  for (const f of report.restored) console.log(`  ${f}`);
-  for (const f of report.deleted) console.log(`  removed ${f} (created after the save)`);
-  for (const r of report.refused) console.log(`  refused ${r.file}: ${r.reason}`);
+  for (const f of report.restored.slice(0, 100)) console.log(`  ${boundCliText(f, "file", "undo", CLI_PROSE_MAX)}`);
+  if (report.restored.length > 100) console.log(`  (${report.restored.length - 100} more restored file(s) omitted in undo render: exceeds the 100-row cap)`);
+  for (const f of report.deleted.slice(0, 100)) console.log(`  removed ${boundCliText(f, "file", "undo", CLI_PROSE_MAX)} (created after the save)`);
+  if (report.deleted.length > 100) console.log(`  (${report.deleted.length - 100} more removed file(s) omitted in undo render: exceeds the 100-row cap)`);
+  for (const r of report.refused.slice(0, 100)) console.log(`  refused ${boundCliText(r.file, "file", "undo", CLI_PROSE_MAX)}: ${boundCliText(r.reason, "reason", "undo", CLI_PROSE_MAX)}`);
+  if (report.refused.length > 100) console.log(`  (${report.refused.length - 100} more refused file(s) omitted in undo render: exceeds the 100-row cap)`);
   console.log(report.remaining ? `${report.remaining} older undo point(s) remain.` : "No older undo points remain.");
   process.exit(0);
 }
@@ -3163,7 +3167,7 @@ if (args[0] === "diff") {
   }
   const target = checkpointTargetPath(cwd, file);
   if (!target.ok) {
-    console.log(`${APP_NAME} diff: ${target.reason}.`);
+    console.log(`${APP_NAME} diff: ${boundCliText(target.reason, "reason", "diff", CLI_PROSE_MAX)}.`);
     process.exit(1);
   }
   const cur = readTextFileBounded(target.path, CHECKPOINT_DIFF_MAX_BYTES);
@@ -3176,10 +3180,10 @@ if (args[0] === "diff") {
   const after = cur.ok ? cur.text : "";
   const lineRefusal = checkpointDiffLineRefusal(before.text, after);
   if (lineRefusal) {
-    console.log(`${APP_NAME} diff: ${lineRefusal}.`);
+    console.log(`${APP_NAME} diff: ${boundCliText(lineRefusal, "reason", "diff", CLI_PROSE_MAX)}.`);
     process.exit(1);
   }
-  console.log(`${APP_NAME} diff ${file} (checkpoint → current)`);
+  console.log(`${APP_NAME} diff ${boundCliText(file, "file", "diff", CLI_PROSE_MAX)} (checkpoint → current)`);
   console.log(formatDiff(diffLines(before.text, after)));
   process.exit(0);
 }
@@ -3194,9 +3198,10 @@ if (args[0] === "checkpoints") {
     process.exit(0);
   }
   console.log(APP_NAME + " checkpoints");
-  for (const cp of list) {
-    console.log(`  ${cp.id}  ${cp.files.length} file(s)  ${new Date(cp.ts).toISOString()}`);
+  for (const cp of list.slice(0, 100)) {
+    console.log(`  ${boundCliText(cp.id, "id", "checkpoints")}  ${cp.files.length} file(s)  ${new Date(cp.ts).toISOString()}`);
   }
+  if (list.length > 100) console.log(`  (${list.length - 100} more checkpoint(s) omitted in checkpoints render: exceeds the 100-row cap)`);
   process.exit(0);
 }
 
@@ -3214,7 +3219,7 @@ if (args[0] === "export") {
   if (out) {
     const { writeFileSync } = await import("node:fs");
     writeFileSync(out, text, "utf-8");
-    console.log(`${APP_NAME} export → ${out}`);
+    console.log(`${APP_NAME} export → ${boundCliText(out, "out", "export", CLI_PROSE_MAX)}`);
   } else {
     console.log(text);
   }

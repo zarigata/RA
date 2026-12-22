@@ -1,0 +1,6 @@
+W1-m cli undo/diff/web/daemon render bounds proof 2026-12-22T15:02Z
+ra bench summary: no checkpointed run 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… [run truncated in bench summary render: 100000 chars exceeds the 512-char cap]' (no meta sidecar in benchmarks/runs/)
+---
+ra bench summary: no checkpointed run 'nope' (no meta sidecar in benchmarks/runs/)
+audit: history HISTORY_RENDER_RUNS_MAX, cost RENDER_ITEMS_MAX, plan-mode+workflow renderPlan boundPlanRender already bounded (pinned in test)
+tests: scoped new 4/0; full ra temp-HOME chunk1 3223 pass/2 fail (pack-inventory) + chunk2 2383 pass/2 fail (brand-inventory drift + new-test mkdtemp cleanup) = 5606/4 raw; solo: pack-inventory real-HOME 7/0, brand regen 12/0, tmp-leak 5/0 after rmSync fix; anubis not re-run (ra-only change)

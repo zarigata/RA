@@ -4667,6 +4667,41 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     routeIntelligence core null input/resolved (needs designed
     deny/default, next W1-m surface); CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m residual: routeIntelligence core null/hostile
+    bounds** (**DONE 2026-12-22 loop iteration 2046Z**): core
+    threw raw TypeError/RangeError on null input/resolved,
+    partial resolved (no tiers), null tier slots, non-string
+    task/role/candidates, NaN/1e308 now, hostile registry
+    record (string pass@1), throwing registry/journal, hostile
+    ledger; worse, a bogus mode string fell through every
+    policy check so external candidates were not rejected
+    (cloud authorized by malformed shape), and the complexity
+    file-mention regex backtracked quadratically on huge word
+    runs (100k chars ~17s). Fix (PROVISIONAL deny/default):
+    shape-normalize at boundary — absent/malformed resolved =
+    local-first defaults, unrecognized mode = local-first with
+    cloud authorization stripped, cloudAuthorized only literal
+    true under a valid mode, tier/budget/minPassAt1 sanitized,
+    candidates string-filtered+capped 256, task capped 100k
+    (complexity regex scan 8k, taskChars honest), failures/
+    context/est capped, privacy case-insensitive sensitive,
+    registry unreadable = unmeasured (scores clamped 0..1),
+    unreadable lane pacing denies by name (never routes
+    unpaced), journal sink failure keeps in-memory record;
+    candidatePolicyRejection/recordDuty/recordProviderFailure
+    same guards; normal decision byte-identical (reason +
+    journal inputs pinned). Proof: +5 tests
+    ra/tests/routing-engine-core-bounds.test.ts registered
+    offline (hostile shapes, normal pin, negative control
+    1 pass/4 fail pre-fix); neighbours 46/0 + router-lanes
+    20/0 + usage-lanes/journal/router-fallback 46/0; anubis
+    full 524 pass/5 skip/0 (53 files); full ra offline NOT
+    run this iteration (clock) — prior expected 5,636 + 5
+    new = 5,641 expected, unproven; measured proof
+    `docs/assets/w1m-routing-engine-core-bounds.txt`.
+    No visible surface changed, no screenshots. Residual:
+    routeWork/scarab core null shapes (next W1-m surface);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

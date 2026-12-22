@@ -45,9 +45,9 @@ installNonTtyGuard();
 // RA_DEBUG=1; scripts and CI always see the named error + code.
 function fatalHandler(err: unknown): void {
   const code = classifyError(err);
-  console.error(`${APP_NAME}: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`${APP_NAME}: ${boundCliText(err instanceof Error ? err.message : err, "error", "fatal", CLI_PROSE_MAX)}`);
   const hint = hintForError(err);
-  if (hint) console.error(`${APP_NAME}: ${hint}`);
+  if (hint) console.error(`${APP_NAME}: ${boundCliText(hint, "hint", "fatal", CLI_PROSE_MAX)}`);
   if (process.env.RA_DEBUG === "1" && err instanceof Error && err.stack) console.error(err.stack);
   else if (code === EXIT.RUNTIME) console.error(`${APP_NAME}: (set RA_DEBUG=1 for a stack trace)`);
   process.exit(code);
@@ -173,7 +173,7 @@ function daemonPort(usage: string): number {
   const env = process.env.RA_DAEMON_PORT;
   if (env !== undefined && env !== "") {
     if (!/^\d+$/.test(env) || Number(env) < 1 || Number(env) > 65535) {
-      console.error(`ra ${args[0]}: RA_DAEMON_PORT needs a port 1-65535 (got '${env}'; fix the env var or pass --port N)`);
+      console.error(`ra ${args[0]}: RA_DAEMON_PORT needs a port 1-65535 (got '${boundCliText(env, "RA_DAEMON_PORT", "daemon port")}'; fix the env var or pass --port N)`);
       process.exit(EXIT.CONFIG);
     }
     return Number(env);
@@ -277,7 +277,7 @@ if (args[0] === "lang") {
   }
   const match = SUPPORTED.find((s) => s.code.toLowerCase() === code);
   if (!match) {
-    console.error(`ra lang: unsupported language '${args[1]}'. Supported: ${SUPPORTED.map((s) => s.code).join(", ")}`);
+    console.error(`ra lang: unsupported language '${boundCliText(args[1], "language", "lang")}'. Supported: ${SUPPORTED.map((s) => s.code).join(", ")}`);
     process.exit(EXIT.USAGE);
   }
   lockLocale(match.code);
@@ -333,7 +333,7 @@ if (args[0] === "plugins") {
     console.log(asJson ? JSON.stringify(result.data, null, 2) : result.text);
     process.exit(result.code);
   } catch (e) {
-    console.error(`ra plugins: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`ra plugins: ${boundCliText(e instanceof Error ? e.message : e, "error", "plugins", CLI_PROSE_MAX)}`);
     process.exit(classifyError(e));
   }
 }
@@ -613,7 +613,7 @@ if (args[0] === "doctor") {
   const { runDoctor, DOCTOR_CATEGORIES } = await import("./doctor.ts");
   const category = flagValue("--category");
   if (category !== undefined && !(DOCTOR_CATEGORIES as readonly string[]).includes(category)) {
-    console.error(`ra doctor: unknown --category '${category}'. Usage: --category ${DOCTOR_CATEGORIES.join("|")}`);
+    console.error(`ra doctor: unknown --category '${boundCliText(category, "--category", "doctor")}'. Usage: --category ${DOCTOR_CATEGORIES.join("|")}`);
     process.exit(EXIT.USAGE);
   }
   process.exit(await runDoctor(args.includes("--fix"), args.includes("--json"), {
@@ -647,7 +647,7 @@ if (args[0] === "selfcheck") {
 if (args[0] === "security") {
   const positionals = validateFlags({ bool: ["--json"], value: ["--cwd", "--max-blob-bytes"], maxPositional: 1, usage: "ra security scan-history [--cwd DIR] [--json] [--max-blob-bytes N]" });
   if (positionals[0] !== "scan-history") {
-    console.error(`ra security: unknown subcommand '${positionals[0] ?? ""}'. Usage: ra security scan-history [--cwd DIR] [--json] [--max-blob-bytes N]`);
+    console.error(`ra security: unknown subcommand '${boundCliText(positionals[0] ?? "", "subcommand", "security")}'. Usage: ra security scan-history [--cwd DIR] [--json] [--max-blob-bytes N]`);
     process.exit(EXIT.USAGE);
   }
   const maxBlobFlag = flagValue("--max-blob-bytes");
@@ -663,7 +663,7 @@ if (args[0] === "security") {
     console.log(args.includes("--json") ? JSON.stringify(report, null, 2) : formatScanReport(report));
     process.exit(report.suspected > 0 ? EXIT.RUNTIME : EXIT.OK);
   } catch (e) {
-    if (e instanceof SecretScanError) { console.error(`ra security scan-history: ${e.message}`); process.exit(EXIT.RUNTIME); }
+    if (e instanceof SecretScanError) { console.error(`ra security scan-history: ${boundCliText(e.message, "error", "security scan-history", CLI_PROSE_MAX)}`); process.exit(EXIT.RUNTIME); }
     throw e;
   }
 }
@@ -1732,7 +1732,7 @@ if (args[0] === "permissions") {
   const { formatPermissions, permissionRows } = await import("./permissions-view.ts");
   const { resolveConfigPath } = await import("../../anubis/src/config.ts");
   let cfg: import("../../anubis/src/config.ts").RaConfig;
-  try { cfg = loadRaConfig(ANUBIS_HOME); } catch (e) { console.error(`ra permissions: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.CONFIG); }
+  try { cfg = loadRaConfig(ANUBIS_HOME); } catch (e) { console.error(`ra permissions: ${boundCliText(e instanceof Error ? e.message : e, "error", "permissions", CLI_PROSE_MAX)}`); process.exit(EXIT.CONFIG); }
   if (args.includes("--json")) {
     console.log(JSON.stringify({ mode: cfg.permission?.mode ?? "ask", editReview: cfg.edit_review ?? "auto", rules: permissionRows(cfg, resolveConfigPath(ANUBIS_HOME)), bashPrefixes: cfg.permission?.bashPrefixes ?? [] }, null, 2));
   } else {
@@ -1900,7 +1900,7 @@ if (args[0] === "catalog") {
     }
     process.exit(0);
   } catch (e) {
-    console.error(`${APP_NAME} catalog: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`${APP_NAME} catalog: ${boundCliText(e instanceof Error ? e.message : e, "error", "catalog", CLI_PROSE_MAX)}`);
     process.exit(EXIT.PROVIDER);
   }
 }
@@ -2946,7 +2946,7 @@ if (args[0] === "workflow") {
         planDef = wf.expandPackInventory(def, findPack(packName));
       }
       const plan = wf.buildPlan(planDef, wf.resolveInputs(def, {}));
-      console.log(asJson ? JSON.stringify({ file, workflow: planDef, plan }, null, 2) : `${wf.renderPlan(planDef, plan)}\nfile: ${file}`);
+      console.log(asJson ? JSON.stringify({ file, workflow: planDef, plan }, null, 2) : `${wf.renderPlan(planDef, plan)}\nfile: ${boundCliText(file, "file", "workflow show", CLI_PROSE_MAX)}`);
       process.exit(EXIT.OK);
     }
     if (sub === "validate") {
@@ -2965,7 +2965,7 @@ if (args[0] === "workflow") {
       const name = positional(0);
       if (!name) throw new UsageError("Usage: ra workflow new <name>");
       const file = wf.scaffoldWorkflow(name);
-      console.log(asJson ? JSON.stringify({ name, file }, null, 2) : `workflow '${name}' scaffolded at ${file} — edit it, then \`ra workflow validate ${name}\``);
+      console.log(asJson ? JSON.stringify({ name, file }, null, 2) : `workflow '${boundCliText(name, "workflow", "workflow new")}' scaffolded at ${boundCliText(file, "file", "workflow new", CLI_PROSE_MAX)} — edit it, then \`ra workflow validate ${boundCliText(name, "workflow", "workflow new")}\``);
       process.exit(EXIT.OK);
     }
     if (sub === "runs") {
@@ -2985,7 +2985,7 @@ if (args[0] === "workflow") {
         if (args[i] === "--input" || args[i]!.startsWith("--input=")) {
           const pair = args[i] === "--input" ? (args[++i] ?? "") : args[i]!.slice("--input=".length);
           const eq = pair.indexOf("=");
-          if (eq <= 0) throw new UsageError(`--input needs k=v (got '${pair}'; fix: --input name=value)`);
+          if (eq <= 0) throw new UsageError(`--input needs k=v (got '${boundCliText(pair, "--input", "workflow run")}'; fix: --input name=value)`);
           rawInputs[pair.slice(0, eq)] = pair.slice(eq + 1);
         }
       }
@@ -3020,7 +3020,7 @@ if (args[0] === "workflow") {
       const port = portFlag("--port", "ra workflow run --port N") ?? 8080;
       const emitTree = treeEventEmitter(port); /* deadline-bounded poster (tree-event.ts): no daemon listening: the workflow still runs */
       const mode = args.includes("--live") ? "live" : "recorded";
-      if (!asJson) console.log(`workflow ${def.name}: running (${mode} lanes${pack ? `, pack ${pack.name}` : ""})…`);
+      if (!asJson) console.log(`workflow ${boundCliText(def.name, "workflow", "workflow run")}: running (${mode} lanes${pack ? `, pack ${boundCliText(pack.name, "pack", "workflow run")}` : ""})…`);
       const record = await wf.runWorkflow(def, {
         cwd: runCwd,
         inputs,
@@ -3030,7 +3030,7 @@ if (args[0] === "workflow") {
         // (fleet pilot worktree), not in the pack's bound main tree.
         ...(pack && flagValue("--cwd") ? { packRootOverride: runCwd } : {}),
         emitTree,
-        onProgress: asJson ? undefined : (m) => console.log(`  ${m}`),
+        onProgress: asJson ? undefined : (m) => console.log(`  ${boundCliText(m, "progress", "workflow run", CLI_PROSE_MAX)}`),
       });
       console.log(
         asJson
@@ -3039,10 +3039,10 @@ if (args[0] === "workflow") {
       );
       process.exit(record.status === "completed" ? EXIT.OK : EXIT.RUNTIME);
     }
-    console.error(`ra workflow: unknown subcommand '${sub}'. Usage: ra workflow list|show <name>|validate [<name>]|new <name>|run <name>|runs [--json]`);
+    console.error(`ra workflow: unknown subcommand '${boundCliText(sub, "subcommand", "workflow")}'. Usage: ra workflow list|show <name>|validate [<name>]|new <name>|run <name>|runs [--json]`);
     process.exit(EXIT.USAGE);
   } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e));
+    console.error(boundCliText(e instanceof Error ? e.message : e, "error", "workflow", CLI_PROSE_MAX));
     process.exit(classifyError(e));
   }
 }
@@ -3422,7 +3422,7 @@ if (args[0] === "usage") {
   const { LANES } = await import("./lanes.ts");
   const laneFlag = flagValue("--lane");
   if (laneFlag && !(LANES as readonly string[]).includes(laneFlag)) {
-    console.error(`ra usage: --lane must be one of ${LANES.join(", ")} (got ${laneFlag})`);
+    console.error(`ra usage: --lane must be one of ${LANES.join(", ")} (got ${boundCliText(laneFlag, "--lane", "usage")})`);
     process.exit(EXIT.USAGE);
   }
   try {
@@ -3448,7 +3448,7 @@ if (args[0] === "usage") {
     }
     process.exit(EXIT.OK);
   } catch (e) {
-    if (e instanceof LaneConfigError) { console.error(`ra usage: ${e.message}`); process.exit(EXIT.CONFIG); }
+    if (e instanceof LaneConfigError) { console.error(`ra usage: ${boundCliText(e.message, "error", "usage", CLI_PROSE_MAX)}`); process.exit(EXIT.CONFIG); }
     throw e;
   }
 }
@@ -3478,7 +3478,7 @@ if (args[0] === "provider") {
     console.log(args.includes("--json") ? JSON.stringify(result, null, 2) : formatProbeResult(result));
     process.exit(EXIT.OK);
   } catch (e) {
-    if (e instanceof ProbeError) { console.error(`ra provider probe: ${e.message}`); process.exit(e.exitCode); }
+    if (e instanceof ProbeError) { console.error(`ra provider probe: ${boundCliText(e.message, "error", "provider probe", CLI_PROSE_MAX)}`); process.exit(e.exitCode); }
     throw e;
   }
 }
@@ -3545,7 +3545,7 @@ if (args[0] === "again") {
   const cwd = flagValue("--cwd") ?? last.cwd ?? process.cwd();
   const againQuick = args.includes("--quick");
   const againVerify = args.includes("--verify");
-  console.log(`${APP_NAME} again → ${cwd}`);
+  console.log(`${APP_NAME} again → ${boundCliText(cwd, "cwd", "again", CLI_PROSE_MAX)}`);
   console.log(`task: ${last.task.slice(0, 120)}`);
   if (last.timings?.length) console.log(formatLaneLine(last));
   console.log(formatIntentLine(last));
@@ -3566,7 +3566,7 @@ if (args[0] === "again") {
     }
     process.exit(0);
   } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e));
+    console.error(boundCliText(e instanceof Error ? e.message : e, "error", "again", CLI_PROSE_MAX));
     process.exit(classifyError(e));
   }
 }
@@ -3593,7 +3593,7 @@ if (args[0] === "run") {
         ? cliReadText(promptFile, CLI_PROMPT_MAX_BYTES, "ra run --prompt-file")
         : await readTextCappedStrict(Bun.stdin.stream(), CLI_PROMPT_MAX_BYTES, "ra run prompt from stdin");
     } catch (e) {
-      console.error(`${APP_NAME} run: cannot read prompt ${promptFile ? `file '${promptFile}'` : "from stdin"} (${e instanceof Error ? e.message : String(e)}). Next: check the path, or pass the task as an argument.`);
+      console.error(`${APP_NAME} run: cannot read prompt ${promptFile ? `file '${boundCliText(promptFile, "prompt-file", "run", CLI_PROSE_MAX)}'` : "from stdin"} (${boundCliText(e instanceof Error ? e.message : e, "error", "run prompt", CLI_PROSE_MAX)}). Next: check the path, or pass the task as an argument.`);
       process.exit(EXIT.USAGE);
     }
     runTask = runTask?.trim();
@@ -3616,38 +3616,38 @@ if (args[0] === "run") {
     } catch { /* config errors surface later with their own code */ }
     const builtin = /^(ollama|ollama-cloud|claude)$/i.test(providerPrefix);
     if (!providerPrefix || (!builtin && !knownProviders.has(providerPrefix))) {
-      console.error(`${APP_NAME} run: unknown model '${runModel}' — provider '${providerPrefix || "(none)"}' is not configured. Next: pick a model from ra models, or add the provider with ra auth login ${providerPrefix || "<provider>"}. Usage: ${RUN_USAGE}`);
+      console.error(`${APP_NAME} run: unknown model '${boundCliText(runModel, "model", "run")}' — provider '${boundCliText(providerPrefix || "(none)", "provider", "run")}' is not configured. Next: pick a model from ra models, or add the provider with ra auth login ${boundCliText(providerPrefix || "<provider>", "provider", "run")}. Usage: ${RUN_USAGE}`);
       process.exit(EXIT.USAGE);
     }
   }
   const runAgent = flagValue("--agent");
   if (runAgent !== undefined && !/^[a-z][a-z0-9_-]{0,63}$/i.test(runAgent)) {
-    console.error(`${APP_NAME} run: --agent needs an agent role name (got '${runAgent}'; try thoth, ptah, maat, sekhmet, seshat). Usage: ${RUN_USAGE}`);
+    console.error(`${APP_NAME} run: --agent needs an agent role name (got '${boundCliText(runAgent, "--agent", "run")}'; try thoth, ptah, maat, sekhmet, seshat). Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   const maxTurnsRaw = flagValue("--max-turns");
   const runMaxTurns = maxTurnsRaw === undefined ? undefined : Number(maxTurnsRaw);
   if (runMaxTurns !== undefined && (!Number.isInteger(runMaxTurns) || runMaxTurns < 1)) {
-    console.error(`${APP_NAME} run: --max-turns needs a positive integer (got '${maxTurnsRaw}'). Usage: ${RUN_USAGE}`);
+    console.error(`${APP_NAME} run: --max-turns needs a positive integer (got '${boundCliText(maxTurnsRaw, "--max-turns", "run")}'). Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   const maxBudgetRaw = flagValue("--max-budget-usd");
   const runMaxBudget = maxBudgetRaw === undefined ? undefined : Number(maxBudgetRaw);
   if (runMaxBudget !== undefined && (!Number.isFinite(runMaxBudget) || runMaxBudget < 0)) {
-    console.error(`${APP_NAME} run: --max-budget-usd needs a USD amount >= 0 (got '${maxBudgetRaw}'). Usage: ${RUN_USAGE}`);
+    console.error(`${APP_NAME} run: --max-budget-usd needs a USD amount >= 0 (got '${boundCliText(maxBudgetRaw, "--max-budget-usd", "run")}'). Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   // ROADMAP 632 long-horizon caps + checkpoint/resume.
   const maxWallRaw = flagValue("--max-wall-seconds");
   const runMaxWallMs = maxWallRaw === undefined ? undefined : Number(maxWallRaw) * 1000;
   if (runMaxWallMs !== undefined && (!Number.isFinite(runMaxWallMs) || runMaxWallMs < 0 || !Number.isInteger(runMaxWallMs))) {
-    console.error(`${APP_NAME} run: --max-wall-seconds needs a number of seconds >= 0 (got '${maxWallRaw}'). Usage: ${RUN_USAGE}`);
+    console.error(`${APP_NAME} run: --max-wall-seconds needs a number of seconds >= 0 (got '${boundCliText(maxWallRaw, "--max-wall-seconds", "run")}'). Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   const maxTokensRaw = flagValue("--max-tokens");
   const runMaxTokens = maxTokensRaw === undefined ? undefined : Number(maxTokensRaw);
   if (runMaxTokens !== undefined && (!Number.isInteger(runMaxTokens) || runMaxTokens < 0)) {
-    console.error(`${APP_NAME} run: --max-tokens needs an integer >= 0 (got '${maxTokensRaw}'). Usage: ${RUN_USAGE}`);
+    console.error(`${APP_NAME} run: --max-tokens needs an integer >= 0 (got '${boundCliText(maxTokensRaw, "--max-tokens", "run")}'). Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   const runCheckpoint = flagValue("--checkpoint");
@@ -3656,7 +3656,7 @@ if (args[0] === "run") {
     // Fail fast (usage) on an unreadable/malformed checkpoint instead
     // of dying mid-run; kind/task/stage matching is the runner's check.
     try { (await import("./long-horizon.ts")).readCheckpoint(runResumeCheckpoint); }
-    catch (e) { console.error(`${APP_NAME} run: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.USAGE); }
+    catch (e) { console.error(`${APP_NAME} run: ${boundCliText(e instanceof Error ? e.message : e, "error", "run", CLI_PROSE_MAX)}`); process.exit(EXIT.USAGE); }
   }
   const runLongHorizon = (runMaxWallMs !== undefined || runMaxTokens !== undefined || runCheckpoint || runResumeCheckpoint)
     ? { caps: { ...(runMaxWallMs !== undefined ? { maxWallMs: runMaxWallMs } : {}), ...(runMaxTokens !== undefined ? { maxTokens: runMaxTokens } : {}), ...(runMaxBudget !== undefined ? { maxCostUsd: runMaxBudget } : {}) },
@@ -3666,18 +3666,18 @@ if (args[0] === "run") {
   const { isPermissionMode } = await import("./approvals.ts");
   const permissionModeRaw = flagValue("--permission-mode");
   if (permissionModeRaw !== undefined && !isPermissionMode(permissionModeRaw)) {
-    console.error(`${APP_NAME} run: --permission-mode must be one of ask|auto|read-only|plan (got '${permissionModeRaw}'). Usage: ${RUN_USAGE}`);
+    console.error(`${APP_NAME} run: --permission-mode must be one of ask|auto|read-only|plan (got '${boundCliText(permissionModeRaw, "--permission-mode", "run")}'). Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   const runPermissionMode = args.includes("--auto-approve") ? "auto" as const : permissionModeRaw as "ask" | "auto" | "read-only" | "plan" | undefined;
   const editReviewRaw = flagValue("--edit-review");
   if (editReviewRaw !== undefined && editReviewRaw !== "review" && editReviewRaw !== "auto") {
-    console.error(`${APP_NAME} run: --edit-review must be review|auto (got '${editReviewRaw}'). Usage: ${RUN_USAGE}`);
+    console.error(`${APP_NAME} run: --edit-review must be review|auto (got '${boundCliText(editReviewRaw, "--edit-review", "run")}'). Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   const effortRaw = flagValue("--effort");
   if (effortRaw !== undefined && !["low", "standard", "high"].includes(effortRaw)) {
-    console.error(`${APP_NAME} run: --effort must be low|standard|high (got '${effortRaw}'). Usage: ${RUN_USAGE}`);
+    console.error(`${APP_NAME} run: --effort must be low|standard|high (got '${boundCliText(effortRaw, "--effort", "run")}'). Usage: ${RUN_USAGE}`);
     process.exit(EXIT.USAGE);
   }
   const allowedToolsRaw = flagValue("--allowedTools");
@@ -3689,7 +3689,7 @@ if (args[0] === "run") {
       const text = schemaPath.trim().startsWith("{") ? schemaPath : cliReadText(schemaPath, CLI_CONFIG_MAX_BYTES, "ra run --output-schema");
       outputSchema = JSON.parse(text);
     } catch (e) {
-      console.error(`${APP_NAME} run: --output-schema '${schemaPath}' is not readable JSON (${e instanceof Error ? e.message : String(e)}). Next: pass a schema file path or inline JSON.`);
+      console.error(`${APP_NAME} run: --output-schema '${boundCliText(schemaPath, "output-schema", "run", CLI_PROSE_MAX)}' is not readable JSON (${boundCliText(e instanceof Error ? e.message : e, "error", "run output-schema", CLI_PROSE_MAX)}). Next: pass a schema file path or inline JSON.`);
       process.exit(EXIT.USAGE);
     }
   }
@@ -3702,7 +3702,7 @@ if (args[0] === "run") {
   if (configFlagValues.length) {
     const { parseConfigOverrides } = await import("./config-cli.ts");
     try { runConfigOverrides = parseConfigOverrides(configFlagValues); }
-    catch (e) { console.error(`${APP_NAME} run: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.USAGE); }
+    catch (e) { console.error(`${APP_NAME} run: ${boundCliText(e instanceof Error ? e.message : e, "error", "run", CLI_PROSE_MAX)}`); process.exit(EXIT.USAGE); }
   }
   const runSessionId = flagValue("--session");
   const runContinue = args.includes("--continue");
@@ -3718,7 +3718,7 @@ if (args[0] === "run") {
   // json is the legacy final-object --json; human is the default.
   const formatArg = flagValue("--format");
   if (formatArg !== undefined && !["ndjson", "json", "human"].includes(formatArg)) {
-    console.error(`${APP_NAME} run: unknown --format '${formatArg}'. Usage: --format ndjson|json|human`);
+    console.error(`${APP_NAME} run: unknown --format '${boundCliText(formatArg, "--format", "run")}'. Usage: --format ndjson|json|human`);
     process.exit(EXIT.USAGE);
   }
   if (formatArg === "ndjson" && args.includes("--json")) {
@@ -3751,7 +3751,7 @@ if (args[0] === "run") {
     const sess = await import("./server/session.ts");
     runSession = runSessionId ? sess.findSession(runSessionId) : sess.latestSession();
     if (!runSession) {
-      console.error(`${APP_NAME} run: session ${runSessionId ? `'${runSessionId}' not found` : "none to continue (no saved sessions)"}. Next: list with ra sessions, or drop --session/--continue.`);
+      console.error(`${APP_NAME} run: session ${runSessionId ? `'${boundCliText(runSessionId, "session", "run")}' not found` : "none to continue (no saved sessions)"}. Next: list with ra sessions, or drop --session/--continue.`);
       process.exit(EXIT.USAGE);
     }
     sessionContext = runSession.messages.slice(-20).map((m) => `[${m.role}] ${m.content.slice(0, 1200)}`).join("\n");
@@ -3808,8 +3808,8 @@ if (args[0] === "run") {
       quiet: true,
       expandMentions: true,
       onMentions: (info: { attached: string[]; refused: string[] }) => {
-        for (const f of info.attached) console.error(`${APP_NAME} run: attached image ${f}`);
-        for (const r of info.refused) console.error(`${APP_NAME} run: image not attached: ${r}`);
+        for (const f of info.attached) console.error(`${APP_NAME} run: attached image ${boundCliText(f, "image", "run", CLI_PROSE_MAX)}`);
+        for (const r of info.refused) console.error(`${APP_NAME} run: image not attached: ${boundCliText(r, "image", "run", CLI_PROSE_MAX)}`);
       },
       ...(sink ? { onEvent: sink.emit, runId } : {}),
       ...(runModel ? { modelOverride: runModel } : {}),
@@ -3869,7 +3869,7 @@ if (args[0] === "run") {
       }
       if (result.planStatus === "rejected" || result.planStatus === "awaiting") {
         console.error(planLines);
-        console.error(`${APP_NAME} run: ${result.planBlocked}`);
+        console.error(`${APP_NAME} run: ${boundCliText(result.planBlocked, "plan", "run", CLI_PROSE_MAX)}`);
         endRun(EXIT.BUDGET, result.filesWritten, result.planBlocked);
         process.exit(EXIT.BUDGET);
       }
@@ -3880,7 +3880,7 @@ if (args[0] === "run") {
       const check = checkOutputSchema(result.summary, outputSchema);
       if (!check.ok) {
         const detail = check.error ?? `output does not conform to --output-schema:\n${formatSchemaViolations(check.violations)}`;
-        console.error(`${APP_NAME} run: ${detail}\nNext: adjust the task to emit conforming JSON, or relax the schema.`);
+        console.error(`${APP_NAME} run: ${boundCliText(detail, "detail", "run", CLI_PROSE_MAX)}\nNext: adjust the task to emit conforming JSON, or relax the schema.`);
         endRun(EXIT.RUNTIME, result.filesWritten, detail.slice(0, 300));
         process.exit(EXIT.RUNTIME);
       }
@@ -3927,9 +3927,9 @@ if (args[0] === "run") {
     // exit 5 (denial), never bury it in a generic runtime failure.
     const denial = runBroker?.lastDenial;
     endRun(denial ? EXIT.BUDGET : code, failedFiles, String(e instanceof Error ? e.message : e).slice(0, 300));
-    console.error(e instanceof Error ? e.message : String(e));
+    console.error(boundCliText(e instanceof Error ? e.message : e, "error", "run", CLI_PROSE_MAX));
     if (denial) {
-      console.error(`${APP_NAME} run: approval denied — ${denial}`);
+      console.error(`${APP_NAME} run: approval denied — ${boundCliText(denial, "denial", "run", CLI_PROSE_MAX)}`);
       process.exit(EXIT.BUDGET);
     }
     const hint = hintForError(e);
@@ -4001,8 +4001,8 @@ if (task) {
       quiet: asJson,
       expandMentions: true,
       onMentions: (info: { attached: string[]; refused: string[] }) => {
-        for (const f of info.attached) console.error(`${APP_NAME} task: attached image ${f}`);
-        for (const r of info.refused) console.error(`${APP_NAME} task: image not attached: ${r}`);
+        for (const f of info.attached) console.error(`${APP_NAME} task: attached image ${boundCliText(f, "image", "task", CLI_PROSE_MAX)}`);
+        for (const r of info.refused) console.error(`${APP_NAME} task: image not attached: ${boundCliText(r, "image", "task", CLI_PROSE_MAX)}`);
       },
       ...(flagValue("--model") ? { modelOverride: flagValue("--model") } : {}),
       ...(flagValue("--effort") ? { effort: flagValue("--effort") as "low" | "standard" | "high" } : {}),
@@ -4022,7 +4022,7 @@ if (task) {
     }
     process.exit(0);
   } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e));
+    console.error(boundCliText(e instanceof Error ? e.message : e, "error", "task", CLI_PROSE_MAX));
     process.exit(classifyError(e));
   }
 }
@@ -4053,20 +4053,20 @@ if (launchSessionId || launchContinue || launchFork) {
   const sess = await import("./server/session.ts");
   if (launchFork) {
     const src = sess.findSession(launchFork);
-    if (!src) { console.error(`ra: --fork session '${launchFork}' not found. Next: list sessions with ra session list.`); process.exit(EXIT.RUNTIME); }
+    if (!src) { console.error(`ra: --fork session '${boundCliText(launchFork, "session", "launch")}' not found. Next: list sessions with ra session list.`); process.exit(EXIT.RUNTIME); }
     launchSessionId = sess.forkSession(src).id;
   } else if (launchContinue) {
     const latest = sess.latestSession();
     if (!latest) { console.error("ra: --continue found no saved session. Next: start fresh with ra, or list with ra session list."); process.exit(EXIT.RUNTIME); }
     launchSessionId = latest.id;
   } else if (!sess.findSession(launchSessionId!)) {
-    console.error(`ra: --session '${launchSessionId}' not found. Next: list sessions with ra session list.`);
+    console.error(`ra: --session '${boundCliText(launchSessionId, "session", "launch")}' not found. Next: list sessions with ra session list.`);
     process.exit(EXIT.RUNTIME);
   }
 }
 const launchModel = flagValue("--model");
 const launchEffortRaw = flagValue("--effort");
-if (launchEffortRaw !== undefined && !["low", "standard", "high"].includes(launchEffortRaw)) usageFail(`ra: --effort must be low|standard|high (got '${launchEffortRaw}')`);
+if (launchEffortRaw !== undefined && !["low", "standard", "high"].includes(launchEffortRaw)) usageFail(`ra: --effort must be low|standard|high (got '${boundCliText(launchEffortRaw, "--effort", "launch")}')`);
 const launchModeRaw = args.includes("--auto-approve") ? "auto" : flagValue("--permission-mode");
 if (launchModeRaw !== undefined && !["ask", "auto", "read-only", "plan"].includes(launchModeRaw)) usageFail(`ra: --permission-mode must be ask|auto|read-only|plan (got '${launchModeRaw}')`);
 const launchEditReviewRaw = flagValue("--edit-review");

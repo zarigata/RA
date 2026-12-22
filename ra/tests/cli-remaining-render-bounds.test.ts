@@ -76,7 +76,7 @@ describe("cli harness/legion/pack/hooks/skills + warm/update/trust render bounds
       "unknown variable '${variable}'",
       "skill '${name}' refused: ${refused.problem}",
     ]) expect(cli).not.toContain(frag);
-    // bare catches remain only outside this slice (workflow/again/run/task residual)
-    expect(cli.split("console.error(e instanceof Error ? e.message : String(e));").length - 1).toBe(4);
+    // bare catches: workflow/again/run/task residual closed in cli-workflow-run-render-bounds
+    expect(cli.split("console.error(e instanceof Error ? e.message : String(e));").length - 1).toBe(0);
   });
 });

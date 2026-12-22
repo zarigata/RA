@@ -1,0 +1,5 @@
+W1-m cli workflow/run render bounds proof 2026-12-22T14:27Z
+ra workflow: unknown subcommand 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… [subcommand truncated in workflow render: 100000 chars exceeds the 512-char cap]'. Usage: ra workflow list|show <name>|validate [<name>]|new <name>|run
+---
+ra workflow: unknown subcommand 'bogus'. Usage: ra workflow list|show <name>|validate [<name>]|new <name>|run <name>|runs [--json]
+tests: scoped new+remaining 9/0; full ra temp-HOME chunk1 3519 pass/2 skip/2 fail + chunk2 2599/1 fail (brand-inventory drift, regen solo 12/0; pack-inventory solo real-HOME 7/0) = 6118/2/3 raw; anubis 524 pass/5 skip/0

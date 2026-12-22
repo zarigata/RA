@@ -39,7 +39,7 @@ export function applyConfigOverrides(config: RaConfig, overrides: Record<string,
   const out = JSON.parse(JSON.stringify(config)) as Record<string, unknown>;
   for (const [key, raw] of Object.entries(overrides)) {
     if (/(api[_-]?key|token|secret|password|credential)/i.test(key)) {
-      throw new ConfigError(`${BRAND.proseName} config override refused: '${key}' looks like a secret — use an {env:VAR} template in ra.json instead of --config.`);
+      throw new ConfigError(`${BRAND.proseName} config override refused: '${cfgId(key, "key")}' looks like a secret — use an {env:VAR} template in ra.json instead of --config.`);
     }
     const parts = key.split(".").filter(Boolean);
     if (!parts.length) throw new ConfigError(`${BRAND.proseName} config override refused: empty key (expected KEY=VALUE with a dotted key, e.g. effort=high).`);
@@ -48,7 +48,7 @@ export function applyConfigOverrides(config: RaConfig, overrides: Record<string,
     else if (raw === "false") value = false;
     else if (/^-?\d+(\.\d+)?$/.test(raw)) value = Number(raw);
     else if (/^[[{]/.test(raw)) {
-      try { value = JSON.parse(raw); } catch { throw new ConfigError(`${BRAND.proseName} config override '${key}': value looks like JSON but does not parse (fix: pass valid JSON or a plain string).`); }
+      try { value = JSON.parse(raw); } catch { throw new ConfigError(`${BRAND.proseName} config override '${cfgId(key, "key")}': value looks like JSON but does not parse (fix: pass valid JSON or a plain string).`); }
     }
     let node = out;
     for (const part of parts.slice(0, -1)) {
@@ -65,7 +65,7 @@ export function parseConfigOverrides(values: string[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const v of values) {
     const eq = v.indexOf("=");
-    if (eq <= 0) throw new ConfigError(`${BRAND.proseName} --config needs KEY=VALUE (got '${v}'; fix: --config effort=high).`);
+    if (eq <= 0) throw new ConfigError(`${BRAND.proseName} --config needs KEY=VALUE (got '${cfgId(v, "override")}'; fix: --config effort=high).`);
     out[v.slice(0, eq)] = v.slice(eq + 1);
   }
   return out;
@@ -493,6 +493,18 @@ function boundConfigValue(v: unknown): string {
   try { s = formatValue(v); } catch { s = "(unrenderable value)"; }
   return boundConfigText(s ?? "", CONFIG_RENDER_PROSE_MAX_CHARS, "value");
 }
+/* W1-m residual (2026-12-22): config result-text (runConfigCommand
+ * argv echoes, edit key/value/file/warnings, edit/override errors)
+ * echoed whole; formatConfigShow/Path/Validate above already
+ * bounded. Same caps, data/--json untouched. */
+const cfgId = (v: unknown, what: string) => boundConfigText(v, CONFIG_RENDER_ID_MAX_CHARS, what);
+const cfgProse = (v: unknown, what: string) => boundConfigText(v, CONFIG_RENDER_PROSE_MAX_CHARS, what);
+function boundConfigWarnings(warnings: ConfigIssue[]): string {
+  const shown = warnings.slice(0, 100).map((w) => cfgProse(w?.message, "warning"));
+  if (warnings.length > 100) shown.push(`… ${warnings.length - 100} more warning(s) omitted in config render (100-row cap)`);
+  return shown.join("; ");
+}
+
 /** Iterative flattenKeys twin for render: same DFS order, depth-capped
  *  so hostile nesting cannot stack-overflow the show surface. */
 function flattenForRender(value: Record<string, unknown>): Array<[string, unknown]> {
@@ -622,22 +634,22 @@ export function editConfigValue(opts: { root: string; cwd: string; home?: string
 
   const segments = opts.key.split(".");
   if (!segments.length || segments.some((s) => !KEY_SEGMENT.test(s))) {
-    return fail(EXIT.USAGE, `ra config edit: invalid key '${opts.key}' (dotted segments of letters/digits/_/-)`);
+    return fail(EXIT.USAGE, `ra config edit: invalid key '${cfgId(opts.key, "key")}' (dotted segments of letters/digits/_/-)`);
   }
   if (!selected.exists) {
-    return fail(EXIT.CONFIG, `ra config edit: no config file at ${selected.path} — run \`ra setup\` or create ra.json first`);
+    return fail(EXIT.CONFIG, `ra config edit: no config file at ${cfgProse(selected.path, "path")} — run \`ra setup\` or create ra.json first`);
   }
   let raw: Record<string, unknown>;
   const bounded = readJsonFileBounded(selected.path, CONFIG_CLI_FILE_MAX_BYTES);
   if (!bounded.ok) {
     return fail(EXIT.CONFIG, bounded.reason === "too_large"
-      ? `ra config edit: ${selected.path} is too large (${bounded.size} bytes, cap ${CONFIG_CLI_FILE_MAX_BYTES}) — refusing to edit it; left untouched`
+      ? `ra config edit: ${cfgProse(selected.path, "path")} is too large (${bounded.size} bytes, cap ${CONFIG_CLI_FILE_MAX_BYTES}) — refusing to edit it; left untouched`
       : bounded.reason === "unreadable"
-        ? `ra config edit: ${selected.path} is not a readable regular file — left untouched`
-        : `ra config edit: ${selected.path} is invalid JSON — fix it before editing`);
+        ? `ra config edit: ${cfgProse(selected.path, "path")} is not a readable regular file — left untouched`
+        : `ra config edit: ${cfgProse(selected.path, "path")} is invalid JSON — fix it before editing`);
   }
   if (!bounded.value || typeof bounded.value !== "object" || Array.isArray(bounded.value)) {
-    return fail(EXIT.CONFIG, `ra config edit: ${selected.path} is not a JSON object — fix it before editing`);
+    return fail(EXIT.CONFIG, `ra config edit: ${cfgProse(selected.path, "path")} is not a JSON object — fix it before editing`);
   }
   raw = bounded.value as Record<string, unknown>;
 
@@ -647,20 +659,20 @@ export function editConfigValue(opts: { root: string; cwd: string; home?: string
     let node: Record<string, unknown> = candidate;
     for (const seg of segments.slice(0, -1)) {
       const next = node[seg];
-      if (!next || typeof next !== "object" || Array.isArray(next)) return fail(EXIT.USAGE, `ra config edit: key '${opts.key}' is not present in ${selected.path}`);
+      if (!next || typeof next !== "object" || Array.isArray(next)) return fail(EXIT.USAGE, `ra config edit: key '${cfgId(opts.key, "key")}' is not present in ${cfgProse(selected.path, "path")}`);
       node = next as Record<string, unknown>;
     }
     const last = segments.at(-1)!;
-    if (!(last in node)) return fail(EXIT.USAGE, `ra config edit: key '${opts.key}' is not present in ${selected.path}`);
+    if (!(last in node)) return fail(EXIT.USAGE, `ra config edit: key '${cfgId(opts.key, "key")}' is not present in ${cfgProse(selected.path, "path")}`);
     delete node[last];
   } else {
     if (opts.value === undefined) return fail(EXIT.USAGE, `ra config edit: missing value. Usage: ra config edit <key> <value> | ra config edit <key> --unset`);
     const parsed = parseScalar(opts.value);
-    if (!parsed.ok) return fail(EXIT.USAGE, `ra config edit: value for '${opts.key}' must be a scalar (string/number/boolean/null) — objects and arrays are edited in the file directly`);
+    if (!parsed.ok) return fail(EXIT.USAGE, `ra config edit: value for '${cfgId(opts.key, "key")}' must be a scalar (string/number/boolean/null) — objects and arrays are edited in the file directly`);
     value = parsed.value;
     const last = segments.at(-1)!;
     if (SECRET_KEY.test(last) && !(typeof value === "string" && ENV_TEMPLATE.test(value))) {
-      return fail(EXIT.CONFIG, `ra config edit: refusing to write a literal secret to '${opts.key}' — secret keys must use an {env:VAR} template (e.g. {env:MY_API_KEY}); the literal value was not written`);
+      return fail(EXIT.CONFIG, `ra config edit: refusing to write a literal secret to '${cfgId(opts.key, "key")}' — secret keys must use an {env:VAR} template (e.g. {env:MY_API_KEY}); the literal value was not written`);
     }
     let node: Record<string, unknown> = candidate;
     for (const seg of segments.slice(0, -1)) {
@@ -674,7 +686,7 @@ export function editConfigValue(opts: { root: string; cwd: string; home?: string
   const issues = validateConfigData(candidate, selected.path);
   const errors = issues.filter((i) => i.severity === "error");
   if (errors.length) {
-    return { code: EXIT.CONFIG, file: selected.path, key: opts.key, warnings: [], error: `ra config edit: ${errors[0]!.message} (expected: ${errors[0]!.expected}) — file untouched` };
+    return { code: EXIT.CONFIG, file: selected.path, key: opts.key, warnings: [], error: `ra config edit: ${cfgProse(errors[0]!.message, "message")} (expected: ${cfgId(errors[0]!.expected, "expected")}) — file untouched` };
   }
   writeJsonAtomic(selected.path, candidate);
   return {
@@ -783,16 +795,16 @@ export function runConfigCommand(argv: string[], opts: { root: string; cwd: stri
         i++;
         continue;
       }
-      return { code: EXIT.USAGE, text: `ra config: unknown flag '${name}'. Usage: ${usage}`, data: { ok: false, error: `unknown flag '${name}'` } };
+      return { code: EXIT.USAGE, text: `ra config: unknown flag '${cfgId(name, "flag")}'. Usage: ${usage}`, data: { ok: false, error: `unknown flag '${name}'` } };
     }
     positionals.push(a);
   }
   const sub = positionals[0] ?? "show";
   if (sub !== "edit" && positionals.length > 1) {
-    return { code: EXIT.USAGE, text: `ra config: unexpected argument '${positionals[1]}'. Usage: ${usage}`, data: { ok: false, error: `unexpected argument '${positionals[1]}'` } };
+    return { code: EXIT.USAGE, text: `ra config: unexpected argument '${cfgId(positionals[1], "argument")}'. Usage: ${usage}`, data: { ok: false, error: `unexpected argument '${positionals[1]}'` } };
   }
   if (sub === "edit" && positionals.length > 3) {
-    return { code: EXIT.USAGE, text: `ra config edit: unexpected argument '${positionals[3]}'. Usage: ra config edit <key> <value> | ra config edit <key> --unset`, data: { ok: false, error: `unexpected argument '${positionals[3]}'` } };
+    return { code: EXIT.USAGE, text: `ra config edit: unexpected argument '${cfgId(positionals[3], "argument")}'. Usage: ra config edit <key> <value> | ra config edit <key> --unset`, data: { ok: false, error: `unexpected argument '${positionals[3]}'` } };
   }
   if (argv.includes("--unset") && sub !== "edit") {
     return { code: EXIT.USAGE, text: `ra config: --unset applies only to edit. Usage: ${usage}`, data: { ok: false, error: "--unset applies only to edit" } };
@@ -826,8 +838,8 @@ export function runConfigCommand(argv: string[], opts: { root: string; cwd: stri
     const result = editConfigValue({ root: opts.root, cwd, key, value, unset });
     const data = { ok: result.code === EXIT.OK, file: result.file, key: result.key, ...(result.unset ? { unset: true } : { value: result.value }), warnings: result.warnings, ...(result.error ? { error: result.error } : {}) };
     const text = result.error
-      ? result.error
-      : `ra config edit: ${result.key} ${result.unset ? "unset" : `= ${formatValue(result.value)}`} (${result.file})${result.warnings.length ? `\nwarnings: ${result.warnings.map((w) => w.message).join("; ")}` : ""}`;
+      ? cfgProse(result.error, "error")
+      : `ra config edit: ${cfgId(result.key, "key")} ${result.unset ? "unset" : `= ${boundConfigValue(result.value)}`} (${cfgProse(result.file, "path")})${result.warnings.length ? `\nwarnings: ${boundConfigWarnings(result.warnings)}` : ""}`;
     return { code: result.code, text, data };
   }
   const insp = inspectConfig({ root: opts.root, cwd, flagModel: flag("--model"), flagSmallModel: flag("--small-model") });
@@ -860,7 +872,7 @@ export function runConfigCommand(argv: string[], opts: { root: string; cwd: stri
   }
   return {
     code: EXIT.USAGE,
-    text: `ra config: unknown subcommand '${sub}'. Usage: ra config show|path|validate|edit [--json] [--cwd DIR]`,
+    text: `ra config: unknown subcommand '${cfgId(sub, "subcommand")}'. Usage: ra config show|path|validate|edit [--json] [--cwd DIR]`,
     data: { ok: false, error: `unknown subcommand '${sub}'` },
   };
 }

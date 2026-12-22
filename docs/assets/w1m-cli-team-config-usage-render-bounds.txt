@@ -1,0 +1,5 @@
+W1-m cli team/config/usage render bounds proof 2026-12-22T16:02Z
+audit already bounded (pinned in test): team formatTeam, layered formatLayered, board formatBoard, config formatConfigShow/Path/Validate, usage formatProviderReported
+fixed: config result-text (runConfigCommand argv echoes, edit key/value/file/warnings join, editConfigValue + override error echoes), usage inline lane/resetSource/capSource, team/agents argv echoes + agents/moa/team/swarm/sandbox catch error, help small/BIG model echoes
+caps PROVISIONAL identifier 512 / prose+path 2048 / warning rows 100, truncation/omission named, normal output byte-identical, data/--json and written config value whole
+tests: scoped new 4/0 (43/0 with config-cli/config-edit/moa-format-bounds/cli-delegated); full ra temp-HOME chunk1 2944 pass/2 fail + chunk2 2671 pass/2 fail = 5615/4 raw (chunk2 both pack-inventory temp-HOME; chunk1 brand-inventory/timeout class as prior slice; brand solo 16/0, pack real-HOME solo 7/0); anubis 524 pass/5 skip/0 fail

@@ -448,8 +448,8 @@ Bench:
   ra bench external-bar [--candidate FILE] [--json]
                              P11.5 Qwen4 external bar (harness-hub board, THEIR numbers, labelled external — never ${APP_NAME} results); --candidate judges a summary JSON comparability-guarded (live only can beat/match)
 
-Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback"; } catch { return "unconfigured (run `ra setup`)"; } })()})
-BIG models: Ollama Cloud (${(() => { try { return loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud"; } catch { return "unconfigured (run `ra setup`)"; } })()})
+Small models: LAN Ollama via OLLAMA_LAN_URL (${(() => { try { return boundCliText(loadRaConfig(ANUBIS_HOME).small_model ?? "localhost fallback", "small model", "help"); } catch { return "unconfigured (run `ra setup`)"; } })()})
+BIG models: Ollama Cloud (${(() => { try { return boundCliText(loadRaConfig(ANUBIS_HOME).model ?? "ollama-cloud", "model", "help"); } catch { return "unconfigured (run `ra setup`)"; } })()})
 
 In TUI:
   /quick /again /plan /code /pipeline /help /simple on /status /files /show /result /lane /intent /prefer /summary /timings /verify /history /clear
@@ -519,7 +519,7 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
         console.log(user ? `Created user agent: ${boundCliText(path, "path", "agents new", CLI_PROSE_MAX)}` : `Created project agent: ${boundCliText(path, "path", "agents new", CLI_PROSE_MAX)}`);
         process.exit(0);
       }
-      if (rest.length) throw new Error(`Unexpected agents argument: ${rest[0]} (try: ra agents new <name>)`);
+      if (rest.length) throw new Error(`Unexpected agents argument: ${boundCliText(rest[0], "argument", "agents")} (try: ra agents new <name>)`);
       if (asJson) {
         console.log(JSON.stringify(agentCatalog(config, cwd), null, 2));
       } else {
@@ -535,8 +535,8 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
     if (args[0] === "team") {
       const { TeamBoard, listTeamBoards, formatBoard } = await import("./teams/board.ts");
       const rest = args.slice(1).filter((a) => a !== "--json");
-      if (rest.some((a) => a.startsWith("--"))) throw new UsageError(`unknown team flag '${rest.find((a) => a.startsWith("--"))}'. Usage: ra team list | ra team status NAME | ra team mail NAME [--json]`);
-      if (rest.length > 2) throw new UsageError(`unexpected team argument '${rest[2]}'. Usage: ra team list | ra team status NAME | ra team mail NAME [--json]`);
+      if (rest.some((a) => a.startsWith("--"))) throw new UsageError(`unknown team flag '${boundCliText(rest.find((a) => a.startsWith("--")), "flag", "team")}'. Usage: ra team list | ra team status NAME | ra team mail NAME [--json]`);
+      if (rest.length > 2) throw new UsageError(`unexpected team argument '${boundCliText(rest[2], "argument", "team")}'. Usage: ra team list | ra team status NAME | ra team mail NAME [--json]`);
       const [action, name] = rest;
       if (!action || action === "list") {
         const boards = listTeamBoards();
@@ -588,7 +588,7 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
     );
   } catch (error) {
     if (asJson) console.log(JSON.stringify({ status: interrupted ? "cancelled" : "failed", error: error instanceof Error ? error.message : String(error) }));
-    else console.error(error instanceof Error ? error.message : String(error));
+    else console.error(boundCliText(error instanceof Error ? error.message : String(error), "error", args[0] ?? "team", CLI_PROSE_MAX));
     process.exit(interrupted ? EXIT.SIGINT : classifyError(error));
   }
 }
@@ -3448,7 +3448,7 @@ if (args[0] === "usage") {
       const remaining = Number.isFinite(s.remainingTokens) ? s.remainingTokens.toLocaleString() : "∞";
       const pr = formatProviderReported(s);
       console.log(
-        `  ${s.lane.padEnd(9)} ledger-derived: ${s.usedTokens.toLocaleString()} / ${cap} tok (${pct}) · ${remaining} left · ${s.requests} req${s.requestCap ? `/${s.requestCap}` : ""} · resets in ${fmtResetIn(s.resetInMs)} (${s.resetSource}, caps: ${s.capSource}${s.provisional ? ", provisional" : ""})${s.capped ? " · CAPPED" : ""}${s.estimatedTokens ? ` · ${s.estimatedTokens.toLocaleString()} estimated` : ""}${pr ? ` · ${pr}` : " · provider-reported: none observed (ledger only)"}`,
+        `  ${boundCliText(s.lane, "lane", "usage").padEnd(9)} ledger-derived: ${s.usedTokens.toLocaleString()} / ${cap} tok (${pct}) · ${remaining} left · ${s.requests} req${s.requestCap ? `/${s.requestCap}` : ""} · resets in ${fmtResetIn(s.resetInMs)} (${boundCliText(s.resetSource, "reset source", "usage")}, caps: ${boundCliText(s.capSource, "cap source", "usage")}${s.provisional ? ", provisional" : ""})${s.capped ? " · CAPPED" : ""}${s.estimatedTokens ? ` · ${s.estimatedTokens.toLocaleString()} estimated` : ""}${pr ? ` · ${pr}` : " · provider-reported: none observed (ledger only)"}`,
       );
     }
     process.exit(EXIT.OK);

@@ -687,3 +687,11 @@ export function formatManifestDryRunCli(result: any, manifestSummary: string): s
     `refusal: ${boundCliField(r.refusal, "refusal", "bench manifest dry-run", CLI_PROSE_MAX)}`,
   ].join("\n");
 }
+export function formatProtocolPlanHeaderCli(manifest: any): string {
+  const m = manifest ?? {};
+  return `Protocol plan ${boundCliField(m.runId, "runId", "bench protocol")} · lane ${boundCliField(m.lane, "lane", "bench protocol")} (NOT live) · seed ${boundCliField(m.seed, "seed", "bench protocol")} · manifest ${String(m.manifestSha ?? "").slice(0, 12)}…`;
+}
+export function formatProtocolRowsFileCli(rowsFile: any): string {
+  const r = rowsFile ?? {};
+  return `rows: ${cliNum(r.rows)} JSONL row(s) -> ${boundCliField(r.path, "path", "bench protocol", CLI_PROSE_MAX)} (${cliNum(r.bytes)} bytes, sha256 ${String(r.sha256 ?? "").slice(0, 12)}…${r.overwrote ? ", overwrote via --force" : ""})`;
+}

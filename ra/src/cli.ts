@@ -5,7 +5,7 @@ import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, Co
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
-import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSkillRemovePlanCli, formatSkillRemoveResultCli, formatSkillImportResultCli, formatSkillExportResultCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli, formatBenchCoderFirstCli, formatBenchRunCli, formatInitDoctorCli, formatVerifyLinesCli, formatHybridSkippedCli, formatManifestDryRunCli } from "./cli-output.ts";
+import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSkillRemovePlanCli, formatSkillRemoveResultCli, formatSkillImportResultCli, formatSkillExportResultCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli, formatBenchCoderFirstCli, formatBenchRunCli, formatInitDoctorCli, formatVerifyLinesCli, formatHybridSkippedCli, formatManifestDryRunCli, formatProtocolPlanHeaderCli, formatProtocolRowsFileCli } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
@@ -849,7 +849,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       console.log(asJson ? JSON.stringify(ev, null, 2) : barMod.formatExternalBarEvaluation(ev));
       process.exit(ev.comparable ? EXIT.OK : EXIT.RUNTIME);
     } catch (e) {
-      console.error(`ra bench external-bar: ${String(e instanceof Error ? e.message : e)}`);
+      console.error(`ra bench external-bar: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench external-bar", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }
   }
@@ -860,7 +860,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     const psub = args[2] ?? "plan";
     const asJson = args.includes("--json");
     if (args.includes("--live")) { console.error("ra bench protocol: live protocol runs are not authorized here (director budget + live adapter queued, ROADMAP P10.6); dry-run/mock only"); process.exit(EXIT.USAGE); }
-    if (psub !== "plan" && psub !== "dry-run") { console.error(`ra bench protocol: unknown subcommand '${psub}'. Usage: ra bench protocol plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal] [--model <id>] [--seed N] [--runs K] [--budget USD] [--out FILE [--force]] [--json]`); process.exit(EXIT.USAGE); }
+    if (psub !== "plan" && psub !== "dry-run") { console.error(`ra bench protocol: unknown subcommand '${boundCliText(psub, "subcommand", "bench protocol")}'. Usage: ra bench protocol plan|dry-run [--suite tb|pro] [--arms generic,bare,minimal] [--model <id>] [--seed N] [--runs K] [--budget USD] [--out FILE [--force]] [--json]`); process.exit(EXIT.USAGE); }
     const outFlag = flagValue("--out");
     if (args.includes("--out") && !outFlag) { console.error("ra bench protocol: --out needs a FILE path"); process.exit(EXIT.USAGE); }
     if (outFlag && psub !== "dry-run") { console.error("ra bench protocol: --out persists dry-run rows; plan produces no rows (use dry-run --out FILE)"); process.exit(EXIT.USAGE); }
@@ -885,7 +885,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       const pins = suiteTasks.map((t) => protocol.pinTask(t));
       const armIds = (flagValue("--arms") ?? "generic,bare,minimal").split(",").map((s) => s.trim()).filter(Boolean);
       for (const id of armIds) {
-        if (!isArmId(id)) { console.error(`ra bench protocol: unknown arm '${id}' (expected generic, bare or minimal; external/hybrid arms need a live adapter, queued)`); process.exit(EXIT.USAGE); }
+        if (!isArmId(id)) { console.error(`ra bench protocol: unknown arm '${boundCliText(id, "arm", "bench protocol")}' (expected generic, bare or minimal; external/hybrid arms need a live adapter, queued)`); process.exit(EXIT.USAGE); }
       }
       const manifest = protocol.buildProtocolManifest({
         runId: `protocol-${psub}-${suiteFlag}-seed${seedFlag ?? "1"}`,
@@ -911,7 +911,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       const cells = protocol.planPairedOrder(manifest);
       if (psub === "plan") {
         if (asJson) { console.log(JSON.stringify({ manifest, cells }, null, 2)); process.exit(EXIT.OK); }
-        console.log(`Protocol plan ${manifest.runId} · lane ${manifest.lane} (NOT live) · seed ${manifest.seed} · manifest ${manifest.manifestSha.slice(0, 12)}…`);
+        console.log(formatProtocolPlanHeaderCli(manifest));
         console.log(`${manifest.tasks.length} tasks × ${manifest.arms.length} arms (${boundCliJoin(manifest.arms.map((a) => a.id), "bench protocol", ", ", "arms")}) × ${manifest.repeats} repeats = ${cells.length} cells · deadline ${manifest.deadlineMs}ms · budget ${manifest.arms[0]!.budgetUsd === null ? "none authorized (dry-run)" : `$${manifest.arms[0]!.budgetUsd}/arm hard stop`}`);
         console.log(`paired order (first 12): ${boundCliJoin(cells.slice(0, 12).map((c) => `${boundCliText(c.armId, "armId", "bench protocol")}@${boundCliText(c.taskId, "taskId", "bench protocol")}#${c.trial}`), "bench protocol", " → ", "cells", 1100)}${cells.length > 12 ? " → …" : ""}`);
         console.log("dry-run: ra bench protocol dry-run (mock adapter, not-run rows, promotion refused)");
@@ -928,11 +928,11 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         console.log(JSON.stringify({ manifest, rows, report, ...(rowsFile ? { rowsFile } : {}) }, null, 2));
       } else {
         console.log(protocol.formatProtocolReport(report));
-        if (rowsFile) console.log(`rows: ${rowsFile.rows} JSONL row(s) -> ${rowsFile.path} (${rowsFile.bytes} bytes, sha256 ${rowsFile.sha256.slice(0, 12)}…${rowsFile.overwrote ? ", overwrote via --force" : ""})`);
+        if (rowsFile) console.log(formatProtocolRowsFileCli(rowsFile));
       }
       process.exit(EXIT.OK);
     } catch (e) {
-      console.error(`ra bench protocol: ${String(e instanceof Error ? e.message : e)}`);
+      console.error(`ra bench protocol: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench protocol", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }
   }
@@ -1163,7 +1163,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       if (summary.budgetExceeded) process.exit(EXIT.BUDGET);
       process.exit(rows.every((r) => r.pass) ? EXIT.OK : EXIT.RUNTIME);
     } catch (e) {
-      console.error(`ra bench: ${String(e instanceof Error ? e.message : e)}`);
+      console.error(`ra bench: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench", CLI_PROSE_MAX)}`);
       process.exit(classifyError(e));
     }
   }
@@ -1211,7 +1211,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       });
       process.exit(report.passAt1 >= 0 ? 0 : 1);
     } catch (e) {
-      console.error(`ra bench external: ${String(e instanceof Error ? e.message : e)}`);
+      console.error(`ra bench external: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench external", CLI_PROSE_MAX)}`);
       process.exit(classifyError(e));
     }
   }

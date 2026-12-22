@@ -1,0 +1,20 @@
+W1-m cli bench protocol/external inline render bounds — measured proof
+2026-12-22 loop iteration 1246Z. Recorded/mocked shapes only, no paid runs.
+
+Old inline cli.ts shape: bench protocol plan header rendered manifest
+runId/lane/seed whole (seed flag feeds runId, unbounded digits), the
+dry-run rows-file line rendered the --out path whole, unknown
+subcommand/arm argv echoes rendered whole, and the bench /
+external-bar / protocol / external catch error messages rendered
+whole. Delegated formatProtocolReport / formatExternalBar(Evaluation)
+were already bounded (verified in source, untouched).
+Fix PROVISIONAL in ra/src/cli-output.ts formatters
+(formatProtocolPlanHeaderCli, formatProtocolRowsFileCli) + boundCliText
+at the echo/catch sites: identifier 512 / prose 2,048; truncation
+named, normal output byte-identical (pinned + live plan run),
+--json untouched.
+Post-fix hostile renders measured: plan header (100K-char fields)
+1,849 chars; rows-file line (100K-char path) 2,210 chars; spawned CLI
+unknown-subcommand echo (5,000-char argv) truncated at 512 named.
+Pinned in ra/tests/cli-protocol-external-render-bounds.test.ts
+(4 tests, incl. cli.ts wiring negative control).

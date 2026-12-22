@@ -214,6 +214,120 @@ export function allowedToolsToPerms(specs: string[]): Record<string, "allow" | "
   return perms;
 }
 
+/* W1-m render bounds (PROVISIONAL): inline slash-command listings
+ * rendered store/config/session rows whole and uncapped — hostile
+ * /diff list measured 1,000,065,003 chars (5,000 files x 100K).
+ * Identifier 512 / prose 2,048 / rows 100 (replay 200) mirror prior
+ * W1-m caps; truncation/omission named, normal output byte-identical,
+ * action payloads (the /diff target itself) untouched. */
+export const COMMAND_LIST_ROWS_MAX = 100;
+export const COMMAND_REPLAY_ROWS_MAX = 200;
+function boundCommandField(v: unknown, label: string, surface: string, cap = 512): string {
+  const str = typeof v === "string" ? v : v == null ? "" : String(v);
+  return str.length <= cap ? str : `${str.slice(0, cap)}… [${label} truncated in ${surface} render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+/** Bound a user/store string echoed into a reply (action uses full). */
+export function boundCommandEcho(v: unknown, label: string): string {
+  return boundCommandField(v, label, "command");
+}
+function commandOmission(shown: number, total: number, noun: string, surface: string): string {
+  return `Showing ${shown} of ${total} ${noun} (${total - shown} more omitted in ${surface} render: exceeds the ${shown}-row cap).`;
+}
+const asRows = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+export function formatCheckpointFileList(files: unknown): string {
+  const all = asRows(files);
+  if (!all.length) return "No checkpoints yet. Agent edits snapshot automatically; /diff <file> shows checkpoint → current.";
+  const lines = [`${BRAND.proseName} diff — checkpointed files`,
+    ...all.slice(0, COMMAND_LIST_ROWS_MAX).map((f) => {
+      const name = boundCommandField(f, "file", "diff list");
+      return `  ${name}  (/diff ${name})`;
+    })];
+  if (all.length > COMMAND_LIST_ROWS_MAX) lines.push(commandOmission(COMMAND_LIST_ROWS_MAX, all.length, "files", "diff list"));
+  return lines.join("\n");
+}
+
+export function formatTeamPresetList(presets: unknown): string {
+  const all = asRows(presets) as Array<[unknown, { description?: unknown } | null | undefined]>;
+  if (!all.length) return "No team presets configured (add teams: to ra.json).";
+  const lines = [`${BRAND.proseName} team presets`,
+    ...all.slice(0, COMMAND_LIST_ROWS_MAX).map((entry) => {
+      const [name, preset] = Array.isArray(entry) ? entry : [];
+      return `  ${boundCommandField(name, "name", "team presets")} — ${boundCommandField(preset?.description ?? "custom mixture", "description", "team presets", 2_048)}`;
+    })];
+  if (all.length > COMMAND_LIST_ROWS_MAX) lines.push(commandOmission(COMMAND_LIST_ROWS_MAX, all.length, "presets", "team presets"));
+  return lines.join("\n");
+}
+
+export function formatTeamBoardList(boards: unknown): string {
+  const all = asRows(boards) as Array<{ name?: unknown; status?: unknown; cards?: unknown; updatedAt?: unknown } | null>;
+  if (!all.length) return "No team boards yet. /team <preset> <task> or /moa --team <name> creates one.";
+  const lines = [`${BRAND.proseName} team boards (~/.ra/teams)`,
+    ...all.slice(0, COMMAND_LIST_ROWS_MAX).map((b) =>
+      `  ${boundCommandField(b?.name, "name", "team boards")} · ${boundCommandField(b?.status, "status", "team boards")} · ${typeof b?.cards === "number" && Number.isFinite(b.cards) ? b.cards : 0} cards · ${boundCommandField(b?.updatedAt, "updatedAt", "team boards")}`)];
+  if (all.length > COMMAND_LIST_ROWS_MAX) lines.push(commandOmission(COMMAND_LIST_ROWS_MAX, all.length, "boards", "team boards"));
+  return lines.join("\n");
+}
+
+export function formatReplayList(steps: unknown): string {
+  const all = asRows(steps) as Array<{ index?: unknown; role?: unknown; content?: unknown } | null>;
+  const lines = [`${BRAND.proseName} replay`, ""];
+  for (const step of all.slice(0, COMMAND_REPLAY_ROWS_MAX)) {
+    const content = typeof step?.content === "string" ? step.content : "";
+    const preview = content.slice(0, 80) + (content.length > 80 ? "…" : "");
+    const index = typeof step?.index === "number" && Number.isFinite(step.index) ? step.index : 0;
+    lines.push(`  ${index}. [${boundCommandField(step?.role, "role", "replay list")}] ${preview}`);
+  }
+  if (all.length > COMMAND_REPLAY_ROWS_MAX) lines.push(commandOmission(COMMAND_REPLAY_ROWS_MAX, all.length, "steps", "replay list"));
+  return lines.join("\n");
+}
+
+export function formatFilesWritten(files: unknown): string {
+  const all = asRows(files);
+  if (!all.length) return "(none)";
+  const shown = all.slice(0, COMMAND_LIST_ROWS_MAX).map((f) => boundCommandField(f, "file", "files written"));
+  if (all.length > COMMAND_LIST_ROWS_MAX) shown.push(`… (${all.length - COMMAND_LIST_ROWS_MAX} more omitted in files written render: exceeds the ${COMMAND_LIST_ROWS_MAX}-row cap)`);
+  return shown.join(", ");
+}
+
+export function formatFallbackNote(fallbacks: unknown): string {
+  const all = asRows(fallbacks) as Array<{ from?: unknown; to?: unknown } | null>;
+  const lines = all.slice(0, COMMAND_LIST_ROWS_MAX).map((f) =>
+    `↪ fallback: ${boundCommandField(f?.from, "from", "fallback")} unavailable → ${boundCommandField(f?.to, "to", "fallback")}`);
+  if (all.length > COMMAND_LIST_ROWS_MAX) lines.push(commandOmission(COMMAND_LIST_ROWS_MAX, all.length, "fallbacks", "fallback"));
+  return lines.join("\n");
+}
+
+export function formatVerifyLines(linesIn: unknown): string {
+  const all = asRows(linesIn);
+  const lines = all.slice(0, COMMAND_LIST_ROWS_MAX).map((l) => boundCommandField(l, "line", "verify", 2_048));
+  if (all.length > COMMAND_LIST_ROWS_MAX) lines.push(commandOmission(COMMAND_LIST_ROWS_MAX, all.length, "lines", "verify"));
+  return lines.join("\n");
+}
+
+export function formatContextCandidateLines(rows: unknown): string[] {
+  const all = asRows(rows) as Array<{ model?: unknown; detail?: unknown } | null>;
+  const lines = all.slice(0, COMMAND_LIST_ROWS_MAX).map((r) =>
+    `  ${boundCommandField(r?.model, "model", "context")} — ${boundCommandField(r?.detail, "detail", "context", 2_048)}`);
+  if (all.length > COMMAND_LIST_ROWS_MAX) lines.push(commandOmission(COMMAND_LIST_ROWS_MAX, all.length, "models", "context"));
+  return lines;
+}
+
+export function formatStageChain(stages: unknown): string {
+  const all = asRows(stages);
+  const shown = all.slice(0, 32).map((st) => boundCommandField(st, "stage", "stage chain"));
+  if (all.length > 32) shown.push(`… (${all.length - 32} more omitted in stage chain render: exceeds the 32-stage cap)`);
+  return shown.join(" → ");
+}
+
+/** Cap the /doctor console capture (rows + per-line) before reply. */
+export function boundDoctorCapture(linesIn: unknown): string {
+  const all = asRows(linesIn);
+  const lines = all.slice(0, 500).map((l) => boundCommandField(l, "line", "doctor capture", 2_048));
+  if (all.length > 500) lines.push(commandOmission(500, all.length, "lines", "doctor capture"));
+  return lines.join("\n");
+}
+
 /**
  * P11.2 residual: run a slash-command agent collecting its executed
  * tool calls into `calls` (salvaged onto the throw on failure, so
@@ -282,7 +396,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       }
       const match = SUPPORTED.find((s) => s.code.toLowerCase() === code);
       if (!match) {
-        c.reply(`unsupported language: ${arg} — supported: ${SUPPORTED.map((s) => s.code).join(" · ")}`);
+        c.reply(`unsupported language: ${boundCommandEcho(arg, "language")} — supported: ${SUPPORTED.map((s) => s.code).join(" · ")}`);
         return true;
       }
       lockLocale(match.code);
@@ -295,7 +409,8 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const listing = listDir(c.ctx, dir);
       // Direct tool execution, recorded like the assistant-lane
       // read/list shortcuts (P11.2 residual).
-      c.reply(`${BRAND.proseName} ls ${dir}\n${listing}`, [{ tool: "list", status: listing.startsWith("Error:") ? "error" : "done", observation: listing.slice(0, 4000) }]);
+      c.reply(`${BRAND.proseName} ls ${boundCommandEcho(dir, "dir")}
+${listing}`, [{ tool: "list", status: listing.startsWith("Error:") ? "error" : "done", observation: listing.slice(0, 4000) }]);
       return true;
     }
     case "env": {
@@ -408,7 +523,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       } finally {
         console.log = orig;
       }
-      c.reply(lines.join("\n"));
+      c.reply(boundDoctorCapture(lines));
       return true;
     }
     case "selfcheck": {
@@ -458,38 +573,36 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       };
       if (!arg) {
         const files = [...new Set(listCheckpoints(c.ctx.cwd).flatMap((cp) => cp.files))];
-        c.reply(files.length
-          ? [`${BRAND.proseName} diff — checkpointed files`, ...files.map((f) => `  ${f}  (/diff ${f})`)].join("\n")
-          : "No checkpoints yet. Agent edits snapshot automatically; /diff <file> shows checkpoint → current.");
+        c.reply(formatCheckpointFileList(files));
         return true;
       }
       const rel = arg.trim().replace(/^\.?\//, "");
       const snap = checkpointContentBounded(c.ctx.cwd, rel);
       if (!snap.ok) {
         c.reply(snap.reason === "too_large"
-          ? `${BRAND.proseName} diff: checkpoint copy of ${rel} is too large to diff (${snap.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES})`
+          ? `${BRAND.proseName} diff: checkpoint copy of ${boundCommandEcho(rel, "file")} is too large to diff (${snap.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES})`
           : snap.reason === "unreadable"
-            ? `${BRAND.proseName} diff: checkpoint copy of ${rel} is not a plain file`
-            : `${BRAND.proseName} diff: no checkpoint for ${rel}`);
+            ? `${BRAND.proseName} diff: checkpoint copy of ${boundCommandEcho(rel, "file")} is not a plain file`
+            : `${BRAND.proseName} diff: no checkpoint for ${boundCommandEcho(rel, "file")}`);
         return true;
       }
       const target = checkpointTargetPath(c.ctx.cwd, rel);
-      if (!target.ok) { c.reply(`${BRAND.proseName} diff: ${rel} — ${target.reason}`); return true; }
+      if (!target.ok) { c.reply(`${BRAND.proseName} diff: ${boundCommandEcho(rel, "file")} — ${boundCommandEcho(target.reason, "reason")}`); return true; }
       const curRead = readTextFileBounded(target.path, CHECKPOINT_DIFF_MAX_BYTES);
       if (!curRead.ok && curRead.reason !== "missing") {
         c.reply(curRead.reason === "too_large"
-          ? `${BRAND.proseName} diff: ${rel} is too large to diff (${curRead.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES})`
-          : `${BRAND.proseName} diff: ${rel} is not a plain file`);
+          ? `${BRAND.proseName} diff: ${boundCommandEcho(rel, "file")} is too large to diff (${curRead.size} bytes, cap ${CHECKPOINT_DIFF_MAX_BYTES})`
+          : `${BRAND.proseName} diff: ${boundCommandEcho(rel, "file")} is not a plain file`);
         return true;
       }
       const cur = curRead.ok ? curRead.text : "";
       const lineRefusal = checkpointDiffLineRefusal(snap.text, cur);
-      if (lineRefusal) { c.reply(`${BRAND.proseName} diff: ${rel} — ${lineRefusal}`); return true; }
+      if (lineRefusal) { c.reply(`${BRAND.proseName} diff: ${boundCommandEcho(rel, "file")} — ${boundCommandEcho(lineRefusal, "reason")}`); return true; }
       const lines = diffLines(snap.text, cur);
       const stats = diffStats(lines);
-      if (!stats.added && !stats.removed) { c.reply(`${rel}: unchanged since checkpoint`); return true; }
+      if (!stats.added && !stats.removed) { c.reply(`${boundCommandEcho(rel, "file")}: unchanged since checkpoint`); return true; }
       c.reply([
-        `diff ${rel} — +${stats.added} -${stats.removed} (checkpoint → current · /undo to revert)`,
+        `diff ${boundCommandEcho(rel, "file")} — +${stats.added} -${stats.removed} (checkpoint → current · /undo to revert)`,
         formatDiffWithLines(lines, { style: c.config.diff_style ?? "stacked" }),
       ].join("\n"));
       return true;
@@ -518,7 +631,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const { loadLastRun } = await import("../../../anubis/src/last-run.ts");
       const { verifyLastRun } = await import("../../../anubis/src/verify.ts");
       const { lines } = await verifyLastRun(loadLastRun());
-      c.reply(lines.join("\n"));
+      c.reply(formatVerifyLines(lines));
       return true;
     }
     case "history": {
@@ -536,12 +649,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const steps = replayTimeline(c.session);
       if (!steps.length) { c.reply(`${BRAND.proseName} replay\n(no messages in this session)`); return true; }
       if (arg === "list" || !arg) {
-        const lines = [`${BRAND.proseName} replay`, ""];
-        for (const s of steps) {
-          const preview = s.content.slice(0, 80) + (s.content.length > 80 ? "…" : "");
-          lines.push(`  ${s.index}. [${s.role}] ${preview}`);
-        }
-        c.reply(lines.join("\n"));
+        c.reply(formatReplayList(steps));
         return true;
       }
       const n = parseInt(arg, 10);
@@ -557,7 +665,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         c.reply(`${BRAND.proseName} replay (found at step ${idx})\n${transcript}`);
         return true;
       }
-      c.reply(`${BRAND.proseName} replay\nNo step matching "${arg}" found. Use /replay list to see all steps.`);
+      c.reply(`${BRAND.proseName} replay\nNo step matching "${boundCommandEcho(arg, "keyword")}" found. Use /replay list to see all steps.`);
       return true;
     }
     case "connect": {
@@ -568,9 +676,9 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const client = new RemoteClient({ url });
       const ok = await client.health();
       if (ok) {
-        c.reply(`${BRAND.proseName} connect\nConnected to daemon at ${url}`);
+        c.reply(`${BRAND.proseName} connect\nConnected to daemon at ${boundCommandEcho(url, "url")}`);
       } else {
-        c.reply(`${BRAND.proseName} connect\nCannot reach daemon at ${url}. Is 'ra daemon' running on 8080?`);
+        c.reply(`${BRAND.proseName} connect\nCannot reach daemon at ${boundCommandEcho(url, "url")}. Is 'ra daemon' running on 8080?`);
       }
       return true;
     }
@@ -640,7 +748,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       }
       const cwd = last.cwd ?? c.ctx.cwd;
       const pre = [
-        `${BRAND.proseName} again → ${cwd}`,
+        `${BRAND.proseName} again → ${boundCommandEcho(cwd, "cwd")}`,
         `task: ${last.task.slice(0, 120)}`,
         last.timings?.length ? formatLaneLine(last) : null,
         formatIntentLine(last),
@@ -653,7 +761,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         c.reply("Invalid pipeline stages");
         return true;
       }
-      c.reply(`${BRAND.proseName} full-dev → ${plan.stages.join(" → ")}`);
+      c.reply(`${BRAND.proseName} full-dev → ${formatStageChain(plan.stages)}`);
       const result = await runFullDevTask(last.task, {
         expandMentions: true,
         root: ANUBIS_HOME,
@@ -668,7 +776,7 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         steerPoll: c.runOpts?.steerPoll,
         planGate: c.planSurface ? { surface: c.planSurface } : undefined,
       });
-      c.reply(`Files: ${result.filesWritten.join(", ") || "(none)"}`, sanitizeToolCalls(result.toolCalls).length ? sanitizeToolCalls(result.toolCalls) : undefined);
+      c.reply(`Files: ${formatFilesWritten(result.filesWritten)}`, sanitizeToolCalls(result.toolCalls).length ? sanitizeToolCalls(result.toolCalls) : undefined);
       return true;
     }
     case "agents": {
@@ -706,14 +814,14 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
       const live = getLiveContextState();
       if (live) {
         const pct = Math.min(100, Math.round((live.usedTokens / Math.max(1, live.budgetTokens)) * 100));
-        lines.push("", `live run: ${live.model} — ${live.usedTokens}/${live.windowTokens} tok (${pct}% of usable window) · pressure: ${live.pressure}`);
+        lines.push("", `live run: ${boundCommandEcho(live.model, "model")} — ${live.usedTokens}/${live.windowTokens} tok (${pct}% of usable window) · pressure: ${live.pressure}`);
       } else {
         lines.push("", "(no agent run active — configured models below)");
       }
-      for (const cand of candidateModels(c.config, process.env)) {
+      lines.push(...formatContextCandidateLines(candidateModels(c.config, process.env).map((cand) => {
         const max = modelMaxContext(cand.model, c.config);
-        lines.push(`  ${cand.model} — ${formatContext(usableContext(max, cand.model, cand.kind, policy), max)}`);
-      }
+        return { model: cand.model, detail: formatContext(usableContext(max, cand.model, cand.kind, policy), max) };
+      })));
       c.reply(lines.join("\n"));
       return true;
     }
@@ -733,7 +841,8 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
           const prompt = body.replace(/\$ARGUMENTS/g, arg).replace(/\$(\d+)/g, (_, n) => words[Number(n) - 1] ?? "");
           const skillCalls: CollectedToolCall[] = [];
           const result = await runCollecting(skillCalls, "anubis", prompt, c);
-          c.reply(`## /${skill.name}\n${result.output}`, skillCalls.length ? skillCalls : undefined);
+          c.reply(`## /${boundCommandEcho(skill.name, "skill")}
+${result.output}`, skillCalls.length ? skillCalls : undefined);
           return true;
         }
       }
@@ -767,13 +876,14 @@ export async function dispatchCommand(raw: string, c: CommandContext): Promise<b
         }
         try {
           const result = await runCollecting(customCalls, custom.agent ?? "anubis", prompt, c);
-          c.reply(`## ${custom.name}\n${result.output}`, customCalls.length ? customCalls : undefined);
+          c.reply(`## ${boundCommandEcho(custom.name, "command")}
+${result.output}`, customCalls.length ? customCalls : undefined);
         } finally {
           if (custom.allowedTools) (c.config as RaConfig).permission = originalPermission;
         }
         return true;
       }
-      c.reply(`Unknown: /${slashCmd}. Try /help`);
+      c.reply(`Unknown: /${boundCommandEcho(slashCmd, "command")}. Try /help`);
       return true;
     }
   }
@@ -792,8 +902,9 @@ async function runRole(role: string, task: string, c: CommandContext, preAttache
   c.reply(`${c.session.simpleMode ? "Working on it…" : `[${roleDisplayName(role)}] tier=${tier} model=${tierModels ? tierModel(tier, tierModels) : resolveRoleModel(role, c.config).model}`}`);
   const calls: CollectedToolCall[] = [...prefixCalls];
   const result = await runCollecting(calls, role, runTask, c, { ...(runImages?.length ? { images: runImages } : {}) });
-  const fbNote = (result.fallbacks ?? []).map((f) => `↪ fallback: ${f.from} unavailable → ${f.to}`).join("\n");
-  c.reply(`## ${roleDisplayName(result.role)} (${result.model})\n${result.output}${fbNote ? `\n\n${fbNote}` : ""}`, calls.length ? calls : undefined);
+  const fbNote = formatFallbackNote(result.fallbacks ?? []);
+  c.reply(`## ${roleDisplayName(result.role)} (${boundCommandEcho(result.model, "model")})
+${result.output}${fbNote ? `\n\n${fbNote}` : ""}`, calls.length ? calls : undefined);
   return true;
 }
 
@@ -818,7 +929,7 @@ async function runFullDev(task: string, stages: string[], c: CommandContext): Pr
   });
   const fullDevCalls = sanitizeToolCalls(result.toolCalls);
   c.reply(
-    `Files: ${result.filesWritten.join(", ") || "(none)"}\n` +
+    `Files: ${formatFilesWritten(result.filesWritten)}\n` +
       (result.filesWritten.length ? "" : result.summary.slice(0, 800)),
     fullDevCalls.length ? fullDevCalls : undefined,
   );
@@ -869,17 +980,14 @@ async function runMoa(task: string, c: CommandContext): Promise<boolean> {
 async function runTeam(arg: string, c: CommandContext): Promise<boolean> {
   const { resolveLayerPlan } = await import("../moa/layers.ts");
   if (!arg || arg === "list") {
-    const presets = Object.entries(c.config.teams ?? {});
-    c.reply(presets.length
-      ? [`${BRAND.proseName} team presets`, ...presets.map(([name, p]) => `  ${name} — ${p.description ?? "custom mixture"}`)].join("\n")
-      : "No team presets configured (add teams: to ra.json).");
+    c.reply(formatTeamPresetList(Object.entries(c.config.teams ?? {})));
     return true;
   }
   const [name, ...rest] = arg.split(/\s+/);
   const prompt = rest.join(" ");
   if (!prompt) {
     const plan = resolveLayerPlan(c.config, { team: name });
-    c.reply(`team ${name}: ${plan.models.length} models × ${plan.layers} layers · critics ${plan.critics.join(", ")}\nusage: /team ${name} <task>`);
+    c.reply(`team ${boundCommandEcho(name, "team")}: ${plan.models.length} models × ${plan.layers} layers · critics ${formatFilesWritten(plan.critics)}\nusage: /team ${boundCommandEcho(name, "team")} <task>`);
     return true;
   }
   const { runLayeredMoa, formatLayered } = await import("../moa/layers.ts");
@@ -892,10 +1000,7 @@ async function runTeam(arg: string, c: CommandContext): Promise<boolean> {
 async function runBoard(arg: string, c: CommandContext): Promise<boolean> {
   const { TeamBoard, listTeamBoards, formatBoard } = await import("../teams/board.ts");
   if (!arg || arg === "list") {
-    const boards = listTeamBoards();
-    c.reply(boards.length
-      ? [`${BRAND.proseName} team boards (~/.ra/teams)`, ...boards.map((b) => `  ${b.name} · ${b.status} · ${b.cards} cards · ${b.updatedAt}`)].join("\n")
-      : "No team boards yet. /team <preset> <task> or /moa --team <name> creates one.");
+    c.reply(formatTeamBoardList(listTeamBoards()));
     return true;
   }
   const board = new TeamBoard(arg.split(/\s+/)[0]);

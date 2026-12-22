@@ -1,0 +1,32 @@
+W1-m commands/index inline listing render bounds — measured proof
+2026-12-22 loop iteration 0846Z. Base HEAD 08c8440.
+
+Hostile input: 5,000 rows x 100,000-char fields (store/config/session
+shaped), rendered through the pre-slice inline expressions in
+ra/src/commands/index.ts.
+
+Before (pre-slice):
+  /diff checkpoint list   1,000,065,003 chars (measured live; probe
+                          killed after this line to spare the box —
+                          remaining surfaces share the same uncapped
+                          map/join shape and were not re-measured)
+
+After (bounded formatters, caps PROVISIONAL: identifier 512 /
+prose 2,048 / rows 100, replay 200, stages 32, doctor capture 500):
+  formatCheckpointFileList   102 lines, <130,000 chars, omission named
+  formatTeamPresetList       102 lines, <300,000 chars, omission named
+  formatTeamBoardList        102 lines, NaN cards -> 0, omission named
+  formatReplayList           203 lines, omission named
+  formatFilesWritten         <70,000 chars, omission named
+  formatFallbackNote         101 lines, omission named
+  formatVerifyLines          101 lines, <230,000 chars
+  formatContextCandidateLines 101 lines, omission named
+  formatStageChain           <25,000 chars, omission named
+  boundDoctorCapture         501 lines, omission named
+  boundCommandEcho           <700 chars, truncation named with counts
+
+Normal-sized output byte-identical (pinned in
+ra/tests/commands-index-render-bounds.test.ts). Reply echoes bound
+only; action payloads (diff target, connect URL, team name) use the
+full original value. No visible surface changed at normal sizes —
+no screenshots.

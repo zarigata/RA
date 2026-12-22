@@ -1,0 +1,25 @@
+W1-m lanes/usage-lanes core bounds — measured proof 2026-12-22T21:52Z
+Probe: hostile shapes against laneForModel/classForRole/attributeUsage/laneWindowsFromConfig/LaneLedger(state/record/recordHint/recordGatewayCaps/ctor)/recordLaneFromChat/recordLaneHintFromError/fmtResetIn/formatProviderReported (recorded/local only, no model calls)
+
+Pre-fix throws/misbehaviour (probe 21:49Z):
+- laneForModel Symbol / throwing toString => raw TypeError/Error (RegExp coercion); classForRole null/number => raw TypeError
+- attributeUsage null record / missing bucket => raw TypeError; NaN/string/negative counts poisoned bucket (tokensIn NaN, tokensOut "05-5" string-concat)
+- laneWindowsFromConfig null => raw TypeError; circular/Symbol/huge-BigInt values => raw TypeError instead of named LaneConfigError; defaults shared mutable
+- LaneLedger state hostile lane => raw TypeError; state/record with NaN now WIPED the live window (1000 -> 2 tokens, rollover NaN comparison); huge now => RangeError Invalid Date
+- record null usage => raw TypeError; recordHint null model EXHAUSTED the volume lane; recordHint null hints => raw TypeError
+- recordGatewayCaps null caps / NaN now => raw TypeError/RangeError; hostile lane "__proto__" persisted into snapshot
+- ctor null windows => state raw TypeError; NaN clock => RangeError; fmtResetIn NaN/Infinity => "NaNh NaNm"/"Infinityh NaNm"
+- recordLaneFromChat null ledger => raw TypeError; string/NaN usage counted phantom requests; recordLaneHintFromError throwing getter => raw Error
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- lanes: non-string model/role/tier = volume least-privilege (never leverage by accident), pattern scan capped 512 (overrides exact); attributeUsage absent record/bucket safe, counts sanitised finite non-negative saturating, pre-poisoned bucket fields sanitised
+- config: non-object config/lanes/block => fresh default copies; unreadable/hostile values => named LaneConfigError (safe describe, no JSON.stringify throw)
+- ledger: unknown lane => named LaneConfigError (never pace by wrong lane); invalid now falls back to ledger clock (window never wiped); unknown model/unreadable usage/hints record/exhaust nothing; hostile caps lane/caps dropped, observedAt sanitised; ctor hostile path/windows/clock/configuredLanes degrade in-memory field-wise
+- recordLane*: hostile usage counts fall to estimate-or-nothing, absent ledger no-op, throwing error getters swallowed; fmtResetIn invalid => "now"; formatProviderReported throwing getter => null
+- normal classification/record/state/hint/caps/config output byte-identical (pinned)
+
+Tests: ra/tests/lanes-usage-core-bounds.test.ts 11 pass/0 fail (110 expects); negative control pre-fix 3 pass/8 fail
+Neighbours: lanes-usage-core+usage-lanes+router-lanes+router-scarab-core+routing-engine-core+cli-env-lanes-delegate+offline-list-drift 75 pass/0 fail
+anubis full: 524 pass/5 skip/0 fail (53 files)
+full ra offline RUN this iteration: 5,689 pass/6 fail of 5,695 (452 files, 659s) pre-close-out fixes; the 6: 4x 5s-timeout under fleet load (session/sessions-v2/cli-mcp-harness bounds — all green scoped re-run 20/0), brand-inventory doc drift from this slice's comments (regen'd, green), tmp-leak pre-existing offenders in 2 earlier W1-m test files (converted to tmp tracker, green scoped 37/0 with this slice). Post-fix full re-run not done (clock): 5,695/0 expected, unproven.
+No visible surface changed, no screenshots.

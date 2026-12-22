@@ -4739,6 +4739,42 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     classForRole/attributeUsage/record hostile args, next
     W1-m surface); CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: lanes/usage-lanes core null/hostile
+    bounds** (**DONE 2026-12-22 loop iteration 2146Z**):
+    laneForModel threw raw on Symbol/throwing-toString,
+    classForRole on null/number; attributeUsage threw on
+    null record/missing bucket and NaN/string/negative
+    counts poisoned buckets; laneWindowsFromConfig threw
+    raw on null/circular/Symbol (not named LaneConfigError)
+    and shared mutable defaults; LaneLedger state threw
+    raw on hostile lane, NaN `now` WIPED the live pacing
+    window (1000->2 tokens), huge now RangeError'd;
+    recordHint null model exhausted the volume lane;
+    recordGatewayCaps persisted "__proto__" lane;
+    fmtResetIn NaN rendered "NaNh NaNm". Fix (PROVISIONAL
+    deny/default): non-string model/role/tier = volume
+    least-privilege, pattern scan capped 512; attribute
+    counts sanitised saturating; config hostile =>
+    fresh defaults or named LaneConfigError; unknown lane
+    named refusal (never pace by wrong lane), invalid now
+    falls back to ledger clock, unknown model/unreadable
+    usage/hints record/exhaust nothing, hostile caps/ctor
+    degrade field-wise in-memory; normal behaviour
+    byte-identical. Proof: +11 tests
+    ra/tests/lanes-usage-core-bounds.test.ts registered
+    offline (110 expects, negative control 3 pass/8 fail
+    pre-fix); neighbours 75/0; anubis full 524 pass/
+    5 skip/0 (53 files); full ra offline RUN: 5,689/6
+    of 5,695 pre-close-out — 4 load timeouts green scoped
+    (20/0), brand-inventory regen'd green, tmp-leak
+    pre-existing offenders (2 earlier W1-m files) fixed
+    to tmp tracker green scoped; post-fix 5,695/0
+    expected, full re-run unproven (clock); measured
+    proof `docs/assets/w1m-lanes-usage-core-bounds.txt`.
+    No visible surface changed, no screenshots. Residual:
+    decision-lane/cache-routing/effort-knee core null
+    shapes (next W1-m surface); CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

@@ -4,10 +4,11 @@
 // string fell through policy checks letting external candidates pass.
 // Designed deny/default (PROVISIONAL): absent/malformed resolved =
 // local-first, cloud never authorized; unreadable pacing denies.
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { CapabilityRegistry } from "../src/capability-registry.ts";
 import { resolveIntelligence } from "../src/intelligence-config.ts";
 import { candidatePolicyRejection, recordDuty, recordProviderFailure, routeIntelligence } from "../src/routing-engine.ts";
@@ -16,7 +17,7 @@ import { LaneLedger } from "../src/usage-lanes.ts";
 const N = null as any;
 let seq = 0;
 function base(over: Record<string, unknown> = {}): any {
-  const dir = mkdtempSync(join(tmpdir(), `ra-route-bounds-${seq++}-`));
+  const dir = tmpTracker.dir(`ra-route-bounds-${seq++}-`);
   const config: any = { model: "ollama-lan/qwen3:30b", small_model: "ollama-lan/qwen3:4b" };
   return {
     task: "fix the parser", role: "builder", allowScarab: false,

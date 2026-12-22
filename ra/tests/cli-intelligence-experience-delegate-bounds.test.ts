@@ -1,10 +1,11 @@
 // W1-m residual: intelligence/experience delegate hostile-shape bounds.
 // Top renders were already bounded; delegates behind them threw raw
 // TypeErrors or rendered NaN/negative/exponent values as fact.
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
+const tmpTracker = makeTmpTracker();
+afterAll(() => tmpTracker.cleanup());
 import { detectHardware, estimateModelFit, fmtBytes, formatHardware } from "../src/hardware.ts";
 import { classifyComplexity } from "../src/routing-engine.ts";
 import { endpointClassForModel, levelForModel, policyFromIntelligence, resolveIntelligence } from "../src/intelligence-config.ts";
@@ -56,7 +57,7 @@ describe("W1-m intelligence/experience delegate bounds", () => {
   });
 
   test("experience store: named refusals, hostile search shapes", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ra-exp-bounds-"));
+    const dir = tmpTracker.dir("ra-exp-bounds-");
     const store = new ExperienceStore(join(dir, "exp.jsonl"));
     expect(store.search(N)).toEqual([]);
     expect(store.search({ text: BIG, limit: 1e308 })).toEqual([]);

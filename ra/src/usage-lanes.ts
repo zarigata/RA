@@ -68,28 +68,54 @@ export interface LaneConfigBlock {
   confirmed?: boolean;
 }
 
+/** Safe value description for config errors: JSON.stringify throws
+ * on BigInt/circular and Number() on Symbol/throwing valueOf (W1-m)
+ * — config failures must stay named LaneConfigError, never raw. */
+function describeValue(v: unknown): string {
+  try {
+    const j = JSON.stringify(v);
+    return (j === undefined ? typeof v : j).slice(0, 80);
+  } catch { return typeof v; }
+}
+function coerceConfigNumber(v: unknown): number {
+  try { return Number(v); } catch { return NaN; }
+}
+
 function positive(name: string, v: unknown, allowZero: boolean): number {
-  const n = Number(v);
+  const n = coerceConfigNumber(v);
   if (!Number.isFinite(n) || n < 0 || (!allowZero && n === 0)) {
-    throw new LaneConfigError(`lanes config: ${name} must be a ${allowZero ? "non-negative" : "positive"} number (got ${JSON.stringify(v)})`);
+    throw new LaneConfigError(`lanes config: ${name} must be a ${allowZero ? "non-negative" : "positive"} number (got ${describeValue(v)})`);
   }
   return n;
 }
 
 /** Resolve per-lane windows from ra.json `lanes` over the defaults. */
 export function laneWindowsFromConfig(config: { lanes?: Partial<Record<Lane, LaneConfigBlock>> }): Record<Lane, LaneWindowConfig> {
-  const out = { ...DEFAULT_LANE_WINDOWS };
+  // Fresh per-lane copies: callers must never mutate the defaults.
+  const out: Record<Lane, LaneWindowConfig> = {
+    leverage: { ...DEFAULT_LANE_WINDOWS.leverage },
+    volume: { ...DEFAULT_LANE_WINDOWS.volume },
+    local: { ...DEFAULT_LANE_WINDOWS.local },
+  };
+  let lanes: Partial<Record<Lane, LaneConfigBlock>> | undefined;
+  try {
+    lanes = config && typeof config === "object" ? config.lanes : undefined;
+  } catch {
+    throw new LaneConfigError("lanes config: lanes block is unreadable");
+  }
+  if (!lanes || typeof lanes !== "object") return out;
   for (const lane of LANES) {
-    const block = config.lanes?.[lane];
-    if (!block) continue;
+    let block: LaneConfigBlock | undefined;
+    try { block = lanes[lane]; } catch { throw new LaneConfigError(`lanes config: lanes.${lane} block is unreadable`); }
+    if (!block || typeof block !== "object") continue;
     const base = { ...out[lane] };
     if (block.window_ms !== undefined) base.windowMs = positive(`lanes.${lane}.window_ms`, block.window_ms, false);
     if (block.token_cap !== undefined) base.tokenCap = positive(`lanes.${lane}.token_cap`, block.token_cap, true);
     if (block.request_cap !== undefined) base.requestCap = positive(`lanes.${lane}.request_cap`, block.request_cap, true);
     if (block.queue_reset_threshold_ms !== undefined) base.queueResetThresholdMs = positive(`lanes.${lane}.queue_reset_threshold_ms`, block.queue_reset_threshold_ms, true);
     if (block.degrade_at !== undefined) {
-      const d = Number(block.degrade_at);
-      if (!Number.isFinite(d) || d <= 0 || d > 1) throw new LaneConfigError(`lanes config: lanes.${lane}.degrade_at must be in (0, 1] (got ${JSON.stringify(block.degrade_at)})`);
+      const d = coerceConfigNumber(block.degrade_at);
+      if (!Number.isFinite(d) || d <= 0 || d > 1) throw new LaneConfigError(`lanes config: lanes.${lane}.degrade_at must be in (0, 1] (got ${describeValue(block.degrade_at)})`);
       base.degradeAt = d;
     }
     if (block.confirmed) base.provisional = false;
@@ -197,6 +223,42 @@ export const LANE_LEDGER_MAX_BYTES = 1024 * 1024;
 /** Largest epoch-ms a Date can represent; beyond it toISOString throws. */
 export const LANE_EPOCH_MAX_MS = 8.64e15;
 
+/** Hostile `now` (W1-m): NaN made rollover() wipe a live window
+ * (NaN < resetAt is false) and huge values RangeError'd state().
+ * Invalid now falls back to the wall clock; valid now unchanged. */
+function saneNow(now: unknown): number {
+  if (typeof now === "number" && Number.isFinite(now) && now >= 0 && now <= LANE_EPOCH_MAX_MS) return now;
+  const wall = Date.now();
+  return Number.isFinite(wall) && wall >= 0 && wall <= LANE_EPOCH_MAX_MS ? wall : 0;
+}
+
+/** Field-wise window sanitiser for hostile constructor windows:
+ * each field falls back to its default independently (W1-m). */
+function saneWindows(windows: unknown): Record<Lane, LaneWindowConfig> {
+  const src = windows && typeof windows === "object" ? (windows as Record<string, unknown>) : {};
+  const out = {} as Record<Lane, LaneWindowConfig>;
+  for (const lane of LANES) {
+    const d = DEFAULT_LANE_WINDOWS[lane];
+    let w: Record<string, unknown> = {};
+    try {
+      const raw = src[lane];
+      if (raw && typeof raw === "object") w = raw as Record<string, unknown>;
+    } catch { /* unreadable lane block: defaults */ }
+    const num = (v: unknown, fallback: number, ok: (n: number) => boolean): number => {
+      try { return typeof v === "number" && Number.isFinite(v) && ok(v) ? v : fallback; } catch { return fallback; }
+    };
+    out[lane] = {
+      windowMs: Math.min(num(w.windowMs, d.windowMs, (n) => n > 0), LANE_EPOCH_MAX_MS),
+      tokenCap: num(w.tokenCap, d.tokenCap, (n) => n >= 0),
+      requestCap: num(w.requestCap, d.requestCap, (n) => n >= 0),
+      degradeAt: num(w.degradeAt, d.degradeAt, (n) => n > 0 && n <= 1),
+      queueResetThresholdMs: num(w.queueResetThresholdMs, d.queueResetThresholdMs, (n) => n >= 0),
+      provisional: typeof w.provisional === "boolean" ? w.provisional : d.provisional,
+    };
+  }
+  return out;
+}
+
 export class LaneLedger {
   private file: LaneLedgerFile;
   /** Oversize/unreadable ledger on disk: never overwrite it. */
@@ -212,10 +274,16 @@ export class LaneLedger {
     now: () => number = () => Date.now(),
     configuredLanes: Set<Lane> = new Set(),
   ) {
-    this.windows = windows;
-    this.nowFn = now;
-    this.configuredLanes = configuredLanes;
-    const existed = existsSync(this.path);
+    // Hostile constructor args (W1-m) degrade, never throw: a
+    // non-string path paces in-memory only (never guesses a file),
+    // windows sanitise field-wise, a broken clock falls back.
+    if (typeof path !== "string" || !path) this.refuseSave = true;
+    this.windows = saneWindows(windows);
+    this.nowFn = typeof now === "function" ? () => saneNow((() => { try { return now(); } catch { return NaN; } })()) : () => saneNow(Date.now());
+    this.configuredLanes = configuredLanes instanceof Set
+      ? new Set([...configuredLanes].filter((l) => (LANES as readonly string[]).includes(l as string)))
+      : new Set();
+    const existed = typeof this.path === "string" && this.path ? existsSync(this.path) : false;
     this.file = this.load();
     // Materialise a fresh ledger so `ra usage` / the Band see the file
     // (and its provisional windows) from first read.
@@ -225,7 +293,7 @@ export class LaneLedger {
   private load(): LaneLedgerFile {
     const now = this.nowFn();
     const fresh: LaneLedgerFile = { version: 1, lanes: { leverage: freshWindow(now), volume: freshWindow(now), local: freshWindow(now) } };
-    if (!existsSync(this.path)) return fresh;
+    if (typeof this.path !== "string" || !this.path || !existsSync(this.path)) return fresh;
     // Stat-first cap (W1-m): oversize must NOT fall into the corrupt
     // path below (rename + fresh would destroy accounting) and a
     // fifo must not block the router. Refuse by name, keep the file,
@@ -309,7 +377,7 @@ export class LaneLedger {
 
   /** Effective reset for a window: provider hint wins over arithmetic. */
   private effectiveReset(lane: Lane, w: LaneWindowState): { resetAt: number; source: "provider" | "window" } {
-    const arithmetic = w.windowStart + this.windows[lane].windowMs;
+    const arithmetic = Math.min(w.windowStart + this.windows[lane].windowMs, LANE_EPOCH_MAX_MS);
     if (w.providerResetAt && w.providerResetAt > w.windowStart) {
       return { resetAt: w.providerResetAt, source: "provider" };
     }
@@ -345,14 +413,26 @@ export class LaneLedger {
     };
   }
 
+  /** Invalid explicit now falls back to this ledger's clock. */
+  private saneNowArg(now: unknown): number {
+    return typeof now === "number" && Number.isFinite(now) && now >= 0 && now <= LANE_EPOCH_MAX_MS ? now : this.nowFn();
+  }
+
   /** Router-ready state for one lane (rolls the window first). */
   state(lane: Lane, now = this.nowFn()): LaneState {
+    if (!(LANES as readonly string[]).includes(lane)) {
+      // Named refusal (W1-m): silently answering for the wrong lane
+      // would pace leverage work by volume state.
+      throw new LaneConfigError(`lanes: unknown lane ${describeValue(lane)}`);
+    }
+    now = this.saneNowArg(now);
     if (this.rollover(lane, now)) this.save();
     const w = this.file.lanes[lane];
     const cfg = this.windows[lane];
     const { tokenCap, requestCap, capSource } = this.caps(lane);
-    const measured = w.tokensIn + w.tokensOut;
-    const estimated = w.estimatedTokensIn + w.estimatedTokensOut;
+    const clampTotal = (n: number) => Math.min(n, Number.MAX_SAFE_INTEGER);
+    const measured = clampTotal(w.tokensIn + w.tokensOut);
+    const estimated = clampTotal(w.estimatedTokensIn + w.estimatedTokensOut);
     const used = measured + estimated;
     const { resetAt, source } = this.effectiveReset(lane, w);
     const tokenFraction = tokenCap > 0 ? used / tokenCap : 0;
@@ -406,6 +486,10 @@ export class LaneLedger {
   /** Record one provider call's usage against its model's lane. */
   record(model: string, usage: { tokensIn: number; tokensOut: number; estimated: boolean }, now = this.nowFn()): Lane {
     const lane = laneForModel(model);
+    // Unknown model / unreadable usage (W1-m): record nothing —
+    // a phantom request must not cap a lane it never spent.
+    if (typeof model !== "string" || !model || !usage || typeof usage !== "object") return lane;
+    now = this.saneNowArg(now);
     this.rollover(lane, now);
     const w = this.file.lanes[lane];
     // Saturating adds (ROADMAP 509 residual): the old bitwise
@@ -419,7 +503,7 @@ export class LaneLedger {
       w.tokensIn = addTokenCounts(w.tokensIn, usage.tokensIn);
       w.tokensOut = addTokenCounts(w.tokensOut, usage.tokensOut);
     }
-    w.requests += 1;
+    w.requests = Math.min(w.requests + 1, Number.MAX_SAFE_INTEGER);
     w.updatedAt = now;
     this.save();
     return lane;
@@ -433,12 +517,18 @@ export class LaneLedger {
    */
   recordHint(modelOrLane: string, hints: { retryAfterMs?: number; resetAt?: string }, now = this.nowFn()): Lane {
     const lane = (LANES as readonly string[]).includes(modelOrLane) ? (modelOrLane as Lane) : laneForModel(modelOrLane);
+    // Unknown model / unreadable hints (W1-m): exhaust nothing —
+    // a garbage 429 must not cap the volume lane by default.
+    if (typeof modelOrLane !== "string" || !modelOrLane || !hints || typeof hints !== "object") return lane;
+    now = this.saneNowArg(now);
+    let hintResetAt: unknown, hintRetryAfterMs: unknown;
+    try { hintResetAt = hints.resetAt; hintRetryAfterMs = hints.retryAfterMs; } catch { return lane; }
     this.rollover(lane, now);
     const w = this.file.lanes[lane];
-    let reset = hints.resetAt ? Date.parse(hints.resetAt) : NaN;
+    let reset = typeof hintResetAt === "string" && hintResetAt ? Date.parse(hintResetAt) : NaN;
     // A reset already in the past (stale header) loses to a fresh
     // retry-after duration — the duration is relative to this 429.
-    if ((!Number.isFinite(reset) || reset <= now) && hints.retryAfterMs != null) reset = now + hints.retryAfterMs;
+    if ((!Number.isFinite(reset) || reset <= now) && typeof hintRetryAfterMs === "number" && Number.isFinite(hintRetryAfterMs)) reset = now + hintRetryAfterMs;
     if (Number.isFinite(reset) && reset > now && reset <= LANE_EPOCH_MAX_MS) {
       w.providerResetAt = Math.max(w.providerResetAt ?? 0, reset);
       w.exhausted = true;
@@ -460,12 +550,20 @@ export class LaneLedger {
     caps: { tokenCap?: number; requestCap?: number; remainingTokens?: number; remainingRequests?: number; resetAt?: string },
     now = this.nowFn(),
   ): void {
+    // Hostile lane/caps (W1-m): "__proto__" must not pollute the
+    // persisted snapshot; unreadable caps record nothing.
+    if (!(LANES as readonly string[]).includes(lane) || !caps || typeof caps !== "object") return;
+    now = this.saneNowArg(now);
     const clean: Omit<GatewayCaps, "observedAt"> = {};
     for (const k of ["tokenCap", "requestCap", "remainingTokens", "remainingRequests"] as const) {
-      const v = saneLimit(caps[k]);
+      let raw: unknown;
+      try { raw = caps[k]; } catch { continue; }
+      const v = saneLimit(raw);
       if (v !== undefined) clean[k] = v;
     }
-    const reset = caps.resetAt ? Date.parse(caps.resetAt) : NaN;
+    let capsResetAt: unknown;
+    try { capsResetAt = caps.resetAt; } catch { capsResetAt = undefined; }
+    const reset = typeof capsResetAt === "string" && capsResetAt ? Date.parse(capsResetAt) : NaN;
     if (Number.isFinite(reset)) clean.resetAt = new Date(reset).toISOString();
     if (!Object.keys(clean).length) return;
     const prev = this.file.gatewayCaps?.[lane];
@@ -485,7 +583,8 @@ let shared: LaneLedger | null = null;
 export function sharedLaneLedger(config?: { lanes?: Partial<Record<Lane, LaneConfigBlock>> }): LaneLedger {
   if (!shared) {
     const windows = laneWindowsFromConfig(config ?? {});
-    const configured = new Set<Lane>(LANES.filter((l) => config?.lanes?.[l]));
+    let configured = new Set<Lane>();
+    try { configured = new Set<Lane>(LANES.filter((l) => config?.lanes?.[l])); } catch { /* unreadable: provenance stays default */ }
     shared = new LaneLedger(laneLedgerPath(), windows, () => Date.now(), configured);
   }
   return shared;
@@ -511,13 +610,21 @@ export function recordLaneFromChat(
   rateLimit?: ProviderRateLimit,
 ): void {
   const tagged = tagModel(model, cloud);
-  let inn = usage?.prompt_tokens ?? 0;
-  let out = usage?.completion_tokens ?? 0;
+  if (!tagged || !ledger || typeof ledger.record !== "function") return;
+  // Hostile usage shapes (W1-m): string/NaN/negative/Infinity
+  // counts are not measured spend — they fall to the estimate
+  // path or record nothing, never a phantom request.
+  const saneCount = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(v, Number.MAX_SAFE_INTEGER) : 0;
+  let inn = 0, out = 0;
+  try { inn = saneCount(usage?.prompt_tokens); out = saneCount(usage?.completion_tokens); } catch { inn = 0; out = 0; }
   let estimated = false;
-  if (!inn && !out && approxChars) {
-    inn = estimateTokensFromChars(approxChars.in);
-    out = estimateTokensFromChars(approxChars.out);
-    estimated = true;
+  if (!inn && !out && approxChars && typeof approxChars === "object") {
+    try {
+      inn = estimateTokensFromChars(saneCount(approxChars.in));
+      out = estimateTokensFromChars(saneCount(approxChars.out));
+    } catch { inn = 0; out = 0; }
+    estimated = inn > 0 || out > 0;
   }
   if (inn || out) ledger.record(tagged, { tokensIn: inn, tokensOut: out, estimated });
   // Chat-response headers refresh the provider-reported snapshot for
@@ -526,7 +633,9 @@ export function recordLaneFromChat(
   // ledger, never in its arithmetic; hostile values drop in
   // recordGatewayCaps. A healthy response never marks exhaustion —
   // only a 429 hint does (recordLaneHintFromError).
-  if (cloud && rateLimit) ledger.recordGatewayCaps(laneForModel(tagged), rateLimit);
+  if (cloud && rateLimit && typeof rateLimit === "object" && typeof ledger.recordGatewayCaps === "function") {
+    ledger.recordGatewayCaps(laneForModel(tagged), rateLimit);
+  }
 }
 
 /**
@@ -536,15 +645,18 @@ export function recordLaneFromChat(
  * exhausted until that reset. Non-rate-limit errors record nothing.
  */
 export function recordLaneHintFromError(err: unknown, model: string, ledger: LaneLedger = sharedLaneLedger(), now?: number): void {
+  if (!ledger || typeof ledger.recordHint !== "function") return;
   const e = err as { name?: string; kind?: string; retryAfterMs?: number; resetAt?: string };
-  if (e?.name !== "ProviderError" || e.kind !== "rate-limit") return;
-  if (e.retryAfterMs == null && !e.resetAt) return;
-  ledger.recordHint(model, { retryAfterMs: e.retryAfterMs, resetAt: e.resetAt }, now);
+  let name: unknown, kind: unknown, retryAfterMs: unknown, resetAt: unknown;
+  try { name = e?.name; kind = e?.kind; retryAfterMs = e?.retryAfterMs; resetAt = e?.resetAt; } catch { return; }
+  if (name !== "ProviderError" || kind !== "rate-limit") return;
+  if (retryAfterMs == null && !resetAt) return;
+  ledger.recordHint(model, { retryAfterMs: retryAfterMs as number, resetAt: resetAt as string }, now);
 }
 
 /** Human duration for reset countdowns (Band + CLI share the shape). */
 export function fmtResetIn(ms: number): string {
-  if (ms <= 0) return "now";
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "now";
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
@@ -560,7 +672,8 @@ export function fmtResetIn(ms: number): string {
  * unlabelled (ROADMAP 517).
  */
 export function formatProviderReported(s: LaneState): string | null {
-  const pr = s && typeof s === "object" ? s.providerReported : null;
+  let pr: ProviderReportedLimits | null;
+  try { pr = s && typeof s === "object" ? s.providerReported : null; } catch { return null; }
   if (!pr || typeof pr !== "object") return null;
   // W1-m: observedAt echoed whole (10,041 chars proven) and hostile
   // numbers rendered "NaN tok left · resets in Infinityh NaNm".

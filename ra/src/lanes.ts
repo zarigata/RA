@@ -41,13 +41,18 @@ function localOverrides(): Set<string> {
   return new Set((process.env.RA_LOCAL_MODELS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
 }
 
-/** The lane a model belongs to. Unknown/free gateway models are volume. */
+/** The lane a model belongs to. Unknown/free gateway models are volume.
+ * Hostile shapes (W1-m): non-string/empty is unknown => volume, never
+ * a raw TypeError from RegExp coercion (Symbol / throwing toString);
+ * pattern scan capped (model ids are short; overrides stay exact). */
 export function laneForModel(model: string): Lane {
+  if (typeof model !== "string" || !model) return "volume";
   if (leverageOverrides().has(model)) return "leverage";
-  if (LEVERAGE_PATTERN.test(model)) return "leverage";
+  const scan = model.length > 512 ? model.slice(0, 512) : model;
+  if (LEVERAGE_PATTERN.test(scan)) return "leverage";
   if (localOverrides().has(model)) return "local";
-  if (CLOUD_OLLAMA_PATTERN.test(model)) return "volume";
-  return LOCAL_PATTERN.test(model) ? "local" : "volume";
+  if (CLOUD_OLLAMA_PATTERN.test(scan)) return "volume";
+  return LOCAL_PATTERN.test(scan) ? "local" : "volume";
 }
 
 // ------------------------------------------------------------ work class
@@ -64,9 +69,10 @@ export type WorkClass = "leverage" | "volume";
  *  docs, routine fixes) is volume-class. */
 const LEVERAGE_ROLES = new Set(["planner", "synthesis", "architect"]);
 
-/** Work class for a subagent/MoA role. */
+/** Work class for a subagent/MoA role. Non-string role (W1-m) is
+ * volume-class least-privilege — never leverage by accident. */
 export function classForRole(role: string): WorkClass {
-  return LEVERAGE_ROLES.has(role.toLowerCase()) ? "leverage" : "volume";
+  return typeof role === "string" && LEVERAGE_ROLES.has(role.toLowerCase()) ? "leverage" : "volume";
 }
 
 /** Work class for a bench cell: frontier-tier profiles are the
@@ -92,7 +98,14 @@ export interface LaneUsage {
 
 export const emptyLaneUsage = (): LaneUsage => ({ tokensIn: 0, tokensOut: 0, estimatedTokensIn: 0, estimatedTokensOut: 0 });
 
-/** Attribute one card/run's tokens to its lane bucket. */
+/** Finite non-negative token count; hostile values count as 0. */
+function saneTokens(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(v, Number.MAX_SAFE_INTEGER) : 0;
+}
+
+/** Attribute one card/run's tokens to its lane bucket. Hostile
+ * shapes (W1-m): absent record/bucket never throws, NaN/string/
+ * negative counts never poison (or erase) the bucket. */
 export function attributeUsage(
   byLane: Record<Lane, LaneUsage>,
   model: string,
@@ -100,12 +113,19 @@ export function attributeUsage(
   tokensOut: number,
   estimated: boolean,
 ): void {
-  const bucket = byLane[laneForModel(model)];
+  if (!byLane || typeof byLane !== "object") return;
+  const lane = laneForModel(model);
+  let bucket = byLane[lane];
+  if (!bucket || typeof bucket !== "object") {
+    bucket = emptyLaneUsage();
+    try { byLane[lane] = bucket; } catch { return; } // frozen record: drop, never throw
+  }
+  const add = (cur: unknown, inc: number) => Math.min(saneTokens(cur) + saneTokens(inc), Number.MAX_SAFE_INTEGER);
   if (estimated) {
-    bucket.estimatedTokensIn += tokensIn;
-    bucket.estimatedTokensOut += tokensOut;
+    bucket.estimatedTokensIn = add(bucket.estimatedTokensIn, tokensIn);
+    bucket.estimatedTokensOut = add(bucket.estimatedTokensOut, tokensOut);
   } else {
-    bucket.tokensIn += tokensIn;
-    bucket.tokensOut += tokensOut;
+    bucket.tokensIn = add(bucket.tokensIn, tokensIn);
+    bucket.tokensOut = add(bucket.tokensOut, tokensOut);
   }
 }

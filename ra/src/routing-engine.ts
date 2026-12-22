@@ -46,6 +46,10 @@ const DEBUG_RE = /\b(debug|root cause|intermittent|flaky|heisenbug|regression|bi
 
 /** Deterministic complexity signals from the task text + run state. */
 export function classifyComplexity(task: string, opts: { failures?: number; contextTokens?: number } = {}): ComplexityResult {
+  // W1-m delegate bound: non-string task / hostile opts threw or
+  // recorded NaN/1e308 signals as fact; normalize, normal identical.
+  task = typeof task === "string" ? task : "";
+  opts = opts ?? {};
   const signals: Record<string, string | number | boolean> = {};
   const frontierSignals: string[] = [];
   let score = 0.3;
@@ -58,11 +62,11 @@ export function classifyComplexity(task: string, opts: { failures?: number; cont
   const fileMentions = (task.match(/[\w./-]+\.(ts|js|py|rs|cpp|c|go|gd|json|md)\b/g) ?? []).length;
   signals.fileMentions = fileMentions;
   if (fileMentions >= 3) score += 0.1;
-  const failures = opts.failures ?? 0;
+  const failures = typeof opts.failures === "number" && Number.isFinite(opts.failures) && opts.failures > 0 ? opts.failures : 0;
   signals.failureHistory = failures;
   if (failures >= 1) score += 0.1 * Math.min(failures, 3);
   if (failures >= 3) frontierSignals.push("persistent-failure");
-  if (opts.contextTokens != null) {
+  if (typeof opts.contextTokens === "number" && Number.isFinite(opts.contextTokens) && opts.contextTokens >= 0) {
     signals.contextTokens = opts.contextTokens;
     if (opts.contextTokens > 100_000) score += 0.1;
   }

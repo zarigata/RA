@@ -269,6 +269,7 @@ export class ExperienceStore {
   }
 
   list(filter: { memoryClass?: MemoryClass; includeExpired?: boolean } = {}): ExperienceRecord[] {
+    filter = filter ?? {}; // W1-m null guard (empty store masked it)
     return this.load()
       .filter((r) => filter.includeExpired || r.status !== "expired")
       .filter((r) => !filter.memoryClass || r.memoryClass === filter.memoryClass)
@@ -284,13 +285,14 @@ export class ExperienceStore {
    * verified strategy flags a contradiction on both records.
    */
   recordVerified(input: RecordVerifiedInput): { record: ExperienceRecord; reinforced: boolean; contradiction?: string } {
+    input = input ?? ({} as RecordVerifiedInput); // W1-m: named refusal, not raw TypeError
     if (!input.verification?.testsPassed) {
       throw new ExperienceError("experience: refusing to store unverified knowledge — verification.testsPassed must be true (independent verification passed); unverified model output never becomes knowledge");
     }
     if (!input.evidenceRefs?.length) {
       throw new ExperienceError("experience: refusing to store knowledge without evidenceRefs (journal/run/verification references)");
     }
-    if (!input.successfulStrategy.trim() || !input.verifiedSolution.trim()) {
+    if (typeof input.successfulStrategy !== "string" || !input.successfulStrategy.trim() || typeof input.verifiedSolution !== "string" || !input.verifiedSolution.trim()) {
       throw new ExperienceError("experience: successfulStrategy and verifiedSolution are required");
     }
     const records = this.load();
@@ -420,6 +422,7 @@ export class ExperienceStore {
    * reinforcements × evidence count) wins ties.
    */
   search(query: RetrievalQuery): RetrievalHit[] {
+    query = query ?? ({} as RetrievalQuery); // W1-m null/hostile-shape guard
     const hits: RetrievalHit[] = [];
     for (const rec of this.load()) {
       if (rec.status === "expired") continue;
@@ -428,12 +431,12 @@ export class ExperienceStore {
       const reasons: string[] = [];
       if (query.fingerprint && rec.fingerprint === query.fingerprint) { score += 0.5; reasons.push("fingerprint exact match"); }
       else if (query.fingerprintClass && rec.fingerprintClass === query.fingerprintClass) { score += 0.15; reasons.push(`same failure class (${query.fingerprintClass})`); }
-      if (query.category && rec.problemCategory.toLowerCase() === query.category.toLowerCase()) { score += 0.2; reasons.push("category match"); }
-      if (query.technology?.length && rec.technology.length) {
-        const overlap = query.technology.filter((t) => rec.technology.some((r) => r.toLowerCase() === t.toLowerCase())).length;
+      if (typeof query.category === "string" && query.category && rec.problemCategory.toLowerCase() === query.category.toLowerCase()) { score += 0.2; reasons.push("category match"); }
+      if (Array.isArray(query.technology) && query.technology.length && rec.technology.length) {
+        const overlap = query.technology.filter((t) => typeof t === "string" && rec.technology.some((r) => r.toLowerCase() === t.toLowerCase())).length;
         if (overlap) { score += Math.min(0.15, overlap * 0.05); reasons.push(`technology overlap (${overlap})`); }
       }
-      if (query.text) {
+      if (typeof query.text === "string" && query.text) {
         const sim = signatureSimilarity(query.text.toLowerCase(), `${rec.description} ${rec.rootCause} ${rec.successfulStrategy}`.toLowerCase());
         if (sim > 0) { score += sim * 0.3; reasons.push(`text similarity ${sim.toFixed(2)}`); }
       }
@@ -444,7 +447,8 @@ export class ExperienceStore {
       hits.push({ record: rec, score: Math.min(1, score + evidenceBoost - contradictionPenalty), reasons });
     }
     hits.sort((a, b) => b.score - a.score || b.record.confidence - a.record.confidence);
-    return hits.slice(0, query.limit ?? 5);
+    const limit = typeof query.limit === "number" && Number.isFinite(query.limit) ? Math.min(1000, Math.max(0, Math.floor(query.limit))) : 5; // PROVISIONAL cap
+    return hits.slice(0, limit);
   }
 
   /**
@@ -453,7 +457,7 @@ export class ExperienceStore {
    * that this is data export — not training; no weights modified.
    */
   exportTraining(input: { enabled: boolean; env?: Record<string, string> }): string {
-    if (!input.enabled) {
+    if (!input?.enabled) { // W1-m: null = disabled refusal by name
       throw new ExperienceError(`experience export: training-data export is disabled by default — set intelligence.memory.training_export_enabled: true to enable it (export only; ${BRAND.proseName} never trains weights automatically)`);
     }
     const verified = this.load().filter((r) => r.status !== "expired" && r.memoryClass === "verified-solution" && r.verifiedSolution);

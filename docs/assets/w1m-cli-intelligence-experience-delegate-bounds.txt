@@ -1,0 +1,14 @@
+W1-m intelligence/experience delegate bounds — measured 2026-12-22T20:20Z (loop iteration 2016Z)
+Probe pre-fix: estimateModelFit/detectHardware/classifyComplexity/resolveIntelligence/
+levelForModel/endpointClassForModel/policyFromIntelligence/buildIntelligenceSnapshot/
+store.search/recordVerified/exportTraining null shapes = raw TypeError;
+fmtBytes NaN/-5/null/1e308 = "NaN B"/"-5 B"/"null B"/exponent GiB as fact.
+Post-fix: fmtBytes unknown/>9999 EiB, normal 16.0 GiB/512 MiB/42 B byte-identical;
+fit bytes finite+saturated, verdict honest; null config = local-first defaults,
+cloudAuthorized=false; store refusals named ExperienceError; snapshot absent renders absent.
+Tests: new 4/0 (73 expects), negative control pre-fix 0 pass/4 fail;
+neighbours hardware-health+intelligence-routing+experience+observability 45 pass/1 contention
+timeout, observability solo settled 6/0; anubis full 524 pass/5 skip/0 (53 files).
+Full ra offline list NOT run this iteration (clock); prior effective 5,632/0 + 4 new = 5,636 expected, unproven.
+Residual: routeIntelligence core still throws on null input/resolved (routing decision
+fabrication risk — needs designed deny/default, next W1-m surface); CONFIG_FILE_MAX_BYTES director-gated.

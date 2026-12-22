@@ -47,15 +47,29 @@ function detectVram(exec: ExecFn): VramInfo {
   }
 }
 
+/* W1-m delegate bounds (PROVISIONAL): hostile injected probes /
+ * fit inputs threw raw TypeErrors or rendered NaN/negative/exponent
+ * byte counts as fact. Shape-normalize at the boundary; normal
+ * output byte-identical. */
+const finiteNonNeg = (v: unknown, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback;
+const finitePos = (v: unknown, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
+
 export function detectHardware(opts: { exec?: ExecFn; totalmemFn?: () => number; cpusFn?: () => Array<{ model: string }> } = {}): HardwareInfo {
-  const cpuList = (opts.cpusFn ?? cpus)();
+  const o: any = opts ?? {};
+  let cpuList: any[] = [];
+  try { const c = (typeof o.cpusFn === "function" ? o.cpusFn : cpus)(); cpuList = Array.isArray(c) ? c : []; } catch { cpuList = []; }
+  let ram = 0;
+  try { ram = finiteNonNeg((typeof o.totalmemFn === "function" ? o.totalmemFn : totalmem)(), 0); } catch { ram = 0; }
+  const model = cpuList[0]?.model;
   return {
     platform: platform(),
     arch: arch(),
-    ramBytes: (opts.totalmemFn ?? totalmem)(),
+    ramBytes: ram,
     cpuCount: cpuList.length,
-    cpuModel: cpuList[0]?.model?.trim() || null,
-    vram: detectVram(opts.exec ?? defaultExec),
+    cpuModel: (typeof model === "string" ? model.trim() : "") || null,
+    vram: detectVram(typeof o.exec === "function" ? o.exec : defaultExec),
   };
 }
 
@@ -90,29 +104,35 @@ export interface FitEstimate {
 const KV_HEURISTIC_BYTES_PER_TOKEN_PER_B = 12 * 1024;
 
 export function estimateModelFit(input: FitInput): FitEstimate {
-  const quantBits = input.quantBits ?? 16;
-  const contextTokens = input.contextTokens ?? 8192;
-  const concurrency = input.concurrency ?? 1;
-  const weightsBytes = Math.round(input.paramsB * 1e9 * (quantBits / 8));
+  const inp: any = input ?? {};
+  const paramsB = finiteNonNeg(inp.paramsB, 0);
+  const quantBits = finitePos(inp.quantBits, 16);
+  const contextTokens = finitePos(inp.contextTokens, 8192);
+  const concurrency = finitePos(inp.concurrency, 1);
+  const archOk = inp.arch && finitePos(inp.arch.layers, 0) && finitePos(inp.arch.kvHeads, 0) && finitePos(inp.arch.headDim, 0);
+  const sat = (n: number) => Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.round(n)));
+  const weightsBytes = sat(paramsB * 1e9 * (quantBits / 8));
   let kvPerToken: number;
   let kvAssumption: string;
-  if (input.arch) {
-    kvPerToken = 2 * input.arch.layers * input.arch.kvHeads * input.arch.headDim * 2;
-    kvAssumption = `exact GQA math: 2·${input.arch.layers} layers·${input.arch.kvHeads} kv-heads·${input.arch.headDim} head-dim·2B = ${(kvPerToken / 1024).toFixed(0)} KB/token (FP16 KV)`;
+  if (archOk) {
+    kvPerToken = 2 * inp.arch.layers * inp.arch.kvHeads * inp.arch.headDim * 2;
+    kvAssumption = `exact GQA math: 2·${inp.arch.layers} layers·${inp.arch.kvHeads} kv-heads·${inp.arch.headDim} head-dim·2B = ${(kvPerToken / 1024).toFixed(0)} KB/token (FP16 KV)`;
   } else {
-    kvPerToken = Math.round(input.paramsB * KV_HEURISTIC_BYTES_PER_TOKEN_PER_B);
+    kvPerToken = Math.round(paramsB * KV_HEURISTIC_BYTES_PER_TOKEN_PER_B);
     kvAssumption = `rough heuristic (architecture unknown): ~12 KB/token per 1B params → ${(kvPerToken / 1024).toFixed(0)} KB/token — pass arch {layers, kvHeads, headDim} for exact math`;
   }
-  const kvCacheBytes = kvPerToken * contextTokens * concurrency;
-  const overheadBytes = Math.round((weightsBytes + kvCacheBytes) * 0.1);
-  const totalBytes = weightsBytes + kvCacheBytes + overheadBytes;
-  const useVram = input.hardware.vram.status === "detected" && input.hardware.vram.bytes != null;
+  const kvCacheBytes = sat(kvPerToken * contextTokens * concurrency);
+  const overheadBytes = sat((weightsBytes + kvCacheBytes) * 0.1);
+  const totalBytes = sat(weightsBytes + kvCacheBytes + overheadBytes);
+  const hw: any = inp.hardware ?? {};
+  const vramBytes = finiteNonNeg(hw.vram?.bytes, 0);
+  const useVram = hw.vram?.status === "detected" && hw.vram?.bytes != null && vramBytes > 0;
   const target: "vram" | "ram" = useVram ? "vram" : "ram";
-  const targetBytes = useVram ? input.hardware.vram.bytes! : input.hardware.ramBytes;
+  const targetBytes = useVram ? vramBytes : finiteNonNeg(hw.ramBytes, 0);
   const verdict: FitEstimate["verdict"] = totalBytes <= targetBytes * 0.8 ? "fits" : totalBytes <= targetBytes ? "tight" : "exceeds";
   const notes = [
     "estimate only — runtime, fragmentation, and other processes move the real number",
-    `weights ${input.paramsB}B @ ${quantBits}-bit; context ${contextTokens.toLocaleString()} tokens × ${concurrency} concurrent sequence(s); +10% runtime overhead`,
+    `weights ${paramsB}B @ ${quantBits}-bit; context ${contextTokens.toLocaleString()} tokens × ${concurrency} concurrent sequence(s); +10% runtime overhead`,
   ];
   if (!useVram) notes.push("VRAM unknown on this machine — judged against system RAM (CPU/partial offload; expect slower inference)");
   if (verdict === "tight") notes.push("tight: leaves <20% headroom for the OS and other processes");
@@ -133,7 +153,14 @@ export function estimateModelFit(input: FitInput): FitEstimate {
 }
 
 export function fmtBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "unknown";
+  const units = ["GiB", "TiB", "PiB", "EiB"];
+  let v = bytes / 1024 ** 3;
+  if (v >= 1) {
+    let u = 0;
+    while (v >= 1024 && u < units.length - 1) { v /= 1024; u++; }
+    return v >= 10000 ? `>9999 ${units[u]}` : `${v.toFixed(1)} ${units[u]}`;
+  }
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} MiB`;
   return `${bytes} B`;
 }

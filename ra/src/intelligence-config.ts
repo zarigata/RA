@@ -394,6 +394,9 @@ export function validateIntelligenceBlock(raw: unknown): string[] {
 
 /** Endpoint class for a configured model id, without any network probe. */
 export function endpointClassForModel(model: string, config: RaConfig): EndpointClass {
+  // W1-m delegate bound: null model/config threw raw TypeError.
+  model = typeof model === "string" ? model : "";
+  config = config ?? ({} as RaConfig);
   // Explicit tier override wins (same rule as the gateway): a
   // self-hosted model behind a remote gateway designated local-class
   // in intelligence.tiers.<level>.endpoint_class.
@@ -429,6 +432,7 @@ export function endpointClassForModel(model: string, config: RaConfig): Endpoint
 
 /** Resolve the intelligence configuration (throws ConfigError on bad values). */
 export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
+  config = config ?? ({} as RaConfig); // W1-m: null config = unconfigured defaults
   const issues = validateIntelligenceBlock(config.intelligence);
   if (issues.length) throw new ConfigError(issues.join("\n"));
   const block = (config.intelligence ?? {}) as IntelligenceBlock;
@@ -559,12 +563,13 @@ export function resolveIntelligence(config: RaConfig): ResolvedIntelligence {
 
 /** The gateway policy for a resolved intelligence config. */
 export function policyFromIntelligence(resolved: ResolvedIntelligence): ProviderPolicy {
+  resolved = resolved?.tiers ? resolved : resolveIntelligence({} as RaConfig); // W1-m null guard (local-first, no cloud)
   // Per-model endpoint-class overrides from tier slots: keyed by full
   // model id AND served alias (clients assert with the wire id).
   const endpointClassOverrides: Record<string, EndpointClass> = {};
   for (const level of LEVELS) {
     const slot = resolved.tiers[level];
-    if (!slot.model || !slot.endpointClass) continue;
+    if (!slot?.model || !slot.endpointClass) continue;
     endpointClassOverrides[slot.model] = slot.endpointClass;
     const alias = slot.model.slice(slot.model.lastIndexOf("/") + 1);
     if (alias) endpointClassOverrides[alias] = slot.endpointClass;
@@ -594,9 +599,10 @@ export function installIntelligencePolicy(config: RaConfig): ResolvedIntelligenc
  *  highest slot wins; derived slots never claim occupancy — lane
  *  heuristic otherwise). */
 export function levelForModel(model: string, resolved: ResolvedIntelligence): Level {
+  model = typeof model === "string" ? model : ""; // W1-m null guards
   for (const level of ["ra", "thoth", "horus", "anubis"] as Level[]) {
-    const slot = resolved.tiers[level];
-    if (slot.model === model && slot.source.startsWith("intelligence.tiers")) return level;
+    const slot = resolved?.tiers?.[level];
+    if (slot?.model === model && typeof slot.source === "string" && slot.source.startsWith("intelligence.tiers")) return level;
   }
   const lane = laneForModel(model);
   if (lane === "leverage") return "ra";

@@ -15,7 +15,7 @@ import type { RaConfig } from "../../anubis/src/config.ts";
 import type { CapabilityRegistry } from "./capability-registry.ts";
 import type { ExperienceStore } from "./experience-store.ts";
 import { detectHardware, formatHardware, type HardwareInfo } from "./hardware.ts";
-import { endpointClassForModel, LEVELS, LEVEL_INDEX, type ResolvedIntelligence } from "./intelligence-config.ts";
+import { endpointClassForModel, LEVELS, LEVEL_INDEX, resolveIntelligence, type ResolvedIntelligence } from "./intelligence-config.ts";
 import { formatProviderHealth, latestProviderHealth, providerHealthPath, type ProviderHealthRow } from "./provider-health.ts";
 import { formatJournalRecord, type RoutingJournal, type RoutingJournalRecord } from "./routing-journal.ts";
 import { levelDisplayName } from "../../anubis/src/ui.ts";
@@ -73,7 +73,12 @@ export interface SnapshotInput {
 }
 
 export function buildIntelligenceSnapshot(input: SnapshotInput): IntelligenceSnapshot {
-  const records = input.journal.read({});
+  // W1-m delegate bound: null input/journal/resolved/registry threw
+  // raw TypeErrors; absent data renders absent, normal identical.
+  input = input ?? ({} as SnapshotInput);
+  if (!input.resolved?.tiers || !input.resolved?.verification || !input.resolved?.budgets) input = { ...input, resolved: resolveIntelligence(input.config ?? ({} as RaConfig)) };
+  const read = typeof input.journal?.read === "function" ? input.journal.read({}) : [];
+  const records = (Array.isArray(read) ? read : []).filter((r) => r && typeof r === "object");
   const routes = records.filter((r) => r.kind === "route");
   const latestRoute = routes.at(-1) ?? null;
   const escalationRecords = records.filter((r) => r.kind === "escalation" || r.kind === "escalation-denied");
@@ -86,13 +91,13 @@ export function buildIntelligenceSnapshot(input: SnapshotInput): IntelligenceSna
   const store = input.experienceStore ?? null;
   const expRecords = store ? store.list() : null;
   return {
-    generatedAt: new Date(input.now ?? Date.now()).toISOString(),
+    generatedAt: new Date(typeof input.now === "number" && Number.isFinite(input.now) ? input.now : Date.now()).toISOString(),
     mode: input.resolved.mode,
     modeSource: input.resolved.modeSource,
     cloudAuthorized: input.resolved.cloudAuthorized,
     configured: input.resolved.configured,
     tiers: LEVELS.map((level) => {
-      const slot = input.resolved.tiers[level];
+      const slot = input.resolved.tiers[level] ?? { source: "unset" };
       return {
         level,
         index: LEVEL_INDEX[level],
@@ -132,7 +137,7 @@ export function buildIntelligenceSnapshot(input: SnapshotInput): IntelligenceSna
     budgets: {
       caps: { ...(input.resolved.budgets as Record<string, number>) },
       state: input.budgetState ?? null,
-      lanes: input.lanes ?? [],
+      lanes: Array.isArray(input.lanes) ? input.lanes : [],
     },
     memories: {
       retrieved: memoryHits.length,
@@ -164,8 +169,8 @@ export function buildIntelligenceSnapshot(input: SnapshotInput): IntelligenceSna
           failurePatterns: expRecords.filter((r) => r.memoryClass === "failure-pattern").length,
         }
       : null,
-    successRates: input.registry
-      .all()
+    successRates: (typeof input.registry?.all === "function" && Array.isArray(input.registry.all()) ? input.registry.all() : [])
+      .filter((r: any) => r && typeof r === "object")
       .filter((r) => r.bestPassAt1 != null)
       .sort((a, b) => (b.bestPassAt1 ?? 0) - (a.bestPassAt1 ?? 0))
       .slice(0, 8)

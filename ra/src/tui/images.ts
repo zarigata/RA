@@ -39,8 +39,16 @@ export function isImagePath(p: string): boolean {
  * on. Pure — no terminal I/O, safe in logs and tests.
  */
 export function renderImageBlock(path: string, opts: { width?: number; height?: number; sizeBytes?: number; support?: ImageSupport } = {}): string {
-  const dims = opts.width && opts.height ? `${opts.width}x${opts.height}` : "";
-  const size = typeof opts.sizeBytes === "number"
+  // W1-m bounds (PROVISIONAL): path echoed twice whole (2 x 10K),
+  // Infinity size rendered as a number; cap path, finite-only meta.
+  const o = (opts && typeof opts === "object" ? opts : {}) as typeof opts;
+  const shownPath = typeof path === "string"
+    ? path.length > 512 ? `${path.slice(0, 512)}… [truncated in render: ${path.length} chars total]` : path : "";
+  path = shownPath;
+  opts = o;
+  const dims = Number.isFinite(opts.width) && Number.isFinite(opts.height) && opts.width! > 0 && opts.height! > 0 && opts.width! <= 1e9 && opts.height! <= 1e9
+    ? `${Math.floor(opts.width!)}x${Math.floor(opts.height!)}` : "";
+  const size = typeof opts.sizeBytes === "number" && Number.isFinite(opts.sizeBytes) && opts.sizeBytes >= 0 && opts.sizeBytes <= 1e15
     ? opts.sizeBytes < 1024 ? `${opts.sizeBytes} B` : `${(opts.sizeBytes / 1024).toFixed(1)} KB` : "";
   const meta = [dims, size].filter(Boolean).join(" · ");
   const lines = [
@@ -48,7 +56,7 @@ export function renderImageBlock(path: string, opts: { width?: number; height?: 
     `│ ${path}`,
     `└${"─".repeat(42)}┘`,
     opts.support && opts.support !== "none"
-      ? `(terminal supports ${opts.support} graphics — inline emission is a known ceiling; use: open ${path})`
+      ? `(terminal supports ${String(opts.support).slice(0, 32)} graphics — inline emission is a known ceiling; use: open ${path})`
       : `(view with: open ${path})`,
   ];
   return lines.join("\n");

@@ -469,3 +469,4 @@ ra/tests/intel-schema-codemode-catalog-render-bounds.test.ts
 ra/tests/plan-compaction-proof-render-bounds.test.ts
 ra/tests/memory-mentor-plan-render-bounds.test.ts
 ra/tests/env-box-tui-diag-render-bounds.test.ts
+ra/tests/tui-markdown-chrome-render-bounds.test.ts

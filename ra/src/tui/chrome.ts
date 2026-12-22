@@ -52,8 +52,30 @@ export const ASCII_GLYPHS: TuiGlyphs = {
  * Force ASCII chrome with RA_ASCII=1. TERM=dumb also opts into the portable
  * set so logs/basic consoles do not receive ambiguous-width Unicode glyphs.
  */
+/** Render bounds (W1-m residual, 2026-12-22; PROVISIONAL): narrow
+ *  header echoed app/version/profile/status whole (4 x 10K fields =
+ *  40,010 chars), hook strip max was uncapped (max 1e9 rendered all
+ *  1,000 firings), input label / workspace label echoed fields whole,
+ *  hostile shapes threw, spinnerFrame(NaN) rendered "undefined".
+ *  Fields cap via truncateVisible (512; glyphs 32), width clamps to
+ *  [0, 512], hook rows cap 100, normal output byte-identical. */
+const chromeStr = (v: unknown): string => (typeof v === "string" ? v : "");
+const chromeWidth = (w: unknown): number =>
+  typeof w === "number" && Number.isFinite(w) ? Math.min(512, Math.max(0, Math.floor(w))) : 80;
+const capField = (v: unknown, max = 512): string => truncateVisible(chromeStr(v), max);
+const glyphsOf = (g: unknown): TuiGlyphs => {
+  const src = (g && typeof g === "object" ? g : {}) as Record<string, unknown>;
+  const pick = (k: keyof TuiGlyphs) => capField(src[k], 32) || UNICODE_GLYPHS[k];
+  return {
+    brand: pick("brand"), user: pick("user"), assistant: pick("assistant"),
+    warning: pick("warning"), info: pick("info"), streaming: pick("streaming"),
+    busy: pick("busy"), idle: pick("idle"), branch: pick("branch"), prompt: pick("prompt"),
+  };
+};
+
 export function useAsciiGlyphs(env: Record<string, string | undefined> = process.env): boolean {
-  return env.RA_ASCII === "1" || env.RA_ASCII === "true" || env.TERM === "dumb";
+  const e = env && typeof env === "object" ? env : {};
+  return e.RA_ASCII === "1" || e.RA_ASCII === "true" || e.TERM === "dumb";
 }
 
 export function getTuiGlyphs(
@@ -71,14 +93,17 @@ export function getTuiGlyphs(
 }
 
 export function shortModel(model?: string, max = 24): string {
-  if (!model) return "?";
+  if (typeof model !== "string" || !model) return "?";
+  const cap = typeof max === "number" && Number.isFinite(max)
+    ? Math.min(512, Math.max(1, Math.floor(max))) : 24;
   const bare = model.includes("/") ? model.split("/").pop()! : model;
-  return bare.length > max ? bare.slice(0, Math.max(1, max - 1)) + "…" : bare;
+  return bare.length > cap ? bare.slice(0, Math.max(1, cap - 1)) + "…" : bare;
 }
 
 /** Context pressure 0–100 from the live context ledger; undefined when idle/unknown. */
 export function contextPctFromLive(live: { windowTokens: number; usedTokens: number } | null | undefined): number | undefined {
-  return live && live.windowTokens > 0 ? Math.min(100, Math.round((live.usedTokens / live.windowTokens) * 100)) : undefined;
+  if (!live || !Number.isFinite(live.windowTokens) || !Number.isFinite(live.usedTokens) || live.windowTokens <= 0) return undefined;
+  return Math.min(100, Math.max(0, Math.round((live.usedTokens / live.windowTokens) * 100)));
 }
 
 export function buildHeader(opts: {
@@ -100,25 +125,28 @@ export function buildHeader(opts: {
   /** True when no usable model lane exists yet (warns "run ra setup"). */
   setupNeeded?: boolean;
 }): string {
-  const { width, app, version, profile, glyphs } = opts;
-  const state = opts.busy ? ` ${glyphs.busy} ${opts.status || t("working")}` : "";
+  const o = (opts && typeof opts === "object" ? opts : {}) as typeof opts;
+  const width = chromeWidth(o.width);
+  const app = capField(o.app), version = capField(o.version), profile = capField(o.profile);
+  const glyphs = glyphsOf(o.glyphs);
+  const state = o.busy ? ` ${glyphs.busy} ${capField(o.status) || t("working")}` : "";
   if (width < 68) {
     // Brand + version + profile only, plus a single status glyph.
-    const flag = opts.setupNeeded && !opts.busy ? ` ${glyphs.warning}` : "";
-    return ` ${glyphs.brand} ${app} ${version} · ${profile}${flag}${state}`;
+    const flag = o.setupNeeded && !o.busy ? ` ${glyphs.warning}` : "";
+    return truncateVisible(` ${glyphs.brand} ${app} ${version} · ${profile}${flag}${state}`, Math.max(width, 1));
   }
-  const lane = opts.setupNeeded
+  const lane = o.setupNeeded
     ? `${glyphs.warning} ${t("no model — run ra setup")}`
-    : opts.lane;
+    : o.lane;
   if (width < 108) {
-    const head = ` ${glyphs.brand} ${app} ${version} · ${profile} · S:${shortModel(opts.smallModel, 16)} · B:${shortModel(opts.bigModel, 16)}`;
+    const head = ` ${glyphs.brand} ${app} ${version} · ${profile} · S:${shortModel(o.smallModel, 16)} · B:${shortModel(o.bigModel, 16)}`;
     const laneSeg = lane ? ` · ${truncateVisible(lane, 24)}` : "";
     return truncateVisible(`${head}${laneSeg}${state}`, width);
   }
-  const parts = [`small ${shortModel(opts.smallModel)}`, `big ${shortModel(opts.bigModel)}`];
+  const parts = [`small ${shortModel(o.smallModel)}`, `big ${shortModel(o.bigModel)}`];
   if (lane) parts.push(truncateVisible(lane, 40));
-  if (opts.costUsd != null && Number.isFinite(opts.costUsd)) parts.push(`$${opts.costUsd.toFixed(2)}`);
-  if (opts.contextPct != null && Number.isFinite(opts.contextPct)) parts.push(`ctx ${Math.round(opts.contextPct)}%`);
+  if (o.costUsd != null && Number.isFinite(o.costUsd)) parts.push(`$${o.costUsd.toFixed(2)}`);
+  if (o.contextPct != null && Number.isFinite(o.contextPct)) parts.push(`ctx ${Math.round(o.contextPct)}%`);
   return truncateVisible(` ${glyphs.brand} ${app} ${version}  ·  ${profile}  ·  ${parts.join("  ·  ")}${state}`, width);
 }
 
@@ -140,25 +168,28 @@ export function buildStatusLine(opts: {
   /** P8 W1-m4: custom statusline template ({cwd} {branch} {model} {effort} {mode} {cost} {theme}). */
   template?: string;
 }): string {
-  const sep = opts.glyphs === ASCII_GLYPHS ? "-" : "·";
-  if (opts.template) {
-    const rendered = opts.template
-      .replace(/\{cwd\}/g, opts.cwd)
-      .replace(/\{branch\}/g, opts.branch ?? "")
-      .replace(/\{model\}/g, opts.model ?? "")
-      .replace(/\{effort\}/g, opts.effort ?? "")
-      .replace(/\{mode\}/g, opts.permissionMode ?? "")
-      .replace(/\{theme\}/g, opts.theme)
-      .replace(/\{cost\}/g, opts.costUsd != null && Number.isFinite(opts.costUsd) ? `$${opts.costUsd.toFixed(4)}` : "");
-    return " " + truncateVisible(rendered.replace(/\s+/g, " ").trim(), Math.max(0, opts.width - 2));
+  const o = (opts && typeof opts === "object" ? opts : {}) as typeof opts;
+  const width = chromeWidth(o.width);
+  const glyphs = glyphsOf(o.glyphs);
+  const sep = o.glyphs === ASCII_GLYPHS ? "-" : "·";
+  if (typeof o.template === "string" && o.template) {
+    const rendered = capField(o.template, 4096)
+      .replace(/\{cwd\}/g, capField(o.cwd))
+      .replace(/\{branch\}/g, capField(o.branch))
+      .replace(/\{model\}/g, capField(o.model))
+      .replace(/\{effort\}/g, capField(o.effort))
+      .replace(/\{mode\}/g, capField(o.permissionMode))
+      .replace(/\{theme\}/g, capField(o.theme))
+      .replace(/\{cost\}/g, o.costUsd != null && Number.isFinite(o.costUsd) ? `$${o.costUsd.toFixed(4)}` : "");
+    return " " + truncateVisible(rendered.replace(/\s+/g, " ").trim(), Math.max(0, width - 2));
   }
-  const git = opts.branch ? ` · ${opts.glyphs.branch} ${opts.branch}` : "";
-  const lane = opts.lane ? ` · ${opts.lane}` : "";
-  const mode = opts.mode ? ` · lane:${opts.mode}` : "";
-  const effort = opts.effort ? ` · effort:${opts.effort}` : "";
-  const perm = opts.permissionMode && opts.permissionMode !== "ask" ? ` · ${opts.permissionMode}` : "";
-  const cost = opts.costUsd != null && Number.isFinite(opts.costUsd) ? ` · $${opts.costUsd.toFixed(4)}` : "";
-  return " " + truncateVisible(`${opts.cwd}${git} ${sep} ${opts.theme}${lane}${mode}${effort}${perm}${cost}`.replace(/ · /g, ` ${sep} `), Math.max(0, opts.width - 2));
+  const git = o.branch ? ` · ${glyphs.branch} ${capField(o.branch)}` : "";
+  const lane = o.lane ? ` · ${capField(o.lane)}` : "";
+  const mode = o.mode ? ` · lane:${capField(o.mode)}` : "";
+  const effort = o.effort ? ` · effort:${capField(o.effort)}` : "";
+  const perm = o.permissionMode && o.permissionMode !== "ask" ? ` · ${capField(o.permissionMode)}` : "";
+  const cost = o.costUsd != null && Number.isFinite(o.costUsd) ? ` · $${o.costUsd.toFixed(4)}` : "";
+  return " " + truncateVisible(`${capField(o.cwd)}${git} ${sep} ${capField(o.theme)}${lane}${mode}${effort}${perm}${cost}`.replace(/ · /g, ` ${sep} `), Math.max(0, width - 2));
 }
 
 const ASCII_SPINNER = ["|", "/", "-", "\\"];
@@ -166,7 +197,8 @@ const ASCII_SPINNER = ["|", "/", "-", "\\"];
 /** One spinner frame; ASCII mode cycles the portable set (pure). */
 export function spinnerFrame(frame: number, ascii = false): string {
   const set = ascii ? ASCII_SPINNER : ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-  const i = ((frame % set.length) + set.length) % set.length;
+  const f = typeof frame === "number" && Number.isFinite(frame) ? Math.floor(frame) : 0;
+  const i = ((f % set.length) + set.length) % set.length;
   return set[i];
 }
 
@@ -181,7 +213,8 @@ export function statusPrefix(kind: StatusKind, ascii = false): { glyph: string; 
 /** Prefix a message with its status glyph, applying the palette colour via `color` (pure). */
 export function prefixLine(text: string, color: (s: string) => string, kind: StatusKind, ascii = false): string {
   const { glyph } = statusPrefix(kind, ascii);
-  return `${color(glyph)} ${text}`;
+  const paint = typeof color === "function" ? color : (x: string) => x;
+  return `${paint(glyph)} ${capField(text, 4096)}`;
 }
 
 export function buildInputLabel(opts: {
@@ -191,11 +224,13 @@ export function buildInputLabel(opts: {
   spinner?: string;
   glyphs: TuiGlyphs;
 }): string {
-  if (opts.busy) {
-    const spin = opts.spinner ? ` ${opts.spinner}` : "";
-    return ` ${opts.glyphs.busy}${spin} ${opts.status || t("working…")} `;
+  const o = (opts && typeof opts === "object" ? opts : {}) as typeof opts;
+  const glyphs = glyphsOf(o.glyphs);
+  if (o.busy) {
+    const spin = o.spinner ? ` ${capField(o.spinner, 32)}` : "";
+    return ` ${glyphs.busy}${spin} ${capField(o.status) || t("working…")} `;
   }
-  return ` ${opts.glyphs.brand} ${opts.app} ${opts.glyphs.prompt} ${t("/ search · ? shortcuts")} `;
+  return ` ${glyphs.brand} ${capField(o.app)} ${glyphs.prompt} ${t("/ search · ? shortcuts")} `;
 }
 
 /** Structural subset of hooks/types HookFiring the strip renders. */
@@ -229,21 +264,26 @@ export function buildHookStrip(
   firings: readonly HookStripEntry[],
   opts: { width: number; ascii?: boolean; max?: number },
 ): Array<{ text: string; kind: StatusKind }> {
-  if (!firings.length) return [];
-  const max = opts.max ?? 3;
-  const recent = firings.slice(-max);
+  const rows = (Array.isArray(firings) ? firings.filter((f) => !!f && typeof f === "object") : []) as HookStripEntry[];
+  if (!rows.length) return [];
+  const o = (opts && typeof opts === "object" ? opts : {}) as typeof opts;
+  const width = chromeWidth(o.width);
+  const max = typeof o.max === "number" && Number.isFinite(o.max)
+    ? Math.min(100, Math.max(0, Math.floor(o.max))) : 3;
+  const recent = max === 0 ? [] : rows.slice(-max);
   const lines = recent.map((f) => {
-    const kind = HOOK_KIND[f.action] ?? "info";
-    const { glyph } = statusPrefix(kind, opts.ascii);
-    const detail = f.reason ?? f.annotation;
-    const text = `${glyph} hook ${f.hook} · ${f.event} · ${f.action.toUpperCase()}${detail ? ` — ${detail}` : ""}`;
-    return { text: truncateVisible(text, Math.max(0, opts.width - 2)), kind };
+    const action = chromeStr(f.action);
+    const kind = HOOK_KIND[action] ?? "info";
+    const { glyph } = statusPrefix(kind, o.ascii);
+    const detail = chromeStr(f.reason) || chromeStr(f.annotation);
+    const text = `${glyph} hook ${capField(f.hook)} · ${capField(f.event)} · ${capField(action).toUpperCase()}${detail ? ` — ${capField(detail)}` : ""}`;
+    return { text: truncateVisible(text, Math.max(0, width - 2)), kind };
   });
-  if (firings.length > max) {
-    const blocked = firings.filter((f) => f.action === "block" || f.action === "failed-closed").length;
-    const shadow = firings.filter((f) => f.action === "shadow-block" || f.action === "shadow-modify").length;
+  if (rows.length > max) {
+    const blocked = rows.filter((f) => f.action === "block" || f.action === "failed-closed").length;
+    const shadow = rows.filter((f) => f.action === "shadow-block" || f.action === "shadow-modify").length;
     lines.unshift({
-      text: truncateVisible(`hooks: ${firings.length} firings${blocked ? ` · ${blocked} blocked` : ""}${shadow ? ` · ${shadow} shadow` : ""} (latest ${max})`, Math.max(0, opts.width - 2)),
+      text: truncateVisible(`hooks: ${rows.length} firings${blocked ? ` · ${blocked} blocked` : ""}${shadow ? ` · ${shadow} shadow` : ""} (latest ${max})`, Math.max(0, width - 2)),
       kind: blocked || shadow ? "warn" : "info",
     });
   }
@@ -267,6 +307,7 @@ export function workspaceLabel(opts: {
   theme: string;
   glyphs: TuiGlyphs;
 }): string {
-  const git = opts.branch ? ` · ${opts.glyphs.branch} ${opts.branch}` : "";
-  return `${opts.cwd}${git} · ${opts.theme}`;
+  const o = (opts && typeof opts === "object" ? opts : {}) as typeof opts;
+  const git = o.branch ? ` · ${glyphsOf(o.glyphs).branch} ${capField(o.branch)}` : "";
+  return `${capField(o.cwd)}${git} · ${capField(o.theme)}`;
 }

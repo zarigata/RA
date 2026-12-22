@@ -1,0 +1,33 @@
+W1-m render bounds — measured 2026-12-22 (loop iteration 0716Z)
+Surfaces: renderMarkdown/renderTable/wrap/truncateVisible
+(ra/src/tui/markdown.ts), buildHeader/buildStatusLine/
+buildHookStrip/buildInputLabel/workspaceLabel/shortModel/
+spinnerFrame/contextPctFromLive (ra/src/tui/chrome.ts),
+renderSplashFrame (splash.ts), renderImageBlock (images.ts).
+Heading/list/quote lines echoed model text unwrapped, code-fence
+lang whole, hostile width amplified or threw, tables unbounded
+rows/cols, narrow header + labels echoed fields whole, hook max
+uncapped, splash W x H tile loop uncapped, image path echoed
+twice with Infinity size; hostile shapes threw, NaN spinner
+rendered "undefined".
+Hostile input: 10,000-char fields, 100 list items, 1,000 table
+cols, 10,000 table rows, width 1e6/1e9, hook max 1e9.
+Pre-fix (89bdea8): md list 1,001,399 chars at width 100; quote
+1,001,099; code block width 1e6 = 2,000,029; negative width threw
+RangeError; table 1,000 cols 38,009, 10,000 rows 80,039; narrow
+header 40,010; hook strip all 1,000 firings; input label 20,005;
+workspace label 30,008; image 20,120.
+Fix PROVISIONAL: width clamps [10,512] (truncateVisible [0,1024]),
+every markdown line type wraps to width incl. hard-splitting
+overlong tokens (total lines stay proportional to input —
+scrollback is legitimate, per-line width is the bound), code lang
+32, table rows 200 / cols 32, chrome fields 512 (glyphs 32),
+hook rows 100, splash dims 512x256, image path 512; truncation/
+omission named, normal output byte-identical (diff-verified vs
+89bdea8, 23 normal cases), hostile shapes render, non-finite
+numbers never render.
+Post-fix same inputs: every md line <= width 100; code width 1e6
+= 1,053; table cols 1,271, rows 1,683; narrow header 60; hook
+strip 101 lines / 1,615; input label 549; workspace label 1,544;
+image 1,228; splash <= 256 lines x 512 cols.
+No UI surface changed (terminal text bounds only), no screenshots.

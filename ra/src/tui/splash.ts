@@ -31,7 +31,7 @@ export function mixColor(a: string, b: string, t: number): [number, number, numb
 }
 
 function hex(h: string): [number, number, number] {
-  const s = h.replace("#", "");
+  const s = (typeof h === "string" ? h : "").replace("#", "");
   const full = s.length === 3 ? s.split("").map((c) => c + c).join("") : s;
   const v = parseInt(full.slice(0, 6), 16);
   if (Number.isNaN(v)) return [255, 255, 255];
@@ -69,7 +69,15 @@ export function renderSplashFrame(opts: {
   /** Most useful next command line (omitted on narrow terminals). */
   nextCommand?: string;
 }): string[] {
-  const { width: W, height: H, accent, accent2, muted } = opts;
+  // W1-m bounds (PROVISIONAL): W x H tile loop was uncapped (hostile
+  // dims hang/OOM); clamp to a generous terminal envelope, hostile
+  // shapes render the default frame, normal output byte-identical.
+  const o = (opts && typeof opts === "object" ? opts : {}) as typeof opts;
+  const clampDim = (v: unknown, fallback: number, max: number) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(0, Math.floor(v))) : fallback;
+  const W = clampDim(o.width, 80, 512), H = clampDim(o.height, 24, 256);
+  const { accent, accent2, muted } = o;
+  opts = o;
   const logo = opts.ascii ? ASCII_LOGO : LOGO;
   const tile = opts.ascii ? ASCII_TILE : TILE;
   const dimFg = (hexColor: string, level: number) => {
@@ -111,12 +119,12 @@ export function renderSplashFrame(opts: {
   }
   const tagText = TAGLINE;
   composite(top + logo.length + 1, tagText, (s) => `\x1b[1m${hexFg(muted)}${s}\x1b[0m`);
-  const verText = t("v{0}  ·  press any key to begin", opts.version);
+  const verText = t("v{0}  ·  press any key to begin", truncateVisible(typeof opts.version === "string" ? opts.version : "", 64));
   composite(top + logo.length + 2, verText, (s) => `\x1b[2m${hexFg(muted)}${s}\x1b[0m`);
   // Lane / setup hint + next command: two centred muted lines under the version.
-  const laneText = opts.lane ?? (opts.setupNeeded ? t("no model yet — run ra setup after this screen") : undefined);
+  const laneText = (typeof opts.lane === "string" ? opts.lane : undefined) ?? (opts.setupNeeded ? t("no model yet — run ra setup after this screen") : undefined);
   if (laneText) composite(top + logo.length + 3, truncateVisible(laneText, W), (s) => `\x1b[2m${hexFg(muted)}${s}\x1b[0m`);
-  if (opts.nextCommand && W >= 68) {
+  if (typeof opts.nextCommand === "string" && opts.nextCommand && W >= 68) {
     composite(top + logo.length + 4, truncateVisible(opts.nextCommand, W), (s) => `\x1b[2m${hexFg(muted)}${s}\x1b[0m`);
   }
   return lines;

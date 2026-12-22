@@ -112,11 +112,21 @@ export function pickForJob(
   env: Record<string, string | undefined> = process.env,
   now = Date.now(),
 ): JobRouting | null {
-  const router = (config as RaConfig & { capability_router?: CapabilityRouterConfig }).capability_router;
-  const localBonus = router?.local_bonus ?? 2;
-  const maxCandidates = router?.max_candidates ?? 3;
-  const allow = router?.models;
-  const lanes = [config.small_model, config.model].filter(Boolean) as string[];
+  // W1-m delegate bounds (PROVISIONAL): hostile config/router/job
+  // threw raw TypeErrors or produced NaN scores / unbounded chains;
+  // normalize at the boundary, normal routing byte-identical.
+  const safeConfig = config && typeof config === "object" ? config : ({} as RaConfig);
+  const safeEnv = env && typeof env === "object" ? env : {};
+  const safeJob: Job = (["code", "research", "reasoning", "review", "chat", "docs"] as string[]).includes(job) ? job : "chat";
+  const routerRaw = (safeConfig as RaConfig & { capability_router?: CapabilityRouterConfig }).capability_router;
+  const router = routerRaw && typeof routerRaw === "object" && !Array.isArray(routerRaw) ? routerRaw : undefined;
+  const localBonus = typeof router?.local_bonus === "number" && Number.isFinite(router.local_bonus)
+    ? Math.min(1000, Math.max(-1000, router.local_bonus)) : 2;
+  const maxCandidates = typeof router?.max_candidates === "number" && Number.isFinite(router.max_candidates)
+    ? Math.min(1000, Math.max(0, Math.floor(router.max_candidates))) : 3;
+  const allow = Array.isArray(router?.models)
+    ? router.models.filter((m): m is string => typeof m === "string") : undefined;
+  const lanes = [safeConfig.small_model, safeConfig.model].filter((m): m is string => typeof m === "string" && !!m);
   const inPool = (model: string) =>
     !allow || allow.includes("*") || lanes.includes(model) ||
     allow.some((a) => a.endsWith("/*") && model.startsWith(a.slice(0, -1)));
@@ -126,21 +136,21 @@ export function pickForJob(
   // Context floor (ra.78): a model whose USABLE window (nominal max clamped
   // by the host's num_ctx cap) can't hold the job's prompts is not a
   // candidate — a "262k" id on a 32k-capped box is a 32k model.
-  const policy = contextPolicy(config);
-  const floor = minContextForJob(job, policy);
-  for (const c of candidateModels(config, env)) {
+  const policy = contextPolicy(safeConfig);
+  const floor = minContextForJob(safeJob, policy);
+  for (const c of candidateModels(safeConfig, safeEnv)) {
     byModel.set(c.model, c);
     if (!inPool(c.model)) continue;
     if (c.kind === "cloud" && !c.hasKey) { skipped.push({ model: c.model, reason: "no api key" }); continue; }
     const until = exhaustedUntil(c.provider, now);
     if (until !== null) { skipped.push({ model: c.model, reason: `quota — ${Math.ceil((until - now) / 60_000)}m left` }); continue; }
-    const usable = usableContext(modelMaxContext(c.model, config), c.model, c.kind, policy);
-    if (usable.windowTokens < floor) { skipped.push({ model: c.model, reason: `context ${usable.windowTokens} < ${floor} (${job})` }); continue; }
+    const usable = usableContext(modelMaxContext(c.model, safeConfig), c.model, c.kind, policy);
+    if (usable.windowTokens < floor) { skipped.push({ model: c.model, reason: `context ${usable.windowTokens} < ${floor} (${safeJob})` }); continue; }
     eligible.push({ model: c.model, local: c.kind === "local" });
   }
   if (!eligible.length) return null;
-  const ranked = rankForJob(eligible, job, localBonus);
-  return { primary: ranked[0], chain: ranked.slice(1, 1 + maxCandidates).map((r) => r.model), skipped, job };
+  const ranked = rankForJob(eligible, safeJob, localBonus);
+  return { primary: ranked[0], chain: ranked.slice(1, 1 + maxCandidates).map((r) => r.model), skipped, job: safeJob };
 }
 
 /** Provider-side skip check used when a chain candidate fails at chat time. */

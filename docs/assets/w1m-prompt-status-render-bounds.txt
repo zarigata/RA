@@ -1,0 +1,47 @@
+W1-m prompt/status render bounds — measured proof
+2026-12-22 loop iteration 0046Z. Offline/mocked only, no model calls.
+No visible Board/TUI surface changed (render seams only; normal
+output byte-identical); this measured artifact stands in for
+screenshots, stated honestly.
+
+Audit: renderApprovalPrompt echoed tool/summary/bashPrefix whole
+(model-supplied summary floods the gating prompt) and dropped
+detail/diff lines silently; formatMcpRows/mcpDebug echoed
+name/target/tools/error/warning/version/config whole with no row
+cap (tool names are MCP-server-controlled); formatProviderHealth
+echoed provider/model/errorKind/source/detail whole, rows uncapped.
+Already bounded and left alone: grep hits (50), plan render
+(width slices + step/body caps), diagnostics, diff/table/todo/
+listing/session/misc renders (prior slices).
+
+Pre-fix on b0ba2f9 (measured live):
+  approval 100K summary:                       100,224 chars
+  approval 100K tool + 100K bashPrefix:        200,261 chars
+  approval 100x100K detail lines:                  651 chars (silent drop)
+  MCP 1,000 x 10K tool names + 100K version: 10,102,061 chars
+  MCP 10,000 normal rows:                      368,910 chars
+  MCP 100K name/target/warning row:            300,049 chars
+  provider-health 100K fields single row:      400,111 chars
+  provider-health 10,000 normal rows:          328,964 chars
+
+Fix PROVISIONAL at the render seams (ra/src/approvals.ts,
+ra/src/mcp-cli.ts, ra/src/provider-health.ts): identifier 512,
+prose 2,048, rows 1,000, MCP tools shown 100, truncation/omission
+named (incl. approval detail/diff line omission), normal output
+byte-identical, already-marked text un-re-truncated, stored data
+untouched, hostile shapes no longer crash.
+
+Post-fix same inputs (measured live):
+  approval 100K summary:                         2,352 chars
+  approval 100K tool + prefix:                   1,444 chars
+  approval detail omission named:                  720 chars
+  MCP hostile tools:                            59,617 chars
+  MCP 10,000 rows:                              36,005 chars
+  MCP hostile row:                               3,347 chars
+  provider-health hostile row:                   4,041 chars
+  provider-health 10,000 rows:                  32,080 chars
+
+Residual: formatPermissions persisted-prefix join, formatSmokeReport
+failure rows, formatScanReport, config-show echoes unaudited;
+CONFIG_FILE_MAX_BYTES owner call (director-gated); next W1-m
+audit surface.

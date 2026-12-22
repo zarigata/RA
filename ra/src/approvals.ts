@@ -289,21 +289,43 @@ export function parseApprovalKey(key: string): ApprovalDecision | null {
   return null;
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): tool/summary/
+ *  bashPrefix echoed whole, so a model-supplied 100K summary (or
+ *  tool+prefix pair) rendered a 100,224/200,261-char approval
+ *  prompt, flooding the very surface meant to gate it; detail/diff
+ *  line slices dropped lines silently. Identifier cap 512 / prose
+ *  cap 2,048 mirror prior render slices; truncation/omission
+ *  named, normal prompts byte-identical, already-marked text
+ *  un-re-truncated, request data untouched. */
+export const APPROVAL_RENDER_ID_MAX_CHARS = 512;
+export const APPROVAL_RENDER_SUMMARY_MAX_CHARS = 2_048;
+const APPROVAL_RENDER_TRUNCATED_RE = /… \[[^\]]*truncated[^\]]*\]$/;
+function boundApprovalText(text: string, cap: number, what: string): string {
+  if (typeof text !== "string") text = String(text ?? "");
+  if (text.length <= cap) return text;
+  if (text.length <= cap + 128 && APPROVAL_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, cap)}… [${what} truncated in approval render: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+
 /** Render the approval prompt as plain lines (ink/stone/brass language). */
 export function renderApprovalPrompt(req: ApprovalRequest, width = 72): string[] {
   const rule = "─".repeat(Math.max(20, Math.min(width, 72)));
   const lines = [
     `╭─ RA approval ${rule.slice(14)}`,
-    `│ tool: ${req.tool} — ${req.summary}`,
+    `│ tool: ${boundApprovalText(req.tool, APPROVAL_RENDER_ID_MAX_CHARS, "tool")} — ${boundApprovalText(req.summary, APPROVAL_RENDER_SUMMARY_MAX_CHARS, "summary")}`,
   ];
   if (req.detail && req.detail !== req.summary) {
-    for (const l of req.detail.split("\n").slice(0, 6)) lines.push(`│   ${l.slice(0, width - 6)}`);
+    const detailLines = String(req.detail).split("\n");
+    for (const l of detailLines.slice(0, 6)) lines.push(`│   ${l.slice(0, width - 6)}`);
+    if (detailLines.length > 6) lines.push(`│   … ${detailLines.length - 6} more detail line(s) omitted in approval render (6-line cap)`);
   }
   if (req.diffPreview) {
     lines.push("│ diff preview:");
-    for (const l of req.diffPreview.split("\n").slice(0, 24)) lines.push(`│ ${l.slice(0, width - 4)}`);
+    const diffLines = String(req.diffPreview).split("\n");
+    for (const l of diffLines.slice(0, 24)) lines.push(`│ ${l.slice(0, width - 4)}`);
+    if (diffLines.length > 24) lines.push(`│ … ${diffLines.length - 24} more diff line(s) omitted in approval render (24-line cap)`);
   }
-  if (req.bashPrefix) lines.push(`│ always = persist bash prefix rule: ${req.bashPrefix} *`);
+  if (req.bashPrefix) lines.push(`│ always = persist bash prefix rule: ${boundApprovalText(req.bashPrefix, APPROVAL_RENDER_ID_MAX_CHARS, "bash prefix")} *`);
   lines.push("│ [y] allow once   [s] allow session   [a] always   [n] deny");
   lines.push(`╰${rule}`);
   return lines;

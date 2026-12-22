@@ -89,14 +89,34 @@ export function latestProviderHealth(
     .sort((a, b) => a.provider.localeCompare(b.provider) || (a.model ?? "").localeCompare(b.model ?? ""));
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): rows echoed
+ *  provider/model/errorKind/source/detail whole and rows were
+ *  uncapped, so one hostile store record rendered 400,111 chars
+ *  and 10,000 normal rows 328,964. Identifier cap 512 / prose
+ *  cap 2,048 / row cap 1,000 mirror prior render slices;
+ *  truncation/omission named, normal output byte-identical,
+ *  already-marked text un-re-truncated, stored records untouched. */
+export const PROVIDER_HEALTH_RENDER_ID_MAX_CHARS = 512;
+export const PROVIDER_HEALTH_RENDER_DETAIL_MAX_CHARS = 2_048;
+export const PROVIDER_HEALTH_RENDER_ROWS_MAX = 1_000;
+const PROVIDER_HEALTH_RENDER_TRUNCATED_RE = /… \[[^\]]*truncated[^\]]*\]$/;
+function boundHealthText(text: string, cap: number, what: string): string {
+  if (typeof text !== "string") text = String(text ?? "");
+  if (text.length <= cap) return text;
+  if (text.length <= cap + 128 && PROVIDER_HEALTH_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, cap)}… [${what} truncated in provider-health render: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+
 export function formatProviderHealth(rows: ProviderHealthRow[]): string {
-  if (!rows.length) return "provider health: no probe records yet (run `ra provider probe <name>`)";
+  if (!Array.isArray(rows) || !rows.length) return "provider health: no probe records yet (run `ra provider probe <name>`)";
   const lines = ["provider health (latest probe per provider/model; stale = older than 24h):"];
-  for (const r of rows) {
+  const shown = rows.slice(0, PROVIDER_HEALTH_RENDER_ROWS_MAX);
+  for (const r of shown) {
     const age = r.ageMs < 3600_000 ? `${Math.round(r.ageMs / 60_000)}m` : `${(r.ageMs / 3600_000).toFixed(1)}h`;
     lines.push(
-      `  ${r.provider}${r.model ? `/${r.model}` : ""}: ${r.ok ? "OK" : `DOWN${r.errorKind ? ` (${r.errorKind})` : ""}`} · ${age} ago${r.stale ? " · STALE" : ""}${r.latencyMs != null ? ` · ${r.latencyMs}ms` : ""} · via ${r.source}${r.detail ? ` — ${r.detail}` : ""}`,
+      `  ${boundHealthText(r.provider, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "provider")}${r.model ? `/${boundHealthText(r.model, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "model")}` : ""}: ${r.ok ? "OK" : `DOWN${r.errorKind ? ` (${boundHealthText(r.errorKind, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "error kind")})` : ""}`} · ${age} ago${r.stale ? " · STALE" : ""}${r.latencyMs != null ? ` · ${r.latencyMs}ms` : ""} · via ${boundHealthText(r.source, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "source")}${r.detail ? ` — ${boundHealthText(r.detail, PROVIDER_HEALTH_RENDER_DETAIL_MAX_CHARS, "detail")}` : ""}`,
     );
   }
+  if (rows.length > shown.length) lines.push(`Showing ${shown.length} of ${rows.length} provider-health rows (${rows.length - shown.length} more omitted in provider-health render: exceeds the ${PROVIDER_HEALTH_RENDER_ROWS_MAX}-row cap).`);
   return lines.join("\n");
 }

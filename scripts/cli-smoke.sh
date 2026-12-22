@@ -4,20 +4,29 @@
 # exit codes + key output per the contract (docs/EXIT_CODES.md).
 # PASS/FAIL per check, summary at the end, non-zero exit on any FAIL.
 #
-# Environment notes (this VM): doctor exits 4 (no Ollama reachable) —
-# the check asserts the summary shape, not a pass. The feverdream
-# probe check unsets FEVERDREAM_TOKEN and expects exit 4 naming it —
-# on token day that check flips to exit 0 only when the var is set in
-# the caller's env (the script preserves a caller-set token for the
-# probe check and reports which state it saw).
+# Environment notes: the doctor and legion no-provider checks run with
+# an isolated HOME and dead provider URLs (DEAD below), so they hold on
+# a machine that has a live localhost Ollama as well as one that has
+# none (#13). The doctor check asserts the summary shape, not a pass.
+# The feverdream probe check unsets FEVERDREAM_TOKEN and expects exit 4
+# naming it — on token day that check flips to exit 0 only when the var
+# is set in the caller's env (the script preserves a caller-set token
+# for the probe check and reports which state it saw).
 #
 # Usage: scripts/cli-smoke.sh [--fast]   (--fast skips legion recorded)
 
 set -u
 cd "$(dirname "$0")/../ra" || exit 1
 RA=(bun run src/cli.ts)
+# Dead provider URLs + the switch that drops the runtime's hardcoded
+# localhost fallback, for the checks that must see "no provider".
+DEAD=(OLLAMA_LAN_URL=http://127.0.0.1:1 OLLAMA_LOCAL_URL=http://127.0.0.1:1 LM_STUDIO_URL=http://127.0.0.1:1 LLAMACPP_URL=http://127.0.0.1:1 RA_LOCAL_ONLY=1)
 FAST=0
 [ "${1:-}" = "--fast" ] && FAST=1
+
+TMPREPO="$(mktemp -d)"
+TMPHOME="$(mktemp -d)"
+trap 'rm -rf "$TMPREPO" "$TMPHOME"' EXIT
 
 PASS=0
 FAIL=0
@@ -79,7 +88,7 @@ check "unknown command"     2 "Did you mean"      "${RA[@]}" legionn
 
 echo "== doctor / config / usage =="
 check_any "doctor --summary shape" "0,4" "summary" "${RA[@]}" doctor --summary
-check "doctor --json"       4 '"checks"'          "${RA[@]}" doctor --json
+check "doctor --json"       4 '"checks"'          env -u RA_CONFIG HOME="$TMPHOME" "${DEAD[@]}" "${RA[@]}" doctor --json
 check "config validate"     0 "valid"             "${RA[@]}" config validate
 check "usage lanes"         0 "leverage"          "${RA[@]}" usage
 
@@ -109,9 +118,6 @@ else
 fi
 
 echo "== legion run =="
-TMPREPO="$(mktemp -d)"
-TMPHOME="$(mktemp -d)"
-trap 'rm -rf "$TMPREPO" "$TMPHOME"' EXIT
 echo "== experience (P7 M4) =="
 check "experience list" 0 "experience" env HOME="$TMPHOME" "${RA[@]}" experience list
 check "experience export gated" 2 "disabled by default" env HOME="$TMPHOME" "${RA[@]}" experience export --training
@@ -126,7 +132,11 @@ printf 'export const answer = 42;\n' > "$TMPREPO/main.ts"
 git -C "$TMPREPO" init -q
 git -C "$TMPREPO" add -A
 git -C "$TMPREPO" -c user.email=t@t -c user.name=t commit -qm init
-check "legion run --live (no token)" 4 "FEVERDREAM_TOKEN" env -u FEVERDREAM_TOKEN HOME="$TMPHOME" "${RA[@]}" legion run "describe the repo" --live --cwd "$TMPREPO"
+# The bundled anubis/ra.json also carries a keyless localhost ollama
+# provider, which an ambient Ollama answers — pin the config so the
+# live gate is decided by the missing token.
+printf '{"provider":{"feverdream":{"options":{"baseURL":"https://ia.feverdream.cloud/v1","apiKey":"{env:FEVERDREAM_TOKEN}"}}}}\n' > "$TMPHOME/legion-ra.json"
+check "legion run --live (no token)" 4 "FEVERDREAM_TOKEN" env -u FEVERDREAM_TOKEN HOME="$TMPHOME" RA_CONFIG="$TMPHOME/legion-ra.json" "${DEAD[@]}" "${RA[@]}" legion run "describe the repo" --live --cwd "$TMPREPO"
 if [ "$FAST" -eq 0 ]; then
   check "legion run recorded" 0 "completed" env HOME="$TMPHOME" "${RA[@]}" legion run "describe the repo" --cwd "$TMPREPO" --json
   check "legion run recorded ndjson" 0 "run.end" env HOME="$TMPHOME" "${RA[@]}" legion run "describe the repo" --cwd "$TMPREPO" --format ndjson

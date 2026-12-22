@@ -57,6 +57,16 @@ describe("scanLocalTargets (U3)", () => {
     const res = await scanLocalTargets({ OLLAMA_LAN_URL: "http://192.168.1.50:11434" }, async () => null);
     expect(res.targets.some((t) => t.host === "192.168.1.50" && t.port === 11434)).toBe(true);
   });
+
+  test("RA_LOCAL_ONLY=1 skips the hardcoded localhost targets: only configured URLs are probed", async () => {
+    const probed: Array<[string, number]> = [];
+    const res = await scanLocalTargets({ RA_LOCAL_ONLY: "1", OLLAMA_LAN_URL: "http://127.0.0.1:1" }, async (host, port) => {
+      probed.push([host, port]);
+      return null;
+    });
+    expect(probed).toEqual([["127.0.0.1", 1]]);
+    expect(res.found).toEqual([]);
+  });
 });
 
 describe("scanLanTargets (U3)", () => {

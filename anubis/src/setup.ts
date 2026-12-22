@@ -59,12 +59,15 @@ function parseUrl(url: string): { host: string; port: number } | null {
   }
 }
 
-/** Phase 0 — localhost loopback + the configured LAN URL, probed in parallel (300ms each). */
+/** Phase 0 — localhost loopback + the configured LAN URL, probed in parallel (300ms each).
+ *  RA_LOCAL_ONLY=1 drops the hardcoded localhost targets (same law as
+ *  smallOllamaUrls): an isolated run probes only explicitly configured URLs,
+ *  so an ambient localhost server cannot leak into it. */
 export async function scanLocalTargets(
   env: Record<string, string | undefined>,
   scanFn: ScanFn = scanHost,
 ): Promise<{ targets: SetupTarget[]; found: SetupFound[] }> {
-  const targets: SetupTarget[] = LOCAL.map((t) => ({ ...t }));
+  const targets: SetupTarget[] = env.RA_LOCAL_ONLY === "1" ? [] : LOCAL.map((t) => ({ ...t }));
   const lanUrl = env.OLLAMA_LAN_URL ?? env.OLLAMA_LOCAL_URL;
   if (lanUrl && lanUrl !== env.OLLAMA_LOCAL_URL) {
     const p = parseUrl(lanUrl);

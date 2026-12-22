@@ -25,12 +25,12 @@ import {
   formatResultLine,
   type LastRun,
 } from "../../anubis/src/last-run.ts";
+import { DEAD, hermeticEnv } from "./helpers/hermetic-env.ts";
 
 const P = BRAND.proseName;
 const STANDALONE_RA = /\bRA\b/;
 const root = join(import.meta.dir, "..", "..");
 const CLI = join(root, "ra", "src", "cli.ts");
-const DEAD = { OLLAMA_LAN_URL: "http://127.0.0.1:1", OLLAMA_LOCAL_URL: "http://127.0.0.1:1" };
 
 function run(argv: string[], env: Record<string, string> = {}) {
   const home = mkdtempSync(join(tmpdir(), "feverbug-doctor-"));
@@ -38,7 +38,7 @@ function run(argv: string[], env: Record<string, string> = {}) {
     const r = spawnSync(process.execPath, [CLI, ...argv], {
       encoding: "utf-8",
       timeout: 60_000,
-      env: { ...process.env, HOME: home, OLLAMA_API_KEY: "", ZAI_API_KEY: "", ...DEAD, ...env },
+      env: hermeticEnv(home, env),
     });
     return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
   } finally {

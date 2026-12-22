@@ -1,0 +1,21 @@
+W1-m render bounds — measured 2026-12-22 (loop iteration 0416Z)
+Surfaces: formatIntelligenceSnapshot (observability.ts),
+formatSchemaViolations (output-schema.ts), formatCodeModeNote
+(code-mode.ts), renderAgentCatalogHint + searchAgentCatalog
+(agents/catalog.ts; formatCatalog was already bounded).
+Hostile input: 10,000-char fields, 10,000 rows per section.
+Pre-fix (53ab75e): intelligence 2,102,589,501 chars; code-mode
+note 200,040,039 (ok-output 1,000,026); catalog search hit
+404,276, no-match category list 100,059,008; schema violations
+2,020,546; catalog hint at huge caller budget 210,070.
+All five threw on null.
+Fix PROVISIONAL: identifier 512, prose 2,048, rows 100 per
+section (code-mode output cap = upstream 32 KiB cap + marker
+headroom, so normal notes byte-identical). Truncation/omission
+named, normal output byte-identical, already-marked text
+un-re-truncated, hostile shapes render instead of throwing.
+Post-fix same inputs: intelligence 1,561,742; schema 272,842;
+code-mode 118,305 (ok-output 33,122); hint huge-budget 12,182;
+search hit 27,446; search no-match 2,454. Null shapes render
+(611 / 0 / 51 / 0 / 44 chars).
+No UI surface changed, no screenshots.

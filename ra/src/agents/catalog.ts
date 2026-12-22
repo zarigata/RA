@@ -159,12 +159,32 @@ export function taskCatalogHint(cwd = process.cwd(), budgetTokens = 1200): strin
   return renderAgentCatalogHint(visibleCatalog(cwd), budgetTokens);
 }
 
+/* W1-m render bounds (2026-12-22): hint/search echoed role/category
+ * whole (formatCatalog was already bounded) and threw on null —
+ * search hit 404,276 chars, no-match category list 100,059,008,
+ * hint at a huge caller budget 210,070. Identifier 512 / category
+ * rows 100 PROVISIONAL mirror prior W1-m slices; truncation/
+ * omission named, normal output byte-identical, already-marked
+ * text un-re-truncated, hostile shapes render. */
+export const CATALOG_HINT_ID_MAX_CHARS = 512;
+export const CATALOG_SEARCH_CATEGORIES_MAX = 100;
+const CATALOG_HINT_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundCatalogHint(text: unknown, label: string): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (str.length <= CATALOG_HINT_ID_MAX_CHARS || (str.length <= CATALOG_HINT_ID_MAX_CHARS + 128 && CATALOG_HINT_MARKED_RE.test(str))) return str;
+  return `${str.slice(0, CATALOG_HINT_ID_MAX_CHARS)}… [${label} truncated in render: ${str.length} chars exceeds the ${CATALOG_HINT_ID_MAX_CHARS}-char cap]`;
+}
+const catalogEntries = (v: unknown): CatalogEntry[] =>
+  (Array.isArray(v) ? v : []).filter((e) => e && typeof e === "object") as CatalogEntry[];
+
 /** Pure form of taskCatalogHint over a supplied visible catalog. */
-export function renderAgentCatalogHint(entries: CatalogEntry[], budgetTokens = 1200): string {
+export function renderAgentCatalogHint(rawEntries: CatalogEntry[], budgetTokens = 1200): string {
+  const entries = catalogEntries(rawEntries);
   const groups = new Map<string, string[]>();
   for (const e of entries) {
-    if (!groups.has(e.category)) groups.set(e.category, []);
-    groups.get(e.category)!.push(e.role);
+    const category = boundCatalogHint(e.category, "category");
+    if (!groups.has(category)) groups.set(category, []);
+    groups.get(category)!.push(boundCatalogHint(e.role, "role"));
   }
   const order = [...groups.entries()].sort((a, b) => (a[0] === "core" ? -1 : b[0] === "core" ? 1 : a[0].localeCompare(b[0])));
   if (entries.length <= AGENT_INLINE_MAX) {
@@ -183,13 +203,15 @@ export function renderAgentCatalogHint(entries: CatalogEntry[], budgetTokens = 1
   }
   const core = entries.filter((e) => e.category === "core");
   const pinned = (core.length ? core : entries).slice(0, AGENT_PINNED);
-  const pinnedRoles = new Set(pinned.map((e) => e.role));
-  const pinnedLine = `${pinned[0]!.category}: ${pinned.map((e) => e.role).join(", ")} (pinned)`;
-  const counts = order
+  const pinnedRoles = new Set(pinned.map((e) => boundCatalogHint(e.role, "role")));
+  const pinnedLine = `${boundCatalogHint(pinned[0]!.category, "category")}: ${pinned.map((e) => boundCatalogHint(e.role, "role")).join(", ")} (pinned)`;
+  const countRows = order
     .map(([category, roles]) => [category, roles.filter((r) => !pinnedRoles.has(r)).length] as const)
-    .filter(([, n]) => n > 0)
+    .filter(([, n]) => n > 0);
+  const counts = countRows
+    .slice(0, CATALOG_SEARCH_CATEGORIES_MAX)
     .map(([category, n]) => `${category} ${n}`)
-    .join(", ");
+    .join(", ") + (countRows.length > CATALOG_SEARCH_CATEGORIES_MAX ? `, …and ${countRows.length - CATALOG_SEARCH_CATEGORIES_MAX} more categories omitted in render (${CATALOG_SEARCH_CATEGORIES_MAX}-row cap)` : "");
   const countsLine = `more by category: ${counts}`;
   const searchLine = `Or: AGENTSEARCH <query>   (search all ${entries.length} agents by role/category/description, then spawn with TASK <role> <task>)`;
   for (const lines of [[pinnedLine, countsLine, searchLine], [countsLine, searchLine], [searchLine]]) {
@@ -206,16 +228,17 @@ export function renderAgentCatalogHint(entries: CatalogEntry[], budgetTokens = 1
  * first. Bounded query and result count; no match names the catalog
  * size and categories instead of returning silence.
  */
-export function searchAgentCatalog(entries: CatalogEntry[], rawQuery: string): string {
-  const visible = entries.filter((e) => e.mode !== "hidden");
-  const query = rawQuery.replace(/\s+/g, " ").trim().slice(0, 200);
+export function searchAgentCatalog(rawEntries: CatalogEntry[], rawQuery: string): string {
+  const visible = catalogEntries(rawEntries).filter((e) => e.mode !== "hidden");
+  const query = String(rawQuery ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
   if (!visible.length) return "Error: no agents are configured in this run.";
   if (!query) return `Error: AGENTSEARCH needs a query (searches ${visible.length} agents by role/category/description).`;
   const terms = query.toLowerCase().split(" ").filter(Boolean).slice(0, 8);
+  const field = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
   const score = (e: CatalogEntry): number => {
-    const role = e.role.toLowerCase();
-    const category = e.category.toLowerCase();
-    const desc = e.description.toLowerCase();
+    const role = field(e.role).toLowerCase();
+    const category = field(e.category).toLowerCase();
+    const desc = field(e.description).toLowerCase();
     let s = 0;
     for (const term of terms) {
       if (role === term) s += 100;
@@ -230,12 +253,14 @@ export function searchAgentCatalog(entries: CatalogEntry[], rawQuery: string): s
   const hits = visible
     .map((e, i) => ({ e, i, s: score(e) }))
     .filter((h) => terms.every((term) =>
-      h.e.role.toLowerCase().includes(term) ||
-      h.e.category.toLowerCase().includes(term) ||
-      h.e.description.toLowerCase().includes(term)))
+      field(h.e.role).toLowerCase().includes(term) ||
+      field(h.e.category).toLowerCase().includes(term) ||
+      field(h.e.description).toLowerCase().includes(term)))
     .sort((a, b) => b.s - a.s || a.i - b.i);
   if (!hits.length) {
-    const categories = [...new Set(visible.map((e) => e.category))].sort().join(", ");
+    const allCategories = [...new Set(visible.map((e) => boundCatalogHint(e.category, "category")))].sort();
+    const categories = allCategories.slice(0, CATALOG_SEARCH_CATEGORIES_MAX).join(", ") +
+      (allCategories.length > CATALOG_SEARCH_CATEGORIES_MAX ? `, …and ${allCategories.length - CATALOG_SEARCH_CATEGORIES_MAX} more categories omitted in render (${CATALOG_SEARCH_CATEGORIES_MAX}-row cap)` : "");
     return `No agent matches "${query}" (${visible.length} agents configured; categories: ${categories}). Try a shorter term from a role name or its description.`;
   }
   const shown = hits.slice(0, AGENT_SEARCH_MAX);
@@ -243,8 +268,8 @@ export function searchAgentCatalog(entries: CatalogEntry[], rawQuery: string): s
   return [
     `Agents matching "${query}" (${hits.length} of ${visible.length}):`,
     ...shown.map(({ e }) => {
-      const desc = e.description.replace(/\s+/g, " ").trim().slice(0, 200);
-      return `  ${e.role} (${e.category})${desc ? ` — ${desc}` : ""}`;
+      const desc = field(e.description).replace(/\s+/g, " ").trim().slice(0, 200);
+      return `  ${boundCatalogHint(e.role, "role")} (${boundCatalogHint(e.category, "category")})${desc ? ` — ${desc}` : ""}`;
     }),
     ...(more > 0 ? [`  …and ${more} more — narrow the query.`] : []),
     "Spawn one with: TASK <role> <task>",

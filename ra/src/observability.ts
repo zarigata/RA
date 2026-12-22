@@ -182,58 +182,108 @@ export function buildIntelligenceSnapshot(input: SnapshotInput): IntelligenceSna
   };
 }
 
+/* W1-m render bounds (2026-12-22): fields echoed whole, section
+ * rows uncapped, threw on null — 10K-char fields x 10K rows rendered
+ * 2,102,589,501 chars. Identifier 512 / prose 2,048 / rows 100 per
+ * section PROVISIONAL mirror prior W1-m slices; truncation/omission
+ * named, normal output byte-identical, already-marked text
+ * un-re-truncated, hostile shapes render. Provider-health/hardware
+ * sub-renders were already bounded. */
+export const INTELLIGENCE_RENDER_ID_MAX_CHARS = 512;
+export const INTELLIGENCE_RENDER_PROSE_MAX_CHARS = 2_048;
+export const INTELLIGENCE_RENDER_ROWS_MAX = 100;
+const INTELLIGENCE_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundIntelligenceRender(text: unknown, label: string, cap: number): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (str.length <= cap || (str.length <= cap + 128 && INTELLIGENCE_RENDER_MARKED_RE.test(str))) return str;
+  return `${str.slice(0, cap)}… [${label} truncated in render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+const intelligenceNum = (v: unknown): string =>
+  typeof v === "number" && Number.isFinite(v) ? String(v) : boundIntelligenceRender(v, "number", INTELLIGENCE_RENDER_ID_MAX_CHARS);
+const intelligenceFixed = (v: unknown, digits: number): string =>
+  typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : boundIntelligenceRender(v, "number", INTELLIGENCE_RENDER_ID_MAX_CHARS);
+const intelligenceLocale = (v: unknown): string =>
+  typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : boundIntelligenceRender(v, "number", INTELLIGENCE_RENDER_ID_MAX_CHARS);
+const intelligenceArr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+
 /** Text rendering for `ra intelligence observe`. */
 export function formatIntelligenceSnapshot(s: IntelligenceSnapshot): string {
+  const snap: any = s ?? {};
+  const id = (t: unknown, l: string) => boundIntelligenceRender(t, l, INTELLIGENCE_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundIntelligenceRender(t, l, INTELLIGENCE_RENDER_PROSE_MAX_CHARS);
+  const level = (t: unknown) => levelDisplayName(id(t, "level"));
   const lines: string[] = [];
-  lines.push(`${BRAND.proseName} intelligence — mode ${s.mode} (${s.modeSource}) · cloud authorized: ${s.cloudAuthorized ? "yes" : "no"} · journal records: ${s.journalRecords}`);
+  const omit = (rows: any[], label: string) => {
+    if (rows.length > INTELLIGENCE_RENDER_ROWS_MAX)
+      lines.push(`  ${rows.length - INTELLIGENCE_RENDER_ROWS_MAX} more ${label} omitted in render (${INTELLIGENCE_RENDER_ROWS_MAX}-row cap)`);
+  };
+  lines.push(`${BRAND.proseName} intelligence — mode ${id(snap.mode, "mode")} (${id(snap.modeSource, "mode source")}) · cloud authorized: ${snap.cloudAuthorized ? "yes" : "no"} · journal records: ${intelligenceNum(snap.journalRecords)}`);
   lines.push("");
   lines.push("ladder:");
-  for (const t of s.tiers) {
-    lines.push(`  L${t.index} ${levelDisplayName(t.level).padEnd(11)} ${t.model ?? "(deterministic — no model)"} [${t.endpointClass}] (${t.source})${t.allowCloud != null ? ` allow_cloud=${t.allowCloud}` : ""}`);
+  const tiers = intelligenceArr(snap.tiers);
+  for (const t of tiers.slice(0, INTELLIGENCE_RENDER_ROWS_MAX)) {
+    lines.push(`  L${intelligenceNum(t?.index)} ${level(t?.level).padEnd(11)} ${t?.model == null ? "(deterministic — no model)" : id(t.model, "model")} [${id(t?.endpointClass, "endpoint class")}] (${id(t?.source, "source")})${t?.allowCloud != null ? ` allow_cloud=${id(t.allowCloud, "allow_cloud")}` : ""}`);
   }
+  omit(tiers, "tier(s)");
   lines.push("");
-  if (s.active) {
-    lines.push(`active: L${LEVEL_INDEX[s.active.level as keyof typeof LEVEL_INDEX] ?? "?"} ${levelDisplayName(s.active.level)} · ${s.active.model ?? "—"} (${s.active.localOrCloud}) · objective: ${s.active.objective} · at ${s.active.at}`);
+  if (snap.active) {
+    const a = snap.active;
+    lines.push(`active: L${LEVEL_INDEX[id(a.level, "level") as keyof typeof LEVEL_INDEX] ?? "?"} ${level(a.level)} · ${a.model == null ? "—" : id(a.model, "model")} (${id(a.localOrCloud, "local/cloud")}) · objective: ${prose(a.objective, "objective")} · at ${id(a.at, "time")}`);
   } else {
     lines.push("active: no routing decision recorded yet");
   }
-  if (s.whyThisModel) {
+  if (snap.whyThisModel) {
     lines.push("");
     lines.push("why this model (latest routing decision):");
-    lines.push(s.whyThisModel);
+    lines.push(prose(snap.whyThisModel, "why this model"));
   }
   lines.push("");
-  lines.push(`retries: ${s.retries.completionRejections} completion rejection(s) · escalations ${s.retries.escalations} (${s.retries.escalationsResolved} resolved, ${s.retries.escalationsDenied} denied)`);
-  for (const e of s.escalations) {
-    lines.push(`  escalation ${e.at}: ${e.trigger} ${levelDisplayName(e.from)}${e.to ? ` → ${levelDisplayName(e.to)}` : ""}${e.resolved != null ? ` resolved=${e.resolved}` : ""}${e.deniedBy ? ` denied: ${e.deniedBy}` : ""} — ${e.reason}`);
+  const retries: any = snap.retries ?? {};
+  lines.push(`retries: ${intelligenceNum(retries.completionRejections)} completion rejection(s) · escalations ${intelligenceNum(retries.escalations)} (${intelligenceNum(retries.escalationsResolved)} resolved, ${intelligenceNum(retries.escalationsDenied)} denied)`);
+  const escalations = intelligenceArr(snap.escalations);
+  for (const e of escalations.slice(0, INTELLIGENCE_RENDER_ROWS_MAX)) {
+    lines.push(`  escalation ${id(e?.at, "time")}: ${id(e?.trigger, "trigger")} ${level(e?.from)}${e?.to ? ` → ${level(e.to)}` : ""}${e?.resolved != null ? ` resolved=${id(e.resolved, "resolved")}` : ""}${e?.deniedBy ? ` denied: ${id(e.deniedBy, "denied by")}` : ""} — ${prose(e?.reason, "reason")}`);
   }
+  omit(escalations, "escalation(s)");
   lines.push("");
-  const caps = Object.entries(s.budgets.caps);
-  lines.push(`budget burn: caps ${caps.length ? caps.map(([k, v]) => `${k}=${v}`).join(" · ") : "none configured"}`);
-  const st = s.budgets.state as { task?: { usd: number; tokens: number; escalations: number }; daily?: { usd: number }; monthly?: { usd: number } } | null;
-  if (st?.task) lines.push(`  spend: task $${st.task.usd.toFixed(4)} (${st.task.tokens.toLocaleString()} tok, ${st.task.escalations} escalations) · today $${(st.daily?.usd ?? 0).toFixed(4)} · month $${(st.monthly?.usd ?? 0).toFixed(4)}`);
-  for (const l of s.budgets.lanes) {
-    lines.push(`  lane ${l.lane}: ${Math.round(l.fraction * 100)}% (${l.usedTokens.toLocaleString()}/${l.capTokens?.toLocaleString() ?? "uncapped"} tok, ${l.requests} req)`);
+  const budgets: any = snap.budgets ?? {};
+  const caps = budgets.caps && typeof budgets.caps === "object" ? Object.entries(budgets.caps) : [];
+  lines.push(`budget burn: caps ${caps.length ? caps.slice(0, INTELLIGENCE_RENDER_ROWS_MAX).map(([k, v]) => `${id(k, "cap name")}=${intelligenceNum(v)}`).join(" · ") : "none configured"}${caps.length > INTELLIGENCE_RENDER_ROWS_MAX ? ` · ${caps.length - INTELLIGENCE_RENDER_ROWS_MAX} more cap(s) omitted in render (${INTELLIGENCE_RENDER_ROWS_MAX}-row cap)` : ""}`);
+  const st = budgets.state as { task?: { usd: number; tokens: number; escalations: number }; daily?: { usd: number }; monthly?: { usd: number } } | null;
+  if (st?.task) lines.push(`  spend: task $${intelligenceFixed(st.task.usd, 4)} (${intelligenceLocale(st.task.tokens)} tok, ${intelligenceNum(st.task.escalations)} escalations) · today $${intelligenceFixed(st.daily?.usd ?? 0, 4)} · month $${intelligenceFixed(st.monthly?.usd ?? 0, 4)}`);
+  const lanes = intelligenceArr(budgets.lanes);
+  for (const l of lanes.slice(0, INTELLIGENCE_RENDER_ROWS_MAX)) {
+    lines.push(`  lane ${id(l?.lane, "lane")}: ${typeof l?.fraction === "number" && Number.isFinite(l.fraction) ? Math.round(l.fraction * 100) : intelligenceNum(l?.fraction)}% (${intelligenceLocale(l?.usedTokens)}/${l?.capTokens == null ? "uncapped" : intelligenceLocale(l.capTokens)} tok, ${intelligenceNum(l?.requests)} req)`);
   }
+  omit(lanes, "lane(s)");
   lines.push("");
-  lines.push(`memories retrieved: ${s.memories.retrieved}${s.experience ? ` · experience store: ${s.experience.records} record(s) (${s.experience.verifiedSolutions} verified solutions, ${s.experience.failurePatterns} failure patterns)` : ""}`);
-  for (const m of s.memories.recent) {
-    lines.push(`  memory ${m.at}: ${m.experienceId} score=${m.score.toFixed(2)} applied=${m.applied}${m.strategy ? ` — ${m.strategy}` : ""}`);
+  const memories: any = snap.memories ?? {};
+  const experience: any = snap.experience;
+  lines.push(`memories retrieved: ${intelligenceNum(memories.retrieved)}${experience ? ` · experience store: ${intelligenceNum(experience.records)} record(s) (${intelligenceNum(experience.verifiedSolutions)} verified solutions, ${intelligenceNum(experience.failurePatterns)} failure patterns)` : ""}`);
+  const recentMemories = intelligenceArr(memories.recent);
+  for (const m of recentMemories.slice(0, INTELLIGENCE_RENDER_ROWS_MAX)) {
+    lines.push(`  memory ${id(m?.at, "time")}: ${id(m?.experienceId, "experience id")} score=${intelligenceFixed(m?.score, 2)} applied=${id(m?.applied, "applied")}${m?.strategy ? ` — ${prose(m.strategy, "strategy")}` : ""}`);
   }
+  omit(recentMemories, "memory row(s)");
   lines.push("");
-  lines.push(`tribunal: independent review ${s.tribunal.independentReview ? "ON" : "off"} · model review ${s.tribunal.modelReview} · verdicts ${s.tribunal.passes} pass / ${s.tribunal.fails} fail · test-weakening waivers ${s.tribunal.waivers}`);
-  for (const t of s.tribunal.recent) {
-    lines.push(`  tribunal ${t.at}: ${t.verdict.toUpperCase()} (builder ${t.builderModel}) ${t.roles}`);
+  const tribunal: any = snap.tribunal ?? {};
+  lines.push(`tribunal: independent review ${tribunal.independentReview ? "ON" : "off"} · model review ${id(tribunal.modelReview, "model review")} · verdicts ${intelligenceNum(tribunal.passes)} pass / ${intelligenceNum(tribunal.fails)} fail · test-weakening waivers ${intelligenceNum(tribunal.waivers)}`);
+  const recentTribunal = intelligenceArr(tribunal.recent);
+  for (const t of recentTribunal.slice(0, INTELLIGENCE_RENDER_ROWS_MAX)) {
+    lines.push(`  tribunal ${id(t?.at, "time")}: ${id(typeof t?.verdict === "string" ? t.verdict.toUpperCase() : t?.verdict, "verdict")} (builder ${id(t?.builderModel, "builder model")}) ${id(t?.roles, "roles")}`);
   }
+  omit(recentTribunal, "tribunal row(s)");
   lines.push("");
   lines.push("model success rates (capability registry, measured):");
-  if (!s.successRates.length) lines.push("  no measured models in registry yet");
-  for (const r of s.successRates) {
-    lines.push(`  ${r.model}: pass@1 ${r.bestPassAt1?.toFixed(3)} · health ${r.health} · ${r.costClass} · tool reliability ${r.toolReliability == null ? "unrecorded" : r.toolReliability.toFixed(3)}`);
+  const successRates = intelligenceArr(snap.successRates);
+  if (!successRates.length) lines.push("  no measured models in registry yet");
+  for (const r of successRates.slice(0, INTELLIGENCE_RENDER_ROWS_MAX)) {
+    lines.push(`  ${id(r?.model, "model")}: pass@1 ${r?.bestPassAt1 == null ? "undefined" : intelligenceFixed(r.bestPassAt1, 3)} · health ${id(r?.health, "health")} · ${id(r?.costClass, "cost class")} · tool reliability ${r?.toolReliability == null ? "unrecorded" : intelligenceFixed(r.toolReliability, 3)}`);
   }
+  omit(successRates, "success-rate row(s)");
   lines.push("");
-  lines.push(formatProviderHealth(s.providerHealth));
+  lines.push(formatProviderHealth(intelligenceArr(snap.providerHealth).filter((r) => r && typeof r === "object")));
   lines.push("");
-  lines.push(formatHardware(s.hardware));
+  lines.push(formatHardware(snap.hardware));
   return lines.join("\n");
 }

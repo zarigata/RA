@@ -201,7 +201,7 @@ describe("intelligence level labels: plain display, keys unchanged", () => {
   });
   test("intelligence CLI + observability route through levelDisplayName (pins)", () => {
     expect(src("src/intelligence-cli.ts")).toContain("levelDisplayName(level)");
-    expect(src("src/observability.ts")).toContain("levelDisplayName(t.level)");
+    expect(src("src/observability.ts")).toContain("levelDisplayName(id(t, \"level\"))");
     expect(src("src/cli-help.ts")).toContain("L0 tools only");
     expect(src("src/cli-help.ts")).not.toContain("L0 Scarab");
   });

@@ -234,11 +234,27 @@ export function checkOutputSchema(summary: string, schema: unknown): SchemaCheck
   return violations.length ? { ok: false, value, violations } : { ok: true, value, violations: [] };
 }
 
+/* W1-m render bounds (2026-12-22): row count was capped but
+ * path/message echoed whole and null threw — 101 caller-built
+ * 10K/10K violations rendered 2,020,546 chars. Path 512 / message
+ * 2,048 PROVISIONAL mirror prior W1-m slices; truncation named,
+ * normal output byte-identical, already-marked text
+ * un-re-truncated, hostile shapes render. */
+export const SCHEMA_RENDER_PATH_MAX_CHARS = 512;
+export const SCHEMA_RENDER_MESSAGE_MAX_CHARS = 2_048;
+const SCHEMA_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundSchemaRender(text: unknown, label: string, cap: number): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (str.length <= cap || (str.length <= cap + 128 && SCHEMA_RENDER_MARKED_RE.test(str))) return str;
+  return `${str.slice(0, cap)}… [${label} truncated in render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+
 export function formatSchemaViolations(violations: SchemaViolation[]): string {
   // Defense in depth: the validator already caps retention, but a
   // caller-built array must not format into megabytes either.
+  const rows: any[] = Array.isArray(violations) ? violations : [];
   const cap = SCHEMA_MAX_VIOLATIONS + 1;
-  const lines = violations.slice(0, cap).map((v) => `  ${v.path}: ${v.message}`);
-  if (violations.length > cap) lines.push(`  …and ${violations.length - cap} more violations (total ${violations.length})`);
+  const lines = rows.slice(0, cap).map((v) => `  ${boundSchemaRender(v?.path, "path", SCHEMA_RENDER_PATH_MAX_CHARS)}: ${boundSchemaRender(v?.message, "message", SCHEMA_RENDER_MESSAGE_MAX_CHARS)}`);
+  if (rows.length > cap) lines.push(`  …and ${rows.length - cap} more violations (total ${rows.length})`);
   return lines.join("\n");
 }

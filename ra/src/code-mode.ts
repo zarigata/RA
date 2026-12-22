@@ -372,11 +372,33 @@ export async function runCodeScript(
   return { ok: true, output, ledger, sandbox: managed.sandbox };
 }
 
+/* W1-m render bounds (2026-12-22): ledger rows/verb/status and
+ * refusal/output echoed whole, null threw — 10K ledger rows of
+ * 10K/10K rendered 200,040,039 chars. Ledger rows 100 / identifier
+ * 512 / refusal 2,048 PROVISIONAL mirror prior W1-m slices; output
+ * cap is CODE_MODE_OUTPUT_CAP_BYTES + 256 (upstream output already
+ * capped there plus its marker line, so normal notes byte-identical); truncation/
+ * omission named, already-marked text un-re-truncated, hostile
+ * shapes render. */
+export const CODE_MODE_RENDER_LEDGER_MAX = 100;
+export const CODE_MODE_RENDER_ID_MAX_CHARS = 512;
+export const CODE_MODE_RENDER_REFUSAL_MAX_CHARS = 2_048;
+const CODE_MODE_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundCodeModeRender(text: unknown, label: string, cap: number): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (str.length <= cap || (str.length <= cap + 128 && CODE_MODE_RENDER_MARKED_RE.test(str))) return str;
+  return `${str.slice(0, cap)}… [${label} truncated in render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+
 /** Model-facing note for a finished script: ledger + output only. */
 export function formatCodeModeNote(result: CodeModeResult): string {
-  const ledgerLine = result.ledger.length
-    ? `[code-mode: ${result.ledger.length} tool call(s): ${result.ledger.map((e) => `${e.verb}:${e.status}`).join(", ")}]`
+  const res: any = result ?? {};
+  const ledger: any[] = Array.isArray(res.ledger) ? res.ledger : [];
+  const shown = ledger.slice(0, CODE_MODE_RENDER_LEDGER_MAX);
+  const ledgerLine = ledger.length
+    ? `[code-mode: ${ledger.length} tool call(s): ${shown.map((e) => `${boundCodeModeRender(e?.verb, "verb", CODE_MODE_RENDER_ID_MAX_CHARS)}:${boundCodeModeRender(e?.status, "status", CODE_MODE_RENDER_ID_MAX_CHARS)}`).join(", ")}${ledger.length > shown.length ? `, …and ${ledger.length - shown.length} more omitted in render (${CODE_MODE_RENDER_LEDGER_MAX}-row cap)` : ""}]`
     : "[code-mode: 0 tool calls]";
-  if (!result.ok) return `Error: ${result.refusal ?? "code script failed"}\n${ledgerLine}`;
-  return result.output ? `${result.output}\n${ledgerLine}` : ledgerLine;
+  if (!res.ok) return `Error: ${res.refusal ? boundCodeModeRender(res.refusal, "refusal", CODE_MODE_RENDER_REFUSAL_MAX_CHARS) : "code script failed"}\n${ledgerLine}`;
+  const output = res.output ? boundCodeModeRender(res.output, "output", CODE_MODE_OUTPUT_CAP_BYTES + 256) : "";
+  return output ? `${output}\n${ledgerLine}` : ledgerLine;
 }

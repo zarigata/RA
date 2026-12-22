@@ -1,0 +1,5 @@
+W1-m cli swarm/sandbox/catalog render bounds proof 2026-12-22T16:31Z
+audit already bounded (pinned in test): swarm formatSwarm + formatSwarmList, agents formatCatalog category/description/rows + searchAgentCatalog query/rows, sandbox exec stdout/stderr (COMMAND_OUTPUT_TAIL_MAX tail + named notes, requested output), cli catalog counts + bounded error
+fixed: sandbox argv echoes (action/--mode/--network/unknown option), sandbox status workspace cwd + exec sandbox label, swarm argv/target echoes (--concurrency value, unknown option/action, unexpected argument, tasks-file path/reason), swarm onProgress task id/worktree/model/status/error, formatCatalog role cell, search query echo pin
+caps PROVISIONAL identifier 512 / path+prose 2048, truncation named, normal output byte-identical, data/--json whole
+tests: scoped new 5/0; full ra temp-HOME chunk0 3587 pass/3 fail + chunk1 2033 pass/1 fail = 5620/4 raw (pack-inventory temp-HOME x2, offline-list-drift + cli-mcp-harness 5s-timeout class; solo reruns drift+mcp 8/0, pack real-HOME 7/0); anubis 515 pass/2 skip/0 fail (51 files, from anubis/)

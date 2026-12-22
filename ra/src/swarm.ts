@@ -214,7 +214,7 @@ export async function startSwarm(options: SwarmOptions, input: unknown): Promise
       result.worktree = createWorktree(repo, result.branch, root, base);
       result.status = "running";
       save(manifest);
-      options.onProgress?.(`${task.id}: started in ${result.worktree}`);
+      options.onProgress?.(`${boundSwarmRender(task.id, "task id", SWARM_RENDER_ID_MAX_CHARS)}: started in ${boundSwarmRender(result.worktree, "worktree", SWARM_RENDER_ID_MAX_CHARS)}`);
       const answer = await options.runAgent(result.worktree, task);
       checkRun();
       result.output = typeof answer === "string" ? answer : answer.output;
@@ -233,13 +233,13 @@ export async function startSwarm(options: SwarmOptions, input: unknown): Promise
       result.files = files;
       result.status = "ready";
       result.ok = true;
-      options.onProgress?.(`${task.id}: ready [${result.model ?? "agent"}] · ${files.length} files`);
+      options.onProgress?.(`${boundSwarmRender(task.id, "task id", SWARM_RENDER_ID_MAX_CHARS)}: ready [${boundSwarmRender(result.model ?? "agent", "model", SWARM_RENDER_ID_MAX_CHARS)}] · ${files.length} files`);
     } catch (e) {
       result.status = runSignal()?.aborted ? "cancelled" : "failed";
       result.error = redact(String(e)).text;
       const salvaged = toolCallsFromError(e);
       if (salvaged && !result.toolCalls) result.toolCalls = salvaged;
-      options.onProgress?.(`${task.id}: ${result.status} · ${result.error}`);
+      options.onProgress?.(`${boundSwarmRender(task.id, "task id", SWARM_RENDER_ID_MAX_CHARS)}: ${boundSwarmRender(result.status, "status", SWARM_RENDER_ID_MAX_CHARS)} · ${boundSwarmRender(result.error, "error", SWARM_RENDER_PROSE_MAX_CHARS)}`);
     }
     save(manifest);
     return result;

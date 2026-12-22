@@ -70,6 +70,17 @@ export function formatSwarmList(data: Array<{ id: string; status: string; result
   return lines.join("\n");
 }
 
+/* W1-m render bounds (PROVISIONAL): swarm argv/target echoes
+ * rendered whole. Identifier 512 / path 2,048 mirror prior caps;
+ * truncation named, normal output byte-identical, --json data
+ * untouched. formatSwarm/formatSwarmList already bounded. */
+export const SWARM_ECHO_ID_MAX_CHARS = 512;
+export const SWARM_ECHO_PATH_MAX_CHARS = 2_048;
+function boundSwarmEcho(v: unknown, label: string, cap = SWARM_ECHO_ID_MAX_CHARS): string {
+  const s = typeof v === "string" ? v : v == null ? "" : String(v);
+  return s.length <= cap ? s : `${s.slice(0, cap)}… [${label} truncated in swarm render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+
 export async function swarmCommand(args: string[], cwd: string, config: RaConfig, onProgress?: (message: string) => void) {
   const positional: string[] = [];
   let merge = false, concurrency: number | undefined;
@@ -78,19 +89,19 @@ export async function swarmCommand(args: string[], cwd: string, config: RaConfig
     if (value === "--json") continue;
     if (value === "--cwd") { if (!args[++i] || args[i].startsWith("--")) throw new Error("--cwd needs a directory"); continue; }
     if (value === "--merge") { merge = true; continue; }
-    if (value === "--concurrency") { if (!args[++i] || args[i].startsWith("--")) throw new UsageError("--concurrency needs a positive integer (fix: ra swarm run TASKS.json --concurrency 2)"); if (!/^\d+$/.test(args[i]) || Number(args[i]) < 1) throw new UsageError(`--concurrency needs a positive integer (got "${args[i]}"; fix: e.g. --concurrency 2)`); concurrency = Number(args[i]); continue; }
-    if (value.startsWith("--")) throw new UsageError(`unknown swarm option: ${value} (fix: ra swarm help)`);
+    if (value === "--concurrency") { if (!args[++i] || args[i].startsWith("--")) throw new UsageError("--concurrency needs a positive integer (fix: ra swarm run TASKS.json --concurrency 2)"); if (!/^\d+$/.test(args[i]) || Number(args[i]) < 1) throw new UsageError(`--concurrency needs a positive integer (got "${boundSwarmEcho(args[i], "--concurrency value")}"; fix: e.g. --concurrency 2)`); concurrency = Number(args[i]); continue; }
+    if (value.startsWith("--")) throw new UsageError(`unknown swarm option: ${boundSwarmEcho(value, "option")} (fix: ra swarm help)`);
     positional.push(value);
   }
   const [action, target] = positional;
   if (!action || action === "help") return { data: { help: SWARM_HELP }, text: SWARM_HELP, code: 0 };
-  if (positional.length > (action === "list" ? 1 : 2)) throw new UsageError(`unexpected swarm argument '${positional[action === "list" ? 1 : 2]}' (fix: ra swarm help)`);
+  if (positional.length > (action === "list" ? 1 : 2)) throw new UsageError(`unexpected swarm argument '${boundSwarmEcho(positional[action === "list" ? 1 : 2], "argument")}' (fix: ra swarm help)`);
   if (action !== "run" && (merge || concurrency !== undefined)) throw new UsageError("--merge and --concurrency apply only to swarm run (fix: drop them, or use ra swarm run)");
   if (action === "list") {
     const data = listSwarms(cwd);
     return { data, text: formatSwarmList(data), code: 0 };
   }
-  if (action !== "run" && action !== "status" && action !== "apply") throw new UsageError(`unknown swarm action: ${action} (fix: use run, list, status or apply)\n${SWARM_HELP}`);
+  if (action !== "run" && action !== "status" && action !== "apply") throw new UsageError(`unknown swarm action: ${boundSwarmEcho(action, "action")} (fix: use run, list, status or apply)\n${SWARM_HELP}`);
   if (!target) throw new UsageError(`swarm ${action} needs ${action === "run" ? "a TASKS.json path" : "a swarm id"} (fix: ra swarm ${action} ${action === "run" ? "TASKS.json" : "<id>"})\n${SWARM_HELP}`);
   if (action === "status" || action === "apply") {
     const data = action === "status" ? loadSwarm(cwd, target) : applySwarm(cwd, target);
@@ -98,9 +109,9 @@ export async function swarmCommand(args: string[], cwd: string, config: RaConfig
   }
   const boundedTasks = readJsonFileBounded(resolve(cwd, target), SWARM_TASKS_MAX_BYTES);
   if (!boundedTasks.ok) {
-    if (boundedTasks.reason === "missing") throw new Error(`swarm tasks file not found: ${resolve(cwd, target)} (fix: pass an existing TASKS.json path)`);
-    if (boundedTasks.reason === "too_large") throw new UsageError(`swarm tasks file ${target} is ${boundedTasks.size} bytes, over the ${SWARM_TASKS_MAX_BYTES}-byte read cap (fix: split the task list, then re-run)`);
-    throw new UsageError(`swarm tasks file ${target} is not valid JSON: ${boundedTasks.reason} (fix the file — a JSON array of {id, prompt, files?} — then re-run)`);
+    if (boundedTasks.reason === "missing") throw new Error(`swarm tasks file not found: ${boundSwarmEcho(resolve(cwd, target), "tasks path", SWARM_ECHO_PATH_MAX_CHARS)} (fix: pass an existing TASKS.json path)`);
+    if (boundedTasks.reason === "too_large") throw new UsageError(`swarm tasks file ${boundSwarmEcho(target, "tasks path", SWARM_ECHO_PATH_MAX_CHARS)} is ${boundedTasks.size} bytes, over the ${SWARM_TASKS_MAX_BYTES}-byte read cap (fix: split the task list, then re-run)`);
+    throw new UsageError(`swarm tasks file ${boundSwarmEcho(target, "tasks path", SWARM_ECHO_PATH_MAX_CHARS)} is not valid JSON: ${boundSwarmEcho(boundedTasks.reason, "reason", SWARM_ECHO_PATH_MAX_CHARS)} (fix the file — a JSON array of {id, prompt, files?} — then re-run)`);
   }
   const tasks: unknown = boundedTasks.value;
   const data = await withAgentRun({ label: "swarm", task: target, limits: config.agent_limits, tree: getActiveSubagentTracker(), parallel: true }, async () => {

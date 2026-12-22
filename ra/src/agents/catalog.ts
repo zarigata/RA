@@ -261,12 +261,12 @@ export function searchAgentCatalog(rawEntries: CatalogEntry[], rawQuery: string)
     const allCategories = [...new Set(visible.map((e) => boundCatalogHint(e.category, "category")))].sort();
     const categories = allCategories.slice(0, CATALOG_SEARCH_CATEGORIES_MAX).join(", ") +
       (allCategories.length > CATALOG_SEARCH_CATEGORIES_MAX ? `, …and ${allCategories.length - CATALOG_SEARCH_CATEGORIES_MAX} more categories omitted in render (${CATALOG_SEARCH_CATEGORIES_MAX}-row cap)` : "");
-    return `No agent matches "${query}" (${visible.length} agents configured; categories: ${categories}). Try a shorter term from a role name or its description.`;
+    return `No agent matches "${boundCatalogHint(query, "query")}" (${visible.length} agents configured; categories: ${categories}). Try a shorter term from a role name or its description.`;
   }
   const shown = hits.slice(0, AGENT_SEARCH_MAX);
   const more = hits.length - shown.length;
   return [
-    `Agents matching "${query}" (${hits.length} of ${visible.length}):`,
+    `Agents matching "${boundCatalogHint(query, "query")}" (${hits.length} of ${visible.length}):`,
     ...shown.map(({ e }) => {
       const desc = field(e.description).replace(/\s+/g, " ").trim().slice(0, 200);
       return `  ${boundCatalogHint(e.role, "role")} (${boundCatalogHint(e.category, "category")})${desc ? ` — ${desc}` : ""}`;
@@ -289,8 +289,8 @@ export function searchAgentCatalog(rawEntries: CatalogEntry[], rawQuery: string)
 export const CATALOG_RENDER_CATEGORY_MAX_CHARS = 512;
 export const CATALOG_RENDER_DESCRIPTION_MAX_CHARS = 2_048;
 export const CATALOG_RENDER_ROWS_MAX = 1_000;
-const CATALOG_RENDER_TRUNCATED_RE = /… \[(?:category|description) truncated in catalog render: \d+ chars exceeds the \d+-char cap\]$/;
-function boundCatalogRenderCell(text: string, cap: number, label: "category" | "description"): string {
+const CATALOG_RENDER_TRUNCATED_RE = /… \[(?:category|description|role) truncated in catalog render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundCatalogRenderCell(text: string, cap: number, label: "category" | "description" | "role"): string {
   if (typeof text !== "string") return String(text ?? "");
   if (text.length <= cap || CATALOG_RENDER_TRUNCATED_RE.test(text)) return text;
   return `${text.slice(0, cap)}… [${label} truncated in catalog render: ${text.length} chars exceeds the ${cap}-char cap]`;
@@ -313,7 +313,7 @@ export function formatCatalog(cwd = process.cwd(), env: Record<string, string | 
     out.push("", `${boundCatalogRenderCell(category, CATALOG_RENDER_CATEGORY_MAX_CHARS, "category")} (${list.length})`);
     for (const e of window) {
       const scope = e.scope === "builtin" ? "" : ` · ${e.scope}`;
-      out.push(`  ${roleDisplayName(e.role, env)}${scope} — ${boundCatalogRenderCell(e.description, CATALOG_RENDER_DESCRIPTION_MAX_CHARS, "description")}`);
+      out.push(`  ${boundCatalogRenderCell(roleDisplayName(e.role, env), CATALOG_RENDER_CATEGORY_MAX_CHARS, "role")}${scope} — ${boundCatalogRenderCell(e.description, CATALOG_RENDER_DESCRIPTION_MAX_CHARS, "description")}`);
     }
   }
   const omitted = entries.length - shown;

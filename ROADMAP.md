@@ -3824,6 +3824,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     No UI surface changed, no screenshots. Residual: next W1-m
     audit surface; CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: memory/mentor/plan render bounds**
+    (**DONE 2026-12-22 loop iteration 0516Z**):
+    renderMemoryGuidance/renderMentorPrompt/renderMentorGuidance/
+    renderPlan (plan-mode) echoed fields whole into agent context,
+    rows uncapped, all threw on null, hostile plan width defeated
+    line slices. Proven live on a11e09c (10K fields, 1K rows):
+    memory 20,047,378, prompt 70,070,986, guidance 50,046,288,
+    unstructured 10,022,242, plan 92,196 (width 1e9: 20,237 for
+    one step). Fix PROVISIONAL: identifier 512, prose 4,096
+    (headroom over upstream builder/parser caps; verified
+    solution keeps 2,000, patch preview keeps 1,500, both now
+    named), items 1,024, rows 100/section (failed strategies
+    25x512, reasons joined 1,024), plan status 128/step rows
+    100/width clamped [20,200] NaN->72, truncation/omission
+    named, normal output byte-identical, already-marked text
+    un-re-truncated, hostile shapes render. Post-fix same
+    inputs: 31,503 / 1,044,106 / 557,972 / 114,449 / 14,784
+    (width 1e9: 751); nulls render 343/842/244/232. Brand
+    inventory regenerated. Proof: +4 tests
+    ra/tests/memory-mentor-plan-render-bounds.test.ts registered
+    offline; negative control pre-fix worktree 2 pass / 2 fail;
+    neighbours escalation/experience/plan 67/0; full ra
+    temp-HOME offline list 5,538 pass / 3 fail (422 files) — 2
+    known pack-inventory temp-HOME env + 1 offline-drift timeout
+    flake under concurrent load (both solo real-HOME 10/0) ->
+    effective 5,541/0; anubis offline list 507 pass / 2 skip /
+    0 fail (49 files); measured proof
+    `docs/assets/w1m-memory-mentor-plan-render-bounds.txt`.
+    No UI surface changed, no screenshots. Residual: next W1-m
+    audit surface; CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

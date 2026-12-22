@@ -499,16 +499,43 @@ export function setSharedExperienceStore(store: ExperienceStore | null): void {
   shared = store;
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): guidance fields
+ *  echoed whole into agent context, failed-strategy rows uncapped,
+ *  threw on null — 10K-char fields x 1K rows rendered 20,047,378
+ *  chars on a11e09c. Identifier 512, prose 4,096 (verified solution
+ *  keeps its 2,000 cap, now named), failed rows 25 x 512, reasons
+ *  joined 1,024 mirror prior render caps. Truncation/omission
+ *  named, normal output byte-identical, already-marked text
+ *  un-re-truncated, hostile shapes render. */
+export const MEMORY_RENDER_ID_MAX_CHARS = 512;
+export const MEMORY_RENDER_PROSE_MAX_CHARS = 4_096;
+export const MEMORY_RENDER_SOLUTION_MAX_CHARS = 2_000;
+export const MEMORY_RENDER_REASONS_MAX_CHARS = 1_024;
+export const MEMORY_RENDER_FAILED_ROWS_MAX = 25;
+export const MEMORY_RENDER_FAILED_MAX_CHARS = 512;
+const MEMORY_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundMemoryRender(text: unknown, label: string, cap: number): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (str.length <= cap || (str.length <= cap + 128 && MEMORY_RENDER_MARKED_RE.test(str))) return str;
+  return `${str.slice(0, cap)}… [${label} truncated in render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+const memoryNum = (v: unknown): string => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(2) : "0.00");
+
 /** Guidance message for a memory hit (verified strategy tried locally first). */
 export function renderMemoryGuidance(hit: RetrievalHit): string {
-  const r = hit.record;
+  const h: any = hit ?? {};
+  const r: any = h.record ?? {};
+  const reasons = Array.isArray(h.reasons) ? h.reasons : [];
+  const failed = Array.isArray(r.failedStrategies) ? r.failedStrategies : [];
+  const failedShown = failed.slice(0, MEMORY_RENDER_FAILED_ROWS_MAX).map((x: unknown) => boundMemoryRender(x, "failed strategy", MEMORY_RENDER_FAILED_MAX_CHARS));
+  if (failed.length > failedShown.length) failedShown.push(`(${failed.length - failedShown.length} more failed strateg${failed.length - failedShown.length === 1 ? "y" : "ies"} omitted in render: ${MEMORY_RENDER_FAILED_ROWS_MAX}-row cap)`);
   return [
-    `Verified prior solution retrieved from experience memory (${r.id}, score ${hit.score.toFixed(2)}: ${hit.reasons.join(", ")}; confidence ${r.confidence.toFixed(2)}, reinforced ${r.reinforcements}×). Apply this verified strategy locally before any escalation:`,
-    `Root cause (verified): ${r.rootCause}`,
-    `Successful strategy: ${r.successfulStrategy}`,
-    `Verified solution: ${r.verifiedSolution.slice(0, 2000)}`,
-    r.failedStrategies.length ? `Strategies that failed before (avoid): ${r.failedStrategies.join(" · ")}` : "",
-    `Test procedure that proved it: ${r.testProcedure}`,
+    `Verified prior solution retrieved from experience memory (${boundMemoryRender(r.id, "id", MEMORY_RENDER_ID_MAX_CHARS)}, score ${memoryNum(h.score)}: ${boundMemoryRender(reasons.join(", "), "reasons", MEMORY_RENDER_REASONS_MAX_CHARS)}; confidence ${memoryNum(r.confidence)}, reinforced ${typeof r.reinforcements === "number" && Number.isFinite(r.reinforcements) ? r.reinforcements : 0}×). Apply this verified strategy locally before any escalation:`,
+    `Root cause (verified): ${boundMemoryRender(r.rootCause, "root cause", MEMORY_RENDER_PROSE_MAX_CHARS)}`,
+    `Successful strategy: ${boundMemoryRender(r.successfulStrategy, "strategy", MEMORY_RENDER_PROSE_MAX_CHARS)}`,
+    `Verified solution: ${boundMemoryRender(r.verifiedSolution, "verified solution", MEMORY_RENDER_SOLUTION_MAX_CHARS)}`,
+    failed.length ? `Strategies that failed before (avoid): ${failedShown.join(" · ")}` : "",
+    `Test procedure that proved it: ${boundMemoryRender(r.testProcedure, "test procedure", MEMORY_RENDER_PROSE_MAX_CHARS)}`,
     "Implement it with tools now. If it fails here, say what differed and continue.",
   ].filter(Boolean).join("\n");
 }

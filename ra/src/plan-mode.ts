@@ -182,25 +182,52 @@ export async function gatePlan(
   return { plan: { ...plan, status: "approved" } };
 }
 
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): id/status echoed
+ *  whole, step rows uncapped, hostile width defeated the line
+ *  slices, threw on null — 10K-char id/status x 1K steps rendered
+ *  92,196 chars, width 1e9 rendered 20,237 for one step, on
+ *  a11e09c. Id 512, status 128, step rows 100 (count line still
+ *  names the true total), width clamped [20, 200] (callers pass
+ *  <=100; NaN -> 72). Truncation/omission named, normal output
+ *  byte-identical, already-marked text un-re-truncated, hostile
+ *  shapes render. */
+export const PLAN_RENDER_ID_MAX_CHARS = 512;
+export const PLAN_RENDER_STATUS_MAX_CHARS = 128;
+export const PLAN_RENDER_STEP_ROWS_MAX = 100;
+export const PLAN_RENDER_WIDTH_MAX = 200;
+const PLAN_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundPlanRender(text: unknown, label: string, cap: number): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (str.length <= cap || (str.length <= cap + 128 && PLAN_RENDER_MARKED_RE.test(str))) return str;
+  return `${str.slice(0, cap)}… [${label} truncated in render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
+
 /** Render the plan artifact for terminal/Board display. */
 export function renderPlan(plan: PlanArtifact, width = 72): string[] {
-  const rule = "─".repeat(Math.max(20, Math.min(width, 72)));
+  const p: any = plan ?? {};
+  const w = Number.isFinite(width) ? Math.max(20, Math.min(Math.floor(width), PLAN_RENDER_WIDTH_MAX)) : 72;
+  const steps = Array.isArray(p.steps) ? p.steps : [];
+  const omitted = typeof p.stepsOmitted === "number" && Number.isFinite(p.stepsOmitted) ? p.stepsOmitted : 0;
+  const rule = "─".repeat(Math.max(20, Math.min(w, 72)));
   const lines = [
-    `╭─ RA plan ${plan.id} ${rule.slice(16)}`,
-    `│ task: ${plan.task.slice(0, width - 10)}`,
-    `│ status: ${plan.status}${plan.edited ? " (edited by user)" : ""} · ${plan.steps.length + (plan.stepsOmitted ?? 0)} step${plan.steps.length + (plan.stepsOmitted ?? 0) === 1 ? "" : "s"}`,
+    `╭─ RA plan ${boundPlanRender(p.id, "id", PLAN_RENDER_ID_MAX_CHARS)} ${rule.slice(16)}`,
+    `│ task: ${boundPlanRender(p.task, "task", Math.max(0, w - 10))}`,
+    `│ status: ${boundPlanRender(p.status, "status", PLAN_RENDER_STATUS_MAX_CHARS)}${p.edited ? " (edited by user)" : ""} · ${steps.length + omitted} step${steps.length + omitted === 1 ? "" : "s"}`,
   ];
-  plan.steps.forEach((s, i) => {
-    lines.push(`│ ${String(i + 1).padStart(2)}. ${s.text.slice(0, width - 8)}`);
+  steps.slice(0, PLAN_RENDER_STEP_ROWS_MAX).forEach((raw: any, i: number) => {
+    lines.push(`│ ${String(i + 1).padStart(2)}. ${boundPlanRender(raw?.text, "step", Math.max(0, w - 8))}`);
   });
-  if (plan.bodyTruncatedFrom) {
-    lines.push(`│ … plan body truncated at ${PLAN_BODY_MAX_CHARS} chars (${plan.bodyTruncatedFrom} total) — tail not retained, will not execute`);
+  if (steps.length > PLAN_RENDER_STEP_ROWS_MAX) {
+    lines.push(`│ … ${steps.length - PLAN_RENDER_STEP_ROWS_MAX} more step(s) omitted in render: ${PLAN_RENDER_STEP_ROWS_MAX}-row cap`);
   }
-  if (plan.stepsOmitted) {
-    lines.push(`│ … ${plan.stepsOmitted} more step(s) omitted past the ${PLAN_MAX_STEPS}-step cap — plan body kept whole`);
+  if (p.bodyTruncatedFrom) {
+    lines.push(`│ … plan body truncated at ${PLAN_BODY_MAX_CHARS} chars (${p.bodyTruncatedFrom} total) — tail not retained, will not execute`);
   }
-  if (!plan.steps.length) {
-    for (const l of plan.body.split("\n").slice(0, 12)) lines.push(`│ ${l.slice(0, width - 4)}`);
+  if (omitted) {
+    lines.push(`│ … ${omitted} more step(s) omitted past the ${PLAN_MAX_STEPS}-step cap — plan body kept whole`);
+  }
+  if (!steps.length) {
+    for (const l of String(p.body ?? "").split("\n").slice(0, 12)) lines.push(`│ ${l.slice(0, Math.max(0, w - 4))}`);
   }
   lines.push("│ [enter] approve & execute   [e] edit plan   [n] reject");
   lines.push(`╰${rule}`);

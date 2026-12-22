@@ -1,0 +1,23 @@
+W1-m render bounds — measured 2026-12-22 (loop iteration 0516Z)
+Surfaces: renderMemoryGuidance (experience-store.ts),
+renderMentorPrompt + renderMentorGuidance (escalation.ts),
+renderPlan (plan-mode.ts). All three inject into agent context or
+terminal display; fields echoed whole, rows uncapped, all threw
+on null, hostile plan width defeated the line slices.
+Hostile input: 10,000-char fields, 1,000 rows per section.
+Pre-fix (a11e09c): memory 20,047,378 chars; mentor prompt
+70,070,986; mentor guidance 50,046,288; unstructured guidance
+10,022,242; plan 92,196 (width 1e9: 20,237 for one step).
+Fix PROVISIONAL: identifier 512, prose 4,096 (headroom over
+upstream builder/parser caps so legitimate packages/replies are
+never clipped; verified solution keeps 2,000, patch preview
+keeps 1,500, both now named), items 1,024, rows 100/section
+(failed strategies 25 x 512, reasons joined 1,024), plan status
+128, step rows 100 with true total in the count line, plan width
+clamped [20, 200] (callers pass <=100; NaN -> 72).
+Truncation/omission named, normal output byte-identical,
+already-marked text un-re-truncated, hostile shapes render.
+Post-fix same inputs: memory 31,503; prompt 1,044,106; guidance
+557,972; unstructured 114,449; plan 14,784 (width 1e9: 751).
+Null shapes render (343 / 842 / 244 / 232 chars).
+No UI surface changed, no screenshots.
